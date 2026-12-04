@@ -120,6 +120,7 @@ const rockWindow={
   ResourceSystem:{addAffliction(){},spendFooting(){}},
 }; // Uses the same true Hronal composer as a generated dungeon, not a fabricated pillar animation.
 vm.runInNewContext(read('docs/js/area-footprint-blockers.js'),{window:rockWindow,console}); // Load the actual movement/projectile collision registry.
+vm.runInNewContext(read('docs/js/planar-surfaces.js'),{window:rockWindow}); // Shared ice/icicle builders.
 vm.runInNewContext(read('docs/js/dev-random-ruin-lich-themes.js'),{window:rockWindow,console,setTimeout:queueMicrotask});
 async function checkPillars(){
   const context={root:new O(),theme:'hronal',seed:8,floorSet:new Set(),ceilingY:4,meta:{rooms:[],floorSurfaceY:0,wallHeight:4}};

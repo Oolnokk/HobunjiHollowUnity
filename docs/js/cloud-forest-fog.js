@@ -601,6 +601,10 @@
         : tradition==='hronal' ? .91 : tradition==='tothal' ? .73 : DEN_DARKNESS_OVERLAY_ALPHA; // Restore pre-mist lighting when disabled.
       return testSettings?.enabled === true ? base * severity : base;
     }
+    if (isPlanarMineArea(area)) { // Same tradition darkness as a ruin of that lich, without the ruin's dev preview controls.
+      const tradition = planarTradition(area);
+      return tradition==='kanthic'||dungeonMistEnabled ? dungeonMistProfile(tradition).overlay : tradition==='hronal' ? .91 : .73;
+    }
     if (isMineArea(area)) return MINE_DARKNESS_OVERLAY_ALPHA;
     if (isTzatzulNestArea(area)) return TZATZUL_NEST_LIGHTING.a; // Same brightness whether Cloud Forest Mist is enabled or disabled.
     if (isDenArea(area)) return DEN_DARKNESS_OVERLAY_ALPHA;
@@ -616,6 +620,14 @@
   function activeRuinTradition() {
     return window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme || null;
   }
+  // Planar tradition of any underground area: the ruin's lich tradition, or a
+  // planar mine band's (floors 61-90) via the shared UndergroundEnvironment.
+  function planarTradition(area) {
+    const id = String(area || '').toLowerCase();
+    if (id === 'map_i_dev_random_ruin') return activeRuinTradition();
+    return window.UndergroundEnvironment?.traditionOf?.(id) || null;
+  }
+  function isPlanarMineArea(area) { return isMineArea(area) && !!planarTradition(area); }
 
   function isClearedKanthicSanctum(area) {
     return area==='map_i_dev_random_ruin' && window.DevRandomRuinSanctum?.isFullyLit?.()===true;
@@ -931,7 +943,7 @@
     const lanternStrength = clamp01(activation); // Scales all player/watch mask alphas while the ambient-light threshold fades lanterns on or off.
     if (lanternStrength <= 0) return;
     const currentArea = lightingDeps.getCurrentArea(); // Use the same carried-lantern gradient in every room; Tothal alone suppresses it.
-    const ruinTradition = currentArea === 'map_i_dev_random_ruin' ? (window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme) : null;
+    const ruinTradition = planarTradition(currentArea); // Ruins and planar mine bands share the tradition lantern policy.
     if (ruinTradition === 'tothal') return; // Even an equipped lantern cannot lift Tothal's blue overcast.
     const ruinLanternScale = ruinTradition === 'kanthic' ? KANTHIC_LANTERN_RADIUS_SCALE : 1; // Default 2.4 tiles contracts to 2 in Kanthic, with the same smooth falloff.
     const ctx = lightingDeps.lctx;
@@ -1957,7 +1969,7 @@
         baseAlpha: effectiveDarknessAlpha, roomId: roomAmbient?.roomId||null,
         roomIllumination: roomAmbient?.illumination||0, at: now }; // Mobile Pixel Probe exposes the actual room-darkness result, not just its base setting.
       ctx.globalCompositeOperation = 'source-over';
-      const ruinTradition = currentArea === 'map_i_dev_random_ruin' ? (window.DevRandomRuinLichThemes?.activeTheme?.() || window.DevRandomRuin?.getRuntimeContext?.()?.theme) : null;
+      const ruinTradition = planarTradition(currentArea); // Planar mine bands (61-90) share their tradition's darkness, tint and light pools.
       ctx.fillStyle = subtleRuin ? 'rgba('+dungeonMistProfile(activeRuinTradition()).rgb.join(',')+','+roomAlpha+')'
         : roomAmbient?.color ? 'rgba('+roomAmbient.color.join(',')+','+roomAlpha+')'
         :ruinTradition === 'tothal' ? 'rgba(6,18,44,'+effectiveDarknessAlpha+')'
@@ -1966,7 +1978,8 @@
       withRuinLightRegion(ctx,()=>{
         drawLanternMasksCompat(1);
         if (ruinTradition !== 'kanthic' && ruinTradition !== 'tothal') drawFurnitureLightMasksCompat(); // The pure-black Kanthic room and cold Tothal room have no generic warm furniture pools.
-        if (ruinTradition === 'hronal' || ruinTradition === 'tothal') drawRuinTraditionLightMasks();
+        if ((ruinTradition === 'hronal' || ruinTradition === 'tothal') && isPlanarMineArea(currentArea)) drawRuinTraditionLightMasks(window.MinePlanarEnvironment?.lightSources?.(currentArea) || EMPTY_LIGHT_LIST); // Planar mine blue washes and lava firelight.
+        else if (ruinTradition === 'hronal' || ruinTradition === 'tothal') drawRuinTraditionLightMasks();
         if (ruinTradition === 'kanthic') drawRuinTraditionLightMasks(window.RuinMultifloorV50Style?.lightSources?.() || []); // Dedicated Kanthic braziers reveal only a tiny player-near pool.
         if (ruinTradition === 'kanthic') {
           drawRuinTraditionLightMasks(window.HobunjiLayeredWeaponEffects?.lightSources?.() || EMPTY_LIGHT_LIST);
@@ -1992,7 +2005,8 @@
 
     lastInteriorDarknessDraw = null; // Never report an interior base fill after returning outside.
     const { r, g, b, a } = undergroundFog ? undergroundLightingForArea(currentArea) : getFullDayLighting();
-    const kanthicVoid = undergroundFog && currentArea === 'map_i_dev_random_ruin' && activeRuinTradition() === 'kanthic'; // A black overlay cannot add color back to the black outer shell.
+    const fogTradition = undergroundFog ? planarTradition(currentArea) : null; // Ruin lich or planar mine band.
+    const kanthicVoid = fogTradition === 'kanthic'; // A black overlay cannot add color back to the black outer shell.
     const darknessAlpha = kanthicVoid ? KANTHIC_STANDARD_DARKNESS_ALPHA*enclosedDarknessOverlayAlpha(currentArea) : a; // Stronger ordinary ambient darkness replaces the old hard circular cutout.
     ctx.globalCompositeOperation = darknessAlpha < 0.09 ? 'screen' : 'multiply';
     ctx.fillStyle = kanthicVoid ? `rgba(${dungeonMistProfile('kanthic').rgb.join(',')},${darknessAlpha})` : `rgba(${r}, ${g}, ${b}, ${darknessAlpha})`;
@@ -2002,21 +2016,23 @@
     // Outdoor carried/watch lanterns still clear darkness, but preserve a configurable amount of the active weather tint.
     withRuinLightRegion(ctx,()=>{
       drawLanternMasksCompat(undergroundFog ? 1 : currentOutdoorLanternActivation(), !undergroundFog);
-      if (!(undergroundFog && activeRuinTradition() === 'kanthic')) drawFurnitureLightMasksCompat(!undergroundFog); // The pure-black Kanthic room has no generic warm furniture pools.
-      if (undergroundFog && activeRuinTradition() === 'kanthic') drawRuinTraditionLightMasks(window.RuinMultifloorV50Style?.lightSources?.() || []);
-      if (undergroundFog && activeRuinTradition() === 'kanthic') {
+      if (!kanthicVoid) drawFurnitureLightMasksCompat(!undergroundFog); // The pure-black Kanthic room has no generic warm furniture pools.
+      if ((fogTradition === 'hronal' || fogTradition === 'tothal') && isPlanarMineArea(currentArea)) drawRuinTraditionLightMasks(window.MinePlanarEnvironment?.lightSources?.(currentArea) || EMPTY_LIGHT_LIST); // Fog-backed planar mines keep their tradition pools.
+      if (kanthicVoid) drawRuinTraditionLightMasks(window.RuinMultifloorV50Style?.lightSources?.() || []);
+      if (kanthicVoid) {
         drawRuinTraditionLightMasks(window.HobunjiLayeredWeaponEffects?.lightSources?.() || EMPTY_LIGHT_LIST);
         drawRuinTraditionLightMasks(window.DungeonFire?.lightSources?.() || EMPTY_LIGHT_LIST);
         drawRuinTraditionLightMasks(window.PersistentGroundFire?.lightSources?.() || EMPTY_LIGHT_LIST);
       }
-      if (undergroundFog && activeRuinTradition() === 'kanthic') drawRuinTraditionLightMasks(window.RuinRopeTorch?.lightSources?.() || EMPTY_LIGHT_LIST);
+      if (kanthicVoid) drawRuinTraditionLightMasks(window.RuinRopeTorch?.lightSources?.() || EMPTY_LIGHT_LIST);
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinLayerPlayable?.roomLights?.() || []); // Solved rooms are lit in the fog path too.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.DevRandomRuinSanctum?.lightSources?.() || []); // Fog-backed Kanthic light masks include the sanctum.
       if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.RuinCheckpointTravel?.lightSources?.() || []); // Checkpoint light uses the same Kanthic proximity policy in actual fog.
-      if (currentArea === 'map_i_dev_random_ruin') drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST);
+      if (currentArea === 'map_i_dev_random_ruin' || isPlanarMineArea(currentArea)) drawRuinTraditionLightMasks(window.SkeeriRuins?.eyeLights?.() || EMPTY_LIGHT_LIST); // Ruin and mine-flock Skeeri eyes.
     });
     if (undergroundFog && window.DaylightWindowRuntime?.getCavernEntrance?.(activeScene)) drawWindowLightMasks(); // The fog-enabled cave still uses outdoor daylight, not its fixed underground midnight tint.
-    if (currentArea === 'map_i_dev_random_ruin' && !kanthicVoid) paintRuinScreenTint(ctx,rect,activeRuinTradition()); // Fog-backed ruins receive the same low-opacity full-screen tint.
+    if (fogTradition && !kanthicVoid) paintRuinScreenTint(ctx,rect,fogTradition); // Fog-backed ruins and planar mines receive the same low-opacity full-screen tint.
+    else if (currentArea === 'map_i_dev_random_ruin' && !kanthicVoid) paintRuinScreenTint(ctx,rect,activeRuinTradition()); // Fog-backed ruins receive the same low-opacity full-screen tint.
 
     if (lightningAlpha > 0) {
       ctx.fillStyle = `rgba(220,240,255,${lightningAlpha * 0.45})`;

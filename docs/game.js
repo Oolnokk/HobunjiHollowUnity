@@ -843,7 +843,7 @@
         // A synthetic Skeeri perch is airborne, not a ground-level tree branch.
         // Transfer its actual world height to the existing fall/landing owner.
         if (target.isRuinSkeeri && target.onBranch && Number.isFinite(target.branchSurfaceY)) {
-          const landingY = window.DevRandomRuin?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY);
+          const landingY = window.SkeeriRuins?.flightLandingY?.(target.x / TILE, target.y / TILE, target.branchSurfaceY); // Ruin deck/pit, or a mine flock's carved floor.
           if (Number.isFinite(landingY)) {
             if (beginProneAirFall(target, false)) return;
           } else {
@@ -1080,7 +1080,7 @@
         const perchedAirY = (entity.onBranch || entity.onPerch) && Number.isFinite(entity.branchSurfaceY)
           ? entity.branchSurfaceY : null; // Snapshot the carrier's talon/branch height before detaching either support.
         const skeeriFlight = !isPlayer && entity.isRuinSkeeri && Number.isFinite(perchedAirY);
-        const flightLandingY = skeeriFlight ? window.DevRandomRuin?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null;
+        const flightLandingY = skeeriFlight ? window.SkeeriRuins?.flightLandingY?.(entity.x / TILE, entity.y / TILE, perchedAirY) : null; // Ruin deck/pit, or a mine flock's carved floor.
         if (skeeriFlight && !Number.isFinite(flightLandingY)) {
           // A real pit has no arbitrary flat landing. Let the existing pit-loot
           // handler resolve a knocked-down bird from its actual height next tick.
@@ -1967,6 +1967,13 @@
         silver:  { label: 'Silver Ore',  hex: '#C0C0C0', verdigrisHex: null, oxidationAmount: 0 },
         gold:    { label: 'Gold Ore',    hex: '#D4AF37', verdigrisHex: null, oxidationAmount: 0 },
       }; // Used by mine drops, inventory registration, crafting discovery, and the masked rock-texture recolor.
+      // Reforge (upgrade) ores — minerals, not refined metals: no smelting recipe, no
+      // bars, never in METAL_DEFS. `source: 'reforge'` keeps them out of every generic
+      // ore roll (see isGenericOreKey); only mine deposits and ruin vault rewards grant them.
+      for (const material of window.MetalReinforcement?.REFORGE_MATERIALS || []) {
+        ORE_DEFS[material.key] = { label: material.label + ' Ore', hex: material.hex, verdigrisHex: null, oxidationAmount: 0, source: 'reforge', mineTier: material.mineTier };
+      }
+      function isGenericOreKey(oreKey) { return !!ORE_DEFS[oreKey] && ORE_DEFS[oreKey].source !== 'reforge'; }
       const METAL_BAR_RECIPES = {
         nativeCopper:    { copper: 5 },
         lowTinBronze:    { tinCopper: 5 },
@@ -1994,12 +2001,11 @@
       function metalBarItemKey(metalKey) { return 'bar_' + metalKey; }
       function metalOreItemKey(oreKey) { return 'ore_' + oreKey; }
 
-      // A tier-linear damage/efficacy scalar — read by both weaponAbility()
-      // (combat damage) and, going forward, any other tool-use "efficacy"
-      // roll that wants to share the same material-tier scale.
+      // Structural metals are sidegrades: material no longer scales power.
+      // Power comes from the reforge rank (toolMetalMultiplier); this neutral
+      // fallback remains for unranked items and enemy weapons without a rank.
       function metalDmgMultiplier(metalKey) {
-        const tier = METAL_DEFS[metalKey]?.tier;
-        return tier ? 0.85 + tier * 0.05 : 1; // tier1=0.90 … tier6=1.15
+        return 1;
       }
 
       // ── Tool "shapes" (the physical object) vs. metal (what it's crafted
@@ -2154,10 +2160,10 @@
       function toolPlating(itemKey) {
         return gearInventory?.toolPlating?.[itemKey] || null;
       }
-      function setToolPlating(itemKey, mode, metalKey) {
+      function setToolPlating(itemKey, mode, metalKey, extra) {
         if (!gearInventory) return;
         if (!gearInventory.toolPlating) gearInventory.toolPlating = {};
-        gearInventory.toolPlating[itemKey] = { mode, metalKey };
+        gearInventory.toolPlating[itemKey] = { mode, metalKey, ...(extra?.unlocked ? { unlocked: true } : {}) }; // unlocked: a mote-unlocked finish (no bars to refund on clear).
         saveGearInventory();
       }
       function clearToolPlating(itemKey) {
@@ -2200,37 +2206,17 @@
         saveGearInventory();
       }
 
-      // Material identity stays fixed while each tool's reinforcement grade advances.
-      // Older { metalKey } saves retain their pre-update power exactly; new entries
-      // store { metalKey, grade } and gain power in 23 smaller steps.
-      function toolReinforcementMetal(itemKey) {
-        return gearInventory?.toolReinforcement?.[itemKey]?.metalKey || null;
-      }
-      function toolReinforcementProgress(itemKey) {
-        return window.MetalReinforcement?.status(
-          TOOL_ITEM_DEFS[itemKey]?.metalKey,
-          gearInventory?.toolReinforcement?.[itemKey],
-          METAL_DEFS, VERDIGRIS_METAL_KEYS
-        ) || null;
-      }
-      function setToolReinforcement(itemKey, metalKey, grade) {
-        if (!gearInventory || !TOOL_ITEM_DEFS[itemKey]?.metalKey || !VERDIGRIS_METAL_KEYS.includes(metalKey)) return false;
-        if (grade !== undefined && (!Number.isInteger(grade) || grade < 0 || grade >= window.MetalReinforcement.GRADES_PER_METAL)) return false;
-        if (METAL_DEFS[metalKey].tier < METAL_DEFS[TOOL_ITEM_DEFS[itemKey].metalKey].tier) return false;
-        if (!gearInventory.toolReinforcement) gearInventory.toolReinforcement = {};
-        gearInventory.toolReinforcement[itemKey] = grade === undefined ? { metalKey } : { metalKey, grade };
-        saveGearInventory();
-        return true;
-      }
-
-      // Only the numeric combat/tool efficacy changes. Art and mastery remain
-      // based on the literal forged tool and its existing item key.
-      function toolEffectiveMetalKey(itemKey) {
-        return toolReinforcementMetal(itemKey) || TOOL_ITEM_DEFS[itemKey]?.metalKey || null;
-      }
-      function toolMetalMultiplier(itemKey) {
-        return toolReinforcementProgress(itemKey)?.multiplier ?? metalDmgMultiplier(toolEffectiveMetalKey(itemKey));
-      }
+      // Reforge rank bridge (progress, set, legacy migration, multiplier) now lives
+      // in js/tool-reinforcement.js; these names stay as the closure's accessors.
+      window.ToolReinforcement.init({
+        getGear: () => gearInventory, toolDef: itemKey => TOOL_ITEM_DEFS[itemKey],
+        metalDefs: METAL_DEFS, metalKeys: VERDIGRIS_METAL_KEYS, save: () => saveGearInventory(),
+      });
+      function toolReinforcementProgress(itemKey) { return window.ToolReinforcement.progress(itemKey); }
+      function setToolReinforcement(itemKey, rank) { return window.ToolReinforcement.setRank(itemKey, rank); }
+      function migrateToolReinforcementRecords(gear) { return window.ToolReinforcement.migrate(gear); }
+      function toolEffectiveMetalKey(itemKey) { return window.ToolReinforcement.effectiveMetalKey(itemKey); }
+      function toolMetalMultiplier(itemKey) { return window.ToolReinforcement.multiplier(itemKey); }
 
       // ── Motes of Prowess ────────────────────────────────────────────
       // Spent on ability-upgrade choices (see combat-progression.js);
@@ -2463,7 +2449,7 @@
           toolPlating: {},
           // Fresh-character crafted copper tools explicitly start at Copper I.
           // Ungraded entries from existing characters remain legacy strength.
-          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { metalKey: 'nativeCopper', grade: 0 }])),
+          toolReinforcement: Object.fromEntries(['hoe_nativeCopper', 'hatchet_nativeCopper', 'fishingmace_nativeCopper', 'fishingspear_nativeCopper', 'pickshovel_nativeCopper'].map(itemKey => [itemKey, { version: 2, rank: 0 }])),
           // Spent on ability-upgrade choices (level N choice costs N motes —
           // see combat-progression.js); earned from combat (creature kills)
           // and other future sources. Character save data, not world data.
@@ -2690,6 +2676,12 @@
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
+        // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber,
+        // js/mine-keystone-chamber.js). Authored dark-grey variants of the ruin door,
+        // stone pedestal and target pillar (config/furniture-authored/mine*.json).
+        mineGreatDoor:        { itemKey: 'mineGreatDoorFurniture',        icon: '🚪', name: 'Ancient Great Door',    price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A sealed door at the end of a mine tier. A keystone opens it for good.', fixture: true },
+        mineKeystoneTerminal: { itemKey: 'mineKeystoneTerminalFurniture', icon: '🔣', name: 'Keystone Terminal',     price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'An ancient pedestal whose cipher teaches the keystone for this tier.', fixture: true },
+        mineCipherPillar:     { itemKey: 'mineCipherPillarFurniture',     icon: '🗿', name: 'Cipher Pillar',         price: 0, fw: 1, fd: 1, color: 0x4a4a4d, area: 'interior', desc: 'A pillar dense with worn Tankan script.', fixture: true },
         mineLadder:    { itemKey: 'mineLadderFurniture',    icon: '🪜', name: 'Mine Ladder',          price: 0,  fw: 1, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'The mine ladder and its construction plans.', fixture: true },
         // Authored interior fire furniture (see interior-fire-void-runtime.js's
         // FIRE_KEY_ALIASES/canonicalFireKey, which route these item keys to
@@ -2740,6 +2732,7 @@
         'nightstand', 'rug', 'hangingBanner', 'standingLamp', 'statue', 'tableLong', 'tableRound',
         'tableSmall', 'wardrobe', 'washTub', 'counter', 'alchemyTable', 'bulletinBoard',
         'feedGrinder', 'trough', 'campfire', 'mineLadder', 'stonePedestal', 'artifactPedestal',
+        'mineGreatDoor', 'mineKeystoneTerminal', 'mineCipherPillar',
         // Town business signs, placed as ordinary map_hobunji_town decor
         // (see DECORATIVE_FURNITURE_DEFS above). Without these, buildFurnitureVisual
         // falls back to ProceduralFurniture, which has no recipe for either
@@ -3792,10 +3785,10 @@
 
       function sweepKnockbackMotion(entity, desiredX, desiredY, radiusPx, velocityX, velocityY, ordinaryCanOccupy) {
         const air = entity?._knockbackLedgeAir;
-        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Grounded Skeeri shoves must use their own story, not the player's.
+        const skeeriY = entity?.isRuinSkeeri ? entity.shaftSupportY : null; // Own story, not the player's.
         const occupancy = air
           ? (x, y) => knockbackAirborneCanOccupyAt(x, y, radiusPx, air)
-          : Number.isFinite(skeeriY) && window.DevRandomRuin?.flightClear
+          : Number.isFinite(skeeriY) && entity.areaId === 'map_i_dev_random_ruin' && window.DevRandomRuin?.flightClear
             ? (x, y) => window.DevRandomRuin.flightClear(entity.x / TILE, skeeriY + .4, entity.y / TILE, x / TILE, skeeriY + .4, y / TILE, radiusPx / TILE, .35)
               && Math.abs((window.DevRandomRuin.flightLandingY?.(x / TILE, y / TILE, skeeriY + .05) ?? -Infinity) - skeeriY) < .1
               && window.DevRandomRuin.shaftCreatureCanEnter?.(entity, x, y) !== false
@@ -11447,6 +11440,9 @@
           },
         }),
         mineLadderFurniture: () => window.TownMine.makeLadderInteractable(),
+        mineGreatDoorFurniture: () => window.TownMine.makeGreatDoorInteractable(),
+        mineKeystoneTerminalFurniture: () => window.TownMine.makeKeystoneTerminalInteractable(),
+        mineCipherPillarFurniture: () => window.TownMine.makeCipherPillarInteractable(),
         colorPoolsAltarFurniture: () => window.ColorPoolsSystem?.makeAltarInteractable?.() || ({
           getButtons: () => [{ icon: '🎨', label: 'Color Pools unavailable', action: 'obj_color_pools', style: 'secondary', allowed: false }],
           onAction: () => ({ ok: false, message: 'The Color Pools system is unavailable.' }),
@@ -15339,6 +15335,8 @@
 
       function discardGeneratedMineFloor(mapId) {
         if (!window.TownMine?.floorFromMapId?.(mapId)) return;
+        window.MinePlanarEnvironment?.dispose?.(mapId); // Ice, icicles and lava belong to this generated visit.
+        window.MineSkeeriFlock?.dispose?.(mapId); // The flock and its shared genotype textures belong to this visit too.
         invalidatePendingBuildingLoad(mapId); // A discarded mine-floor build must not publish stale geometry after a later entrance.
         const info = _buildingScenes.get(mapId);
         if (info?.scene && currentArea === mapId) {
@@ -15822,6 +15820,7 @@
             const def = allFurnDefs[f.itemKey];
             const furnitureKey = furnKeyByItemKey[f.itemKey];
             if (f.incubatorId) await window.AuthoredFurniture?.load?.(def?.procKey || furnitureKey); // Incubator nests must be ready before the first interior build chooses geometry or a placeholder.
+            if (window.MineKeystoneChamber?.PIECE_KEYS?.includes(furnitureKey)) await window.AuthoredFurniture?.load?.(furnitureKey); // Generated keystone chambers must render authored geometry on first visit.
             if (furnitureKey === 'mineLadder') await window.AuthoredFurniture?.load?.('mineLadder'); // Used to guarantee the supplied ladder is ready on the safe room's first visit, not merely on later cached visits.
             const color = def?.color || 0x888888;
             const scX = f.postSX != null ? f.postSX : (f.postScale != null ? f.postScale : 1);
@@ -15851,6 +15850,7 @@
               _markOutline(model);
               _markFurnitureEdgeId(model);
               bScene.add(model);
+              window.MineKeystoneChamber?.decorate?.(model, f); // Keystone chamber pieces: per-tier cipher, glyph light, open door (js/mine-keystone-chamber.js).
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
               if (furnitureKey === 'trough' && f.barnId != null && f.troughIndex != null) {
                 const authoredData = window.AuthoredFurniture?.peek('trough');
@@ -16097,50 +16097,10 @@
               _markOutline(rockGroup);
               oreRockMeshes.set(`${rock.col},${rock.row}`, rockGroup);
             }
-            let spawnedMineEnemyCount = 0;
-            const gangConfig = await window.BanditCombat?.loadGangConfig?.(); // Used as the existing melee humanoid combat baseline for Ghoul instances.
-            for (const spawn of (mapData.mineEnemySpawns || [])) {
-              if (spawn.kind === 'grehlr') {
-                const creature = makeCreatureEntity('grehlr', (spawn.col + 0.5) * TILE, (spawn.row + 0.5) * TILE, { scene: bScene, grid: bGrid, cols, rows, areaId: mapId, state: 'idle' });
-                if (creature) { hostileObjects.add(creature); spawnedMineEnemyCount++; }
-                continue;
-              }
-              const gender = ((spawn.col + spawn.row + mapData.mineFloor) & 1) ? 'female' : 'male'; // Used to distribute both authored Ghoul appearances deterministically.
-              const isShadowknight = spawn.kind === 'ghoul-shadowknight'; // Mine Tier 4+ counterpart to a Bandit Lieutenant.
-              const isWitch = spawn.kind === 'ghoul-wyrm-witch'; // Mine Tier 5+ has two distinct magical attack packages.
-              const rank = isShadowknight ? 'lieutenant' : 'grunt'; // Reuse the shared rank/mastery and staged melee mechanics.
-              const label = isShadowknight ? 'Ghoul Shadowknight' : isWitch
-                ? (spawn.witchType === 'rend-water' ? 'Rend-water Wyrm-witch' : 'Shadow-wind Wyrm-witch') : 'Ghoul';
-              const rosterOverride = {
-                name: label,
-                appearance: { speciesId: 'ghoul', gender, cosmetics: {}, randomSeed: `mine-ghoul:${mapData.mineFloor}:${spawn.col}:${spawn.row}` }, // Use Ghoul's authored pink skin palette instead of the old bright desaturated white override.
-                equippedCosmetics: [],
-                appliedDyes: {},
-              };
-              const ghoul = await window.BanditCombat?.makeEntity?.(gangConfig || {}, rank, Math.max(1, mapData.mineTier), (spawn.col + 0.5) * TILE, (spawn.row + 0.5) * TILE, {
-                zoneId: mapId,
-                scene: bScene,
-                grid: bGrid,
-                cols,
-                rows,
-                rosterOverride,
-                defOverride: {
-                  label,
-                  maxHealth: isShadowknight ? 78 : isWitch ? 60 : 34,
-                  maxStamina: isShadowknight ? 75 : 55,
-                  attackDamage: isShadowknight ? 13 : isWitch ? 10 : 6,
-                  rangedWeaponKey: isWitch ? null : (spawn.rangedWeaponKey || null),
-                  aggroRangePx: TILE * (isWitch ? 10 : 8),
-                  leashRangePx: TILE * 30,
-                },
-                extra: {
-                  isMineGhoul: true, isGhoulShadowknight: isShadowknight,
-                  mineWyrmWitchType: isWitch ? (spawn.witchType || 'shadow-wind') : null,
-                  mineGroupId: `mine-ghouls-${mapData.mineFloor}`,
-                },
-              });
-              if (ghoul) { hostileObjects.add(ghoul); spawnedMineEnemyCount++; }
-            }
+            window.MinePlanarEnvironment?.build?.({ THREE, scene: bScene, mapId, mapData, grid: bGrid }); // Floors 61..90 only (mapData.planarEnvironment).
+            // Mine-floor encounter spawning (Grehlr, the Ghoul roster and the planebent
+            // Skeeri flock) now lives in js/mine-floor-encounters.js.
+            const spawnedMineEnemyCount = await window.MineFloorEncounters.spawn({ mapId, mapData, scene: bScene, grid: bGrid, cols, rows });
             _mineFloorRunStates.set(mapId, {
               floor: mapData.mineFloor,
               canDescend: !!mapData.mineCanDescend,
@@ -16330,6 +16290,14 @@
       }
 
       function enterBuilding(mapId, defaultCol, defaultRow, targetSpotId = '') {
+        // Mine tier access is enforced here, the one entry every route uses (doors, holes,
+        // ladders, quick-save restores, campfire travel): a locked floor sends the
+        // player to the mine hub instead.
+        const requestedMineFloor = window.TownMine?.floorFromMapId?.(mapId);
+        if (requestedMineFloor && window.TownMine.canEnterFloor && !window.TownMine.canEnterFloor(requestedMineFloor)) {
+          showToast(requestedMineFloor > (window.TownMine.MAX_ENTERABLE_FLOOR || 90) ? 'The passage beyond remains sealed.' : 'That part of the mine is still sealed behind a Great Door.', false);
+          mapId = window.TownMine.SAFE_ROOM_ID; defaultCol = undefined; defaultRow = undefined; targetSpotId = '';
+        }
         const arrivalFromArea = currentArea; // Used to match the destination's reciprocal exit for cached and fresh scenes.
         if (window.TownMine?.floorFromMapId?.(mapId) && _buildingScenes.get(mapId)) discardGeneratedMineFloor(mapId);
         // A room visited earlier this session and still cached may no longer
@@ -17861,7 +17829,7 @@
             const amount = 2 + (shelf.routeId % 3); // Fixed per-rock amount; prevents rerolling on repeated failed actions.
             inventory.stone = Math.min(window.InventoryStacks.MAX_TOTAL, (inventory.stone || 0) + amount);
             rewards.push(amount + ' Stone');
-            const metals = Object.keys(ORE_DEFS || {});
+            const metals = Object.keys(ORE_DEFS || {}).filter(isGenericOreKey); // Reforge ores never come from generic cliff rocks.
             const oreKey = metals.length ? metals[shelf.routeId % metals.length] : null;
             const oreItem = oreKey ? metalOreItemKey(oreKey) : null;
             if (oreItem) {
@@ -18259,6 +18227,15 @@
         return { ok: true, message: `Unlocked ${dye.label} for your dye collection!` };
       }
 
+      // Mine keystones (TownMine.keystoneForTier): forged from a learned recipe in the
+      // Crafting tab, consumed at a Great Door to open the next mine tier for good.
+      for (const material of window.MetalReinforcement?.REFORGE_MATERIALS || []) {
+        const key = 'keystone_' + material.key;
+        if (!inventoryItems.some(item => item.key === key)) inventoryItems.push({ key, icon: '🗝️', label: (material.label + ' Keystone').toUpperCase(), max: 99 });
+        ITEM_DEFS[key] = { icon: '🗝️', label: material.label + ' Keystone', cat: 'material', sellPrice: 0, tags: ['Material', 'Keystone'],
+          desc: `Opens the Great Door at the end of the ${material.label} tier of the mine. Consumed once; the way stays open.` };
+      }
+
       // ── Raw metal ores — mine nodes yield these instead of finished bars.
       // Crafting recipes remain permanently hidden until every ore used by
       // that recipe has entered this world-member's inventory at least once.
@@ -18270,7 +18247,7 @@
         ITEM_DEFS[key] = {
           icon: '🪨', label: ore.label, cat: 'material', sellPrice: 2,
           tags: ['Material', 'Ore', oreKey],
-          desc: oreKey === 'tin' ? 'Cassiterite, a natural tin mineral. Smelt into tin or high-tin bronze; can also alloy with copper.' : 'Raw mineral ore. Smelt five matching ore into a bar or use discovered recipes to alloy metals.',
+          desc: ore.source === 'reforge' ? `A rare deep-mine mineral. A smith uses it to reforge a weapon or tool to a higher rank.` : oreKey === 'tin' ? 'Cassiterite, a natural tin mineral. Smelt into tin or high-tin bronze; can also alloy with copper.' : 'Raw mineral ore. Smelt five matching ore into a bar or use discovered recipes to alloy metals.',
         };
       });
 
@@ -20387,7 +20364,7 @@
         // no extra post-movement teleport or input-duration imitation.
         const icePhysics = currentArea === 'map_i_dev_random_ruin'
           ? window.DevRandomRuinLichThemes?.movementPhysicsAt?.(player.x / TILE, player.y / TILE)
-          : null;
+          : window.MinePlanarEnvironment?.movementPhysicsAt?.(currentArea, player.x / TILE, player.y / TILE) || null; // Tothium floors share the ruin's ice traction.
         // A downed player crawls (js/player-crawl.js): velocity follows the
         // pull of the left arm along its reach axis, and inputs outside that
         // cone pivot the body instead of moving it.
@@ -26586,7 +26563,8 @@
         }
 
         const groundedTargetY = standY + (!stoodOnRaisedSupport && tile.water > 0.05 ? tile.water * WATER_UNIT * 0.6 : 0)
-          + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink; // Water beneath a bridge must not float its walker above the deck.
+          + (player.climbHopBounce || 0) + mountSeatLift + chairSeatSink // Water beneath a bridge must not float its walker above the deck.
+          - (window.MinePlanarEnvironment?.presentationSink?.(currentArea) || 0); // Kanthium plasm visibly drags the body down before it kills.
         if (Number.isFinite(player.lungeFlightWorldY) && !player.lunging) {
           // Once the strike's straight flight ends, gravity owns only the
           // remaining world-Y separation. A confirmed enemy hit creates a
@@ -27621,6 +27599,7 @@
 
           const miscGameplayPerf = window.PerfProfiler?.begin('misc gameplay'); // Dens/climbing/tent interactions and transition-spot checks below.
           window.ClimbSystem?.updateFallenNests?.(dt);
+          window.MinePlanarEnvironment?.update?.(dt); // Planar mine hazards (icicles, lava burns) for the current floor only.
           if (!localPaused) { // The local player's own interactions stay held under their menu (the world above keeps running in co-op).
             window.DenNestSystem.updateNestInteraction(dt);
             window.CorpseHoldLoot?.update(dt); // Short hold-to-loot bodies (cave catacomb skeletons) — js/corpse-hold-loot.js.
@@ -33599,6 +33578,20 @@
         travelToFloor: floor => enterBuilding(window.TownMine.mapIdForFloor(floor)),
       });
 
+      window.MineFloorEncounters.init({
+        TILE, hostileObjects, makeCreatureEntity, runStates: _mineFloorRunStates,
+        getPlayerFeetY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y),
+      });
+
+      // Planar mine bands (Tothium ice/icicles, Hronium lava) live in js/mine-planar-environment.js.
+      window.MinePlanarEnvironment?.init?.({
+        player, hostileObjects, TILE,
+        getCurrentArea: () => currentArea,
+        getPlayerFeetY: () => Number(player.physicalFeetY ?? playerMesh?.position?.y),
+        damagePlayer, damageCreature,
+        handlePlayerDeath: reason => { if (!window.PlayerDowned?.interceptDeath?.(reason)) respawnPlayer(reason); }, // Same death route as PlayerVitals.
+      });
+
       window.TownMineDescent.init({
         buildingScenes: _buildingScenes,
         holeMeshes: _mineDescentHoleMeshes,
@@ -33712,7 +33705,6 @@
         setToolPlating,
         toolVerdigrisPatternEligible,
         setToolVerdigrisPattern,
-        toolReinforcementMetal,
         toolReinforcementProgress,
         setToolReinforcement,
         toolEffectiveMetalKey,
@@ -34752,6 +34744,7 @@
         }
         if (!gearInventory.toolMastery || typeof gearInventory.toolMastery !== 'object') gearInventory.toolMastery = {};
         if (typeof gearInventory.motesOfProwess !== 'number') gearInventory.motesOfProwess = 0;
+        migrateToolReinforcementRecords(gearInventory); // Pre-v2 { metalKey, grade } records -> { version: 2, rank } at no less than their old power.
         gearInventory.specialAmmo = Math.max(0, Math.min(8, Math.floor(Number(gearInventory.specialAmmo) || 0)));
         if (!gearInventory.rangedAmmoLoadouts || typeof gearInventory.rangedAmmoLoadouts !== 'object') gearInventory.rangedAmmoLoadouts = {};
         if (!Array.isArray(gearInventory.unlockedSpecialAmmo)) gearInventory.unlockedSpecialAmmo = [];

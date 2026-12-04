@@ -21,9 +21,11 @@ const W = {
   FarmAnimals:{queueItemGenotype:(itemKey,genotype)=>stats.genotypes.push({itemKey,genotype})},
   LivestockItemGenotypePersistence:{
     ruinBroodRemaining:key=>store.get(key)??null,
-    acquireNestItem(itemKey,genotype,bag,{liveBirth,remaining,ruinBroodKey}){
+    acquireNestItem(itemKey,genotype,bag,{liveBirth,remaining,ruinBroodKey,areaId}){
       assert.equal(liveBirth,true);
       if(stats.reject)return false;
+      stats.lastArea=areaId;
+      if(areaId!=='map_i_dev_random_ruin'){assert.equal(ruinBroodKey,null,'mine nests are per visit: no saved world brood');bag[itemKey]=(bag[itemKey]||0)+1;stats.mine=(stats.mine||0)+1;return true;}
       assert(ruinBroodKey.startsWith('skeeri:ruin-eggs:'+W.__hobunjiPlayerProfile.worldId+':'));
       bag[itemKey]=(bag[itemKey]||0)+1;stats.genotypes.push({itemKey,genotype});
       store.set(ruinBroodKey,remaining);stats.saves++;return true;
@@ -99,6 +101,14 @@ assert.equal(api.remainingBabies(nest),0,'returning to the first world must reco
 assert.equal(api.paletteForGenotype(stats.genotypes[0].genotype,'bird-1').body,'#497a75');
 assert.equal(api.debugSnapshot().babiesCollected,4);
 assert.equal(api.debugSnapshot().clutchesExhausted,1);
+// Town Mine natural nest: bag + genes through the plain pickup path, counted in-session so it cannot repeat.
+const mineNest={seed:77,roomId:'map_i_town_mine_f_025:13,11',count:2,theme:'natural',areaId:'map_i_town_mine_f_025',palette:{body:'#7a4a24',pattern:'#245924',eyes:'#333333'}};
+assert(api.collectNestBaby({...mineNest,expectedRemaining:2}).ok);
+assert.equal(stats.lastArea,'map_i_town_mine_f_025');assert.equal(stats.mine,1);
+assert.equal(api.remainingBabies(mineNest),1);
+assert.equal(api.collectNestBaby({...mineNest,expectedRemaining:2}).ok,false,'a stale hold cannot take the same baby twice');
+assert(api.collectNestBaby({...mineNest,expectedRemaining:1}).ok);
+assert.equal(api.remainingBabies(mineNest),0);
 
 const actualGeneticsHost = {
   SCRATCHBONES_CONFIG:W.SCRATCHBONES_CONFIG,

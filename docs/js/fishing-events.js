@@ -535,11 +535,12 @@
 
   function rollTreasureMetalKeys() {
     const count = 1 + Math.floor(treasureDeps.rnd() * 3); // Used to match buried chests' 1-3 metal bars.
-    const eligibleMetalKeys = window.TownMine?.filterMetalKeysForTownValue?.(treasureDeps.VERDIGRIS_METAL_KEYS, window.TownMine.getTownValue()) || treasureDeps.VERDIGRIS_METAL_KEYS; // Used to give Gullet Fish the same Town Value metal ceiling as buried chests.
+    const eligibleMetalKeys = treasureDeps.VERDIGRIS_METAL_KEYS || []; // Every structural metal; MetalRarity weights them exactly as buried chests do.
     const keys = []; // Used as the rolled metal-key bundle.
     for (let i = 0; i < count; i++) {
-      const index = Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(treasureDeps.rnd(), 2.2) * eligibleMetalKeys.length)); // Used to preserve the low-tier bias within the currently unlocked metal pool.
-      keys.push(eligibleMetalKeys[index]);
+      const key = window.MetalRarity?.pick(treasureDeps.rnd, eligibleMetalKeys)
+        ?? eligibleMetalKeys[Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(treasureDeps.rnd(), 2.2) * eligibleMetalKeys.length))];
+      if (key) keys.push(key);
     }
     return keys;
   }

@@ -83,17 +83,17 @@
     return 4;
   }
 
-  // Weighted toward common low-tier bars with a rare shot at a
-  // higher-tier one — Math.pow(rnd(),2.2) biases the roll toward 0
-  // (weakest) before scaling across the hierarchy.
+  // Every structural metal can appear; MetalRarity (mine tier + Town Value)
+  // decides how common each one is. Bonus rewards roll further along the curve.
   function _rollTreasureMetalKeys(bonusReward = false) {
     const count = 1 + Math.floor(deps.rnd() * 3); // 1-3 bars
-    const eligibleMetalKeys = window.TownMine?.filterMetalKeysForTownValue?.(deps.VERDIGRIS_METAL_KEYS, window.TownMine.getTownValue()) || deps.VERDIGRIS_METAL_KEYS; // Used to gate chest metals by Town Value levels 0-9.
-    if (!Array.isArray(eligibleMetalKeys) || !eligibleMetalKeys.length) return []; // An empty edited metal catalog cannot create undefined item rewards.
+    const metalKeys = deps.VERDIGRIS_METAL_KEYS;
+    if (!Array.isArray(metalKeys) || !metalKeys.length) return []; // An empty edited metal catalog cannot create undefined item rewards.
     const keys = [];
     for (let i = 0; i < count; i++) {
-      const idx = Math.min(eligibleMetalKeys.length - 1, Math.floor(Math.pow(deps.rnd(), bonusReward ? 1.1 : 2.2) * eligibleMetalKeys.length));
-      keys.push(eligibleMetalKeys[idx]);
+      const key = window.MetalRarity?.pick(deps.rnd, metalKeys, { bonus: bonusReward })
+        ?? metalKeys[Math.min(metalKeys.length - 1, Math.floor(Math.pow(deps.rnd(), 2.2) * metalKeys.length))];
+      keys.push(key);
     }
     return keys;
   }

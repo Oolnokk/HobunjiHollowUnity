@@ -60,6 +60,11 @@
       "lead"
     ]
   ],
+  "rareIngredientOreChance": 0.08,
+  "reforgeOreRocksPerFloor": [
+    1,
+    2
+  ],
   "ladderMetalKeys": [
     "nativeCopper",
     "lowTinBronze",

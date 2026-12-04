@@ -62,6 +62,14 @@ theme='kanthic';const k={health:10,ruinSkeletonTheme:theme,physicalFeetY:4};m.tr
 assert.ok(plasm.length>=2);const count=plasm.length;
 window.DynamicSurfaces.sampleSupport=()=>({y:null});m.trailMovement(k,128,0,256,0,'move',64);assert.equal(plasm.length,count);
 window.DynamicSurfaces.sampleSupport=()=>({y:4});k.prone=true;m.trailMovement(k,256,0,384,0,'move',64);assert.equal(plasm.length,count);assert.ok(plasm.every(p=>p.tiles.length===1&&p.opts.ttl===5));
+// Planar Town Mine floors: same trails, keyed to the floor's tradition and carved floor height.
+const mineFires=fires.length,minePlasm=[];window.UndergroundEnvironment={describe:id=>id==='map_i_town_mine_f_075'?{kind:'mine',tradition:'hronal'}:id==='map_i_town_mine_f_085'?{kind:'mine',tradition:'kanthic'}:{kind:'mine',tradition:null}};
+window.MinePlanarEnvironment={groundYAt:()=>2.5,addTimedPlasm:(area,x,z,y,ttl)=>{minePlasm.push({area,x,z,y,ttl});return {};}};
+theme='tothal';const mh={health:10,ruinSkeletonTheme:'hronal',areaId:'map_i_town_mine_f_075'};m.trailMovement(mh,0,0,128,0,'lunge',64);
+assert.equal(fires.length-mineFires,3);assert.ok(fires.slice(mineFires).every(f=>f.area==='map_i_town_mine_f_075'&&f.y===2.5),'mine lunge fire on the carved floor of its own area');
+const wrong={health:10,ruinSkeletonTheme:'hronal',areaId:'map_i_town_mine_f_085'};m.trailMovement(wrong,0,0,128,0,'lunge',64);assert.equal(fires.length-mineFires,3,'theme must match the floor tradition');
+const mk={health:10,ruinSkeletonTheme:'kanthic',areaId:'map_i_town_mine_f_085'};m.trailMovement(mk,0,0,256,0,'dodge',64);
+assert.ok(minePlasm.length>=1&&minePlasm.every(p=>p.area==='map_i_town_mine_f_085'&&p.ttl===5&&p.y===2.5),'kanthic mine skeletons drip timed plasm');
 // Exercise the actual shared hit publisher, enchantment listener and bound-loot helper, not just mocks.
 const gear={weaponEnchantments:{sameWeapon:{base:['mirrored','soulweight'],flourishes:{tap1:'fury'}},control:{base:['burning'],flourishes:{}}}};
 let grants=0;const nativeWindow={Combat:{deps:{getGearInventory:()=>gear,player:{}},loadout:{SLOT_IDS:['tap1','tap2','hold1','hold2']}},

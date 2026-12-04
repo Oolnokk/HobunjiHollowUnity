@@ -173,7 +173,7 @@ assert.equal(mine.getTownValue(), 2);
 mine.restore(saved);
 const gear = { tools: {} }, unlocked = ['dagger']; // Live unlock authority may expand without reinitializing foundry.
 window.FoundryShop.init({ inventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: unlocked, VERDIGRIS_METAL_KEYS: ['nativeCopper'], METAL_DEFS: { nativeCopper: { tier: 1, label: 'Native Copper' } }, getGearInventory: () => gear,
-  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, metalKey, grade) { assert.equal(grade, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData: () => saves++ });
+  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, rank) { assert.equal(rank, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData: () => saves++ });
 assert.equal(window.FoundryShop.craft('dagger', 'warhammer', 'nativeCopper').ok, false);
 unlocked.push('warhammer', 'bshuakauitl', 'kylie');
 assert.equal(window.FoundryShop.craft('warhammer', 'kylie', 'nativeCopper').ok, false, 'direct crafting cannot bypass the retired Kylie head');
@@ -263,7 +263,7 @@ const spearWithEye = plain(api.getConfig()); // Give this thrusting haft an addi
 spearWithEye.shafts['fishing-spear'].mounts.push({ type: 'eye', start: { x: 199, y: 834 }, end: { x: 199, y: 754 } });
 api.replace(spearWithEye);
 window.FoundryShop.init({ inventory: spearInventory, TOOL_ITEM_DEFS: defs, UNLOCKED_TOOL_SHAPES: ['fishingspear', 'warhammer'], VERDIGRIS_METAL_KEYS: ['nativeCopper'], METAL_DEFS: { nativeCopper: { tier: 1, label: 'Native Copper' } }, getGearInventory: () => spearGear,
-  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, metalKey, grade) { assert.equal(grade, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {} });
+  metalBarItemKey: metal => `bar_${metal}`, clampInventoryStack() {}, saveGearInventory() {}, setToolReinforcement(itemKey, rank) { assert.equal(rank, 0); }, buildInventoryGrid() {}, buildEquipmentSlots() {}, saveMemberWorldData() {} });
 assert.equal(window.FoundryShop.craft('fishing-spear', 'warhammer', 'nativeCopper').ok, true);
 assert.equal(spearGear.tools[spearHammer], true); assert.equal(spearInventory.gold, 60);
 console.log('Foundry/modular weapons: transactions, unlocks, save/restore, damage, donor grips/scales and override inheritance passed.');

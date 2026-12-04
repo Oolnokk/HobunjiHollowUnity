@@ -359,27 +359,39 @@
       return ()=>{if(disposed)return;disposed=true;layer.parent?.remove(layer);avatar.ruinBackSpikeInfo=null;disposeOcclusion?.();rig.dispose();};
     }catch(error){layer?.parent?.remove(layer);disposeOcclusion?.();if(rig)rig.dispose();else layer?.traverse(node=>{if(node.isMesh){node.geometry?.dispose();node.material?.dispose();}});avatar.ruinBackSpikeInfo=null;report(error);}finally{geometry.dispose();material.dispose();}
   }
+  // The ruin (active lich theme) or a planar Town Mine floor of the same tradition.
+  function trailArea(c,theme){
+    const area=c.areaId||c.zoneId||RUIN_AREA;
+    if(area===RUIN_AREA)return window.DevRandomRuinLichThemes?.activeTheme?.()===theme?RUIN_AREA:null;
+    const env=window.UndergroundEnvironment?.describe?.(area);
+    return env?.kind==='mine'&&env.tradition===theme?area:null;
+  }
+  function trailFloorY(area,x,z,height,theme,tx,tz){
+    if(area!==RUIN_AREA)return window.MinePlanarEnvironment?.groundYAt?.(area,theme==='kanthic'?tx+.5:x,theme==='kanthic'?tz+.5:z)??null; // Carved mine floor.
+    return window.DynamicSurfaces?.sampleSupport?.(theme==='kanthic'?tx+.5:x,theme==='kanthic'?tz+.5:z,{minY:height-1.2,maxY:height+.35,pad:.02})?.y;
+  }
   function trailMovement(c,x0,y0,x1,y1,mode,tile){
     const theme=c?.ruinSkeletonTheme; // No trail work on ordinary enemies.
     if(theme!=='kanthic'&&!(theme==='hronal'&&mode==='lunge'))return;
-    if(!(c.health>0)||!(tile>0)||c.prone||c.tzatzulCapturedBy||(c.areaId&&c.areaId!==RUIN_AREA)||!Number.isFinite(x0)||!Number.isFinite(y0)||!Number.isFinite(x1)||!Number.isFinite(y1)||window.DevRandomRuinLichThemes?.activeTheme?.()!==theme)return;
+    const area=c?trailArea(c,theme):null;
+    if(!area||!(c.health>0)||!(tile>0)||c.prone||c.tzatzulCapturedBy||!Number.isFinite(x0)||!Number.isFinite(y0)||!Number.isFinite(x1)||!Number.isFinite(y1))return;
     const distance=Math.hypot(x1-x0,y1-y0)/tile; // Swept movement in tiles.
     if(distance<.0001)return;
     const height=c.surfaceYOverride?.()??c.shaftSupportY??c.physicalFeetY??c.surfaceY??(c.avatarRef?.group?.position?.y-(c.halfHeight||0)); // Actual actor story.
-    if(!Number.isFinite(height))return;
+    if(!Number.isFinite(height)&&area===RUIN_AREA)return;
     const spacing=theme==='hronal'?.75:.45; // Distance-based cadence.
     let remaining=Number.isFinite(c._ruinTrailRemaining)?c._ruinTrailRemaining:0,count=0;
     while(remaining<=distance&&count++<8){
       const t=remaining/distance,x=(x0+(x1-x0)*t)/tile,z=(y0+(y1-y0)*t)/tile;remaining+=spacing;
       const tx=Math.floor(x),tz=Math.floor(z);
-      const support=window.DynamicSurfaces?.sampleSupport?.(theme==='kanthic'?tx+.5:x,theme==='kanthic'?tz+.5:z,{minY:height-1.2,maxY:height+.35,pad:.02});
-      const floor=support?.y;if(!Number.isFinite(floor))continue;
+      const floor=trailFloorY(area,x,z,height,theme,tx,tz);if(!Number.isFinite(floor))continue;
       if(theme==='hronal'){
-        if(window.PersistentGroundFire?.ignite?.({area:RUIN_AREA,x,z,y:floor,radius:.72,seconds:4,source:'ruin-skeleton-lunge'}))debug.fire++;
+        if(window.PersistentGroundFire?.ignite?.({area,x,z,y:floor,radius:.72,seconds:4,source:'ruin-skeleton-lunge'}))debug.fire++;
       }else{
         const key=tx+','+tz+','+Math.round(floor*10); // Chance only once per visited tile.
         if(c._ruinDripTile===key)continue;c._ruinDripTile=key;
-        if(rng()<.35&&window.DevRandomRuinLichThemes?.createSkeletonPlasmTile?.(tx,tz,floor))debug.plasm++;
+        const drip=area===RUIN_AREA?window.DevRandomRuinLichThemes?.createSkeletonPlasmTile:(...args)=>window.MinePlanarEnvironment?.addTimedPlasm?.(area,...args,5);
+        if(rng()<.35&&drip?.(tx,tz,floor))debug.plasm++;
       }
     }
     c._ruinTrailRemaining=Math.max(0,remaining-distance); // Very long frames are deliberately capped, not caught up with a flood next frame.
@@ -401,7 +413,8 @@
     const tier = Math.max(0, Math.round(Number(options.tier) || 0)); // Existing humanoid difficulty tier.
     const weaponShapes = Array.isArray(options.weaponShapePool) && options.weaponShapePool.length ? options.weaponShapePool : DEFAULT_WEAPON_SHAPES; // Validated again by BanditCombat.
     const preview=speciesId==='harlyao-skeleton'&&options.zoneId==='map_dev_arena'&&options.previewRuinTheme; // Workshop's isolated arena is the only explicit theme override.
-    const candidate=preview|| (speciesId==='harlyao-skeleton'?options.extra?.lichMinionTheme:null)|| (speciesId==='harlyao-skeleton'&&options.zoneId===RUIN_AREA?(window.DevRandomRuin?.getRuntimeContext?.()?.theme||window.DevRandomRuinLichThemes?.activeTheme?.()):null);
+    const candidate=preview|| (speciesId==='harlyao-skeleton'?options.extra?.lichMinionTheme:null)|| (speciesId==='harlyao-skeleton'&&options.zoneId===RUIN_AREA?(window.DevRandomRuin?.getRuntimeContext?.()?.theme||window.DevRandomRuinLichThemes?.activeTheme?.()):null)
+      || (/-skeleton$/.test(speciesId)?options.ruinTheme:null); // Explicit planar theme for any skeleton body (planebent Town Mine floors use Mao'ao skeletons).
     const theme=['hronal','tothal','kanthic'].includes(candidate)?candidate:null;
     const wallCoffin=!!theme&&(options.extra?.wallCoffin!=null||!!preview&&options.previewRuinWallCoffin===true); // Includes index zero.
     let roster=options.roster||rollRoster(speciesId,name);

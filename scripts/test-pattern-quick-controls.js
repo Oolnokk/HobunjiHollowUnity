@@ -145,7 +145,7 @@ const extract = (name, next) => game.slice(game.indexOf('function ' + name + '('
 const toolGear = { tools: { axe: true }, toolPlating: { axe: { mode:'pattern', pattern:null, patternLibraryId:'saved-motif' } } };
 let gearSaves = 0, textureRefreshes = 0, worldSaves = 0;
 const toolPlating = key => toolGear.toolPlating[key];
-const bridge = vm.runInNewContext(extract('setToolVerdigrisPattern', 'toolReinforcementMetal') + extract('metalToolCacheKey', 'ensureMetalToolIconSource') + '\n({ setToolVerdigrisPattern, metalToolCacheKey })', {
+const bridge = vm.runInNewContext(game.slice(game.indexOf('function setToolVerdigrisPattern('), game.indexOf('      // Reforge rank bridge')) + extract('metalToolCacheKey', 'ensureMetalToolIconSource') + '\n({ setToolVerdigrisPattern, metalToolCacheKey })', {
   gearInventory: toolGear, saveGearInventory: () => gearSaves++, toolPlating,
 });
 window.setInterval = () => 1; // Disable hourly polling in the headless shop test.

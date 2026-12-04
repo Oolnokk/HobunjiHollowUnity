@@ -11,6 +11,13 @@
     perched:'assets/creaturesprites/skeeri_planebent_perched.png',
     wings:'assets/creaturesprites/skeeri_wings.png',
   }); // The existing authoring sprites serve every size; actor scale supplies the differences.
+  // Authored eye layers (same 800x494 canvas as the eyeless body poses): socket ink,
+  // iris and highlight. Planebent eyes take the genotype's glowing eye dye; natural
+  // (non-planebent) eyes keep their authored gray: they have no colored eyes.
+  const EYES = Object.freeze({
+    planebent:'assets/creaturesprites/skeeri_planebent_eye.png',
+    natural:'assets/creaturesprites/skeeri_eye.png',
+  });
   const SPECIES = Object.freeze({
     small: {key:'skeeri-small',label:'Small Skeeri',size:'small',width:.65,health:18,damage:5,speed:7.5},
     medium:{key:'skeeri-medium',label:'Skeeri',size:'medium',width:1.15,health:54,damage:13,speed:6.8},
@@ -45,9 +52,14 @@
   const clamp = (v,a,b) => Math.max(a,Math.min(b,Number(v)||0));
   const hash = str => {let h=2166136261;for(const ch of String(str))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;}; // Separate deterministic rolls do not perturb the generator RNG.
   const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z); // Flight/trigger distances are measured in world tiles.
-  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,loiters:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,wingPatternPixels:0,bakedPalettes:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
+  const snapshot = {mounts:0,hatchesOpened:0,spawned:0,dives:0,hits:0,bombRuns:0,bombsDropped:0,orbits:0,loiters:0,flightCollisions:0,interruptedFlights:0,failedSpawns:0,eyeMarkerPixels:0,furPatternPixels:0,wingPatternPixels:0,bakedPalettes:0,genotypeCacheHits:0,genotypeReleases:0,flockMounts:0,flockSpawned:0,flockDiveDeferrals:0,flockRecoveries:0,flockAlerts:0,prewarmRequests:0,prewarmReady:false,prewarmFailures:0,lastError:null}; // Readable on mobile without developer console.
   let deps = null; // Injected once by WildlifeSpawn.init: authoritative player, factory and hostile collection.
   let owner = null; // Exactly one disposable generated-ruin encounter session.
+  let mineFlock = null; // At most one planebent Town Mine flock session (floors 61..90); see mountFlock.
+  const genotypeCache = new Map(); // genotype key -> {refs, images, textures}: birds sharing a genotype share baked sprites/GPU maps.
+  const FLOCK_MAX_CONCURRENT_DIVES = 3; // A mine flock staggers its attacks instead of diving as one wall of birds.
+  const FLOCK_DIVE_GAP_S = .45; // Minimum spacing between two flock dive starts.
+  const FLOCK_RECOVERY_FAILURES = 8; // Consecutive blocked legs before a bird is re-seated at its adapter's safe recovery point.
   let rigAssets = null; // Resolved shared masks allow prewarmed live birds to mount before their first draw.
   let rigPromise = null; // Shared immutable sprite/JSON download across all three Skeeri sizes.
   let rawRigPromise = null; // Authored rig JSON alone: the shoulder curl needs no sprite decode or masks.
@@ -78,7 +90,28 @@
         && Math.abs((a-b+540)%360-180)<=30; // A slight 15–30° fur drift, not a 60° leap to an unrelated hue.
     }).map(item=>item.hue);
   }
+  // Non-planebent (natural) Skeeri: earthy cave coats from the ordinary dye catalog and
+  // plain dark eyes. No tradition hue band and no eye glow: they are not touched by a plane.
+  const NATURAL = 'natural';
+  const NATURAL_BODY_HUES = Object.freeze(['yellow_green','green','yellow','yellow_orange','orange']);
+  const NATURAL_BODY = Object.freeze(['#6f7350','#5d6a4c','#7a6a4a','#6b5a44','#585e4a']); // Fallback mossy/earth swatches.
+  const NATURAL_PATTERN = Object.freeze(['#3f3a2e','#4a4636','#3a4232','#51402f']);
+  const NATURAL_EYES = Object.freeze(['#1c1a17','#2e2419','#3b2e16','#14161a']);
+  const isNatural = palette => palette?.theme === NATURAL;
+  function naturalPalette(identity) {
+    const catalog=window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || window.ScratchbonesAccount?.getDyeCatalog?.() || [];
+    const available=new Map(catalog.filter(entry=>/^#[0-9a-f]{6}$/i.test(entry?.hex||'')).map(entry=>[entry.id,entry.hex]));
+    const pick=ids=>ids.filter(id=>available.has(id)).map(id=>({id,hex:available.get(id)}));
+    const bodies=pick([...BODY_VARIANTS.flatMap(v=>NATURAL_BODY_HUES.map(h=>'dye:CLOTH:'+v+'_'+h)),'dye:CLOTH:brown','dye:CLOTH:olive']);
+    const patterns=pick([...NATURAL_BODY_HUES.map(h=>'dye:CLOTH:dark_muted_'+h),'dye:CLOTH:brown','dye:CLOTH:charcoal']);
+    const eyes=pick(['dye:CLOTH:black','dye:CLOTH:charcoal','dye:CLOTH:brown']);
+    const slot=hash(String(identity)),p=hash(String(identity)+':fur-pattern'),e=hash(String(identity)+':eye');
+    const body=bodies.length?bodies[slot%bodies.length]:null,pattern=patterns.length?patterns[p%patterns.length]:null,eye=eyes.length?eyes[e%eyes.length]:null;
+    return {theme:NATURAL,body:body?.hex||NATURAL_BODY[slot%NATURAL_BODY.length],pattern:pattern?.hex||NATURAL_PATTERN[p%NATURAL_PATTERN.length],
+      eyes:eye?.hex||NATURAL_EYES[e%NATURAL_EYES.length],bodyDyeId:body?.id||null,patternDyeId:pattern?.id||null,eyeDyeId:eye?.id||null};
+  }
   function paletteFor(theme,identity) {
+    if(theme===NATURAL)return naturalPalette(identity);
     const family=traditionOf(theme),slot=hash(String(identity)); // Stable appearance independent of AI RNG and encounter order.
     const bodies=catalogPalette(family,BODY_VARIANTS,false); // No neutral dyes on the body: a white/gray multiply leaves the green base sprite uncolored so only the shaded markings looked tinted.
     const corePatterns=catalogPalette(family,BODY_VARIANTS,family==='kanthic');
@@ -199,15 +232,18 @@
     ctx.putImageData(frame,0,0);return canvas;
   }
   const EYE_GLOW_BLUR_PX=12,EYE_GLOW_ALPHA=.8; // Same halo as the live rig's additive glow overlay (see separateEyeMarker).
-  function paintEyeGlow(canvas,eyeHex) {
+  function paintEyeGlow(canvas,eyeHex,{natural=false}={}) {
     // Native (non-rig) Skeeri cards — farm pens, Nursery, perched companions,
-    // shoulder pets, portraits — composite the authored sprite, whose eye is
-    // still the #7F00FF marker. Recolor that marker with the bird's eye dye
-    // exactly as bakePose does, then add the rig's blurred halo inside the
-    // silhouette so the eye glows wherever the bird is shown.
+    // shoulder pets, portraits — composite the eyeless body sprite. Draw the
+    // authored eye layer (in #7F00FF marker form), recolor it with the bird's
+    // eye dye exactly as bakePose does, then (planebent only) add the rig's
+    // blurred halo inside the silhouette so the eye glows wherever it is shown.
     if(typeof document==='undefined'||!canvas?.getContext||!/^#[0-9a-f]{6}$/i.test(String(eyeHex||'')))return 0;
     const width=canvas.width,height=canvas.height,ctx=canvas.getContext('2d',{willReadFrequently:true});
     if(!ctx||!width||!height)return 0;
+    if(!eyeLayers){loadEyeLayers().catch(()=>{});throw new Error('Skeeri eye layers still loading');} // Compositor retries rather than caching an eyeless card.
+    ctx.drawImage(natural?eyeLayers.natural:eyeLayers.planebent,0,0,width,height); // Bodies are eyeless; the authored eye layer goes on last.
+    if(natural)return 1; // Natural Skeeri: authored gray eye, no dye and no halo.
     const frame=ctx.getImageData(0,0,width,height),px=frame.data,color=rgb(eyeHex);
     const core=Object.assign(document.createElement('canvas'),{width,height}),coreCtx=core.getContext('2d');
     const glow=coreCtx.createImageData(width,height);
@@ -266,6 +302,7 @@
   }
   function init(injected = {}) {
     if(owner)owner.dispose();
+    if(mineFlock)mineFlock.dispose();
     deps=injected; // Same factory and frame clock already used by Tzatzul; never attach a second RAF.
     return !!deps.makeCreatureEntity;
   }
@@ -277,6 +314,44 @@
       image.onerror=()=>reject(new Error('Skeeri sprite missing: '+url));
       image.src=url;
     });
+  }
+  // Converts an authored eye layer into the internal marker form the bake and native
+  // passes dye: socket ink stays ink, every iris/highlight shade L becomes the #7F00FF
+  // marker at the same shade, and stray coat-green fringe is dropped (the body is beneath).
+  function eyeMarkerLayer(source,{marker=true}={}) {
+    const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;
+    const canvas=Object.assign(document.createElement('canvas'),{width,height}),ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(source,0,0,width,height);
+    const frame=ctx.getImageData(0,0,width,height),px=frame.data;
+    let iris=0;
+    for(let i=0;i<px.length;i+=4){
+      if(!px[i+3])continue;
+      const r=px[i],g=px[i+1],b=px[i+2],L=Math.max(r,g,b);
+      if(g>r&&g>b){px[i+3]=0;continue;}
+      if(L<=48||!marker)continue; // Socket ink, or an undyed natural iris kept as authored.
+      px[i]=Math.round(127*L/255);px[i+1]=0;px[i+2]=L;px[i+3]=255;iris++; // Opaque inside the socket ring: no coat blend that would dodge the marker match.
+    }
+    ctx.putImageData(frame,0,0);
+    canvas.irisPixels=iris;
+    return canvas;
+  }
+  let eyeLayers=null,eyePromise=null;
+  function prepareEyeLayers(planebent,natural) {
+    eyeLayers={planebent:eyeMarkerLayer(planebent),natural:eyeMarkerLayer(natural,{marker:false})}; // Natural iris stays gray: the bake treats it as an undyed accent.
+    return eyeLayers;
+  }
+  function loadEyeLayers() {
+    if(eyeLayers)return Promise.resolve(eyeLayers);
+    if(!eyePromise)eyePromise=Promise.all([loadImage(EYES.planebent),loadImage(EYES.natural)])
+      .then(([planebent,natural])=>prepareEyeLayers(planebent,natural))
+      .catch(error=>{eyePromise=null;throw error;});
+    return eyePromise;
+  }
+  function withEyes(image,layer) {
+    const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
+    const canvas=Object.assign(document.createElement('canvas'),{width,height}),ctx=canvas.getContext('2d');
+    ctx.drawImage(image,0,0,width,height);ctx.drawImage(layer,0,0,width,height);
+    return canvas;
   }
   function loadRawRig() {
     if(!rawRigPromise)rawRigPromise=fetch(RIG_URL)
@@ -291,20 +366,26 @@
     if(!rigPromise)rigPromise=Promise.all([
       loadRawRig(),
       ...Object.values(SPRITES).map(loadImage),
-    ]).then(async ([raw,flying,perched,wings])=>{
-      const flight=separateEyeMarker(flying); // Expensive native-resolution masks are still built once, never in the render loop.
+      loadEyeLayers(),
+    ]).then(async ([raw,flying,perched,wings,eyes])=>{
+      const flight=separateEyeMarker(withEyes(flying,eyes.planebent)); // Expensive native-resolution masks are still built once, never in the render loop.
       await window.PixelWorkYield?.maybeYield?.(); // Keep ruin entry responsive between individual full-size PNG passes.
-      const rest=separateEyeMarker(perched);
+      const rest=separateEyeMarker(withEyes(perched,eyes.planebent));
+      await window.PixelWorkYield?.maybeYield?.();
+      const naturalFlight=separateEyeMarker(withEyes(flying,eyes.natural)); // Natural Skeeri: same body, plain eye.
+      await window.PixelWorkYield?.maybeYield?.();
+      const naturalRest=separateEyeMarker(withEyes(perched,eyes.natural));
       await window.PixelWorkYield?.maybeYield?.();
       const wing=separateEyeMarker(wings,false); // The same two authored pigments occur on the skinned wings.
       await window.PixelWorkYield?.maybeYield?.();
       snapshot.eyeMarkerPixels=flight.marked+rest.marked;
       snapshot.furPatternPixels=flight.patternPixels+rest.patternPixels;
       snapshot.wingPatternPixels=wing.patternPixels;
-      if(!flight.marked||!rest.marked)window.__farmLog?.('[skeeri] planebent eye marker absent from a pose ('+EYE_MARKER+')','warn');
+      if(!flight.marked||!rest.marked)window.__farmLog?.('[skeeri] eye layer produced no iris pixels ('+EYE_MARKER+')','warn');
       return rigAssets={rig:window.FlyingAnimalRig.normalize({...raw,
         flying:'creaturesprites/skeeri_planebent_flying.png',perched:'creaturesprites/skeeri_planebent_perched.png'}),
-        poses:{flying:retainedPose(flight),perched:retainedPose(rest),wings:retainedPose(wing)}};
+        poses:{flying:retainedPose(flight),perched:retainedPose(rest),wings:retainedPose(wing)},
+        naturalPoses:{flying:retainedPose(naturalFlight),perched:retainedPose(naturalRest),wings:retainedPose(wing)}};
     }).catch(error=>{rigPromise=null;rigAssets=null;snapshot.lastError=String(error);throw error;});
     return rigPromise;
   }
@@ -318,19 +399,50 @@
     });
     return pending; // Entry calls this without awaiting; spawning continues only when createRig's same promise resolves.
   }
-  function buildRig(actor,{rig,poses}) {
+  function buildRig(actor,{rig,poses:planebentPoses,naturalPoses}) {
     let palette=actor?.skeeriPalette;
     if(!palette||!['body','pattern','eyes'].every(key=>/^#[0-9a-f]{6}$/i.test(palette[key]||'')))
       palette=paletteFor('hronal','preview'); // A malformed or absent appearance never produces a NaN pixel.
-    // Bake the three RGBA textures once per rig mount. The base card owns the entire
-    // opaque silhouette; no fur/detail overlay ordering or per-frame pixel work.
-    const lookup=paletteLookup(palette); // Reused for all three poses of this bird.
-    const images={flying:bakePose(poses.flying,palette,lookup),perched:bakePose(poses.perched,palette,lookup),
-      wings:bakePose(poses.wings,palette,lookup),glowFlying:poses.flying.glow,glowPerched:poses.perched.glow};
+    // Bake the three RGBA textures once per GENOTYPE (body+pattern+eyes), not per bird:
+    // every bird sharing a genotype reuses the same baked canvases and GPU textures,
+    // reference-counted and released when the last rig using them is disposed.
+    const poses=isNatural(palette)&&naturalPoses?naturalPoses:planebentPoses; // Eye layer follows the genotype.
+    const entry=acquireGenotype(palette,poses);
+    let released=false;
+    const glow=!isNatural(palette); // Natural Skeeri eyes are ordinary dark eyes: no additive planebent glow.
+    const images={...entry.images,glowFlying:glow?poses.flying.glow:null,glowPerched:glow?poses.perched.glow:null,
+      sharedTextures:entry.textures,onDispose:()=>{if(released)return;released=true;releaseGenotype(entry);}};
     const instance=window.FlyingAnimalRig.create(rig,images);
     instance.restoreTint=()=>instance.setPalette?.('#ffffff',palette.eyes)||false; // Baked body/markings only need a neutral material after hit flashes.
-    instance.restoreTint();snapshot.bakedPalettes++;
+    instance.restoreTint();
     return instance;
+  }
+  function genotypeKey(palette) {return [palette.body,palette.pattern,palette.eyes].join('|').toLowerCase()+(isNatural(palette)?'|natural':'');}
+  function acquireGenotype(palette,poses) {
+    const key=genotypeKey(palette);
+    let entry=genotypeCache.get(key);
+    if(!entry){
+      const lookup=paletteLookup(palette); // Reused for all three poses of this genotype.
+      entry={key,refs:0,images:{flying:bakePose(poses.flying,palette,lookup),perched:bakePose(poses.perched,palette,lookup),
+        wings:bakePose(poses.wings,palette,lookup)},textures:null};
+      genotypeCache.set(key,entry);snapshot.bakedPalettes++;
+    }else snapshot.genotypeCacheHits++;
+    const png=window.HobunjiSpritePngSurface,THREE=window.THREE;
+    if(!entry.textures&&THREE&&png?.makeCanvasTexture){
+      entry.textures={};
+      for(const pose of ['flying','perched','wings'])entry.textures[pose]=png.makeCanvasTexture(THREE,entry.images[pose],'flying-animal-'+pose); // One upload per genotype+pose.
+    }
+    entry.refs++;
+    return entry;
+  }
+  function releaseGenotype(entry) {
+    entry.refs=Math.max(0,entry.refs-1);
+    if(entry.refs>0||genotypeCache.get(entry.key)!==entry)return;
+    for(const texture of Object.values(entry.textures||{}))texture?.dispose?.();
+    genotypeCache.delete(entry.key);snapshot.genotypeReleases++;
+  }
+  function genotypeCacheSnapshot() {
+    return [...genotypeCache.values()].map(entry=>({key:entry.key,refs:entry.refs,textures:!!entry.textures}));
   }
   async function createRig(actor=null) {return buildRig(actor,await loadRig());}
   function createReadyRig(actor=null) {return rigAssets?buildRig(actor,rigAssets):null;} // No new mask processing or network work on the render path.
@@ -339,7 +451,7 @@
     return p?{x:p.x/unit,z:p.y/unit}:null;
   }
   function isActive(session) {
-    return owner===session && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
+    return (owner===session||mineFlock===session) && !session.disposed && deps?.getCurrentArea?.()===session.mapId;
   }
   function flightHeight(actor,session) {
     const fallingY=actor._knockbackLedgeFall?.visualSurfaceY; // Eye light and diagnostic position follow the actual fall, not its future landing.
@@ -357,17 +469,19 @@
     const unit=Number(deps?.TILE)||64;
     return {x:location.x*unit,y:location.z*unit,worldY:location.y};
   }
-  function lineClear(a,b,spec){
-    const clear=window.WorldCollision ? (...args)=>window.WorldCollision.flightClear('map_i_dev_random_ruin',...args) : window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
+  function lineClear(session,a,b,spec){
+    const clear=typeof session?.flightClear==='function' ? session.flightClear // A mine flock's cave adapter: rock walls, floor and local roof.
+      : window.WorldCollision ? (...args)=>window.WorldCollision.flightClear(session?.mapId||MAP_ID,...args) : window.DevRandomRuin?.flightClear; // Missing/unready voxel collision must not authorize a Skeeri wall-crossing flight.
     const half=Math.max(.18,(spec?.width||.65)*.29),height=Math.max(.25,half*.8); // Match the swoop's body-sized hit volume, with branch Y at the feet.
     return typeof clear==='function'&&clear(a.x,a.y+height,a.z,b.x,b.y+height,b.z,half,height)===true;
   }
   function flightTo(session,state,to,phase,speed) {
     const actor=state.actor,start=actorLocation(actor,session);
-    if(!lineClear(start,to,state.spec)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
-      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(start,state.attackFrom,state.spec))to=state.attackFrom;
+    if(!lineClear(session,start,to,state.spec)){ // Never fly through stone: attacks wait for a clear line; a retreat backtracks along the line the bird came by.
+      if((phase==='return'||phase==='retreat')&&state.attackFrom&&lineClear(session,start,state.attackFrom,state.spec))to=state.attackFrom;
       else return false;
     }
+    if(phase==='dive'&&session.diveGate&&!session.diveGate(state))return false; // Flock attacks are staggered: few simultaneous divers, short gaps between starts.
     if(phase==='dive'||phase==='approach')state.attackFrom={x:start.x,y:start.y,z:start.z};
     const leg=window.FlyingAnimalFlight?.start(actor,state.id+':flight:'+state.serial++,point(session,start),point(session,to),{
       unit:Number(deps?.TILE)||64,speed:Math.max(1,speed),minDuration:.36,
@@ -411,7 +525,7 @@
     const actor=state.actor,old=actorLocation(actor,session);
     const flight=window.FlyingAnimalFlight,t=flight.progress(leg,dt); // Predict the committed position before the ruin's live collision gate.
     const next={x:leg.from.x+(leg.to.x-leg.from.x)*t,y:leg.from.y+(leg.to.y-leg.from.y)*t,z:leg.from.z+(leg.to.z-leg.from.z)*t}; // Short actual segment, including any gate that closed after takeoff.
-    if(!lineClear(old,next,state.spec)){
+    if(!lineClear(session,old,next,state.spec)){
       const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
       if(perch)window.PerchSupport.attach(actor,perch);
       state.segment=null;state.phase='orbit';state.orbitRetryS=.65;
@@ -445,7 +559,7 @@
     actor.groundShadow?.parent?.remove?.(actor.groundShadow);
     actor.avatarRef?.dispose?.();
   }
-  function newActor(session,size,x,z,y,tier,index,spawnSlot=0) {
+  function newActor(session,size,x,z,y,tier,index,spawnSlot=0,palette=null) {
     const spec=SPECIES[size],unit=Number(deps?.TILE)||64; // Shared creature factory creates the native targetable combat avatar.
     const actor=deps?.makeCreatureEntity?.(spec.key,x*unit,z*unit,{
       homeX:x*unit,homeY:z*unit,state:'idle',streamVisuals:true,
@@ -455,7 +569,7 @@
     actor.areaId=session.mapId;
     actor.senseRangeTiles=Math.max(30,session.shaftRadius*2.5); // Sense mode reveals ruin Skeeri (the bomber roosts high in the dark) across the whole shaft.
     actor.isRuinSkeeri=true; // Ground-AI arbitration can distinguish this intentional aerial movement.
-    actor.skeeriPalette=session.palette; // Sizes remain distinct species; body, fur markings and eyes share the immutable dungeon palette.
+    actor.skeeriPalette=palette||session.palette; // Sizes remain distinct species; body, fur markings and eyes share the immutable dungeon palette.
     actor.skeeriFlightPose=size==='large'?'perched':'flap'; // Hatch exits are airborne hover points, not solid perches.
     const perch=window.PerchSupport?.point?.('skeeri:'+session.seed+':'+index,x*unit,z*unit,y);
     if(!perch || !window.PerchSupport.attach(actor,perch)){
@@ -647,7 +761,8 @@
         const point=orbit.waypoint({x:here.x,y:here.z},{x:player.x,y:player.z},
           {unit:1,minRadius:2.8,maxRadius:4.8,direction:side,stepRad}); // One short tangent chord about the moving foe.
         if(!point)continue;
-        const to={x:point.x,z:point.y,y:Math.max(here.y,playerY+1.7)}; // Stay airborne, above the target's melee reach.
+        let to={x:point.x,z:point.y,y:Math.max(here.y,playerY+1.7)}; // Stay airborne, above the target's melee reach.
+        if(session.clampFlightY)to={...to,y:session.clampFlightY(to.x,to.z,to.y)}; // Low mine roofs cap the orbit height.
         if(!flightTo(session,state,to,'orbit',state.spec.speed))continue; // Authoritative ruin voxel check rejects walls and ceilings.
         state.orbitDirection=side;state.orbitRetryS=0;state.orbitLegs++;snapshot.orbits++;
         return true;
@@ -666,8 +781,9 @@
   // evasion instead of hovering in place: chords around an engaged player,
   // or a slow glide around the hatch when nobody is in reach.
   const DIVE_RANGE = 9; // Same engagement radius the old rest-and-dive cycle used.
-  function diverEngaged(state,player,playerY) {
-    return !!player && deps?.player?.health>0 && Math.abs(playerY-state.home.y)<3.5 && distance(player,state.home)<=DIVE_RANGE;
+  const diveRange = session => session?.diveRange || DIVE_RANGE; // Mine flocks widen it while alerted (alertFlock).
+  function diverEngaged(state,player,playerY,session=null) {
+    return !!player && deps?.player?.health>0 && Math.abs(playerY-state.home.y)<3.5 && distance(player,state.home)<=diveRange(session);
   }
   function circleHatch(session,state) {
     const orbit=window.FlyingCombatOrbit,here=actorLocation(state.actor,session),home=state.home;
@@ -684,7 +800,7 @@
     return false;
   }
   function diverLeg(session,state,player,playerY) {
-    if(diverEngaged(state,player,playerY) && startCombatOrbit(session,state,player,playerY))return true; // Evade around the player between dives.
+    if(diverEngaged(state,player,playerY,session) && startCombatOrbit(session,state,player,playerY))return true; // Evade around the player between dives.
     if(circleHatch(session,state))return true;
     return returnOrOrbit(session,state,player,playerY,'retreat'); // Fully boxed in: backtrack, else the bounded hover retry.
   }
@@ -695,8 +811,8 @@
       if(state.phase==='dive'){
         state.cooldown=2.6+(hash(state.id+snapshot.dives)%5)*.35; // The old hover rest, spent circling instead.
         state.orbitLegs=0;
-      }else if(state.cooldown===0 && diverEngaged(state,player,playerY)
-        && distance(player,actorLocation(state.actor,session))<DIVE_RANGE
+      }else if(state.cooldown===0 && diverEngaged(state,player,playerY,session)
+        && distance(player,actorLocation(state.actor,session))<diveRange(session)
         && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){
         snapshot.dives++;return; // Each evasive leg can end in the ordinary swept-body attack.
       }
@@ -705,12 +821,15 @@
     }
     if(state.phase==='orbit'){ // Bounded hover retry after every route was blocked.
       state.orbitRetryS=Math.max(0,(state.orbitRetryS||0)-dt);
-      if(state.orbitRetryS===0)diverLeg(session,state,player,playerY);
+      if(state.orbitRetryS>0)return;
+      if(state.cooldown===0 && diverEngaged(state,player,playerY,session) // A boxed-in hover can still strike when the line to the player is clear.
+        && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){snapshot.dives++;return;}
+      diverLeg(session,state,player,playerY);
       return;
     }
     if(state.phase!=='rest')return;
     // Fresh from the hatch: hold the exit only until the first leg can start.
-    if(state.cooldown===0 && diverEngaged(state,player,playerY)
+    if(state.cooldown===0 && diverEngaged(state,player,playerY,session)
       && flightTo(session,state,{x:player.x,z:player.z,y:playerY+.48},'dive',state.spec.speed)){snapshot.dives++;return;}
     diverLeg(session,state,player,playerY);
   }
@@ -754,28 +873,157 @@
     if(overheadBlocked(to.x,to.z,playerY,to.y+.5)||overheadBlocked(player.x,player.z,playerY,session.nest.y)){state.cooldown=1.5;return;} // Roofed over by a balcony: hold at the nest and retry shortly. // A fast attack pass descends to player height, then immediately retreats to the inaccessible balcony.
     if(!flightTo(session,state,to,'approach',state.spec.speed))state.cooldown=1.2; // Walls in the way: hold at the nest.
   }
+  // ── Planebent Town Mine flocks (floors 61..90) ─────────────────────────
+  // Same session/flight engine as the ruin encounter, but the collision
+  // authority is a cave adapter (js/mine-skeeri-flock.js: carved floor, local
+  // roof, rock walls, safe recovery, corpse landing) instead of the ruin voxel
+  // grid. Small Skeeri only; exactly three genotypes per floor, one per bird.
+  function flockPalettes(theme,seed,count=3) {
+    const family=theme===NATURAL?NATURAL:traditionOf(theme),out=[],seen=new Set();
+    for(let i=0;out.length<count&&i<count*12;i++){
+      const palette=Object.freeze(paletteFor(family,String(seed)+':mine-genotype:'+i));
+      const id=genotypeKey(palette);
+      if(seen.has(id))continue;
+      seen.add(id);out.push(palette);
+    }
+    for(let i=0;out.length&&out.length<count;i++)out.push(out[i]); // A tiny dye catalog may not offer three distinct coats.
+    return out;
+  }
+  function mountFlock(options={}) {
+    if(mineFlock)mineFlock.dispose();
+    const {mapId,birds,adapter}=options;
+    if(!deps?.makeCreatureEntity||!mapId||!Array.isArray(birds)||!birds.length||typeof adapter?.flightClear!=='function'||!window.PerchSupport)return null;
+    const theme=options.theme===NATURAL?NATURAL:traditionOf(options.theme),seed=Number(options.seed)>>>0;
+    const palettes=Array.isArray(options.palettes)&&options.palettes.length?options.palettes:flockPalettes(theme,seed,3);
+    const first=birds[0];
+    const session={kind:'mine-flock',mapId,scene:options.scene||null,seed,theme,adapter,
+      getPlayerY:typeof options.getPlayerY==='function'?options.getPlayerY:(()=>{const p=currentPlayer();return p?adapter.groundY(p.x,p.z)||0:0;}),
+      hatches:[],actors:new Set(),roots:[],materials:new Set(),disposed:false,
+      shaftRadius:12,nest:{x:first.x,z:first.z,y:first.y},palette:palettes[0],palettes,
+      plan:birds.map(bird=>({...bird})),tier:Math.max(0,Number(options.tier)||0),spawned:false,spawnedCount:0,
+      onSpawned:typeof options.onSpawned==='function'?options.onSpawned:null,clock:0,lastDiveAt:-Infinity,
+      onTick:typeof options.onTick==='function'?options.onTick:null,diveRange:Number(options.diveRange)||9,baseDiveRange:Number(options.diveRange)||9,alertS:0,
+      flightClear:(...args)=>adapter.flightClear(...args)===true,
+      clampFlightY:typeof adapter.clampFlightY==='function'?adapter.clampFlightY:null};
+    session.diveGate=state=>{
+      let diving=0;
+      for(const other of session.actors)if(other!==state&&!other.dead&&other.phase==='dive'&&other.segment)diving++;
+      if(diving>=FLOCK_MAX_CONCURRENT_DIVES||session.clock-session.lastDiveAt<FLOCK_DIVE_GAP_S){snapshot.flockDiveDeferrals++;return false;}
+      session.lastDiveAt=session.clock;return true;
+    };
+    session.dispose=()=>{
+      if(session.disposed)return;session.disposed=true;
+      for(const state of session.actors){
+        window.TzatzulLiveVisuals?.release?.(state.actor,'mine floor removed');
+        window.PerchSupport?.forget?.(state.actor);
+        state.actor.onBranch=null;state.actor.branchSurfaceY=0;
+        deps?.hostileObjects?.delete?.(state.actor);
+        state.actor.avatarRef?.group?.parent?.remove?.(state.actor.avatarRef.group);
+        state.actor.groundShadow?.parent?.remove?.(state.actor.groundShadow);
+        state.actor.avatarRef?.dispose?.();
+      }
+      session.actors.clear();
+      if(mineFlock===session)mineFlock=null;
+    };
+    mineFlock=session;snapshot.flockMounts++;
+    return session;
+  }
+  function spawnFlock(session) {
+    session.spawned=true; // Created only once the floor is the ACTIVE area, so actors land in this floor's grid.
+    for(const bird of session.plan){
+      const palette=session.palettes[(Number(bird.genotype)||0)%session.palettes.length];
+      const state=newActor(session,'small',bird.x,bird.z,bird.y,session.tier,'f'+bird.slot,bird.slot,palette);
+      if(!state)continue;
+      state.genotype=Number(bird.genotype)||0;state.region=bird.region;state.slotIndex=bird.slot;
+      state.cooldown=1.2+(bird.slot%7)*.55+(bird.region||0)*.3; // Staggered first attacks across the flock.
+      session.spawnedCount++;snapshot.flockSpawned++;
+    }
+    try{session.onSpawned?.(session.spawnedCount,session.plan.length);}catch(error){snapshot.lastError=String(error);}
+  }
+  function recoverStuck(session,state) {
+    const here=actorLocation(state.actor,session),spot=session.adapter.safeRecovery?.(here.x,here.z);
+    state.blockedLegs=0;
+    if(!spot)return false;
+    const unit=Number(deps?.TILE)||64,perch=window.PerchSupport?.point?.(state.id+':recover:'+state.serial++,spot.x*unit,spot.z*unit,spot.y);
+    if(!perch||!window.PerchSupport.attach(state.actor,perch))return false;
+    state.actor.x=spot.x*unit;state.actor.y=spot.z*unit;
+    state.home={x:spot.x,z:spot.z,y:spot.y};state.segment=null;state.phase='rest';state.cooldown=1.5;
+    snapshot.flockRecoveries++;return true;
+  }
+  function updateFlock(session,dt) {
+    const step=clamp(dt,0,.1),player=currentPlayer(),playerY=Number(session.getPlayerY?.())||0;
+    session.clock+=step;
+    if(!session.spawned)spawnFlock(session);
+    if(session.alertS>0){session.alertS=Math.max(0,session.alertS-step);if(!session.alertS)session.diveRange=session.baseDiveRange;}
+    try{session.onTick?.(step);}catch(error){snapshot.lastError=String(error);}
+    for(const state of session.actors){
+      if(!alive(session,state))continue;
+      const actor=state.actor;
+      if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
+        if(state.segment||state.phase!=='orbit'){
+          state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriDivePitchRad=0;snapshot.interruptedFlights++;
+        }
+        continue;
+      }
+      const wasOrbitRetry=state.phase==='orbit'&&!state.segment&&(state.orbitRetryS||0)<=step;
+      updateDiver(session,state,step,player,playerY);
+      if(wasOrbitRetry)state.blockedLegs=state.phase==='orbit'&&!state.segment?(state.blockedLegs||0)+1:0;
+      if((state.blockedLegs||0)>=FLOCK_RECOVERY_FAILURES)recoverStuck(session,state); // Never wedged in a passage bend forever.
+    }
+  }
+  // Den-like defence: stealing a baby from the floor's nest rouses every bird of the brood's floor.
+  function alertFlock(mapId,seconds=25) {
+    const session=mineFlock;
+    if(!session||session.disposed||(mapId&&session.mapId!==mapId))return 0;
+    session.alertS=Math.max(session.alertS,seconds);session.diveRange=Math.max(session.baseDiveRange,22);
+    let roused=0;
+    for(const state of session.actors){
+      if(state.dead)continue;
+      state.cooldown=Math.min(Number(state.cooldown)||0,.3+(state.slotIndex||0)%6*.35);roused++; // Flying or resting, every bird is ready to dive again soon.
+    }
+    snapshot.flockAlerts++;
+    return roused;
+  }
+  function flockSnapshot(session) {
+    const genotypes=[0,0,0];
+    for(const state of session.actors)if(!state.dead)genotypes[state.genotype%3]++;
+    return {mapId:session.mapId,theme:session.theme,alertS:+session.alertS.toFixed(2),diveRange:session.diveRange,planned:session.plan.length,spawned:session.spawnedCount,
+      alive:[...session.actors].filter(state=>!state.dead).length,genotypes,palettes:session.palettes.map(genotypeKey),
+      diving:[...session.actors].filter(state=>state.phase==='dive'&&state.segment).length};
+  }
+  // Downed/killed Skeeri land on a real surface: the mine flock's carved floor, else the ruin's deck/pit logic.
+  function flightLandingY(x,z,fromY) {
+    const session=mineFlock;
+    if(session&&!session.disposed&&deps?.getCurrentArea?.()===session.mapId){
+      const y=session.adapter.landingY?.(x,z,fromY);
+      return Number.isFinite(y)?y:null;
+    }
+    return window.DevRandomRuin?.flightLandingY?.(x,z,fromY)??null;
+  }
   // Above a genuine void there is no landing deck. A normal hit still shoves
   // the bird, but may not eject it to the flattened ground projection.
   function knockbackOverVoid(actor,fromX,fromY,speedPxS){
-    const session=owner;if(!session||!isActive(session)||actor.prone)return false;
-    let state=null;for(const item of session.actors)if(item.actor===actor){state=item;break;}
-    if(!state)return false;
+    let session=null,state=null;
+    for(const candidate of liveSessions())for(const item of candidate.actors)if(item.actor===actor){session=candidate;state=item;break;}
+    if(!session||!state||!isActive(session)||actor.prone)return false;
     const start=actorLocation(actor,session),unit=Number(deps?.TILE)||64;
     const angle=Math.atan2(actor.y-fromY,actor.x-fromX),distance=Math.max(0,speedPxS)*.18/unit;
     const dx=Math.cos(angle)*distance,dz=Math.sin(angle)*distance; // Compute the shove vector once per hit.
     let lo=0,hi=1; // Binary clip only on the rare blocked shove, never on the frame loop.
     const destination=t=>({x:start.x+dx*t,y:start.y,z:start.z+dz*t});
-    if(lineClear(start,destination(1),state.spec))lo=1;
-    else for(let i=0;i<8;i++){const mid=(lo+hi)*.5;if(lineClear(start,destination(mid),state.spec))lo=mid;else hi=mid;}
+    if(lineClear(session,start,destination(1),state.spec))lo=1;
+    else for(let i=0;i<8;i++){const mid=(lo+hi)*.5;if(lineClear(session,start,destination(mid),state.spec))lo=mid;else hi=mid;}
     const to=destination(lo),perch=window.PerchSupport?.point?.(state.id+':shove:'+state.serial++,to.x*unit,to.z*unit,to.y);
     if(perch)window.PerchSupport.attach(actor,perch);
     state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;
     snapshot.interruptedFlights++;return true;
   }
+  function liveSessions() {return [owner,mineFlock].filter(Boolean);}
   function update(dt=0) {
+    if(window.DevInspectTools?.enemiesFrozen?.())return; // Developer "Enemies off" holds hatches, flights and bomb runs.
+    if(mineFlock&&isActive(mineFlock))updateFlock(mineFlock,dt);
     const session=owner;
     if(!session||!isActive(session))return;
-    if(window.DevInspectTools?.enemiesFrozen?.())return; // Developer "Enemies off" holds hatches, flights and bomb runs.
     if(!session.bombersSpawned)spawnBombers(session);
     const step=clamp(dt,0,.1),player=currentPlayer(),playerY=Number(session.getPlayerY?.())||0;
     for(const hatch of session.hatches)updateHatch(session,hatch,step,player,playerY);
@@ -797,11 +1045,12 @@
   // even when the body itself is lost in the dark. Records are reused per actor (read at the 60 Hz compositor pass).
   const eyeLightRecords=new WeakMap();
   function eyeLights() {
-    const session=owner;
-    if(!session||session.disposed||!isActive(session))return EMPTY_LIGHTS;
+    const sessions=liveSessions().filter(session=>!session.disposed&&isActive(session));
+    if(!sessions.length)return EMPTY_LIGHTS;
     const unit=Number(deps?.TILE)||64,out=[];
-    for(const state of session.actors){
+    for(const session of sessions)for(const state of session.actors){
       const a=state.actor;
+      if(isNatural(a?.skeeriPalette))continue; // Only planebent eyes glow through the dark.
       if(!a||!(Number(a.health)>0)||a.state==='corpse')continue;
       let rec=eyeLightRecords.get(a);
       if(!rec){
@@ -820,10 +1069,12 @@
   function debugSnapshot() {
     return {...snapshot,active:!!owner,theme:owner?.theme||null,palette:owner?.palette||null,hatches:owner?.hatches.map(h=>({
       id:h.id,size:h.size,trigger:h.trigger,opened:h.opened,spawned:h.spawned}))||[],
+    flock:mineFlock?flockSnapshot(mineFlock):null,genotypeCache:genotypeCacheSnapshot(),
     actors:[...(owner?.actors||[])].map(s=>({id:s.id,size:s.size,phase:s.phase,
       health:s.actor.health,y:Number(s.actor.branchSurfaceY)||0,pose:s.actor.skeeriFlightPose,cooldown:s.cooldown,palette:s.actor.skeeriPalette,
       facingRad:s.actor.facing,divePitchRad:s.actor.skeeriDivePitchRad,flightHeadingRad:s.segment?Math.atan2(s.segment.to.z-s.segment.from.z,s.segment.to.x-s.segment.from.x):null}))};
   }
-  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,loadPerchSpline,register,init,prewarm,createRig,createReadyRig,mount,update,
-    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,get active(){return owner;}});
+  window.SkeeriRuins=Object.freeze({SPECIES,SPRITES,BODY_GROUPS,paletteFor,dungeonPalette,separateEyeMarker,paintEyeGlow,EYES,loadEyeLayers,prepareEyeLayers,loadPerchSpline,register,init,prewarm,createRig,createReadyRig,mount,update,
+    activateCompartment,signalMechanism,eyeLights,debugSnapshot,bakePose,knockbackOverVoid,mountFlock,flockPalettes,alertFlock,NATURAL,isNatural,flightLandingY,genotypeKey,genotypeCacheSnapshot,
+    get active(){return owner;},get flock(){return mineFlock;}});
 })();

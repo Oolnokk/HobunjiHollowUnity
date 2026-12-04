@@ -58,6 +58,7 @@
       extinguishTile:(t,owner)=>window.PersistentGroundFire?.extinguishTile?.(t),
       clearPlasmTile:t=>{
         if(t.area==='map_i_dev_random_ruin')window.DevRandomRuinLichThemes?.clearPlasmTile?.(t);
+        else if(window.UndergroundEnvironment?.isPlanarMine?.(t.area))window.MinePlanarEnvironment?.clearPlasmTile?.(t); // Kanthium floors share holy-water cleansing.
         window.HarlyaoLichCombat?.clearPlasmTile?.(t); // Also clears the independent fallback if the ruin composer was unavailable.
       },
       fillReceptacle:(receiver,liquid,units,owner)=>visibleInScene(receiver.root)&&receiver.available?.()!==false?receiver.accept(liquid,units,owner):0,

@@ -84,20 +84,25 @@ vm.runInNewContext(read('docs/js/skeeri-ruins.js'), { window: ruinsWindow, docum
 const ruins = ruinsWindow.SkeeriRuins;
 assert.equal(typeof ruins.paintEyeGlow, 'function', 'SkeeriRuins exposes the native eye pass');
 
+const canvasFrom = png => { const c = Object.assign(new Canvas(), { width: png.width, height: png.height }); c.pixels.set(png.pixels); return c; };
 const sprite = readRgbaPng(ruins.SPRITES.perched);
-const card = Object.assign(new Canvas(), { width: sprite.width, height: sprite.height });
-card.pixels.set(sprite.pixels);
+assert.throws(() => ruins.paintEyeGlow(canvasFrom(sprite), '#00ffff'), /loading/, 'no eyeless card is cached while the eye layers load');
+const layers = ruins.prepareEyeLayers(canvasFrom(readRgbaPng(ruins.EYES.planebent)), canvasFrom(readRgbaPng(ruins.EYES.natural)));
+assert(layers.planebent.irisPixels > 1000, 'planebent eye layer carries a dyeable iris');
+assert.equal(layers.natural.irisPixels, 0, 'natural eye layer stays authored gray (no dye marker)');
+// Reference: eyeless body with the marker-form eye layer on top (what the card holds before dyeing).
+const reference = canvasFrom(sprite); reference.getContext().drawImage(layers.planebent);
+const card = canvasFrom(sprite);
 const eyeHex = '#00ffff', eye = [0, 255, 255];
 const marked = ruins.paintEyeGlow(card, eyeHex);
-assert(marked > 1500 && marked < 2500, 'every authored eye-marker pixel is recolored (' + marked + ')');
+assert(marked > 1000 && marked < 2500, 'every authored eye-layer iris pixel is dyed (' + marked + ')');
 let purple = 0, dyed = 0, alphaChanged = 0, outsideBird = 0;
 for (let i = 0; i < card.pixels.length; i += 4) {
-  const [r, g, b, a] = sprite.pixels.subarray(i, i + 4), out = card.pixels.subarray(i, i + 4);
+  const [r, g, b, a] = reference.pixels.subarray(i, i + 4), out = card.pixels.subarray(i, i + 4);
   if (out[3] !== a) alphaChanged++;
   if (!a) { if (out[3]) outsideBird++; continue; }
   const k = b > r && b > g && g <= 12 && Math.abs(r - 127 * Math.max(r, g, b) / 255) <= 10 ? Math.max(r, g, b) / 255 : 0; // Same #7F00FF marker rule as the runtime.
   if (k) {
-    // Core dyed exactly like bakePose (eye * shade), then brightened by the additive halo.
     for (let c = 0; c < 3; c++) assert(out[c] >= Math.round(eye[c] * k), 'eye core is at least its shaded dye');
     assert(out[0] < 40, 'cyan eye has no leftover purple/red channel');
     dyed++;
@@ -109,6 +114,12 @@ assert.equal(purple, 0, 'no #7F00FF marker purple survives on a native card');
 assert.equal(alphaChanged, 0, 'glow never changes the silhouette or opacity');
 assert.equal(outsideBird, 0, 'halo is clipped to the bird, not a translucent bubble');
 assert.equal(ruins.paintEyeGlow(card, 'not-a-color'), 0, 'malformed eye color leaves the card untouched');
+// Natural birds: the authored gray eye, undyed and unglowing.
+const plain = canvasFrom(sprite); ruins.paintEyeGlow(plain, '#402010', { natural: true });
+const plainRef = canvasFrom(sprite); plainRef.getContext().drawImage(layers.natural);
+assert.deepEqual(Array.from(plain.pixels), Array.from(plainRef.pixels), 'natural card = body + authored eye, no dye or halo');
+let gray = 0; for (let i = 0; i < plain.pixels.length; i += 4) { const [r, g, b, a] = plain.pixels.subarray(i, i + 4); if (a && r === g && g === b && r > 120) gray++; }
+assert(gray > 1000, 'natural eye iris stays gray (' + gray + ')');
 
 // 2) Registration installs the compositor hooks, keyed on the bird's eye dye.
 const W = {
@@ -123,6 +134,8 @@ const spec = W.CreatureGeneticsRender.SPECIES.skeeri;
 assert.equal(typeof spec.finishComposite, 'function');
 spec.finishComposite({}, { base: { color: '#592424' }, skeeriEyes: '#ff6666' }, 'idle');
 assert.deepEqual(W.painted, ['#ff6666'], 'native card uses the saved Skeeri eye dye');
+assert.notEqual(spec.signatureExtra({ skeeriEyes: '#ff6666' }), spec.signatureExtra({ skeeriEyes: '#ff6666', skeeriTradition: 'natural' }), 'natural and planebent eyes never share a cached card');
+assert.equal(spec.signatureExtra({ skeeriEyes: '#ff6666', skeeriTradition: 'natural' }), spec.signatureExtra({ skeeriEyes: '#00ffff', skeeriTradition: 'natural' }), 'natural eyes ignore the eye dye');
 assert.notEqual(spec.signatureExtra({ skeeriEyes: '#ff6666' }), spec.signatureExtra({ skeeriEyes: '#00ffff' }),
   'birds differing only in eye color never share a cached composite');
 const legacy = { base: { color: '#592424' }, skeeriTradition: 'tothal' };

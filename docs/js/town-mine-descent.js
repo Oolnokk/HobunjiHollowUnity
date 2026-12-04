@@ -77,7 +77,7 @@
         for (let col = preferredCol - radius; col <= preferredCol + radius; col++) {
           if (Math.max(Math.abs(col - preferredCol), Math.abs(row - preferredRow)) !== radius) continue;
           const tile = info.grid[row]?.[col];
-          if (!tile || tile.type === deps.TileType.ROCK || occupiedTransitions.has(`${col},${row}`)) continue;
+          if (!tile || tile.type === deps.TileType.ROCK || tile.planarHazard || occupiedTransitions.has(`${col},${row}`)) continue; // Never open a hole in a lava stream.
           return { col, row };
         }
       }

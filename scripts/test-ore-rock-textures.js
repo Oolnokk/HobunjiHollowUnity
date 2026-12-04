@@ -28,7 +28,8 @@ async function flush() { for (let i=0; i<6; i++) await Promise.resolve(); }
   const game=fs.readFileSync('docs/game.js','utf8'); // Test the actual metal/ore palette, not a hand-copied mock.
   const definitions=game.slice(game.indexOf('      const METAL_DEFS = {'),game.indexOf('      const METAL_BAR_RECIPES = {'));
   assert(definitions.includes('const ORE_DEFS = {'), 'The real metal and ore definitions must be present');
-  const actual=vm.runInNewContext(definitions+'\n({ metals: METAL_DEFS, ores: ORE_DEFS })');
+  const reinforcementWindow={}; vm.runInNewContext(fs.readFileSync('docs/js/metal-reinforcement.js','utf8'),{window:reinforcementWindow}); // game.js registers reforge ores from this catalog.
+  const actual=vm.runInNewContext(definitions+'\n({ metals: METAL_DEFS, ores: ORE_DEFS })',{window:reinforcementWindow});
   const ores=actual.ores; // Every mineable ore, including newly introduced bronze types.
   for (const [ore,metal] of [['tinCopper','lowTinBronze'],['mushistonite','tinBronze'],['tin','tin']]) {
     assert.equal(ores[ore].rockMetalHex,actual.metals[metal].hex,ore+' rock must use its contained metal color');

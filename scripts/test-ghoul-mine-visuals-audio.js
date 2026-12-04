@@ -28,7 +28,7 @@ for (const gender of ['male', 'female']) {
   }
 }
 
-assert.match(game, /randomSeed: `mine-ghoul:\$\{mapData\.mineFloor\}:\$\{spawn\.col\}:\$\{spawn\.row\}`/, 'mine Ghoul spawns use deterministic palette variation');
+assert.match(fs.readFileSync('docs/js/mine-floor-encounters.js', 'utf8'), /randomSeed: `mine-ghoul:\$\{mapData\.mineFloor\}:\$\{spawn\.col\}:\$\{spawn\.row\}`/, 'mine Ghoul spawns use deterministic palette variation');
 assert.doesNotMatch(game, /speciesId: 'ghoul'[^\n]*s: -0\.82/, 'old paper-white body-color override is gone');
 assert.match(npcPreview, /appearance\.randomSeed \|\| `npc-json:/, 'NPC portrait builder accepts non-visible deterministic appearance seeds');
 assert.match(bandit, /function makeGhoulAvatarMineLit/, 'Ghoul-specific mine lighting helper exists');

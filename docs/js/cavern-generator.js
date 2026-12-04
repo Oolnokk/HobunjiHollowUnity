@@ -165,16 +165,46 @@
     return { floor: floor.filter(([col, row]) => reached.has(`${col},${row}`)), removed: floor.length - reached.size };
   }
 
+  // Optional headroom for generated maze caves (the town mine deepens its
+  // ceilings by floor): heightScale multiplies the ordinary cave height;
+  // vaultCount local vaults rise vaultBoost times above that baseline. The
+  // sculptor carves the taller volume (sizeY), never stretches a finished wall.
+  // A taller sculpt spreads the same marching-cubes resolution over more
+  // height, so the iso-surface just above the protected floor plane lands
+  // higher and rougher (median ~0.20 at 2.2x vs ~0.02 at 1x), and walkers
+  // standing on tile height 0 sink into it. Compress the bottom band back to
+  // baseline scale, blending to unchanged geometry above it. No-op at 1x.
+  const FLOOR_FLATTEN_BAND = 0.5;
+  function flattenTallFloor(positions, totalScale) {
+    if (!(Number(totalScale) > 1.001)) return;
+    const k = Number(totalScale) ** 2; // The lift grows with the lattice step and its offset; squared brings 2.2x back to ~1x levels.
+    const a = FLOOR_FLATTEN_BAND, b = 2 * FLOOR_FLATTEN_BAND;
+    for (let i = 1; i < positions.length; i += 3) {
+      const y = positions[i];
+      if (y <= 0 || y >= b) continue;
+      positions[i] = y <= a ? y / k : a / k + (y - a) * (b - a / k) / (b - a); // Monotonic and continuous at both ends.
+    }
+  }
+  function mazeHeightOptions(generationOptions = {}) {
+    const scale = Math.min(4, Math.max(1, Number(generationOptions.heightScale) || 1));
+    const vaults = Math.max(0, Math.min(6, Math.floor(Number(generationOptions.vaultCount) || 0)));
+    const chamberVault = Array.isArray(generationOptions.chamberVaultSlot) && Array.isArray(generationOptions.chamberFootprint); // A vault over a reserved chamber tile.
+    const boost = vaults || chamberVault ? Math.min(2.5, Math.max(1.05, Number(generationOptions.vaultBoost) || 1.35)) : 1;
+    return { scale, vaults, boost, chamberVault };
+  }
   function cavernFloorCacheKey(seedText, generationOptions = {}) {
     const shape = caveShape(); // Matches the synchronous generator's cache identity.
-    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}:h${shape.base}`;
+    const chamber = Array.isArray(generationOptions.chamberFootprint) && generationOptions.chamberFootprint.length ? ':chamber' + generationOptions.chamberFootprint.length : ''; // A reserved chamber changes the carve.
+    const height = mazeHeightOptions(generationOptions); // Mine depth headroom and local vaults change the carve.
+    const tall = height.scale !== 1 || height.boost !== 1 ? `:x${height.scale}:v${height.vaults}:b${height.boost}${height.chamberVault ? ':cv' : ''}` : '';
+    return `${seedText}${generationOptions.fast ? ':fast' : ''}${generationOptions.singleRoom === true ? ':single-room' : ''}${chamber}${tall}:h${shape.base}`;
   }
 
   function cavernFloorWorker() {
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261202h7307c7e'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261202planar1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -346,7 +376,12 @@
       : generationOptions.fast
         ? { branchCount, entranceLength, tileSize, gridN: 32, splineSamples: 5, hitsPerStep: 1, probeDigBursts: 2, probeMaxPasses: 45, enforceWalkableClearance: 1 }
         : { branchCount, entranceLength, tileSize };
-    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base, seedText), solidOuterRim: true }, rng);
+    const chamberFootprint = !singleRoom && Array.isArray(generationOptions.chamberFootprint) ? generationOptions.chamberFootprint : null; // Authored room reserved before sculpting (mine keystone chambers).
+    const height = singleRoom ? { scale: 1, vaults: 0, boost: 1, chamberVault: false } : mazeHeightOptions(generationOptions);
+    const heightOptions = height.boost !== 1 ? { mazeVaultCount: height.vaults, vaultMinHeightFrac: 1 / height.boost, vaultTallRadius: [1.2, 3.6], // Sculpt units (tiles are 0.5).
+      ...(height.chamberVault ? { vaultDeferredPoints: true, chamberVaultSlot: generationOptions.chamberVaultSlot } : {}) } : {};
+    const result = window.CavernSculptor.carveMazeCavern({ ...sculptOptions, ...tallCaveSculptOptions(shape.base * height.scale * height.boost, seedText), solidOuterRim: true,
+      ...heightOptions, ...(chamberFootprint ? { chamberFootprint } : {}) }, rng);
 
     // Shift every tile coordinate (and the mesh's X/Z) from the sculptor's
     // arbitrary centered local space into positive grid space, same +1
@@ -363,6 +398,7 @@
 
     const positions = result.mesh.positions;
     for (let i = 0; i < positions.length; i += 3) { positions[i] += shiftX; positions[i + 2] += shiftY; }
+    flattenTallFloor(positions, height.scale * height.boost); // Taller sculpts use a coarser vertical lattice; keep the walkable floor at baseline height.
     const spawnTile = entranceTiles[Math.floor(entranceTiles.length / 2)]; // The guaranteed-walkable middle of the doorway.
     const rockCovered = rockCoveredFloorTiles(claimedFloor, result.mesh, new Set([spawnTile.join(',')])); // Walkable tiles the shell still bulges over collide like the rock they render as.
     const carvedFloor = claimedFloor.filter(tile => !rockCovered.has(tile.join(',')));
@@ -404,6 +440,9 @@
       nestCol, nestRow,
       disconnectedFloorTilesRemoved: connected.removed,
       rockCoveredFloorTiles: rockCovered.size,
+      ceilingHeightScale: height.scale, // Diagnostics: baseline headroom multiplier this floor was carved with.
+      vaultTiles: (result.vaultTallPoints || []).map(([x, y]) => [Math.floor(x + shiftX), Math.floor(y + shiftY)]),
+      chamber: result.chamber ? { ...result.chamber, anchor: [result.chamber.anchor[0] + shiftX, result.chamber.anchor[1] + shiftY], tiles: result.chamber.tiles.map(([x, y]) => [x + shiftX, y + shiftY]) } : null, // Grid-space chamber frame; tiles follow chamberFootprint order.
       mesh: sealExteriorMouth({ positions, indices: result.mesh.indices, vaultCeiling: result.vaultCeiling }, exitTiles,
         (result.vestibuleTiles || []).map(([c,r]) => [c+shiftX,r+shiftY]), floor, 'south', spawnTile),
     };
@@ -824,7 +863,69 @@
     for(const key of _asyncCavernFloors.keys()) if(key.startsWith(prefix)) _asyncCavernFloors.delete(key);
   }
 
+  // Lowest shell surface above minY on a vertical ray at world (x, z): the
+  // carved roof over a floor point. Triangles are bucketed per tile once per
+  // mesh (WeakMap), so many generation-time samples (icicle anchors, light
+  // heights, headroom checks) stay cheap. Not for per-frame use.
+  const _roofBuckets = new WeakMap();
+  function roofBuckets(mesh) {
+    let index = _roofBuckets.get(mesh);
+    if (index) return index;
+    index = new Map();
+    const p = mesh.positions, ix = mesh.indices;
+    for (let t = 0; t < ix.length; t += 3) {
+      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+      const x0 = Math.floor(Math.min(p[a], p[b], p[c])), x1 = Math.floor(Math.max(p[a], p[b], p[c]));
+      const z0 = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2])), z1 = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]));
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+        const key = x + ',' + z;
+        let list = index.get(key);
+        if (!list) index.set(key, list = []);
+        list.push(t);
+      }
+    }
+    _roofBuckets.set(mesh, index);
+    return index;
+  }
+  function roofHeightAt(mesh, x, z, minY = 1) {
+    const p = mesh?.positions, ix = mesh?.indices;
+    if (!p || !ix) return Infinity;
+    let best = Infinity;
+    for (const t of roofBuckets(mesh).get(Math.floor(x) + ',' + Math.floor(z)) || []) {
+      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+      const x1 = p[a], z1 = p[a + 2], x2 = p[b], z2 = p[b + 2], x3 = p[c], z3 = p[c + 2];
+      const d = (z2 - z3) * (x1 - x3) + (x3 - x2) * (z1 - z3);
+      if (Math.abs(d) < 1e-12) continue;
+      const l1 = ((z2 - z3) * (x - x3) + (x3 - x2) * (z - z3)) / d, l2 = ((z3 - z1) * (x - x3) + (x1 - x3) * (z - z3)) / d, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      const y = l1 * p[a + 1] + l2 * p[b + 1] + l3 * p[c + 1];
+      if (y > minY && y < best) best = y;
+    }
+    return best;
+  }
+
+  // Highest shell surface below maxY on a vertical ray: the carved floor's
+  // actual height at (x, z) (0 when the ray misses).
+  function floorHeightAt(mesh, x, z, maxY = .6) {
+    const p = mesh?.positions, ix = mesh?.indices;
+    if (!p || !ix) return 0;
+    let best = -Infinity;
+    for (const t of roofBuckets(mesh).get(Math.floor(x) + ',' + Math.floor(z)) || []) {
+      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+      const x1 = p[a], z1 = p[a + 2], x2 = p[b], z2 = p[b + 2], x3 = p[c], z3 = p[c + 2];
+      const d = (z2 - z3) * (x1 - x3) + (x3 - x2) * (z1 - z3);
+      if (Math.abs(d) < 1e-12) continue;
+      const l1 = ((z2 - z3) * (x - x3) + (x3 - x2) * (z - z3)) / d, l2 = ((z3 - z1) * (x - x3) + (x1 - x3) * (z - z3)) / d, l3 = 1 - l1 - l2;
+      if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+      const y = l1 * p[a + 1] + l2 * p[b + 1] + l3 * p[c + 1];
+      if (y < maxY && y > best) best = y;
+    }
+    return Number.isFinite(best) ? best : 0;
+  }
+
   window.CavernGenerator = {
+    roofHeightAt,
+    floorHeightAt,
     forgetCavernFloor,
     init,
     generateCavernFloor,
@@ -839,6 +940,6 @@
     loadLocaleCavernDefinition,
     synthesizeLocaleCavernMapData,
     isLocaleCavernMapId,
-    __test: Object.freeze({ sealExteriorMouth }), // Pure geometry helper for targeted regression coverage.
+    __test: Object.freeze({ sealExteriorMouth, cavernFloorCacheKey, mazeHeightOptions }), // Pure helpers for targeted regression coverage.
   };
 })();

@@ -57,6 +57,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   const context = vm.createContext(window);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/building-subtle-elevation.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/town-mine.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/metal-rarity.js'), 'utf8'), context); // Shared structural-metal rarity authority.
   window.TownMine.restore({ townValue });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/shop-quantity.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/slagothim-traders.js'), 'utf8'), context);
@@ -245,8 +246,7 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   let kasaCount = 0; // Counts seeded caravans offering a physical imported bowl-kasa.
   for (let i = 0; i < 2000; i++) {
     const stock = T.__test.rollStock(rng, 2);
-    const ceilingTier = 3; // Town Value 2 => metals up to tier 3.
-    const high = stock.filter(e => e.kind === 'item' && /^bar_m(\d)$/.test(e.key) && Number(e.key.slice(5)) > ceilingTier).reduce((s, e) => s + e.qty, 0);
+    const high = stock.filter(e => e.kind === 'item' && /^bar_m(\d)$/.test(e.key) && e.rare).reduce((s, e) => s + e.qty, 0); // Rarity-biased caravan imports (MetalRarity; no Town Value ceiling).
     counts[Math.min(2, high)]++;
     for (const entry of stock) {
       assert.ok(entry.price > 0 && entry.qty > 0);

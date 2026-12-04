@@ -242,6 +242,18 @@
       "file": "config/furniture-authored/looseCrate.json"
     },
     {
+      "key": "mineCipherPillar",
+      "file": "config/furniture-authored/mineCipherPillar.json"
+    },
+    {
+      "key": "mineGreatDoor",
+      "file": "config/furniture-authored/mineGreatDoor.json"
+    },
+    {
+      "key": "mineKeystoneTerminal",
+      "file": "config/furniture-authored/mineKeystoneTerminal.json"
+    },
+    {
       "key": "mineLadder",
       "file": "config/furniture-authored/mineLadder.json"
     },

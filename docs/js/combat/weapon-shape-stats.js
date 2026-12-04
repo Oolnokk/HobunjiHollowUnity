@@ -1,4 +1,6 @@
-// Per-weapon-shape melee balance, independent of metal reinforcement and mastery.
+// Per-weapon melee balance: shape stats plus the structural metal's combat-only
+// specialization (MetalReinforcement.MATERIAL_PROFILES). Independent of reforge rank
+// and mastery, which scale raw damage elsewhere (toolMetalMultiplier).
 (function (global) {
   'use strict';
   const DEFAULT = Object.freeze({ power: 1, speed: 1, range: 1, efficiency: 1, attackPower: 12 }); // Neutral fallback for unregistered and unequipped shapes.
@@ -28,7 +30,21 @@
   function forShape(shape) {
     return SHAPES[shape] || DEFAULT;
   }
+  const METAL_SUFFIX = /_(nativeCopper|lowTinBronze|tinBronze|highTinBronze|arsenicalBronze|leadedBronze)$/;
+  function metalKeyFor(key, definition) {
+    return definition?.metalKey || global.ModularWeapons?.decode?.(key)?.metal || METAL_SUFFIX.exec(String(key || ''))?.[1] || null;
+  }
+  // Folds a metal's attack-speed and stamina-cost multipliers into shape stats, so
+  // every consumer of speed/efficiency (player abilities, bandits, ranged) agrees.
+  function withMaterial(stats, metalKey) {
+    const profile = metalKey && global.MetalReinforcement?.materialProfile?.(metalKey);
+    if (!profile || (profile.attackSpeed === 1 && profile.staminaCost === 1)) return stats;
+    return { ...stats, speed: stats.speed * profile.attackSpeed, efficiency: stats.efficiency / profile.staminaCost };
+  }
   function forKey(key, definition) {
+    return withMaterial(shapeStatsForKey(key, definition), metalKeyFor(key, definition));
+  }
+  function shapeStatsForKey(key, definition) {
     const modular = global.ModularWeapons?.decode?.(key); // Preserve shaft identity even when a Foundry head changes the damage type.
     if (modular) {
       const config = global.ModularWeapons.getConfig();
@@ -43,7 +59,7 @@
       return result;
     }
     const shape = definition?.shapeKey || (/^bound:harlyao:/.test(String(key || '')) ? definition?.sourceShape : null)
-      || String(key || '').replace(/_(nativeCopper|lowTinBronze|tinBronze|highTinBronze|arsenicalBronze|leadedBronze)$/, '');
+      || String(key || '').replace(METAL_SUFFIX, '');
     return forShape(shape);
   }
   function current() {
@@ -60,9 +76,32 @@
   function geometry(rangePx, halfConeRad, stats = current()) {
     return { rangePx: rangePx * stats.range, halfConeRad: Math.min(Math.PI, halfConeRad * stats.range) };
   }
+  // Health-resource afflictions (bleeding, bruised, poisoned...) for the arsenical bonus.
+  function isHealthAffliction(id) {
+    const def = global.ResourceSystem?.AFFLICTIONS?.[id];
+    return def ? def.resource === 'health' && !def.enhanced : false;
+  }
+  // Metal's damage-side profile on an attack context. Shared by the player (applyPower)
+  // and any executor that builds the same context shape.
+  function applyMaterial(context, metalKey, dmgType) {
+    const api = global.MetalReinforcement;
+    if (!context?.modifiers || !metalKey || !api?.materialProfile) return context;
+    const p = api.materialProfile(metalKey);
+    const typeMul = dmgType === 'sharp' ? p.sharpDamage : dmgType === 'blunt' ? p.bluntDamage : 1;
+    context.modifiers.damage = (Number(context.modifiers.damage) || 1) * p.directDamage * typeMul;
+    // Footing derives from hit damage, so undo the health-only direct factor there and add the footing factor.
+    context.modifiers.footingDamage = (Number(context.modifiers.footingDamage) || 1) * p.footingDamage / p.directDamage;
+    if (p.healthAffliction !== 1 && context.afflictionBonuses) {
+      for (const id of Object.keys(context.afflictionBonuses)) {
+        if (isHealthAffliction(id)) context.afflictionBonuses[id] *= p.healthAffliction;
+      }
+    }
+    return context;
+  }
   function applyPower(context) {
     if (!context || context.attacker !== global.Combat?.deps?.player) return context; // Hostile attacks are handled by their own combat executor.
-    const stats = forKey(context.weaponKey, global.Combat?.deps?.getWeaponDefinition?.(context.weaponKey));
+    const definition = global.Combat?.deps?.getWeaponDefinition?.(context.weaponKey);
+    const stats = shapeStatsForKey(context.weaponKey, definition); // Speed/efficiency material factors are not damage; only shape power here.
     for (const field of ['damage', 'knockback']) {
       context.modifiers[field] = (Number(context.modifiers[field]) || 1) * stats.power;
     }
@@ -70,10 +109,11 @@
     // Applying Power again to footingDamage would square it (a 1.5× warhammer became 2.25×).
     // Footing-specific perks still use modifiers.footingDamage independently.
     // ResourceSystem reads Attack Power once; melee damage multipliers must not rescale affliction potency.
-    return context;
+    const dmgType = global.Combat?.deps?.weaponDamageTypeForTool?.(context.weaponKey) || definition?.dmgType || null;
+    return applyMaterial(context, metalKeyFor(context.weaponKey, definition), dmgType);
   }
   global.WeaponShapeStats = Object.freeze({
-    SHAPES, DEFAULT, HEAD_INFLUENCE, forShape, forKey, current, duration, stamina, geometry, applyPower,
+    SHAPES, DEFAULT, HEAD_INFLUENCE, forShape, forKey, metalKeyFor, withMaterial, applyMaterial, current, duration, stamina, geometry, applyPower,
     snapshot: () => ({ weapon: global.Combat?.deps?.currentWeaponKey?.() || null, ...current() }),
   }); // Mobile-friendly inspectable current-weapon diagnostic.
 })(window);

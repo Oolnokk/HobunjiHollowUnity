@@ -57,7 +57,12 @@ for (const tier of [0,1,2,3,4,5,6,7]) {
   assert(power >= 0.75 && power <= 1.50, 'humanoid grades share player bounds');
 }
 close(progression.weaponMultiplier('nativeCopper', 0, metalDefs, metals), 0.75, 'first bandit copper weapon power');
-close(progression.weaponMultiplier('leadedBronze', 7, metalDefs, metals), 1.50, 'highest possible hostile weapon power');
+close(progression.weaponMultiplier('leadedBronze', 7, metalDefs, metals), window.MetalReinforcement.multiplierAtRank(window.MetalReinforcement.MAX_OBTAINABLE_RANK), 'highest hostile weapon power matches the obtainable reforge cap');
+for (let tier = 0; tier <= 7; tier++) { // Material is a sidegrade: same danger, same power, whatever the metal.
+  const powers = metals.map(metal => progression.weaponMultiplier(metal, tier, metalDefs, metals));
+  assert(powers.every(p => Math.abs(p - powers[0]) < 1e-12), `tier ${tier}: enemy weapon power must not depend on metal`);
+  if (tier > 0) assert(powers[0] > progression.weaponMultiplier('nativeCopper', tier - 1, metalDefs, metals), 'danger tier raises power');
+}
 assert.equal(progression.weaponMultiplier('unknown', 7, metalDefs, metals), null, 'unknown metals fall back safely');
 
 // Run the production mastery and metal-weapon sampling functions, not handwritten replicas.
