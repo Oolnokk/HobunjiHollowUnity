@@ -2648,6 +2648,7 @@
         bowlStack: { itemKey:'bowlStackFurniture', icon:'🥣', name:'Stack of Bowls', fw:1, fd:1, color:0x906344, area:'any', price:8, desc:'Stacked bowls for a shared table.' },
         festivalStage: { itemKey:'festivalStageFurniture',icon:'🎵',name:'Festival Bandstand Stage',fw:2,fd:2,color:0x906344,area:'any',walkable:true,price:80,desc:'Editable wooden stage, platform, steps, and back rail.' },
         festivalDanceFloor: { itemKey:'festivalDanceFloorFurniture',icon:'💃',name:'Festival Dance Floor',fw:2,fd:2,color:0x906344,area:'any',walkable:true,price:60,desc:'A broad wooden dance floor with carved edging.' },
+        festivalDuelArena: { itemKey:'festivalDuelArenaFurniture',icon:'⚔️',name:'Festival Sparring Arena',fw:6,fd:5,color:0x906344,area:'any',walkable:true,fixture:true,price:0,desc:'A fenced, walkable wooden arena for friendly festival bouts.' },
         festivalArch: { itemKey:'festivalArchFurniture',icon:'🎏',name:'Festival Road Arch',fw:1,fd:1,color:0x906344,area:'any',walkable:true,price:32,desc:'Editable overhead wooden arch with cloth pennants; festivalArchWidth sets its clear span in authored maps.' },
         standingLamp:  { itemKey: 'standingLampFurniture',  icon: '💡', name: 'Bronze Standing Lamp', modelFile: 'standing_lamp_bronze.glb',     price: 28, fw: 1, fd: 1, color: 0xb87333, area: 'interior', desc: 'A tall bronze oil lamp.', light: { color: 0xffc266, intensity: 0.9, distance: 6, height: 1.3 } },
         artifactPedestal: { itemKey: 'artifactPedestalFurniture', icon: '🏛️', name: 'Artifact Pedestal', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'any', fixture: true, desc: 'Garanki’s display pedestal for donated artifacts.' },
@@ -2723,7 +2724,7 @@
       // procedural CATALOG for any key not (yet) in this list.
       const AUTHORED_FURNITURE_KEYS = new Set([
         'servingTable', 'servingPot', 'bowlStack',
-        'festivalStage', 'festivalDanceFloor', 'festivalArch',
+        'festivalStage', 'festivalDanceFloor', 'festivalDuelArena', 'festivalArch',
         'festivalGifts', 'festivalAncestors', 'festivalBlossoms', 'festivalFeast', 'festivalSweets', 'festivalMasks', 'festivalBunting',
         'chairSimple', 'chairCushion', 'stool', 'bench',
         'pestle', 'squeezer', 'handMill', 'dryingRack', 'smoker', 'agingBarrel', 'agingVase',

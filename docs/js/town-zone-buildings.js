@@ -214,6 +214,10 @@
       window.FestivalProps?.decorate(result.mesh, d);
       const y = deps.NORMAL_TOP + _tileVisualHeight(townMap, d.col, d.row);
       applyPlacementTransform(result.mesh, d, y);
+      if (d.railingCollision === true) {
+        result.mesh.userData.townAuthoredRailCollision = true; // Late authored upgrades repeat the same precise rail registration.
+        window.HobunjiWalkableElevation?.registerFurnitureRails?.(result.mesh);
+      }
       // Map Editor keeps the source wall contact in wallAttachment; normalOffset
       // moves the sign/banner BODY, while its authored support grows back to
       // that contact when the zone rebuilds after loading a save.

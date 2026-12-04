@@ -34,6 +34,7 @@
   function onAuthoredFurnitureReady(root) {
     if (!root || root.userData?.authoredFurnitureDisposed) return;
     alignBlossomVaseToTable(root); // Re-align after asynchronous temporary-table replacement.
+    if (root.userData?.townAuthoredRailCollision && root.parent) window.HobunjiWalkableElevation?.registerFurnitureRails?.(root); // The ordinary town placement already set the final transform.
     const span = root.userData?.festivalArchSpan; // The arch still reparents its meshes after cold upgrade.
     if (!span) return;
     for (const mesh of root.userData.meshById?.values?.() || []) if (mesh.parent !== span) span.add(mesh);
