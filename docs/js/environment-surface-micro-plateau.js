@@ -253,7 +253,7 @@
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
       const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
-      const ice = Math.max(0, Math.min(1, (noise - 0.5) * 1.8 + 0.5)); // Broad soft wet/ice patches.
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
       const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
       const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
       pixels[i] = pixels[i + 1] = pixels[i + 2] = value;

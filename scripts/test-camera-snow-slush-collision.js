@@ -132,14 +132,15 @@ for (const mode of ['snow','slush']) {
     const {data, width, height} = mask.image; // Verify the baked mask range, contrast and wrap seams.
     assert.equal(width, 128);
     assert.equal(height, 128);
-    let lo = 255, hi = 0, maxNeighborDelta = 0;
+    let lo = 255, hi = 0, maxNeighborDelta = 0, sum = 0;
     const alphaAt = (x, y) => data[(y * width + x) * 4 + 1];
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const a = alphaAt(x, y);
-      lo = Math.min(lo, a); hi = Math.max(hi, a);
+      lo = Math.min(lo, a); hi = Math.max(hi, a); sum += a;
       maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a - alphaAt((x+1)%width, y)), Math.abs(a - alphaAt(x, (y+1)%height)));
     }
     assert.ok(lo >= 51 && hi <= 217 && hi-lo > 100, 'mask has substantial but bounded opacity variation');
+    assert.ok(Math.abs(sum / (width * height * 255) - .50) < .025, 'mean opacity stays near the 50% fallback');
     assert.ok(maxNeighborDelta < 20, 'including repeat boundaries, mask transitions stay smooth');
     const shader = {vertexShader:'#include <common>\n#include <begin_vertex>', fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
     surfaceMaterial.onBeforeCompile(shader);
