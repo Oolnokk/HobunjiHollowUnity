@@ -1061,11 +1061,8 @@ window.SCRATCHBONES_CONFIG = {
             "onsets": ["n", "k", "m", "g", "r", "t", "h"],
             "vowels": ["u", "e", "e", "a", "i", "o"],
             "codas": ["k", "k", "m", "n", "r", "g"],
-            "suffixOnsets": ["t", "t", "k", "g", "n", "r", "m", "h"],
-            "suffixVowels": ["ai", "ai", "ai", "i", "u", "e", "a"],
-            "hyphenChance": 0.78,
             "reservedNames": ["Unek-tai", "Unek", "Hrekemgi", "Omgurku"],
-            "fallback": "Hrumek-rai"
+            "fallback": "Hrumek"
           }
         },
         "harlyao": {

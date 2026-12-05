@@ -15,7 +15,6 @@ for (const tribe of ['porakaneki','omgurku']) {
   assert.equal(config.aiCultureSelection.speciesToCultureId[tribe],tribe);
   const reserved = new Set(config.cultures[tribe].tribalRules.reservedNames.map(n=>n.toLowerCase())); // Canon identities cannot be generated.
   const seen = new Set(); // Measures variety across independent seeds.
-  let hyphens = 0; // Tracks the characteristic Omgurku compound pattern.
   for (let i=0;i<2500;i++) {
     const seed = tribe+':'+i; // Independent reproducible name seed.
     const name = api.generateTribalNameFromSeed(seed,tribe); // Same identity across rig rebuilds.
@@ -23,13 +22,12 @@ for (const tribe of ['porakaneki','omgurku']) {
     assert.equal(name,api.generateIdentityFromSeed(seed,'female',tribe));
     assert(!reserved.has(name.toLowerCase()));
     if(tribe==='porakaneki') assert.match(name,/^(?:[nkrphtmw][aeiou]){3,5}$/i);
-    else assert.match(name,/^(?:hr|gr|[hkgmntr])?[aeiou][nkmgrth][aeiou][kmnrg](?:-[tkgnrmh](?:ai|[iuea]))?$/i);
-    if(name.includes('-')) hyphens++;
+    else assert.match(name,/^(?:hr|gr|[hkgmntr])?[aeiou][nkmgrth][aeiou][kmnrg]$/i);
+    assert(!name.includes('-'), 'Honorifics must never be assigned to ordinary generated individuals');
     seen.add(name);
   }
   assert(seen.size>1500,tribe+' name variety');
-  if(tribe==='omgurku') assert(hyphens>1750&&hyphens<2150);
-  else assert.equal(hyphens,0);
+
 }
 assert.equal(api.generateTribalNameFromSeed('seed','mao_ao'),null);
 assert(api.generateIdentityFromSeed('seed','male','slagothim').includes(' '));
@@ -37,7 +35,8 @@ const records = [{id:'porakaneki_chief',name:'Chief Nakaraka',appearance:{}},{id
 win.TribalGreatCamps.prepareRecords(records);
 assert.equal(records.length,10);
 assert.equal(records[0].name,'Chief Nakaraka');
-assert.equal(records[1].name,'Chief Unek-tai');
+assert.equal(records[1].name,'Chief Unek-tai', 'Authored honorifics must survive unchanged');
+for (const rec of records.filter(r=>r.id.startsWith('omgurku_great_camp_'))) assert(!rec.name.includes('-'), 'Generated service actors have no honorifics');
 assert.equal(records[2].name,'Authored Shaman');
 assert.equal(records[3].name,api.generateTribalNameFromSeed(records[3].id,'omgurku')+', Trophy Trader');
 const before = records.map(r=>r.name).join('|'); // Seasonal preparation must be idempotent.

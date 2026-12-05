@@ -501,9 +501,7 @@
         name = pickFromRng(rng, rules.firstOnsets) + pickFromRng(rng, rules.vowels)
           + pickFromRng(rng, rules.onsets) + pickFromRng(rng, rules.vowels)
           + pickFromRng(rng, rules.codas);
-        if (rng() < rules.hyphenChance) {
-          name += '-' + pickFromRng(rng, rules.suffixOnsets) + pickFromRng(rng, rules.suffixVowels);
-        }
+        // Hyphenated Omgurku honorifics are authored distinctions, never part of a random personal name.
       }
       if (/(..)\1\1/.test(name)) continue; // Avoid three identical adjacent CV syllables.
       if (rules.reservedNames.some(reserved => reserved.toLowerCase() === name)) continue;
