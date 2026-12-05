@@ -45,6 +45,7 @@ assert.deepEqual(Array.from(composed.slice(pixel(4,2),pixel(4,2)+4)),[79,217,198
 assert.deepEqual(Array.from(composed.slice(pixel(3,2),pixel(3,2)+4)),[0,0,0,255]);
 assert.deepEqual(Array.from(composed.slice(pixel(4,1),pixel(4,1)+4)),[0,0,0,255]);
 assert.equal(composed[pixel(5,1)+3],0);
+const exposure=new Uint8Array(45).fill(1);exposure[2*9+4]=0;exposure[2*9+5]=0;const exposed=new Uint8ClampedArray(baseSkin);S.paintStatusRule(exposed,baseSkin,9,5,{priorityInk:true,appearanceOnly:true,outline:3,color:'#aa0000',opacity:1},higher,null,exposure);assert.deepEqual(Array.from(exposed.slice(pixel(4,2),pixel(4,2)+4)),[255,255,255,255]);assert.deepEqual(Array.from(exposed.slice(pixel(5,2),pixel(5,2)+4)),[255,255,255,255]);
 const spectralPriority=S.bakeStatic(baseSkin,9,5,{priorityInk:true,outline:1,spectralOnly:true,color:'#4fd9c6',opacity:1},higher);
 assert.equal(spectralPriority[pixel(3,2)+3],0,'black outlines never glow in the spectral replay');
 assert.equal(spectralPriority[pixel(4,2)+3],255);

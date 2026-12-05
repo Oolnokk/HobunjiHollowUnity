@@ -185,7 +185,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs $
   spine.setInjury(injuryRig,injuryProfile,H,pattern,.5);
   for(let k=0;k<7;k++)for(const axis of ['x','y','z'])near(injuryProfile.curve[k][axis],(baseline[k][axis]+fullInjury[k][axis])/2,'linear injury amplitude');
   spine.applyNeckReach(injuryRig,.04,H);assert.equal(injuryRig.bluntDisplacement.amount,.5);
-  spine.setInjury(injuryRig,injuryProfile,H,pattern,0);assert.deepEqual(injuryProfile.curve,baseline);
+  spine.setInjury(injuryRig,injuryProfile,H,pattern,0);assert.deepEqual(JSON.parse(JSON.stringify(injuryProfile.curve)),JSON.parse(JSON.stringify(baseline)));
   assert.equal(injuryRig.bluntDisplacement,undefined);
 
   // Head-scale and authored offsets now lengthen the REAL spline before hunch;

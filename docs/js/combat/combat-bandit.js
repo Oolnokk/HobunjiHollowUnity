@@ -438,6 +438,7 @@
     const neutralFrontCanvas = document.createElement('canvas'); // Immutable neutral/resting source used to restore this enemy immediately when combat ends.
     neutralFrontCanvas.width = neutralFrontCanvas.height = PORTRAIT_SIZE;
     neutralFrontCanvas.getContext('2d').drawImage(frontCanvas, 0, 0);
+    window.HobunjiPortraitCutMask?.copy(frontCanvas,neutralFrontCanvas);
     const combatFrownCanvas = document.createElement('canvas'); // Pre-baked frown source used for synchronous combat entry and therefore available before an afterimage snapshots the live texture.
     combatFrownCanvas.width = combatFrownCanvas.height = PORTRAIT_SIZE;
     characterBuildStatus.stage = 'combat-portrait';
@@ -867,6 +868,7 @@
     const ctx = target.getContext('2d'); // Live portrait canvas receives a complete pre-baked face in one synchronous draw before any movement afterimage can sample it.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    window.HobunjiPortraitCutMask?.copy(source,target);
     return true;
   }
 

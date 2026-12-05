@@ -170,7 +170,8 @@ const {chromium}=require('playwright');
     const draft=await editor.locator('#effectId').inputValue();
     await editor.locator('#liveStatus').check();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().liveStatus!==null);
-    assert.equal(await editor.locator('#liveStatusControls input[type=range]').count(),10);
+    assert.equal(await editor.locator('#liveStatusControls input[id^="live-"][type=range]').count(),10);
+    assert.equal(await editor.locator('#liveStatusControls input[id^="outline-"][type=range]').count(),5);
     await editor.evaluate(()=>{
       for(const [id,value] of Object.entries({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:40,enhancedOhthic:80})){
         const slider=document.getElementById('live-'+id);slider.value=value;slider.dispatchEvent(new Event('input'));
@@ -182,8 +183,18 @@ const {chromium}=require('playwright');
     assert.equal(live.liveStatus.surfaceRules.find(r=>r.name==='ohthic').spectral,true);
     assert.ok(live.surface.spectralMeshes>0&&!live.error&&!live.liveStatus.lastError,JSON.stringify(live));
     assert.equal(await editor.locator('#effectId').inputValue(),draft);
-    await editor.evaluate(()=>document.querySelector('#liveStatusControls button').click());
+    await editor.evaluate(()=>{const slider=document.getElementById('outline-sharp');slider.value=4;slider.dispatchEvent(new Event('input'));});
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor.debugSnapshot().liveStatus?.surfaceRules.some(r=>r.name==='sharp'&&r.outline===4&&r.appearanceOnly));
+    await editor.getByRole('button',{name:'Clear all buildup',exact:true}).click();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.channels.length===0&&s.liveStatus?.posture===0&&!s.liveStatus?.paintPending&&s.surface.spectralMeshes===0;},null,{timeout:20000});
+    // Cut-only real portrait bake: clothing pixels and the original line art cannot receive injury color or its outline.
+    await editor.evaluate(()=>{for(const id of ['sharp','ohthic']){const slider=document.getElementById('live-'+id);slider.value=99;slider.dispatchEvent(new Event('input'));}});
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.surfaceRules.some(r=>r.name==='ohthic')&&!s.liveStatus.paintPending&&s.surface.baked>0;},null,{timeout:60000});
+    const coverage=await editor.evaluate(()=>window.ParticleCompositorEditor.debugCutCoverage());
+    assert.ok(coverage.length&&coverage.some(c=>c.exposed>0&&c.changedExposed>0),JSON.stringify(coverage));
+    assert.ok(coverage.some(c=>c.covered>0),JSON.stringify(coverage));
+    assert.ok(coverage.every(c=>c.changedCovered===0),JSON.stringify(coverage));
+    console.log('Real portrait cuts preserve clothing pixels:',JSON.stringify(coverage));
     await editor.locator('#liveStatus').uncheck();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     assert.equal(await editor.locator('#effectId').inputValue(),draft);
     assert.equal(await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot().liveMode),false);

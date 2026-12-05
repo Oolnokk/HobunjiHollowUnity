@@ -83,6 +83,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   assert.equal(planar.find(r=>r.name==='kanthic').mode,'plasm');assert.equal(planar.find(r=>r.name==='enhancedKanthic').regions.length,4);
   assert.ok(planar.find(r=>r.name==='ohthic').spectral);assert.equal(planar.find(r=>r.name==='ohthic').color,'#4fd9c6');
   const priority=V.surfaceRules(V.derive({burningHealth:50,frostbittenStamina:50,soulweightedHealth:50,bleedingHealth:50,veilmarkedHealth:50,pactHealth:50}),17);assert.deepEqual(Array.from(priority,r=>r.name),['enhancedKanthic','hronal','tothal','kanthic','sharp','ohthic']);assert.equal(priority[0].outline,0);assert.ok(!priority[0].priorityInk);for(const r of priority.slice(1)){assert.equal(r.outline,1);assert.equal(r.priorityInk,true);}
+  const thick=V.surfaceRules(V.derive({bleedingHealth:20,veilmarkedHealth:20,burningHealth:20}),17,V.normalizeOutlines({sharp:4,ohthic:0,hronal:9}));assert.equal(thick.find(r=>r.name==='sharp').outline,4);assert.equal(thick.find(r=>r.name==='ohthic').outline,0);assert.equal(thick.find(r=>r.name==='hronal').outline,5);assert.ok(thick.filter(r=>r.name==='sharp'||r.name==='ohthic').every(r=>r.appearanceOnly));
   for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','dementedStamina','panickedStamina','hypedStamina'])V.changed({health:100},id,99);
   assert.equal(enabled,false,'animation-only and Fey conditions do not schedule VFX');
   assert.equal(V.debugSnapshot().actors,0);

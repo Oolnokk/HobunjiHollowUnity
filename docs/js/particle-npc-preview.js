@@ -10,7 +10,7 @@
   "js/portrait-breathing.js?v=20261028a",
   "js/character-spine.js?v=20261204bluntInk1",
   "js/hat-overflow-plane.js?v=20261124hatOverflow3",
-  "js/png-plane-avatar.js?v=20261202rigAnimalPose2",
+  "js/png-plane-avatar.js?v=20261205cutCloth1",
   "js/species-pose-scaling.js?v=20261115shoulders3",
   "js/character-dimensions.js?v=20261126neckAudit2",
   "js/transform-dump-utils.js?v=20261017h3ce7f8d",

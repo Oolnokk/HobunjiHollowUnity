@@ -1614,9 +1614,21 @@ function resolveLayerTintSlot(key, baseTintSlot) {
 
 // ── Rendering ──────────────────────────────────────────────
 
+// Lazily replay the same authored draw order into an exposed-appearance alpha mask.
+ // A clothing draw erases eligibility, while a later anatomical/hair draw restores it.
+ // Ordinary uninjured portrait rendering does not allocate a second raster.
+function portraitCutMaskSource(width,height,profile,options){
+  let pending=null; // One mask per source render, shared by texture variants and status bakes.
+  return {get(){if(!pending){pending=Promise.resolve().then(async()=>{const mask=document.createElement('canvas');mask.width=width;mask.height=height;await renderProfile(mask,profile,options);return mask;}).catch(e=>{pending=null;throw e;});}return pending;}};
+}
+window.HobunjiPortraitCutMask=Object.freeze({
+  copy(source,target,flipX=false){const entry=source?.hobunjiCutMask;if(entry)target.hobunjiCutMask={source:entry.source,flipX:!!entry.flipX!==!!flipX};else delete target.hobunjiCutMask;},
+});
 async function renderProfile(canvas, profile, renderOptions = {}) {
   const { fighter, hair, hairFront, hairBack, hairSide, hairSideL, hood, mask, eyes, upperFace, facialHair, pauldron, hat, torsoCosmetic, armCosmetic } = profile;
   const bodyColors = profile.bodyColors || {};
+  const statusCutMask=renderOptions.statusCutMask===true; // Only the lazy exposed-appearance replay subtracts clothes.
+  delete canvas.hobunjiCutMask;
   const layerImageOverrides=renderOptions?.layerImageOverrides instanceof Map?renderOptions.layerImageOverrides:null; // Per-render fitting images never enter the shared portrait image cache.
   const imageForTint = typeof renderOptions?.imageForTint === 'function' ? renderOptions.imageForTint
     :layerImageOverrides ?(image,key,tint)=>_imageForTint(image,layerImageOverrides.has(key)?`${key}|fit-preview:${renderOptions.layerImageOverrideVersion||0}`:key,tint)
@@ -1849,7 +1861,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   const speciesId = resolvedFighter?.speciesId || fighter?.speciesId || '';
   const gender    = resolvedFighter?.gender    || fighter?.gender    || '';
   const _preloadNowMs   = Date.now();
-  const mouthExpression = breathingComposer?.getExpression(seatId, _preloadNowMs) ?? 'neutral';
+  const mouthExpression = renderOptions.statusMaskExpression ?? breathingComposer?.getExpression(seatId, _preloadNowMs) ?? 'neutral';
   const mouthSpriteUrl  = renderBehindView ? null : _getMouthSpriteUrl(mouthExpression, speciesId, gender);
   const mouthOpacity    = renderBehindView ? 0 : _getMouthExpressionOpacity(mouthExpression, speciesId);
 
@@ -1992,7 +2004,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
 
   // Capture current time after image loading so blink-state timing is accurate.
-  const nowMs = Date.now();
+  const nowMs = renderOptions.statusMaskNow ?? Date.now();
   const headBlinkState = getBlinkState(headUrl);
   if (headBlinkState) {
     headBlinkState.supported = false;
@@ -2010,7 +2022,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // forceEyesOpen callers: makeNpcWalker/refreshPlayerAvatar's world avatar
   // builds). A continuously-refreshed canvas (dialogue portraits, cutscenes)
   // doesn't set this and blinks normally.
-  const isBlinkFrame = !forceEyesOpen && shouldRenderBlink(headUrl, nowMs);
+  const isBlinkFrame = renderOptions.statusMaskBlink ?? (!forceEyesOpen && shouldRenderBlink(headUrl, nowMs));
+  const publishCutMask=()=>{if(!statusCutMask&&!hatOnly&&!onlyHeadSprite&&!onlyTorsoSprite&&!headCosmeticsOnly&&!omitHeadSpriteAndCosmetics){const snapshot={...profile,bodyColors:{...bodyColors}};canvas.hobunjiCutMask={source:portraitCutMaskSource(canvas.width,canvas.height,snapshot,{...renderOptions,statusCutMask:true,statusMaskNow:nowMs,statusMaskExpression:mouthExpression,statusMaskBlink:isBlinkFrame}),flipX:false};}}; // Replay the exact front/rear pose and expression when an injury needs it.
   const resolveXform = (layer) => layer.frame
     ? { ...(layer.xformPreset ? getPortraitXformPreset(layer.xformPreset) : { ax: layer.ax ?? 0, ay: layer.ay ?? 0, sx: layer.sx ?? 1, sy: layer.sy ?? 1 }), frame: layer.frame } // Padded PNG: see _portraitLayerDrawRect.
     : layer.xformPreset
@@ -2062,7 +2075,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     return [c.r, c.g, c.b];
   };
 
+  const clothingGroups=new Set([torsoCosmetic,armCosmetic,hat,hood,mask,pauldron].filter(Boolean)); // Appearance slots (hair, eyes, facial hair, ur-head anatomy) remain cuttable.
+  const drawClothingMask=(destination,draw)=>{if(!statusCutMask||destination!==ctx){draw();return;}destination.save();destination.globalCompositeOperation='destination-out';try{draw();}finally{destination.restore();}};
   const withPixelDyeLayer = (entry, draw, destination = ctx) => {
+    if(statusCutMask&&destination===ctx&&clothingGroups.has(entry.group)){const originalDraw=draw;draw=(...args)=>drawClothingMask(destination,()=>originalDraw(...args));}
     const { layer, group } = entry;
     let img = imgMap.get(layer.url);
     if (!img) return;
@@ -2243,6 +2259,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       _behindDraw[key]?.();
     }
     if (_needsScale) ctx.restore();
+    publishCutMask();
     return;
   }
 
@@ -2438,7 +2455,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // Only the front hood is composited here; never redraw the beard above eyes,
   // head, cosmetics, or the face mask.
   if (negotiatedHood) {
-    ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    drawClothingMask(ctx,()=>ctx.drawImage(negotiatedHood,0,0,PORTRAIT_CW,PORTRAIT_CH));
     canvas.hobunjiBeardHoodCutout = negotiation;
   } else if (negotiationError) {
     drawBreathingLayers(hoodLayers); // Safe fallback: no unapproved hood cuts after failed readback.
@@ -2459,7 +2476,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       aboveInfluence:beardAuthoring.aboveInfluence,belowInfluence:beardAuthoring.belowInfluence
     });
     const result = cutoutApi.applyToHood(cloth, paintedBeardMask);
-    ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH);
+    drawClothingMask(ctx,()=>ctx.drawImage(cloth,0,0,PORTRAIT_CW,PORTRAIT_CH));
     canvas.hobunjiBeardHoodCutout = {applied:result.applied,maskPixels:result.cutPixels,
       requestedRoots:stretch.requested,stretchedRoots:stretch.stretched,
       limitedRoots:stretch.limited,skippedRoots:stretch.missingRing,deformationError:stretch.error||null};
@@ -2475,6 +2492,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   }
   drawEmoteLayers(hatOverLayers);
   if (_needsScale) ctx.restore();
+  publishCutMask();
 }
 
 // ── Cosmetic config parsing ────────────────────────────────

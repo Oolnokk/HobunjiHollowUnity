@@ -9,6 +9,7 @@
   let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
   let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target;
   let liveMode=false;const liveAmounts=Object.fromEntries(window.StatusVfx.channels.map(id=>[id,0])); // Independent preview-only family totals; never exported into an authored draft.
+  let liveOutlines=window.StatusVfx.normalizeOutlines(null),outlineEdited=false;const outlineControls=new Map(); // Preview values and exportable shared gameplay settings.
   const liveControls=new Map(); // Retained inputs and readouts, no rebuild while dragging sliders.
   let reference=null,npcReference=null,referenceGeneration=0,referenceLoading=false; // Generation guards asynchronous shared avatar builds.
   const anatomyIds=window.ParticleAnatomy.IDS,anchorIds=['origin','source','target',...anatomyIds];
@@ -273,6 +274,11 @@
         label.append(caption,input);section.append(label);liveControls.set(id,{input,caption});
       }
     }
+    const outlineSection=makeSection(host,'Negative surface outline thickness',true);
+    for(const id of window.StatusVfx.negativeSurfaces){const label=el('label',undefined,'wide'),caption=el('span',names[id]+' · '+liveOutlines[id]),input=el('input');input.id='outline-'+id;input.type='range';input.min=0;input.max=5;input.step=1;input.value=liveOutlines[id];input.setAttribute('aria-label',names[id]+' outline thickness');input.oninput=()=>{outlineEdited=true;liveOutlines[id]=Number(input.value);caption.textContent=names[id]+' · '+input.value;preview?.setOutlines?.(liveOutlines);if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}};label.append(caption,input);outlineSection.append(label);outlineControls.set(id,{input,caption});}
+    outlineSection.append(el('small','0 disables outlines; 1–5 use portrait-relative pixels. Export the settings to replace config/particle-effects/status-visuals.json in the game repository.','wide'));
+    outlineSection.append(button('Export gameplay outline settings',()=>{const blob=new Blob([JSON.stringify({version:1,outlines:liveOutlines},null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='status-visuals.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported status-visuals.json');}));
+    window.StatusVfx.loadOutlines().then(values=>{if(outlineEdited)return;liveOutlines=values;for(const [id,{input,caption}] of outlineControls){input.value=values[id];caption.textContent=names[id]+' · '+values[id];}preview?.setOutlines?.(values);});
     host.append(button('Clear all buildup',()=>{for(const [id,{input,caption}] of liveControls){liveAmounts[id]=0;input.value=0;caption.textContent=names[id]+' · 0 pts';}syncLiveAmounts();}));
     $('liveStatus').onchange=()=>{if($('liveStatus').checked)enterLive().catch(error);else{leaveLive();playing=true;rebuildPreview(false);}};
   }
@@ -280,7 +286,7 @@
     if(!renderer)return;
     preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
     if(liveMode){
-      if(npcReference){try{preview=window.StatusVfx.createPreview({root:npcReference.root,anatomy:npcReference.anatomy,scene,camera,assetBase,entityId:npcReference.record.id,onPaint:render});preview.setTotals(liveAmounts);preview.update(0);error('');}catch(e){error(e);playing=false;}}
+      if(npcReference){try{preview=window.StatusVfx.createPreview({root:npcReference.root,anatomy:npcReference.anatomy,scene,camera,assetBase,entityId:npcReference.record.id,onPaint:render,outlineThickness:liveOutlines});preview.setTotals(liveAmounts);preview.update(0);error('');}catch(e){error(e);playing=false;}}
       syncTransport();updateReadout(true);render();if(playing&&preview)queue();return;
     }
     applySurfaces();
@@ -367,7 +373,25 @@
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
     window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();referenceGeneration++;removeReference();markerGeometry?.dispose();markerMaterial?.dispose();markerSelectedMaterial?.dispose();renderer?.dispose();});
   }
-  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
+  // Explicit mobile diagnostic: inspect the painted texture against its real clothing-aware mask, never on the render loop.
+  async function debugCutCoverage(){
+    if(!npcReference)return [];
+    const a=npcReference.avatar,meshes=[],maps=new Map([a.userData.frontTexture,a.userData.backTexture].filter(Boolean).map(t=>[t.image,t]));
+    npcReference.anatomy.surfaceNode('portrait')?.traverse(mesh=>{if(mesh.isMesh)meshes.push(mesh);});
+    const result=[];
+    for(const mesh of meshes)for(const mat of [].concat(mesh.material||[])){
+      const image=mat.map?.image;if(!image?.getContext)continue;
+      const originalTexture=[...maps.values()].find(t=>t.name===mat.map.name);
+      const source=originalTexture?.image,entry=source?.hobunjiCutMask;if(!entry)continue;
+      const w=image.width,h=image.height,mask=await entry.source.get(),c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');
+      if(entry.flipX){ctx.translate(w,0);ctx.scale(-1,1);}ctx.drawImage(mask,0,0,w,h);
+      const alpha=ctx.getImageData(0,0,w,h).data,base=source.getContext('2d').getImageData(0,0,w,h).data,paint=image.getContext('2d').getImageData(0,0,w,h).data;
+      let exposed=0,covered=0,changedExposed=0,changedCovered=0;
+      for(let i=0;i<base.length;i+=4){if(!base[i+3])continue;const eligible=alpha[i+3]>=128,changed=base[i]!==paint[i]||base[i+1]!==paint[i+1]||base[i+2]!==paint[i+2];if(eligible){exposed++;if(changed)changedExposed++;}else{covered++;if(changed)changedCovered++;}}
+      result.push({texture:originalTexture.name,exposed,covered,changedExposed,changedCovered});
+    }return result;
+  }
+  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugCutCoverage,debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}

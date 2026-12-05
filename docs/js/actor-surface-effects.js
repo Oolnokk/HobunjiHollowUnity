@@ -66,7 +66,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,priorityInk:r.priorityInk===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,appearanceOnly:r.appearanceOnly===true,priorityInk:r.priorityInk===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r,onStrip){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -106,9 +106,9 @@ function maskDefaults(eligible,w,h,r,onStrip){
 // Status-only priority painter. All masks reference the original opaque skin;
 // authored black line art is immutable, but black edges of lower-ranked injuries
 // may be covered by a later injury. Higher fills never inherit a lower border.
-function paintStatusRule(result,source,w,h,raw,maskInput,overlay){
+function paintStatusRule(result,source,w,h,raw,maskInput,overlay,appearanceMask=null){
   const r=normalize(raw),n=w*h,originalInk=ruinInkMask(source,w,h),eligible=new Uint8Array(n);
-  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&!originalInk[p]?1:0;
+  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&!originalInk[p]&&(!r.appearanceOnly||appearanceMask?.[p])?1:0; // Fail closed on composite portraits lacking appearance provenance.
   const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color);
   const radius=r.outline?Math.max(1,Math.round(r.outline*Math.min(w,h)/200)):0; // Thin black line, scaled with raster size rather than huge verdigris borders.
   const coarse=r.mode==='frost'||r.mode==='burn'?coarseRuinTexture(w,h,r.seed):null;
@@ -180,10 +180,11 @@ async function bake(map,rules,base){
   function rgba(img){if(!img)return null;ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(img,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
   function mask(img){const pixels=rgba(img);if(!pixels)return null;const out=new Uint8Array(w*h);for(let p=0;p<out.length;p++){const i=p*4;out[p]=pixels[i+3]>16&&Math.max(pixels[i],pixels[i+1],pixels[i+2])<64?1:0;}return out;}
   // Compose active conditions into one final texture, never a texture or render pass per condition.
-  let result=original;
+  let result=original,appearanceMask=null; // Read the clothing-aware alpha raster at most once per combined bake.
+  if(rules.some(r=>r.appearanceOnly)&&src.hobunjiCutMask){const entry=src.hobunjiCutMask,maskCanvas=await entry.source.get();ctx.save();ctx.clearRect(0,0,w,h);if(entry.flipX){ctx.translate(w,0);ctx.scale(-1,1);}ctx.drawImage(maskCanvas,0,0,w,h);ctx.restore();const pixels=ctx.getImageData(0,0,w,h).data;appearanceMask=new Uint8Array(w*h);for(let p=0;p<appearanceMask.length;p++)appearanceMask[p]=pixels[p*4+3]>=128?1:0;}
   for(const r of rules){
     const [B,overlay]=await Promise.all([image(r.maskB,base),image(r.overlay,base)]);
-    let cutMask=mask(B);if(r.priorityInk){if(result===original)result=new Uint8ClampedArray(r.spectralOnly?original.length:original);paintStatusRule(result,original,w,h,r,cutMask,rgba(overlay));continue;}if(r.randomCuts&&!cutMask){const eligible=new Uint8Array(w*h),ink=ruinInkMask(original,w,h);for(let p=0;p<eligible.length;p++)eligible[p]=original[p*4+3]&&!ink[p]?1:0;cutMask=maskDefaults(eligible,w,h,r);}
+    let cutMask=mask(B);if(r.priorityInk){if(result===original)result=new Uint8ClampedArray(r.spectralOnly?original.length:original);paintStatusRule(result,original,w,h,r,cutMask,rgba(overlay),appearanceMask);continue;}if(r.randomCuts&&!cutMask){const eligible=new Uint8Array(w*h),ink=ruinInkMask(original,w,h);for(let p=0;p<eligible.length;p++)eligible[p]=original[p*4+3]&&!ink[p]?1:0;cutMask=maskDefaults(eligible,w,h,r);}
     result=bakeStatic(result,w,h,r,cutMask,rgba(overlay));
   }
   lastGrowth={frames:1,moving:0};

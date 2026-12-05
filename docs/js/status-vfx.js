@@ -22,6 +22,10 @@ const ENHANCED=['enhancedHronal','enhancedTothal','enhancedKanthic','enhancedOht
 const STATUS_INTERVAL_MS=125; // Posture and visibility cadence shared across active actors.
 const MAX_PARTICLES=128,MAX_SPRITES=112; // Shared persistent budget leaves room for instantaneous combat VFX.
 const OIL='assets/textures/dark_oil.png.png';
+const NEGATIVE_SURFACES=Object.freeze(['hronal','tothal','kanthic','sharp','ohthic']); // Lowest to highest painted priority.
+const OUTLINE_PATH='config/particle-effects/status-visuals.json';
+const normalizeOutlines=raw=>Object.fromEntries(NEGATIVE_SURFACES.map(id=>[id,Number.isFinite(Number(raw?.[id]))?Math.max(0,Math.min(5,Math.round(Number(raw[id])))):1]));
+let outlines=normalizeOutlines(null),outlineLoad=null; // Loaded once; the editor can override a preview independently.
 const clamp=(n)=>Math.min(1,Math.max(0,Number(n)||0));
 const intensity=n=>clamp(n/100);
 const step=n=>n>0?Math.min(10,Math.ceil(n/10)):0; // At most ten texture revisions for one full buildup/recovery.
@@ -32,18 +36,19 @@ function seedFor(entity){let h=2166136261;for(const c of String(entity.id||entit
 const cutCount=points=>Math.min(16,Math.ceil(points/7)); // Rebuild the portrait only when a whole cut is added or recovered.
 function surfaceSignature(t){return [step(t.tothal),step(t.hronal),step(t.kanthic),step(t.enhancedKanthic),cutCount(t.sharp),cutCount(t.ohthic)].join(',');}
 function cuts(points,seed){let x=seed>>>0;const rnd=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};return Array.from({length:cutCount(points)},()=>({x:.12+rnd()*.76,y:.18+rnd()*.70,length:.10+rnd()*.25,width:.009+rnd()*.012,angle:rnd()*360-180}));}
-function surfaceRules(t,seed){
+function surfaceRules(t,seed,thickness=outlines){
  const out=[]; // Stable family order; no single-affliction skin stacks.
  const kanthic=step(t.enhancedKanthic);if(kanthic)out.push({name:'enhancedKanthic',statusId:'enhancedKanthic',mode:'plasm',regions:EXTREMITIES,seed:seed^12345,opacity:.85,coverage:.08+.065*kanthic,overlay:OIL,outline:0}); // Positive oil is unchanged, below all negative marks.
- for(const family of ['hronal','tothal','kanthic']){const q=step(t[family]);if(!q)continue;out.push({name:family,statusId:family,mode:family==='tothal'?'frost':family==='hronal'?'burn':'plasm',regions:ALL_SKIN,seed:(seed^({tothal:0x17a3,hronal:0x5b91,kanthic:0x9f27}[family]))>>>0,opacity:q/10,coverage:.45,outline:1,priorityInk:true,...(family==='kanthic'?{overlay:OIL}:{})});}
+ for(const family of ['hronal','tothal','kanthic']){const q=step(t[family]);if(!q)continue;out.push({name:family,statusId:family,mode:family==='tothal'?'frost':family==='hronal'?'burn':'plasm',regions:ALL_SKIN,seed:(seed^({tothal:0x17a3,hronal:0x5b91,kanthic:0x9f27}[family]))>>>0,opacity:q/10,coverage:.45,outline:thickness[family],priorityInk:true,...(family==='kanthic'?{overlay:OIL}:{})});}
 
- for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:1,priorityInk:true,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
+ for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,appearanceOnly:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:thickness[family],priorityInk:true,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
  return out;
 }
 function refreshRules(state){
- const signature=surfaceSignature(state.totals); // Both gameplay and preview reuse the same quantized surface recipes.
- if(state.ruleSignature!==signature){state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=signature;}
+ const thickness=state.preview?.outlines||outlines,signature=surfaceSignature(state.totals)+'|'+NEGATIVE_SURFACES.map(id=>thickness[id]).join(','); // Both gameplay and preview reuse the same quantized surface recipes.
+ if(state.ruleSignature!==signature){state.rules=surfaceRules(state.totals,state.seed,thickness);state.ruleSignature=signature;}
 }
+function loadOutlines(){if(!outlineLoad){outlineLoad=global.fetch?global.fetch(OUTLINE_PATH,{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('Status visual config unavailable');return r.json();}).then(data=>{outlines=normalizeOutlines(data.outlines);for(const state of actors.values())state.dirty=true;return {...outlines};}).catch(e=>{lastError=String(e.message||e);return {...outlines};}):Promise.resolve({...outlines});}return outlineLoad;}
 function ensure(){if(!probeRegistered&&global.PixelProbeReports?.register){probeRegistered=true;global.PixelProbeReports.register(ID,()=>{const d=global.StatusVfx.debugSnapshot();return ['Status channels: '+d.actors+' actors'+(d.lastError?' · '+d.lastError:''),...d.activeChannels.slice(0,8).map(a=>a.entity+': '+Object.entries(a.totals).filter(([,v])=>v>0).map(([k,v])=>k+' '+Math.round(v)).join(', '))];});}if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',everyMs:STATUS_INTERVAL_MS,enabled:false});registered=true;}const next=actors.size>0||pendingRestores.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
 function restoreInjury(p){if(!p?.profile)return true;const spine=global.HobunjiCharacterSpine;if(!spine?.setInjury(p.rig,p.profile,p.height,p.pattern,0))return false;if(!p.profile.hunch&&!p.shared&&Math.abs(p.rig.neckReachAppliedY||0)<=1e-9&&p.owner.userData.hobunjiSpine===p.profile)delete p.owner.userData.hobunjiSpine;return true;}
 function retireInjury(p,preview){if(!restoreInjury(p)&&!preview)pendingRestores.set(p.rig,p);}
@@ -70,7 +75,7 @@ function cleanup(state){for(const i of state.loops.values())i.dispose();state.lo
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet'||!channelsById.has(id))return;
  let state=actors.get(entity);if(!state&&!(amount>0))return;
- if(!state){state={entity,seed:seedFor(entity),amounts:Object.fromEntries(Object.entries(entity.afflictions||{}).filter(([id,n])=>channelsById.has(id)&&Number(n)>0)),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:null,ruleSignature:null,rules:[],dirty:true};actors.set(entity,state);}
+ if(!state){loadOutlines();state={entity,seed:seedFor(entity),amounts:Object.fromEntries(Object.entries(entity.afflictions||{}).filter(([id,n])=>channelsById.has(id)&&Number(n)>0)),totals:derive({}),loops:new Map(),root:null,anatomy:null,posture:null,surfaceKey:null,ruleSignature:null,rules:[],dirty:true};actors.set(entity,state);}
  const next=Math.max(0,Number(amount)||0);if(next===Number(state.amounts[id]||0)){ensure();return;}
  if(next>0)state.amounts[id]=next;else delete state.amounts[id];
  state.dirty=true;ensure();
@@ -152,9 +157,9 @@ function frame({sinceLastRunMs}){
  ensure();
 }
 // Isolated authoring view of the actual persistent runtime; it never registers a game actor or RAF.
-function createPreview({root,anatomy,scene,camera,assetBase,entityId,onPaint}){
+function createPreview({root,anatomy,scene,camera,assetBase,entityId,onPaint,outlineThickness}){
  if(!root||!anatomy||!scene)throw new Error('Live status preview requires an NPC rig.');
- const state={entity:{id:entityId||'preview'},seed:seedFor({id:entityId||'preview'}),root,anatomy,totals:derive({}),loops:new Map(),posture:null,surfaceKey:null,ruleSignature:null,rules:[],preview:{camera,assetBase,onPaint}}; // Dedicated lifecycle, same visual owners as gameplay.
+ const state={entity:{id:entityId||'preview'},seed:seedFor({id:entityId||'preview'}),root,anatomy,totals:derive({}),loops:new Map(),posture:null,surfaceKey:null,ruleSignature:null,rules:[],preview:{camera,assetBase,onPaint,outlines:normalizeOutlines(outlineThickness||outlines)}}; // Dedicated lifecycle, same visual owners as gameplay.
  let time=0,debt=STATUS_INTERVAL_MS/1000,disposed=false,dirty=true; // Fixed-step preview advances only while the editor plays.
  function setTotals(values){if(disposed)return;for(const channel of Object.keys(GROUPS)){const n=Math.max(0,Math.min(120,Number(values?.[channel])||0));if(n!==state.totals[channel]){state.totals[channel]=n;dirty=true;}}}
  function count(key){let n=0;for(const fx of state.loops.values())if(!fx.disposed)n+=fx[key]||0;return n;}
@@ -169,9 +174,10 @@ function createPreview({root,anatomy,scene,camera,assetBase,entityId,onPaint}){
   }
   if(dt)for(const fx of state.loops.values())fx.update(dt,camera);
  }
- return {setTotals,update,get time(){return time;},get done(){return disposed;},get liveCount(){return count('liveCount');},get capacity(){return count('capacity');},get spriteCapacity(){return count('spriteCapacity');},
-  debugSnapshot:()=>({totals:{...state.totals},channels:[...state.loops.keys()],surfaceRules:state.rules.map(r=>({name:r.name,opacity:r.opacity,cuts:r.strips?.length||0,spectral:!!r.spectral})),posture:state.posture?.alpha||0,spineOffsets:state.posture?.pattern.map(p=>({x:p.x*state.posture.alpha,y:p.y*state.posture.alpha,z:p.z*state.posture.alpha}))||[],paintPending:!!state.surfacePending,lastError}),
+ function setOutlines(values){state.preview.outlines=normalizeOutlines(values);dirty=true;}
+ return {setTotals,setOutlines,update,get time(){return time;},get done(){return disposed;},get liveCount(){return count('liveCount');},get capacity(){return count('capacity');},get spriteCapacity(){return count('spriteCapacity');},
+  debugSnapshot:()=>({totals:{...state.totals},channels:[...state.loops.keys()],surfaceRules:state.rules.map(r=>({name:r.name,opacity:r.opacity,outline:r.outline,appearanceOnly:!!r.appearanceOnly,cuts:r.strips?.length||0,spectral:!!r.spectral})),posture:state.posture?.alpha||0,spineOffsets:state.posture?.pattern.map(p=>({x:p.x*state.posture.alpha,y:p.y*state.posture.alpha,z:p.z*state.posture.alpha}))||[],paintPending:!!state.surfacePending,lastError}),
   dispose(){if(disposed)return;disposed=true;cleanup(state);}};
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,derive,surfaceRules,enhancedRecipe,createPreview,channels:Object.freeze(Object.keys(GROUPS)),debugSnapshot:()=>({actors:actors.size,channels:Object.keys(GROUPS),activeChannels:[...actors.values()].map(s=>({entity:s.entity.id||'player',totals:s.totals})),lastError})});
+global.StatusVfx=Object.freeze({changed,initialize,trigger,derive,surfaceRules,enhancedRecipe,createPreview,loadOutlines,normalizeOutlines,outlinePath:OUTLINE_PATH,negativeSurfaces:NEGATIVE_SURFACES,channels:Object.freeze(Object.keys(GROUPS)),debugSnapshot:()=>({actors:actors.size,channels:Object.keys(GROUPS),activeChannels:[...actors.values()].map(s=>({entity:s.entity.id||'player',totals:s.totals})),lastError})});
 })(window);
