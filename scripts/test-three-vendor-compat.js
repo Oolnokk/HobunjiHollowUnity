@@ -20,6 +20,7 @@ assert.ok(THREE, 'bundle publishes window.THREE');
 assert.ok(Number(THREE.REVISION) >= 160, 'bundle is a current three.js');
 assert.equal(typeof THREE.GLTFLoader, 'function', 'GLTFLoader is bundled');
 assert.equal(typeof THREE.TransformControls, 'function', 'TransformControls is bundled');
+assert.equal(typeof THREE.OrbitControls, 'function', 'OrbitControls is bundled (preview scenes reuse this three.js copy)');
 const compat = THREE.__hobunjiR128Compat;
 assert.ok(compat && compat.version >= 1, 'compat layer installed');
 
@@ -100,5 +101,28 @@ assert.equal(clone.source, original.source, 'clones still share an untouched sou
 clone.image = { width: 4, height: 4 };
 assert.equal(original.image.width, 2, 'original keeps its image');
 assert.equal(clone.image.width, 4);
+let swapDisposed = 0;
+const uploaded = new THREE.Texture({ width: 2, height: 2 });
+uploaded.addEventListener('dispose', () => swapDisposed++);
+uploaded.image = { width: 2, height: 2 };
+assert.equal(swapDisposed, 0, 'a never-uploaded texture swaps its image without a GPU release');
+uploaded.needsUpdate = true;
+const before = uploaded.source;
+uploaded.image = { width: 2, height: 2 };
+assert.equal(swapDisposed, 1, 'an uploaded texture releases its GPU texture (with the old Source) before taking a new image');
+assert.notEqual(uploaded.source, before);
+uploaded.image = uploaded.image;
+assert.equal(swapDisposed, 1, 'assigning the same image changes nothing');
+
+// Objects from another three.js copy (no Object3D.intersectsFrustum) are culled by their bounds instead of throwing.
+const bundleSource = fs.readFileSync(bundlePath, 'utf8');
+assert.match(bundleSource, /typeof \w+\.intersectsFrustum\s*==\s*["']function["']/, 'renderer culling tolerates foreign objects');
+const foreign = { geometry: new THREE.BoxGeometry(1, 1, 1), matrixWorld: new THREE.Matrix4() };
+const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeOrthographic(-2, 2, 2, -2, -2, 2));
+assert.equal(frustum.intersectsObject(foreign), true, 'the fallback works on a geometry-only object');
+
+// PNGPlaneAvatar.loadThreeModules() hands preview scenes this same copy on the game page.
+const avatarSource = fs.readFileSync(path.join(root, 'docs/js/png-plane-avatar.js'), 'utf8');
+assert.match(avatarSource, /shared\?\.__hobunjiR128Compat && typeof shared\.OrbitControls === 'function'\) return \{ THREE: shared/);
 
 console.log('three vendor compat: ok (r' + THREE.REVISION + ')');

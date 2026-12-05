@@ -10,7 +10,8 @@
 // textures (RGBA8 storage + DECODE_VIDEO_TEXTURE); these patches apply that
 // path to every 8-bit RGBA texture.
 //
-// Each patch must match exactly once, or the build fails.
+// Each patch must match its expected number of times (default once), or the
+// build fails.
 import { readFile } from 'node:fs/promises';
 
 const PATCHES = [
@@ -28,6 +29,24 @@ const PATCHES = [
     'decodeVideoTextureEmissive: HAS_EMISSIVEMAP && ( material.emissiveMap.isVideoTexture === true ) && ( ColorManagement.getTransfer( material.emissiveMap.colorSpace ) === SRGBTransfer ),',
     'decodeVideoTextureEmissive: HAS_EMISSIVEMAP && ( ColorManagement.getTransfer( material.emissiveMap.colorSpace ) === SRGBTransfer ), /* Hobunji r128 compat */',
   ],
+  [
+    // Culling: an object built by a different three.js copy (the r128 modules
+    // tool pages import from esm.sh) has no Object3D.intersectsFrustum; r187
+    // threw on it every frame. Test its geometry bounds instead, as r128 did
+    // (Frustum.intersectsObject). Shadow pass, sprites and meshes.
+    'object.intersectsFrustum( ',
+    '/* Hobunji r128 compat */ hobunjiIntersectsFrustum( object, ',
+    3,
+  ],
+  [
+    'class WebGLRenderer {',
+    `function hobunjiIntersectsFrustum( object, frustum ) {
+	return typeof object.intersectsFrustum === 'function' ? object.intersectsFrustum( frustum )
+		: object.isSprite ? frustum.intersectsSprite( object ) : frustum.intersectsObject( object );
+}
+
+class WebGLRenderer {`,
+  ],
 ];
 
 export const r128SourcePatches = {
@@ -35,10 +54,10 @@ export const r128SourcePatches = {
   setup(build) {
     build.onLoad({ filter: /[\\/]three[\\/]build[\\/]three\.module\.js$/ }, async args => {
       let source = await readFile(args.path, 'utf8');
-      for (const [from, to] of PATCHES) {
+      for (const [from, to, expected = 1] of PATCHES) {
         const count = source.split(from).length - 1;
-        if (count !== 1) throw new Error(`r128 source patch matched ${count} times (expected 1): ${from}`);
-        source = source.replace(from, to);
+        if (count !== expected) throw new Error(`r128 source patch matched ${count} times (expected ${expected}): ${from}`);
+        source = source.split(from).join(to);
       }
       return { contents: source, loader: 'js' };
     });

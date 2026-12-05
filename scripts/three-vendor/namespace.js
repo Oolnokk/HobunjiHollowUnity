@@ -1,8 +1,10 @@
 // Shared by both bundles (entry.js, entry-webgpu.js): builds the mutable
 // window.THREE the game reads, with the two addons it used from three's old
-// examples/js folder and the r128 compatibility layer. See README.md.
+// examples/js folder, OrbitControls (for the avatar preview scenes, so the page
+// never loads a second three.js) and the r128 compatibility layer. See README.md.
 import * as THREE_MODULE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls as BaseTransformControls } from 'three/addons/controls/TransformControls.js';
 import { installR128Compat } from './r128-compat.js';
 
@@ -24,6 +26,7 @@ export function publishThree(extra = {}, renderer = 'webgl') {
   const THREE = Object.assign({}, THREE_MODULE, extra);
   THREE.GLTFLoader = GLTFLoader;
   THREE.TransformControls = TransformControls;
+  THREE.OrbitControls = OrbitControls;
   installR128Compat(THREE);
   THREE.__hobunjiRendererBundle = renderer;
   window.THREE = THREE;
