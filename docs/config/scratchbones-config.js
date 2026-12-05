@@ -875,7 +875,9 @@ window.SCRATCHBONES_CONFIG = {
           "engh_sho": "engh_sho",
           "engh-sho": "engh_sho",
           "harlyao": "harlyao",
-          "harlyao-skeleton": "harlyao"
+          "harlyao-skeleton": "harlyao",
+          "porakaneki": "porakaneki",
+          "omgurku": "omgurku"
         }
       },
       "cultures": {
@@ -1034,6 +1036,63 @@ window.SCRATCHBONES_CONFIG = {
                 "nk": 10, "mp": 6, "nt": 5, "lk": 4, "rk": 4
               }
             }
+          }
+        },
+        "porakaneki": {
+          "id": "porakaneki",
+          "displayName": "Porakaneki",
+          "casing": "title",
+          "tribalRules": {
+            "style": "rhythmicSyllables",
+            "onsetMotifs": [
+              "kprk", "kpnk", "kphk", "kpmk", "pkrk", "pknk", "pkhk", "pkmk", "pkph", "pkpn",
+              "nktk", "rktk", "hktk", "mktk", "pkrp", "pkhp", "pkmp",
+              "tkph", "tkpr", "tkpn", "tkpm", "hrkk", "nrkk", "mrkk", "hnkk",
+              "nkrk", "rknk", "hkrk", "mknk", "krtk", "kntk", "khtk", "kmtk",
+              "krpk", "knpk", "khpk", "kmpk", "nprk", "hprk", "mprk", "rpnk",
+              "pknh", "pkrh", "pkmh", "nktr", "hktr", "mktr", "rktn", "rktm",
+              "pnknk", "prknk", "pnkrk", "prkrk", "pkrkk", "tkrkk", "pkrnk",
+              "pnktk", "prktk", "hnktk", "nrktk", "knprk", "krpnk", "tnkrk", "trknk"
+            ],
+            "vowelMotifs": {
+              "4": ["aaaa", "aaai", "aaai", "aaoa", "aaoi", "aaoi", "oaai", "oaai", "oaaa", "aoai", "aoaa", "aaei", "oaei", "aoei", "aoii", "aaii", "oaii", "iaaa", "iaai"],
+              "5": ["aaaaa", "aaaai", "aaaai", "oaaii", "oaaii", "aoaei", "aoaei", "oaaei", "oaaai", "aaoai", "aaoei", "aaoii", "aoaai", "oaaoa", "aaoaa", "aoaaa", "aaaii", "oaaia"]
+            },
+            "cadence": {
+              "preferredStressedOnsets": "nrhmp",
+              "preferredUnstressedFinalOnsets": "khr",
+              "disfavoredUnstressedFinalOnsets": "ntm",
+              "disfavoredFinalOnsetWeight": 0.025,
+              "finalReleaseOverrides": { "roha": 0.12, "rahi": 0.35, "hapi": 0.35, "tari": 0.35, "roka": 0.35, "mopa": 0.18 },
+              "initialPhraseOverrides": { "ripa": 0.2 },
+              "preferredStressedVowels": "aoe",
+              "otherStressedOnsetWeight": 0.5,
+              "otherFinalOnsetWeight": 0.65,
+              "otherStressedVowelWeight": 0.55,
+              "reopeningWeight": 0.65,
+              "threePlosiveWeight": 0.4
+            },
+            "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
+            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi", "Pakunakika", "Pokanika", "Kapatoka", "Pakapana", "Pakapata", "Pakapama", "Nakarata", "Nakarana", "Nakarama", "Nakarati", "Nakarani", "Nakarami", "Nakarota", "Nakaroma", "Nakarona", "Nakaroha", "Nakaroti", "Nakaroni", "Nakaromi", "Pikarahi", "Takapomi", "Pikahapi", "Mokatari", "Konaparoka", "Ripanaka", "Pakamopa"],
+            "fallback": "Kaparaki"
+          }
+        },
+        "omgurku": {
+          "id": "omgurku",
+          "displayName": "Omgurku",
+          "casing": "title",
+          "tribalRules": {
+            "style": "closedStem",
+            "firstOnsets": ["", "", "", "h", "hr", "gr", "kr", "br", "dr", "tr", "pr", "ghr", "sh", "sh", "k", "g", "m", "n", "t", "r", "d", "b", "p"],
+            "onsets": ["n", "k", "m", "g", "r", "t", "h", "d", "p", "b", "sh", "sh", "rt", "rt", "rk", "rk", "rp", "rp", "rd", "rd", "rg", "rb", "rsh", "rsh", "kt"],
+            "vowels": ["u", "u", "e", "e", "a", "i", "o"],
+            "codas": ["k", "k", "m", "n", "t", "t", "p"],
+            "endingModes": ["closed", "closed", "closed", "closed", "closed", "closed", "open", "open", "open", "extended"],
+            "suffixVowels": ["ai", "ei", "u"],
+            "extendedEndings": ["ku", "ku", "tu", "tu", "kei", "tei", "nu", "mu", "pu", "kai", "tai"],
+            "reservedNames": ["Unek-tai", "Unek", "Hrekemgi", "Omgurku"],
+            "excludedExamples": ["Rerditei", "Orshet"],
+            "fallback": "Hrumek"
           }
         },
         "harlyao": {

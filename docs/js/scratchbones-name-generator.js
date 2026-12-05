@@ -488,10 +488,71 @@
     return 'Garlun'; // Fixed RNG may repeat the given name; a distinct fallback keeps a valid family name.
   }
 
+  // Score the intended penultimate stress and final release, not individual banned sounds.
+  function porakanekiCadenceWeight(motif, vowels, cadence) {
+    const stress = motif.length - 2; // Primary accent is on the penultimate syllable.
+    let weight = 1; // Relative acceptance probability for this complete consonant/vowel pair.
+    const opening = motif[0] + vowels[0] + motif[1] + vowels[1]; // Opening two syllables, where the initial rhythm is established.
+    weight *= cadence.initialPhraseOverrides?.[opening] ?? 1;
+    if (!cadence.preferredStressedOnsets.includes(motif[stress])) weight *= cadence.otherStressedOnsetWeight;
+    const finalOnset = motif[stress + 1]; // Unstressed closing syllable.
+    const release = motif[stress] + vowels[stress] + finalOnset + vowels[stress + 1]; // Stressed CV followed by unstressed CV.
+    const releaseWeight = cadence.finalReleaseOverrides?.[release]; // Context-specific adjustments inferred from the author's pronunciation feedback.
+    if (releaseWeight !== undefined) weight *= releaseWeight;
+    else if (cadence.disfavoredUnstressedFinalOnsets?.includes(finalOnset)) weight *= cadence.disfavoredFinalOnsetWeight;
+    else if (!cadence.preferredUnstressedFinalOnsets.includes(finalOnset)) weight *= cadence.otherFinalOnsetWeight;
+    if (!cadence.preferredStressedVowels.includes(vowels[stress])) weight *= cadence.otherStressedVowelWeight;
+    if (vowels[stress] === 'i' && vowels[stress + 1] === 'a') weight *= cadence.reopeningWeight;
+    if (/[kpt]{3}/.test(motif)) weight *= cadence.threePlosiveWeight;
+    return weight;
+  }
+
+  // The chiefs supply the personal-name patterns; clan names only inform phonology.
+  // These cultures have no established gender or hereditary surname rules.
+  function buildTribalGivenName(rng, culture) {
+    const rules = culture.tribalRules; // Culture-specific sound inventory and reserved canon names.
+    for (let attempt = 0; attempt < 32; attempt++) {
+      let name = ''; // Candidate assembled from the selected culture's phonotactics.
+      if (rules.style === 'rhythmicSyllables') {
+        const motif = pickFromRng(rng, rules.onsetMotifs); // Whole plosive/sonorant rhythm, not independent consonant rolls.
+        const vowels = pickFromRng(rng, rules.vowelMotifs[motif.length]); // Whole-word vowel cadence, rather than unrelated vowel rolls.
+        if (rules.cadence && rng() >= porakanekiCadenceWeight(motif, vowels, rules.cadence)) continue; // Favor, rather than forbid, sound combinations.
+        for (let i = 0; i < motif.length; i++) name += motif[i] + vowels[i];
+      } else {
+        const first = pickFromRng(rng, rules.firstOnsets); // Initial onset, checked against the medial cluster.
+        const vowel = pickFromRng(rng, rules.vowels); // First vowel of the stem.
+        const medial = pickFromRng(rng, rules.onsets); // Medial consonant or cluster.
+        if (first === 'r' && medial.startsWith('r')) continue; // Avoid the Rerdi- rhythm.
+        name = first + vowel + medial;
+        const ending = pickFromRng(rng, rules.endingModes); // Closed names, direct vowel suffixes, or an extra CV syllable.
+        if (ending === 'open') name += pickFromRng(rng, rules.suffixVowels);
+        else {
+          const middleVowel = pickFromRng(rng, rules.vowels); // Second vowel, constrained for longer suffixes.
+          if (ending === 'extended') {
+            const suffix = pickFromRng(rng, rules.extendedEndings); // Whole endings modeled on the accepted examples.
+            if (middleVowel === 'i' && /i$/.test(suffix)) continue;
+            name += middleVowel + suffix;
+          } else {
+            const coda = pickFromRng(rng, rules.codas); // Terminal stop or nasal; no sh-et combination.
+            if (medial.endsWith('sh') && middleVowel === 'e' && coda === 't') continue;
+            name += middleVowel + coda;
+          }
+        }
+        // Hyphenated Omgurku honorifics remain authored distinctions.
+      }
+      if (/(..)\1\1/.test(name)) continue; // Avoid three identical adjacent CV syllables.
+      if (rules.reservedNames.some(reserved => reserved.toLowerCase() === name)) continue;
+      if (rules.excludedExamples?.some(excluded => excluded.toLowerCase() === name)) continue; // Explicitly disliked authoring samples.
+      return applyCasing(name, culture.casing);
+    }
+    return applyCasing(rules.fallback, culture.casing); // Finite retry budget even with a pathological RNG.
+  }
+
   function generateCultureNameFromSeed(seedString, gender = 'male', culture, options = {}) {
     const resolvedCulture = culture || {};
     const numericSeed = hashStringToSeed(seedString);
     const rng = mulberry32(numericSeed);
+    if (resolvedCulture.tribalRules) return buildTribalGivenName(rng, resolvedCulture);
     if (resolvedCulture.harlyaoRules) {
       const givenName = buildHarlyaoGivenName(rng, resolvedCulture); // Single culturally generated Harlyao personal name.
       const surname = buildHarlyaoSurname(rng, resolvedCulture, givenName); // Second name is a family name, never a planar epithet.
@@ -553,6 +614,12 @@
     return generateCultureNameFromSeed(seedString, gender, selectedCulture, options);
   }
 
+  function generateTribalNameFromSeed(seedString, cultureId) {
+    const culture = resolveConfig().cultures[cultureId]; // Explicit tribal lookup prevents the generic Mao-ao fallback on missing config.
+    if (!culture?.tribalRules) return null;
+    return generateCultureNameFromSeed(seedString, 'male', culture);
+  }
+
   function generateHarlyaoName(rng = Math.random) {
     const culture = resolveConfig().cultures.harlyao; // The same data-driven Harlyao culture is reused by seeded identities and live lich spawns.
     if (!culture?.harlyaoRules) throw new Error('Missing Harlyao name-generation rules.');
@@ -568,6 +635,7 @@
   root.SCRATCHBONES_NAME_GENERATOR = {
     hashStringToSeed,
     generateIdentityFromSeed,
+    generateTribalNameFromSeed,
     generateHarlyaoName,
     generateHarlyaoSurname,
   };

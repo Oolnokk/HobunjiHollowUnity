@@ -1091,7 +1091,7 @@
       const nextDistance = Math.hypot(entity.x / combatDeps.TILE - x, entity.y / combatDeps.TILE - z); // Matches named NPC interaction distances.
       if (nextDistance > distance || (closest && nextDistance === distance)) continue; // A hunter exactly two tiles away is still in reach; ties keep the prior proxy stable.
       distance = nextDistance;
-      entity._porakanekiGiftWalker ||= { rec: { ...entity.rosterRecord, id: hunter.id, name: `${LABEL} Hunter`, species: SPECIES_ID }, isTribeHunter: true, tribeId: KEY, isPorakanekiHunter: KEY === 'porakaneki' }; // Cached interaction-only proxy shares the actual hunter root.
+      entity._porakanekiGiftWalker ||= { rec: { ...entity.rosterRecord, id: hunter.id, name: hunter.name || entity.name || `${LABEL} Hunter`, species: SPECIES_ID }, isTribeHunter: true, tribeId: KEY, isPorakanekiHunter: KEY === 'porakaneki' }; // Cached interaction-only proxy shares the actual hunter root.
       entity._porakanekiGiftWalker.root = entity.avatarRef.group;
       entity._porakanekiGiftWalker.area = entity.areaId;
       entity._porakanekiGiftWalker.tribeCampKind = camp.kind; // Currency trades at the seasonal great camp can use an ordinary resident, not only the chief.
@@ -1385,6 +1385,12 @@
     const radius = num(cfg?.behavior?.campSocialRadiusTiles, 8);
     return randomPointAround(camp, camp.center, 1.5, radius, rng);
   }
+  function residentName(id, generation = 0) {
+    // Separate deterministic stream; names cannot change the camp's weapon, population, or AI rolls.
+    return window.SCRATCHBONES_NAME_GENERATOR?.generateTribalNameFromSeed?.(
+      `${generationYear()}:${id}:name:${generation}`, KEY
+    ) || null;
+  }
   function makeResident(camp, id, rng, extra = null) {
     const index = camp.hunters.length;
     const spawn = randomCampPoint(camp, rng);
@@ -1398,6 +1404,7 @@
     }
     camp.hunters.push({
       id,
+      name: residentName(id), // Retained through detailed-rig retirement and chunk streaming.
       index,
       camp,
       cohortIndex,
@@ -2123,7 +2130,7 @@
         rangedWeaponChanceByRank: { grunt: 0, lieutenant: 0, captain: 0 },
       }, 'grunt', avenger ? Math.max(0, Math.floor(num(avengerCfg()?.tier, 1))) : 0, hunter.x * combatDeps.TILE, hunter.y * combatDeps.TILE, {
         zoneId: camp.zoneId,
-        nameOverride: title,
+        nameOverride: hunter.name || title, // Personal name for the roster and overhead label; the combat definition keeps its role label.
         mountSpecies: hunter.mountSpecies || null, // Avengers ride a Nazgraku (compound rider + mount avatar).
         bodyColorsOverride: tribe.bodyColorsForSeed?.(hunter.id) || null,
         combatBuildSeed: hunter.id + ':' + (hunter.combatGeneration || 0), // Detailed rig retirement preserves the resident's combat build.
@@ -2338,7 +2345,8 @@
       if (!hunter.slain || gameDay() - num(hunter.slainDay, 0) < days) continue;
       const spawn = randomCampPoint(camp);
       wakeNightHunter(hunter);hunter.nightSleepHealth=null; // New resident must not inherit the deceased resident's shelter or health fraction.
-      Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatGeneration: (hunter.combatGeneration || 0) + 1 }); // A genuinely new resident gets a new build seed.
+      const nextGeneration = (hunter.combatGeneration || 0) + 1; // Shared life revision for replacement names and combat build identity.
+      Object.assign(hunter, { slain: false, slainDay: null, activity: 'camp', target: null, x: spawn.col, y: spawn.row, decisionT: 0, lastHealth: null, combatGeneration: nextGeneration, name: residentName(hunter.id, nextGeneration) }); // Newcomers get a separately seeded name.
     }
   }
   function updateCampHunters(camp, dt, coarseDt) {
@@ -2572,6 +2580,7 @@
         const distance = player && camp.zoneId === currentArea() ? Math.hypot(hunter.x - player.col, hunter.y - player.row) : null;
         return {
           index: hunter.index,
+          name: hunter.name || entity?.name || null, // Mobile diagnostics expose the stable personal identity.
           role: hunter.role || 'resident',
           mount: hunter.mountSpecies || null,
           weapon: hunter.weaponShape,

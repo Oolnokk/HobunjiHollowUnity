@@ -84,8 +84,12 @@
       for(const role of ROLES){
         const id=npcId(tribe,role),target=targets.get(id);
         let rec=result.find(n=>n.id===id);
+        const roleLabel=role==='merchant'?'Trophy Trader':role==='shaman'?'Shaman':'Guard '+(role==='guard_left'?'I':'II'); // Keep the service visible alongside the personal name.
+        const genericName=spec.label+' '+roleLabel; // Prior generated labels are safe to migrate; authored names are not.
+        const personalName=role==='chief'?null:window.SCRATCHBONES_NAME_GENERATOR?.generateTribalNameFromSeed?.(id,tribe); // Stable service actor identity across seasonal moves.
+        const name=personalName?personalName+', '+roleLabel:genericName;
+        if(rec&&role!=='chief'&&rec.name===genericName&&personalName)rec.name=name;
         if(!rec){
-          const name=role==='merchant'?spec.label+' Trophy Trader':role==='shaman'?spec.label+' Shaman':spec.label+' Guard '+(role==='guard_left'?'I':'II');
           const appearance=JSON.parse(JSON.stringify(chief.appearance)); // Share species art, not chief-specific quest or relationship state.
           if(appearance.bodyColors?.A)appearance.bodyColors.A.h=(Number(appearance.bodyColors.A.h)||0)+(ROLES.indexOf(role)-2)*12;
           rec={id,name,species:tribe,gender:'male',ageBand:'adult',role,tags:[tribe,'tribal_war','great_camp'],appearance,equippedCosmetics:[...(chief.equippedCosmetics||[])],appliedDyes:{...(chief.appliedDyes||{})},relationship:{canBefriend:false,canDate:false,canMarry:false,baseDisposition:0},gifts:{},dialogueTrees:[]};
