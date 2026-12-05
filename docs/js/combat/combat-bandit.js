@@ -438,6 +438,7 @@
     const neutralFrontCanvas = document.createElement('canvas'); // Immutable neutral/resting source used to restore this enemy immediately when combat ends.
     neutralFrontCanvas.width = neutralFrontCanvas.height = PORTRAIT_SIZE;
     neutralFrontCanvas.getContext('2d').drawImage(frontCanvas, 0, 0);
+    window.HobunjiPortraitCutMask?.copy(frontCanvas,neutralFrontCanvas);
     const combatFrownCanvas = document.createElement('canvas'); // Pre-baked frown source used for synchronous combat entry and therefore available before an afterimage snapshots the live texture.
     combatFrownCanvas.width = combatFrownCanvas.height = PORTRAIT_SIZE;
     characterBuildStatus.stage = 'combat-portrait';
@@ -707,8 +708,9 @@
     // same clipping fix applied to the mounted-rider case.
     characterBuildStatus.stage = 'leg-rig';
     const spine = window.HobunjiCharacterSpine?.bind(portrait, { speciesId: roster.appearance.speciesId, gender: roster.appearance.gender, spine: roster.spine }) || null; // Static hunch from the enemy loadout rule; shoulder aim reads it live off the portrait root.
-    if (spine?.hunch > 0 && frontNeckSkin) { // Stoop the portrait itself: lower the spine bone of both the front and rear skins (they share the same weights).
-      window.HobunjiCharacterSpine.applyToRig({ splineNodes: { front: frontNeckSkin.splineNodes, back: backNeckSkin?.splineNodes }, neckLocal: frontNeckSkin.neckLocal, spinePosteriorY: frontNeckSkin.spinePosteriorY, spineBase: frontNeckSkin.spineBase, blendHeight: frontNeckSkin.weightedGeometry?.userData?.blendHeight }, spine, modelHeight); // Hostile shoulder and attack orbit calculations sample the same short base-head neck band as the portrait.
+    const statusSpineRig = frontNeckSkin ? { splineNodes: { front: frontNeckSkin.splineNodes, back: backNeckSkin?.splineNodes }, neckLocal: frontNeckSkin.neckLocal, spinePosteriorY: frontNeckSkin.spinePosteriorY, spineBase: frontNeckSkin.spineBase, blendHeight: frontNeckSkin.weightedGeometry?.userData?.blendHeight } : null; // Retain the existing solved front/rear spine for reversible combat posture.
+    if (spine?.hunch > 0 && statusSpineRig) { // Stoop the portrait itself: lower the spine bone of both the front and rear skins (they share the same weights).
+      window.HobunjiCharacterSpine.applyToRig(statusSpineRig, spine, modelHeight); // Hostile shoulder and attack orbit calculations sample the same short base-head neck band as the portrait.
     }
     const legs = window.ProceduralLegAnimation?.attach(THREE, legsFrame, {
       speciesId: roster.appearance.speciesId, gender: roster.appearance.gender,
@@ -741,7 +743,7 @@
       frontPortraitMesh: renderedFrontMesh, backPortraitMesh: renderedBackMesh, // Exact carriers used by frozen stance rendering.
       ruinRearTorsoCanvas, // Original torso alpha, prior to skull/cosmetic compositing.
       handsPivot, syncHandFrame() { handsPivot.rotation.y = (legsPivot.rotation.y || 0) + Math.PI / 2; }, // Keeps the hands frame turned exactly like the legs/planes (see game.js updateCreatureMesh, creature-death).
-      handRigAvatarRoot: portrait, textureRoot: portrait, resolvedRosterDyes, spine,
+      handRigAvatarRoot: portrait, textureRoot: portrait, resolvedRosterDyes, spine, statusSpineRig,
       frontCanvas, backCanvas, neutralFrontCanvas, combatFrownCanvas, profile,
       combatExpressionActive: false,
       modelWidth, modelHeight,
@@ -866,6 +868,7 @@
     const ctx = target.getContext('2d'); // Live portrait canvas receives a complete pre-baked face in one synchronous draw before any movement afterimage can sample it.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    window.HobunjiPortraitCutMask?.copy(source,target);
     return true;
   }
 

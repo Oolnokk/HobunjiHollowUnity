@@ -69,6 +69,7 @@
     avatarRoot.userData.proceduralHandRig = rig;
     record.rig = rig;
     managed.add(record);
+    if(record.manualPreviewPose)rig.samplePreviewPose=(time,speed)=>samplePreviewPose(record,time,speed); // Only the isolated particle editor owns this rig's timeline.
     return true;
   }
 
@@ -87,6 +88,7 @@
       bodyColors: options.profile?.bodyColors || options.appearance?.bodyColors || options.bodyColors,
       name: options.name,
       onHandVisualReplaced: options.onHandVisualReplaced, // Avatar construction may provide a low-frequency visual replacement callback.
+      manualPreviewPose: options.manualPreviewPose===true&&!global.RuntimeFrameScheduler, // Never bypass gameplay scheduling.
       rig: null,
       syncSentinel: null,
       lastToolKey: null,
@@ -560,6 +562,27 @@
     overridden.left = state.poses.left?.overridden === true;
     overridden.right = state.poses.right?.overridden === true;
     return state;
+  }
+
+  // Reuse the normal free-hand gait with explicit preview time/speed, not wall-clock or world translation.
+  function samplePreviewPose(record,time,speed) {
+    if(record.avatarRoot?.userData?.proceduralHandRig!==record.rig||!Number.isFinite(time)||!Number.isFinite(speed))return false;
+    const state=ensureFallbackState(record); // The existing per-rig scratch pose buffers are shared with the ordinary driver.
+    const elapsed=state.lastSampleMs==null||time*1000<state.lastSampleMs?0:Math.max(0,time-state.lastSampleMs/1000);
+    if(time===0||elapsed===0&&time*1000!==state.lastSampleMs)state.phase=0;
+    state.lastSampleMs=time*1000;
+    state.speed=Math.abs(speed);
+    const ratio=Math.min(1.25,state.speed/FALLBACK_REFERENCE_SPEED);
+    state.gaitStrength=state.speed>.035?Math.sqrt(ratio):0;
+    const stride=Math.max(state.modelHeight*(.32+.44*Math.sqrt(ratio)),.12);
+    const cadence=state.speed>.035?Math.max(.55,Math.min(3.2,state.speed*.62/stride)):0;
+    state.phase=(state.phase+elapsed*cadence*Math.PI*2)%(Math.PI*2);
+    state.mode=state.gaitStrength>.04?'walk':'idle';
+    state.poses.left=fallbackPose(state,'left',time*1000,state.fallbackDefaults.left);
+    state.poses.right=fallbackPose(state,'right',time*1000,state.fallbackDefaults.right);
+    applyFallbackBoth(record);
+    publishHandSolvedBases(record);
+    return true;
   }
 
   function applyFallbackSide(record, side) {
@@ -1092,6 +1115,7 @@
         managed.delete(record);
         continue;
       }
+      if(record.manualPreviewPose)continue; // Explicit fixed-step owner; no render sentinel or background solve.
       ensureSyncSentinel(record);
       restoreHeldItemReach(record); // Revert the previous visual pose even when the rig is no longer being rendered.
       if (!rigRecentlyRendered(record)) {
@@ -1170,6 +1194,7 @@
     syncNow() {
       const results = [];
       for (const record of managed) {
+        if(record.manualPreviewPose)continue; // Diagnostics/profile refreshes must not advance an editor timeline.
         updateFallbackMotion(record);
         restoreHeldItemReach(record); // Explicit diagnostics obey the same release-before-owner order as rendering.
         if(record.rig.applyOwnedPose?.()){results.push({poseOwned:true});continue;} // Async shoulder/profile refreshes obey the same action owner as normal frames.

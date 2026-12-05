@@ -28,6 +28,9 @@ const SLOW = new Set([
 
 // Need Playwright; run by their dedicated browser workflow steps.
 const BROWSER = new Set([
+  'test-particle-compositor-browser.js', // Actual r128 WebGL particle pixels, run after Chromium installation.
+  'test-delvers-story-vault-browser.js', // Served world and Chromium, owned by smoke-dev-random-ruin-full.yml.
+  'test-multi-sprite-weapon-browser.js', // Served editor and Chromium, owned by regression-suite.yml's browser steps.
   'test-depth-outline-experiments-browser.js', // Real Three r128 / WebGL depth textures, run by regression-suite after installing Chromium.
   'test-ruin-construction-browser.js', // Playwright runs after Chromium installation in the ruin smoke workflow.
   'test-v50-native-playthrough-browser.js', // Seed-replayable V50 dungeon autoplayer runs only after Playwright/Chromium installation in its dedicated workflow.

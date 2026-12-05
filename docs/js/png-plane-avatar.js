@@ -54,6 +54,7 @@
     }
     ctx.drawImage(image, 0, 0, targetCanvas.width, targetCanvas.height);
     ctx.restore();
+    window.HobunjiPortraitCutMask?.copy(image,targetCanvas,flipX); // Preserve the exposed-appearance mask in texture pixel coordinates.
     if (blackSilhouette) {
       const imgData = ctx.getImageData(0, 0, targetCanvas.width, targetCanvas.height);
       const data = imgData.data;

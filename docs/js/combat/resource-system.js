@@ -392,7 +392,7 @@
     let hasLive = false; // Tracks whether the object can stay attached without allocating Object.keys/Object.entries every frame.
     for (const id in store) {
       const entry = store[id]; // Current timed status checked against the shared monotonic combat clock.
-      if (!(Number(entry?.expiresAtMs) > atMs)) delete store[id];
+      if (!(Number(entry?.expiresAtMs) > atMs)) {delete store[id];window.StatusVfx?.changed?.(entity,id,0);}
       else hasLive = true;
     }
     if (!hasLive) {
@@ -433,6 +433,7 @@
       source: options.source || previous?.source || null,
     };
     store[id] = entry;
+    window.StatusVfx?.changed?.(entity,id,Math.min(99,stacks*25));
     window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === 'knockdown' && !previous) window.HobunjiKnockdown?.enter?.(entity, options); // First application alone throws, cancels, and enters faux-ragdoll.
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
@@ -464,6 +465,7 @@
     const store = timedDebuffStore(entity); // Respawn cleanup avoids carrying one life\'s knockdown into the next.
     if (!store || !Object.prototype.hasOwnProperty.call(store, id)) return false;
     delete store[id];
+    window.StatusVfx?.changed?.(entity,id,0);
     cleanupTimedDebuffs(entity);
     return true;
   }
@@ -739,6 +741,7 @@
     if (entity.prone === undefined) entity.prone = false;
     entity._temporaryKnockdownProne = false; // Spawn/profile initialization resets session-only prone-source metadata.
     entity.staggered = { active: false, direction: null, endsAt: 0, ...(entity.staggered || {}) };
+    window.StatusVfx?.initialize?.(entity);
     return entity;
   }
 
@@ -767,6 +770,7 @@
     }
     const previousAmount = entity.afflictions[id] || 0; // Only a genuine increase can discover a status.
     entity.afflictions[id] = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
+    if(entity.afflictions[id]!==previousAmount)window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]);
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina" && entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // Direct clears, cleansing and expenditure all reset the same runtime state.
   }
@@ -1060,6 +1064,7 @@
 
   function enterExhausted(entity, excessCost) {
     entity.exhaustion.active = true;
+    window.StatusVfx?.changed?.(entity,'exhausted',99);
     const debt = Math.max(excessCost, MIN_EXHAUSTION_DEBT);
     entity.exhaustion.blackStamina = round1(clamp(100 - debt, 0, 100));
     entity.stamina = 0;
@@ -1068,6 +1073,8 @@
   function clearExhaustedIfFull(entity) {
     if (!entity.exhaustion.active || entity.exhaustion.blackStamina < 100) return false;
     entity.exhaustion.active = false;
+    window.StatusVfx?.changed?.(entity,'exhausted',0);
+    window.StatusVfx?.changed?.(entity,'blackStamina',0);
     entity.exhaustion.blackStamina = 100;
     entity.stamina = 0; // Clearing black-Stamina debt re-enables ordinary Stamina recovery from empty instead of refilling the bar.
     return true;
@@ -1223,7 +1230,9 @@
     // the ENTIRE panic reserve as an additional cost, never a substitute.
     const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
     const finish = result => {
-      const payment = { ...result, panicSpent }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      const payment = { ...result, panicSpent };
+      // Wounded Health locks maximum health rather than charging a damage penalty. Exertion still visibly opens the wound, without changing the rules.
+      if(getAffliction(entity,'woundedHealth')>0&&(payment.spent>0||payment.enhancedPaid>0||payment.excess>0))window.StatusVfx?.trigger?.(entity,'woundedHealth'); // Shared with FeyIllusions's direction, roll and ally-impact reactions.
       window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
       return payment;
     };
@@ -1288,16 +1297,16 @@
   // docs above) proportional to how much of the band the spend crossed.
   function resolveSpentAfflictions(entity, spendEnd, spendStart) {
     const woundedOverlap = consumeZeroBasedSpend(entity, "woundedStamina", spendEnd, spendStart);
-    if (woundedOverlap > 0) applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick" });
+    if (woundedOverlap > 0) { applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick" }); window.StatusVfx?.trigger?.(entity,'woundedStamina'); }
 
     const infectedOverlap = consumeZeroBasedSpend(entity, "infectedStamina", spendEnd, spendStart);
-    if (infectedOverlap > 0) applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick" });
+    if (infectedOverlap > 0) { applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick" }); window.StatusVfx?.trigger?.(entity,'infectedStamina'); }
 
     const shatteredOverlap = consumeZeroBasedSpend(entity, "shatteredStamina", spendEnd, spendStart);
-    if (shatteredOverlap > 0) addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6);
+    if (shatteredOverlap > 0) { const converted=addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6); if(converted>0)window.StatusVfx?.trigger?.(entity,'shatteredStamina'); } // Only a real increase in Bleeding Health produces the red scatter.
 
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
-    if (frostbittenOverlap > 0) spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina");
+    if (frostbittenOverlap > 0) { spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina"); window.StatusVfx?.trigger?.(entity,'frostbittenStamina'); }
     consumeZeroBasedSpend(entity, "weightlessStamina", spendEnd, spendStart); // Last ordinary Stamina band, after all expenditure punishments.
   }
 
@@ -1644,6 +1653,7 @@
     const poisonAmount = round1(clamp(windedAmount * .22, .2, 4));
     addAffliction(entity, "windedStamina", windedAmount);
     addAffliction(entity, "poisonedHealth", poisonAmount);
+    window.StatusVfx?.trigger?.(entity,'infectedStamina'); // Both actual vomiting and infected exertion use the authored mouth burst.
     return { windedAmount, poisonAmount };
   }
 
@@ -1703,6 +1713,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
+    getWindblownDirection: entity => windDirections.get(entity) || null, // Read-only direction for VFX; never rolls gameplay RNG from rendering.
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),

@@ -241,6 +241,40 @@
     return displacement;
   }
 
+  // Stable, independent joint targets for blunt injury. Generate once per actor seed,
+  // not per recovery tick: the damage changes amplitude, never rolls a new pose.
+  function injuryPattern(seed) {
+    let x=(seed^0x8bf3a69d)>>>0;
+    const signed=()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/2147483648-1;};
+    return Array.from({length:SPLINE_NODES},(_,k)=>k===0?{x:0,y:0,z:0}:{x:signed(),y:signed(),z:signed()});
+  }
+
+  function addInjury(curve,layout,injury,modelHeight,forwardSign) {
+    if(!injury?.amount)return; // Ordinary authored spines pay only this branch.
+    // Bound vertical noise by the narrowest already-solved interval, including
+    // neck reach and age hunch. Opposite offsets cannot invert adjacent nodes.
+    let gap=Infinity;
+    for(let k=1;k<SPLINE_NODES;k++)gap=Math.min(gap,layout.nodes[k].y+curve[k].y-layout.nodes[k-1].y-curve[k-1].y);
+    const horizontal=modelHeight*.15*injury.amount,vertical=Math.max(0,gap)*.42*injury.amount; // Full injury amplitude in local model units.
+    for(let k=1;k<SPLINE_NODES;k++){
+      const d=injury.pattern[k],c=curve[k];
+      c.x+=d.x*horizontal;c.y+=d.y*vertical;c.z+=d.z*horizontal*forwardSign;
+    }
+  }
+
+  // The rig owns the additive injury channel, so ordinary neck-reach/head-scale
+  // re-solves retain it. The shared authored profile keeps its original gait,
+  // hunch, kyphosis and reach; only the evaluated spline changes.
+  function setInjury(rig,profile,modelHeight,pattern,amount) {
+    if(!rig||!profile)return false;
+    const previous=rig.bluntDisplacement; // Roll back the channel if an absolute pose currently owns the bones.
+    if(amount>0)rig.bluntDisplacement={pattern,amount:clamp01(amount)};
+    else delete rig.bluntDisplacement;
+    if(applyToRig(rig,profile,modelHeight))return true;
+    if(previous)rig.bluntDisplacement=previous;else delete rig.bluntDisplacement;
+    return false;
+  }
+
   // Applies the profile to a neck rig's spline nodes (or each { front, back } pair, the rear skin being the same card turned around, so its
   // x and z run the other way), and records the curve on the profile for the point deformation below. `modelHeight` is the unscaled plane
   // height. Each node bone remembers its rest offset (userData.hobunjiSplineRest) so reapplying never accumulates.
@@ -274,6 +308,7 @@
     const hunchDrop = Math.max(0, -(Number(curve[SEGMENTS]?.y) || 0)); // The selected hunch has already consumed part of the spine's available vertical span.
     const safeReach = restSpan > 0 ? Math.max(-Math.max(0, restSpan * .8 - hunchDrop), requestedReach) : requestedReach; // Even maximum age hunch plus negative head offset cannot invert the rest spline.
     for (let k = 1; k < SPLINE_NODES; k++) curve[k].y += safeReach * (k / SEGMENTS); // Skin the entire intervening column through the real spine nodes.
+    addInjury(curve,layout,rig.bluntDisplacement,modelHeight,previewForwardSign); // Compose before both skins and shoulder/orbit projection consume the curve.
     rig.neckReachAppliedY = safeReach; // Mobile diagnostic distinguishes requested scale/offset from the physically possible compression.
     rig.appliedSpineProfile = profile; // Later head-scale slider edits retain the current hunch, sway and kyphosis rather than resetting it.
     for (const [bones, sign] of skins) {
@@ -453,6 +488,8 @@
     nodeWeightsAt,
     layoutFor,
     solveCurve,
+    injuryPattern,
+    setInjury,
     applyToRig,
     applyNeckReach,
     deformAt,

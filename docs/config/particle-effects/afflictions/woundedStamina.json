@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "id": "status-woundedStamina",
+  "name": "Wounded Stamina",
+  "seed": 1354164590,
+  "layers": [
+    {
+      "name": "Occasional sharp exertion-pain rays",
+      "type": "magic",
+      "magicId": "sleet-needle",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.11,
+      "space": "released",
+      "start": 0,
+      "duration": 2.1,
+      "burst": 3,
+      "rate": 0,
+      "life": 0.38,
+      "lifeRandom": 0.15,
+      "size": 0.069,
+      "sizeRandom": 0.2,
+      "speed": 0.1,
+      "spread": 0.25,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#f7c0a4",
+      "colorB": "#ce7368",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.8,
+      "opacityCurve": [
+        0,
+        1,
+        0.75,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.4,
+        1,
+        0.7,
+        0.9,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": false,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "occludesActor": true,
+      "motion": "pulse-rays",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.8,
+      "outline2D": false,
+      "outlineThickness": 6
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Strained wound cuts",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#a64a48",
+      "ink": "#34101a",
+      "opacity": 0.85,
+      "strips": [
+        {
+          "x": 0.5,
+          "y": 0.49,
+          "length": 0.2,
+          "width": 0.01,
+          "angle": 28
+        },
+        {
+          "x": 0.44,
+          "y": 0.68,
+          "length": 0.19,
+          "width": 0.011,
+          "angle": 36
+        }
+      ]
+    }
+  ]
+}

@@ -171,7 +171,7 @@
   <script src="js/color-fill.js?v=20261117h93b0e83"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
   <script src="js/pixel-work-yield.js?v=20261202h604ec94"></script>
-  <script src="js/tool-metal-recolor.js?v=20261127ruinBlotchLift6"></script>
+  <script src="js/tool-metal-recolor.js?v=20261204ink1"></script>
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
@@ -189,12 +189,12 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261129bowlKasaSync1"></script>
+  <script src="js/portrait-utils.js?v=20261205cutCloth1"></script>
   <script src="js/portrait-breathing.js?v=20260831syllable4"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
-  <script src="js/character-spine.js?v=20261202rigSpine1"></script>
+  <script src="js/character-spine.js?v=20261204bluntInk1"></script>
   <script src="js/hat-overflow-plane.js?v=20261124hatOverflow3"></script>
-  <script src="js/png-plane-avatar.js?v=20261202rigAnimalPose2"></script>
+  <script src="js/png-plane-avatar.js?v=20261205cutCloth1"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261115shoulders3"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -205,7 +205,7 @@
   <script src="js/portrait-plane-outline-parity.js?v=20261127carryOutlineAudit2"></script>
   <!-- Shared held-item action poses used by game.js and its animation editor. -->
   <script src="js/creature-run-timing.js?v=20261204runTiming3"></script> <!-- Pure animal pose timing; available before the hybrid rig or mount bootstrap. -->
-  <script src="js/held-action-animations.js?v=20261204h542ad93"></script>
+  <script src="js/held-action-animations.js?v=20261204previewPose1"></script>
   <!-- Great Fey skip voluntary gifts, proximity chatter, activity reactions, and pet greetings.
        Load once before all NPC interaction modules, including lazy runtimes. -->
   <script src="js/npc-interaction-policy.js?v=20261021fey1"></script>
@@ -264,7 +264,7 @@
   <script src="js/creature-blink.js?v=20261126pingdortHead1"></script>
   <!-- Species-driven food sources and retaliatory/guard rules share one existing wildlife AI tick. -->
   <script src="js/wildlife-threat-response.js?v=20261123h48936ff"></script> <!-- Shared predator panic, close-range herd defense and alerted nest adults; consulted by WildlifeFoodWeb. -->
-  <script src="js/wildlife-food-web.js?v=20261126familyAudit3"></script>
+  <script src="js/wildlife-food-web.js?v=20261204particle5"></script>
   <!-- Procedural foliage / crop geometry -->
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
   <script src="js/foliage-generator.js?v=20261125treeRuntime2"></script>
@@ -356,7 +356,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261201discoveryDeepAudit2"></script>
-  <script src="js/combat/resource-system.js?v=20261202bruiseDot1"></script>
+  <script src="js/combat/resource-system.js?v=20261204visualChannels1"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261201rebound1"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -411,9 +411,13 @@
   <script src="js/perk-system.js?v=20261125enemyClassAudit2"></script>
   <!-- Trinkets + base 8-point Attunement budget (expanded by character-owned Lich-hearts). -->
   <script src="js/trinket-system.js?v=20261201rebound1"></script>
+  <script src="js/actor-surface-effects.js?v=20261205cutCloth1"></script>
+  <script src="js/particle-anatomy.js?v=20261204handAnchor1"></script>
+  <script src="js/particle-compositor.js?v=20261204h4da1992"></script>
+  <script src="js/status-vfx.js?v=20261205cutCloth1"></script> <!-- Shared effect playback; idle outside active effects. -->
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
-  <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261128anchorTalisman1"></script>
-  <script src="js/combat/double-edged-combat-trinkets.js?v=20261201rebound1"></script>
+  <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261204particle5"></script>
+  <script src="js/combat/double-edged-combat-trinkets.js?v=20261204hfcd8d8f"></script>
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="cooking-runtime"></script>
@@ -779,7 +783,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261204he6b5747"></script>
+  <script src="js/cloud-forest-fog.js?v=20261204h4b3242c"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -965,7 +969,7 @@
   <script src="js/perception-mask-renderer.js?v=20261124perceptionAudit3"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261202physicalIngress2"></script>
-  <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
+  <script src="js/world-portrait-life.js?v=20261205cutCloth1"></script>
 </head>
 <body>
   <!-- Game world -->
@@ -2422,7 +2426,7 @@
               <div class="settings-name">Editor Hub</div>
               <div class="settings-desc">Map Builder, Town Editor, NPC tools, Wall Builder</div>
             </div>
-            <a href="tools/index.html?v=20261126neckPlanarIntegration1" target="_blank" style="font-size:12px;padding:6px 10px;background:rgba(106,167,255,.14);border:1px solid rgba(106,167,255,.3);border-radius:8px;color:#6aa7ff;text-decoration:none;white-space:nowrap;align-self:center">Open Tools ↗</a>
+            <a href="tools/index.html?v=20261205cutCloth1" target="_blank" style="font-size:12px;padding:6px 10px;background:rgba(106,167,255,.14);border:1px solid rgba(106,167,255,.3);border-radius:8px;color:#6aa7ff;text-decoration:none;white-space:nowrap;align-self:center">Open Tools ↗</a>
           </div>
           <label data-dev-only class="settings-row">
             <div class="settings-label">

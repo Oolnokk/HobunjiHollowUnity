@@ -147,6 +147,7 @@
     const ctx = target.getContext('2d'); // Full-canvas copy keeps clothing, dyes, face, and current authored portrait composition intact.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    window.HobunjiPortraitCutMask?.copy(source,target);
     return true;
   }
 

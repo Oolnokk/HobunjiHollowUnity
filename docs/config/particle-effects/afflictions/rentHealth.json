@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "id": "status-rentHealth",
+  "name": "Rent Health",
+  "seed": 1183979974,
+  "layers": [
+    {
+      "name": "Rare fragments of rended life",
+      "type": "magic",
+      "magicId": "veil-shard",
+      "anchor": "body",
+      "anchors": [],
+      "distribution": "surface",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0.8,
+      "life": 0.9,
+      "lifeRandom": 0.15,
+      "size": 0.08,
+      "sizeRandom": 0.2,
+      "speed": 0.12,
+      "spread": 0.25,
+      "gravity": -0.12,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#8c80af",
+      "colorB": "#d0bfef",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.65,
+      "opacityCurve": [
+        0.4,
+        1,
+        0.85,
+        0.6,
+        0
+      ],
+      "sizeCurve": [
+        0.7,
+        1,
+        1,
+        0.8,
+        0.45
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Rended soul fissures",
+      "mode": "reveal",
+      "shape": "strips",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#62507b",
+      "ink": "#20182e",
+      "opacity": 0.92,
+      "strips": [
+        {
+          "x": 0.43,
+          "y": 0.32,
+          "length": 0.31,
+          "width": 0.013,
+          "angle": 72
+        },
+        {
+          "x": 0.52,
+          "y": 0.63,
+          "length": 0.31,
+          "width": 0.013,
+          "angle": -73
+        },
+        {
+          "x": 0.69,
+          "y": 0.77,
+          "length": 0.18,
+          "width": 0.01,
+          "angle": 48
+        }
+      ]
+    }
+  ],
+  "effectMode": "cycle"
+}

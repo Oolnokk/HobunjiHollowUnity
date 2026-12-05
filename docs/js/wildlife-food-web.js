@@ -23,9 +23,6 @@
   const MAX_PARTICLES = 200; // Global cap across every wildlife animal, including overlapping groups.
 
   const debug = { hunting: 0, defensive: 0, bolting: 0, digging: 0, chewing: 0, last: '', particles: 0 }; // Mobile-readable live state snapshots.
-  const particles = []; // Tracks world-space snow/dirt clods independently of any creature's streamed avatar lifetime.
-  const materials = new Map(); // One material per snow/dirt subtype, shared by every burst.
-  let geometry = null; // Shared tetrahedron geometry for every lightweight dig particle.
   const npcProxies = new WeakMap(); // Keeps ordinary walker targets stable when they are close to a guarded site.
 
   function rng() { return window.GameRandom?.random?.() ?? Math.random(); }
@@ -313,65 +310,21 @@
     }
     return false;
   }
-  function materialFor(type) {
-    const THREE = window.THREE;
-    if (!THREE) return null;
-    if (!geometry) geometry = new THREE.TetrahedronGeometry(0.11, 0); // Same four-face silhouette as Grehlr's dirt spray.
-    if (materials.has(type)) return materials.get(type);
-    const color = type === 'snow' ? 0xffffff : 0x423d35;
-    const material = new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }); // Shared with all particles of this substrate.
-    materials.set(type, material);
-    if (THREE.TextureLoader) {
-      new THREE.TextureLoader().load('assets/textures/canvas.png', loaded => {
-        let texture = loaded; // Matches Grehlr dirt and Western Slope snow's authored canvas texture.
-        const rgb = window.parseHexColor?.(type === 'snow' ? '#ffffff' : '#423d35');
-        if (rgb && window.getShadeFillCanvas && window.getPortraitTintingConfig && THREE.CanvasTexture) {
-          const image = window.getShadeFillCanvas(loaded.image, 'food-web|' + type, {
-            mode: 'shadeFill', rgb: [rgb.r, rgb.g, rgb.b], options: window.getPortraitTintingConfig(),
-          });
-          texture = new THREE.CanvasTexture(image);
-          material.color.set(0xffffff);
-        }
-        material.map = texture;
-        material.needsUpdate = true;
-      }, undefined, () => {});
-    }
-    return material;
-  }
   function emitDig(c, substrate, tile) {
-    const group = c.avatarRef?.group || c.root, parent = group?.parent; // Named NPC walkers reuse the same particles via their floor-anchored root.
-    if (!group || !parent || c._wildlifeVisualsReleased || particles.length >= MAX_PARTICLES) return;
-    const THREE = window.THREE, material = materialFor(substrate);
-    if (!THREE || !material) return;
-    const surface = c.root && !c.avatarRef?.group
-      ? group.position.y + (substrate === 'snow' ? 0.23 : 0)
-      : group.position.y - (c.groundLift || c.halfHeight || 0.5) + (substrate === 'snow' ? 0.23 : 0); // Actor root is already ground-level; ordinary creatures retain their original half-height adjustment. // Raised Western snow cap is 0.22 world units above normal terrain. // Particle origin stays on the real terrain, not the actor's sinking plane center.
-    for (let i = 0; i < MAX_BURST && particles.length < MAX_PARTICLES; i++) {
-      const angle = rng() * Math.PI * 2, speed = 0.3 + rng() * 1.0;
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(c.x / tile + Math.cos(angle) * 0.15, surface + 0.04, c.y / tile + Math.sin(angle) * 0.15);
-      mesh.scale.setScalar(0.6 + rng() * 1.2);
-      parent.add(mesh);
-      particles.push({ mesh, vx: Math.cos(angle) * speed, vz: Math.sin(angle) * speed, vy: 0.6 + rng() * 1.6, life: 0.48 + rng() * 0.45 }); // Shared simulation cleans all clods even when the owner despawns.
-    }
-    debug.particles = particles.length;
+    const group=c.avatarRef?.group||c.root, parent=group?.parent, api=window.ParticleCompositor;
+    if(!group||!parent||c._wildlifeVisualsReleased||!api||!(tile>0))return;
+    const id=substrate==='snow'?'wildlife-dig-snow':'wildlife-dig-dirt';
+    const used=api.count('wildlife-dig-snow')+api.count('wildlife-dig-dirt');
+    if(used>=MAX_PARTICLES)return;
+    const surface=c.root&&!c.avatarRef?.group?group.position.y+(substrate==='snow'?.23:0):
+      group.position.y-(c.groundLift||c.halfHeight||.5)+(substrate==='snow'?.23:0);
+    const scene=window.WorldRenderPipeline?.getActiveScene?.()||parent;
+    if(scene!==parent)return; // These dig origins are scene-local; never put a burst in a different loaded area.
+    const layer=api.preset(substrate==='snow'?'snow':'rock');layer.burst=Math.min(MAX_BURST,MAX_PARTICLES-used);
+    api.play({version:1,id,seed:Math.floor(Math.random()*4294967296),layers:[layer]},
+      {scene,anchors:{origin:[c.x/tile,surface+.04,c.y/tile]},getCamera:()=>window.WorldRenderPipeline?.camera});
   }
-  function tickParticles(dt) {
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.life -= dt;
-      p.vy -= dt * 3.8;
-      p.mesh.position.x += p.vx * dt;
-      p.mesh.position.z += p.vz * dt;
-      p.mesh.position.y += p.vy * dt;
-      p.mesh.rotation.x += dt * 4;
-      if (p.life <= 0 || !p.mesh.parent) {
-        p.mesh.parent?.remove(p.mesh);
-        particles.splice(i, 1);
-      }
-    }
-    debug.particles = particles.length;
-  }
+  function tickParticles() {} // Legacy game.js call: compositor owns the active-only update and disposal.
   function npcWalkerStrike(attacker, target) {
     // Ordinary NPC walkers lack Health/Combat resources. This records an actual
     // defended confrontation without assigning fabricated health or killing an NPC.
@@ -386,6 +339,6 @@
   window.WildlifeFoodWeb = Object.freeze({
     PROFILES, profile, kindOf, updateThreats, tickForage, applyPose,
     onSkirmishHit, isDefending, cancelForage, abandon, tickParticles,
-    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
+    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug, particles:(window.ParticleCompositor?.count?.('wildlife-dig-snow')||0)+(window.ParticleCompositor?.count?.('wildlife-dig-dirt')||0) }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
   });
 })();

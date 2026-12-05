@@ -529,6 +529,22 @@
     return texture;
   }
 
+  // Cached outline textures shared by weapon and compositor emitters.
+  const outlinedShapeCache=new WeakMap();
+  function outlinedParticleTexture(source,thickness=6){
+    const radius=Math.max(1,Math.min(8,Math.round(Number(thickness)||6)));
+    let variants=outlinedShapeCache.get(source);if(!variants){variants=new Map();outlinedShapeCache.set(source,variants);}
+    if(variants.has(radius))return variants.get(radius);
+    const image=source.image,w=image.width,h=image.height,canvas=document.createElement('canvas');
+    canvas.width=w+2*radius;canvas.height=h+2*radius;
+    const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+    for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++)if(x*x+y*y<=radius*radius)ctx.drawImage(image,radius+x,radius+y);
+    ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000000';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.globalCompositeOperation='source-over';ctx.drawImage(image,radius,radius);
+    const texture=new THREE.CanvasTexture(canvas);texture.encoding=source.encoding;texture.flipY=source.flipY;
+    texture.hobunjiOutlineScale=[canvas.width/w,canvas.height/h];texture.hobunjiOutlineSource=source;texture.needsUpdate=true;variants.set(radius,texture);return texture;
+  }
+
   function disposeParticle(particle) {
     particle?.sprite?.parent?.remove?.(particle.sprite);
     particle?.sprite?.material?.dispose?.();
@@ -597,11 +613,12 @@
     const alignment = ALIGNMENTS[state.alignment]; // Used for plane-wide opacity/thematic behavior.
     const effect = styleFor(state); // Used for motion, silhouette, blend, size, and lifetime.
     if (!alignment || !effect) return;
-    const texture = shapeTexture(effect, emitter.windVariant); // Used as the cached white-alpha silhouette for this spawn.
+    const source = shapeTexture(effect, emitter.windVariant); // Cached source glyph for this spawn.
+    const texture = source; // Original translucent glyph; do not allocate an outlined variant for ordinary enchantments.
     if (effect.shape === 'wind-curl') emitter.windVariant = (emitter.windVariant + 1) % WIND_CURL_VARIANTS; // Cycle at spawn time only, with no extra random calls.
     if (!texture) return;
     const blending = effect.blend === 'additive' ? THREE.AdditiveBlending : THREE.NormalBlending;
-    const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Fireflies override the Fey translucency with full additive brightness.
+    const effectOpacity = Number.isFinite(effect.opacity) ? effect.opacity : alignment.opacity; // Restore full authored magical intensity without adding sprites.
     const toneMapped = effect.toneMapped !== false; // Fireflies stay luminous where world tone mapping darkens normal sprite effects.
     let sprite = emitter.pool.pop() || null; // Reuses a retired mote (sprite + its own material) when one is parked.
     if (sprite) {
@@ -615,16 +632,7 @@
       material.rotation = 0;
       sprite.visible = true;
     } else {
-      const material = new THREE.SpriteMaterial({
-        map: texture,
-        color: dyeHex(state.dyeId),
-        transparent: true,
-        opacity: effectOpacity,
-        depthWrite: false,
-        blending,
-        toneMapped,
-      }); // Per-particle material is intentionally owned because opacity is animated independently.
-      sprite = new THREE.Sprite(material); // Used as a camera-legible mote whose position still follows the weapon's local plane transform.
+      sprite = createParticleSprite(texture, {color: dyeHex(state.dyeId), opacity: effectOpacity, blending, toneMapped}); // Shared native sprite factory; each mote owns its opacity.
     }
     sprite.name = `weapon_enchantment_${effect.id}`;
     sprite.renderOrder = Number(emitter.plane.renderOrder || 0) + 4;
@@ -659,7 +667,7 @@
       baseSize: particleSize,
       effectId: effect.id,
       motion: effect.motion,
-      maxOpacity: Math.max(0.6, effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15))), // Fireflies retain full brightness; other particles retain their variation.
+      maxOpacity: Math.max(0.6, effectOpacity * (effect.opacity === 1 ? 1 : (0.85 + random() * 0.15))), // Keep the original magical intensity.
     };
     if (particle.motion === 'crosswind') {
       sprite.material.rotation = (particle.vx < 0 ? Math.PI : 0) + Math.sin(particle.phase) * 0.28;
@@ -668,11 +676,8 @@
     emitter.particles.push(particle);
   }
 
-  function updateParticle(particle, dt) {
-    particle.age += dt;
-    const t = clamp01(particle.age / particle.life); // Used by every motion family for fade/scale curves.
-    if (t >= 1) return false;
-    const sprite = particle.sprite; // Used as the live plane-local particle transform/material.
+  function sampleParticleMotion(particle, out) {
+    const t = clamp01(particle.age / particle.life); // Shared authored planar motion, independent of renderer and weapon masks.
     const wave = Math.sin(particle.phase + particle.age * 8); // Used by wind/wisp/thread motion to avoid straight-line synthetic drift.
     let x = particle.baseX;
     let y = particle.baseY;
@@ -717,18 +722,36 @@
       x += wave * particle.speed * 0.16;
       y += particle.speed * particle.age * 0.30;
     }
-    sprite.position.x = x;
-    sprite.position.y = y;
+    out.x = x; out.y = y;
+    return wave;
+  }
+
+  function createParticleSprite(texture, options = {}) {
+    const material = new THREE.SpriteMaterial({
+      map: texture, transparent: true, depthTest: true, depthWrite: false, ...options,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.userData.noOutline = true; // Keep translucent motes out of the world outline mask.
+    return sprite;
+  }
+
+  function updateParticle(particle, dt) {
+    particle.age += dt;
+    const t = clamp01(particle.age / particle.life);
+    if (t >= 1) return false;
+    const sprite = particle.sprite;
+    const wave = sampleParticleMotion(particle, sprite.position);
     const firefly = particle.motion === 'firefly'; // Very small points avoid ordinary particle bloom and keep a separate twinkle curve.
     const crosswind = particle.motion === 'crosswind'; // Used for a soft fade and an open, directionally oriented curl silhouette.
     const lifePulse = firefly ? 0 : Math.sin(Math.PI * t); // Shared lifetime envelope for non-firefly opacity and scale.
     sprite.material.opacity = firefly
       ? particle.maxOpacity * (0.83 + 0.17 * Math.sin(particle.phase + particle.age * 22)) * Math.min(1, t * 16, (1 - t) * 16) // Luminous, gently blinking, with short birth/death fades.
-      : crosswind ? particle.maxOpacity * lifePulse : Math.max(0.6, particle.maxOpacity * lifePulse); // Only wind curls gain transparent endpoints; other effects retain their opacity floor.
+      : crosswind ? particle.maxOpacity * lifePulse : Math.max(0.6, particle.maxOpacity * lifePulse); // Preserve the original magic visibility; wind curls retain their fade.
     const scalePulse = firefly ? (0.90 + 0.10 * Math.sin(particle.phase + particle.age * 18)) : 0.65 + 1.65 * lifePulse; // Used to bloom beyond the source pixel.
     const stretchX = crosswind ? 1.15 : (particle.motion === 'thread' || particle.motion === 'wisp' ? 0.66 : 1);
     const stretchY = particle.motion === 'thread' || particle.motion === 'wisp' ? 1.35 + 0.7 * t : 1;
-    sprite.scale.set(particle.baseSize * scalePulse * stretchX, particle.baseSize * scalePulse * stretchY, 1);
+    const padding=sprite.material.map?.hobunjiOutlineScale; // Preserve the unpadded core size.
+    sprite.scale.set(particle.baseSize * scalePulse * stretchX*(padding?.[0]||1), particle.baseSize * scalePulse * stretchY*(padding?.[1]||1), 1);
     sprite.material.rotation = crosswind
       ? (particle.vx < 0 ? Math.PI : 0) + wave * 0.28 // Gentle directional wobble rather than a spinning, flattened streak.
       : particle.phase + particle.spin * particle.age;
@@ -771,7 +794,7 @@
         retireParticle(emitter, particle);
         emitter.particles.splice(index, 1);
       }
-      emitter.accumulator += dt * emissionPerSecond;
+      emitter.accumulator = Math.min(1 + dt * emissionPerSecond, emitter.accumulator + dt * emissionPerSecond); // Bound deferred births when the pool is full.
       while (emitter.accumulator >= 1 && emitter.particles.length < MAX_PARTICLES_PER_PLANE) {
         emitter.accumulator -= 1;
         const originMask = snapshot.maskByPlane?.get(emitter.plane) || snapshot.mask; // Multi-sprite flails sample only visible metal pixels from each assembled head layer.
@@ -1177,6 +1200,10 @@
 
   window.WeaponEnchantmentVFX = Object.freeze({
     ALIGNMENTS,
+    createParticleSprite,
+    outlinedParticleTexture,
+    sampleParticleMotion,
+    particleShapeTexture: shapeTexture, // Shared cached silhouette for independently authored compositor effects; borrowers never dispose it.
     METAL_DETECTION: Object.freeze({ sourceHex: SOURCE_HEX, hueToleranceDeg: SOURCE_HUE_TOL_DEG, saturationTolerance: SOURCE_SAT_TOL, alphaMin: SOURCE_ALPHA_MIN }),
     stateFor,
     setChoice,

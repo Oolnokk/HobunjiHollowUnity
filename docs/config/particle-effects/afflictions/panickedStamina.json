@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-panickedStamina",
+  "name": "Panicked Stamina",
+  "seed": 941318731,
+  "layers": [
+    {
+      "name": "Sudden orange fear rays by head",
+      "type": "magic",
+      "magicId": "sleet-needle",
+      "anchor": "head",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0.14,
+      "space": "released",
+      "start": 0,
+      "duration": 0.85,
+      "burst": 3,
+      "rate": 0,
+      "life": 0.35,
+      "lifeRandom": 0.1,
+      "size": 0.073,
+      "sizeRandom": 0.15,
+      "speed": 0.12,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#ffae55",
+      "colorB": "#ef7542",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.95,
+      "opacityCurve": [
+        0,
+        1,
+        0.65,
+        0.8,
+        0
+      ],
+      "sizeCurve": [
+        0.25,
+        1,
+        0.45,
+        0.8,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": false,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "pulse-rays",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 2,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

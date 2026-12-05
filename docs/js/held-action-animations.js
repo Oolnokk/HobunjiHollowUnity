@@ -430,8 +430,8 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261127screenMaskParity1', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261204h735a989', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261201h86132ce', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261127idleMainMerge1', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261204anatomy3', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261204previewPose1', docsBase).href,
   ];
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time
@@ -449,8 +449,10 @@
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.
   } else if (!isAnimationAuthor && !isEnemyLoadoutEditor) {
     handScripts.push(new URL('js/procedural-hand-grip-runtime.js?v=20260918throwcharge3', docsBase).href);
-    handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261115hposelease05', docsBase).href);
-    handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);
+    if (window.RuntimeFrameScheduler?.register) { // These player pose subscribers require the gameplay scheduler, which standalone previews omit.
+      handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261115hposelease05', docsBase).href);
+      handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);
+    }
     handScripts.push(new URL('js/crossbow-strike-audio-trim.js?v=20260818a', docsBase).href);
     handScripts.push(new URL('js/weapon-png-scale.js?v=20261126fixedWeaponSize1', docsBase).href);
     handScripts.push(new URL('js/hand-pixel-probe-diagnostics.js?v=20261203step2DirectOwners1', docsBase).href);

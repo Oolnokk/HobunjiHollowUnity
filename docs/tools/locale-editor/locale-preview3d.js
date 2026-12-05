@@ -186,7 +186,7 @@
     await loadScript('../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261117h93b0e83', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
-    await loadScript('../../js/portrait-utils.js?v=20261126inkParity1', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
+    await loadScript('../../js/portrait-utils.js?v=20261205cutCloth1', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
     await loadScript('../../js/terrain-preview.js', () => !!window.TerrainPreview?.buildMergedZoneGrid);
     await loadScript('../../js/wilderness-placement-rules.js?v=20261203consolidationPlacement2', () => !!window.WildernessPlacementRules?.sourceAreaFree);
     await loadScript('../../js/den-cliff-placement.js?v=20261201placement3', () => !!window.DenCliffPlacement?.findSites); // Den-entrance templates fit dens into cliffs inside the generator.

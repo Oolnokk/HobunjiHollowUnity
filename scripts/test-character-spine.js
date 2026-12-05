@@ -169,6 +169,25 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs $
   spine.applyToRig({ splineNodes: front, neckLocal: { x: neckX, y: neckY }, spineBase: { x: baseX, y: baseY }, spinePosteriorY: posterior }, spine.profileFor(0.5), H);
   near(chain(front)[6].y, layout.nodes[6].y + spine.solveCurve(spine.profileFor(0.5), layout, H)[6].y, 'reapplying is relative to the bind pose, never cumulative');
 
+  // Blunt injury is a seeded additive joint displacement, not a replacement hunch.
+  const injuryRig={splineNodes:{front:fakeBones(),back:fakeBones()},neckLocal:{x:neckX,y:neckY},spineBase:{x:baseX,y:baseY},spinePosteriorY:posterior,neckReachY:.04};
+  const injuryProfile=spine.profileFor(.4,.2,.3);
+  spine.applyToRig(injuryRig,injuryProfile,H);
+  const baseline=injuryProfile.curve.map(p=>({...p})),pattern=spine.injuryPattern(17);
+  assert.deepEqual(pattern,spine.injuryPattern(17));assert.notDeepEqual(pattern,spine.injuryPattern(18));
+  assert.ok(pattern.slice(1).some(p=>p.x<0)&&pattern.slice(1).some(p=>p.x>0));
+  assert.ok(pattern.slice(1).some(p=>p.z<0)&&pattern.slice(1).some(p=>p.z>0));
+  assert.ok(spine.setInjury(injuryRig,injuryProfile,H,pattern,1));
+  const fullInjury=injuryProfile.curve.map(p=>({...p}));
+  assert.deepEqual(fullInjury[0],baseline[0]);assert.equal(injuryProfile.hunch,.4);assert.equal(injuryProfile.kyphosis,.3);
+  const injuredFront=chain(injuryRig.splineNodes.front),injuredBack=chain(injuryRig.splineNodes.back);
+  for(let k=1;k<7;k++){assert.ok(injuredFront[k].y>injuredFront[k-1].y);near(injuredFront[k].y,injuredBack[k].y,'rear injury Y');near(injuredFront[k].z,-injuredBack[k].z,'rear injury Z');}
+  spine.setInjury(injuryRig,injuryProfile,H,pattern,.5);
+  for(let k=0;k<7;k++)for(const axis of ['x','y','z'])near(injuryProfile.curve[k][axis],(baseline[k][axis]+fullInjury[k][axis])/2,'linear injury amplitude');
+  spine.applyNeckReach(injuryRig,.04,H);assert.equal(injuryRig.bluntDisplacement.amount,.5);
+  spine.setInjury(injuryRig,injuryProfile,H,pattern,0);assert.deepEqual(JSON.parse(JSON.stringify(injuryProfile.curve)),JSON.parse(JSON.stringify(baseline)));
+  assert.equal(injuryRig.bluntDisplacement,undefined);
+
   // Head-scale and authored offsets now lengthen the REAL spline before hunch;
   // the independent head-offset bone itself must remain a 2.5-source-pixel link.
   const reachRig = { splineNodes: fakeBones(), neckLocal: { x: neckX, y: neckY },

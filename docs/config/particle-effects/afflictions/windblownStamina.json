@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "id": "status-windblownStamina",
+  "name": "Windblown Stamina",
+  "seed": 2023141868,
+  "layers": [
+    {
+      "name": "Crosswind curls travel along actual imposed wind",
+      "type": "magic",
+      "magicId": "wind-streak",
+      "anchor": "leftShoulder",
+      "anchors": [
+        "leftShoulder",
+        "rightShoulder"
+      ],
+      "distribution": "sphere",
+      "radius": 0.045,
+      "space": "released",
+      "start": 0,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 2,
+      "life": 0.58,
+      "lifeRandom": 0.1,
+      "size": 0.12,
+      "sizeRandom": 0.15,
+      "speed": 0.65,
+      "spread": 0.05,
+      "gravity": 0,
+      "drag": 0.08,
+      "spin": 0,
+      "colorA": "#b5dfff",
+      "colorB": "#d5ecff",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        -90
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.3,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}
