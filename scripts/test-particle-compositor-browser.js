@@ -163,6 +163,31 @@ const {chromium}=require('playwright');
       assert.ok(distance(samples.first[id].anchor,samples.replayed[id].anchor)<1e-6,'scrubbing should reproduce the hand pose');
     }
     console.log('Real NPC preview hand movement, marker alignment and paused pose:',JSON.stringify(samples));
+    // Mobile authoring page: live buildup is separate from the legacy authoring draft.
+    const groupLabels=await editor.locator('#statusRecipe optgroup').evaluateAll(groups=>groups.map(g=>({label:g.label,count:g.children.length})));
+    assert.equal(groupLabels.length,2);assert.equal(groupLabels[0].label,'Instantaneous gameplay bursts');assert.equal(groupLabels[0].count,5);
+    assert.equal(groupLabels[1].label,'Legacy persistent recipes (not used in gameplay)');assert.equal(groupLabels[1].count,54);
+    const draft=await editor.locator('#effectId').inputValue();
+    await editor.locator('#liveStatus').check();await editor.locator('#viewport').scrollIntoViewIfNeeded();
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().liveStatus!==null);
+    assert.equal(await editor.locator('#liveStatusControls input[type=range]').count(),10);
+    await editor.evaluate(()=>{
+      for(const [id,value] of Object.entries({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:40,enhancedOhthic:80})){
+        const slider=document.getElementById('live-'+id);slider.value=value;slider.dispatchEvent(new Event('input'));
+      }
+    });
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot(),v=s.liveStatus;return v?.posture>.1&&v.channels.includes('enhancedOhthic')&&v.channels.includes('enhancedTothal')&&v.surfaceRules.some(r=>r.name==='sharp'&&r.cuts===3)&&!v.paintPending&&s.surface.baked>0&&s.live>0;},null,{timeout:60000});
+    const live=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
+    assert.equal(live.liveStatus.surfaceRules.find(r=>r.name==='tothal').opacity,.7);
+    assert.equal(live.liveStatus.surfaceRules.find(r=>r.name==='ohthic').spectral,true);
+    assert.ok(live.surface.spectralMeshes>0&&!live.error&&!live.liveStatus.lastError,JSON.stringify(live));
+    assert.equal(await editor.locator('#effectId').inputValue(),draft);
+    await editor.evaluate(()=>document.querySelector('#liveStatusControls button').click());
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.channels.length===0&&s.liveStatus?.posture===0&&!s.liveStatus?.paintPending&&s.surface.spectralMeshes===0;},null,{timeout:20000});
+    await editor.locator('#liveStatus').uncheck();await editor.locator('#viewport').scrollIntoViewIfNeeded();
+    assert.equal(await editor.locator('#effectId').inputValue(),draft);
+    assert.equal(await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot().liveMode),false);
+    console.log('Live gameplay family buildup, shared surface/posture/particle rules, recovery and legacy grouping verified');
     assert.deepEqual(editorErrors,[]);await editor.close();
   }finally{await browser.close();server.close();}
 })().catch(e=>{server.close();console.error(e);process.exitCode=1;});

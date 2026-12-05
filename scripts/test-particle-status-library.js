@@ -107,5 +107,27 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   for(const id of Object.keys(player.afflictions)){player.afflictions[id]=0;V.changed(player,id,0);}
   for(let i=0;i<14;i++)await advance();
   assert.equal(active[1].disposed,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(root.userData.hobunjiSpine.kyphosis,.4);assert.equal(enabled,false);assert.equal(V.debugSnapshot().actors,0);
+  // The editor uses the same rules, emitter options, budget and posture owner without joining the game scheduler.
+  let previewCreates=0,previewUpdates=0,previewDisposals=0;const previewOptions=new Map();
+  live.ParticleCompositor.create=(def,options)=>{
+    previewCreates++;previewOptions.set(options.statusKind,options);
+    const demand=window.ParticleCompositor.capacityFor(def);
+    return {capacity:demand.particles,spriteCapacity:demand.sprites,liveCount:1,disposed:false,update(){previewUpdates++;},dispose(){if(!this.disposed){this.disposed=true;previewDisposals++;}}};
+  };
+  const preview=V.createPreview({root,anatomy:{avatar:root},scene,camera:{},assetBase:'https://example.invalid/',entityId:player.id});
+  assert.equal(V.channels.length,10);assert.equal(V.debugSnapshot().actors,0);
+  preview.setTotals({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:40,enhancedOhthic:80});
+  time+=300;preview.update(.125);for(let i=0;i<6;i++)await Promise.resolve();
+  const firstPreview=preview.debugSnapshot();assert.equal(firstPreview.totals.sharp,21);assert.ok(firstPreview.posture>0);
+  assert.equal(firstPreview.surfaceRules.find(r=>r.name==='sharp').cuts,3);assert.equal(firstPreview.surfaceRules.find(r=>r.name==='tothal').opacity,.7);
+  assert.ok(firstPreview.surfaceRules.find(r=>r.name==='ohthic').spectral);assert.equal(previewCreates,2);assert.equal(previewUpdates,2);
+  assert.equal(previewOptions.get('enhancedTothal').statusIntensity(),.4);assert.equal(previewOptions.get('enhancedOhthic').statusIntensity(),.8);
+  assert.equal(previewOptions.get('enhancedTothal').sceneManaged,false);assert.equal(enabled,false,'preview never enables game scheduler');
+  preview.setTotals({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:80,enhancedOhthic:20});
+  time+=300;preview.update(.125);assert.equal(previewCreates,2,'live intensity changes reuse emitters');assert.equal(previewOptions.get('enhancedTothal').statusIntensity(),.8);
+  preview.setTotals({});time+=300;preview.update(.125);assert.equal(preview.capacity,0);assert.equal(previewDisposals,2);
+  preview.dispose();preview.dispose();assert.equal(preview.done,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(rig.neckReachY,.08);
+  assert.equal(V.debugSnapshot().actors,0);assert.equal(enabled,false);
+  console.log('Shared editor status preview: rule parity, live intensity, lifecycle, no extra scheduler registration verified');
   console.log('Aggregate status runtime: stable cuts, planar intensity, shared emitters, silent exclusions, posture and recovery verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

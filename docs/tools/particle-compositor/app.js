@@ -8,6 +8,8 @@
   const assetBase=new URL('./',document.baseURI).href,history=[],future=[]; // Bounded undo/redo snapshots.
   let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
   let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target;
+  let liveMode=false;const liveAmounts=Object.fromEntries(window.StatusVfx.channels.map(id=>[id,0])); // Independent preview-only family totals; never exported into an authored draft.
+  const liveControls=new Map(); // Retained inputs and readouts, no rebuild while dragging sliders.
   let reference=null,npcReference=null,referenceGeneration=0,referenceLoading=false; // Generation guards asynchronous shared avatar builds.
   const anatomyIds=window.ParticleAnatomy.IDS,anchorIds=['origin','source','target',...anatomyIds];
   const markerNodes=new Map(),statusEntries=new Map();let markers=null,markerGeometry=null,markerMaterial=null,markerSelectedMaterial=null,markerScratch=null,pointerStart=null; // Optional authored preview asset, independent of the particle simulation. // One isolated preview scene and its movable anchors.
@@ -21,13 +23,13 @@
   function el(tag,txt,cls){const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;}
   function button(txt,fn){const n=el('button',txt);n.type='button';n.onclick=fn;return n;}
   function record(){history.push(clone(def));if(history.length>20)history.shift();future.length=0;}
-  function replace(next,index=selected){record();def=A.normalize(next);selected=Math.max(0,Math.min(index,def.layers.length-1));refresh();}
+  function replace(next,index=selected){leaveLive();record();def=A.normalize(next);selected=Math.max(0,Math.min(index,def.layers.length-1));refresh();}
   function change(fn,redraw=true){
-    record();fn(def);def=A.normalize(def);if(redraw)refresh();else{drawTimeline();syncTransport();rebuildPreview();}
+    leaveLive();record();fn(def);def=A.normalize(def);if(redraw)refresh();else{drawTimeline();syncTransport();rebuildPreview();}
   }
   function undo(redo=false){
     const from=redo?future:history,to=redo?history:future;if(!from.length)return;
-    to.push(clone(def));def=from.pop();selected=Math.max(0,Math.min(selected,def.layers.length-1));refresh();
+    leaveLive();to.push(clone(def));def=from.pop();selected=Math.max(0,Math.min(selected,def.layers.length-1));refresh();
   }
   function field(container,label,kind,value,opts,onChange){
     const wrap=el('label',label);if(opts.wide)wrap.classList.add('wide');let input;
@@ -117,7 +119,8 @@
   }
   function previewDef(){return A.normalize({...def,layers:def.layers.map((l,i)=>({...l,enabled:l.enabled&&(!solo||i===selected)}))});}
   function drawTimeline(){
-    const host=$('timeline'),duration=previewDef().duration;host.replaceChildren(el('h3','Effect timeline'));
+    const host=$('timeline'),duration=previewDef().duration;host.replaceChildren(el('h3',liveMode?'Live gameplay status':'Effect timeline'));
+    if(liveMode){host.append(el('small','Continuous runtime playback. Change the family amounts in the status panel to combine effects; pause to inspect.','muted'));return;}
     def.layers.forEach(l=>{
       const row=el('div',undefined,'track'),bar=el('div',undefined,'trackbar'),mark=el('i'),head=el('b');
       row.append(el('span',l.name));bar.append(mark,head);mark.style.left=Math.min(100,l.start/duration*100)+'%';mark.style.width=Math.max(0,Math.min(100-l.start/duration*100,(l.duration+l.life*(1+l.lifeRandom))/duration*100))+'%';mark.style.opacity=l.enabled?'1':'.25';row.append(bar);host.append(row);
@@ -126,6 +129,7 @@
   function syncTransport(){
     $('undo').disabled=!history.length;$('redo').disabled=!future.length;$('solo').setAttribute('aria-pressed',String(solo));
     $('play').textContent=playing?'Pause':'Play';$('scrub').max=previewDef().duration;
+    $('scrub').disabled=liveMode;$('step').disabled=liveMode;$('loop').disabled=liveMode;
   }
   function refresh(){
     $('effectName').value=def.name;$('effectId').value=def.id;$('seed').value=def.seed;
@@ -157,7 +161,7 @@
     markers=new T.Group();markers.name='anatomical_anchor_overlay';scene.add(markers);markerScratch=new T.Vector3();markerGeometry=new T.SphereGeometry(.026,10,8);markerMaterial=new T.MeshBasicMaterial({color:0x76d4ff,depthTest:false,depthWrite:false});markerSelectedMaterial=new T.MeshBasicMaterial({color:0xffbf69,depthTest:false,depthWrite:false});
     const ray=new T.Raycaster(),mouse=new T.Vector2();
     renderer.domElement.addEventListener('pointerdown',e=>{pointerStart={x:e.clientX,y:e.clientY};});
-    renderer.domElement.addEventListener('pointerup',e=>{if(!pointerStart||Math.hypot(e.clientX-pointerStart.x,e.clientY-pointerStart.y)>7||!$('showAnchors').checked||!def.layers[selected])return;const rect=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-rect.left)/rect.width*2-1,-((e.clientY-rect.top)/rect.height)*2+1);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects([...markerNodes.values()].filter(n=>n.visible),false)[0];if(hit){const id=hit.object.userData.anchorId;change(d=>{d.layers[selected].anchor=id;d.layers[selected].anchors=[];});$('anchorHint').textContent='Assigned '+id;$('anchorHint').hidden=false;}});
+    renderer.domElement.addEventListener('pointerup',e=>{if(liveMode||!pointerStart||Math.hypot(e.clientX-pointerStart.x,e.clientY-pointerStart.y)>7||!$('showAnchors').checked||!def.layers[selected])return;const rect=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-rect.left)/rect.width*2-1,-((e.clientY-rect.top)/rect.height)*2+1);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects([...markerNodes.values()].filter(n=>n.visible),false)[0];if(hit){const id=hit.object.userData.anchorId;change(d=>{d.layers[selected].anchor=id;d.layers[selected].anchors=[];});$('anchorHint').textContent='Assigned '+id;$('anchorHint').hidden=false;}});
     const markerGeo=new T.RingGeometry(.17,.20,32);for(const [anchor,c] of [[source,0xa0e0fa],[target,0xf1a6b0]]){
       const marker=new T.Mesh(markerGeo,new T.MeshBasicMaterial({color:c,side:T.DoubleSide}));marker.rotation.x=-Math.PI/2;marker.position.y=-.53;anchor.add(marker);
     }
@@ -165,9 +169,9 @@
     if(window.ResizeObserver)new ResizeObserver(resize).observe($('viewport'));else window.addEventListener('resize',resize);resize();updateEnvironment();
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
-  function updateMarkers(){if(!markers)return;markers.visible=$('showAnchors').checked&&!!npcReference;if(!markers.visible)return;const layer=def.layers[selected],active=new Set(layer?.anchors?.length?layer.anchors:[layer?.anchor]);for(const id of anatomyIds){if(id==='surface')continue;let node=markerNodes.get(id);if(!node){node=new T.Mesh(markerGeometry,markerMaterial);node.userData.anchorId=id;node.renderOrder=1000;markerNodes.set(id,node);markers.add(node);}node.visible=!!npcReference.anatomy.resolve(id,markerScratch);if(node.visible){node.position.copy(markerScratch);node.material=active.has(id)?markerSelectedMaterial:markerMaterial;}}}
+  function updateMarkers(){if(!markers)return;markers.visible=$('showAnchors').checked&&!!npcReference;if(!markers.visible)return;const layer=def.layers[selected],active=new Set(liveMode?[]:(layer?.anchors?.length?layer.anchors:[layer?.anchor]));for(const id of anatomyIds){if(id==='surface')continue;let node=markerNodes.get(id);if(!node){node=new T.Mesh(markerGeometry,markerMaterial);node.userData.anchorId=id;node.renderOrder=1000;markerNodes.set(id,node);markers.add(node);}node.visible=!!npcReference.anatomy.resolve(id,markerScratch);if(node.visible){node.position.copy(markerScratch);node.material=active.has(id)?markerSelectedMaterial:markerMaterial;}}}
   function render(){if(renderer&&visible){updateMarkers();if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
-  function removeReference(){surfaceGeneration++;surfaceRoot=null;surfaceSignature='';if(npcReference){window.ActorSurfaceEffects.clear(npcReference.root);npcReference.dispose();npcReference=null;}if(reference){reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}}
+  function removeReference(){if(liveMode){preview?.dispose();preview=null;}surfaceGeneration++;surfaceRoot=null;surfaceSignature='';if(npcReference){window.ActorSurfaceEffects.clear(npcReference.root);npcReference.dispose();npcReference=null;}if(reference){reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}}
   async function populateNpcs(){const records=await window.ParticleNpcPreview.catalogue();const picker=$('npcPicker');if(picker.options.length>1)return records;picker.replaceChildren();for(const n of records){const option=el('option',n.name+' · '+n.appearance.speciesId);option.value=n.id;picker.append(option);}picker.value=records.find(n=>n.id==='garanki_gabu')?.id||records[0]?.id||'';picker.disabled=false;return records;}
   async function updateReference(){
     const generation=++referenceGeneration,mode=$('reference').value;removeReference();referenceLoading=mode==='npc';$('npcPicker').disabled=mode!=='npc';render();
@@ -182,7 +186,7 @@
         const staging=new T.Group();built=await window.ParticleNpcPreview.build(npc,staging);
         if(generation!==referenceGeneration){built.dispose();return;}
         source.add(built.root);npcReference=built;referenceLoading=false;$('npcPicker').disabled=false;
-        $('showAnchors').checked=true;notice(npc.name+' · shared portrait, hands, feet and garment rig ready.');playing=true;rebuildPreview();return;
+        $('showAnchors').checked=!liveMode;notice(npc.name+' · shared portrait, hands, feet and garment rig ready.');playing=true;rebuildPreview();return;
       }
       texture=await new T.TextureLoader().loadAsync(assetBase+'assets/toolsprites/harlyao_longsword.png');
       if(generation!==referenceGeneration){texture.dispose();return;}
@@ -194,12 +198,12 @@
   }
   let surfaceSignature='',surfaceRoot=null,buildup=99,surfaceGeneration=0; // Only rebuild when authored data or actor changes.
   function applySurfaces(){
-    if(!npcReference)return;const signature=JSON.stringify(def.surfaces||[]);
+    if(liveMode||!npcReference)return;const signature=JSON.stringify(def.surfaces||[]);
     if(surfaceSignature===signature&&surfaceRoot===npcReference.root)return;
     surfaceSignature=signature;surfaceRoot=npcReference.root;const generation=++surfaceGeneration;
     window.ActorSurfaceEffects.apply(surfaceRoot,npcReference.anatomy,def.surfaces||[],assetBase,buildup).then(()=>{if(generation===surfaceGeneration)render();}).catch(e=>{if(generation===surfaceGeneration){surfaceSignature='';error(e);}});
   }
-  function setBuildup(v,draw=true){buildup=v;if(npcReference)window.ActorSurfaceEffects.setBuildup(npcReference.root,v);if($('inkAmount'))$('inkAmount').textContent=v.toFixed(1);if($('inkSlider'))$('inkSlider').value=v;if(draw)render();}
+  function setBuildup(v,draw=true){buildup=v;if(npcReference&&!liveMode)window.ActorSurfaceEffects.setBuildup(npcReference.root,v);if($('inkAmount'))$('inkAmount').textContent=v.toFixed(1);if($('inkSlider'))$('inkSlider').value=v;if(draw)render();}
   function renderSurfaces(){
     const host=$('surfaces'),S=window.ActorSurfaceEffects;host.replaceChildren();
     field(host,'Effect playback','select',def.effectMode,{options:[{value:'cycle',label:'Cycling / persistent'},{value:'instant',label:'Instantaneous / triggered'}]},v=>{change(d=>{d.effectMode=v;});$('loop').checked=v==='cycle';});
@@ -243,9 +247,43 @@
     });
     applySurfaces();
   }
+  function leaveLive(){
+    if(!liveMode)return;preview?.dispose();preview=null;liveMode=false;$('liveStatus').checked=false;
+    $('liveStatusControls').hidden=true;$('authorInspector').hidden=false;surfaceSignature='';surfaceRoot=null;drawTimeline();syncTransport();
+  }
+  async function enterLive(){
+    if(liveMode)return;liveMode=true;$('liveStatus').checked=true;$('liveStatusControls').hidden=false;$('authorInspector').hidden=true;
+    preview?.dispose();preview=null;surfaceGeneration++;surfaceSignature='';surfaceRoot=null;
+    if(npcReference)window.ActorSurfaceEffects.clear(npcReference.root);
+    $('showAnchors').checked=false;$('statusRecipe').value='';$('statusMetaphor').textContent='';playing=true;drawTimeline();syncTransport();
+    if(!npcReference){$('reference').value='npc';if(!referenceLoading)await updateReference();}
+    else rebuildPreview(false);
+  }
+  function syncLiveAmounts(){
+    preview?.setTotals?.(liveAmounts);
+    if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}
+  }
+  function bindLive(){
+    const names={sharp:'Sharp · cuts',blunt:'Blunt · hunch / kyphosis',tothal:'Tothal · frost',hronal:'Hronal · burns',kanthic:'Kanthic · plasm',ohthic:'Ohthic · spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
+    const host=$('liveStatusControls');
+    for(const [group,ids] of [['Afflicted resource families',window.StatusVfx.channels.filter(id=>!id.startsWith('enhanced'))],['Enhanced resource families',window.StatusVfx.channels.filter(id=>id.startsWith('enhanced'))]]){
+      const section=makeSection(host,group,true);
+      for(const id of ids){const label=el('label',undefined,'wide'),caption=el('span',names[id]+' · 0 pts'),input=el('input');input.type='range';input.id='live-'+id;input.min=0;input.max=120;input.step=1;input.value=0;input.setAttribute('aria-label',names[id]);
+        input.oninput=()=>{liveAmounts[id]=Number(input.value);caption.textContent=names[id]+' · '+input.value+' pts';syncLiveAmounts();};
+        label.append(caption,input);section.append(label);liveControls.set(id,{input,caption});
+      }
+    }
+    host.append(button('Clear all buildup',()=>{for(const [id,{input,caption}] of liveControls){liveAmounts[id]=0;input.value=0;caption.textContent=names[id]+' · 0 pts';}syncLiveAmounts();}));
+    $('liveStatus').onchange=()=>{if($('liveStatus').checked)enterLive().catch(error);else{leaveLive();playing=true;rebuildPreview(false);}};
+  }
   function rebuildPreview(showSample=true){
     if(!renderer)return;
-    applySurfaces();preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
+    preview?.dispose();preview=null;accumulator=0;lastFrame=0;updateAnchors(0);
+    if(liveMode){
+      if(npcReference){try{preview=window.StatusVfx.createPreview({root:npcReference.root,anatomy:npcReference.anatomy,scene,camera,assetBase,entityId:npcReference.record.id,onPaint:render});preview.setTotals(liveAmounts);preview.update(0);error('');}catch(e){error(e);playing=false;}}
+      syncTransport();updateReadout(true);render();if(playing&&preview)queue();return;
+    }
+    applySurfaces();
     try{const recipe=previewDef();preview=A.create(recipe,{scene,camera,assetBase,fireTemplate,anatomy:npcReference?.anatomy,anchors:{origin:[0,.03,0],source,target}});error('');if(!playing&&showSample){const sample=Math.min(recipe.duration*.35,.45);while(preview.time+STEP<=sample&&!preview.done)advance(STEP);}}
     catch(e){error(e);playing=false;}
     syncTransport();updateReadout(true);render();if(playing)queue();
@@ -253,13 +291,14 @@
   function updateReadout(force=false){
     const now=performance.now();if(!force&&now-displayAt<80)return;displayAt=now;
     const t=preview?.time||0,max=Number($('scrub').max)||1;
-    $('scrub').value=Math.min(max,t);$('time').textContent=t.toFixed(2)+' / '+max.toFixed(2)+' s';
+    $('scrub').value=Math.min(max,t);$('time').textContent=liveMode?'Live · '+t.toFixed(2)+' s':t.toFixed(2)+' / '+max.toFixed(2)+' s';
     $('timeline').querySelectorAll('b').forEach(b=>b.style.left=Math.min(100,t/max*100)+'%');
-    const d=A.debugSnapshot(),info=renderer?.info;
-    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(d.lastError?'\n'+d.lastError:'');
+    const d=A.debugSnapshot(),info=renderer?.info,status=liveMode?preview?.debugSnapshot?.():null;
+    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(liveMode?'\nRuntime families: '+(status?.channels.join(', ')||'none')+(status?.lastError?'\n'+status.lastError:''):'')+(d.lastError?'\n'+d.lastError:'');
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt,dt);preview.update(dt,camera);}
   function scrub(t){
+    if(liveMode)return;
     t=Math.min(Number($('scrub').max),Math.max(0,Math.round(t/STEP)*STEP)); // Stable preview tick boundaries, even on repeated mobile scrubs.
     playing=false;cancelAnimationFrame(raf);raf=0;syncTransport();
     if(!preview||t<preview.time)rebuildPreview(false);
@@ -296,8 +335,9 @@
   function exportJson(){
     const blob=new Blob([JSON.stringify(A.normalize(def),null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=def.id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported '+def.id+'.json');
   }
-  async function populateStatuses(){const response=await fetch(assetBase+'config/particle-effects/affliction-library.json',{cache:'no-cache'});if(!response.ok)throw new Error('Affliction library unavailable.');const data=await response.json(),groups=new Map();for(const original of data.entries){for(const entry of [{...original,name:original.name+' · legacy preview',metaphor:'Legacy persistent recipe (not used by the aggregate gameplay system): '+original.metaphor},...(original.instantPath?[{...original,id:original.id+'-burst',name:original.name+' · instantaneous',path:original.instantPath,metaphor:'Action-triggered punishment burst'}]:[])]){statusEntries.set(entry.id,entry);if(!groups.has(entry.category)){const g=el('optgroup');g.label=({'affliction':'Afflictions','enhanced':'Enhanced resources','debuff':'Timed debuffs','resource-state':'Exhaustion states'})[entry.category]||entry.category;$('statusRecipe').append(g);groups.set(entry.category,g);}const o=el('option',entry.name);o.value=entry.id;groups.get(entry.category).append(o);}}}
+  async function populateStatuses(){const response=await fetch(assetBase+'config/particle-effects/affliction-library.json',{cache:'no-cache'});if(!response.ok)throw new Error('Affliction library unavailable.');const data=await response.json(),groups=new Map();for(const original of data.entries){for(const entry of [{...original,name:original.name+' · legacy preview',metaphor:'Legacy persistent recipe (not used by the aggregate gameplay system): '+original.metaphor},...(original.instantPath?[{...original,id:original.id+'-burst',name:original.name+' · instantaneous',path:original.instantPath,metaphor:'Action-triggered punishment burst'}]:[])]){statusEntries.set(entry.id,entry);const group=entry.id.endsWith('-burst')?'Instantaneous gameplay bursts':'Legacy persistent recipes (not used in gameplay)';if(!groups.has(group)){const g=el('optgroup');g.label=group;if(entry.id.endsWith('-burst'))$('statusRecipe').insertBefore(g,$('statusRecipe').children[1]||null);else $('statusRecipe').append(g);groups.set(group,g);}const o=el('option',entry.name);o.value=entry.id;groups.get(group).append(o);}}}
   function bind(){
+    bindLive();
     $('statusRecipe').onchange=async()=>{const entry=statusEntries.get($('statusRecipe').value);if(!entry)return;try{const response=await fetch(assetBase+'config/particle-effects/'+entry.path,{cache:'no-cache'});if(!response.ok)throw new Error('Status recipe unavailable: '+entry.name);const raw=await response.json();solo=false;playing=true;importJson(raw);$('loop').checked=def.effectMode==='cycle';$('statusMetaphor').textContent=entry.metaphor;$('scenario').value='impact';if(!npcReference){$('reference').value='npc';if(!referenceLoading)await updateReference();}else rebuildPreview();}catch(e){error(e);}};
     populateStatuses().catch(e=>error(e));
     $('npcPicker').onchange=()=>{if($('reference').value==='npc')updateReference();};$('showAnchors').onchange=()=>render();
@@ -323,11 +363,11 @@
     $('remove').onclick=()=>{const layers=def.layers.slice();layers.splice(selected,1);replace({...def,layers},selected);};
     $('up').onclick=()=>move(-1);$('down').onclick=()=>move(1);$('solo').onclick=()=>{solo=!solo;syncTransport();drawTimeline();rebuildPreview();};
     $('play').onclick=play;$('restart').onclick=()=>{playing=true;rebuildPreview(false);playing=!!preview;syncTransport();queue();};$('step').onclick=()=>scrub((preview?.time||0)+STEP);
-    $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=()=>rebuildPreview();$('reference').onchange=updateReference;
+    $('scrub').oninput=()=>scrub(Number($('scrub').value));$('environment').onchange=updateEnvironment;$('scenario').onchange=()=>rebuildPreview();$('reference').onchange=()=>{if(liveMode&&$('reference').value!=='npc')leaveLive();updateReference();};
     window.addEventListener('error',e=>error(e.message||'Preview error'));window.addEventListener('unhandledrejection',e=>error(e.reason||'Preview promise failed'));
     window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);preview?.dispose();referenceGeneration++;removeReference();markerGeometry?.dispose();markerMaterial?.dispose();markerSelectedMaterial?.dispose();renderer?.dispose();});
   }
-  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
+  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}

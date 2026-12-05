@@ -39,6 +39,10 @@ function surfaceRules(t,seed){
  for(const family of ['sharp','ohthic'])if(t[family]>0)out.push({name:family,statusId:family,mode:'reveal',spectral:family==='ohthic',randomCuts:true,regions:['portrait'],seed:seed^(family==='ohthic'?0x997f:0x174b),color:family==='ohthic'?ghost():'#84212c',opacity:.95,outline:0,strips:cuts(t[family],seed^(family==='ohthic'?0x997f:0x174b))});
  return out;
 }
+function refreshRules(state){
+ const signature=surfaceSignature(state.totals); // Both gameplay and preview reuse the same quantized surface recipes.
+ if(state.ruleSignature!==signature){state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=signature;}
+}
 function ensure(){if(!probeRegistered&&global.PixelProbeReports?.register){probeRegistered=true;global.PixelProbeReports.register(ID,()=>{const d=global.StatusVfx.debugSnapshot();return ['Status channels: '+d.actors+' actors'+(d.lastError?' · '+d.lastError:''),...d.activeChannels.slice(0,8).map(a=>a.entity+': '+Object.entries(a.totals).filter(([,v])=>v>0).map(([k,v])=>k+' '+Math.round(v)).join(', '))];});}if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',description:'Aggregate condition visual channels',everyMs:STATUS_INTERVAL_MS,enabled:false});registered=true;}const next=actors.size>0;if(registered&&next!==enabled){enabled=next;global.RuntimeFrameScheduler.setEnabled(ID,next);}}
 function restorePosture(state){if(!state.posture)return true;return updatePosture(state,0,1);}
 function updatePosture(state,target,delta){
@@ -99,7 +103,8 @@ function syncEnhanced(state,scene,budget){
   if(channel==='enhancedHronal'&&!fireTemplate){requestFire();continue;}
   const defs=state.enhancedDefs||(state.enhancedDefs=new Map());let def=defs.get(channel);if(!def){def=enhancedRecipe(channel,state.seed);defs.set(channel,def);}const demand=global.ParticleCompositor.capacityFor(def);
   if(budget.particles+demand.particles>MAX_PARTICLES||budget.sprites+demand.sprites>MAX_SPRITES)continue;
-  const fx=global.ParticleCompositor.play(def,{scene,anatomy:state.anatomy,sceneManaged:true,getCamera:()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.(),loop:true,requireComplete:true,budget:demand.particles,spriteBudget:demand.sprites,fireTemplate,statusKind:channel,statusIntensity:()=>intensity(state.totals[channel])});
+  const options={scene,anatomy:state.anatomy,sceneManaged:true,getCamera:()=>global.WorldRenderPipeline?.camera||global.Combat?.deps?.getActiveCamera?.(),loop:true,requireComplete:true,budget:demand.particles,spriteBudget:demand.sprites,fireTemplate,statusKind:channel,statusIntensity:()=>intensity(state.totals[channel])}; // Share exact intensity, seed, recipe and budget; only clock/camera ownership differs.
+  const fx=state.preview?global.ParticleCompositor.create(def,{...options,sceneManaged:false,getCamera:()=>state.preview.camera,assetBase:state.preview.assetBase}):global.ParticleCompositor.play(def,options);
   if(fx){state.loops.set(channel,fx);budget.particles+=fx.capacity||0;budget.sprites+=fx.spriteCapacity||0;}
  }
 }
@@ -116,8 +121,8 @@ function syncSurfaces(state){
  }
  state.nextBakeAt=now+250;state.surfaceCheckAt=now+2000; // Wait for the next cadence before inspecting a newly painted rig.
  state.surfaceKey=signature;
- const task=painter.apply(state.root,state.anatomy,rules,document.baseURI,99);state.surfacePending=task;
- task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task)state.surfacePending=null;});
+ const task=painter.apply(state.root,state.anatomy,rules,state.preview?.assetBase||document.baseURI,99);state.surfacePending=task;
+ task.catch(e=>{lastError=String(e.message||e);if(state.surfacePending===task){state.surfaceKey='';state.surfaceRetryAt=Date.now()+5000;}}).finally(()=>{if(state.surfacePending===task){state.surfacePending=null;state.preview?.onPaint?.();}});
 }
 function frame({sinceLastRunMs}){
  const delta=Math.min(.25,(sinceLastRunMs||STATUS_INTERVAL_MS)/1000); // Bound pose integration after a suspended tab.
@@ -127,8 +132,7 @@ function frame({sinceLastRunMs}){
   try{
    if(state.dirty){
     state.totals=derive(state.amounts);state.hasAmounts=Object.values(state.totals).some(amount=>amount>0);
-    const signature=surfaceSignature(state.totals); // Irrelevant mutations and within-band recovery reuse the current cut/paint descriptors.
-    if(state.ruleSignature!==signature){state.rules=surfaceRules(state.totals,state.seed);state.ruleSignature=signature;}
+    refreshRules(state);
     state.dirty=false;
    }
    const active=state.hasAmounts;
@@ -145,5 +149,27 @@ function frame({sinceLastRunMs}){
  }
  ensure();
 }
-global.StatusVfx=Object.freeze({changed,initialize,trigger,derive,surfaceRules,enhancedRecipe,debugSnapshot:()=>({actors:actors.size,channels:Object.keys(GROUPS),activeChannels:[...actors.values()].map(s=>({entity:s.entity.id||'player',totals:s.totals})),lastError})});
+// Isolated authoring view of the actual persistent runtime; it never registers a game actor or RAF.
+function createPreview({root,anatomy,scene,camera,assetBase,entityId,onPaint}){
+ if(!root||!anatomy||!scene)throw new Error('Live status preview requires an NPC rig.');
+ const state={entity:{id:entityId||'preview'},seed:seedFor({id:entityId||'preview'}),root,anatomy,totals:derive({}),loops:new Map(),posture:null,surfaceKey:null,ruleSignature:null,rules:[],preview:{camera,assetBase,onPaint}}; // Dedicated lifecycle, same visual owners as gameplay.
+ let time=0,debt=STATUS_INTERVAL_MS/1000,disposed=false,dirty=true; // Fixed-step preview advances only while the editor plays.
+ function setTotals(values){if(disposed)return;for(const channel of Object.keys(GROUPS)){const n=Math.max(0,Math.min(120,Number(values?.[channel])||0));if(n!==state.totals[channel]){state.totals[channel]=n;dirty=true;}}}
+ function count(key){let n=0;for(const fx of state.loops.values())if(!fx.disposed)n+=fx[key]||0;return n;}
+ function update(dt){
+  if(disposed)return;dt=Math.max(0,Math.min(.25,Number(dt)||0));time+=dt;debt+=dt;
+  if(dirty||debt>=STATUS_INTERVAL_MS/1000){
+   const delta=Math.min(.25,debt);debt=0;
+   if(dirty){refreshRules(state);dirty=false;}
+   updatePosture(state,intensity(state.totals.blunt),delta);
+   syncSurfaces(state);
+   syncEnhanced(state,scene,{particles:count('capacity'),sprites:count('spriteCapacity')});
+  }
+  if(dt)for(const fx of state.loops.values())fx.update(dt,camera);
+ }
+ return {setTotals,update,get time(){return time;},get done(){return disposed;},get liveCount(){return count('liveCount');},get capacity(){return count('capacity');},get spriteCapacity(){return count('spriteCapacity');},
+  debugSnapshot:()=>({totals:{...state.totals},channels:[...state.loops.keys()],surfaceRules:state.rules.map(r=>({name:r.name,opacity:r.opacity,cuts:r.strips?.length||0,spectral:!!r.spectral})),posture:state.posture?.alpha||0,paintPending:!!state.surfacePending,lastError}),
+  dispose(){if(disposed)return;disposed=true;cleanup(state);}};
+}
+global.StatusVfx=Object.freeze({changed,initialize,trigger,derive,surfaceRules,enhancedRecipe,createPreview,channels:Object.freeze(Object.keys(GROUPS)),debugSnapshot:()=>({actors:actors.size,channels:Object.keys(GROUPS),activeChannels:[...actors.values()].map(s=>({entity:s.entity.id||'player',totals:s.totals})),lastError})});
 })(window);
