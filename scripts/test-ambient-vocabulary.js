@@ -468,6 +468,10 @@ async function main() {
   assert.equal(engine.rewrite('Good to see you safe, {targetName}.', 'kzubug', () => 0),
     'Good to see you safe, {targetName}.', 'A generic word cannot undermine Kzubug');
   assert.equal(engine.rewrite('Hey...', 'leaf', () => 0), 'Hey...', 'Leaf must remain terse');
+  assert.equal(engine.rewrite('Ahoy!', 'pahu', () => 0), 'Ahoy!', 'Pahu never loses his authored greeting to hallo');
+  assert.equal(engine.rewrite('Good evening.', 'hreesh', () => 0), 'Good evening.', 'Hreesh does not inherit effusive lovely-evening greetings');
+  assert.equal(engine.rewrite('Hey.', 'takua_ao_hakaru', () => 0), 'Hey.', 'Taku’a keeps his own casual greeting');
+  assert.equal(engine.rewrite('That is broken.', 'binding_hatayap', () => 0), 'That is broken.', 'Binding does not inherit busted from generic vocabulary');
   assert.equal(engine.rewrite('Hey, {animalName}!', 'gorobi_ginju', () => 0), 'Hiya, {animalName}!');
   assert.equal(engine.rewrite('Kitty!', 'gantami_ginju', () => 0), 'Kit-cat!');
   assert.equal(engine.rewrite('Hi!', 'gantami_ginju', () => 0.99), 'Hi!', 'Probability retains authored fallback');

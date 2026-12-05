@@ -116,7 +116,8 @@
     const options = id => ids.map(profileId => `<option value="${esc(profileId)}"${profileId === id ? ' selected' : ''}>${esc(reactionState.config.profiles[profileId]?.label || profileId)} (${esc(profileId)})</option>`).join('');
     const rows = (state.npcs || []).map(npc => {
       const assigned = reactionState.config.assignments?.[npc.id] || fallback; // Effective assignment shown even when the JSON omits an explicit NPC key.
-      return `<label class="field"><span>${esc(npc.name || npc.id)}</span><select data-reaction-assignment="${esc(npc.id)}">${options(assigned)}</select></label>`;
+      const exclusions = reactionState.config.characterExclusions?.[npc.id]; // Existing exact source-line exclusions are editable with this NPC's assignment.
+      return `<div class="field"><label><span>${esc(npc.name || npc.id)}</span><select data-reaction-assignment="${esc(npc.id)}">${options(assigned)}</select></label><details><summary>Excluded reactions (${Array.isArray(exclusions) ? exclusions.length : 0})</summary><textarea rows="3" data-reaction-exclusions="${esc(npc.id)}" placeholder="Exact inherited line, one per row">${esc(reactionLineText(exclusions))}</textarea><div class="muted">Copy the original template including placeholders. Empty means inherit all.</div></details></div>`;
     }).join('');
     return `<details class="card"><summary><b>NPC personality assignments</b></summary><div class="muted" style="margin:8px 0">Each NPC uses one reusable reaction personality. Changing this affects animal, silliness, dance, and music reactions together.</div><div class="grid">${rows || '<span class="muted">NPC database is still loading.</span>'}</div></details>`;
   }
@@ -205,6 +206,18 @@
       select.onchange = () => {
         reactionState.config.assignments ||= {};
         reactionState.config.assignments[select.dataset.reactionAssignment] = select.value;
+        markReaction();
+      };
+    });
+    $('editor').querySelectorAll('[data-reaction-exclusions]').forEach(textarea => {
+      textarea.oninput = () => {
+        const id = textarea.dataset.reactionExclusions; // Named speaker owns this list, not the shared personality.
+        const excluded = [...new Set(reactionLines(textarea.value))]; // One exact source template per row, deduplicated on export.
+        reactionState.config.characterExclusions ||= {};
+        if (excluded.length) reactionState.config.characterExclusions[id] = excluded;
+        else delete reactionState.config.characterExclusions[id];
+        const summary = textarea.closest?.('details')?.querySelector('summary'); // Keep the mobile count current without rerendering while typing.
+        if (summary) summary.textContent = 'Excluded reactions (' + excluded.length + ')';
         markReaction();
       };
     });

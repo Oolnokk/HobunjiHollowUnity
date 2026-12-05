@@ -182,6 +182,11 @@ for (const id of ['gantami_ginju', 'porakaneki_chief', 'baruhi_chief']) {
     assert.equal(weekdayHelpers.weekdayGreetingFor({ rec }, 'player', day), null, id + ' never receives shared weekday lines');
   }
 }
+for (const id of config.weekdayGreetingExcludedNpcIds) for (let day = 1; day <= 28; day++) {
+  assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id } }, 'player', day), null, id + ' retains the individual weekday opt-out');
+}
+assert.ok(config.npcGreetings.father_hunundi_hodu.player.includes('A blessed {weekDay}, {targetName}!'), 'authored calendar blessing is preserved');
+assert.deepEqual(config.npcAlcoholOffers.leaf.acceptLines, ['Just one swig.'], 'Leaf has only the fitting inherited alcohol acceptance line');
 weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
 assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
 assert.match(runtime, /const weekdayLine = override\?\.text \? null : weekdayGreetingFor/);

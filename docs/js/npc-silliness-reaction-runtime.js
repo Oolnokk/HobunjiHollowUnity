@@ -84,8 +84,10 @@
     return cleanPool(profile?.[category]?.[polarity]);
   }
   function poolFor(npcId, category, options = {}) {
-    const selected = profileForNpc(npcId); // The assigned personality alone owns the reaction; empty pools intentionally remain silent.
-    return nestedPool(selected.profile, category, options);
+    const selected = profileForNpc(npcId); // Keep the reusable personality and its existing assignment unchanged.
+    const pool = nestedPool(selected.profile, category, options); // Source templates are filtered before interpolation and vocabulary substitution.
+    const excluded = state.config?.characterExclusions?.[npcId]; // Exact source-line exclusions apply only to this named speaker.
+    return Array.isArray(excluded) && excluded.length ? pool.filter(line => !excluded.includes(line)) : pool;
   }
   function templateLine(source, values = {}) {
     return String(source || '').replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (token, key) => key in values ? String(values[key]) : token);
@@ -477,6 +479,7 @@
         polarity: heartsFor(id) < 0 ? 'negative' : 'positive',
         profileId: assignment.id,
         profileLabel: assignment.profile?.label || assignment.id,
+        excludedReactionLines: cleanPool(state.config?.characterExclusions?.[id]), // Visible in mobile diagnostics for the requested speaker.
         greetingSuppressed: state.greetingSuppressedNpcIds.has(id),
         encounter: state.encounters.get(id) || null,
       };

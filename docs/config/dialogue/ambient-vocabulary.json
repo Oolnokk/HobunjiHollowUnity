@@ -4025,7 +4025,43 @@
         ],
         "certainly": [
           "sure"
-        ]
+        ],
+        "gladly": [
+          "sure",
+          "of course"
+        ],
+        "maybe": [
+          "perhaps"
+        ],
+        "not today": [],
+        "thank you": [
+          "thanks"
+        ],
+        "tune": [
+          "song"
+        ],
+        "important": [],
+        "loud": [
+          "noisy"
+        ],
+        "head": [],
+        "excellent": [],
+        "money": [],
+        "fool": [],
+        "trouble": [],
+        "friendship": [],
+        "friendly": [],
+        "best seat": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "does he bite": [],
+        "chubby": [],
+        "seems": [],
+        "your farm": [],
+        "i nearly missed": [],
+        "what a beast": [],
+        "ahoy": [],
+        "hello again": []
       }
     },
     "gorobi_ginju": {
@@ -4058,7 +4094,13 @@
         ],
         "how long has": [
           "how-long-s"
-        ]
+        ],
+        "head": [],
+        "money": [],
+        "trickery": [],
+        "fool": [],
+        "i nearly missed": [],
+        "hello again": []
       }
     },
     "gikali_ginju": {
@@ -4086,7 +4128,12 @@
         "friend": [],
         "your farm": [
           "your-homestead"
-        ]
+        ],
+        "head": [],
+        "mouth": [],
+        "fool": [],
+        "i nearly missed": [],
+        "hello again": []
       }
     },
     "aliri_ginju": {
@@ -4117,7 +4164,13 @@
         "howdy-hey": [
           "hey-howdy",
           "hey-there"
-        ]
+        ],
+        "mouth": [],
+        "money": [],
+        "fool": [],
+        "getting used to": [],
+        "i nearly missed": [],
+        "hello again": []
       }
     },
     "gantami_ginju": {
@@ -4153,7 +4206,16 @@
         ],
         "betcha": [
           "bet-you"
-        ]
+        ],
+        "friendship": [],
+        "well-mannered": [],
+        "friendly": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "chubby": [],
+        "follows your lead": [],
+        "i nearly missed": [],
+        "hello again": []
       }
     },
     "leaf": {
@@ -4173,7 +4235,23 @@
         "wonderful": [],
         "amazing": [],
         "good to see you": [],
-        "hey": []
+        "hey": [],
+        "not right now": [],
+        "not today": [],
+        "important": [],
+        "foolish": [],
+        "heavy": [],
+        "storm": [],
+        "danger": [],
+        "friendship": [],
+        "nice": [],
+        "friendly": [],
+        "getting the hang of this": [],
+        "i nearly missed": [],
+        "what's that": [],
+        "good evening": [],
+        "hello again": [],
+        "little baby": []
       }
     },
     "hreesh": {
@@ -4200,7 +4278,33 @@
           "clobbered"
         ],
         "beautiful": [],
-        "good to see you": []
+        "good to see you": [],
+        "not today": [],
+        "friends": [],
+        "heavy": [],
+        "mess": [],
+        "clever": [],
+        "storm": [],
+        "danger": [],
+        "trouble": [],
+        "silly": [],
+        "nice": [],
+        "hello": [],
+        "hey": [],
+        "well now": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "chubby": [],
+        "your farm": [],
+        "still riding": [],
+        "what's that": [],
+        "good morning": [],
+        "good afternoon": [],
+        "good evening": [],
+        "good night": [],
+        "hello again": [],
+        "little baby": [],
+        "good spot": []
       }
     },
     "kzubug": {
@@ -4223,7 +4327,29 @@
           "significant"
         ],
         "good to see you": [],
-        "friend": []
+        "friend": [],
+        "pleasant": [],
+        "small": [],
+        "quickly": [],
+        "tired": [],
+        "not today": [],
+        "friends": [],
+        "rainfall": [],
+        "fool": [],
+        "heavy": [],
+        "clever": [],
+        "hello": [],
+        "well now": [],
+        "listens to you": [],
+        "friendly": [],
+        "best seat": [],
+        "i didn't notice": [],
+        "does he bite": [],
+        "chubby": [],
+        "good day": [],
+        "good afternoon": [],
+        "good evening": [],
+        "hello again": []
       }
     },
     "jubmir": {
@@ -4261,9 +4387,429 @@
         "good evening": [
           "lovely-evening"
         ],
-        "good night": [
-          "lovely-night"
+        "good night": [],
+        "not today": [],
+        "thank you": [
+          "many thanks"
+        ],
+        "foolish": [],
+        "mess": [],
+        "clever": [],
+        "hit": [],
+        "hey": [],
+        "well now": [],
+        "rival": [],
+        "best seat": [],
+        "getting used to": [],
+        "does he bite": [],
+        "i nearly missed": [],
+        "hello again": []
+      }
+    },
+    "takua_ao_hakaru": {
+      "sliders": {
+        "verbosity": 10,
+        "color": 27,
+        "formality": 53,
+        "breadth": 33,
+        "variety": 23,
+        "frequency": 32,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "heavy": [],
+        "danger": [],
+        "trouble": [],
+        "silly": [],
+        "hello": [],
+        "hey": [],
+        "hi": [],
+        "well now": [],
+        "wanna": [],
+        "listens to you": [],
+        "best seat": [],
+        "does he bite": [],
+        "chubby": [],
+        "follows your lead": [],
+        "i nearly missed": [],
+        "good morning": [],
+        "good afternoon": [],
+        "good evening": [],
+        "hello again": []
+      }
+    },
+    "binding_hatayap": {
+      "sliders": {
+        "verbosity": 14,
+        "color": 20,
+        "formality": 52,
+        "breadth": 42,
+        "variety": 24,
+        "frequency": 35,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "fool": [],
+        "foolish": [],
+        "clever": [],
+        "broken": [],
+        "hello": [],
+        "beaten": [],
+        "reckon": [],
+        "betcha": [],
+        "wanna": [],
+        "i reckon": [],
+        "a little noise": []
+      }
+    },
+    "garanki_gabu": {
+      "sliders": {
+        "verbosity": 71,
+        "color": 86,
+        "formality": 11,
+        "breadth": 78,
+        "variety": 79,
+        "frequency": 57,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "quickly": [
+          "swiftly",
+          "fast"
+        ],
+        "perhaps": [
+          "maybe"
+        ],
+        "not today": [],
+        "friend": [
+          "companion"
+        ],
+        "friends": [
+          "companions"
+        ],
+        "fool": [],
+        "broken": [],
+        "hit": [],
+        "beaten": [],
+        "hi": [
+          "hello"
+        ],
+        "well now": [],
+        "friendly": [],
+        "a little noise": [],
+        "hey-hey": [
+          "hey-there"
         ]
+      }
+    },
+    "father_hunundi_hodu": {
+      "sliders": {
+        "verbosity": 85,
+        "color": 38,
+        "formality": 87,
+        "breadth": 95,
+        "variety": 55,
+        "frequency": 49,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "beautiful": [
+          "exquisite"
+        ],
+        "small": [],
+        "quickly": [
+          "rapidly"
+        ],
+        "perhaps": [
+          "possibly"
+        ],
+        "maybe": [
+          "perhaps"
+        ],
+        "friend": [],
+        "friends": [],
+        "song": [
+          "melody"
+        ],
+        "tune": [
+          "melody"
+        ],
+        "rainfall": [],
+        "fool": [],
+        "foolish": [],
+        "clever": [],
+        "broken": [],
+        "hit": [],
+        "beaten": [],
+        "hey": [
+          "hello"
+        ],
+        "hi": [
+          "hello"
+        ],
+        "well now": [],
+        "best seat": [],
+        "a little noise": [],
+        "hello again": [],
+        "hey-hey": [
+          "hey-there"
+        ]
+      }
+    },
+    "spearhead_unumanuk": {
+      "sliders": {
+        "verbosity": 13,
+        "color": 8,
+        "formality": 57,
+        "breadth": 36,
+        "variety": 16,
+        "frequency": 50,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "fool": [],
+        "foolish": [],
+        "mess": [],
+        "clever": [],
+        "storm": [],
+        "friendship": [],
+        "hey": [],
+        "there you are": [],
+        "friendly": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "chubby": [],
+        "follows your lead": [],
+        "a little noise": [],
+        "your farm": [],
+        "good afternoon": [],
+        "good evening": [],
+        "good night": []
+      }
+    },
+    "khannibarri_agent": {
+      "sliders": {
+        "verbosity": 45,
+        "color": 36,
+        "formality": 34,
+        "breadth": 57,
+        "variety": 56,
+        "frequency": 26,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "good to see you": [
+          "nice-to-see-you"
+        ],
+        "friend": [],
+        "friends": [],
+        "fool": [],
+        "foolish": [],
+        "broken": [],
+        "friendship": [],
+        "hello": [
+          "greetings"
+        ],
+        "beaten": [],
+        "hi": [
+          "hello"
+        ],
+        "there you are": [
+          "ah-there-you-are"
+        ],
+        "well now": [],
+        "catch me if you can": [],
+        "your farm": [],
+        "hey-hey": []
+      }
+    },
+    "dzibim_khibu": {
+      "sliders": {
+        "verbosity": 65,
+        "color": 97,
+        "formality": 22,
+        "breadth": 82,
+        "variety": 73,
+        "frequency": 70,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "lovely": [
+          "delightful"
+        ],
+        "beautiful": [
+          "lovely",
+          "pretty"
+        ],
+        "quickly": [
+          "swiftly",
+          "fast"
+        ],
+        "good to see you": [
+          "lovely-to-see-you",
+          "nice-to-see-you"
+        ],
+        "gladly": [
+          "with pleasure"
+        ],
+        "not today": [],
+        "friend": [],
+        "friends": [],
+        "hello": [
+          "hullo"
+        ],
+        "hi": [
+          "hello"
+        ],
+        "well now": [],
+        "best seat": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "a little noise": [],
+        "your farm": [],
+        "hello again": []
+      }
+    },
+    "foroji_funji": {
+      "sliders": {
+        "verbosity": 77,
+        "color": 91,
+        "formality": 22,
+        "breadth": 74,
+        "variety": 95,
+        "frequency": 66,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "beautiful": [
+          "exquisite",
+          "lovely",
+          "pretty"
+        ],
+        "small": [
+          "tiny",
+          "little"
+        ],
+        "gladly": [
+          "with pleasure"
+        ],
+        "perhaps": [],
+        "not today": [],
+        "friend": [],
+        "friends": [],
+        "hey": [],
+        "well now": [],
+        "wanna": [],
+        "getting used to": [],
+        "i didn't notice": [],
+        "your farm": [],
+        "i nearly missed": [],
+        "good day": [],
+        "good morning": [],
+        "good afternoon": [],
+        "good evening": [],
+        "hello again": []
+      }
+    },
+    "dzahiri_khibu": {
+      "sliders": {
+        "verbosity": 47,
+        "color": 34,
+        "formality": 50,
+        "breadth": 61,
+        "variety": 55,
+        "frequency": 36,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "friend": [],
+        "rainfall": [],
+        "important": [
+          "significant"
+        ],
+        "hello": [
+          "hullo"
+        ],
+        "well now": [],
+        "best seat": [],
+        "i didn't notice": [],
+        "follows your lead": [],
+        "your farm": [],
+        "good evening": [
+          "lovely-evening"
+        ]
+      }
+    },
+    "kinami_kunji": {
+      "sliders": {
+        "verbosity": 76,
+        "color": 37,
+        "formality": 98,
+        "breadth": 97,
+        "variety": 37,
+        "frequency": 66,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "perhaps": [
+          "possibly"
+        ],
+        "friend": [],
+        "friends": [],
+        "song": [],
+        "tune": [],
+        "fool": [],
+        "clever": [],
+        "broken": [],
+        "hit": [],
+        "beaten": [],
+        "well now": [],
+        "catch me if you can": [],
+        "a little noise": [],
+        "hello again": []
+      }
+    },
+    "furunji_funji": {
+      "sliders": {
+        "verbosity": 42,
+        "color": 50,
+        "formality": 48,
+        "breadth": 76,
+        "variety": 41,
+        "frequency": 32,
+        "oldSlang": 0,
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "friend": [],
+        "friends": [],
+        "clever": [],
+        "storm": [],
+        "danger": [],
+        "getting used to": [],
+        "i nearly missed": [],
+        "hello again": []
       }
     }
   },

@@ -118,6 +118,7 @@
 
   function excludesWeekdayGreeting(walker) {
     const rec = walker.rec; // Authored NPC roles/tags and generated walker flags both identify excluded speakers.
+    if (state.settings.weekdayGreetingExcludedNpcIds?.includes(rec.id)) return true; // Named speakers whose authored voice or routine does not fit the generic workweek pool.
     if (rec.isChild || rec.role === 'child' || rec.tags?.includes('child')) return true;
     return !!(walker.isBarbarian || rec.isBarbarian || walker.isTribeHunter || walker.isPorakanekiHunter
       || WEEKDAY_EXCLUDED_TRIBES.has(walker.tribeId) || WEEKDAY_EXCLUDED_TRIBES.has(rec.tribeId)

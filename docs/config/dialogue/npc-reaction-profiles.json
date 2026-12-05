@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Shared personality-driven NPC ambient reactions. The Ambient Dialogue Editor owns this file. Empty reaction pools are silent; unassigned NPCs use the default profile.",
+  "description": "Shared personality-driven NPC ambient reactions. The Ambient Dialogue Editor owns this file. Empty reaction pools are silent; unassigned NPCs use the default profile. Individual characterExclusions remove exact inherited source lines without changing shared personalities.",
   "settings": {
     "reactionRadiusTiles": 4,
     "cooldownMs": 9000,
@@ -479,5 +479,47 @@
     "nohuknuk": "neighborly",
     "mother_rahayobi": "neighborly",
     "squall": "stern"
+  },
+  "characterExclusions": {
+    "pahu": [
+      "Nope. Dance somewhere else.",
+      "Oof. Maybe a different song?"
+    ],
+    "hreesh": [
+      "Good control.",
+      "They mind you. Good."
+    ],
+    "kzubug": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "jubmir": [
+      "You're enjoying yourself."
+    ],
+    "takua_ao_hakaru": [
+      "That's pleasant."
+    ],
+    "garanki_gabu": [
+      "Oh, that's stupid. I love it.",
+      "Nope. Dance somewhere else.",
+      "Oof. Maybe a different song?"
+    ],
+    "father_hunundi_hodu": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "leaf": [
+      "Good control.",
+      "They mind you. Good.",
+      "Keep it that way."
+    ],
+    "khannibarri_agent": [
+      "There you are, {animalName}.",
+      "That's the spirit!"
+    ],
+    "kinami_kunji": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "dzibim_khibu": [
+      "Oof. Maybe a different song?"
+    ]
   }
 }
