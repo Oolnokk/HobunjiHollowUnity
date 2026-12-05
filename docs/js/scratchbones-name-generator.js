@@ -495,7 +495,7 @@
     if (!cadence.preferredStressedOnsets.includes(motif[stress])) weight *= cadence.otherStressedOnsetWeight;
     const finalOnset = motif[stress + 1]; // Unstressed closing syllable.
     const release = motif[stress] + vowels[stress] + finalOnset + vowels[stress + 1]; // Stressed CV followed by unstressed CV.
-    const releaseWeight = cadence.finalReleaseOverrides?.[release]; // Preserve confirmed exceptions such as PO-mi.
+    const releaseWeight = cadence.finalReleaseOverrides?.[release]; // Context-specific adjustments inferred from the author's pronunciation feedback.
     if (releaseWeight !== undefined) weight *= releaseWeight;
     else if (cadence.disfavoredUnstressedFinalOnsets?.includes(finalOnset)) weight *= cadence.disfavoredFinalOnsetWeight;
     else if (!cadence.preferredUnstressedFinalOnsets.includes(finalOnset)) weight *= cadence.otherFinalOnsetWeight;

@@ -24,7 +24,6 @@ for (const tribe of ['porakaneki','omgurku']) {
   let preferredVowel = 0; // Count names whose penultimate vowel supports the preferred accent.
   let threePlosives = 0; // Check that Pakapohi-like rhythms remain possible.
   let disfavoredFinals = 0; // Measure how often unapproved T/N/M releases occur.
-  let pomiReleases = 0; // The author explicitly liked Takapomi; preserve this cadence.
   let medialNTM = 0; // Ensure N/T/M remain available away from the closing syllable.
   for (let i=0;i<2500;i++) {
     const seed = tribe+':'+i; // Independent reproducible name seed.
@@ -44,8 +43,7 @@ for (const tribe of ['porakaneki','omgurku']) {
       if (rules.cadence.preferredStressedVowels.includes(vowels.at(-2))) preferredVowel++;
       if (/[kpt]{3}/.test(consonants)) threePlosives++;
       if (/ika$/i.test(name)) ikaNames++;
-      if (/pomi$/i.test(name)) pomiReleases++;
-      else if (/[ntm][ai]$/i.test(name)) disfavoredFinals++;
+      if (/[ntm][ai]$/i.test(name)) disfavoredFinals++;
       if (/[ntm]/i.test(consonants.slice(0,-1))) medialNTM++;
       assert(!rules.excludedExamples.includes(name));
     } else {
@@ -68,8 +66,9 @@ for (const tribe of ['porakaneki','omgurku']) {
     assert(threePlosives>0,'Pakapohi-like sequences must remain possible');
     assert(preferredStress>1500,'Favor the confirmed penultimate consonant cadence');
     assert(preferredVowel>1600,'Favor the hypothesized stressed vowel cadence');
-    assert(disfavoredFinals<150,'Disfavor T/N/M in the final unstressed syllable');
-    assert(pomiReleases>0,'Preserve the approved PO-mi exception');
+    assert(disfavoredFinals<30,'Strongly disfavor T/N/M in the final unstressed syllable');
+    assert(!Object.hasOwn(rules.cadence.finalReleaseOverrides,'pomi'),'Do not give PO-mi an exception after corrected author feedback');
+    for (const rejected of ['Pikarahi','Takapomi','Pikahapi','Mokatari']) assert(rules.excludedExamples.includes(rejected));
     assert(medialNTM>500,'Do not ban N/T/M elsewhere');
   }
   if (tribe === 'omgurku') {
