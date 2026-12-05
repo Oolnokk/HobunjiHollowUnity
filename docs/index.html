@@ -15,7 +15,7 @@
       var choice = '';
       try { choice = new URLSearchParams(location.search).get('renderer') || localStorage.getItem('hobunjiRenderer') || ''; } catch (_) {}
       window.__hobunjiRendererChoice = choice === 'webgpu' || choice === 'webgpu-webgl' ? choice : 'webgl';
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261205webgpu2"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261205webgpu3"></scr' + 'ipt>');
     })();
   </script>
   <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261205r187b"></scr' + 'ipt>');</script>
