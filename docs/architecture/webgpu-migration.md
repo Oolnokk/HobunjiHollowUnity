@@ -11,8 +11,8 @@ in three stages. Every stage ships on its own.
 | Stage | What | Status |
 |---|---|---|
 | 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
-| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | not started |
-| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | not started |
+| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **in progress**: the game boots on `?renderer=webgpu`; composite, screen copy, sky and clouds ported |
+| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists (used by stage 2); default not started |
 
 ## Stage 1 — how three.js is loaded now
 
@@ -95,6 +95,61 @@ warnings, kept while the tool pages still run r128).
   first (item 9 hides `THREE.SRGBColorSpace`).
 
 Each keeps an r128 fallback while the tool pages still run r128.
+
+## Stage 2 — how the WebGPU path runs
+
+- `?renderer=webgpu` (or `localStorage.hobunjiRenderer = 'webgpu'`) makes
+  `index.html` load `vendor/three/three.webgpu.global.min.js`: the same three
+  build plus `WebGPURenderer`, node materials and `THREE.TSL`, with the same
+  compat layer. `?renderer=webgpu-webgl` forces WebGPURenderer's WebGL2 backend.
+  Without the flag nothing changes: `three.global.min.js`, `WebGLRenderer`.
+- `js/renderer-backend.js` (`window.HobunjiRenderer`) creates the game renderer.
+  `HobunjiRenderer.nodeMaterials` is the single switch material factories read
+  to build their TSL version. WebGPURenderer gets linear output, like compat
+  item 2. Its async `init()` is hidden: the bundle's subclass skips
+  `render()`/`clear()` until it resolves.
+- A material WebGPURenderer cannot run (any `ShaderMaterial`) is skipped, not
+  drawn wrong. It is logged once as `not drawn until ported to TSL: <type>:<name>`
+  and counted in `renderer.hobunjiSkippedMaterials`. That map is the to-do list.
+- Headless testing needs different Chromium flags for WebGPU: see the
+  headless-game-test skill, "Testing the WebGPU renderer".
+
+### Porting a material
+
+Keep the GLSL version for `WebGLRenderer` and add the TSL version next to it.
+The TSL version gets the same `uniforms` object: names and `.value`
+semantics, using TSL `uniform()` nodes, whose `.value` is assignable. Then
+callers do not change. Pitfalls already met:
+
+- **Render targets are top-row-first on WebGPU.** A fullscreen quad samples them
+  at `(u, 1 - v)`. TextureNode flips that back on the WebGL2 backend.
+  Reconstructing NDC from the quad still uses the geometry UV.
+- **Depth is NDC z in [0, 1] on WebGPU**, against [-1, 1] on WebGL. Branch in a
+  `Fn(builder => …)` on
+  `builder.renderer.coordinateSystem === THREE.WebGPUCoordinateSystem`.
+  Linear depth there is `n·f / (f − z(f − n))`.
+- **`gl_FragCoord` → `screenUV`.** It is top-left-origin on both backends.
+- **GLSL `mod` → `fract`** where the input can be negative: WGSL's float `%`
+  truncates.
+- A texture uniform's placeholder must be the same kind as the real texture
+  (render-target / depth vs. image). TextureNode decides its V flip when the
+  shader is built.
+
+Ported so far (each GLSL/TSL pair lives in one file):
+
+| Material | File |
+|---|---|
+| Outline composite (screen depth ink, seams, depth fog) and screen-ink copy | `js/outline-composite-material.js` |
+| Sky dome, cloud shells, both cloud depth masks, sky-layer depth | `js/sky-dome-node-materials.js` (used by `js/sky-dome.js`) |
+
+Not yet ported, from `hobunjiSkippedMaterials` on the farm: seasonal grass
+billboards and merged water. Also still missing: `onBeforeCompile` patches,
+which WebGPURenderer ignores rather than skips (e.g. the celestial sprites keep
+their true depth), and the painterly finish. Its patch needs the GLSL
+composite, so it steps aside.
+
+`scripts/test-tsl-material-ports.js` builds every port from the WebGPU bundle
+and checks its uniforms against the GLSL version.
 
 ## Stage 2 — inventory
 

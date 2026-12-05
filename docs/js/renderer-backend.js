@@ -38,6 +38,9 @@
       alpha: !!params.alpha,
       forceWebGL: choice === 'webgpu-webgl',
     });
+    // Same output as the compat WebGLRenderer (r128-compat item 2): colors are
+    // authored for linear output, so no sRGB encode on the canvas.
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     const ready = renderer.init().then(() => {
       console.info(`[HobunjiRenderer] WebGPURenderer ready (${renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend)`);
       return renderer;
@@ -59,5 +62,10 @@
     return renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgpu-webgl2';
   }
 
-  window.HobunjiRenderer = { choice, requested, create, ready, isWebGPU, backendOf };
+  // True when the game renderer runs node materials only (any WebGPURenderer
+  // choice, including its WebGL2 backend): material factories with a TSL port
+  // (js/outline-composite-material.js, js/sky-dome-node-materials.js) build that.
+  const nodeMaterials = choice !== 'webgl';
+
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf };
 })();
