@@ -797,12 +797,7 @@
       atmosphereInkScene.name = 'world_screen_ink_pre_atmosphere';
       atmosphereInkScene.userData.hobunjiOutlineSequenceNeutral = true;
       atmosphereInkScene.add(new THREE.Mesh(geometry, _postMat));
-      atmosphereCopyMat = new THREE.ShaderMaterial({
-        uniforms: { tSource: { value: null } },
-        vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}',
-        fragmentShader: 'uniform sampler2D tSource; varying vec2 vUv; void main(){gl_FragColor=texture2D(tSource,vUv);}',
-        depthTest: false, depthWrite: false, toneMapped: false,
-      });
+      atmosphereCopyMat = window.OutlineCompositeMaterial.createCopy(THREE); // GLSL or TSL by renderer.
       atmosphereCopyScene = new THREE.Scene();
       atmosphereCopyScene.name = 'world_screen_ink_copy';
       atmosphereCopyScene.userData.hobunjiOutlineSequenceNeutral = true;

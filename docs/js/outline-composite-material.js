@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  function create(THREE) {
+  function createGlsl(THREE) {
     return new THREE.ShaderMaterial({
       uniforms: {
         tColor: { value: null }, tEdgeId: { value: null },
@@ -197,5 +197,174 @@
     });
   }
 
-  window.OutlineCompositeMaterial = { create };
+  // WebGPURenderer (?renderer=webgpu, js/renderer-backend.js) runs only node
+  // materials, so it gets this TSL port of the GLSL above: same uniforms
+  // object and names (game code writes `.uniforms.X.value`), same math. Keep
+  // the two in step. Differences: WebGPU stores depth as NDC z in [0, 1]
+  // (WebGL: [-1, 1] mapped to [0, 1]), handled in linearDepth() and the
+  // clip-to-world reconstruction; the painterly patch (GLSL text) does not
+  // apply, so the painterly finish is skipped on WebGPU for now.
+  function createNode(THREE) {
+    const {
+      Fn, If, uniform, texture, uv, positionGeometry, vec2, vec3, vec4, float, select,
+      mix, step, smoothstep, abs, max, min, exp, fract, dot, distance,
+    } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    material.name = 'hobunji_outline_composite';
+    material.depthTest = false;
+    material.depthWrite = false;
+
+    // Placeholders are render-target textures like the real inputs: TextureNode
+    // decides at build time whether to flip V for render-target/depth textures
+    // (WebGPU's top-left origin), so a plain DataTexture would render upside down.
+    const placeholderTarget = new THREE.RenderTarget(1, 1, { depthTexture: new THREE.DepthTexture(1, 1) });
+    const textureUniform = depth => {
+      const placeholder = depth ? placeholderTarget.depthTexture : placeholderTarget.texture;
+      const node = texture(placeholder);
+      return { node, get value() { return node.value === placeholder ? null : node.value; }, set value(v) { if (v) node.value = v; } };
+    };
+    const u = {
+      tColor: textureUniform(false), tEdgeId: textureUniform(false),
+      tEdgeIdDepth: textureUniform(true), tSceneDepth: textureUniform(true), tShellMaskDepth: textureUniform(true),
+      uTexel: uniform(new THREE.Vector2(1, 1)),
+      uCameraNear: uniform(0.1), uCameraFar: uniform(200),
+      uSeamOutlinesOn: uniform(0), uDepthOutlinesOn: uniform(0), uOrthographic: uniform(0),
+      uDepthOutlineDistanceTaper: uniform(0), uDepthOutlineWobble: uniform(0),
+      uOutlineClipToWorld: uniform(new THREE.Matrix4()),
+      uDepthFogMode: uniform(0), uDepthFogColor: uniform(new THREE.Color(0)),
+      uDepthFogNear: uniform(0), uDepthFogFar: uniform(1), uDepthFogDensity: uniform(0),
+      uSeamColorDistThresh: uniform(0.1), uSeamOcclusionTolerance: uniform(0.05),
+    };
+    material.uniforms = u;
+
+    material.vertexNode = vec4(positionGeometry.xy, 0, 1);
+    material.fragmentNode = Fn(builder => {
+      const zeroToOneDepth = builder.renderer?.coordinateSystem === THREE.WebGPUCoordinateSystem;
+      const vUv = uv();
+      // Render targets are sampled in texture space: WebGPU stores them top row
+      // first, and on the WebGL2 backend TextureNode flips this back for them.
+      const texUv = vec2(vUv.x, vUv.y.oneMinus());
+      const near = u.uCameraNear, far = u.uCameraFar, ortho = u.uOrthographic.greaterThan(0.5);
+      const depthAt = (tex, coord) => float(tex.node.sample(coord));
+      const linearDepth = z => select(ortho, mix(near, far, z), zeroToOneDepth
+        ? near.mul(far).div(far.sub(z.mul(far.sub(near))))
+        : near.mul(far).mul(2).div(far.add(near).sub(z.mul(2).sub(1).mul(far.sub(near)))));
+      const visibleCurve = (raw, sceneRaw, worldDepth) => select(
+        raw.greaterThanEqual(1).or(raw.sub(sceneRaw).greaterThan(4 / 16777215)), float(0),
+        step(abs(linearDepth(raw).sub(worldDepth)), max(0.012, worldDepth.mul(0.0005))));
+      const rawGapThreshold = (centerDepth, worldGap) => select(ortho, worldGap.div(far.sub(near)),
+        near.mul(far).div(far.sub(near)).mul(worldGap).div(centerDepth.mul(centerDepth.add(worldGap))));
+      const depthStepStrength = (centerRaw, otherRaw, oppositeRaw, low, high) => {
+        const outward = otherRaw.sub(centerRaw);
+        return smoothstep(low, high, min(outward, outward.add(oppositeRaw.sub(centerRaw))));
+      };
+      const curveSample = coord => {
+        const raw = depthAt(u.tShellMaskDepth, coord);
+        const otherRaw = depthAt(u.tSceneDepth, coord);
+        return select(raw.greaterThanEqual(1), vec2(1, 0), vec2(otherRaw, visibleCurve(raw, otherRaw, linearDepth(otherRaw))));
+      };
+      const curveAxisEdges = (minus, plus, centerRaw, low, high, axisInterior) => select(
+        axisInterior.and(minus.y.greaterThan(0.5)).and(plus.y.greaterThan(0.5)),
+        vec2(depthStepStrength(centerRaw, minus.x, plus.x, low, high), depthStepStrength(centerRaw, plus.x, minus.x, low, high)),
+        vec2(float(1).sub(minus.y), float(1).sub(plus.y)));
+      const inkWave = phase => {
+        const t = float(1).sub(abs(fract(phase).mul(2).sub(1)));
+        return t.mul(t).mul(float(3).sub(t.mul(2))).mul(2).sub(1);
+      };
+      const worldInkVariation = rawDepth => {
+        const p = u.uOutlineClipToWorld.mul(vec4(vUv.mul(2).sub(1), zeroToOneDepth ? rawDepth : rawDepth.mul(2).sub(1), 1));
+        const world = p.xyz.div(p.w);
+        return inkWave(dot(world, vec3(2.1, 1.7, 2.9))).mul(0.65)
+          .add(inkWave(dot(world, vec3(-4.7, 3.1, 1.9)).add(0.37)).mul(0.35));
+      };
+
+      const color = vec3(u.tColor.node.sample(texUv).rgb).toVar();
+      If(u.uDepthOutlinesOn.greaterThan(0.5), () => {
+        const centerMask = depthAt(u.tShellMaskDepth, texUv);
+        If(centerMask.lessThan(1), () => {
+          const centerRaw = depthAt(u.tSceneDepth, texUv).toVar();
+          const centerDepth = linearDepth(centerRaw).toVar();
+          If(visibleCurve(centerMask, centerRaw, centerDepth).greaterThanEqual(0.5), () => {
+            const stroke = u.uTexel.mul(12).toVar();
+            If(u.uDepthOutlineDistanceTaper.greaterThan(0.5), () => {
+              stroke.mulAssign(float(1).sub(smoothstep(5, 30, centerDepth).mul(0.65)));
+            });
+            If(u.uDepthOutlineWobble.greaterThan(0.5), () => {
+              const amplitude = float(1).sub(smoothstep(8, 30, centerDepth)).mul(0.32);
+              If(amplitude.greaterThan(0), () => { stroke.mulAssign(amplitude.mul(worldInkVariation(centerRaw)).add(1)); });
+            });
+            const low = rawGapThreshold(centerDepth, max(0.105, centerDepth.mul(0.009)));
+            const high = rawGapThreshold(centerDepth, max(0.225, centerDepth.mul(0.018)));
+            const margin = min(vUv, vec2(1).sub(vUv));
+            const horizontal = curveAxisEdges(curveSample(texUv.sub(vec2(stroke.x, 0))), curveSample(texUv.add(vec2(stroke.x, 0))),
+              centerRaw, low, high, margin.x.greaterThanEqual(stroke.x.add(u.uTexel.x.mul(0.5))));
+            const vertical = curveAxisEdges(curveSample(texUv.sub(vec2(0, stroke.y))), curveSample(texUv.add(vec2(0, stroke.y))),
+              centerRaw, low, high, margin.y.greaterThanEqual(stroke.y.add(u.uTexel.y.mul(0.5))));
+            const edge = max(max(horizontal.x, horizontal.y), max(vertical.x, vertical.y))
+              .mul(float(1).sub(max(min(horizontal.x, horizontal.y), min(vertical.x, vertical.y)).mul(0.45)));
+            const fog = float(0).toVar();
+            If(u.uDepthFogMode.greaterThan(1.5), () => {
+              fog.assign(float(1).sub(exp(u.uDepthFogDensity.mul(u.uDepthFogDensity).mul(centerDepth).mul(centerDepth).negate())));
+            }).ElseIf(u.uDepthFogMode.greaterThan(0.5), () => {
+              fog.assign(smoothstep(u.uDepthFogNear, u.uDepthFogFar, centerDepth));
+            });
+            color.assign(mix(color, u.uDepthFogColor.mul(fog), edge));
+          });
+        });
+      });
+
+      If(u.uSeamOutlinesOn.greaterThan(0.5), () => {
+        const id0 = u.tEdgeId.node.sample(texUv);
+        If(id0.a.greaterThan(0.5), () => {
+          const seamTo = offset => {
+            const other = u.tEdgeId.node.sample(texUv.add(offset));
+            return select(other.a.greaterThan(0.5).and(distance(id0.rgb, other.rgb).greaterThan(u.uSeamColorDistThresh)), float(1), float(0));
+          };
+          const idEdge = max(max(seamTo(vec2(u.uTexel.x.negate(), 0)), seamTo(vec2(u.uTexel.x, 0))),
+            max(seamTo(vec2(0, u.uTexel.y)), seamTo(vec2(0, u.uTexel.y.negate()))));
+          const idDepth = linearDepth(depthAt(u.tEdgeIdDepth, texUv));
+          const sceneDepth = linearDepth(depthAt(u.tSceneDepth, texUv));
+          const edge = idEdge.mul(step(idDepth, sceneDepth.add(u.uSeamOcclusionTolerance))).mul(u.uSeamOutlinesOn);
+          color.assign(mix(color, vec3(0), edge));
+        });
+      });
+      return vec4(color, 1);
+    })();
+    return material;
+  }
+
+  // Plain fullscreen copy of `uniforms.tSource` (screen ink before atmosphere,
+  // js/world-render-pipeline.js), on whichever material system the renderer runs.
+  function createCopy(THREE) {
+    if (!usesNodeMaterials(THREE)) {
+      return new THREE.ShaderMaterial({
+        uniforms: { tSource: { value: null } },
+        vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}',
+        fragmentShader: 'uniform sampler2D tSource; varying vec2 vUv; void main(){gl_FragColor=texture2D(tSource,vUv);}',
+        depthTest: false, depthWrite: false, toneMapped: false,
+      });
+    }
+    const { texture, uv, positionGeometry, vec2, vec4 } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    material.name = 'hobunji_screen_copy';
+    material.depthTest = false;
+    material.depthWrite = false;
+    material.toneMapped = false;
+    const source = texture(new THREE.RenderTarget(1, 1).texture); // Render-target placeholder: see createNode().
+    material.uniforms = { tSource: { get value() { return source.value; }, set value(v) { if (v) source.value = v; } } };
+    material.vertexNode = vec4(positionGeometry.xy, 0, 1);
+    material.fragmentNode = source.sample(vec2(uv().x, uv().y.oneMinus())); // Texture-space V: see createNode().
+    return material;
+  }
+
+  function usesNodeMaterials(THREE) {
+    return !!(THREE.TSL && window.HobunjiRenderer?.nodeMaterials);
+  }
+
+  function create(THREE) {
+    if (usesNodeMaterials(THREE)) return createNode(THREE);
+    return createGlsl(THREE);
+  }
+
+  window.OutlineCompositeMaterial = { create, createGlsl, createNode, createCopy, usesNodeMaterials };
 })();
