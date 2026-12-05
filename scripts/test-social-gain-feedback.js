@@ -19,6 +19,7 @@ const flush = [...callbacks.values()][0]; callbacks.clear(); flush();
 const gains = api.debugSnapshot().lastSocialGains; // Records the exact text sent to the existing reward list.
 assert.equal(gains.length, 5);
 assert.equal(gains.find(g => g.kind === 'rapport').amount, 3.75);
+assert.equal(gains.find(g => g.kind === 'rapport').text, 'a: +3.75 Bonding');
 assert.equal(gains.find(g => g.kind === 'festivalFun').text, '2 recipients: +30 Festival Fun');
 assert.equal(gains.find(g => g.kind === 'livestockFavor').text, 'Bessie: +0.2 Livestock Favor');
 assert.equal(gains.find(g => g.kind === 'romance').text, 'a: +0.03 Romance');
@@ -80,6 +81,7 @@ const settings = JSON.parse(fs.readFileSync('docs/config/ui/world-popup-settings
 const editor = fs.readFileSync('docs/tools/world-popup-editor/index.html', 'utf8'); // Execute the editor event-label table so new kinds cannot silently vanish from its controls.
 const labelStart = editor.indexOf('const EVENT_LABELS=');
 const editorLabels = new Function(editor.slice(labelStart, editor.indexOf(';', labelStart) + 1) + ';return EVENT_LABELS;')();
+assert.equal(editorLabels.rapport, 'Bonding gain'); // Authored event key stays compatible with saved settings.
 for (const kind of ['favor', 'rapport', 'romance', 'festivalFun', 'livestockFavor']) {
   assert.equal(settings.assignments[kind], api.defaults.assignments[kind]);
   assert.equal(settings.colors[kind], api.defaults.colors[kind]);
