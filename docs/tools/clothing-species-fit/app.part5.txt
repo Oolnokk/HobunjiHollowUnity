@@ -133,12 +133,14 @@ function assetReferencedOutsideVariant(path,garmentId,targetVariantKey){
     return Object.entries(node).some(([key,value])=>
       key!=='image'&&key!=='behindImage'&&value&&typeof value==='object'&&matches(value));
   };
+  const configPath=R.garments.find(item=>item.id===garmentId)?.configPath; // Index aliases can refer to the very same cosmetic JSON.
   for(const garment of R.garments){
+    const sameConfig=garment.id===garmentId||!!configPath&&garment.configPath===configPath;
     for(const [variantKey,variant] of Object.entries(garment.cfg?.speciesVariants||{})){
-      if(garment.id===garmentId&&variantKey===targetVariantKey)continue;
+      if(sameConfig&&variantKey===targetVariantKey)continue;
       if(matches(variant))return true;
     }
-    if(garment.id!==garmentId&&matches(garment.cfg?.parts))return true;
+    if(!sameConfig&&matches(garment.cfg?.parts))return true;
   }
   return false; // Shared texture URLs must not overwrite an unrelated species or clothing item.
 }
