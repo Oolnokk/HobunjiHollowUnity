@@ -294,18 +294,60 @@ deps.hostileObjects = [near];
 
 const neighbour = hostile('neighbour', 64);
 deps.hostileObjects = [near, neighbour];
-context.Combat.quickAttackData.bonusEffectCooldownRemaining = target => (target === near ? 2 : 0);
+// Use the real cooldown clock with an authored duration rather than a guessed denominator.
+const Q = quickCombat.quickAttackData;
+context.Combat.quickAttackData.bonusEffectCooldownRemaining = Q.bonusEffectCooldownRemaining;
+context.Combat.quickAttackData.bonusEffectCooldownProgress = Q.bonusEffectCooldownProgress;
+deps.currentWeaponKey = () => 'cooldown-range-test';
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 128, horizontalLungePx: 32, horizontalRangePx: 96 });
+Q.beginBonusEffectCooldown(near, { bonusEffectCooldownS: 5 }, 1090);
 scheduledFrame({ timestamp: 1090 });
-assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds], ['neighbour'], 'an enemy cooling down hides only its own reticle');
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().visibleTargetIds].sort(), ['near', 'neighbour'], 'cooling and ready cues coexist');
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1090).readyTargets.length, 1, 'cooling cue is not bonus-ready');
+assert.equal(scene.children.size, 6, 'cooling enemy uses one face while the ready enemy has all five layers');
 deps.hostileObjects = [near];
-context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
-assert.equal(context.QuickAttackBonusIndicator.getReadyState().conditionReady, true, 'condition remains visible in diagnostics during cooldown');
 scheduledFrame({ timestamp: 1096 });
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'cooldown suppresses the visible bonus notification');
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visualProbes, 0, 'cooling targets never trigger costly avatar-centroid probes');
+const timerFace = [...scene.children].find(sprite => sprite.name === 'quick_attack_bonus_reticle');
+const startingSize = timerFace.scale.x;
+assert.equal(timerFace.material.color.hex, 0x888888);
+assert.equal(scene.children.size, 1, 'cooldown hides and detaches all glow layers');
+assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets[0].progress, 0.0012);
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1096).ready, false);
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.quickAttackData.conditionalEffectScale = Q.conditionalEffectScale;
+context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: true });
+near.x = 81; // Beyond white threshold of 80px, within full reach.
+scheduledFrame({ timestamp: 3590 });
+assert.equal(timerFace.material.color.hex, 0x444444, 'cooldown and distance warnings combine');
+assert.ok(Math.abs(timerFace.scale.x - 1.38 * 0.575) < 1e-9, 'halfway through cooldown uses exactly 57.5% of unpulsed full size');
+assert.ok(timerFace.scale.x > startingSize);
+assert.equal(scene.children.size, 1, 'timer remains without glow even when its condition changes');
+near.x = 32;
+scheduledFrame({ timestamp: 4590 });
+assert.equal(timerFace.material.color.hex, 0x888888, 'returning to close range removes only the distance penalty');
+near.x = 81;
+context.Combat.getQuickAttackConditions = () => ({ behind: true, exhausted: true });
+scheduledFrame({ timestamp: 6090 });
+assert.equal(timerFace.material.color.hex, 0x888888, 'expiry removes only cooldown darkness while still far');
+assert.equal(scene.children.size, 5, 'all glow layers return on expiry');
+assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets.length, 0);
+near.x = 32;
+scheduledFrame({ timestamp: 6100 });
+assert.equal(timerFace.material.color.hex, 0xffffff, 'ready and close returns to white');
+Q.beginBonusEffectCooldown(near, { bonusEffectCooldownS: 1 }, 6110);
+context.Combat.getQuickAttackConditions = () => ({ behind: false });
+scheduledFrame({ timestamp: 6110 });
+assert.equal(scene.children.size, 1);
+scheduledFrame({ timestamp: 7110 });
+assert.equal(scene.children.size, 0, 'on expiry an unmatched condition hides the cue');
+delete context.CombatProgression;
+delete context.Combat.quickAttackData.conditionalEffectScale;
+context.Combat.quickAttackData.getReachProfile = originalReach;
+deps.currentWeaponKey = originalWeaponKey;
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
+context.Combat.getQuickAttackConditions = () => ({ behind: true });
 scheduledFrame({ timestamp: 1112 });
-assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'cue returns when cooldown expires');
+assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'ready cue returns when the condition becomes true');
 context.Combat.getQuickAttackConditions = () => ({ behind: false });
 const probesBeforeMiss = avatarProbes; // Used to verify an in-range target without a bonus does not update its matrix.
 scheduledFrame({ timestamp: 1128 });
@@ -369,16 +411,17 @@ scheduledFrame({ timestamp: ++clock.now });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'dialogue immediately suppresses an active impact');
 deps.isDialogueOpen = () => false;
 
-// A full cooldown suppresses all expensive avatar probes, and only retains
-// one nearest-hostile condition lookup for the optional diagnostic fallback.
+// Cooling cues are visually bounded, but only the nearest cooling candidate
+// needs condition inspection when debugging is off.
 const neighbourCooling = hostile('neighbour-cooling', 64); // Additional cooling target in the half-moon.
 deps.hostileObjects = [near, neighbourCooling, forward];
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
 scheduledFrame({ timestamp: 3000 });
 snap = context.QuickAttackBonusIndicator.snapshot();
 assert.equal(snap.checkedConditions, 1, 'cooldown short-circuits condition evaluation for all but the nearest diagnostic target');
-assert.equal(snap.visualProbes, 0, 'cooling enemies do not pay for avatar transforms');
-assert.equal(snap.visibleCount, 0, 'cooldown continues to suppress every cue');
+assert.equal(snap.visualProbes, 3, 'visible cooling enemies need their avatar anchors');
+assert.equal(snap.visibleCount, 3, 'all nearby cooling enemies show a timer');
+assert.equal(scene.children.size, 3, 'no cooling timer attaches its four additive glow layers');
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
 
 // The range cache reduces mastery/loadout work without limiting the cadence
