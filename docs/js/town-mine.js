@@ -340,7 +340,7 @@
     return floor === 1; // Shortcut destinations deliberately do not provide a return route; the utility menu remains the run escape.
   }
 
-  async function synthesizeFloorMapData(mapId) {
+  async function synthesizeFloorMapData(mapId, options = {}) {
     const floorNumber = floorFromMapId(mapId); // Used as the authoritative progression number for this procedural floor.
     if (!floorNumber) return null;
     const config = await loadConfig();
@@ -348,15 +348,52 @@
 
     const visit = (floorVisitCounts.get(mapId) || 0) + 1;
     floorVisitCounts.set(mapId, visit);
-    const visitSeed = `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Used so revisiting the same numbered floor rebuilds both geometry and encounters.
+    const visitSeed = typeof options?.seed === 'string' && options.seed ? options.seed
+      : `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Fresh live visits; explicit seed allows exact replay.
+    const mixedFloor = floorNumber >= 11 && floorNumber <= 90 && typeof window.MineSkeeriFlock?.plan === 'function'; // The real mixed encounter generator needs a usable layout.
+    let chosen = null; // Retain the least deficient candidate if every bounded retry fails.
+    for (let attempt = 0; attempt < (mixedFloor ? 3 : 1); attempt++) {
+      const seed = attempt ? `${visitSeed}_retry_${attempt}` : visitSeed; // Independent deterministic layout/content streams for each attempt.
+      const candidate = buildFloorAttempt(mapId, floorNumber, config, seed);
+      const issues = mixedFloor ? encounterPlacementIssues(candidate.data, floorNumber) : [];
+      candidate.data.mineGenerationSeed = seed;
+      candidate.data.mineGenerationAttempt = attempt + 1;
+      candidate.data.mineGenerationIssues = issues;
+      if (!chosen || issues.length < chosen.data.mineGenerationIssues.length) chosen = candidate;
+      if (!issues.length) break;
+      window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
+    }
+    const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
+    window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, chosen.safePlacementFloor);
+    if (data.mineEnemySpawns.some(spawn => spawn.kind.startsWith('ghoul'))) ghoulBgmFloorIds.add(mapId);
+    else ghoulBgmFloorIds.delete(mapId);
+    return data;
+  }
+
+  function encounterPlacementIssues(data, floorNumber) {
+    const issues = []; // Used for bounded recovery and mobile/CI seed diagnostics.
+    const mix = data.mineEncounterMix;
+    const flock = data.skeeriFlock;
+    const natural = floorNumber <= 60;
+    if (data.mineEnemySpawns.length !== mix.humanoids || data.mineEnemySpawns.length < (natural ? 1 : 2)) {
+      issues.push(`humanoids ${data.mineEnemySpawns.length}/${mix.humanoids}`);
+    }
+    if (!flock || flock.birds.length < (natural ? 1 : Math.max(3, flock.target - 2))) {
+      issues.push(`Skeeri ${flock?.birds?.length || 0}/${flock?.target || 0}`);
+    }
+    if (natural && !flock?.nest) issues.push('missing natural nest');
+    if (!natural && flock?.target >= 4 && new Set(flock.birds.map(bird => bird.region)).size < 2) issues.push('missing second flock region');
+    return issues;
+  }
+
+  function buildFloorAttempt(mapId, floorNumber, config, visitSeed) {
     const chamberFootprint = isBoundaryFloor(floorNumber) ? window.MineKeystoneChamber?.footprint?.() : null; // Floors 10..90 reserve the keystone chamber before sculpting.
     const generated = window.CavernGenerator.generateCavernFloor(`${visitSeed}_layout`, { fast: true, cache: false, ...caveHeightOptionsForFloor(floorNumber), ...(chamberFootprint ? { chamberFootprint } : {}) }); // Uses Mine Fast without retaining every regenerated visit in the Den cache.
     const rng = seededRng(`${visitSeed}_content`);
     const tier = tierForFloor(floorNumber); // Used to select ore identity and enemy progression in ten-floor bands.
     const excluded = new Set(generated.exitTiles.map(([col, row]) => `${col},${row}`)); // Used to keep the entrance clear of rocks and enemies.
     const safePlacementFloor = placementSafeTiles(generated.floor); // Used for content only; every generated floor tile remains walkable, but edge-adjacent cells no longer hide rocks inside sculpted geometry.
-    window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, safePlacementFloor); // Keeps a persistent underground camp on this regenerated floor, snapping only when its old tile no longer exists.
-    const persistedCampfire = window.WildernessCampfire?.serialize?.(); // Used to reserve the restored camp tile from this visit's rocks and enemies.
+    const persistedCampfire = window.WildernessCampfire?.previewMineFloorCampfire?.(mapId, safePlacementFloor) || window.WildernessCampfire?.serialize?.(); // Reserve the candidate camp location without mutating a rejected floor.
     if (persistedCampfire?.mapId === mapId) excluded.add(`${Math.floor(persistedCampfire.x)},${Math.floor(persistedCampfire.z)}`);
     const keystoneChamber = isBoundaryFloor(floorNumber) ? placeKeystoneChamber(floorNumber, safePlacementFloor, excluded, generated) : null; // Floors 10..90: the only way onward.
     // Floors 61..90: Tothium ice/icicles, Hronium lava streams or Kanthium plasm, planned around
@@ -400,15 +437,12 @@
         witchType: isWitch ? (rng() < 0.5 ? 'shadow-wind' : 'rend-water') : null,
       };
     });
-    if (mineEnemySpawns.some(spawn => spawn.kind.startsWith('ghoul'))) ghoulBgmFloorIds.add(mapId);
-    else ghoulBgmFloorIds.delete(mapId);
-
     const returnLadder = hasReturnLadder(floorNumber);
     const exits = returnLadder
       ? [{ id: `mine_floor_${floorNumber}_retreat`, label: 'Climb to the ladder room', tiles: [[generated.exitCol, generated.exitRow]], targetMap: SAFE_ROOM_ID, spawnCol: 4, spawnRow: 3 }]
       : []; // Only Floor 1 provides an upward escape; deeper and shortcut-entry floors rely on the utility-menu farm teleport.
 
-    return {
+    return { safePlacementFloor, data: {
       schema: 'hobunji_building_interior.v1',
       id: mapId,
       name: `Town Mine — Floor ${floorNumber}`,
@@ -435,7 +469,7 @@
       disconnectedFloorTilesRemoved: generated.disconnectedFloorTilesRemoved || 0,
       mineCanDescend: floorNumber < config.floorCount && !isBoundaryFloor(floorNumber), // Boundary floors never open ordinary descent holes; their Great Door is the route.
       mineReturnLadder: returnLadder ? { col: generated.exitCol, row: generated.exitRow } : null,
-    };
+    } };
   }
 
   async function decorateTownMap(mapData) {
