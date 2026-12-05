@@ -622,17 +622,19 @@
   }
 
   // Read-only walking/jumping cover query. Ordinary props reuse projectile
-  // bounds even outside combat. The town bridge has exact oriented tread
-  // supports and narrow railing blockers in HobunjiWalkableElevation instead.
+  // bounds even outside combat. The town bridge and fenced festival deck have
+  // authored floor supports and narrow railing blockers in HobunjiWalkableElevation instead.
   function movementCoverNear(x, z, radius = 0.2) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(z)) return [];
     if (deps.getActiveScene?.() !== cachedScene) rebuild();
     return querySegmentCandidates({ x, z }, { x, z }, Math.max(0, radius))
       .filter(candidate => {
         if (candidate.node?.visible === false || !candidate.node?.parent) return false;
-        // The bridge's aggregate cover top is its railing height, not its deck.
-        // Keep it for projectile/sight queries, never as a movement volume or landing.
-        if (candidate.node.userData?.townBridgeCrossing === true) return false;
+        // Fenced decks already register their floor and rails separately. Their
+        // aggregate cover top is railing height, not a movement volume or landing.
+        // Keep the cover envelope for projectile/sight queries only.
+        if (candidate.node.userData?.townBridgeCrossing === true ||
+            candidate.node.userData?.townFestivalDeckId) return false;
         if (candidate.shape === 'aabb') {
           return Math.abs(candidate.x - x) <= candidate.halfX + radius
             && Math.abs(candidate.z - z) <= candidate.halfZ + radius;
