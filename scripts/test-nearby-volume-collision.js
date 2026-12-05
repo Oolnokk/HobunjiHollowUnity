@@ -72,6 +72,35 @@ for (const option of ['enabled', 'projectiles']) {
   cover.setOptions({ [option]: true });
 }
 
+// Exercise the real arena recipe through the authored-parts cover path, not explicit test-only heights.
+{
+  const recipe = JSON.parse(read('docs/config/furniture-authored/festivalDuelArena.json'));
+  const map = JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json'));
+  const placement = map.layouts.find(l => l.id === 'festival_hachutukara').decor.find(p => p.key === recipe.key);
+  const arena = addProp('authored arena', 20, {
+    authoredFurnitureKey: recipe.key,
+    partById: new Map(recipe.parts.map(part => [part.id, part])),
+    townFestivalDeckId: 'festival-deck:town:' + placement.id,
+  }); // Same root metadata that the town placement and authored upgrade use.
+  cover.invalidate();
+  const acrossStart = { x: 14, y: 2.5, z: 1 }, acrossEnd = { x: 26, y: 2.5, z: 1 };
+  assert.equal(cover.segmentSightHit(acrossStart, acrossEnd)?.object, arena, 'arena sight envelope still exists');
+  assert.equal(cover.segmentHit(acrossStart, acrossEnd)?.object, arena, 'arena projectile envelope still exists');
+  assert.equal(cover.movementCoverNear(20, 1).length, 0, 'arena envelope cannot supply a phantom floor');
+  assert(cover.movementCoverNear(3, 1).some(candidate => candidate.node === procedural),
+    'ordinary unmarked furniture remains jumpable cover');
+  // Positive control: the same cached arena candidate becomes movement cover if the deck marker is absent.
+  const marker = arena.userData.townFestivalDeckId;
+  delete arena.userData.townFestivalDeckId;
+  const unmarked = cover.movementCoverNear(20, 1).find(candidate => candidate.node === arena);
+  assert(unmarked && unmarked.topY > 2.5, 'without the marker the authored rails really produce an elevated aggregate');
+  arena.userData.townFestivalDeckId = marker;
+  assert.equal(cover.movementCoverNear(20, 1).length, 0, 'the same live candidate respects the restored marker without rebuilding');
+  arena.parent = null;
+  scene.children.pop();
+  cover.invalidate();
+}
+
 assert(!volume.includes('new deps.THREE.Raycaster'), 'cover creates no raycaster');
 assert(!volume.includes('intersectObjects'), 'cover performs no mesh ray intersection');
 assert(!volume.includes('textureAlphaAt'), 'cover performs no texture alpha sampling');
