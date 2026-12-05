@@ -38,7 +38,7 @@
   // its allow-list, so old Field/Road/Perch Lessons ranks are deleted and their
   // spent training points are automatically refunded on the next normalization.
   replaceTree('companion', [
-    { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC rapport per rank while this companion is out with you.' },
+    { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC bonding per rank while this companion is out with you.' },
     { id: 'keenSenses', name: 'Keen Senses', maxRank: 5, desc: '+10% camp/den discovery range per rank. Companion-only.' },
   ]);
   replaceTree('mount', [
@@ -51,7 +51,7 @@
     { id: 'mountCombatBurst', name: 'Sustained Gallop', maxRank: 5, desc: '+8% quicker mounted Quick Attack and Mounted Charge speed buildup during windup per rank.' },
   ]);
   replaceTree('shoulderPet', [
-    { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC rapport per rank while this pet is perched.' },
+    { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC bonding per rank while this pet is perched.' },
     { id: 'heavyWindupAlert', name: 'Heavy Warning', maxRank: 1, desc: 'Warns when a nearby enemy is winding up a heavy attack. Red aura.' },
     { id: 'quickOpportunityAlert', name: 'Opening Call', maxRank: 1, desc: 'Warns when a nearby melee enemy fulfills your equipped Quick Attack bonus. Green aura.' },
     { id: 'rangedFocusAlert', name: 'Marksman Warning', maxRank: 1, desc: 'Warns when a nearby enemy is focusing you with a ranged weapon. Blue aura.' },
