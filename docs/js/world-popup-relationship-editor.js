@@ -146,11 +146,11 @@
     section.id = 'relationshipPopupPreviewSection';
     section.className = 'section';
     section.innerHTML = `
-      <h2>Overhead Rapport / Favor</h2>
+      <h2>Overhead Bonding / Favor</h2>
       <div class="help">Uses gameplay's shared chathead-style heart + signed-value renderer and pops diagonally out of the avatar.</div>
       <div class="buttons" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-        <button type="button" data-rel-kind="rapport" data-rel-amount="10">Rapport +10</button>
-        <button type="button" data-rel-kind="rapport" data-rel-amount="-10">Rapport -10</button>
+        <button type="button" data-rel-kind="rapport" data-rel-amount="10">Bonding +10</button>
+        <button type="button" data-rel-kind="rapport" data-rel-amount="-10">Bonding -10</button>
         <button type="button" data-rel-kind="favor" data-rel-amount="10">Favor +10</button>
         <button type="button" data-rel-kind="favor" data-rel-amount="-10">Favor -10</button>
       </div>
