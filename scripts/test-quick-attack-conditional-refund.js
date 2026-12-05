@@ -7,7 +7,7 @@ const vm = require('node:vm'); // Executes the browser IIFE against a determinis
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'combat-quickattacks.js'), 'utf8'); // Exact runtime source under test.
 
-function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null) {
+function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null) {
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
@@ -86,7 +86,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     console,
     performance: { now: () => 1000 },
     window: { Combat, ResourceSystem,
-      CombatProgression: secondary ? {
+      CombatProgression: withMastery ? {
         getSecondaryCondition: () => secondary,
         getEffects: () => ({ stats: {}, afflictions: {}, quickBonusAfflictions: { bleedingHealth: 0.5 },
           quickBonusDebuffs: [{ id: 'exposed', durationS: 12 }, { id: 'knockdown', durationS: 1 }],
@@ -194,3 +194,26 @@ for (const [primary, secondary, expected] of [[false, false, 0], [false, true, 0
 }
 assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 1);
 console.log('Secondary condition: primary gate, half/double buildup, integer stacks, knockdown, and Bleedout passed.');
+
+const normalMastery = runBackstabScenario(0, () => ({ behind: true }), null, true);
+assert.equal(normalMastery.damageCalls[0].options.afflictionBonuses.bleedingHealth, 1);
+assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [2, 2], 'unconfigured mastery uses even baseline stack grants');
+assert.deepEqual(normalMastery.bleedout, [12]);
+const mixed = runBackstabScenario(0, (_deps, target) => ({ behind: true, exhausted: target.stamina === 0 }), 'exhausted');
+mixed.Combat.quickAttackData.resetBonusEffectCooldowns();
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.player.stamina = 100;
+const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second target in the same swing.
+mixed.Combat.deps.hostileObjects.push(dualTarget);
+mixed.backstab.onTap();
+assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [0.5, 2]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [1, 1, 4, 4]);
+assert.deepEqual(mixed.bleedout, [6, 24]);
+assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.backstab.onTap();
+assert.equal(mixed.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0);
+assert.deepEqual(mixed.debuffs, []);
+assert.deepEqual(mixed.bleedout, []);
+assert(mixed.damageCalls.every(call => !call.options.afflictionBonuses.bleedingHealth), 'cooldown blocks both strengths');
+console.log('Unconfigured, mixed cleave, and per-target cooldown scaling passed.');
