@@ -14,16 +14,17 @@ class WebGPURenderer extends BaseWebGPURenderer {
     super(parameters);
     // Materials WebGPURenderer cannot run (GLSL ShaderMaterial /
     // RawShaderMaterial) are not drawn: three would substitute an empty
-    // NodeMaterial, and drawing that on their custom-attribute geometry loses
-    // the GPU device. Each skipped material is counted here until its port to
+    // NodeMaterial that ignores their custom attributes. Each skipped material is counted here until its port to
     // TSL lands (docs/architecture/webgpu-migration.md, stage 2).
     this.hobunjiSkippedMaterials = new Map();
     const supported = new WeakMap();
     this.setRenderObjectFunction((object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId) => {
+      // WebGLRenderer silently skips a geometry with nothing to draw (the game keeps empty placeholder geometries in the
+      // scene); WebGPURenderer would issue the draw anyway, and on some drivers that loses the device.
+      if (!geometry.attributes.position && !geometry.index && !material.positionNode) return;
       let ok = supported.get(material);
       if (ok === undefined) {
         ok = !!material.isNodeMaterial || this.library.getMaterialNodeClass(material.type) !== null;
-        if (ok && !geometry.attributes.position && !material.positionNode) ok = false;
         supported.set(material, ok);
         if (!ok) {
           const key = `${material.type}:${material.name || object.name || object.type}`;
