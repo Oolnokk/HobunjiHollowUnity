@@ -394,8 +394,8 @@
   }
 
   function getSecondaryCondition(toolKey, abilityId) {
-    if (masteryLevel(toolKey) < 5) return null;
     const selected = meta[toolKey]?.[abilityId]?.secondaryQuickAttack; // Persisted donor attack ID, never a copied predicate.
+    if (typeof selected !== 'string' || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
     const techniques = window.Combat?.quickAttackData?.TECHNIQUES;
     const primary = techniques?.[abilityId]?.condKey;
     const secondary = typeof selected === 'string' && techniques && Object.prototype.hasOwnProperty.call(techniques, selected) ? techniques[selected] : null;
@@ -408,13 +408,16 @@
   }
 
   function chooseSecondaryCondition(toolKey, abilityId, donorId) {
-    if (!toolKey || preview?.toolKey === toolKey || masteryLevel(toolKey) < 5
+    if (typeof toolKey !== 'string' || !toolKey || !Object.hasOwn(TREES, abilityId) || preview?.toolKey === toolKey || masteryLevel(toolKey) < 5
       || !window.Combat?.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey
       || !window.TechniqueScrolls?.isUnlocked?.(abilityId)) return false;
     if (donorId != null && !secondaryConditionOptions(abilityId).some(option => option.id === donorId)) return false;
     const choices = (meta[toolKey] ||= {})[abilityId] ||= {}; // Same save record as the existing mastery picks.
-    if (donorId == null) delete choices.secondaryQuickAttack;
-    else choices.secondaryQuickAttack = donorId;
+    if (donorId == null) {
+      delete choices.secondaryQuickAttack;
+      if (!Object.keys(choices).length) delete meta[toolKey][abilityId]; // Removing the last optional choice leaves no empty progression record.
+      if (!Object.keys(meta[toolKey]).length) delete meta[toolKey];
+    } else choices.secondaryQuickAttack = donorId;
     persist();
     return true;
   }
