@@ -3076,7 +3076,7 @@
     // Snapshot the source (and shading source) pixels before the first yield
     // below, so the composite never mixes two states of a caller's canvas.
     const out = Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = out.getContext('2d');
+    const ctx = out.getContext('2d', { willReadFrequently: true }); // Read back here and again by callers (furniture engraving carve).
     ctx.drawImage(imageOrCanvas, 0, 0, width, height);
     const base = ctx.getImageData(0, 0, width, height);
     let shadeSourceData = base.data; // Defaults to the visible base for callers that do not have the pre-tint raster.

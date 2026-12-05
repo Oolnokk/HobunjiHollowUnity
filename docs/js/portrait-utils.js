@@ -566,7 +566,7 @@ function _resolveTargetHueSat(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_HUESAT_CACHE.has(cacheKey)) return _TARGET_HUESAT_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -603,7 +603,7 @@ function _resolveTargetRgbColor(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_RGB_CACHE.has(cacheKey)) return _TARGET_RGB_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -1659,7 +1659,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const blinkUrl = blinkUrlFor(layer?.url);
     if (blinkUrl) blinkOverlayUrlsByBase.set(layer.url, blinkUrl);
   }
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
   // Scale the context when the canvas pixel dimensions differ from the logical render
   // size (e.g. 220×220 cinematic canvases vs the 200×200 logical coordinate space).
   // This keeps all drawing helpers working in the same PORTRAIT_CW×PORTRAIT_CH space
