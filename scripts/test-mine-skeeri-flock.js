@@ -94,7 +94,8 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
       assert(flock && flock.tradition === 'natural', `floor ${floorNumber} has natural Skeeri`);
       assert.equal(flock.genotypes, 1); assert(flock.birds.every(b => b.genotype === 0), 'one genotype per natural floor');
       assert(flock.birds.length >= 1, 'natural flock placed');
-      assert(data.mineEnemySpawns.length >= 1 && data.mineEnemySpawns.every(s => /^ghoul/.test(s.kind)), 'ghouls share natural floors');
+      assert(data.mineEnemySpawns.length >= 1 && data.mineEnemySpawns.every(s => /^ghoul/.test(s.kind)),
+        `ghouls share natural floors (seed ${data.mineGenerationSeed}, floor ${floorNumber}, attempt ${data.mineGenerationAttempt}, walkable ${data.floor.length}, safe ${data.minePlacementSafeTileCount}, planned ${data.mineEncounterMix.humanoids}, actual ${data.mineEnemySpawns.length}, issues ${JSON.stringify(data.mineGenerationIssues)})`);
       const n = flock.nest;
       assert(n && n.babies >= 1 && n.babies <= 3, 'one nest with 1-3 babies');
       assert(data.floor.some(([c, r]) => c === n.col && r === n.row), 'nest on carved floor');
