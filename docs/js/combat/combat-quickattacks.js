@@ -112,7 +112,7 @@
   let CONDITIONAL_REFUND_FRACTION = 0.5; // Fraction of the actual post-modifier spend restored after at least one cooldown-ready conditional proc.
   let BONUS_EFFECT_COOLDOWN_S = 5; // Global default used to gate the stronger conditional package; individual techniques may override with bonusEffectCooldownS.
   let BONUS_EFFECT_POWER_MULTIPLIER = 2; // Multiplies mastery-derived conditional affliction/debuff strength; core bonus damage/knockback stay explicitly authored per technique.
-  const bonusCooldownUntilMs = new Map(); // Enemy -> bonus cooldown end. One clock per enemy, shared by every weapon and Quick Attack; read by combat, the opportunity reticle, and mobile diagnostics.
+  const bonusCooldowns = new Map(); // Enemy -> actual cooldown start and end. One clock per enemy, shared by every weapon and Quick Attack; read by combat, the opportunity reticle, and mobile diagnostics.
   let HOLD_S = 0.48125; // post-strike pause before easing back to neutral
   // The jab's hit cone (scaled off the shared 'cut' ability's rangePx —
   // see baseAbil below) is intentionally tighter than the forward lunge.
@@ -136,12 +136,19 @@
   // other enemy stays ready.
   function bonusEffectCooldownRemaining(target, atMs = performance.now()) {
     if (!target) return 0;
-    const until = Number(bonusCooldownUntilMs.get(target)) || 0;
+    const clock = bonusCooldowns.get(target); // The triggering attack owns this duration even when equipment or config changes.
+    const until = clock?.untilMs || 0;
     if (!(until > atMs)) {
-      if (until) bonusCooldownUntilMs.delete(target);
+      if (clock) bonusCooldowns.delete(target);
       return 0;
     }
     return Math.max(0, (until - atMs) / 1000);
+  }
+
+  function bonusEffectCooldownProgress(target, atMs = performance.now()) {
+    const clock = bonusCooldowns.get(target); // Absolute timestamps let the cue resume at the correct size after culling or a missed frame.
+    if (!clock || !(clock.untilMs > atMs)) return 1;
+    return Math.max(0, Math.min(1, (atMs - clock.startedMs) / (clock.untilMs - clock.startedMs)));
   }
 
   function isBonusEffectReady(target, atMs = performance.now()) {
@@ -152,15 +159,15 @@
   // (techniques may author their own bonusEffectCooldownS). Returns the length.
   function beginBonusEffectCooldown(target, def, atMs = performance.now()) {
     const cooldownS = bonusEffectCooldownS(def);
-    for (const [enemy, until] of bonusCooldownUntilMs) if (!(until > atMs)) bonusCooldownUntilMs.delete(enemy); // Despawned enemies never hold an expired entry for long.
+    for (const [enemy, clock] of bonusCooldowns) if (!(clock.untilMs > atMs)) bonusCooldowns.delete(enemy); // Despawned enemies never hold an expired entry for long.
     if (!target) return cooldownS;
-    if (cooldownS > 0) bonusCooldownUntilMs.set(target, atMs + cooldownS * 1000);
-    else bonusCooldownUntilMs.delete(target);
+    if (cooldownS > 0) bonusCooldowns.set(target, { startedMs: atMs, untilMs: atMs + cooldownS * 1000 });
+    else bonusCooldowns.delete(target);
     return cooldownS;
   }
 
   function resetBonusEffectCooldowns() {
-    bonusCooldownUntilMs.clear();
+    bonusCooldowns.clear();
   }
 
   if (typeof document !== 'undefined') document.addEventListener('hobunjiPlayerReady', resetBonusEffectCooldowns); // Character/profile changes must not inherit another runtime character's five-second Quick Attack cooldown.
@@ -496,8 +503,8 @@
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
     RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, refundStamina, quickAttackPose, getReachProfile,
-    bonusEffectCooldownS, bonusEffectCooldownRemaining, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
-    cooldownSnapshot: () => Object.fromEntries([...bonusCooldownUntilMs.entries()].map(([enemy, until]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((until - performance.now()) / 1000))])),
+    bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
+    cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,
   };
 
