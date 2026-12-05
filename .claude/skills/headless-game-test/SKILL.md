@@ -217,6 +217,39 @@ await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 const text = await page.evaluate(() => navigator.clipboard.readText());
 ```
 
+## Testing the WebGPU renderer (`?renderer=webgpu`)
+
+`index.html?renderer=webgpu` loads the WebGPU three.js bundle and
+`js/renderer-backend.js` creates a `WebGPURenderer` (see
+docs/architecture/webgpu-migration.md); `?renderer=webgpu-webgl` forces its
+WebGL2 backend. Headless WebGPU needs a secure context, so serve over
+`http://localhost` (not `about:blank` or `file://`), and these exact flags:
+
+```js
+chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: [
+  '--no-sandbox', '--enable-unsafe-webgpu',
+  '--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--disable-vulkan-surface',
+] });
+```
+
+Do not use the WebGL flags (`--use-angle=swiftshader`) for WebGPU: there the
+GPU device is lost ("Device was destroyed", then "Instance dropped in
+popErrorScope" and `createBuffer ... too large` errors) about 150 ms after the
+first frame, even for a one-cube page. That is the sandbox, not the game.
+
+With `--disable-vulkan-surface` `page.screenshot()` shows the WebGPU canvas as
+blank. Read the canvas itself right after a frame instead:
+
+```js
+const url = await page.evaluate(() => window.__hobunjiGameRenderer.domElement.toDataURL('image/png'));
+fs.writeFileSync('frame.png', Buffer.from(url.split(',')[1], 'base64'));
+```
+
+`window.HobunjiRenderer.backendOf(window.__hobunjiGameRenderer)` reports
+`webgpu` / `webgpu-webgl2` / `webgl`, and
+`__hobunjiGameRenderer.hobunjiSkippedMaterials` lists GLSL materials that are
+not drawn yet on WebGPU.
+
 ## Verifying beyond screenshots: inspecting the live scene graph
 
 Screenshots of small sprites are hard to judge by eye — a rotation or
