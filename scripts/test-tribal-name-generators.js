@@ -15,19 +15,39 @@ for (const tribe of ['porakaneki','omgurku']) {
   assert.equal(config.aiCultureSelection.speciesToCultureId[tribe],tribe);
   const reserved = new Set(config.cultures[tribe].tribalRules.reservedNames.map(n=>n.toLowerCase())); // Canon identities cannot be generated.
   const seen = new Set(); // Measures variety across independent seeds.
+  const rules = config.cultures[tribe].tribalRules; // Data-driven rhythm and phonology.
+  const endings = new Set(); // Confirms all requested Omgurku vowel suffixes appear.
+  let clustered = 0; // Counts Omgurku medial r + plosive clusters.
+  let shNames = 0; // Confirms sh is used in real generated names.
   for (let i=0;i<2500;i++) {
     const seed = tribe+':'+i; // Independent reproducible name seed.
     const name = api.generateTribalNameFromSeed(seed,tribe); // Same identity across rig rebuilds.
     assert.equal(name,api.generateIdentityFromSeed(seed,'male',tribe));
     assert.equal(name,api.generateIdentityFromSeed(seed,'female',tribe));
     assert(!reserved.has(name.toLowerCase()));
-    if(tribe==='porakaneki') assert.match(name,/^(?:[nkrphtmw][aeiou]){3,5}$/i);
-    else assert.match(name,/^(?:hr|gr|[hkgmntr])?[aeiou][nkmgrth][aeiou][kmnrg]$/i);
+    if (tribe === 'porakaneki') {
+      assert.match(name,/^(?:[nkrphtm][aeiou]){3,4}[nkrphtm][ai]$/i);
+      assert(rules.onsetMotifs.includes(name.toLowerCase().replace(/[aeiou]/g,'')));
+      assert((name.match(/a/gi)||[]).length >= rules.minimumA);
+      assert((name.match(/[kpt]/gi)||[]).length >= 2);
+      assert(!rules.excludedExamples.includes(name));
+    } else {
+      assert.match(name,/^(?:ghr|sh|hr|gr|kr|br|dr|tr|pr|[hkgmntrdbp])?[aeiou](?:r[tkpdgb]|rsh|sh|kt|[nkmgrthdpb])(?:ai|ei|u|[aeiou](?:[kmntp]|(?:sh|[ktnmp])(?:ai|ei|u)))$/i);
+      assert.doesNotMatch(name,/[rg]$/i);
+      const suffix = name.match(/(?:ai|ei|u)$/i); // Open suffixes are not honorifics.
+      if (suffix) endings.add(suffix[0].toLowerCase());
+      if (/r[tkpdgb]/i.test(name)) clustered++;
+      if (/sh/i.test(name)) shNames++;
+    }
     assert(!name.includes('-'), 'Honorifics must never be assigned to ordinary generated individuals');
     seen.add(name);
   }
-  assert(seen.size>1500,tribe+' name variety');
-
+  assert(seen.size>(tribe==='porakaneki'?900:1500),tribe+' name variety');
+  if (tribe === 'omgurku') {
+    assert.equal(endings.size,3);
+    assert(clustered>500,'r + plosive clusters should be common');
+    assert(shNames>200,'sh should be common');
+  }
 }
 assert.equal(api.generateTribalNameFromSeed('seed','mao_ao'),null);
 assert(api.generateIdentityFromSeed('seed','male','slagothim').includes(' '));

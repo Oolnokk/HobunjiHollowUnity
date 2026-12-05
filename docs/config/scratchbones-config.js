@@ -1043,12 +1043,20 @@ window.SCRATCHBONES_CONFIG = {
           "displayName": "Porakaneki",
           "casing": "title",
           "tribalRules": {
-            "style": "openSyllables",
-            "syllableCounts": [3, 3, 4, 4, 4, 5],
-            "onsets": ["n", "k", "k", "r", "p", "h", "t", "m", "w"],
-            "vowels": ["a", "a", "a", "i", "o", "u", "e"],
+            "style": "rhythmicSyllables",
+            "onsetMotifs": [
+              "kprk", "kpnk", "kphk", "kpmk", "pkrk", "pknk", "pkhk", "pkmk",
+              "nktk", "rktk", "hktk", "mktk", "pkrp", "pkhp", "pkmp",
+              "tkph", "tkpr", "tkpn", "tkpm", "hrkk", "nrkk", "mrkk", "hnkk",
+              "nkrk", "rknk", "hkrk", "mknk", "pktk", "kptk",
+              "pnknk", "prknk", "pnkrk", "prkrk", "pkrkk", "pknkk", "tkrkk", "pkrnk"
+            ],
+            "vowels": ["a", "a", "a", "a", "a", "o", "o", "i", "i", "e", "u"],
+            "finalVowels": ["i", "i", "i", "a", "a"],
+            "minimumA": 2,
             "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
-            "fallback": "Kaporani"
+            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi"],
+            "fallback": "Kaparaki"
           }
         },
         "omgurku": {
@@ -1057,10 +1065,13 @@ window.SCRATCHBONES_CONFIG = {
           "casing": "title",
           "tribalRules": {
             "style": "closedStem",
-            "firstOnsets": ["", "", "h", "hr", "gr", "k", "g", "m", "n", "t", "r"],
-            "onsets": ["n", "k", "m", "g", "r", "t", "h"],
-            "vowels": ["u", "e", "e", "a", "i", "o"],
-            "codas": ["k", "k", "m", "n", "r", "g"],
+            "firstOnsets": ["", "", "", "h", "hr", "gr", "kr", "br", "dr", "tr", "pr", "ghr", "sh", "sh", "k", "g", "m", "n", "t", "r", "d", "b", "p"],
+            "onsets": ["n", "k", "m", "g", "r", "t", "h", "d", "p", "b", "sh", "sh", "rt", "rt", "rk", "rk", "rp", "rp", "rd", "rd", "rg", "rb", "rsh", "rsh", "kt"],
+            "vowels": ["u", "u", "e", "e", "a", "i", "o"],
+            "codas": ["k", "k", "m", "n", "t", "t", "p"],
+            "endingModes": ["closed", "closed", "closed", "closed", "closed", "closed", "open", "open", "open", "extended"],
+            "suffixVowels": ["ai", "ei", "u"],
+            "suffixOnsets": ["k", "t", "n", "m", "sh", "p"],
             "reservedNames": ["Unek-tai", "Unek", "Hrekemgi", "Omgurku"],
             "fallback": "Hrumek"
           }

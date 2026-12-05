@@ -494,17 +494,30 @@
     const rules = culture.tribalRules; // Culture-specific sound inventory and reserved canon names.
     for (let attempt = 0; attempt < 32; attempt++) {
       let name = ''; // Candidate assembled from the selected culture's phonotactics.
-      if (rules.style === 'openSyllables') {
-        const count = pickFromRng(rng, rules.syllableCounts); // Shorter and longer open-syllable personal names.
-        for (let i = 0; i < count; i++) name += pickFromRng(rng, rules.onsets) + pickFromRng(rng, rules.vowels);
+      if (rules.style === 'rhythmicSyllables') {
+        const motif = pickFromRng(rng, rules.onsetMotifs); // Whole plosive/sonorant rhythm, not independent consonant rolls.
+        let aCount = 0; // Vowel harmony: repeated A anchors the cadence.
+        for (let i = 0; i < motif.length; i++) {
+          const vowel = pickFromRng(rng, i === motif.length - 1 ? rules.finalVowels : rules.vowels); // Open syllables; final A or I.
+          if (vowel === 'a') aCount++;
+          name += motif[i] + vowel;
+        }
+        if (aCount < rules.minimumA) continue;
       } else {
         name = pickFromRng(rng, rules.firstOnsets) + pickFromRng(rng, rules.vowels)
-          + pickFromRng(rng, rules.onsets) + pickFromRng(rng, rules.vowels)
-          + pickFromRng(rng, rules.codas);
-        // Hyphenated Omgurku honorifics are authored distinctions, never part of a random personal name.
+          + pickFromRng(rng, rules.onsets);
+        const ending = pickFromRng(rng, rules.endingModes); // Closed names, direct vowel suffixes, or an extra CV syllable.
+        if (ending === 'open') name += pickFromRng(rng, rules.suffixVowels);
+        else {
+          name += pickFromRng(rng, rules.vowels);
+          if (ending === 'extended') name += pickFromRng(rng, rules.suffixOnsets) + pickFromRng(rng, rules.suffixVowels);
+          else name += pickFromRng(rng, rules.codas);
+        }
+        // Hyphenated Omgurku honorifics remain authored distinctions.
       }
       if (/(..)\1\1/.test(name)) continue; // Avoid three identical adjacent CV syllables.
       if (rules.reservedNames.some(reserved => reserved.toLowerCase() === name)) continue;
+      if (rules.excludedExamples?.some(excluded => excluded.toLowerCase() === name)) continue; // Explicitly disliked authoring samples.
       return applyCasing(name, culture.casing);
     }
     return applyCasing(rules.fallback, culture.casing); // Finite retry budget even with a pathological RNG.
