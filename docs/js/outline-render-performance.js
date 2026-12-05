@@ -27,6 +27,11 @@
   if (existing?.installed) return;
 
   const originalRender = rendererProto.render;
+  // WebGPURenderer (?renderer=webgpu, js/renderer-backend.js) has its own prototype render; wrap it too and always call the
+  // original that belongs to the renderer being drawn.
+  const webgpuProto = THREE.WebGPURenderer?.prototype;
+  const webgpuOriginalRender = typeof webgpuProto?.render === 'function' ? webgpuProto.render : null;
+  const baseRenderOf = renderer => (renderer?.isWebGPURenderer && webgpuOriginalRender) || originalRender;
   if (originalRender.__hobunjiOutlineRenderPerfWrapped) {
     window.OutlineRenderPerformance = originalRender.__hobunjiOutlineRenderPerfApi || existing || { installed: true };
     return;
@@ -372,7 +377,7 @@
       camera.layers.set(TARGET_ALPHA_FILL_LAYER);
       renderer.autoClear = false;
       if (shadowMap?.enabled) shadowMap.autoUpdate = false;
-      originalRender.call(renderer, scene, camera);
+      baseRenderOf(renderer).call(renderer, scene, camera);
       targetAlphaFillPasses++;
       targetAlphaFillMeshesDrawn += entries.length;
       return true;
@@ -681,7 +686,7 @@
             renderer.clearDepth(); // The outline composite owns canvas color; only its now-stale depth buffer is cleared.
             camera.layers.set(SCORE_ACTOR_DEPTH_LAYER);
             try {
-              originalRender.call(renderer, scene, camera); // Colorless alpha-aware silhouettes of the player, NPCs, hostiles and animals.
+              baseRenderOf(renderer).call(renderer, scene, camera); // Colorless alpha-aware silhouettes of the player, NPCs, hostiles and animals.
               scoreActorDepthPasses++;
               scoreActorDepthMeshes = mask.meshes;
               scoreFramesWithActorMask++;
@@ -712,7 +717,7 @@
             camera.layers.set(WORLD_TEXT_OVERLAY_LAYER);
           }
         }
-        originalRender.call(renderer, scene, camera); // Ordinary popup/dialogue text remains depth-independent.
+        baseRenderOf(renderer).call(renderer, scene, camera); // Ordinary popup/dialogue text remains depth-independent.
       } finally {
         mask?.restore();
         for (const [material, depthTest] of scoreMaterialStates) material.depthTest = depthTest;
@@ -855,7 +860,7 @@
       // They may use the world camera and target while rewriting cutout depth
       // materials. Keep the base frame's overlay pending and out of those draws.
       const pending = pendingWorldTextOverlayByRenderer.get(renderer); // Only overlays from this renderer's matching world frame can enter the replay.
-      if (pending?.scene !== scene) return originalRender.call(renderer, scene, camera);
+      if (pending?.scene !== scene) return baseRenderOf(renderer).call(renderer, scene, camera);
       const hidden = []; // Remember only entries still visible after the replay's own scissor culling.
       for (const { object } of pending.entries) {
         if (!object.visible) continue;
@@ -863,7 +868,7 @@
         object.visible = false;
       }
       try {
-        return originalRender.call(renderer, scene, camera);
+        return baseRenderOf(renderer).call(renderer, scene, camera);
       } finally {
         for (const object of hidden) object.visible = true;
       }
@@ -962,7 +967,7 @@
           && (pass === 'base' || pass === 'postOrDirect')) {
         // The world pipeline already reserved and hid these meshes. Never let
         // a nested composite, replay or direct render consume the reservation.
-        result = originalRender.call(renderer, scene, camera);
+        result = baseRenderOf(renderer).call(renderer, scene, camera);
         if (pass === 'base' || !renderer.getRenderTarget?.()) {
           explicit.matrixEpoch = matrixEpochOf(scene);
           explicit.baseAt = performance.now();
@@ -980,17 +985,17 @@
             // Keep the gameplay camera mask unchanged here. Render wrappers loaded
             // beneath this one (notably CloudForestMistSoftDepth) use MASK_ALL to
             // identify the real base pass and must still see the authoritative mask.
-            result = originalRender.call(renderer, scene, camera);
+            result = baseRenderOf(renderer).call(renderer, scene, camera);
           } finally {
             restoreWorldTextBaseVisibility(entries);
           }
           pendingWorldTextOverlayByRenderer.set(renderer, { scene, camera, entries, matrixEpoch: matrixEpochOf(scene), baseAt: performance.now() });
           withheldWorldTextBasePasses++;
         } else {
-          result = originalRender.call(renderer, scene, camera);
+          result = baseRenderOf(renderer).call(renderer, scene, camera);
         }
       } else {
-        result = originalRender.call(renderer, scene, camera);
+        result = baseRenderOf(renderer).call(renderer, scene, camera);
       }
 
       // The explicit (pipeline-owned) world-text overlay may reuse the world scene's matrices at its final draw only if
@@ -1154,5 +1159,6 @@
   wrappedRender.__hobunjiOutlineRenderPerfOriginal = originalRender;
   wrappedRender.__hobunjiOutlineRenderPerfApi = api;
   rendererProto.render = wrappedRender;
+  if (webgpuOriginalRender) webgpuProto.render = wrappedRender;
   window.OutlineRenderPerformance = api;
 })();
