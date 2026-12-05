@@ -1063,7 +1063,8 @@ window.SCRATCHBONES_CONFIG = {
               "preferredUnstressedFinalOnsets": "khr",
               "disfavoredUnstressedFinalOnsets": "ntm",
               "disfavoredFinalOnsetWeight": 0.025,
-              "finalReleaseOverrides": { "roha": 0.12, "rahi": 0.35, "hapi": 0.35, "tari": 0.35 },
+              "finalReleaseOverrides": { "roha": 0.12, "rahi": 0.35, "hapi": 0.35, "tari": 0.35, "roka": 0.35, "mopa": 0.18 },
+              "initialPhraseOverrides": { "ripa": 0.2 },
               "preferredStressedVowels": "aoe",
               "otherStressedOnsetWeight": 0.5,
               "otherFinalOnsetWeight": 0.65,
@@ -1072,7 +1073,7 @@ window.SCRATCHBONES_CONFIG = {
               "threePlosiveWeight": 0.4
             },
             "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
-            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi", "Pakunakika", "Pokanika", "Kapatoka", "Pakapana", "Pakapata", "Pakapama", "Nakarata", "Nakarana", "Nakarama", "Nakarati", "Nakarani", "Nakarami", "Nakarota", "Nakaroma", "Nakarona", "Nakaroha", "Nakaroti", "Nakaroni", "Nakaromi", "Pikarahi", "Takapomi", "Pikahapi", "Mokatari"],
+            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi", "Pakunakika", "Pokanika", "Kapatoka", "Pakapana", "Pakapata", "Pakapama", "Nakarata", "Nakarana", "Nakarama", "Nakarati", "Nakarani", "Nakarami", "Nakarota", "Nakaroma", "Nakarona", "Nakaroha", "Nakaroti", "Nakaroni", "Nakaromi", "Pikarahi", "Takapomi", "Pikahapi", "Mokatari", "Konaparoka", "Ripanaka", "Pakamopa"],
             "fallback": "Kaparaki"
           }
         },

@@ -492,6 +492,8 @@
   function porakanekiCadenceWeight(motif, vowels, cadence) {
     const stress = motif.length - 2; // Primary accent is on the penultimate syllable.
     let weight = 1; // Relative acceptance probability for this complete consonant/vowel pair.
+    const opening = motif[0] + vowels[0] + motif[1] + vowels[1]; // Opening two syllables, where the initial rhythm is established.
+    weight *= cadence.initialPhraseOverrides?.[opening] ?? 1;
     if (!cadence.preferredStressedOnsets.includes(motif[stress])) weight *= cadence.otherStressedOnsetWeight;
     const finalOnset = motif[stress + 1]; // Unstressed closing syllable.
     const release = motif[stress] + vowels[stress] + finalOnset + vowels[stress + 1]; // Stressed CV followed by unstressed CV.

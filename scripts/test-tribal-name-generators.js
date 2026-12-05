@@ -68,7 +68,7 @@ for (const tribe of ['porakaneki','omgurku']) {
     assert(preferredVowel>1600,'Favor the hypothesized stressed vowel cadence');
     assert(disfavoredFinals<30,'Strongly disfavor T/N/M in the final unstressed syllable');
     assert(!Object.hasOwn(rules.cadence.finalReleaseOverrides,'pomi'),'Do not give PO-mi an exception after corrected author feedback');
-    for (const rejected of ['Pikarahi','Takapomi','Pikahapi','Mokatari']) assert(rules.excludedExamples.includes(rejected));
+    for (const rejected of ['Pikarahi','Takapomi','Pikahapi','Mokatari','Konaparoka','Ripanaka','Pakamopa']) assert(rules.excludedExamples.includes(rejected));
     assert(medialNTM>500,'Do not ban N/T/M elsewhere');
   }
   if (tribe === 'omgurku') {
