@@ -92,7 +92,7 @@ From my estimation we'd need:`,
     `;
     document.head.appendChild(style);
     root = node('div'); root.id = 'townProposalReader'; root.hidden = true;
-    root.setAttribute('data-ctrl-panel', ''); root.setAttribute('data-ctrl-actions', '');
+    root.setAttribute('data-ctrl-panel', ''); root.setAttribute('data-ctrl-actions', ''); root.setAttribute('data-ctrl-modal', '');
     root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Town improvement proposals');
     root.addEventListener('hobunji-controller-panel-action', event => {
       event.preventDefault(); // ControllerUI owns polling; this panel owns the meaning of A/B/LB/RB.
@@ -217,7 +217,7 @@ From my estimation we'd need:`,
     const confirmBinding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Respect the player's mapped confirm input.
     ignoreOpeningConfirm = !!global.ControllerInput?.frame?.()?.isDown(confirmBinding);
     mailSession = null; root.setAttribute('aria-label', 'Town improvement proposals');
-    selected = 0; previousFocus = document.activeElement; root.hidden = false;
+    selected = Math.min(selected, letters.length - 1); previousFocus = document.activeElement; root.hidden = false;
     root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
     deps.setInteractionBlocked(true); render();
     return true;
@@ -228,14 +228,14 @@ From my estimation we'd need:`,
     const menu = document.getElementById('menuPanel'); // Mail is opened from the already-paused Pack; do not release that pause on close.
     const oldInert = menu?.inert;
     previousFocus = document.activeElement;
-    mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId };
+    mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id };
     selected = Math.max(0, received.findIndex(letter => letter.id === id));
     root.setAttribute('aria-label', 'Received letters');
     root.hidden = false;
     if (menu) menu.inert = true;
     root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
     ignoreOpeningConfirm = true;
-    try { render(); return true; } catch (error) {
+    try { render(); root.querySelector('[data-ctrl-cancel]')?.focus?.(); return true; } catch (error) {
       global.__farmLog?.('[mail] Reader failed: ' + String(error), 'warn'); close(); return false;
     }
   }
@@ -246,7 +246,7 @@ From my estimation we'd need:`,
     mailSession = null;
     if (session) {
       if (session.menu) session.menu.inert = session.oldInert;
-      const currentChip = Array.from(document.querySelectorAll('.inv-key-chip')).find(chip => chip.dataset.keyItemId === session.focusKey);
+      const currentChip = Array.from(document.querySelectorAll?.('.inv-key-chip') || []).find(chip => chip.dataset.keyItemId === session.focusKey);
       (currentChip || previousFocus)?.focus?.();
     } else {
       deps.setInteractionBlocked(false); previousFocus?.focus?.();

@@ -111,7 +111,10 @@
         button.type = 'button';
         button.className = 'inv-key-chip';
         button.dataset.keyItemId = definition.id;
-        if (definition.isUnread?.()) button.classList.add('mail-unread'); // A letter remains highlighted until its reader opens successfully.
+        if (definition.isUnread?.()) {
+          button.classList.add('mail-unread');
+          button.setAttribute('aria-label', definition.label + ' — unread letter');
+        } // A letter remains highlighted until its reader opens successfully.
         button.title = definition.desc || definition.label;
         if (definition.onOpen) button.setAttribute('aria-haspopup', 'dialog');
         else button.setAttribute('aria-expanded', definition.id === expandedKey ? 'true' : 'false');

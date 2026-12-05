@@ -94,7 +94,7 @@
   function playerPosition(out) {
     const player = global.ActorRegistry?.getLocalPlayer?.(); // This presentation belongs to the local recipient, not another co-op avatar.
     const y = deps.getPlayerWorldY();
-    if (!player || ![player.x, player.y, y].every(Number.isFinite)) return false;
+    if (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(y)) return false;
     out.set(player.x / deps.TILE, y, player.y / deps.TILE);
     return true;
   }
@@ -113,7 +113,7 @@
       texture = png.makeCanvasTexture(THREE, canvas, 'mail-scroll');
       scroll = new THREE.Mesh(new THREE.PlaneGeometry(.34 * canvas.width / canvas.height, .34),
         png.makeMaterial(THREE, texture, 'mail-scroll', { side: THREE.DoubleSide }));
-      scroll.name = 'Pingdort mail scroll'; scroll.visible = false; // Authored PNG alpha/ink, no generated outline or gameplay collision.
+      scroll.name = 'Pingdort mail scroll'; scroll.visible = true; // Authored PNG alpha/ink, no generated outline or gameplay collision.
       rig.root.name = 'Mail courier pingdort'; rig.root.scale.setScalar(.6);
       scene.add(rig.root); scene.add(scroll);
       active = { ...request, scene, rig, scroll, texture, origin, drop: new THREE.Vector3(), time: 0, dropped: false, delivered: false };
@@ -136,15 +136,21 @@
     const release = 1.2, landing = 1.86, end = 2.75; // Fly in, release, fall, then exit the scene.
     const x = (t-release)*3.2;
     rig.root.position.set(origin.x + x, origin.y + 2.2 + Math.min(1.8, x*x*.045), origin.z + .25);
-    rig.update(deps.camera, 'flying', t);
+    rig.update(deps.camera, 'flap', t, !flight.dropped && t < release); // The native rig's flap pose animates its authored wing bones.
+    if (!flight.dropped && t < release) {
+      scroll.position.copy(rig.root.position); scroll.position.y -= .24; // Carried directly beneath the gripping bird before release.
+      scroll.quaternion.copy(deps.camera.quaternion);
+    }
     if (!flight.dropped && t >= release) {
       flight.dropped = true;
-      drop.set(origin.x, origin.y, origin.z + .25); // Freeze the actual drop point instead of dragging it after a moving player.
+      const ground = deps.getPlayerGroundY?.(); // A jumping recipient still receives mail at the actual ground beneath them.
+      drop.set(origin.x, Number.isFinite(ground) ? ground : origin.y, origin.z + .25);
+      flight.releaseY = rig.root.position.y - .24; // Freeze the actual drop point instead of dragging it after a moving player.
       scroll.visible = true;
     }
     if (flight.dropped && !flight.delivered) {
       const progress = Math.min(1, (t-release)/(landing-release));
-      scroll.position.set(drop.x + .16*progress, drop.y + .14 + 2.0*(1-progress*progress), drop.z);
+      scroll.position.set(drop.x + .16*progress, drop.y + .14 + Math.max(0, flight.releaseY-drop.y-.14)*(1-progress*progress), drop.z);
       scroll.quaternion.copy(deps.camera.quaternion); scroll.rotateZ(progress * 1.5);
       if (t >= landing) { flight.delivered = finish(flight.id); scroll.visible = false; }
     }
@@ -152,7 +158,7 @@
   }
   function tick({ deltaMs }) {
     if (!deps) return;
-    if (active && (active.owner !== identity() || active.area !== deps.getArea())) cancel();
+    if (active && (active.owner !== identity() || active.area !== deps.getArea() || active.scene !== deps.getScene())) cancel();
     if (!deps.canFly()) return;
     if (active) { updateFlight(active, deltaMs / 1000); return; }
     if (!loading && queue.length && performance.now() >= retryAt) void begin(queue[0]);
@@ -169,8 +175,18 @@
     const sendButton = document.getElementById('devMailBtn');
     if (sendButton) sendButton.onclick = () => {
       if (!deps.isDevMode()) return;
+      if (active?.id === devLetter.id || loading?.id === devLetter.id || keyItems().has(queuedKey(devLetter.id))) {
+        deps.showToast('A test letter is already queued or arriving.', true); return;
+      }
+      // Dev-only test mail is intentionally repeatable; never remove a story letter.
+      if (keyItems().has(receivedKey(devLetter.id))) {
+        for (const key of [readKey(devLetter.id), receivedKey(devLetter.id)]) {
+          const result = keyItems().revoke(key);
+          if (!result.ok) { deps.showToast(result.message, false); return; }
+        }
+      }
       const result = send(devLetter.id);
-      deps.showToast(result.queued ? 'Test letter queued; close menus and go outdoors.' : result.message || 'Test letter already queued or received.', result.ok);
+      deps.showToast(result.queued ? 'Test letter queued; close menus and go outdoors.' : result.message || 'Test letter already queued.', result.ok);
     };
     const diagnosticButton = document.getElementById('devMailDiagnosticsBtn');
     if (diagnosticButton) diagnosticButton.onclick = async () => {
