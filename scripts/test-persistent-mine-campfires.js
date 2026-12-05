@@ -138,6 +138,14 @@ assert.equal(mineCampActions[0].action, 'campfire_menu');
 assert.equal(mineCampActions[0].inputAction, 'action2');
 assert.equal(mineCampActions[0].requiresHold, true);
 
+const beforePreview = camp.serialize(); // Verify that rejected floor candidates cannot move or save the camp.
+const beforePreviewPersist = persistCount;
+const preview = camp.previewMineFloorCampfire(area, [[1, 1], [8, 8]]);
+assert.deepEqual(JSON.parse(JSON.stringify(preview)), { mapId: area, x: 8.5, z: 8.5 });
+assert.deepEqual(camp.serialize(), beforePreview, 'preview does not change saved camp coordinates');
+assert.equal(persistCount, beforePreviewPersist, 'preview does not save');
+assert.equal(camp.previewMineFloorCampfire('map_i_town_mine_f_006', [[8, 8]]), null, 'preview ignores a different floor');
+assert.equal(camp.previewMineFloorCampfire(area, []), null, 'preview rejects an empty placement pool');
 assert.equal(camp.relocateForGeneratedMineFloor(area, [[1, 1], [8, 8]]), true, 'regenerated floor can relocate a persisted camp to safe geometry');
 assert.equal(camp.serialize().x, 8.5, 'mine camp chooses nearest safe floor tile');
 assert.equal(camp.clearMineCampfireOnDeath(), true, 'mine death destroys an underground camp');
