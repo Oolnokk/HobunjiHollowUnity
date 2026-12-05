@@ -346,11 +346,11 @@ context.Combat.quickAttackData.getReachProfile = originalReach;
 deps.currentWeaponKey = originalWeaponKey;
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
 context.Combat.getQuickAttackConditions = () => ({ behind: true });
-scheduledFrame({ timestamp: 1112 });
+scheduledFrame({ timestamp: 7112 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'ready cue returns when the condition becomes true');
 context.Combat.getQuickAttackConditions = () => ({ behind: false });
 const probesBeforeMiss = avatarProbes; // Used to verify an in-range target without a bonus does not update its matrix.
-scheduledFrame({ timestamp: 1128 });
+scheduledFrame({ timestamp: 7128 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'condition ending immediately hides every reticle layer');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visualProbes, 0, 'non-qualifying targets skip world-matrix/frustum work');
 assert.equal(avatarProbes, probesBeforeMiss, 'non-qualifying targets never call avatarCentroidWorld');
@@ -363,14 +363,14 @@ deps.getActiveTool = () => 'weapon';
 deps.isDialogueOpen = () => true;
 assert.equal(context.QuickAttackBonusIndicator.getReadyState().ready, false, 'dialogue suppresses combat opportunities');
 deps.isDialogueOpen = () => false;
-scheduledFrame({ timestamp: 1144 });
+scheduledFrame({ timestamp: 7144 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, true, 'cue recovers after suppression ends');
 
 // Use the real event bus: only an authoritative bonus proc can pop a cue.
 context.ResourceRings = { AFFLICTION_COLORS: { bleeding: 0xe02030, venom: 0x40cc20 } }; // Matches the runtime's packed-hex palette.
 context.CombatProgression = { getEffects: () => ({ quickBonusAfflictions: { bleeding: 1, venom: 1 } }) };
 deps.currentWeaponKey = () => 'test-weapon';
-clock.now = 2000;
+clock.now = 8000;
 scheduledFrame({ timestamp: clock.now });
 const glowLayers = [...scene.children].filter(sprite => sprite.name.includes('_glow_')); // Inspect actual material colors and animation rather than source text.
 assert.equal(glowLayers[0].material.color.hex, 0xe02030, 'first readiness glow uses the canonical affliction color');
@@ -416,7 +416,7 @@ deps.isDialogueOpen = () => false;
 const neighbourCooling = hostile('neighbour-cooling', 64); // Additional cooling target in the half-moon.
 deps.hostileObjects = [near, neighbourCooling, forward];
 context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
-scheduledFrame({ timestamp: 3000 });
+scheduledFrame({ timestamp: 9000 });
 snap = context.QuickAttackBonusIndicator.snapshot();
 assert.equal(snap.checkedConditions, 1, 'cooldown short-circuits condition evaluation for all but the nearest diagnostic target');
 assert.equal(snap.visualProbes, 3, 'visible cooling enemies need their avatar anchors');
@@ -437,28 +437,28 @@ context.Combat.quickAttackData.getReachProfile = () => {
   return { reachPx: deps.TILE * 6, effects: { quickBonusAfflictions: { bleeding: 1 } } };
 };
 deps.hostileObjects = [near];
-scheduledFrame({ timestamp: 4000 });
+scheduledFrame({ timestamp: 10000 });
 const strokesAfterRefresh = proceduralStrokes; // Base count after a scheduled procedural canvas draw.
-scheduledFrame({ timestamp: 4016 });
+scheduledFrame({ timestamp: 10016 });
 assert.equal(reachCalculations, 1, 'same equipped weapon and attack reuse the reach snapshot within 50ms');
 assert.equal(proceduralStrokes, strokesAfterRefresh, 'fallback canvas redraws are throttled without hiding the live cue');
 activeWeapon = 'swapped-weapon';
-scheduledFrame({ timestamp: 4020 });
+scheduledFrame({ timestamp: 10020 });
 assert.equal(reachCalculations, 2, 'weapon swap invalidates cached reach immediately');
 activeQuick = 'otherQuick';
-scheduledFrame({ timestamp: 4024 });
+scheduledFrame({ timestamp: 10024 });
 assert.equal(reachCalculations, 3, 'Quick Attack swap invalidates cached reach immediately');
-scheduledFrame({ timestamp: 4075 });
+scheduledFrame({ timestamp: 10075 });
 assert.equal(reachCalculations, 4, 'reach snapshot refreshes automatically after 50ms');
 assert.ok(proceduralStrokes > strokesAfterRefresh, 'fallback canvas still updates at its capped rate');
-clock.now = 4080;
+clock.now = 10080;
 context.QuickAttackBonusIndicator.refresh();
 assert.equal(reachCalculations, 5, 'explicit refresh bypasses the range cache');
 
 // A throwing readiness/render pass must still detach the reticle and record
 // its own error snapshot, exactly like the old try/catch inside frame().
 context.Combat.getQuickAttackConditions = () => { throw new Error('boom'); };
-scheduledFrame({ timestamp: 1032 });
+scheduledFrame({ timestamp: 14132 });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().lastFrameError, 'boom', 'a thrown readiness error is captured for the mobile debug snapshot');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().visible, false, 'the reticle is detached rather than left frozen after an error');
 
