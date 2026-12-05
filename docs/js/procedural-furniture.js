@@ -623,7 +623,7 @@
         options: window.getPortraitTintingConfig?.(),
       });
     }
-    if (THREE.Source && texture.source) texture.source = new THREE.Source(image);
+    if ((THREE.TextureSource || THREE.Source) && texture.source) texture.source = new (THREE.TextureSource || THREE.Source)(image);
     else texture.image = image;
     texture.needsUpdate = true;
   }

@@ -437,7 +437,8 @@
       const rgba = canvas.getContext('2d')?.getImageData(0, 0, w, h)?.data;
       if (!rgba) return null;
       const out = erodeCloudAlpha(rgba, w, h);
-      const texture = new THREE.DataTexture(out, w, h, THREE.LuminanceFormat, THREE.UnsignedByteType);
+      const texture = new THREE.DataTexture(out, w, h, THREE.RedFormat, THREE.UnsignedByteType); // Single-channel mask read as .r; LuminanceFormat no longer exists in current three.js.
+      texture.unpackAlignment = 1; // Rows are 1 byte per texel, so any width is tightly packed.
       texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.minFilter = THREE.LinearFilter; texture.magFilter = THREE.LinearFilter; texture.generateMipmaps = false;
       texture.needsUpdate = true;

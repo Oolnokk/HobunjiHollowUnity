@@ -1,47 +1,43 @@
 ---
 name: headless-game-test
-description: How to launch and drive HobunjiHollowUnity (docs/index.html, a Three.js browser game) headlessly in a Claude Code sandbox for real visual/behavioral testing — not just code review. Use this whenever asked to run, test, screenshot, or verify a change to the game actually works, or when a change touches rendering, animation, combat AI, or anything else that's hard to verify by reading the diff alone. The game's own CDN script tag for three.js is commonly blocked by this sandbox's outbound proxy, which makes a naive headless launch fail with "THREE is not defined" — this skill documents the working vendor-locally-instead workaround plus the selectors and scene-graph inspection technique needed to actually drive the game and verify results.
+description: How to launch and drive HobunjiHollowUnity (docs/index.html, a Three.js browser game) headlessly in a Claude Code sandbox for real visual/behavioral testing — not just code review. Use this whenever asked to run, test, screenshot, or verify a change to the game actually works, or when a change touches rendering, animation, combat AI, or anything else that's hard to verify by reading the diff alone. It documents the launch steps, the selectors, and the scene-graph inspection technique needed to actually drive the game and verify results (plus the CDN workaround the r128 tool pages still need).
 ---
 
 # Headless-testing HobunjiHollowUnity
 
 This game (`docs/index.html` + `docs/game.js`, a single ~30k-line IIFE, plus
 helper modules in `docs/js/*.js` loaded before it) can be run and driven in a
-real headless browser in this sandbox — it just takes one workaround for a
-blocked CDN. This was worked out through live trial-and-error in a prior
-session; follow it directly instead of rediscovering it.
+real headless browser in this sandbox. This was worked out through live
+trial-and-error in earlier sessions; follow it directly instead of
+rediscovering it.
 
-## The blocker, and the fix
+## three.js is local now
 
-`docs/index.html` loads three.js from a CDN:
+`docs/index.html` loads three.js from the repo
+(`docs/vendor/three/three.global.min.js`, a current three.js built by
+`scripts/three-vendor`, with the r128 compatibility layer described in
+`docs/architecture/webgpu-migration.md`), so the game page needs no CDN
+workaround: serve a copy of `docs/` as-is.
 
-```html
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-```
-
-This sandbox's outbound HTTPS proxy commonly blocks that CDN host (you'll see
-`net::ERR_TUNNEL_CONNECTION_FAILED` / a 403 from the proxy, and the page ends
-up with `THREE is not defined`). Check the pinned version in the script tag
-above — if it ever changes, adjust step 1 to match.
-
-`registry.npmjs.org` is normally allowlisted even when the CDN isn't, and
-three.js is published there too, so: vendor it from npm instead of trying to
-unblock the CDN.
-
-**Never edit the real `docs/` in place for this.** Do everything in a scratch
-directory (e.g. your scratchpad), copy `docs/` there, and only patch the copy.
+**Never edit the real `docs/` in place for testing.** Copy it to your
+scratchpad and patch only the copy.
 
 ```bash
 SCRATCH=/tmp/your-scratch-dir   # use your actual scratchpad
-mkdir -p "$SCRATCH/threevendor" && cd "$SCRATCH/threevendor"
-npm init -y >/dev/null 2>&1
-npm install three@0.128.0   # 0.128.0 on npm == three.js r128
+rm -rf "$SCRATCH/docs_test" && cp -r /path/to/repo/docs "$SCRATCH/docs_test"
+```
 
-rm -rf "$SCRATCH/docs_test"
-cp -r /path/to/repo/docs "$SCRATCH/docs_test"
-cp "$SCRATCH/threevendor/node_modules/three/build/three.min.js" "$SCRATCH/docs_test/three.local.js"
-sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js#three.local.js#' \
-  "$SCRATCH/docs_test/index.html"
+The standalone tool pages under `docs/tools/` still load three.js r128 from a
+CDN that this sandbox's proxy commonly blocks (`THREE is not defined`). To
+drive one, or to compare against the pre-upgrade r128 game, vendor r128 from
+npm (`registry.npmjs.org` is allowlisted) into the copy:
+
+```bash
+mkdir -p "$SCRATCH/threevendor" && cd "$SCRATCH/threevendor"
+npm init -y >/dev/null 2>&1 && npm install three@0.128.0   # 0.128.0 on npm == r128
+cp node_modules/three/build/three.min.js "$SCRATCH/docs_test/three.local.js"
+sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js#/three.local.js#' \
+  "$SCRATCH/docs_test/tools/<tool>/index.html"
 ```
 
 Serve the scratch copy and wait for it to actually be up (don't fixed-sleep):
@@ -228,8 +224,8 @@ orientation bug can be genuinely ambiguous at thumbnail scale. When the thing
 you're checking is numeric (a mesh's rotation, position, scale), read it
 straight from the running THREE.js scene instead of guessing from pixels.
 
-One wrinkle in this three.js build (r128): `WebGLRenderer.prototype.render`
-is `undefined` — `render` is defined as an own instance property inside the
+One wrinkle in three.js (r128 and the current vendored build alike):
+`WebGLRenderer.prototype.render` is `undefined` — `render` is defined as an own instance property inside the
 constructor closure, not on the shared prototype, so patching the prototype
 does nothing. Wrap the constructor instead, via `page.addInitScript` (which
 runs before the page's own scripts, so `window.THREE` doesn't exist yet —

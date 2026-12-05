@@ -271,11 +271,16 @@
     return geometry;
   }
 
+  // vertex already holds the bind-pose position: r151+ applyBoneTransform skins it in place; r128 boneTransform re-reads the same vertex.
+  function skinVertex(source, index, vertex) {
+    if (source.applyBoneTransform) source.applyBoneTransform(index, vertex); else source.boneTransform(index, vertex);
+  }
+
   function bakePortraitGeometry(source, reusableGeometry = null) {
     const THREE = window.THREE;
     const sourceGeometry = source?.geometry;
     if (!THREE || !sourceGeometry?.clone) return null;
-    const plan = source.isSkinnedMesh && typeof source.boneTransform === 'function' && THREE.BufferGeometry ? decimationPlanFor(sourceGeometry) : null;
+    const plan = source.isSkinnedMesh && typeof (source.applyBoneTransform || source.boneTransform) === 'function' && THREE.BufferGeometry ? decimationPlanFor(sourceGeometry) : null;
     if (plan) {
       // A pooled ghost is only reusable for the same decimated topology; anything else is rebuilt by the caller.
       if (reusableGeometry && reusableGeometry.userData?.afterimageDecimated !== true) return null;
@@ -288,7 +293,7 @@
       for (let i = 0; i < plan.count; i += 1) {
         const index = plan.src[i];
         vertex.fromBufferAttribute(sourcePositions, index);
-        source.boneTransform(index, vertex);
+        skinVertex(source, index, vertex);
         bakedPositions.setXYZ(i, vertex.x, vertex.y, vertex.z);
       }
       bakedPositions.needsUpdate = true;
@@ -297,7 +302,7 @@
     const geometry = reusableGeometry || sourceGeometry.clone(); // Reuses the same ghost buffer on later lunges while keeping it independent of the actor.
     if (reusableGeometry && reusableGeometry.userData?.afterimageDecimated === true) return null; // Source stopped matching the grid: do not reuse the quarter-density ghost for it.
     if (reusableGeometry && !source.isSkinnedMesh && !refreshStaticAfterimageGeometry(sourceGeometry, geometry)) return null;
-    if (source.isSkinnedMesh && typeof source.boneTransform === 'function') {
+    if (source.isSkinnedMesh && typeof (source.applyBoneTransform || source.boneTransform) === 'function') {
       const sourcePositions = sourceGeometry.getAttribute?.('position');
       const bakedPositions = geometry.getAttribute?.('position');
       if (!sourcePositions || !bakedPositions) return geometry; // Preserve the old fallback for unconventional portrait geometries without position attributes.
@@ -309,7 +314,7 @@
       const vertex = new THREE.Vector3(); // Reused across all vertices in this one pose-bake pass.
       for (let i = 0; i < sourcePositions.count; i += 1) {
         vertex.fromBufferAttribute(sourcePositions, i);
-        source.boneTransform(i, vertex);
+        skinVertex(source, i, vertex);
         bakedPositions.setXYZ(i, vertex.x, vertex.y, vertex.z);
       }
       bakedPositions.needsUpdate = true;

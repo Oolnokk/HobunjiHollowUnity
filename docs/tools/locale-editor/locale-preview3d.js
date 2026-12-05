@@ -180,7 +180,7 @@
       THREE.TextureLoader.prototype.load = localeEditorTextureLoad;
     }
     await loadScript('../../js/terrain-preview.js?v=20261202localeHillAudit2', () => !!window.TerrainPreview?.buildRockMoundBumpField);
-    await loadScript('../../js/procedural-furniture.js?v=20261129bedrollPlacement2', () => !!window.ProceduralFurniture?.buildPartMesh);
+    await loadScript('../../js/procedural-furniture.js?v=20261205hb196c58', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
     await loadScript('../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2', () => !!window.AuthoredFurniture?.buildGroup);

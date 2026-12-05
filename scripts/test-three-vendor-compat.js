@@ -1,0 +1,104 @@
+// Runs the vendored three.js bundle (docs/vendor/three/three.global.min.js) and
+// checks the r128 compatibility layer it carries. See
+// docs/architecture/webgpu-migration.md; rebuild with scripts/three-vendor.
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const root = path.join(__dirname, '..');
+const bundlePath = path.join(root, 'docs/vendor/three/three.global.min.js');
+const context = { console, navigator: {}, self: {} };
+context.window = context;
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(bundlePath, 'utf8'), context, { filename: bundlePath });
+const THREE = context.THREE;
+
+assert.ok(THREE, 'bundle publishes window.THREE');
+assert.ok(Number(THREE.REVISION) >= 160, 'bundle is a current three.js');
+assert.equal(typeof THREE.GLTFLoader, 'function', 'GLTFLoader is bundled');
+assert.equal(typeof THREE.TransformControls, 'function', 'TransformControls is bundled');
+const compat = THREE.__hobunjiR128Compat;
+assert.ok(compat && compat.version >= 1, 'compat layer installed');
+
+// Mutable namespace: game modules replace these at runtime.
+const OriginalMesh = THREE.Mesh;
+THREE.Mesh = function Replaced() {};
+assert.notEqual(THREE.Mesh, OriginalMesh, 'THREE is a mutable object');
+THREE.Mesh = OriginalMesh;
+
+// 1-3: colors as authored, linear output, encoding mapped onto colorSpace.
+assert.equal(THREE.ColorManagement.enabled, false);
+assert.equal(new THREE.Color(0x808080).r, 128 / 255, 'hex colors are not linearized');
+const texture = new THREE.Texture();
+assert.equal(texture.encoding, THREE.LinearEncoding);
+texture.encoding = THREE.sRGBEncoding;
+assert.equal(texture.colorSpace, compat.realSrgbColorSpace, 'sRGBEncoding requests sRGB decoding');
+assert.equal(texture.encoding, THREE.sRGBEncoding);
+texture.encoding = THREE.LinearEncoding;
+assert.equal(texture.colorSpace, THREE.NoColorSpace);
+assert.ok('outputEncoding' in THREE.WebGLRenderer.prototype, 'renderer.outputEncoding is mapped');
+
+// 4: legacy lights.
+assert.equal(new THREE.PointLight(0xffffff, 1).decay, 1, 'r128 point light decay default');
+assert.equal(new THREE.SpotLight(0xffffff, 1).decay, 1, 'r128 spot light decay default');
+const lights = THREE.ShaderChunk.lights_pars_begin;
+assert.match(lights, /directionalLight\.color \* PI/);
+assert.match(lights, /pointLight\.color \* PI/);
+assert.match(lights, /ambientLightColor \* PI/);
+assert.match(lights, /pow\( saturate\( - lightDistance \/ cutoffDistance \+ 1\.0 \), decayExponent \)/, 'r128 range falloff');
+
+// 5: shader-patch vocabulary.
+assert.match(THREE.ShaderChunk.uv_pars_fragment, /#define vUv vMapUv/);
+assert.match(THREE.ShaderChunk.uv_pars_vertex, /#define uvTransform mapTransform/);
+assert.match(THREE.ShaderChunk.common, /#define mapTexelToLinear/);
+
+// 6: a resized image reallocates its texture.
+const canvasLike = { width: 4, height: 4 };
+const resizable = new THREE.Texture(canvasLike);
+let disposed = 0;
+resizable.addEventListener('dispose', () => disposed++);
+resizable.needsUpdate = true;
+resizable.needsUpdate = true;
+assert.equal(disposed, 0, 'same size keeps the GPU texture');
+canvasLike.width = 8;
+resizable.needsUpdate = true;
+assert.equal(disposed, 1, 'new size disposes the GPU texture');
+
+// 7: NaN-hidden instances are never hit.
+const bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 2);
+bricks.setMatrixAt(0, new THREE.Matrix4().makeScale(NaN, NaN, NaN));
+bricks.setMatrixAt(1, new THREE.Matrix4().makeTranslation(0, 0, 0));
+bricks.updateMatrixWorld(true);
+const ray = new THREE.Raycaster(new THREE.Vector3(-3, 0.1, 0.05), new THREE.Vector3(1, 0, 0));
+const hits = ray.intersectObject(bricks, false);
+assert.ok(hits.length > 0, 'the visible instance is still hit');
+assert.ok(hits.every(hit => Number.isFinite(hit.distance) && hit.instanceId === 1), 'no NaN hits from hidden instances');
+
+// 11: instanced/skinned meshes are bounded by their base geometry, as in r128.
+bricks.boundingSphere = null;
+bricks.computeBoundingSphere();
+assert.ok(Number.isFinite(bricks.boundingSphere.radius), 'a NaN-hidden instance cannot poison the bounds');
+assert.equal(bricks.boundingSphere.radius, bricks.geometry.boundingSphere.radius);
+const far = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 1);
+far.setMatrixAt(0, new THREE.Matrix4().makeTranslation(40, 0, 0));
+far.updateMatrixWorld(true);
+far.computeBoundingSphere(); // Geometry-only sphere at the origin: must not reject the far instance.
+const farHits = new THREE.Raycaster(new THREE.Vector3(30, 0.1, 0.05), new THREE.Vector3(1, 0, 0)).intersectObject(far, false);
+assert.equal(farHits.length > 0 && farHits[0].instanceId, 0, 'every instance is raycast, with no whole-mesh rejection');
+
+// 9: THREE.SRGBColorSpace is hidden from game code (it did not exist in r128).
+assert.equal(THREE.SRGBColorSpace, THREE.NoColorSpace);
+assert.ok(!THREE.SRGBColorSpace, 'guards like `if (THREE.SRGBColorSpace)` skip, as under r128');
+
+// 10: swapping a clone's image leaves the original alone.
+const original = new THREE.Texture({ width: 2, height: 2 });
+const clone = original.clone();
+assert.equal(clone.source, original.source, 'clones still share an untouched source');
+clone.image = { width: 4, height: 4 };
+assert.equal(original.image.width, 2, 'original keeps its image');
+assert.equal(clone.image.width, 4);
+
+console.log('three vendor compat: ok (r' + THREE.REVISION + ')');
