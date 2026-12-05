@@ -167,6 +167,9 @@
     state.profile = profile; // Reused below by affliction glow, instead of rebuilding mastery effects for each sight.
     const cooldownRemaining = window.Combat.quickAttackData?.bonusEffectCooldownRemaining; // Shared per-enemy cooldown, cheap to read.
     const condKey = equipped.definition.condKey;
+    const secondaryKey = window.CombatProgression?.getSecondaryCondition?.(deps.currentWeaponKey?.(), equipped.attackId) || null; // One lookup per readiness pass, not per enemy.
+    const scaleFor = window.Combat.quickAttackData?.conditionalEffectScale; // Same rule as actual impact, using the same freshly sampled conditions.
+    state.secondaryCondition = secondaryKey;
     const candidates = nearbyCandidates(deps, state.reachPx);
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
@@ -189,7 +192,8 @@
       const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck; // Same diagnostics the real attack updates.
       if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
       const conditionReady = !!conditions[condKey];
-      const evaluated = { ...entry, root, scene, conditions, conditionReady, cooldownRemainingS, ready: false }; // Per-target state shared by visual cues and debug.
+      const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
+      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, cooldownRemainingS, ready: false }; // Per-target state shared by visual cues and debug.
       if (!firstInspected) firstInspected = evaluated;
       if (conditionReady && !firstConditionMatch) firstConditionMatch = evaluated;
       if (!conditionReady || cooldownRemainingS > 0) continue;
@@ -214,7 +218,7 @@
     }
     if (nearestConditionCheck) window.Combat.quickAttackData.lastConditionCheck = nearestConditionCheck;
     const focus = state.readyTargets[0] || firstConditionMatch || firstInspected;
-    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, cooldownRemainingS: focus.cooldownRemainingS });
+    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, cooldownRemainingS: focus.cooldownRemainingS });
     state.ready = state.readyTargets.length > 0;
     return state;
   }
@@ -482,8 +486,9 @@
     sight.fresh = false;
     sight.sprite.position.copy(tempPosition);
     sight.sprite.scale.set(baseSize * scalePulse, baseSize * scalePulse, 1);
-    sight.material.rotation = motion.rotation;
-    sight.baseRotation = motion.rotation;
+    const rotation = entry.conditionScale === 2 ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
+    sight.material.rotation = rotation;
+    sight.baseRotation = rotation;
     sight.material.opacity = 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(t * 11.5));
     sight.sprite.visible = true;
 
@@ -495,7 +500,7 @@
       }
       const glowSize = baseSize * scalePulse * glow.scale;
       glow.sprite.scale.set(glowSize, glowSize, 1);
-      glow.material.rotation = motion.rotation;
+      glow.material.rotation = rotation;
       glow.material.opacity = glow.opacity * (0.86 + 0.14 * (0.5 + 0.5 * Math.sin(t * (8.8 - glow.scale))));
       glow.sprite.visible = true;
     }
@@ -630,6 +635,7 @@
       `Condition matched: ${state.conditionReady ? 'YES' : 'no'}`,
       `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s`,
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
+      `Secondary: ${state.secondaryCondition || 'none'} · mastery bonus ${state.conditionScale ?? 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,
