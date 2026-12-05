@@ -357,17 +357,34 @@
       const candidate = buildFloorAttempt(mapId, floorNumber, config, seed);
       const issues = mixedFloor ? encounterPlacementIssues(candidate.data, floorNumber) : [];
       candidate.data.mineGenerationSeed = seed;
+      candidate.data.mineGenerationRequestedSeed = visitSeed;
       candidate.data.mineGenerationAttempt = attempt + 1;
       candidate.data.mineGenerationIssues = issues;
-      if (!chosen || issues.length < chosen.data.mineGenerationIssues.length) chosen = candidate;
+      if (!chosen || betterFloorCandidate(candidate.data, chosen.data)) chosen = candidate;
       if (!issues.length) break;
       window.__farmLog?.(`[mine-generation] ${seed}: ${issues.join('; ')}`, 'warn');
     }
     const data = chosen.data; // Only the accepted layout may mutate persistent camp or BGM state.
+    if (data.mineGenerationIssues.length) window.__farmLog?.(`[mine-generation] exhausted 3 attempts for ${visitSeed}; selected ${data.mineGenerationSeed}: ${data.mineGenerationIssues.join('; ')}`, 'warn', 'mine');
+    else if (data.mineGenerationAttempt > 1) window.__farmLog?.(`[mine-generation] recovered ${visitSeed} on attempt ${data.mineGenerationAttempt} (${data.mineGenerationSeed})`, 'info', 'mine');
     window.WildernessCampfire?.relocateForGeneratedMineFloor?.(mapId, chosen.safePlacementFloor);
     if (data.mineEnemySpawns.some(spawn => spawn.kind.startsWith('ghoul'))) ghoulBgmFloorIds.add(mapId);
     else ghoulBgmFloorIds.delete(mapId);
     return data;
+  }
+
+  function betterFloorCandidate(next, previous) {
+    // On exhaustion, progression and the presence of an actual encounter outweigh the number of cosmetic/layout defects.
+    const rank = data => [
+      Number(data.mineGenerationIssues.includes('missing keystone chamber') || data.mineGenerationIssues.includes('no descent sources')),
+      Number(data.mineEnemySpawns.length === 0),
+      data.mineGenerationIssues.length,
+      Math.max(0, data.mineEncounterMix.humanoids - data.mineEnemySpawns.length),
+      Math.max(0, (data.skeeriFlock?.target || 0) - (data.skeeriFlock?.birds?.length || 0)),
+    ]; // Compared lexicographically only on rejected/recovery candidates, never in a frame loop.
+    const a = rank(next), b = rank(previous);
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+    return false;
   }
 
   function encounterPlacementIssues(data, floorNumber) {
@@ -375,6 +392,8 @@
     const mix = data.mineEncounterMix;
     const flock = data.skeeriFlock;
     const natural = floorNumber <= 60;
+    if (isBoundaryFloor(floorNumber) && !data.mineKeystoneChamber) issues.push('missing keystone chamber');
+    if (data.mineCanDescend && !data.oreRocks.length && !data.mineEnemySpawns.length && !flock?.birds?.length) issues.push('no descent sources');
     if (data.mineEnemySpawns.length !== mix.humanoids || data.mineEnemySpawns.length < (natural ? 1 : 2)) {
       issues.push(`humanoids ${data.mineEnemySpawns.length}/${mix.humanoids}`);
     }
