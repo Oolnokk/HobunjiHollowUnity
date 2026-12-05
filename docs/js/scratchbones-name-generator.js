@@ -488,10 +488,35 @@
     return 'Garlun'; // Fixed RNG may repeat the given name; a distinct fallback keeps a valid family name.
   }
 
+  // The chiefs supply the personal-name patterns; clan names only inform phonology.
+  // These cultures have no established gender or hereditary surname rules.
+  function buildTribalGivenName(rng, culture) {
+    const rules = culture.tribalRules; // Culture-specific sound inventory and reserved canon names.
+    for (let attempt = 0; attempt < 32; attempt++) {
+      let name = ''; // Candidate assembled from the selected culture's phonotactics.
+      if (rules.style === 'openSyllables') {
+        const count = pickFromRng(rng, rules.syllableCounts); // Shorter and longer open-syllable personal names.
+        for (let i = 0; i < count; i++) name += pickFromRng(rng, rules.onsets) + pickFromRng(rng, rules.vowels);
+      } else {
+        name = pickFromRng(rng, rules.firstOnsets) + pickFromRng(rng, rules.vowels)
+          + pickFromRng(rng, rules.onsets) + pickFromRng(rng, rules.vowels)
+          + pickFromRng(rng, rules.codas);
+        if (rng() < rules.hyphenChance) {
+          name += '-' + pickFromRng(rng, rules.suffixOnsets) + pickFromRng(rng, rules.suffixVowels);
+        }
+      }
+      if (/(..)\1\1/.test(name)) continue; // Avoid three identical adjacent CV syllables.
+      if (rules.reservedNames.some(reserved => reserved.toLowerCase() === name)) continue;
+      return applyCasing(name, culture.casing);
+    }
+    return applyCasing(rules.fallback, culture.casing); // Finite retry budget even with a pathological RNG.
+  }
+
   function generateCultureNameFromSeed(seedString, gender = 'male', culture, options = {}) {
     const resolvedCulture = culture || {};
     const numericSeed = hashStringToSeed(seedString);
     const rng = mulberry32(numericSeed);
+    if (resolvedCulture.tribalRules) return buildTribalGivenName(rng, resolvedCulture);
     if (resolvedCulture.harlyaoRules) {
       const givenName = buildHarlyaoGivenName(rng, resolvedCulture); // Single culturally generated Harlyao personal name.
       const surname = buildHarlyaoSurname(rng, resolvedCulture, givenName); // Second name is a family name, never a planar epithet.
@@ -553,6 +578,12 @@
     return generateCultureNameFromSeed(seedString, gender, selectedCulture, options);
   }
 
+  function generateTribalNameFromSeed(seedString, cultureId) {
+    const culture = resolveConfig().cultures[cultureId]; // Explicit tribal lookup prevents the generic Mao-ao fallback on missing config.
+    if (!culture?.tribalRules) return null;
+    return generateCultureNameFromSeed(seedString, 'male', culture);
+  }
+
   function generateHarlyaoName(rng = Math.random) {
     const culture = resolveConfig().cultures.harlyao; // The same data-driven Harlyao culture is reused by seeded identities and live lich spawns.
     if (!culture?.harlyaoRules) throw new Error('Missing Harlyao name-generation rules.');
@@ -568,6 +599,7 @@
   root.SCRATCHBONES_NAME_GENERATOR = {
     hashStringToSeed,
     generateIdentityFromSeed,
+    generateTribalNameFromSeed,
     generateHarlyaoName,
     generateHarlyaoSurname,
   };

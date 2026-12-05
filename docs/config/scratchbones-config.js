@@ -875,7 +875,9 @@ window.SCRATCHBONES_CONFIG = {
           "engh_sho": "engh_sho",
           "engh-sho": "engh_sho",
           "harlyao": "harlyao",
-          "harlyao-skeleton": "harlyao"
+          "harlyao-skeleton": "harlyao",
+          "porakaneki": "porakaneki",
+          "omgurku": "omgurku"
         }
       },
       "cultures": {
@@ -1034,6 +1036,36 @@ window.SCRATCHBONES_CONFIG = {
                 "nk": 10, "mp": 6, "nt": 5, "lk": 4, "rk": 4
               }
             }
+          }
+        },
+        "porakaneki": {
+          "id": "porakaneki",
+          "displayName": "Porakaneki",
+          "casing": "title",
+          "tribalRules": {
+            "style": "openSyllables",
+            "syllableCounts": [3, 3, 4, 4, 4, 5],
+            "onsets": ["n", "k", "k", "r", "p", "h", "t", "m", "w"],
+            "vowels": ["a", "a", "a", "i", "o", "u", "e"],
+            "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
+            "fallback": "Kaporani"
+          }
+        },
+        "omgurku": {
+          "id": "omgurku",
+          "displayName": "Omgurku",
+          "casing": "title",
+          "tribalRules": {
+            "style": "closedStem",
+            "firstOnsets": ["", "", "h", "hr", "gr", "k", "g", "m", "n", "t", "r"],
+            "onsets": ["n", "k", "m", "g", "r", "t", "h"],
+            "vowels": ["u", "e", "e", "a", "i", "o"],
+            "codas": ["k", "k", "m", "n", "r", "g"],
+            "suffixOnsets": ["t", "t", "k", "g", "n", "r", "m", "h"],
+            "suffixVowels": ["ai", "ai", "ai", "i", "u", "e", "a"],
+            "hyphenChance": 0.78,
+            "reservedNames": ["Unek-tai", "Unek", "Hrekemgi", "Omgurku"],
+            "fallback": "Hrumek-rai"
           }
         },
         "harlyao": {
