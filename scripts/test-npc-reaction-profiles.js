@@ -126,7 +126,8 @@ vm.runInContext(runtimeSource, context, { filename: 'npc-silliness-reaction-runt
   assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'foroji_funji', category: 'music', polarity: 'negative' }), 'Oof. Maybe a different song?', 'Foroji still has the playful music reaction');
   assert.ok(context.NpcReactionProfiles.getDebug('hreesh').excludedReactionLines.includes('Good control.'), 'mobile diagnostics report individual exclusions');
   for (const [id, excluded] of Object.entries(config.characterExclusions)) {
-    const profile = config.profiles[config.assignments[id] || config.defaultProfile]; // Confirm every exclusion points to a live source template.
+    const voiceId = id === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(id) ? 'porakaneki' : null; // Exclusions refer to the effective dedicated or shared profile.
+    const profile = config.voiceProfiles?.[voiceId] || config.profiles[config.assignments[id] || config.defaultProfile];
     const source = JSON.stringify(profile);
     for (const line of excluded) assert.ok(source.includes(JSON.stringify(line)), id + ' exclusion is in the inherited profile: ' + line);
   }
@@ -185,6 +186,7 @@ vm.runInContext(runtimeSource, context, { filename: 'npc-silliness-reaction-runt
   assert.ok(properAnimal && !properAnimal.includes('{'), 'animal reaction resolves placeholders through assigned proper profile');
   const debug = context.NpcReactionProfiles.getDebug(); // Public debug surface is required for mobile diagnosis without console access.
   assert.equal(debug.profileCount, 6, 'debug reports authored profile count');
+  assert.equal(debug.voiceProfileCount, 2, 'mobile debug reports both dedicated voices separately');
   console.log('NPC reaction personality profiles passed.');
 })().catch(error => {
   console.error(error);

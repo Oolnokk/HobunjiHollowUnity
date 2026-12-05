@@ -126,7 +126,7 @@
       || WEEKDAY_EXCLUDED_TRIBES.has(String(rec.species || '').toLowerCase())
       || WEEKDAY_EXCLUDED_TRIBES.has(rec.appearance?.speciesId)
       || rec.tags?.some(tag => WEEKDAY_EXCLUDED_TRIBES.has(tag))
-      || rec.id === 'porakaneki_chief' || rec.id === 'omgurku_chief' || rec.id === 'baruhi_chief');
+      || /^(?:porakaneki|omgurku|baruhi)(?:[_:-]|$)/i.test(String(rec.id || ''))); // Stable tribal IDs also cover generated residents before all record flags arrive.
   }
 
   function weekdayGreetingFor(walker, targetId, day) {

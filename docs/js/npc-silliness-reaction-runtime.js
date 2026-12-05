@@ -491,6 +491,7 @@
       configLoaded: state.configLoaded,
       configError: state.configError,
       profileCount: Object.keys(state.config?.profiles || {}).length,
+      voiceProfileCount: Object.keys(state.config?.voiceProfiles || {}).length, // Dedicated reaction groups remain distinct from shared personalities.
       assignmentCount: Object.keys(state.config?.assignments || {}).length,
       ambientGreetingRadiusTiles: state.ambientGreetingRadiusTiles,
       ambientGreetingConfigError: state.ambientGreetingConfigError,
