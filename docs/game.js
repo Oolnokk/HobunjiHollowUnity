@@ -22682,7 +22682,7 @@
         try { return new URLSearchParams(location.search).get('renderContext') === 'lean' || localStorage.getItem('hobunjiRenderContext') === 'lean'; }
         catch (_) { return false; }
       })();
-      const renderer  = new THREE.WebGLRenderer({ antialias: !leanRenderContext, alpha: false, preserveDrawingBuffer: !leanRenderContext });
+      const renderer  = window.HobunjiRenderer.create({ antialias: !leanRenderContext, alpha: false, preserveDrawingBuffer: !leanRenderContext }); // WebGL by default; ?renderer=webgpu → WebGPURenderer (js/renderer-backend.js).
       renderer.setPixelRatio(window.MobileRenderBudget?.pixelRatio(threeRect.width || window.innerWidth, threeRect.height || window.innerHeight) ?? Math.min(window.devicePixelRatio, 2));
       renderer.setSize(threeRect.width || window.innerWidth, threeRect.height || window.innerHeight);
       renderer.shadowMap.enabled = true;
