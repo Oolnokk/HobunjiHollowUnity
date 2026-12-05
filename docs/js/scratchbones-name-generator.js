@@ -496,10 +496,9 @@
       let name = ''; // Candidate assembled from the selected culture's phonotactics.
       if (rules.style === 'rhythmicSyllables') {
         const motif = pickFromRng(rng, rules.onsetMotifs); // Whole plosive/sonorant rhythm, not independent consonant rolls.
-        if (/[kpt]{3}/.test(motif) || /.+p[kpt]/.test(motif)) continue; // Medial P needs a softer follow-up; no three consecutive plosive syllables.
+        if (/[kpt]{3}/.test(motif)) continue; // Avoid uninterrupted runs of three stop closures; medial P itself is not forbidden.
         const vowels = pickFromRng(rng, rules.vowelMotifs[motif.length]); // Whole-word vowel cadence, rather than unrelated vowel rolls.
         for (let i = 0; i < motif.length; i++) name += motif[i] + vowels[i];
-        if (name.endsWith('ika')) continue; // Author dislikes the terminal i-ka sound.
       } else {
         const first = pickFromRng(rng, rules.firstOnsets); // Initial onset, checked against the medial cluster.
         const vowel = pickFromRng(rng, rules.vowels); // First vowel of the stem.

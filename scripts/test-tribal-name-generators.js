@@ -19,6 +19,7 @@ for (const tribe of ['porakaneki','omgurku']) {
   const endings = new Set(); // Confirms all requested Omgurku vowel suffixes appear.
   let clustered = 0; // Counts Omgurku medial r + plosive clusters.
   let shNames = 0; // Confirms sh is used in real generated names.
+  let ikaNames = 0; // Ensure the unproven ika hypothesis does not become a blanket ban.
   for (let i=0;i<2500;i++) {
     const seed = tribe+':'+i; // Independent reproducible name seed.
     const name = api.generateTribalNameFromSeed(seed,tribe); // Same identity across rig rebuilds.
@@ -33,8 +34,8 @@ for (const tribe of ['porakaneki','omgurku']) {
       assert(rules.vowelMotifs[consonants.length].includes(vowels));
       assert((name.match(/[kpt]/gi)||[]).length >= 2);
       assert(/[nrhm]/i.test(name),'Plosives require at least one softer consonant');
-      assert.doesNotMatch(consonants,/[kpt]{3}|.+p[kpt]/);
-      assert.doesNotMatch(name,/ika$/i);
+      assert.doesNotMatch(consonants,/[kpt]{3}/); // Do not treat either medial P or ika as intrinsically invalid.
+      if (/ika$/i.test(name)) ikaNames++;
       assert(!rules.excludedExamples.includes(name));
     } else {
       assert.match(name,/^(?:ghr|sh|hr|gr|kr|br|dr|tr|pr|[hkgmntrdbp])?[aeiou](?:r[tkpdgb]|rsh|sh|kt|[nkmgrthdpb])(?:ai|ei|u|[aeiou](?:[kmntp]|(?:sh|[ktnmp])(?:ai|ei|u)))$/i);
@@ -51,6 +52,7 @@ for (const tribe of ['porakaneki','omgurku']) {
     seen.add(name);
   }
   assert(seen.size>(tribe==='porakaneki'?450:1500),tribe+' name variety');
+  if (tribe === 'porakaneki') assert(ikaNames>0,'Do not blanket-ban an unconfirmed sound combination');
   if (tribe === 'omgurku') {
     assert.equal(endings.size,3);
     assert(clustered>500,'r + plosive clusters should be common');
