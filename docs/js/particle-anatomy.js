@@ -9,7 +9,7 @@
     const avatar=options.avatar||global.PNGPlaneAvatar?.resolveSkinnedPortraitRoot?.(root)||root;
     const canvas=avatar.userData?.sourceCanvas,rig=avatar.userData?.neckRig;
     const points=new Map(),providers=new Map(),surfacePixels=[]; // Share one alpha readback across torso and surface requests.
-    const temp=new T.Vector3(),nodeCache=new Map(); // Resolve stable rig nodes once; only rebind when the hand rig generation changes.
+    const temp=new T.Vector3(),nodeCache=new Map(); // Cache live rig nodes; hand visuals rebind on rig or GLB replacement.
     let cachedHands=null;
     let legRoot=options.legs?.group; // Look up procedural feet only for leg and ground anchors.
     let legLookupAfter=0; // Missing or retired rigs retry at most twice per second; animals do not trigger per-particle subtree searches.
@@ -53,9 +53,17 @@
       if(id==='ground')return findLegRoot()?.parent||root;
       const match=/^(left|right)(Hand|Hip|Knee|Foot)$/.exec(id);
       if(match){const [,side,part]=match;
-        if(part==='Hand'){const current=hands();if(cachedHands!==current){nodeCache.delete('leftHand');nodeCache.delete('rightHand');cachedHands=current;}}
+        if(part==='Hand'){
+          const current=hands();if(cachedHands!==current){nodeCache.delete('leftHand');nodeCache.delete('rightHand');cachedHands=current;}
+          const group=current?.group,cached=nodeCache.get(id); // The visual is downstream of the grip socket and handFromTool calibration.
+          if(!group?.parent)return null;
+          if(cached?.parent){for(let n=cached;n;n=n.parent)if(n===group)return cached;}
+          const visual=group.getObjectByName?.(side+'_hand_visual'); // Rebind only after async fallback/GLB replacement or rig rebuild.
+          if(visual)nodeCache.set(id,visual);else nodeCache.delete(id);
+          return visual||null;
+        }
         const cached=nodeCache.get(id);if(cached?.parent&&(options.legs?.group||underRoot(cached)))return cached;
-        const found=part==='Hand'?cachedHands?.group?.getObjectByName?.(side+'_hand_socket'):findLegRoot()?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
+        const found=findLegRoot()?.getObjectByName?.(side+'_'+({Hip:'hip',Knee:'calf',Foot:'foot'}[part]));
         if(found)nodeCache.set(id,found);return found;
       }
       if(id==='weaponGrip'||id==='weaponTip')return options.weaponAnchor?.(id)||null;
@@ -98,7 +106,7 @@
     function available(){return IDS.filter(id=>id==='surface'?!!canvas:!!resolve(id,temp));}
     function surfaceNode(id){
       if(id==='portrait')return options.portraitMeshes?.length?{traverse:fn=>{for(const mesh of options.portraitMeshes)if(mesh?.parent)fn(mesh);}}:rig?.skinnedPlane||null; // Do not paint equipment, pants, or unrelated descendants of a hostile root.
-      if(/Hand$/.test(id)){const side=id.startsWith('left')?'left':'right';return hands()?.group?.getObjectByName?.(side+'_hand_visual')||null;}
+      if(/Hand$/.test(id))return nodeFor(id);
       if(/Foot$/.test(id))return nodeFor(id);
       return null;
     }

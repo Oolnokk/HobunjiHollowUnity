@@ -17,6 +17,26 @@ const {chromium}=require('playwright');
     await page.addScriptTag({path:path.resolve('docs/js/combat/weapon-enchantment-vfx.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-anatomy.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-compositor.js')});
+    // Real Three.js transforms: hand calibration, parent rotation/scale, and GLB replacement.
+    const handAnchors=await page.evaluate(()=>{
+      const T=THREE,scene=new T.Scene(),actor=new T.Group(),rig=new T.Group(),socket=new T.Group(),calibration=new T.Group(),hand=new T.Group();
+      scene.add(actor);actor.add(rig);rig.add(socket);socket.add(calibration);calibration.add(hand);
+      actor.position.set(1,2,3);actor.rotation.y=.7;actor.scale.set(1.2,.8,1.1);
+      socket.name='right_hand_socket';hand.name='right_hand_visual';socket.rotation.z=.6;calibration.position.set(.13,-.2,.08);
+      actor.userData.proceduralHandRig={group:rig};
+      const anatomy=ParticleAnatomy.create(actor),provider=anatomy.provider('rightHand'),out=new T.Vector3();
+      const expected=()=>hand.getWorldPosition(new T.Vector3());
+      const before=provider.getWorldPosition(out).clone(),initial=before.distanceTo(expected()),gripDifference=before.distanceTo(socket.getWorldPosition(new T.Vector3()));
+      const fx=ParticleCompositor.create({version:1,layers:[{...ParticleCompositor.preset('pulse-rays'),anchor:'rightHand',burst:3}]},{scene,anatomy});
+      fx.update(.04);socket.position.set(.3,.4,-.2);socket.rotation.x=.8;calibration.rotation.y=.5;fx.update(.04);
+      const moved=provider.getWorldPosition(out).clone(),motion=moved.distanceTo(before),follow=fx.root.children[0].getWorldPosition(new T.Vector3()).distanceTo(expected());
+      const rotation=provider.getWorldQuaternion(new T.Quaternion()).normalize().angleTo(hand.getWorldQuaternion(new T.Quaternion()).normalize());
+      const replacement=new T.Group();replacement.name=hand.name;replacement.position.set(.04,-.08,.02);calibration.remove(hand);calibration.add(replacement);fx.update(.04);
+      const swapped=provider.getWorldPosition(out).distanceTo(replacement.getWorldPosition(new T.Vector3())),rebound=anatomy.surfaceNode('rightHand')===replacement;
+      fx.dispose();actor.remove(rig);return {initial,gripDifference,motion,follow,rotation,swapped,rebound,retired:provider.getWorldPosition(out)===null};
+    });
+    assert.ok(handAnchors.initial<1e-8&&handAnchors.gripDifference>.05&&handAnchors.motion>.1&&handAnchors.follow<1e-8&&handAnchors.rotation<1e-6&&handAnchors.swapped<1e-8&&handAnchors.rebound&&handAnchors.retired,JSON.stringify(handAnchors));
+    console.log('Live calibrated hand anchors:',JSON.stringify(handAnchors));
     const orientation=await page.evaluate(()=>{
       const T=THREE,A=ParticleCompositor,scene=new T.Scene(),camera=new T.OrthographicCamera(-2,2,2,-2,.01,20);camera.position.set(2,1,3);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
       const l={...A.preset('scattershot'),burst:9,life:1,lifeRandom:0,glow:0,outline2D:true,outlineThickness:1};

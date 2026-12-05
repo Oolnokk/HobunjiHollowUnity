@@ -94,7 +94,7 @@
       if(!avatar.userData.proceduralHandRig)throw new Error('Shared procedural hands did not attach to '+record.name);
       global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);
       const anatomy=global.ParticleAnatomy.create(root,{avatar,legs});
-      return {root,avatar,legs,anatomy,record,update(dt,speed=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);root.updateMatrixWorld(true);},dispose};
+      return {root,avatar,legs,anatomy,record,update(dt,speed=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);},dispose}; // Resolve hand pose before the editor samples markers and emitters, not only during draw.
     }catch(e){dispose();throw e;}
   }
   global.ParticleNpcPreview=Object.freeze({catalogue,build});

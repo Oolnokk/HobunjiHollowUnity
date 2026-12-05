@@ -87,6 +87,27 @@ const anatomySource=fs.readFileSync('docs/js/particle-anatomy.js','utf8');
   }
   const before=currentScene.children.length;assert.throws(()=>A.create({version:1,layers:[A.preset('fire')]},{scene:currentScene}));assert.equal(currentScene.children.length,before);
   const joint=new Group();joint.position.set(3,2,1);source.add(joint);joint.name='left_foot';const legs={group:{getObjectByName:n=>n==='left_foot'?joint:null}};const anatomy=w.ParticleAnatomy.create(source,{legs});assert.ok(anatomy.available().includes('leftFoot'));assert.equal(anatomy.resolve('leftFoot',new Vector()).x,5);assert.equal(anatomy.resolve('rightFoot',new Vector()),null);
+  // Hand VFX follows the rendered model, not the upstream grip socket, and survives async GLB swaps.
+  {
+    const handGroup=new Group(),socket=new Group(),calibration=new Group(),visual=new Group();
+    source.add(handGroup);handGroup.add(socket);socket.add(calibration);calibration.add(visual);
+    socket.name='left_hand_socket';visual.name='left_hand_visual';socket.position.set(1,0,0);calibration.position.set(.25,0,0);
+    let lookups=0;
+    handGroup.getObjectByName=name=>{lookups++;return calibration.children.find(n=>n.name===name);};
+    source.userData.proceduralHandRig={group:handGroup};
+    const hands=w.ParticleAnatomy.create(source),provider=hands.provider('leftHand'),out=new Vector();
+    assert.equal(provider.getWorldPosition(out).x,3.25);
+    assert.equal(hands.surfaceNode('leftHand'),visual);
+    socket.position.x=4;calibration.position.x=.5;assert.equal(provider.getWorldPosition(out).x,6.5);
+    assert.equal(lookups,1,'live transforms do not rescan the hand hierarchy');
+    const replacement=new Group();replacement.name=visual.name;replacement.position.x=.125;calibration.remove(visual);calibration.add(replacement);
+    assert.equal(provider.getWorldPosition(out).x,6.625);assert.equal(hands.surfaceNode('leftHand'),replacement);assert.equal(lookups,2);
+    const attachedHand=A.create({version:1,layers:[{...A.preset('spirit-wisp'),anchor:'leftHand',space:'attached',burst:1,rate:0,life:1,lifeRandom:0,speed:0,gravity:0,radius:0}]},{scene:currentScene,anatomy:hands});
+    attachedHand.update(.02);assert.equal(attachedHand.root.children[0].position.x,6.625);
+    socket.position.x=5;attachedHand.update(.02);assert.equal(attachedHand.root.children[0].position.x,7.625);
+    attachedHand.dispose();source.remove(handGroup);assert.equal(provider.getWorldPosition(out),null,'retired rig must not emit at its old position');
+    delete source.userData.proceduralHandRig;
+  }
   // Source-pixel anchor regression: padded portrait with a long neck and lower torso.
   const skin=new Group(),width=100,height=120,rgba=new Uint8ClampedArray(width*height*4);
   let readbacks=0,legLookups=0; // Count work on the real anatomy resolver.
