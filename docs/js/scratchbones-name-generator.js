@@ -496,22 +496,29 @@
       let name = ''; // Candidate assembled from the selected culture's phonotactics.
       if (rules.style === 'rhythmicSyllables') {
         const motif = pickFromRng(rng, rules.onsetMotifs); // Whole plosive/sonorant rhythm, not independent consonant rolls.
-        let aCount = 0; // Vowel harmony: repeated A anchors the cadence.
-        for (let i = 0; i < motif.length; i++) {
-          const vowel = pickFromRng(rng, i === motif.length - 1 ? rules.finalVowels : rules.vowels); // Open syllables; final A or I.
-          if (vowel === 'a') aCount++;
-          name += motif[i] + vowel;
-        }
-        if (aCount < rules.minimumA) continue;
+        if (/[kpt]{3}/.test(motif) || /.+p[kpt]/.test(motif)) continue; // Medial P needs a softer follow-up; no three consecutive plosive syllables.
+        const vowels = pickFromRng(rng, rules.vowelMotifs[motif.length]); // Whole-word vowel cadence, rather than unrelated vowel rolls.
+        for (let i = 0; i < motif.length; i++) name += motif[i] + vowels[i];
+        if (name.endsWith('ika')) continue; // Author dislikes the terminal i-ka sound.
       } else {
-        name = pickFromRng(rng, rules.firstOnsets) + pickFromRng(rng, rules.vowels)
-          + pickFromRng(rng, rules.onsets);
+        const first = pickFromRng(rng, rules.firstOnsets); // Initial onset, checked against the medial cluster.
+        const vowel = pickFromRng(rng, rules.vowels); // First vowel of the stem.
+        const medial = pickFromRng(rng, rules.onsets); // Medial consonant or cluster.
+        if (first === 'r' && medial.startsWith('r')) continue; // Avoid the Rerdi- rhythm.
+        name = first + vowel + medial;
         const ending = pickFromRng(rng, rules.endingModes); // Closed names, direct vowel suffixes, or an extra CV syllable.
         if (ending === 'open') name += pickFromRng(rng, rules.suffixVowels);
         else {
-          name += pickFromRng(rng, rules.vowels);
-          if (ending === 'extended') name += pickFromRng(rng, rules.suffixOnsets) + pickFromRng(rng, rules.suffixVowels);
-          else name += pickFromRng(rng, rules.codas);
+          const middleVowel = pickFromRng(rng, rules.vowels); // Second vowel, constrained for longer suffixes.
+          if (ending === 'extended') {
+            const suffix = pickFromRng(rng, rules.extendedEndings); // Whole endings modeled on the accepted examples.
+            if (middleVowel === 'i' && /i$/.test(suffix)) continue;
+            name += middleVowel + suffix;
+          } else {
+            const coda = pickFromRng(rng, rules.codas); // Terminal stop or nasal; no sh-et combination.
+            if (medial.endsWith('sh') && middleVowel === 'e' && coda === 't') continue;
+            name += middleVowel + coda;
+          }
         }
         // Hyphenated Omgurku honorifics remain authored distinctions.
       }

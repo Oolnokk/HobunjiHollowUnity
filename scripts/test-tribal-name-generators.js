@@ -26,14 +26,22 @@ for (const tribe of ['porakaneki','omgurku']) {
     assert.equal(name,api.generateIdentityFromSeed(seed,'female',tribe));
     assert(!reserved.has(name.toLowerCase()));
     if (tribe === 'porakaneki') {
-      assert.match(name,/^(?:[nkrphtm][aeiou]){3,4}[nkrphtm][ai]$/i);
-      assert(rules.onsetMotifs.includes(name.toLowerCase().replace(/[aeiou]/g,'')));
-      assert((name.match(/a/gi)||[]).length >= rules.minimumA);
+      assert.match(name,/^(?:[nkrphtm][aeio]){3,4}[nkrphtm][ai]$/i);
+      const consonants = name.toLowerCase().replace(/[aeiou]/g,''); // Whole plosive cadence.
+      const vowels = name.toLowerCase().replace(/[^aeiou]/g,''); // Whole vowel cadence.
+      assert(rules.onsetMotifs.includes(consonants));
+      assert(rules.vowelMotifs[consonants.length].includes(vowels));
       assert((name.match(/[kpt]/gi)||[]).length >= 2);
+      assert(/[nrhm]/i.test(name),'Plosives require at least one softer consonant');
+      assert.doesNotMatch(consonants,/[kpt]{3}|.+p[kpt]/);
+      assert.doesNotMatch(name,/ika$/i);
       assert(!rules.excludedExamples.includes(name));
     } else {
       assert.match(name,/^(?:ghr|sh|hr|gr|kr|br|dr|tr|pr|[hkgmntrdbp])?[aeiou](?:r[tkpdgb]|rsh|sh|kt|[nkmgrthdpb])(?:ai|ei|u|[aeiou](?:[kmntp]|(?:sh|[ktnmp])(?:ai|ei|u)))$/i);
       assert.doesNotMatch(name,/[rg]$/i);
+      assert.doesNotMatch(name,/^r[aeiou]r/i);
+      assert.doesNotMatch(name,/shet$/i);
+      assert(!rules.excludedExamples.includes(name));
       const suffix = name.match(/(?:ai|ei|u)$/i); // Open suffixes are not honorifics.
       if (suffix) endings.add(suffix[0].toLowerCase());
       if (/r[tkpdgb]/i.test(name)) clustered++;
@@ -42,7 +50,7 @@ for (const tribe of ['porakaneki','omgurku']) {
     assert(!name.includes('-'), 'Honorifics must never be assigned to ordinary generated individuals');
     seen.add(name);
   }
-  assert(seen.size>(tribe==='porakaneki'?900:1500),tribe+' name variety');
+  assert(seen.size>(tribe==='porakaneki'?450:1500),tribe+' name variety');
   if (tribe === 'omgurku') {
     assert.equal(endings.size,3);
     assert(clustered>500,'r + plosive clusters should be common');

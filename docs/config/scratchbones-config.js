@@ -1048,14 +1048,18 @@ window.SCRATCHBONES_CONFIG = {
               "kprk", "kpnk", "kphk", "kpmk", "pkrk", "pknk", "pkhk", "pkmk",
               "nktk", "rktk", "hktk", "mktk", "pkrp", "pkhp", "pkmp",
               "tkph", "tkpr", "tkpn", "tkpm", "hrkk", "nrkk", "mrkk", "hnkk",
-              "nkrk", "rknk", "hkrk", "mknk", "pktk", "kptk",
-              "pnknk", "prknk", "pnkrk", "prkrk", "pkrkk", "pknkk", "tkrkk", "pkrnk"
+              "nkrk", "rknk", "hkrk", "mknk", "krtk", "kntk", "khtk", "kmtk",
+              "krpk", "knpk", "khpk", "kmpk", "nprk", "hprk", "mprk", "rpnk",
+              "pknh", "pkrh", "pkmh", "nktr", "hktr", "mktr", "rktn", "rktm",
+              "pnknk", "prknk", "pnkrk", "prkrk", "pkrkk", "tkrkk", "pkrnk",
+              "pnktk", "prktk", "hnktk", "nrktk", "knprk", "krpnk", "tnkrk", "trknk"
             ],
-            "vowels": ["a", "a", "a", "a", "a", "o", "o", "i", "i", "e", "u"],
-            "finalVowels": ["i", "i", "i", "a", "a"],
-            "minimumA": 2,
+            "vowelMotifs": {
+              "4": ["aaaa", "aaai", "aaai", "aaoa", "aaoi", "aaoi", "oaai", "oaai", "oaaa", "aoai", "aoaa", "aaei", "oaei", "aoei", "aoii", "aaii", "oaii", "iaaa", "iaai"],
+              "5": ["aaaaa", "aaaai", "aaaai", "oaaii", "oaaii", "aoaei", "aoaei", "oaaei", "oaaai", "aaoai", "aaoei", "aaoii", "aoaai", "oaaoa", "aaoaa", "aoaaa", "aaaii", "oaaia"]
+            },
             "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
-            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi"],
+            "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi", "Pakunakika", "Pokanika", "Kapatoka"],
             "fallback": "Kaparaki"
           }
         },
@@ -1071,8 +1075,9 @@ window.SCRATCHBONES_CONFIG = {
             "codas": ["k", "k", "m", "n", "t", "t", "p"],
             "endingModes": ["closed", "closed", "closed", "closed", "closed", "closed", "open", "open", "open", "extended"],
             "suffixVowels": ["ai", "ei", "u"],
-            "suffixOnsets": ["k", "t", "n", "m", "sh", "p"],
+            "extendedEndings": ["ku", "ku", "tu", "tu", "kei", "tei", "nu", "mu", "pu", "kai", "tai"],
             "reservedNames": ["Unek-tai", "Unek", "Hrekemgi", "Omgurku"],
+            "excludedExamples": ["Rerditei", "Orshet"],
             "fallback": "Hrumek"
           }
         },
