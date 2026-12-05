@@ -90,7 +90,7 @@
     state.rapportDay = today;
     if (rapportFavor) {
       if (Array.isArray(state.memory)) state.memory.push({ type: 'rapport_rollover', day: today, amount: rapportFavor, sourceRapport: oldRapport });
-      window.__farmLog?.(`Rapport with ${npcId} became ${rapportFavor} permanent favor at midnight.`);
+      window.__farmLog?.(`Bonding with ${npcId} became ${rapportFavor} permanent favor at midnight.`);
     }
     if (romanceFavor) {
       if (Array.isArray(state.memory)) state.memory.push({ type: 'romance_rollover', day: today, amount: romanceFavor, sourceRomance: oldRomance });
