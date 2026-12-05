@@ -164,6 +164,11 @@
     const profile = currentReachProfile(deps, equipped.attackId, nowMs); // Cache only reach briefly; prepare() would spend Footing.
     state.reachPx = Math.max(0, Number(profile?.reachPx) || 0);
     if (!(state.reachPx > 0)) return state;
+    const lunge = Number(profile?.horizontalLungePx); // Final horizontal lunge after mastery, enchantments, mount state and pitch.
+    const cone = Number(profile?.horizontalRangePx); // Final horizontal cone length after range multipliers and pitch.
+    state.closeReachPx = Number.isFinite(lunge) && Number.isFinite(cone)
+      ? Math.max(0, lunge) + Math.max(0, cone) * 0.5 : state.reachPx; // Old geometry fixtures omit the component distances.
+    const closeReachSq = state.closeReachPx * state.closeReachPx; // Reuse the broadphase's squared target distance, no per-target square root.
     state.profile = profile; // Reused below by affliction glow, instead of rebuilding mastery effects for each sight.
     const cooldownRemaining = window.Combat.quickAttackData?.bonusEffectCooldownRemaining; // Shared per-enemy cooldown, cheap to read.
     const condKey = equipped.definition.condKey;
@@ -193,7 +198,7 @@
       if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
       const conditionReady = !!conditions[condKey];
       const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
-      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, cooldownRemainingS, ready: false }; // Per-target state shared by visual cues and debug.
+      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, ready: false }; // Per-target state shared by visual cues and debug.
       if (!firstInspected) firstInspected = evaluated;
       if (conditionReady && !firstConditionMatch) firstConditionMatch = evaluated;
       if (!conditionReady || cooldownRemainingS > 0) continue;
@@ -218,7 +223,7 @@
     }
     if (nearestConditionCheck) window.Combat.quickAttackData.lastConditionCheck = nearestConditionCheck;
     const focus = state.readyTargets[0] || firstConditionMatch || firstInspected;
-    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, cooldownRemainingS: focus.cooldownRemainingS });
+    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS });
     state.ready = state.readyTargets.length > 0;
     return state;
   }
@@ -304,6 +309,7 @@
       fresh: true,
       popStartedMs: null, // Set only by a confirmed Quick Attack bonus hit; cleared when pooled.
       baseSize: 1, // Last body-scaled size used by the stationary impact burst.
+      grayFace: false, // Cache the last main-face tint; colored glow layers stay unchanged.
       baseRotation: 0, // Last cue rotation retained when the burst starts.
     };
   }
@@ -487,6 +493,11 @@
     sight.sprite.position.copy(tempPosition);
     sight.sprite.scale.set(baseSize * scalePulse, baseSize * scalePulse, 1);
     const rotation = entry.conditionScale === 2 ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
+    const grayFace = entry.beyondCloseReach === true; // Ordinary and spinning cues share the same range warning.
+    if (sight.grayFace !== grayFace) {
+      sight.material.color.setHex(grayFace ? 0x888888 : 0xffffff); // Multiplicative tint darkens the light face but leaves its dark outline and separate glows intact.
+      sight.grayFace = grayFace;
+    }
     sight.material.rotation = rotation;
     sight.baseRotation = rotation;
     sight.material.opacity = 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(t * 11.5));
@@ -528,6 +539,7 @@
     }
     const afflictions = Object.entries(event.afflictionBonuses || {}).filter(([, amount]) => Number(amount) > 0).map(([id]) => id); // Use only afflictions carried by this confirmed hit.
     applyAfflictionGlow(sight, null, afflictions);
+    if (sight.grayFace) { sight.material.color.setHex(0xffffff); sight.grayFace = false; } // A confirmed hit flashes white even if its preceding range cue was gray.
     sight.popStartedMs = performance.now();
     animatePop(sight, sight.popStartedMs); // Flash immediately in the hit's render frame.
   }
@@ -629,6 +641,7 @@
       `Quick: ${state.equipped?.definition?.label || 'none'} (${state.equipped?.attackId || '-'})`,
       `Half-moon candidates: ${state.halfMoonCandidates}, cued: ${state.readyTargets.length}`,
       `Condition checks: ${state.checkedConditions}, avatar probes: ${state.visualProbes}`, 
+      `White-face reach: ${((state.closeReachPx || 0) / (Number(state.deps?.TILE) || 1)).toFixed(2)} tiles · gray: ${state.beyondCloseReach ? 'yes' : 'no'}`,
       `Max reach: ${(state.reachPx / (Number(state.deps?.TILE) || 1)).toFixed(2)} tiles (${state.reachPx.toFixed(1)} px)`,
       `Nearest: ${state.target?.def?.label || state.target?.name || (state.target ? 'hostile' : 'none')}`,
       `Bonus ready: ${state.ready ? 'YES' : 'no'}`,
