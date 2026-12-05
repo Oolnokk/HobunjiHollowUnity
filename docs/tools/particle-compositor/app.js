@@ -7,7 +7,7 @@
   const KEY='hobunji.particleCompositor.draft.v1',STEP=1/60; // Local draft and fixed preview simulation step.
   const assetBase=new URL('./',document.baseURI).href,history=[],future=[]; // Bounded undo/redo snapshots.
   let def,selected=0,solo=false,fireTemplate=null,preview=null,playing=true,visible=true,lastFrame=0,accumulator=0,raf=0,displayAt=0;
-  let renderer,scene,camera,controls,ground,grid,ambient,sun,source,target;
+  let renderer,scene,camera,controls,ground,grid,ambient,sun,hemi,source,target,lighting; // Scene-local gameplay color/tint parity.
   let liveMode=false;const liveAmounts=Object.fromEntries(window.StatusVfx.channels.map(id=>[id,0])); // Independent preview-only family totals; never exported into an authored draft.
   let liveOutlines=window.StatusVfx.normalizeOutlines(null),outlineEdited=false;const outlineControls=new Map(); // Preview values and exportable shared gameplay settings.
   const liveControls=new Map(); // Retained inputs and readouts, no rebuild while dragging sliders.
@@ -147,16 +147,22 @@
     const e=$('environment').value;
     const colors={grass:[0x334739,0x283a30,0x17252b],snow:[0xb2c4d3,0x7d98a9,0x51697f],stone:[0x5c5b62,0x444c59,0x202733],dark:[0x25232e,0x393146,0x090910]};
     const c=colors[e]||colors.grass;ground.material.color.setHex(c[0]);scene.background.setHex(c[2]);grid.visible=e!=='dark';
-    ambient.intensity=e==='dark'?.25:.9;sun.intensity=e==='dark'?.18:1.1;render();
+    // Same light update as game.js for lit limb/particle meshes; the sprite
+    // and ground albedo are unlit, so the shared weather tint supplies their lighting.
+    lighting.setEnvironment(e);
+    const {r,g,b,a}=lighting.debugSnapshot().tint,brightnessMul=1-a*.7;
+    ambient.intensity=.3+brightnessMul*.7;ambient.color.setRGB(r/255*.6+.4,g/255*.6+.4,b/255*.6+.4);
+    sun.intensity=brightnessMul*1.2;sun.color.setRGB(r/255*.5+.5,g/255*.5+.5,b/255*.4+.6);
+    render();updateReadout(true);
   }
   function initScene(){
-    renderer=new T.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputEncoding=T.sRGBEncoding;
+    renderer=new T.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));lighting=window.ParticlePreviewLighting.create(T,renderer);
     $('viewport').append(renderer.domElement);scene=new T.Scene();scene.background=new T.Color(0x17252b);
     camera=new T.PerspectiveCamera(42,1,.03,40);camera.position.set(2.8,2.1,3.8);
     controls=T.OrbitControls?new T.OrbitControls(camera,renderer.domElement):null;
     if(controls){controls.target.set(0,.4,0);controls.update();controls.addEventListener('change',render);}else camera.lookAt(0,.4,0);
-    ambient=new T.HemisphereLight(0xdce8ff,0x796c61,.9);sun=new T.DirectionalLight(0xffe8cf,1.1);sun.position.set(2,4,1);scene.add(ambient,sun);
-    ground=new T.Mesh(new T.PlaneGeometry(16,16),new T.MeshStandardMaterial({color:0x334739}));ground.rotation.x=-Math.PI/2;ground.position.y=-.015;scene.add(ground);
+    ambient=new T.AmbientLight(0xffeedd,.7);sun=new T.DirectionalLight(0xfff5e0,1.1);sun.position.set(8,16,-6);hemi=new T.HemisphereLight(0x88ccff,0x3a5a30,.5);scene.add(ambient,sun,hemi); // Same outdoor light colors and intensities as game.js.
+    ground=new T.Mesh(new T.PlaneGeometry(16,16),new T.MeshBasicMaterial({color:0x334739}));ground.rotation.x=-Math.PI/2;ground.position.y=-.015;scene.add(ground);
     grid=new T.GridHelper(12,24,0x60757b,0x3e5057);grid.position.y=-.007;scene.add(grid);
     source=new T.Group();target=new T.Group();scene.add(source,target);
     markers=new T.Group();markers.name='anatomical_anchor_overlay';scene.add(markers);markerScratch=new T.Vector3();markerGeometry=new T.SphereGeometry(.026,10,8);markerMaterial=new T.MeshBasicMaterial({color:0x76d4ff,depthTest:false,depthWrite:false});markerSelectedMaterial=new T.MeshBasicMaterial({color:0xffbf69,depthTest:false,depthWrite:false});
@@ -171,7 +177,7 @@
     if(window.IntersectionObserver)new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){lastFrame=0;if(playing)queue();else render();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0}).observe($('viewport'));
   }
   function updateMarkers(){if(!markers)return;markers.visible=$('showAnchors').checked&&!!npcReference;if(!markers.visible)return;const layer=def.layers[selected],active=new Set(liveMode?[]:(layer?.anchors?.length?layer.anchors:[layer?.anchor]));for(const id of anatomyIds){if(id==='surface')continue;let node=markerNodes.get(id);if(!node){node=new T.Mesh(markerGeometry,markerMaterial);node.userData.anchorId=id;node.renderOrder=1000;markerNodes.set(id,node);markers.add(node);}node.visible=!!npcReference.anatomy.resolve(id,markerScratch);if(node.visible){node.position.copy(markerScratch);node.material=active.has(id)?markerSelectedMaterial:markerMaterial;}}}
-  function render(){if(renderer&&visible){updateMarkers();if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}renderer.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
+  function render(){if(renderer&&visible){updateMarkers();if(reference){reference.quaternion.copy(camera.quaternion);if($('reference').value==='weapon'&&$('scenario').value==='swing')reference.rotateZ(Math.sin((preview?.time||0)*4)*1.1);}lighting.render(scene,camera);const failed=renderer.info.programs?.find(p=>p.diagnostics&&p.diagnostics.runnable===false);if(failed)error('WebGL shader failed: '+(failed.diagnostics.programLog||'see particle diagnostics'));}}
   function removeReference(){if(liveMode){preview?.dispose();preview=null;}surfaceGeneration++;surfaceRoot=null;surfaceSignature='';if(npcReference){window.ActorSurfaceEffects.clear(npcReference.root);npcReference.dispose();npcReference=null;}if(reference){reference.parent?.remove(reference);reference.geometry.dispose();reference.material.map?.dispose();reference.material.dispose();reference=null;}}
   async function populateNpcs(){const records=await window.ParticleNpcPreview.catalogue();const picker=$('npcPicker');if(picker.options.length>1)return records;picker.replaceChildren();for(const n of records){const option=el('option',n.name+' · '+n.appearance.speciesId);option.value=n.id;picker.append(option);}picker.value=records.find(n=>n.id==='garanki_gabu')?.id||records[0]?.id||'';picker.disabled=false;return records;}
   async function updateReference(){
@@ -300,7 +306,7 @@
     $('scrub').value=Math.min(max,t);$('time').textContent=liveMode?'Live · '+t.toFixed(2)+' s':t.toFixed(2)+' / '+max.toFixed(2)+' s';
     $('timeline').querySelectorAll('b').forEach(b=>b.style.left=Math.min(100,t/max*100)+'%');
     const d=A.debugSnapshot(),info=renderer?.info,status=liveMode?preview?.debugSnapshot?.():null;
-    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(liveMode?'\nRuntime families: '+(status?.channels.join(', ')||'none')+(status?.lastError?'\n'+status.lastError:''):'')+(d.lastError?'\n'+d.lastError:'');
+    $('diagnostics').textContent='Live / reserved: '+(preview?.liveCount||0)+' / '+(preview?.capacity||0)+' (legacy emitters reserve estimated counts)\nScene draw calls: '+(info?.render.calls||0)+' · triangles: '+(info?.render.triangles||0)+' · lighting passes: '+(lighting?.debugSnapshot().passes||0)+'\nShared geometry sources: ' +d.geometrySources+' · textures: '+d.textures+' · preview sprite budget: '+(preview?.spriteCapacity||0)+(npcReference?'\nRig: '+npcReference.record.name+' · '+npcReference.anatomy.available().length+' resolved anchors':referenceLoading?'\nLoading full NPC rig…':'')+(liveMode?'\nRuntime families: '+(status?.channels.join(', ')||'none')+(status?.lastError?'\n'+status.lastError:''):'')+(d.lastError?'\n'+d.lastError:'');
   }
   function advance(dt){if(!preview||preview.done)return;updateAnchors(preview.time+dt,dt);preview.update(dt,camera);}
   function scrub(t){
@@ -394,7 +400,7 @@
     if(source?.getContext&&paint?.getContext){const w=source.width,h=source.height,base=source.getContext('2d').getImageData(0,0,w,h).data,pixels=paint.getContext('2d').getImageData(0,0,w,h).data;let changed=0,alphaChanges=0;for(let i=0;i<base.length;i+=4){if(base[i+3]!==pixels[i+3])alphaChanges++;if(base[i+3]&&(base[i]!==pixels[i]||base[i+1]!==pixels[i+1]||base[i+2]!==pixels[i+2]))changed++;}result.push({region:'pants',changed,alphaChanges,gpu:!!mesh.userData.hobunjiPantsGpuBoundsSafe,frame:!!npcReference.anatomy.cutFrame(mesh)?.grid});}
     return result;
   }
-  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugCutCoverage,debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
+  try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugCutCoverage,debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),lighting:lighting?.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{
     fireTemplate=data?.particleEmitters?.find(e=>e.type==='fire'&&e.enabled!==false)||null;
     if(!fireTemplate){notice('Campfire source unavailable; other emitters still work.');return;}

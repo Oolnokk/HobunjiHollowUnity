@@ -17,6 +17,38 @@ const {chromium}=require('playwright');
     await page.addScriptTag({path:path.resolve('docs/js/combat/weapon-enchantment-vfx.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-anatomy.js')});
     await page.addScriptTag({path:path.resolve('docs/js/particle-compositor.js')});
+    // Use actual r128 framebuffer pixels: daytime matches authored linear colors,
+    // night darkens an unlit PNG and only unobstructed spectral marks pierce it.
+    await page.addScriptTag({path:path.resolve('docs/js/weather-fx.js')});
+    await page.addScriptTag({path:path.resolve('docs/tools/particle-compositor/preview-lighting.js')});
+    const lighting=await page.evaluate(()=>{
+      const T=THREE,renderer=new T.WebGLRenderer({antialias:false}),target=new T.WebGLRenderTarget(64,64);
+      renderer.setSize(64,64);renderer.setRenderTarget(target);renderer.outputEncoding=T.sRGBEncoding;
+      const preview=ParticlePreviewLighting.create(T,renderer),scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,10);
+      camera.position.z=3;scene.background=new T.Color(0);
+      const geometry=new T.PlaneGeometry(2,2),base=new T.MeshBasicMaterial({color:new T.Color().setRGB(.25,.5,.75)});
+      const body=new T.Mesh(geometry,base);scene.add(body);
+      const spectral=new T.MeshBasicMaterial({color:new T.Color().setRGB(.1,.85,.6),transparent:true,depthWrite:false,toneMapped:false});
+      const cover=new T.Mesh(new T.PlaneGeometry(1,2),new T.MeshBasicMaterial({color:0xffffff}));cover.position.set(.5,0,.2);scene.add(cover);
+      const before=window.ActorSurfaceEffects;
+      let expose=false;window.ActorSurfaceEffects={forEachSpectralMesh(fn){if(expose)fn(body,spectral);}};
+      const pixel=(x,y=32)=>{const out=new Uint8Array(4);renderer.readRenderTargetPixels(target,x,y,1,1,out);return Array.from(out.slice(0,3));};
+      try{
+        preview.setEnvironment('grass');preview.render(scene,camera);const day=pixel(16),dayInfo=preview.debugSnapshot();
+        preview.setEnvironment('dark');preview.render(scene,camera);const night=pixel(16),covered=pixel(48),nightInfo=preview.debugSnapshot();
+        expose=true;preview.render(scene,camera);const glow=pixel(16),blocked=pixel(48),glowInfo=preview.debugSnapshot();
+        body.visible=false;preview.render(scene,camera);const hidden=preview.debugSnapshot();
+        return {day,dayInfo,night,covered,nightInfo,glow,blocked,glowInfo,hidden};
+      }finally{window.ActorSurfaceEffects=before;preview.dispose();geometry.dispose();base.dispose();spectral.dispose();cover.geometry.dispose();cover.material.dispose();target.dispose();renderer.dispose();}
+    });
+    assert.ok(lighting.dayInfo.linearOutput&&lighting.dayInfo.toneMapping===0,JSON.stringify(lighting));
+    const nearRgb=(actual,expected,tolerance=3)=>actual.every((v,i)=>Math.abs(v-expected[i])<=tolerance);
+    assert.ok(nearRgb(lighting.day,[71,132,194]),JSON.stringify(lighting));
+    assert.ok(nearRgb(lighting.night,[20,39,75]),JSON.stringify(lighting));
+    assert.ok(nearRgb(lighting.glow,[26,217,153]),JSON.stringify(lighting));
+    assert.ok(nearRgb(lighting.blocked,lighting.covered)&&lighting.glowInfo.spectralCount===1&&lighting.glowInfo.passes===3&&lighting.hidden.spectralCount===0,JSON.stringify(lighting));
+    assert.equal(lighting.dayInfo.passes,2);assert.equal(lighting.nightInfo.passes,2);
+    console.log('Preview lighting color and depth-tested spectral pixels:',JSON.stringify(lighting));
     // Real Three.js transforms: hand calibration, parent rotation/scale, and GLB replacement.
     const handAnchors=await page.evaluate(()=>{
       const T=THREE,scene=new T.Scene(),actor=new T.Group(),rig=new T.Group(),socket=new T.Group(),calibration=new T.Group(),hand=new T.Group();
@@ -190,6 +222,10 @@ const {chromium}=require('playwright');
     // Cut-only real avatar bake: upper clothing and pants both receive injury marks.
     await editor.evaluate(()=>{for(const id of ['sharp','ohthic']){const slider=document.getElementById('live-'+id);slider.value=99;slider.dispatchEvent(new Event('input'));}});
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.surfaceRules.some(r=>r.name==='ohthic')&&!s.liveStatus.paintPending&&s.surface.baked>0;},null,{timeout:60000});
+    await editor.selectOption('#environment','dark');
+    await editor.waitForFunction(()=>{const l=window.ParticleCompositorEditor.debugSnapshot().lighting;return l?.linearOutput&&l.dark&&l.spectralCount>0&&l.passes===3;});
+    await editor.selectOption('#environment','grass');
+    await editor.waitForFunction(()=>{const l=window.ParticleCompositorEditor.debugSnapshot().lighting;return !l.dark&&l.spectralCount===0&&l.passes===2;});
     const coverage=await editor.evaluate(()=>window.ParticleCompositorEditor.debugCutCoverage());
     assert.ok(coverage.length&&coverage.some(c=>c.exposed>0&&c.changedExposed>0),JSON.stringify(coverage));
     assert.ok(coverage.some(c=>c.covered>0),JSON.stringify(coverage));
