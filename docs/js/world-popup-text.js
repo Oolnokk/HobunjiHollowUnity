@@ -772,7 +772,7 @@
       socialGainTimer = null;
       lastSocialGains = [];
       for (const [type, gain] of socialGains) {
-        const label = { favor: 'Favor', rapport: 'Rapport', romance: 'Romance', festivalFun: 'Festival Fun', livestockFavor: 'Livestock Favor' }[type]; // Player-facing labels distinguish the five progress types.
+        const label = { favor: 'Favor', rapport: 'Bonding', romance: 'Romance', festivalFun: 'Festival Fun', livestockFavor: 'Livestock Favor' }[type]; // Player-facing labels distinguish the five progress types.
         const value = Math.round(gain.amount * 100) / 100; // Preserve small continuous gains rather than rounding them to zero.
         const subject = gain.subjects.values().next().value || ''; // Display label is independent of the unique recipient id.
         const target = gain.subjects.size === 1 ? (type === 'livestockFavor' ? subject : state.deps?.getNpcName?.(subject) || subject) : gain.subjects.size > 1 ? `${gain.subjects.size} recipients` : ''; // Names a single target or summarizes a group.
