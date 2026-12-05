@@ -27,6 +27,7 @@
   const DOUBLE_SIDE = 2;
   const MESH_NAME = 'PantsGarmentMesh';
   const handles = new Set(); // Live garments, for diagnostics.
+  const statusHandles = new WeakMap(); // Resolve a painted garment's neutral grid without scanning live actors.
   const REST_RECHECK_FRAMES = 30; // A still garment re-checks its legs' rest stance this often (any leg motion checks at once).
   const LEG_SIDES = Object.freeze(['left', 'right']), LEG_JOINTS = Object.freeze(['hip', 'knee', 'ankle']), BONE_NAMES = Object.freeze(['thigh', 'calf']); // Shared per-frame loop lists (no per-frame array literals).
 
@@ -451,7 +452,7 @@
 
   function gpuSkinUsable(handle) {
     const mesh = handle.mesh;
-    return gpuSkinGlobal && handle.gpuSkinOption && !handle.showSplines && !!mesh && mesh.material === handle.material && mesh.userData?.hobunjiPantsLitNormals !== true;
+    return gpuSkinGlobal && handle.gpuSkinOption && !handle.showSplines && !!mesh && (mesh.material === handle.material || global.ActorSurfaceEffects?.isPaintedMaterial?.(mesh.material,handle.material)) && mesh.userData?.hobunjiPantsLitNormals !== true;
   }
 
   function writeBoneUniform(matrix, translation, transform) {
@@ -772,6 +773,7 @@
         // If the compositor has not loaded, its scene scan can adopt this mesh from the semantic tag later.
         if (!global.HeldObjectRenderOrder?.markWaterOccludedMesh?.(mesh)) mesh.userData.hobunjiWaterOccludedBySurface = true;
         handle.mesh = mesh;
+        statusHandles.set(mesh,handle);
       } else {
         handle.material?.dispose?.();
         handle.texture?.dispose?.();
@@ -1119,6 +1121,7 @@
       if (handle.disposed) return;
       handle.disposed = true;
       handles.delete(handle);
+      if(handle.mesh)statusHandles.delete(handle.mesh);
       handle.mesh?.parent?.remove?.(handle.mesh);
       handle.geometry?.dispose?.();
       handle.material?.dispose?.();
@@ -1359,7 +1362,28 @@
     return true;
   }
 
+  // Map the garment's UV grid into original portrait coordinates using the
+  // same neutral fit and belt spline that the actual pants renderer uses.
+  // Cached per rest revision, never sampled from moving leg vertices.
+  function statusCutFrame(mesh){
+    const h=statusHandles.get(mesh);if(!h||h.disposed)return null;
+    if(h.statusCutFrame?.version===h.baseVersion)return h.statusCutFrame;
+    const p=h.basePositions,m=h.maskMapping,grid=new Float32Array(p.length/3*2),n=h.segments+1;
+    for(let i=0,j=0;i<p.length;i+=3,j+=2){
+      const x=p[i]-m.ox,y=p[i+1]-m.oy;
+      grid[j]=m.inv[0]*x+m.inv[1]*y;grid[j+1]=m.inv[2]*x+m.inv[3]*y;
+    }
+    let x=0,y=0;const samples=h.splineSpec.belt.samples;
+    for(const s of samples){const i=s.i*2,a=(1-s.fx)*(1-s.fy),b=s.fx*(1-s.fy),c=(1-s.fx)*s.fy,d=s.fx*s.fy;
+      x+=grid[i]*a+grid[i+2]*b+grid[i+n*2]*c+grid[i+n*2+2]*d;
+      y+=grid[i+1]*a+grid[i+3]*b+grid[i+n*2+1]*c+grid[i+n*2+3]*d;
+    }
+    const count=Math.max(1,samples.length);
+    return h.statusCutFrame={version:h.baseVersion,segments:h.segments,grid,waistX:x/count,waistY:y/count};
+  }
+
   global.PantsGarmentRenderer = Object.freeze({
+    statusCutFrame,
     attach,
     attachToLegs,
     buildOverlayMask,

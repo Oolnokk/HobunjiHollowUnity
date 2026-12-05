@@ -69,6 +69,18 @@ S.paintStatusRule(outlined5,skin,W,H,{...rule,outline:5},null,null,exposedMask);
 const black=data=>{let n=0;for(let i=0;i<data.length;i+=4)if(data[i]===0&&data[i+1]===0&&data[i+2]===0)n++;return n;};
 assert.ok(black(outlined5)>black(outlined1)*2,'verdigris thickness must materially increase ink area');
 assert.ok(outlined5.slice(70*W*4,130*W*4).every(v=>v===255),'no fill or outline on clothing');
+// One diagonal slash passes through the actual neutral waist seam. The pants
+// UVs are deliberately narrower and offset from the portrait's original UVs.
+const bodyRule=S.normalize({priorityInk:true,bodySpaceCuts:true,fullPortraitCuts:true,outline:0,color:'#aa0000',opacity:1,strips:[{x:.5,y:.5,length:1,width:.015,angle:60}]});
+const upperFrame={key:'upper',waistX:.5,waistY:1,aspect:1,grid:null,segments:0};
+const lowerFrame={...upperFrame,key:'lower',segments:1,grid:Float32Array.from([.2,1,.8,1,.2,1.6,.8,1.6])};
+const bodyUpper=S.bodyCutMask(200,200,bodyRule,upperFrame,new Uint8Array(40000).fill(1));
+const bodyLower=S.bodyCutMask(120,120,bodyRule,lowerFrame,new Uint8Array(14400).fill(1));
+const meanRow=(mask,w,y)=>{let sum=0,n=0;for(let x=0;x<w;x++)if(mask[y*w+x]){sum+=x+.5;n++;}assert.ok(n,'slash must cross the seam');return sum/n/w;};
+assert.ok(Math.abs(meanRow(bodyUpper,200,199)-(.2+.6*meanRow(bodyLower,120,0)))<.02,'same line meets both fitted waist edges');
+const garmentPixels=new Uint8ClampedArray(120*120*4).fill(255);garmentPixels[3]=0;
+const garmentPaint=garmentPixels.slice();S.paintStatusRule(garmentPaint,garmentPixels,120,120,bodyRule,null,null,null,lowerFrame);
+assert.ok(garmentPaint.some((value,i)=>i%4!==3&&value!==garmentPixels[i]));assert.equal(garmentPaint[3],0);
  // Real portrait rigs use an array of front/back materials. Verify both maps and two simultaneous paints.
 (async()=>{
   let freed=0;const makeMap=()=>({image:{width:11,height:11,data:new Uint8ClampedArray(11*11*4).fill(255)},version:0,clone(){return {...this,dispose(){freed++;}};}});

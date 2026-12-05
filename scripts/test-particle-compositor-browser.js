@@ -184,17 +184,18 @@ const {chromium}=require('playwright');
     assert.ok(live.surface.spectralMeshes>0&&!live.error&&!live.liveStatus.lastError,JSON.stringify(live));
     assert.equal(await editor.locator('#effectId').inputValue(),draft);
     await editor.evaluate(()=>{const slider=document.getElementById('outline-sharp');slider.value=4;slider.dispatchEvent(new Event('input'));});
-    await editor.waitForFunction(()=>window.ParticleCompositorEditor.debugSnapshot().liveStatus?.surfaceRules.some(r=>r.name==='sharp'&&r.outline===4&&r.appearanceOnly&&r.fullPortraitCuts));
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor.debugSnapshot().liveStatus?.surfaceRules.some(r=>r.name==='sharp'&&r.outline===4&&!r.appearanceOnly&&r.bodySpaceCuts&&r.regions.includes('pants')));
     await editor.getByRole('button',{name:'Clear all buildup',exact:true}).click();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.channels.length===0&&s.liveStatus?.posture===0&&!s.liveStatus?.paintPending&&s.surface.spectralMeshes===0;},null,{timeout:20000});
-    // Cut-only real portrait bake: clothing pixels and the original line art cannot receive injury color or its outline.
+    // Cut-only real avatar bake: upper clothing and pants both receive injury marks.
     await editor.evaluate(()=>{for(const id of ['sharp','ohthic']){const slider=document.getElementById('live-'+id);slider.value=99;slider.dispatchEvent(new Event('input'));}});
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.surfaceRules.some(r=>r.name==='ohthic')&&!s.liveStatus.paintPending&&s.surface.baked>0;},null,{timeout:60000});
     const coverage=await editor.evaluate(()=>window.ParticleCompositorEditor.debugCutCoverage());
     assert.ok(coverage.length&&coverage.some(c=>c.exposed>0&&c.changedExposed>0),JSON.stringify(coverage));
     assert.ok(coverage.some(c=>c.covered>0),JSON.stringify(coverage));
-    assert.ok(coverage.every(c=>c.changedCovered===0),JSON.stringify(coverage));
-    console.log('Real portrait cuts preserve clothing pixels:',JSON.stringify(coverage));
+    assert.ok(coverage.some(c=>c.changedCovered>0),JSON.stringify(coverage));
+    const pantsCoverage=coverage.find(c=>c.region==='pants');assert.ok(pantsCoverage?.changed>0&&pantsCoverage.alphaChanges===0&&pantsCoverage.frame&&pantsCoverage.gpu,JSON.stringify(coverage));
+    console.log('Whole-body cuts paint clothing and GPU-skinned pants:',JSON.stringify(coverage));
     await editor.locator('#liveStatus').uncheck();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     assert.equal(await editor.locator('#effectId').inputValue(),draft);
     assert.equal(await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot().liveMode),false);

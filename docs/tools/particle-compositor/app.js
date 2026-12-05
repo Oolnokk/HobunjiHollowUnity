@@ -265,7 +265,7 @@
     if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}
   }
   function bindLive(){
-    const names={sharp:'Sharp · long cuts and blood droplets',blunt:'Blunt · irregular spine displacement',tothal:'Tothal · full frost overlay',hronal:'Hronal · full burn overlay',kanthic:'Kanthic · plasm',ohthic:'Ohthic · long spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
+    const names={sharp:'Sharp · whole-body cuts and blood droplets',blunt:'Blunt · irregular spine displacement',tothal:'Tothal · full frost overlay',hronal:'Hronal · full burn overlay',kanthic:'Kanthic · plasm',ohthic:'Ohthic · whole-body spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
     const host=$('liveStatusControls');
     for(const [group,ids] of [['Afflicted resource families',window.StatusVfx.channels.filter(id=>!id.startsWith('enhanced'))],['Enhanced resource families',window.StatusVfx.channels.filter(id=>id.startsWith('enhanced'))]]){
       const section=makeSection(host,group,true);
@@ -389,7 +389,10 @@
       let exposed=0,covered=0,changedExposed=0,changedCovered=0;
       for(let i=0;i<base.length;i+=4){if(!base[i+3])continue;const eligible=alpha[i+3]>=128,changed=base[i]!==paint[i]||base[i+1]!==paint[i+1]||base[i+2]!==paint[i+2];if(eligible){exposed++;if(changed)changedExposed++;}else{covered++;if(changed)changedCovered++;}}
       result.push({texture:originalTexture.name,exposed,covered,changedExposed,changedCovered});
-    }return result;
+    }
+    const pants=npcReference.legs?.pants,mesh=pants?.mesh,source=pants?.texture?.image,paint=mesh?.material?.map?.image;
+    if(source?.getContext&&paint?.getContext){const w=source.width,h=source.height,base=source.getContext('2d').getImageData(0,0,w,h).data,pixels=paint.getContext('2d').getImageData(0,0,w,h).data;let changed=0,alphaChanges=0;for(let i=0;i<base.length;i+=4){if(base[i+3]!==pixels[i+3])alphaChanges++;if(base[i+3]&&(base[i]!==pixels[i]||base[i+1]!==pixels[i+1]||base[i+2]!==pixels[i+2]))changed++;}result.push({region:'pants',changed,alphaChanges,gpu:!!mesh.userData.hobunjiPantsGpuBoundsSafe,frame:!!npcReference.anatomy.cutFrame(mesh)?.grid});}
+    return result;
   }
   try{initScene();bind();refresh();window.ParticleCompositorEditor=Object.freeze({debugCutCoverage,debugHandAnchors:()=>{if(!npcReference)return null;const out=new T.Vector3();return Object.fromEntries(['leftHand','rightHand'].map(id=>{const point=npcReference.anatomy.resolve(id,out),visual=npcReference.anatomy.surfaceNode(id),marker=markerNodes.get(id);return [id,{anchor:point?.toArray()||null,visual:visual?.getWorldPosition(new T.Vector3()).toArray()||null,marker:marker?.visible?marker.position.toArray():null}];}));},debugSnapshot:()=>({playing,liveMode,liveStatus:liveMode?preview?.debugSnapshot?.()||null:null,live:preview?.liveCount||0,time:preview?.time||0,magicPresets:A.magicPresets().length,recipe:liveMode?'live-gameplay-status':previewDef().id,npc:npcReference?.record.id||null,npcLoading:referenceLoading,anchors:npcReference?.anatomy.available()||[],statusCount:[...statusEntries.keys()].filter(id=>!id.endsWith('-burst')).length,instantCount:[...statusEntries.keys()].filter(id=>id.endsWith('-burst')).length,surface:window.ActorSurfaceEffects.debugSnapshot(),error:$('error').textContent})});}catch(e){error(e);}
   window.AuthoredFurniture?.load?.('campfire')?.then(data=>{

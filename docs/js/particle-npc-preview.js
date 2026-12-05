@@ -41,7 +41,7 @@
   "js/npc-wardrobe.js?v=20261119hwardrobeRefusal3",
   "config/pants-rigs.js?v=20261028a",
   "js/pants-rig-core.js?v=20261127localPoseAudit2",
-  "js/pants-garment-renderer.js?v=20261127localPoseAudit2",
+  "js/pants-garment-renderer.js?v=20261205waistCuts1",
   "js/perp-rotation.js?v=20261129perchedAudit1",
   "js/creature-texture-cache.js?v=20261105h5c6c35c",
   "js/creature-genetics.js?v=20261202rigCombatGrowth1",

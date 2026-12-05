@@ -104,13 +104,30 @@
       return providers.get(id);
     }
     function available(){return IDS.filter(id=>id==='surface'?!!canvas:!!resolve(id,temp));}
+    // The garment is owned by the existing legs handle. Its neutral grid,
+    // not its animated bounds or the visible face alpha, anchors cut placement.
+    function pantsMesh(){
+      const pants=options.legs?.pants||global.ProceduralLegAnimation?.handleForGroup?.(root)?.pants;
+      return pants?.mesh?.parent?pants.mesh:(avatar.children||[]).find(n=>n.userData?.hobunjiPantsGarment)||null;
+    }
+    function cutFrame(mesh){
+      const upper=options.handRoot||avatar,ud=upper.userData||{},height=Number(ud.portraitModelHeight)||1,width=Number(ud.portraitModelWidth)||height;
+      const pants=pantsMesh(),frame=pants&&global.PantsGarmentRenderer?.statusCutFrame?.(pants);
+      const posterior=Number(ud.neckRig?.spinePosteriorY??rig?.spinePosteriorY);
+      const waistY=Number.isFinite(frame?.waistY)?frame.waistY:Number.isFinite(posterior)?.5-posterior/height:.85;
+      const waistX=Number.isFinite(frame?.waistX)?frame.waistX:.5,aspect=width/height;
+      if(mesh===pants&&!frame)return null;
+      const lower=mesh===pants;
+      return {key:[waistX,waistY,aspect,lower?frame.version:'upper'].join('|'),waistX,waistY,aspect,grid:lower?frame.grid:null,segments:lower?frame.segments:0};
+    }
     function surfaceNode(id){
+      if(id==='pants')return pantsMesh();
       if(id==='portrait')return options.portraitMeshes?.length?{traverse:fn=>{for(const mesh of options.portraitMeshes)if(mesh?.parent)fn(mesh);}}:rig?.skinnedPlane||null; // Do not paint equipment, pants, or unrelated descendants of a hostile root.
       if(/Hand$/.test(id))return nodeFor(id);
       if(/Foot$/.test(id))return nodeFor(id);
       return null;
     }
-    return Object.freeze({root,avatar,resolve,provider,surface,available,surfaceNode});
+    return Object.freeze({root,avatar,resolve,provider,surface,available,surfaceNode,cutFrame});
   }
   global.ParticleAnatomy=Object.freeze({IDS,create});
 })(typeof window!=='undefined'?window:globalThis);
