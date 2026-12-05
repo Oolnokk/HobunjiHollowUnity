@@ -77,29 +77,29 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   const totals=V.derive(player.afflictions);assert.equal(totals.sharp,21);assert.equal(totals.blunt,50);assert.equal(totals.enhancedTothal,40);assert.equal(totals.ohthic,14);
   assert.equal(V.derive({poisonedHealth:12,infectedStamina:8}).sharp,20,'sharp mastery poison and infection share the cut pool');
   const low=V.surfaceRules(V.derive({bleedingHealth:7}),17)[0],high=V.surfaceRules(V.derive({bleedingHealth:21}),17)[0];
-  assert.equal(low.strips.length,1);assert.equal(high.strips.length,3);assert.deepEqual(low.strips[0],high.strips[0]);assert.ok(high.strips[0].angle!==high.strips[1].angle);
+  assert.equal(low.strips.length,1);assert.equal(high.strips.length,3);assert.deepEqual(low.strips[0],high.strips[0]);assert.ok(high.strips[0].angle!==high.strips[1].angle);assert.ok(high.fullPortraitCuts&&high.strips.every(s=>s.length>=.75));
   const planar=V.surfaceRules(V.derive({burningHealth:10,frostbittenStamina:70,soulweightedHealth:40,pactHealth:50,veilmarkedHealth:14}),17);
   assert.equal(planar.find(r=>r.name==='tothal').opacity,.7);assert.equal(planar.find(r=>r.name==='hronal').opacity,.1);
   assert.equal(planar.find(r=>r.name==='kanthic').mode,'plasm');assert.equal(planar.find(r=>r.name==='enhancedKanthic').regions.length,4);
   assert.ok(planar.find(r=>r.name==='ohthic').spectral);assert.equal(planar.find(r=>r.name==='ohthic').color,'#4fd9c6');
-  const priority=V.surfaceRules(V.derive({burningHealth:50,frostbittenStamina:50,soulweightedHealth:50,bleedingHealth:50,veilmarkedHealth:50,pactHealth:50}),17);assert.deepEqual(Array.from(priority,r=>r.name),['enhancedKanthic','hronal','tothal','kanthic','sharp','ohthic']);assert.equal(priority[0].outline,0);assert.ok(!priority[0].priorityInk);for(const r of priority.slice(1)){assert.equal(r.outline,1);assert.equal(r.priorityInk,true);}
-  const thick=V.surfaceRules(V.derive({bleedingHealth:20,veilmarkedHealth:20,burningHealth:20}),17,V.normalizeOutlines({sharp:4,ohthic:0,hronal:9}));assert.equal(thick.find(r=>r.name==='sharp').outline,4);assert.equal(thick.find(r=>r.name==='ohthic').outline,0);assert.equal(thick.find(r=>r.name==='hronal').outline,5);assert.ok(thick.filter(r=>r.name==='sharp'||r.name==='ohthic').every(r=>r.appearanceOnly));
+  const priority=V.surfaceRules(V.derive({burningHealth:50,frostbittenStamina:50,soulweightedHealth:50,bleedingHealth:50,veilmarkedHealth:50,pactHealth:50}),17);assert.deepEqual(Array.from(priority,r=>r.name),['enhancedKanthic','hronal','tothal','kanthic','sharp','ohthic']);assert.equal(priority[0].outline,0);assert.ok(!priority[0].priorityInk);for(const r of priority.slice(1)){assert.equal(r.outline,['hronal','tothal'].includes(r.name)?0:2);assert.equal(r.priorityInk,true);if(['hronal','tothal'].includes(r.name))assert.equal(r.coverage,1);}
+  const thick=V.surfaceRules(V.derive({bleedingHealth:20,veilmarkedHealth:20,burningHealth:20}),17,V.normalizeOutlines({sharp:4,ohthic:0,hronal:9}));assert.equal(thick.find(r=>r.name==='sharp').outline,4);assert.equal(thick.find(r=>r.name==='ohthic').outline,0);assert.equal(thick.find(r=>r.name==='hronal').outline,0);assert.ok(thick.filter(r=>r.name==='sharp'||r.name==='ohthic').every(r=>r.appearanceOnly));
   for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','dementedStamina','panickedStamina','hypedStamina'])V.changed({health:100},id,99);
   assert.equal(enabled,false,'animation-only and Fey conditions do not schedule VFX');
   assert.equal(V.debugSnapshot().actors,0);
   V.initialize(player);assert.ok(enabled);await advance();await advance();
-  assert.equal(plays,1,'one Tothal enhanced channel, no per-condition persistent emitters');assert.equal(applies,1);
+  assert.equal(plays,2,'one Tothal emitter and one aggregate sharp droplet emitter');assert.equal(applies,1);
   assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(root.userData.hobunjiSpine.kyphosis,.4);assert.ok(rig.bluntDisplacement.amount>0&&poseWrites>0);const initialPattern=rig.bluntDisplacement.pattern;
-  assert.equal(typeof lastOptions.getCamera,'function');assert.equal(lastOptions.statusIntensity(),.4);assert.equal(lastOptions.statusKind,'enhancedTothal');
+  assert.equal(typeof lastOptions.getCamera,'function');assert.equal(lastOptions.statusIntensity(),.21);assert.equal(lastOptions.statusKind,'sharp');const sharpOptions=lastOptions;const bleedLayer=V.enhancedRecipe('sharp',17).layers[0];assert.equal(bleedLayer.magicId,'fey-false-blood');assert.equal(bleedLayer.anchor,'abdomen');assert.equal(bleedLayer.gravity,2.5);assert.equal(bleedLayer.space,'released');
   // Spending an enhanced resource does not regenerate unchanged cut descriptors or paint.
   const firstRules=rules[0];
   V.changed(player,'bleedingHealth',13);await advance(300);
   assert.equal(applies,1);assert.equal(firstRules[0].strips.length,3);assert.equal(rig.bluntDisplacement.pattern,initialPattern);
   player.afflictions.currentStamina=20;V.changed(player,'currentStamina',20);await advance();
-  assert.equal(plays,1,'multiple enhanced resources reuse the same live emitter');assert.equal(lastOptions.statusIntensity(),.6);
+  assert.equal(plays,2,'multiple enhanced resources reuse the same live emitter');assert.equal(sharpOptions.statusIntensity(),.20);
   V.trigger(player,'infectedStamina');assert.equal(lastOptions,'status-infectedStamina-burst');
   root.parent=otherScene;poseLocked=true;await advance(6000);assert.equal(active[0].disposed,true);assert.ok(rig.bluntDisplacement,'an absolute pose blocks the restore');poseLocked=false;await advance();assert.equal(rig.bluntDisplacement,undefined,'a detached rig recovers once absolute ownership releases');assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(rig.neckReachY,.08);
-  root.parent=scene;await advance();assert.equal(plays,2,'player channels return after a long area transition');
+  root.parent=scene;await advance();assert.equal(plays,4,'player channels return after a long area transition');
   const npcRoot={parent:otherScene,getWorldPosition(){}},npc={health:100,root:npcRoot,afflictions:{veilmarkedHealth:14}};
   V.initialize(npc);for(let i=0;i<24;i++)await advance(250);
   assert.equal(V.debugSnapshot().actors,2,'a loaded actor keeps its condition while its scene is inactive');
@@ -122,12 +122,12 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   time+=300;preview.update(.125);for(let i=0;i<6;i++)await Promise.resolve();
   const firstPreview=preview.debugSnapshot();assert.equal(firstPreview.totals.sharp,21);assert.ok(firstPreview.posture>0);
   assert.equal(firstPreview.surfaceRules.find(r=>r.name==='sharp').cuts,3);assert.equal(firstPreview.surfaceRules.find(r=>r.name==='tothal').opacity,.7);
-  assert.ok(firstPreview.surfaceRules.find(r=>r.name==='ohthic').spectral);assert.equal(previewCreates,2);assert.equal(previewUpdates,2);
+  assert.ok(firstPreview.surfaceRules.find(r=>r.name==='ohthic').spectral);assert.equal(previewCreates,3);assert.equal(previewUpdates,3);assert.equal(previewOptions.get('sharp').statusIntensity(),.21);
   assert.equal(previewOptions.get('enhancedTothal').statusIntensity(),.4);assert.equal(previewOptions.get('enhancedOhthic').statusIntensity(),.8);
   assert.equal(previewOptions.get('enhancedTothal').sceneManaged,false);assert.equal(enabled,false,'preview never enables game scheduler');
   preview.setTotals({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:80,enhancedOhthic:20});
-  time+=300;preview.update(.125);assert.equal(previewCreates,2,'live intensity changes reuse emitters');assert.equal(previewOptions.get('enhancedTothal').statusIntensity(),.8);
-  preview.setTotals({});time+=300;preview.update(.125);assert.equal(preview.capacity,0);assert.equal(previewDisposals,2);
+  time+=300;preview.update(.125);assert.equal(previewCreates,3,'live intensity changes reuse emitters');assert.equal(previewOptions.get('enhancedTothal').statusIntensity(),.8);
+  preview.setTotals({});time+=300;preview.update(.125);assert.equal(preview.capacity,0);assert.equal(previewDisposals,3);
   preview.dispose();preview.dispose();assert.equal(rig.bluntDisplacement,undefined);assert.equal(preview.done,true);assert.equal(root.userData.hobunjiSpine.hunch,.25);assert.equal(rig.neckReachY,.08);
   assert.equal(V.debugSnapshot().actors,0);assert.equal(enabled,false);
   console.log('Shared editor status preview: rule parity, live intensity, lifecycle, no extra scheduler registration verified');

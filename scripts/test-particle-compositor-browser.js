@@ -171,20 +171,20 @@ const {chromium}=require('playwright');
     await editor.locator('#liveStatus').check();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     await editor.waitForFunction(()=>window.ParticleCompositorEditor?.debugSnapshot().liveStatus!==null);
     assert.equal(await editor.locator('#liveStatusControls input[id^="live-"][type=range]').count(),10);
-    assert.equal(await editor.locator('#liveStatusControls input[id^="outline-"][type=range]').count(),5);
+    assert.equal(await editor.locator('#liveStatusControls input[id^="outline-"][type=range]').count(),3);
     await editor.evaluate(()=>{
       for(const [id,value] of Object.entries({sharp:21,blunt:50,tothal:70,ohthic:14,enhancedTothal:40,enhancedOhthic:80})){
         const slider=document.getElementById('live-'+id);slider.value=value;slider.dispatchEvent(new Event('input'));
       }
     });
-    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot(),v=s.liveStatus;return v?.posture>.1&&v.channels.includes('enhancedOhthic')&&v.channels.includes('enhancedTothal')&&v.surfaceRules.some(r=>r.name==='sharp'&&r.cuts===3)&&!v.paintPending&&s.surface.baked>0&&s.live>0;},null,{timeout:60000});
+    await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot(),v=s.liveStatus;return v?.posture>.1&&v.channels.includes('sharp')&&v.channels.includes('enhancedOhthic')&&v.channels.includes('enhancedTothal')&&v.surfaceRules.some(r=>r.name==='sharp'&&r.cuts===3)&&!v.paintPending&&s.surface.baked>0&&s.live>0;},null,{timeout:60000});
     const live=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     assert.equal(live.liveStatus.surfaceRules.find(r=>r.name==='tothal').opacity,.7);
     assert.equal(live.liveStatus.surfaceRules.find(r=>r.name==='ohthic').spectral,true);
     assert.ok(live.surface.spectralMeshes>0&&!live.error&&!live.liveStatus.lastError,JSON.stringify(live));
     assert.equal(await editor.locator('#effectId').inputValue(),draft);
     await editor.evaluate(()=>{const slider=document.getElementById('outline-sharp');slider.value=4;slider.dispatchEvent(new Event('input'));});
-    await editor.waitForFunction(()=>window.ParticleCompositorEditor.debugSnapshot().liveStatus?.surfaceRules.some(r=>r.name==='sharp'&&r.outline===4&&r.appearanceOnly));
+    await editor.waitForFunction(()=>window.ParticleCompositorEditor.debugSnapshot().liveStatus?.surfaceRules.some(r=>r.name==='sharp'&&r.outline===4&&r.appearanceOnly&&r.fullPortraitCuts));
     await editor.getByRole('button',{name:'Clear all buildup',exact:true}).click();await editor.locator('#viewport').scrollIntoViewIfNeeded();
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor.debugSnapshot();return s.liveStatus?.channels.length===0&&s.liveStatus?.posture===0&&!s.liveStatus?.paintPending&&s.surface.spectralMeshes===0;},null,{timeout:20000});
     // Cut-only real portrait bake: clothing pixels and the original line art cannot receive injury color or its outline.

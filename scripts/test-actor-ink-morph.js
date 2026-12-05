@@ -9,6 +9,7 @@ const fakeDocument={baseURI:'https://example.invalid/',createElement(){
     clearRect(){c.data=new Uint8ClampedArray(c.width*c.height*4);}
   });return c;
 }};
+vm.runInNewContext(fs.readFileSync('docs/js/tool-metal-recolor.js','utf8'),{window,document:fakeDocument});
 vm.runInNewContext(fs.readFileSync('docs/js/actor-surface-effects.js','utf8'),{window,document:fakeDocument});
 const S=window.ActorSurfaceEffects;
 const source=Uint8Array.from([255,255,255,255,0,0,0,255,255,255,255,0,255,255,255,255]);
@@ -49,7 +50,26 @@ const exposure=new Uint8Array(45).fill(1);exposure[2*9+4]=0;exposure[2*9+5]=0;co
 const spectralPriority=S.bakeStatic(baseSkin,9,5,{priorityInk:true,outline:1,spectralOnly:true,color:'#4fd9c6',opacity:1},higher);
 assert.equal(spectralPriority[pixel(3,2)+3],0,'black outlines never glow in the spectral replay');
 assert.equal(spectralPriority[pixel(4,2)+3],255);
-// Real portrait rigs use an array of front/back materials. Verify both maps and two simultaneous paints.
+// Full overlays have no unpainted splotches or black borders; both compose in order.
+const overlaySkin=new Uint8ClampedArray(64*96*4).fill(255),overlayResult=new Uint8ClampedArray(overlaySkin);
+S.paintStatusRule(overlayResult,overlaySkin,64,96,{priorityInk:true,mode:'burn',opacity:.5,outline:5});
+assert.ok(overlayResult.every((v,i)=>i%4===3?v===255:v>0&&v<255));
+const burnt=overlayResult.slice();S.paintStatusRule(overlayResult,overlaySkin,64,96,{priorityInk:true,mode:'frost',opacity:.7,outline:5});
+assert.ok(overlayResult.some((v,i)=>v!==burnt[i]));
+// A vertical full-portrait cut crosses the entire sprite and remains in place when clothing occludes its middle.
+const W=100,H=200,skin=new Uint8ClampedArray(W*H*4).fill(255),exposedMask=new Uint8Array(W*H).fill(1);
+for(let y=70;y<130;y++)exposedMask.fill(0,y*W,(y+1)*W);
+const rule={priorityInk:true,fullPortraitCuts:true,appearanceOnly:true,outline:0,opacity:1,color:'#aa0000',strips:[{x:.5,y:.5,length:1,width:.02,angle:90}]};
+const cut=new Uint8ClampedArray(skin);S.paintStatusRule(cut,skin,W,H,rule,null,null,exposedMask);
+const redAt=(data,y)=>Array.from({length:W},(_,x)=>data[(y*W+x)*4+1]===0&&data[(y*W+x)*4]===170).filter(Boolean).length;
+assert.ok(redAt(cut,2)>0&&redAt(cut,197)>0);assert.equal(redAt(cut,100),0);
+const outlined1=new Uint8ClampedArray(skin),outlined5=new Uint8ClampedArray(skin);
+S.paintStatusRule(outlined1,skin,W,H,{...rule,outline:1},null,null,exposedMask);
+S.paintStatusRule(outlined5,skin,W,H,{...rule,outline:5},null,null,exposedMask);
+const black=data=>{let n=0;for(let i=0;i<data.length;i+=4)if(data[i]===0&&data[i+1]===0&&data[i+2]===0)n++;return n;};
+assert.ok(black(outlined5)>black(outlined1)*2,'verdigris thickness must materially increase ink area');
+assert.ok(outlined5.slice(70*W*4,130*W*4).every(v=>v===255),'no fill or outline on clothing');
+ // Real portrait rigs use an array of front/back materials. Verify both maps and two simultaneous paints.
 (async()=>{
   let freed=0;const makeMap=()=>({image:{width:11,height:11,data:new Uint8ClampedArray(11*11*4).fill(255)},version:0,clone(){return {...this,dispose(){freed++;}};}});
   const makeMaterial=map=>({map,clone(){return {...this,dispose(){}};}});

@@ -66,7 +66,7 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,appearanceOnly:r.appearanceOnly===true,priorityInk:r.priorityInk===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,fullPortraitCuts:r.fullPortraitCuts===true,appearanceOnly:r.appearanceOnly===true,priorityInk:r.priorityInk===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
 function maskDefaults(eligible,w,h,r,onStrip){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
@@ -103,51 +103,64 @@ function maskDefaults(eligible,w,h,r,onStrip){
     if(onStrip){onStrip(b,x0,y0,x1,y1);for(let y=y0;y<=y1;y++)b.fill(0,y*w+x0,y*w+x1+1);}
   }return b;
 }
-// Status-only priority painter. All masks reference the original opaque skin;
-// authored black line art is immutable, but black edges of lower-ranked injuries
-// may be covered by a later injury. Higher fills never inherit a lower border.
-function paintStatusRule(result,source,w,h,raw,maskInput,overlay,appearanceMask=null){
-  const r=normalize(raw),n=w*h,originalInk=ruinInkMask(source,w,h),eligible=new Uint8Array(n);
-  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&!originalInk[p]&&(!r.appearanceOnly||appearanceMask?.[p])?1:0; // Fail closed on composite portraits lacking appearance provenance.
-  const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color);
-  const radius=r.outline?Math.max(1,Math.round(r.outline*Math.min(w,h)/200)):0; // Thin black line, scaled with raster size rather than huge verdigris borders.
-  const coarse=r.mode==='frost'||r.mode==='burn'?coarseRuinTexture(w,h,r.seed):null;
-  if(r.mode==='plasm'&&!overlay)throw Error('Oil texture unavailable');
-  function paint(mask,x0,y0,x1,y1){
-    // Outline first, then the higher-priority shape's fill. Bounded per-strip
-    // work avoids a full texture scan or distance-transform allocation per cut.
-    if(radius&&!r.spectralOnly)for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-      const at=y*w+x;if(!mask[at])continue;
-      if(x>0&&x<w-1&&y>0&&y<h-1&&mask[at-1]&&mask[at+1]&&mask[at-w]&&mask[at+w]&&mask[at-w-1]&&mask[at-w+1]&&mask[at+w-1]&&mask[at+w+1])continue; // Only boundary texels need dilation.
-      for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
-        if(dx*dx+dy*dy>radius*radius)continue;
-        const nx=x+dx,ny=y+dy;if(nx<0||nx>=w||ny<0||ny>=h)continue;
-        const p=ny*w+nx;if(!eligible[p]||mask[p])continue;const i=p*4;result[i]=result[i+1]=result[i+2]=0;
-      }
-    }
-    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-      const p=y*w+x,i=p*4;if(!eligible[p]||!mask[p])continue;
-      if(r.spectralOnly){for(let c=0;c<3;c++)result[i+c]=fill[c];result[i+3]=source[i+3]*r.opacity;continue;}
-      if(r.mode==='frost'){
-        const a=(.29+.26*coarse(x,y))*r.opacity;
-        result[i]=source[i]*(1-a)+183*a;result[i+1]=source[i+1]*(1-a)+224*a;result[i+2]=source[i+2]*(1-a)+249*a;
-      }else if(r.mode==='burn'){
-        const gray=(source[i]*.25+source[i+1]*.6+source[i+2]*.15)*(.22+coarse(x,y)*.14),a=.7*r.opacity;
-        result[i]=source[i]*(1-a)+Math.min(source[i],gray)*a;result[i+1]=source[i+1]*(1-a)+Math.min(source[i+1],gray*.85)*a;result[i+2]=source[i+2]*(1-a)+Math.min(source[i+2],gray*.75)*a;
-      }else if(r.mode==='plasm'){
-        const a=overlay[i+3]/255*.85*r.opacity;
-        for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+overlay[i+c]*.55*a;
-      }else{
-        const a=r.opacity*(overlay?overlay[i+3]/255:1);
-        for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+(overlay?overlay[i+c]:fill[c])*r.brightness*a;
+// Long, shared portrait-space slashes. The line field is independent of clothes
+// and alpha gaps; clipping happens after rasterization, not by relocating cuts.
+function fullPortraitCutMask(w,h,r){
+  const mask=new Uint8Array(w*h),span=Math.min(w,h),diagonal=Math.hypot(w,h);
+  for(const [j,s] of r.strips.entries()){
+    const cx=s.x*(w-1),cy=s.y*(h-1),rad=s.angle*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad);
+    const half=diagonal*s.length*.5,width=Math.max(.85,span*s.width),pad=width*1.7;
+    const cell=Math.max(3,span*.035); // Smooth width changes, not fine pencil noise.
+    const minX=Math.max(0,Math.floor(cx-Math.abs(dx)*half-pad)),maxX=Math.min(w-1,Math.ceil(cx+Math.abs(dx)*half+pad));
+    const minY=Math.max(0,Math.floor(cy-Math.abs(dy)*half-pad)),maxY=Math.min(h-1,Math.ceil(cy+Math.abs(dy)*half+pad));
+    for(let y=minY;y<=maxY;y++){
+      // Narrow the scan to the rotated strip's row intersection.
+      const mid=Math.abs(dy)>1e-6?cx+(y-cy)*dx/dy:cx,reach=Math.abs(dy)>1e-6?pad/Math.abs(dy):w;
+      const left=Math.max(minX,Math.floor(mid-reach)),right=Math.min(maxX,Math.ceil(mid+reach));
+      for(let x=left;x<=right;x++){
+        const u=(x-cx)*dx+(y-cy)*dy,v=-(x-cx)*dy+(y-cy)*dx;if(Math.abs(u)>half)continue;
+        const q=u/cell,k=Math.floor(q);let t=q-k;t=t*t*(3-2*t);
+        const n=noise(k,j,r.seed)*(1-t)+noise(k+1,j,r.seed)*t;
+        const taper=Math.min(1,Math.max(.12,(1-Math.abs(u)/half)*5));
+        if(Math.abs(v-(n-.5)*width*.7)<=width*(.65+.65*n)*taper)mask[y*w+x]=1;
       }
     }
   }
-  if(r.randomCuts&&!maskInput){maskDefaults(eligible,w,h,r,paint);return result;}
-  const mask=maskInput?new Uint8Array(maskInput):(r.mode==='reveal'?maskDefaults(eligible,w,h,r):global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:false})); // Separated negative splotches keep their own outlines even within one family.
+  return mask;
+}
+// Compose each negative family as one inked shape, using the same actual
+// verdigris boundary/distance transform as weapons. Authored ink is immutable.
+function paintStatusRule(result,source,w,h,raw,maskInput,overlay,appearanceMask=null){
+  const r=normalize(raw),n=w*h,originalInk=ruinInkMask(source,w,h),eligible=new Uint8Array(n);
+  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&(!r.appearanceOnly||appearanceMask?.[p])?1:0;
+  const fullOverlay=r.mode==='frost'||r.mode==='burn'; // Full planar sheen/charcoal, no discrete blotches or black borders.
+  const coarse=fullOverlay?coarseRuinTexture(w,h,r.seed):null;
+  if(r.mode==='plasm'&&!overlay)throw Error('Oil texture unavailable');
+  const mask=fullOverlay?eligible:maskInput?new Uint8Array(maskInput):r.fullPortraitCuts?fullPortraitCutMask(w,h,r):r.mode==='reveal'?maskDefaults(eligible,w,h,r):global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:true});
   if(mask.length!==n)throw Error('Mask must share skin pixel coordinates');
   for(let p=0;p<n;p++)if(!eligible[p])mask[p]=0;
-  paint(mask,0,0,w-1,h-1);return result;
+  const outline=!fullOverlay&&!r.spectralOnly&&r.outline?global.ToolMetalRecolor.buildOxidationOutlineMask(mask,eligible,w,h,r.outline):null; // One optimized transform per family, never one per slash.
+  const fill=[1,3,5].map(i=>parseInt(r.color.slice(i,i+2),16));
+  for(let p=0;p<n;p++){
+    if(!eligible[p]||originalInk[p])continue;const i=p*4;
+    if(outline?.[p]&&!mask[p]){result[i]=result[i+1]=result[i+2]=0;continue;}
+    if(!mask[p])continue;
+    if(r.spectralOnly){for(let c=0;c<3;c++)result[i+c]=fill[c];result[i+3]=source[i+3]*r.opacity;continue;}
+    if(r.mode==='frost'){
+      const a=(.29+.26*coarse(p%w,Math.floor(p/w)))*r.opacity;
+      result[i]=result[i]*(1-a)+183*a;result[i+1]=result[i+1]*(1-a)+224*a;result[i+2]=result[i+2]*(1-a)+249*a;
+    }else if(r.mode==='burn'){
+      const gray=(result[i]*.25+result[i+1]*.6+result[i+2]*.15)*(.22+coarse(p%w,Math.floor(p/w))*.14),a=.7*r.opacity;
+      result[i]=result[i]*(1-a)+Math.min(result[i],gray)*a;result[i+1]=result[i+1]*(1-a)+Math.min(result[i+1],gray*.85)*a;result[i+2]=result[i+2]*(1-a)+Math.min(result[i+2],gray*.75)*a;
+    }else if(r.mode==='plasm'){
+      const a=overlay[i+3]/255*.85*r.opacity;
+      for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+overlay[i+c]*.55*a;
+    }else{
+      const a=r.opacity*(overlay?overlay[i+3]/255:1);
+      for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+(overlay?overlay[i+c]:fill[c])*r.brightness*a;
+    }
+  }
+  return result;
 }
 // Bake a single final skin image, retaining original ink and transparency.
 function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){

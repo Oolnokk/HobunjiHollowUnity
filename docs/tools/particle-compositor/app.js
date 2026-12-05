@@ -265,7 +265,7 @@
     if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}
   }
   function bindLive(){
-    const names={sharp:'Sharp · cuts',blunt:'Blunt · irregular spine displacement',tothal:'Tothal · frost',hronal:'Hronal · burns',kanthic:'Kanthic · plasm',ohthic:'Ohthic · spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
+    const names={sharp:'Sharp · long cuts and blood droplets',blunt:'Blunt · irregular spine displacement',tothal:'Tothal · full frost overlay',hronal:'Hronal · full burn overlay',kanthic:'Kanthic · plasm',ohthic:'Ohthic · long spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
     const host=$('liveStatusControls');
     for(const [group,ids] of [['Afflicted resource families',window.StatusVfx.channels.filter(id=>!id.startsWith('enhanced'))],['Enhanced resource families',window.StatusVfx.channels.filter(id=>id.startsWith('enhanced'))]]){
       const section=makeSection(host,group,true);
@@ -276,7 +276,7 @@
     }
     const outlineSection=makeSection(host,'Negative surface outline thickness',true);
     for(const id of window.StatusVfx.negativeSurfaces){const label=el('label',undefined,'wide'),caption=el('span',names[id]+' · '+liveOutlines[id]),input=el('input');input.id='outline-'+id;input.type='range';input.min=0;input.max=5;input.step=1;input.value=liveOutlines[id];input.setAttribute('aria-label',names[id]+' outline thickness');input.oninput=()=>{outlineEdited=true;liveOutlines[id]=Number(input.value);caption.textContent=names[id]+' · '+input.value;preview?.setOutlines?.(liveOutlines);if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}};label.append(caption,input);outlineSection.append(label);outlineControls.set(id,{input,caption});}
-    outlineSection.append(el('small','0 disables outlines; 1–5 use portrait-relative pixels. Export the settings to replace config/particle-effects/status-visuals.json in the game repository.','wide'));
+    outlineSection.append(el('small','0 disables outlines; 1–5 use the same heavy ink scale as verdigris. Frost and burns have no borders. Export the settings to replace config/particle-effects/status-visuals.json in the game repository.','wide'));
     outlineSection.append(button('Export gameplay outline settings',()=>{const blob=new Blob([JSON.stringify({version:1,outlines:liveOutlines},null,2)+'\n'],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='status-visuals.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Exported status-visuals.json');}));
     window.StatusVfx.loadOutlines().then(values=>{if(outlineEdited)return;liveOutlines=values;for(const [id,{input,caption}] of outlineControls){input.value=values[id];caption.textContent=names[id]+' · '+values[id];}preview?.setOutlines?.(values);});
     host.append(button('Clear all buildup',()=>{for(const [id,{input,caption}] of liveControls){liveAmounts[id]=0;input.value=0;caption.textContent=names[id]+' · 0 pts';}syncLiveAmounts();}));
