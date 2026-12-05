@@ -98,6 +98,7 @@ const current = read('docs/js/town-mine.js');
   assert.deepEqual(seeds, ['forced-cramped_layout', 'forced-cramped_retry_1_layout'], 'bad geometry is retried once with a replayable seed');
   assert.equal(recovered.mineGenerationAttempt, 2);
   assert.equal(recovered.mineGenerationSeed, 'forced-cramped_retry_1');
+  assert.equal(recovered.mineGenerationRequestedSeed, 'forced-cramped');
   assert.equal(recovered.mineGenerationIssues.length, 0);
   assert.equal(recovered.mineEnemySpawns.length, recovered.mineEncounterMix.humanoids);
   assert(recovered.mineEnemySpawns.length >= 1);
@@ -105,5 +106,33 @@ const current = read('docs/js/town-mine.js');
   assert.equal(relocated.length, 1, 'discarded candidate cannot relocate the camp');
   assert(relocated[0].safe.length > 8, 'only the accepted floor relocates the camp');
   assert(warnings[0].includes('forced-cramped') && warnings[0].includes('humanoids 0/'), 'rejected seed and deficiency are recorded');
+  assert(warnings.some(line => line.includes('recovered forced-cramped')), 'successful recovery is logged');
+  assert(recovery.bgmTracksForArea(mapId).length > 0, 'music follows accepted ghoul layout');
+
+  // All three attempts fail: the second has usable ghouls but no flock or nest.
+  // A simple issue-count comparison used to retain the first (no ghouls) instead.
+  const exhaustedSeeds = [], exhaustedLogs = [], exhaustedRelocations = [];
+  const exhausted = loadMine(current, roomy, [12, 12], rngValues, {
+    generate(seed) {
+      exhaustedSeeds.push(seed);
+      if (exhaustedSeeds.length === 2) return null;
+      return { cols: 40, rows: 40, floor: [[2, 10], [3, 10]], exitTiles: [[2, 10]], exitCol: 2, exitRow: 10, mesh: {} };
+    },
+    window: {
+      MineSkeeriFlock: { plan({ floor, count }) {
+        return floor.length === 2 ? { target: count, birds: [{ col: 3, row: 10, region: 0 }], nest: { col: 3, row: 10 } }
+          : { target: count, birds: [], nest: null };
+      } },
+      WildernessCampfire: { relocateForGeneratedMineFloor: (_id, safe) => exhaustedRelocations.push(safe.length) },
+      __farmLog: message => exhaustedLogs.push(message),
+    },
+  });
+  const lastResort = await exhausted.synthesizeFloorMapData(mapId, { seed: 'all-invalid' });
+  assert.deepEqual(exhaustedSeeds, ['all-invalid_layout', 'all-invalid_retry_1_layout', 'all-invalid_retry_2_layout'], 'retries are strictly bounded');
+  assert.equal(lastResort.mineGenerationAttempt, 2, 'usable humanoid floor wins over an encounter with no humanoids');
+  assert(lastResort.mineEnemySpawns.length > 0 && lastResort.mineGenerationIssues.length > 0, 'degraded fallback remains explicitly reported');
+  assert(exhausted.bgmTracksForArea(mapId).length > 0, 'rejected final candidate cannot change accepted music');
+  assert.equal(exhaustedRelocations.length, 1, 'only selected fallback commits camp placement');
+  assert(exhaustedLogs.some(line => line.includes('exhausted 3 attempts') && line.includes('all-invalid_retry_1')), 'exhaustion identifies the selected seed');
   console.log('town mine cramped enemy tiles: ok');
 })().catch(error => { console.error(error); process.exit(1); });
