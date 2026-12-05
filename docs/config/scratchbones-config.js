@@ -1045,7 +1045,7 @@ window.SCRATCHBONES_CONFIG = {
           "tribalRules": {
             "style": "rhythmicSyllables",
             "onsetMotifs": [
-              "kprk", "kpnk", "kphk", "kpmk", "pkrk", "pknk", "pkhk", "pkmk",
+              "kprk", "kpnk", "kphk", "kpmk", "pkrk", "pknk", "pkhk", "pkmk", "pkph", "pkpn",
               "nktk", "rktk", "hktk", "mktk", "pkrp", "pkhp", "pkmp",
               "tkph", "tkpr", "tkpn", "tkpm", "hrkk", "nrkk", "mrkk", "hnkk",
               "nkrk", "rknk", "hkrk", "mknk", "krtk", "kntk", "khtk", "kmtk",
@@ -1057,6 +1057,16 @@ window.SCRATCHBONES_CONFIG = {
             "vowelMotifs": {
               "4": ["aaaa", "aaai", "aaai", "aaoa", "aaoi", "aaoi", "oaai", "oaai", "oaaa", "aoai", "aoaa", "aaei", "oaei", "aoei", "aoii", "aaii", "oaii", "iaaa", "iaai"],
               "5": ["aaaaa", "aaaai", "aaaai", "oaaii", "oaaii", "aoaei", "aoaei", "oaaei", "oaaai", "aaoai", "aaoei", "aaoii", "aoaai", "oaaoa", "aaoaa", "aoaaa", "aaaii", "oaaia"]
+            },
+            "cadence": {
+              "preferredStressedOnsets": "nrhmp",
+              "preferredUnstressedFinalOnsets": "kht",
+              "preferredStressedVowels": "aoe",
+              "otherStressedOnsetWeight": 0.5,
+              "otherFinalOnsetWeight": 0.65,
+              "otherStressedVowelWeight": 0.55,
+              "reopeningWeight": 0.65,
+              "threePlosiveWeight": 0.4
             },
             "reservedNames": ["Nakaraka", "Pakapohi", "Porakaneki"],
             "excludedExamples": ["Napakopa", "Koranoki", "Rokapaki", "Pakanopi", "Katarakani", "Koparako", "Tapakanopi", "Pakunakika", "Pokanika", "Kapatoka"],

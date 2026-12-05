@@ -488,6 +488,18 @@
     return 'Garlun'; // Fixed RNG may repeat the given name; a distinct fallback keeps a valid family name.
   }
 
+  // Score the intended penultimate stress and final release, not individual banned sounds.
+  function porakanekiCadenceWeight(motif, vowels, cadence) {
+    const stress = motif.length - 2; // Primary accent is on the penultimate syllable.
+    let weight = 1; // Relative acceptance probability for this complete consonant/vowel pair.
+    if (!cadence.preferredStressedOnsets.includes(motif[stress])) weight *= cadence.otherStressedOnsetWeight;
+    if (!cadence.preferredUnstressedFinalOnsets.includes(motif[stress + 1])) weight *= cadence.otherFinalOnsetWeight;
+    if (!cadence.preferredStressedVowels.includes(vowels[stress])) weight *= cadence.otherStressedVowelWeight;
+    if (vowels[stress] === 'i' && vowels[stress + 1] === 'a') weight *= cadence.reopeningWeight;
+    if (/[kpt]{3}/.test(motif)) weight *= cadence.threePlosiveWeight;
+    return weight;
+  }
+
   // The chiefs supply the personal-name patterns; clan names only inform phonology.
   // These cultures have no established gender or hereditary surname rules.
   function buildTribalGivenName(rng, culture) {
@@ -496,8 +508,8 @@
       let name = ''; // Candidate assembled from the selected culture's phonotactics.
       if (rules.style === 'rhythmicSyllables') {
         const motif = pickFromRng(rng, rules.onsetMotifs); // Whole plosive/sonorant rhythm, not independent consonant rolls.
-        if (/[kpt]{3}/.test(motif)) continue; // Avoid uninterrupted runs of three stop closures; medial P itself is not forbidden.
         const vowels = pickFromRng(rng, rules.vowelMotifs[motif.length]); // Whole-word vowel cadence, rather than unrelated vowel rolls.
+        if (rules.cadence && rng() >= porakanekiCadenceWeight(motif, vowels, rules.cadence)) continue; // Favor, rather than forbid, sound combinations.
         for (let i = 0; i < motif.length; i++) name += motif[i] + vowels[i];
       } else {
         const first = pickFromRng(rng, rules.firstOnsets); // Initial onset, checked against the medial cluster.

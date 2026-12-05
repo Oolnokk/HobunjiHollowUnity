@@ -20,6 +20,9 @@ for (const tribe of ['porakaneki','omgurku']) {
   let clustered = 0; // Counts Omgurku medial r + plosive clusters.
   let shNames = 0; // Confirms sh is used in real generated names.
   let ikaNames = 0; // Ensure the unproven ika hypothesis does not become a blanket ban.
+  let preferredStress = 0; // Count names whose penultimate onset supports the preferred accent.
+  let preferredVowel = 0; // Count names whose penultimate vowel supports the preferred accent.
+  let threePlosives = 0; // Check that Pakapohi-like rhythms remain possible.
   for (let i=0;i<2500;i++) {
     const seed = tribe+':'+i; // Independent reproducible name seed.
     const name = api.generateTribalNameFromSeed(seed,tribe); // Same identity across rig rebuilds.
@@ -34,7 +37,9 @@ for (const tribe of ['porakaneki','omgurku']) {
       assert(rules.vowelMotifs[consonants.length].includes(vowels));
       assert((name.match(/[kpt]/gi)||[]).length >= 2);
       assert(/[nrhm]/i.test(name),'Plosives require at least one softer consonant');
-      assert.doesNotMatch(consonants,/[kpt]{3}/); // Do not treat either medial P or ika as intrinsically invalid.
+      if (rules.cadence.preferredStressedOnsets.includes(consonants.at(-2))) preferredStress++;
+      if (rules.cadence.preferredStressedVowels.includes(vowels.at(-2))) preferredVowel++;
+      if (/[kpt]{3}/.test(consonants)) threePlosives++;
       if (/ika$/i.test(name)) ikaNames++;
       assert(!rules.excludedExamples.includes(name));
     } else {
@@ -52,7 +57,12 @@ for (const tribe of ['porakaneki','omgurku']) {
     seen.add(name);
   }
   assert(seen.size>(tribe==='porakaneki'?450:1500),tribe+' name variety');
-  if (tribe === 'porakaneki') assert(ikaNames>0,'Do not blanket-ban an unconfirmed sound combination');
+  if (tribe === 'porakaneki') {
+    assert(ikaNames>0,'Do not blanket-ban an unconfirmed sound combination');
+    assert(threePlosives>0,'Pakapohi-like sequences must remain possible');
+    assert(preferredStress>1500,'Favor the confirmed penultimate consonant cadence');
+    assert(preferredVowel>1600,'Favor the hypothesized stressed vowel cadence');
+  }
   if (tribe === 'omgurku') {
     assert.equal(endings.size,3);
     assert(clustered>500,'r + plosive clusters should be common');
