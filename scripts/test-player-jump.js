@@ -146,7 +146,7 @@ function harness({ rock = null, furniture = null, wall = null, pit = null, start
   const furnitureNode = furniture && {
     name: furniture.name || 'test_furniture',
     userData: { projectileCoverHeightTiles: furniture.top, projectileCoverRadiusTiles: furniture.radius,
-      townBridgeCrossing: furniture.bridge === true }, // Mimics the placed bridge's opt-in exact collision metadata.
+      townBridgeCrossing: furniture.bridge === true, townFestivalDeckId: furniture.festivalDeckId }, // Mimics placed decks' exact support metadata.
     position: { x: furniture.x, y: 0, z: furniture.z },
     scale: { x: 1, y: 1, z: 1 }, visible: true, children: [],
   };
@@ -832,4 +832,42 @@ console.log('player-jump ok');
   }
   assert(h.player.x > 4.5 * TILE, 'jumping along the bridge advances horizontally');
   assert.equal(h.window.DevRandomRuin.groundLandings, 2);
+}
+
+
+{
+  // Arena has one thin, explicitly walkable floor, and taller collision-only fences.
+  const recipe = JSON.parse(read('docs/config/furniture-authored/festivalDuelArena.json'));
+  const map = JSON.parse(read('docs/config/maps/hobunji_hollow_town.map.json'));
+  const placement = map.layouts.find(layout => layout.id === 'festival_hachutukara').decor.find(prop => prop.key === recipe.key);
+  const topOf = part => part.transform.y + part.transform.sy / 2;
+  const deckY = topOf(recipe.parts.find(part => part.id === 'arena-surface'));
+  const railY = Math.max(...recipe.parts.filter(part => part.railingCollision).map(topOf));
+  assert(railY > deckY + .3, 'arena rail height is substantially above its floor');
+  assert(placement.walkableElevation && placement.railingCollision && placement.nonColliding);
+  const h = harness({start:{x:4.5,z:3.5},
+    furniture:{x:4.5,z:3.5,top:railY,radius:4,festivalDeckId:'festival-deck:town:'+placement.id}});
+  h.setArea('town');
+  // Use the public authored floor support contract, independently of the aggregate cover index.
+  h.window.HobunjiWalkableElevation = {
+    worldSurfaceTopAt(x,z,base,area,maxY=Infinity) {
+      return area==='town' && Math.abs(x-4.5)<=2.91 && Math.abs(z-3.5)<=2.41 && deckY<=maxY ? deckY : base;
+    },
+  };
+  h.player.physicalFeetY = deckY;
+  assert.equal(h.window.NearbyVolumeCollision.movementCoverNear(4.5,3.5).length,0,
+    'fenced arena envelope cannot become movement cover or jump support');
+  assert.equal(h.window.PlayerJump.canOccupyAir(4.5,3.5,deckY+.05),true,
+    'the arena centre is passable below the fence height');
+  assert.equal(h.window.PlayerJump.hasJumpableSupportAhead(h.player.x,h.player.y,1,0),false,
+    'no invisible raised platform is available to trigger a movement hop');
+  for(let i=0;i<2;i++) {
+    assert.equal(h.window.PlayerJump.start(),true);
+    h.input.x=.2;
+    h.advance(1.2);
+    assert.equal(h.player._freeJump,null,'return to the actual arena floor, not the rail top');
+    assert(Math.abs(h.player.physicalFeetY-deckY)<.01,'arena landing retains the authored floor height');
+  }
+  assert(h.player.x>4.5*TILE,'movement across the arena advances horizontally');
+  assert.equal(h.window.DevRandomRuin.groundLandings,2);
 }
