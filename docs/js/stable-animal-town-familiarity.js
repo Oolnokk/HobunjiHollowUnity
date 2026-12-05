@@ -124,7 +124,7 @@
     }; // Compact non-saved event record supports mobile debugging.
     awardTrace.push(trace);
     if (awardTrace.length > TRACE_LIMIT) awardTrace.splice(0, awardTrace.length - TRACE_LIMIT);
-    window.__farmLog?.(`[pet-rapport] ${entry.id} +${gained} Pet Rapport from ${reason}; now ${entry.petRapport}/${maxPetRapportPoints()} (${trace.petHearts}/${MAX_PET_RAPPORT_HEARTS} hearts).`, 'farm');
+    window.__farmLog?.(`[pet-rapport] ${entry.id} +${gained} Pet Bonding from ${reason}; now ${entry.petRapport}/${maxPetRapportPoints()} (${trace.petHearts}/${MAX_PET_RAPPORT_HEARTS} hearts).`, 'farm');
     return gained;
   }
 
@@ -308,7 +308,7 @@
       const entry = stableId ? findEntry(stableId) : null;
       if (!entry) continue;
       heartRow.innerHTML = petRapportHeartsHtml(entry);
-      heartRow.setAttribute?.('aria-label', `Pet Rapport ${roundPoint(getPetHearts(entry))} of ${MAX_PET_RAPPORT_HEARTS} hearts`);
+      heartRow.setAttribute?.('aria-label', `Pet Bonding ${roundPoint(getPetHearts(entry))} of ${MAX_PET_RAPPORT_HEARTS} hearts`);
       updated++;
     }
     return updated;
@@ -436,10 +436,10 @@
     const text = JSON.stringify(getDebug(), null, 2); // Clipboard snapshot supports the user's mobile diagnostics workflow without a console.
     try {
       await navigator.clipboard?.writeText?.(text);
-      farmDeps?.showToast?.('Pet Rapport debug copied.', true);
+      farmDeps?.showToast?.('Pet Bonding debug copied.', true);
       return true;
     } catch (_) {
-      window.prompt?.('Copy Pet Rapport debug:', text);
+      window.prompt?.('Copy Pet Bonding debug:', text);
       return false;
     }
   }

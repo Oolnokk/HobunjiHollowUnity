@@ -364,7 +364,7 @@ assert.equal(companionTree.getAttribute('data-ctrl-detail-panel'), '', 'tree use
 assert.equal(descendantsByClass(companionRow, 'stable-training-toggle')[0].getAttribute('aria-expanded'), 'true');
 const rapportSections = descendantsByClass(companionTree, 'stable-pet-rapport');
 assert.equal(rapportSections.length, 1, 'expanded Stable entry shows exactly one Pet Rapport section');
-assert.match(allText(rapportSections[0]), /Pet Rapport/, 'relationship block uses Pet Rapport terminology');
+assert.match(allText(rapportSections[0]), /Pet Bonding/, 'relationship block uses Pet Bonding terminology');
 assert.match(allText(rapportSections[0]), /12\.2\/400/, 'Pet Rapport block exposes point progress without calling it Favor');
 const rapportHeartRows = descendantsByClass(rapportSections[0], 'stable-pet-rapport-hearts');
 assert.equal(rapportHeartRows.length, 1, 'Pet Rapport section has one heart row');

@@ -682,7 +682,7 @@
     const relationshipHtml = snapshot.relationships.length
       ? snapshot.relationships.map(entry => {
           const favorDelta = relationshipDeltaHtml('Favor', entry.favorDelta, 'day-review-favor'); // Direct permanent Favor change for this NPC.
-          const rapportDelta = relationshipDeltaHtml('Rapport', entry.rapportDelta, 'day-review-rapport'); // Net temporary Rapport change for this NPC.
+          const rapportDelta = relationshipDeltaHtml('Bonding', entry.rapportDelta, 'day-review-rapport'); // Net temporary Rapport change for this NPC.
           const romanceDelta = relationshipDeltaHtml('Romance', entry.romanceDelta, 'day-review-romance'); // Net date Romance change for this NPC.
           const deltas = [favorDelta, rapportDelta, romanceDelta].filter(Boolean).join(''); // Compact row of every relationship value that actually changed.
           const percent = Math.round(entry.conversionRate * 1000) / 10; // Authored conversion rate rendered as a readable percentage.
@@ -691,16 +691,16 @@
             : '';
           const conversion = entry.rapportBeforeConversion > 0 || entry.romanceBeforeConversion
             ? `<div class="day-review-conversion day-review-pending" data-day-review-conversion>
-                <span class="day-review-orb day-review-rapport"><strong>${htmlEscape(formatNumber(entry.rapportBeforeConversion))}</strong>Rapport</span>
+                <span class="day-review-orb day-review-rapport"><strong>${htmlEscape(formatNumber(entry.rapportBeforeConversion))}</strong>Bonding</span>
                 <span class="day-review-flow" aria-hidden="true"></span>
                 <span class="day-review-orb day-review-favor"><strong>+${htmlEscape(formatNumber(entry.conversion))}</strong>Favor</span>
-                <span class="day-review-formula">${htmlEscape(formatNumber(entry.rapportBeforeConversion))} Rapport × ${htmlEscape(formatNumber(percent))}% → +${htmlEscape(formatNumber(entry.conversion - (entry.romanceConversion || 0)))} Favor</span>
+                <span class="day-review-formula">${htmlEscape(formatNumber(entry.rapportBeforeConversion))} Bonding × ${htmlEscape(formatNumber(percent))}% → +${htmlEscape(formatNumber(entry.conversion - (entry.romanceConversion || 0)))} Favor</span>
                 ${romanceLine}
               </div>`
             : '';
           return `<article class="day-review-card day-review-pending"><div class="day-review-person"><strong>${htmlEscape(entry.name)}</strong><span class="day-review-deltas">${deltas || '<span class="day-review-empty">No net change</span>'}</span></div>${conversion}</article>`;
         }).join('')
-      : '<div class="day-review-row day-review-empty day-review-pending"><span>No Favor or Rapport changes</span><span>—</span></div>';
+      : '<div class="day-review-row day-review-empty day-review-pending"><span>No Favor or Bonding changes</span><span>—</span></div>';
 
     const itemHtml = snapshot.items.length
       ? snapshot.items.map(row => `<div class="day-review-row day-review-pending"><span class="day-review-item">${htmlEscape(row.label)}</span><span class="day-review-value">+${htmlEscape(formatNumber(row.amount))}</span></div>`).join('')

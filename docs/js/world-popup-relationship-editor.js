@@ -5,7 +5,7 @@
   if (!/\/tools\/world-popup-editor\//.test(location.pathname)) return;
 
   const MODULE_SRC = document.currentScript?.src || ''; // Used to resolve the shared runtime relationship bridge from this editor helper.
-  const POSITION_BRIDGE_URL = MODULE_SRC ? new URL('favor-popup-points-bridge.js?v=20261024h4181e78', MODULE_SRC).href : '../../js/favor-popup-points-bridge.js?v=20261024h4181e78'; // Used to run the exact gameplay relationship renderer in the editor.
+  const POSITION_BRIDGE_URL = MODULE_SRC ? new URL('favor-popup-points-bridge.js?v=20261204bonding2', MODULE_SRC).href : '../../js/favor-popup-points-bridge.js?v=20261204bonding2'; // Used to run the exact gameplay relationship renderer in the editor.
   const FALLBACK_NPC = Object.freeze({ // Used only so the preview never waits on the large repository NPC database before showing a real PNG-plane character.
     id: 'popup_preview_character',
     name: 'Preview Character',
@@ -146,11 +146,11 @@
     section.id = 'relationshipPopupPreviewSection';
     section.className = 'section';
     section.innerHTML = `
-      <h2>Overhead Rapport / Favor</h2>
+      <h2>Overhead Bonding / Favor</h2>
       <div class="help">Uses gameplay's shared chathead-style heart + signed-value renderer and pops diagonally out of the avatar.</div>
       <div class="buttons" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-        <button type="button" data-rel-kind="rapport" data-rel-amount="10">Rapport +10</button>
-        <button type="button" data-rel-kind="rapport" data-rel-amount="-10">Rapport -10</button>
+        <button type="button" data-rel-kind="rapport" data-rel-amount="10">Bonding +10</button>
+        <button type="button" data-rel-kind="rapport" data-rel-amount="-10">Bonding -10</button>
         <button type="button" data-rel-kind="favor" data-rel-amount="10">Favor +10</button>
         <button type="button" data-rel-kind="favor" data-rel-amount="-10">Favor -10</button>
       </div>

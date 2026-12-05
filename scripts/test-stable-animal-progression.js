@@ -130,6 +130,10 @@ context.Mounts.init(mountDeps);
 assert.equal(stable[0].level, 0, 'existing stable level 0 is preserved as the progression baseline');
 assert.equal(Object.keys(stable[0].animalPerks).length, 0, 'perks normalize onto stable entries');
 assert(!api.trees.companion.some(perk => /XP/i.test(perk.desc) || perk.id === 'fieldLessons'), 'companions have no XP multiplier perk');
+for (const role of ['companion', 'shoulderPet']) {
+  const perk = api.trees[role].find(candidate => candidate.id === 'rapportBond'); // Check live replacement tree while preserving the saved perk ID.
+  assert.match(perk.desc, /positive NPC bonding per rank/);
+}
 assert(!api.trees.shoulderPet.some(perk => /XP/i.test(perk.desc) || perk.id === 'perchLessons'), 'shoulder pets have no XP multiplier perk');
 assert(!api.trees.mount.some(perk => perk.id === 'rapportBond' || /XP/i.test(perk.desc) || perk.id === 'roadLessons'), 'mounts have neither rapport nor XP multiplier perks');
 assert.deepEqual(Array.from(api.trees.mount, perk => perk.id),
