@@ -49,7 +49,7 @@
   "config/modular-weapons.js?v=20261127spikedSweep1",
   "js/modular-weapons.js?v=20261130flailRestAngle1",
   "js/rig-transform-layers.js?v=20261202rigGaze1",
-  "js/held-action-animations.js?v=20261204he9e4b45"
+  "js/held-action-animations.js?v=20261204previewPose1"
 ];
   let ready=null,npcs=null; // Shared per-page bootstrap and NPC catalogue, loaded only if a full reference is requested.
   function loadScript(path){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=new URL(path,document.baseURI).href;script.onload=resolve;script.onerror=()=>reject(new Error('NPC renderer dependency failed: '+path));document.head.append(script);});}
@@ -79,7 +79,7 @@
     let avatar=null,legs=null,disposed=false;
     function dispose(){if(disposed)return;disposed=true;legs?.dispose?.();if(avatar)global.PNGPlaneAvatar.disposeAvatarModel(avatar);root.parent?.remove(root);}
     try{
-      avatar=global.PNGPlaneAvatar.buildSinglePlaneAvatarModel(T,front,{backCanvas:back,headCanvas:head,profile,npcRecord:record,modelWidth:width,modelHeight:width,anchorZ:0,alphaTest:cfg.worldAlphaTest??.01,neckRig:true,meshBudget:'npc'});
+      avatar=global.PNGPlaneAvatar.buildSinglePlaneAvatarModel(T,front,{backCanvas:back,headCanvas:head,profile,npcRecord:record,modelWidth:width,modelHeight:width,anchorZ:0,alphaTest:cfg.worldAlphaTest??.01,neckRig:true,meshBudget:'npc',manualPreviewPose:true});
       const height=avatar.userData.portraitModelHeight||width,groundLift=avatar.userData.avatarGroundLift;
       avatar.position.set(0,Number.isFinite(groundLift)?groundLift:height/2,0);
       avatar.userData.proceduralHandParent=root;root.add(avatar);parent.add(root);
@@ -92,9 +92,11 @@
       // The shared hand frame driver attaches asynchronously after the avatar is parented.
       for(let attempt=0;attempt<120&&!avatar.userData.proceduralHandRig;attempt++)await new Promise(resolve=>requestAnimationFrame(resolve));
       if(!avatar.userData.proceduralHandRig)throw new Error('Shared procedural hands did not attach to '+record.name);
-      global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);
+      const handRig=avatar.userData.proceduralHandRig; // This isolated rig uses the same free-hand solver on the particle timeline.
+      if(!handRig.samplePreviewPose?.(0,0))throw new Error('Manual preview hand pose unavailable.');
+      root.updateMatrixWorld(true);
       const anatomy=global.ParticleAnatomy.create(root,{avatar,legs});
-      return {root,avatar,legs,anatomy,record,update(dt,speed=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);global.ProceduralHandFrameDriver.syncNow();root.updateMatrixWorld(true);},dispose}; // Resolve hand pose before the editor samples markers and emitters, not only during draw.
+      return {root,avatar,legs,anatomy,record,update(dt,speed=0,time=0){if(disposed)return;legs.update(dt,Math.abs(speed),false);handRig.samplePreviewPose(time,speed);root.updateMatrixWorld(true);},dispose}; // One hand solve per preview step, before markers and particles.
     }catch(e){dispose();throw e;}
   }
   global.ParticleNpcPreview=Object.freeze({catalogue,build});

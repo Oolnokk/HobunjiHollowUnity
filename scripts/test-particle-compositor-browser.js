@@ -141,6 +141,28 @@ const {chromium}=require('playwright');
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor?.debugSnapshot();return s?.npc&&!s.npcLoading&&s.recipe==='status-frostbittenStamina'&&s.live>0;},null,{timeout:120000});
     const anatomy=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     for(const id of ['head','leftHand','rightHand','leftFoot','rightFoot','leftKnee','rightKnee','ground'])assert.ok(anatomy.anchors.includes(id),id+' missing: '+JSON.stringify(anatomy));
-    assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);await editor.close();
+    assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);
+    // Exercise the real editor NPC, not just synthetic Three.js hand sockets.
+    const samples=await editor.evaluate(async()=>{
+      const api=window.ParticleCompositorEditor,scenario=document.getElementById('scenario'),scrub=document.getElementById('scrub');
+      scenario.value='motion';scenario.dispatchEvent(new Event('change'));
+      function sample(time){scrub.value=String(time);scrub.dispatchEvent(new Event('input'));return api.debugHandAnchors();}
+      const first=sample(.15),second=sample(.45);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const paused=api.debugHandAnchors(),replayed=sample(.15);
+      return {first,second,paused,replayed};
+    });
+    const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+    for(const id of ['leftHand','rightHand']){
+      for(const key of ['first','second','paused','replayed']){
+        const point=samples[key][id];assert.ok(point.anchor&&point.visual&&point.marker,JSON.stringify(samples));
+        assert.ok(distance(point.anchor,point.visual)<1e-7&&distance(point.anchor,point.marker)<1e-7,JSON.stringify(samples));
+      }
+      assert.ok(distance(samples.first[id].anchor,samples.second[id].anchor)>.01,'walking hand should actually move: '+JSON.stringify(samples));
+      assert.ok(distance(samples.second[id].anchor,samples.paused[id].anchor)<1e-7,'paused hands should not drift');
+      assert.ok(distance(samples.first[id].anchor,samples.replayed[id].anchor)<1e-6,'scrubbing should reproduce the hand pose');
+    }
+    console.log('Real NPC preview hand movement, marker alignment and paused pose:',JSON.stringify(samples));
+    assert.deepEqual(editorErrors,[]);await editor.close();
   }finally{await browser.close();server.close();}
 })().catch(e=>{server.close();console.error(e);process.exitCode=1;});

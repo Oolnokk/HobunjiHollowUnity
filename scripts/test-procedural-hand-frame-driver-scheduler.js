@@ -122,6 +122,38 @@ function buildFixture({ withScheduler }) {
   assert.equal(rafCalls.length, 1, 'the fallback loop reschedules itself exactly like the original frame()');
 }
 
+// A timeline-owned preview must solve once per explicit sample and never on RAF,
+// render or diagnostic sync. Normal gameplay cannot opt out of its scheduler.
+{
+  const {avatarApi,windowObject,rafCalls,parent,getUseIdlePoseCalls}=buildFixture({withScheduler:false});
+  const avatar=avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE,{}, {speciesId:'mao-ao',gender:'male',manualPreviewPose:true});
+  rafCalls.shift()();
+  const rig=avatar.userData.proceduralHandRig;
+  assert.equal(typeof rig.samplePreviewPose,'function');
+  assert.equal(getUseIdlePoseCalls(),0);
+  assert.equal(parent.children.length,0,'manual preview does not create a render sentinel');
+  assert.equal(rig.samplePreviewPose(0,3),true);
+  assert.equal(rig.samplePreviewPose(.1,3),true);
+  const driver=windowObject.ProceduralHandFrameDriver;
+  const first=driver.getDebug()[0].fallback;
+  assert.equal(first.mode,'walk');assert.ok(first.phase>0);
+  assert.equal(getUseIdlePoseCalls(),2);
+  rafCalls.shift()();driver.syncNow();
+  assert.equal(getUseIdlePoseCalls(),2,'background and diagnostic sync cannot overwrite the preview pose');
+  rig.samplePreviewPose(0,3);rig.samplePreviewPose(.1,3);
+  assert.equal(driver.getDebug()[0].fallback.phase,first.phase,'restarting the timeline reproduces its gait');
+  avatarApi.disposeAvatarModel(avatar);
+  assert.equal(rig.samplePreviewPose(.2,3),false);
+}
+{
+  const {avatarApi,windowObject,registered}=buildFixture({withScheduler:true});
+  const avatar=avatarApi.buildSinglePlaneAvatarModel(windowObject.THREE,{}, {speciesId:'mao-ao',gender:'male',manualPreviewPose:true});
+  registered.get('procedural-hand-attachment').fn();
+  registered.get('procedural-hand-pose-sync').fn();
+  assert.equal(avatar.userData.proceduralHandRig.samplePreviewPose,undefined);
+  assert.equal(windowObject.ProceduralHandFrameDriver.getDebug()[0].fallback.mode,'idle');
+}
+
 // --- Render-time sentinel is memoized per real frame ----------------------
 // THREE.WebGLRenderer.prototype.render() is shared across every renderer
 // instance in the shipped game (see combat-config-loader.js's
