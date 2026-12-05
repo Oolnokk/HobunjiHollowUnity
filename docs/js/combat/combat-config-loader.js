@@ -118,7 +118,7 @@
     ['js/npc-social-relationship-bridge-v2.js?v=20261204bonding1', () => !!window.NpcRapport?.eventDriven],
     ['js/generic-hud-icons.js?v=20261024hac4892e', () => Number(window.HobunjiGenericHudIcons?.version) >= 1],
     ['js/hud-x-control-polish.js?v=20260915a', () => Number(window.HudXControlPolish?.version) >= 1],
-    ['js/favor-popup-points-bridge.js?v=20261024h4181e78', () => Number(window.FavorPopupPointsBridge?.version) >= 2],
+    ['js/favor-popup-points-bridge.js?v=20261204bonding2', () => Number(window.FavorPopupPointsBridge?.version) >= 2],
     ['js/sleep-passage-action-bridge.js?v=20261204seatControl1', () => Number(window.HobunjiSleepPassageActionBridge?.version) >= 5],
     ['js/day-progress-review.js?v=20261204bonding1', () => Number(window.DayProgressReview?.version) >= 1],
     ['js/day-progress-review-relationship-ui.js?v=20261016h4aa30ec', () => Number(window.DayProgressReviewRelationshipUi?.version) >= 1],
