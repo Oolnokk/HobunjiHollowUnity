@@ -146,6 +146,25 @@ assert.equal(mainSprites.length, 2);
 const initialRotations = mainSprites.map(sprite => sprite.material.rotation);
 scheduledFrame({ timestamp: 1016.8 });
 assert(mainSprites.some((sprite, i) => Math.abs(sprite.material.rotation - initialRotations[i]) > 0.001), 'dual-ready reticle continues spinning');
+const originalReach = context.Combat.quickAttackData.getReachProfile; // Temporarily exercise the production two-component reach contract.
+const originalWeaponKey = deps.currentWeaponKey;
+deps.currentWeaponKey = () => 'gray-range-test'; // Invalidate the short reach cache without changing frame time.
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 160, horizontalLungePx: 32, horizontalRangePx: 128 });
+forward.x = 97; // Just beyond the 96px white-face threshold, but still inside full reach.
+let rangeState = context.QuickAttackBonusIndicator.getReadyState(1016.85);
+assert.equal(rangeState.closeReachPx, 96);
+assert.equal(rangeState.readyTargets.find(entry => entry.target === near).beyondCloseReach, false);
+assert.equal(rangeState.readyTargets.find(entry => entry.target === forward).beyondCloseReach, true);
+scheduledFrame({ timestamp: 1016.85 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 1, 'primary-only target beyond the half-cone threshold turns gray');
+context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === forward });
+scheduledFrame({ timestamp: 1016.9 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 1, 'dual-condition spin also keeps the distance warning');
+forward.x = 96;
+scheduledFrame({ timestamp: 1016.95 });
+assert.equal(mainSprites.filter(sprite => sprite.material.color.hex === 0x888888).length, 0, 'exact threshold is white, not gray');
+context.Combat.quickAttackData.getReachProfile = originalReach;
+deps.currentWeaponKey = originalWeaponKey;
 delete context.CombatProgression;
 delete context.Combat.quickAttackData.conditionalEffectScale;
 context.Combat.getQuickAttackConditions = oldEvaluator;
