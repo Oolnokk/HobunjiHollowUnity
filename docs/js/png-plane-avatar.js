@@ -820,7 +820,9 @@
         .multiply(mesh.skeleton.bones[i].matrixWorld).multiply(mesh.skeleton.boneInverses[i]).multiply(mesh.bindMatrix);
     }
     for (let i = 0; i < positions.count; i++) {
-      mesh.boneTransform(i, point);
+      // applyBoneTransform (current three.js) skins the vector it is given; r128's boneTransform read the vertex itself.
+      if (mesh.applyBoneTransform) mesh.applyBoneTransform(i, point.fromBufferAttribute(original, i));
+      else mesh.boneTransform(i, point);
       rigid &&= Math.abs(point.x - original.getX(i)) < POSE_EPSILON &&
         Math.abs(point.y - original.getY(i)) < POSE_EPSILON && Math.abs(point.z) < POSE_EPSILON &&
         Math.abs(uv.getX(i) - (point.x / width + 0.5)) < POSE_EPSILON &&

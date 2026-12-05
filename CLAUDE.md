@@ -8,6 +8,13 @@ Read `AGENTS.md` too: its "Recurring mistakes" list, test-running rules, and
 cache-bust tooling (`node scripts/check-cache-busts.js --fix`) apply to every
 agent working here.
 
+three.js is bundled locally (`docs/vendor/three/three.global.min.js`, built by
+`scripts/three-vendor`) as a current release with an r128 compatibility layer,
+on the way to WebGPU. Read
+[docs/architecture/webgpu-migration.md](docs/architecture/webgpu-migration.md)
+before writing shaders, texture color-space code, or anything that depends on
+three.js version behavior — and never edit the generated bundle by hand.
+
 ## Mandatory visual authoring rules
 
 **Read [docs/architecture/visual-authoring.md](docs/architecture/visual-authoring.md) BEFORE modifying or making furniture, 3D meshes, scenery, avatar parts, PNG billboards, or fire VFX.** It defines the four-part portrait/pants/3D-feet/3D-hands body, authored-ink vs. generated-outline split, farm-cliff-style detected-surface PNG stretch, no generated outlines on any PNG billboard, and the single player-campfire VFX source. **Repair old violations as well as avoiding new ones.** The full rules and verification checklist are in that document; do not rely on this summary alone.

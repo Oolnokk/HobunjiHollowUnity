@@ -26,7 +26,7 @@
     "js/combat/combat-quickattacks.js?v=20261205cooldownCue1",
     "js/combat/combat-mounted.js?v=20261130livingGustAudit1",
     "js/combat/combat-counter-shield.js?v=20261203step2Disposal1",
-    "js/combat/combat-blink-dodge.js?v=20261130exhaustDodgeAudit3",
+    "js/combat/combat-blink-dodge.js?v=20261205h354cba7",
     "js/combat/combat-charged-breaker.js?v=20261130livingGustAudit1",
     "js/combat/combat-flurry.js?v=20261130livingGustAudit1",
     "js/combat/combat-loadout-ui.js?v=20261206vaultAudit4",

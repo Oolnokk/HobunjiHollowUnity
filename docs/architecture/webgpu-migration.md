@@ -1,0 +1,123 @@
+# WebGPU migration
+
+Goal: render the game with three.js `WebGPURenderer` (WebGPU, with its automatic
+WebGL2 fallback on browsers without WebGPU), without changing how anything looks.
+
+`WebGPURenderer` exists only in current three.js, runs only node materials (TSL),
+and exposes no raw GL. The game was written against three.js r128 with ~130
+hand-written GLSL shader sites and a few direct GL calls, so the move happens
+in three stages. Every stage ships on its own.
+
+| Stage | What | Status |
+|---|---|---|
+| 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
+| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | not started |
+| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | not started |
+
+## Stage 1 — how three.js is loaded now
+
+three.js no longer ships a global (UMD) build, and the game is ~1000 classic
+scripts that read `window.THREE`. So `scripts/three-vendor/` bundles the
+ES-module build with esbuild into one classic script:
+
+- `docs/vendor/three/three.global.min.js` — generated, committed, loaded first by
+  `docs/index.html`. Never edit it by hand.
+- `scripts/three-vendor/entry.js` — what goes in: all of `three`, plus
+  `THREE.GLTFLoader` and `THREE.TransformControls` (the old `examples/js` copies
+  are gone from `index.html`). `THREE` is a plain mutable object, because game
+  modules replace `THREE.WebGLRenderer`, `THREE.Mesh` and `THREE.CanvasTexture`.
+- `scripts/three-vendor/r128-compat.js` — the r128 compatibility layer (below).
+
+To rebuild (for example to move to a newer three.js):
+
+```bash
+cd scripts/three-vendor && npm ci && node build.mjs
+```
+
+then bump the `?v=` token on the `index.html` script tag
+(`node scripts/check-cache-busts.js --fix`), and headless-test (the
+`headless-game-test` skill; no CDN workaround is needed any more for the game
+page). `r128-compat.js` throws at load if a shader chunk it patches has
+changed, so a three.js update that moves those lines fails loudly.
+
+The standalone tool pages under `docs/tools/` still load r128 from the CDN.
+They share `docs/js` modules with the game, which is one reason the compat
+layer exists: shared modules keep working under both versions. Moving each tool
+to the vendored script is follow-up work. `desktop/game-protocol.cjs` keeps its
+r128 URL rewrites for those tool pages; the matching rewrites in
+`android/app/build.gradle` no longer match anything in `index.html` and can be
+removed with the tools.
+
+## The r128 compatibility layer
+
+Each item restores an r128 behavior that later three.js changed. All of it is
+transitional: GLSL chunk patches do nothing under `WebGPURenderer`, so stage 2/3
+replaces each one with the real thing.
+
+| # | r128 behavior restored | Where it is removed |
+|---|---|---|
+| 1 | No color management (`ColorManagement.enabled = false`): hex colors used as authored | Stage 3: decide on linear workflow, retune palette |
+| 2 | `WebGLRenderer` output defaults to linear (`outputColorSpace = LinearSRGBColorSpace`) | Stage 3 |
+| 3 | `texture.encoding`, `renderer.outputEncoding`, `THREE.sRGBEncoding` / `LinearEncoding` mapped onto `colorSpace` | Once tools are on the vendored build: replace with `colorSpace` everywhere |
+| 4 | Legacy lighting: ×π on every punctual, ambient, hemisphere and lightmap term; linear range falloff for point/spot lights; `decay` default 1 | Stage 3: multiply intensities by π at the source, retune point lights for physical falloff |
+| 5 | Shader-patch vocabulary: `vUv` / `uvTransform` / `USE_UV` alias the map's `vMapUv` / `mapTransform` on built-in materials with a map; `mapTexelToLinear()` decodes exactly when item 8 requests an in-shader sRGB decode | Stage 2: the patches become TSL |
+| 6 | A texture whose image changed size is reallocated on `needsUpdate` (r150+ storage is immutable) | Stage 3 (WebGPU textures are also fixed-size; keep an equivalent) |
+| 7 | Raycasts never report non-finite hits. The game hides wall bricks with NaN instance matrices; r151+ returned NaN hits for them (which put shrinkwrapped foliage and the camera boom at NaN) | When instance hiding moves to `count`/visibility instead of NaN matrices |
+| 8 | sRGB textures are stored as RGBA8 and decoded in the shader (three's video-texture path, applied to every 8-bit RGBA texture), so game shaders that sample them directly read the same values as under r128. Build-time patch: `scripts/three-vendor/r128-source-patches.mjs` | Stage 2: TSL samplers state their color space |
+| 9 | `THREE.SRGBColorSpace` is hidden from game code (it reads as `NoColorSpace`). It did not exist in r128, so ~90 `texture.colorSpace = THREE.SRGBColorSpace` lines were no-ops and those PNGs drew raw. Request sRGB decoding with `texture.encoding = THREE.sRGBEncoding` (item 3); `__hobunjiR128Compat.realSrgbColorSpace` is the real constant | Stage 3, together with item 1 |
+| 10 | Assigning a different `texture.image` gives that texture its own `Source`; r142+ clones share one `Source`, so swapping a clone's image would also swap the original's | When the image-swapping callers build new textures instead |
+| 11 | `InstancedMesh` / `SkinnedMesh` bounds come from the base geometry and every instance is raycast with no whole-mesh test, as in r128 (the game's own `js/instanced-mesh-bounds.js` and `frustumCulled` settings assume this); r151+ bounds all instances/the posed skeleton once, lazily, and a NaN-hidden instance makes them NaN | When instanced culling moves to three's own bounds |
+
+`THREE.__hobunjiR128Compat` reports which items are installed, and
+`scripts/test-three-vendor-compat.js` runs the bundle and checks each one.
+
+### How stage 1 was verified
+
+Headless Chromium (the `headless-game-test` skill) with the same seeded world on
+the r128 build and the vendored r187 build, compared at three fixed camera
+views. The per-channel mean color matches within 0.2/255, and the remaining
+differing pixels are animated grass, rain and idle pose. The console is clean
+apart from r128-era `skinning` / `morphTargets` material flags (harmless
+warnings, kept while the tool pages still run r128).
+
+### Code changed for the upgrade (outside the compat layer)
+
+- `js/sky-dome.js`: cloud mask `LuminanceFormat` (removed) → `RedFormat`.
+- `js/map-live-preview-runtime.js`: add `TransformControls.getHelper()` to the
+  scene (the control is no longer an `Object3D`).
+- `js/png-plane-avatar.js`, `js/combat/combat-blink-dodge.js`:
+  `SkinnedMesh.boneTransform` → `applyBoneTransform`, which skins the vector it
+  is given (load the bind-pose vertex first).
+- `js/weapon-sprite-assemblies.js`, `js/procedural-furniture.js`:
+  `THREE.Source` → `THREE.TextureSource`.
+- `js/avatar-preview-scene.js`: requests sRGB output through `outputEncoding`
+  first (item 9 hides `THREE.SRGBColorSpace`).
+
+Each keeps an r128 fallback while the tool pages still run r128.
+
+## Stage 2 — inventory
+
+GLSL that `WebGPURenderer` will not run (counts at the start of the
+migration): 77 `ShaderMaterial` / `RawShaderMaterial` uses and 52
+`onBeforeCompile` patches in ~45 files. Heaviest first:
+`world-render-pipeline`, `outline-render-performance`, `zone-prop-render-batches`,
+`furniture-pattern-surfaces`, `sky-dome`, `vegetation-crop-rendering`,
+`surface-tint`, `procedural-feet-outline-parity`, `cloud-forest-fog`,
+`procedural-hand-outline-parity`, `png-plane-avatar`, `held-object-render-order`.
+Regenerate the list with:
+
+```bash
+cd docs && grep -rlc "ShaderMaterial\|onBeforeCompile" --include=*.js js game.js
+```
+
+Direct GL that has no WebGPU equivalent through three.js:
+
+- stencil writes — `js/combat/combat-minion.js` (`renderer.state.buffers.stencil`, `renderBufferDirect`)
+- color-mask passes — `js/held-object-render-order.js`, `js/png-plane-outline-occluder.js`
+- `gl.readPixels` — `js/pixel-probe.js`, `js/performance-debug.js`, `js/render-ab-benchmark.js`,
+  `js/painterly-postprocess.js` (WebGPU: `renderer.readRenderTargetPixelsAsync`)
+- occlusion queries — `js/actor-render-occlusion.js`, `js/distant-scenery-view-cull.js`
+- context-loss checks — `js/weather-fx.js`
+
+The 18 `new THREE.WebGLRenderer` sites (game, previews, tools) go through one
+renderer factory before stage 3, so the flag switches them all.
