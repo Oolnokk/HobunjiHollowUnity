@@ -261,3 +261,46 @@ check(audioReadyReads - startReadyReads < 50,
   'weather mixing skips most debug-only readiness inspections between five-second trace samples');
 
 console.log('Regional wind SFX passed: dry katabatic wind, sheltered zones, indoor filtering and blizzards.');
+
+
+// The real mixer must shift pitch in both directions without creating any
+// additional media elements, changing normal volumes or bypassing shelter.
+area = 'map_western_slope';
+deps.calendar = { isRaining: true, rainStrength: 3 };
+const beforeWindVoices = sounds.length; // Existing wind loops must be reused.
+const beforeWindCaptures = mediaCaptures; // No new audio graph for Doppler.
+function measureWindPasses() {
+  let min = 1, max = 1, minTarget = Infinity, maxTarget = 0; // Measures the actual transport and mixer across multiple gusts.
+  for (let i = 0; i < 90; i++) {
+    music.updateExteriorBgs();
+    const loop = music.getWeatherAudioDebugState().loops.wind1;
+    min = Math.min(min, loop.dopplerRate); max = Math.max(max, loop.dopplerRate);
+    minTarget = Math.min(minTarget, loop.target); maxTarget = Math.max(maxTarget, loop.target);
+  }
+  return { min, max, minTarget, maxTarget };
+}
+const ordinaryPass = measureWindPasses();
+check(ordinaryPass.min < 0.99 && ordinaryPass.max > 1.01, 'ordinary wind approaches and recedes audibly');
+check(ordinaryPass.minTarget === 0.2 && ordinaryPass.maxTarget === 0.2, 'ordinary blizzard keeps its authored gain');
+const windRecording = sounds.find(s => s.src.includes('wind1.mp3')); // Original authored recording, not a new audio source.
+check(windRecording.preservesPitch === false && windRecording.webkitPreservesPitch === false, 'media pitch correction is disabled for Doppler');
+musicWindow.TothalBlizzard = windWindow.TothalBlizzard = { stormIntensityFor: id => id === 'map_western_slope' ? 1 : 0 };
+deps.calendar = { isRaining: false, rainStrength: 0 };
+const shiftPass = measureWindPasses();
+check(shiftPass.min < ordinaryPass.min - 0.08 && shiftPass.max > ordinaryPass.max + 0.08, 'Tothal gusts have much wider pitch sweeps');
+check(shiftPass.minTarget > ordinaryPass.maxTarget && shiftPass.maxTarget > shiftPass.minTarget + 0.04, 'shift roars above ordinary wind with rolling gain surges');
+check(shiftPass.min >= 0.65 && shiftPass.max <= 1.55, 'storm transport rates stay bounded');
+check(sounds.find(s => s.src.includes('birds.mp3'))._bgsTargetVolume === 0, 'peak shift silences ambient birds');
+area = 'map_i_slope_house';
+weatherRegion = 'map_western_slope';
+const shelteredPass = measureWindPasses();
+check(shelteredPass.min > shiftPass.min && shelteredPass.max < shiftPass.max, 'indoor Doppler is attenuated');
+check(shelteredPass.maxTarget < shiftPass.minTarget, 'the existing wall attenuation still applies');
+check(sounds.length === beforeWindVoices && mediaCaptures === beforeWindCaptures, 'Doppler reuses existing media and filter graph');
+area = 'mine';
+music.updateExteriorBgs();
+check(music.getWeatherAudioDebugState().loops.wind1.dopplerRate === 1, 'unrelated mine resets wind pitch');
+check(music.getWeatherAudioDebugState().loops.wind1.target === 0, 'unrelated mine gets no shift audio');
+delete musicWindow.TothalBlizzard;
+delete windWindow.TothalBlizzard;
+console.log('Wind Doppler tests passed: approaching/receding gusts, bounded shift surges, shelter, and zero new voices.');

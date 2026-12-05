@@ -513,7 +513,9 @@
     const groundY = deps.getPlayerGroundY();
     const t = performance.now() / 1000;
     const strengthScale = cloudForest ? 1 : snowy ? slopeOpacityScale : 1; // All non-Kanthic biomes retain their original opacity policy.
-    const driftScale = snowy ? 1.5 + (slopeWindStrength + shiftBlizzard) * 2.5 + (slopePrecipitationStrength >= 3 ? 2.5 : 0) : 1; // Extreme shift adds drift beyond normalized ambient wind.
+    const driftScale = snowy ? 1.5 + slopeWindStrength * 2.5 + (slopePrecipitationStrength >= 3 ? 2.5 : 0)
+      + shiftBlizzard * (5.5 + slopeGustStrength * 3) : 1; // Violent, uneven planar gusts accelerate existing snow textures; ordinary storms unchanged.
+    const shiftOpacityBoost = 1 + shiftBlizzard * (0.55 + slopeGustStrength * 0.30); // Brief whiteout-like surges using existing mist meshes, no extra geometry.
     for (let i = 0; i < layers.length; i++) {
       const { mesh, material, config, redrawMesh, voidMaterial } = layers[i];
       const live = layerLive[i];
@@ -523,7 +525,7 @@
       mesh.material = redrawMesh.material = effectiveMaterial;
       const opacity = ruinMist
         ? Math.min(clamp01(!kanthicMist || editedDungeonProfile ? dungeonProfile.opacity[i] : live.opacity * dungeonProfile.opacity[i] / config.defaultOpacity), kanthicMist?1:.45) // Ordinary haze cannot become opaque, even with global sliders.
-        : clamp01(clamp01(live.opacity) * strengthScale);
+        : clamp01(clamp01(live.opacity) * strengthScale * shiftOpacityBoost);
       effectiveMaterial.opacity = opacity;
       mesh.visible = opacity > 0.002;
       if (!mesh.visible) continue;
