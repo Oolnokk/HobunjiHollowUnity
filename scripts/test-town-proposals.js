@@ -94,6 +94,11 @@ const menu = new Element('div'); menu.inert = false;
 document.getElementById = id => id === 'menuPanel' ? menu : null;
 document.querySelectorAll = () => [];
 const read = [];
+blocked = true; // The actual Pack is paused before the letter is opened.
+const keydown = (key, shiftKey=false) => {
+  const event={key,shiftKey,stopped:false,prevented:false,stopImmediatePropagation(){this.stopped=true;},preventDefault(){this.prevented=true;}};
+  events.get('keydown')(event); return event;
+};
 const mail = [{id:'a',title:'First letter',from:'A',body:'One'},{id:'b',title:'Second letter',from:'B',body:'Two'}];
 assert.equal(proposals.openMail(mail, 'b', id => read.push(id)), true);
 assert.equal(menu.inert, true);
@@ -101,10 +106,17 @@ assert.equal(root.querySelector('.proposal-accept'), null);
 assert.equal(root.querySelectorAll('.proposal-cost').length, 0);
 assert.equal(root.querySelector('h2').textContent, 'Second letter');
 assert.equal(read.join(','), 'b');
+assert.equal(keydown('i').stopped,true,'Inventory shortcut cannot close the underlying Pack');
+assert.equal(keydown('m').stopped,true,'Map shortcut cannot switch the underlying Pack');
+assert.equal(keydown('Tab').prevented,true,'keyboard fallback keeps focus inside the reader');
+assert(root.querySelectorAll('button').includes(document.activeElement));
+assert.equal(keydown('Tab',true).stopped,true);
 press('confirm'); assert.equal(saves, 2, 'mail never purchases a proposal');
 press('previous'); assert.equal(read.join(','), 'b,a');
 press('cancel'); assert.equal(menu.inert, false); assert.equal(root.hidden, true);
-assert.equal(blocked, false, 'mail must not change the existing modal gate');
+assert.equal(blocked, true, 'mail must not release the existing Pack pause');
+assert.equal(keydown('i').stopped,false,'closed reader no longer owns shortcuts');
+blocked = false; // Simulate the player closing the Pack before visiting the proposal desk.
 proposals.open(); assert.equal(root.querySelector('h2').textContent, 'A Foundry for Hobunji Hollow');
 proposals.close();
 console.log('Town proposal and mail reader modes passed');

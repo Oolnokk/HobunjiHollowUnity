@@ -19,26 +19,30 @@ class Mesh {
 class Geometry {dispose(){}}
 function fixture(){
   const events = new Map(), scene = {children:new Set(),add(object){this.children.add(object);object.parent=this;}};
+  const devButton = {}; // The actual developer repeat-delivery handler is exercised below.
   const document = { addEventListener(name,fn){const list=events.get(name)||[]; list.push(fn);events.set(name,list);},
-    createElement(){return {};}, getElementById(){return null;}, head:{appendChild(){}} };
-  let onRead, selected, tick, gate, canFly=true, area='farm', rigDisposals=0, flaps=0, toasts=0;
+    createElement(){return {};}, getElementById(id){return id==='devMailBtn'?devButton:null;}, head:{appendChild(){}} };
+  let onRead, selected, tick, gate, canFly=true, area='farm', rigDisposals=0, flaps=0, toasts=0, now=10000;
+  const defaultRig=()=>({root:new Mesh(),update(_,pose){assert.equal(pose,'flap');flaps++;},dispose(){rigDisposals++;}});
+  let rigFactory=defaultRig; // Injectable asynchronous boundary for superseded-load regression.
   const window = {
     __hobunjiPlayerProfile:{characterId:'c',worldId:'w',gearInventory:JSON.parse(storage.value).characters[0].gearInventory},
     localStorage:storage, document, ActorRegistry:{getLocalPlayer(){return {x:64,y:128};}},
     RuntimeFrameScheduler:{register(_,fn,options){tick=fn;gate=options.when;assert.equal(options.phase,'pre-render');}},
     SpriteRecolor:{getRecoloredCanvas:async()=>({width:32,height:32})},
-    PingdortRegistration:{createRig:async()=>({root:new Mesh(),update(_,pose){assert.equal(pose,'flap');flaps++;},dispose(){rigDisposals++;}})},
+    PingdortRegistration:{createRig:async()=>rigFactory()},
     HobunjiSpritePngSurface:{makeCanvasTexture(){return {dispose(){}};},makeMaterial(){return {dispose(){}};}},
     TownProposals:{openMail(letters,id,callback){assert.equal(letters.length,2);selected=id;onRead=callback;return true;}},
   };
-  const context = vm.createContext({window,document,performance:{now:()=>10000},console});
+  const context = vm.createContext({window,document,performance:{now:()=>now},console});
   for (const path of ['docs/js/key-item-system.js','docs/js/mail-delivery.js']) vm.runInContext(fs.readFileSync(path,'utf8'),context);
   const mail=window.MailDelivery, keys=window.KeyItemSystem;
   definitions.forEach(letter=>assert.equal(mail.register(letter),true));
   mail.init({THREE:{Vector3:Vec,Mesh,PlaneGeometry:Geometry,DoubleSide:2},TILE:64,camera:{quaternion:{}},
-    getArea:()=>area,getScene:()=>scene,getPlayerWorldY:()=>0,getPlayerGroundY:()=>0,canFly:()=>canFly,showToast(){toasts++;}});
-  return {window,mail,keys,scene,gate:()=>gate(),frame:()=>tick({deltaMs:80}),setArea:value=>area=value,setCanFly:value=>canFly=value,
-    selected:()=>selected,read:id=>onRead(id),metrics:()=>({rigDisposals,flaps,toasts})};
+    getArea:()=>area,getScene:()=>scene,getPlayerWorldY:()=>0,getPlayerGroundY:()=>0,canFly:()=>canFly,isDevMode:()=>true,showToast(){toasts++;}});
+  return {window,mail,keys,scene,gate:()=>gate(),frame:()=>{now+=80;tick({deltaMs:80});},advance:ms=>{now+=ms;},setArea:value=>area=value,setCanFly:value=>canFly=value,
+    selected:()=>selected,read:id=>onRead(id),metrics:()=>({rigDisposals,flaps,toasts}),setRigFactory:fn=>{rigFactory=fn||defaultRig;},
+    ready:()=>{for(const fn of events.get('hobunjiPlayerReady')||[])fn();},sendDev:()=>devButton.onclick()};
 }
 async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
 (async()=>{
@@ -56,10 +60,12 @@ async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
   // Reload while queued: reconstruct from actual saved key items, then defer indoors.
   f=fixture(); assert.equal(f.mail.snapshot().queued.join(','),'first');
   f.setCanFly(false); f.frame(); await settle(); assert.equal(f.scene.children.size,0);
-  f.setCanFly(true); f.frame(); await settle(); assert.equal(f.scene.children.size,2);
+  assert.equal(f.mail.snapshot().deferred,1);
+  f.setCanFly(true); f.frame(); await settle(); assert.equal(f.scene.children.size,0,'deferred eligibility checks are bounded');
+  f.advance(250); f.frame(); await settle(); assert.equal(f.scene.children.size,2);
   f.setArea('another-farm'); f.setCanFly(false); f.frame(); assert.equal(f.scene.children.size,0);
   assert.equal(f.keys.has('mail:first'),false,'area change does not prematurely grant mail');
-  f.setCanFly(true); f.frame(); await settle();
+  f.setCanFly(true); f.advance(250); f.frame(); await settle();
   for(let i=0;i<40;i++) f.frame();
   assert.equal(f.keys.has('mail:first'),true); assert.equal(f.keys.has('mail-pending:first'),false);
   assert.equal(f.scene.children.size,0); assert.equal(f.metrics().toasts,1); assert(f.metrics().flaps>0);
@@ -74,5 +80,23 @@ async function settle(){for(let i=0;i<10;i++) await Promise.resolve();}
   assert.equal(f.mail.open('second'),true); f.read('second');
   assert.equal(f.mail.snapshot().unread.length,0);
   assert.equal(f.mail.received().length,2,'Read letters remain in the key item collection');
-  console.log('Mail: durable queue, cancelled/retried flight, exactly-once grant, persistent unread state passed');
+  // A failed rig load from a superseded readiness generation must not deliver its old request.
+  const third={id:'third',title:'Third',from:'C',body:'Again'};
+  assert.equal(f.mail.register(third),true);
+  assert.equal(f.mail.send('third').queued,true);
+  let rejectOld;
+  f.setRigFactory(()=>new Promise((_,reject)=>{rejectOld=reject;}));
+  f.frame(); await settle(); assert.equal(typeof rejectOld,'function');
+  f.ready(); rejectOld(new Error('Old presentation failed')); await settle();
+  assert.equal(f.keys.has('mail:third'),false,'obsolete failure cannot grant a letter');
+  assert.equal(f.keys.has('mail-pending:third'),true);
+  f.setRigFactory(null); f.frame(); await settle();
+  for(let i=0;i<40;i++) f.frame();
+  assert.equal(f.keys.has('mail:third'),true,'current request still delivers');
+  // Simulate grant succeeded, pending-marker cleanup failed: dev repeat must recover.
+  f.keys.grant('mail:dev-courier-test'); f.keys.grant('mail-pending:dev-courier-test');
+  f.sendDev();
+  assert.equal(f.keys.has('mail:dev-courier-test'),false);
+  assert.equal(f.keys.has('mail-pending:dev-courier-test'),true);
+  console.log('Mail: durable queue, bounded retry, superseded loads, exactly-once grant, unread state and repeatable dev mail passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

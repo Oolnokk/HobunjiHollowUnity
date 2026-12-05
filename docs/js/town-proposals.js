@@ -112,7 +112,22 @@ From my estimation we'd need:`,
     });
     document.body.appendChild(root);
     document.addEventListener('keydown', event => {
-      if (root.hidden || !['Escape', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      if (root.hidden) return;
+      if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        if (!mailSession) return;
+        // The Pack is inert, but game.js's global menu hotkeys still see keyboard events unless the reader owns them.
+        event.stopImmediatePropagation();
+        if (event.key === 'Tab') {
+          event.preventDefault();
+          const buttons = Array.from(root.querySelectorAll('button')).filter(control => !control.disabled); // Native keyboard fallback when ControllerUI has not consumed Tab.
+          if (!buttons.length) return;
+          const index = buttons.indexOf(document.activeElement); // Wrap focus inside the letter, including when the old Pack chip was rebuilt.
+          const next = index < 0 ? (event.shiftKey ? buttons.length - 1 : 0)
+            : (index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+        }
+        return; // Preserve native button activation and scrolling, but never route these keys to the world or underlying menu.
+      }
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') confirmation ? dismissConfirmation() : close();
       else if (!confirmation) flip(event.key === 'ArrowLeft' ? -1 : 1);

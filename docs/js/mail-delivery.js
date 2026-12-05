@@ -123,6 +123,7 @@
       if (rig) { rig.root.removeFromParent(); rig.dispose(); }
       if (scroll) { scroll.removeFromParent(); scroll.geometry.dispose(); scroll.material.dispose(); }
       texture?.dispose();
+      if (loading !== request) return; // A superseded save/map request may dispose its own resources, but cannot deliver or cancel newer mail.
       if (active?.id === id && active.owner === request.owner) active = null;
       debug.failed++; debug.lastError = String(error);
       global.__farmLog?.('[mail] Courier presentation failed: ' + String(error), 'warn');
@@ -159,12 +160,20 @@
   function tick({ deltaMs }) {
     if (!deps) return;
     if (active && (active.owner !== identity() || active.area !== deps.getArea() || active.scene !== deps.getScene())) cancel();
-    if (!deps.canFly()) return;
-    if (active) { updateFlight(active, deltaMs / 1000); return; }
-    if (!loading && queue.length && performance.now() >= retryAt) void begin(queue[0]);
+    if (active) {
+      if (deps.canFly()) updateFlight(active, deltaMs / 1000);
+      return;
+    }
+    if (loading || !queue.length || performance.now() < retryAt) return;
+    if (!deps.canFly()) {
+      retryAt = performance.now() + 250; // Deferred deliveries need only a bounded eligibility poll, not a hostile-actor scan every frame.
+      debug.deferred++;
+      return;
+    }
+    void begin(queue[0]);
   }
   function snapshot() {
-    return { ...debug, change: 'Pingdort delivery / brown-bound scroll / unread Pack letters',
+    return { ...debug, change: 'Pingdort mail: safe cancelled loads / bounded deferred checks / repeatable test letters',
       queued: [...queue], unread: received().filter(letter => !keyItems().has(readKey(letter.id))).map(letter => letter.id),
       active: active?.id || null, loading: loading?.id || null, eligible: deps?.canFly?.() || false };
   }
@@ -175,12 +184,13 @@
     const sendButton = document.getElementById('devMailBtn');
     if (sendButton) sendButton.onclick = () => {
       if (!deps.isDevMode()) return;
-      if (active?.id === devLetter.id || loading?.id === devLetter.id || keyItems().has(queuedKey(devLetter.id))) {
+      if (active?.id === devLetter.id || loading?.id === devLetter.id
+        || (keyItems().has(queuedKey(devLetter.id)) && !keyItems().has(receivedKey(devLetter.id)))) {
         deps.showToast('A test letter is already queued or arriving.', true); return;
       }
       // Dev-only test mail is intentionally repeatable; never remove a story letter.
       if (keyItems().has(receivedKey(devLetter.id))) {
-        for (const key of [readKey(devLetter.id), receivedKey(devLetter.id)]) {
+        for (const key of [queuedKey(devLetter.id), readKey(devLetter.id), receivedKey(devLetter.id)]) { // Recover a stale pending marker before resetting this test letter only.
           const result = keyItems().revoke(key);
           if (!result.ok) { deps.showToast(result.message, false); return; }
         }
