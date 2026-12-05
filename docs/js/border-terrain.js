@@ -231,6 +231,17 @@
     // when the proc-gen entrance moves after a Tothal Shift.
     const half=pathWidth*0.5,pathVerts=[],pathUvs=[],pathIdx=[];
     for(let i=0;i<zCount;i++){const z=-Math.min(depth,i*step),lx=Math.max(0,pathCenter-half),rx=Math.min(zcols,pathCenter+half),v=i*2;pathVerts.push(lx,heightAt(lx,z)+0.045,z,rx,heightAt(rx,z)+0.045,z);pathUvs.push(0,-z,pathWidth,-z);if(i){pathIdx.push(v-2,v+1,v,v-2,v-1,v+1);}}
+    // KNOWN BUG (the bright lime path at the Cloud Forest entrance): this ribbon is the
+    // placeholder js/cloud-forest-scenery-options.js removes once its WallBuilder bricks
+    // load (~10-15 s after the zone is built). Until then it is drawn, and it looks wrong two ways:
+    // 1. resolveTileMat(PATH) gives this zone the lit grass Lambert (#2f711e), so it reads
+    //    lime next to the unlit MeshBasic grass.
+    // 2. It has only two vertices per 0.5 m row, so it can't follow the incline's
+    //    displaced surface. The slope pokes through it in patches, and a solid slab
+    //    stays at the base.
+    // That is the "starts as a huge mass" look. Fix it by hiding the ribbon while
+    // the bricks are pending (show it only if they fail) or by giving it the
+    // incline's full grid and a path material.
     if(pathVerts.length>=12){const pathGeo=new THREE.BufferGeometry();pathGeo.setAttribute('position',new THREE.Float32BufferAttribute(pathVerts,3));pathGeo.setAttribute('uv',new THREE.Float32BufferAttribute(pathUvs,2));pathGeo.setIndex(pathIdx);pathGeo.computeVertexNormals();let pathMat=null;try{pathMat=deps.resolveTileMat(mapId,deps.TileType.PATH||'path');}catch(_){pathMat=null;}if(!pathMat)pathMat=new THREE.MeshStandardMaterial({color:0x9f8357,roughness:1});const pathMesh=new THREE.Mesh(pathGeo,pathMat);pathMesh.name='AuthoredCloudForestTownPath';pathMesh.renderOrder=3;pathMesh.receiveShadow=true;pathMesh.userData.backgroundScenery=true;pathMesh.userData.hobunjiGroundSurface=true;pathMesh.userData.hobunjiPathSurface=true;scene.add(pathMesh); /* Authored approach path remains x-rayable. */}
 
     // Tree positions are authored as a few staggered rows rather than generated
