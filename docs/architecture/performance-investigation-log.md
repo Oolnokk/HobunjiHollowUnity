@@ -3606,3 +3606,8 @@ The protected-cap-only experiment above caused visible regressions: wilderness f
   ~6 ms idle-callback slices (same FNV pair, same digests). A 4.9 MB entity measured 11–28 ms to stringify plus 9–18 ms to
   hash in one task; the hash now splits into 256K-char slices. A single entity's `JSON.stringify` remains one block.
 
+### 4 Dec 2026: compositor instance uploads and cleanup
+
+The same Three.js r128 workload in headless Chromium rendered two live debris particles from an 82-slot emitter. After the initial buffer allocation, one frame uploaded 6,888 bytes on the original PR head and 168 bytes with live-prefix updates. Retirement released both instance buffers in the revised build, compared with zero on the original head. The WebGL pixel checks produced identical counts for all 16 magic presets, the ring, beam, debris and ribbon. This measures buffer traffic and lifetime in a controlled scene. Device frame time remains unmeasured.
+
+Status presentation also uses the scheduler's 125 ms cadence. Resource mutations within an existing paint band reuse surface rules, and inactive scenes release live presentation while preserving the condition of loaded actors.

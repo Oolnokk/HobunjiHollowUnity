@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-resoluteHealth",
+  "name": "Resolute Health",
+  "seed": 3988278294,
+  "layers": [
+    {
+      "name": "Compact steady gold protective ring",
+      "type": "ring",
+      "magicId": "dead-light-orb",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "attached",
+      "start": 0,
+      "duration": 0.65,
+      "burst": 1,
+      "rate": 0,
+      "life": 1.7,
+      "lifeRandom": 0,
+      "size": 0.19,
+      "sizeRandom": 0,
+      "speed": 0,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#f2ca76",
+      "colorB": "#fff1bc",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.62,
+      "opacityCurve": [
+        0,
+        1,
+        1,
+        1,
+        0
+      ],
+      "sizeCurve": [
+        0.85,
+        1,
+        1,
+        1,
+        1.04
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

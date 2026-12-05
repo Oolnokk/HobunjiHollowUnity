@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "id": "status-frostbittenStamina",
+  "name": "Frostbitten Stamina",
+  "seed": 489999852,
+  "layers": [
+    {
+      "name": "Tiny ice glints on frost-coated extremities",
+      "type": "magic",
+      "magicId": "sleet-needle",
+      "anchor": "leftHand",
+      "anchors": [
+        "leftHand",
+        "rightHand",
+        "leftFoot",
+        "rightFoot"
+      ],
+      "distribution": "point",
+      "radius": 0,
+      "space": "attached",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0.8,
+      "life": 0.4,
+      "lifeRandom": 0.1,
+      "size": 0.045,
+      "sizeRandom": 0.2,
+      "speed": 0,
+      "spread": 0.25,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#c9eaff",
+      "colorB": "#e3f8ff",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.75,
+      "opacityCurve": [
+        0.35,
+        1,
+        0.85,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        0.25,
+        1,
+        0.6,
+        0.8,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "occludesActor": true,
+      "motion": "linear",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6
+    }
+  ],
+  "effectMode": "cycle",
+  "surfaces": [
+    {
+      "name": "Planar frost sheen",
+      "mode": "frost",
+      "regions": [
+        "leftHand",
+        "rightHand",
+        "leftFoot",
+        "rightFoot"
+      ],
+      "outline": 0
+    }
+  ]
+}

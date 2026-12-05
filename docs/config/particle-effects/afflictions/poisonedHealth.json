@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "id": "status-poisonedHealth",
+  "name": "Poisoned Health",
+  "seed": 94551348,
+  "layers": [
+    {
+      "name": "Few rising toxic bubbles",
+      "type": "magic",
+      "magicId": "blizzard-orb",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.06,
+      "space": "released",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 2.1,
+      "life": 0.75,
+      "lifeRandom": 0.15,
+      "size": 0.071,
+      "sizeRandom": 0.2,
+      "speed": 0.12,
+      "spread": 0.25,
+      "gravity": -0.55,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#91c65c",
+      "colorB": "#4f8e36",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.8,
+      "opacityCurve": [
+        0.4,
+        1,
+        0.85,
+        0.6,
+        0
+      ],
+      "sizeCurve": [
+        0.7,
+        1,
+        1,
+        0.8,
+        0.45
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Sickly green cast",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#8cb84e",
+      "opacity": 0.35,
+      "patches": [
+        {
+          "x": 0.52,
+          "y": 0.58,
+          "rx": 0.48,
+          "ry": 0.39
+        },
+        {
+          "x": 0.52,
+          "y": 0.25,
+          "rx": 0.28,
+          "ry": 0.19
+        }
+      ]
+    }
+  ],
+  "effectMode": "cycle"
+}

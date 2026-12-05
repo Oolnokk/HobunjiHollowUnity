@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "id": "status-bruisedHealth",
+  "name": "Bruised Health",
+  "seed": 3133227641,
+  "layers": [
+    {
+      "name": "Surface-only bruise; no detached aura",
+      "type": "magic",
+      "magicId": "fey-mirage",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.06,
+      "space": "released",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0,
+      "life": 0.65,
+      "lifeRandom": 0.15,
+      "size": 0.075,
+      "sizeRandom": 0.2,
+      "speed": 0.1,
+      "spread": 0.25,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#855383",
+      "colorB": "#855383",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.8,
+      "opacityCurve": [
+        0.4,
+        1,
+        0.85,
+        0.6,
+        0
+      ],
+      "sizeCurve": [
+        0.7,
+        1,
+        1,
+        0.8,
+        0.45
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true,
+      "enabled": false
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Feathered purple bruises",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#5f356c",
+      "opacity": 0.64,
+      "patches": [
+        {
+          "x": 0.34,
+          "y": 0.61,
+          "rx": 0.2,
+          "ry": 0.13
+        },
+        {
+          "x": 0.67,
+          "y": 0.78,
+          "rx": 0.13,
+          "ry": 0.1
+        },
+        {
+          "x": 0.54,
+          "y": 0.45,
+          "rx": 0.13,
+          "ry": 0.08
+        }
+      ]
+    }
+  ],
+  "effectMode": "cycle"
+}

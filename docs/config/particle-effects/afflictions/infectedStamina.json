@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "id": "status-infectedStamina",
+  "name": "Infected Stamina",
+  "seed": 1058334762,
+  "layers": [
+    {
+      "name": "Rare sickly abdominal vapor",
+      "type": "magic",
+      "magicId": "spirit-wisp",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.06,
+      "space": "released",
+      "start": 0,
+      "duration": 3.4,
+      "burst": 0,
+      "rate": 0.9,
+      "life": 0.85,
+      "lifeRandom": 0.15,
+      "size": 0.11,
+      "sizeRandom": 0.2,
+      "speed": 0.07,
+      "spread": 0.25,
+      "gravity": -0.22,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#a0b37b",
+      "colorB": "#748a51",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.6,
+      "opacityCurve": [
+        0.4,
+        1,
+        0.85,
+        0.6,
+        0
+      ],
+      "sizeCurve": [
+        0.7,
+        1,
+        1,
+        0.8,
+        0.45
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Localized unhealthy discoloration",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#839b53",
+      "opacity": 0.44,
+      "patches": [
+        {
+          "x": 0.47,
+          "y": 0.72,
+          "rx": 0.24,
+          "ry": 0.17
+        },
+        {
+          "x": 0.63,
+          "y": 0.55,
+          "rx": 0.11,
+          "ry": 0.09
+        }
+      ]
+    }
+  ],
+  "effectMode": "cycle"
+}

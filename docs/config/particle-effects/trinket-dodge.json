@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "id": "trinket-dodge",
+  "name": "Dodge trinket activation",
+  "seed": 814,
+  "layers": [
+    {
+      "name": "Air ripples",
+      "type": "ring",
+      "magicId": "dead-light-orb",
+      "burst": 1,
+      "life": 0.38,
+      "lifeRandom": 0,
+      "size": 0.55,
+      "sizeRandom": 0,
+      "speed": 0,
+      "gravity": 0,
+      "spread": 0,
+      "radius": 0,
+      "offset": [
+        0,
+        -0.15,
+        0
+      ],
+      "colorA": "#d9eaff",
+      "colorB": "#729bd4",
+      "glow": 0.35,
+      "blend": "additive",
+      "facing": "ground",
+      "spin": 0,
+      "opacity": 0.66,
+      "sizeCurve": [
+        0.2,
+        0.7,
+        1.2,
+        1.65,
+        2
+      ],
+      "opacityCurve": [
+        0.9,
+        1,
+        0.7,
+        0.3,
+        0
+      ]
+    },
+    {
+      "name": "Crosswind flecks",
+      "type": "magic",
+      "magicId": "wind-streak",
+      "burst": 9,
+      "life": 0.48,
+      "lifeRandom": 0.15,
+      "size": 0.1,
+      "sizeRandom": 0.2,
+      "distribution": "ring",
+      "radius": 0.23,
+      "speed": 0.85,
+      "spread": 1.1,
+      "gravity": 0,
+      "offset": [
+        0,
+        0.06,
+        0
+      ],
+      "colorA": "#c2dfff",
+      "colorB": "#80a5e5",
+      "glow": 0.4,
+      "blend": "additive",
+      "motion": "swirl",
+      "motionStrength": 0.7,
+      "spin": 1,
+      "opacity": 0.75,
+      "sizeCurve": [
+        0.45,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "opacityCurve": [
+        0.4,
+        1,
+        0.8,
+        0.3,
+        0
+      ]
+    }
+  ]
+}

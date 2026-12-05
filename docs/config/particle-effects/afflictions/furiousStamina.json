@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "id": "status-furiousStamina",
+  "name": "Furious Stamina",
+  "seed": 3257052281,
+  "layers": [
+    {
+      "name": "Short hot sparks at hands, ready for charged attacks",
+      "type": "magic",
+      "magicId": "ember-fall",
+      "anchor": "leftHand",
+      "anchors": [
+        "leftHand",
+        "rightHand"
+      ],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 1.1,
+      "burst": 2,
+      "rate": 0,
+      "life": 0.38,
+      "lifeRandom": 0.1,
+      "size": 0.064,
+      "sizeRandom": 0.15,
+      "speed": 0.65,
+      "spread": 1.1,
+      "gravity": -0.3,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#ff8850",
+      "colorB": "#c63b28",
+      "blend": "normal",
+      "glow": 0.1,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.3,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

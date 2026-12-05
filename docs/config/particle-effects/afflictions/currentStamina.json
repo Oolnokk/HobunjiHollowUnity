@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "id": "status-currentStamina",
+  "name": "Current Stamina",
+  "seed": 666325255,
+  "layers": [
+    {
+      "name": "Fast blue curls around the feet, ready to dodge",
+      "type": "magic",
+      "magicId": "wind-streak",
+      "anchor": "leftFoot",
+      "anchors": [
+        "leftFoot",
+        "rightFoot"
+      ],
+      "distribution": "sphere",
+      "radius": 0.045,
+      "space": "released",
+      "start": 0,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.4,
+      "life": 0.42,
+      "lifeRandom": 0.1,
+      "size": 0.085,
+      "sizeRandom": 0.15,
+      "speed": 0.45,
+      "spread": 1.2,
+      "gravity": 0,
+      "drag": 0.6,
+      "spin": 0,
+      "colorA": "#7ad9ff",
+      "colorB": "#b9f0ff",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.78,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "authored",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.3,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

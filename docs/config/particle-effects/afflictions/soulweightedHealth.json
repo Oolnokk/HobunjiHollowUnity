@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "id": "status-soulweightedHealth",
+  "name": "Soulweighted Health",
+  "seed": 2862522583,
+  "layers": [
+    {
+      "name": "Slow heavy soul threads hang downward",
+      "type": "magic",
+      "magicId": "goo-thread",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "sphere",
+      "radius": 0.05,
+      "space": "released",
+      "start": 0,
+      "duration": 2.8,
+      "burst": 0,
+      "rate": 1.25,
+      "life": 1.05,
+      "lifeRandom": 0.1,
+      "size": 0.115,
+      "sizeRandom": 0.15,
+      "speed": 0,
+      "spread": 0.35,
+      "gravity": 0.35,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#70598d",
+      "colorB": "#493657",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.72,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.6,
+        1,
+        1,
+        0.75,
+        0.3
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1.5,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Kanthic debt stains",
+      "mode": "reveal",
+      "shape": "patches",
+      "regions": [
+        "portrait"
+      ],
+      "outline": 0,
+      "color": "#483651",
+      "opacity": 0.43,
+      "patches": [
+        {
+          "x": 0.5,
+          "y": 0.63,
+          "rx": 0.32,
+          "ry": 0.25
+        }
+      ]
+    }
+  ],
+  "effectMode": "cycle"
+}

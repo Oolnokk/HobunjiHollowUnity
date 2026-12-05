@@ -4,6 +4,7 @@ const window={GameRandom:{random:()=>.1},DevRandomRuin:{getRuntimeContext:()=>({
 DynamicSurfaces:{sampleSupport:()=>({y:4})},PersistentGroundFire:{ignite:o=>{fires.push(o);return true;}},ResourceSystem:{setImmutableAffliction(){}},
 GhoulSpecialVariants:{rollEnchantedWeapon:(rnd,o)=>{assert.equal(o.singleBase,true);return {enchantments:{base:['burning'],flourishes:{}}};}},
 BanditCombat:{makeEntity:async(cfg,rank,tier,x,y,o)=>{calls.push(o);return {maxFooting:10,maxHealth:100,def:{weaponShapeKey:'warhammer'},rosterRecord:o.rosterOverride,...o.extra};}}};
+vm.runInNewContext(fs.readFileSync('docs/js/actor-surface-effects.js','utf8'),{window,console});
 vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-minion.js','utf8'),{window,console});
 (async()=>{const m=window.MinionCombat,o={zoneId:'map_i_dev_random_ruin',roster:{appearance:{speciesId:'harlyao-skeleton'}},baseConfig:{}};
 // All four portrait views must preserve original ink and transparent pixels without skipping adjacent colored texels.

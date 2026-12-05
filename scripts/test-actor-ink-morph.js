@@ -1,0 +1,63 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),window={};
+const fakeDocument={baseURI:'https://example.invalid/',createElement(){
+  const c={width:0,height:0,data:null};c.getContext=()=>({
+    drawImage(image){c.data=new Uint8ClampedArray(image.data);},
+    getImageData(){return {data:new Uint8ClampedArray(c.data)};},
+    createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)};},
+    putImageData(image){c.data=new Uint8ClampedArray(image.data);},
+    clearRect(){c.data=new Uint8ClampedArray(c.width*c.height*4);}
+  });return c;
+}};
+vm.runInNewContext(fs.readFileSync('docs/js/actor-surface-effects.js','utf8'),{window,document:fakeDocument});
+const S=window.ActorSurfaceEffects;
+const source=Uint8Array.from([255,255,255,255,0,0,0,255,255,255,255,0,255,255,255,255]);
+const painted=S.bakeStatic(source,4,1,{outline:0,color:'#aa0000',opacity:1},Uint8Array.from([1,1,1,0]));
+assert.deepEqual(Array.from(painted),[170,0,0,255,0,0,0,255,255,255,255,0,255,255,255,255]);
+assert.equal(painted.byteLength,source.byteLength);
+assert.equal(S.progress(0),0);assert.equal(S.progress(1),1);assert.equal(S.progress(99),1);
+assert.equal(S.planMorph,undefined);assert.equal(S.bakeAtlas,undefined);
+assert.equal(S.normalize({maskA:'assets/a.png',maskB:'assets/b.png'}).maskB,'assets/b.png');
+assert.equal(S.normalize({maskA:'assets/a.png'}).maskB,'assets/a.png');
+// A second condition cannot erase an earlier mask or original ink/alpha.
+const second=S.bakeStatic(painted,4,1,{outline:0,color:'#3366aa',opacity:1},Uint8Array.from([0,1,0,1]));
+assert.deepEqual(Array.from(second),[170,0,0,255,0,0,0,255,255,255,255,0,51,102,170,255]);
+const spectral=S.bakeStatic(source,4,1,{outline:0,color:'#4fd9c6',opacity:1,spectralOnly:true},Uint8Array.from([1,1,1,0]));
+assert.deepEqual(Array.from(spectral),[79,217,198,255,0,0,0,0,0,0,0,0,0,0,0,0]);
+const lowFrost=S.bakeStatic(source,4,1,{mode:'frost',opacity:.2,seed:7}),highFrost=S.bakeStatic(source,4,1,{mode:'frost',opacity:1,seed:7});
+assert.ok(Math.abs(lowFrost[0]-source[0])<Math.abs(highFrost[0]-source[0]));assert.equal(lowFrost[7],255);assert.equal(lowFrost[11],0);
+const patchSource=new Uint8Array(11*11*4).fill(255);
+const soft=S.bakeStatic(patchSource,11,11,{shape:'patches',outline:0,color:'#aa0000',opacity:1,patches:[{x:.5,y:.5,rx:.4,ry:.4}]});
+const channel=(x,y)=>soft[(y*11+x)*4+1];
+assert.equal(channel(5,5),0);assert.ok(channel(8,5)>0&&channel(8,5)<255);assert.equal(channel(10,5),255);
+assert.equal(soft[(5*11+5)*4+3],255);
+// Real portrait rigs use an array of front/back materials. Verify both maps and two simultaneous paints.
+(async()=>{
+  let freed=0;const makeMap=()=>({image:{width:11,height:11,data:new Uint8ClampedArray(11*11*4).fill(255)},version:0,clone(){return {...this,dispose(){freed++;}};}});
+  const makeMaterial=map=>({map,clone(){return {...this,dispose(){}};}});
+  const front=makeMaterial(makeMap()),back=makeMaterial(makeMap()),plain={map:null},original=[front,back,plain];
+  const listeners=new Set(),geometry={addEventListener(type,fn){if(type==='dispose')listeners.add(fn);},removeEventListener(type,fn){listeners.delete(fn);},dispose(){for(const fn of [...listeners])fn();}};
+  const mesh={isMesh:true,material:original,geometry},root={traverse:cb=>cb(mesh)},anatomy={surfaceNode:()=>root};
+  const rules=[{statusId:'a',shape:'patches',outline:0,color:'#aa0000',opacity:1,patches:[{x:.2,y:.5,rx:.15,ry:.25}]},{statusId:'b',shape:'patches',outline:0,color:'#3366aa',opacity:1,patches:[{x:.8,y:.5,rx:.15,ry:.25}]}];
+  await S.apply(root,anatomy,rules,fakeDocument.baseURI,{a:1,b:1});
+  assert.notEqual(mesh.material,original);assert.equal(mesh.material[2],plain);
+  for(const material of mesh.material.slice(0,2)){const data=material.map.image.data;assert.deepEqual(Array.from(data.slice((5*11+2)*4,(5*11+2)*4+4)),[170,0,0,255]);assert.deepEqual(Array.from(data.slice((5*11+8)*4,(5*11+8)*4+4)),[51,102,170,255]);}
+  assert.equal(S.debugSnapshot().bakedBytes,11*11*4*2);
+  assert.equal(S.needsRefresh(root,anatomy,rules),false);
+  // Expression/wardrobe updates alter the original texture, not the painted clone.
+  front.map.image.data.set([100,120,140,255],(1*11+5)*4);front.map.version++;
+  assert.equal(S.needsRefresh(root,anatomy,rules),true);
+  await S.apply(root,anatomy,rules,fakeDocument.baseURI,{a:1,b:1});
+  assert.equal(S.needsRefresh(root,anatomy,rules),false);
+  assert.deepEqual(Array.from(mesh.material[0].map.image.data.slice((1*11+5)*4,(1*11+5)*4+4)),[100,120,140,255]);
+  // A late limb mesh replacement must invalidate the existing binding.
+  const replacement={isMesh:true,material:makeMaterial(makeMap())};const expanded={surfaceNode:()=>({traverse:cb=>{cb(mesh);cb(replacement);}})};
+  assert.equal(S.needsRefresh(root,expanded,rules),true);
+  await S.apply(root,expanded,rules,fakeDocument.baseURI,{a:1,b:1});
+  assert.equal(S.needsRefresh(root,expanded,rules),false);
+  S.setBuildup(root,{a:0,b:0});assert.equal(mesh.material[0].map,front.map);assert.equal(mesh.material[1].map,back.map);
+  S.setBuildup(root,{a:1,b:1});assert.notEqual(mesh.material[0].map,front.map);
+  geometry.dispose();assert.equal(mesh.material,original,'rig disposal restores the real material before the owner releases it');assert.equal(listeners.size,0);
+  S.clear(root);assert.equal(mesh.material,original);assert.equal(freed,5);assert.equal(S.debugSnapshot().bakedBytes,0);
+  console.log('Static soft masks, layered front/back paint, original ink/alpha and cleanup verified');
+})().catch(err=>{console.error(err);process.exitCode=1;});

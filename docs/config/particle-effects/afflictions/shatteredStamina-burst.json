@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "status-shatteredStamina-burst",
+  "name": "Shattered Stamina · exertion burst",
+  "effectMode": "instant",
+  "seed": 917,
+  "layers": [
+    {
+      "name": "Bleeding conversion · red scattershot",
+      "type": "magic",
+      "magicId": "sleet-needle",
+      "anchor": "leftKnee",
+      "anchors": [
+        "leftKnee",
+        "rightKnee",
+        "leftElbow",
+        "rightElbow"
+      ],
+      "burst": 5,
+      "rate": 0,
+      "duration": 0,
+      "life": 0.3,
+      "lifeRandom": 0.12,
+      "size": 0.105,
+      "sizeRandom": 0.3,
+      "speed": 3.2,
+      "spread": 0.33,
+      "gravity": 0,
+      "distribution": "point",
+      "radius": 0,
+      "rotation": [
+        0,
+        0,
+        40
+      ],
+      "space": "released",
+      "inheritRotation": true,
+      "occludesActor": true,
+      "colorA": "#e74242",
+      "colorB": "#a81d2d",
+      "blend": "normal",
+      "opacity": 1,
+      "glow": 0,
+      "sizeCurve": [
+        1,
+        1,
+        0.85,
+        0.6,
+        0
+      ],
+      "opacityCurve": [
+        1,
+        1,
+        0.85,
+        0.35,
+        0
+      ],
+      "motion": "scattershot",
+      "outline2D": false,
+      "spin": 0,
+      "drag": 5,
+      "bounce": 0,
+      "speedCurve": [
+        1,
+        0.65,
+        0.22,
+        0.05,
+        0
+      ],
+      "orientation": "velocity",
+      "orientationOffset": 0,
+      "outlineThickness": 6,
+      "stretch": 1.65
+    }
+  ]
+}
