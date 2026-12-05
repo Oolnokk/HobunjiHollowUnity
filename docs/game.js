@@ -33921,6 +33921,13 @@
         zoneMineableRockMeshes: _zoneMineableRockMeshes,
       });
 
+      window.MailDelivery?.init({
+        THREE, TILE, camera, showToast, isDevMode: () => s_devMode,
+        getArea: () => currentArea, getScene: window.GridTileAccessors.getActiveScene,
+        getPlayerWorldY: () => playerMesh?.position?.y,
+        canFly: () => !!_playerData && !!playerMesh?.parent && !paused && !menuOpen && !dialogueOpen
+          && !_isBuildingArea(currentArea) && !isPlayerInCombat() && !document.hidden,
+      }); // Courier presentation is local; persistent ownership stays with KeyItemSystem.
       window.TownProposals?.init({
         inventory, ITEM_DEFS, showToast, isDevMode: () => s_devMode,
         setInteractionBlocked(blocked) {

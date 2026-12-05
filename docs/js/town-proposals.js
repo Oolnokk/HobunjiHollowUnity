@@ -3,6 +3,7 @@
   'use strict';
   let deps = null; // Live inventory and the game's modal input gate.
   let root = null, page = null, confirmation = null, observer = null; // One reusable letter reader and its resize subscription.
+  let mailSession = null; // Mail shares the proposal paper and controls, but never the purchase path.
   let selected = 0, previousFocus = null; // Letter index and focus restored when the reader closes.
   let ignoreOpeningConfirm = false; // Prevents the held interaction A press from also accepting the letter.
   let texture = null, textureState = 'not loaded'; // Shared background image and console-free diagnostics.
@@ -101,7 +102,7 @@ From my estimation we'd need:`,
           const binding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Shared press edges distinguish a fresh A press from the interaction still being held.
           if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return;
         }
-        confirmation ? accept() : ask();
+        if (!mailSession) confirmation ? accept() : ask();
       }
       else if (event.detail.action === 'cancel') confirmation ? dismissConfirmation() : close();
       else if (!confirmation) flip(event.detail.action === 'previous' ? -1 : 1);
@@ -125,15 +126,15 @@ From my estimation we'd need:`,
   }
   function render() {
     observer?.disconnect(); root.replaceChildren(); confirmation = null;
-    const letter = letters[selected], status = global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
+    const letter = (mailSession?.letters || letters)[selected], status = mailSession ? null : global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
     const shell = node('section', '', 'proposal-shell'); // Toolbar stays visible while the entire letter scrolls underneath it.
     const toolbar = node('nav', '', 'proposal-toolbar'); // Both arrows stay tappable even with only one proposal.
-    toolbar.setAttribute('aria-label', 'Proposal letters');
-    toolbar.append(button('‹', () => flip(-1)), node('span', `${selected + 1} / ${letters.length}`, 'proposal-position'), button('›', () => flip(1)));
-    toolbar.children[0].setAttribute('aria-label', 'Previous proposal (LB)');
+    toolbar.setAttribute('aria-label', mailSession ? 'Received letters' : 'Proposal letters');
+    toolbar.append(button('‹', () => flip(-1)), node('span', `${selected + 1} / ${(mailSession?.letters || letters).length}`, 'proposal-position'), button('›', () => flip(1)));
+    toolbar.children[0].setAttribute('aria-label', mailSession ? 'Previous letter (LB)' : 'Previous proposal (LB)');
     toolbar.children[0].setAttribute('data-ctrl-default', '');
     toolbar.children[0].appendChild(node('span', ' [LB]', 'proposal-hint'));
-    toolbar.children[2].setAttribute('aria-label', 'Next proposal (RB)');
+    toolbar.children[2].setAttribute('aria-label', mailSession ? 'Next letter (RB)' : 'Next proposal (RB)');
     toolbar.children[2].appendChild(node('span', ' [RB]', 'proposal-hint'));
     const back = button('Close', close); // B closes the reader, or dismisses only its confirmation when present.
     back.appendChild(node('span', ' [B]', 'proposal-hint'));
@@ -145,6 +146,12 @@ From my estimation we'd need:`,
     background.setAttribute('aria-hidden', 'true'); page.appendChild(background);
     page.append(node('h2', letter.title), node('p', 'From ' + letter.from + ':'));
     for (const paragraph of letter.body.split('\n\n')) page.appendChild(node('p', paragraph));
+    if (mailSession) {
+      scroll.appendChild(page); shell.append(toolbar, scroll); root.appendChild(shell);
+      observer.observe(page); drawBackground();
+      mailSession.onRead?.(letter.id); // Only a successfully opened page clears this letter's unread state.
+      return;
+    }
     const costs = node('div'); // The actual live costs replace the author's n placeholders at the letter's end.
     for (const resource of requirements(letter.id)) {
       const row = node('div', '', 'proposal-cost'); // Each owned/required fraction has an independent sufficient/insufficient color.
@@ -170,10 +177,12 @@ From my estimation we'd need:`,
   }
   function flip(delta) {
     if (confirmation) return;
-    selected = (selected + delta + letters.length) % letters.length;
+    const count = (mailSession?.letters || letters).length; // Both modes navigate their own collection.
+    selected = (selected + delta + count) % count;
     render();
   }
   function ask() {
+    if (mailSession) return;
     const status = global.TownMine?.improvementStatus(letters[selected].id); // Check again on tap/A in case inventory changed after opening.
     if (!status || status.built || !status.affordable) { render(); return; }
     confirmation = node('div', '', 'proposal-confirm');
@@ -207,15 +216,41 @@ From my estimation we'd need:`,
     ensureUI(); if (!root.hidden) return true;
     const confirmBinding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Respect the player's mapped confirm input.
     ignoreOpeningConfirm = !!global.ControllerInput?.frame?.()?.isDown(confirmBinding);
-    previousFocus = document.activeElement; root.hidden = false;
+    mailSession = null; root.setAttribute('aria-label', 'Town improvement proposals');
+    selected = 0; previousFocus = document.activeElement; root.hidden = false;
     root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
     deps.setInteractionBlocked(true); render();
     return true;
   }
+  function openMail(received, id, onRead) {
+    if (!deps || !Array.isArray(received) || !received.length) return false;
+    ensureUI(); if (!root.hidden) return false;
+    const menu = document.getElementById('menuPanel'); // Mail is opened from the already-paused Pack; do not release that pause on close.
+    const oldInert = menu?.inert;
+    previousFocus = document.activeElement;
+    mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId };
+    selected = Math.max(0, received.findIndex(letter => letter.id === id));
+    root.setAttribute('aria-label', 'Received letters');
+    root.hidden = false;
+    if (menu) menu.inert = true;
+    root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
+    ignoreOpeningConfirm = true;
+    try { render(); return true; } catch (error) {
+      global.__farmLog?.('[mail] Reader failed: ' + String(error), 'warn'); close(); return false;
+    }
+  }
   function close() {
     if (!root || root.hidden) return;
     observer.disconnect(); root.hidden = true; confirmation = null;
-    deps.setInteractionBlocked(false); previousFocus?.focus?.();
+    const session = mailSession; // Restore the exact underlying Pack modal state instead of unpausing the world.
+    mailSession = null;
+    if (session) {
+      if (session.menu) session.menu.inert = session.oldInert;
+      const currentChip = Array.from(document.querySelectorAll('.inv-key-chip')).find(chip => chip.dataset.keyItemId === session.focusKey);
+      (currentChip || previousFocus)?.focus?.();
+    } else {
+      deps.setInteractionBlocked(false); previousFocus?.focus?.();
+    }
   }
   function makeInteractable() {
     return {
@@ -239,5 +274,5 @@ From my estimation we'd need:`,
     desk.parent.add(pile); desk.attach(pile); // Preserve world sizing while inheriting subsequent desk movement.
     return pile;
   }
-  global.TownProposals = { init(value) { deps = value; }, open, close, makeInteractable, attachLetters, requirements };
+  global.TownProposals = { init(value) { deps = value; }, open, openMail, close, makeInteractable, attachLetters, requirements };
 })(window);
