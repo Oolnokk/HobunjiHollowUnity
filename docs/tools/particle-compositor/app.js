@@ -264,7 +264,7 @@
     if(liveMode&&!playing&&preview){playing=true;lastFrame=0;syncTransport();queue();}
   }
   function bindLive(){
-    const names={sharp:'Sharp · cuts',blunt:'Blunt · hunch / kyphosis',tothal:'Tothal · frost',hronal:'Hronal · burns',kanthic:'Kanthic · plasm',ohthic:'Ohthic · spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
+    const names={sharp:'Sharp · cuts',blunt:'Blunt · irregular spine displacement',tothal:'Tothal · frost',hronal:'Hronal · burns',kanthic:'Kanthic · plasm',ohthic:'Ohthic · spectral cuts',enhancedHronal:'Hronal · extremity fire',enhancedTothal:'Tothal · wind trails',enhancedKanthic:'Kanthic · oil and drips',enhancedOhthic:'Ohthic · extremity glow'}; // UI labels for runtime channel IDs.
     const host=$('liveStatusControls');
     for(const [group,ids] of [['Afflicted resource families',window.StatusVfx.channels.filter(id=>!id.startsWith('enhanced'))],['Enhanced resource families',window.StatusVfx.channels.filter(id=>id.startsWith('enhanced'))]]){
       const section=makeSection(host,group,true);

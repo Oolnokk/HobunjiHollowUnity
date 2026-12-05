@@ -31,6 +31,23 @@ const soft=S.bakeStatic(patchSource,11,11,{shape:'patches',outline:0,color:'#aa0
 const channel=(x,y)=>soft[(y*11+x)*4+1];
 assert.equal(channel(5,5),0);assert.ok(channel(8,5)>0&&channel(8,5)<255);assert.equal(channel(10,5),255);
 assert.equal(soft[(5*11+5)*4+3],255);
+// Negative marks are outlined individually; later fills cover earlier borders,
+ // but never cover original ink or transparent pixels.
+const baseSkin=new Uint8ClampedArray(9*5*4).fill(255),pixel=(x,y)=>(y*9+x)*4;
+baseSkin.set([0,0,0,255],pixel(4,1));baseSkin[pixel(5,1)+3]=0;
+const lower=new Uint8Array(45),higher=new Uint8Array(45);
+lower[2*9+2]=lower[2*9+3]=1;higher[2*9+4]=higher[2*9+5]=higher[1*9+4]=higher[1*9+5]=1;
+const composed=new Uint8ClampedArray(baseSkin);
+S.paintStatusRule(composed,baseSkin,9,5,{priorityInk:true,outline:1,color:'#aa0000',opacity:1},lower);
+assert.deepEqual(Array.from(composed.slice(pixel(4,2),pixel(4,2)+4)),[0,0,0,255]);
+S.paintStatusRule(composed,baseSkin,9,5,{priorityInk:true,outline:1,color:'#4fd9c6',opacity:1},higher);
+assert.deepEqual(Array.from(composed.slice(pixel(4,2),pixel(4,2)+4)),[79,217,198,255]);
+assert.deepEqual(Array.from(composed.slice(pixel(3,2),pixel(3,2)+4)),[0,0,0,255]);
+assert.deepEqual(Array.from(composed.slice(pixel(4,1),pixel(4,1)+4)),[0,0,0,255]);
+assert.equal(composed[pixel(5,1)+3],0);
+const spectralPriority=S.bakeStatic(baseSkin,9,5,{priorityInk:true,outline:1,spectralOnly:true,color:'#4fd9c6',opacity:1},higher);
+assert.equal(spectralPriority[pixel(3,2)+3],0,'black outlines never glow in the spectral replay');
+assert.equal(spectralPriority[pixel(4,2)+3],255);
 // Real portrait rigs use an array of front/back materials. Verify both maps and two simultaneous paints.
 (async()=>{
   let freed=0;const makeMap=()=>({image:{width:11,height:11,data:new Uint8ClampedArray(11*11*4).fill(255)},version:0,clone(){return {...this,dispose(){freed++;}};}});

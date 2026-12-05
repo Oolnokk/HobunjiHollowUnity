@@ -66,9 +66,9 @@ const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Nu
 const png=v=>typeof v==='string'&&v.length<1500000&&(/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(v)||(/^assets\/[\w./ -]+\.png$/i.test(v)&&!v.includes('..')))?v:'';
 const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v||'')?v:d;
 function normalize(r={}){
-  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
+  return {name:String(r.name||'Ink surface').slice(0,80),enabled:r.enabled!==false,statusId:typeof r.statusId==='string'?r.statusId:'',mode:['frost','burn','plasm','reveal'].includes(r.mode)?r.mode:'reveal',spectral:r.spectral===true,spectralOnly:r.spectralOnly===true,randomCuts:r.randomCuts===true,priorityInk:r.priorityInk===true,regions:[...new Set((Array.isArray(r.regions)?r.regions:['portrait']).filter(x=>REGIONS.includes(x)))],maskB:png(r.maskB)||png(r.maskA),overlay:png(r.overlay),color:color(r.color,'#a82b35'),ink:color(r.ink,'#000000'),outline:Math.round(num(r.outline,r.mode==='frost'||r.mode==='burn'?0:1,0,5)),opacity:num(r.opacity,.85,0,1),brightness:num(r.brightness,1,0,2),seed:Math.round(num(r.seed,17,0,4294967295)),shape:['blotches','patches'].includes(r.shape)?r.shape:'strips',patches:(Array.isArray(r.patches)?r.patches:[]).slice(0,12).map(p=>({x:num(p?.x,.5,0,1),y:num(p?.y,.6,0,1),rx:num(p?.rx,.12,.01,1),ry:num(p?.ry,.12,.01,1)})),coverage:num(r.coverage,.45,0,1),strips:(Array.isArray(r.strips)?r.strips:[]).slice(0,16).map(s=>({x:num(s.x,.5,0,1),y:num(s.y,.5,0,1),length:num(s.length,.24,.02,1),width:num(s.width,.012,.002,.15),angle:num(s.angle,-35,-180,180)}))};
 }
-function maskDefaults(eligible,w,h,r){
+function maskDefaults(eligible,w,h,r,onStrip){
   const b=new Uint8Array(w*h);let left=w,right=0,top=h,bottom=0;
   for(let p=0;p<b.length;p++)if(eligible[p]){const x=p%w,y=Math.floor(p/w);left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
   if(right<=left||bottom<=top)return b;const span=Math.min(right-left,bottom-top);
@@ -95,15 +95,64 @@ function maskDefaults(eligible,w,h,r){
       const i=candidates[Math.min(candidates.length-1,Math.floor(noise(j,17,r.seed)*candidates.length))];cx=i%w;cy=Math.floor(i/w);
     }
     const rad=s.angle*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad),half=Math.max(2,span*s.length/2),width=Math.max(.65,span*s.width);
-    for(let y=Math.max(0,Math.floor(cy-half-width*3));y<=Math.min(h-1,Math.ceil(cy+half+width*3));y++)for(let x=Math.max(0,Math.floor(cx-half-width*3));x<=Math.min(w-1,Math.ceil(cx+half+width*3));x++){
+    const x0=Math.max(0,Math.floor(cx-half-width*3)),x1=Math.min(w-1,Math.ceil(cx+half+width*3)),y0=Math.max(0,Math.floor(cy-half-width*3)),y1=Math.min(h-1,Math.ceil(cy+half+width*3)); // Bounded per-cut raster; reused scratch for priority composition.
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
       const p=y*w+x;if(!eligible[p])continue;const u=(x-cx)*dx+(y-cy)*dy,v=-(x-cx)*dy+(y-cy)*dx;
       if(Math.abs(u)<=half&&Math.abs(v-(noise(Math.floor(u/2),j,r.seed)-.5)*width*.7)<=width*Math.max(.2,1-Math.abs(u)/half)){b[p]=1;}
     }
+    if(onStrip){onStrip(b,x0,y0,x1,y1);for(let y=y0;y<=y1;y++)b.fill(0,y*w+x0,y*w+x1+1);}
   }return b;
+}
+// Status-only priority painter. All masks reference the original opaque skin;
+// authored black line art is immutable, but black edges of lower-ranked injuries
+// may be covered by a later injury. Higher fills never inherit a lower border.
+function paintStatusRule(result,source,w,h,raw,maskInput,overlay){
+  const r=normalize(raw),n=w*h,originalInk=ruinInkMask(source,w,h),eligible=new Uint8Array(n);
+  for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&!originalInk[p]?1:0;
+  const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),fill=rgb(r.color);
+  const radius=r.outline?Math.max(1,Math.round(r.outline*Math.min(w,h)/200)):0; // Thin black line, scaled with raster size rather than huge verdigris borders.
+  const coarse=r.mode==='frost'||r.mode==='burn'?coarseRuinTexture(w,h,r.seed):null;
+  if(r.mode==='plasm'&&!overlay)throw Error('Oil texture unavailable');
+  function paint(mask,x0,y0,x1,y1){
+    // Outline first, then the higher-priority shape's fill. Bounded per-strip
+    // work avoids a full texture scan or distance-transform allocation per cut.
+    if(radius&&!r.spectralOnly)for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const at=y*w+x;if(!mask[at])continue;
+      if(x>0&&x<w-1&&y>0&&y<h-1&&mask[at-1]&&mask[at+1]&&mask[at-w]&&mask[at+w]&&mask[at-w-1]&&mask[at-w+1]&&mask[at+w-1]&&mask[at+w+1])continue; // Only boundary texels need dilation.
+      for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
+        if(dx*dx+dy*dy>radius*radius)continue;
+        const nx=x+dx,ny=y+dy;if(nx<0||nx>=w||ny<0||ny>=h)continue;
+        const p=ny*w+nx;if(!eligible[p]||mask[p])continue;const i=p*4;result[i]=result[i+1]=result[i+2]=0;
+      }
+    }
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const p=y*w+x,i=p*4;if(!eligible[p]||!mask[p])continue;
+      if(r.spectralOnly){for(let c=0;c<3;c++)result[i+c]=fill[c];result[i+3]=source[i+3]*r.opacity;continue;}
+      if(r.mode==='frost'){
+        const a=(.29+.26*coarse(x,y))*r.opacity;
+        result[i]=source[i]*(1-a)+183*a;result[i+1]=source[i+1]*(1-a)+224*a;result[i+2]=source[i+2]*(1-a)+249*a;
+      }else if(r.mode==='burn'){
+        const gray=(source[i]*.25+source[i+1]*.6+source[i+2]*.15)*(.22+coarse(x,y)*.14),a=.7*r.opacity;
+        result[i]=source[i]*(1-a)+Math.min(source[i],gray)*a;result[i+1]=source[i+1]*(1-a)+Math.min(source[i+1],gray*.85)*a;result[i+2]=source[i+2]*(1-a)+Math.min(source[i+2],gray*.75)*a;
+      }else if(r.mode==='plasm'){
+        const a=overlay[i+3]/255*.85*r.opacity;
+        for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+overlay[i+c]*.55*a;
+      }else{
+        const a=r.opacity*(overlay?overlay[i+3]/255:1);
+        for(let c=0;c<3;c++)result[i+c]=source[i+c]*(1-a)+(overlay?overlay[i+c]:fill[c])*r.brightness*a;
+      }
+    }
+  }
+  if(r.randomCuts&&!maskInput){maskDefaults(eligible,w,h,r,paint);return result;}
+  const mask=maskInput?new Uint8Array(maskInput):(r.mode==='reveal'?maskDefaults(eligible,w,h,r):global.ToolMetalRecolor.buildOxidationMask(eligible,w,h,r.coverage,{seed:r.seed,blotchCount:6,separateBlotches:true,looseBlotches:false})); // Separated negative splotches keep their own outlines even within one family.
+  if(mask.length!==n)throw Error('Mask must share skin pixel coordinates');
+  for(let p=0;p<n;p++)if(!eligible[p])mask[p]=0;
+  paint(mask,0,0,w-1,h-1);return result;
 }
 // Bake a single final skin image, retaining original ink and transparency.
 function bakeStatic(source,w,h,raw,maskInput=null,overlay=null){
-  const r=normalize(raw),n=w*h,painted=new Uint8ClampedArray(source);
+  const r=normalize(raw),n=w*h,painted=new Uint8ClampedArray(r.spectralOnly&&r.priorityInk?source.length:source);
+  if(r.priorityInk)return paintStatusRule(painted,source,w,h,r,maskInput,overlay);
   if(r.mode!=='reveal'){paintRuinPixels({ruinSkeletonTheme:r.mode==='frost'?'tothal':r.mode==='burn'?'hronal':'kanthic',ruinSkeletonSeed:r.seed,ruinSkeletonOpacity:r.opacity,ruinSkeletonCoverage:r.coverage,ruinSkeletonOutline:r.outline},painted,w,h,overlay,r.mode==='plasm'?maskInput:null);if(maskInput){if(maskInput.length!==n)throw Error('Mask must share skin pixel coordinates');for(let p=0;p<n;p++)if(!maskInput[p])for(let c=0;c<3;c++)painted[p*4+c]=source[p*4+c];}return painted;}
   const eligible=new Uint8Array(n),ink=ruinInkMask(source,w,h);
   for(let p=0;p<n;p++)eligible[p]=source[p*4+3]&&(!r.randomCuts||!ink[p])?1:0;
@@ -134,7 +183,7 @@ async function bake(map,rules,base){
   let result=original;
   for(const r of rules){
     const [B,overlay]=await Promise.all([image(r.maskB,base),image(r.overlay,base)]);
-    let cutMask=mask(B);if(r.randomCuts&&!cutMask){const eligible=new Uint8Array(w*h),ink=ruinInkMask(original,w,h);for(let p=0;p<eligible.length;p++)eligible[p]=original[p*4+3]&&!ink[p]?1:0;cutMask=maskDefaults(eligible,w,h,r);}
+    let cutMask=mask(B);if(r.priorityInk){if(result===original)result=new Uint8ClampedArray(r.spectralOnly?original.length:original);paintStatusRule(result,original,w,h,r,cutMask,rgba(overlay));continue;}if(r.randomCuts&&!cutMask){const eligible=new Uint8Array(w*h),ink=ruinInkMask(original,w,h);for(let p=0;p<eligible.length;p++)eligible[p]=original[p*4+3]&&!ink[p]?1:0;cutMask=maskDefaults(eligible,w,h,r);}
     result=bakeStatic(result,w,h,r,cutMask,rgba(overlay));
   }
   lastGrowth={frames:1,moving:0};
@@ -226,5 +275,5 @@ async function apply(root,anatomy,raw,base,amount=99){
   }));
   if(!s.cancelled)setBuildup(root,s.amount);
 }
-global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,hasSpectral:()=>spectralMeshes.size>0,forEachSpectralMesh:visit=>{for(const [mesh,material] of spectralMeshes)visit(mesh,material);},debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth,spectralMeshes:spectralMeshes.size})});
+global.ActorSurfaceEffects=Object.freeze({REGIONS,normalize,bakeStatic,paintStatusRule,paintRuinPixels,progress,apply,clear,setBuildup,needsRefresh,hasSpectral:()=>spectralMeshes.size>0,forEachSpectralMesh:visit=>{for(const [mesh,material] of spectralMeshes)visit(mesh,material);},debugSnapshot:()=>({baked,bakedBytes,lastError,lastGrowth,spectralMeshes:spectralMeshes.size})});
 })(typeof window!=='undefined'?window:globalThis);
