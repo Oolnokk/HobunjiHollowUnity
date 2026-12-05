@@ -128,6 +128,7 @@
       lastLoadoutControlChange,
       weaponShapeStats: window.WeaponShapeStats?.snapshot?.() || null,
       weaponProficiency: window.HobunjiMasteryPolicy?.proficiencyForWeapon?.(window.Combat.deps?.currentWeaponKey?.()) || null, // Family rank and next threshold for mobile debugging.
+      lastQuickAttack: window.Combat.quickAttackData?.lastResolution || null, // Includes secondary condition and per-target scaling for mobile inspection.
       lastSpecialFinisher: window.Combat.comboData?.lastSpecialFinisher || null, // Latest resolved third hit, including any qualified special procs.
       weaponPreview: window.CombatLoadoutWeaponPreview?.debugSnapshot?.() || null, // Includes GPU/mesh/VFX status in the existing mobile-copyable debug report.
     };
@@ -262,6 +263,69 @@
       levels.appendChild(box);
     }
     container.appendChild(levels);
+
+    const progression = window.CombatProgression; // Existing mastery owner persists and validates the optional condition.
+    if (window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]) {
+      const secondaryPanel = document.createElement('div');
+      secondaryPanel.className = 'loadout-options';
+      const description = document.createElement('div');
+      description.className = 'loadout-option-desc';
+      const rankFive = (window.Combat.deps?.toolMasteryLevel?.(toolKey) ?? 0) >= 5;
+      description.textContent = rankFive
+        ? 'Optional secondary condition: default condition alone gives half mastery bonus effects; both give double. The default condition is always required.'
+        : 'Secondary condition unlocks at weapon Mastery 5.';
+      secondaryPanel.appendChild(description);
+      if (rankFive) {
+        const select = document.createElement('select'); // Native selection follows existing loadout input and controller navigation.
+        select.id = `mastery-${toolKey}-${abilityId}-secondary-condition`;
+        select.className = 'settings-select';
+        select.style.minWidth = '0';
+        select.style.flex = '1 1 auto';
+        select.setAttribute('data-ctrl-skip', '');
+        select.setAttribute('data-no-select-stepper', '');
+        select.setAttribute('aria-label', 'Secondary Quick Attack condition');
+        const none = document.createElement('option');
+        none.value = '';
+        none.textContent = 'No secondary condition (normal bonus)';
+        select.appendChild(none);
+        for (const choice of progression.secondaryConditionOptions(abilityId)) {
+          const option = document.createElement('option');
+          option.value = choice.id;
+          option.textContent = `${choice.label} — ${String(choice.description || choice.condKey).replace(/^bonus:\s*/i, '')}`;
+          select.appendChild(option);
+        }
+        select.value = progression.getSecondaryQuickAttack(toolKey, abilityId) || '';
+        select.disabled = select.options.length <= 1;
+        select.addEventListener('change', () => {
+          progression.chooseSecondaryCondition(toolKey, abilityId, select.value || null);
+          render(select.id);
+        });
+        const picker = document.createElement('div'); // Same explicit controller-confirmable controls as the Quick Attack slot.
+        picker.style.display = 'flex';
+        picker.style.alignItems = 'center';
+        picker.style.gap = '4px';
+        const makeCycleButton = (delta, suffix, label, symbol) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'ii-btn';
+          button.id = select.id + suffix;
+          button.textContent = symbol;
+          button.setAttribute('aria-label', label);
+          button.disabled = select.disabled;
+          button.addEventListener('click', () => {
+            const values = Array.from(select.options, option => option.value); // Includes the no-secondary option.
+            const index = Math.max(0, values.indexOf(select.value));
+            progression.chooseSecondaryCondition(toolKey, abilityId, values[(index + delta + values.length) % values.length] || null);
+            render(button.id);
+          });
+          return button;
+        };
+        picker.append(makeCycleButton(-1, '-prev', 'Previous secondary condition', '◀'), select,
+          makeCycleButton(1, '-next', 'Next secondary condition', '▶'));
+        secondaryPanel.appendChild(picker);
+      }
+      container.appendChild(secondaryPanel);
+    }
 
     if (expandedFor && expandedFor.abilityId === abilityId) {
       const options = tree[expandedFor.level - 1];

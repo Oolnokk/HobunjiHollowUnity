@@ -1,6 +1,6 @@
 // Quick-attack bonus-ready cue — renders an affliction-colored opportunity
 // reticle over nearby hostiles whose equipped Quick Attack's bonus condition
-// is met (and whose per-target bonus cooldown has expired).
+// is met, or whose per-target bonus is recharging (small gray face only).
 // A cue appears within the attack's maximum lunge + hit-cone length, including
 // mastery, perk, weapon-shape, and enchantment modifiers, in the forward-facing
 // half-disc of the player's current aim. It marks nearby openings, not an exact
@@ -23,6 +23,8 @@
 
   const RETICLE_CANVAS_PX = 256; // Used for the procedural fallback texture when the authored sprite asset is not present yet.
   const RETICLE_RENDER_ORDER = 1210; // Used to keep the main sight above avatars, matching the popup text layer.
+  const COOLDOWN_MIN_SCALE = 0.15; // Starting face size, interpolated linearly to full size.
+  const FACE_TINTS = [0xffffff, 0x888888, 0x444444]; // Independent cooldown and distance warnings darken cumulatively.
   const RETICLE_SCALE_RATIO = 1.38; // Used to make the opportunity sight clearly larger than the previous body-sized cue.
   const OPPORTUNITY_TEXTURE_URL = 'assets/hud/opportunity_reticle.png'; // Used automatically once the authored HUD sprite is added at this path.
   const DEBUG_QUERY_KEY = 'debugQuickBonus'; // Used by the mobile-friendly URL debug readout (?debugQuickBonus=1).
@@ -159,14 +161,23 @@
   function getReadyState(nowMs = performance.now()) {
     const deps = window.Combat.deps;
     const equipped = currentQuickAttack();
-    const state = { deps, equipped, reachPx: 0, checkedConditions: 0, visualProbes: 0, halfMoonCandidates: 0, target: null, root: null, ready: false, conditionReady: false, conditions: null, cooldownRemainingS: 0, targets: [], readyTargets: [] };
+    const state = { deps, equipped, reachPx: 0, checkedConditions: 0, visualProbes: 0, halfMoonCandidates: 0, target: null, root: null, ready: false, conditionReady: false, conditions: null, cooldownRemainingS: 0, targets: [], readyTargets: [], cueTargets: [] };
     if (!deps || !equipped || cueSuppressed(deps)) return state;
     const profile = currentReachProfile(deps, equipped.attackId, nowMs); // Cache only reach briefly; prepare() would spend Footing.
     state.reachPx = Math.max(0, Number(profile?.reachPx) || 0);
     if (!(state.reachPx > 0)) return state;
+    const lunge = Number(profile?.horizontalLungePx); // Final horizontal lunge after mastery, enchantments, mount state and pitch.
+    const cone = Number(profile?.horizontalRangePx); // Final horizontal cone length after range multipliers and pitch.
+    state.closeReachPx = Number.isFinite(lunge) && Number.isFinite(cone)
+      ? Math.max(0, lunge) + Math.max(0, cone) * 0.5 : state.reachPx; // Old geometry fixtures omit the component distances.
+    const closeReachSq = state.closeReachPx * state.closeReachPx; // Reuse the broadphase's squared target distance, no per-target square root.
     state.profile = profile; // Reused below by affliction glow, instead of rebuilding mastery effects for each sight.
     const cooldownRemaining = window.Combat.quickAttackData?.bonusEffectCooldownRemaining; // Shared per-enemy cooldown, cheap to read.
+    const cooldownProgress = window.Combat.quickAttackData?.bonusEffectCooldownProgress; // Actual duration from the attack that started this clock.
     const condKey = equipped.definition.condKey;
+    const secondaryKey = window.CombatProgression?.getSecondaryCondition?.(deps.currentWeaponKey?.(), equipped.attackId) || null; // One lookup per readiness pass, not per enemy.
+    const scaleFor = window.Combat.quickAttackData?.conditionalEffectScale; // Same rule as actual impact, using the same freshly sampled conditions.
+    state.secondaryCondition = secondaryKey;
     const candidates = nearbyCandidates(deps, state.reachPx);
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
@@ -180,24 +191,27 @@
       const root = targetRoot(target); // Hierarchy lookup remains cheap; no world-matrix update yet.
       const scene = root && shownScene(target, root);
       if (!scene) continue; // Hidden/detached targets must not consume readiness work.
-      const cooldownRemainingS = cooldownRemaining?.(target) || 0; // Skip conditional status math during active cooldown when safe.
-      // The nearest candidate remains fully inspectable for mobile diagnostics,
-      // and optional debugging can inspect every cooling target as before.
-      if (cooldownRemainingS > 0 && firstInspected && !debugEnabled) continue;
-      const conditions = getConditions(deps, target); // Exact gameplay bonus predicate, checked every frame for non-cooling candidates.
-      state.checkedConditions++;
-      const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck; // Same diagnostics the real attack updates.
-      if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
-      const conditionReady = !!conditions[condKey];
-      const evaluated = { ...entry, root, scene, conditions, conditionReady, cooldownRemainingS, ready: false }; // Per-target state shared by visual cues and debug.
+      const cooldownRemainingS = cooldownRemaining?.(target, nowMs) || 0;
+      const cooling = cooldownRemainingS > 0; // Show the clock even if the original condition has since ended.
+      const inspectCondition = !cooling || !firstInspected || debugEnabled; // Avoid extra condition math for timers.
+      const conditions = inspectCondition ? getConditions(deps, target) : null;
+      if (inspectCondition) {
+        state.checkedConditions++;
+        const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck;
+        if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
+      }
+      const conditionReady = !!conditions?.[condKey];
+      const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
+      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
+        cooldownProgress: cooling ? Math.max(0, Math.min(1, cooldownProgress?.(target, nowMs) ?? 0)) : 1, ready: false }; // Per-target state shared by visual cues and debug.
       if (!firstInspected) firstInspected = evaluated;
       if (conditionReady && !firstConditionMatch) firstConditionMatch = evaluated;
-      if (!conditionReady || cooldownRemainingS > 0) continue;
+      if (!conditionReady && !cooling) continue;
       if (playerSurfaceY === null && typeof deps.worldSurfaceY === 'function' && deps.player) {
         playerSurfaceY = Number(deps.worldSurfaceY(Number(deps.player.x) || 0, Number(deps.player.y) || 0)); // One player height per frame, however many targets need checking.
       }
       if (!sameElevationAsPlayer(deps, target, playerSurfaceY)) continue;
-      const anchor = window.WorldPopupText.avatarCentroidWorld(root); // Matrix updates only for candidates with bonuses ready.
+      const anchor = window.WorldPopupText.avatarCentroidWorld(root); // Matrix updates only for candidates displaying a cue.
       state.visualProbes++;
       if (!anchor) continue;
       if (frustum === undefined) frustum = cameraFrustum(deps.camera); // One projection pass, only when a cue might exist.
@@ -208,13 +222,14 @@
         if (!frustum.intersectsSphere(viewSphere)) continue;
       }
       evaluated.anchor = anchor;
-      evaluated.ready = true;
-      state.readyTargets.push(evaluated);
-      if (state.readyTargets.length >= MAX_RETICLES) break; // Bound both sprite work and further status checks.
+      evaluated.ready = !cooling && conditionReady;
+      state.cueTargets.push(evaluated);
+      if (evaluated.ready) state.readyTargets.push(evaluated);
+      if (state.cueTargets.length >= MAX_RETICLES) break; // Bound both sprite work and further status checks.
     }
     if (nearestConditionCheck) window.Combat.quickAttackData.lastConditionCheck = nearestConditionCheck;
-    const focus = state.readyTargets[0] || firstConditionMatch || firstInspected;
-    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, cooldownRemainingS: focus.cooldownRemainingS });
+    const focus = state.readyTargets[0] || state.cueTargets[0] || firstConditionMatch || firstInspected;
+    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS, cooldownProgress: focus.cooldownProgress });
     state.ready = state.readyTargets.length > 0;
     return state;
   }
@@ -300,6 +315,9 @@
       fresh: true,
       popStartedMs: null, // Set only by a confirmed Quick Attack bonus hit; cleared when pooled.
       baseSize: 1, // Last body-scaled size used by the stationary impact burst.
+      cooling: false, // Restore glow positions immediately at rearm.
+      cooldownProgress: 1, // Last displayed normalized clock value for diagnostics.
+      facePenalty: 0, // Last applied tint index; avoid repeated material writes.
       baseRotation: 0, // Last cue rotation retained when the burst starts.
     };
   }
@@ -453,7 +471,11 @@
     if (sight.popStartedMs !== null) return; // A confirmed impact owns this sight until its burst finishes.
     sight.frame = frameSerial;
     attachLayerToScene(sight.sprite, entry.scene);
-    for (const glow of sight.glows) attachLayerToScene(glow.sprite, entry.scene);
+    const cooling = entry.cooling === true; // Cooldown uses only the main sprite, not additive layers.
+    const wasCooling = sight.cooling;
+    sight.cooling = cooling;
+    sight.cooldownProgress = cooling ? entry.cooldownProgress : 1;
+    if (!cooling) for (const glow of sight.glows) attachLayerToScene(glow.sprite, entry.scene);
 
     const metrics = resolveVisualMetrics(entry.root); // Used to make the enlarged sight cover the current species' body.
     const bodySpan = Math.max(metrics.width, metrics.height);
@@ -461,7 +483,8 @@
     sight.baseSize = baseSize;
     const localMs = nowMs + sight.phaseMs; // Per-sight phase: same motion character, desynchronised between targets.
     const t = localMs * 0.001;
-    const scalePulse = 1 + Math.sin(t * 8.2 + 0.4) * 0.035 + Math.sin(t * 19.3) * 0.015;
+    const scalePulse = cooling ? 1 : 1 + Math.sin(t * 8.2 + 0.4) * 0.035 + Math.sin(t * 19.3) * 0.015;
+    const sizeFraction = cooling ? COOLDOWN_MIN_SCALE + (1 - COOLDOWN_MIN_SCALE) * sight.cooldownProgress : 1; // Linear recovery from 15% to 100%.
     const motion = reticleMotion(localMs);
 
     // Convert the irregular sight motion into camera-plane world offsets. The
@@ -473,19 +496,33 @@
     if (camera?.quaternion) {
       tempRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
       tempUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
-      const roamScale = baseSize / RETICLE_CANVAS_PX * 0.78;
+      const roamScale = baseSize * sizeFraction / RETICLE_CANVAS_PX * 0.78;
       tempPosition.addScaledVector(tempRight, motion.x * roamScale);
       tempPosition.addScaledVector(tempUp, -motion.y * roamScale);
     }
 
-    const newlyVisible = sight.fresh || !sight.sprite.visible;
+    const newlyVisible = sight.fresh || !sight.sprite.visible || wasCooling;
     sight.fresh = false;
     sight.sprite.position.copy(tempPosition);
-    sight.sprite.scale.set(baseSize * scalePulse, baseSize * scalePulse, 1);
-    sight.material.rotation = motion.rotation;
-    sight.baseRotation = motion.rotation;
+    sight.sprite.scale.set(baseSize * scalePulse * sizeFraction, baseSize * scalePulse * sizeFraction, 1);
+    const rotation = !cooling && entry.conditionScale === 2 ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
+    const facePenalty = Number(cooling) + Number(entry.beyondCloseReach === true); // Each warning independently adds one darkness step.
+    if (sight.facePenalty !== facePenalty) {
+      sight.material.color.setHex(FACE_TINTS[facePenalty]);
+      sight.facePenalty = facePenalty;
+    }
+    sight.material.rotation = rotation;
+    sight.baseRotation = rotation;
     sight.material.opacity = 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(t * 11.5));
     sight.sprite.visible = true;
+
+    if (cooling) {
+      for (const glow of sight.glows) {
+        glow.sprite.visible = false;
+        glow.sprite.parent?.remove?.(glow.sprite); // No draw calls or follow math for disabled layers.
+      }
+      return;
+    }
 
     for (const glow of sight.glows) {
       if (newlyVisible) glow.sprite.position.copy(tempPosition);
@@ -495,7 +532,7 @@
       }
       const glowSize = baseSize * scalePulse * glow.scale;
       glow.sprite.scale.set(glowSize, glowSize, 1);
-      glow.material.rotation = motion.rotation;
+      glow.material.rotation = rotation;
       glow.material.opacity = glow.opacity * (0.86 + 0.14 * (0.5 + 0.5 * Math.sin(t * (8.8 - glow.scale))));
       glow.sprite.visible = true;
     }
@@ -522,7 +559,14 @@
       sight = sights.get(target);
     }
     const afflictions = Object.entries(event.afflictionBonuses || {}).filter(([, amount]) => Number(amount) > 0).map(([id]) => id); // Use only afflictions carried by this confirmed hit.
+    sight.cooling = false;
+    sight.cooldownProgress = 1;
+    for (const glow of sight.glows) {
+      attachLayerToScene(glow.sprite, sight.sprite.parent);
+      glow.sprite.visible = true;
+    }
     applyAfflictionGlow(sight, null, afflictions);
+    if (sight.facePenalty) { sight.material.color.setHex(FACE_TINTS[0]); sight.facePenalty = 0; } // A confirmed hit flashes white even if its preceding range cue was gray.
     sight.popStartedMs = performance.now();
     animatePop(sight, sight.popStartedMs); // Flash immediately in the hit's render frame.
   }
@@ -557,13 +601,15 @@
     lastHalfMoonCandidates = state.halfMoonCandidates;
     frameSerial++;
     const dt = Math.min(0.08, Math.max(0, (nowMs - lastFrameMs) / 1000));
-    if (state.readyTargets.length || sights.size) drawProceduralReticle(nowMs);
+    if (state.cueTargets.length || sights.size) drawProceduralReticle(nowMs);
     const sharedAfflictions = state.readyTargets.length ? resolvedAfflictions(state) : null; // One weapon-mastery lookup for all active sights, even in crowded fights.
-    for (const entry of state.readyTargets) attachSight(entry, state, nowMs, dt, sharedAfflictions);
+    // Finish impact bursts before applying the timer so an expired burst never leaves a blank frame.
     for (const [target, sight] of sights) {
-      if (sight.popStartedMs !== null) {
-        if (cueSuppressed(state.deps) || target.areaId !== state.deps?.getCurrentArea?.() || !animatePop(sight, nowMs)) releaseSight(target, sight);
-      } else if (sight.frame !== frameSerial) releaseSight(target, sight);
+      if (sight.popStartedMs !== null && (cueSuppressed(state.deps) || target.areaId !== state.deps?.getCurrentArea?.() || !animatePop(sight, nowMs))) releaseSight(target, sight);
+    }
+    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, sharedAfflictions);
+    for (const [target, sight] of sights) {
+      if (sight.popStartedMs === null && sight.frame !== frameSerial) releaseSight(target, sight);
     }
     updateDebugBadge(state);
     return state;
@@ -622,14 +668,16 @@
     badge.style.display = 'block';
     badge.textContent = [
       `Quick: ${state.equipped?.definition?.label || 'none'} (${state.equipped?.attackId || '-'})`,
-      `Half-moon candidates: ${state.halfMoonCandidates}, cued: ${state.readyTargets.length}`,
+      `Half-moon candidates: ${state.halfMoonCandidates}, cued: ${state.cueTargets.length}, ready: ${state.readyTargets.length}`,
       `Condition checks: ${state.checkedConditions}, avatar probes: ${state.visualProbes}`, 
+      `White-face reach: ${((state.closeReachPx || 0) / (Number(state.deps?.TILE) || 1)).toFixed(2)} tiles · gray: ${state.beyondCloseReach ? 'yes' : 'no'}`,
       `Max reach: ${(state.reachPx / (Number(state.deps?.TILE) || 1)).toFixed(2)} tiles (${state.reachPx.toFixed(1)} px)`,
       `Nearest: ${state.target?.def?.label || state.target?.name || (state.target ? 'hostile' : 'none')}`,
       `Bonus ready: ${state.ready ? 'YES' : 'no'}`,
       `Condition matched: ${state.conditionReady ? 'YES' : 'no'}`,
-      `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s`,
+      `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s · ${Math.round((state.cooldownProgress ?? 1) * 100)}% recharged`,
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
+      `Secondary: ${state.secondaryCondition || 'none'} · mastery bonus ${state.conditionScale ?? 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,
@@ -654,7 +702,7 @@
       updateDebugBadge(getReadyState());
     },
     snapshot: () => ({
-      latestChange: 'Quick bonus uses forward half-moon broadphase; expensive visual probes only for ready targets; shared mastery effects and short reach/texture caches while checking bonuses every frame.',
+      latestChange: 'Cooldown reticles grow from 15% to full size; no glow until ready; cooldown and range darkness combine.',
       targetId: lastTarget?.id || null,
       reachPx: lastReachPx,
       checkedConditions: lastCheckedConditions,
@@ -663,6 +711,7 @@
       visible: sights.size > 0,
       visibleCount: sights.size,
       visibleTargetIds: [...sights.keys()].map(target => target?.id || target?.name || null),
+      coolingTargets: [...sights.values()].filter(sight => sight.cooling && sight.popStartedMs === null).map(sight => ({ id: sight.target?.id || null, progress: sight.cooldownProgress, facePenalty: sight.facePenalty })),
       poppingTargetIds: [...sights.values()].filter(sight => sight.popStartedMs !== null).map(sight => sight.target?.id || null),
       lastFrameError,
     }),
@@ -673,6 +722,6 @@
   window.RuntimeFrameScheduler.register(SCHEDULER_ID, scheduledFrame, {
     phase: 'pre-game', // Historically ran before gameLoop via independent RAF registration order; pre-game preserves that same ordering explicitly.
     owner: 'QuickAttackBonusIndicator',
-    description: 'Shows bonus-ready reticles only for hostiles within the equipped Quick Attack lunge + cone reach.',
+    description: 'Shows ready and recharging reticles for hostiles within the equipped Quick Attack lunge + cone reach.',
   });
 })();

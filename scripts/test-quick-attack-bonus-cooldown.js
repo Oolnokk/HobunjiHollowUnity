@@ -41,6 +41,10 @@ assert.equal(Q.isBonusEffectReady(wolf), true);
 assert.equal(Q.beginBonusEffectCooldown(wolf, def), 5);
 assert.equal(Q.isBonusEffectReady(wolf), false);
 assert.equal(Q.bonusEffectCooldownRemaining(wolf), 5);
+assert.equal(Q.bonusEffectCooldownProgress(wolf), 0, 'new cooldown starts at zero progress');
+assert.equal(Q.bonusEffectCooldownProgress(wolf, testNowMs + 2500), 0.5, 'cooldown progress is linear in absolute time');
+assert.equal(Q.bonusEffectCooldownProgress(wolf, testNowMs + 5000), 1, 'exact expiry is fully recharged');
+assert.equal(Q.bonusEffectCooldownProgress(bandit), 1, 'a different enemy remains fully charged');
 assert.equal(Q.isBonusEffectReady(bandit), true, 'other enemies stay ready while one enemy cools down');
 assert.equal(Q.bonusEffectCooldownRemaining(null), 0, 'no target means no cooldown');
 assert.deepEqual({ ...Q.cooldownSnapshot() }, { wolf: 5 }, 'diagnostics list cooling enemies by id');
@@ -71,9 +75,18 @@ assert.equal(Q.bonusEffectCooldownRemaining(wolf), 3);
 Q.resetBonusEffectCooldowns();
 def.bonusEffectCooldownS = 1.25;
 assert.equal(Q.beginBonusEffectCooldown(wolf, def), 1.25, 'a technique may override the global cooldown');
+context.Combat.applyQuickAttackConfig({ BONUS_EFFECT_COOLDOWN_S: 8 });
+assert.equal(Q.bonusEffectCooldownProgress(wolf, testNowMs + 625), 0.5, 'changing the default does not stretch an active technique-specific cooldown');
+assert.equal(Q.bonusEffectCooldownRemaining(wolf, testNowMs + 625), 0.625);
+
 testNowMs += 1251;
 assert.equal(Q.isBonusEffectReady(wolf), true);
 delete def.bonusEffectCooldownS;
+Q.beginBonusEffectCooldown(wolf, { bonusEffectCooldownS: 0 });
+assert.equal(Q.bonusEffectCooldownProgress(wolf), 1, 'zero-length cooldown stays ready');
+Q.beginBonusEffectCooldown(wolf, { bonusEffectCooldownS: 2 });
+Q.resetBonusEffectCooldowns();
+assert.equal(Q.bonusEffectCooldownProgress(wolf), 1, 'profile reset clears the recharge state');
 
 assert.ok(!registered.opportunistJab && registered.exhaustCutter && registered.backstabFlick && registered.mercySpike, 'enabled Quick Attacks register and Opportunist Jab stays disabled');
 

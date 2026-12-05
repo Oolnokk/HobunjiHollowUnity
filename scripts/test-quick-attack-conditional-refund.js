@@ -7,10 +7,11 @@ const vm = require('node:vm'); // Executes the browser IIFE against a determinis
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'combat-quickattacks.js'), 'utf8'); // Exact runtime source under test.
 
-function runBackstabScenario(targetFacing, conditionOverride = null) {
+function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null) {
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
+  const debuffs = [], bleedout = []; // Capture actual conditional mastery requests at the resource boundary.
   const toasts = []; // In-game feedback retained to prove the refund is surfaced without devtools.
   const player = {
     x: 0, y: 0, angle: 0,
@@ -39,6 +40,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
     getExhaustionSpeed() { return 1; },
     getEffectiveMax(entity) { return entity.maxStamina; },
     enforceCaps() {},
+    applyTimedDebuff(_target, id, durationS, options) { debuffs.push({ id, durationS, ...options }); return { durationS, stacks: options.stacks, power: options.power }; },
+    bleedOut(_target, amount) { bleedout.push(amount); return { consumed: amount }; },
   };
 
   const Combat = {
@@ -82,7 +85,15 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
   const context = vm.createContext({
     console,
     performance: { now: () => 1000 },
-    window: { Combat, ResourceSystem },
+    window: { Combat, ResourceSystem,
+      CombatProgression: withMastery ? {
+        getSecondaryCondition: () => secondary,
+        getEffects: () => ({ stats: {}, afflictions: {}, quickBonusAfflictions: { bleedingHealth: 0.5 },
+          quickBonusDebuffs: [{ id: 'exposed', durationS: 12 }, { id: 'knockdown', durationS: 1 }],
+          quickBonusInstantEffects: [{ id: 'bleedout', amount: 6 }] }),
+      } : undefined,
+      CombatAttackEvents: { scaleAfflictions: (map, power) => Object.fromEntries(Object.entries(map || {}).map(([id, value]) => [id, value * power])) },
+    },
   });
   vm.runInContext(source, context, { filename: 'combat-quickattacks.js' });
 
@@ -91,7 +102,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null) {
   assert(backstab, 'Backstab Flick should register');
   backstab.onTap();
 
-  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab };
+  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout };
 }
 
 const behind = runBackstabScenario(0); // Target faces east while the player stands west of it: player is behind.
@@ -170,3 +181,39 @@ console.log('quick attack conditional/refund regression tests passed');
 const sharedCondition = runBackstabScenario(0, () => ({ behind: false })); // Shared verdict deliberately differs from the private legacy geometry.
 assert.strictEqual(sharedCondition.damageCalls[0].options.conditionBonusUsed, false, 'strike honors the same public condition verdict as the floating cue');
 assert.strictEqual(sharedCondition.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0, 'shared false verdict cannot consume the bonus cooldown');
+
+for (const [primary, secondary, expected] of [[false, false, 0], [false, true, 0], [true, false, 0.5], [true, true, 2]]) {
+  const scenario = runBackstabScenario(0, () => ({ behind: primary, exhausted: secondary }), 'exhausted');
+  const resolution = scenario.Combat.quickAttackData.lastResolution;
+  assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), expected);
+  assert.equal(resolution.bonusEffectProcs, primary ? 1 : 0);
+  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, expected);
+  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), expected ? [expected * 2, expected * 2] : []);
+  assert.deepEqual(scenario.bleedout, expected ? [12 * expected] : []);
+  assert.equal(resolution.conditionScales[0]?.scale || 0, expected);
+}
+assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 1);
+console.log('Secondary condition: primary gate, half/double buildup, integer stacks, knockdown, and Bleedout passed.');
+
+const normalMastery = runBackstabScenario(0, () => ({ behind: true }), null, true);
+assert.equal(normalMastery.damageCalls[0].options.afflictionBonuses.bleedingHealth, 1);
+assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [2, 2], 'unconfigured mastery uses even baseline stack grants');
+assert.deepEqual(normalMastery.bleedout, [12]);
+const mixed = runBackstabScenario(0, (_deps, target) => ({ behind: true, exhausted: target.stamina === 0 }), 'exhausted');
+mixed.Combat.quickAttackData.resetBonusEffectCooldowns();
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.player.stamina = 100;
+const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second target in the same swing.
+mixed.Combat.deps.hostileObjects.push(dualTarget);
+mixed.backstab.onTap();
+assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [0.5, 2]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [1, 1, 4, 4]);
+assert.deepEqual(mixed.bleedout, [6, 24]);
+assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
+mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
+mixed.backstab.onTap();
+assert.equal(mixed.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0);
+assert.deepEqual(mixed.debuffs, []);
+assert.deepEqual(mixed.bleedout, []);
+assert(mixed.damageCalls.every(call => !call.options.afflictionBonuses.bleedingHealth), 'cooldown blocks both strengths');
+console.log('Unconfigured, mixed cleave, and per-target cooldown scaling passed.');
