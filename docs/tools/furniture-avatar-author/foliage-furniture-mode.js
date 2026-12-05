@@ -25,7 +25,7 @@
     await loadClassicScript('../../js/pattern-library.js?v=20261026hPlayerDefaults5');
     await loadClassicScript('../../js/repo-pattern-library.js?v=20261111h873ccf1');
     await loadClassicScript('../../js/pattern-authoring.js?v=20261124patternNestAudit5');
-    await loadClassicScript('../../js/clothing-weaving-system.js?v=20261203hachutukaraAudit1');
+    await loadClassicScript('../../js/clothing-weaving-system.js?v=20261205hfc8ef64');
     await loadClassicScript('../../js/furniture-pattern-surfaces.js?v=20261128hd05951c');
     await loadClassicScript('furniture-patterns.js?v=20261026hOverpassInk3');
   })().catch(error => console.error('[Furniture Author Extensions]', error));
