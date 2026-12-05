@@ -9,6 +9,7 @@ assert(entry, 'Stable Levels copy is authored directly in the Compendium owner')
 const record = vm.runInNewContext('({' + entry[0] + '})');
 assert.equal(record.kicker, 'Companion training and tactics');
 assert.match(record.text, /companions train up to level 30/i);
+assert.match(record.text, /positive Bonding gains/);
 assert.match(record.text, /Tap an animal in the Stable to expand its perk tree/i);
 assert.doesNotMatch(bridge, /StableTrainingCompendiumPatch/, 'no legacy DOM copy rewriting layer');
 console.log('Stable Compendium owner copy regression passed.');
