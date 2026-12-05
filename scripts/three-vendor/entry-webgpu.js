@@ -40,18 +40,23 @@ class WebGPURenderer extends BaseWebGPURenderer {
     // a TSL port says so with `hobunjiNodePort` (docs/js/node-material-ports.js);
     // the rest are counted here, the other half of the stage 2 to-do list.
     this.hobunjiIgnoredPatches = new Map();
-    // A texture marked for update with image === null (a loader slot not filled
-    // yet) throws in three's uploader, which only guards undefined; WebGLRenderer
-    // skips it. Give it three's own "image not ready" path (default texture).
+    // A texture marked for update with no image (a loader slot not filled yet)
+    // throws in three's uploader and then leaves its binding without a GPU
+    // texture; WebGLRenderer skips it. Give it three's loading path instead.
     this.hobunjiInitTextureGuard = () => {
       const textures = this._textures;
       if (!textures || textures.hobunjiNullImageGuard) return;
       const updateTexture = textures.updateTexture;
       textures.updateTexture = function hobunjiUpdateTexture(texture, options) {
         const source = texture?.source;
-        if (source && source.data === null && texture.version > 0 && !texture.isRenderTargetTexture && !texture.isDepthTexture) {
-          source.data = undefined;
-          try { return updateTexture.call(this, texture, options); } finally { source.data = null; }
+        if (source && source.data == null && texture.version > 0 && !texture.isRenderTargetTexture && !texture.isDepthTexture
+          && !texture.isFramebufferTexture && !texture.isStorageTexture && !texture.isExternalTexture && !texture.isHTMLTexture) {
+          // Marked for update with no image yet: upload nothing and bind the
+          // default texture, like a texture still loading (version 0). The
+          // update runs again once the image arrives and bumps the version.
+          const version = texture.version;
+          texture.version = 0;
+          try { return updateTexture.call(this, texture, options); } finally { texture.version = version; }
         }
         return updateTexture.call(this, texture, options);
       };
@@ -121,6 +126,26 @@ class WebGPURenderer extends BaseWebGPURenderer {
       }
     };
     const defaultOnBeforeRender = webgpu.Object3D.prototype.onBeforeRender;
+    // The draw in progress, for drawObjectNow(): a hook running inside that
+    // draw (onBeforeRender / onAfterRender) can add a draw to the same pass,
+    // the WebGPU stand-in for WebGLRenderer.renderBufferDirect.
+    this.hobunjiCurrentDraw = null;
+    this.drawObjectNow = (object, material, scene, camera, group = null) => {
+      const draw = this.hobunjiCurrentDraw, geometry = object?.geometry;
+      if (!draw || !geometry || !material || !isSupported(material, object.name || object.type)) return false;
+      checkAttributes(object, geometry);
+      this._handleObjectFunction(object, material, scene, camera, draw.lightsNode, group, draw.clippingContext, draw.passId);
+      return true;
+    };
+    const renderObjectInPass = (object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId) => {
+      const previous = this.hobunjiCurrentDraw;
+      this.hobunjiCurrentDraw = { lightsNode, clippingContext, passId };
+      try {
+        this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+      } finally {
+        this.hobunjiCurrentDraw = previous;
+      }
+    };
     this.setRenderObjectFunction((object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId) => {
       // WebGLRenderer silently skips a geometry with nothing to draw (the game keeps empty placeholder geometries in the
       // scene); WebGPURenderer would issue the draw anyway, and on some drivers that loses the device.
@@ -139,13 +164,13 @@ class WebGPURenderer extends BaseWebGPURenderer {
       // the override from that argument, so hand it over as WebGL does.
       const hook = override && object.onBeforeRender !== defaultOnBeforeRender ? object.onBeforeRender : null;
       if (!hook) {
-        this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+        renderObjectInPass(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
         return;
       }
       const own = Object.prototype.hasOwnProperty.call(object, 'onBeforeRender');
       object.onBeforeRender = function hobunjiOverrideBeforeRender(renderer, s, c, g, m, gr) { return hook.call(this, renderer, s, c, g, override, gr); };
       try {
-        this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+        renderObjectInPass(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
       } finally {
         if (own) object.onBeforeRender = hook;
         else delete object.onBeforeRender;

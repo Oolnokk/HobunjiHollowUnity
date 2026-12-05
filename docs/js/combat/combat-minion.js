@@ -276,6 +276,11 @@
       stencilWrite:true,stencilWriteMask:bit,stencilFunc:THREE.AlwaysStencilFunc,stencilRef:bit,stencilFuncMask:bit,
       stencilFail:THREE.KeepStencilOp,stencilZFail:THREE.KeepStencilOp,stencilZPass:THREE.ReplaceStencilOp
     });
+    // WebGPURenderer has no renderBufferDirect or GL stencil state: drawObjectNow (vendor bundle) adds the mask
+    // draw to the current pass, and a second draw with ZeroStencilOp releases the bit instead of a mid-pass clear.
+    const unmask=mask.clone();unmask.name='ruin-own-front-stencil-release';unmask.stencilRef=0;unmask.stencilZPass=THREE.ZeroStencilOp;
+    const gpuDraws=renderer=>renderer?.isWebGPURenderer===true&&typeof renderer.drawObjectNow==='function';
+    let activeScene=null,activeCamera=null;
     const oldBefore=mesh.onBeforeRender,oldAfter=mesh.onAfterRender;
     let active=null,activeMaterial=null; // Scope the owner stencil to the current color or generated-outline draw.
     const savedStencil={}; // Reused per mesh; preserve every stencil field on the shared override as well as the base material.
@@ -290,6 +295,11 @@
       const drawMaterial=activeMaterial;activeMaterial=null;
       if(pendingRuinFrontOcclusion===finish)pendingRuinFrontOcclusion=null;
       for(const key of stencilKeys)drawMaterial[key]=savedStencil[key];
+      if(gpuDraws(renderer)){
+        try{renderer.drawObjectNow(front,unmask,activeScene,activeCamera);}catch(error){report(error);}
+        activeScene=activeCamera=null;
+        return;
+      }
       try{clearBit(renderer);renderer.state.buffers.stencil.setTest(false);}catch(error){report(error);} // Restore JS state even if the GL context was lost.
     }
     mesh.onBeforeRender=function(renderer,scene,camera,geometry,drawMaterial,group){
@@ -300,14 +310,28 @@
       if((!outlineDraw&&!colorDraw)||window.HeldObjectRenderOrder?.replayingDepth||!front.visible||!(outlineDraw?(front.layers.mask&1):front.layers.test(camera.layers)))return;
       for(let node=front.parent;node;node=node.parent)if(!node.visible)return;
       const source=Array.isArray(front.material)?front.material[0]:front.material;
-      if(!source?.map||source.visible===false||!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)return;
+      const gpu=gpuDraws(renderer);
+      if(!source?.map||source.visible===false||(!gpu&&(!renderer.renderBufferDirect||!renderer.state?.buffers?.stencil)))return;
       const target=renderer.getRenderTarget?.();
-      if(target?!target.stencilBuffer:!renderer.getContext?.()?.getContextAttributes?.()?.stencil)return;
+      if(target?!target.stencilBuffer:gpu?renderer.stencil===false:!renderer.getContext?.()?.getContextAttributes?.()?.stencil)return;
       // FrontSide rasterization rejects back-facing triangles, including animated folds. The actual current alpha-tested portrait owns the mask.
       const skinning=!!(front.isSkinnedMesh&&source.skinning);
       if(mask.map!==source.map||mask.skinning!==skinning){mask.map=source.map;mask.skinning=skinning;mask.needsUpdate=true;}
       mask.alphaTest=Number(source.alphaTest)||.01;mask.opacity=source.opacity??1;
       mask.side=THREE.FrontSide;
+      if(gpu){
+        if(unmask.map!==mask.map||unmask.skinning!==skinning){unmask.map=mask.map;unmask.skinning=skinning;unmask.needsUpdate=true;}
+        unmask.alphaTest=mask.alphaTest;unmask.opacity=mask.opacity;
+        try{
+          for(const key of stencilKeys)savedStencil[key]=drawMaterial[key];
+          active=renderer;activeMaterial=drawMaterial;activeScene=scene;activeCamera=camera;pendingRuinFrontOcclusion=finish;
+          if(!renderer.drawObjectNow(front,mask,scene,camera)){finish();return;}
+          drawMaterial.stencilWrite=true;drawMaterial.stencilWriteMask=0;drawMaterial.stencilFunc=THREE.NotEqualStencilFunc;
+          drawMaterial.stencilRef=bit;drawMaterial.stencilFuncMask=bit;
+          drawMaterial.stencilFail=drawMaterial.stencilZFail=drawMaterial.stencilZPass=THREE.KeepStencilOp; // WebGPU re-reads stencil state per draw.
+        }catch(error){finish();report(error);}
+        return;
+      }
       try{
         for(const key of stencilKeys)savedStencil[key]=drawMaterial[key];
         active=renderer;activeMaterial=drawMaterial;pendingRuinFrontOcclusion=finish;
@@ -322,7 +346,7 @@
       }catch(error){finish();report(error);}
     };
     mesh.onAfterRender=function(...args){try{finish();}finally{oldAfter?.apply(this,args);}};
-    return ()=>{finish();mesh.onBeforeRender=oldBefore;mesh.onAfterRender=oldAfter;mask.dispose();};
+    return ()=>{finish();mesh.onBeforeRender=oldBefore;mesh.onAfterRender=oldAfter;mask.dispose();unmask.dispose();};
   }
   function attachRuinBackSpikes(THREE,avatar,roster){
     const carrier=avatar.backPortraitMesh||avatar.backPlane,width=avatar.modelWidth,height=avatar.modelHeight;

@@ -1716,6 +1716,12 @@
 
   function currentFramebufferStencilBits(renderer) {
     try {
+      if (renderer?.isWebGPURenderer === true) { // No GL context to ask; depth24plus-stencil8 when a stencil is attached.
+        const target = renderer.getRenderTarget?.() || null, depthTexture = target?.depthTexture;
+        // A depth texture without a stencil format replaces the stencil attachment, as on WebGL.
+        const stencil = target ? target.stencilBuffer === true && (!depthTexture || depthTexture.format === THREE.DepthStencilFormat) : renderer.stencil !== false;
+        return stencil ? 8 : 0;
+      }
       const gl = renderer?.getContext?.();
       if (!gl) return 0;
       if (gl !== stencilBitsContext) {
