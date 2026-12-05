@@ -18,6 +18,15 @@ vm.createContext(ctx);
 for (const file of ['player-air-motion-config', 'planar-surfaces', 'underground-environment', 'metal-reinforcement', 'cavern-sculptor', 'cavern-generator',
   'mine-keystone-chamber', 'mine-planar-environment', 'mine-skeeri-flock', 'town-mine']) vm.runInContext(read(`docs/js/${file}.js`), ctx, { filename: `${file}.js` });
 const mine = ctx.TownMine, flockApi = ctx.MineSkeeriFlock;
+// Fixed corpus for CI; set MINE_TEST_SEED to exercise another reproducible corpus.
+const seedRoot = process.env.MINE_TEST_SEED || 'mine-recovery-verification';
+async function generateFloor(floor, visit = 0) {
+  const seed = `${seedRoot}-${floor}${visit ? '-' + visit : ''}`;
+  const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor), { seed });
+  console.log(`mine floor ${floor}: seed=${seed}, accepted=${data.mineGenerationSeed}, attempt=${data.mineGenerationAttempt}`);
+  assert.equal(data.mineGenerationIssues.length, 0, `floor ${floor} generation issues: ${data.mineGenerationIssues.join('; ')} (seed ${seed})`);
+  return data;
+}
 
 // ── Static wiring ─────────────────────────────────────────────────────────
 const game = read('docs/game.js'), html = read('docs/index.html'), fog = read('docs/js/cloud-forest-fog.js');
@@ -34,7 +43,7 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   // ── Generator: population, regions, genotypes, validated roosts ─────────
   const ranges = { 65: [9, 15], 75: [12, 18], 85: [15, 21] };
   for (const floorNumber of [65, 75, 85]) {
-    const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floorNumber));
+    const data = await generateFloor(floorNumber);
     const flock = data.skeeriFlock;
     assert(flock, `floor ${floorNumber} has a flock`);
     assert.deepEqual([...flock.population], ranges[floorNumber], `floor ${floorNumber} population band`);
@@ -89,7 +98,7 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   const mixes = new Set();
   for (const floorNumber of [12, 25, 38, 55]) {
     for (let visit = 0; visit < 3; visit++) {
-      const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floorNumber));
+      const data = await generateFloor(floorNumber, visit);
       const flock = data.skeeriFlock;
       assert(flock && flock.tradition === 'natural', `floor ${floorNumber} has natural Skeeri`);
       assert.equal(flock.genotypes, 1); assert(flock.birds.every(b => b.genotype === 0), 'one genotype per natural floor');
@@ -104,7 +113,7 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
     }
   }
   assert(mixes.size >= 4, `humanoid:Skeeri mixes vary (${[...mixes].join(' ')})`);
-  assert.equal((await mine.synthesizeFloorMapData(mine.mapIdForFloor(8))).skeeriFlock, null, 'no Skeeri above floor 11');
+  assert.equal((await generateFloor(8)).skeeriFlock, null, 'no Skeeri above floor 11');
 
   // ── SkeeriRuins: genotype cache, mount, staggered dives ─────────────────
   const sctx = { console, Math, Date, performance, Promise };
