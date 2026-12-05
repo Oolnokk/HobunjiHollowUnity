@@ -180,14 +180,40 @@ calls those steps, so the GLSL patch is unchanged there.
 - A vertex attribute whose array three has no WebGPU vertex format for (a plain
   Array, Float64Array, or a typed array from another realm) is converted to
   Float32Array once and listed in `renderer.hobunjiConvertedAttributes`.
-- A texture marked for update with `image === null` takes three's "image not
-  ready" path instead of throwing.
-- The canvas gets a stencil buffer (WebGLRenderer's default).
+- A texture marked for update with no image yet (`image` null or undefined)
+  binds three's default texture until the image arrives, the same path a
+  texture still loading takes. Without this, three's uploader throws, and the
+  material's bind group then fails validation every frame (seen in ruins:
+  `ruin_seal_circle.png`, `motif_harlyao_glyph_entropy.png`).
+- `renderer.drawObjectNow(object, material, scene, camera)` adds a draw to the
+  pass in progress, from inside an `onBeforeRender` / `onAfterRender` hook. It
+  is the WebGPU stand-in for `WebGLRenderer.renderBufferDirect`.
+- The canvas gets a stencil buffer (WebGLRenderer's default). Material stencil
+  state is re-read per draw (three's `needsRenderUpdate`), so a hook can change
+  `stencilFunc` / `stencilRef` without `needsUpdate`.
 - r128 legacy lights for node materials: every light colour is multiplied by
   PI (AnalyticLightNode / HemisphereLightNode updates), and point/spot lights
   use r128's linear range falloff (a build-time patch of three's
   `getDistanceAttenuation`, `r128-source-patches.mjs`). Without it every lit
   material (Lambert paths, walls, roofs) drew about a third as bright.
+
+`js/render-hooks.js` routes `WebGPURenderer.prototype.render` through the
+shared `WebGLRenderer.prototype.render` chain, and the base at its bottom calls
+the native render of the renderer being drawn. Before this, the modules that
+wrap only the WebGL prototype never ran on WebGPU:
+- held-object order and x-ray
+- player body composer
+- crop presentation
+- held seeds
+- heftroot billboards
+- death marks
+- NPC social / performance locks
+- drunk-prone composition
+- tool terrain preview
+- map-editor textures
+
+`js/outline-render-performance.js` no longer wraps the WebGPU prototype
+separately.
 
 Detection code that recognised the outline and grass passes by
 `isShaderMaterial` now also accepts `isNodeMaterial` (held objects, hand/feet
@@ -229,11 +255,19 @@ Regenerate the list with:
 cd docs && grep -rlc "ShaderMaterial\|onBeforeCompile" --include=*.js js game.js
 ```
 
+Ported off direct GL:
+- Ruin skeletons' own-front occlusion (`js/combat/combat-minion.js`). Its
+  mid-draw stencil mask uses `drawObjectNow`, and it releases the bit with a
+  second `ZeroStencilOp` draw instead of a mid-pass clear.
+- Held-object stencil passes (`js/held-object-render-order.js`). They read the
+  stencil bit count from the target's depth-stencil attachment instead of
+  `gl.getParameter(STENCIL_BITS)`.
+- Color-mask passes (`held-object-render-order`, `png-plane-outline-occluder`).
+  These were already `material.colorWrite`, which WebGPU honours.
+
 Direct GL that still has no WebGPU path (each degrades to "feature off",
 not to a wrong frame):
 
-- mid-draw stencil mask — `js/combat/combat-minion.js` (`renderer.state.buffers.stencil`, `renderBufferDirect`): ruin skeletons' own-front occlusion is off. Material-level stencil works.
-- color-mask passes — `js/held-object-render-order.js`, `js/png-plane-outline-occluder.js`
 - `gl.readPixels` — `js/pixel-probe.js`, `js/performance-debug.js`, `js/render-ab-benchmark.js`,
   `js/painterly-postprocess.js` (WebGPU: `renderer.readRenderTargetPixelsAsync`)
 - occlusion queries — `js/actor-render-occlusion.js`, `js/distant-scenery-view-cull.js`

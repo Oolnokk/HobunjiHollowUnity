@@ -27,11 +27,9 @@
   if (existing?.installed) return;
 
   const originalRender = rendererProto.render;
-  // WebGPURenderer (?renderer=webgpu, js/renderer-backend.js) has its own prototype render; wrap it too and always call the
-  // original that belongs to the renderer being drawn.
-  const webgpuProto = THREE.WebGPURenderer?.prototype;
-  const webgpuOriginalRender = typeof webgpuProto?.render === 'function' ? webgpuProto.render : null;
-  const baseRenderOf = renderer => (renderer?.isWebGPURenderer && webgpuOriginalRender) || originalRender;
+  // WebGPURenderer (?renderer=webgpu) runs this same WebGLRenderer.prototype chain: js/render-hooks.js routes it here and
+  // picks the native draw at the bottom, so one wrapper serves both renderers.
+  const baseRenderOf = () => originalRender;
   if (originalRender.__hobunjiOutlineRenderPerfWrapped) {
     window.OutlineRenderPerformance = originalRender.__hobunjiOutlineRenderPerfApi || existing || { installed: true };
     return;
@@ -1160,6 +1158,5 @@
   wrappedRender.__hobunjiOutlineRenderPerfOriginal = originalRender;
   wrappedRender.__hobunjiOutlineRenderPerfApi = api;
   rendererProto.render = wrappedRender;
-  if (webgpuOriginalRender) webgpuProto.render = wrappedRender;
   window.OutlineRenderPerformance = api;
 })();
