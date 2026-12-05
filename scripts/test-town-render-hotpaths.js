@@ -542,7 +542,7 @@ assert.match(zoneGrassBillboards, /group\.userData\.hobunjiPathSurface = true/,
   'the authored road builder stamps path-brick groups for the held overlay');
 assert.match(game, /_townPathFallbackMesh\.userData\.hobunjiPathSurface = true/,
   'the unpaved town fallback road remains x-rayable when paving assets fail to load');
-assert.match(borderTerrain, /pathMesh\.userData\.hobunjiPathSurface=true/,
+assert.match(borderTerrain, /mesh\.name='AuthoredCloudForestTownPath'[\s\S]{0,200}hobunjiPathSurface:true/,
   'Cloud Forest authored border road is treated as a path');
 assert.match(borderTerrain, /if\(pathSurface\)m\.userData\.hobunjiPathSurface=true/,
   'border-road ribbon generator tags only explicit path ribbons');

@@ -202,6 +202,59 @@
   function bgSceneryHash01(a,b,salt=0){let h=(2166136261^(Math.round(a*8)*374761393)^(Math.round(b*8)*668265263)^(salt*2246822519))>>>0;h=Math.imul(h^(h>>>13),1274126177)>>>0;return(h>>>0)/4294967296;}
   function bgSmooth01(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);}
 
+  // Cloud Forest entrance road: shared path bricks projected onto the north
+  // incline, read when they are ready so later reshaping of the incline
+  // (js/cloud-forest-runtime.js) and its final road centre are honoured.
+  function inclineSampler(slope,zcols,depth){
+    const pos=slope?.geometry?.getAttribute?.('position');
+    if(!pos?.array?.length)return null;
+    const step=0.5,xCount=Math.round(zcols/step)+1,zCount=Math.round(depth/step)+1;
+    if(pos.count!==xCount*zCount)return null;
+    const yAt=(ix,iz)=>pos.array[(Math.max(0,Math.min(zCount-1,iz))*xCount+Math.max(0,Math.min(xCount-1,ix)))*3+1]||0;
+    return(x,z)=>{const gx=Math.max(0,Math.min(xCount-1,x/step)),gz=Math.max(0,Math.min(zCount-1,-z/step)),x0=Math.floor(gx),z0=Math.floor(gz),x1=Math.min(xCount-1,x0+1),z1=Math.min(zCount-1,z0+1),tx=gx-x0,tz=gz-z0;
+      return(yAt(x0,z0)*(1-tx)+yAt(x1,z0)*tx)*(1-tz)+(yAt(x0,z1)*(1-tx)+yAt(x1,z1)*tx)*tz;};
+  }
+  function addAuthoredRoadRibbon(scene,center,width,depth,zcols,heightAt){
+    // Fallback only. 0.5 m grid across and along, so it follows the incline.
+    const step=0.5,lx=Math.max(0,center-width*0.5),rx=Math.min(zcols,center+width*0.5),across=Math.max(2,Math.ceil((rx-lx)/step)+1),rows=Math.round(depth/step)+1;
+    const verts=[],uvs=[],idx=[];
+    for(let i=0;i<rows;i++){const z=-Math.min(depth,i*step);for(let j=0;j<across;j++){const x=lx+(rx-lx)*j/(across-1);verts.push(x,heightAt(x,z)+0.045,z);uvs.push(x-lx,-z);}}
+    for(let i=0;i<rows-1;i++)for(let j=0;j<across-1;j++){const v=i*across+j,w=v+across;idx.push(v,w,v+1,v+1,w,w+1);}
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geo.setIndex(idx);geo.computeVertexNormals();
+    const mesh=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:0x6f6347}));
+    mesh.name='AuthoredCloudForestTownPath';mesh.renderOrder=3;mesh.receiveShadow=true;
+    Object.assign(mesh.userData,{backgroundScenery:true,hobunjiGroundSurface:true,hobunjiPathSurface:true}); /* Authored approach path remains x-rayable. */
+    scene.add(mesh);
+    return mesh;
+  }
+  function paveAuthoredRoad(scene,slope,zcols,depth,pathCenter,pathWidth,fallbackHeightAt){
+    const attached=()=>!!slope.parent||(Array.isArray(scene.items)&&scene.items.includes(slope));
+    const status=v=>{scene.userData=scene.userData||{};scene.userData.cloudForestRoadStatus=v;};status('pending');
+    const road=()=>{const meta=scene.userData?.authoredCloudForestScenery||{};return{center:Number.isFinite(meta.pathCenter)?meta.pathCenter:pathCenter,width:Math.max(3.25,Number(meta.pathWidth)||pathWidth)};};
+    const fallback=reason=>{
+      status('fallback: '+reason);
+      if(!attached())return;
+      const{center,width}=road();
+      addAuthoredRoadRibbon(scene,center,width,depth,zcols,inclineSampler(slope,zcols,depth)||fallbackHeightAt);
+      (window.__farmLog||console.warn)(`[CloudForestScenery] Entrance road bricks unavailable (${reason}); drawing the flat path fallback.`,'warn','world');
+    };
+    if(!window.PathBrickBuilder){fallback('PathBrickBuilder missing');return;}
+    window.PathBrickBuilder.ensureReady().then(()=>{
+      if(!attached()){status('detached');return;} // Zone was torn down while the bricks loaded.
+      const heightAt=inclineSampler(slope,zcols,depth);
+      if(!heightAt){fallback('incline not sampleable');return;}
+      const{center,width}=road(),half=width*0.5,tol=window.PathBrickBuilder.STYLE.edgeTolerance;
+      const groups=window.PathBrickBuilder.buildProjectedChunks({
+        minX:center-half-0.8,maxX:center+half+0.8,minZ:-depth-0.8,maxZ:0.8,
+        name:'AuthoredCloudForestTownPathBricks',panelId:'cloud_forest_town_path_surface_chunk',
+        keep:(x,z)=>Math.abs(x-center)<=half+tol&&z<=0.05&&z>=-depth-0.05,lift:heightAt,
+      });
+      if(!groups.length){fallback('no bricks kept');return;}
+      for(const group of groups){group.userData.backgroundScenery=true;group.userData.cloudForestTownPathBricks=true;scene.add(group);if(Array.isArray(scene.items)&&!scene.items.includes(group))scene.items.push(group);}
+      scene.userData.cloudForestTownPathBrickGroups=groups.length;status('bricks');
+    }).catch(error=>fallback(error?.message||String(error)));
+  }
+
   function buildAuthoredWildernessScenery(scene,zcols,zrows,mapId,zoneBaseElev,zGrid,profile){
     if(!scene||!profile||profile.side!=='north'||!zGrid)return;
     scene.userData=scene.userData||{};
@@ -226,23 +279,14 @@
     const slopeGeo=new THREE.BufferGeometry();slopeGeo.setAttribute('position',new THREE.BufferAttribute(positions,3));slopeGeo.setAttribute('uv',new THREE.BufferAttribute(uvs,2));slopeGeo.setIndex(new THREE.BufferAttribute(positions.length/3>65535?new Uint32Array(indices):new Uint16Array(indices),1));slopeGeo.computeVertexNormals();
     const slope=new THREE.Mesh(slopeGeo,deps.resolveTileMat(mapId,deps.TileType.GRASS));slope.name='AuthoredCloudForestNorthIncline';slope.receiveShadow=true;slope.renderOrder=1;slope.userData.backgroundScenery=true;slope.userData.hobunjiGroundSurface=true;scene.add(slope);
 
-    // Continue the generated entrance road visibly through the scenery. The
-    // forest cut is based on this same run, so the road remains centered even
-    // when the proc-gen entrance moves after a Tothal Shift.
-    const half=pathWidth*0.5,pathVerts=[],pathUvs=[],pathIdx=[];
-    for(let i=0;i<zCount;i++){const z=-Math.min(depth,i*step),lx=Math.max(0,pathCenter-half),rx=Math.min(zcols,pathCenter+half),v=i*2;pathVerts.push(lx,heightAt(lx,z)+0.045,z,rx,heightAt(rx,z)+0.045,z);pathUvs.push(0,-z,pathWidth,-z);if(i){pathIdx.push(v-2,v+1,v,v-2,v-1,v+1);}}
-    // KNOWN BUG (the bright lime path at the Cloud Forest entrance): this ribbon is the
-    // placeholder js/cloud-forest-scenery-options.js removes once its WallBuilder bricks
-    // load (~10-15 s after the zone is built). Until then it is drawn, and it looks wrong two ways:
-    // 1. resolveTileMat(PATH) gives this zone the lit grass Lambert (#2f711e), so it reads
-    //    lime next to the unlit MeshBasic grass.
-    // 2. It has only two vertices per 0.5 m row, so it can't follow the incline's
-    //    displaced surface. The slope pokes through it in patches, and a solid slab
-    //    stays at the base.
-    // That is the "starts as a huge mass" look. Fix it by hiding the ribbon while
-    // the bricks are pending (show it only if they fail) or by giving it the
-    // incline's full grid and a path material.
-    if(pathVerts.length>=12){const pathGeo=new THREE.BufferGeometry();pathGeo.setAttribute('position',new THREE.Float32BufferAttribute(pathVerts,3));pathGeo.setAttribute('uv',new THREE.Float32BufferAttribute(pathUvs,2));pathGeo.setIndex(pathIdx);pathGeo.computeVertexNormals();let pathMat=null;try{pathMat=deps.resolveTileMat(mapId,deps.TileType.PATH||'path');}catch(_){pathMat=null;}if(!pathMat)pathMat=new THREE.MeshStandardMaterial({color:0x9f8357,roughness:1});const pathMesh=new THREE.Mesh(pathGeo,pathMat);pathMesh.name='AuthoredCloudForestTownPath';pathMesh.renderOrder=3;pathMesh.receiveShadow=true;pathMesh.userData.backgroundScenery=true;pathMesh.userData.hobunjiGroundSurface=true;pathMesh.userData.hobunjiPathSurface=true;scene.add(pathMesh); /* Authored approach path remains x-rayable. */}
+    // Continue the generated entrance road through the scenery as WallBuilder
+    // bricks (paveAuthoredRoad below). The forest cut is based on this same run,
+    // so the road stays centered when the proc-gen entrance moves after a
+    // Tothal Shift. The flat ribbon is only the fallback for a failed brick load:
+    // it used to show for the ~10-15 s the bricks took, drawn in the zone's
+    // grass-coloured path material, and read as a lime slab at the entrance.
+    const half=pathWidth*0.5;
+    paveAuthoredRoad(scene,slope,zcols,depth,pathCenter,pathWidth,heightAt);
 
     // Tree positions are authored as a few staggered rows rather than generated
     // from the wilderness seed. The only dynamic cut is the entrance corridor.
@@ -422,30 +466,14 @@
   function bgOutwardDistance(c,p){const n=bgEdgeNormal(c.settings.edge),s=c.points[0];return Math.max(0,(p[0]-s[0])*n[0]+(p[1]-s[1])*n[1]);}
   window.BackgroundScenery={DEFAULTS:BG_DEFAULTS,PATH_DEFAULTS:BG_PATH_DEFAULTS,WILDERNESS_PROFILES:WILDERNESS_SCENERY_PROFILES,edgeNormal:bgEdgeNormal,collectBoundaryAttachments,resolveConfig:resolveBackgroundSceneryConfig,resolveAttachmentSettings,buildContinuationPolyline,inferWaterAttachments:bgInferWaterAttachments,findEdgePathRun:bgFindEdgePathRun};
 
-  // Scenery paths use the same WallBuilder paving recipe/tint/brick transform
-  // settings as the normal path-brick renderer in game.js. The attachment hook
-  // carries the source route's usable paving settings, with playable-path
+  // Scenery paths pave with the same shared WallBuilder, recipe and tint as the
+  // playable path bricks (js/path-brick-builder.js). The attachment hook
+  // carries the source route's brick transform settings, with playable-path
   // defaults only filling fields that were not authored.
-  const SCENERY_PATH_RECIPE_ID = 'town_path_surface';
   const SCENERY_PATH_CHUNK_SIZE = 10;
-  let sceneryPathWallBuilder = null;
-  let sceneryPathReadyPromise = null;
   let sceneryPathGroups = [];
-  function ensureSceneryPathSurfaceReady(style=BG_PATH_DEFAULTS) {
-    if (sceneryPathReadyPromise) return sceneryPathReadyPromise;
-    if (typeof WallBuilder === 'undefined') return Promise.reject(new Error('WallBuilder unavailable'));
-    sceneryPathWallBuilder = new WallBuilder({ glbBasePath: 'assets/models/' });
-    sceneryPathReadyPromise = Promise.all([
-      sceneryPathWallBuilder.loadDefaultGlb(),
-      fetch('assets/models/recipes/walls/wallrecipe2.json').then(r => {
-        if (!r.ok) throw new Error('HTTP ' + r.status + ' fetching wallrecipe2.json');
-        return r.json();
-      }),
-    ]).then(([, recipe]) => {
-      sceneryPathWallBuilder.addRecipe(SCENERY_PATH_RECIPE_ID, recipe);
-      sceneryPathWallBuilder.tintDefaultGlb(style.texture||BG_PATH_DEFAULTS.texture,style.tint||BG_PATH_DEFAULTS.tint);
-    });
-    return sceneryPathReadyPromise;
+  function ensureSceneryPathSurfaceReady() {
+    return window.PathBrickBuilder ? window.PathBrickBuilder.ensureReady() : Promise.reject(new Error('PathBrickBuilder unavailable'));
   }
   function clearSceneryPathGroups(townScene) {
     for (const group of sceneryPathGroups) {
@@ -458,41 +486,20 @@
     clearSceneryPathGroups(townScene);
     if (!routeContinuations.length) return Promise.resolve(false);
     const style=routeContinuations[0].a.pathStyle||BG_PATH_DEFAULTS;
-    return ensureSceneryPathSurfaceReady(style).then(() => {
+    return ensureSceneryPathSurfaceReady().then(() => {
       const containsPoint = (x, z) => routeContinuations.some(c => bgDistToPolyline(x, z, c.points) <= c.a.width * c.settings.widthScale * 0.5 + (c.a.pathStyle?.edgeTolerance||0));
       let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,maxHalf=0;
       for (const c of routeContinuations) {
         maxHalf = Math.max(maxHalf, c.a.width * c.settings.widthScale * 0.5);
         for (const p of c.points) { minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);minZ=Math.min(minZ,p[1]);maxZ=Math.max(maxZ,p[1]); }
       }
-      minX-=maxHalf+0.8;maxX+=maxHalf+0.8;minZ-=maxHalf+0.8;maxZ+=maxHalf+0.8;
-      const size=SCENERY_PATH_CHUNK_SIZE;
-      for(let cz=Math.floor(minZ/size)*size;cz<maxZ;cz+=size){
-        for(let cx=Math.floor(minX/size)*size;cx<maxX;cx+=size){
-          const y=deps.NORMAL_TOP+0.01;
-          const panel={id:'scenery_path_surface_chunk',width:size,height:size,wallRecipeId:SCENERY_PATH_RECIPE_ID,position:[cx+size/2,y,cz+size/2],rotationDeg:[0,0,0],corners:[[cx,y,cz+size],[cx+size,y,cz+size],[cx+size,y,cz],[cx,y,cz]]};
-          const opts={usePlaceholder:true,unitMult:style.unitMult,densityMult:style.densityMult,rockScale:style.rockScale,preScale:style.preScale.slice(),brickJitter:{...style.brickJitter}};
-          const group=sceneryPathWallBuilder.build([panel],opts);
-          group.name='SceneryPathBrickSurfaceChunk';
-          const m=new THREE.Matrix4(),p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();
-          let anyKept=false;
-          group.traverse(o=>{
-            if(!o.isInstancedMesh)return;
-            const n=o.count;let kept=0;
-            for(let i=0;i<n;i++){
-              o.getMatrixAt(i,m);m.decompose(p,q,s);
-              if(!containsPoint(p.x,p.z))continue;
-              p.y+=sampleHeight(p.x,p.z)-deps.NORMAL_TOP;
-              m.compose(p,q,s);
-              if(kept!==i)o.setMatrixAt(kept,m);
-              kept++;
-            }
-            o.count=kept;o.instanceMatrix.needsUpdate=true;o.castShadow=true;o.receiveShadow=true;if(kept)anyKept=true;
-          });
-          if(!anyKept){WallBuilder.disposeGroup(group);continue;}
-          townScene.add(group);sceneryPathGroups.push(group);
-        }
-      }
+      const groups=window.PathBrickBuilder.buildProjectedChunks({
+        minX:minX-maxHalf-0.8,maxX:maxX+maxHalf+0.8,minZ:minZ-maxHalf-0.8,maxZ:maxZ+maxHalf+0.8,
+        baseY:deps.NORMAL_TOP+0.01,chunkSize:SCENERY_PATH_CHUNK_SIZE,style,
+        name:'SceneryPathBrickSurfaceChunk',panelId:'scenery_path_surface_chunk',
+        keep:containsPoint,lift:(x,z)=>sampleHeight(x,z)-deps.NORMAL_TOP,
+      });
+      for(const group of groups){townScene.add(group);sceneryPathGroups.push(group);}
       return sceneryPathGroups.length>0;
     });
   }
@@ -812,17 +819,8 @@
     return { chunks: chunkCount, instances: instanceCount };
   }
 
-  function installGeneratorPatch() {
-    const gen = window.WildernessMapGenerator;
-    if (!gen?.generateZoneWorkspace || gen.__cloudForestNorthNoCliffPatch) return;
-    const original = gen.generateZoneWorkspace;
-    gen.generateZoneWorkspace = function (zoneMapId, ...args) {
-      const value = original.call(this, zoneMapId, ...args);
-      const apply = workspace => zoneMapId === CLOUD_ID ? removeCloudForestNorthBoundaryCliffs(workspace) : workspace;
-      return value && typeof value.then === 'function' ? value.then(apply) : apply(value);
-    };
-    gen.__cloudForestNorthNoCliffPatch = true;
-  }
+  // The Cloud Forest generator side (north-cliff removal in tree-wall mode) lives in
+  // js/cloud-forest-runtime.js; removeCloudForestNorthBoundaryCliffs stays exported here.
 
   function installBorderPatch() {
     const BT = window.BorderTerrain;
@@ -871,6 +869,5 @@
     BT.CLOUD_FOREST_BASE_TREE_SPACING_WORLD = BASE_TREE_SPACING_WORLD;
   }
 
-  installGeneratorPatch();
   installBorderPatch();
 })();
