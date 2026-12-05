@@ -673,5 +673,13 @@
     "reason": "Guarded one-shot callback coalesces multiple age inputs; flushAgeRender clears the pending handle and does not recurse.",
     "migrationStage": "not-planned",
     "line": 964
+  },
+  {
+    "file": "docs/vendor/three/three.webgpu.global.min.js",
+    "owner": "three.js (vendored, generated)",
+    "classification": "isolated-context",
+    "function": "WebGPURenderer animation loop / Info timestamp polling",
+    "reason": "Generated three.js bundle loaded only with ?renderer=webgpu. Its internal requestAnimationFrame calls back renderer.setAnimationLoop, which the game never uses (RuntimeFrameScheduler drives rendering), and GPU timestamp query resolution. Never edit the bundle by hand; see docs/architecture/webgpu-migration.md.",
+    "migrationStage": "not-planned"
   }
 ]
