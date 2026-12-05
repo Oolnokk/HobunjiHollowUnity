@@ -278,7 +278,11 @@
       if (rankFive) {
         const select = document.createElement('select'); // Native selection follows existing loadout input and controller navigation.
         select.id = `mastery-${toolKey}-${abilityId}-secondary-condition`;
-        select.className = 'loadout-ability-select';
+        select.className = 'settings-select';
+        select.style.minWidth = '0';
+        select.style.flex = '1 1 auto';
+        select.setAttribute('data-ctrl-skip', '');
+        select.setAttribute('data-no-select-stepper', '');
         select.setAttribute('aria-label', 'Secondary Quick Attack condition');
         const none = document.createElement('option');
         none.value = '';
@@ -296,7 +300,29 @@
           progression.chooseSecondaryCondition(toolKey, abilityId, select.value || null);
           render(select.id);
         });
-        secondaryPanel.appendChild(select);
+        const picker = document.createElement('div'); // Same explicit controller-confirmable controls as the Quick Attack slot.
+        picker.style.display = 'flex';
+        picker.style.alignItems = 'center';
+        picker.style.gap = '4px';
+        const makeCycleButton = (delta, suffix, label, symbol) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'ii-btn';
+          button.id = select.id + suffix;
+          button.textContent = symbol;
+          button.setAttribute('aria-label', label);
+          button.disabled = select.disabled;
+          button.addEventListener('click', () => {
+            const values = Array.from(select.options, option => option.value); // Includes the no-secondary option.
+            const index = Math.max(0, values.indexOf(select.value));
+            progression.chooseSecondaryCondition(toolKey, abilityId, values[(index + delta + values.length) % values.length] || null);
+            render(button.id);
+          });
+          return button;
+        };
+        picker.append(makeCycleButton(-1, '-prev', 'Previous secondary condition', '◀'), select,
+          makeCycleButton(1, '-next', 'Next secondary condition', '▶'));
+        secondaryPanel.appendChild(picker);
       }
       container.appendChild(secondaryPanel);
     }
