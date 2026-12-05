@@ -263,7 +263,7 @@
     section.style.cssText = 'display:flex;flex-direction:column;gap:3px;padding:6px 8px;border-radius:7px;background:rgba(255,214,74,.07);border:1px solid rgba(255,214,74,.18);';
     const header = document.createElement('div');
     header.style.cssText = 'display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;';
-    header.appendChild(makeText('strong', 'Pet Rapport'));
+    header.appendChild(makeText('strong', 'Pet Bonding'));
     header.appendChild(makeText('span', `${formatPetRapport(points)}/${formatPetRapport(maxPoints)}`, 'opacity:.72;font-size:10px;'));
     section.appendChild(header);
     const heartRow = document.createElement('div');
@@ -271,7 +271,7 @@
     heartRow.style.cssText = 'font-size:16px;line-height:1.15;letter-spacing:1px;white-space:nowrap;overflow:hidden;';
     heartRow.innerHTML = petRapportHeartsHtml(entry);
     heartRow.setAttribute('role', 'img');
-    heartRow.setAttribute('aria-label', `Pet Rapport ${formatPetRapport(hearts)} of ${maxHearts} hearts`);
+    heartRow.setAttribute('aria-label', `Pet Bonding ${formatPetRapport(hearts)} of ${maxHearts} hearts`);
     section.appendChild(heartRow);
     return section;
   }
