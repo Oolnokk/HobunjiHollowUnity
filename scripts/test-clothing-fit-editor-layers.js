@@ -54,6 +54,11 @@ async function main() {
       front: {image: {url: './assets/cosmetics/clothes/hat/bighat-front.png'}}
     }}}
   }});
+  for(const [name,slot] of [['wildbeard','facialHair'],['longponytail','hairBack']]){
+    const configPath='config/cosmetics/appearance/tletingan/'+name+'.json';
+    cosmetics.push({id:'appearance::Tletingan_M::tl_'+name,slot,label:name,configPath,appearanceFit:true,
+      cfg:JSON.parse(fs.readFileSync(path.join(root,'docs',configPath),'utf8'))});
+  }
   const R = {garments: cosmetics, garmentCanvases: new Map()};
   const E = {sourceSpecies: {value: 'mao-ao'}, sourceGender: {value: 'male'}};
   let region = 'headwear'; // The harness tests both normal clothing and layered hats/hoods.
@@ -66,7 +71,7 @@ async function main() {
   ].join('\n');
   const api = new Function('R', 'E', 'document', 'HEAD_SLOTS', 'assetUrl', 'loadImage', 'fitRegion', 'log',
     harness + '\nreturn {buildVariantGarmentCanvas, sourceHasGarmentArt, targetKey};')(
-    R, E, {createElement: makeCanvas}, new Set(['hat', 'hood']), value => value,
+    R, E, {createElement: makeCanvas}, new Set(['hat', 'hood','facialHair','hairBack']), value => value,
     url => Promise.resolve(url.includes('bighat')
       ? {url, naturalWidth: 540, naturalHeight: 484} : {url, naturalWidth: 128, naturalHeight: 128}),
     () => region, () => {}
@@ -94,6 +99,16 @@ async function main() {
   assert.equal(hood._layers.length, 2, 'Kenkari female fine hood retains separate base and trim');
   assert.deepEqual(hood._layers.map(layer => layer.role), ['base', 'trim']);
 
+  const beard=cosmetics.find(item=>item.slot==='facialHair'), ponytail=cosmetics.find(item=>item.slot==='hairBack');
+  assert(api.sourceHasGarmentArt(beard,'tletingan','male'));
+  assert(!api.sourceHasGarmentArt(beard,'kenkari','male'));
+  const beardCanvas=await api.buildVariantGarmentCanvas(beard.id,'tletingan','male',128,128);
+  assert(beardCanvas._appearanceFit);
+  assert.deepEqual(beardCanvas._layers[0].path,['parts','head']);
+  assert(beardCanvas._front);
+  const ponyCanvas=await api.buildVariantGarmentCanvas(ponytail.id,'tletingan','male',128,128);
+  assert.deepEqual(ponyCanvas._layers[0].path,['parts','head','layers','back']);
+  assert(ponyCanvas._back&&!ponyCanvas._front);
   region = 'body';
   const tunic = await api.buildVariantGarmentCanvas('tunic', 'kenkari', 'female', 128, 128);
   assert.equal(tunic._layers.length, 1, 'Simple garments continue exporting as one fitted PNG');
@@ -202,6 +217,35 @@ async function main() {
     R, new Set(['hat','hood']), () => archiveGarment, getNode,
     value => String(value||'sprite').replace(/[^a-z0-9_-]+/gi,'_')
   );
+  archiveGarment=beard;
+  const beardPlan=archiveApi.buildFittedLayerArchivePlan(beardCanvas._layers,{sourceSpecies:'tletingan',sourceGender:'male',targetSpecies:'porakaneki',targetGender:'male'});
+  assert(beardPlan.configPath);
+  assert(beardPlan.config.speciesVariants.porakaneki_male.appearanceFitExact);
+  assert(beardPlan.config.speciesVariants.porakaneki_male.parts.head.image.url.endsWith('_porakaneki_m.png'));
+  assert.equal(beardPlan.config.parts.head.image.url,beard.cfg.parts.head.image.url);
+  const fittedBeard={...beard,cfg:beardPlan.config};
+  const beardIndex=cosmetics.indexOf(beard);
+  cosmetics[beardIndex]=fittedBeard;
+  cosmetics.push({...fittedBeard,id:'appearance::Tletingan_F::tl_wildbeard'});
+  archiveGarment=fittedBeard;
+  const repeated=archiveApi.buildFittedLayerArchivePlan(beardCanvas._layers,{sourceSpecies:'tletingan',sourceGender:'male',targetSpecies:'porakaneki',targetGender:'male'});
+  assert.equal(repeated.files[0].outputName,beardPlan.files[0].outputName,'Index aliases must not rename a unique already fitted texture');
+  cosmetics.pop();cosmetics[beardIndex]=beard;
+  // Test the production fallback resolver, including a neighboring species that would otherwise borrow the fitted artwork.
+  const portraitSource=fs.readFileSync(path.join(root,'docs/js/portrait-utils.js'),'utf8');
+  const resolveCode=portraitSource.slice(portraitSource.indexOf('function portraitVariantKeysForFighter('),portraitSource.indexOf('// Exposed/exposedSkin layers (e.g.'));
+  const resolveLayers=new Function('_normalizeSpeciesKey','_speciesIdForms','_speciesParentChain','_fallbackNeighborSpecies','_withoutBorrowedAnatomy',
+    resolveCode+'\nreturn resolveOptionLayers;')(
+    value=>String(value).toLowerCase().replace(/_/g,'-'),value=>[value],
+    species=>species==='porakaneki'?['kenkari']:[],
+    species=>species==='kenkari'?[{speciesId:'porakaneki',gender:'male'}]:[],layers=>layers
+  );
+  const appearanceOption={layers:['donor'],variantLayers:{porakaneki_male:['fit']},exactAppearanceFitVariants:{porakaneki_male:true}};
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'porakaneki',gender:'male'}),['fit']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'porakaneki',gender:'female'}),['donor']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'kenkari',gender:'male'}),['donor']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'tletingan',gender:'male'}),['donor']);
+  archiveGarment=cosmetics[1];
   const sourceHood = await api.buildVariantGarmentCanvas('hood', 'mao-ao', 'male', 128, 128);
   let selection = {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'engh-sho',targetGender:'female'};
   let plan = archiveApi.buildFittedLayerArchivePlan(sourceHood._layers, selection);

@@ -46,7 +46,7 @@ function flipCanvasX(source){
   return out;
 }
 function canonicalPreviewSlot(slot){
-  return({hood:'hood',hat:'hat',torso:'torsoCosmetic',overwear:'armCosmetic',pauldron:'pauldron'})[slot]||null;
+  return({hood:'hood',hat:'hat',torso:'torsoCosmetic',overwear:'armCosmetic',pauldron:'pauldron',hairFront:'hairFront',hairBack:'hairBack',hairSide:'hairSide',hairSideL:'hairSideL',facialHair:'facialHair',eyes:'eyes',upperFace:'upperFace'})[slot]||null;
 }
 function exposedPortraitUrls(garment,variantKey){
   // Exposed/exposedSkin layers are the wearer's own anatomy (ears, tusks, trunk)
@@ -83,6 +83,7 @@ function canonicalPreviewGarmentOption(garment,source,options,overrides,opacity,
     canvas.naturalWidth=canvas.width;canvas.naturalHeight=canvas.height; // The portrait renderer reads natural dimensions from image sources.
     overrides.set(key,canvas);
     const result={...target,url:key};
+    if(garment.appearanceFit)delete result.frame; // Preview overrides use the standard canvas, not the saved padded PNG.
     const behindSprite=source?._layers?.find(item=>item.name===sprite.name+'.behindImage');
     const authoredRear=fitRegion()==='headwear'&&R.headbandRearCanvas&&i===sourceLayers.findIndex(pair=>pair.sprite.view==='front')
       ?headwearWarpForView('back') : null; // Custom rear art takes priority over existing behindImage only for the selected front headband layer.
@@ -93,7 +94,9 @@ function canonicalPreviewGarmentOption(garment,source,options,overrides,opacity,
       const rearCtx=rearCanvas.getContext('2d',{alpha:true});rearCtx.globalAlpha=opacity;rearCtx.drawImage(rear,0,0);
       rearCanvas.naturalWidth=rearCanvas.width;rearCanvas.naturalHeight=rearCanvas.height;
       overrides.set(behindKey,rearCanvas);
-      result.behindUrl=behindKey; // Only explicit exported behindImage art is warped; generic game replacements remain unchanged.
+      result.behindUrl=behindKey;
+      if(garment.appearanceFit)delete result.behindFrame;
+      // Only explicit exported behindImage art is warped; generic game replacements remain unchanged.
     }
     return result;
   });
@@ -115,7 +118,7 @@ async function canonicalFittedGarmentPortrait(runtime){
   const previewTag=R.three.buildGeneration;
   const fitted=showFitted?canonicalPreviewGarmentOption(garment,R.cloth,option,overrides,+E.opacity.value,previewTag):[];
   const targetVariant=`${E.species.value}_${E.gender.value}`;
-  const authored=showAuthored?option.variantLayers?.[targetVariant]||[]:[];
+  const authored=showAuthored?option.variantLayers?.[targetVariant]||(garment.appearanceFit?option.layers:[])||[]:[];
   if(showAuthored&&!authored.length)throw new Error(`No authored ${garment.id} target layers for the canonical runtime comparison.`);
   const group={...option,onlyExactSpeciesVariant:true,
     variantLayers:{...option.variantLayers,[targetVariant]:[...fitted,...authored]}};
