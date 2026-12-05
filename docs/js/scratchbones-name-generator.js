@@ -493,7 +493,12 @@
     const stress = motif.length - 2; // Primary accent is on the penultimate syllable.
     let weight = 1; // Relative acceptance probability for this complete consonant/vowel pair.
     if (!cadence.preferredStressedOnsets.includes(motif[stress])) weight *= cadence.otherStressedOnsetWeight;
-    if (!cadence.preferredUnstressedFinalOnsets.includes(motif[stress + 1])) weight *= cadence.otherFinalOnsetWeight;
+    const finalOnset = motif[stress + 1]; // Unstressed closing syllable.
+    const release = motif[stress] + vowels[stress] + finalOnset + vowels[stress + 1]; // Stressed CV followed by unstressed CV.
+    const releaseWeight = cadence.finalReleaseOverrides?.[release]; // Preserve confirmed exceptions such as PO-mi.
+    if (releaseWeight !== undefined) weight *= releaseWeight;
+    else if (cadence.disfavoredUnstressedFinalOnsets?.includes(finalOnset)) weight *= cadence.disfavoredFinalOnsetWeight;
+    else if (!cadence.preferredUnstressedFinalOnsets.includes(finalOnset)) weight *= cadence.otherFinalOnsetWeight;
     if (!cadence.preferredStressedVowels.includes(vowels[stress])) weight *= cadence.otherStressedVowelWeight;
     if (vowels[stress] === 'i' && vowels[stress + 1] === 'a') weight *= cadence.reopeningWeight;
     if (/[kpt]{3}/.test(motif)) weight *= cadence.threePlosiveWeight;
