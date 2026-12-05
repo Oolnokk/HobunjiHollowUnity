@@ -7,6 +7,7 @@
   let configPromise = null; // Used to share the single mine-config request among map loading, loot gating, and diagnostics.
   let deps = null; // Used by runtime progression helpers while pure generation remains independently testable.
   let progression = { deepestFloor: 0, unlockedShortcutTiers: [], townValue: 0, improvements: [], discoveredOreKeys: [], unlockedMineTier: 1, learnedKeystoneRecipes: [] }; // Used as the world-member mine progression and permanent ore-recipe discovery saved alongside inventory and quests.
+  const MIN_TOTHIUM_ICICLES = 8; // Minimum hazard density requested by the Tothium planner; used by layout recovery.
   const floorVisitCounts = new Map(); // Used to give every entry a fresh layout/content seed instead of treating a numbered floor as a permanent map.
   const ghoulBgmFloorIds = new Set(); // Generated floors whose actual spawn plan contains at least one Ghoul.
   const GHOUL_BGM_TRACK = { url: 'assets/audio/music/bgm/bgm_just_beyond_the_torchlight.ogg', volumeMultiplier: 2, exclusiveSoundtrack: true }; // Ghoul-floor music deliberately plays at twice the ordinary BGM base level and keeps its existing soundtrack ownership while it is playing.
@@ -351,11 +352,17 @@
     const visitSeed = typeof options?.seed === 'string' && options.seed ? options.seed
       : `${mapId}_visit_${visit}_${Date.now()}_${Math.floor(Math.random() * 0x7fffffff)}`; // Fresh live visits; explicit seed allows exact replay.
     const mixedFloor = floorNumber >= 11 && floorNumber <= 90 && typeof window.MineSkeeriFlock?.plan === 'function'; // The real mixed encounter generator needs a usable layout.
+    const tothiumFloor = window.UndergroundEnvironment?.mineTraditionForFloor?.(floorNumber) === 'tothal'
+      && typeof window.MinePlanarEnvironment?.plan === 'function'; // Recover missing icicle layouts independently of flock availability.
     let chosen = null; // Retain the least deficient candidate if every bounded retry fails.
-    for (let attempt = 0; attempt < (mixedFloor ? 3 : 1); attempt++) {
+    for (let attempt = 0; attempt < (mixedFloor || tothiumFloor ? 3 : 1); attempt++) {
       const seed = attempt ? `${visitSeed}_retry_${attempt}` : visitSeed; // Independent deterministic layout/content streams for each attempt.
       const candidate = buildFloorAttempt(mapId, floorNumber, config, seed);
       const issues = mixedFloor ? encounterPlacementIssues(candidate.data, floorNumber) : [];
+      if (tothiumFloor) {
+        const count = candidate.data.planarEnvironment?.icicles?.length || 0; // Actual legal roof anchors, not attempted placements.
+        if (count < MIN_TOTHIUM_ICICLES) issues.push(`icicles ${count}/${MIN_TOTHIUM_ICICLES}`);
+      }
       candidate.data.mineGenerationSeed = seed;
       candidate.data.mineGenerationRequestedSeed = visitSeed;
       candidate.data.mineGenerationAttempt = attempt + 1;
@@ -381,6 +388,7 @@
       data.mineGenerationIssues.length,
       Math.max(0, data.mineEncounterMix.humanoids - data.mineEnemySpawns.length),
       Math.max(0, (data.skeeriFlock?.target || 0) - (data.skeeriFlock?.birds?.length || 0)),
+      data.planarEnvironment?.tradition === 'tothal' ? Math.max(0, MIN_TOTHIUM_ICICLES - (data.planarEnvironment.icicles?.length || 0)) : 0,
     ]; // Compared lexicographically only on rejected/recovery candidates, never in a frame loop.
     const a = rank(next), b = rank(previous);
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
