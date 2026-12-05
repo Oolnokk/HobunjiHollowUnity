@@ -139,22 +139,70 @@ Ported so far (each GLSL/TSL pair lives in one file):
 
 | Material | File |
 |---|---|
-| Outline composite (screen depth ink, seams, depth fog) and screen-ink copy | `js/outline-composite-material.js` |
+| Outline composite (screen depth ink, seams, depth fog, painterly finish) and screen-ink copy | `js/outline-composite-material.js` |
+| Painterly oil / wash / tone passes | `js/painterly-postprocess.js` (`nodeFragments`) |
+| Shell outline, red/green target outlines, material-ID seam pass, target alpha fill | `js/outline-node-materials.js` |
 | Sky dome, cloud shells, both cloud depth masks, sky-layer depth | `js/sky-dome-node-materials.js` (used by `js/sky-dome.js`) |
-| Seasonal grass and farm-weed billboards (sway, distance thinning), cuttable-weed glow | `js/grass-billboard-node-materials.js` (used by `js/vegetation-crop-rendering.js`) |
-| Merged water (scroll, depth-only replay discard, replay clip scopes) | `js/merged-water-renderer.js` (`createNodeMaterial`) |
+| Grass and farm-weed billboards, cuttable-weed glow, reagent plants, wind-sway shrub slabs | `js/grass-billboard-node-materials.js` |
+| Merged water, waterfall curtain, water-body outline overlay | `js/merged-water-renderer.js`, `js/zone-terrain-features.js`, `js/water-body-outline-overlay.js` |
+| Perception mask post, Kanthic lighting quad, counter-shield silhouettes, farmwork grid | in their own files |
 
-With these, the farm frame draws no skipped material
-(`hobunjiSkippedMaterials` stays empty). It matches the WebGL frame on both the
-WebGPU backend and WebGPURenderer's WebGL2 fallback (`?renderer=webgpu-webgl`).
-Other areas, interiors and effects still have ShaderMaterials; the skip log
-names them as they are drawn. Still missing on the farm:
+### Porting an `onBeforeCompile` patch
 
-- `onBeforeCompile` patches. WebGPURenderer ignores them rather than skipping
-  the material. Examples: the celestial sprites keep their true depth;
-  `js/water-body-outline-overlay.js` (GLSL text patch) leaves water without its
-  smoothed body outline, so the edges show the tile steps.
-- The painterly finish. Its patch needs the GLSL composite, so it steps aside.
+WebGPURenderer converts a built-in material (MeshBasicMaterial, SpriteMaterial,
+...) to a node material by copying its enumerable properties, own functions
+included, and never runs `onBeforeCompile`. So a GLSL patch gets its twin as an
+own override of a node-material setup step on the same material:
+`js/node-material-ports.js` (`window.HobunjiNodePorts`). WebGLRenderer never
+calls those steps, so the GLSL patch is unchanged there.
+
+- `extend(material, 'setupDiffuseColor' | 'setupPosition' | 'setupVertex' | 'setupFog', key, fn)`
+  chains like `onBeforeCompile`; `key` joins `customProgramCacheKey`.
+- Helpers: `mapAlphaOnly` (the common map-alpha-only patch), `clipPosition`
+  (rewrite `gl_Position`), `fogDistance` (rewrite `vFogDepth`), `ndcDepth`
+  (WebGL NDC depth on either backend), `drawnMapSample`, `screenQuadMaterial`.
+- **Converted materials with equal cache keys share one node graph.** A port
+  must read per-material values per draw (`fromDrawn`, `textureFromDrawn`,
+  `lookup`), never from a closure.
+- Code that copies `onBeforeCompile` to a new material (ghost, scorch, lit
+  variants) calls `HobunjiNodePorts.copy(source, target)` too.
+- A ported material is marked `hobunjiNodePort`. The bundle logs the rest as
+  `GLSL patch ignored until ported to TSL: <type>:<name>` and counts them in
+  `renderer.hobunjiIgnoredPatches`, rechecked when the material's version
+  changes. `hobunjiIgnoredPatchSources` keeps the start of each patch's source.
+
+### What the bundle adds for parity
+
+- `scene.overrideMaterial` passes: an unsupported override is skipped and
+  counted, and `object.onBeforeRender` receives the override as its material
+  argument, as WebGLRenderer does (the outline thickness and target-cutout
+  hooks read it there).
+- A vertex attribute whose array three has no WebGPU vertex format for (a plain
+  Array, Float64Array, or a typed array from another realm) is converted to
+  Float32Array once and listed in `renderer.hobunjiConvertedAttributes`.
+- A texture marked for update with `image === null` takes three's "image not
+  ready" path instead of throwing.
+- The canvas gets a stencil buffer (WebGLRenderer's default).
+- r128 legacy lights for node materials: every light colour is multiplied by
+  PI (AnalyticLightNode / HemisphereLightNode updates), and point/spot lights
+  use r128's linear range falloff (a build-time patch of three's
+  `getDistanceAttenuation`, `r128-source-patches.mjs`). Without it every lit
+  material (Lambert paths, walls, roofs) drew about a third as bright.
+
+Detection code that recognised the outline and grass passes by
+`isShaderMaterial` now also accepts `isNodeMaterial` (held objects, hand/feet
+outline parity, deadzone billboards, surface occlusion, seasonal tint). World
+baking and tree instancing treat TSL programs as custom shaders.
+
+With these, a tour of the farm, town, Northern Cliffs, Western Slope, Southern
+Cloud Forest, Eastern Mire, the arena and a random cave ruin draws no skipped
+material and ignores no GLSL patch (`hobunjiSkippedMaterials` and
+`hobunjiIgnoredPatches` stay empty).
+
+Preview renderers (`avatar-preview-scene`, `onboarding-character-creation-redesign`,
+`loadout-weapon-preview`, `farm-panel-core`) are still WebGLRenderers. A
+material built for them must stay GLSL even when `HobunjiRenderer.nodeMaterials`
+is true.
 
 Pitfall met on the grass: `positionNode` runs after three's instancing, so a
 world-space offset goes back through `modelWorldMatrixInverse`. The instance
@@ -181,9 +229,10 @@ Regenerate the list with:
 cd docs && grep -rlc "ShaderMaterial\|onBeforeCompile" --include=*.js js game.js
 ```
 
-Direct GL that has no WebGPU equivalent through three.js:
+Direct GL that still has no WebGPU path (each degrades to "feature off",
+not to a wrong frame):
 
-- stencil writes — `js/combat/combat-minion.js` (`renderer.state.buffers.stencil`, `renderBufferDirect`)
+- mid-draw stencil mask — `js/combat/combat-minion.js` (`renderer.state.buffers.stencil`, `renderBufferDirect`): ruin skeletons' own-front occlusion is off. Material-level stencil works.
 - color-mask passes — `js/held-object-render-order.js`, `js/png-plane-outline-occluder.js`
 - `gl.readPixels` — `js/pixel-probe.js`, `js/performance-debug.js`, `js/render-ab-benchmark.js`,
   `js/painterly-postprocess.js` (WebGPU: `renderer.readRenderTargetPixelsAsync`)

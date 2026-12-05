@@ -129,7 +129,7 @@
 
     if (
       mask === MASK_SHELL
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.side === THREE.BackSide
       && override.uniforms?.uThickness
     ) return 'shell';
@@ -137,7 +137,7 @@
 
     if (
       mask === MASK_TARGET
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.side === THREE.BackSide
       && override.uniforms?.uThickness
       && override.uniforms?.uColor
@@ -145,7 +145,7 @@
 
     if (
       mask === MASK_MATERIAL_ID
-      && override?.isShaderMaterial
+      && (override?.isShaderMaterial || override?.isNodeMaterial)
       && override.uniforms?.uIdColor
     ) return 'materialId';
 
@@ -180,7 +180,7 @@
     );
   }
 
-  const targetAlphaFillMaterial = new THREE.ShaderMaterial({
+  const targetAlphaFillMaterial = window.OutlineNodeMaterials?.enabled(THREE) ? window.OutlineNodeMaterials.targetFill(THREE) : new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(0xff2a1f) },
       uAlpha: { value: 0.42 },
@@ -226,6 +226,7 @@
   targetAlphaFillMaterial.userData.hobunjiTargetAlphaFill = true;
 
   function ensureTargetAlphaAwareShader(material) {
+    if (material?.isNodeMaterial) return material.userData?.hobunjiTargetAlphaAware === true; // Built alpha-aware (js/outline-node-materials.js).
     if (!material?.isShaderMaterial || !material.uniforms?.uColor || !material.uniforms?.uThickness) return false;
     material.userData ||= {};
     if (material.userData.hobunjiTargetAlphaAware === true) return true;

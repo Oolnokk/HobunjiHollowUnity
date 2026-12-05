@@ -361,6 +361,8 @@
     geometry.dispose();return result;
   }
 
+  const backingMaskUniforms=new WeakMap(); // Overlay material -> its backing uniforms, read per draw by the node port.
+  const bannerWindUniforms=new WeakMap(); // Banner material -> its wind uniforms, read per draw by the node port.
   function installBlackTextureMask(overlay, source, materialIndex) {
     const THREE=window.THREE, uniforms={map:{value:null},enabled:{value:0},transform:{value:new THREE.Matrix3()},size:{value:new THREE.Vector2(1,1)}}; // Shared with this overlay's shader; original texture transforms stay authoritative.
     const compile=overlay.material.onBeforeCompile,key=overlay.material.customProgramCacheKey?.bind(overlay.material); // Preserve banner wind and the canonical PNG material pipeline.
@@ -379,6 +381,20 @@
         }`); // Nearest source texel at base mip: pure black fully masks every pattern mode; transparent black never masks.
     };
     overlay.material.customProgramCacheKey=()=>`${key?.() || ''}:black-backing-mask-v1`;
+    // WebGPURenderer: the same backing discard after the alpha test (js/node-material-ports.js). Read per draw.
+    backingMaskUniforms.set(overlay.material,uniforms);
+    const ports=window.HobunjiNodePorts;
+    ports?.extend(overlay.material,'setupDiffuseColor','black-backing-mask-v1',function blackBackingNode(builder,base){
+      const result=base(),{If,Discard,attribute,vec3,max,floor,varying}=THREE.TSL,U=({material})=>ports.lookup(backingMaskUniforms,material);
+      const backingMap=ports.textureFromDrawn(frame=>U(frame)?.map.value),enabled=ports.fromDrawn(0,frame=>U(frame)?.enabled.value);
+      const transform=ports.fromDrawn(new THREE.Matrix3(),frame=>U(frame)?.transform.value),size=ports.fromDrawn(new THREE.Vector2(1,1),frame=>U(frame)?.size.value);
+      If(enabled.greaterThan(0.5),()=>{
+        const backingUv=transform.mul(vec3(varying(attribute('patternBaseSurfaceUv','vec2'),'patternBackingUv'),1)).xy;
+        const backing=backingMap.sample(floor(backingUv.mul(size)).add(0.5).div(size)).level(0);
+        If(backing.a.greaterThan(0).and(max(backing.r,max(backing.g,backing.b)).lessThan(0.000001)),()=>{Discard();});
+      });
+      return result;
+    });
     const before=overlay.onBeforeRender; // Update late-loaded/replaced base maps without rebuilding geometry or sampling CPU pixels per frame.
     overlay.onBeforeRender=function(renderer,scene,camera,geometry,overlayMaterial,group){
       before?.call(this,renderer,scene,camera,geometry,overlayMaterial,group);
@@ -429,6 +445,7 @@
         #endif
       `); // The carved core is nearly black. Sample its coverage without multiplying the emitted color by its dark ink.
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const glow = new THREE.Mesh(overlay.geometry, material);
     glow.name = 'engraving-glyph-glow';
     glow.raycast = () => {};
@@ -482,6 +499,7 @@
         #endif
       `);
     }; // Glowing white glyph ink, tinted only by instanceColor; the stone beneath remains unmodified.
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const batch = new THREE.InstancedMesh(geometry,material,count);
     batch.count=0;
     batch.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(count*3),3); // Initialized before setColorAt when count is zero (Three r128).
@@ -522,6 +540,7 @@
         #endif
       `); // The PNG's dark ink cannot multiply away its emitted glyph color.
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin of the patch above.
     const glyph = new THREE.Mesh(new THREE.PlaneGeometry(width,height),material);
     glyph.name = 'ruin-stone-interaction-glyph';
     glyph.raycast = () => {};
@@ -682,6 +701,17 @@
       shader.vertexShader = `uniform float bannerTime; uniform float bannerStrength;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat hanging = clamp(0.5 - position.y / ${height.toFixed(6)}, 0.0, 1.0);\ntransformed.z += sin(bannerTime * 2.0 + position.x * 4.0 + hanging * 3.0) * bannerStrength * hanging;`);
     };
     mesh.material.customProgramCacheKey = () => `furniture-banner:${height}`;
+    // WebGPURenderer: the same hanging sway in positionNode (js/node-material-ports.js).
+    bannerWindUniforms.set(mesh.material, uniforms);
+    delete mesh.material.setupDiffuseColor; delete mesh.material.setupPosition; // Like the GLSL hook above, replace (not chain) earlier patches.
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(mesh.material, 'setupPosition', `furniture-banner:${height}`, function bannerWindNode(builder, base) {
+      const { positionGeometry, clamp, sin, vec3 } = window.THREE.TSL, U = ({ material }) => ports.lookup(bannerWindUniforms, material);
+      const time = ports.fromDrawn(0, frame => U(frame)?.time.value), strength = ports.fromDrawn(0, frame => U(frame)?.strength.value);
+      const hanging = clamp(positionGeometry.y.div(height).negate().add(0.5), 0, 1);
+      this.positionNode = positionGeometry.add(vec3(0, 0, sin(time.mul(2).add(positionGeometry.x.mul(4)).add(hanging.mul(3))).mul(strength).mul(hanging)));
+      return base();
+    });
     mesh.onBeforeRender = () => { uniforms.time.value = performance.now() / 1000; }; // Render-order owner: no extra RAF or scene traversal.
     mesh.frustumCulled = false; // Shader displacement can extend beyond the undeformed plane's bounds.
   }

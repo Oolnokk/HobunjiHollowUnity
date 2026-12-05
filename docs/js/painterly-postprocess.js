@@ -245,7 +245,100 @@
     `;
   }
 
-  function makeFullscreenPass(THREE, fragmentShader, uniforms) {
+  // ── WebGPURenderer (js/renderer-backend.js): the three passes in TSL ──
+  // Same uniforms names and math as the GLSL above. Inputs are render
+  // targets, sampled in texture space (V flipped, js/outline-composite-material.js);
+  // every tap pattern is symmetric, so offsets need no flip.
+  function nodeTextureSlot(THREE, initial) {
+    const placeholder = initial || new THREE.RenderTarget(1, 1).texture;
+    const node = THREE.TSL.texture(placeholder);
+    return { node, get value() { return node.value === placeholder && !initial ? null : node.value; }, set value(v) { if (v) node.value = v; } };
+  }
+  function nodeSafeSampler(THREE, slot, texel) {
+    const { uv, vec2, max, clamp } = THREE.TSL;
+    const coord = vec2(uv().x, uv().y.oneMinus());
+    const h = max(texel.mul(0.5), vec2(0.000001));
+    return offset => slot.node.sample(clamp(offset ? coord.add(offset) : coord, h, vec2(1).sub(h))).rgb;
+  }
+  const nodeFragments = {
+    oil(THREE, u, profile) {
+      const { Fn, vec2, vec3, vec4, dot, floor, clamp, min, max, step, mix, float, select } = THREE.TSL;
+      return Fn(() => {
+        const read = nodeSafeSampler(THREE, u.tSource, u.uWorkTexel);
+        const sums = [vec3(0).toVar(), vec3(0).toVar(), vec3(0).toVar()];
+        const counts = [float(0).toVar(), float(0).toVar(), float(0).toVar()];
+        for (const y of profile.oilOffsets) for (const x of profile.oilOffsets) {
+          const c = read(vec2(x, y).mul(u.uWorkTexel)).toVar();
+          const bin = min(2, floor(clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0, 0.999999).mul(3))).toVar();
+          const w0 = float(1).sub(step(0.5, bin)), w2 = step(1.5, bin), w1 = float(1).sub(w0).sub(w2);
+          [w0, w1, w2].forEach((w, i) => { sums[i].addAssign(c.mul(w)); counts[i].addAssign(w); });
+        }
+        const oil = sums[0].div(max(counts[0], 1)).toVar(), best = counts[0].toVar();
+        oil.assign(select(counts[1].greaterThan(best), sums[1].div(max(counts[1], 1)), oil));
+        best.assign(max(best, counts[1]));
+        oil.assign(select(counts[2].greaterThan(best), sums[2].div(max(counts[2], 1)), oil));
+        return vec4(mix(read(null), oil, 0.27), 1);
+      })();
+    },
+    washH(THREE, u, radius) {
+      const { Fn, vec2, vec3, vec4 } = THREE.TSL;
+      return Fn(() => {
+        const read = nodeSafeSampler(THREE, u.tOil, u.uWorkTexel);
+        let sum = vec3(0);
+        for (let x = -radius; x <= radius; x++) sum = sum.add(read(vec2(u.uWorkTexel.x.mul(x), 0)));
+        return vec4(sum.div(radius * 2 + 1), 1);
+      })();
+    },
+    tone(THREE, u, profile) {
+      const { Fn, vec2, vec3, vec4, abs, clamp, pow, max, min, dot, mix, smoothstep, float } = THREE.TSL;
+      const radius = profile.waterRadius;
+      return Fn(() => {
+        const readWash = nodeSafeSampler(THREE, u.tWashH, u.uWorkTexel);
+        let sum = vec3(0);
+        for (let y = -radius; y <= radius; y++) sum = sum.add(readWash(vec2(0, u.uWorkTexel.y.mul(y))));
+        const wash = sum.div(radius * 2 + 1).toVar();
+        const src = nodeSafeSampler(THREE, u.tOil, u.uWorkTexel)(null).toVar();
+        const color = mix(src, wash, profile.waterMix).toVar();
+        const diff = abs(src.r.sub(wash.r)).add(abs(src.g.sub(wash.g))).add(abs(src.b.sub(wash.b)));
+        const edge = clamp(diff.div(0.705882353), 0, 1);
+        color.mulAssign(float(1).sub(edge.mul(profile.edgeStain).mul(0.18)));
+        color.assign(pow(max(color, vec3(0)), vec3(0.81)));
+        const avg = color.r.add(color.g).add(color.b).div(3);
+        const shadowGate = clamp(float(0.46).sub(avg).div(0.46), 0, 1);
+        color.assign(max(vec3(0), color.sub(vec3(shadowGate.mul(0.18)))));
+        color.assign(clamp(color.sub(0.5).mul(0.8).add(0.5), 0, 1));
+        const grey = vec3(dot(color, vec3(0.299, 0.587, 0.114))).toVar();
+        color.assign(grey.add(color.sub(grey).mul(0.68)));
+        const paletteBase = color.toVar();
+        const paletteChroma = max(color.r, max(color.g, color.b)).sub(min(color.r, min(color.g, color.b)));
+        const blueDeficit = clamp(min(color.r, color.g).sub(color.b).mul(2.5), 0, 1).toVar();
+        const greenLead = smoothstep(-0.015, 0.075, color.g.sub(color.r)).toVar();
+        const vividGate = smoothstep(0.085, 0.22, paletteChroma).toVar();
+        const yellowGreenGate = blueDeficit.mul(greenLead).mul(vividGate).toVar();
+        color.assign(color.add(vec3(yellowGreenGate.mul(0.08 * 0.75), yellowGreenGate.mul(0.08), yellowGreenGate.mul(-0.67))));
+        const tanProtection = blueDeficit.mul(float(1).sub(greenLead.mul(vividGate)));
+        color.assign(mix(color, paletteBase, tanProtection.mul(0.86)));
+        return vec4(clamp(color, 0, 1), 1);
+      })();
+    },
+  };
+
+  function makeFullscreenPass(THREE, fragmentShader, uniforms, nodeFragment = null) {
+    if (nodeFragment && window.HobunjiNodePorts?.enabled()) {
+      const { uniform, vec4, positionGeometry } = THREE.TSL;
+      const u = {};
+      for (const [name, slot] of Object.entries(uniforms)) u[name] = name.startsWith('t') ? nodeTextureSlot(THREE, slot.value) : uniform(slot.value);
+      const material = new THREE.NodeMaterial();
+      Object.assign(material, { depthTest: false, depthWrite: false, fog: false, lights: false });
+      material.uniforms = u;
+      material.vertexNode = vec4(positionGeometry.xy, 0, 1);
+      material.fragmentNode = nodeFragment(u);
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+      scene.add(mesh);
+      return { scene, camera, mesh, material };
+    }
     const material = new THREE.ShaderMaterial({
       uniforms,
       vertexShader: FULLSCREEN_VERTEX,
@@ -302,16 +395,16 @@
     const oil = makeFullscreenPass(THREE, oilFragment(profile), {
       tSource: { value: null },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.oil(THREE, u, profile));
     const washH = makeFullscreenPass(THREE, horizontalWashFragment(profile.waterRadius), {
       tOil: { value: p.oilRT.texture },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.washH(THREE, u, profile.waterRadius));
     const tone = makeFullscreenPass(THREE, verticalWashToneFragment(profile), {
       tOil: { value: p.oilRT.texture },
       tWashH: { value: p.washHRT.texture },
       uWorkTexel: { value: new THREE.Vector2(1, 1) },
-    });
+    }, u => nodeFragments.tone(THREE, u, profile));
     p.profiles[modeName] = { oil, washH, tone };
     return p.profiles[modeName];
   }
@@ -477,6 +570,16 @@
 
   function patchCompositeMaterial(material) {
     if (!material) return false;
+    if (material.userData?.hobunjiPainterlyNode && material.uniforms?.uHobunjiPaintMode) { // TSL composite: the finish is built in.
+      if (!patchedMaterials.has(material)) {
+        material.uniforms.uHobunjiPaintMode.value = modeValue();
+        patchedMaterials.add(material);
+        compositeSeenAt = performance.now();
+        lastError = '';
+        updateStatus();
+      }
+      return true;
+    }
     if (material.userData?.hobunjiPainterlyPatched) {
       patchedMaterials.add(material);
       return true;

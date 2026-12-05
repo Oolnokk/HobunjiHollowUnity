@@ -16791,6 +16791,12 @@
         if (!grassLeafTex) return null;
         let mat = _reagentPlantMaterials.get(colorHex);
         if (mat) return mat;
+        const nodeGrass = window.GrassBillboardNodeMaterials; // WebGPURenderer: TSL twin.
+        if (nodeGrass?.enabled(THREE)) {
+          mat = nodeGrass.reagentPlant(THREE, { texture: grassLeafTex, color: colorHex });
+          _reagentPlantMaterials.set(colorHex, mat);
+          return mat;
+        }
         mat = new THREE.ShaderMaterial({
           uniforms: {
             uGrassTex: { value: grassLeafTex },

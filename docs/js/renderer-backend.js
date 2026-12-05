@@ -36,6 +36,8 @@
       canvas: params.canvas,
       antialias: !!params.antialias,
       alpha: !!params.alpha,
+      depth: params.depth !== false,
+      stencil: params.stencil !== false, // WebGLRenderer's default: stencil-masked passes (held objects, ruin occlusion) need the canvas bit too.
       forceWebGL: choice === 'webgpu-webgl',
     });
     // Same output as the compat WebGLRenderer (r128-compat item 2): colors are

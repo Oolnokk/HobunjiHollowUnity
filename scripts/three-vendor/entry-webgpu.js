@@ -9,6 +9,24 @@ import { publishThree } from './namespace.js';
 // (a node-based one). Keep the WebGL one under the usual name.
 const { PMREMGenerator: WebGPUPMREMGenerator, WebGPURenderer: BaseWebGPURenderer, ...webgpu } = WEBGPU;
 
+// r128 legacy lights for node materials (r128-compat.js item 4b does it for the
+// GLSL chunks): every light colour carries a factor of PI. The legacy distance
+// falloff is a build-time patch (r128-source-patches.mjs).
+{
+  const updateAnalytic = webgpu.AnalyticLightNode.prototype.update;
+  webgpu.AnalyticLightNode.prototype.update = function hobunjiLegacyLightUpdate(frame) {
+    const result = updateAnalytic.call(this, frame);
+    this.color.multiplyScalar(Math.PI);
+    return result;
+  };
+  const updateHemisphere = webgpu.HemisphereLightNode.prototype.update;
+  webgpu.HemisphereLightNode.prototype.update = function hobunjiLegacyHemisphereUpdate(frame) {
+    const result = updateHemisphere.call(this, frame); // Sky colour: AnalyticLightNode above.
+    this.groundColorNode.value.multiplyScalar(Math.PI);
+    return result;
+  };
+}
+
 class WebGPURenderer extends BaseWebGPURenderer {
   constructor(parameters) {
     super(parameters);
@@ -17,22 +35,121 @@ class WebGPURenderer extends BaseWebGPURenderer {
     // NodeMaterial that ignores their custom attributes. Each skipped material is counted here until its port to
     // TSL lands (docs/architecture/webgpu-migration.md, stage 2).
     this.hobunjiSkippedMaterials = new Map();
+    // Built-in materials are drawn (three converts them to node materials) but
+    // their GLSL onBeforeCompile patches are ignored. A material whose patch has
+    // a TSL port says so with `hobunjiNodePort` (docs/js/node-material-ports.js);
+    // the rest are counted here, the other half of the stage 2 to-do list.
+    this.hobunjiIgnoredPatches = new Map();
+    // A texture marked for update with image === null (a loader slot not filled
+    // yet) throws in three's uploader, which only guards undefined; WebGLRenderer
+    // skips it. Give it three's own "image not ready" path (default texture).
+    this.hobunjiInitTextureGuard = () => {
+      const textures = this._textures;
+      if (!textures || textures.hobunjiNullImageGuard) return;
+      const updateTexture = textures.updateTexture;
+      textures.updateTexture = function hobunjiUpdateTexture(texture, options) {
+        const source = texture?.source;
+        if (source && source.data === null && texture.version > 0 && !texture.isRenderTargetTexture && !texture.isDepthTexture) {
+          source.data = undefined;
+          try { return updateTexture.call(this, texture, options); } finally { source.data = null; }
+        }
+        return updateTexture.call(this, texture, options);
+      };
+      textures.hobunjiNullImageGuard = true;
+    };
+    // The start of each ignored patch's source, to find the file that installs it.
+    this.hobunjiIgnoredPatchSources = new Map();
+    const defaultOnBeforeCompile = webgpu.Material.prototype.onBeforeCompile;
     const supported = new WeakMap();
-    this.setRenderObjectFunction((object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId) => {
-      // WebGLRenderer silently skips a geometry with nothing to draw (the game keeps empty placeholder geometries in the
-      // scene); WebGPURenderer would issue the draw anyway, and on some drivers that loses the device.
-      if (!geometry.attributes.position && !geometry.index && !material.positionNode) return;
+    // Rechecked whenever the material's version changes: a port may be installed after its first frame.
+    const patchState = new WeakMap(); // material -> { version, key | null }
+    const checkPatch = (object, material) => {
+      const state = patchState.get(material);
+      if (state && state.version === material.version) return;
+      const ignored = material.onBeforeCompile !== defaultOnBeforeCompile && !material.hobunjiNodePort;
+      const key = ignored ? `${material.type}:${material.name || object.name || object.type}` : null;
+      if (state?.key && state.key !== key) {
+        const left = this.hobunjiIgnoredPatches.get(state.key) - 1;
+        if (left > 0) this.hobunjiIgnoredPatches.set(state.key, left);
+        else this.hobunjiIgnoredPatches.delete(state.key);
+      }
+      if (key && state?.key !== key) {
+        if (!this.hobunjiIgnoredPatches.has(key)) {
+          console.warn(`[WebGPURenderer] GLSL patch ignored until ported to TSL: ${key}`);
+          this.hobunjiIgnoredPatchSources.set(key, String(material.onBeforeCompile).slice(0, 240));
+        }
+        this.hobunjiIgnoredPatches.set(key, (this.hobunjiIgnoredPatches.get(key) || 0) + 1);
+      }
+      patchState.set(material, { version: material.version, key });
+    };
+    const isSupported = (material, label) => {
       let ok = supported.get(material);
       if (ok === undefined) {
         ok = !!material.isNodeMaterial || this.library.getMaterialNodeClass(material.type) !== null;
         supported.set(material, ok);
         if (!ok) {
-          const key = `${material.type}:${material.name || object.name || object.type}`;
+          const key = `${material.type}:${material.name || label}`;
           if (!this.hobunjiSkippedMaterials.has(key)) console.warn(`[WebGPURenderer] not drawn until ported to TSL: ${key}`);
           this.hobunjiSkippedMaterials.set(key, (this.hobunjiSkippedMaterials.get(key) || 0) + 1);
         }
       }
-      if (ok) this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+      return ok;
+    };
+    // WebGPU needs every vertex attribute in a typed array of this realm it has
+    // a vertex format for; WebGLRenderer uploads the others anyway.
+    // Convert those once per geometry (and name them) instead of letting the
+    // pipeline build throw mid-frame.
+    this.hobunjiConvertedAttributes = new Map();
+    const checkedGeometries = new WeakMap(); // geometry -> attribute count when checked
+    const vertexArrays = [Float32Array, Uint32Array, Int32Array, Uint16Array, Int16Array, Uint8Array, Int8Array];
+    const checkAttributes = (object, geometry) => {
+      const names = Object.keys(geometry.attributes);
+      if (checkedGeometries.get(geometry) === names.length) return;
+      checkedGeometries.set(geometry, names.length);
+      for (const name of names) {
+        const attribute = geometry.attributes[name];
+        const array = attribute?.isInterleavedBufferAttribute ? attribute.data?.array : attribute?.array;
+        // three looks the vertex format up by constructor, so a typed array from another realm (iframe) fails too.
+        if (!array || vertexArrays.includes(array.constructor) || (globalThis.Float16Array && array.constructor === globalThis.Float16Array)) continue;
+        const key = `${geometry.name || object.name || object.type}:${name}:${array.constructor?.name}`;
+        if (!this.hobunjiConvertedAttributes.has(key)) console.warn(`[WebGPURenderer] vertex attribute converted to Float32Array: ${key}`);
+        this.hobunjiConvertedAttributes.set(key, (this.hobunjiConvertedAttributes.get(key) || 0) + 1);
+        const converted = new Float32Array(array);
+        if (attribute.isInterleavedBufferAttribute) attribute.data.array = converted;
+        else attribute.array = converted;
+        attribute.needsUpdate = true;
+      }
+    };
+    const defaultOnBeforeRender = webgpu.Object3D.prototype.onBeforeRender;
+    this.setRenderObjectFunction((object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId) => {
+      // WebGLRenderer silently skips a geometry with nothing to draw (the game keeps empty placeholder geometries in the
+      // scene); WebGPURenderer would issue the draw anyway, and on some drivers that loses the device.
+      if (!geometry.attributes.position && !geometry.index && !material.positionNode) return;
+      checkAttributes(object, geometry);
+      const override = material.allowOverride === true ? scene.overrideMaterial : null;
+      if (override) {
+        if (!isSupported(override, 'override')) return;
+      } else {
+        if (!isSupported(material, object.name || object.type)) return;
+        if (!material.isNodeMaterial) checkPatch(object, material);
+      }
+      // WebGLRenderer passes object.onBeforeRender the material it draws with,
+      // the override included; WebGPURenderer passes the object's own. The
+      // game's outline hooks (per-mesh shell thickness, target cutouts) read
+      // the override from that argument, so hand it over as WebGL does.
+      const hook = override && object.onBeforeRender !== defaultOnBeforeRender ? object.onBeforeRender : null;
+      if (!hook) {
+        this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+        return;
+      }
+      const own = Object.prototype.hasOwnProperty.call(object, 'onBeforeRender');
+      object.onBeforeRender = function hobunjiOverrideBeforeRender(renderer, s, c, g, m, gr) { return hook.call(this, renderer, s, c, g, override, gr); };
+      try {
+        this.renderObject(object, scene, camera, geometry, material, group, lightsNode, clippingContext, passId);
+      } finally {
+        if (own) object.onBeforeRender = hook;
+        else delete object.onBeforeRender;
+      }
     });
   }
 
@@ -40,6 +157,7 @@ class WebGPURenderer extends BaseWebGPURenderer {
   // creates its renderer synchronously, so skip frames until it is ready.
   render(scene, camera) {
     if (this._initialized === false) return undefined;
+    this.hobunjiInitTextureGuard();
     return super.render(scene, camera);
   }
 

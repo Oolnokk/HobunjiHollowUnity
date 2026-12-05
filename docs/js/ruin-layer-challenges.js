@@ -22,6 +22,7 @@
         #endif
       `); // Match the Witch-bomb engraving shader even if the standalone cave test omits the shared decal library.
     };
+    root.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin.
     return material;
   }
   function melodyFor(id){

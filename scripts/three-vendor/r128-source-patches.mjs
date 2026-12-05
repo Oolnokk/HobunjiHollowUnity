@@ -49,6 +49,34 @@ class WebGLRenderer {`,
   ],
 ];
 
+// Node lighting (WebGPURenderer): r128 legacy point/spot falloff, the same
+// getDistanceAttenuation the GLSL chunk gets in r128-compat.js item 4b.
+// (The PI on every light colour is applied in entry-webgpu.js.)
+const TSL_PATCHES = [
+  [
+    `	const distanceFalloff = lightDistance.pow( decayExponent ).max( 0.01 ).reciprocal();
+
+	return cutoffDistance.greaterThan( 0 ).select(
+		distanceFalloff.mul( lightDistance.div( cutoffDistance ).pow4().oneMinus().clamp().pow2() ),
+		distanceFalloff
+	);`,
+    `	/* Hobunji r128 compat: legacy linear range falloff, none without a range */
+	return cutoffDistance.greaterThan( 0 ).and( decayExponent.greaterThan( 0 ) ).select(
+		lightDistance.div( cutoffDistance ).negate().add( 1 ).clamp().pow( decayExponent ),
+		float( 1 )
+	);`,
+  ],
+];
+
+function applyPatches(source, patches, label) {
+  for (const [from, to, expected = 1] of patches) {
+    const count = source.split(from).length - 1;
+    if (count !== expected) throw new Error(`r128 ${label} patch matched ${count} times (expected ${expected}): ${from}`);
+    source = source.split(from).join(to);
+  }
+  return source;
+}
+
 export const r128SourcePatches = {
   name: 'hobunji-r128-source-patches',
   setup(build) {
@@ -59,6 +87,10 @@ export const r128SourcePatches = {
         if (count !== expected) throw new Error(`r128 source patch matched ${count} times (expected ${expected}): ${from}`);
         source = source.split(from).join(to);
       }
+      return { contents: source, loader: 'js' };
+    });
+    build.onLoad({ filter: /[\\/]three[\\/]build[\\/]three\.tsl\.js$/ }, async args => {
+      const source = applyPatches(await readFile(args.path, 'utf8'), TSL_PATCHES, 'TSL source');
       return { contents: source, loader: 'js' };
     });
   },

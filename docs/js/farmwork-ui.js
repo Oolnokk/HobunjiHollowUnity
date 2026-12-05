@@ -361,6 +361,22 @@
     highlightRoots = [];
     visualPlots = null; visualTiles = [];
   }
+
+  // WebGPURenderer: the white grid shader below in TSL.
+  function nodeGridMaterial(T) {
+    const { Fn, If, Discard, positionGeometry, abs, fract, min, max, smoothstep, exp, vec4 } = T.TSL;
+    const material = new T.NodeMaterial();
+    Object.assign(material, { transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, fog: false, lights: false });
+    material.fragmentNode = Fn(() => {
+      const edge = abs(fract(positionGeometry.xz.add(0.5)).sub(0.5));
+      const dist = min(edge.x, edge.y).toVar();
+      const core = smoothstep(0.008, 0.022, dist).oneMinus();
+      const alpha = max(core.mul(0.85), exp(dist.mul(-45)).mul(0.28)).toVar();
+      If(alpha.lessThan(0.01), () => { Discard(); });
+      return vec4(1, 1, 1, alpha);
+    })();
+    return material;
+  }
   function updateVisuals(now) {
     if (!open) return;
     if (!canOpen()) { close(); return; }
@@ -401,7 +417,7 @@
     }
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    const grid = new T.Mesh(geo, new T.ShaderMaterial({
+    const grid = new T.Mesh(geo, window.HobunjiNodePorts?.enabled() ? nodeGridMaterial(T) : new T.ShaderMaterial({
       vertexShader: 'varying vec2 vGround; void main(){ vGround = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: `varying vec2 vGround; void main(){
         vec2 edge = abs(fract(vGround + 0.5) - 0.5);

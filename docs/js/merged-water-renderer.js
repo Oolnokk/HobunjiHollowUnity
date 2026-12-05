@@ -553,7 +553,9 @@
       const alpha = u.uOpacity.mul(mix(0.075, 1, smoothstep(0, 1, coverage))).toVar();
       // Colorless depth replay: faint fringe must not become a full-strength depth occluder.
       If(u.uHobunjiSurfaceOcclusionDepthOnly.greaterThan(0.5).and(alpha.lessThan(u.uHobunjiSurfaceOcclusionDepthAlphaThreshold)), () => { Discard(); });
-      return vec4(surfaceColor, alpha);
+      // Later passes (js/water-body-outline-overlay.js) add colour steps here, as the GLSL patches splice in after flowSheen.
+      const color = (material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor);
+      return vec4(color, alpha);
     })();
     return material;
   }

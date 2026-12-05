@@ -188,7 +188,18 @@
         .replace('#include <uv_vertex>', THREE.ShaderChunk.uv_vertex
           .replace('uvTransform', 'hobunjiPrecipitationUvTransform'));
     };
+    // WebGPURenderer: the same per-sheet transform on the map lookup (js/node-material-ports.js).
+    precipitationTransforms.set(material, transform);
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(material, 'setupDiffuseColor', 'precipitation-uv', function precipitationUvNode(builder, base) {
+      if (this.map) {
+        const { materialReference } = THREE.TSL;
+        this.colorNode = materialReference('color', 'color').mul(ports.drawnMapSample(null, ({ material: drawn }) => ports.lookup(precipitationTransforms, drawn)));
+      }
+      return base();
+    });
   }
+  const precipitationTransforms = new WeakMap(); // Material -> its sheet's uv transform, read per draw by the node port.
 
   function makeLayer(index) {
     const THREE = deps.THREE;
@@ -599,10 +610,10 @@
 // rain-planes.js is already parser-blocking in index.html immediately before game boot, so this
 // synchronous include keeps that ordering without adding another bootstrap path to the huge game.js.
 if (!window.HobunjiSkyDome) {
-  if (document.readyState === 'loading') document.write('<script src="js/sky-dome.js?v=20261205skyTsl1"></scr' + 'ipt>');
+  if (document.readyState === 'loading') document.write('<script src="js/sky-dome.js?v=20261205nodeParity2"></scr' + 'ipt>');
   else {
     const skyScript = document.createElement('script'); // Used only as a late-load fallback outside the normal parser boot path.
-    skyScript.src = 'js/sky-dome.js?v=20261205skyTsl1';
+    skyScript.src = 'js/sky-dome.js?v=20261205nodeParity2';
     skyScript.async = false;
     document.head.appendChild(skyScript);
   }
@@ -647,10 +658,10 @@ if (window.HobunjiSkyDome && window.RainPlanes) {
 // blocking avoids another game.js integration point while still giving snow/slush the
 // live scene, current-area, season, and outdoor-state getters it needs.
 if (!window.EnvironmentSurfaceRuntime) {
-  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261128compositorMaterials1"></scr' + 'ipt>');
+  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261205h2e2542e"></scr' + 'ipt>');
   else {
     const surfaceScript = document.createElement('script'); // Late-load fallback used only when rain-planes.js is evaluated after initial parsing.
-    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261128compositorMaterials1';
+    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261205h2e2542e';
     surfaceScript.async = false;
     document.head.appendChild(surfaceScript);
   }

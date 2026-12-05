@@ -335,6 +335,7 @@
         #endif
       `); // Standalone fallback mirrors the Witch-bomb's alpha-only additive engravings.
     };
+    root.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin.
     return material;
   }
   function makeGlyphs(portal,rootGroup){

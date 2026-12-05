@@ -181,6 +181,10 @@
     };
     const priorCacheKey = material.customProgramCacheKey?.bind(material); // Ensures the new fogged shader has its own compiled program instead of reusing the unfogged skyline shader.
     material.customProgramCacheKey = () => (priorCacheKey?.() || '') + '-northern-plateau-scene-fog-v2';
+    window.HobunjiNodePorts?.fogDistance(material, `plateau-fog:${FOG_NEAR_DISTANCE}:${BACKDROP_FOG_DISTANCE_SCALE}`, (builder, d) => {
+      const { min, max } = window.THREE.TSL; // WebGPURenderer twin of the fog_vertex patch above.
+      return min(d, FOG_NEAR_DISTANCE).add(max(0, d.sub(FOG_NEAR_DISTANCE)).mul(BACKDROP_FOG_DISTANCE_SCALE));
+    });
   }
 
   function makeBackdropMaterials(materials, T) {

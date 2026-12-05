@@ -337,6 +337,7 @@
         lit.toneMapped = source.toneMapped;
         lit.onBeforeCompile = source.onBeforeCompile;
         lit.customProgramCacheKey = source.customProgramCacheKey;
+        window.HobunjiNodePorts?.copy(source, lit); // WebGPURenderer: carry the TSL twins of those patches too.
         lit.userData = { ...(source.userData || {}), hobunjiMineLitGhoul: true };
         source.dispose?.();
         return lit;
