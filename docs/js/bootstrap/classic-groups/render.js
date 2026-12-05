@@ -9,6 +9,7 @@
     "js/actor-render-occlusion.js?v=20261127boundedProbes1",
     "js/outline-composite-material.js?v=20261205h0be2d64",
     "js/sky-dome-node-materials.js?v=20261205skyTsl1", // TSL sky/cloud materials sky-dome.js uses under WebGPURenderer.
+    "js/grass-billboard-node-materials.js?v=20261205grassTsl1", // TSL grass/weed billboards vegetation-crop-rendering.js uses under WebGPURenderer.
     "js/character-visuals.js?v=20261204slushActorBlend1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261129jarBeltParity1", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261204h75b2805", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.

@@ -141,12 +141,27 @@ Ported so far (each GLSL/TSL pair lives in one file):
 |---|---|
 | Outline composite (screen depth ink, seams, depth fog) and screen-ink copy | `js/outline-composite-material.js` |
 | Sky dome, cloud shells, both cloud depth masks, sky-layer depth | `js/sky-dome-node-materials.js` (used by `js/sky-dome.js`) |
+| Seasonal grass and farm-weed billboards (sway, distance thinning), cuttable-weed glow | `js/grass-billboard-node-materials.js` (used by `js/vegetation-crop-rendering.js`) |
+| Merged water (scroll, depth-only replay discard, replay clip scopes) | `js/merged-water-renderer.js` (`createNodeMaterial`) |
 
-Not yet ported, from `hobunjiSkippedMaterials` on the farm: seasonal grass
-billboards and merged water. Also still missing: `onBeforeCompile` patches,
-which WebGPURenderer ignores rather than skips (e.g. the celestial sprites keep
-their true depth), and the painterly finish. Its patch needs the GLSL
-composite, so it steps aside.
+With these, the farm frame draws no skipped material
+(`hobunjiSkippedMaterials` stays empty). It matches the WebGL frame on both the
+WebGPU backend and WebGPURenderer's WebGL2 fallback (`?renderer=webgpu-webgl`).
+Other areas, interiors and effects still have ShaderMaterials; the skip log
+names them as they are drawn. Still missing on the farm:
+
+- `onBeforeCompile` patches. WebGPURenderer ignores them rather than skipping
+  the material. Examples: the celestial sprites keep their true depth;
+  `js/water-body-outline-overlay.js` (GLSL text patch) leaves water without its
+  smoothed body outline, so the edges show the tile steps.
+- The painterly finish. Its patch needs the GLSL composite, so it steps aside.
+
+Pitfall met on the grass: `positionNode` runs after three's instancing, so a
+world-space offset goes back through `modelWorldMatrixInverse`. The instance
+origin is `referenceAttribute('instanceMatrix', 'mat4')`, the same attribute
+three instances with. Headless captures of a WebGL canvas (including the WebGL2
+fallback) must read `toDataURL()` right after the final draw. Later it reads
+back transparent.
 
 `scripts/test-tsl-material-ports.js` builds every port from the WebGPU bundle
 and checks its uniforms against the GLSL version.
