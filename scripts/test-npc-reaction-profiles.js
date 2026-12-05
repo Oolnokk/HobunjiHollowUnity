@@ -113,11 +113,18 @@ vm.runInContext(runtimeSource, context, { filename: 'npc-silliness-reaction-runt
   assert.equal(context.NpcReactionProfiles.profileForNpc('child_not_valid!').id, 'neighborly', 'unrelated IDs do not accidentally gain the child profile');
   assert.equal(context.NpcReactionProfiles.profileForNpc('spearhead_unumanuk').id, 'stern', 'Spearhead uses stern reaction personality');
   // Individual exclusions operate on original templates and never change the family for other NPCs.
-  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'leaf', category: 'animal', tier: 'trained', role: 'mount' }), null, 'Leaf does not speak the drill-like mount approval');
+  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'leaf', category: 'animal', tier: 'trained', role: 'mount' }), "It's trained.", 'Leaf gets his own concise grammatically correct mount response');
+  for (const npcId of ['porakaneki_chief','porakaneki_great_camp_shaman','porakaneki_great_camp_merchant','porakaneki_small_test:resident:0']) {
+    assert.equal(context.NpcReactionProfiles.getDebug(npcId).voiceProfileId, 'porakaneki');
+    assert.equal(context.NpcReactionProfiles.resolve({ npcId, category:'animal', tier:'trained', role:'companion', values:{animalName:'Moss'} }), 'Moss listen good.');
+  }
+  assert.equal(context.NpcReactionProfiles.getDebug('omgurku_chief').voiceProfileId, null);
+  assert.equal(context.NpcReactionProfiles.getDebug('leaf').profileId, 'stern', 'Leaf retains the shared personality assignment');
+  assert.equal(context.NpcReactionProfiles.getDebug('leaf').voiceProfileId, 'leaf');
   assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'spearhead_unumanuk', category: 'animal', tier: 'trained', role: 'mount' }), 'Good control.', 'Spearhead retains the same family line');
   assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'pahu', category: 'music', polarity: 'negative' }), null, 'Pahu has no fitting negative music line in this pool');
   assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'foroji_funji', category: 'music', polarity: 'negative' }), 'Oof. Maybe a different song?', 'Foroji still has the playful music reaction');
-  assert.ok(context.NpcReactionProfiles.getDebug('leaf').excludedReactionLines.includes('Good control.'), 'mobile diagnostics report individual exclusions');
+  assert.ok(context.NpcReactionProfiles.getDebug('hreesh').excludedReactionLines.includes('Good control.'), 'mobile diagnostics report individual exclusions');
   for (const [id, excluded] of Object.entries(config.characterExclusions)) {
     const profile = config.profiles[config.assignments[id] || config.defaultProfile]; // Confirm every exclusion points to a live source template.
     const source = JSON.stringify(profile);

@@ -19328,7 +19328,7 @@
                               "entries": [
                                     {
                                           "id": "pe_porakaneki_leader_greeting_1",
-                                          "text": "Morning, {{pool:Porakaneki Leader Nicknames}}. Choose your words before you cross our fire.",
+                                          "text": "Morning, {{pool:Porakaneki Leader Nicknames}}. Choose words before you cross our fire.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19362,7 +19362,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_2",
-                                          "text": "You stand before the Porakaneki, {{pool:Porakaneki Leader Nicknames}}. Speak plainly.",
+                                          "text": "You stand before Porakaneki, {{pool:Porakaneki Leader Nicknames}}. Speak plain.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19396,7 +19396,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_3",
-                                          "text": "Evening, {{pool:Porakaneki Leader Nicknames}}. Our watch does not sleep.",
+                                          "text": "Evening, {{pool:Porakaneki Leader Nicknames}}. Our watch no sleep.",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],
@@ -19431,7 +19431,7 @@
                                     },
                                     {
                                           "id": "pe_porakaneki_leader_greeting_4",
-                                          "text": "{{playerName}}. Do you bring truth, or another tribe's version of it?",
+                                          "text": "{{playerName}}. You bring truth, or what other tribe say?",
                                           "conditions": {
                                                 "weekdays": [],
                                                 "seasons": [],

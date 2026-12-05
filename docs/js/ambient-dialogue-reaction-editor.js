@@ -42,7 +42,7 @@
   }
   function reactionLineText(value) { return Array.isArray(value) ? value.join('\n') : ''; }
   function stripLegacyRecognition(config) {
-    for (const profile of Object.values(config?.profiles || {})) {
+    for (const profile of Object.values({ ...(config?.profiles || {}), ...(config?.voiceProfiles || {}) })) {
       if (profile?.animal) delete profile.animal.recognition; // Old imports may contain retired one-time recognition copy; never export or recreate it.
     }
     return config;
@@ -56,11 +56,11 @@
     return Object.keys(reactionState.config?.profiles || {})[0] || 'neighborly';
   }
   function profileEntries() {
-    return Object.entries(reactionState.config?.profiles || {}).map(([id, profile]) => ({ id, profile }));
+    return Object.entries({ ...(reactionState.config?.profiles || {}), ...(reactionState.config?.voiceProfiles || {}) }).map(([id, profile]) => ({ id, profile }));
   }
   function selectedProfile() {
     const id = reactionState.selectedProfile || defaultProfileId(); // Sidebar selection falls back to the current default personality.
-    return { id, profile: reactionState.config?.profiles?.[id] || null };
+    return { id, profile: reactionState.config?.voiceProfiles?.[id] || reactionState.config?.profiles?.[id] || null };
   }
   function ensureProfileShape(profile) {
     profile.animal ||= {};
@@ -116,10 +116,12 @@
     const options = id => ids.map(profileId => `<option value="${esc(profileId)}"${profileId === id ? ' selected' : ''}>${esc(reactionState.config.profiles[profileId]?.label || profileId)} (${esc(profileId)})</option>`).join('');
     const rows = (state.npcs || []).map(npc => {
       const assigned = reactionState.config.assignments?.[npc.id] || fallback; // Effective assignment shown even when the JSON omits an explicit NPC key.
+      const voiceId = npc.id === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(npc.id) ? 'porakaneki' : null; // Matches the runtime's dedicated speaker groups.
+      const voice = voiceId && reactionState.config.voiceProfiles?.[voiceId]; // The shared personality selector still controls ordinary speech inheritance.
       const exclusions = reactionState.config.characterExclusions?.[npc.id]; // Existing exact source-line exclusions are editable with this NPC's assignment.
-      return `<div class="field"><label><span>${esc(npc.name || npc.id)}</span><select data-reaction-assignment="${esc(npc.id)}">${options(assigned)}</select></label><details><summary>Excluded reactions (${Array.isArray(exclusions) ? exclusions.length : 0})</summary><textarea rows="3" data-reaction-exclusions="${esc(npc.id)}" placeholder="Exact inherited line, one per row">${esc(reactionLineText(exclusions))}</textarea><div class="muted">Copy the original template including placeholders. Empty means inherit all.</div></details></div>`;
+      return `<div class="field"><label><span>${esc(npc.name || npc.id)}</span><select data-reaction-assignment="${esc(npc.id)}">${options(assigned)}</select></label>${voice ? '<div class="muted">Reaction voice: ' + esc(voice.label || voiceId) + ' (edit its sidebar profile)</div>' : ''}<details><summary>Excluded reactions (${Array.isArray(exclusions) ? exclusions.length : 0})</summary><textarea rows="3" data-reaction-exclusions="${esc(npc.id)}" placeholder="Exact inherited line, one per row">${esc(reactionLineText(exclusions))}</textarea><div class="muted">Copy the original template including placeholders. Empty means inherit all.</div></details></div>`;
     }).join('');
-    return `<details class="card"><summary><b>NPC personality assignments</b></summary><div class="muted" style="margin:8px 0">Each NPC uses one reusable reaction personality. Changing this affects animal, silliness, dance, and music reactions together.</div><div class="grid">${rows || '<span class="muted">NPC database is still loading.</span>'}</div></details>`;
+    return `<details class="card"><summary><b>NPC personality assignments</b></summary><div class="muted" style="margin:8px 0">Each NPC uses a reusable reaction personality unless a dedicated voice supplies its reactions. Leaf and Porakaneki have editable dedicated pools in the sidebar.</div><div class="grid">${rows || '<span class="muted">NPC database is still loading.</span>'}</div></details>`;
   }
 
   function valueAtPath(profile, path) {
@@ -151,8 +153,8 @@
       return renderReactionProfile();
     }
     const profile = ensureProfileShape(selected.profile); // Missing optional pools are materialized only when the profile is edited/rendered.
-    const isDefault = selected.id === defaultProfileId(); // The fallback personality for unassigned NPCs cannot be deleted.
-    const profileOptions = profileEntries().map(({ id, profile: item }) => `<option value="${esc(id)}"${id === defaultProfileId() ? ' selected' : ''}>${esc(item?.label || id)} (${esc(id)})</option>`).join('');
+    const isDefault = selected.id === defaultProfileId() || !!reactionState.config.voiceProfiles?.[selected.id]; // The fallback personality for unassigned NPCs cannot be deleted.
+    const profileOptions = profileEntries().filter(({ id }) => Object.hasOwn(reactionState.config.profiles, id)).map(({ id, profile: item }) => `<option value="${esc(id)}"${id === defaultProfileId() ? ' selected' : ''}>${esc(item?.label || id)} (${esc(id)})</option>`).join('');
 
     $('editor').innerHTML = `<div class="card">
       <div class="row"><h2>NPC Reaction Personalities</h2><span class="pill">${esc(selected.id)}</span><span class="spacer"></span><button id="newReactionProfile" class="subtle">+ New personality</button><button id="deleteReactionProfile" class="subtle"${isDefault ? ' disabled' : ''}>Delete</button></div>
@@ -179,7 +181,7 @@
       const requested = prompt('New personality ID (letters/numbers/dashes):', 'new-personality'); // Small one-time identifier prompt keeps the main editor compact on mobile.
       const id = safeId(requested); // Safe JSON/runtime key derived from the author-entered identifier.
       if (!id) return;
-      if (reactionState.config.profiles[id]) { alert(`A personality named ${id} already exists.`); return; }
+      if (reactionState.config.profiles[id] || reactionState.config.voiceProfiles?.[id]) { alert(`A personality named ${id} already exists.`); return; }
       reactionState.config.profiles[id] = emptyProfile(id.replace(/[-_]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase()));
       reactionState.selectedProfile = id;
       markReaction();
@@ -278,7 +280,7 @@
         if (!parsed?.profiles || !Object.keys(parsed.profiles).length) throw new Error('No reaction profiles found.');
         parsed.assignments ||= {};
         reactionState.config = stripLegacyRecognition(parsed);
-        reactionState.selectedProfile = parsed.profiles[reactionState.selectedProfile] ? reactionState.selectedProfile : defaultProfileId();
+        reactionState.selectedProfile = (parsed.profiles[reactionState.selectedProfile] || parsed.voiceProfiles?.[reactionState.selectedProfile]) ? reactionState.selectedProfile : defaultProfileId();
         reactionState.error = null;
         reactionState.loading = false;
         listItems();
@@ -332,6 +334,7 @@
       error: reactionState.error,
       selectedProfile: reactionState.selectedProfile,
       profileCount: Object.keys(reactionState.config?.profiles || {}).length,
+      voiceProfileCount: Object.keys(reactionState.config?.voiceProfiles || {}).length, // Count custom voice pools in the mobile editor.
       assignmentCount: Object.keys(reactionState.config?.assignments || {}).length,
     }),
   });

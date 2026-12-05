@@ -69,8 +69,10 @@
     return state.config?.profiles?.[fallback] ? fallback : Object.keys(state.config?.profiles || {})[0] || 'neighborly';
   }
   function profileForNpc(npcId) {
-    const profileId = profileIdForNpc(npcId); // Resolved ID returned with the profile for editor/debug visibility.
-    return { id: profileId, profile: state.config?.profiles?.[profileId] || FALLBACK_CONFIG.profiles.neighborly };
+    const profileId = profileIdForNpc(npcId); // Shared personality stays authoritative for ordinary Talk and vocabulary inheritance.
+    const voiceId = npcId === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(npcId) ? 'porakaneki' : null; // Named Leaf and every stable/generated Porakaneki speaker use dedicated reaction copy.
+    const voice = voiceId && state.config?.voiceProfiles?.[voiceId]; // Missing custom data retains the existing shared personality fallback.
+    return { id: profileId, voiceId: voice ? voiceId : null, profile: voice || state.config?.profiles?.[profileId] || FALLBACK_CONFIG.profiles.neighborly };
   }
   function nestedPool(profile, category, options = {}) {
     if (!profile) return [];
@@ -478,6 +480,7 @@
         hearts: heartsFor(id),
         polarity: heartsFor(id) < 0 ? 'negative' : 'positive',
         profileId: assignment.id,
+        voiceProfileId: assignment.voiceId, // Shows which custom voice supplied the selected line in mobile diagnostics.
         profileLabel: assignment.profile?.label || assignment.id,
         excludedReactionLines: cleanPool(state.config?.characterExclusions?.[id]), // Visible in mobile diagnostics for the requested speaker.
         greetingSuppressed: state.greetingSuppressedNpcIds.has(id),

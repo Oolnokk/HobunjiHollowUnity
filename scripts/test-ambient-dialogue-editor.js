@@ -187,6 +187,8 @@ for (const id of config.weekdayGreetingExcludedNpcIds) for (let day = 1; day <= 
 }
 assert.ok(config.npcGreetings.father_hunundi_hodu.player.includes('A blessed {weekDay}, {targetName}!'), 'authored calendar blessing is preserved');
 assert.deepEqual(config.npcAlcoholOffers.leaf.acceptLines, ['Just one swig.'], 'Leaf has only the fitting inherited alcohol acceptance line');
+assert.deepEqual(config.voicePools.porakaneki.alcohol.acceptLines, ['I take.', 'Thank you.']);
+assert.deepEqual(config.voicePools.leaf.greetings, ['Hey...', 'Hello.']);
 weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
 assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
 assert.match(runtime, /const weekdayLine = override\?\.text \? null : weekdayGreetingFor/);

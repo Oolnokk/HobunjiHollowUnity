@@ -180,10 +180,14 @@
     },
     "leaf": {
       "player": [
-        "Hey..."
+        "Hey...",
+        "Hello."
       ],
       "friends": {
-        "pahu": []
+        "pahu": [
+          "Hey, Pahu.",
+          "Hello."
+        ]
       }
     },
     "pahu": {
@@ -1391,5 +1395,50 @@
     "mother_rahayobi",
     "khannibarri_agent",
     "foroji_funji"
-  ]
+  ],
+  "voicePools": {
+    "leaf": {
+      "greetings": [
+        "Hey...",
+        "Hello."
+      ],
+      "crowd": {
+        "cheer": [
+          "Good.",
+          "Well done."
+        ],
+        "jeer": [
+          "No.",
+          "Try again."
+        ]
+      }
+    },
+    "porakaneki": {
+      "greetings": [
+        "Good see you.",
+        "You back.",
+        "Hello, {targetName}."
+      ],
+      "crowd": {
+        "cheer": [
+          "Good!",
+          "Do again!"
+        ],
+        "jeer": [
+          "No good.",
+          "Try again."
+        ]
+      },
+      "alcohol": {
+        "acceptLines": [
+          "I take.",
+          "Thank you."
+        ],
+        "refuseLines": [
+          "No thank you.",
+          "Not now."
+        ]
+      }
+    }
+  }
 }
