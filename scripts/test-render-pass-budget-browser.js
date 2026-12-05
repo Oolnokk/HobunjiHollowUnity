@@ -6,8 +6,9 @@
 // hundred draws ("anything that adds a render adds a full traversal"). Counts from software GL transfer to a real GPU
 // (times do not), so the budget is enforced on counts taken from WorldRenderPipeline.captureFrame()/lastCapture().
 //
-// Scenarios use the Dev Testing Arena (an empty flat zone) with explicit clear weather and an ordinary Stormtide date,
-// so the dry baseline does not depend on authored town content or the natural weather clock:
+// Scenarios use the Dev Testing Arena (an empty flat zone) with explicit clear weather, an ordinary Stormtide date,
+// and a start clear of the permanent pond's water-replay radius, so the dry baseline does not depend on weather
+// or the camera/animation overlap with the pond. The real pond and all render features remain enabled:
 //   empty arena, then +6 and +12 bandit grunts. A grunt's marginal cost is asserted separately because that is the
 //   multiplier the log keeps finding (draws/triangles/nodes per armed humanoid).
 //
@@ -118,6 +119,18 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
     await page.evaluate(async () => { await window.DevSpawner.teleportToDevArena(); });
     await page.waitForFunction(() => String(window.GridTileAccessors.getCurrentArea()).includes('dev_arena'), null, { timeout: 120000 });
     await page.waitForTimeout(8000);
+    // Clear weather is not enough: the authored entry (row 9) borders the permanent pond's
+    // inclusive 3-tile held-water replay neighborhood (pond occupies rows 3..5).
+    // Move the player to row 11.5 through the real arena helper; retain the pond, waterfall,
+    // camera, equipment and renderer. Grunts still spawn normally around this same player.
+    const dryStart = await page.evaluate(() => {
+      const arena = window.DevArenaPondDummy;
+      const positioned = arena.standAtPond(5.5); // Bank gap beyond the 3-tile water replay radius, still inside the 18x18 arena.
+      return { positioned, pond: arena.snapshot().pond, waterfall: arena.snapshot().waterfall };
+    });
+    assert.equal(dryStart.positioned, true, 'dry benchmark must position the player on the real arena floor');
+    assert.equal(dryStart.pond, true, 'dry benchmark must retain the permanent pond');
+    console.log('arena dry benchmark start:', JSON.stringify(dryStart));
     // Freeze hostile AI so spawned grunts stand where they spawn instead of fighting and dying mid-capture (CI once kept only
     // 7 of 12 alive). Frozen grunts still carry their weapons, so every draw/replay path a fight adds is still exercised.
     const frozen = await page.evaluate(() => window.DevInspectTools?.setEnemiesFrozen?.(true));
@@ -152,6 +165,13 @@ function exitWithResult() { setImmediate(() => process.exit(process.exitCode || 
         const sample = await captureOnce();
         assert.deepEqual(sample.weather, { forced: 'clear', owner: 'render-budget-fixture', raining: false, season: 'Stormtide', surface: 'none' },
           'dry render-budget fixture changed weather or accumulated snow/slush during ' + label);
+        // The original empty ceiling is explicitly dry. Fail with the actual trace if a
+        // water replay leaks back into this scenario instead of silently accepting/ignoring it.
+        // Loaded scenarios still count every native submission, including legitimate wet replays.
+        if (label === 'arena-empty') {
+          assert(!sample.passTrace.some(p => p.layers?.some(layer => String(layer).includes('WATER_REPLAY'))),
+            'dry empty arena unexpectedly requested water replay: ' + JSON.stringify(sample.passTrace));
+        }
         samples.push(sample);
       }
       const result = {};
