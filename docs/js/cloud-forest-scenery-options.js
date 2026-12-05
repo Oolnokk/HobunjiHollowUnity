@@ -220,6 +220,9 @@
     return pathReady;
   }
 
+  // The flat ribbon border-terrain.js builds stays visible until these bricks load:
+  // see the KNOWN BUG note there. js/cloud-forest-runtime.js has an older copy of this
+  // builder (buildCloudPathBricks). Both name their groups AuthoredCloudForestTownPathBricks.
   function buildTownPathBricks(scene, zcols) {
     if (!scene || scene.userData?.cloudForestTownBricksRequested) return;
     scene.userData = scene.userData || {};
