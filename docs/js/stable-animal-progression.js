@@ -21,16 +21,16 @@
   const TREES = {
     companion: [
       { id: 'ruinTracking', name: 'Ruin Tracker', maxRank: 1, desc: 'Finds nearby uncleared ruin entrances within 18 tiles and marks them on your wilderness map.' },
-      { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC rapport per rank while this companion is out with you.' },
+      { id: 'rapportBond', name: 'Trusted Company', maxRank: 5, desc: '+6% positive NPC bonding per rank while this companion is out with you.' },
       { id: 'keenSenses', name: 'Keen Senses', maxRank: 5, desc: '+10% camp/den discovery range per rank. Companion-only.' },
       { id: 'fieldLessons', name: 'Field Lessons', maxRank: 5, desc: '+10% service XP per rank while this companion is active.' },
     ],
     mount: [
-      { id: 'rapportBond', name: 'Gentle Rider', maxRank: 5, desc: '+5% positive NPC rapport per rank while this mount is present.' },
+      { id: 'rapportBond', name: 'Gentle Rider', maxRank: 5, desc: '+5% positive NPC bonding per rank while this mount is present.' },
       { id: 'roadLessons', name: 'Road Lessons', maxRank: 5, desc: '+10% service XP per rank while this mount is active.' },
     ],
     shoulderPet: [
-      { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC rapport per rank while this pet is perched.' },
+      { id: 'rapportBond', name: 'Social Perch', maxRank: 5, desc: '+4% positive NPC bonding per rank while this pet is perched.' },
       { id: 'heavyWindupAlert', name: 'Heavy Warning', maxRank: 1, desc: 'Warns when a nearby enemy is winding up a heavy attack. Red aura.' },
       { id: 'quickOpportunityAlert', name: 'Opening Call', maxRank: 1, desc: 'Warns when a nearby melee enemy fulfills your equipped Quick Attack bonus. Green aura.' },
       { id: 'rangedFocusAlert', name: 'Marksman Warning', maxRank: 1, desc: 'Warns when a nearby enemy is focusing you with a ranged weapon. Blue aura.' },
