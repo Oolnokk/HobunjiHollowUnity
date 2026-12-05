@@ -47,3 +47,29 @@ assert.ok([...hillIndex.values()].every(tile=>tile.excludeSnowSlush));
 assert.ok(terrain.sampleLocaleElevation(hillIndex,12,12,6.5,5.5)>0);
 assert.equal(ws.localeInstances[1].subtleElevation.height,.31);
 assert.equal(ws.rootTotems[0].pathAnchor.x,5);
+
+// Exercise the actual live ground sampler, not just the hill's standalone math.
+const fs = require('node:fs');
+const vm = require('node:vm');
+const game = fs.readFileSync(require('node:path').join(__dirname,'../docs/game.js'),'utf8');
+const samplerStart = game.indexOf('      function tileSurfaceYInArea(');
+const samplerEnd = game.indexOf('      // Runtime counterpart to TerrainPreview',samplerStart);
+assert.ok(samplerStart >= 0 && samplerEnd > samplerStart);
+const tileTypes = { GRASS:'grass', ROCK:'rock', RAMP:'ramp' };
+const grid = Array.from({length:12},()=>Array.from({length:12},()=>({type:'grass',elevTier:2})));
+grid[5][7] = {type:'rock',rockKind:'rootTotem',elevTier:2};
+grid[5][6] = {type:'rock',rockKind:'ore',elevTier:2};
+const layout = {cols:12,rows:12,localeElevationIndex:hillIndex};
+const sampler = vm.runInNewContext(game.slice(samplerStart,samplerEnd)+'\n({tileSurfaceYInArea,surfaceYAtWorld})', {
+  TileType:tileTypes, NORMAL_TOP:0, PLATEAU_UNIT:1,
+  tileSurfaceY:type=>type==='rock'?.75:0,
+  _zoneScenes:new Map(), _zoneLayouts:new Map([['zone',layout]]),
+  window:{TerrainPreview:terrain},
+});
+// The rock marker has no mound; preserve plateau and the exact hill sample once.
+assert.equal(sampler.surfaceYAtWorld('zone',7.5,5.5,grid),2.31);
+assert.equal(sampler.tileSurfaceYInArea(grid[5][6],'zone'),2.75);
+assert.equal(sampler.tileSurfaceYInArea({type:'grass',elevTier:2},'zone'),2);
+assert.equal(sampler.tileSurfaceYInArea({type:'ramp',rampElevation:1.5},'zone'),1.5);
+assert.equal(sampler.tileSurfaceYInArea({type:'rock',rockKind:'rootTotem',surfaceY:4},'zone'),4);
+console.log('root totem live surface grounding: passed');

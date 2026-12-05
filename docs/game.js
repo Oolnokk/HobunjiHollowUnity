@@ -11686,7 +11686,8 @@
         const exactSurfaceY = Number(tile?.surfaceY); // Cavern generation stores the sampled rendered floor here so player/NPC physics cannot drift from the visible shell/floor mesh.
         if (Number.isFinite(exactSurfaceY)) return exactSurfaceY;
         if (tile && tile.type === TileType.RAMP) return NORMAL_TOP + (tile.rampElevation || 0) * PLATEAU_UNIT;
-        return tileSurfaceY(tile ? tile.type : TileType.GRASS) + (tile?.elevTier || 0) * PLATEAU_UNIT;
+        // Root Totem rock tiles are collision markers; their rendered floor is grass, not a rock mound.
+        return tileSurfaceY(tile?.rockKind === 'rootTotem' && tile.type === TileType.ROCK ? TileType.GRASS : (tile ? tile.type : TileType.GRASS)) + (tile?.elevTier || 0) * PLATEAU_UNIT;
       }
       function surfaceYAtWorld(areaId, worldX, worldZ, buildGrid = null) {
         const sceneGrid = buildGrid || _zoneScenes.get(areaId)?.grid;
