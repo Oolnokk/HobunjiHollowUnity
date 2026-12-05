@@ -21,19 +21,23 @@ function makeContext(nodeMaterials) {
   context.HobunjiRenderer = { nodeMaterials };
   load(context, 'docs/js/outline-composite-material.js');
   load(context, 'docs/js/sky-dome-node-materials.js');
+  load(context, 'docs/js/grass-billboard-node-materials.js');
+  load(context, 'docs/js/merged-water-renderer.js');
   return context;
 }
 
 // ── WebGL choice: the GLSL materials, untouched ──
 {
-  const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials } = makeContext(false);
+  const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials, GrassBillboardNodeMaterials, MergedWaterRenderer } = makeContext(false);
+  assert.equal(GrassBillboardNodeMaterials.enabled(THREE), false);
+  assert.equal(MergedWaterRenderer.createMaterial(THREE).isShaderMaterial, true, 'WebGL keeps the GLSL water');
   assert.equal(OutlineCompositeMaterial.create(THREE).isShaderMaterial, true, 'WebGL keeps the GLSL composite');
   assert.equal(OutlineCompositeMaterial.createCopy(THREE).isShaderMaterial, true, 'WebGL keeps the GLSL copy');
   assert.equal(SkyDomeNodeMaterials.enabled(THREE), false);
 }
 
 // ── WebGPURenderer choice: node materials with the same uniforms ──
-const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials } = makeContext(true);
+const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials, GrassBillboardNodeMaterials, MergedWaterRenderer } = makeContext(true);
 assert.ok(THREE.TSL && THREE.WebGPURenderer, 'WebGPU bundle carries TSL');
 
 const glsl = OutlineCompositeMaterial.createGlsl(THREE);
@@ -94,5 +98,45 @@ assert.ok(eroded.uniforms.uMask.value, 'setErodedCloudMasks disposes uMask.value
 
 SkyDomeNodeMaterials.setLayerDepth(THREE, cloud, 1 - 4 / 65535);
 assert.ok(cloud.vertexNode, 'sky layer depth becomes a vertexNode');
+
+// Grass and weed billboards share one uniforms object (vegetation-crop-rendering.js).
+const tint = new THREE.Color(0.2, 0.5, 0.1);
+const lodVector = new THREE.Vector3(12, 34, 0.35);
+const grassUniforms = GrassBillboardNodeMaterials.uniforms(THREE, { texture: atlas, tint, lodVector });
+const grass = GrassBillboardNodeMaterials.billboard(THREE, grassUniforms, { name: 'hobunjiSeasonalGrassBillboard' });
+const weed = GrassBillboardNodeMaterials.billboard(THREE, grassUniforms, { name: 'hobunjiFarmWeedBillboard' });
+assert.equal(grass.name, 'hobunjiSeasonalGrassBillboard', 'seasonal-vegetation-tint.js finds grass by name');
+assert.equal(grass.uniforms, weed.uniforms, 'grass and weeds share live uniforms');
+assert.ok(grass.positionNode && grass.fragmentNode, 'sway runs in positionNode');
+assert.equal(grass.fog, true, 'grass takes scene fog');
+for (const name of ['uGrassTex', 'uTint', 'uTime', 'uStrength', 'uDensity', 'uGrassLod', 'fogColor', 'fogDensity', 'fogNear', 'fogFar']) assert.ok(grass.uniforms[name], `grass uniform ${name}`);
+assert.equal(grass.uniforms.uGrassLod.value, lodVector, 'setGrassDistanceLod() retunes the same vector');
+assert.equal(grass.uniforms.uTint.value, tint, 'seasonal tint copies into the shared color');
+grass.uniforms.uDensity.value = 0.4;
+grass.uniforms.uTime.value = 12;
+const glowMat = GrassBillboardNodeMaterials.glow(THREE, grass.uniforms, { color: new THREE.Color(1, 0, 0), alpha: 0.42 });
+assert.equal(glowMat.uniforms.uTime, grass.uniforms.uTime, 'the weed highlight sways in lockstep');
+assert.equal(glowMat.uniforms.uDensity, grass.uniforms.uDensity);
+assert.equal(glowMat.blending, THREE.AdditiveBlending);
+glowMat.uniforms.uColor.value.set('#ff2a1f');
+glowMat.uniforms.uAlpha.value = 0.5;
+
+// Merged water: held-object-render-order.js drives the replay-clip and depth-only slots.
+const water = MergedWaterRenderer.createMaterial(THREE);
+assert.equal(water.isNodeMaterial, true, 'water is a node material under WebGPURenderer');
+assert.equal(water.name, 'merged_textured_water_material');
+assert.equal(water.transparent, true);
+assert.equal(water.depthWrite, false);
+for (const name of ['uTime', 'uWaterTexture', 'uDeepColor', 'uShallowColor', 'uOpacity', 'uHobunjiSurfaceOcclusionDepthOnly',
+  'uHobunjiSurfaceOcclusionDepthAlphaThreshold', 'uHobunjiWaterReplayClipScopeCount', 'uHobunjiWaterReplayClipRadius',
+  'uHobunjiWaterReplayClipScopes']) assert.ok(water.uniforms[name], `water uniform ${name}`);
+assert.equal(Object.prototype.toString.call(water.uniforms.uHobunjiWaterReplayClipScopes.value), '[object Float32Array]', 'clip scopes stay a packed Float32Array');
+assert.equal(water.uniforms.uHobunjiWaterReplayClipScopes.value.length, 24);
+water.uniforms.uHobunjiWaterReplayClipScopes.value[0] = 5;
+water.uniforms.uHobunjiSurfaceOcclusionDepthOnly.value = 1;
+water.uniforms.uTime.value = 3;
+const waterTexture = new THREE.Texture();
+water.uniforms.uWaterTexture.value = waterTexture; // The texture loader swaps the fallback pixel for the PNG.
+assert.equal(water.uniforms.uWaterTexture.value, waterTexture);
 
 console.log('tsl material ports: ok');
