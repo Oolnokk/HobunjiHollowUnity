@@ -83,9 +83,13 @@ assert(MPE.maxJumpableGapTiles() >= 1 && MPE.maxJumpableGapTiles() <= 2, `stream
 
 // ── Real floors ───────────────────────────────────────────────────────────
 const keyOf = (c, r) => c + ',' + r;
+const seedRoot = process.env.MINE_PLANAR_TEST_SEED || `planar-regression-${Date.now()}-${Math.floor(Math.random() * 0x7fffffff)}`; // Log the actual random seed for replay without replacing integration coverage with a cherry-picked layout.
 async function floorData(floor) {
   const started = performance.now();
-  const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor));
+  const seed = `${seedRoot}-${floor}`;
+  console.log(`mine planar floor ${floor}: requested seed=${seed}`);
+  const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(floor), {seed});
+  console.log(`mine planar floor ${floor}: selected=${data.mineGenerationSeed}, attempt=${data.mineGenerationAttempt}, issues=${data.mineGenerationIssues.join('; ') || 'none'}`);
   return { data, ms: performance.now() - started };
 }
 (async () => {
