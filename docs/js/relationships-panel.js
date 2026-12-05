@@ -647,8 +647,8 @@
               ${relation ? `<div class="sh-desc" style="font-weight:700;margin:3px 0">${relation === 'Spouse' ? '💍' : '🏡'} ${deps.esc(relation)}</div>` : ''}
               <div class="sh-desc">${favorDisplay} favor (${progressNote})</div>
               <div class="sh-desc" style="margin-top:5px;display:flex;align-items:center;gap:7px">
-                <span style="min-width:78px">Rapport ${Math.round(rapportPct)}/100</span>
-                <span role="progressbar" aria-label="Daily rapport" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(rapportPct)}" style="display:inline-block;flex:1;min-width:72px;max-width:190px;height:7px;border:1px solid rgba(255,255,255,.2);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.2)">
+                <span style="min-width:78px">Bonding ${Math.round(rapportPct)}/100</span>
+                <span role="progressbar" aria-label="Daily bonding" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(rapportPct)}" style="display:inline-block;flex:1;min-width:72px;max-width:190px;height:7px;border:1px solid rgba(255,255,255,.2);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.2)">
                   <span style="display:block;height:100%;width:${rapportPct}%;background:currentColor;opacity:.72"></span>
                 </span>
               </div>
