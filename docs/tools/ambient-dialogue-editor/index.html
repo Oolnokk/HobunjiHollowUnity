@@ -74,7 +74,7 @@ function renderWeekday(){
   const day=state.selected; // Sidebar selection owns this weekday's pool.
   if(!WEEKDAYS.includes(day))return;
   const pool=Array.isArray(state.config.weekdayGreetings[day])?state.config.weekdayGreetings[day]:[];
-  $('editor').innerHTML=`<div class="card"><h2>${esc(day)} greetings</h2><div class="muted">Occasionally replace ordinary adult player greetings on this day. Leave empty to disable this day's special greetings.</div></div><div class="card"><h3>Weekday greeting pool</h3><textarea id="weekdayLines" placeholder="One line per row">${esc(lineText(pool))}</textarea><div class="muted">Placeholders: {targetName}, {weekDay}, {dayPart}. Quest, spouse and contextual greetings retain priority.</div></div>${previewText(pool[0],'npc')}`;
+  $('editor').innerHTML=`<div class="card"><h2>${esc(day)} greetings</h2><div class="muted">Occasionally replace ordinary adult player greetings on this day, excluding barbarians and children. Leave empty to disable this day's special greetings.</div></div><div class="card"><h3>Weekday greeting pool</h3><textarea id="weekdayLines" placeholder="One line per row">${esc(lineText(pool))}</textarea><div class="muted">Placeholders: {targetName}, {weekDay}, {dayPart}. Quest, spouse and contextual greetings retain priority.</div></div>${previewText(pool[0],'npc')}`;
   const preview=()=>{const first=lines($('weekdayLines').value)[0]||'Choose or enter a line';$('editor').lastElementChild.querySelector('.preview').textContent=first.replaceAll('{targetName}','Player nickname').replaceAll('{weekDay}',day).replaceAll('{dayPart}','morning')};
   $('weekdayLines').oninput=()=>{state.config.weekdayGreetings[day]=lines($('weekdayLines').value);mark();preview()};
   preview();

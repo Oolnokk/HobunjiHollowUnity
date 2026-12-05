@@ -141,6 +141,20 @@ for (const day of [...Array.from({ length: 14 }, (_, i) => i + 1), 28, 29, 335, 
     assert.equal(weekdayHelpers.weekdayGreetingFor(walker, 'other-npc', day), null);
     assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { ...walker.rec, isChild: true } }, 'player', day), null);
     if (!line) continue;
+    for (const excluded of [
+      { rec: { ...walker.rec, role: 'child' } },
+      { rec: { ...walker.rec, tags: ['villager', 'child'] } },
+      { rec: { ...walker.rec, tags: ['porakaneki'] } },
+      { rec: { ...walker.rec, tags: ['baruhi'] } },
+      { rec: { ...walker.rec, species: 'Omgurku' } },
+      { rec: { ...walker.rec, appearance: { speciesId: 'porakaneki' } } },
+      { rec: { ...walker.rec }, isTribeHunter: true },
+      { rec: { ...walker.rec }, isPorakanekiHunter: true },
+      { rec: { ...walker.rec }, tribeId: 'omgurku' },
+      { rec: { ...walker.rec }, isBarbarian: true },
+    ]) {
+      assert.equal(weekdayHelpers.weekdayGreetingFor(excluded, 'player', day), null, 'excluded speaker cannot use weekday pool even on an eligible roll');
+    }
     selected++;
     variants.add(line);
     assert(expected.includes(line), 'only the current weekday can be selected');
@@ -159,6 +173,14 @@ for (const day of [...Array.from({ length: 14 }, (_, i) => i + 1), 28, 29, 335, 
   }
   assert(selected >= 15 && selected <= 35, 'roughly a quarter of eligible daily greetings');
   assert.equal(variants.size, 3, 'every line is reachable');
+}
+const authoredNpcs = JSON.parse(read('docs/config/npcs/hobunji-starter-npc-database.json')).npcs; // Actual authored child and tribal records.
+for (const id of ['gantami_ginju', 'porakaneki_chief', 'baruhi_chief']) {
+  const rec = authoredNpcs.find(npc => npc.id === id);
+  assert(rec, 'authored exclusion fixture exists: ' + id);
+  for (let day = 1; day <= 28; day++) {
+    assert.equal(weekdayHelpers.weekdayGreetingFor({ rec }, 'player', day), null, id + ' never receives shared weekday lines');
+  }
 }
 weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
 assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
@@ -187,6 +209,15 @@ let event = greet();
 assert(config.weekdayGreetings.Hronu.includes(event.text));
 assert.equal(event.options.vocabulary, false);
 assert.match(event.options.traceSource, /weekdayGreetings/);
+speaker.rec.role = 'child';
+event = greet();
+assert.equal(event.options.vocabulary, undefined, 'excluded child falls back to ordinary greetings');
+assert.doesNotMatch(event.options.traceSource, /weekdayGreetings/);
+delete speaker.rec.role;
+speaker.isTribeHunter = true;
+event = greet();
+assert.doesNotMatch(event.options.traceSource, /weekdayGreetings/, 'tribal speaker falls back to ordinary greetings');
+delete speaker.isTribeHunter;
 event = greet({ text: 'Quest call-over!' });
 assert.equal(event.text, 'Quest call-over!');
 assert.equal(event.options.tone, 'quest');

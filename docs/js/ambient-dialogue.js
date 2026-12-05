@@ -114,9 +114,23 @@
     return list[seededIndex(seed, list.length)];
   }
 
+  const WEEKDAY_EXCLUDED_TRIBES = new Set(['porakaneki', 'omgurku', 'baruhi', 'barbarian']); // Tribal identity markers, including the legacy Omgurku name.
+
+  function excludesWeekdayGreeting(walker) {
+    const rec = walker.rec; // Authored NPC roles/tags and generated walker flags both identify excluded speakers.
+    if (rec.isChild || rec.role === 'child' || rec.tags?.includes('child')) return true;
+    return !!(walker.isBarbarian || rec.isBarbarian || walker.isTribeHunter || walker.isPorakanekiHunter
+      || WEEKDAY_EXCLUDED_TRIBES.has(walker.tribeId) || WEEKDAY_EXCLUDED_TRIBES.has(rec.tribeId)
+      || WEEKDAY_EXCLUDED_TRIBES.has(rec.role)
+      || WEEKDAY_EXCLUDED_TRIBES.has(String(rec.species || '').toLowerCase())
+      || WEEKDAY_EXCLUDED_TRIBES.has(rec.appearance?.speciesId)
+      || rec.tags?.some(tag => WEEKDAY_EXCLUDED_TRIBES.has(tag))
+      || rec.id === 'porakaneki_chief' || rec.id === 'omgurku_chief' || rec.id === 'baruhi_chief');
+  }
+
   function weekdayGreetingFor(walker, targetId, day) {
     const speakerId = walker?.rec?.id; // Stable speaker/day identity for the occasional weekday greeting.
-    if (!speakerId || targetId !== 'player' || walker.rec.isChild || window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings?.length) return null;
+    if (!speakerId || targetId !== 'player' || excludesWeekdayGreeting(walker) || window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings?.length) return null;
     const weekday = state.deps?.getWeekDay?.(day); // Uses the same authoritative in-game calendar as greeting placeholders.
     const lines = state.settings.weekdayGreetings?.[weekday]; // Only the current day's authored pool is eligible.
     if (!Array.isArray(lines) || !lines.length) return null;
