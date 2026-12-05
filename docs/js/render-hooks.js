@@ -271,17 +271,21 @@
   // only when none exists, then wrap the constructor so instances delegate
   // render() to the prototype. Loading first, this module's base is the one
   // they find; both bridges keep doing their constructor work unchanged.
-  const proto = THREE.WebGLRenderer.prototype;
-  if (typeof proto.render !== 'function') {
-    proto.render = renderHooksBaseRender;
-  } else {
-    // Something already provides a prototype render (another three build, or
-    // a bridge that loaded first). Sit directly above it instead.
-    const previous = proto.render;
-    proto.render = function renderHooksOverExistingBase(scene, camera, ...rest) {
-      return dispatch(this, previous, scene, camera, rest);
-    };
-    proto.render.__hobunjiRenderHooksBase = true;
+  // WebGPURenderer (only in the ?renderer=webgpu bundle; see js/renderer-backend.js) defines render() on its class prototype,
+  // so it always takes the second branch and needs no constructor bridge.
+  for (const proto of [THREE.WebGLRenderer.prototype, THREE.WebGPURenderer?.prototype]) {
+    if (!proto) continue;
+    if (typeof proto.render !== 'function') {
+      proto.render = renderHooksBaseRender;
+    } else {
+      // Something already provides a prototype render (another three build, or
+      // a bridge that loaded first). Sit directly above it instead.
+      const previous = proto.render;
+      proto.render = function renderHooksOverExistingBase(scene, camera, ...rest) {
+        return dispatch(this, previous, scene, camera, rest);
+      };
+      proto.render.__hobunjiRenderHooksBase = true;
+    }
   }
 
   function getDebug() {
