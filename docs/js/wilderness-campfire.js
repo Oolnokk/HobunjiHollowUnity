@@ -226,8 +226,8 @@
   // persistent campfire on the same floor, but if its exact old tile no
   // longer exists, move it to the nearest geometry-safe floor tile. The mine
   // generator separately excludes that resulting tile from rocks/enemies.
-  function relocateForGeneratedMineFloor(mapId, floorTiles) {
-    if (!state || state.mapId !== mapId || !deps.isMineArea?.(mapId) || !Array.isArray(floorTiles) || !floorTiles.length) return false;
+  function previewMineFloorCampfire(mapId, floorTiles) {
+    if (!state || state.mapId !== mapId || !deps.isMineArea?.(mapId) || !Array.isArray(floorTiles) || !floorTiles.length) return null;
     const targetCol = Math.floor(state.x);
     const targetRow = Math.floor(state.z);
     let best = floorTiles[0];
@@ -237,8 +237,13 @@
       if (distance < bestDistance) { bestDistance = distance; best = tile; }
       if (distance === 0) break;
     }
-    const nextX = best[0] + 0.5;
-    const nextZ = best[1] + 0.5;
+    return { mapId, x: best[0] + 0.5, z: best[1] + 0.5 }; // A generation candidate can reserve this tile without moving the saved camp.
+  }
+
+  function relocateForGeneratedMineFloor(mapId, floorTiles) {
+    const preview = previewMineFloorCampfire(mapId, floorTiles); // Commit exactly the same placement policy only for the accepted layout.
+    if (!preview) return false;
+    const { x: nextX, z: nextZ } = preview;
     if (nextX === state.x && nextZ === state.z) return false;
     const previousPosition = { x: state.x, z: state.z }; // Captured for the relocation debug trace below.
     state.x = nextX;
@@ -456,7 +461,7 @@
 
   window.WildernessCampfire = {
     init, supportsArea, place, placeFromKit, placeAtPlayer, clear, clearIfZone, clearMineCampfireOnDeath,
-    relocateForGeneratedMineFloor, updateVfx, onZoneEntered, isHere, distanceToPlayerTiles,
+    previewMineFloorCampfire, relocateForGeneratedMineFloor, updateVfx, onZoneEntered, isHere, distanceToPlayerTiles,
     getNearbyActions, beginInteractionHold, endInteractionHold, cancelInteractionHold,
     returnToCampfire, requestReturnToCampfire, doSave, doCook, doBrew,
     serialize, restore, ensureLoaded, getDebugState, releaseVisualIfZone,
