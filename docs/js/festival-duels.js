@@ -4,38 +4,51 @@
   const roster = Object.freeze(['oddclaw_unumanuk','takua_ao_hakaru','namui_u_hakaru','sloomi','nashka_khibu']); // Younger competitors and player-challenge eligibility.
   const veterans = Object.freeze(['spearhead_unumanuk','furunji_funji']); // Veterans only fight each other in exhibitions.
   const rosterSet = new Set(roster); // Constant-time social eligibility.
-  const HIT_LIMIT = 3, APPROACH_MS = 45000, BOUT_MS = 90000, REST_MS = 18000, YOUTH_BOUTS_PER_EXHIBITION = 3;
-  let deps, match = null, nextAt = 0, lastResult = null, lastError = '';
-  let pairDeck = [], lastYouthPair = null, youthSinceExhibition = 0; // Session-only shuffled cycle and veteran cadence; survive midnight and brief travel.
-  const pairKey = ids => ids.slice().sort().join('|');
-  const random = () => Math.max(0, Math.min(.999999999, Number(deps?.random?.() ?? Math.random()) || 0)); // Shared seeded RNG when supplied.
-  function shuffledPairs(ids) {
-    const pairs = []; // Each unordered pairing appears once per full cycle.
-    for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++)pairs.push([ids[i],ids[j]]);
-    for(let i=pairs.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[pairs[i],pairs[j]]=[pairs[j],pairs[i]];}
-    return pairs;
+  const HIT_LIMIT = 3, APPROACH_MS = 60000, BOUT_MS = 90000, RETRY_MS = 4000;
+  const MAX_AUTONOMOUS_APPROACH_HOURS = 1.5; // Allow an interior-to-arena walk across a slot boundary.
+  const FIRST_SLOT_MINUTE = 15 * 60 + 15, SLOT_INTERVAL_MINUTES = 45, SLOT_COUNT = 9; // 15:15–21:15, within festival hours.
+  let deps, match = null, nextCheckAt = 0, lastResult = null, lastError = '', waitingFor = '';
+  let schedule = null; // One seeded program per civil date. Only bouts that reach combat consume their slot.
+  let unregisterClock; // Release the midnight handler if the festival runtime is initialized again.
+  let arenaLayout, cachedArena; // Recompute world-space positions only when the effective layout changes.
+  function prepareSchedule() {
+    const day = deps?.day?.();
+    if (!Number.isFinite(day) || schedule?.day === day) return;
+    const seedKey = `hachutukara-duels:${window.__hobunjiPlayerProfile?.worldId || ''}:${day}`;
+    let seed = 0; // Hash the world and civil date before opening an independent RNG stream.
+    for (let i=0; i<seedKey.length; i++) seed = Math.imul(31,seed) + seedKey.charCodeAt(i) | 0;
+    const random = window.VegetationCropRendering.mbRng(seed);
+    const pairs = [];
+    for (let i=0; i<roster.length; i++) for (let j=i+1; j<roster.length; j++) pairs.push([roster[i],roster[j]]);
+    for (let i=pairs.length-1; i>0; i--) {
+      const j = Math.floor(random() * (i+1));
+      [pairs[i],pairs[j]] = [pairs[j],pairs[i]];
+    }
+    const slots = Array.from({length:SLOT_COUNT}, (_, index) => {
+      const exhibition = index % 4 === 3;
+      const fighters = (exhibition ? veterans : pairs.shift()).slice();
+      if (random() < .5) fighters.reverse();
+      return {minute:FIRST_SLOT_MINUTE + index * SLOT_INTERVAL_MINUTES, fighters, exhibition};
+    });
+    schedule = {day,slots,started:new Set()};
+    nextCheckAt = 0;
+    waitingFor = 'first scheduled bout';
   }
-  function chooseYouthPair(byId) {
-    if(!pairDeck.length)pairDeck=shuffledPairs(roster);
-    const availablePairs=pairDeck.filter(ids=>ids.every(id=>byId.has(id))); // Unavailable residents keep their place in the cycle.
-    // Keep the arena lively if a missing NPC blocks all remaining pairings, without discarding those outstanding pairs.
-    const candidates=availablePairs.length?availablePairs:shuffledPairs(roster.filter(id=>byId.has(id)));
-    return candidates.find(ids=>pairKey(ids)!==lastYouthPair)||candidates[0]||null;
-  }
-  function noteStarted(m) {
-    if(m.playerBout)return; // Player challenges neither consume the autonomous cycle nor postpone the exhibition.
-    if(m.exhibition){youthSinceExhibition=0;return;}
-    const key=pairKey(m.walkers.map(w=>w.rec.id)), index=pairDeck.findIndex(ids=>pairKey(ids)===key);
-    if(index>=0)pairDeck.splice(index,1); // Failed approaches or failed rig loads never consume a matchup.
-    lastYouthPair=key;
-    youthSinceExhibition=Math.min(YOUTH_BOUTS_PER_EXHIBITION,youthSinceExhibition+1);
+  function dueSlot() {
+    const minute = deps.hour() * 60 + 1e-7; // Treat floating-point calendar edges as the authored minute.
+    const index = Math.floor((minute - FIRST_SLOT_MINUTE) / SLOT_INTERVAL_MINUTES);
+    return Number.isFinite(index) && !schedule?.started.has(index) ? schedule?.slots[index] : null;
   }
   const time = () => deps?.now?.() ?? window.SimClock?.now?.() ?? performance.now();
   const localPlayer = () => deps?.getPlayer?.();
   const label = w => w?.rec?.name || w?.rec?.displayName || w?.rec?.id || 'A duelist';
   function open() { return !!deps?.open?.() && deps.getArea() === 'town'; }
   function arena() {
-    const p = deps?.getLayout?.()?.decor?.find(p => p.key === 'festivalDuelArena' && (p.festivalLocale || p.locale)?.kind === 'duel');
+    const layout = deps?.getLayout?.();
+    if (layout === arenaLayout) return cachedArena;
+    arenaLayout = layout;
+    cachedArena = null;
+    const p = layout?.decor?.find(p => p.key === 'festivalDuelArena' && (p.festivalLocale || p.locale)?.kind === 'duel');
     if (!p) return null;
     const locale = p.festivalLocale || p.locale, width = Number(locale.width), depth = Number(locale.depth);
     const angle = (Number(p.rotY) || 0) * Math.PI / 180;
@@ -43,46 +56,53 @@
     if (!(width > 0 && depth > 0 && sx > 0 && sz > 0)) return null;
     const x = p.col + 3 + (Number(p.postX) || 0), z = p.row + 2.5 + (Number(p.postZ) || 0);
     const cos = Math.cos(angle), sin = Math.sin(angle);
-    const world = (dx,dz) => ({x:x+dx*sx*cos-dz*sz*sin,z:z+dx*sx*sin+dz*sz*cos});
+    const world = (dx,dz) => ({x:x+dx*sx*cos+dz*sz*sin,z:z-dx*sx*sin+dz*sz*cos}); // Three.js positive Y rotation.
     const station = (dx,dz,rotY,activity) => {
       const pt = world(dx,dz);
       return {area:'town',c:pt.x-.5,r:pt.z-.5,rotY:((rotY+(Number(p.rotY)||0))%360+360)%360,pose:'stand',activity,overrideOwner:'festival-duels'};
     };
-    return {key:[p.id,x,z,angle,sx,sz,width,depth].join(':'),x,z,cos,sin,halfX:width*sx/2,halfZ:depth*sz/2,
+    return cachedArena = {key:[p.id,x,z,angle,sx,sz,width,depth].join(':'),x,z,cos,sin,halfX:width*sx/2,halfZ:depth*sz/2,
       west:station(-width/4,0,90,'Preparing for a friendly duel'),
       east:station(width/4,0,270,'Preparing for a friendly duel'),
       spectators:[station(-width/2-.5,-1,90,'Watching friendly duels'),station(width/2+.5,-1,270,'Watching friendly duels'),station(-width/2+.5,-depth/2-.5,180,'Watching friendly duels'),station(width/2-.5,-depth/2-.5,180,'Watching friendly duels')]};
   }
   function pointInside(a,x,z,margin=0) {
     const dx=x-a.x,dz=z-a.z;
-    return Math.abs(dx*a.cos+dz*a.sin)<=a.halfX+margin && Math.abs(-dx*a.sin+dz*a.cos)<=a.halfZ+margin;
+    return Math.abs(dx*a.cos-dz*a.sin)<=a.halfX+margin && Math.abs(dx*a.sin+dz*a.cos)<=a.halfZ+margin;
   }
   function ready(w,t) {
-    return w?.area==='town' && !!w.root?.position && Math.hypot(w.root.position.x-t.c-.5,w.root.position.z-t.r-.5)<.65;
+    return w?.area==='town' && !!w.root?.parent && Math.hypot(w.root.position.x-t.c-.5,w.root.position.z-t.r-.5)<.65;
   }
   function playerReady(t) {
     const p=deps.getPlayerTile();
     return !!p && Math.hypot(p.c-t.c-.5,p.r-t.r-.5)<.75;
   }
-  function available(w) {
+  function available(w, allowTravel = false) {
     const rec=w?.rec;
-    return !!rec?.id && !rec.dead && !rec.deceased && !w._doorstepVisitor && w.area==='town' && !!w.root?.parent
-      && !w.combatTutorialSuspended && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id)
+    return !!rec?.id && !rec.dead && !rec.deceased && !w._doorstepVisitor && !!w.root && (allowTravel || (w.area==='town' && !!w.root.parent))
+      && !w.combatTutorialSuspended && !w._npcUpdateError && !window.FamilyBabyBurdens?.isProxyActive?.(rec.id)
       && (!w.currentScheduleTarget?.overrideOwner || ['festivals','festival-duels'].includes(w.currentScheduleTarget.overrideOwner));
   }
-  function fighterAvailable(w) {
-    return available(w) && (rosterSet.has(w.rec.id)||veterans.includes(w.rec.id)) && deps?.canFight?.(w.rec)!==false;
+  function canInvite(w) {
+    return open() && !!arena() && rosterSet.has(w?.rec?.id) && available(w) && deps.canFight?.(w.rec)!==false;
   }
-  function canChallenge(w) { return open() && !match && rosterSet.has(w?.rec?.id) && fighterAvailable(w); }
+  function autonomousBlocked() {
+    return deps.blocked?.() || window.NpcCommandWheel?.isOpen?.();
+  }
+  function ringFreeForInvitation() {
+    return !match || (!match.playerBout && match.phase === 'approach');
+  }
   function reserve(m,w,target) {
     m.targets.set(w.rec.id,target);
+    m.reserved.push(w); // Invalidate these same walker leases when the bout releases its stations.
+    w._npcScheduleDecision = null; // Replace a leased meal, home or wandering target immediately.
     window.NpcSharedMeals?.interrupt?.(w.rec.id);
     window.NpcDrinkInteraction?.stopAutonomous?.(w);
     window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null);
   }
-  function makeMatch(walkers,playerBout,a,exhibition=false) {
-    const m = {arena:a,walkers,playerBout,exhibition,player:playerBout?localPlayer():null,phase:'approach',startedAt:time(),
-      targets:new Map(),actors:[],hits:new Map(),original:null,winner:null,reason:null}; // One encounter owns all temporary state.
+  function makeMatch(walkers,playerBout,a,slot=null) {
+    const m = {arena:a,walkers,playerBout,slot,day:deps.day(),schedule:slot?schedule:null,exhibition:!!slot?.exhibition,player:playerBout?localPlayer():null,phase:'approach',startedAt:time(),calledHour:slot?deps.hour():null,
+      targets:new Map(),actors:[],hits:new Map(),original:null,winner:null,reason:null,reserved:[]}; // One encounter owns all temporary state.
     if (playerBout && !m.player) return null;
     match=m;
     if (playerBout) reserve(m,walkers[0],a.east);
@@ -90,21 +110,22 @@
     const exclude=new Set([...walkers.map(w=>w.rec.id),'father_hunundi_hodu','foroji_funji','kaboku_kunji']);
     const audience=(deps.getWalkers()||[]).filter(w=>available(w)&&!exclude.has(w.rec.id));
     audience.sort((u,v)=>Math.hypot(u.root.position.x-a.x,u.root.position.z-a.z)-Math.hypot(v.root.position.x-a.x,v.root.position.z-a.z));
-    let slot=0;
+    let audienceIndex=0;
     for(const target of a.spectators) {
-      if(slot>=audience.length)break;
+      if(audienceIndex>=audience.length)break;
       if(deps.canStandAt?.('town',target.c,target.r)===false)continue;
-      reserve(m,audience[slot++],target);
+      reserve(m,audience[audienceIndex++],target);
     }
     return m;
   }
   function challenge(w) {
-    if(!canChallenge(w)||deps.blocked?.()||deps.canStartPlayer?.()===false)return {ok:false,message:'The arena or that fighter is unavailable.'};
-    const a=arena(); if(!a)return {ok:false,message:'The sparring arena is missing.'};
-    const p=deps.getPlayerTile();
-    if(!p||Math.hypot(p.c-w.root.position.x,p.r-w.root.position.z)>6)return {ok:false,message:'Approach the fighter first.'};
-    const m=makeMatch([w],true,a);
-    if(!m)return {ok:false,message:'The player is not ready.'};
+    const reject = message => { deps?.toast?.(message,false); return {ok:false,message}; };
+    if (!ringFreeForInvitation()) return reject('The arena is busy. Ask again after the duel.');
+    if (!canInvite(w) || deps.blocked?.() || deps.canStartPlayer?.()===false || !localPlayer()) return reject('You or that fighter is unavailable.');
+    const p = deps.getPlayerTile();
+    if (!p || Math.hypot(p.c-w.root.position.x,p.r-w.root.position.z)>6) return reject('Approach the fighter first.');
+    if (match) cleanup(match,'invitation-took-priority'); // An approaching scheduled pair can still fight later in its slot.
+    makeMatch([w],true,arena());
     window.AmbientDialogue?.showSocialResponse?.(w,{text:'Meet me in the ring!',accepted:true,reason:'duel'});
     deps.toast?.('Meet '+label(w)+' at the west starting position.',true);
     return {ok:true};
@@ -131,7 +152,8 @@
     for(const actor of m.actors)try{releaseActor(actor);}catch(error){lastError=String(error?.message||error);window.__farmLog?.('[festival duels] cleanup: '+lastError,'combat');}
     if(m.original)try{deps.restorePlayer?.(m.original);}catch(error){lastError=String(error?.message||error);window.__farmLog?.('[festival duels] restore: '+lastError,'combat');}
     m.targets.clear();
-    nextAt=time()+REST_MS;
+    for (const w of m.reserved) w._npcScheduleDecision = null;
+    nextCheckAt=time()+RETRY_MS;
     lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
     if(m.playerBout)deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
@@ -142,7 +164,7 @@
       for(const w of m.walkers) {
         const target=m.targets.get(w.rec.id);
         const actor=await window.NpcCombatProfiles?.spawn?.(w.rec.id,{area:'town',c:target.c+.5,r:target.r+.5,festivalDuel:true});
-        if(match!==m||!open()){releaseActor(actor);if(match===m)cleanup(m,'festival-closed');return;}
+        if(match!==m||!open()||deps.day()!==m.day){releaseActor(actor);if(match===m)cleanup(m,'festival-closed');return;}
         if(!actor)throw Error('Combat rig unavailable: '+w.rec.id);
         actor._festivalDuel=true; actor.maxHealth=100;actor.health=100;actor.stamina=actor.maxStamina;actor.footing=actor.maxFooting;
         actor.facing=(target.rotY===90?0:Math.PI)+Math.atan2(m.arena.sin,m.arena.cos); // Replaced below by exact opponent bearing.
@@ -163,7 +185,7 @@
         actor.facing=Math.atan2(opponent.y-actor.y,opponent.x-actor.x);actor.state='chase';
         if(window.NpcCombatProfiles.activate(actor,true)===false)throw Error('Combat actor no longer registered: '+actor.npcId);
       }
-      noteStarted(m);
+      if (m.slot) m.schedule.started.add(m.schedule.slots.indexOf(m.slot));
       m.phase='fighting';m.startedAt=time();
       if(m.playerBout)deps.toast?.('Friendly duel — first to three landed hits!',true);
     } catch(error) {
@@ -206,7 +228,8 @@
     if(m) {
       if(m.phase==='finishing'){cleanup(m);return;}
       const a=arena();
-      if(!open()||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||w.area!=='town'||!w.root?.parent)){cleanup(m,'festival-or-area-changed');return;}
+      if(!open()||deps.day()!==m.day||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||
+        ((m.phase!=='approach'||m.playerBout)&&(w.area!=='town'||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
       if(deps.paused?.()){
         // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
         if(m.pausedAt==null)m.pausedAt=now;
@@ -214,8 +237,9 @@
       }
       if(m.pausedAt!=null){m.startedAt+=Math.max(0,now-m.pausedAt);m.pausedAt=null;}
       if(m.phase==='approach') {
-        if(now-m.startedAt>APPROACH_MS){cleanup(m,'approach-timeout');return;}
-        if(!deps.blocked?.() && m.walkers.every(w=>ready(w,m.targets.get(w.rec.id)))&&(!m.playerBout||(deps.canStartPlayer?.()!==false&&playerReady(a.west))))void begin(m);
+        const timedOut = m.slot ? deps.hour() - m.calledHour >= MAX_AUTONOMOUS_APPROACH_HOURS : now - m.startedAt > APPROACH_MS;
+        if (timedOut) { cleanup(m,'approach-timeout'); return; }
+        if(!(m.playerBout ? deps.blocked?.() : autonomousBlocked()) && m.walkers.every(w=>ready(w,m.targets.get(w.rec.id)))&&(!m.playerBout||(deps.canStartPlayer?.()!==false&&playerReady(a.west))))void begin(m);
       } else if(m.phase==='loading') {
         if(now-m.startedAt>APPROACH_MS)cleanup(m,'load-timeout');
       } else if(m.phase==='fighting') {
@@ -225,22 +249,46 @@
       }
       return;
     }
-    if(!open()||deps.paused?.()||deps.blocked?.()||now<nextAt)return;
-    const a=arena();if(!a){nextAt=now+REST_MS;return;}
-    const byId=new Map((deps.getWalkers()||[]).filter(fighterAvailable).map(w=>[w.rec.id,w])); // One roster scan per scheduling decision.
-    const exhibition=youthSinceExhibition>=YOUTH_BOUTS_PER_EXHIBITION && veterans.every(id=>byId.has(id));
-    const ids=exhibition?veterans:chooseYouthPair(byId);
-    if(!ids){nextAt=now+4000;return;}
-    const fighters=ids.map(id=>byId.get(id)); // Randomize which side each competitor starts on, including the veterans.
-    if(random()<.5)fighters.reverse();
-    makeMatch(fighters,false,a,exhibition);
+    if (!open()) return;
+    prepareSchedule(); // Restores and debug jumps can arrive after midnight.
+    if (deps.paused?.() || now < nextCheckAt) return;
+    const slot = dueSlot();
+    if (!slot) { waitingFor = 'next scheduled bout'; return; }
+    if (autonomousBlocked()) { waitingFor = 'arena busy'; return; }
+    nextCheckAt = now + RETRY_MS;
+    const a = arena();
+    if (!a) { waitingFor = 'arena missing'; return; }
+    const rosterWalkers = deps.getWalkers() || [];
+    const fighters = slot.fighters.map(id => rosterWalkers.find(w => w.rec?.id === id && available(w,true)));
+    const missing = slot.fighters.filter((id,i) => !fighters[i] || deps.canFight?.(fighters[i].rec)===false);
+    if (missing.length) { waitingFor = 'waiting for '+missing.join(', '); return; }
+    waitingFor = '';
+    makeMatch(fighters,false,a,slot);
   }
-  function init(injected) { if(match)cleanup(match,'world-reset');deps=injected;nextAt=time()+8000;pairDeck=[];lastYouthPair=null;youthSinceExhibition=0;lastError='';lastResult=null; }
-  function clear() { if(match)cleanup(match,'reset'); }
-  window.FestivalDuels={init,clear,update,canChallenge,challenge,targetFor,canHit,recordHit,defeat,
+  function clear() {
+    if (match) cleanup(match,'reset');
+    schedule = null;
+    nextCheckAt = 0;
+    lastResult = null;
+    lastError = waitingFor = '';
+    arenaLayout = cachedArena = null;
+  }
+  function init(injected) {
+    clear();
+    deps = injected;
+    unregisterClock?.();
+    unregisterClock = window.CalendarSystem?.registerClockHandlers?.({
+      onHour: ({hour}) => { if (hour === 0 && deps.isFestivalDay()) prepareSchedule(); },
+    });
+  }
+  window.FestivalDuels={init,clear,prepareSchedule,update,canInvite,challenge,targetFor,canHit,recordHit,defeat,
     originalEquipment:()=>match?.original||null,removed:actor=>{if(actor?._festivalDuel)actor._festivalDuelRemoved=true;},
     playerCanTarget:actor=>!actor?._festivalDuel||canHit(localPlayer(),actor),
     playerActive:()=>!!(match?.playerBout&&match.original),
     cancel:()=>{if(match)cleanup(match,'cancelled');},
-    diagnostics:()=>({roster:[...roster],veterans:[...veterans],exhibition:!!match?.exhibition,youthSinceExhibition,pairsRemaining:pairDeck.length,phase:match?.phase||'idle',fighters:match?.walkers.map(w=>w.rec.id)||[],playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],lastResult,lastError})};
+    diagnostics:()=>({roster:[...roster],veterans:[...veterans],phase:match?.phase||'idle',fighters:match?.walkers.map(w=>w.rec.id)||[],
+      exhibition:!!match?.exhibition,playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,
+      scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],
+      scheduleDay:schedule?.day,schedule:schedule?.slots.map((slot,index)=>({...slot,fighters:[...slot.fighters],started:schedule.started.has(index)})),
+      waitingFor:match?'':waitingFor,lastResult,lastError})};
 })();
