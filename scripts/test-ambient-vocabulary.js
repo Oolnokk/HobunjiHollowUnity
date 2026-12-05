@@ -294,7 +294,10 @@ async function main() {
   const manualSlang = rules.resolveSelections(config.lexicon, { nonsense: ['balderdash'] });
   assert.ok(manualSlang.nonsense.includes('balderdash'), 'Manual checkmarks always honor the master list regardless of sliders');
   const chiefSpeech = engine.rewrite('Go way. No want trouble', 'porakaneki_chief', () => 0);
-  assert.ok(chiefSpeech.startsWith('Skedaddle.'), 'Real Porakaneki warning text must use its pre-1900 slang in the RUNTIME, not only the generator');
+  assert.equal(chiefSpeech, 'Go way. No want trouble', 'Preserve the exact authored Porakaneki warning instead of correcting or overdecorating it');
+  assert.equal(engine.rewrite('Go away. We do not want trouble.', 'porakaneki_great_camp_shaman', () => 0), 'Go way. We no want trouble.');
+  assert.equal(engine.rewrite('Go away. We do not want trouble.', 'omgurku_chief', () => 0), 'Go away. We do not want trouble.', 'Porakaneki grammar does not leak to Omgurku');
+  assert.equal(engine.rewrite('Not right now.', 'leaf', () => 0), 'Not now.');
   const childSpeech = engine.rewrite("I'm hungry.", 'child_test123', () => 0);
   assert.equal(childSpeech, "I'm tummy-rumbly.", 'Real child speech must use the generated simplicity/near-miss axes in the RUNTIME');
   const everydaySpeech = engine.rewrite('Nonsense!', 'ordinary_neighbor', () => 0);
@@ -436,7 +439,7 @@ async function main() {
     engine.rewrite(line, id, () => 0) !== line)); // One deterministic high-probability roll per real authored greeting.
   assert.ok(greetingChanges.filter(Boolean).length >= 23, 'Ordinary NPC greetings must offer visible vocabulary choices');
   const petSpeakerByFamily = { neighborly: 'furunji_funji', playful: 'gorobi_ginju', reserved: 'sloomi',
-    proper: 'kzubug', stern: 'leaf', child: 'gantami_ginju' }; // Each test NPC has an actual matching reaction profile.
+    proper: 'kzubug', stern: 'spearhead_unumanuk', child: 'gantami_ginju' }; // Each test NPC has an actual matching reaction profile.
   const petPoolLines = profile => {
     const lines = []; // Collect actual authored tiers, roles, and recognition responses without rewriting reaction config.
     const collect = value => {
@@ -460,7 +463,13 @@ async function main() {
       }
     }
   }
-  assert.ok(changedPetLines >= 35, 'Pet reactions must visibly vary across the real personality pools');
+  assert.ok(changedPetLines >= 35, 'Pet reactions retain the audited variation across the real shared personality pools');
+  for (const [id, voice] of Object.entries(profiles.voiceProfiles)) {
+    const npcId = id === 'leaf' ? 'leaf' : 'porakaneki_chief';
+    const sources = petPoolLines(voice);
+    for (const category of ['silliness', 'dance', 'music']) for (const polarity of ['positive', 'negative']) sources.push(...voice[category][polarity]);
+    for (const line of sources) assert.equal(engine.rewrite(line, npcId, () => 0), line, 'Dedicated reaction source stays in its authored voice: ' + line);
+  }
   assert.equal(engine.rewrite('Hi!', 'gantami_ginju', () => 0), 'Hiya!');
   assert.equal(engine.rewrite('Howdy there, partner!', 'gorobi_ginju', () => 0), 'Well, howdy, partner!');
   assert.equal(engine.rewrite('Howdy-hey, {targetName}!', 'aliri_ginju', () => 0), 'Hey-howdy, {targetName}!');

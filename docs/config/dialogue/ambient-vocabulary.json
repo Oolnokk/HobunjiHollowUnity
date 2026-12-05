@@ -792,6 +792,15 @@
         "color": 35,
         "formality": 50,
         "id": "not just now"
+      },
+      {
+        "id": "leaf-not-now",
+        "text": "not now",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
       }
     ],
     "not today": [
@@ -2692,6 +2701,15 @@
         "formality": 24,
         "kind": "regional",
         "dialect": "southeastern-us"
+      },
+      {
+        "id": "porakaneki-far-way",
+        "text": "far way",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
       }
     ],
     "very": [
@@ -3901,6 +3919,160 @@
         "color": 55,
         "formality": 25
       }
+    ],
+    "not at the moment": [
+      {
+        "id": "leaf-not-now",
+        "text": "not now",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "i would rather not": [
+      {
+        "id": "leaf-i-d-rather-not",
+        "text": "I'd rather not",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "i have heard enough for now": [
+      {
+        "id": "leaf-i-ve-heard-enough",
+        "text": "I've heard enough",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "i do not": [
+      {
+        "id": "leaf-i-don-t",
+        "text": "I don't",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "i will not": [
+      {
+        "id": "leaf-i-won-t",
+        "text": "I won't",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "i cannot": [
+      {
+        "id": "leaf-i-can-t",
+        "text": "I can't",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "leaf"
+      }
+    ],
+    "go away": [
+      {
+        "id": "porakaneki-go-way",
+        "text": "go way",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "this is our": [
+      {
+        "id": "porakaneki-this-our",
+        "text": "this our",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "we do not want": [
+      {
+        "id": "porakaneki-we-no-want",
+        "text": "we no want",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "we don't want": [
+      {
+        "id": "porakaneki-we-no-want",
+        "text": "we no want",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "i don't want": [
+      {
+        "id": "porakaneki-i-no-want",
+        "text": "I no want",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "do you want": [
+      {
+        "id": "porakaneki-you-want",
+        "text": "you want",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "you are back": [
+      {
+        "id": "porakaneki-you-back",
+        "text": "you back",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
+    ],
+    "it is good": [
+      {
+        "id": "porakaneki-it-good",
+        "text": "it good",
+        "verbosity": 5,
+        "color": 5,
+        "formality": 20,
+        "kind": "regional",
+        "dialect": "porakaneki"
+      }
     ]
   },
   "families": {
@@ -3991,8 +4163,53 @@
         "variety": 70,
         "frequency": 75,
         "oldSlang": 95,
-        "simplicity": 76,
-        "nearMiss": 65
+        "simplicity": 0,
+        "nearMiss": 0
+      },
+      "selections": {
+        "go way": [],
+        "leave or": [],
+        "leave.": [],
+        "trouble": [],
+        "good to see you": [],
+        "friend": [],
+        "hello": [],
+        "big": [],
+        "small": [],
+        "song": [],
+        "nice": [],
+        "really": [],
+        "go away": [
+          "porakaneki-go-way"
+        ],
+        "this is our": [
+          "porakaneki-this-our"
+        ],
+        "we do not want": [
+          "porakaneki-we-no-want"
+        ],
+        "we don't want": [
+          "porakaneki-we-no-want"
+        ],
+        "i don't want": [
+          "porakaneki-i-no-want"
+        ],
+        "do you want": [
+          "porakaneki-you-want"
+        ],
+        "you are back": [
+          "porakaneki-you-back"
+        ],
+        "it is good": [
+          "porakaneki-it-good"
+        ],
+        "far away": [
+          "porakaneki-far-way"
+        ],
+        "happy": [],
+        "thank you": [],
+        "over there": [],
+        "listen": []
       }
     }
   },
@@ -4225,33 +4442,244 @@
         "formality": 47,
         "breadth": 27,
         "variety": 12,
-        "frequency": 15,
+        "frequency": 55,
         "oldSlang": 0,
         "simplicity": 0,
         "nearMiss": 0
       },
       "selections": {
-        "quiet": [],
+        "lovely": [],
         "wonderful": [],
+        "beautiful": [],
+        "pleasant": [],
+        "happy": [],
+        "strange": [],
+        "small": [],
+        "large": [],
+        "quickly": [],
+        "careful": [],
+        "tired": [],
+        "angry": [],
+        "afraid": [],
+        "dangerous": [],
         "amazing": [],
         "good to see you": [],
-        "hey": [],
-        "not right now": [],
+        "gladly": [],
+        "perhaps": [],
+        "maybe": [],
+        "certainly": [],
+        "not right now": [
+          "leaf-not-now"
+        ],
         "not today": [],
+        "thank you": [],
+        "friend": [],
+        "friends": [],
+        "song": [],
+        "tune": [],
+        "rainfall": [],
+        "interesting": [],
         "important": [],
+        "quiet": [],
+        "loud": [],
+        "terrible": [],
+        "nonsense": [],
+        "food": [],
+        "head": [],
+        "mouth": [],
+        "run away": [],
+        "deceive": [],
+        "excellent": [],
+        "money": [],
+        "trickery": [],
+        "fool": [],
         "foolish": [],
+        "hungry": [],
+        "thirsty": [],
+        "sleepy": [],
         "heavy": [],
+        "cold": [],
+        "warm": [],
+        "wet": [],
+        "mess": [],
+        "brave": [],
+        "clever": [],
+        "surprised": [],
+        "excited": [],
+        "confused": [],
+        "mysterious": [],
+        "broken": [],
+        "forest": [],
+        "mountain": [],
+        "river": [],
+        "blizzard": [],
         "storm": [],
+        "rain": [],
         "danger": [],
+        "trouble": [],
+        "animal": [],
+        "animals": [],
         "friendship": [],
+        "noisy": [],
+        "scary": [],
+        "silly": [],
+        "delicious": [],
+        "fast": [],
+        "tiny": [],
+        "thick fog": [],
         "nice": [],
+        "go way": [],
+        "leave or": [],
+        "leave.": [],
+        "isn't": [],
+        "aren't": [],
+        "am not": [],
+        "are not": [],
+        "is not": [],
+        "i'm not": [],
+        "i am not": [],
+        "you all": [],
+        "all of you": [],
+        "hello": [],
+        "i think": [],
+        "i suppose": [],
+        "over there": [],
+        "far away": [],
+        "very": [],
+        "really": [],
+        "children": [],
+        "child": [],
+        "carry": [],
+        "crooked": [],
+        "goodness": [],
+        "before long": [],
+        "it's not": [],
+        "fellow": [],
+        "yes": [],
+        "stop!": [],
+        "big": [],
+        "soon": [],
+        "listen": [],
+        "look at": [],
+        "ship": [],
+        "boat": [],
+        "pirate": [],
+        "trustworthy": [],
+        "people": [],
+        "hit": [],
+        "beaten": [],
+        "reliable": [],
+        "unwieldy": [],
+        "ingenious": [],
+        "prosperous": [],
+        "a little bit": [],
+        "weapon": [],
+        "hey": [],
+        "hi": [],
+        "there you are": [],
+        "well now": [],
+        "your harvest": [],
+        "reckon": [],
+        "betcha": [],
+        "wanna": [],
+        "shhh": [],
+        "catch me if you can": [],
+        "rival": [],
+        "competition": [],
+        "farmwork": [],
+        "beast": [],
+        "looking good": [],
+        "well-trained": [],
+        "well-mannered": [],
+        "well behaved": [],
+        "settled": [],
+        "comfortable": [],
+        "listens well": [],
+        "listens to you": [],
         "friendly": [],
+        "nearly": [],
+        "a little room": [],
+        "looks happy": [],
+        "looks settled": [],
         "getting the hang of this": [],
+        "best seat": [],
+        "passenger": [],
+        "good control": [],
+        "getting used to": [],
+        "ride along": [],
+        "bigger": [],
+        "calmer": [],
+        "i didn't notice": [],
+        "still up there": [],
+        "mind that": [],
+        "does he bite": [],
+        "chubby": [],
+        "follows your lead": [],
+        "seems": [],
+        "have a passenger": [],
+        "keep it that way": [],
+        "i reckon": [],
+        "outgrow": [],
+        "you look well": [],
+        "a little noise": [],
+        "your farm": [],
+        "still riding": [],
+        "close by": [],
+        "more at ease": [],
         "i nearly missed": [],
         "what's that": [],
+        "what a beast": [],
+        "comfortable together": [],
+        "look comfortable": [],
+        "howdy": [],
+        "howdy-hey": [],
+        "howdy there": [],
+        "ahoy": [],
+        "kitty": [],
+        "doggy": [],
+        "baby": [],
+        "psst": [],
+        "chubby baby": [],
+        "good day": [],
+        "good morning": [],
+        "good afternoon": [],
         "good evening": [],
+        "good night": [],
         "hello again": [],
-        "little baby": []
+        "little baby": [],
+        "that harvest": [],
+        "good spot": [],
+        "how long has": [],
+        "hey-hey": [],
+        "that tiny": [],
+        "that big": [],
+        "bigger than most": [],
+        "not at the moment": [
+          "leaf-not-now"
+        ],
+        "i would rather not": [
+          "leaf-i-d-rather-not"
+        ],
+        "i have heard enough for now": [
+          "leaf-i-ve-heard-enough"
+        ],
+        "i do not": [
+          "leaf-i-don-t"
+        ],
+        "i will not": [
+          "leaf-i-won-t"
+        ],
+        "i cannot": [
+          "leaf-i-can-t"
+        ],
+        "go away": [],
+        "this is our": [],
+        "we do not want": [],
+        "we don't want": [],
+        "i don't want": [],
+        "do you want": [],
+        "you are back": [],
+        "it is good": []
       }
     },
     "hreesh": {
