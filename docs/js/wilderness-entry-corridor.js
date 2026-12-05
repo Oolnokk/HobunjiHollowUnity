@@ -58,7 +58,8 @@
 
   function tileAtExport(map, c, r) {
     if (!map || c < 0 || r < 0 || c >= map.cols || r >= map.rows) return null;
-    return map.tiles?.[`${c},${r}`] || null;
+    const key = `${c},${r}`;
+    return (map.tiles instanceof Map ? map.tiles.get(key) : map.tiles?.[key]) || null;
   }
 
   function isPath(tile) {
@@ -255,6 +256,113 @@
     return { applied:true, ...report };
   }
 
+  // The same trim on the merged zone grid the game builds the zone from
+  // (TerrainPreview.buildMergedZoneGrid). The causeway is painted into the
+  // plateau submaps too, and the fold lays their path cells back over the
+  // trimmed root map, so applyWorkspace alone left an 8-34 tile road slab at
+  // every entrance. Merged tiles carry no object overlays: reclaimed cells turn
+  // back into the terrain the zone's vegetation pass populates. Idempotent;
+  // also run on zones restored from TothalZoneCache.
+  // Reclaimed causeway ground copies the vegetation of the ground beside it:
+  // sample the flanks of each slab slice for shrub tiles (density + kind mix),
+  // then plant the same density on reclaimed tiles, deterministically, keeping
+  // a clear verge beside the kept centerline so the road stays walkable.
+  const FLANK_SAMPLE = 8, VERGE = PATH_HALF_WIDTH + 2;
+  const PLANTABLE_KINDS = new Set(['copse', 'bush', 'fruitBush', 'mushroomPatch']);
+  function hash2(a, b) {
+    let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  function backfillReclaimedFlora(view, side, slices) {
+    let sampled = 0, shrubs = 0; const kinds = [];
+    const axisLimit = side === 'north' || side === 'south' ? view.cols : view.rows;
+    for (const slice of slices) {
+      for (const axis of [...Array(FLANK_SAMPLE).keys()].flatMap(i => [slice.lo - 1 - i, slice.hi + 1 + i])) {
+        if (axis < 0 || axis >= axisLimit) continue;
+        const [c, r] = coordsAt(side, axis, slice.inward, view);
+        const tile = tileAtExport(view, c, r);
+        if (!tile || tile.type === 'rock' || tile.type === 'water' || isPath(tile)) continue;
+        sampled++;
+        if (tile.type === 'shrub') { shrubs++; if (PLANTABLE_KINDS.has(tile.floraKind)) kinds.push(tile.floraKind); }
+      }
+    }
+    // The ground right beside an entrance is often bare too (the generator
+    // clears around its approach), so never plant thinner than half the zone's
+    // overall shrub density on open ground.
+    let zoneGround = 0, zoneShrubs = 0;
+    for (const tile of view.tiles.values()) {
+      if (!tile || tile.mapBoundary || tile.entryCorridorReclaimed) continue;
+      if (tile.type === 'grass' || tile.type === 'weeds') zoneGround++;
+      else if (tile.type === 'shrub') {
+        zoneGround++; zoneShrubs++;
+        if (kinds.length < 64 && PLANTABLE_KINDS.has(tile.floraKind)) kinds.push(tile.floraKind);
+      }
+    }
+    const flankDensity = sampled >= 8 ? shrubs / sampled : 0;
+    const zoneDensity = zoneGround ? zoneShrubs / zoneGround : 0;
+    const density = Math.min(0.6, Math.max(flankDensity, zoneDensity * 0.5));
+    if (density <= 0) return 0;
+    let planted = 0;
+    for (const slice of slices) {
+      for (let axis = slice.lo; axis <= slice.hi; axis++) {
+        if (Math.abs(axis - slice.centerAxis) < VERGE) continue;
+        const [c, r] = coordsAt(side, axis, slice.inward, view);
+        const tile = tileAtExport(view, c, r);
+        if (!tile?.entryCorridorReclaimed || hash2(c, r) >= density) continue;
+        tile.type = 'shrub';
+        tile.floraKind = kinds.length ? kinds[Math.floor(hash2(r, c) * kinds.length)] : 'bush';
+        planted++;
+      }
+    }
+    return planted;
+  }
+
+  function applyMergedTiles(merged, workspace, zoneId = null) {
+    const map = rootMap(workspace);
+    if (!merged?.tiles?.size || !map) return { applied:false, reason:'no-merged-grid' };
+    // Once only: a second pass would find the next (ordinary junction) wide run
+    // farther in. Cached grids keep the tile flags but not merged.entryCorridor.
+    if (merged.entryCorridor) return { applied:false, reason:'already-applied', ...merged.entryCorridor };
+    for (const tile of merged.tiles.values()) {
+      if (tile?.entryCorridorReclaimed || tile?.entryCausewayCenterline) {
+        merged.entryCorridor = { version: 1, restored: true };
+        return { applied:false, reason:'already-applied' };
+      }
+    }
+    const transition = entryTransition(map);
+    const view = { cols: merged.cols || map.cols, rows: merged.rows || map.rows, tiles: merged.tiles };
+    const side = transitionSide(transition, view);
+    if (!transition || !side) return { applied:false, reason:'no-entry' };
+    const entryAxisRaw = side === 'north' || side === 'south' ? Number(transition.col) : Number(transition.row);
+    if (!Number.isFinite(entryAxisRaw)) return { applied:false, reason:'no-entry-axis' };
+    const axisLimit = side === 'north' || side === 'south' ? view.cols : view.rows;
+    const entryAxis = clamp(Math.round(entryAxisRaw), 0, axisLimit - 1);
+    const slices = detectWidePathSlab(view, side, entryAxis);
+    if (!slices.length) return { applied:false, reason:'no-wide-entry-causeway', side, entryAxis };
+    let roadTiles = 0, reclaimedTiles = 0, widestSlice = 0;
+    for (const slice of slices) {
+      widestSlice = Math.max(widestSlice, slice.width);
+      for (let axis = slice.lo; axis <= slice.hi; axis++) {
+        const [c, r] = coordsAt(side, axis, slice.inward, view);
+        const tile = tileAtExport(view, c, r);
+        if (!tile || !isPath(tile)) continue;
+        if (Math.abs(axis - slice.centerAxis) <= PATH_HALF_WIDTH) { tile.entryCausewayCenterline = true; roadTiles++; continue; }
+        tile.type = 'grass';
+        tile.entryCorridorReclaimed = true;
+        reclaimedTiles++;
+      }
+    }
+    const plantedTiles = backfillReclaimedFlora(view, side, slices);
+    const report = { version: 1, side, entryAxis, firstWideSlice: slices[0].inward, lastWideSlice: slices[slices.length - 1].inward,
+      wideSlices: slices.length, widestDetectedPathTiles: widestSlice, roadTiles, reclaimedTiles, plantedTiles, zoneId: inferZoneId(workspace, zoneId) };
+    merged.entryCorridor = report;
+    try {
+      (root.__farmLog || console.log)(`[wilderness-entry] merged ${report.zoneId || '?'} ${side} widest=${widestSlice} reclaimed=${reclaimedTiles} planted=${plantedTiles}`);
+    } catch {}
+    return { applied:true, ...report };
+  }
+
   function installGeneratorAdapter() {
     const Generator = root.WildernessMapGenerator;
     if (!Generator || Generator.__narrowEntryCorridorV4Installed) return false;
@@ -285,6 +393,7 @@
     WIDE_PATH_THRESHOLD,
     CLOUD_ID,
     applyWorkspace,
+    applyMergedTiles,
     installGeneratorAdapter,
     detectWidePathSlab,
   };

@@ -10237,6 +10237,7 @@
             let workspace, merged;
             if (cached) {
               ({ workspace, merged } = cached);
+              window.WildernessEntryCorridor?.applyMergedTiles?.(merged, workspace, zoneId); // Caches saved before the merged-grid entrance trim.
               debugLog(`Tothal Shift: ${zoneId} restored from cache (same seed as last time)`);
             } else {
               try {
@@ -22652,34 +22653,21 @@
           .catch(() => {});
       }
 
-      // Dedicated WallBuilder instance for the town's path-as-paved-surface
-      // (buildTownPathBrickSurface below) — kept separate from houseWallBuilder
-      // so it can carry its own tint (path.bricks' #545039, distinct from
-      // building walls' #4d4d4d) without both fighting over one shared
-      // GLB-library material object (build() hands every instanced wall the
-      // exact same material reference — see WallBuilder.js).
-      const pathWallBuilder = new WallBuilder({ glbBasePath: 'assets/models/' });
-      const PATH_SURFACE_RECIPE_ID = 'town_path_surface';
+      // The path-as-paved-surface WallBuilder (separate from houseWallBuilder so
+      // it can carry path.bricks' #545039 tint) and its one-time GLB/recipe load
+      // now live in js/path-brick-builder.js, shared with the background-scenery
+      // and Cloud Forest entrance paving.
+      const pathWallBuilder = window.PathBrickBuilder.builder();
+      const PATH_SURFACE_RECIPE_ID = window.PathBrickBuilder.RECIPE_ID;
       let _pathSurfaceReadyPromise = null;
       function ensurePathSurfaceReady() {
         if (!_pathSurfaceReadyPromise) {
-          _pathSurfaceReadyPromise = Promise.all([
-            pathWallBuilder.loadDefaultGlb(),
-            fetch('assets/models/recipes/walls/wallrecipe2.json').then(r => {
-              if (!r.ok) throw new Error('HTTP ' + r.status + ' fetching wallrecipe2.json');
-              return r.json();
-            }),
-          ]).then(([, recipe]) => {
-            pathWallBuilder.addRecipe(PATH_SURFACE_RECIPE_ID, recipe);
-            pathWallBuilder.tintDefaultGlb('assets/textures/carved_smooth.png', '#545039');
+          _pathSurfaceReadyPromise = window.PathBrickBuilder.ensureReady().then(() => {
             debugLog('Path brick surface: recipe + GLB ready.');
           }).catch(err => {
-            // Logged here too, not just at each call site's own .catch — this
-            // promise is cached and reused by every zone/farm/town caller
-            // (see the singleton guard above), so a failure here otherwise
-            // only ever surfaces as "no bricks anywhere, silently" instead of
-            // pointing at the actual cause (bad fetch, malformed recipe, GLB
-            // load failure).
+            // Logged here as well as at each call site: this promise is reused by
+            // every zone/farm/town caller, so a failure otherwise shows only as
+            // "no bricks anywhere".
             debugLog('Path brick surface: recipe/GLB load failed — ' + err.message, 'warn');
             throw err;
           });
