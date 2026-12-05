@@ -2215,6 +2215,10 @@
   }
 
   async function loadThreeModules() {
+    // The game page's vendored three.js (docs/vendor/three) already carries OrbitControls. Preview scenes must use that same copy:
+    // objects from a second three.js (the r128 module below) put into a game scene crash its renderer (no intersectsFrustum).
+    const shared = window.THREE;
+    if (shared?.__hobunjiR128Compat && typeof shared.OrbitControls === 'function') return { THREE: shared, OrbitControls: shared.OrbitControls };
     const c = cfg();
     const threeUrl = c.threeModuleUrl;
     const controlsUrl = c.orbitControlsModuleUrl;

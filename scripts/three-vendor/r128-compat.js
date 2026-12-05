@@ -182,12 +182,22 @@ export function installR128Compat(THREE) {
   //     Source, so swapping a clone's image also swaps the original's. r128
   //     clones were independent. Assigning a different image now gives this
   //     texture its own Source; clones that never swap images keep sharing.
+  //     A texture that was already uploaded (version > 0) releases its GPU
+  //     texture first, while the old Source is still attached: WebGLTextures
+  //     keeps a texture's GL object across a Source change, and the new,
+  //     never-uploaded Source would re-allocate that immutable storage
+  //     (GL_INVALID_OPERATION: glTexStorage2D: Texture is immutable).
   const imageProperty = Object.getOwnPropertyDescriptor(THREE.Texture.prototype, 'image');
   Object.defineProperty(THREE.Texture.prototype, 'image', {
     configurable: true,
     get: imageProperty.get,
     set(value) {
-      if (this.source.data !== value) this.source = new THREE.TextureSource(value);
+      if (this.source.data === value) return;
+      if (this.version > 0 && !this.isRenderTargetTexture) {
+        this.dispose();
+        this.__hobunjiUploadSize = undefined;
+      }
+      this.source = new THREE.TextureSource(value);
     },
   });
 

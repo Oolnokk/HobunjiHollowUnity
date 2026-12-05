@@ -15,10 +15,10 @@
       var choice = '';
       try { choice = new URLSearchParams(location.search).get('renderer') || localStorage.getItem('hobunjiRenderer') || ''; } catch (_) {}
       window.__hobunjiRendererChoice = choice === 'webgpu' || choice === 'webgpu-webgl' ? choice : 'webgl';
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261205webgpu1"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261205webgpu2"></scr' + 'ipt>');
     })();
   </script>
-  <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261205r187a"></scr' + 'ipt>');</script>
+  <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261205r187b"></scr' + 'ipt>');</script>
   <!-- Parser-time dependency gate used by modules that may be dynamically
        injected long before game.js. Keep this near the top: livestock
        genotype persistence and Porakaneki faction hooks can request it while
@@ -204,7 +204,7 @@
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261124hatOverflow3"></script>
-  <script src="js/png-plane-avatar.js?v=20261205h955c61b"></script>
+  <script src="js/png-plane-avatar.js?v=20261205sharedThree1"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261115shoulders3"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
