@@ -845,8 +845,14 @@
       const pathCenter = Number.isFinite(meta.pathCenter) ? meta.pathCenter : zcols * 0.5;
       const pathWidth = Math.max(3.25, Number(meta.pathWidth) || 0);
       const clearHalf = pathWidth * 0.5 + PATH_CLEARANCE;
-      const layout = buildDenseCloudForestLayout(zcols, NORTH_DEPTH, pathCenter, clearHalf, heightAt);
+      // js/cloud-forest-runtime.js owns the tree-wall setting and its density
+      // (25%, or 0 in original-cliff mode). Thin the layout before instancing
+      // rather than building the full wall and discarding 75% of it.
+      const density = window.CloudForestRuntimeV2?.treeWallDensity?.() ?? 1;
+      let layout = density > 0 ? buildDenseCloudForestLayout(zcols, NORTH_DEPTH, pathCenter, clearHalf, heightAt) : [];
+      if (density > 0 && density < 1) layout = layout.filter(e => _hash01(e.x, e.z, 7300) < density);
       const stats = instanceDenseShadewoodForest(scene, layout);
+      if (density < 1) for (const obj of collection) if (obj?.userData?.denseForestWall) obj.userData.cloudForestPreThinned = density;
       scene.userData = scene.userData || {};
       scene.userData.authoredCloudForestScenery = {
         ...meta,

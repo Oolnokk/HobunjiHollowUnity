@@ -142,6 +142,132 @@
     return ((axis + inward) & 1) === 0;
   }
 
+  function edgeAxisLimit(map, side) {
+    return side === 'north' || side === 'south' ? map.cols : map.rows;
+  }
+
+  function mapTile(map, c, r) {
+    return map?.tiles?.[`${c},${r}`] || null;
+  }
+
+  function isPathTile(map, c, r) {
+    return String(mapTile(map, c, r)?.type || '').toLowerCase() === 'path';
+  }
+
+  function edgePathRuns(map, side) {
+    if (!map || !side) return [];
+    const limit = edgeAxisLimit(map, side);
+    const out = [];
+    let start = -1;
+    for (let axis = 0; axis <= limit; axis++) {
+      let hit = false;
+      if (axis < limit) {
+        const [c, r] = coordsAt(side, axis, 0, map);
+        hit = isPathTile(map, c, r);
+      }
+      if (hit && start < 0) start = axis;
+      if (!hit && start >= 0) {
+        out.push({ start, end: axis - 1, width: axis - start, center: (start + axis - 1) * 0.5 });
+        start = -1;
+      }
+    }
+    return out;
+  }
+
+  function findEntryRun(map, side, transition) {
+    const runs = edgePathRuns(map, side);
+    if (!runs.length) return null;
+    const axis = side === 'north' || side === 'south' ? Number(transition?.col) : Number(transition?.row);
+    if (Number.isFinite(axis)) {
+      const containing = runs.find(run => axis >= run.start && axis <= run.end);
+      if (containing) return containing;
+      runs.sort((a, b) => Math.abs(a.center - axis) - Math.abs(b.center - axis) || b.width - a.width);
+      return runs[0];
+    }
+    runs.sort((a, b) => b.width - a.width);
+    return runs[0];
+  }
+
+  function setTransitionOnEdge(transition, side, axis, map) {
+    if (!transition || !map) return;
+    if (side === 'north') { transition.col = axis; transition.row = 0; }
+    else if (side === 'south') { transition.col = axis; transition.row = map.rows - 1; }
+    else if (side === 'west') { transition.col = 0; transition.row = axis; }
+    else { transition.col = map.cols - 1; transition.row = axis; }
+  }
+
+  // Stage 1 of the entrance repair (moved from js/cloud-forest-runtime.js, where it
+  // ran for every zone). The old entry gate used the same wide rectangle both to flatten a safe
+  // opening through boundary cliffs and to paint the visible road. Keep the
+  // wide, walkable clearance but turn only a narrow center strip back into
+  // visible path. This is a post-export repair so all generated wilderness
+  // maps benefit without duplicating the 400 KB generator.
+  function repairEntryGate(workspace) {
+    const map = rootMap(workspace);
+    if (!map?.tiles || !map.cols || !map.rows) return { repaired: false, reason: 'no-root-map' };
+    const transition = (map.transitions || []).find(t => t?.id === 'sp_generated_entry')
+      || (map.transitions || []).find(t => /^Entry\s/i.test(String(t?.label || '')));
+    if (!transition) return { repaired: false, reason: 'no-entry-transition' };
+    const side = transitionSide(transition, map);
+    if (!side) return { repaired: false, reason: 'no-entry-side' };
+    const run = findEntryRun(map, side, transition);
+    if (!run) return { repaired: false, reason: 'no-edge-path', side };
+
+    const centerAxis = clamp(Math.round(run.center), 0, edgeAxisLimit(map, side) - 1);
+    const corridorHalf = 1; // three final tiles wide after the generator's 2x density scale.
+    const narrowStart = centerAxis - corridorHalf;
+    const narrowEnd = centerAxis + corridorHalf;
+    let trimmed = 0;
+    let repairedSlices = 0;
+
+    // Only trim a genuinely over-wide gate. Once the broad rectangle stops and
+    // the ordinary generated route takes over, two consecutive low-fill slices
+    // end the repair so downstream path bends/branches are untouched.
+    if (run.width > 4) {
+      const inwardLimit = Math.min(side === 'north' || side === 'south' ? map.rows : map.cols, 48);
+      const minimumBroadCount = Math.max(4, Math.ceil(run.width * 0.55));
+      let misses = 0;
+      for (let inward = 0; inward < inwardLimit; inward++) {
+        let pathCount = 0;
+        for (let axis = run.start; axis <= run.end; axis++) {
+          const [c, r] = coordsAt(side, axis, inward, map);
+          if (isPathTile(map, c, r)) pathCount++;
+        }
+        if (pathCount < minimumBroadCount) {
+          misses++;
+          if (misses >= 2) break;
+          continue;
+        }
+        misses = 0;
+        repairedSlices++;
+        for (let axis = run.start; axis <= run.end; axis++) {
+          if (axis >= narrowStart && axis <= narrowEnd) continue;
+          const [c, r] = coordsAt(side, axis, inward, map);
+          const tile = mapTile(map, c, r);
+          if (!tile || String(tile.type || '').toLowerCase() !== 'path') continue;
+          tile.type = 'grass';
+          trimmed++;
+        }
+      }
+    }
+
+    setTransitionOnEdge(transition, side, centerAxis, map);
+    const marker = (map.routes || []).find(route => route?.id === 'route_map_entry_marker');
+    if (marker) {
+      const [c, r] = coordsAt(side, centerAxis, 0, map);
+      marker.nodes = [[c, r]];
+    }
+    map.generatedFrom = {
+      ...(map.generatedFrom || {}),
+      entryPathSwatheTrimmed: trimmed,
+      entryPathRepairSlices: repairedSlices,
+      entryTransferAligned: true,
+      entryTransferSide: side,
+      entryTransferAxis: centerAxis,
+    };
+    return { repaired: true, side, centerAxis, trimmed, repairedSlices, originalWidth: run.width };
+  }
+
   function applyWorkspace(workspace, options = {}) {
     const map = rootMap(workspace);
     if (!map?.tiles || !map.cols || !map.rows) return { applied:false, reason:'no-root-map' };
@@ -380,7 +506,8 @@
       const originalZone = Generator.generateZoneWorkspace.bind(Generator);
       Generator.generateZoneWorkspace = (zoneMapId, seed, locales) => {
         const workspace = originalZone(zoneMapId, seed, locales);
-        applyWorkspace(workspace, { zoneId: zoneMapId });
+        repairEntryGate(workspace); // Stage 1: narrow the gate at the map edge and align the transfer.
+        applyWorkspace(workspace, { zoneId: zoneMapId }); // Stage 2: trim the wide causeway farther in.
         return workspace;
       };
     }
@@ -394,6 +521,9 @@
     CLOUD_ID,
     applyWorkspace,
     applyMergedTiles,
+    repairEntryGate,
+    edgePathRuns,
+    findEntryRun,
     installGeneratorAdapter,
     detectWidePathSlab,
   };

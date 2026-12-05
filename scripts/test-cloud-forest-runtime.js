@@ -2,6 +2,8 @@
 const assert = require('assert');
 
 require('../docs/js/cloud-forest-runtime.js');
+require('../docs/js/wilderness-entry-corridor.js');
+const Entry = globalThis.WildernessEntryCorridor;
 const V2 = globalThis.CloudForestRuntimeV2;
 assert(V2, 'CloudForestRuntimeV2 export missing');
 
@@ -46,7 +48,7 @@ function makeWorkspace() {
 
 const workspace = makeWorkspace();
 const root = workspace.maps[0];
-const repair = V2.repairGeneratedEntryWorkspace(workspace);
+const repair = Entry.repairEntryGate(workspace);
 assert.equal(repair.repaired, true);
 assert.equal(repair.originalWidth, 6);
 assert(repair.trimmed > 0, 'expected over-wide path cells to be converted back to grass');

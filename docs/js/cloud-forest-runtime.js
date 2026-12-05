@@ -1,5 +1,5 @@
-// Southern Cloud Forest runtime: generated-wilderness entry repair, north-cliff
-// removal and karst towers (generator side), plus the tree-wall / original-cliff
+// Southern Cloud Forest runtime: north-cliff removal and karst towers
+// (generator side), plus the tree-wall / original-cliff
 // boundary setting, which thins border-terrain.js's Shadewood wall to 25% and
 // gives it shell outlines (scenery side). Loaded from temporary-locales.js after
 // wilderness-map-generator.js and before border-terrain.js. The entrance road
@@ -24,8 +24,9 @@
     else if (level === 'warn' || level === 'error') console.warn(message);
   };
   const treeWallEnabled = () => readStorage(TREE_WALL_KEY, '1') !== '0';
+  // Read by border-terrain.js before it lays out the north Shadewood wall.
+  const treeWallDensity = () => (treeWallEnabled() && api.bgForestEnabled !== false) ? DENSITY_KEEP : 0;
 
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   function hash01(a, b, salt = 0) {
     let h = (2166136261 ^ (Math.round(a * 8) * 374761393) ^ (Math.round(b * 8) * 668265263) ^ (salt * 2246822519)) >>> 0;
@@ -37,150 +38,8 @@
     return workspace?.maps?.find(m => !m?.isSubmap) || workspace?.maps?.[0] || null;
   }
 
-  function transitionSide(transition, map) {
-    const label = String(transition?.label || '').toLowerCase();
-    for (const side of ['north', 'south', 'west', 'east']) if (label.includes(side)) return side;
-    const c = Number(transition?.col), r = Number(transition?.row);
-    if (!Number.isFinite(c) || !Number.isFinite(r) || !map) return null;
-    const distances = [
-      ['north', r], ['south', Math.max(0, map.rows - 1 - r)],
-      ['west', c], ['east', Math.max(0, map.cols - 1 - c)],
-    ];
-    distances.sort((a, b) => a[1] - b[1]);
-    return distances[0][0];
-  }
-
-  function edgeAxisLimit(map, side) {
-    return side === 'north' || side === 'south' ? map.cols : map.rows;
-  }
-
-  function edgeCoords(side, axis, inward, map) {
-    if (side === 'north') return [axis, inward];
-    if (side === 'south') return [axis, map.rows - 1 - inward];
-    if (side === 'west') return [inward, axis];
-    return [map.cols - 1 - inward, axis];
-  }
-
-  function mapTile(map, c, r) {
-    return map?.tiles?.[`${c},${r}`] || null;
-  }
-
-  function isPathTile(map, c, r) {
-    return String(mapTile(map, c, r)?.type || '').toLowerCase() === 'path';
-  }
-
-  function edgePathRuns(map, side) {
-    if (!map || !side) return [];
-    const limit = edgeAxisLimit(map, side);
-    const out = [];
-    let start = -1;
-    for (let axis = 0; axis <= limit; axis++) {
-      let hit = false;
-      if (axis < limit) {
-        const [c, r] = edgeCoords(side, axis, 0, map);
-        hit = isPathTile(map, c, r);
-      }
-      if (hit && start < 0) start = axis;
-      if (!hit && start >= 0) {
-        out.push({ start, end: axis - 1, width: axis - start, center: (start + axis - 1) * 0.5 });
-        start = -1;
-      }
-    }
-    return out;
-  }
-
-  function findEntryRun(map, side, transition) {
-    const runs = edgePathRuns(map, side);
-    if (!runs.length) return null;
-    const axis = side === 'north' || side === 'south' ? Number(transition?.col) : Number(transition?.row);
-    if (Number.isFinite(axis)) {
-      const containing = runs.find(run => axis >= run.start && axis <= run.end);
-      if (containing) return containing;
-      runs.sort((a, b) => Math.abs(a.center - axis) - Math.abs(b.center - axis) || b.width - a.width);
-      return runs[0];
-    }
-    runs.sort((a, b) => b.width - a.width);
-    return runs[0];
-  }
-
-  function setTransitionOnEdge(transition, side, axis, map) {
-    if (!transition || !map) return;
-    if (side === 'north') { transition.col = axis; transition.row = 0; }
-    else if (side === 'south') { transition.col = axis; transition.row = map.rows - 1; }
-    else if (side === 'west') { transition.col = 0; transition.row = axis; }
-    else { transition.col = map.cols - 1; transition.row = axis; }
-  }
-
-  // The old entry gate used the same wide rectangle both to flatten a safe
-  // opening through boundary cliffs and to paint the visible road. Keep the
-  // wide, walkable clearance but turn only a narrow center strip back into
-  // visible path. This is a post-export repair so all generated wilderness
-  // maps benefit without duplicating the 400 KB generator.
-  function repairGeneratedEntryWorkspace(workspace) {
-    const map = workspaceRoot(workspace);
-    if (!map?.tiles || !map.cols || !map.rows) return { repaired: false, reason: 'no-root-map' };
-    const transition = (map.transitions || []).find(t => t?.id === 'sp_generated_entry')
-      || (map.transitions || []).find(t => /^Entry\s/i.test(String(t?.label || '')));
-    if (!transition) return { repaired: false, reason: 'no-entry-transition' };
-    const side = transitionSide(transition, map);
-    if (!side) return { repaired: false, reason: 'no-entry-side' };
-    const run = findEntryRun(map, side, transition);
-    if (!run) return { repaired: false, reason: 'no-edge-path', side };
-
-    const centerAxis = clamp(Math.round(run.center), 0, edgeAxisLimit(map, side) - 1);
-    const corridorHalf = 1; // three final tiles wide after the generator's 2x density scale.
-    const narrowStart = centerAxis - corridorHalf;
-    const narrowEnd = centerAxis + corridorHalf;
-    let trimmed = 0;
-    let repairedSlices = 0;
-
-    // Only trim a genuinely over-wide gate. Once the broad rectangle stops and
-    // the ordinary generated route takes over, two consecutive low-fill slices
-    // end the repair so downstream path bends/branches are untouched.
-    if (run.width > 4) {
-      const inwardLimit = Math.min(side === 'north' || side === 'south' ? map.rows : map.cols, 48);
-      const minimumBroadCount = Math.max(4, Math.ceil(run.width * 0.55));
-      let misses = 0;
-      for (let inward = 0; inward < inwardLimit; inward++) {
-        let pathCount = 0;
-        for (let axis = run.start; axis <= run.end; axis++) {
-          const [c, r] = edgeCoords(side, axis, inward, map);
-          if (isPathTile(map, c, r)) pathCount++;
-        }
-        if (pathCount < minimumBroadCount) {
-          misses++;
-          if (misses >= 2) break;
-          continue;
-        }
-        misses = 0;
-        repairedSlices++;
-        for (let axis = run.start; axis <= run.end; axis++) {
-          if (axis >= narrowStart && axis <= narrowEnd) continue;
-          const [c, r] = edgeCoords(side, axis, inward, map);
-          const tile = mapTile(map, c, r);
-          if (!tile || String(tile.type || '').toLowerCase() !== 'path') continue;
-          tile.type = 'grass';
-          trimmed++;
-        }
-      }
-    }
-
-    setTransitionOnEdge(transition, side, centerAxis, map);
-    const marker = (map.routes || []).find(route => route?.id === 'route_map_entry_marker');
-    if (marker) {
-      const [c, r] = edgeCoords(side, centerAxis, 0, map);
-      marker.nodes = [[c, r]];
-    }
-    map.generatedFrom = {
-      ...(map.generatedFrom || {}),
-      entryPathSwatheTrimmed: trimmed,
-      entryPathRepairSlices: repairedSlices,
-      entryTransferAligned: true,
-      entryTransferSide: side,
-      entryTransferAxis: centerAxis,
-    };
-    return { repaired: true, side, centerAxis, trimmed, repairedSlices, originalWidth: run.width };
-  }
+  // The generated entry-gate repair (repairGeneratedEntryWorkspace) runs on every
+  // zone, so it lives with the other entrance passes in js/wilderness-entry-corridor.js.
 
   function plateauElevationMap(workspace) {
     return new Map((workspace?.plateauGroups || []).map(group => [group.id, Number(group.elevation) || 0]));
@@ -379,7 +238,6 @@
     generator.generateZoneWorkspace = function (zoneMapId, ...args) {
       const value = original.call(this, zoneMapId, ...args);
       const apply = workspace => {
-        repairGeneratedEntryWorkspace(workspace);
         if (zoneMapId === CLOUD_ID) {
           // Tree-wall mode replaces the north escarpment with the uphill forest;
           // cliff mode keeps the generator's escarpment and its entry opening.
@@ -412,7 +270,7 @@
         if (!mesh?.isInstancedMesh) return;
         const n = Math.max(0, Number(mesh.count) || 0);
         before += n;
-        if (!mesh.userData.cloudForestQuarterDensity) {
+        if (!mesh.userData.cloudForestQuarterDensity && !group.userData.cloudForestPreThinned) {
           const matrix = new root.THREE.Matrix4();
           let kept = 0;
           for (let i = 0; i < n; i += 4) {
@@ -527,10 +385,9 @@
 
   const api = {
     CLOUD_ID,
-    edgePathRuns, findEntryRun, repairGeneratedEntryWorkspace,
     removeCloudForestNorthCliffs, addCloudForestKarstPlateaus,
     patchGenerator, installBorderPatch,
-    TREE_WALL_KEY, DENSITY_KEEP, treeWallEnabled,
+    TREE_WALL_KEY, DENSITY_KEEP, treeWallEnabled, treeWallDensity,
     setTreeWallEnabled(enabled) { writeStorage(TREE_WALL_KEY, enabled ? '1' : '0'); },
     lastKarstReport: null, // Coordinates in the latest generated map for native minicliff wildlife nesting.
     // Settings tab's Cloud Forest Background Forest toggle (game.js) writes
