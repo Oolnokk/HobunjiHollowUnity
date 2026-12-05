@@ -134,5 +134,33 @@ const current = read('docs/js/town-mine.js');
   assert(exhausted.bgmTracksForArea(mapId).length > 0, 'rejected final candidate cannot change accepted music');
   assert.equal(exhaustedRelocations.length, 1, 'only selected fallback commits camp placement');
   assert(exhaustedLogs.some(line => line.includes('exhausted 3 attempts') && line.includes('all-invalid_retry_1')), 'exhaustion identifies the selected seed');
+  // The planar-only test harness does not load the flock system. A failed icicle
+  // placement must still request a fresh cave through the same recovery loop.
+  for (const counts of [[0, 8], [8], [0, 5, 2]]) {
+    const seeds = [], warnings = [], relocated = [];
+    let planCalls = 0; // Counts accepted and discarded planar plans independently of the encounter planner.
+    const mine = loadMine(current, roomy, [12, 12], rngValues, {
+      generate(seed) { seeds.push(seed); return null; },
+      window: {
+        UndergroundEnvironment: { mineTraditionForFloor: () => 'tothal' },
+        MinePlanarEnvironment: { plan() {
+          const count = counts[planCalls++];
+          return { tradition: 'tothal', icicles: Array.from({length: count}, (_, i) => ({col: 2 + i, row: 2})) };
+        } },
+        WildernessCampfire: { relocateForGeneratedMineFloor: (_id, safe) => relocated.push(safe.length) },
+        __farmLog: message => warnings.push(message),
+      },
+    });
+    const data = await mine.synthesizeFloorMapData(mine.mapIdForFloor(65), {seed:'icicle-recovery'});
+    assert.equal(seeds.length, counts.length, 'valid floors generate once; invalid icicle layouts retry at most three times');
+    assert.equal(planCalls, counts.length);
+    assert.equal(data.planarEnvironment.icicles.length, Math.max(...counts), 'retain the richest legal icicle plan on exhaustion');
+    assert.equal(data.mineGenerationAttempt, counts.indexOf(Math.max(...counts)) + 1);
+    assert.equal(relocated.length, 1, 'only the chosen cave affects persistent camps');
+    if (counts[0] === 0) {
+      assert(warnings.some(line => line.includes('icicles 0/8') && line.includes('icicle-recovery')), 'record failed icicle count and seed');
+      assert.equal(data.mineGenerationIssues.length, counts.includes(8) ? 0 : 1);
+    } else assert.equal(warnings.length, 0, 'good caves require no recovery logging');
+  }
   console.log('town mine cramped enemy tiles: ok');
 })().catch(error => { console.error(error); process.exit(1); });
