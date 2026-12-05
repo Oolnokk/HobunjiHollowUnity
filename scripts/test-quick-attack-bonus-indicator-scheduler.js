@@ -133,6 +133,23 @@ assert.equal(snap.visualProbes, 2, 'only bonus-ready nearby targets have their a
 assert.equal(snap.halfMoonCandidates, 2, 'remote and rear targets are excluded in the cheap broadphase');
 assert.equal(context.Combat.quickAttackData.lastConditionCheck.targetId, 'near', 'nearest hostile retains diagnostic focus despite nearest-first condition checks');
 assert.equal(meleeHitCalls, 0, 'the opportunity cue uses simple spatial culling instead of melee collider tests');
+const oldEvaluator = context.Combat.getQuickAttackConditions; // Restore existing scheduler fixture after the dual-condition check.
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.quickAttackData.conditionalEffectScale = (primary, secondary, conditions) => !conditions[primary] ? 0 : !secondary ? 1 : conditions[secondary] ? 2 : 0.5;
+context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === near });
+const dualState = context.QuickAttackBonusIndicator.getReadyState(1016);
+assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 2);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 0.5);
+scheduledFrame({ timestamp: 1016.1 });
+const mainSprites = [...scene.children].filter(sprite => sprite.name === 'quick_attack_bonus_reticle');
+assert.equal(mainSprites.length, 2);
+const initialRotations = mainSprites.map(sprite => sprite.material.rotation);
+scheduledFrame({ timestamp: 1016.8 });
+assert(mainSprites.some((sprite, i) => Math.abs(sprite.material.rotation - initialRotations[i]) > 0.001), 'dual-ready reticle continues spinning');
+delete context.CombatProgression;
+delete context.Combat.quickAttackData.conditionalEffectScale;
+context.Combat.getQuickAttackConditions = oldEvaluator;
+
 
 // The half-moon rotates with the player's current facing and never locks onto
 // a rear enemy just because its bonus condition is satisfied.
