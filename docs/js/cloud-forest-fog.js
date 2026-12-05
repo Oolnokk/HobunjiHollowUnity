@@ -44,6 +44,8 @@
   let slopeOpacityScale = 0; // Multiples each Cloud Forest layer opacity; 1 is the absolute Slope blizzard cap.
   let slopeTargetScale = 0; // Last sampled weather/wind target for the mobile diagnostic snapshot.
   let slopeGustStrength = 0; // Shared WeatherWind gust component, exposed for mobile weather diagnostics.
+  let shiftMistDrift = 1; // Last applied snow texture speed for mobile diagnostics.
+  let shiftMistOpacity = 1; // Last applied multiplier, before per-material opacity clamping.
   let slopeWindStrength = 0; // Actual 0..1 wind strength used for lifting snow and shared with wind SFX.
   let slopePrecipitationStrength = 0; // Active snowfall intensity read from WeatherFX, not the daily forecast label.
   const ATMOSPHERE_CONFIG_PATH = './config/atmosphere-lighting.json';
@@ -438,6 +440,14 @@
       + (snow > 0 ? fallingSnow * 0.13 : 0));
   }
 
+  function snowMistDriftScale(wind, precipitation, shift, gust) {
+    return 1.5 + wind * 2.5 + (precipitation >= 3 ? 2.5 : 0) + shift * (5.5 + gust * 3);
+  }
+
+  function snowMistOpacityBoost(shift, gust) {
+    return 1 + shift * (0.55 + gust * 0.30);
+  }
+
   function update(dt) {
     if (!deps || !group) return;
     const currentArea = deps.getCurrentArea?.(); // One area read determines both lighting and which 3D mist policy applies.
@@ -468,6 +478,8 @@
       lastSlopeTintSeconds = -Infinity; // Entering the Slope again must refresh its sky-lit mist immediately.
     }
 
+    shiftMistDrift = snowy ? snowMistDriftScale(slopeWindStrength, slopePrecipitationStrength, shiftBlizzard, slopeGustStrength) : 1; // Uses existing shared gust; no new meshes.
+    shiftMistOpacity = snowMistOpacityBoost(shiftBlizzard, slopeGustStrength); // Unmodified opacity outside a shift.
     const activeScene = active ? deps.getActiveScene() : null;
     if (activeScene !== attachedScene) {
       attachedScene?.remove(group);
@@ -513,9 +525,8 @@
     const groundY = deps.getPlayerGroundY();
     const t = performance.now() / 1000;
     const strengthScale = cloudForest ? 1 : snowy ? slopeOpacityScale : 1; // All non-Kanthic biomes retain their original opacity policy.
-    const driftScale = snowy ? 1.5 + slopeWindStrength * 2.5 + (slopePrecipitationStrength >= 3 ? 2.5 : 0)
-      + shiftBlizzard * (5.5 + slopeGustStrength * 3) : 1; // Violent, uneven planar gusts accelerate existing snow textures; ordinary storms unchanged.
-    const shiftOpacityBoost = 1 + shiftBlizzard * (0.55 + slopeGustStrength * 0.30); // Brief whiteout-like surges using existing mist meshes, no extra geometry.
+    const driftScale = shiftMistDrift; // Shared by all existing snow layers.
+    const shiftOpacityBoost = shiftMistOpacity; // Brief whiteout-like surges using existing mist meshes, no extra geometry.
     for (let i = 0; i < layers.length; i++) {
       const { mesh, material, config, redrawMesh, voidMaterial } = layers[i];
       const live = layerLive[i];
@@ -2251,7 +2262,9 @@
           precipitationStrength: slopePrecipitationStrength,
           targetScale: slopeTargetScale,
           opacityScale: slopeOpacityScale,
-          cap: 'Cloud Forest per-layer opacity',
+          cap: 'Ordinary Cloud Forest opacity; shift boost clamped to 1 per material',
+          driftScale: shiftMistDrift,
+          shiftOpacityBoost: shiftMistOpacity,
           meshCount: group?.visible ? layers.filter(layer => layer.mesh.visible).length : 0,
         }, // Phone-readable gust/storm transition and no-draw clear-weather checks.
         area: debugArea,

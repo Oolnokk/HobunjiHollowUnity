@@ -1721,6 +1721,7 @@
   // Two different pass periods prevent the authored loops from breathing in sync.
   function updateWindDoppler(id, snd, now, strength, shift, indoors) {
     const active = strength > 0; // Silent loops return to their neutral transport.
+    if (!active && snd._windDopplerActive === false) return; // Already neutral: no oscillator or media work on silent loops.
     if (snd._windDopplerActive === active && snd._windDopplerIndoors === indoors
       && now - (snd._windDopplerAt ?? -Infinity) < 50) return; // Max 20 Hz media writes; no new audio nodes.
     snd._windDopplerAt = now;
@@ -1738,7 +1739,7 @@
       gain = 1 + shift * (0.30 * envelope - 0.10); // Extra surges at peak shift; ordinary authored volume remains unchanged.
     }
     snd._windDopplerGain = gain;
-    if (snd._windDopplerFailed) return;
+    if (snd._windDopplerFailed || (!active && !snd._windDopplerConfigured)) return;
     try {
       if (!snd._windDopplerConfigured) {
         snd.preservesPitch = false; // HTML audio normally compensates for playback-rate changes.
@@ -1825,7 +1826,10 @@
     setLoopingBgs('nightbugs', bgs.nightbugs, exterior && night && !rainy ? (bgs.nightbugsVolume ?? 0.34) * wildlifeGain : 0);
     const actualWind = window.WeatherWind?.getStrengthForArea?.(windRegion, deps.calendar);
     const windCap = shift > 0 ? 1.85 : 1; // Extreme Tothal winds raise both existing wind-loop volumes above any ordinary blizzard.
-    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : (deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1 : (deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0)))) : 0;
+    const fallbackWind = deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1
+      : deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0; // Legacy weather if the shared wind owner is unavailable.
+    const fallbackShiftWind = shift > 0 ? Math.max(fallbackWind, 0.52 + 1.2 * shift) : fallbackWind; // A dry planar storm must still howl during partial startup.
+    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : fallbackShiftWind)) : 0;
     // Existing two recordings now crossfade with real regional wind (including clear dry katabatic wind), not just rainfall.
     setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.38) / 0.62 * acoustics.volume, acoustics.indoors, wind01, shift);
     setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * wind01 * 0.8 * acoustics.volume, acoustics.indoors, wind01, shift);
