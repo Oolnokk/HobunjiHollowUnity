@@ -751,7 +751,7 @@
        Mine floors, where player death destroys an underground camp.
        Self-contained aside from deps injected via init(); must load before game.js, which calls
        window.WildernessCampfire.init(...) during its own setup. -->
-  <script src="js/wilderness-campfire.js?v=20261122bandageAudit2"></script>
+  <script src="js/wilderness-campfire.js?v=20261204mineRecovery1"></script>
   <!-- Per-tile grid water simulation (rain/absorption/flow/siltation) and
        the merged dynamic-water mesh renderer (window.WaterSystem). Must
        load before game.js — unusually early among these, in fact: game.js
@@ -878,7 +878,7 @@
   <script src="js/mine-planar-environment.js?v=20261204nest1"></script>
   <script src="js/mine-skeeri-flock.js?v=20261204nest1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261204mineProbe1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
-  <script src="js/town-mine.js?v=20261204h3718d27"></script>
+  <script src="js/town-mine.js?v=20261204mineRecovery1"></script>
   <script src="js/town-mine-descent.js?v=20261202hae3b62d"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
