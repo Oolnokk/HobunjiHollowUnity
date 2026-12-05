@@ -106,9 +106,11 @@ async function loadRepositoryData(){
       for(const x of results){
         if(!x||x.error)continue;
         const cfg=x.cfg,variants=cfg?.speciesVariants||{};
-        if((BODY_SLOTS.has(cfg?.slot)||HEAD_SLOTS.has(cfg?.slot))&&
-           (Object.keys(variants).length||(HEAD_SLOTS.has(cfg?.slot)&&cfg?.parts?.head))){
-          R.garments.push({id:x.entry.id,label:cfg?.meta?.name||x.entry.id,slot:cfg.slot,cfg,
+        const appearanceSlot=appearanceFitSlot(x.entry,cfg); // Keep legacy appearance IDs and determine their real runtime profile slot.
+        const slot=cfg?.slot||appearanceSlot;
+        if((BODY_SLOTS.has(slot)||HEAD_SLOTS.has(slot))&&
+           (Object.keys(variants).length||(HEAD_SLOTS.has(slot)&&cfg?.parts?.head))){
+          R.garments.push({id:x.entry.id,label:cfg?.meta?.name||x.entry.id,slot,cfg,appearanceFit:!!appearanceSlot&&APPEARANCE_SLOTS.has(slot),
             configPath:`config/cosmetics/${String(x.entry.path||'').replace(/^\.\//,'')}`});
         }
       }
@@ -179,6 +181,14 @@ function rebuildSelectors(){
   rebuildGarmentSelector();
 }
 function sourceHasGarmentArt(garment,species,gender){
+  if(garment?.appearanceFit&&!garment.cfg?.speciesVariants?.[`${species}_${gender}`]?.parts){
+    // Shared base art belongs to its indexed donor or a wearer explicitly allowed to use it.
+    const donor=String(garment.id).split('::')[1]?.match(/^(.*)_(M|F)$/i);
+    const normalize=value=>String(value||'').toLowerCase().replace(/_/g,'-');
+    const native=donor&&normalize(donor[1])===normalize(species)&&donor[2].toLowerCase()===gender[0];
+    const allowed=R.speciesCfg?.get(species)?.[gender]?.allowedCosmetics||[];
+    if(!native&&!allowed.some(id=>normalize(id)===normalize(garment.id)))return false;
+  }
   if(HEAD_SLOTS.has(garment?.slot))return headwearLayerRecords(garment,species,gender).length>0;
   return collectPatchImageNodes(garment?.cfg?.speciesVariants?.[`${species}_${gender}`]).some(layer=>!['exposed','exposedSkin'].includes(String(layer.role||'')));
 } // Limits the garment picker to exact authored sprites for the chosen starting character.
@@ -186,8 +196,13 @@ function rebuildGarmentSelector(){
   const region=fitRegion(),savedGarment=region==='body'?(A.settings?.garment||''):(A.settings?.headGarment||'');
   const wantedGarment=(A.settings?.region===region?E.garment.value:'')||savedGarment; // Remember the previously selected item separately for clothing and headwear.
   E.garment.innerHTML='';
+  const appearancePaths=new Set(); // A single shared JSON may have male/female index aliases; export it only once per batch.
   for(const garment of R.garments){
     if(!(region==='body'?BODY_SLOTS:HEAD_SLOTS).has(garment.slot)||!sourceHasGarmentArt(garment,E.sourceSpecies.value,E.sourceGender.value))continue;
+    if(garment.appearanceFit){
+      if(appearancePaths.has(garment.configPath))continue;
+      appearancePaths.add(garment.configPath);
+    }
     const o=document.createElement('option');o.value=garment.id;o.textContent=`${garment.label} [${garment.slot}]`;E.garment.appendChild(o);
   }
   if([...E.garment.options].some(o=>o.value===wantedGarment))E.garment.value=wantedGarment;
@@ -235,10 +250,13 @@ function garmentRecord(){return R.garments.find(g=>g.id===E.garment.value)||null
 function headwearLayerRecords(garment,species,gender){
   const cfg=garment?.cfg,variant=cfg?.speciesVariants?.[`${species}_${gender}`];
   const parts=variant?.parts||(cfg?.onlyExactSpeciesVariant?null:cfg?.parts);
-  const layers=parts?.head?.layers||{};
+  const head=parts?.head;
+  const direct=!head?.layers&&!!head?.image?.url; // Legacy facial cosmetics use parts.head.image, not parts.head.layers.
+  const layers=head?.layers||(direct?{front:head}:{});
   return Object.entries(layers).filter(([,layer])=>layer?.image?.url&&
     !['exposed','exposedSkin'].includes(String(layer.layerRole||''))).map(([name,layer])=>({
-      name,layer,path:layer.image.url,isBack:/^(back|rear|behind)/i.test(name),
+      name,layer,path:layer.image.url,configPath:direct?['parts','head']:['parts','head','layers',name],
+      isBack:garment.appearanceFit?name==='back':/^(back|rear|behind)/i.test(name),
       behindPath:layer.behindImage?.url||null // A hat can use different back-view art without moving its front piece behind the skull.
     })); // A hood's rear cloth is not interchangeable with front cloth or exposed-species ear pixels.
 }
@@ -310,8 +328,8 @@ async function buildVariantGarmentCanvas(id,species,gender,width,height){
           drawPortraitRaster(ctx,image,width,height,frame); // All authored headwear layers retain their source-pixel alignment.
           const layerCanvas=Object.assign(document.createElement('canvas'),{width,height});
           drawPortraitRaster(layerCanvas.getContext('2d',{alpha:true}),image,width,height,frame);
-          const layerPath=['parts','head','layers',record.name]; // Matches the same config leaf used by the behind-patch author.
-          exportedLayers.push({name:`head.layers.${record.name}`,path:layerPath,url:record.path,role:record.layer.layerRole||'',view:record.isBack?'under':'front',canvas:layerCanvas});
+          const layerPath=record.configPath; // Preserve direct and layered appearance JSON topology.
+          exportedLayers.push({name:layerPath.slice(1).join('.'),path:layerPath,url:record.path,role:record.layer.layerRole||'',view:record.isBack?'under':'front',canvas:layerCanvas});
           if(record.isBack)hasBack=true;
           else{
             hasFront=true;
@@ -322,7 +340,7 @@ async function buildVariantGarmentCanvas(id,species,gender,width,height){
                 rearImage=await loadImage(assetUrl(record.behindPath));
                 const rearCanvas=Object.assign(document.createElement('canvas'),{width,height}); // Independent rear-view override, never substituted for the front layer.
                 drawPortraitRaster(rearCanvas.getContext('2d',{alpha:true}),rearImage,width,height,rearFrame);
-                exportedLayers.push({name:`head.layers.${record.name}.behindImage`,path:[...layerPath,'behindImage'],url:record.behindPath,role:record.layer.layerRole||'',view:'behind',canvas:rearCanvas});
+                exportedLayers.push({name:layerPath.slice(1).join('.')+'.behindImage',path:[...layerPath,'behindImage'],url:record.behindPath,role:record.layer.layerRole||'',view:'behind',canvas:rearCanvas});
               }catch(error){rearFrame=record.layer.image?.frame||null;log(`Missing rear ${garment.label} layer ${record.behindPath}; falling back to front art: ${error.message}`)}
             }
             rearDraws.push({image:rearImage,frame:rearFrame,trim:String(record.layer.layerRole||'')==='trim'});
@@ -344,6 +362,7 @@ async function buildVariantGarmentCanvas(id,species,gender,width,height){
       x.drawImage(back,0,0);x.drawImage(front,0,0);
       canvas._front=hasFront?front:null;canvas._back=hasBack?back:null;
       canvas._behindView=hasBehindOverride?behindView:null; // Dedicated rear view is distinct from cloth behind the skull.
+      canvas._appearanceFit=!!garment.appearanceFit; // Single-image appearance fits still require a config-bearing archive.
       canvas._layers=exportedLayers; // Independent fitted outputs use identical cage transforms but preserve the original config layer topology.
       canvas._paths=exportedLayers.map(layer=>layer.url);
       return canvas;
