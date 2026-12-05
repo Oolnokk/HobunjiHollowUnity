@@ -118,5 +118,42 @@
     return material;
   }
 
-  window.GrassBillboardNodeMaterials = { enabled, uniforms, billboard, glow };
+  // game.js's reagent plants: the grass sway with a flat re-tint, no fog, no LOD
+  // (getReagentPlantMaterial's GLSL).
+  function reagentPlant(THREE, { texture: map, color }) {
+    const { Fn, If, Discard, uv, uniform, texture, vec3, vec4, dot } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { side: THREE.DoubleSide, depthWrite: true, alphaTest: 0.5, fog: false, lights: false });
+    const u = material.uniforms = { uGrassTex: texture(map), uTime: uniform(0), uStrength: uniform(0.04), uColor: uniform(new THREE.Color(color)) };
+    setupVertex(THREE, material, u, false);
+    material.fragmentNode = Fn(() => {
+      const texel = u.uGrassTex.sample(uv()).toVar();
+      If(texel.a.lessThan(0.5), () => { Discard(); });
+      const lum = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+      return vec4(u.uColor.mul(lum.mul(0.8).add(0.7)), 1);
+    })();
+    return material;
+  }
+
+  // vegetation-crop-rendering.js's shrub/weed slab (windVert/windFrag): the top
+  // half sways in world space; a fixed view-space light shades it.
+  function windSlab(THREE, { color, phase, height }) {
+    const { Fn, uniform, vec3, vec4, positionLocal, modelWorldMatrixInverse, normalView, normalize, dot, max, sin, cos } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { side: THREE.DoubleSide, fog: false, lights: false });
+    const u = material.uniforms = { uTime: uniform(0), uPhase: uniform(phase), uStrength: uniform(0.04), uColor: uniform(new THREE.Color(color)) };
+    material.positionNode = Fn(() => {
+      const topFactor = max(0, positionLocal.y.div(height));
+      const sway = sin(u.uTime.mul(1.8).add(u.uPhase)).mul(u.uStrength).mul(topFactor);
+      const sway2 = cos(u.uTime.mul(1.2).add(u.uPhase.mul(1.3))).mul(u.uStrength).mul(0.5).mul(topFactor);
+      return positionLocal.add(modelWorldMatrixInverse.mul(vec4(sway, 0, sway2, 0)).xyz);
+    })();
+    material.fragmentNode = Fn(() => {
+      const diff = max(dot(normalize(normalView), normalize(vec3(0.4, 1, 0.3))), 0).mul(0.6).add(0.4);
+      return vec4(u.uColor.mul(diff), 1);
+    })();
+    return material;
+  }
+
+  window.GrassBillboardNodeMaterials = { enabled, uniforms, billboard, glow, reagentPlant, windSlab };
 })();

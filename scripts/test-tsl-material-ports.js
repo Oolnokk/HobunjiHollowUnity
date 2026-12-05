@@ -23,6 +23,8 @@ function makeContext(nodeMaterials) {
   load(context, 'docs/js/sky-dome-node-materials.js');
   load(context, 'docs/js/grass-billboard-node-materials.js');
   load(context, 'docs/js/merged-water-renderer.js');
+  load(context, 'docs/js/node-material-ports.js');
+  load(context, 'docs/js/outline-node-materials.js');
   return context;
 }
 
@@ -34,17 +36,27 @@ function makeContext(nodeMaterials) {
   assert.equal(OutlineCompositeMaterial.create(THREE).isShaderMaterial, true, 'WebGL keeps the GLSL composite');
   assert.equal(OutlineCompositeMaterial.createCopy(THREE).isShaderMaterial, true, 'WebGL keeps the GLSL copy');
   assert.equal(SkyDomeNodeMaterials.enabled(THREE), false);
+  const { HobunjiNodePorts, OutlineNodeMaterials } = makeContext(false);
+  const plain = new THREE.MeshBasicMaterial();
+  HobunjiNodePorts.mapAlphaOnly(plain);
+  assert.equal(plain.hobunjiNodePort, undefined, 'WebGL: ports leave built-in materials alone');
+  assert.equal(OutlineNodeMaterials.enabled(THREE), false);
 }
 
 // ── WebGPURenderer choice: node materials with the same uniforms ──
-const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials, GrassBillboardNodeMaterials, MergedWaterRenderer } = makeContext(true);
+const context = makeContext(true);
+const { THREE, OutlineCompositeMaterial, SkyDomeNodeMaterials, GrassBillboardNodeMaterials, MergedWaterRenderer } = context;
 assert.ok(THREE.TSL && THREE.WebGPURenderer, 'WebGPU bundle carries TSL');
 
 const glsl = OutlineCompositeMaterial.createGlsl(THREE);
 const node = OutlineCompositeMaterial.create(THREE);
 assert.equal(node.isNodeMaterial, true, 'composite is a node material under WebGPURenderer');
 assert.ok(node.fragmentNode && node.vertexNode, 'composite has its TSL graph');
-assert.deepEqual(Object.keys(node.uniforms).sort(), Object.keys(glsl.uniforms).sort(), 'composite uniforms match the GLSL names');
+const PAINT = ['uHobunjiPaintMode', 'tHobunjiPaint', 'uHobunjiPaintTexel']; // painterly-postprocess.js patches these into the GLSL; the TSL composite has them built in.
+assert.deepEqual(Object.keys(node.uniforms).sort(), [...Object.keys(glsl.uniforms), ...PAINT].sort(), 'composite uniforms match the GLSL names');
+assert.equal(node.userData.hobunjiPainterlyNode, true, 'painterly-postprocess.js recognises the TSL composite');
+node.uniforms.uHobunjiPaintMode.value = 2;
+node.uniforms.uHobunjiPaintTexel.value.set(1 / 640, 1 / 360);
 assert.equal(node.depthTest, false);
 assert.equal(node.depthWrite, false);
 // Writes the render pipeline makes every frame.
@@ -138,5 +150,57 @@ water.uniforms.uTime.value = 3;
 const waterTexture = new THREE.Texture();
 water.uniforms.uWaterTexture.value = waterTexture; // The texture loader swaps the fallback pixel for the PNG.
 assert.equal(water.uniforms.uWaterTexture.value, waterTexture);
+
+// Reagent plants and wind slabs (game.js, vegetation-crop-rendering.js).
+const reagent = GrassBillboardNodeMaterials.reagentPlant(THREE, { texture: atlas, color: 0xaa33cc });
+assert.ok(reagent.isNodeMaterial && reagent.positionNode && reagent.fragmentNode);
+for (const name of ['uGrassTex', 'uTime', 'uStrength', 'uColor']) assert.ok(reagent.uniforms[name], `reagent uniform ${name}`);
+assert.equal(reagent.uniforms.uGrassTex.value, atlas, 'perception-mask-renderer reads uGrassTex.value');
+const slab = GrassBillboardNodeMaterials.windSlab(THREE, { color: 0x247c3c, phase: 1.5, height: 0.18 });
+for (const name of ['uTime', 'uPhase', 'uStrength', 'uColor']) assert.ok(slab.uniforms[name], `slab uniform ${name}`);
+
+// Onbeforecompile ports (js/node-material-ports.js).
+const ports = context.HobunjiNodePorts;
+assert.equal(ports.enabled(), true);
+const glyph = new THREE.MeshBasicMaterial({ map: atlas });
+const baseKey = glyph.customProgramCacheKey();
+ports.mapAlphaOnly(glyph, 'decal-ink', 0);
+assert.equal(glyph.hobunjiNodePort, true, 'ported materials are marked for the bundle');
+assert.ok(Object.prototype.hasOwnProperty.call(glyph, 'setupDiffuseColor'));
+assert.notEqual(glyph.customProgramCacheKey(), baseKey, 'a port joins the shader cache key');
+const backdrop = new THREE.MeshBasicMaterial();
+ports.clipPosition(backdrop, 'k', (builder, clip) => clip);
+ports.fogDistance(backdrop, 'f', (builder, d) => d);
+assert.ok(backdrop.setupVertex && backdrop.setupFog);
+const ghost = new THREE.MeshBasicMaterial();
+ports.copy(glyph, ghost);
+assert.equal(ghost.setupDiffuseColor, glyph.setupDiffuseColor, 'copied variants carry the port');
+const data = new WeakMap([[glyph, 7]]);
+assert.equal(ports.lookup(data, ghost), 7, 'lookup resolves a copy to its source');
+assert.equal(ports.ndcDepth({ renderer: { coordinateSystem: THREE.WebGPUCoordinateSystem } }, -1), 0);
+assert.equal(ports.ndcDepth({ renderer: { coordinateSystem: THREE.WebGLCoordinateSystem } }, -1), -1);
+const quad = ports.screenQuadMaterial('tLighting', atlas, { transparent: true });
+assert.equal(quad.uniforms.tLighting.value, atlas);
+
+// Outline overrides: names the outline hooks duck-type on.
+const outline = context.OutlineNodeMaterials;
+const shellMat = outline.shell(THREE);
+assert.equal(shellMat.side, THREE.BackSide);
+assert.equal(shellMat.depthFunc, THREE.LessDepth);
+assert.equal(shellMat.fog, true, 'the shell takes scene fog');
+assert.ok(shellMat.uniforms.uThickness && shellMat.vertexNode);
+shellMat.uniforms.uThickness.value = 0.004;
+const targetMat = outline.target(THREE, 0x14f22e);
+assert.ok(targetMat.uniforms.uColor && targetMat.uniforms.uThickness && targetMat.uniforms.uTargetUsesAlphaMap);
+assert.equal(targetMat.userData.hobunjiTargetAlphaAware, true);
+targetMat.uniforms.uColor.value.set('#f21f14');
+const idMat = outline.materialId(THREE);
+idMat.uniforms.uIdColor.value.copy(new THREE.Color(0.25, 0.5, 0.75));
+assert.equal(idMat.uniforms.uIdColor.value.g, 0.5, 'stampSeamIdColor copies into the shared colour');
+const fill = outline.targetFill(THREE);
+assert.equal(fill.blending, THREE.AdditiveBlending);
+assert.equal(fill.userData.hobunjiTargetAlphaFill, true);
+const src = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5 });
+assert.equal(outline.sourceMaterial({ renderer: { _currentSourceMaterial: src }, material: targetMat }), src);
 
 console.log('tsl material ports: ok');

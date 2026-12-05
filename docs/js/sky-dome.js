@@ -326,6 +326,8 @@
     // from camera-centered shell geometry so distant scenery stays in front.
     material.userData = Object.assign({}, material.userData, { skyLayerDepthNdc: depth });
     if (material.isNodeMaterial) { nodeSky()?.setLayerDepth(deps.THREE, material, depth); return; }
+    window.HobunjiNodePorts?.clipPosition(material, 'sky-layer-depth:' + depth, (builder, clip) =>
+      deps.THREE.TSL.vec4(clip.xy, clip.w.mul(window.HobunjiNodePorts.ndcDepth(builder, depth)), clip.w)); // Celestial sprites under WebGPURenderer.
     material.onBeforeCompile = shader => {
       shader.uniforms.uSkyLayerDepth = { value: depth };
       shader.vertexShader = 'uniform float uSkyLayerDepth;\n' + shader.vertexShader.replace(

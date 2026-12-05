@@ -1330,12 +1330,35 @@
           diffuseColor.a *= pierceFade * kanthicPierceGain;`); // After authored alpha-test, before output/blending; preserves cutouts and linear opacity.
       };
       material.customProgramCacheKey=()=>`${source.customProgramCacheKey?.()||''}:kanthic-pierce-fade-v3`;
+      installKanthicFadeNodePort(source,material,state);
       entry={source,material,version:source.version};
       state.variants.set(source,entry);
       source.addEventListener?.('dispose',()=>{material.dispose();state.variants.delete(source);});
     }
     syncKanthicFadeMaterial(entry);
     return entry;
+  }
+  // WebGPURenderer twin of the fade above (js/node-material-ports.js). Range and
+  // gain are read per draw: variants of every kind may share one node graph.
+  const kanthicFadeStates=new WeakMap(); // Variant material -> its kind's fade state.
+  let kanthicRangeScratch=null; // Created on first port: test harnesses load this file with a stub THREE.
+  function installKanthicFadeNodePort(source,material,state){
+    const ports=window.HobunjiNodePorts;
+    if(!ports?.enabled())return;
+    ports.copy(source,material); // The source's own ports (engraving alpha, ...) run first, as its GLSL does.
+    kanthicFadeStates.set(material,state);
+    kanthicRangeScratch||=new window.THREE.Vector2();
+    ports.extend(material,'setupDiffuseColor','kanthic-pierce-fade-v3',function kanthicFadeNode(builder,base){
+      const result=base();
+      const {uniform,clamp,length,positionView,diffuseColor,If,Discard}=window.THREE.TSL;
+      const origin=uniform(kanthicFadeViewOrigin);
+      const range=ports.fromDrawn(new window.THREE.Vector2(),({material:drawn})=>{const r=kanthicFadeStates.get(drawn)?.range.value;return r?kanthicRangeScratch.set(r.x,r.y):null;});
+      const gain=ports.fromDrawn(1,({material:drawn})=>kanthicFadeStates.get(drawn)?.gain.value);
+      const fade=clamp(range.x.sub(length(positionView.sub(origin))).mul(range.y),0,1).toVar();
+      If(fade.lessThanEqual(0),()=>{Discard();});
+      diffuseColor.a.mulAssign(fade.mul(gain));
+      return result;
+    });
   }
   const kanthicPendingAtlases=new WeakSet(); // Async engraving atlas promises invalidate discovery once, without a per-frame scene traversal.
   let kanthicFrustum=null,kanthicFrustumMatrix=null,kanthicLightingPrepared=false; // Scratch camera cull and pre-world lighting readiness.
@@ -1769,7 +1792,7 @@
         kanthicTexture.generateMipmaps=false;kanthicUploadAt=-Infinity;
         if(!kanthicQuadScene){
           kanthicQuadScene=new THREE.Scene();kanthicQuadScene.name='kanthic_lighting_quad';kanthicQuadScene.userData||={};kanthicQuadScene.userData.hobunjiOutlineSequenceNeutral=true;kanthicQuadCamera=new THREE.Camera();kanthicQuadCamera.layers.set(KANTHIC_GLYPH_LAYER);
-          const material=new THREE.ShaderMaterial({
+          const material=window.HobunjiNodePorts?.enabled()?window.HobunjiNodePorts.screenQuadMaterial('tLighting',kanthicTexture,{transparent:true,depthTest:false,depthWrite:false,toneMapped:false}):new THREE.ShaderMaterial({ // WebGPURenderer: TSL twin.
             uniforms:{tLighting:{value:kanthicTexture}},
             vertexShader:'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}',
             fragmentShader:'uniform sampler2D tLighting; varying vec2 vUv; void main(){gl_FragColor=texture2D(tLighting,vUv);}',

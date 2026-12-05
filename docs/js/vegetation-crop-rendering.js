@@ -61,6 +61,8 @@
   const windUniforms = { uTime: { value: 0 }, uPhase: { value: 0 }, uStrength: { value: 0.04 }, uColor: { value: new THREE.Color(0x247c3c) } };
 
   function makeVegMaterial(color, phase) {
+    const nodeGrass = window.GrassBillboardNodeMaterials; // WebGPURenderer: TSL twin.
+    if (nodeGrass?.enabled(THREE)) return nodeGrass.windSlab(THREE, { color, phase, height: VEG_H });
     return new THREE.ShaderMaterial({
       uniforms: {
         uTime:     { value: 0 },

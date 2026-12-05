@@ -1054,6 +1054,15 @@ function installSpritePngInkCoverage(material, cutoff) {
   material.customProgramCacheKey = function spriteInkKey() {
     return 'hobunji-sprite-ink-' + coverage + '|' + (previousKey?.call(this) || '');
   };
+  // WebGPURenderer: the same rule after the node material's alpha test (js/node-material-ports.js).
+  window.HobunjiNodePorts?.extend(material, 'setupDiffuseColor', 'sprite-ink:' + coverage, function spriteInkNode(builder, base) {
+    const result = base();
+    if (!this.map || this.alphaMap) return result; // USE_MAP && !USE_ALPHAMAP
+    const { If, max, diffuseColor, materialOpacity } = window.THREE.TSL;
+    If(materialOpacity.greaterThanEqual(0.999).and(diffuseColor.a.greaterThanEqual(cutoff))
+      .and(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).lessThanEqual(0.025)), () => { diffuseColor.a.assign(1); });
+    return result;
+  });
   const baseClone = material.clone; // Three.js Material.copy drops shader callbacks.
   if (typeof baseClone === 'function') {
     material.clone = function spriteInkClone() {

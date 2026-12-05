@@ -127,6 +127,7 @@
     const material = source.clone();
     material.onBeforeCompile = source.onBeforeCompile; // Preserve garment overlay masks and depth-bias uniforms when the army turns spectral.
     material.customProgramCacheKey = source.customProgramCacheKey;
+    window.HobunjiNodePorts?.copy(source, material); // WebGPURenderer: carry the TSL twins of those patches too.
     const color = normalizedColor(options.color);
     const ghostTexture = source.map ? recoloredTexture(source.map, options.color) : null;
     const sourceColor = source.color; // Procedural hands, feet, metal and garment tints can carry detail outside the image.

@@ -141,7 +141,7 @@
   }
 
   function looksLikeGrassBillboardMaterial(material) {
-    if (!material?.isShaderMaterial) return false;
+    if (!material?.isShaderMaterial && !material?.isNodeMaterial) return false; // Node: js/grass-billboard-node-materials.js.
     const uniforms = material.uniforms;
     const tex = uniforms?.uGrassTex?.value;
     if (!tex || !uniforms?.uTint?.value?.isColor || !uniforms?.uDensity) return false;

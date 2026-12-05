@@ -202,8 +202,10 @@
   // object and names (game code writes `.uniforms.X.value`), same math. Keep
   // the two in step. Differences: WebGPU stores depth as NDC z in [0, 1]
   // (WebGL: [-1, 1] mapped to [0, 1]), handled in linearDepth() and the
-  // clip-to-world reconstruction; the painterly patch (GLSL text) does not
-  // apply, so the painterly finish is skipped on WebGPU for now.
+  // clip-to-world reconstruction. The painterly finish, a text patch on the
+  // GLSL (js/painterly-postprocess.js), is built in here instead: the same
+  // uHobunjiPaintMode / tHobunjiPaint / uHobunjiPaintTexel uniforms, and
+  // userData.hobunjiPainterlyNode tells painterly-postprocess.js so.
   function createNode(THREE) {
     const {
       Fn, If, uniform, texture, uv, positionGeometry, vec2, vec3, vec4, float, select,
@@ -234,8 +236,10 @@
       uDepthFogMode: uniform(0), uDepthFogColor: uniform(new THREE.Color(0)),
       uDepthFogNear: uniform(0), uDepthFogFar: uniform(1), uDepthFogDensity: uniform(0),
       uSeamColorDistThresh: uniform(0.1), uSeamOcclusionTolerance: uniform(0.05),
+      uHobunjiPaintMode: uniform(0), tHobunjiPaint: textureUniform(false), uHobunjiPaintTexel: uniform(new THREE.Vector2(1, 1)),
     };
     material.uniforms = u;
+    material.userData = { hobunjiPainterlyNode: true };
 
     material.vertexNode = vec4(positionGeometry.xy, 0, 1);
     material.fragmentNode = Fn(builder => {
@@ -278,7 +282,9 @@
           .add(inkWave(dot(world, vec3(-4.7, 3.1, 1.9)).add(0.37)).mul(0.35));
       };
 
-      const color = vec3(u.tColor.node.sample(texUv).rgb).toVar();
+      const color = vec3(0).toVar();
+      const painted = u.uHobunjiPaintMode.greaterThanEqual(0.5);
+      If(painted, () => { color.assign(paintFinish(THREE, u, texUv)); }).Else(() => { color.assign(u.tColor.node.sample(texUv).rgb); });
       If(u.uDepthOutlinesOn.greaterThan(0.5), () => {
         const centerMask = depthAt(u.tShellMaskDepth, texUv);
         If(centerMask.lessThan(1), () => {
@@ -324,8 +330,9 @@
             max(seamTo(vec2(0, u.uTexel.y)), seamTo(vec2(0, u.uTexel.y.negate()))));
           const idDepth = linearDepth(depthAt(u.tEdgeIdDepth, texUv));
           const sceneDepth = linearDepth(depthAt(u.tSceneDepth, texUv));
-          const edge = idEdge.mul(step(idDepth, sceneDepth.add(u.uSeamOcclusionTolerance))).mul(u.uSeamOutlinesOn);
-          color.assign(mix(color, vec3(0), edge));
+          const edge = idEdge.mul(step(idDepth, sceneDepth.add(u.uSeamOcclusionTolerance))).mul(u.uSeamOutlinesOn).toVar();
+          // hobunjiPainterlyCompositeEdge: painted frames stain the seam instead of inking it black.
+          color.assign(select(painted, mix(color, color.mul(0.24), edge.mul(0.58)), mix(color, vec3(0), edge)));
         });
       });
       return vec4(color, 1);
@@ -355,6 +362,34 @@
     material.vertexNode = vec4(positionGeometry.xy, 0, 1);
     material.fragmentNode = source.sample(vec2(uv().x, uv().y.oneMinus())); // Texture-space V: see createNode().
     return material;
+  }
+
+  // painterly-postprocess.js's hobunjiFinishReferenceStack: sharpen, edge
+  // darken and saturation revive over the tone pass. Offsets are in texture
+  // space (V flipped); every tap pattern here is symmetric, so the math holds.
+  function paintFinish(THREE, u, coord) {
+    const { vec2, vec3, dot, max, min, clamp, length, select, float } = THREE.TSL;
+    const t = u.uHobunjiPaintTexel;
+    const h = max(t.mul(0.5), vec2(0.000001));
+    const read = offset => u.tHobunjiPaint.node.sample(clamp(coord.add(offset), h, vec2(1).sub(h))).rgb.toVar();
+    const luma = c => dot(c, vec3(0.2126, 0.7152, 0.0722));
+    const c = read(vec2(0));
+    const tl = read(vec2(t.x.negate(), t.y)), tc = read(vec2(0, t.y)), tr = read(vec2(t.x, t.y));
+    const ml = read(vec2(t.x.negate(), 0)), mr = read(vec2(t.x, 0));
+    const bl = read(vec2(t.x.negate(), t.y.negate())), bc = read(vec2(0, t.y.negate())), br = read(vec2(t.x, t.y.negate()));
+    const [lTL, lTC, lTR, lML, lC, lMR, lBL, lBC, lBR] = [tl, tc, tr, ml, c, mr, bl, bc, br].map(v => luma(v).toVar());
+    const gx = lTR.sub(lTL).sub(lML.mul(2)).add(lMR.mul(2)).sub(lBL).add(lBR);
+    const gy = lBL.add(lBC.mul(2)).add(lBR).sub(lTL).sub(lTC.mul(2)).sub(lTR);
+    const edge = min(1, length(vec2(gx, gy)).div(1.647058824));
+    const edgeMul = float(1).sub(edge.mul(0.76));
+    const blur3 = tl.add(tc).add(tr).add(ml).add(c).add(mr).add(bl).add(bc).add(br).div(9).toVar();
+    const detail = lC.sub(luma(blur3));
+    const color = c.mul(edgeMul).add(vec3(detail)).add(c.sub(blur3)).toVar();
+    const maxc = max(color.r, max(color.g, color.b)), minc = min(color.r, min(color.g, color.b));
+    const sat = select(maxc.lessThanEqual(0.000001), float(0), maxc.sub(minc).div(maxc));
+    const grey = vec3(dot(color, vec3(0.299, 0.587, 0.114))).toVar();
+    const revive = float(1).sub(sat).mul(0.8 * 0.9);
+    return clamp(grey.add(color.sub(grey).mul(revive.add(1))), 0, 1);
   }
 
   function usesNodeMaterials(THREE) {

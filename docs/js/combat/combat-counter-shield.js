@@ -177,7 +177,31 @@
     return null;
   }
 
+  // WebGPURenderer: the silhouette shader below in TSL, same uniform names.
+  function makeNodeSilhouetteMaterial(texture, opacity) {
+    const { Fn, If, Discard, uniform, texture: textureNode, uv, vec4, pow, sin, mix } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, lights: false });
+    const map = textureNode(texture);
+    const u = material.uniforms = {
+      map: { get value() { return map.value; }, set value(v) { if (v) map.value = v; } }, // Disposal writes null; keep the last real texture bound.
+      glowColor: uniform(new THREE.Color(FIELD_COLOR)), glowOpacity: uniform(opacity),
+      flowTime: uniform(0), flowStrength: uniform(0), flowSpeed: uniform(0),
+    };
+    material.fragmentNode = Fn(() => {
+      const vUv = uv();
+      const a = map.sample(vUv).a.toVar();
+      If(a.lessThan(0.01), () => { Discard(); });
+      const tongue = pow(sin(vUv.y.mul(15).sub(u.flowTime.mul(u.flowSpeed))).mul(0.5).add(0.5), 3);
+      const tipLift = mix(0.78, 1.16, vUv.y);
+      const flow = mix(1, tongue.mul(0.72).add(0.62).mul(tipLift), u.flowStrength).toVar();
+      return vec4(u.glowColor.mul(flow), a.mul(u.glowOpacity).mul(flow));
+    })();
+    return material;
+  }
+
   function makeSilhouetteMaterial(texture, opacity) {
+    if (texture && window.HobunjiNodePorts?.enabled()) return makeNodeSilhouetteMaterial(texture, opacity);
     if (texture) {
       return new THREE.ShaderMaterial({
         uniforms: {

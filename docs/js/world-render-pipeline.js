@@ -149,6 +149,7 @@
   // editors (tools/enemy-loadout-editor) can build the exact live material
   // without initialising the pipeline.
   function createShellOutlineMaterial(THREE) {
+    if (window.OutlineNodeMaterials?.enabled(THREE)) return window.OutlineNodeMaterials.shell(THREE); // WebGPURenderer: TSL twin.
     // ── Inverted shell outline ────────────────────────────────────
     // Second render pass: back faces only, vertices extruded along
     // normals → solid black border on every mesh edge. No render
@@ -295,6 +296,12 @@
       uniform vec3 uColor;
       void main() { gl_FragColor = vec4(uColor, 1.0); }
     `;
+    if (window.OutlineNodeMaterials?.enabled(THREE)) { // WebGPURenderer: TSL twins (js/outline-node-materials.js).
+      targetOutlineGreenMat = window.OutlineNodeMaterials.target(THREE, 0x14f22e);
+      targetOutlineRedMat = window.OutlineNodeMaterials.target(THREE, 0xf21f14);
+      _furnitureIdMat = window.OutlineNodeMaterials.materialId(THREE);
+      return;
+    }
     targetOutlineGreenMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       uniforms: { uThickness: { value: 0.009 }, uColor: { value: new THREE.Color(0x14f22e) } },

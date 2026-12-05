@@ -69,7 +69,8 @@
     if (mesh.material.transparent) return 'transparent';
     if (mesh.material.visible === false || mesh.material.opacity !== 1) return 'material-visibility';
     if (mesh.frustumCulled === false) return 'uncullable'; // Do not newly cull an explicitly uncullable source.
-    if (mesh.material.isShaderMaterial || mesh.material.isRawShaderMaterial
+    if (mesh.material.isShaderMaterial || mesh.material.isRawShaderMaterial || mesh.material.hobunjiNodePort // WebGPURenderer TSL twins too.
+      || (mesh.material.isNodeMaterial && (mesh.material.positionNode || mesh.material.vertexNode || mesh.material.fragmentNode))
       || mesh.material.onBeforeCompile !== window.THREE?.Material?.prototype?.onBeforeCompile
       || mesh.material.customProgramCacheKey !== window.THREE?.Material?.prototype?.customProgramCacheKey) return 'shader-hook';
     if (mesh.children?.length) return 'children'; // Hiding a source must never hide independently drawn descendants.

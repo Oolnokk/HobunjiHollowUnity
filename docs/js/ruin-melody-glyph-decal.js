@@ -85,6 +85,7 @@
         #endif
       `); // Same alpha-only shader used by Witch-bomb engraving glow: BLACK Scratchbone ink must not multiply emitted light to zero.
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin; chains after any canonical sprite-material port.
     material.userData ||= {};
     material.userData.scratchboneAlphaGlow=true; // Mobile diagnostic/debug test can identify actual alpha-only glowing materials.
     return material;

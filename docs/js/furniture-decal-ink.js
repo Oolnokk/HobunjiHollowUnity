@@ -27,6 +27,7 @@
         #endif
       `);
     };
+    window.HobunjiNodePorts?.mapAlphaOnly(material, 'decal-ink', 0); // WebGPURenderer twin.
   }
 
   function haloFromAlpha(material, spread, expansion) {
@@ -55,6 +56,20 @@
         #endif
       `);
     };
+    // WebGPURenderer twin (js/node-material-ports.js): the same nine taps.
+    window.HobunjiNodePorts?.extend(material, 'setupDiffuseColor', `decal-halo:${spread.toFixed(5)}:${expansion.toFixed(5)}`, function haloNode(builder, base) {
+      const ports = window.HobunjiNodePorts, { vec2, vec4, float, select, any, lessThan, greaterThan, materialReference } = window.THREE.TSL;
+      const color = materialReference('color', 'color');
+      if (!this.map) { this.colorNode = vec4(color, 0); return base(); }
+      const map = ports.drawnMap();
+      const sourceUv = ports.drawnMapUv().sub(0.5).mul(expansion).add(0.5).toVar();
+      const d = spread, g = spread * Math.SQRT1_2;
+      const inkAlpha = uv => select(any(lessThan(uv, vec2(0))).or(any(greaterThan(uv, vec2(1)))), float(0), map.sample(uv).a);
+      let mask = inkAlpha(sourceUv).mul(0.10);
+      for (const [x, y] of [[d, 0], [-d, 0], [0, d], [0, -d], [g, g], [-g, -g], [g, -g], [-g, g]]) mask = mask.add(inkAlpha(sourceUv.add(vec2(x, y))).mul(0.1125));
+      this.colorNode = vec4(color, mask);
+      return base();
+    });
   }
 
   // Applies to an ordinary THREE.Mesh with a PlaneGeometry and MeshBasicMaterial.

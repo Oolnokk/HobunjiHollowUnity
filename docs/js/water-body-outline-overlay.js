@@ -912,7 +912,32 @@
     return text.replace(needle, replacement);
   }
 
+  // WebGPURenderer: the same overlay blend as a surface-colour step on the TSL
+  // water/waterfall materials (merged-water-renderer.js, zone-terrain-features.js).
+  function patchNodeWaterMaterial(material, flag) {
+    if (material.userData?.[flag]) return material;
+    const ports = window.HobunjiNodePorts;
+    if (!ports?.enabled()) return material;
+    const { attribute, clamp, vec2, vec3, mix } = THREE.TSL;
+    (material.hobunjiSurfaceColorHooks ||= []).push(surfaceColor => {
+      const overlay = ports.textureFromDrawn(({ material: drawn }) => drawn.uniforms?.uWaterBodyOverlayTexture?.value);
+      const sample = overlay.sample(clamp(attribute('aWaterBodyOverlayUv', 'vec2'), vec2(0), vec2(1)));
+      const alpha = clamp(sample.a.mul(attribute('aWaterBodyOverlayFlag', 'float')), 0, 1);
+      return mix(surfaceColor, vec3(0), alpha);
+    });
+    bindSharedOutlineTexture(material, 'uWaterBodyOverlayTexture');
+    material.userData = Object.assign({}, material.userData || {}, {
+      [flag]: true,
+      waterBodyOverlayTextureUrl: OVERLAY_TEXTURE_URL,
+      waterBodyOverlayDoesNotReplaceBaseTexture: true,
+    });
+    material.needsUpdate = true;
+    state.materialPatches++;
+    return material;
+  }
+
   function patchWaterMaterial(material) {
+    if (material?.isNodeMaterial) return patchNodeWaterMaterial(material, 'waterBodyOverlayPatched');
     if (!material?.isShaderMaterial || material.userData?.waterBodyOverlayPatched) return material;
     try {
       material.vertexShader = replaceRequired(
@@ -969,6 +994,7 @@
   }
 
   function patchWaterfallMaterial(material) {
+    if (material?.isNodeMaterial) return patchNodeWaterMaterial(material, 'waterBodyOverlayWaterfallPatched');
     if (!material?.isShaderMaterial || material.userData?.waterBodyOverlayWaterfallPatched) return material;
     try {
       material.vertexShader = replaceRequired(

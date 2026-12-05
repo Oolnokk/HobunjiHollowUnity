@@ -209,7 +209,7 @@
   function materialLooksLikeGrassBillboard(material) {
     const materials = Array.isArray(material) ? material : [material];
     return materials.some(entry => !!(
-      entry?.isShaderMaterial
+      (entry?.isShaderMaterial || entry?.isNodeMaterial)
       && entry.uniforms?.uGrassTex
       && entry.uniforms?.uDensity
       && entry.uniforms?.uStrength
@@ -3969,7 +3969,7 @@
   function isShellOutlinePass(scene, camera) {
     const material = scene?.overrideMaterial;
     return Number(camera?.layers?.mask ?? 0) >>> 0 === SHELL_MASK
-      && material?.isShaderMaterial
+      && (material?.isShaderMaterial || material?.isNodeMaterial)
       && material.side === THREE.BackSide
       && !!material.uniforms?.uThickness;
   }

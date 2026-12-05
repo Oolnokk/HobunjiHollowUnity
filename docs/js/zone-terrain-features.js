@@ -497,15 +497,17 @@
     const fallbackPixel = new Uint8Array([172, 190, 184, 255]); // Supplies a valid sampler while the shared river PNG is still loading.
     const fallbackTexture = new THREE.DataTexture(fallbackPixel, 1, 1, THREE.RGBAFormat); // Prevents a black/unbound waterfall sheet during asynchronous texture loading.
     fallbackTexture.needsUpdate = true;
+    const nodeWaterfall = !!(THREE.TSL && window.HobunjiRenderer?.nodeMaterials); // WebGPURenderer: TSL twin below.
+    const U = nodeWaterfall ? (key, value) => key === 'uWaterTexture' ? THREE.TSL.texture(value) : THREE.TSL.uniform(value) : (key, value) => ({ value });
     const uniforms = { // Shared by every persistent waterfall mesh so animation/material state never scales with chunk count.
-      uTime: { value: 0 },
-      uWaterTexture: { value: fallbackTexture },
-      uDeepColor: { value: new THREE.Color(0x14658e) },
-      uShallowColor: { value: new THREE.Color(0x75d5df) },
-      uOpacity: { value: 0.82 },
-      uScrollSpeed: { value: WATERFALL_SCROLL_UV_PER_SECOND },
+      uTime: U('uTime', 0),
+      uWaterTexture: U('uWaterTexture', fallbackTexture),
+      uDeepColor: U('uDeepColor', new THREE.Color(0x14658e)),
+      uShallowColor: U('uShallowColor', new THREE.Color(0x75d5df)),
+      uOpacity: U('uOpacity', 0.82),
+      uScrollSpeed: U('uScrollSpeed', WATERFALL_SCROLL_UV_PER_SECOND),
     };
-    sharedWaterfallMaterial = new THREE.ShaderMaterial({
+    sharedWaterfallMaterial = nodeWaterfall ? nodeWaterfallMaterial(uniforms) : new THREE.ShaderMaterial({
       name: 'persistent_textured_waterfall_material',
       uniforms,
       vertexShader: `
@@ -548,6 +550,23 @@
       console.warn(`[waterfall-render] texture load failed (${WATERFALL_TEXTURE_URL})`, error);
     });
     return sharedWaterfallMaterial;
+  }
+
+  // The waterfall fragment shader above, in TSL, for WebGPURenderer.
+  function nodeWaterfallMaterial(u) {
+    const { Fn, uv, vec2, vec3, vec4, fract, dot, mix } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { name: 'persistent_textured_waterfall_material', transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, lights: false });
+    material.uniforms = u;
+    material.fragmentNode = Fn(() => {
+      const textureUv = fract(vec2(uv().x, uv().y.add(u.uTime.mul(u.uScrollSpeed))));
+      const pattern = dot(u.uWaterTexture.sample(textureUv).rgb, vec3(0.299, 0.587, 0.114));
+      const baseColor = mix(u.uShallowColor, u.uDeepColor, 0.72).toVar();
+      const surfaceColor = mix(baseColor.mul(0.72), baseColor.mul(1.22), pattern);
+      // js/water-body-outline-overlay.js adds colour steps here, as its GLSL patch does.
+      return vec4((material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor), u.uOpacity);
+    })();
+    return material;
   }
 
   function disposePersistentWaterfallRecord(record) {

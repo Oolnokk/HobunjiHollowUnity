@@ -117,6 +117,7 @@
         const individual = material.clone();
         individual.onBeforeCompile = material.onBeforeCompile; // Keep pants occlusion/depth shaders when fire creates a corpse-local material.
         individual.customProgramCacheKey = material.customProgramCacheKey;
+        window.HobunjiNodePorts?.copy(material, individual); // WebGPURenderer: carry the TSL twins of those patches too.
         clonedMaterials.push({
           material: individual, color: individual.color.clone(),
           emissive: individual.emissive?.clone?.() || null,

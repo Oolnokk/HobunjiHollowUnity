@@ -339,6 +339,76 @@ vec3 transformed = vec3( position );
 `;
   const ATLAS_UV_VERTEX = `vUv.xy = ( vUv.xy * vec2( ${CELL_W}.0, ${CELL_H}.0 ) + vec2( ${GUTTER}.0 ) ) / vec2( ${ATLAS_W}.0, ${ATLAS_H}.0 );`;
 
+  // WebGPURenderer: TSL twin of the motion/atlas/recolor patch above (js/node-material-ports.js).
+  // Motion runs on the raw vertex, then the instance matrix, as in GLSL. Uniforms
+  // are read per draw from the drawn material's userData.honeyfuzzle.
+  function installHoneyfuzzleNodePort(material) {
+    const ports = window.HobunjiNodePorts;
+    if (!ports?.enabled()) return;
+    const THREE = window.THREE;
+    const U = (name, initial) => ports.fromDrawn(initial, ({ material: drawn }) => drawn.userData?.honeyfuzzle?.[name]?.value);
+    ports.extend(material, 'setupPosition', 'honeyfuzzle_gpu_pedal_v4', function honeyfuzzleMotionNode(builder, base) {
+      const T = THREE.TSL, { attribute, positionGeometry, referenceAttribute, vec2, vec3, vec4, fract, floor, mod, cos, sin, pow, min, abs, mix, select } = T;
+      const uTime = U('uTime', 0), uSpeed = U('uSpeed', 0), uSpread = U('uSpread', 1), uZStep = U('uZStep', DEPTH_STEP), uBreathe = U('uBreathe', 0);
+      const A = attribute('aMotionA', 'vec4'), B = attribute('aMotionB', 'vec4');
+      const hfHash = q => { const a = fract(q.mul(0.1031)); const b = a.mul(a.add(33.33)); return fract(b.mul(b.add(b))); };
+      const hfDart = (seed, index) => {
+        const idx = mod(index, 1024);
+        const angle = hfHash(seed.add(idx.mul(0.731))).mul(6.2831853);
+        const r = uSpread.mul(pow(hfHash(seed.mul(1.7).add(idx.mul(1.313)).add(11.1)), 0.75));
+        return vec2(cos(angle).mul(r), sin(angle).mul(r).mul(0.7));
+      };
+      const t = uTime, progress = t.div(A.x).add(A.y), di = floor(progress), f = progress.sub(di);
+      const travel = min(1, f.div(DART_TRAVEL_FRACTION)), u = travel.oneMinus().mul(travel.oneMinus()).oneMinus();
+      const lead = B.x, dA = hfDart(B.z, di).toVar(), dB = hfDart(B.z, di.add(1)).toVar();
+      const buzz = uSpread.mul(0.035), tight = min(1, uSpeed).mul(0.15).oneMinus();
+      const breathe = sin(t.mul(1.7).add(uBreathe)).mul(0.12).add(1);
+      const p0 = mix(dA, dB, u).mul(breathe).mul(tight);
+      const px = p0.x.add(sin(t.mul(A.z).add(A.w)).mul(buzz)).sub(lead.mul(uSpeed).mul(uSpread).mul(abs(lead).mul(0.7).add(1)));
+      const py = p0.y.add(cos(t.mul(A.z).mul(0.83).add(A.w)).mul(buzz));
+      const d = dB.sub(dA);
+      const flip = select(uSpeed.greaterThan(0.5), 1, select(d.x.lessThan(0), 1, -1)).toVar();
+      const tilt = d.y.div(uSpread.mul(1.4).add(1e-6)).mul(u.mul(u).oneMinus());
+      const roll = flip.negate().mul(tilt).mul(0.9).add(sin(t.mul(9).add(A.w)).mul(0.1)).add(flip.mul(uSpeed).mul(0.2));
+      const cr = cos(roll).mul(B.y), sr = sin(roll).mul(B.y), pos = positionGeometry;
+      const moved = vec3(cr.mul(flip).mul(pos.x).sub(sr.mul(pos.y)).add(px), sr.mul(flip).mul(pos.x).add(cr.mul(pos.y)).add(py), pos.z.mul(B.y).add(B.w.mul(uZStep)));
+      this.positionNode = builder.object?.isInstancedMesh ? referenceAttribute('instanceMatrix', 'mat4').mul(vec4(moved, 1)).xyz : moved;
+      return base();
+    });
+    ports.extend(material, 'setupDiffuseColor', 'honeyfuzzle_gpu_pedal_v4', function honeyfuzzleColorNode(builder, base) {
+      if (this.map) {
+        const T = THREE.TSL, { attribute, uv, vec2, vec3, vec4, cos, fract, abs, dot, max, min, clamp, smoothstep, mix, select, materialReference } = T;
+        const map = ports.textureFromDrawn(({ material: drawn }) => drawn.map);
+        const uvMatrix = ports.fromDrawn(new THREE.Matrix3(), ({ material: drawn }) => { const m = drawn.map; if (m?.matrixAutoUpdate) m.updateMatrix(); return m?.matrix; });
+        const vUv = uvMatrix.mul(vec3(uv(), 1)).xy.mul(vec2(CELL_W, CELL_H)).add(GUTTER).div(vec2(ATLAS_W, ATLAS_H)).toVar();
+        const tap = offset => map.sample(vUv.add(vec2(offset[0], offset[1])));
+        const tint = (pixel, target, use) => {
+          const lum = dot(pixel.rgb, vec3(0.299, 0.587, 0.114)), coat = smoothstep(0.15, 0.35, lum), ratio = lum.div(BODY_LUMINANCE);
+          const tinted = target.mul(min(ratio, 1)).add(vec3(1).sub(target).mul(clamp(ratio.sub(1).mul(0.9), 0, 1)));
+          return select(use.lessThan(0.5), pixel, vec4(mix(pixel.rgb, max(tinted, vec3(0.09)), coat), pixel.a));
+        };
+        const over = (fg, bg) => {
+          const alpha = fg.a.add(bg.a.mul(fg.a.oneMinus()));
+          return vec4(fg.rgb.mul(fg.a).add(bg.rgb.mul(bg.a).mul(fg.a.oneMinus())).div(max(alpha, 0.0001)), alpha);
+        };
+        const fly1 = tap([0, 0]).toVar(), fly2 = tap([0.3333333, 0]).toVar(), fly3 = tap([0.6666667, 0]).toVar();
+        const cyc = fract(U('uWingT', 0).mul(vec3(...PEDAL_RATES)).mul(FLUTTER_HZ / 4));
+        const sweep = abs(cyc.mul(2).sub(1)).oneMinus().mul(PEDAL_TURNS * 6.2831853);
+        const w = vec3(0.4).add(cos(sweep.add(attribute('aFrame', 'float').mul(2.0943951)).add(vec3(0, 2.0943951, 4.1887902))).mul(0.16)).toVar();
+        w.divAssign(w.x.add(w.y).add(w.z));
+        const flyAlpha = dot(vec3(fly1.a, fly2.a, fly3.a), w);
+        const flyColor = fly1.rgb.mul(fly1.a.mul(w.x)).add(fly2.rgb.mul(fly2.a.mul(w.y))).add(fly3.rgb.mul(fly3.a.mul(w.z))).div(max(flyAlpha, 0.0001));
+        const body = tint(vec4(flyColor, flyAlpha), U('uBody', new THREE.Color(1, 1, 1)), U('uUse', 0));
+        const composed = over(body, tint(tap([0, 0.5]), U('uTailColor', new THREE.Color(1, 1, 1)), U('uTailUse', 0))).toVar();
+        const spectacles = tint(tap([0.3333333, 0.5]), U('uSpectaclesColor', new THREE.Color(1, 1, 1)), T.float(1));
+        composed.assign(select(U('uSpectaclesUse', 0).greaterThan(0.5), over(spectacles, composed), composed));
+        composed.assign(over(tap([0.6666667, 0.5]), composed)); // Eyes above body coloration and spectacles.
+        this.colorNode = vec4(materialReference('color', 'color'), 1).mul(composed);
+      }
+      return base();
+    });
+  }
+
   function makeSwarmMaterial(THREE, name, colors) {
     const surface = window.HobunjiSpritePngSurface;
     const overrides = { side: THREE.DoubleSide, transparent: true, depthWrite: false, alphaTest: 0.001 }; // Ghosted wings must blend rather than mask other birds behind them.
@@ -367,6 +437,7 @@ vec3 transformed = vec3( position );
         .replace('#include <map_fragment>', MAP_FRAGMENT);
     };
     material.customProgramCacheKey = () => 'honeyfuzzle_gpu_pedal_v4';
+    installHoneyfuzzleNodePort(material);
     if (!_atlas) _pendingMaterials.add(material);
     return material;
   }

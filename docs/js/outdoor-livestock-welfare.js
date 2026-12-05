@@ -95,6 +95,18 @@
       state.shader = shader;
     };
     material.customProgramCacheKey = () => `${originalProgramCacheKey ? originalProgramCacheKey() : ''}|outdoor-livestock-welfare-v4`;
+    // WebGPURenderer: the same pallor on the mapped color (js/node-material-ports.js); state read per draw.
+    const ports = window.HobunjiNodePorts;
+    ports?.extend(material, 'setupDiffuseColor', 'outdoor-livestock-welfare-v4', function welfareNode(builder, base) {
+      const result = base(), { If, any, greaterThan, vec3, dot, mix, diffuseColor } = window.THREE.TSL;
+      const welfare = ({ material: drawn }) => drawn.userData?.outdoorLivestockWelfare;
+      const lighten = ports.fromDrawn(0, frame => welfare(frame)?.lighten), desaturation = ports.fromDrawn(0, frame => welfare(frame)?.desaturation);
+      If(any(greaterThan(diffuseColor.rgb, vec3(OUTDOOR_BLACK_PRESERVE_MAX))), () => { // Near-black pixels bypass pallor.
+        const gray = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        diffuseColor.rgb.assign(mix(mix(diffuseColor.rgb, vec3(gray), desaturation), vec3(1), lighten));
+      });
+      return result;
+    });
     material.needsUpdate = true;
     return state;
   }
