@@ -223,6 +223,28 @@ async function main() {
   assert(beardPlan.config.speciesVariants.porakaneki_male.appearanceFitExact);
   assert(beardPlan.config.speciesVariants.porakaneki_male.parts.head.image.url.endsWith('_porakaneki_m.png'));
   assert.equal(beardPlan.config.parts.head.image.url,beard.cfg.parts.head.image.url);
+  const fittedBeard={...beard,cfg:beardPlan.config};
+  const beardIndex=cosmetics.indexOf(beard);
+  cosmetics[beardIndex]=fittedBeard;
+  cosmetics.push({...fittedBeard,id:'appearance::Tletingan_F::tl_wildbeard'});
+  archiveGarment=fittedBeard;
+  const repeated=archiveApi.buildFittedLayerArchivePlan(beardCanvas._layers,{sourceSpecies:'tletingan',sourceGender:'male',targetSpecies:'porakaneki',targetGender:'male'});
+  assert.equal(repeated.files[0].outputName,beardPlan.files[0].outputName,'Index aliases must not rename a unique already fitted texture');
+  cosmetics.pop();cosmetics[beardIndex]=beard;
+  // Test the production fallback resolver, including a neighboring species that would otherwise borrow the fitted artwork.
+  const portraitSource=fs.readFileSync(path.join(root,'docs/js/portrait-utils.js'),'utf8');
+  const resolveCode=portraitSource.slice(portraitSource.indexOf('function portraitVariantKeysForFighter('),portraitSource.indexOf('// Exposed/exposedSkin layers (e.g.'));
+  const resolveLayers=new Function('_normalizeSpeciesKey','_speciesIdForms','_speciesParentChain','_fallbackNeighborSpecies','_withoutBorrowedAnatomy',
+    resolveCode+'\nreturn resolveOptionLayers;')(
+    value=>String(value).toLowerCase().replace(/_/g,'-'),value=>[value],
+    species=>species==='porakaneki'?['kenkari']:[],
+    species=>species==='kenkari'?[{speciesId:'porakaneki',gender:'male'}]:[],layers=>layers
+  );
+  const appearanceOption={layers:['donor'],variantLayers:{porakaneki_male:['fit']},exactAppearanceFitVariants:{porakaneki_male:true}};
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'porakaneki',gender:'male'}),['fit']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'porakaneki',gender:'female'}),['donor']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'kenkari',gender:'male'}),['donor']);
+  assert.deepEqual(resolveLayers(appearanceOption,{speciesId:'tletingan',gender:'male'}),['donor']);
   archiveGarment=cosmetics[1];
   const sourceHood = await api.buildVariantGarmentCanvas('hood', 'mao-ao', 'male', 128, 128);
   let selection = {sourceSpecies:'mao-ao',sourceGender:'male',targetSpecies:'engh-sho',targetGender:'female'};
