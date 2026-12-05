@@ -11,15 +11,16 @@ const read = p => fs.readFileSync(p, 'utf8');
 const mineConfig = JSON.parse(read('docs/config/town-mine.json'));
 const key = ([col, row]) => `${col},${row}`;
 
-function loadMine(source, floorTiles, exit, rngValues) {
+function loadMine(source, floorTiles, exit, rngValues, hooks = {}) {
   let index = 0;
   const context = {
     console, Date, Math, setTimeout, fetch: async () => ({ ok: true, json: async () => mineConfig }),
     window: {
       WildernessMapGenerator: { makeRng: () => () => rngValues[index++ % rngValues.length] },
-      CavernGenerator: { generateCavernFloor: () => ({
+      CavernGenerator: { generateCavernFloor: seed => hooks.generate?.(seed) || ({
         cols: 40, rows: 40, floor: floorTiles, exitTiles: [exit], exitCol: exit[0], exitRow: exit[1], mesh: {},
       }) },
+      ...hooks.window,
     },
   };
   vm.createContext(context);
@@ -71,5 +72,38 @@ const current = read('docs/js/town-mine.js');
       assert.deepEqual(JSON.parse(JSON.stringify(data.oreRocks)), JSON.parse(JSON.stringify(baseline.oreRocks)), `floor ${floorNumber}: roomy rocks unchanged`);
     }
   }
+  // The earlier fallback cannot recover a legal floor whose only non-exit tile is the natural nest.
+  // Exercise the full generator's rejection/retry boundary, including persistent state ownership.
+  const seeds = [], warnings = [], relocated = [];
+  const recovery = loadMine(current, roomy, [12, 12], rngValues, {
+    generate(seed) {
+      seeds.push(seed);
+      if (seeds.length === 1) return { cols: 40, rows: 40, floor: [[2, 10], [3, 10]], exitTiles: [[2, 10]], exitCol: 2, exitRow: 10, mesh: {} };
+      return null;
+    },
+    window: {
+      MineSkeeriFlock: { plan({ floor, count }) {
+        const [col, row] = floor.length === 2 ? [3, 10] : [15, 15];
+        return { target: count, birds: [{ col, row, region: 0 }], nest: { col, row }, tradition: 'natural' };
+      } },
+      WildernessCampfire: {
+        previewMineFloorCampfire: (mapId, safe) => safe.length ? { mapId, x: 10.5, z: 10.5 } : null,
+        relocateForGeneratedMineFloor: (mapId, safe) => relocated.push({ mapId, safe }),
+      },
+      __farmLog: message => warnings.push(message),
+    },
+  });
+  const mapId = recovery.mapIdForFloor(12);
+  const recovered = await recovery.synthesizeFloorMapData(mapId, { seed: 'forced-cramped' });
+  assert.deepEqual(seeds, ['forced-cramped_layout', 'forced-cramped_retry_1_layout'], 'bad geometry is retried once with a replayable seed');
+  assert.equal(recovered.mineGenerationAttempt, 2);
+  assert.equal(recovered.mineGenerationSeed, 'forced-cramped_retry_1');
+  assert.equal(recovered.mineGenerationIssues.length, 0);
+  assert.equal(recovered.mineEnemySpawns.length, recovered.mineEncounterMix.humanoids);
+  assert(recovered.mineEnemySpawns.length >= 1);
+  assert(!recovered.mineEnemySpawns.some(s => s.col === 10 && s.row === 10), 'previewed camp is reserved');
+  assert.equal(relocated.length, 1, 'discarded candidate cannot relocate the camp');
+  assert(relocated[0].safe.length > 8, 'only the accepted floor relocates the camp');
+  assert(warnings[0].includes('forced-cramped') && warnings[0].includes('humanoids 0/'), 'rejected seed and deficiency are recorded');
   console.log('town mine cramped enemy tiles: ok');
 })().catch(error => { console.error(error); process.exit(1); });
