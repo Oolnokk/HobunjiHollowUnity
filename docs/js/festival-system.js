@@ -554,7 +554,7 @@
     const options = socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
       ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : []; // Existing dance option remains independent.
     if (maskTradeAvailable(walker) && window.EquipmentPanel?.festivalMaskForTrade?.()) options.push({id:'trade-masks',icon:'🎭',label:'Trade masks',run:()=>tradeMask(walker)});
-    if (window.FestivalDuels?.canChallenge?.(walker)) options.push({id:'friendly-duel',icon:'⚔️',label:'Challenge to a friendly duel',run:()=>window.FestivalDuels.challenge(walker)});
+    if (window.FestivalDuels?.canInvite?.(walker)) options.push({id:'friendly-duel',icon:'⚔️',label:'Invite to duel',run:()=>window.FestivalDuels.challenge(walker)});
     return options;
   }
   function registerActivity(id, handler) { if (id && typeof handler === 'function') { handlers.set(id, handler); return true; } return false; }
@@ -1341,7 +1341,13 @@
     lastMissingGuestCheckAt = -Infinity;
     guestRecoveryInFlight.clear(); guestRecoveryCursor = 0; // Reset the resident recovery worker during world switches.
     window.FestivalDialogue?.init?.({ getTownMap: deps.getTownMap });
-    window.FestivalDuels?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea,getPlayerTile:deps.getPlayerTile,canStandAt:deps.canStandAt,open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),blocked:deps.isBlocked,day,toast:deps.toast,...deps.duel});
+    window.FestivalDuels?.init?.({
+      ...deps.duel, getLayout:layout, getWalkers:deps.getWalkers, getArea:deps.getArea,
+      getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast,
+      isFestivalDay:()=>festival()?.id==='hachutukara',
+      open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
+      blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(),
+    });
     window.FestivalBlossomCeremony?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea}); // Reuses the authored movable festival stage and real NPC walkers.
     window.FestivalPotluckContest?.registerRewardVisit?.(deps,()=>{
       recoverPotluckEntries(); // Farmhouse exits recover overdue donations even after the feast has closed.
