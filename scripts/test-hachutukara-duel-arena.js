@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+'use strict';
+const assert=require('node:assert/strict'), fs=require('node:fs');
+const read=path=>JSON.parse(fs.readFileSync(path,'utf8'));
+const arena=read('docs/config/furniture-authored/festivalDuelArena.json');
+const map=read('docs/config/maps/hobunji_hollow_town.map.json');
+const root=map.layouts.find(l=>l.id==='festival_hachutukara').decor.find(p=>p.key===arena.key);
+assert.deepEqual(arena.footprint,{w:6,d:5});
+assert(root.walkableElevation && root.nonColliding && root.railingCollision);
+const floor=arena.parts.find(p=>p.id==='arena-surface');
+assert(floor.walkableElevation && !floor.railingCollision);
+const rails=arena.parts.filter(p=>p.railingCollision);
+assert(rails.length>=12 && rails.every(p=>!p.walkableElevation));
+const north=rails.filter(p=>p.transform.z===-2.4);
+assert(north.every(p=>Math.abs(p.transform.x)-p.transform.sx/2>=.8),'north opening is unobstructed');
+const starts=root.festivalLocale.slots.filter(s=>s.festivalRole==='duelist');
+assert.equal(starts.length,2);assert.equal(starts[0].dz,starts[1].dz);
+assert(starts[0].dx<3&&starts[1].dx>3);
+for(let c=root.col;c<root.col+6;c++)for(let r=root.row;r<root.row+5;r++)assert(!map.tiles[c+','+r],'arena must not obstruct roads or authored terrain');
+assert(!map.layouts.filter(l=>l.id!=='festival_hachutukara').some(l=>l.decor.some(p=>p.key===arena.key)));
+const editor=read('docs/config/town-workspace-v1.json').maps.find(m=>m.id===map.id);
+assert.deepEqual(editor.layouts,map.layouts,'editor and runtime festival layouts must remain identical');
+// Test the real late/cached furniture-ready hook, including exact deck and fence registration and teardown.
+const vm=require('node:vm');const calls=[];
+const win={HobunjiWalkableElevation:{registerFurnitureRails:r=>calls.push(['rails',r]),registerObject:(r,o)=>calls.push(['deck',o]),unregister:id=>calls.push(['remove',id])}};
+vm.runInNewContext(fs.readFileSync('docs/js/festival-props.js','utf8'),{window:win});
+const deckId='festival-deck:town:'+root.id;
+const group={parent:{},userData:{townAuthoredRailCollision:true,townFestivalDeckId:deckId},traverse(fn){fn(this);}};
+win.FestivalProps.onAuthoredFurnitureReady(group);
+assert.equal(calls.length,0,'cold placeholder cannot register a phantom floor or rail');
+group.userData.meshById=new Map([['arena-surface',{userData:{authoredPart:{walkableElevation:true}}}]]);
+win.FestivalProps.onAuthoredFurnitureReady(group);
+assert.equal(calls[0][0],'rails');assert.equal(calls[1][0],'deck');assert.equal(calls[1][1].id,deckId);
+win.FestivalProps.dispose(group);assert.equal(calls[2][0],'remove');assert.equal(calls[2][1],deckId);
+group.userData.authoredFurnitureDisposed=true;win.FestivalProps.onAuthoredFurnitureReady(group);assert.equal(calls.length,3,'disposed root cannot re-register the floor');
+console.log('Hachutukara arena dimensions, gate, rails, starting stations, placement and cold/cached deck lifecycle passed');

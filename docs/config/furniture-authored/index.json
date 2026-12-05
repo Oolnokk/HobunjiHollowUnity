@@ -154,6 +154,10 @@
       "file": "config/furniture-authored/festivalDanceFloor.json"
     },
     {
+      "key": "festivalDuelArena",
+      "file": "config/furniture-authored/festivalDuelArena.json"
+    },
+    {
       "key": "festivalFeast",
       "file": "config/furniture-authored/festivalFeast.json"
     },

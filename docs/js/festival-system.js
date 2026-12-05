@@ -554,6 +554,7 @@
     const options = socialGathering() && festivalHours() && !deps?.isFestivalSuspended?.() && isRomanceable(walker?.rec) && walker.area==='town'
       ? [{id:'dance-together',icon:'💃',label:'Ask to dance',run:()=>askFestivalDance(walker)}] : []; // Existing dance option remains independent.
     if (maskTradeAvailable(walker) && window.EquipmentPanel?.festivalMaskForTrade?.()) options.push({id:'trade-masks',icon:'🎭',label:'Trade masks',run:()=>tradeMask(walker)});
+    if (window.FestivalDuels?.canChallenge?.(walker)) options.push({id:'friendly-duel',icon:'⚔️',label:'Challenge to a friendly duel',run:()=>window.FestivalDuels.challenge(walker)});
     return options;
   }
   function registerActivity(id, handler) { if (id && typeof handler === 'function') { handlers.set(id, handler); return true; } return false; }
@@ -875,6 +876,7 @@
     heldBowl=null; seatedMeal=null; feastCache=null; remembrance=null; musicParticipation=null;
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
+    window.FestivalDuels?.clear?.();
     window.FestivalDialogue?.resetStory?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
     if (saved?.festivalFunEarned && typeof saved.festivalFunEarned === 'object')
@@ -1052,6 +1054,8 @@
     }
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
+    const duelTarget=window.FestivalDuels?.targetFor?.(rec); // Keep a player-directed paired dance ahead of ambient arena attendance.
+    if(duelTarget){release();return duelTarget;}
     if (rec.id === 'father_hunundi_hodu') {
       const target = storyTarget(); // The stage belongs to Hunundi until the nightly program hands it to the musicians.
       if (target) { release(); return target; }
@@ -1207,6 +1211,7 @@
     watchStage();
     window.NpcSharedMeals?.update?.(); // Existing low-frequency gathering tick owns meal decisions; no extra frame loop.
     window.FestivalLocaleActivities?.update?.(); // Same 200ms tick drives other festivals; schedule reads stay cached.
+    window.FestivalDuels?.update?.(); // The arena uses the existing 5Hz festival owner, not another frame loop.
     recoverMissingFestivalGuests(now); // Festival NPCs remain present even after a lazy den/NPC initialization failure.
     const playing = window.SocialActionWheel?.isDancing?.() || window.MusicMinigame?.state?.active; // Both established social paths remain free to start anywhere.
     if (socialGathering() && festivalHours() && deps?.getArea?.() === 'town' && playing && !deps?.socialPaused?.() && !document.hidden) {
@@ -1299,7 +1304,7 @@
       claims:claims(),blessing:state.blessing,pendingAnimalReleases:pendingAnimalReleases(),dance,festivalWheel:window.FestivalWheelDanceRuntime?.diagnostics?.(),heldBowl,heldCup,seatedMeal,aimedPot:potIndexAtAim(),festivalFun:state.festivalFun,festivalFunEarned:state.festivalFunEarned,festivalFunPaid:state.festivalFunPaid,festivalMealPortions:state.festivalMealPortions,
       dailyFeast:feastMenu().map(m=>({dish:m.label,...(festival()?.id === 'gorkunash' ? {stars:m.score} : {}),ingredients:m.ingredients,effects:m.foodEffects})),contest:contestStandings(),feastMode:sharedFeast() ? (festival()?.id === 'gorkunash' ? 'rotating-contest' : 'fixed-noncompetitive') : null,fullness:currentFullness(),mealBuffs:foodDurationEntries(),lastError,
       pendingDance:pendingDance?{npcId:pendingDance.targetNpcId,remaining:pendingDance.remaining,settleS:pendingDance.settleS}:null,
-      remembrance, musicParticipation, localeActivities:window.FestivalLocaleActivities?.diagnostics?.(),
+      remembrance, musicParticipation, localeActivities:window.FestivalLocaleActivities?.diagnostics?.(), friendlyDuels:window.FestivalDuels?.diagnostics?.(),
       festivalDialogue:window.FestivalDialogue?.diagnostics?.(),sharedMeals:window.NpcSharedMeals?.diagnostics?.(),
       gatheringActive:festivalHours(),gatheringHours:gatheringHoursLabel(),shopsClosed:!deps?.isFestivalSuspended?.() && festivalHours(),
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
@@ -1336,6 +1341,7 @@
     lastMissingGuestCheckAt = -Infinity;
     guestRecoveryInFlight.clear(); guestRecoveryCursor = 0; // Reset the resident recovery worker during world switches.
     window.FestivalDialogue?.init?.({ getTownMap: deps.getTownMap });
+    window.FestivalDuels?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea,getPlayerTile:deps.getPlayerTile,canStandAt:deps.canStandAt,open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),blocked:deps.isBlocked,day,toast:deps.toast,...deps.duel});
     window.FestivalBlossomCeremony?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea}); // Reuses the authored movable festival stage and real NPC walkers.
     window.FestivalPotluckContest?.registerRewardVisit?.(deps,()=>{
       recoverPotluckEntries(); // Farmhouse exits recover overdue donations even after the feast has closed.

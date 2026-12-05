@@ -15,7 +15,7 @@ const roles={
   'support-or-traversal': 'mineLadder nestBranch ruinClimbHoldsEndLeft ruinClimbHoldsEndRight ruinClimbHoldsMid ruinClimbHoldsSingle ruinPillarBridge ruinRopeMount townStairBridge',
   'hazard-or-mobile-object': 'campfire flamingLichHeart hronalWitchBomb kanthicWitchBomb looseCrate sightlessLichHeart tothalWitchBomb unsleepingLichHeart witchBombCeilingTube',
   'small-decoration-or-attachment': 'bowlStack bulletinBoard candleCluster candleTable generalStoreSign glowGlyphOrb hangingBanner hangingSign innSign nest rug servingPot',
-  'festival-native-placement': 'festivalAncestors festivalArch festivalBlossoms festivalBunting festivalDanceFloor festivalFeast festivalGifts festivalMasks festivalStage festivalSweets',
+  'festival-native-placement': 'festivalAncestors festivalArch festivalBlossoms festivalBunting festivalDanceFloor festivalDuelArena festivalFeast festivalGifts festivalMasks festivalStage festivalSweets',
 };
 const classified=new Map();
 for(const [role,names] of Object.entries(roles))for(const key of names.split(' ')){
