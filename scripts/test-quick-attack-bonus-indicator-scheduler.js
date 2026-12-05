@@ -135,7 +135,9 @@ assert.equal(context.Combat.quickAttackData.lastConditionCheck.targetId, 'near',
 assert.equal(meleeHitCalls, 0, 'the opportunity cue uses simple spatial culling instead of melee collider tests');
 const oldEvaluator = context.Combat.getQuickAttackConditions; // Restore existing scheduler fixture after the dual-condition check.
 context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
-context.Combat.quickAttackData.conditionalEffectScale = (primary, secondary, conditions) => !conditions[primary] ? 0 : !secondary ? 1 : conditions[secondary] ? 2 : 0.5;
+const quickCombat = { abilities: { register() {} } }; // Use the production attack's condition rule, not a duplicate of the implementation.
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), { window: { Combat: quickCombat }, performance: context.performance });
+context.Combat.quickAttackData.conditionalEffectScale = quickCombat.quickAttackData.conditionalEffectScale;
 context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === near });
 const dualState = context.QuickAttackBonusIndicator.getReadyState(1016);
 assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 2);
@@ -145,7 +147,10 @@ const mainSprites = [...scene.children].filter(sprite => sprite.name === 'quick_
 assert.equal(mainSprites.length, 2);
 const initialRotations = mainSprites.map(sprite => sprite.material.rotation);
 scheduledFrame({ timestamp: 1016.8 });
-assert(mainSprites.some((sprite, i) => Math.abs(sprite.material.rotation - initialRotations[i]) > 0.001), 'dual-ready reticle continues spinning');
+const rotationDelta = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))); // Handles wrapping through one full turn.
+const deltas = mainSprites.map((sprite, i) => rotationDelta(sprite.material.rotation, initialRotations[i])).sort((a, b) => a - b);
+assert(deltas[0] < 0.0005, 'primary-only reticle retains its small wobble');
+assert(Math.abs(deltas[1] - 0.0007 * Math.PI * 1.5) < 1e-8, 'only the dual-ready reticle spins at 270 degrees per second');
 const originalReach = context.Combat.quickAttackData.getReachProfile; // Temporarily exercise the production two-component reach contract.
 const originalWeaponKey = deps.currentWeaponKey;
 deps.currentWeaponKey = () => 'gray-range-test'; // Invalidate the short reach cache without changing frame time.
