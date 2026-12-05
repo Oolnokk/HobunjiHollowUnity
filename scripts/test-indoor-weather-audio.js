@@ -58,7 +58,8 @@ const musicWindow = { __hobunjiGameStarted: true, _footstepAudioCtx: graph,
   AudioSystem: { gameAudioConfig: () => cfg }, addEventListener() {} };
 const document = { baseURI: 'https://hobunji.test/', addEventListener() {} };
 class MockURL { constructor(src, base) { this.href = base + src; } }
-const performance = { now: () => (now += 250) };
+let autoClock = true; // Existing integration assertions advance automatically; the throttle test uses an explicit frame clock.
+const performance = { now: () => autoClock ? (now += 250) : now };
 const music = new Function('window','document','Audio','performance','URL',
   musicSource + '\nreturn window.Music;')(musicWindow,document,MockAudio,performance,MockURL);
 const deps = { getCurrentArea: () => area, _isZoneArea: x => x === 'wild',
@@ -261,3 +262,104 @@ check(audioReadyReads - startReadyReads < 50,
   'weather mixing skips most debug-only readiness inspections between five-second trace samples');
 
 console.log('Regional wind SFX passed: dry katabatic wind, sheltered zones, indoor filtering and blizzards.');
+
+
+// The real mixer must shift pitch in both directions without creating any
+// additional media elements, changing normal volumes or bypassing shelter.
+area = 'map_western_slope';
+deps.calendar = { isRaining: true, rainStrength: 3 };
+const beforeWindVoices = sounds.length; // Existing wind loops must be reused.
+const beforeWindCaptures = mediaCaptures; // No new audio graph for Doppler.
+function measureWindPasses() {
+  let min = 1, max = 1, minTarget = Infinity, maxTarget = 0; // Measures the actual transport and mixer across multiple gusts.
+  for (let i = 0; i < 90; i++) {
+    music.updateExteriorBgs();
+    const loop = music.getWeatherAudioDebugState().loops.wind1;
+    min = Math.min(min, loop.dopplerRate); max = Math.max(max, loop.dopplerRate);
+    minTarget = Math.min(minTarget, loop.target); maxTarget = Math.max(maxTarget, loop.target);
+  }
+  return { min, max, minTarget, maxTarget };
+}
+const ordinaryPass = measureWindPasses();
+check(ordinaryPass.min < 0.99 && ordinaryPass.max > 1.01, 'ordinary wind approaches and recedes audibly');
+check(ordinaryPass.minTarget === 0.2 && ordinaryPass.maxTarget === 0.2, 'ordinary blizzard keeps its authored gain');
+const windRecording = sounds.find(s => s.src.includes('wind1.mp3')); // Original authored recording, not a new audio source.
+check(windRecording.preservesPitch === false && windRecording.webkitPreservesPitch === false, 'media pitch correction is disabled for Doppler');
+musicWindow.TothalBlizzard = windWindow.TothalBlizzard = { stormIntensityFor: id => id === 'map_western_slope' ? 1 : 0 };
+deps.calendar = { isRaining: false, rainStrength: 0 };
+const shiftPass = measureWindPasses();
+check(shiftPass.min < ordinaryPass.min - 0.08 && shiftPass.max > ordinaryPass.max + 0.08, 'Tothal gusts have much wider pitch sweeps');
+check(shiftPass.minTarget > ordinaryPass.maxTarget && shiftPass.maxTarget > shiftPass.minTarget + 0.04, 'shift roars above ordinary wind with rolling gain surges');
+check(shiftPass.min >= 0.65 && shiftPass.max <= 1.55, 'storm transport rates stay bounded');
+check(sounds.find(s => s.src.includes('birds.mp3'))._bgsTargetVolume === 0, 'peak shift silences ambient birds');
+area = 'map_i_slope_house';
+weatherRegion = 'map_western_slope';
+const shelteredPass = measureWindPasses();
+check(shelteredPass.min > shiftPass.min && shelteredPass.max < shiftPass.max, 'indoor Doppler is attenuated');
+check(shelteredPass.maxTarget < shiftPass.minTarget, 'the existing wall attenuation still applies');
+check(sounds.length === beforeWindVoices && mediaCaptures === beforeWindCaptures, 'Doppler reuses existing media and filter graph');
+area = 'mine';
+music.updateExteriorBgs();
+check(music.getWeatherAudioDebugState().loops.wind1.dopplerRate === 1, 'unrelated mine resets wind pitch');
+check(music.getWeatherAudioDebugState().loops.wind1.target === 0, 'unrelated mine gets no shift audio');
+delete musicWindow.TothalBlizzard;
+delete windWindow.TothalBlizzard;
+console.log('Wind Doppler tests passed: approaching/receding gusts, bounded shift surges, shelter, and zero new voices.');
+
+
+// Use a real fixed frame timestamp rather than incrementing on every now() call.
+area = 'map_western_slope';
+autoClock = false;
+const secondWindRecording = sounds.find(s => s.src.includes('wind2.mp3')); // Other existing loop must continue working if one transport fails.
+const frameStart = now += 100; // Starts a fresh Doppler sample.
+music.updateExteriorBgs();
+let evaluations = 0, lastSample = windRecording._windDopplerAt; // Counts actual accepted oscillator samples, not unrelated debug reads.
+for (let i = 1; i <= 120; i++) {
+  now = frameStart + i * (1000 / 120);
+  music.updateExteriorBgs();
+  if (windRecording._windDopplerAt !== lastSample) {
+    check(windRecording._windDopplerAt - lastSample >= 50, 'no wind sample less than 50ms after the last');
+    lastSample = windRecording._windDopplerAt;
+    evaluations++;
+  }
+}
+check(evaluations >= 16 && evaluations <= 20, '120 FPS still evaluates at most 20 Doppler samples per second');
+const liveWindOwner = musicWindow.WeatherWind; // Simulates a cached/partial startup with the shift owner available but no wind module.
+delete musicWindow.WeatherWind;
+musicWindow.TothalBlizzard = { stormIntensityFor: id => id === 'map_western_slope' ? 1 : 0 };
+now += 100;
+music.updateExteriorBgs();
+check(music.getWeatherAudioDebugState().loops.wind1.target > 0.2, 'dry shift remains audible without shared wind owner');
+musicWindow.WeatherWind = liveWindOwner;
+windWindow.TothalBlizzard = musicWindow.TothalBlizzard;
+let failedRateWrites = 0, fallbackRate = windRecording.playbackRate; // Simulates browsers that reject non-neutral playback rates.
+Object.defineProperty(windRecording, 'playbackRate', {
+  configurable: true, get: () => fallbackRate,
+  set(value) {
+    if (value !== 1) { failedRateWrites++; throw new Error('unsupported playback rate'); }
+    fallbackRate = value;
+  },
+});
+for (let i = 0; i < 90; i++) { now += 100; music.updateExteriorBgs(); }
+let fallbackMix = music.getWeatherAudioDebugState();
+check(failedRateWrites === 1 && fallbackRate === 1, 'unsupported media rate resets once without repeated exceptions');
+check(fallbackMix.loops.wind1.dopplerFallback && fallbackMix.loops.wind1.target > 0.2, 'failed Doppler keeps wind gain and audio active');
+check(!fallbackMix.loops.wind2.dopplerFallback && secondWindRecording._windDopplerConfigured, 'other wind transport is independent');
+area = 'mine';
+now += 100; music.updateExteriorBgs();
+const neutralAt = windRecording._windDopplerAt; // Silent weather must not run the gust oscillator.
+for (let i = 0; i < 20; i++) { now += 100; music.updateExteriorBgs(); }
+check(windRecording._windDopplerAt === neutralAt && windRecording._windDopplerGain === 1, 'silent wind stops sampling and resets gain');
+delete musicWindow.TothalBlizzard; delete windWindow.TothalBlizzard;
+console.log('Wind Doppler high-FPS throttle, missing-owner fallback and unsupported transport tests passed.');
+
+// Execute the exact visual scalar functions in isolation: no GPU or geometry is needed.
+const fogSource = read('docs/js/cloud-forest-fog.js'); // Production fog functions, not duplicated formulae.
+const scalarSource = fogSource.slice(fogSource.indexOf('  function snowMistDriftScale('), fogSource.indexOf('  function update(dt)'));
+const mist = new Function(scalarSource + '\nreturn {snowMistDriftScale,snowMistOpacityBoost};')();
+check(mist.snowMistDriftScale(1, 3, 0, 1) === 6.5, 'normal full blizzard keeps its original drift');
+check(mist.snowMistOpacityBoost(0, 1) === 1, 'ordinary mist opacity is unchanged');
+check(mist.snowMistDriftScale(1, 6, 1, 1) === 15, 'peak shift accelerates snow with the shared gust');
+check(mist.snowMistOpacityBoost(1, 1) === 1.85, 'peak gust amplifies opacity by 85 percent before clamping');
+check(mist.snowMistOpacityBoost(0.5, 0.5) > 1 && mist.snowMistOpacityBoost(0.5, 0.5) < 1.85, 'visual intensity interpolates with the shift');
+console.log('Tothal snow-mist scalar checks passed.');

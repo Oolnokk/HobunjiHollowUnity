@@ -1708,13 +1708,59 @@
         filtered: !!_weatherBgsFilters.get(snd)?.filter,
         cutoffHz: _weatherBgsFilters.get(snd)?.cutoffHz ?? null, // Shows each rain/wind layer's actual filter target in mobile diagnostics.
         filterFallback: _weatherBgsFilters.get(snd)?.failed === true, // Mobile diagnostics distinguish an audible unfiltered fallback from a working low-pass.
+        dopplerRate: Number((snd._windDopplerRate ?? 1).toFixed(3)), // Current pitch/speed on the existing wind transport.
+        dopplerGain: Number((snd._windDopplerGain ?? 1).toFixed(3)),
+        dopplerFallback: snd._windDopplerFailed === true,
       },
     ])); // Captures weather-layer actual/target levels without relying on desktop devtools.
     return { area, weatherRegion: weatherRegionForArea(area), precipitation: weatherRegionForArea(area) === 'map_western_slope' ? 'blizzard' : 'rain', wind: window.WeatherWind?.getDebugState?.(weatherRegionForArea(area)) || null, indoors: acoustics.indoors, volumeScale: acoustics.volume, cutoffHz: acoustics.cutoffHz, contextState: _musicAudioCtx?.state || 'none', loops };
   }
 
-  function setLoopingBgs(id, url, volume, indoors = false) {
-    const v = Math.max(0, Math.min(1, Number(volume) || 0));
+  // A virtual gust travels past the listener at a fixed closest distance. Its
+  // radial velocity (not the wind's arbitrary waveform) drives audible Doppler.
+  // Two different pass periods prevent the authored loops from breathing in sync.
+  function updateWindDoppler(id, snd, now, strength, shift, indoors) {
+    const active = strength > 0; // Silent loops return to their neutral transport.
+    if (!active && snd._windDopplerActive === false) return; // Already neutral: no oscillator or media work on silent loops.
+    if (snd._windDopplerActive === active && snd._windDopplerIndoors === indoors
+      && now - (snd._windDopplerAt ?? -Infinity) < 50) return; // Max 20 Hz media writes; no new audio nodes.
+    snd._windDopplerAt = now;
+    snd._windDopplerActive = active;
+    snd._windDopplerIndoors = indoors;
+    let rate = 1, gain = 1; // Neutral pitch/gain for inaudible weather and area transitions.
+    if (active) {
+      const period = id === 'wind1' ? 7400 : 11300; // Independent, overlapping virtual flybys.
+      const phase = ((now / period + (id === 'wind1' ? 0.13 : 0.67)) % 1 + 1) % 1;
+      const along = (phase - 0.5) * 6; // Signed distance along a path past the listener.
+      const envelope = Math.sin(Math.PI * phase) ** 2; // Neutral at the loop boundary; loudest near closest approach.
+      const speed = (id === 'wind1' ? 42 : 30) * Math.min(1, strength) + shift * (id === 'wind1' ? 145 : 105); // Artistic virtual m/s, deliberately extreme only during the shift.
+      const radial = speed * along / Math.sqrt(1 + along * along) * envelope * (indoors ? 0.38 : 1);
+      rate = Math.max(0.65, Math.min(1.55, 343 / (343 + radial))); // Approaching gust rises, receding gust falls; bounded for media compatibility.
+      gain = 1 + shift * (0.30 * envelope - 0.10); // Extra surges at peak shift; ordinary authored volume remains unchanged.
+    }
+    snd._windDopplerGain = gain;
+    if (snd._windDopplerFailed || (!active && !snd._windDopplerConfigured)) return;
+    try {
+      if (!snd._windDopplerConfigured) {
+        snd.preservesPitch = false; // HTML audio normally compensates for playback-rate changes.
+        snd.mozPreservesPitch = false;
+        snd.webkitPreservesPitch = false;
+        snd._windDopplerConfigured = true;
+      }
+      if (Math.abs(rate - (snd._windDopplerRate ?? 1)) >= 0.001 || rate === 1 && snd._windDopplerRate !== 1) {
+        snd.playbackRate = rate;
+        snd._windDopplerRate = rate;
+      }
+    } catch (error) {
+      snd._windDopplerFailed = true; // Keep native playback and gain changes on unsupported media transports.
+      try { snd.playbackRate = 1; } catch (_) {}
+      snd._windDopplerRate = 1;
+      audioDebug('wind Doppler unavailable for ' + id + ': ' + (error?.message || error), 'wind-doppler-' + id, 5000, 'bgs');
+    }
+  }
+
+  function setLoopingBgs(id, url, volume, indoors = false, windStrength = 0, shift = 0) {
+    let v = Math.max(0, Math.min(1, Number(volume) || 0));
     let snd = _loopingBgs.get(id);
     if (!snd && url) {
       snd = makeGameAudio(url, { loop: true, crossOrigin: WEATHER_BGS_IDS.has(id) ? 'anonymous' : null });
@@ -1726,6 +1772,10 @@
     if (!snd) return;
     updateWeatherBgsFilter(id, snd, indoors);
     const now = performance.now();
+    if (id === 'wind1' || id === 'wind2') {
+      updateWindDoppler(id, snd, now, v > 0 ? windStrength : 0, shift, indoors);
+      v = Math.min(1, v * (snd._windDopplerGain ?? 1)); // Retains the existing indoor/volume-fade routing.
+    }
     const elapsedMs = Math.max(0, Math.min(250, now - (snd._bgsLastUpdateAt ?? now)));
     const fadeMs = musicFadeConfig().bgsFadeMs;
     const blend = fadeMs <= 0 ? 1 : 1 - Math.exp(-4.6 * elapsedMs / fadeMs);
@@ -1768,16 +1818,21 @@
     if (audioTraceEnabled() && _audioDebugDue('bgs-resolve-' + currentArea, 5000)) {
       audioTrace('bgs resolve area=' + currentArea + ' exterior=' + exterior + ' rainy=' + rainy + ' night=' + night + ' rainStrength=' + (deps.calendar.rainStrength || 0), 'bgs-resolve-' + currentArea, 5000);
     }
-    setLoopingBgs('birds', bgs.birds, exterior && !night && !rainy ? (bgs.birdsVolume ?? 0.25) : 0);
-    setLoopingBgs('nightbugs', bgs.nightbugs, exterior && night && !rainy ? (bgs.nightbugsVolume ?? 0.34) : 0);
     const weatherAudible = exterior || acoustics.indoors; // Wind crosses building entrances with the existing low-pass / attenuation, never leaking into unrelated dungeons.
     const windRegion = weatherRegionForArea(currentArea); // Uses the same parent-zone mapping as Western Slope snow and indoor blizzard audio.
+    const shift = weatherAudible ? Math.max(0, Math.min(1, window.TothalBlizzard?.stormIntensityFor?.(windRegion) || 0)) : 0; // Shared monthly envelope; no new timer.
+    const wildlifeGain = (1 - shift) ** 2; // Ordinary ambience recedes into the unnatural storm without changing wildlife simulation.
+    setLoopingBgs('birds', bgs.birds, exterior && !night && !rainy ? (bgs.birdsVolume ?? 0.25) * wildlifeGain : 0);
+    setLoopingBgs('nightbugs', bgs.nightbugs, exterior && night && !rainy ? (bgs.nightbugsVolume ?? 0.34) * wildlifeGain : 0);
     const actualWind = window.WeatherWind?.getStrengthForArea?.(windRegion, deps.calendar);
-    const windCap = window.TothalBlizzard?.stormIntensityFor?.(windRegion) > 0 ? 1.85 : 1; // Extreme Tothal winds raise both existing wind-loop volumes above any ordinary blizzard.
-    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : (deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1 : (deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0)))) : 0;
+    const windCap = shift > 0 ? 1.85 : 1; // Extreme Tothal winds raise both existing wind-loop volumes above any ordinary blizzard.
+    const fallbackWind = deps.calendar.isRaining && windRegion === 'map_western_slope' ? 1
+      : deps.calendar.isRaining ? (deps.calendar.rainStrength || 0) / 3 : 0; // Legacy weather if the shared wind owner is unavailable.
+    const fallbackShiftWind = shift > 0 ? Math.max(fallbackWind, 0.52 + 1.2 * shift) : fallbackWind; // A dry planar storm must still howl during partial startup.
+    const wind01 = weatherAudible ? Math.max(0, Math.min(windCap, Number.isFinite(actualWind) ? actualWind : fallbackShiftWind)) : 0;
     // Existing two recordings now crossfade with real regional wind (including clear dry katabatic wind), not just rainfall.
-    setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.38) / 0.62 * acoustics.volume, acoustics.indoors);
-    setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * wind01 * 0.8 * acoustics.volume, acoustics.indoors);
+    setLoopingBgs('wind1', bgs.wind1, (bgs.wind1Volume ?? 0.20) * Math.max(0, wind01 - 0.38) / 0.62 * acoustics.volume, acoustics.indoors, wind01, shift);
+    setLoopingBgs('wind2', bgs.wind2, (bgs.wind2Volume ?? 0.18) * wind01 * 0.8 * acoustics.volume, acoustics.indoors, wind01, shift);
   }
 
   // ── Layered rain audio ──────────────────────────────────────────────
