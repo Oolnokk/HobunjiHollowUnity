@@ -123,6 +123,14 @@
     return {rows, next, closed, suspended:!!deps.suspended?.(), signup:signup?{...signup,active:!!match?.signup,expired:closed&&!signup.done&&!match?.signup,opponentName:fighterName(signup.opponent,records),time:clockLabel(signup.dueMinute)}:null,
       canSign:nearBoard()&&next>=0&&!closed&&!deps.suspended?.()&&!signup};
   }
+  function saveReservation() {
+    try {
+      if(deps.save?.()!==false)return true;
+      lastError='Duel reservation save rejected';
+    } catch(error) { lastError=String(error?.message||error); }
+    window.__farmLog?.('[festival duels] '+lastError,'warn');
+    return false;
+  }
   function signUp(after) {
     const data=boardData(); // Revalidate on the actual interaction, not the displayed snapshot.
     if (!data?.canSign) return {ok:false,message:'No open signup is available today.'};
@@ -132,12 +140,15 @@
     const records=recordsById(), opponent=chooseOpponent(index,records); // Stable seed; veterans never enter a player signup.
     if (!opponent) return {ok:false,message:'No eligible opponent is available.'};
     signup={day:schedule.day,after:index,opponent,dueMinute:predecessor.minute+SLOT_INTERVAL_MINUTES,ready:false,done:false};
-    deps.save?.();
+    if(!saveReservation()){signup=null;return {ok:false,message:'Could not save your signup. Please try again.'};}
     return {ok:true,message:'Signed up against '+fighterName(opponent,records)+'.'};
   }
   function cancelSignup() {
     if (!nearBoard() || !signup || signup.done || match?.signup || afterClosing()) return {ok:false,message:'No pending signup to cancel.'};
-    signup=null; deps.save?.(); return {ok:true,message:'Signup withdrawn.'};
+    const previous=signup; // A failed withdrawal must not silently discard a saved reservation.
+    signup=null;
+    if(!saveReservation()){signup=previous;return {ok:false,message:'Could not save your withdrawal. Please try again.'};}
+    return {ok:true,message:'Signup withdrawn.'};
   }
   function restoreSignup(saved) {
     signup=null;
@@ -251,9 +262,9 @@
       let changed=false; // Save only after the borrowed player combat state has been released.
       if (completed && m.slot===schedule?.slots[signup.after] && watching(m.arena)) changed=markReady('observed');
       if (m.signup && m.enteredCombat && !signup.done) { signup.done=true; changed=true; }
-      if(changed)deps.save?.();
+      if(changed&&!saveReservation())deps.toast?.('Duel progress could not be saved. Save again before leaving the game.',false);
     }
-    if(m.playerBout)deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
+    if(m.playerBout&&reason!=='reset')deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
   }
   async function begin(m) {
@@ -262,7 +273,11 @@
       for(const w of m.walkers) {
         const target=m.targets.get(w.rec.id);
         const actor=await window.NpcCombatProfiles?.spawn?.(w.rec.id,{area:'town',c:target.c+.5,r:target.r+.5,festivalDuel:true});
-        if(match!==m||!open()||deps.day()!==m.day){releaseActor(actor);if(match===m)cleanup(m,'festival-closed');return;}
+        if(match!==m||!open()||deps.day()!==m.day||((m.slot||m.signup)&&!watching(m.arena))||deps.paused?.()||deps.blocked?.()){
+          releaseActor(actor);
+          if(match===m)cleanup(m,'loading-interrupted');
+          return;
+        } // Asset loading is asynchronous: revalidate attendance and modal ownership before activation.
         if(!actor)throw Error('Combat rig unavailable: '+w.rec.id);
         actor._festivalDuel=true; actor.maxHealth=100;actor.health=100;actor.stamina=actor.maxStamina;actor.footing=actor.maxFooting;
         actor.facing=(target.rotY===90?0:Math.PI)+Math.atan2(m.arena.sin,m.arena.cos); // Replaced below by exact opponent bearing.
@@ -349,11 +364,17 @@
       }
       return;
     }
-    if (!deps?.isFestivalDay?.()) return;
+    if (!deps?.isFestivalDay?.()) {
+      // The real calendar stops reporting Hachutukara at midnight. Do not keep yesterday's state until next year.
+      if((signup&&signup.day!==deps?.day?.())||(schedule&&schedule.day!==deps?.day?.())||(restoredProgram&&restoredProgram.day!==deps?.day?.())){
+        signup=null;schedule=null;restoredProgram=null;waitingFor='';
+      }
+      return;
+    }
     prepareSchedule(); // Restores and debug jumps can arrive after midnight.
     if (deps.paused?.() || now < nextCheckAt) return;
     if (signup && deps.hour()*60+1e-7>=signup.dueMinute && markReady('elapsed')) {
-      deps.save?.(); // A missed or interrupted predecessor advances on its 45-minute boundary; never invent a winner.
+      if(!saveReservation())deps.toast?.('Duel progress could not be saved. Save again before leaving the game.',false); // A missed or interrupted predecessor advances on its 45-minute boundary; never invent a winner.
     }
     if (!open() || !watching()) return; // No offscreen combat; only the programme clock advances away from the ring.
     if (signup?.ready && !signup.done && watching() && !autonomousBlocked() && deps.canStartPlayer?.()!==false && localPlayer()) {
@@ -366,7 +387,8 @@
         if(record&&!validOpponent(record)) {
           const replacement=chooseOpponent(signup.after,records);
           if(replacement&&replacement!==signup.opponent) {
-            signup.opponent=replacement; deps.save?.();
+            signup.opponent=replacement;
+            if(!saveReservation())deps.toast?.('Your replacement opponent could not be saved. Save again before leaving the game.',false);
             deps.toast?.('Your new scheduled opponent is '+fighterName(replacement,records)+'.',true);
             w=walkers.find(w=>w.rec?.id===replacement&&available(w,true));
           }
