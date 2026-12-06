@@ -94,6 +94,12 @@
     return { sync };
   }
 
+  // Reset every Euler axis, not just Y: restoring a quaternion beyond ±90°
+  // can choose the equivalent XYZ representation with nonzero X/Z.
+  function setBaseYaw(rig, yaw) {
+    rig.rotation.set(0, Number.isFinite(yaw) ? yaw : 0, 0, 'YXZ');
+  }
+
   function createPreview(THREE) {
     let saved = null; // Only active portrait rotations claim transforms; restore before the next solve/rebuild.
     const snapshot = { rig: null, legRoot: null, legParent: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(),
@@ -110,6 +116,7 @@
       rig.updateWorldMatrix(true, true);
     }
     function apply(rig, legs) {
+      restore(); // Reapplying the same sample cannot compound the previous temporary transform.
       const rotation = legs?.getKickBodyRotation?.(), legRoot = legs?.group;
       const worldQ = window.ProceduralLegAnimation?.worldQuaternionWithoutScale;
       if (!rotation || !legRoot?.parent || !worldQ) return false;
@@ -137,5 +144,5 @@
     }
     return { restore, apply, basePosition: rig => saved?.rig === rig ? saved.position : rig.position };
   }
-  window.AttackEditorKickControls = Object.freeze({ normalize, mirror, bind, createPreview });
+  window.AttackEditorKickControls = Object.freeze({ normalize, mirror, bind, createPreview, setBaseYaw });
 })();

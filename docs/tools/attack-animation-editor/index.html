@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261206kickPose5"></script>
-<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor2"></script>
+<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor3"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261127localPoseAudit2"></script>
@@ -697,7 +697,7 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: kick authoring — shared leg IK with pelvis-relative pitch/yaw/roll and deterministic timeline scrubbing.',
+    'Latest: kick preview stability — rebuilds the full base yaw before sampling, never reuses Euler pitch/roll from the previous frame.',
     (() => { const d = editorLegs?.getStandingPoseDebug?.()?.kick; return d?.active ? 'Kick: ' + d.side + ' · ' + Math.round(d.progress * 100) + '% · portrait ' + JSON.stringify(d.bodyRotationDeg) : 'Kick: inactive'; })(),
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
@@ -2052,16 +2052,17 @@ function applyPoseToRig(pose, sampleT = previewT) {
   const kickT = sampleT === 1 && anim.holdFrac === 1 ? 1 - 1e-9 : sampleT; // A deliberately return-less timeline still exposes its final strike endpoint.
   const kick = !handCalibrationPresentationActive && anim.kick && kickAuthoringAvailability().allowed && kickT < 1
     ? { ...anim.kick, progress: kickT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
+  // Establish an absolute base before the leg/pants solve, including after a quaternion
+  // restore. Three's XYZ Euler decomposition can represent yaw >90° with X/Z = PI;
+  // overwriting only Y then alternates between two different orientations every frame.
+  const baseYaw = handCalibrationPresentationActive ? 0 : THREE.MathUtils.degToRad(pose.bodyYaw || 0); // Canonical attack yaw; neck counter-turn also reads this value.
+  window.AttackEditorKickControls.setBaseYaw(rig, baseYaw);
   applyBodySink(handCalibrationPresentationActive || kick ? 0 : sinkPctForPose(pose), pose.bodyYaw, kick);
-  // Body rotation (rig) is applied first/separately from the tool's own local pose —
-  // toolBase/toolHolder are children of rig, so this automatically carries the tool
-  // along with the body, same as game.js's playerMesh.rotation.y for sweep swings.
-  rig.rotation.y = handCalibrationPresentationActive ? 0 : THREE.MathUtils.degToRad(pose.bodyYaw || 0); // Calibration tab must literally neutralize the editor root instead of hiding an animation yaw behind an equal socket counter-rotation.
   // Head yaw is runtime behavior, not attack-animation data. The editor
   // mirrors the game by automatically countering the authored bodyYaw so
   // the preview head keeps facing the fixed forward/aim direction.
   const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;
-  if (neckJoint) neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength;
+  if (neckJoint) neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -baseYaw * neckPreviewStrength;
   toolHolder.scale.setScalar(safeNum(anim.poses.neutral.scale, 1));
   const toolPlane = toolPlaneMesh?.userData?.toolPlane;
   if (toolPlane) {

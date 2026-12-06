@@ -610,6 +610,23 @@ assert(editorHtml.includes('setAuthoredKick(data.kick)'));
 assert(editorHtml.includes('source.kick = window.AttackEditorKickControls.normalize(entry?.kick)'));
 assert(editorHtml.includes('kickPreview.restore(); // Start from the canonical rig'));
 assert(editorHtml.includes('previewFromNeutral: true'));
+assert(editorHtml.includes('window.AttackEditorKickControls.setBaseYaw(rig, baseYaw)'));
+assert(!editorHtml.includes('rig.rotation.y = handCalibrationPresentationActive'), 'never retain decomposed X/Z after a kick restore');
+assert(editorHtml.includes('-baseYaw * neckPreviewStrength'), 'neck counter-turn uses authored yaw rather than a decomposed Euler component');
+// Simulate the equivalent XYZ Euler representation returned by quaternion restore for yaw >90°.
+// The production setter must clear both of the inherited axes on every paused frame.
+const dirtyRotation = { x: Math.PI, y: Math.PI/3, z: Math.PI, order: 'XYZ',
+  set(x,y,z,order) { Object.assign(this,{x,y,z,order}); } };
+for (const yaw of [2*Math.PI/3, -2*Math.PI/3, Math.PI, 0]) {
+  for(let frame=0;frame<8;frame++){
+    Object.assign(dirtyRotation,{x:Math.PI,y:Math.PI/3,z:Math.PI,order:'XYZ'});
+    kickAuthor.setBaseYaw({rotation:dirtyRotation},yaw);
+    near(dirtyRotation.x,0); near(dirtyRotation.z,0); near(dirtyRotation.y,yaw);
+    assert.equal(dirtyRotation.order,'YXZ');
+  }
+}
+kickAuthor.setBaseYaw({rotation:dirtyRotation},NaN);
+near(dirtyRotation.y,0);
 assert(editorHtml.indexOf('let editorLegs = null') < editorHtml.indexOf('function refreshPreviewDebug()'), 'early mobile diagnostics must not access an uninitialized binding');
 
 // Exercise reversible three-axis preview placement without WebGL, with actual quaternion products.
@@ -660,4 +677,12 @@ for(let i=0;i<5;i++){
   for(const axis of ['x','y','z','w'])near(portraitRig.quaternion[axis],rootQBefore[axis]);
 }
 assert.equal(pantsUpdates,5);
+// Even an accidental double apply during a frame must not accumulate the kick transform.
+assert(previewController.apply(portraitRig,fakeLegHandle));
+const onceQ=new PQ().copy(portraitRig.quaternion), onceP=new PV().copy(portraitRig.position);
+assert(previewController.apply(portraitRig,fakeLegHandle));
+for(const axis of ['x','y','z','w']) near(portraitRig.quaternion[axis],onceQ[axis]);
+for(const axis of ['x','y','z']) near(portraitRig.position[axis],onceP[axis]);
+previewController.restore();
+for(const axis of ['x','y','z','w']) near(portraitRig.quaternion[axis],rootQBefore[axis]);
 console.log('procedural combat footwork: passed');
