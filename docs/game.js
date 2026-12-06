@@ -21831,7 +21831,7 @@
 
       function interruptBandagingForAction(action, reason = 'action') {
         if (!action || action === 'none' || action === 'potion_select' || action === 'ammo_select') return false;
-        return window.BandageSystem?.cancel?.(reason, { action }) === true; // Releases only the bandaging lock before the original action-owner check.
+        return window.BandageSystem?.cancel?.(reason, { action }) === true; // Ends healing and its presentation before the original action-owner check.
       }
       function useActiveAction() {
         if (window.TribalGreatCamps?.blocksCombatAction?.(currentArea, activeAction)) return; // Reject stale direct dispatches as well as visible attack buttons.
@@ -32032,7 +32032,14 @@
         getWeaponSwingWindupPoseProgress,
         releaseWeaponSwingHold,
         cancelWeaponSwingHold,
-        cancelPlayerToolAnimation: cancelPlayerToolAnimationForInteraction, // Bandaging clears legacy pending strikes alongside staged attacks.
+        cancelPlayerToolAnimation: cancelPlayerToolAnimationForInteraction,
+        getBandageBlockReason: () => { // Only queried when attempting or actively performing a bandage.
+          if (quickHeldDrinkInterrupted() || sitInteraction || farmEditMode || player.lunging || player._freeJump
+              || window.FarmworkUI?.isPlanning?.() || furniturePlacementModeArmed()) return 'incompatible-state';
+          if (actionHeldDown || heldWorldInputSource || heldChargeInputId || chargeAction || toolSwingT > 0 || pendingAction
+              || _quickHeldDrink || _heldDrinkPhase || _heldThrowAimT || window.HeldItemActionInput?.isActive?.()) return 'action-in-progress';
+          return null;
+        },
         beginCombatLunge,
         movementFootingDepleted, // Shared compositor invokes the original prone owner for enemy movement losses.
         setCombatSwingCone,
