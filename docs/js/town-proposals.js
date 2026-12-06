@@ -100,9 +100,9 @@ From my estimation we'd need:`,
       event.preventDefault(); // ControllerUI owns polling; this panel owns the meaning of A/B/LB/RB.
       if (event.detail.action === 'confirm') {
         if (ignoreOpeningConfirm) {
-          ignoreOpeningConfirm = false;
           const binding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Shared press edges distinguish a fresh A press from the interaction still being held.
-          if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return;
+          if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return; // Keep rejecting repeated held events, not just the first one.
+          ignoreOpeningConfirm = false;
         }
         if (scheduleSession) changeSignup();
         else if (!mailSession) confirmation ? accept() : ask();
@@ -143,8 +143,9 @@ From my estimation we'd need:`,
     observer = new ResizeObserver(drawBackground);
   }
   function render() {
+    const scrollTop=scheduleSession?(root.querySelector('.proposal-scroll')?.scrollTop||0):0; // Preserve the reader's position while choosing or withdrawing.
     observer?.disconnect(); root.replaceChildren(); confirmation = null;
-    if (scheduleSession) { renderSchedule(); return; }
+    if (scheduleSession) { renderSchedule(scrollTop); return; }
     const letter = (mailSession?.letters || letters)[selected], status = mailSession ? null : global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
     const shell = node('section', '', 'proposal-shell'); // Toolbar stays visible while the entire letter scrolls underneath it.
     const toolbar = node('nav', '', 'proposal-toolbar'); // Both arrows stay tappable even with only one proposal.
@@ -194,14 +195,14 @@ From my estimation we'd need:`,
     scroll.appendChild(page); shell.append(toolbar, scroll); root.appendChild(shell);
     observer.observe(page); drawBackground();
   }
-  function renderSchedule() {
+  function renderSchedule(scrollTop=0) {
     const api=global.FestivalDuels, data=api?.boardData?.(); // Read the authoritative program only when opening or changing the signup.
     const shell=node('section','','proposal-shell'), toolbar=node('nav','','proposal-toolbar');
     const choices=(data?.rows||[]).filter(row=>row.signable);
     if (!choices.some(row=>row.index===scheduleSelected)) scheduleSelected=data?.next ?? null;
     if (data?.signup) scheduleSelected=data.signup.after;
     const previous=button('‹',()=>flip(-1)), next=button('›',()=>flip(1));
-    previous.disabled=next.disabled=!!data?.signup||choices.length<2;
+    previous.disabled=next.disabled=!!data?.signup||choices.length<2||!data?.canSign;
     previous.setAttribute('aria-label','Previous upcoming bout (LB)'); next.setAttribute('aria-label','Next upcoming bout (RB)');
     previous.appendChild(node('span',' [LB]','proposal-hint')); next.appendChild(node('span',' [RB]','proposal-hint'));
     toolbar.append(previous,node('span','Hachutukara · Friendly duels','proposal-position'),next);
@@ -209,28 +210,31 @@ From my estimation we'd need:`,
     const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
     page=node('article','','proposal-paper');
     const background=node('canvas'); background.setAttribute('aria-hidden','true'); page.appendChild(background);
-    page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Times are estimates when you are watching the fights; away from the arena, each slot lasts 45 minutes.'));
+    page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Use the arrows to choose the bout before yours. While away, each slot lasts 45 minutes.'));
+    if(data?.closed) page.appendChild(node('p','Sparring has ended for today.'));
+    else if(data?.suspended) page.appendChild(node('p','Signups are suspended until the festival resumes.'));
     for (const row of data?.rows||[]) {
       const line=node('p',row.time+'  ·  '+row.fighters.join(' vs. ')+' — '+row.status+(row.exhibition?' (exhibition)':''));
+      line.style.marginBottom='8px';
       if(row.index===scheduleSelected) { line.style.fontWeight='bold'; line.style.borderLeft='3px solid #473f31'; line.style.paddingLeft='8px'; }
       page.appendChild(line);
       if(data.signup?.after===row.index) {
-        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===1320?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed / ended':data.signup.expired?'Missed — sparring has ended':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===1320?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
         note.style.fontWeight='bold'; page.appendChild(note);
       }
     }
     const selectedRow=choices.find(row=>row.index===scheduleSelected);
-    const control=button(data?.signup?'Withdraw signup':selectedRow?'Sign up after the '+selectedRow.time+' bout':'Signups closed',changeSignup);
-    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.active:!data?.canSign;
-    control.setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
+    const control=button(data?.signup?(data.signup.done?'Duel ended':data.signup.expired?'Signups closed':data.signup.active?'Duel called':'Withdraw signup'):selectedRow?'Sign up after the '+selectedRow.time+' bout':'Signups closed',changeSignup);
+    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.active||data.signup.expired:!data?.canSign;
+    (control.disabled?back:control).setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
     if(deps.isDevMode?.()) {
       const debug=node('details'); debug.append(node('summary','Duel schedule diagnostics'),node('pre',JSON.stringify({change:'Arena signup board',data,background:textureState},null,2))); page.appendChild(debug);
     }
-    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground();
+    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground(); scroll.scrollTop=scrollTop; (control.disabled?back:control).focus?.();
   }
   function changeSignup() {
     const api=global.FestivalDuels, data=api?.boardData?.();
-    if (!scheduleSession || !data || (data.signup&&(data.signup.done||data.signup.active))) return;
+    if (!scheduleSession || !data || (data.signup?(data.signup.done||data.signup.active||data.signup.expired):!data.canSign)) return;
     const result=data.signup?api.cancelSignup():api.signUp(scheduleSelected); // No purchase or mail side effects.
     deps.showToast?.(result.message,result.ok); render();
   }
@@ -249,7 +253,7 @@ From my estimation we'd need:`,
     if (confirmation) return;
     if (scheduleSession) {
       const data=global.FestivalDuels?.boardData?.();
-      if (data?.signup) return;
+      if (data?.signup || !data?.canSign) return;
       const choices=(data?.rows||[]).filter(row=>row.signable);
       if (choices.length<2) return;
       const at=choices.findIndex(row=>row.index===scheduleSelected);
@@ -261,7 +265,7 @@ From my estimation we'd need:`,
     render();
   }
   function ask() {
-    if (mailSession) return;
+    if (mailSession || scheduleSession) return;
     const status = global.TownMine?.improvementStatus(letters[selected].id); // Check again on tap/A in case inventory changed after opening.
     if (!status || status.built || !status.affordable) { render(); return; }
     confirmation = node('div', '', 'proposal-confirm');
