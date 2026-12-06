@@ -1180,7 +1180,7 @@
     }
     const cacheAudit = window.HobunjiCacheAudit?.snapshot?.(); // Gives mobile reports the same resource-pressure evidence previously available only through the desktop console.
     if (cacheAudit?.gpu) {
-      lines.push(`Render resources: geometries=${cacheAudit.gpu.geometries} textures=${cacheAudit.gpu.textures} drawCalls=${cacheAudit.gpu.calls} triangles=${cacheAudit.gpu.triangles}`);
+      lines.push(`Render resources: geometries=${cacheAudit.gpu.geometries} textures=${cacheAudit.gpu.textures} drawsPerFrame=${cacheAudit.gpu.calls} renderCallsPerFrame=${cacheAudit.gpu.renderCalls ?? '-'} trianglesPerFrame=${cacheAudit.gpu.triangles}`);
       const interiorCache = cacheAudit.caches?.find(entry => entry.name === 'game.buildingScenes (loaded interiors)'); // Used to compare before/inside/after-store reports directly.
       if (interiorCache) lines.push(`Loaded interior scenes: ${interiorCache.size}`);
     }
@@ -1206,7 +1206,7 @@
     const shadowPolicy = window.ShadowMapRefreshThrottle?.snapshot?.(); // Mobile report distinguishes requested policy from the actual renderer flag.
     if (shadowPolicy) lines.push(`Real-time shadows: ${shadowPolicy.shadowRenderingEnabled ? 'on' : 'off'} | active map=${shadowPolicy.activeShadowMap} | refreshes=${shadowPolicy.refreshes}`);
     if (heldRenderDebug) lines.push(`Conditional replay savings: empty replay transactions=${heldRenderDebug.emptyHeldReplayTransactionsAvoided ?? 0} | empty depth=${heldRenderDebug.emptyOrdinaryDepthPassesAvoided ?? 0} | shared scene walks=${heldRenderDebug.ordinaryDepthSceneWalksAvoided ?? 0}`); // Lifetime counts, no per-frame logging.
-    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} fullscreenReason=${heldRenderDebug.lastHeldFullscreenReason ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'}`); // Mobile A/B proof that the ordinary-depth replay is filtered and individually bounded.
+    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} replays scissored/fullscreen=${heldRenderDebug.scissoredReplays ?? '-'}/${heldRenderDebug.fullscreenReplays ?? '-'} lastReplay=${heldRenderDebug.lastReplayDecision ?? '-'} fullscreenReasons=${Object.entries(heldRenderDebug.fullscreenReasons || {}).map(([k, v]) => k + ':' + v).join(',') || 'none'} lastPassReason=${heldRenderDebug.lastHeldFullscreenReason ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'}`); // Mobile A/B proof that the ordinary-depth replay is filtered and individually bounded.
     if (heldRenderDebug) lines.push(`Held shell depth mask: draws=${heldRenderDebug.shellMaskedDepthDraws ?? 0} opaqueMaterialWritesAvoided=${heldRenderDebug.shellOpaqueMaterialWritesAvoided ?? 0}`); // Mobile counters distinguish the fast GPU-masked shell path from the fallback material transaction.
     if (heldRenderDebug) lines.push(`Ordinary held depth: clears avoided=${heldRenderDebug.ordinaryDepthClearsAvoided ?? 0} redundant leaves skipped=${heldRenderDebug.ordinaryDepthLeavesSkipped ?? 0}; floor x-ray scope=holder tile + 8 neighbors`); // Explains the bounded floor exception and actual saved replay work.
     const sightWork = window.EnemySearchAI?.debugSnapshot?.(); // Copyable hostile-perception cadence and query counts.

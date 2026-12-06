@@ -111,6 +111,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     },
   };
   for (const name of ['lastBaseElevationGroups', 'lastHeldFullscreenReason', 'fullscreenReplayCount', 'lastReplayScissorCoverage', 'nonGroundDepthReplayCount', 'selectiveOverlayCount', 'groundDepthRestoreCount']) scope[name] = 0;
+  scope.fullscreenReasonCounts = Object.create(null); scope.lastReplayDecision = 'none'; // Module-level replay-decision diagnostics.
   const layerStart = source.indexOf('  function suppressDraws(');
   const layerEnd = source.indexOf('  function getSurfaceOcclusionDepthOnly(', layerStart);
   scope.MASK_ALL = 0xffffffff;
