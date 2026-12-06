@@ -583,7 +583,7 @@ assert.equal(roundtrip.bodyRotationDeg.strike.yaw,60);
 const authoredEntry = { damageMul: 2 };
 const editContext = new Function('window','actionStatsEntry','currentAction','kickAuthoringAvailability','refreshJsonView',
   'const anim = {}; const kickAuthoringUi = null;\n' + extractFunction(editorHtml,'setAuthoredKick','applySelectedAction') +
-  '\nreturn { setAuthoredKick, anim };')(authorWindow,()=>authoredEntry,()=>({}),()=>({live:true}),()=>{});
+  '\nreturn { setAuthoredKick, anim };')(authorWindow,()=>authoredEntry,()=>({}),()=>({allowed:true,live:true}),()=>{});
 editContext.setAuthoredKick(roundtrip);
 assert.equal(authoredEntry.kick.bodyRotationDeg.strike.yaw,60);
 assert.equal(authoredEntry.damageMul,2,'kick authoring does not mutate practical damage');
