@@ -866,6 +866,7 @@
   }
   function serialize() {
     const copy=JSON.parse(JSON.stringify(state));
+    copy.duelProgram=window.FestivalDuels?.serializeProgram?.()||null; // Preserve consumed and completed NPC slots without saving transient combat actors.
     copy.duelSignup=window.FestivalDuels?.serializeSignup?.()||null; // Day-scoped player reservation survives saves and travel.
     const now=worldHour(); // Persist festival food time in calendar-hours rather than page-session seconds.
     copy.feastBuffDurationHours=FOOD_PORTION_HOURS; // Save the timer schema so old 24-hour-per-portion saves migrate exactly once.
@@ -879,6 +880,7 @@
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
     window.FestivalDuels?.clear?.();
+    window.FestivalDuels?.restoreProgram?.(saved?.duelProgram);
     window.FestivalDuels?.restoreSignup?.(saved?.duelSignup);
     window.FestivalDialogue?.resetStory?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
@@ -1313,7 +1315,7 @@
       blossomHost:festival()?.id === 'five_blossoms' ? {ready:blossomHostReady(),target:blossomHostReady()?blossomHostTownTarget():null,walkers:(deps?.getWalkers?.()||[]).filter(w=>w.rec?.id==='father_hunundi_hodu').map(w=>({area:w.area,x:w.root?.position?.x,z:w.root?.position?.z}))} : null, // Dev Companion: determine whether the real host is absent, indoors, or walking to the movable stage.
       fortune:state.blessing?{id:state.blessing.stat,bonus:fortuneBonus(state.blessing.stat),target:window.FestivalCalendar?.blessings?.[state.blessing.stat]?.target}:null,
       maskDyes:festival()?.id === 'hachutukara' && hachutukaraOpen() ? Object.fromEntries([...festivalMaskDyeDebug].filter(([, entry]) => entry.year === year())) : {},
-      latestChange:festival()?.id === 'hachutukara' ? 'Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
+      latestChange:festival()?.id === 'hachutukara' ? 'Arena paper schedule: signups, 45-minute absence, persisted bouts. Ambient mask celebration: Father Hunundi opens the evening on the bandstand with Tanjiki\'s ballad before the live music; personalized mask dyes and physical mask swaps.' : festival()?.id === 'five_blossoms' ? 'Five Blossoms shares Gorkunash NPC buffet, tablemate Fun, buffs and paired dances without any contest or activity board.' : 'Targeted fortune blessings use exact genotype offering selection and the existing festival save/expiry authority.' };
   }
   // The combat loader installs the alcohol bridge asynchronously, so registration is retried until it exists.
   let cupProviderRegistered = false;
@@ -1347,7 +1349,7 @@
     window.FestivalDuels?.init?.({
       ...deps.duel, getLayout:layout, getWalkers:deps.getWalkers, getNpcs:deps.getNpcs, getArea:deps.getArea,
       getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast, save:deps.save,
-      isFestivalDay:()=>festival()?.id==='hachutukara',
+      isFestivalDay:()=>festival()?.id==='hachutukara', suspended:deps.isFestivalSuspended,
       open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
       blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(),
     });
