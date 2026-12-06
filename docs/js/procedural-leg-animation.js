@@ -1046,6 +1046,7 @@
       runLean: 0, // Current forward body pitch consumed by player/enemy render composition.
       runBlend: 0, // Blends combat running into the existing walking gait.
       motionMode: 'idle', // Reported by the existing mobile leg diagnostics.
+      kickStart: null, // Entry pose captured once per kick; the combat clock owns each subsequent sample.
       lungeActive: false, // Retains planted foot anchors until the lunge finishes.
       lungeFeet: null, // Allocated once below, reused by grounded lunge footwork.
       phase: 0,
@@ -1249,7 +1250,7 @@
     const groundedSolveTarget = new THREE.Vector3(); // Reused corrected ankle target; the gait phase and uncorrected swing lift remain untouched.
     function usesFloorContact() {
       return state.motionMode === 'idle' || state.motionMode === 'walk' || state.motionMode === 'run'
-        || state.motionMode === 'maskbound-lurch' || state.motionMode === 'lunge';
+        || state.motionMode === 'maskbound-lurch' || state.motionMode === 'lunge' || state.motionMode === 'kick';
     }
 
     const footLevel = new THREE.Quaternion(), footRoll = new THREE.Quaternion(), footAxisX = new THREE.Vector3(1, 0, 0); // Scratch for levelling and restoring feet to their complete neutral orientation.
@@ -1303,7 +1304,7 @@
       const bend = legBend[side];
       const solved = window.LegBones.solveTwoBoneLeg(THREE, {
         hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z,
-        foldMaxLength: state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
+        foldMaxLength: state.motionMode === 'kick' ? Math.max(0.001, posteriorY - contactY) : state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
       });
       chain.thigh.quaternion.copy(solved.thighQuaternion);
       chain.calf.position.set(0, -solved.thighLength, 0);
@@ -1833,10 +1834,64 @@
       }
     }
 
+    // The attack owner supplies its current normalized clock, never a second animation timer.
+    // Omit motion.kick (or pass progress >= 1) to release the pose. +Z is anatomical forward.
+    function validKickSample(kick) {
+      return kick && (kick.side === 'left' || kick.side === 'right')
+        && Number.isFinite(kick.progress) && kick.progress >= 0 && kick.progress < 1;
+    }
+
+    function applyKickFootwork(kick) {
+      const p = kick.progress; // Normalized progress on the caller's windup/strike/hold/return clock.
+      let start = state.kickStart; // Retains the current stride's entry pose rather than snapping to a fresh stance.
+      if (!start || start.side !== kick.side || p < start.progress) {
+        start = state.kickStart = {
+          side: kick.side, progress: p,
+          left: { x: state.leftTarget.x, y: state.leftTarget.y - state.leftContactY, z: state.leftTarget.z, roll: state.leftRoll },
+          right: { x: state.rightTarget.x, y: state.rightTarget.y - state.rightContactY, z: state.rightTarget.z, roll: state.rightRoll },
+        };
+      }
+      start.progress = p;
+      const customTiming = Number.isFinite(kick.wf) && Number.isFinite(kick.sf) && Number.isFinite(kick.hf)
+        && kick.wf > 0 && kick.wf < kick.sf && kick.sf <= kick.hf && kick.hf < 1; // Accepts SharedAttackPose.swingTimeline boundaries.
+      const wf = customTiming ? kick.wf : 0.30, sf = customTiming ? kick.sf : 0.48, hf = customTiming ? kick.hf : 0.65; // Chamber, impact, hold, then recover.
+      const entry = smoothstep01(p / wf); // The support foot settles during windup.
+      const extension = smoothstep01((p - wf) / (sf - wf)); // Fast extension to the strike pose.
+      const recovery = smoothstep01((p - hf) / (1 - hf)); // Return both targets to the ordinary standing stance.
+      const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
+      const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? 'left' : 'right'; // Reuse the canonical left/right foot targets and pants rig.
+        const contactY = state[`${side}ContactY`], idleX = i === 0 ? state.idleLeftX : state.idleRightX;
+        const target = state[`${side}Target`], initial = start[side]; // Existing scratch target and attack-entry sample.
+        const length = Math.max(0.001, posteriorY - contactY); // Respects each leg's current anatomy.
+        const striking = side === kick.side;
+        const lift = striking ? length * (0.38 + (height - 0.38) * extension) * (1 - recovery) : 0;
+        const forward = striking ? length * (0.12 + (reach - 0.12) * extension) * (1 - recovery) : 0;
+        const roll = striking ? -0.25 * extension * (1 - recovery) : 0;
+        target.set(initial.x + (idleX - initial.x) * entry,
+          contactY + initial.y * (1 - entry) + lift * entry,
+          initial.z * (1 - entry) + (state.splitZ[side] * recovery + forward) * entry);
+        state[`${side}Roll`] = initial.roll * (1 - entry) + roll * entry;
+        // Preserve the entry stride during its blend, then bound the kick by actual bone reach.
+        if (p >= wf && striking) {
+          const vertical = target.y - legChains[side].hip.position.y; // Hip may still be rising from a sunk stance.
+          const available = Math.sqrt(Math.max(0, length * length - vertical * vertical));
+          target.z = Math.max(-available, Math.min(available, target.z));
+        }
+        applyLegChain(side);
+      }
+    }
+
     function update(dt, speedWorldUnitsPerSecond, suppressed, seatedPose, motion) {
       dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0; // Bounds animation integration after backgrounding or invalid inputs.
       if (!motion?.lunging || motion?.airborne || suppressed || seatedPose) state.lungeActive = false;
       if (state.disposed) return;
+      const kick = !externalFootTargets && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne
+        && validKickSample(motion?.kick) ? motion.kick : null; // Exclusive contact/seat/airborne/death always wins.
+      const releasedKick = !kick && state.kickStart !== null; // Discard the entry capture even if a higher-priority pose takes over.
+      if (!kick) state.kickStart = null;
+      else state.lungeActive = false; // An explicit strike sample replaces the lunge's foot ownership.
       if (!externalFootTargets) prepareLegSolve(); // Normal gait/seat/hover recovers the prior clean solved frame before damping.
       syncFootBodyScale(!externalFootTargets && !state.lungeActive && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne);
       if (externalFootTargets) {
@@ -1870,7 +1925,7 @@
       lastSeatedPoseDebug = null;
       legChains.left.thigh.position.set(0, 0, 0);
       legChains.right.thigh.position.set(0, 0, 0);
-      const stanceDropAllowed = !suppressed && !state.hoverEnabled && !motion?.airborne; // Mounts, hover and falls own the whole-body pose.
+      const stanceDropAllowed = !kick && !suppressed && !state.hoverEnabled && !motion?.airborne; // Mounts, hover and falls own the whole-body pose.
       state.stanceDropAllowed = stanceDropAllowed;
       if (motion?.lunging || !stanceDropAllowed) { if (legChains.left.hip.rotation.y || legChains.right.hip.rotation.y) syncHipYaw(); }
       const wantedDrop = stanceDropAllowed ? Math.min(state.stanceDropTarget,stanceDropMax) : 0;
@@ -1906,6 +1961,14 @@
         publishSolvedLegPose(); // Hover/airborne IK publishes the completed current pose.
         return;
       }
+      if (kick) {
+        state.motionMode = 'kick';
+        state.gaitStrideLength = 0;
+        state.gaitCadenceHz = 0;
+        applyKickFootwork(kick);
+        publishSolvedLegPose(); // Same authoritative IK baseline used by the pants and additive rig effects.
+        return;
+      }
       if (motion?.lunging) {
         if (!state.lungeActive) beginLunge(motion.directionX, motion.directionZ);
         state.motionMode = 'lunge';
@@ -1919,7 +1982,7 @@
       state.hoverStrength = damp(state.hoverStrength, 0, 10, dt); // Normal locomotion regains ownership smoothly after hover ends.
       const speed = Number.isFinite(speedWorldUnitsPerSecond) ? Math.max(0, speedWorldUnitsPerSecond) : 0;
       const isGaiting = speed > 0.02; // Used here to detect the exact moving-to-stopped edge and clear the final stride pose without a multi-second damping tail.
-      if (!isGaiting && state.wasGaiting) {
+      if (!isGaiting && (state.wasGaiting || releasedKick)) {
         state.gaitStrength = 0;
         state.phase = 0;
         placeIdleTarget('left', state.leftContactY);
@@ -1979,6 +2042,7 @@
       unregisterScaleHandle(handle); // Remove all registrations on despawn or editor exit.
       externalFootTargets = null;
       externalFootDeepFold = false;
+      state.kickStart = null;
       portraitGuides?.dispose();
       parent.remove(root);
       disposeObjectResources(root);
@@ -2004,7 +2068,8 @@
       const rightBounds = footBoundsInRoot(state.right);
       const currentLegLength = standingLegLength(); // Shown in mobile-facing diagnostics so stride scaling can be verified without a console.
       return {
-        lastChange: 'Scaled sole envelopes drive grounded ankle height; pants depth push cannot sink a grounded shoe below its floor',
+        lastChange: 'Attack-clock kick pose temporarily replaces gait and restores normal leg ownership on release',
+        kick: { active: state.motionMode === 'kick', side: state.kickStart?.side || null, progress: state.kickStart?.progress ?? null }, // Existing mobile-visible pose diagnostics.
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
         footOrientation: {
