@@ -560,10 +560,6 @@
     };
   }
 
-  function makeDefaultSkills() {
-    return { foraging: 0, mining: 0, farming: 0, fishing: 0, combat: 0, crafting: 0 };
-  }
-
   // Character stats — plain persisted values with no gameplay effect yet.
   function makeDefaultStats() {
     return { deadliness: 0, control: 0, agility: 0, stamina: 0, intelligence: 0, resistance: 0 };
@@ -1434,19 +1430,6 @@
     if (!char.playerId) char.playerId = genPlayerId();     // migrate pre-existing characters
     if (!char.stats)    char.stats    = makeDefaultStats();
 
-    // Legacy character-wide XP had no world attribution. Preserve it once in
-    // existing memberships, never in a newly joined or created world.
-    if (char.skillLevels || char.skillExperience) {
-      for (const existing of _saveMeta.worlds || []) {
-        const previousMember = existing.members?.[char.id]; // Recognize older owned worlds that predate member records, too.
-        if (!previousMember && existing.ownerCharacterId !== char.id) continue;
-        const member = previousMember || ensureWorldMember(existing, char.id);
-        if (!previousMember || !Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
-        if (!previousMember || !Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
-      }
-      delete char.skillLevels;
-      delete char.skillExperience;
-    }
     const worlds = worldsForCharacter(_saveMeta, char.id);
     let world, isNewWorld;
     if (_selWorldId === 'new' || (!_selWorldId && worlds.length === 0)) {
@@ -1992,8 +1975,25 @@
         delete pair.parentAId;
         delete pair.parentBId;
       });
-      if (w.ownerCharacterId) ensureWorldMember(w, w.ownerCharacterId);
     });
+
+    // Migrate every legacy character before save-select can add memberships
+    // or create empty owner records. Existing world-scoped fields win.
+    for (const char of meta.characters || []) {
+      if (!char.skillLevels && !char.skillExperience) continue;
+      for (const world of meta.worlds || []) {
+        const previous = world.members?.[char.id]; // Old farmhand grants may predate member records too.
+        if (!previous && world.ownerCharacterId !== char.id && !world.farmhands.some(f => f.characterId === char.id)) continue;
+        const member = previous || ensureWorldMember(world, char.id);
+        if (!previous || !Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
+        if (!previous || !Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
+      }
+      delete char.skillLevels;
+      delete char.skillExperience;
+    }
+    for (const world of meta.worlds || []) {
+      if (world.ownerCharacterId) ensureWorldMember(world, world.ownerCharacterId);
+    }
     return meta;
   }
 
