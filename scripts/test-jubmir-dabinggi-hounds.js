@@ -177,7 +177,7 @@ assert(editor.includes('docs/config/furniture-authored/traderSack.json'));
 assert(editor.includes("window.AuthoredFurniture.load('traderSack')"));
 assert(editor.includes('ProceduralFurniture.createRoundedSphereGeometry(part)'));
 assert(source.includes("const BAG_KEY = 'traderSack'"));
-assert(editor.includes('normalize(entry.carryable)') && editor.includes('carryable:cloneJson(state.carryable'));
+assert(editor.includes('normalize(entry.carryable)') && editor.includes('furnitureCarryable?.()'), 'database save must preserve furniture carry profile, not isolated baby draft');
 const carryEditor = fs.readFileSync('docs/tools/furniture-avatar-author/carryable-objects.js','utf8');
 assert(carryEditor.includes("state.carryable.npcOnly?'back':'anchor'"));
 for(const marker of ['carryKeepAvatar','carryPreviewSpecies','carryPreviewGender','ticket!==previewTicket','node.raycast=()=>{}','previewHands?.dispose?.()'])assert(carryEditor.includes(marker),marker);
