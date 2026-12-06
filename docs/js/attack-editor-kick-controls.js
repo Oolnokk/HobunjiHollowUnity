@@ -8,7 +8,7 @@
   const numeric = (v, fallback, lo, hi) => typeof v === 'number' && Number.isFinite(v) ? limit(v, lo, hi) : fallback;
 
   function normalize(raw) {
-    if (!raw || (raw.side !== 'left' && raw.side !== 'right')) return null;
+    if (!raw || raw.style === 'off' || (raw.side !== 'left' && raw.side !== 'right')) return null;
     const out = { style: raw.style === 'side' ? 'side' : 'forward', side: raw.side,
       height: numeric(raw.height, .78, .2, 1), reach: numeric(raw.reach, .90, 0, .98) };
     for (const phase of PHASES) {
@@ -96,6 +96,8 @@
 
   function createPreview(THREE) {
     let saved = null; // Only active portrait rotations claim transforms; restore before the next solve/rebuild.
+    const snapshot = { rig: null, legRoot: null, legParent: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(),
+      legPosition: new THREE.Vector3(), legQuaternion: new THREE.Quaternion() }; // Reused on every preview sample.
     const pivot = new THREE.Vector3(), localPivot = new THREE.Vector3(), oldOffset = new THREE.Vector3(), newOffset = new THREE.Vector3();
     const legWorldPos = new THREE.Vector3(), legWorldQ = new THREE.Quaternion(), parentQ = new THREE.Quaternion();
     const delta = new THREE.Quaternion(), euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -112,8 +114,10 @@
       const worldQ = window.ProceduralLegAnimation?.worldQuaternionWithoutScale;
       if (!rotation || !legRoot?.parent || !worldQ) return false;
       rig.updateWorldMatrix(true, true);
-      saved = { rig, legRoot, legParent: legRoot.parent, position: rig.position.clone(), quaternion: rig.quaternion.clone(),
-        legPosition: legRoot.position.clone(), legQuaternion: legRoot.quaternion.clone() };
+      snapshot.rig = rig; snapshot.legRoot = legRoot; snapshot.legParent = legRoot.parent;
+      snapshot.position.copy(rig.position); snapshot.quaternion.copy(rig.quaternion);
+      snapshot.legPosition.copy(legRoot.position); snapshot.legQuaternion.copy(legRoot.quaternion);
+      saved = snapshot;
       try {
         legRoot.localToWorld(pivot.set(0, legs.standingPosteriorY - (legs.getStanceDrop?.() || 0), 0));
         rig.worldToLocal(localPivot.copy(pivot)); // Pivot is measured from the actual preview anatomy, including species scale.
