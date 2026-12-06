@@ -680,12 +680,12 @@
     const player = window.Combat?.deps?.player;
     const rotation = playerLegHandle?.getKickBodyRotation?.(); // Borrowed from the actual solved kick frame.
     if (!rotation || player?.prone || player?.dodging || player?.climbing || player?.onRope
-        || window.Combat?.isStaggered?.(player) || window.ImpactRagdollPlayback?.isActive?.()
+        || (player && window.Combat?.isStaggered?.(player)) || window.ImpactRagdollPlayback?.isActive?.()
         || window.PlayerCrawl?.isActive?.() || window.CharacterActionLocks?.isLocked?.('player', 'pose')) {
       clearChannel(KICK_PORTRAIT_CHANNEL);
       return false;
     }
-    setChannel(KICK_PORTRAIT_CHANNEL, { priority: 250, mode: 'override', rotation, order: 'YXZ', absoluteLegs: true });
+    setChannel(KICK_PORTRAIT_CHANNEL, { priority: 250, mode: 'additive', rotation, order: 'YXZ', absoluteLegs: true });
     return true;
   }
 
