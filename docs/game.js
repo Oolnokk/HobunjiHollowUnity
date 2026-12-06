@@ -7229,6 +7229,7 @@
           lunging: !!c._banditLunging,
           airborne: (c._banditLungeHopCurrent || 0) > 0.03 || !!c._knockbackLedgeAir || !!c._knockbackLedgeFall,
           directionX: c._banditLungeDirX, directionZ: c._banditLungeDirY,
+          kick: c._banditSwingPose?.kick ? window.BanditCombat?.getKickSample?.(c) : null, // Only opted-in attacks sample kick footwork.
         });
         window.ImpactRagdollPlayback?.updateCreature?.(c, dt);
         if (c.avatarRef.swarm) c.avatarRef.update(Math.hypot(c.vx || 0, c.vy || 0), performance.now(), dt, c.def.moveSpeed, c._attachVisualSpread || 1); // Honeyfuzzle swarm (js/honeyfuzzle-swarm.js): runs even while a named attack (Swarm) owns the creature.
@@ -24642,6 +24643,16 @@
         setCombatSwingCone(opts.coneRangePx, opts.coneHalfConeRad, opts.coneAngle, opts.conePitch);
       }
 
+      // Kick attacks reuse the live weapon visual clock; never start a second timer or affect the hit logic.
+      function getPlayerKickSample() {
+        const kick = combatSwingPose?.kick; // Authored leg profile preserved by the weapon stance adapter.
+        if (!kick || !combatSwingAnim || !(toolSwingT > 0) || !(toolSwingDur > 0) || activeTool !== 'weapon'
+            || player.prone || player.dodging || player.climbing || player.onRope || window.Combat?.isStaggered?.(player)) return null;
+        return { ...kick, progress: Math.max(0, 1 - toolSwingT / toolSwingDur),
+          wf: combatSwingWindupFrac, sf: combatSwingStrikeFrac,
+          hf: SharedAttackPose.holdFrac(combatSwingStrikeFrac, combatSwingHoldS, toolSwingDur) };
+      }
+
       function getWeaponAttackTimeline(includeTorch = false) {
         if (!combatSwingAnim || !(toolSwingT > 0)) return null;
         if (activeTool !== 'weapon' && !(includeTorch && activeTool === 'adventuring' && combatSwingAnim === 'sweep')) return null;
@@ -26795,6 +26806,7 @@
             || (player.climbing && player.climbSurfaceEndY < player.climbSurfaceStartY)
             || (!player.climbing && !player.onBranch && !player.onClimbSurface && playerMesh.position.y > groundedTargetY + 0.12),
           directionX: player.lungeDirX, directionZ: player.lungeDirY,
+          kick: combatSwingPose?.kick ? getPlayerKickSample() : null, // Exclusive crawl/paired/ragdoll branches above still own their legs.
         });
       }
 
