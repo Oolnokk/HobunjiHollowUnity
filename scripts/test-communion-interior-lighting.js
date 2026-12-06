@@ -266,16 +266,22 @@ const fixture = window.InteriorFurnitureGrid.adaptEffectiveMap({ // Solid chair 
   schema: 'hobunji_building_interior.v1', cols: 8, rows: 8,
   floor: Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]),
   colliders: [[5, 4]],
+  jailBarTiles: [[6, 4, 'north']],
   furniture: [
     { id: 'seat', itemKey: 'stoolFurniture', col: 4, row: 4 },
     { id: 'wall-seat', itemKey: 'stoolFurniture', col: 5, row: 4 },
+    { id: 'bar-seat', itemKey: 'stoolFurniture', col: 6, row: 4 },
   ],
 });
-const gridContext = { mapData: fixture, cols: 8, rows: 8, TileType: { ROCK: 1, GRASS: 0 }, CropType: { NONE: 0 } }; // Same inputs used by loadBuildingScene.
+const gridContext = { window, mapData: fixture, cols: 8, rows: 8, TileType: { ROCK: 1, GRASS: 0 }, CropType: { NONE: 0 } }; // Same inputs used by loadBuildingScene.
 vm.runInNewContext(gridBuild + '\nglobalThis.result = bGrid;', gridContext);
 const grid = gridContext.result; // Real game-generated fixture grid.
 assert.equal(grid[4][4].npcFurnitureCollider, true, 'furniture occupancy remains distinguishable from a wall');
 assert.equal(grid[4][5].npcFurnitureCollider, false, 'manual wall under furniture remains structural');
+assert.equal(JSON.stringify(grid[4][4].playerFurnitureTileOwners), '["seat"]', 'player bypass requires the actual furniture owner');
+assert.equal(grid[4][5].playerFurnitureTileOwners, undefined, 'manual wall never receives a player bypass');
+assert.equal(grid[4][6].type, 1, 'jail bar remains solid');
+assert.equal(grid[4][6].playerFurnitureTileOwners, undefined, 'jail bar overlapping furniture never receives a player bypass');
 vm.runInNewContext(read('docs/js/npc-pathfinding.js'), { window, console });
 window.NpcPathfinding.init({
   isBuildingArea: () => true,

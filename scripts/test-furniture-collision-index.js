@@ -5,6 +5,7 @@ const fs=require('node:fs'), vm=require('node:vm'); // Loads actual furniture an
 function runtime(indexed,source=fs.readFileSync('docs/js/furniture-table-system.js','utf8')) {
   const window={}; // Minimal game namespace; no WebGL is needed for oriented footprint queries.
   for(const path of ['furniture-puzzle-properties','interior-furniture-grid'])vm.runInNewContext(fs.readFileSync(`docs/js/${path}.js`,'utf8'),{window});
+  vm.runInNewContext(fs.readFileSync('docs/js/player-furniture-collision.js','utf8'),{window});
   vm.runInNewContext(source,{window});
   let frame=1; // Explicit frame advancement exercises live editing and per-frame invalidation.
   window.FurnitureTableSystem.init({frameId:indexed?()=>frame:undefined});
@@ -61,4 +62,74 @@ for (const target of [runtime(true),runtime(false)]) {
   assert.equal(target.api.blocksBox('town',0,0,0,2),true);
   tall.root.scale.y=.25;target.next();
   assert.equal(target.api.blocksBox('town',0,0,0,.5),false);
+}
+
+for(const target of [runtime(true),runtime(false)]){
+  // A wide table footprint containing two thin authored legs, not a solid tile.
+  const entry=piece(target.api,'precise',0,0,0,2,2);
+  const identity=(x,y,z)=>[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+  function leg(x,z){
+    const geometry={boundingBox:{min:{x:-.1,y:0,z:-.1},max:{x:.1,y:.75,z:.1}}};
+    return {parent:entry.root,visible:true,userData:{authoredPart:{kind:'legRound'}},geometry,
+      matrix:{elements:identity(x,0,z)},matrixWorld:{elements:identity(x,0,z)}};
+  }
+  entry.root.userData.meshById=new Map([['left',leg(-.75,0)],['right',leg(.75,0)]]);
+  target.api.refreshPlayerGeometry(entry.root);
+  const before=target.api.snapshot('town').collision;
+  assert.equal(target.api.blocksPlayerBox('town',25,25,.16,0),false);
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'far player does not prepare parts');
+  assert(target.api.hasPrecisePlacement('town','precise'));
+  assert(!target.api.hasPreciseRoot(undefined));
+  const builds=target.api.snapshot('town').collision.playerIndexBuilds;
+  const candidates=target.api.snapshot('town').collision.playerCandidates;
+  for(let i=0;i<10;i++){target.next();assert(!target.api.blocksPlayerBox('town',25,25,.16,0));}
+  assert.equal(target.api.snapshot('town').collision.playerIndexBuilds,builds,'distant movement never rebuilds the player index on frame changes');
+  assert.equal(target.api.snapshot('town').collision.playerCandidates,candidates+(builds?0:10),'indexed distant queries visit no furniture candidates');
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'tile-owner readiness never prepares distant parts');
+  assert.equal(target.api.blocksBox('town',0,0,.16),true,'NPC and projectile footprint unchanged');
+  assert.equal(target.api.blocksPlayerBox('town',0,0,.16,0),false,'player fits between legs');
+  assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,0),true,'leg stops body');
+  assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,.8),false,'body above part clears it');
+  assert(target.api.hasPrecisePlacement('town','precise'));
+  assert.equal(target.api.playerSupportAt('town',.75,0,1)?.y,.75,'land on individual part top');
+  assert.equal(target.api.playerSupportAt('town',0,0,1),null,'no aggregate floating support in the gap');
+  assert.equal(target.api.playerSupportAt('town',.75,0,.7),null,'cannot land on a top above the descending feet');
+  assert(target.api.playerCanUseTile('town',{npcFurnitureCollider:true,playerFurnitureTileOwners:['precise']}));
+  assert(!target.api.playerCanUseTile('town',{npcFurnitureCollider:true,playerFurnitureTileOwners:['precise','missing']}),'missing owner must retain tile collision');
+  assert(!target.api.playerCanUseTile('town',{npcFurnitureCollider:false,playerFurnitureTileOwners:['precise']}),'structural tile cannot bypass');
+  assert(target.api.hasPreciseRoot(entry.root));
+  const previous=target.api.snapshot('town').collision;
+  target.api.blocksBox('town',.75,0,.16);
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,previous.playerPreparations,'NPC query never invokes narrow phase');
+  entry.root.userData.meshById.set('overhang',leg(2.25,0));
+  target.api.refreshPlayerGeometry(entry.root);
+  assert(target.api.blocksPlayerBox('town',2.25,0,.16,0),'overhanging authored parts remain in player broad phase');
+  assert(!target.api.blocksBox('town',2.25,0,.16),'overhang does not change NPC footprint');
+  entry.root.position.x=10;
+  for(const mesh of entry.root.userData.meshById.values())mesh.matrixWorld.elements[12]+=10;
+  target.api.refreshPlayerGeometry(entry.root);
+  assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'explicit placement refresh removes old cells');
+  assert(target.api.blocksPlayerBox('town',10.75,0,.16,0),'explicit placement refresh indexes new cells');
+  target.api.unregisterPlacement('town','precise');
+  assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'removed furniture has no ghost blocker');
+  assert(!target.api.hasPrecisePlacement('town','precise'));
+  piece(target.api,'fallback',0,0);
+  assert(target.api.blocksPlayerBox('town',0,0,.16,0),'unavailable geometry keeps coarse collision');
+}
+
+/* The real game sweep must preserve one query for a short stride and stop before thin geometry. */
+{
+  const game=fs.readFileSync('docs/game.js','utf8');
+  const start=game.indexOf('      function sweepPlayerWalkAxis('),end=game.indexOf('      function canPlayerOccupy(',start);
+  assert(start>=0&&end>start,'shipping movement helper exists');
+  let calls=0;
+  const sweep=new Function('PLAYER_RADIUS','canPlayerOccupy',game.slice(start,end)+'\\nreturn sweepPlayerWalkAxis;'.replace('\\n','\n'))(16,(x,z)=>{calls++;return x<32||x>56;});
+  assert(sweep(0,0,96,true)<32,'long stride cannot skip a narrow obstacle');
+  calls=0;assert.equal(sweep(0,0,8,true),8);assert.equal(calls,1,'ordinary stride retains one query');
+}
+{
+  const window={FurnitureTableSystem:{blocksBox:()=>true,blocksPlayerBox:()=>false}};
+  vm.runInNewContext(fs.readFileSync('docs/js/world-collision.js','utf8'),{window,self:window});
+  assert(window.WorldCollision.blocksBox('town',0,0,.17),'legacy collision still blocks NPCs');
+  assert(!window.WorldCollision.playerBlocksBox('town',0,0,.17,0),'player channel selects exact furniture');
 }

@@ -168,6 +168,13 @@
       ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY));
   }
+  // Only the local player opts into authored per-part collision. Shared native providers keep their existing semantics.
+  function playerBlocksBox(area,x,z,half=0,feetY=null,worldY=null){
+    if(!validBox(x,z,half))return true;
+    stats.queries++;
+    return !!(staticHit(area,x,z,half,worldY,'body')||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
+      ||(root.FurnitureTableSystem?.blocksPlayerBox ? root.FurnitureTableSystem.blocksPlayerBox(area,x,z,half,feetY,worldY) : root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY)));
+  }
   // A raised actor occupies its entire vertical body interval, not just a
   // sphere around its feet. The native adapters retain their legacy samples.
   function declaredBodyBlocks(area,x,z,half,feetY,actorHeight=1.25){
@@ -220,12 +227,14 @@
     }
     return true;
   }
-  function explain(area,x,z,half=0,worldY=null){
+  function explain(area,x,z,half=0,worldY=null,channel='body',feetY=null){
     if(!validBox(x,z,half))return ['invalid footprint'];
     const hits=[];
     const declared=staticHit(area,x,z,half,worldY,'body');if(declared)hits.push('declared:'+declared.id);
     for(const id of root.AreaFootprintBlockers?.explain?.(area,x,z,half,worldY)||[])hits.push('footprint:'+id);
-    if(root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY))hits.push('furniture table');
+    if(channel==='player'&&root.FurnitureTableSystem?.blocksPlayerBox){
+      if(root.FurnitureTableSystem.blocksPlayerBox(area,x,z,half,feetY,worldY))hits.push('player furniture part');
+    }else if(root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY))hits.push('furniture table');
     return hits;
   }
   // Read only on demand or during the existing opt-in performance capture.
@@ -253,5 +262,5 @@
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
       latestChange:'WorldCollision: shared physical-prop registration and static-query diagnostics.'};
   }
-  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
