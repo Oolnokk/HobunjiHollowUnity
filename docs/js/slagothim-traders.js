@@ -930,7 +930,11 @@
     caravan._generation = (caravan._generation || 0) + 1; // Invalidates an in-flight build.
     for (const walker of (caravan._walkers || [])) {
       window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Also covers the fallback walker teardown.
-      if (!deps?.despawnNpcWalker?.(walker)) walker.root?.parent?.remove?.(walker.root);
+      if (!deps?.despawnNpcWalker?.(walker)) {
+        walker.root?.parent?.remove?.(walker.root);
+        const index=deps?.npcWalkers?.indexOf?.(walker); // Fallback must not leave a detached trader eligible for a new escort pair.
+        if(index>=0)deps.npcWalkers.splice(index,1);
+      }
     }
     caravan._walkers = null;
     caravan._walkerArea = null;

@@ -57,6 +57,7 @@
     }; // Display-ready visible coat summary; complete genetic/paint data also stays in genotype.
     return {
       schema: 1, itemKey: key, sourceKind: rawKind, kind, genotype, appearance,
+      ...(window.VeteranWildlife?.valid(creature?.veteran) ? {veteran:window.VeteranWildlife.valid(creature.veteran), veteranAdjective:window.VeteranWildlife.tier(creature.veteran).label} : {}),
       rarity: { tier: rarityTier, animalValue, comparison: value?.comparison || 'Plain specimen', contrastScore: Number(value?.contrastScore) || 0 },
       stars: RARITY_STARS[rarityTier],
       sellPrice: price(price(baselinePrice) * animalValue / 100),
@@ -175,7 +176,7 @@
     const colors = (appearance.colors || []).map(color => (color.label || color.id || 'Coat') + ' ' + (color.colorName || color.color || ''));
     const patterns = (appearance.patterns || []).map(layer => (layer.label || layer.id) + ' ' + (layer.colorName || layer.color || ''));
     const paint = appearance.colorPoolPaint ? ['custom coat paint preserved'] : [];
-    return [record.rarity?.tier || 'Common', record.rarity?.comparison, ...colors, ...patterns, ...paint].filter(Boolean).join(' · ');
+    return [record.veteranAdjective, record.rarity?.tier || 'Common', record.rarity?.comparison, ...colors, ...patterns, ...paint].filter(Boolean).join(' · ');
   }
   function getDebug() {
     const totals = state => Object.fromEntries(Object.entries(state).map(([key, list]) => [key, list.length]));

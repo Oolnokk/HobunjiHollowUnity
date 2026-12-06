@@ -145,13 +145,19 @@ dying._deathTransitionStarted = true;
 companionObjects.delete(dying);
 const despawnCount = despawned.length;
 api.sync();
-assert.equal(companionObjects.size, 4);
+assert.equal(companionObjects.size, 3, 'a fallen trader escort does not respawn in combat');
+api.sync();
+assert.equal(companionObjects.size, 3, 'death stays reserved across later polls');
 assert.equal(despawned.length, despawnCount);
 assert(!dying.despawned);
+window.Combat.deps.cutscenePreviewActive=true;api.sync();assert.equal(companionObjects.size,0);
+window.Combat.deps.cutscenePreviewActive=false;api.sync();assert.equal(companionObjects.size,3,'temporary cutscene suppression does not resurrect a fallen escort');
 assert.equal(api.releaseWalker(trader), true);
 assert.equal(companionObjects.size, 2);
 assert.equal(api.releaseWalker(trader), false);
 window._npcWalkers.pop();
+playerArea=null;api.sync();assert.equal(companionObjects.size,0,'no spawning before active area is ready');
+playerArea='map_hobunji_town';api.sync();assert.equal(companionObjects.size,2);
 
 // Repository authoring and runtime must share one source even without Three.
 const sack = JSON.parse(fs.readFileSync('docs/config/furniture-authored/traderSack.json', 'utf8'));
@@ -196,7 +202,7 @@ if (THREE) {
   window.ProceduralFurniture = { buildPartMesh(part) {
     assert.equal(part.materialTexture, 'canvas.png');
     builds++;
-    const mesh = new THREE.Mesh(createGeometry(part), new THREE.MeshLambertMaterial({ color: part.color }));
+    const mesh = new THREE.Mesh(createGeometry(part), new THREE.MeshLambertMaterial({ color: 0xffffff }));
     mesh.position.set(part.transform.x, part.transform.y, part.transform.z);
     mesh.geometry.addEventListener('dispose', () => disposals++);
     return mesh;
@@ -222,7 +228,8 @@ if (THREE) {
     const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
     assert(size.y > .58 && size.x > .7 && size.z > .6, 'revised sack remains substantial relative to portrait');
     assert(bag.position.distanceTo(new THREE.Vector3(.0489*.9,.34+.297-.3426*.9,-.09-.1565*.9))<1e-6,'live mount uses revised anchor in all three axes');
-    for (const part of bag.children) {
+    for (const [i,part] of bag.children.entries()) {
+      assert.equal(part.material.color.getHexString(),sack.parts[i].color.slice(1),'restore authored tint after texture application');
       assert(part.layers.mask & 2);
       assert.equal(part.raycast(), undefined);
       assert([...part.geometry.attributes.normal.array].every(Number.isFinite));

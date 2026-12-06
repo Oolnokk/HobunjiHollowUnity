@@ -190,7 +190,7 @@
         const distance=Math.hypot(rec.site.c+.5-(zoneDef.entryCol||0),rec.site.r+.5-(zoneDef.entryRow||0));
         const per=Number(cfg.difficultyTiers?.tierDistanceTiles)||12;
         const rawTier=per>0?Math.min(Math.floor(distance/per),Number(cfg.difficultyTiers?.maxTier??7)):0;
-        const tier=window.EnemyTierProgression?.clampTier?.(rawTier)??0;
+        const tier=rec.encounterTier ?? (rec.encounterTier=window.EnemyTierProgression?.rollDangerTier?.(rawTier,()=>window.GameRandom?.random?.()??Math.random())??window.EnemyTierProgression?.clampTier?.(rawTier)??0); // All waves share the same generation-time danger.
         return {cfg,tier,pool:connectedSpawnTiles(rec),members:WAVES[rec.wave]};
       },
       canBegin:()=>canBeginAmbush(rec),

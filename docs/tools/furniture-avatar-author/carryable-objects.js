@@ -261,7 +261,7 @@
     state.carryable.elbows[side]={x:Number(offset.x.toFixed(4)),y:Number(offset.y.toFixed(4)),z:Number(offset.z.toFixed(4))};
   }
   function babyPoseIsBack() {
-    if(!editingBaby&&activeEditorMode!=='carry')return (furniturePreviewPose||(state.carryable.npcOnly?'back':'anchor'))==='back';
+    if(!editingBaby)return (furniturePreviewPose||(state.carryable.npcOnly?'back':'anchor'))==='back';
     return state.selectedType==='carry'&&(state.selectedId==='back'||(state.selectedId==='baby'&&babyPoseView==='back'));
   }
   function babyOrientation() {
@@ -1140,6 +1140,7 @@
   const originalRestoreHistoryPayload=restoreHistoryPayload; // An explicit furniture Undo/Redo should exit isolated baby authoring safely.
   restoreHistoryPayload=function(...args){
     if(editingBaby)returnToFurniture();
+    furniturePreviewPose=null; // Undo/redo can replace the active furniture profile.
     return originalRestoreHistoryPayload(...args);
   };
   const originalExport=exportData;
@@ -1147,6 +1148,12 @@
     const data=originalExport(...args);
     data.carryable=cloneJson(editingBaby?savedFurnitureCarry:state.carryable); // No infant settings leak into exported furniture.
     return data;
+  };
+  const originalClearFurniture=clearFurniture; // Presets and database replacements must not inherit unrelated carry metadata.
+  clearFurniture=function(...args){
+    if(editingBaby)returnToFurniture();
+    state.carryable=normalized(null);furniturePreviewPose=null;
+    return originalClearFurniture(...args);
   };
   const originalLoad=loadData;
   loadData=function(data){
@@ -1188,6 +1195,8 @@
   renderControls();
   window.HobunjiCarryableFurnitureAuthor={
     normalize:normalized,
+    furnitureCarryable:()=>editingBaby?savedFurnitureCarry:state.carryable, // Database export must never serialize isolated baby grips.
+    resetFurniturePose:()=>{furniturePreviewPose=null;}, // Database replacement shares the same preview reset as JSON import.
     snapshot:()=>({carryable:cloneJson(state.carryable),editingBaby,randomBabyCount:babyPreviewRolls,randomBabyStatus:babyPreviewStatus,storedFurnitureUnchanged:!!savedFurnitureCarry,babyProfile:window.FamilyBabyCarryPose?.snapshot?.()||null,selected:state.selectedType==='carry'?state.selectedId:null,backPreview:babyPoseIsBack(),preview:{visible:heldPreview.visible,keepVisible:keepCarrierVisible,species:previewSpecies,gender:previewGender,ready:!!previewActor,hands:!!previewHands,source:previewSource,babyPoseView,babyPortraitWidth,babyPortraitHeight,babyGripAnchors,babyBoneView:!!el('carryBabyBones')?.checked,babyElbows:cloneJson(state.carryable?.elbows||{}),babyPortraitUV:false,infantWorldPosition:editingBaby?babyPoseFrame.position.toArray():null,infantWorldQuaternion:editingBaby?babyPoseFrame.quaternion.toArray():null,adultStationary:editingBaby}})
   };
   if(bootStatus)bootStatus.hidden=true; // Hide the pending notice only after the complete Carryable API is ready.

@@ -938,7 +938,7 @@
     // covers every enabled pattern layer's load+recolor combined.
     const baseFillMode = !baseColor ? 'none' : fullBaseRecolor ? 'full-sprite' : mask ? 'mask' : sourceKey ? 'source-key' : 'missing-mask'; // Included in the in-game farm log so mobile builds can verify which recolor path actually ran.
     window.__farmLog?.(`[genotype-render] composeFrame(${kind},${frame}): base=${baseColor || '(none)'} baseFill=${baseFillMode} sourceRef=${spec.baseShadeReferenceHex || 'auto'} patterns=[${drawnPatterns.join(',') || 'none'}] eyeSkinTint=${!!(spec.eyes?.skinRecolorKey && eyeSkinColor)} eyeSkinColor=${eyeSkinColor || '(none)'} timing: masksMs=${(tMasks - t0).toFixed(0)} baseMs=${(tBase - tMasks).toFixed(0)} patternMs=${(tEnd - tBase).toFixed(0)} totalMs=${(tEnd - t0).toFixed(0)}`, 'wildlife');
-    return c;
+    return window.VeteranWildlife?.scarredCanvas(c,genotype?.veteranScars)||c;
   }
 
   // Pays the network-fetch cost for a species' base/pattern sprites and the
@@ -992,6 +992,8 @@
     if (paintSig) parts.push(`paint:${paintSig}`);
     const extra = typeof spec.signatureExtra === 'function' ? spec.signatureExtra(genotype) : ''; // Inputs read by spec.finishComposite.
     if (extra) parts.push(`finish:${extra}`);
+    const scar=window.VeteranWildlife?.valid(genotype?.veteranScars); // Prevent a scarred frame from entering ordinary coat texture caches.
+    if(scar)parts.push('scar:'+scar.rank+':'+scar.seed);
     return parts.join('|');
   }
 

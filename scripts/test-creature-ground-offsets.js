@@ -81,7 +81,7 @@ for (const sizeClass of ['small', 'medium', 'large']) {
 }
 
 const game = fs.readFileSync('docs/game.js', 'utf8');
-assert.match(game, /const groundLift = Number\.isFinite\(authoredGroundOffset\) \? authoredGroundOffset : halfH/, 'wild creatures replace half-height with authored lift when available');
+assert.match(game, /const groundLift = Number\.isFinite\(authoredGroundOffset\) \? authoredGroundOffset\s*\*\s*veteranScale : halfH/, 'wild creatures replace half-height with authored lift when available');
 assert.match(game, /ty = surfY \+ \(c\.groundLift \?\? c\.halfHeight\) \* scaleY \+ meleeLeapY/, 'terrain-follow uses exactly one floor-to-origin baseline');
 assert.match(game, /\(mountRideEntity\.groundLift \?\? mountRideEntity\.halfHeight\) \+ saddleY/, 'mount rider seat lift uses the carrier floor-to-origin baseline once');
 assert.match(game, /surfY \+ \(c\.groundLift \?\? c\.halfHeight\)/, 'cutscene creature placement uses the replacement baseline');

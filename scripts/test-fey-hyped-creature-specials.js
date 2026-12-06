@@ -44,6 +44,7 @@ const load = filename => vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx,
 load('docs/js/combat/resource-system.js');
 load('docs/js/combat/fey-illusions.js');
 load('docs/js/combat/fey-hyped-attacks.js');
+load('docs/js/animal-attack-mastery.js');
 load('docs/js/combat/combat-animal-attacks.js');
 const RS = ctx.ResourceSystem;
 const hype = ctx.FeyHypedAttacks;
@@ -254,7 +255,7 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
 // impact with a physically scaled swept movement budget.
 {
   events.length = 0;
-  const creature = makeCreature({ def: {
+  const creature = makeCreature({ creatureKey: 'nelk', def: {
     attackDamage: 8, attackRangePx: 60, attackHalfConeRad: Math.PI / 3,
     attackTag: 'blunt', attackStaminaCost: 10, modelWidth: 2,
   }});
@@ -262,6 +263,7 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
   assert.equal(attacks.start(creature, 'guardCharge', { target: player }), true);
   run(creature, 30, .05);
   assert.equal(events.length, 2, 'real Guard Charge contacts the player twice');
+  assert.equal(events[0].opts.tag, 'blunt', 'Nelk applies the blunt Guard Charge on contact without a mastery build');
   close(events[0].amount, 0, 'original Guard Charge remains nonlethal');
   close(events[1].knockback, events[0].knockback * .16, 'second charge knockback scaled');
   close(events[1].opts.afflictionBonuses.bruisedHealth,

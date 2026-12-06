@@ -1,5 +1,9 @@
 # Performance investigation log
 
+## 6 Dec 2026: Tzatzul captive attachment reuse
+
+The production flight routine was run against the same simulated captive and support for 60 updates. Native attachment rebuilds went from 60 to zero. A new flight leg still attaches once, and landings still use the prey's actual carried height. This measures branch-adapter churn in the flight test fixture. Device frame time remains unmeasured.
+
 ## 4 Dec 2026: outline passes reuse the main pass's matrix walk; four leads ruled out (headless, town)
 
 Headless, software GL, 640x400 viewport (640x360 world target), town after the ~2.5 min post-start settle, 2.1 GHz Xeon. 30 s CDP CPU profile (500 us sampling) plus PerfProfiler buckets. `gameLoop` ~29-32 ms/frame of JS; `render passes` ~20 ms, of which three.js `render()` ~11 ms (`renderBufferDirect` 3.8, matrix walks 3.4, projection 1.8).

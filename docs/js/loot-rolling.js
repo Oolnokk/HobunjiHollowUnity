@@ -52,7 +52,11 @@
     const baseChance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Ordinary loot retains its authored fortune odds.
     const chance = context.bonusReward ? Math.sqrt(baseChance) : baseChance; // Chance remains a source-specific configurable probability.
     if (random() >= chance && chance < 1) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
-    const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0).map(([rank, weight]) => [rank, context.bonusReward ? Math.sqrt(Number(weight)) : weight]); // Weighted rank is rolled only after the single per-source drop chance succeeds.
+    const authoredRanks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Keep each source's exclusive rank and lesson availability.
+    const combatSource = /^mastery_(bandit|captain|tent|ruin_|final_|lich_)/.test(poolId); // Leave mine, den, and unrelated lesson progression intact.
+    const progress = combatSource ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier ?? context.entity?.banditTier) ?? 0) : 0;
+    const minRank = Math.min(...authoredRanks.map(([rank]) => Number(rank))); // Used to bias ranks within, never outside, the authored pool.
+    const ranks = authoredRanks.map(([rank, weight]) => [rank, (context.bonusReward ? Math.sqrt(Number(weight)) : Number(weight)) * (1 + progress * Math.max(0, Number(rank) - minRank) * 2)]); // Higher available ranks become more common as threat/prosperity increases.
     let roll = random() * ranks.reduce((sum, [, weight]) => sum + Number(weight), 0); // Unnormalized weights preserve the captain's stated 66:33 ratio.
     let rank = Number(ranks.at(-1)?.[0]); // Rounding-safe fallback for the final weighted bucket.
     for (const [value, weight] of ranks) { roll -= Number(weight); if (roll < 0) { rank = Number(value); break; } }
@@ -74,7 +78,7 @@
     } // One concrete effect+rank+damage-type item, never a generic random-unlock scroll.
     if (!effectId) { lastMasteryRoll = { poolId, rank, type, error: 'Empty authored mastery pool' }; return {}; }
     const key = window.CombatProgression?.itemKey?.(type, rank, effectId, config.form); // Ordinary inventory persistence stores all lesson metadata in the stable item key.
-    lastMasteryRoll = { poolId, rank, type, effectId, theme: config.theme || null, key, dropped: !!key };
+    lastMasteryRoll = { poolId, rank, type, effectId, theme: config.theme || null, key, dropped: !!key, rewardProgress: progress }; // Included in existing mobile-readable combat diagnostics.
     window.__farmLog?.(`[mastery loot] ${JSON.stringify(lastMasteryRoll)}`, 'combat');
     return key ? { [key]: 1 } : {};
   }
@@ -211,7 +215,16 @@
     const world = _lootShopWorldState();
     const entries = pool.entries || [];
     const candidates = context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries; // Retain equipment exclusivity for bonus rolls.
-    const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? candidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : candidates, world); // Ruin chests select their single equipment reward separately.
+    const banditChestProgress = poolId === 'banditChest' ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier) ?? 0) : 0; // Shared gold and trinket progression; no unrelated loot tables are modified.
+    const adjustedCandidates = banditChestProgress > 0 ? candidates.map(entry => {
+      const key = String(entry.itemKey || ''); // Lookup only authored trinkets, never change a generic item chance.
+      if (!key.startsWith('trinket_')) return entry;
+      const cost = Number(window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]?.attunementCost) || 1; // Existing combat-curio tier proxy: 1 basic, 2 intermediate, 3 high-end.
+      if (cost <= 1) return entry;
+      const chance = Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0)); // Preserve disabled drops and guarantees.
+      return { ...entry, chance: Math.min(1, chance * (1 + banditChestProgress * Math.min(2, cost - 1))) };
+    }) : candidates;
+    const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {
@@ -233,6 +246,7 @@
       } else {
         qty = min + Math.floor(window.GameRandom.random() * (max - min + 1));
       }
+      if (entry.itemKey === 'gold' && banditChestProgress > 0) qty = Math.round(qty * (1 + 2 * banditChestProgress)); // At full progression, up to triple the small baseline chest gold.
       if (qty > 0) gained[entry.itemKey] = (gained[entry.itemKey] || 0) + qty;
     }
     if (masteryPool) {

@@ -14,7 +14,7 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Trader sacks use a floor-relative authored model and editable Shattercask-format back mount; each trader retains two independently owned hounds.',
+    latestChange: 'Authored sack colors and back mounts retained; each materialized trader starts with two escorts, fallen escorts do not instantly respawn.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
@@ -191,6 +191,8 @@
     try {
       for (const part of data.parts) {
         const mesh = furniture.buildPartMesh(part, 0x91673e);
+        // The generic textured furniture path resets color to white. Restore the authored canvas tint for trader luggage only.
+        mesh.material?.color?.set?.(part.color || '#91673e');
         group.add(mesh); // Own geometry immediately, including if outline configuration throws.
         if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
         else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
@@ -236,15 +238,16 @@
     try {
       installGeneticsOverride();
       const deps = combatDeps();
-      const jubmir = findJubmirWalker();
+      const walkers = liveWalkers(); // One scheduler scan, reused for the owner diagnostic and wanted list.
+      const jubmir = walkers.find(walker => walkerNpcId(walker) === OWNER_NPC_ID && walker?.root?.position && walker.root.visible !== false) || null;
       status.ownerPresent = !!jubmir;
       status.ownerArea = jubmir?.area || null;
       const area = deps?.getCurrentArea?.() ?? null;
       const wanted = new Map(); // Only materialized traders in the active scene.
       const suppressHounds = !deps || cutsceneOwnsCreatures(deps) || window.HarlyaoNightMarch?.suppressesExterior?.(area) === true;
-      for (const walker of liveWalkers()) {
-        if (!isTrader(walker) || walker._npcVisitorDisposed || !walker?.root?.position || walker.root.visible === false ||
-            (area != null && walker.area !== area) ||
+      for (const walker of walkers) {
+        if (!walkerNpcId(walker) || !isTrader(walker) || walker._npcVisitorDisposed || !walker?.root?.position || walker.root.visible === false ||
+            (area == null || walker.area !== area) ||
             (walkerNpcId(walker) !== OWNER_NPC_ID && window.HarlyaoNightMarch?.suppressesExterior?.(walker.area))) continue;
         wanted.set(walkerNpcId(walker), walker);
       }
@@ -255,25 +258,27 @@
         let entry = owners.get(id);
         if (!entry) {
           entry = { walker, master: { npcId: id, x: 0, y: 0, angle: 0, climbing: false, areaId: walker.area },
-            hounds: new Set(), genotypes: [], bag: null, mount: null };
+            hounds: new Set(), genotypes: [], lostSlots: 0, bag: null, mount: null };
           owners.set(id, entry);
         }
         updateMaster(walker, deps, entry);
         try { syncBag(entry); } // Presentation failure must not prevent companion cleanup or spawning.
         catch (error) { status.lastError = 'bag: ' + (error?.message || String(error)); removeBag(entry); }
         for (const hound of entry.hounds) {
-          if (suppressHounds || hound.health <= 0 || hound.master !== entry.master ||
+          // A killed escort stays dead for this materialization, rather than regenerating in combat every poll.
+          if (hound.health <= 0 || hound._deathTransitionStarted) entry.lostSlots |= 1 << hound.npcCompanionSlot;
+          if (suppressHounds || hound.health <= 0 || hound._deathTransitionStarted || hound.master !== entry.master ||
               (hound.areaId && hound.areaId !== walker.area) || !deps.companionObjects?.has?.(hound)) removeHound(entry, hound, deps);
         }
         if (suppressHounds) continue;
-        let occupied = 0; // Two-bit mask avoids temporary arrays each polling cycle.
+        let occupied = entry.lostSlots; // Reserve fallen slots until the owner leaves/re-enters the scene.
         for (const hound of entry.hounds) occupied |= 1 << hound.npcCompanionSlot;
         for (let slot = 0; slot < HOUND_COUNT; slot++) {
           if (!(occupied & (1 << slot))) spawnHound(entry, slot, deps);
         }
       }
       status.activeHounds = [...owners.values()].reduce((sum, entry) => sum + entry.hounds.size, 0);
-      return !suppressHounds && wanted.size > 0 && status.activeHounds === wanted.size * HOUND_COUNT;
+      return !suppressHounds && wanted.size > 0 && [...owners.values()].every(entry => (entry.hounds.size + (entry.lostSlots & 1 ? 1 : 0) + (entry.lostSlots & 2 ? 1 : 0)) === HOUND_COUNT);
     } catch (error) {
       status.lastError = error?.message || String(error);
       window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
@@ -294,7 +299,7 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, bag: !!entry.bag, area: entry.master.areaId })),
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,

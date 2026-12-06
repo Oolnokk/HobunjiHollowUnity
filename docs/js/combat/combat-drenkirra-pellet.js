@@ -354,7 +354,7 @@
       ranged: true,
       footingDamageMultiplier: 0,
       afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
-      attacker: creature,
+      attacker: creature, animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
     if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
       if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
