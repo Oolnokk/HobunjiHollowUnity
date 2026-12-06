@@ -1856,23 +1856,23 @@
     function applyKickFootwork(kick) {
       const p = kick.progress; // Normalized progress on the caller's windup/strike/hold/return clock.
       let start = state.kickStart; // Retains the current stride's entry pose rather than snapping to a fresh stance.
-      if (!start || start.side !== kick.side || p < start.progress || kick.previewFromNeutral === true) {
+      const neutral = kick.previewFromNeutral === true; // Scrubbing is independent of prior samples; runtime still captures live entry gait.
+      if (!start || start.side !== kick.side || start.previewNeutral !== neutral || (!neutral && p < start.progress)) {
         // The authoring viewport is a stateless scrubber: every sample starts
         // at Neutral, rather than depending on the order the user scrubs frames.
-        const neutral = kick.previewFromNeutral === true;
         start = state.kickStart = {
-          side: kick.side, progress: p,
+          side: kick.side, progress: p, previewNeutral: neutral,
           left: neutral ? { x: state.idleLeftX, y: 0, z: 0, roll: 0 } : { x: state.leftTarget.x, y: state.leftTarget.y - state.leftContactY, z: state.leftTarget.z, roll: state.leftRoll },
           right: neutral ? { x: state.idleRightX, y: 0, z: 0, roll: 0 } : { x: state.rightTarget.x, y: state.rightTarget.y - state.rightContactY, z: state.rightTarget.z, roll: state.rightRoll },
         };
       }
       start.progress = p;
       const customTiming = Number.isFinite(kick.wf) && Number.isFinite(kick.sf) && Number.isFinite(kick.hf)
-        && kick.wf > 0 && kick.wf < kick.sf && kick.sf <= kick.hf && kick.hf < 1; // Accepts SharedAttackPose.swingTimeline boundaries.
+        && kick.wf >= 0 && kick.wf < kick.sf && kick.sf <= kick.hf && kick.hf <= 1; // Accepts SharedAttackPose.swingTimeline boundaries.
       const wf = customTiming ? kick.wf : 0.30, sf = customTiming ? kick.sf : 0.48, hf = customTiming ? kick.hf : 0.65; // Chamber, impact, hold, then recover.
-      const entry = smoothstep01(p / wf); // The support foot settles during windup.
+      const entry = wf <= 0 ? 1 : smoothstep01(p / wf); // The support foot settles during windup.
       const extension = smoothstep01((p - wf) / (sf - wf)); // Fast extension to the strike pose.
-      const recovery = smoothstep01((p - hf) / (1 - hf)); // Return both targets to the ordinary standing stance.
+      const recovery = hf >= 1 ? 0 : smoothstep01((p - hf) / (1 - hf)); // Return both targets to the ordinary standing stance.
       // Side kicks turn the portrait's lateral axis toward the attack heading, while the
       // foot solver still extends along the attack's forward axis. The torso pivots at
       // the pelvis without rotating the planted legs a second time.
@@ -1895,6 +1895,7 @@
         const side = i === 0 ? 'left' : 'right'; // Reuse the canonical left/right foot targets and pants rig.
         const contactY = state[`${side}ContactY`], idleX = i === 0 ? state.idleLeftX : state.idleRightX;
         const target = state[`${side}Target`], initial = start[side]; // Existing scratch target and attack-entry sample.
+        if (neutral) initial.x = idleX; // A resized or late-loaded preview shoe can change its neutral anchor without restarting playback.
         const length = Math.max(0.001, posteriorY - contactY); // Respects each leg's current anatomy.
         const striking = side === kick.side;
         const lift = striking ? length * (0.38 + (height - 0.38) * extension) * (1 - recovery) : 0;
