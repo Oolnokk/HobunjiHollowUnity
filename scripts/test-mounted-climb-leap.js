@@ -196,6 +196,29 @@ assert(Math.abs(trained.releaseForwardTilesS / base.releaseForwardTilesS - 1.5) 
 assert.equal(trained.releaseUpTilesS, base.releaseUpTilesS);
 assert.equal(trained.duration, base.duration);
 assert.equal(trained.gravityTilesS2, base.gravityTilesS2);
+assert.equal(trained.aimBonusUpTilesS, 0, 'level aim adds no vertical impulse');
+function releaseAtPitch(pitch, training) {
+  m._mountHop = null;
+  multiplier = training;
+  context.window.Combat = { deps: { getPlayerMeleeAimDirection: () => ({ x: Math.cos(pitch), y: Math.sin(pitch), z: 0 }) } };
+  assert.equal(context.window.ClimbSystem.jumpAction(), true);
+  return { ...context.window.Mounts.ridingDebug.lastVault };
+}
+for (const pitch of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+  const plain = releaseAtPitch(pitch, 1); // Identical starting position and running momentum.
+  const perk = releaseAtPitch(pitch, 1.5);
+  const deltaForward = perk.releaseForwardTilesS - plain.releaseForwardTilesS;
+  const deltaUp = perk.releaseUpTilesS - plain.releaseUpTilesS;
+  assert(Math.abs(deltaForward - perk.aimBonusForwardTilesS) < 1e-8, 'horizontal launch delta matches the projected camera impulse');
+  assert(Math.abs(deltaUp - perk.aimBonusUpTilesS) < 1e-8, 'vertical launch delta matches the signed camera impulse');
+  assert(Math.abs(deltaForward * Math.sin(pitch) - deltaUp * Math.cos(pitch)) < 1e-8, 'bonus vector is parallel to the full camera aim');
+  assert(pitch > 0 ? perk.peakArc > plain.peakArc : perk.peakArc < plain.peakArc, 'up/down pitch changes peak height in the intended direction');
+  assert(pitch > 0 ? perk.duration > plain.duration : perk.duration < plain.duration, 'gravity resolves the new airtime');
+  assert(perk.releaseUpTilesS > 0, 'downward aim still permits a finite grounded takeoff');
+  assert.equal(perk.gravityTilesS2, plain.gravityTilesS2);
+}
+delete context.window.Combat;
+multiplier = 1.5;
 // A straight northward launch into a wall taller than the natural arc
 // must shorten rather than use the obsolete scripted crossing.
 m._mountHop = null;
