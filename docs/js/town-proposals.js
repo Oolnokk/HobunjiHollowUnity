@@ -239,7 +239,7 @@ From my estimation we'd need:`,
     deps.showToast?.(result.message,result.ok); render();
   }
   function openDuelSchedule() {
-    if (!deps || !global.FestivalDuels?.nearBoard?.()) return false;
+    if (!deps || !global.FestivalDuels?.canOpenBoard?.()) return false;
     ensureUI(); if(!root.hidden) return false;
     scheduleSession=true; scheduleSelected=null; mailSession=null; previousFocus=document.activeElement;
     root.setAttribute('aria-label','Hachutukara duel schedule'); root.hidden=false;
