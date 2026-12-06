@@ -15,6 +15,9 @@
 // 3. Texture.encoding / renderer.outputEncoding (+ sRGBEncoding,
 //    LinearEncoding) were removed in r162 in favor of colorSpace. They are
 //    mapped onto colorSpace so shared modules work under r128 and r187.
+// 3b. Scene.autoUpdate was renamed matrixWorldAutoUpdate (r144). The game turns
+//    it off for passes that reuse matrices the main pass already walked; without
+//    the alias those passes re-walked the whole scene graph on every render.
 // 4. Lighting: r155 dropped "legacy lights". r128 multiplied every punctual,
 //    ambient, hemisphere and lightmap contribution by PI, and point/spot lights
 //    used a linear range falloff (no attenuation without a range) with a
@@ -52,6 +55,13 @@ export function installR128Compat(THREE) {
     configurable: true,
     get() { return this.outputColorSpace === SRGBColorSpace ? SRGB_ENCODING : LINEAR_ENCODING; },
     set(value) { this.outputColorSpace = value === SRGB_ENCODING ? SRGBColorSpace : LinearSRGBColorSpace; },
+  });
+
+  // 3b. Scene.autoUpdate <-> matrixWorldAutoUpdate.
+  Object.defineProperty(THREE.Scene.prototype, 'autoUpdate', {
+    configurable: true,
+    get() { return this.matrixWorldAutoUpdate; },
+    set(value) { this.matrixWorldAutoUpdate = value; },
   });
 
   // 2. Linear output by default.

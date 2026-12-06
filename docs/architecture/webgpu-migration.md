@@ -13,6 +13,7 @@ in three stages. Every stage ships on its own.
 | 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
 | 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **done**: every game material and patch has a TSL version (a full tour draws no skipped material); stencil, colour mask, occlusion queries, pixel readback, the in-game previews and device-loss recovery work on WebGPU. Left: GPU pass timing in two debug tools (below) |
 | 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists; making it the default is not started. Check it on real GPUs (desktop and phone) first: headless testing here runs SwiftShader |
+| 3b | `scene.autoUpdate` mapped onto `matrixWorldAutoUpdate` (renamed in r144). The game turns it off for passes that reuse the main pass's matrices; without the alias every extra pass (held replay, PNG depth, outline mask) re-walked the whole scene graph, about 8 ms a frame on the farm in headless Chromium, and checks of `scene.autoUpdate === true` skipped the reuse paths entirely | Stage 3: rename to `matrixWorldAutoUpdate` in game code |
 
 ## Stage 1 — how three.js is loaded now
 

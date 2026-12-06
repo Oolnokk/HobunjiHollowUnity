@@ -41,6 +41,11 @@ assert.equal(texture.encoding, THREE.sRGBEncoding);
 texture.encoding = THREE.LinearEncoding;
 assert.equal(texture.colorSpace, THREE.NoColorSpace);
 assert.ok('outputEncoding' in THREE.WebGLRenderer.prototype, 'renderer.outputEncoding is mapped');
+// 3b: scene.autoUpdate is the r128 name of matrixWorldAutoUpdate; matrix-reuse passes rely on it.
+const autoScene = new THREE.Scene();
+assert.equal(autoScene.autoUpdate, true, 'scene.autoUpdate reads matrixWorldAutoUpdate');
+autoScene.autoUpdate = false;
+assert.equal(autoScene.matrixWorldAutoUpdate, false, 'turning scene.autoUpdate off stops the per-render matrix walk');
 
 // 4: legacy lights.
 assert.equal(new THREE.PointLight(0xffffff, 1).decay, 1, 'r128 point light decay default');
