@@ -144,10 +144,13 @@
     return Object.values(entry?.animalPerks || {}).reduce((sum, rank) => sum + clampInt(rank, 0, 99), 0);
   }
 
+  function eligiblePerkDefs(entry) {
+    return api.perkDefsForEntry?.(entry) || (TREES[roleForEntry(entry)] || []); // Reuse the live species-specific purchase tree, not every registered species.
+  }
+
   function totalRankCapacity(entry) {
     if (!entry) return 0;
-    const defs = api.perkDefsForEntry?.(entry) || (TREES[roleForEntry(entry)] || []); // Species-specific availability, not all species registered in the shared companion tree.
-    return defs.reduce((sum, def) => sum + Math.max(0, Math.floor(Number(def.maxRank) || 0)), 0);
+    return eligiblePerkDefs(entry).reduce((sum, def) => sum + Math.max(0, Math.floor(Number(def.maxRank) || 0)), 0);
   }
 
   function maxPointsForEntry(entry) {
@@ -163,9 +166,16 @@
 
   function availablePoints(entry) {
     if (!entry) return 0;
-    normalizeEntry(entry);
-    // Retain existing purchased ranks even if an old save is over budget; no further purchases until earned entitlement exceeds spent points.
-    return Math.max(0, pointEntitlementAtLevel(entry, entry.level) - spentPoints(entry));
+    const spent = spentPoints(entry); // Normalize once via spentPoints; legacy overspent ranks are retained, not silently erased.
+    return Math.max(0, pointEntitlementAtLevel(entry, entry.level) - spent);
+  }
+
+  function trainingBudget(entry) {
+    const spent = spentPoints(entry); // Single mobile/UI diagnostic ledger; no extra frame-time work.
+    const rankCapacity = totalRankCapacity(entry);
+    const maxPoints = Math.ceil(rankCapacity * TARGET_TRAINING_FRACTION);
+    const earned = entry ? Math.round(clampInt(entry.level, 0, maxLevelForEntry(entry)) / maxLevelForEntry(entry) * maxPoints) : 0;
+    return { rankCapacity, maxPoints, earned, spent, available: Math.max(0, earned - spent), overBudget: Math.max(0, spent - earned) };
   }
 
   function xpToNext(level, entry) {
@@ -272,8 +282,7 @@
     if (!entry) return { ok: false, message: 'Animal not found.' };
     normalizeEntry(entry);
     if (entry.lifeStage === 'baby') return { ok: false, message: 'Baby animals cannot train yet.' };
-    const role = roleForEntry(entry);
-    const def = (TREES[role] || []).find(item => item.id === perkId);
+    const def = eligiblePerkDefs(entry).find(item => item.id === perkId);
     if (!def) return { ok: false, message: 'That perk does not belong to this animal role.' };
     const rank = perkRank(entry, perkId);
     if (rank >= def.maxRank) return { ok: false, message: `${def.name} is already maxed.` };
@@ -846,7 +855,7 @@
     section.id = 'stableAnimalProgression';
     section.style.cssText = 'margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:10px;';
     section.appendChild(makeText('div', 'Animal Training', 'font-weight:800;font-size:14px;'));
-    section.appendChild(makeText('div', 'Active stabled animals gain XP while traveling with you. Each level grants one point for that animal’s role tree.', 'font-size:11px;opacity:.78;line-height:1.35;'));
+    section.appendChild(makeText('div', 'Active stabled animals gain XP while traveling with you. Maximum training points equal half of the animal’s purchasable perk ranks, rounded up.', 'font-size:11px;opacity:.78;line-height:1.35;'));
 
     for (const entry of stable) {
       normalizeEntry(entry);
@@ -859,7 +868,7 @@
       card.appendChild(makeText('div', `${entry.name || entry.kind || 'Animal'} · ${ROLE_LABELS[role] || role} · Lv ${entry.level}${entry.level >= maxLevelForEntry(entry) ? ' MAX' : ` · ${entry.stableXp}/${next} XP`} · ${points} point${points === 1 ? '' : 's'}`, 'font-weight:700;'));
       const tree = document.createElement('div');
       tree.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;';
-      for (const def of TREES[role] || []) {
+      for (const def of eligiblePerkDefs(entry)) {
         const rank = perkRank(entry, def.id);
         const button = document.createElement('button');
         button.className = 'settings-small-btn';
@@ -867,7 +876,7 @@
         button.style.cssText = 'white-space:normal;text-align:left;min-height:54px;line-height:1.25;';
         button.textContent = `${def.name} ${rank}/${def.maxRank}\n${def.desc}`;
         button.addEventListener('click', () => {
-          const result = spendPoint(entry.id, def.id);
+          const result = api.spendPoint(entry.id, def.id);
           currentDeps()?.showToast?.(result.message, result.ok);
           window.FarmPanel?.renderStablePanel?.();
         });
@@ -911,11 +920,7 @@
         level: normalizeEntry(entry).level,
         xp: entry.stableXp,
         nextXp: xpToNext(entry.level, entry),
-        spent: spentPoints(entry),
-        earned: pointEntitlementAtLevel(entry, entry.level),
-        maxPoints: maxPointsForEntry(entry),
-        rankCapacity: totalRankCapacity(entry),
-        available: availablePoints(entry),
+        ...trainingBudget(entry),
         perks: { ...entry.animalPerks },
       })),
       shoulderAlerts: [...alertAuras.entries()].map(([enemy, map]) => ({
@@ -962,7 +967,7 @@
     spendPoint,
     perkRank,
     spentPoints,
-    totalRankCapacity, maxPointsForEntry, pointEntitlementAtLevel,
+    totalRankCapacity, maxPointsForEntry, pointEntitlementAtLevel, trainingBudget,
     availablePoints,
     activeEntryForRole,
     rapportMultiplierDetails,
