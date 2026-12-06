@@ -5,6 +5,7 @@ const fs=require('node:fs'), vm=require('node:vm'); // Loads actual furniture an
 function runtime(indexed,source=fs.readFileSync('docs/js/furniture-table-system.js','utf8')) {
   const window={}; // Minimal game namespace; no WebGL is needed for oriented footprint queries.
   for(const path of ['furniture-puzzle-properties','interior-furniture-grid'])vm.runInNewContext(fs.readFileSync(`docs/js/${path}.js`,'utf8'),{window});
+  vm.runInNewContext(fs.readFileSync('docs/js/player-furniture-collision.js','utf8'),{window});
   vm.runInNewContext(source,{window});
   let frame=1; // Explicit frame advancement exercises live editing and per-frame invalidation.
   window.FurnitureTableSystem.init({frameId:indexed?()=>frame:undefined});
@@ -61,4 +62,33 @@ for (const target of [runtime(true),runtime(false)]) {
   assert.equal(target.api.blocksBox('town',0,0,0,2),true);
   tall.root.scale.y=.25;target.next();
   assert.equal(target.api.blocksBox('town',0,0,0,.5),false);
+}
+
+for(const target of [runtime(true),runtime(false)]){
+  // A wide table footprint containing two thin authored legs, not a solid tile.
+  const entry=piece(target.api,'precise',0,0,0,2,2);
+  const identity=(x,y,z)=>[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+  function leg(x,z){
+    const geometry={boundingBox:{min:{x:-.1,y:0,z:-.1},max:{x:.1,y:.75,z:.1}}};
+    return {parent:entry.root,visible:true,userData:{authoredPart:{kind:'legRound'}},geometry,
+      matrix:{elements:identity(x,0,z)},matrixWorld:{elements:identity(x,0,z)}};
+  }
+  entry.root.userData.meshById=new Map([['left',leg(-.75,0)],['right',leg(.75,0)]]);
+  target.api.refreshPlayerGeometry(entry.root);
+  const before=target.api.snapshot('town').collision;
+  assert.equal(target.api.blocksPlayerBox('town',25,25,.16,0),false);
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'far player does not prepare parts');
+  assert.equal(target.api.blocksBox('town',0,0,.16),true,'NPC and projectile footprint unchanged');
+  assert.equal(target.api.blocksPlayerBox('town',0,0,.16,0),false,'player fits between legs');
+  assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,0),true,'leg stops body');
+  assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,.8),false,'body above part clears it');
+  assert(target.api.hasPrecisePlacement('town','precise'));
+  const previous=target.api.snapshot('town').collision;
+  target.api.blocksBox('town',.75,0,.16);
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,previous.playerPreparations,'NPC query never invokes narrow phase');
+  target.api.unregisterPlacement('town','precise');
+  assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'removed furniture has no ghost blocker');
+  assert(!target.api.hasPrecisePlacement('town','precise'));
+  piece(target.api,'fallback',0,0);
+  assert(target.api.blocksPlayerBox('town',0,0,.16,0),'unavailable geometry keeps coarse collision');
 }
