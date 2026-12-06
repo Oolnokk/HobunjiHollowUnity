@@ -143,5 +143,5 @@ assert.match(index, /Use game size and ground values/, 'on-device custom-profile
 assert.match(index, /parityV1554\.gameplayProfileForKind\(kind\)/, 'new animal variants receive game species fallback before actor creation');
 assert.match(index, /profile\.sizeScales = structuredCloneSafe\(gameProfile\.sizeScales\)/, 'reset uses current game scales and preserves unrelated anchors');
 const game = fs.readFileSync('docs/game.js', 'utf8');
-assert.match(game, /const groundLift = Number\.isFinite\(authoredGroundOffset\) \? authoredGroundOffset : halfH/, 'real game uses replacement offset');
+assert.match(game, /const groundLift = Number\.isFinite\(authoredGroundOffset\) \? authoredGroundOffset\s*\*\s*veteranScale : halfH/, 'real game uses replacement offset');
 console.log('animation-author creature gameplay parity: passed size classes, Z width, floor Auto/authored, defaults, imports and mobile diagnostics');

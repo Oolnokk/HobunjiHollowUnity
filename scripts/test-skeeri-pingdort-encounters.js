@@ -507,6 +507,8 @@ async function check(){
     assert.equal(rocks,beforeRocks,'medium flyer cannot fetch a boulder even using the legacy attack ID');
     assert.equal(hits.length,beforeHits+1,'swept body hits only once');
     assert.equal(hits.at(-1)[5].aerialSwoop,true);
+    assert.equal(hits.at(-1)[5].tag,'biological');
+    assert.equal(hits.at(-1)[5].animalAttackId,'flyingCompanionDive');
   }
   for (const kind of ['pingdort','skeeri']) {
     assert.equal(geneticsHost.CreatureGenetics.stableEntryRole({kind,genotype:{sizeClass:'large'}}),

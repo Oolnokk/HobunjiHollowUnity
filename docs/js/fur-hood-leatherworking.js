@@ -114,6 +114,7 @@
       appearance: copy(record.appearance),
       baseColor,
       hideStars: Number(record.stars) || null,
+      ...(window.VeteranWildlife?.valid(record.veteran)?{veteran:window.VeteranWildlife.valid(record.veteran),veteranAdjective:window.VeteranWildlife.tier(record.veteran).label}:{}),
     };
   }
 
@@ -514,7 +515,7 @@
         weaving: null, furTrimColorName: trimName, craftedAt: Date.now(),
       } : {
         uid, cosmeticId: HOOD_ID + '#loom:' + uid, baseCosmeticId: HOOD_ID, slot: 'hood',
-        label: sourceName + ' Fur Hood', baseLabel: 'Fur Hood',
+        label: (current.furHood.veteranAdjective ? current.furHood.veteranAdjective+' ' : '') + sourceName + ' Fur Hood', baseLabel: 'Fur Hood',
         description: 'Leatherworked from one ' + sourceName + ' hide. Natural coat and original inherited markings cannot be dyed.',
         colorA: { hex: coat.baseColor, label: 'Natural coat' },
         colorB: { hex: naturalTrimHex, label: 'Inherited fur trim' },

@@ -328,7 +328,7 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
       const tierChoices = tierBand || [...BOUNTY_RANK_LABELS.keys()];
       target = {
         zoneId,
-        tier: tierChoices[Math.floor(Math.random() * tierChoices.length)],
+        tier: window.EnemyTierProgression?.rollDangerTier?.(2, Math.random, undefined, tierChoices) ?? tierChoices[Math.floor(Math.random() * tierChoices.length)],
         captainName: identity.display,
         captainSpeciesId: identity.speciesId,
         captainGender: identity.gender,

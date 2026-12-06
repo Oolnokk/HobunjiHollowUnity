@@ -311,7 +311,7 @@
   let lastUnlockEvent = null; // Mobile-readable mastery diagnostics retain the most recent successful read or loot roll.
 
   function unlockKey(type, rank, id) { return `${type}:${rank}:${id}`; }
-  function validUnlock(type, rank, id) { return ['sharp', 'blunt'].includes(type) && Number.isInteger(rank) && rank >= 1 && rank <= 5 && !!effectCatalog.get(id)?.types.includes(type); }
+  function validUnlock(type, rank, id) { return (['sharp', 'blunt'].includes(type) && Number.isInteger(rank) && rank >= 1 && rank <= 5 && !!effectCatalog.get(id)?.types.includes(type)) || !!window.AnimalAttackMastery?.validLesson(type, rank, id, getTree); }
   function hasEffectUnlock(type, rank, id) { return effectUnlocks.has(unlockKey(type, rank, id)); }
   function isOptionUnlocked(toolKey, abilityId, rank, index) {
     const option = getTree(abilityId, weaponTypeForTool(toolKey))?.[rank - 1]?.[index]; // Validation is shared by the UI, tutorials and the spend boundary.
@@ -329,6 +329,7 @@
       deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type, rank, effectId: effect.id }, desc: `${effect.desc} Read to permanently unlock this bonus at Mastery ${rank} for all ${type} melee weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
       if (!known.has(key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon, label: label.toUpperCase(), max: 99 });
     }
+    window.AnimalAttackMastery?.registerItems(deps, getTree); // Reuse the existing inventory and permanent lesson unlock path.
     window.ObjectSpriteCatalog?.applyAll?.(deps); // Assign newly registered mastery scroll and tablet art before the inventory or held view opens.
   }
 
@@ -348,7 +349,7 @@
     }
     lastUnlockEvent = { kind: 'learned', ...lesson, key, consumed: 1, remaining: Number(itemDeps.inventory[key]) || 0 };
     persist();
-    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type} melee weapons.`, true);
+    itemDeps.showToast?.(`Learned ${itemDeps.ITEM_DEFS[key].label}. Available on all ${lesson.type.startsWith('companion-') ? 'compatible animal companions' : lesson.type + ' melee weapons'}.`, true);
     itemDeps.buildInventoryGrid?.();
     itemDeps.refreshItemScroll?.();
     itemDeps.saveMemberWorldData?.();
@@ -636,6 +637,7 @@
   // Discovery consumes the actual authored options, not their display labels.
   function discoverLessonEffects(lesson, notify) {
     if (!validUnlock(lesson?.type, Number(lesson?.rank), lesson?.effectId)) return;
+    if (lesson.type.startsWith('companion-')) { window.AnimalAttackMastery?.discoverLessonEffects(lesson, notify, getTree); return; }
     for (const ability of Object.keys(TREES)) {
       const option = getTree(ability, lesson.type)?.[Number(lesson.rank)-1]?.find(o => o.effectId === lesson.effectId);
       if (option) window.CompendiumDiscovery?.masteryOption?.(option, notify);
