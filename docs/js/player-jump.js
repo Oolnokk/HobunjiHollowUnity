@@ -26,7 +26,7 @@
 
   function groundAt(x, z, maxSupportY = Infinity) {
     const tile = tileAt(x, z);
-    if (!tile || tile.incline || tile.mapBoundary || deps.isSolid?.(tile.type) || window.MapBoundaryGuard?.isBoundaryTile?.(tile)) return null;
+    if (!tile || tile.incline || tile.mapBoundary || (deps.isSolid?.(tile.type)&&!window.FurnitureTableSystem?.playerCanUseTile?.(deps.getCurrentArea(),tile)) || window.MapBoundaryGuard?.isBoundaryTile?.(tile)) return null;
     if (['void', 'pit'].includes(String(tile.type).toLowerCase())) return null; // An authored death pit is never a jump landing floor.
     const area = deps.getCurrentArea();
     const surface = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(area,x,z) : window.AreaFootprintBlockers?.surfaceYAt?.(area, x, z);
@@ -42,7 +42,7 @@
     if (!tile) return Infinity; // Beyond the world is always solid, even when moving vertically.
     if (tile.mapBoundary || window.MapBoundaryGuard?.isBoundaryTile?.(tile)) return Infinity; // Sealed map edges retain their boundary authority.
     if (tile.incline) return window.ZonePlateauMesa?.hasTerrain?.(deps.getCurrentArea()) ? null : Infinity; // Generated cliff geometry owns airborne collision when available.
-    if (!deps.isSolid?.(tile.type)) return null;
+    if (!deps.isSolid?.(tile.type)||window.FurnitureTableSystem?.playerCanUseTile?.(deps.getCurrentArea(),tile)) return null;
     const candidate = window.ProjectileTileCover?.coverTop?.(tile, col, row);
     // Interior ROCK tiles often denote walls, not the generated wilderness
     // rocks whose explicit finite geometry is traversable.
@@ -63,7 +63,9 @@
   function coverCandidates(x, z) {
     // Reuse the renderer-derived semantic metadata rather than calculating a
     // second independent furniture height or hardcoding individual item types.
-    return window.NearbyVolumeCollision?.movementCoverNear?.(x, z, CONFIG.radius) || [];
+    const cover=window.NearbyVolumeCollision?.movementCoverNear?.(x, z, CONFIG.radius) || [];
+    // Refined registered furniture supplies its own collision and support. Unregistered/native geometry stays unchanged.
+    return window.FurnitureTableSystem?.hasPreciseRoot?cover.filter(obstacle=>!window.FurnitureTableSystem.hasPreciseRoot(obstacle.node)):cover;
   }
 
   function highestSupport(x, z, maxY) {
@@ -90,6 +92,8 @@
       if (!touchesCover(obstacle, x, z, -CONFIG.radius * 0.45)) continue;
       if (!best || obstacle.topY > best.y) best = { y: obstacle.topY, kind: obstacle.kind || 'furniture', id: obstacle.key };
     }
+    const refined=window.FurnitureTableSystem?.playerSupportAt?.(deps.getCurrentArea(),x,z,maxY);
+    if(refined&&(!best||refined.y>best.y))best=refined;
     const landmark = window.WorldCollision ? window.WorldCollision.supportAt(deps.getCurrentArea(), x, z, maxY) : window.AreaFootprintBlockers?.supportAt?.(deps.getCurrentArea(), x, z, maxY); // Same indexed physical footprint used by normal wilderness collision.
     if (landmark && (!best || landmark.y > best.y)) best = landmark;
     return best;
@@ -143,7 +147,7 @@
     // Clearing one low piece of cover does not exempt any other blocker.
     const footprintCenterY = feetY + CONFIG.radius + 0.055; // Raised-platform walking uses a body volume ABOVE the floor, never a sphere straddling its own slab.
     if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,CONFIG.radius,feetY,1.25)) return 'declared body obstruction';
-    if (window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, CONFIG.radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, CONFIG.radius, footprintCenterY))
+    if (window.WorldCollision?.playerBlocksBox ? window.WorldCollision.playerBlocksBox(area,x,z,CONFIG.radius,feetY,footprintCenterY) : window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, CONFIG.radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, CONFIG.radius, footprintCenterY))
       return 'solid footprint';
     if (window.WorldCollision ? window.WorldCollision.dynamicBlockerAt(area, x, z, CONFIG.radius, feetY, 1.25) : window.DynamicSurfaces?.blockerAt?.(x, z, {
       worldY: feetY, radius: CONFIG.radius, actorHeight: 1.25,
@@ -154,7 +158,9 @@
         if (!aboveBalcony) return 'world collision';
         // The native probe also includes furniture/table blockers. The balcony exemption
         // bypasses only the building's coarse shell, not any independent obstacle atop it.
-        if (window.FurnitureTableSystem?.blocksBox?.(area, x, z, CONFIG.radius, feetY + 0.05)
+        if(window.WorldCollision?.playerBlocksBox){
+          if(deps.playerFurnitureOnlyBlocksMovementAt?.(area,x,z,feetY+.05))return 'furniture';
+        }else if (window.FurnitureTableSystem?.blocksBox?.(area, x, z, CONFIG.radius, feetY + 0.05)
             || deps.furnitureBlocksMovementAt?.(area, x, z, feetY + 0.05)) return 'furniture';
       }
     } else {
