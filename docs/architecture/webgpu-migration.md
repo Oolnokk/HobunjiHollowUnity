@@ -196,6 +196,17 @@ calls those steps, so the GLSL patch is unchanged there.
   use r128's linear range falloff (a build-time patch of three's
   `getDistanceAttenuation`, `r128-source-patches.mjs`). Without it every lit
   material (Lambert paths, walls, roofs) drew about a third as bright.
+- Pipeline and shader reuse. three releases a render pipeline, and its shader
+  modules, as soon as no render object uses it. The game's depth replays (the
+  held-object compositor, `png-plane-outline-occluder`, score-note actor depth)
+  flip `colorWrite`, `depthWrite`, `depthFunc` and stencil state on the same
+  materials every frame and then restore them. Each flip selects a different
+  pipeline (`needsRenderUpdate`), so the other state's pipeline was released
+  and compiled again on the next frame. In the farmhouse interior this was 427
+  shader compiles in 8 s, and it made WebGPU slower than WebGL. Releases are now
+  parked, and only carried out after a pipeline or program has gone unused for
+  10 s (`PIPELINE_IDLE_MS`). One that is requested again before then is found
+  in three's own caches. Counts: `renderer._pipelines.hobunjiDeferredRelease`.
 
 `js/render-hooks.js` routes `WebGPURenderer.prototype.render` through the
 shared `WebGLRenderer.prototype.render` chain, and the base at its bottom calls
