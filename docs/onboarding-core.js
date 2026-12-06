@@ -560,20 +560,18 @@
     };
   }
 
-  function makeDefaultSkills() {
-    return { foraging: 0, mining: 0, farming: 0, fishing: 0, combat: 0, crafting: 0 };
-  }
-
   // Character stats — plain persisted values with no gameplay effect yet.
   function makeDefaultStats() {
     return { deadliness: 0, control: 0, agility: 0, stamina: 0, intelligence: 0, resistance: 0 };
   }
 
   // Default per-character-in-this-world data. This is world-scoped: it stays
-  // behind when a character leaves the world, unlike gear/skills/stats which
+  // behind when a character leaves the world, unlike gear/perk plans/stats which
   // travel with the character between worlds.
   function makeDefaultMemberState() {
     return {
+      skillLevels:      {},           // Earned skill levels for this world member only.
+      skillExperience:  {},           // Cumulative XP for this world member only.
       nonGearInventory: {},           // general resource inventory (seeds/crops/gold/etc.)
       packClothing:     [],           // unequipped clothing sitting in this world's pack
       npcRelationships: {},           // { [npcId]: { favor, memory: [{event, day, ts}] } }
@@ -1463,9 +1461,10 @@
       combatTechniqueUnlocks: [...(char.combatTechniqueUnlocks || [])],
       equipmentSlots:    { ...(char.equipmentSlots || {}) },
       activeTool:        char.activeTool || null,
-      skillLevels:       { ...(char.skillLevels    || makeDefaultSkills()) },
-      skillExperience:   { ...(char.skillExperience || {}) },
+      skillLevels:       { ...(memberState.skillLevels || {}) },
+      skillExperience:   { ...(memberState.skillExperience || {}) },
       perkRanks:         { ...(char.perkRanks || {}) },
+      perkPlan:          char.perkPlan || null, // Ordered character build, independent of the world's earned points.
       stats:             { ...char.stats },
       // Character-scoped personal livestock collection (companions) — travels
       // with the character between worlds, unlike farm livestock which
@@ -1837,10 +1836,9 @@
         })(),
         equipmentSlots:  { instrument: 'flute' }, // A fresh character starts with the owned flute already assigned.
         instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
-        skillLevels:      makeDefaultSkills(),
-        skillExperience:  {},
         combatTechniqueUnlocks: [],
         perkRanks:        {},
+        perkPlan:         {},
         stats:            makeDefaultStats(),
         stable:           [],   // backfilled with the starter dabinggi-hound lazily in game.js
         activeCompanionId: null,
@@ -1865,8 +1863,10 @@
       playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry starter instrument assignment into the just-created live player.
       playerData.instrumentPatternLoadout = { ...newChar.instrumentPatternLoadout }; // Match returning-character load state before the player-ready event.
       playerData.combatTechniqueUnlocks = [...(newChar.combatTechniqueUnlocks || [])];
-      playerData.skillLevels    = newChar.skillLevels;
-      playerData.skillExperience = newChar.skillExperience;
+      playerData.skillLevels    = { ...memberState.skillLevels };
+      playerData.skillExperience = { ...memberState.skillExperience };
+      playerData.perkRanks       = {};
+      playerData.perkPlan        = {};
       playerData.stats          = newChar.stats;
       playerData.stable         = newChar.stable;
       playerData.activeCompanionId = newChar.activeCompanionId;
@@ -1975,8 +1975,25 @@
         delete pair.parentAId;
         delete pair.parentBId;
       });
-      if (w.ownerCharacterId) ensureWorldMember(w, w.ownerCharacterId);
     });
+
+    // Migrate every legacy character before save-select can add memberships
+    // or create empty owner records. Existing world-scoped fields win.
+    for (const char of meta.characters || []) {
+      if (!char.skillLevels && !char.skillExperience) continue;
+      for (const world of meta.worlds || []) {
+        const previous = world.members?.[char.id]; // Old farmhand grants may predate member records too.
+        if (!previous && world.ownerCharacterId !== char.id && !world.farmhands.some(f => f.characterId === char.id)) continue;
+        const member = previous || ensureWorldMember(world, char.id);
+        if (!previous || !Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
+        if (!previous || !Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
+      }
+      delete char.skillLevels;
+      delete char.skillExperience;
+    }
+    for (const world of meta.worlds || []) {
+      if (world.ownerCharacterId) ensureWorldMember(world, world.ownerCharacterId);
+    }
     return meta;
   }
 
@@ -2037,14 +2054,18 @@
           equippedCosmetics: saved.equippedCosmetics || [],
           appliedDyes:      saved.appliedDyes || {},
           gearInventory:    makeDefaultGear(),
-          skillLevels:      makeDefaultSkills(),
-          skillExperience:  {},
+          perkRanks:        saved.perkRanks || {},
+          perkPlan:         saved.perkPlan || null,
           combatTechniqueUnlocks: Array.isArray(saved.combatTechniqueUnlocks) ? [...saved.combatTechniqueUnlocks] : [],
           stats:            makeDefaultStats(),
           createdAt:        Date.now(),
           lastPlayed:       Date.now(),
         });
         const newWorld = makeDefaultWorld(charId);
+        Object.assign(newWorld.members[charId], {
+          skillLevels: { ...(saved.skillLevels || {}) },
+          skillExperience: { ...(saved.skillExperience || {}) },
+        }); // Preserve any progression in the original single-profile save.
         _saveMeta.worlds.push(newWorld);
         saveSaveMeta(_saveMeta);
         _selCharId  = charId;

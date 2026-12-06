@@ -2473,28 +2473,36 @@
       }
 
       function saveSkillProgress(snapshot, deferSave = false) {
-        if (deferSave) {
-          const progress = { skillLevels: snapshot.levels, skillExperience: snapshot.experience }; // Mirrors live progression before the coalesced disk write.
-          Object.assign(window.__hobunjiPlayerProfile || {}, progress);
-          window.CharacterMetaSave.schedule(progress);
-          return;
-        }
-        // Character-scoped so skill progression follows the character across worlds.
-        window.CharacterMetaSave.update(character => {
-          character.skillLevels = { ...snapshot.levels };
-          character.skillExperience = { ...snapshot.experience };
-          Object.assign(window.__hobunjiPlayerProfile, { skillLevels: character.skillLevels, skillExperience: character.skillExperience });
-        });
+        const profile = window.__hobunjiPlayerProfile; // Capture the exact world/member owning this XP, including deferred combat rewards.
+        if (!profile?.worldId || !profile.characterId) return;
+        const worldId = profile.worldId;
+        const characterId = profile.characterId;
+        const progress = { skillLevels: { ...snapshot.levels }, skillExperience: { ...snapshot.experience } }; // Immutable snapshot for browser and folder saves.
+        Object.assign(profile, progress);
+        const applyProgress = (_character, meta) => {
+          const world = (meta.worlds || []).find(entry => entry.id === worldId);
+          if (!world) return;
+          world.members ||= {};
+          const member = world.members[characterId] ||= window.FarmAccess.defaultWorldMemberState();
+          Object.assign(member, progress);
+        };
+        // Stage even immediate writes first: if browser quota rejects one,
+        // the latest XP must supersede any older queued XP in folder captures.
+        const saves = window.CharacterMetaSave; // Shared scoped metadata transaction queue.
+        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress)) return;
+        if (deferSave || !saves.update(() => {})) saves.schedule({});
       }
 
-      // Perk ranks are character-scoped, same as skill levels/XP above — a
-      // Combat/Alchemy/Foraging/Fishing perk build follows the character
-      // across worlds rather than staying behind with one farm.
-      function savePerkProgress(snapshot) {
-        window.CharacterMetaSave.update(character => {
-          character.perkRanks = snapshot;
-          Object.assign(window.__hobunjiPlayerProfile, { perkRanks: character.perkRanks });
-        });
+      // Preferred perk purchases are character-owned. Applied ranks are
+      // reconstructed from that plan and this world's skill point budget.
+      function savePerkProgress(snapshot, plan) {
+        const profile = window.__hobunjiPlayerProfile; // Keep authored choices live even if browser storage is full.
+        if (!profile?.characterId) return;
+        const patch = { perkRanks: snapshot, ...(plan ? { perkPlan: plan } : {}) }; // Complete preferred build for browser/folder capture.
+        Object.assign(profile, patch);
+        const saves = window.CharacterMetaSave; // Stage before attempting synchronous persistence.
+        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch))) return;
+        if (!saves.update(() => {})) saves.schedule({});
       }
 
       // Persists the personal stable (companions) — mirrors saveGearInventory()'s
@@ -9337,7 +9345,7 @@
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Player-owned pets/mounts are not wildlife; hostile beastmaster companions are.
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
-          if (c.areaId !== currentArea || (marchSuppressesArea && c.banditCompanion)) continue;
+          if (c.areaId !== currentArea || (marchSuppressesArea && (c.banditCompanion || c.npcCompanionOwnerId))) continue;
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -9569,12 +9577,12 @@
           if (c.treasureCue && !_treasureCueTargetStillBuried(c.treasureCue)) {
             _clearCompanionTreasureCue(c, dt, 'treasure revealed, found, or area left');
           }
-          if (!isBanditCompanion && !target && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
+          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
             window.RuinSites?.trackNearby?.(c, master, dt);
             const treasureHint = window.WildTreasure?.nearestBuriedPixelPos(currentArea, master.x, master.y);
             if (treasureHint && treasureHint.dist <= TREASURE_HINT_RANGE_PX) _startCompanionTreasureCue(c, treasureHint);
           }
-          const playerIdle = !isBanditCompanion && !target && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle());
+          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
           if (c.watchPlayerIdle && (!playerIdle || distToMaster > FOLLOW_FAR_PX)) _clearCompanionWatchIdle(c, !playerIdle ? 'player became active' : 'follow distance required');
           if (!target && !c._followOwnerDownCliff && !c.treasureCue && !c.watchPlayerIdle && playerIdle && distToMaster <= FOLLOW_NEAR_PX) {
             const startChance = 1 - Math.pow(1 - COMPANION_WATCH_IDLE_RATE_PER_SEC, Math.max(0, dt));
@@ -10116,6 +10124,9 @@
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
+        const skillProfile = window.__hobunjiPlayerProfile || _playerData; // Awards mirror XP here; startup captures must not overwrite it with unrestored runtime defaults.
+        if (skillProfile?.skillLevels) member.skillLevels = { ...skillProfile.skillLevels };
+        if (skillProfile?.skillExperience) member.skillExperience = { ...skillProfile.skillExperience };
         member.nonGearInventory = { ...inventory };
         member.packClothing    = [...packClothing];
         member.npcRelationships = window.DialogueContent?.npcRelationshipsSnapshot();
@@ -14714,6 +14725,7 @@
         const index = npcWalkers.indexOf(walker); // Used to remove exactly this completed departure without touching another NPC.
         if (!walker || walker._npcVisitorDisposed || (index < 0 && allowUnregistered !== true)) return false; // Async encounter builders may return an owned rig before roster adoption.
         walker._npcVisitorDisposed = true; // Retirement is idempotent, including an explicitly unadopted result.
+        window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Detach the NPC-only burden before generic rig disposal.
         window.FamilyBabyFollow?.clearWalker?.(walker); // Retire crawl ownership before disposing the live rig.
         window.BedLiePose?.releaseNpc?.(walker);
         walker.root?.parent?.remove?.(walker.root);
@@ -35115,7 +35127,7 @@
         window.Rootledoots?.restore?.(playerData.rootledootState);
         window.AnimalHides?.restore?.(playerData.isNewWorld ? null : playerData.animalHides, inventory); // Restore coat records only after the authoritative bag counts load.
         window.SkillSystem.restore(playerData);
-        window.PerkSystem?.restore(playerData);
+        window.PerkSystem?.restorePreferredBuild(playerData);
 
         // NPC relationships/memory and quest progress are likewise world-scoped
         // per character.

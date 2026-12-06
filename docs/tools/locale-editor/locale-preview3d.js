@@ -180,10 +180,10 @@
       THREE.TextureLoader.prototype.load = localeEditorTextureLoad;
     }
     await loadScript('../../js/terrain-preview.js?v=20261202localeHillAudit2', () => !!window.TerrainPreview?.buildRockMoundBumpField);
-    await loadScript('../../js/procedural-furniture.js?v=20261129bedrollPlacement2', () => !!window.ProceduralFurniture?.buildPartMesh);
+    await loadScript('../../js/procedural-furniture.js?v=20261206traderFullAudit6', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
-    await loadScript('../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2', () => !!window.AuthoredFurniture?.buildGroup);
+    await loadScript('../../js/authored-furniture-runtime.js?v=20261206traderFullAudit6', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261117h93b0e83', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
     await loadScript('../../js/portrait-utils.js?v=20261126inkParity1', () => !!window.getShadeFillCanvas && !!window.parseHexColor);

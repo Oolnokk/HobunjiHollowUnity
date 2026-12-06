@@ -50,6 +50,16 @@ const cdn={
       null,{timeout:120000});
     await page.evaluate(()=>window.HobunjiTitleScreen?.start?.());
     await page.waitForFunction(()=>!window.HobunjiTitleScreen?.isActive?.(),null,{timeout:15000});
+    // This harness injects an already-loaded profile; onboarding belongs to a separate UI flow.
+    // Use the same watched hidden attribute as the ruin walls/input browser smoke test.
+    await page.evaluate(()=>{
+      const overlay=document.getElementById('ob-overlay');
+      if(overlay){
+        overlay.hidden=true;
+        overlay.style.setProperty('display','none','important');
+      }
+    });
+    await page.waitForFunction(()=>window.ControllerUI?.activePanel?.()?.id!=='ob-overlay',null,{timeout:15000,polling:100});
     // The playthrough advances puzzle owners directly; software-WebGL redraws add minutes without coverage.
     const rendererPaused=await page.evaluate(()=>{
       const renderer=window.__hobunjiGameRenderer;
