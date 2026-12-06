@@ -92,7 +92,7 @@
     const next=activeIndex>=0 ? activeIndex : schedule.slots.findIndex((s,i)=>!schedule.started.has(i) && s.minute+SLOT_INTERVAL_MINUTES>minute);
     const rows=schedule.slots.map((s,i)=>({index:i, time:clockLabel(s.minute), fighters:s.fighters.map(fighterName), exhibition:s.exhibition,
       status:i===activeIndex?'In progress':schedule.started.has(i)?'Played':s.minute+SLOT_INTERVAL_MINUTES<=minute?'Elapsed':'Upcoming'}));
-    return {rows, next, signup:signup?{...signup,opponentName:fighterName(signup.opponent),time:clockLabel(signup.dueMinute)}:null,
+    return {rows, next, signup:signup?{...signup,active:!!match?.signup,opponentName:fighterName(signup.opponent),time:clockLabel(signup.dueMinute)}:null,
       canSign:nearBoard()&&next>=0&&minute<22*60&&!signup};
   }
   function signUp() {
@@ -210,10 +210,10 @@
     nextCheckAt=time()+RETRY_MS;
     lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
     if (signup && signup.day===m.day) {
-      if (m.slot===schedule?.slots[signup.after] && m.hits.size>0 && !signup.ready) {
+      if (m.slot===schedule?.slots[signup.after] && m.hits.size>0 && !signup.ready && (m.winner || reason==='time-limit' || reason==='fighter-left-ring')) {
         signup.ready=true; deps.save?.(); // Observed predecessor really entered combat and has now ended.
       }
-      if (m.signup && m.hits.size>0) { signup.done=true; deps.save?.(); } // Never replay a started player bout.
+      if (m.signup && m.hits.size>0 && reason!=='reset') { signup.done=true; deps.save?.(); } // Never replay a started player bout.
     }
     if(m.playerBout)deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
@@ -290,6 +290,7 @@
       const a=arena();
       if(!open()||deps.day()!==m.day||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||
         ((m.phase!=='approach'||(m.playerBout&&!m.signup))&&(w.area!=='town'||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
+      if(m.signup && m.phase==='approach' && !watching(a)){cleanup(m,'player-left-approach');return;} // Preserve the reservation without an invisible or remote fight.
       if(deps.paused?.()){
         // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
         if(m.pausedAt==null)m.pausedAt=now;
@@ -297,7 +298,7 @@
       }
       if(m.pausedAt!=null){m.startedAt+=Math.max(0,now-m.pausedAt);m.pausedAt=null;}
       if(m.phase==='approach') {
-        const timedOut = m.slot ? deps.hour() - m.calledHour >= MAX_AUTONOMOUS_APPROACH_HOURS : now - m.startedAt > APPROACH_MS;
+        const timedOut = (m.slot || m.signup) ? deps.hour() - m.calledHour >= MAX_AUTONOMOUS_APPROACH_HOURS : now - m.startedAt > APPROACH_MS;
         if (timedOut) { cleanup(m,'approach-timeout'); return; }
         if(!(m.playerBout ? deps.blocked?.() : autonomousBlocked()) && m.walkers.every(w=>ready(w,m.targets.get(w.rec.id)))&&(!m.playerBout||(deps.canStartPlayer?.()!==false&&playerReady(a.west))))void begin(m);
       } else if(m.phase==='loading') {
@@ -321,9 +322,10 @@
       const a=arena(), w=(deps.getWalkers()||[]).find(w=>w.rec?.id===signup.opponent&&available(w,true));
       if (a && w && deps.canFight?.(w.rec)!==false) {
         const called=makeMatch([w],true,a);
-        if(called) { called.signup=true; deps.toast?.('Your scheduled duel is ready! Meet '+label(w)+' at the west starting position.',true); }
+        if(called) { called.signup=true; called.calledHour=deps.hour(); deps.toast?.('Your scheduled duel is ready! Meet '+label(w)+' at the west starting position.',true); }
       }
-      return;
+      // Missing opponents must not starve the ordinary program. Try again after the normal retry interval.
+      if(match) return;
     }
     const slot = dueSlot();
     if (!slot) { waitingFor = 'next scheduled bout'; return; }
