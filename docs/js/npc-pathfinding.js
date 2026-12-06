@@ -373,16 +373,47 @@
   // box and node budget so a detour around a long wall/fence is still found;
   // A blocked destination tile stays unreachable on purpose (see the occupied
   // chair case in test-npc-collision-aware-pathing.js).
-  function findNpcPathWithFallbacks(area, fromX, fromZ, target, allowOccupiedTarget) {
+  // `stage` 'local' runs only the local box and returns WIDEN_LATER when the
+  // wide search is still needed; 'wide' skips straight to it.
+  const WIDEN_LATER = Object.freeze({ widenLater: true });
+  function findNpcPathWithFallbacks(area, fromX, fromZ, target, allowOccupiedTarget, stage = 'both') {
     const seat = allowOccupiedTarget ? deps.npcSeatTransformForTarget?.(target) : null; // Search toward the rendered seat cell rather than the furniture's origin.
     const c = seat ? Math.floor(seat.x) : target.c; // Final cell used by both bounded search attempts.
     const r = seat ? Math.floor(seat.z) : target.r;
     const attempt = opts => findNpcPath(area, fromX, fromZ, c, r, { allowOccupiedTarget, ...opts });
-    let path = attempt({ padding: 6 });
-    if (path?.length) return path;
+    let path = null;
+    if (stage !== 'wide') {
+      path = attempt({ padding: 6 });
+      if (path?.length) return path;
+      if (stage === 'local') return WIDEN_LATER;
+    }
     path = attempt({ padding: 16, maxNodes: 4000 });
     if (path?.length) return path;
     return path;
+  }
+
+  // Path-search frame budget. Every walker in the current area may start a
+  // grid search in the same frame, and a failed search followed by its wide
+  // retry can take 100+ ms alone, so frames stalled as NPC counts grew. Once
+  // searches this frame have used PATH_SEARCH_FRAME_BUDGET_MS, further walkers
+  // wait a frame (they idle and retry, exactly as after a failed search, but
+  // without the failure backoff), and a failed local search defers its wide
+  // retry to a later frame. The first search of a frame always runs. Frames are
+  // js/runtime-frame-scheduler.js frame ids (every game loop, rendered or
+  // menu-throttled); without the scheduler nothing is deferred.
+  const PATH_SEARCH_FRAME_BUDGET_MS = 4;
+  let pathBudgetFrame = null, pathBudgetSpentMs = 0;
+  const nowMs = () => globalThis.performance?.now?.() ?? Date.now();
+  function pathBudgetRemainingMs() {
+    const frame = window.RuntimeFrameScheduler?.frameId?.();
+    if (!Number.isFinite(frame)) return Infinity;
+    if (frame !== pathBudgetFrame) { pathBudgetFrame = frame; pathBudgetSpentMs = 0; }
+    return PATH_SEARCH_FRAME_BUDGET_MS - pathBudgetSpentMs;
+  }
+  function spendPathBudget(ms) {
+    pathBudgetSpentMs += ms;
+    if (ms > (debugStats.pathSearchMaxMs || 0)) debugStats.pathSearchMaxMs = +ms.toFixed(1);
+    if (pathBudgetSpentMs > (debugStats.pathSearchFrameMaxMs || 0)) debugStats.pathSearchFrameMaxMs = +pathBudgetSpentMs.toFixed(1);
   }
 
   // Seats and beds are furniture the NPC is meant to end up on, so their own
@@ -705,7 +736,24 @@
         const edge = npcCliffEdge(this, target.c, target.r);
         const foot = edge?.edge.route.nodes[edge.edge.entry];
         const waypointTarget = foot ? { c: Math.floor(foot.x), r: Math.floor(foot.z) } : target;
-        const path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target));
+        const budgetLeft = pathBudgetRemainingMs();
+        if (budgetLeft <= 0) { debugStats.pathSearchesDeferred = (debugStats.pathSearchesDeferred || 0) + 1; return false; }
+        const searchKey = failKey + '|' + waypointTarget.c + ',' + waypointTarget.r;
+        const stage = budgetLeft === Infinity ? 'both' : this._npcPathWidenKey === searchKey ? 'wide' : 'local';
+        const searchStart = nowMs();
+        let path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target), stage);
+        if (budgetLeft !== Infinity) spendPathBudget(nowMs() - searchStart);
+        this._npcPathWidenKey = null;
+        if (path === WIDEN_LATER) {
+          if (pathBudgetRemainingMs() <= 0) { // Wide retry next frame, from the same tile toward the same target.
+            this._npcPathWidenKey = searchKey;
+            debugStats.pathWideSearchesDeferred = (debugStats.pathWideSearchesDeferred || 0) + 1;
+            return false;
+          }
+          const wideStart = nowMs();
+          path = findNpcPathWithFallbacks(this.area, this.root.position.x, this.root.position.z, waypointTarget, foot ? false : targetOccupiesFurniture(target), 'wide');
+          spendPathBudget(nowMs() - wideStart);
+        }
         if (foot) this._npcCliffGoal = { c: target.c, r: target.r }; // Used by moveToward even when the next grid waypoint is on the lower tier.
         if (!path?.length && !foot) {
           this._npcPathFailStreak = this._npcPathFailKey === failKey ? (this._npcPathFailStreak || 0) + 1 : 0;
