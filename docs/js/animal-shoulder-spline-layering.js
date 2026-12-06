@@ -112,6 +112,7 @@
           syncOverlay(source, this); // Material/depth flags can still change dynamically; refresh them immediately before draw.
           return previous?.apply?.(this, args);
         };
+        overlay.onBeforeRender.hobunjiDrawHookWraps = typeof previous === 'function' ? previous : null; // Material sync only: held-replay bounds follow the wrapped hook.
         overlay.userData.hobunjiShoulderSplitLayerParityWrapped = true;
       }
       if (syncOverlay(source, overlay)) count++;
