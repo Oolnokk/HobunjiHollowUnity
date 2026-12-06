@@ -128,5 +128,40 @@ area='farm';api.update();assert(!api.serializeSignup().ready);
 hour=15.99;now+=5000;api.update();assert(!api.serializeSignup().ready);
 hour=16;api.update();assert(api.serializeSignup().ready);
 assert(signupSaves>=7,'persistent transitions use the existing world save callback');
-console.log('Seeded Hachutukara duels and board signup: observed finishes, later selections, 45-minute absence, withdrawal, reload and cleanup passed');
+// Restore actual completed/started slots separately, never relaunch a consumed slot after loading.
+resetDay();assert(api.signUp(0).ok);api.update();follow();api.update();await flush();
+[a,b]=spawned;for(let i=0;i<3;i++)api.recordHit(a,b,5,{});api.update();
+const programmeSave=JSON.parse(JSON.stringify(api.serializeProgram()));
+const signupSave=JSON.parse(JSON.stringify(api.serializeSignup()));
+assert.deepEqual(Array.from(programmeSave.completed),[0]);assert.equal(signupSave.readyReason,'observed');
+api.clear();api.restoreProgram(programmeSave);api.restoreSignup(signupSave);
+assert.equal(api.boardData().rows[0].status,'Played');assert.equal(api.boardData().rows[0].signable,false);
+api.update();assert(api.diagnostics().playerBout);follow();atWest();api.update();await flush();
+assert(api.serializeSignup().done,'a save during combat may not replay the player bout');
+const saveCount=signupSaves;api.clear();assert.equal(signupSaves,saveCount,'world reset must not save the outgoing reservation');
+// Offscreen in town is also absence; cancel active actors but do not claim the predecessor finished.
+resetDay();assert(api.signUp(0).ok);api.update();follow();api.update();await flush();
+player.x=2*32;player.y=2*32;api.update();
+assert.equal(spawned.size,0);assert.equal(api.boardData().rows[0].status,'Interrupted');
+assert(!api.serializeSignup().ready);hour=16;now+=5000;api.update();
+assert(api.serializeSignup().ready);assert.equal(api.serializeSignup().readyReason,'elapsed');
+assert.equal(api.diagnostics().phase,'idle');assert.equal(spawned.size,0);
+atBoard();now+=5000;api.update();assert(api.diagnostics().playerBout);
+// A permanently invalid assigned NPC is replaced by another eligible younger fighter.
+resetDay();assert(api.signUp(0).ok);const originalOpponent=api.serializeSignup().opponent;
+const lost=walkers.find(w=>w.rec.id===originalOpponent);lost.rec.dead=true;
+area='farm';hour=16;api.update();area='town';atBoard();now+=5000;api.update();
+assert(api.diagnostics().playerBout);assert.notEqual(api.serializeSignup().opponent,originalOpponent);
+assert(api.diagnostics().roster.includes(api.serializeSignup().opponent));lost.rec.dead=false;
+// Last slot is only playable if it actually finishes before closing. No post-festival reservation.
+resetDay();hour=21.25;assert(api.signUp(8).ok);area='farm';hour=22;api.update();area='town';atBoard();
+assert(api.boardData().closed);assert(api.boardData().signup.expired);assert(!api.serializeSignup().ready);
+assert(!api.signUp(8).ok);assert(!api.cancelSignup().ok);
+// Interaction anchor follows the actual authored paper and disappears when removed.
+resetDay();blocked=true;assert(api.nearBoard());assert(!api.canOpenBoard());blocked=false;assert(api.canOpenBoard());
+let recipe={parts:[{id:'duel-schedule-paper',transform:{x:2.9,z:-2.4}}]};
+win.AuthoredFurniture={peek:()=>recipe};assert(!api.nearBoard(),'old corner no longer opens the moved paper');
+player.x=(placement.col+3+2.9)*32;player.y=(placement.row+2.5-2.4)*32;assert(api.nearBoard());
+recipe={parts:[]};assert(!api.nearBoard(),'removed paper cannot leave a ghost prompt');delete win.AuthoredFurniture;
+console.log('Seeded Hachutukara duels and board signup: observed/elapsed timing, selection, persistence, offscreen cleanup, opponent recovery and authored board access passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
