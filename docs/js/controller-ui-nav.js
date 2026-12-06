@@ -1004,6 +1004,7 @@
         const button = document.createElement('button'); // Pointer players can choose an otherwise hidden controller section directly.
         button.type = 'button';
         button.textContent = navigationLabel(section);
+        if (section.id) button.setAttribute('data-menu-section-id', section.id); // Stable section identity for unread mail highlighting, independent of localized labels.
         button.addEventListener('click', () => selectLocalSection(local.node, panel, index));
         host.appendChild(button);
       });

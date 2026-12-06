@@ -176,7 +176,7 @@
   // weapon trees, but affliction picks are moved from "every hit" into the
   // condition-bonus package. Existing character saves therefore migrate
   // behavior without having their selected mastery rows remapped.
-  function quickAttackTree(levels, isBlunt = false) {
+  function quickAttackTree(levels, isBlunt = false, combo = false) {
     const tree = levels.map(level => level.map(option => {
       const copy = { ...option, stat: option.stat ? { ...option.stat } : undefined };
       if (!option.afflictions) return copy;
@@ -210,13 +210,17 @@
       desc: 'A successful Quick Attack condition bonus adds Scent-marked Health. Animal attacks consume it for bonus damage and hostile animals prioritize marked opponents.',
       quickBonusAfflictions: { scentMarkedHealth: 0.55 },
     }); // Always append after old choices, including Blunt Knockdown; scroll IDs and historical save indexes stay stable.
+    if (!combo) for (const row of tree) for (const option of row) {
+      if (option.quickBonusDebuff?.id === 'knockdown') option.desc = 'A successful Quick Attack condition bonus knocks the target prone for 2 seconds per selected mastery rank.';
+      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds a stack of', 'Adds two stacks of');
+    }
     return tree;
   }
 
   // Uses EXACTLY the Quick Attack mastery payload and unlock identities, including
   // scroll/tablet lessons; only its third-hit activation condition differs.
   function comboFinisherTree(levels, isBlunt = false) {
-    return quickAttackTree(levels, isBlunt).map(row => row.map(option => ({
+    return quickAttackTree(levels, isBlunt, true).map(row => row.map(option => ({
       ...option,
       desc: String(option.desc).replace(/Successful condition-bonus procs/g, 'Qualified third combo hits')
         .replace(/ordinary Quick Attack hits/g, 'ordinary combo finishers')
@@ -379,6 +383,45 @@
   let meta = {};
   let preview = null; // Ephemeral upgrade comparison; deliberately excluded from serialization and persistence.
 
+  // Secondary conditions are saved beside numeric mastery rows, per weapon and attack.
+  // Use the live technique registry so authored conditions and unlocks remain authoritative.
+  function secondaryConditionOptions(abilityId) {
+    const techniques = window.Combat?.quickAttackData?.TECHNIQUES; // Registered and config-overridable Quick Attacks.
+    const primary = techniques?.[abilityId]?.condKey;
+    if (!primary) return [];
+    return Object.entries(techniques).filter(([id, def]) => id !== abilityId && def.condKey && def.condKey !== primary
+      && window.TechniqueScrolls?.isUnlocked?.(id)).map(([id, def]) => ({ id, label: def.label, condKey: def.condKey, description: def.bonusText }));
+  }
+
+  function getSecondaryCondition(toolKey, abilityId) {
+    const selected = meta[toolKey]?.[abilityId]?.secondaryQuickAttack; // Persisted donor attack ID, never a copied predicate.
+    if (typeof selected !== 'string' || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
+    const techniques = window.Combat?.quickAttackData?.TECHNIQUES;
+    const primary = techniques?.[abilityId]?.condKey;
+    const secondary = typeof selected === 'string' && techniques && Object.prototype.hasOwnProperty.call(techniques, selected) ? techniques[selected] : null;
+    return primary && secondary?.condKey && selected !== abilityId && secondary.condKey !== primary
+      && window.TechniqueScrolls?.isUnlocked?.(selected) ? secondary.condKey : null;
+  }
+
+  function getSecondaryQuickAttack(toolKey, abilityId) {
+    return getSecondaryCondition(toolKey, abilityId) ? meta[toolKey][abilityId].secondaryQuickAttack : null;
+  }
+
+  function chooseSecondaryCondition(toolKey, abilityId, donorId) {
+    if (typeof toolKey !== 'string' || !toolKey || !Object.hasOwn(TREES, abilityId) || preview?.toolKey === toolKey || masteryLevel(toolKey) < 5
+      || !window.Combat?.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey
+      || !window.TechniqueScrolls?.isUnlocked?.(abilityId)) return false;
+    if (donorId != null && !secondaryConditionOptions(abilityId).some(option => option.id === donorId)) return false;
+    const choices = (meta[toolKey] ||= {})[abilityId] ||= {}; // Same save record as the existing mastery picks.
+    if (donorId == null) {
+      delete choices.secondaryQuickAttack;
+      if (!Object.keys(choices).length) delete meta[toolKey][abilityId]; // Removing the last optional choice leaves no empty progression record.
+      if (!Object.keys(meta[toolKey]).length) delete meta[toolKey];
+    } else choices.secondaryQuickAttack = donorId;
+    persist();
+    return true;
+  }
+
   function getUnlockedLevel(toolKey, abilityId) {
     const m = meta[toolKey]?.[abilityId];
     if (!m) return 0;
@@ -458,6 +501,7 @@
     const trial = preview?.toolKey === toolKey && preview.abilityId === abilityId ? preview : null; // Replace this row only; keep saved earlier choices as the comparison baseline.
     const m = { ...(meta[toolKey]?.[abilityId] || {}), ...(trial ? { [trial.level]: trial.index } : {}) }; // Temporary map never writes into saved progression.
     for (const levelStr of Object.keys(m)) {
+      if (levelStr === 'secondaryQuickAttack') continue; // Saved condition is not a numeric mastery choice.
       if (trial && Number(levelStr) > trial.level) continue;
       const option = trial && Number(levelStr) === trial.level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[trial.level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, Number(levelStr));
       if (!option) continue;
@@ -540,6 +584,12 @@
           clean[lvl] = idx;
           lvl++;
         }
+        // Unlocks may load after progression; keep only known Quick Attack donor IDs here,
+        // then validate rank, donor unlock and distinct condition at use time.
+        const donor = savedLevels.secondaryQuickAttack;
+        if (typeof donor === 'string' && donor !== abilityId && Object.hasOwn(TREES, donor)
+          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike'].includes(abilityId)
+          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike'].includes(donor)) clean.secondaryQuickAttack = donor;
         if (Object.keys(clean).length) {
           if (!meta[toolKey]) meta[toolKey] = {};
           meta[toolKey][abilityId] = clean;
@@ -574,7 +624,7 @@
     // Old saved builds remain usable and teach their already chosen special bonuses.
     if (!Array.isArray(playerData?.masteryEffectUnlocks)) {
       for (const [tool, abilities] of Object.entries(meta)) for (const [ability, ranks] of Object.entries(abilities)) for (const [rank, index] of Object.entries(ranks)) {
-        if (index >= 2) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), getChosenOption(tool, ability, Number(rank)).effectId));
+        if (Number.isInteger(Number(rank)) && index >= 2) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), getChosenOption(tool, ability, Number(rank)).effectId));
       }
       if (playerData) playerData.masteryEffectUnlocks = [...effectUnlocks].sort();
     }
@@ -637,6 +687,7 @@
     moteCostForLevel,
     getChosenOption,
     choose,
+    secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
     getEffects,
     beginPreview,
     endPreview,

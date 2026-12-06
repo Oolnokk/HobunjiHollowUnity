@@ -88,7 +88,7 @@
       const liveProfile = profile(); // Current character/world determines which keys are visible.
       const worldKeys = ownedWorldKeys(liveProfile); // World grants are shared by characters in this world, without repeated JSON.parse.
       const characterKeysOwned = new Set(Array.isArray(liveProfile?.gearInventory?.keyItems) ? liveProfile.gearInventory.keyItems : []); // Personal keys travel with this character.
-      const owned = [...definitions.values()].filter(definition => (definition.scope === 'world' ? worldKeys : characterKeysOwned).has(definition.id));
+      const owned = [...definitions.values()].filter(definition => !definition.hidden && (definition.scope === 'world' ? worldKeys : characterKeysOwned).has(definition.id));
       const ordered = [...owned.filter(definition => definition.scope === 'character'), ...owned.filter(definition => definition.scope === 'world')]; // Character heirlooms have their own section ahead of world unlocks.
       const expandedKey = list.querySelector?.('.inv-key-chip[aria-expanded="true"]')?.dataset?.keyItemId || ''; // Preserve a tapped key's description across refreshes.
       const fragment = document.createDocumentFragment();
@@ -111,11 +111,17 @@
         button.type = 'button';
         button.className = 'inv-key-chip';
         button.dataset.keyItemId = definition.id;
+        if (definition.isUnread?.()) {
+          button.classList.add('mail-unread');
+          button.setAttribute('aria-label', definition.label + ' — unread letter');
+        } // A letter remains highlighted until its reader opens successfully.
         button.title = definition.desc || definition.label;
-        button.setAttribute('aria-expanded', definition.id === expandedKey ? 'true' : 'false');
+        if (definition.onOpen) button.setAttribute('aria-haspopup', 'dialog');
+        else button.setAttribute('aria-expanded', definition.id === expandedKey ? 'true' : 'false');
         const icon = document.createElement('span'); // Key icon is shown next to its actual authored label.
         icon.className = 'inv-key-icon';
         icon.textContent = definition.icon || '🗝️';
+        definition.renderIcon?.(icon); // Optional authored item art; ordinary key items retain their current glyph.
         const name = document.createElement('span'); // Label uses textContent so authored text cannot inject markup.
         name.className = 'inv-key-name';
         name.textContent = definition.label;
@@ -124,6 +130,7 @@
         detail.textContent = definition.desc || (definition.scope === 'world' ? 'Shared world key item.' : 'Character key item.');
         button.append(icon, name, detail);
         button.addEventListener('click', () => {
+          if (definition.onOpen) { definition.onOpen(); return; } // Readable keys use their registered reader rather than an expandable description.
           const wasExpanded = button.getAttribute('aria-expanded') === 'true'; // Re-tapping collapses; changing selection closes the previous key.
           for (const other of list.querySelectorAll('.inv-key-chip[aria-expanded="true"]')) other.setAttribute('aria-expanded', 'false');
           button.setAttribute('aria-expanded', wasExpanded ? 'false' : 'true');

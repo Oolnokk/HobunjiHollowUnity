@@ -21,3 +21,36 @@ assert.equal(api.getEffects('axe', 'swingCombo').stats.rangeMul, 0.12, 'only the
 api.endPreview(handle);
 assert.equal(JSON.stringify(api.getEffects('axe', 'swingCombo')), savedEffects);
 console.log('Mastery preview: actual effects, earlier-row baseline, persistence isolation, validity and owned cleanup passed.');
+
+let rank = 4; // Secondary condition unlocks independently of purchased mastery rows.
+window.Combat.deps.toolMasteryLevel = () => rank;
+window.Combat.quickAttackData = { TECHNIQUES: {
+  backstabFlick: { label: 'Backstab Flick', condKey: 'behind' },
+  exhaustCutter: { label: 'Exhaust Cutter', condKey: 'exhausted' },
+  mercySpike: { label: 'Mercy Spike', condKey: 'lowHealth' },
+  duplicate: { label: 'Duplicate', condKey: 'behind' },
+} };
+const learned = new Set(['backstabFlick', 'exhaustCutter', 'duplicate']);
+window.TechniqueScrolls = { isUnlocked: id => learned.has(id) };
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'), false);
+rank = 5;
+assert.deepEqual(Array.from(api.secondaryConditionOptions('backstabFlick'), choice => choice.id), ['exhaustCutter']);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'mercySpike'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'duplicate'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'backstabFlick'), false);
+assert.equal(api.chooseSecondaryCondition('axe', 'backstabFlick', 'exhaustCutter'), true);
+assert.equal(api.getSecondaryCondition('axe', 'backstabFlick'), 'exhausted');
+assert.equal(api.getSecondaryCondition('otherAxe', 'backstabFlick'), null);
+assert.equal(window.__hobunjiPlayerProfile.abilityProgression.axe.backstabFlick.secondaryQuickAttack, 'exhaustCutter');
+assert.equal(api.getUnlockedLevel('axe', 'backstabFlick'), 0);
+assert.equal(Object.keys(api.getEffects('axe', 'backstabFlick').quickBonusAfflictions).length, 0);
+vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-progression.js', 'utf8'), { window, document: { addEventListener() {} }, localStorage: { getItem: () => null } });
+const reloaded = window.CombatProgression; // Reload the saved character through the production migration.
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), 'exhausted');
+learned.delete('exhaustCutter');
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), null);
+learned.add('exhaustCutter');
+assert.equal(reloaded.chooseSecondaryCondition('axe', 'backstabFlick', null), true);
+assert.equal(reloaded.getSecondaryCondition('axe', 'backstabFlick'), null);
+assert.equal(spent, 0, 'optional condition selection does not spend motes');
+console.log('Secondary mastery selection: rank gate, donor unlock, persistence, weapon isolation and removal passed.');
