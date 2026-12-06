@@ -3207,6 +3207,28 @@
     return applied * (ref.group?.scale?.y || 1);
   }
 
+  // Read the actual attack/tail clock only for explicitly authored kicks.
+  function getBanditKickSample(c) {
+    const kick = c?._banditSwingPose?.kick; // Optional metadata carried by the shared attack pose.
+    if (!kick || c.prone || c.health <= 0 || c.dodging || c.tzatzulCapturedBy || c._rangedMode || c._banditFlaskActionActive || window.Combat?.isStaggered?.(c)) return null;
+    const SAP = window.SharedAttackPose; // Same windup/strike/hold/return clock as the weapon renderer.
+    if (!SAP) return null;
+    const action = c._banditAction || c._banditPreparedCharge?.action; // The live action outranks a previous return tail.
+    const tail = c._banditToolTail;
+    let elapsedS; // Actual staged-action elapsed time or the existing cosmetic return clock.
+    if (action) {
+      if (action.cancelled) return null;
+      const durationS = Math.max(0.0001, action.windupS + action.strikeS + (Number(c._banditSwingReturnS) || 0));
+      SAP.swingTimeline(banditTimeline, durationS, action.windupS / durationS, (action.windupS + action.strikeS) / durationS, c._banditSwingHoldS);
+      elapsedS = action.t;
+    } else if (tail) {
+      SAP.swingTimeline(banditTimeline, tail.durationS, tail.windupFrac, tail.strikeFrac, tail.holdS);
+      elapsedS = tail.baseElapsedS + (performance.now() - tail.startMs) / 1000;
+    } else return null;
+    if (!(elapsedS >= 0 && elapsedS < banditTimeline.totalS)) return null;
+    return { ...kick, progress: elapsedS / banditTimeline.totalS, wf: banditTimeline.wf, sf: banditTimeline.sf, hf: banditTimeline.hf };
+  }
+
   function updateBanditToolMesh(c) {
     if (c?._banditPreparedCharge && (c.prone || c.health <= 0 || c.state !== 'chase' || c.tzatzulCapturedBy)) {
       releaseBanditCharge(c, c._banditPreparedCharge.target); // A prone/dead/carried fighter may skip its melee AI; its visible weapon renderer must not preserve a stale held pose.
@@ -3856,6 +3878,7 @@
     restNeckLook, setBanditBodyYaw,
     updateMovementHeadLook,
     updateToolMesh: measuredBanditToolMesh, // Unchanged gameplay/pose calculation, with optional per-bandit swing timing.
+    getKickSample: getBanditKickSample, // Leg solve samples the live attack clock even after an offscreen animation skip.
     get swingPoseCpuMs() { return { ...banditSwingPoseCpuStats }; }, // Cheap mobile diagnostics without a full performance snapshot.
     updateTrailArc: () => {}, // Shared Combat.update owns ribbon lifetime; legacy API remains callable.
     fireCounterRiposte: fireBanditCounterRiposte,
