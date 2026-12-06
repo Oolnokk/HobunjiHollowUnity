@@ -873,6 +873,7 @@
   // and the head renders off-target by whatever yaw a channel contributes.
   function resolvedYawDeltaRad() {
     expireStaleChannels(); // Head aim must not incorporate an expired body-yaw contribution before rendering.
+    syncKickPortraitChannel(); // Read the current solved kick, not the previous render's channel; ordinary final head aim and neck limits still run after composition.
     const delta = resolveDelta('player');
     if (playerMesh && Number.isFinite(delta.absoluteYaw)) applyAbsoluteYaw(delta, hierarchyWorldQuaternion(playerMesh)); // Same base-yaw comparison the render hook makes.
     return new THREE.Euler().setFromQuaternion(delta.rotation, 'YXZ').y;

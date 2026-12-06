@@ -637,6 +637,11 @@ assert(editorHtml.includes('previewFromNeutral: true'));
 assert(editorHtml.includes('window.AttackEditorKickControls.setBaseYaw(rig, baseYaw)'));
 assert(!editorHtml.includes('rig.rotation.y = handCalibrationPresentationActive'), 'never retain decomposed X/Z after a kick restore');
 assert(editorHtml.includes('-baseYaw * neckPreviewStrength'), 'neck counter-turn uses authored yaw rather than a decomposed Euler component');
+assert(editorHtml.includes('kickPreview.apply(rig, editorLegs, neckJoint, neckPreviewStrength)'), 'kick preview preserves ordinary neck facing at the configured strength');
+assert(banditSource.includes("captureRenderTransforms([frontNeck, backNeck], 'kick-portrait-head'"), 'each hostile card claims its own neck quaternion');
+assert(banditSource.includes('api.counterKickHeadRotation(frontNeck, q.frontHeadWorld, q.headParent)'));
+assert(banditSource.includes('api.counterKickHeadRotation(backNeck, q.backHeadWorld, q.headParent)'));
+assert(composerSource.includes('syncKickPortraitChannel(); // Read the current solved kick'), 'player head yaw cannot use the previous draw’s kick channel');
 // Simulate the equivalent XYZ Euler representation returned by quaternion restore for yaw >90°.
 // The production setter must clear both of the inherited axes on every paused frame.
 const dirtyRotation = { x: Math.PI, y: Math.PI/3, z: Math.PI, order: 'XYZ',
@@ -701,6 +706,28 @@ for(let i=0;i<5;i++){
   for(const axis of ['x','y','z','w'])near(portraitRig.quaternion[axis],rootQBefore[axis]);
 }
 assert.equal(pantsUpdates,5);
+// A neck on either front/back card keeps the exact world orientation through a
+// nonzero yaw/pitch/roll kick, and every draw restores its original local rotation.
+const frontCard = new PN(bodyScale), backCard = new PN(bodyScale);
+frontCard.quaternion.setFromAxisAngle({x:0,y:1,z:0},Math.PI/2);
+backCard.quaternion.setFromAxisAngle({x:0,y:1,z:0},-Math.PI/2);
+const facingApi = context.window.ProceduralLegAnimation;
+for (const card of [frontCard,backCard]) {
+  const neck = new PN(card);
+  neck.quaternion.setFromAxisAngle({x:0,y:1,z:0},-.4);
+  const localBefore = new PQ().copy(neck.quaternion);
+  const worldBefore = facingApi.worldQuaternionWithoutScale(neck,new PQ());
+  for(let i=0;i<5;i++){
+    assert(previewController.apply(portraitRig,fakeLegHandle,neck,1));
+    const after = facingApi.worldQuaternionWithoutScale(neck,new PQ());
+    for(const axis of ['x','y','z','w']) near(after[axis],worldBefore[axis]);
+    previewController.restore();
+    for(const axis of ['x','y','z','w']) near(neck.quaternion[axis],localBefore[axis]);
+  }
+  assert(previewController.apply(portraitRig,fakeLegHandle,neck,0));
+  for(const axis of ['x','y','z','w']) near(neck.quaternion[axis],localBefore[axis]);
+  previewController.restore();
+}
 // Even an accidental double apply during a frame must not accumulate the kick transform.
 assert(previewController.apply(portraitRig,fakeLegHandle));
 const onceQ=new PQ().copy(portraitRig.quaternion), onceP=new PV().copy(portraitRig.position);

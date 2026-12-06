@@ -3253,6 +3253,7 @@
       pivot: new T.Vector3(), position: new T.Vector3(), base: new T.Quaternion(),
       delta: new T.Quaternion(), inverse: new T.Quaternion(), local: new T.Quaternion(),
       parent: new T.Quaternion(), euler: new T.Euler(0, 0, 0, 'YXZ'),
+      frontHeadWorld: new T.Quaternion(), backHeadWorld: new T.Quaternion(), headParent: new T.Quaternion(), // Separate card frames; never mirror the same local correction blindly.
     };
     // The enemy leg frame includes the portrait's side-facing correction. Use that
     // frame rather than the AI heading or the center-anchored enemy group axes.
@@ -3267,6 +3268,13 @@
     if (!roots.length || !compositor.captureRenderTransforms(roots, 'kick-portrait', undo, true, ['position', 'quaternion'])) return;
     // Rollback re-skins the garment after its ordinary roots are restored.
     if (legs.pants?.update) undo.splice(undo.length - roots.length, 0, () => legs.pants.update(true));
+    const frontNeck = avatar.neckJoint?.front, backNeck = avatar.neckJoint?.back;
+    const headOwned = !c._maskboundHeadtakerNeckControlled && frontNeck?.parent && backNeck?.parent
+      && api.counterKickHeadRotation && compositor.captureRenderTransforms([frontNeck, backNeck], 'kick-portrait-head', undo, false, ['quaternion']);
+    if (headOwned) {
+      api.worldQuaternionWithoutScale(frontNeck, q.frontHeadWorld);
+      api.worldQuaternionWithoutScale(backNeck, q.backHeadWorld);
+    }
     for (const node of roots) {
       node.updateWorldMatrix(true, false);
       node.getWorldPosition(q.position).sub(q.pivot).applyQuaternion(q.delta).add(q.pivot);
@@ -3276,6 +3284,12 @@
       node.position.copy(q.position);
       node.quaternion.copy(q.local);
       node.updateWorldMatrix(true, true);
+    }
+    if (headOwned) {
+      api.counterKickHeadRotation(frontNeck, q.frontHeadWorld, q.headParent);
+      api.counterKickHeadRotation(backNeck, q.backHeadWorld, q.headParent);
+      frontNeck.updateWorldMatrix(true, true);
+      backNeck.updateWorldMatrix(true, true);
     }
     legs.pants?.update?.(true); // The pants' portrait parent moved; the actual feet deliberately did not.
   }

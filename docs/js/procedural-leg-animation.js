@@ -49,6 +49,17 @@
     return out.normalize();
   }
 
+  // Preserve the already-solved camera/target-facing head across a draw-only kick
+  // rotation. Convert the pre-kick world quaternion into the final neck parent's
+  // local frame, including pitch and roll and ignoring mirrored portrait scales.
+  function counterKickHeadRotation(neck, worldBefore, scratch, strength = 1) {
+    if (!neck?.parent || !neck.quaternion || !worldBefore || !scratch || !(strength > 0)) return false;
+    worldQuaternionWithoutScale(neck.parent, scratch).invert().multiply(worldBefore).normalize();
+    if (strength === 1) neck.quaternion.copy(scratch);
+    else neck.quaternion.slerp(scratch, Math.min(2, strength)); // The editor's existing 0–200% neck preview strength.
+    return true;
+  }
+
   function normalizeKey(value) {
     return String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
   }
@@ -2275,6 +2286,7 @@
     syncScaleForParent, // Shared scale runtime notifies already-attached feet when portrait/leg ratios diverge.
     alignPortraitWithLegs, // Preview and game use exactly the same floor-relative hip/portrait reconnection.
     worldQuaternionWithoutScale, // Scale-independent orientation shared with the climb renderer.
+    counterKickHeadRotation, // Shared camera/target-facing neck counter-rotation for kick previews and live hostile portraits.
     kickDefaultAngleDeg, // Authoring UI displays the exact runtime defaults without duplicating the mirrored values.
     setShowBones: (visible) => { showLegBoneGuides = !!visible; },
     get showBones() { return showLegBoneGuides; },

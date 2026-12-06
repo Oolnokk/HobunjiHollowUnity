@@ -132,27 +132,35 @@
   function createPreview(THREE) {
     let saved = null; // Only active portrait rotations claim transforms; restore before the next solve/rebuild.
     const snapshot = { rig: null, legRoot: null, legParent: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(),
-      legPosition: new THREE.Vector3(), legQuaternion: new THREE.Quaternion() }; // Reused on every preview sample.
+      legPosition: new THREE.Vector3(), legQuaternion: new THREE.Quaternion(),
+      neck: null, neckQuaternion: new THREE.Quaternion() }; // Reused on every preview sample.
     const pivot = new THREE.Vector3(), localPivot = new THREE.Vector3(), oldOffset = new THREE.Vector3(), newOffset = new THREE.Vector3();
     const legWorldPos = new THREE.Vector3(), legWorldQ = new THREE.Quaternion(), parentQ = new THREE.Quaternion();
     const delta = new THREE.Quaternion(), euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const headWorld = new THREE.Quaternion(), headParent = new THREE.Quaternion(); // Preserve the ordinary preview's head orientation through the kick.
     function restore() {
       if (!saved) return;
-      const { rig, legRoot, legParent, position, quaternion, legPosition, legQuaternion } = saved;
+      const { rig, legRoot, legParent, position, quaternion, legPosition, legQuaternion, neck, neckQuaternion } = saved;
       saved = null;
       rig.position.copy(position); rig.quaternion.copy(quaternion);
+      if (neck) neck.quaternion.copy(neckQuaternion);
       if (legRoot.parent === legParent) { legRoot.position.copy(legPosition); legRoot.quaternion.copy(legQuaternion); }
       rig.updateWorldMatrix(true, true);
     }
-    function apply(rig, legs) {
+    function apply(rig, legs, neck = null, neckStrength = 1) {
       restore(); // Reapplying the same sample cannot compound the previous temporary transform.
       const rotation = legs?.getKickBodyRotation?.(), legRoot = legs?.group;
-      const worldQ = window.ProceduralLegAnimation?.worldQuaternionWithoutScale;
+      const api = window.ProceduralLegAnimation, worldQ = api?.worldQuaternionWithoutScale;
       if (!rotation || !legRoot?.parent || !worldQ) return false;
       rig.updateWorldMatrix(true, true);
       snapshot.rig = rig; snapshot.legRoot = legRoot; snapshot.legParent = legRoot.parent;
       snapshot.position.copy(rig.position); snapshot.quaternion.copy(rig.quaternion);
       snapshot.legPosition.copy(legRoot.position); snapshot.legQuaternion.copy(legRoot.quaternion);
+      snapshot.neck = neck?.parent && neckStrength > 0 && api.counterKickHeadRotation ? neck : null;
+      if (snapshot.neck) {
+        snapshot.neckQuaternion.copy(neck.quaternion);
+        worldQ(neck, headWorld); // Capture the same camera-facing head already shown for ordinary attacks.
+      }
       saved = snapshot;
       try {
         legRoot.localToWorld(pivot.set(0, legs.standingPosteriorY - (legs.getStanceDrop?.() || 0), 0));
@@ -167,6 +175,10 @@
         legRoot.position.copy(legRoot.parent.worldToLocal(legWorldPos));
         legRoot.quaternion.copy(worldQ(legRoot.parent, parentQ).invert().multiply(legWorldQ));
         rig.updateWorldMatrix(true, true);
+        if (snapshot.neck) {
+          api.counterKickHeadRotation(neck, headWorld, headParent, neckStrength);
+          neck.updateWorldMatrix(true, true); // Head, hat and beard attachments see the compensated neck in the same draw.
+        }
         legs.pants?.update?.(true); // Pants are parented to the rotated portrait, but their bones keep the solved foot pose.
         return true;
       } catch (error) { restore(); throw error; }
