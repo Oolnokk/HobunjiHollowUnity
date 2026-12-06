@@ -45,14 +45,14 @@ function loadRenderer() {
       return frame;
     },
   };
-  const v27 = '<html><head></head><body></body>\n// Boot\nloadParamsFromLocal();\n</html>';
+  const v27 = '<html><head><script type="importmap">{"imports":{}}</script></head><body></body>\n// Boot\nloadParamsFromLocal();\n</html>';
   const sandbox = {
-    document, location: { href: 'http://localhost/index.html' }, URL, console,
+    document, location: { href: 'http://localhost/index.html' }, URL, Blob, console,
     performance: { now: () => now },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
     fetch: async () => ({ ok: true, text: async () => v27, json: async () => ({}) }),
   };
-  sandbox.window = { THREE: {}, __farmLog() {}, AuthoredFurniture: { load: async key => ({ key, foliageFurniture: { sourcePath: 'docs/config/furniture-authored/x.json' } }), buildGroup: () => ({}) } };
+  sandbox.window = { THREE: { Vector3: class {}, BufferGeometryUtils: { mergeVertices() {} } }, __farmLog() {}, AuthoredFurniture: { load: async key => ({ key, foliageFurniture: { sourcePath: 'docs/config/furniture-authored/x.json' } }), buildGroup: () => ({}) } };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(jsDir, 'foliage-furniture-renderer.js'), 'utf8'), sandbox);
   return { api: sandbox.window.FoliageFurnitureRenderer, frames, timers, advance: ms => { now += ms; } };
