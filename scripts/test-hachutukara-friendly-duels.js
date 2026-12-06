@@ -163,7 +163,8 @@ resetDay();blocked=true;assert(api.nearBoard());assert(!api.canOpenBoard());bloc
 let recipe={parts:[{id:'duel-schedule-paper',transform:{x:2.9,z:-2.4}}]};
 win.AuthoredFurniture={peek:()=>recipe};assert(!api.nearBoard(),'old corner no longer opens the moved paper');
 player.x=(placement.col+3+2.9)*32;player.y=(placement.row+2.5-2.4)*32;assert(api.nearBoard());
-recipe={parts:[]};assert(!api.nearBoard(),'removed paper cannot leave a ghost prompt');delete win.AuthoredFurniture;
+recipe={parts:[]};assert(!api.nearBoard(),'removed paper cannot leave a ghost prompt');
+recipe=null;assert(!api.nearBoard(),'unloaded or unavailable authored recipe cannot offer a ghost prompt');delete win.AuthoredFurniture;
 // Storage rejection cannot falsely report that a reservation was created or withdrawn.
 resetDay();saveFails=true;assert(!api.signUp(0).ok);assert.equal(api.serializeSignup(),null);
 saveFails=false;assert(api.signUp(0).ok);const beforeFailedCancel=api.serializeSignup();

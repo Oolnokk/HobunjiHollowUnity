@@ -15,7 +15,7 @@
     "js/festival-blossom-hunt.js?v=20261204inputPolicy1",
     "js/festival-blossom-start-cue.js?v=20261119swatchDecal3",
     "js/festival-blossom-ceremony.js?v=20261126h6301742",
-    "js/festival-duels.js?v=20261206signupAudit3",
+    "js/festival-duels.js?v=20261206signupAudit4",
     "js/festival-system.js?v=20261206signupAudit2",
     "js/festival-dialogue.js?v=20261204hachutukaraStageAudit5",
     "js/festival-ui.js?v=20261206signupAudit2"

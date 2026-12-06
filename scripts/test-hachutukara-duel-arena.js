@@ -9,6 +9,7 @@ assert.deepEqual(arena.footprint,{w:6,d:5});
 assert(root.walkableElevation && root.nonColliding && root.railingCollision);
 const floor=arena.parts.find(p=>p.id==='arena-surface');
 assert(floor.walkableElevation && !floor.railingCollision);
+assert(/festivalDuelArena:\s*['"][^'"]+['"]/.test(fs.readFileSync('docs/js/authored-furniture-runtime.js','utf8')),'changed arena recipe must have a dedicated asset revision for returning players');
 const corner=arena.parts.find(p=>p.id==='fence-post--1-2.4');
 const boardBeam=arena.parts.find(p=>p.id==='duel-schedule-beam');
 const paper=arena.parts.find(p=>p.id==='duel-schedule-paper');
