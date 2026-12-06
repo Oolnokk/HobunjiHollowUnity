@@ -70,7 +70,7 @@
     };
     const paper=recipe?.parts?.find(part=>part.id==='duel-schedule-paper')?.transform;
     const bx=Number(paper?.x??-2.9)*signedX, bz=Number(paper?.z??2.482)*signedZ; // Fallback agrees with the authored sheet before the furniture cache loads.
-    const board=Number.isFinite(bx)&&Number.isFinite(bz)?{x:x+bx*cos+bz*sin,z:z-bx*sin+bz*cos}:null;
+    const board=(!recipe||paper)&&Number.isFinite(bx)&&Number.isFinite(bz)?{x:x+bx*cos+bz*sin,z:z-bx*sin+bz*cos}:null;
     return cachedArena = {key:[p.id,x,z,angle,sx,sz,width,depth].join(':'),x,z,cos,sin,halfX:width*sx/2,halfZ:depth*sz/2,
       board,
       west:station(-width/4,0,90,'Preparing for a friendly duel'),
@@ -82,6 +82,7 @@
     const a=arena(), p=deps.getPlayerTile(); // Cached arena transform follows editor moves, scale and rotation.
     return !!a?.board && !!p && Math.hypot(p.c-a.board.x,p.r-a.board.z)<=1.65;
   }
+  function canOpenBoard() { return nearBoard()&&!deps.blocked?.()&&!deps.paused?.(); } // Read access and signup access differ while the reader owns the pause.
   function watching(a=arena()) {
     const p=deps?.getPlayerTile?.();
     return !!a && deps.getArea()==='town' && !!p && pointInside(a,p.c,p.r,4);
@@ -327,6 +328,7 @@
       const a=arena();
       if(!open()||deps.day()!==m.day||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||
         ((m.phase!=='approach'||(m.playerBout&&!m.signup))&&(w.area!=='town'||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
+      if(m.slot && !watching(a)){cleanup(m,'player-left-arena');return;} // Away from the ring the programme advances abstractly, without simulating hidden combat.
       if(m.signup && m.phase==='approach' && !watching(a)){cleanup(m,'player-left-approach');return;} // Preserve the reservation without an invisible or remote fight.
       if(deps.paused?.()){
         // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
@@ -353,7 +355,7 @@
     if (signup && deps.hour()*60+1e-7>=signup.dueMinute && markReady('elapsed')) {
       deps.save?.(); // A missed or interrupted predecessor advances on its 45-minute boundary; never invent a winner.
     }
-    if (!open()) return; // No offscreen combat; only the signup's clock advances away from town.
+    if (!open() || !watching()) return; // No offscreen combat; only the programme clock advances away from the ring.
     if (signup?.ready && !signup.done && watching() && !autonomousBlocked() && deps.canStartPlayer?.()!==false && localPlayer()) {
       nextCheckAt=now+RETRY_MS;
       const a=arena(), walkers=deps.getWalkers()||[];
@@ -374,6 +376,7 @@
         const called=makeMatch([w],true,a);
         if(called) { called.signup=true; called.calledHour=deps.hour(); deps.toast?.('Your scheduled duel is ready! Meet '+label(w)+' at the west starting position.',true); }
       }
+      if(!match)waitingFor='waiting for scheduled opponent '+signup.opponent;
       // Missing opponents must not starve the ordinary program. Try again after the normal retry interval.
       if(match) return;
     }
@@ -408,7 +411,7 @@
       onHour: ({hour}) => { if (hour === 0 && deps.isFestivalDay()) prepareSchedule(); },
     });
   }
-  window.FestivalDuels={init,clear,prepareSchedule,update,canInvite,challenge,targetFor,canHit,recordHit,defeat,nearBoard,boardData,signUp,cancelSignup,restoreSignup,
+  window.FestivalDuels={init,clear,prepareSchedule,update,canInvite,challenge,targetFor,canHit,recordHit,defeat,nearBoard,canOpenBoard,boardData,signUp,cancelSignup,restoreSignup,
     serializeProgram,restoreProgram,
     // A save during an already-started player bout must not offer the same bout again on reload.
     serializeSignup:()=>signup?{...signup,done:signup.done||!!(match?.signup&&match.enteredCombat)}:null,
