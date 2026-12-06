@@ -138,11 +138,27 @@ assert(!api.trees.shoulderPet.some(perk => /XP/i.test(perk.desc) || perk.id === 
 assert(!api.trees.mount.some(perk => perk.id === 'rapportBond' || /XP/i.test(perk.desc) || perk.id === 'roadLessons'), 'mounts have neither rapport nor XP multiplier perks');
 assert.deepEqual(Array.from(api.trees.mount, perk => perk.id),
   ['mountSpeed', 'mountAcceleration', 'mountManeuverability', 'mountCliffClimb', 'mountMeleeDamage', 'mountMeleeStamina', 'mountCombatBurst'],
-  'mount tree keeps useful climbing training while adding mounted melee training');
+  'mount tree retains the saved Cliff Runner ID alongside mounted melee training');
 
 api.awardXp('comp1', 181, 'test');
 assert.equal(stable[0].level, 3, 'XP crosses level 0->1, 1->2, and 2->3 thresholds');
-assert.equal(api.availablePoints(stable[0]), 3, 'one training point is earned per level');
+assert.equal(api.totalRankCapacity(stable[0]), 10);
+assert.equal(api.maxPointsForEntry(stable[0]), 5);
+assert.equal(api.availablePoints(stable[0]), 1, 'rounding distributes the half-tree budget across 30 levels');
+assert.equal(api.maxPointsForEntry(stable[1]), 18, '35 mounted ranks round up to 18 points');
+assert.equal(api.maxPointsForEntry(stable[2]), 4, '8 shoulder-pet ranks give four points');
+assert.equal(api.pointEntitlementAtLevel(stable[1], 0), 0);
+assert.equal(api.pointEntitlementAtLevel(stable[1], 1), 2);
+assert.equal(api.pointEntitlementAtLevel(stable[1], 10), 18);
+assert.equal(api.pointEntitlementAtLevel(stable[2], 1), 0);
+assert.equal(api.pointEntitlementAtLevel(stable[2], 10), 4);
+const extraDef = { id: 'testSpeciesOnly', maxRank: 7 };
+api.perkDefsForEntry = entry => entry.id === 'comp1' ? [...api.trees.companion, extraDef] : api.trees[entry.role];
+assert.equal(api.totalRankCapacity(stable[0]), 17, 'only this animal’s eligible species ranks count');
+assert.equal(api.maxPointsForEntry(stable[0]), 9, 'odd rank capacity rounds up');
+assert.equal(api.maxPointsForEntry(stable[1]), 18, 'other species and roles do not inflate the mount budget');
+delete api.perkDefsForEntry;
+stable[0].level = 18; // Three points in the intentionally small fixture tree.
 assert(api.spendPoint('comp1', 'rapportBond').ok);
 assert(api.spendPoint('comp1', 'rapportBond').ok);
 assert(api.spendPoint('comp1', 'rapportBond').ok);
@@ -158,7 +174,7 @@ assert.equal(xpResult.amount, 7, 'animal XP is never multiplied');
 assert.equal(stable[0].stableXp, beforeXp + 7, 'raw animal XP is applied exactly');
 assert(!('fieldLessons' in stable[0].animalPerks), 'removed XP perk ranks are normalized away/refunded');
 
-stable[0].level = 4;
+stable[0].level = 24; // Four points in the fixture tree.
 assert(api.spendPoint('comp1', 'keenSenses').ok);
 context.BanditCamps.updateCompanionPerception(1);
 assert(!seenDiscoveryRoles.includes('shoulderPet:player'), 'shoulder pets are removed only for camp/den discovery checks');
@@ -183,12 +199,17 @@ assert(Math.abs(mountedTraining.meleeDamage - 1.12) < 1e-9, 'Battle Saddle scale
 assert(Math.abs(mountedTraining.meleeStamina - 0.85) < 1e-9, 'Weapon Discipline reduces mounted melee stamina spending');
 assert(Math.abs(mountedTraining.combatBurstDuration - 1.32) < 1e-9, 'Sustained Gallop increases technique bursts');
 assert.equal(stable[1].animalPerks.mountCliffClimb, 1, 'existing useful Cliff Runner ranks survive normalization');
-mountRideState = 'climbLeap';
+assert.equal(mountedTraining.vaultForwardSpeed, 1.1, 'saved Cliff Runner rank now boosts vault launch velocity');
+assert.match(api.trees.mount.find(p => p.id === 'mountCliffClimb').desc, /vault launch speed/);
 context.Mounts.updateMountRide(1);
-assert.equal(mountedChecks.rideDt, 1.1, 'Cliff Runner continues to accelerate the existing mounted cliff-leap');
-mountRideState = 'mounted';
+assert.equal(mountedChecks.rideDt, 1, 'Cliff Runner does not scale elapsed ride time');
 
 stable[2].level = 3;
+stable[2].animalPerks = { rapportBond: 3 };
+assert.equal(api.availablePoints(stable[2]), 0, 'legacy overspending does not delete ranks or permit further purchases');
+assert.equal(api.perkRank(stable[2], 'rapportBond'), 3);
+assert.equal(api.spendPoint('pet1', 'heavyWindupAlert').ok, false);
+stable[2].level = 8; // Three earned points under the new budget.
 stable[2].animalPerks = { heavyWindupAlert: 1, quickOpportunityAlert: 1, rangedFocusAlert: 1 };
 const heavyEnemy = { health: 10, isBandit: true, telegraphState: 'windup', _banditSwingAnim: 'sweep', _banditSwingPower: 1.7, def: {} };
 const quickEnemy = { health: 10, quickOk: true, _rangedMode: false, def: { weaponKey: 'sword' } };
