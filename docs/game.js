@@ -16295,7 +16295,7 @@
                   : buildingSpawnFromExit(info, cols, rows);
               const intendedX = (sp.col + 0.5) * TILE;
               const intendedY = (sp.row + 0.5) * TILE;
-              const safeSpawn = canOccupyAt(intendedX, intendedY, PLAYER_RADIUS * 0.72)
+              const safeSpawn = canOccupyAt(intendedX, intendedY, PLAYER_RADIUS * 0.72,null,'player',activeSurfaceYAtWorld(intendedX/TILE,intendedY/TILE))
                 ? { x: intendedX, y: intendedY }
                 : findNearestWalkableTileCenter(intendedX, intendedY); // Used to keep asynchronous cavern entry out of a wall sliver if future generation changes invalidate its authored exit tile.
               player.x = safeSpawn?.x ?? intendedX;
@@ -20469,7 +20469,7 @@
 
 
         // ── Tile-speed lookup ─────────────────────────────────
-        const rawSpeed = tileSpeedAt(player.x, player.y, null, 'player');
+        const rawSpeed = tileSpeedAt(player.x, player.y, null, 'player', true); // Terrain speed does not require another collision query.
         // If the player ever gets nudged onto an invalid edge/solid sample, keep input alive so they can step back out.
         const speedMul = rawSpeed === null ? 1 : rawSpeed;
 
@@ -20563,18 +20563,22 @@
         const moveStartX = player.x;
         const moveStartY = player.y;
 
-        if (canPlayerOccupy(nextX, player.y)) { player.x = nextX; }
-        else { player.vx = 0; }
+        if (nextX !== player.x) {
+          player.x=sweepPlayerWalkAxis(player.x,player.y,nextX,true); // Substep only long strides.
+          if(player.x!==nextX)player.vx=0;
+        }
         if (desiredX !== nextX) player.vx = 0;
 
-        if (canPlayerOccupy(player.x, nextY)) { player.y = nextY; }
-        else { player.vy = 0; }
+        if (nextY !== player.y) {
+          player.y=sweepPlayerWalkAxis(player.y,player.x,nextY,false);
+          if(player.y!==nextY)player.vy=0;
+        }
         if (desiredY !== nextY) player.vy = 0;
 
         // When direct tile collision stops both axes, take a tiny consistent
         // tangent step. This lets held movement naturally slide around a tree
         // tile without bringing rendered-mesh collision back into movement.
-        if (Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001) {
+        if ((nextX!==moveStartX||nextY!==moveStartY)&&Math.hypot(player.x - moveStartX, player.y - moveStartY) < 0.001) {
           tryPlayerTileSidestep(moveStartX, moveStartY, nextX, nextY, minX, maxX, minY, maxY);
         }
 
@@ -20667,7 +20671,7 @@
         // than the mover cannot slip between two corner samples. worldY is
         // only passed by projectile sweeps, so shots can clear low props.
         if (channel === 'player' && window.WorldCollision?.playerBlocksBox) {
-          if (window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,radius/TILE,Number.isFinite(playerFeetY)?playerFeetY:player.physicalFeetY,worldY)) return false;
+          if (window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,radius/TILE,Number.isFinite(playerFeetY)?playerFeetY:Number.isFinite(player.physicalFeetY)?player.physicalFeetY:activeSurfaceYAtWorld(player.x/TILE,player.y/TILE),worldY)) return false;
         } else if (window.WorldCollision) {
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY, channel)) return false;
         } else {
@@ -20723,6 +20727,17 @@
         return player._freeJump && Number.isFinite(feetY)
           ? canPlayerOccupyAtHeight(wx, wy, feetY)
           : canPlayerOccupy(wx, wy);
+      }
+
+      function sweepPlayerWalkAxis(start,fixed,target,isX) {
+        const delta=target-start,steps=Math.max(1,Math.ceil(Math.abs(delta)/(PLAYER_RADIUS*.72))); // Steps never exceed body half-width.
+        let result=start;
+        for(let i=1;i<=steps;i++){
+          const next=i===steps?target:start+delta*i/steps;
+          if(!canPlayerOccupy(isX?next:fixed,isX?fixed:next))break;
+          result=next;
+        }
+        return result;
       }
 
       function canPlayerOccupy(wx, wy) {
@@ -20797,7 +20812,7 @@
             for (let dc = -ring; dc <= ring; dc++) {
               if (Math.max(Math.abs(dr), Math.abs(dc)) !== ring) continue; // only this ring's perimeter
               const cx = (col0 + dc + 0.5) * TILE, cy = (row0 + dr + 0.5) * TILE;
-              if (canOccupyAt(cx, cy, PLAYER_RADIUS * 0.72)) return { x: cx, y: cy };
+              if (canOccupyAt(cx, cy, PLAYER_RADIUS * 0.72,null,'player',activeSurfaceYAtWorld(cx/TILE,cy/TILE))) return { x: cx, y: cy };
             }
           }
         }
@@ -22549,7 +22564,7 @@
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
-        const playerFurnitureTile = channel==='player' && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls, jail bars or missing geometry.
+        const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls, jail bars or missing geometry.
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
@@ -31975,7 +31990,7 @@
         zoneLayouts: _zoneLayouts,
         zoneScenes: _zoneScenes,
         getActiveGrid: window.GridTileAccessors.getActiveGrid,
-        getPlayerTerrainSpeedMul: () => tileSpeedAt(player.x, player.y, null, 'player'), // Stationary companion speed uses the player's actual bridge-aware terrain movement.
+        getPlayerTerrainSpeedMul: () => tileSpeedAt(player.x, player.y, null, 'player', true), // Stationary companion speed uses the player's actual bridge-aware terrain movement.
         tileSurfaceYInArea,
         activeSurfaceYAtWorld,
         // HobunjiAmbientBgs (js/ambient-biome-audio.js) reads the area grid,

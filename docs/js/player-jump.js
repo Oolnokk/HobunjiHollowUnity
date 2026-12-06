@@ -65,7 +65,7 @@
     // second independent furniture height or hardcoding individual item types.
     const cover=window.NearbyVolumeCollision?.movementCoverNear?.(x, z, CONFIG.radius) || [];
     // Refined registered furniture supplies its own collision and support. Unregistered/native geometry stays unchanged.
-    return window.FurnitureTableSystem?.hasPreciseRoot?cover.filter(obstacle=>!window.FurnitureTableSystem.hasPreciseRoot(obstacle.node)):cover;
+    return window.FurnitureTableSystem?.hasPreciseRoot?cover.filter(obstacle=>!window.FurnitureTableSystem.hasPreciseRoot(obstacle.node,x,z,CONFIG.radius)):cover;
   }
 
   function highestSupport(x, z, maxY) {
@@ -123,7 +123,7 @@
       if (!tile) return 'map boundary';
       const top = coverAtTile(tile, col, row);
       if (top != null && feetY < top - CONFIG.landingTolerance) return 'solid tile';
-      if (!deps.isSolid?.(tile.type)) {
+      if (!deps.isSolid?.(tile.type)||window.FurnitureTableSystem?.playerCanUseTile?.(deps.getCurrentArea(),tile)) {
         const floor = groundAt(col + 0.5, row + 0.5);
         if (floor != null && floor > feetY + CONFIG.maxStepUp) return 'raised floor';
       }

@@ -22,7 +22,7 @@
   ensureCompanionScript('NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js');
   ensureCompanionScript('NaturalSurfaceMaterials', 'natural-surface-materials.js');
   ensureCompanionScript('LiveRootGrowth', 'live-root-growth.js?v=20261130wovenNests2');
-  ensureCompanionScript('FurnitureVesselRuntime', 'furniture-vessel-runtime.js?v=20261130wovenNests2');
+  ensureCompanionScript('FurnitureVesselRuntime', 'furniture-vessel-runtime.js?v=20261206preciseAudit3');
   ensureCompanionScript('FurnitureDecalInk', 'furniture-decal-ink.js?v=20261115chromaticGlow3');
   ensureCompanionScript('FurnitureDecalRuntime', 'furniture-decal-runtime.js?v=20261115lichInk1');
   ensureCompanionScript('StructuralWrap', 'structural-wrap.js');

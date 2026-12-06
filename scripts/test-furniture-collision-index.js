@@ -80,6 +80,11 @@ for(const target of [runtime(true),runtime(false)]){
   assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'far player does not prepare parts');
   assert(target.api.hasPrecisePlacement('town','precise'));
   assert(!target.api.hasPreciseRoot(undefined));
+  const builds=target.api.snapshot('town').collision.playerIndexBuilds;
+  const candidates=target.api.snapshot('town').collision.playerCandidates;
+  for(let i=0;i<10;i++){target.next();assert(!target.api.blocksPlayerBox('town',25,25,.16,0));}
+  assert.equal(target.api.snapshot('town').collision.playerIndexBuilds,builds,'distant movement never rebuilds the player index on frame changes');
+  assert.equal(target.api.snapshot('town').collision.playerCandidates,candidates+(builds?0:10),'indexed distant queries visit no furniture candidates');
   assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'tile-owner readiness never prepares distant parts');
   assert.equal(target.api.blocksBox('town',0,0,.16),true,'NPC and projectile footprint unchanged');
   assert.equal(target.api.blocksPlayerBox('town',0,0,.16,0),false,'player fits between legs');
@@ -100,6 +105,11 @@ for(const target of [runtime(true),runtime(false)]){
   target.api.refreshPlayerGeometry(entry.root);
   assert(target.api.blocksPlayerBox('town',2.25,0,.16,0),'overhanging authored parts remain in player broad phase');
   assert(!target.api.blocksBox('town',2.25,0,.16),'overhang does not change NPC footprint');
+  entry.root.position.x=10;
+  for(const mesh of entry.root.userData.meshById.values())mesh.matrixWorld.elements[12]+=10;
+  target.api.refreshPlayerGeometry(entry.root);
+  assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'explicit placement refresh removes old cells');
+  assert(target.api.blocksPlayerBox('town',10.75,0,.16,0),'explicit placement refresh indexes new cells');
   target.api.unregisterPlacement('town','precise');
   assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'removed furniture has no ghost blocker');
   assert(!target.api.hasPrecisePlacement('town','precise'));

@@ -5,7 +5,7 @@
   else root.PlayerFurnitureCollision=api;
 })(typeof window!=='undefined'?window:typeof self!=='undefined'?self:globalThis,function(){
   'use strict';
-  const EPS=1e-8, PAD=.12; // Small conservative placement-envelope allowance.
+  const EPS=1e-8; // Numerical tolerance for separating axes and support faces.
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
   const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const axes=[[1,0,0],[0,1,0],[0,0,1]]; // Shared world axes for AABB/parallelepiped SAT.
@@ -42,22 +42,20 @@
   // This placement-time envelope is only a broad phase, not a collision test.
   // It includes overhanging parts outside the old authored tile footprint.
   function localEnvelope(root){
+    const data=root?.userData?.authoredFurnitureData;
+    if(data?.processingWarps?.some(warp=>warp.enabled!==false))return null; // Deforming parts retain legacy collision.
     const meshes=parts(root);
     if(!meshes)return null;
-    let x=0,z=0;
+    let x=0,y=0,z=0;
     for(const mesh of meshes){
       mesh.updateMatrix?.();
       const shape=transformedBox(mesh,mesh.matrix?.elements);
       if(!shape)return null;
       x=Math.max(x,Math.abs(shape.center[0])+shape.edges.reduce((s,e)=>s+Math.abs(e[0]),0));
+      y=Math.max(y,Math.abs(shape.center[1])+shape.edges.reduce((s,e)=>s+Math.abs(e[1]),0));
       z=Math.max(z,Math.abs(shape.center[2])+shape.edges.reduce((s,e)=>s+Math.abs(e[2]),0));
     }
-    return {x,z};
-  }
-  function extraMargin(envelope,frame,root){
-    if(!envelope)return 0;
-    const sx=Math.abs(root.scale?.x||1),sz=Math.abs(root.scale?.z||1);
-    return Math.max(0,envelope.x*sx-frame.w)+Math.max(0,envelope.z*sz-frame.d)+PAD;
+    return {x,y,z};
   }
   function makeShape(mesh){
     const matrix=mesh.matrixWorld?.elements;
@@ -91,12 +89,13 @@
       const matrix=mesh.matrixWorld?.elements;
       if(!matrix)return null;
       const geometry=mesh.geometry,box=geometry.boundingBox;
-      const bounds=[box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z];
       let previous=cache.get(mesh);
-      if(!previous||previous.geometry!==geometry||!previous.matrix.every((v,i)=>v===matrix[i])||!previous.bounds.every((v,i)=>v===bounds[i])){
+      const old=previous?.bounds;
+      if(!previous||previous.geometry!==geometry||!previous.matrix.every((v,i)=>v===matrix[i])
+        ||old[0]!==box.min.x||old[1]!==box.min.y||old[2]!==box.min.z||old[3]!==box.max.x||old[4]!==box.max.y||old[5]!==box.max.z){
         const shape=makeShape(mesh);
         if(!shape)return null;
-        previous={geometry,matrix:Array.from(matrix),bounds,shape};
+        previous={geometry,matrix:Array.from(matrix),bounds:[box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z],shape};
         cache.set(mesh,previous);
       }
       shapes.push(previous.shape);
@@ -137,9 +136,9 @@
         if(hi<lo){inside=false;break;}
       }
       const y=hi+shape.center[1];
-      if(inside&&normalY>=.5&&Number.isFinite(y)&&y<=maxY&&(best==null||y>best))best=y;
+      if(inside&&normalY>=.999&&Number.isFinite(y)&&y<=maxY&&(best==null||y>best))best=y;
     }
     return best;
   }
-  return Object.freeze({source,localEnvelope,extraMargin,prepare,blocks,supportAt});
+  return Object.freeze({source,localEnvelope,prepare,blocks,supportAt});
 });
