@@ -39,11 +39,12 @@
   // Do not recursively await a canvas job from inside another canvas job.
   function runCanvasJob(fn) {
     stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
+    const finish=window.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
     const run=tail.then(async()=>{
       stats.queued--;stats.active++;
       const started=now();
       try{await maybeYield();return await fn();}
-      finally{stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);}
+      finally{stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);finish?.();}
     });
     tail=run.catch(()=>{}); // A failed image must not poison the queue.
     return run;
