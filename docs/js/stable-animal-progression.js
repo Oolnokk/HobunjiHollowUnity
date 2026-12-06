@@ -139,43 +139,56 @@
     return clampInt(entry?.animalPerks?.[perkId], 0, 99);
   }
 
-  function spentPoints(entry) {
-    normalizeEntry(entry);
-    return Object.values(entry?.animalPerks || {}).reduce((sum, rank) => sum + clampInt(rank, 0, 99), 0);
-  }
-
   function eligiblePerkDefs(entry) {
     return api.perkDefsForEntry?.(entry) || (TREES[roleForEntry(entry)] || []); // Reuse the live species-specific purchase tree, not every registered species.
   }
 
+  function summarizeTrainingTree(entry, includeSpent = false) {
+    const totals = { rankCapacity: 0, spent: 0 }; // Used by both entitlement and the Stable ledger.
+    if (!entry) return totals;
+    const seen = new Set(); // A perk ID is one purchasable slot even if a future extension registers it twice.
+    for (const def of eligiblePerkDefs(entry)) {
+      if (!def?.id || seen.has(def.id)) continue;
+      seen.add(def.id);
+      const maxRank = Number(def.maxRank); // Ignore malformed/unpurchasable definitions rather than inflating entitlement.
+      if (!Number.isFinite(maxRank) || maxRank <= 0) continue;
+      totals.rankCapacity += Math.floor(maxRank);
+      if (includeSpent) totals.spent += clampInt(entry.animalPerks?.[def.id], 0, Math.floor(maxRank));
+    }
+    return totals; // Ineligible old species ranks remain saved but do not consume this animal's legal budget.
+  }
+
   function totalRankCapacity(entry) {
-    if (!entry) return 0;
-    return eligiblePerkDefs(entry).reduce((sum, def) => sum + Math.max(0, Math.floor(Number(def.maxRank) || 0)), 0);
+    return summarizeTrainingTree(entry).rankCapacity;
+  }
+
+  function maxPointsForCapacity(rankCapacity) {
+    return Math.ceil(rankCapacity * TARGET_TRAINING_FRACTION);
   }
 
   function maxPointsForEntry(entry) {
-    return Math.ceil(totalRankCapacity(entry) * TARGET_TRAINING_FRACTION);
+    return maxPointsForCapacity(totalRankCapacity(entry));
   }
 
-  function pointEntitlementAtLevel(entry, level) {
+  function pointEntitlementAtLevel(entry, level, maxPoints = maxPointsForEntry(entry)) {
     if (!entry) return 0;
     const cap = maxLevelForEntry(entry); // Preserve the distinct companion and mount/shoulder level caps.
-    const maxPoints = maxPointsForEntry(entry); // Recomputed from live definitions only when querying the budget, never per movement frame.
     return Math.round(clampInt(level, 0, cap) / cap * maxPoints);
   }
 
-  function availablePoints(entry) {
-    if (!entry) return 0;
-    const spent = spentPoints(entry); // Normalize once via spentPoints; legacy overspent ranks are retained, not silently erased.
-    return Math.max(0, pointEntitlementAtLevel(entry, entry.level) - spent);
+  function trainingBudget(entry) {
+    normalizeEntry(entry);
+    const { rankCapacity, spent } = summarizeTrainingTree(entry, true); // One eligible-tree traversal per budget query, never per movement frame.
+    const maxPoints = maxPointsForCapacity(rankCapacity);
+    const earned = pointEntitlementAtLevel(entry, entry?.level, maxPoints);
+    return { rankCapacity, maxPoints, earned, spent, available: Math.max(0, earned - spent), overBudget: Math.max(0, spent - earned) };
   }
 
-  function trainingBudget(entry) {
-    const spent = spentPoints(entry); // Single mobile/UI diagnostic ledger; no extra frame-time work.
-    const rankCapacity = totalRankCapacity(entry);
-    const maxPoints = Math.ceil(rankCapacity * TARGET_TRAINING_FRACTION);
-    const earned = entry ? Math.round(clampInt(entry.level, 0, maxLevelForEntry(entry)) / maxLevelForEntry(entry) * maxPoints) : 0;
-    return { rankCapacity, maxPoints, earned, spent, available: Math.max(0, earned - spent), overBudget: Math.max(0, spent - earned) };
+  function spentPoints(entry) { return trainingBudget(entry).spent; }
+
+  function availablePoints(entry) {
+    // Valid legacy overspent ranks are retained; no further purchases until entitlement exceeds spending.
+    return trainingBudget(entry).available;
   }
 
   function xpToNext(level, entry) {
