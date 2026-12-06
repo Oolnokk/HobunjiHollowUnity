@@ -380,4 +380,55 @@ for (const height of [0.5, 1, 2]) {
     actor.legs.dispose();
   }
 }
+// Exercise the actual player/enemy clock adapters, including an offscreen enemy's cosmetic tail.
+function extractFunction(source, name, nextName) {
+  const start = source.indexOf('function ' + name + '('), end = source.indexOf('function ' + nextName + '(', start);
+  assert(start >= 0 && end > start, 'expected runtime adapter functions');
+  return source.slice(start, end);
+}
+const gameSource = fs.readFileSync('docs/game.js', 'utf8');
+const banditSource = fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8');
+const sharedWindow = {};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js', 'utf8'), { window: sharedWindow });
+const SAP = sharedWindow.SharedAttackPose;
+const playerAdapter = new Function('combatSwingPose', 'combatSwingAnim', 'toolSwingT', 'toolSwingDur', 'activeTool', 'player', 'window',
+  'combatSwingWindupFrac', 'combatSwingStrikeFrac', 'combatSwingHoldS', 'SharedAttackPose',
+  extractFunction(gameSource, 'getPlayerKickSample', 'getWeaponAttackTimeline') + '\nreturn getPlayerKickSample();');
+let now = 1000;
+const enemyAdapter = new Function('window', 'banditTimeline', 'performance',
+  extractFunction(banditSource, 'getBanditKickSample', 'updateBanditToolMesh') + '\nreturn getBanditKickSample;')(
+  sharedWindow, {}, { now: () => now });
+const profile = { side: 'right', height: .6, reach: .7 };
+const clock = SAP.swingTimeline({}, .5, .6, 1, .2);
+const playerSample = (elapsed, player = {}, pose = { kick: profile }) =>
+  playerAdapter(pose, 'thrust', clock.totalS - elapsed, clock.totalS, 'weapon', player, {}, clock.wf, clock.sf, .2, SAP);
+const enemy = { health: 10, _banditSwingPose: { kick: profile }, _banditSwingHoldS: .2,
+  _banditAction: { windupS: .3, strikeS: .2, t: .3 } };
+for (const key of ['progress', 'wf', 'sf', 'hf', 'height', 'reach']) near(playerSample(.3)[key], enemyAdapter(enemy)[key]);
+assert.equal(enemyAdapter(enemy).side, 'right');
+enemy._banditAction.cancelled = true;
+assert.equal(enemyAdapter(enemy), null);
+enemy._banditAction = null;
+enemy._banditToolTail = { startMs: now, baseElapsedS: .5, durationS: .5, windupFrac: .6, strikeFrac: 1, holdS: .2 };
+now += 80;
+near(enemyAdapter(enemy).progress, playerSample(.58).progress);
+enemy.prone = true;
+assert.equal(enemyAdapter(enemy), null);
+enemy.prone = false;
+now += 1000;
+assert.equal(enemyAdapter(enemy), null);
+assert.equal(playerSample(.3, { dodging: true }), null);
+assert.equal(playerSample(.3, {}, {}), null);
+assert.equal(playerSample(clock.totalS), null);
+assert(gameSource.includes('kick: combatSwingPose?.kick ? getPlayerKickSample() : null'));
+assert(gameSource.includes('kick: c._banditSwingPose?.kick ? window.BanditCombat?.getKickSample?.(c) : null'));
+assert(banditSource.includes('getKickSample: getBanditKickSample'));
+const comboSource = fs.readFileSync('docs/js/combat/combat-combo.js', 'utf8');
+const comboAdapter = new Function('COMBO_TEMPLATE_IDS', 'window',
+  extractFunction(comboSource, 'comboStepPose', 'registerCombo') + '\nreturn comboStepPose;')(
+  { poke: 'template' }, { AttackPoseTemplates: { poseFor: () => ({ neutral: { x: 1 } }) } });
+assert.equal(comboAdapter('poke', { kick: profile }).kick, profile);
+assert.equal(comboAdapter('poke', {}).kick, undefined);
+assert(fs.readFileSync('docs/js/weapon-tool-stances.js', 'utf8').includes('...(authoredPose?.kick ? { kick: authoredPose.kick } : {})'),
+  'weapon stance rebaking must preserve explicit kick metadata');
 console.log('procedural combat footwork: passed');
