@@ -33,7 +33,7 @@
   let lastEye = null, lastRotation = null, lastProjection = null; // Stable camera pose used to invalidate stale GPU answers.
   let lastCamera = null, lastScene = null, currentScene = null, currentCamera = null; // Current render scope and context identity.
   let lastGeneration = 0, frame = 0, cursor = 0; // GPU query epochs and rotating candidate scheduling.
-  let gl = null, queryTarget = null, queryScene = null, queryGeometry = null, queryMaterial = null; // Shared WebGL2 depth-only proxy resources.
+  let queries = null, queryScene = null, queryGeometry = null, queryMaterial = null; // Occlusion-query adapter (js/occlusion-queries.js) and shared depth-only proxy resources.
 
   function setupCamera(camera) {
     const T = window.THREE;
@@ -100,7 +100,7 @@
 
   function retirePending(state) {
     if (!state.pending) return;
-    try { state.pending.gl?.deleteQuery?.(state.pending.query); } catch (_) {}
+    try { state.pending.queries?.release?.(state.pending.handle); } catch (_) {}
     state.pending = null;
   }
 
@@ -115,17 +115,14 @@
   }
 
   function poll() {
-    if (!gl) return;
+    if (!queries) return;
     for (const state of states.values()) {
       const p=state.pending;
       if (!p) continue;
-      let ready=false;
-      try { ready=!!gl.getQueryParameter(p.query,gl.QUERY_RESULT_AVAILABLE); }
+      let passed=null;
+      try { passed=p.queries.result(p.handle); }
       catch (_) { disableGpu('query-poll-failed'); return; }
-      if (!ready) continue; // Never block the GPU with an unavailable result.
-      let passed=true;
-      try { passed=!!gl.getQueryParameter(p.query,gl.QUERY_RESULT); }
-      catch (_) { disableGpu('query-result-failed'); return; }
+      if (passed===null) continue; // Never block the GPU with an unavailable result.
       retirePending(state);
       stats.results++;
       if (p.generation!==lastGeneration || p.revision!==state.revision || p.scene!==currentScene) continue;
@@ -207,22 +204,13 @@
   }
 
   function prepareGpu(renderer) {
-    if (!gpuEnabled || !renderer?.capabilities?.isWebGL2 || typeof renderer.getContext!=='function') {
-      stats.gpuAvailable=false;
-      return false;
-    }
-    const context=renderer.getContext();
-    if (!context?.createQuery || !context.beginQuery || !context.endQuery || !context.getQueryParameter) {
-      stats.gpuAvailable=false;
-      return false;
-    }
-    if (gl && gl!==context) {
+    const adapter=gpuEnabled ? window.HobunjiOcclusionQueries?.forRenderer?.(renderer) : null;
+    if (!adapter) {stats.gpuAvailable=false;return false;}
+    if (queries && queries!==adapter) {
       for (const state of states.values()) retirePending(state);
       wakeAll();
     }
-    gl=context;
-    queryTarget=gl.ANY_SAMPLES_PASSED_CONSERVATIVE||gl.ANY_SAMPLES_PASSED;
-    if (!queryTarget) {stats.gpuAvailable=false;return false;}
+    queries=adapter;
     stats.gpuAvailable=true;
     return true;
   }
@@ -255,13 +243,13 @@
     mesh.onBeforeRender=() => {
       const pending=slot.state?.pending;
       if (!pending || pending.started) return;
-      gl.beginQuery(queryTarget,pending.query);
+      pending.queries.begin(pending.handle);
       pending.started=true;
     };
     mesh.onAfterRender=() => {
       const pending=slot.state?.pending;
       if (!pending?.started) return;
-      gl.endQuery(queryTarget);
+      pending.queries.end(pending.handle);
       pending.started=false;
     };
     queryScene.add(mesh);
@@ -297,11 +285,11 @@
         box.getCenter(proxy.position); // The proxy's existing vectors hold the computed box center and size.
         box.getSize(proxy.scale);
         proxy.scale.set(proxy.scale.x+BOX_EXPANSION*2,proxy.scale.y+BOX_EXPANSION*2,proxy.scale.z+BOX_EXPANSION*2);
-        const query=gl.createQuery();
-        if (!query) throw Error('create-query-failed');
-        state.pending={query,gl,started:false,generation:lastGeneration,revision:state.revision,scene};
+        const handle=queries.create();
+        state.pending={handle,queries,started:false,generation:lastGeneration,revision:state.revision,scene};
         state.nextProbe=frame+PROBE_INTERVAL;
         slot.state=state; proxy.visible=true;
+        queries.track(proxy,handle);
         chosen.push(slot);
       }
       if (!chosen.length) return;
@@ -309,11 +297,12 @@
       if (renderer.shadowMap) renderer.shadowMap.autoUpdate=false;
       camera.layers?.enable?.(0);
       renderer.render(queryScene,camera);
+      queries.submitted();
       stats.probes=chosen.length;
       stats.pending=countPending();
     } catch(error) {
       for(const {state} of chosen) if (state.pending?.started) {
-        try {gl.endQuery(queryTarget);} catch(_) {}
+        try {queries.abort(state.pending.handle);} catch(_) {}
         state.pending.started=false;
       }
       disableGpu('proxy-render-failed:'+String(error?.message||error));

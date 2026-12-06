@@ -11,8 +11,8 @@ in three stages. Every stage ships on its own.
 | Stage | What | Status |
 |---|---|---|
 | 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
-| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **in progress**: the game boots on `?renderer=webgpu`; composite, screen copy, sky and clouds ported |
-| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists (used by stage 2); default not started |
+| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **done**: every game material and patch has a TSL version (a full tour draws no skipped material); stencil, colour mask, occlusion queries, pixel readback and the in-game previews work on WebGPU. Left: recovery from a lost WebGPU device (below) |
+| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists; making it the default is not started. Check it on real GPUs (desktop and phone) first: headless testing here runs SwiftShader |
 
 ## Stage 1 — how three.js is loaded now
 
@@ -225,10 +225,12 @@ Cloud Forest, Eastern Mire, the arena and a random cave ruin draws no skipped
 material and ignores no GLSL patch (`hobunjiSkippedMaterials` and
 `hobunjiIgnoredPatches` stay empty).
 
-Preview renderers (`avatar-preview-scene`, `onboarding-character-creation-redesign`,
-`loadout-weapon-preview`, `farm-panel-core`) are still WebGLRenderers. A
-material built for them must stay GLSL even when `HobunjiRenderer.nodeMaterials`
-is true.
+The in-game preview renderers (`onboarding-character-creation-redesign`,
+`combat/loadout-weapon-preview`, `farm-panel-core`'s house layout view) are
+created with `HobunjiRenderer.create`, so they are the same kind as the game
+renderer and draw the same (node) materials. The onboarding shell outline uses
+`OutlineNodeMaterials.shell`. `avatar-preview-scene` serves only tool pages,
+which always load the WebGL bundle, and stays a `WebGLRenderer`.
 
 Pitfall met on the grass: `positionNode` runs after three's instancing, so a
 world-space offset goes back through `modelWorldMatrixInverse`. The instance
@@ -265,16 +267,40 @@ Ported off direct GL:
 - Color-mask passes (`held-object-render-order`, `png-plane-outline-occluder`).
   These were already `material.colorWrite`, which WebGPU honours.
 
+- Occlusion queries (`js/actor-render-occlusion.js`,
+  `js/distant-scenery-view-cull.js`) go through `js/occlusion-queries.js`
+  (`HobunjiOcclusionQueries.forRenderer(renderer)`). On WebGL2 that is the old
+  begin/end query pair. On WebGPU a proxy gets `occlusionTest = true`, and the
+  bundle reports each resolved query set as a per-object list through
+  `renderer.hobunjiOcclusionListeners`. Three resolves a query set only when
+  the next render with queries runs on the same camera and target, so the
+  adapter draws a one-box sentinel after each probe render (`flush`). Batches
+  are matched to results in submission order. An answer that is still missing
+  after 2 s reads as "visible". On WebGPURenderer's WebGL2 fallback backend
+  there are no per-object results, so culling fails open there (frustum only).
+- Pixel readback: `HobunjiRenderer.readPixels(renderer, x, y, w, h)` (a
+  Promise of RGBA bytes, top-left origin) and `captureCanvas(renderer)`. A
+  WebGPU canvas can only be read in the task that drew it, so WebGPU reads copy
+  the canvas's current texture right after a render, or inside
+  `afterNextFrame()`. A read after the frame is presented returns a blank
+  texture. `js/pixel-probe.js` uses them for the colour under the cursor, its
+  screenshot, the blend check and the flicker trace. `HobunjiRenderer.gpuDone`
+  replaces the forced-readPixels GPU sync in `js/performance-debug.js`. On
+  WebGPU it reports when the queue finished the frame's work.
+- GPU info lines come from `HobunjiRenderer.describeContext` (adapter info on
+  WebGPU).
+
 Direct GL that still has no WebGPU path (each degrades to "feature off",
 not to a wrong frame):
 
-- `gl.readPixels` — `js/pixel-probe.js`, `js/performance-debug.js`, `js/render-ab-benchmark.js`,
-  `js/painterly-postprocess.js` (WebGPU: `renderer.readRenderTargetPixelsAsync`)
-- occlusion queries — `js/actor-render-occlusion.js`, `js/distant-scenery-view-cull.js`
-- context-loss checks — `js/weather-fx.js`
-
-The 18 `new THREE.WebGLRenderer` sites (game, previews, tools) go through one
-renderer factory before stage 3, so the flag switches them all.
+- GPU pass timing: `js/render-ab-benchmark.js` and `js/painterly-postprocess.js`
+  use `EXT_disjoint_timer_query_webgl2`, and the benchmark's synced fallback
+  uses `readPixels`. On WebGPU both report CPU time only. WebGPURenderer's
+  `trackTimestamp` option is the replacement.
+- Device loss: `js/weather-fx.js` counts a lost WebGPU device
+  (`renderer.onDeviceLost`) in its diagnostics. Unlike a WebGL context, a
+  WebGPU device is never restored, so recovering means building a new renderer
+  and re-uploading every resource. Nothing does that yet.
 
 One three.js per page: the hidden V27 foliage-generator iframe
 (`js/foliage-furniture-renderer.js`) used to import three r160 and its addons

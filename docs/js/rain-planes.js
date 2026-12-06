@@ -658,10 +658,10 @@ if (window.HobunjiSkyDome && window.RainPlanes) {
 // blocking avoids another game.js integration point while still giving snow/slush the
 // live scene, current-area, season, and outdoor-state getters it needs.
 if (!window.EnvironmentSurfaceRuntime) {
-  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261205h2e2542e"></scr' + 'ipt>');
+  if (document.readyState === 'loading') document.write('<script src="js/environment-surface-runtime.js?v=20261206occlusion1"></scr' + 'ipt>');
   else {
     const surfaceScript = document.createElement('script'); // Late-load fallback used only when rain-planes.js is evaluated after initial parsing.
-    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261205h2e2542e';
+    surfaceScript.src = 'js/environment-surface-runtime.js?v=20261206occlusion1';
     surfaceScript.async = false;
     document.head.appendChild(surfaceScript);
   }

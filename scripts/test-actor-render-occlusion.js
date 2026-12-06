@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict'); // Verify production actor visibility and asynchronous query behavior.
 const fs = require('node:fs'); // Load the exact shipped module rather than copying its algorithm.
 const code = fs.readFileSync('docs/js/actor-render-occlusion.js','utf8'); // Renderer-only NPC/hostile/corpse culling source.
+const queriesCode = fs.readFileSync('docs/js/occlusion-queries.js','utf8'); // Shared WebGL2/WebGPU query adapter the culler loads before it.
 const deathCode = fs.readFileSync('docs/js/creature-death.js','utf8'); // Exercise the real corpse-registry accessor.
 const html = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Browser bootstrap must load both culling modules.
 const game = fs.readFileSync('docs/game.js','utf8'); // Production world passes must use the actor query for both render modes.
@@ -59,6 +60,7 @@ const THREE={
   DoubleSide:2
 }; // Production module runs unchanged with deterministic GPU-free primitives.
 const win={THREE};
+new Function('window',queriesCode)(win);
 new Function('window',code)(win);
 const api=win.ActorRenderOcclusion; // The actual API loaded by gameplay.
 assert(api,'actor culling module installed');
@@ -361,7 +363,7 @@ console.log('Actor occlusion: NPC+hostile frustum, delayed GPU occlusion, camera
 
  // GPU results can outlive their borrowed mesh, and draw order need not match slot order.
 {
-  const isolated={THREE};new Function('window',code)(isolated);
+  const isolated={THREE};new Function('window',queriesCode)(isolated);new Function('window',code)(isolated);
   const owner=isolated.ActorRenderOcclusion;
   let tick=0,submitted=0;
   function delayedContext(allVisible=false){

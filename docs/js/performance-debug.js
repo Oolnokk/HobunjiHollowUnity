@@ -677,6 +677,15 @@
   const gpuSyncPixelBuffer = new Uint8Array(4);
   function gpuSyncDiagnostic(renderer) {
     if (!gpuSyncDiagnosticEnabled || !profilerEnabled) return;
+    if (renderer?.isWebGPURenderer) {
+      // WebGPU cannot stall the CPU on the GPU: time how long the queue takes to
+      // finish this frame's submitted work instead (resolves on a later task).
+      const done = window.HobunjiRenderer?.gpuDone?.(renderer);
+      if (!done) return;
+      const start = performance.now();
+      done.then(() => recordSubsystem('GPU sync (queue work done)', performance.now() - start), () => {});
+      return;
+    }
     const gl = renderer?.getContext?.();
     if (!gl) return;
     const start = performance.now();
