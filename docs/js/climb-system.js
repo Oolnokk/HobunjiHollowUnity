@@ -82,10 +82,9 @@
   }
   function getWallClimbTarget() {
     const player = deps.player;
-    const mountHeading = window.Mounts?.rideState === 'mounted' ? Number(window.Mounts?.heading) : NaN; // Used below so cliff targeting follows the carrier while rider look remains independent.
-    const wallFacingAngle = Number.isFinite(mountHeading) ? mountHeading : player.angle; // Used by the shared cardinal wall scan for mounted and on-foot climbing.
+    const wallFacingAngle = player.angle; // Scripted wall targeting is exclusively on foot; mounted vaults use camera aim.
     const dir = deps.facingCardinal(wallFacingAngle);
-    climbSafetyDebug.lastWallFacingSource = Number.isFinite(mountHeading) ? 'mount' : 'player';
+    climbSafetyDebug.lastWallFacingSource = 'player';
     climbSafetyDebug.lastWallFacingAngle = wallFacingAngle;
     climbSafetyDebug.lastWallFacingCardinal = dir?.name || `${dir?.x ?? 0},${dir?.y ?? 0}`;
     const grid = deps.getActiveGrid();
@@ -244,7 +243,7 @@
   const BRANCH_JUMP_FACING_COS = 0.7; // ~45 degrees either side of dead-on outward.
   const BRANCH_JUMP_PERP_DOT_MAX = 0.42;
   function getClimbTarget() {
-    if ((deps.getMountRideState?.() || 'none') !== 'none') return null; // No scripted climb target or prompt during mount ownership.
+    if ((deps.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null; // No scripted climb target or prompt during mount ownership.
     if (!deps._isZoneArea(deps.getCurrentArea())) return null;
     const player = deps.player;
     if (player.onCliffBalcony) {
@@ -328,7 +327,7 @@
   function startScriptedWorldClimb(config = {}) {
     const player = deps?.player;
     if (!player || player.climbing) return false;
-    const mountRideState = deps.getMountRideState?.() || 'none';
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none';
     if (mountRideState !== 'none') {
       deps.showToast?.('Dismount before climbing.', false);
       return false;
@@ -416,7 +415,7 @@
   }
 
   function startClimb(climb) {
-    const mountRideState = deps.getMountRideState?.() || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
     if (mountRideState !== 'none') {
       climbSafetyDebug.lastBlockReason = 'mounted';
       climbSafetyDebug.lastBlockRideState = mountRideState;
@@ -1346,7 +1345,7 @@
   };
 
   system.getClimbTarget = () => {
-    if ((deps?.getMountRideState?.() || 'none') !== 'none') return null;
+    if ((deps?.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null;
     const player = deps?.player;
     if (player?.onBranch && !player.onBranch.felled) {
       const angle = Number(player.angle) || 0;
