@@ -225,5 +225,18 @@ assert(api.prepareTutorial());assert.equal(spawned.size,0);assert.equal(api.diag
 resetClub();api.update();follow();delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
 api.update();assert.equal(api.prepareTutorial(),false,'tutorial cannot race a pending named rig');
 finishLoad();await flush();delayedSpawn=null;assert(api.prepareTutorial());assert.equal(spawned.size,0);
+// Travel between venues while a cancelled civilian rig is still resolving: no new match may acquire it.
+resetClub();active=true;area='town';hour=21.25;atBoard();api.update();follow();
+delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
+api.update();assert.equal(api.diagnostics().phase,'loading');
+area=clubArea;atClubBoard();api.update();
+assert.equal(api.diagnostics().phase,'idle','club waits for cancelled festival rig to release');
+finishLoad();await flush();delayedSpawn=null;assert.equal(spawned.size,0);
+api.update();assert.equal(api.diagnostics().phase,'approach','club resumes after old rig is released');
+follow();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');api.clear();assert.equal(spawned.size,0);
+// A tutorial in transit still owns the player snapshot, even before active() becomes true.
+resetDay();win.CombatTutorial={active:()=>false,originalEquipment:()=>({})};
+api.update();assert.equal(api.diagnostics().phase,'idle','festival also respects an in-transit tutorial');
+delete win.CombatTutorial;api.update();assert.equal(api.diagnostics().phase,'approach');api.clear();
 console.log('Shared duel scheduler: Hachutukara, Watch House overnight calendar, independent saves, attendance, tutorial exclusion and lifecycle passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

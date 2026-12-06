@@ -198,7 +198,7 @@
       && (!w.currentScheduleTarget?.overrideOwner || ['festivals','festival-duels','fight-club'].includes(w.currentScheduleTarget.overrideOwner));
   }
   function canInvite(w) {
-    return open() && !!arena() && rosterSet.has(w?.rec?.id) && available(w) && deps.canFight?.(w.rec)!==false;
+    return open() && deps.canAcquire?.()!==false && !!arena() && rosterSet.has(w?.rec?.id) && available(w) && deps.canFight?.(w.rec)!==false;
   }
   function autonomousBlocked() {
     return deps.blocked?.() || window.NpcCommandWheel?.isOpen?.();
@@ -393,7 +393,7 @@
     if (signup && deps.hour()*60+1e-7>=signup.dueMinute && markReady('elapsed')) {
       if(!saveReservation())deps.toast?.('Duel progress could not be saved. Save again before leaving the game.',false); // A missed or interrupted predecessor advances on its 45-minute boundary; never invent a winner.
     }
-    if (!open() || !watching() || afterClosing()) return; // No offscreen combat; only the programme clock advances away from the ring.
+    if (!open() || !watching() || afterClosing() || deps.canAcquire?.()===false) return; // No offscreen combat; only the programme clock advances away from the ring.
     if (signup?.ready && !signup.done && watching() && !autonomousBlocked() && deps.canStartPlayer?.()!==false && localPlayer()) {
       nextCheckAt=now+RETRY_MS;
       const a=arena(), walkers=deps.getWalkers()||[];
@@ -486,9 +486,10 @@
     return sharedDeps.hour()<2?followingWeekdays.has(weekday):meetingWeekdays.has(weekday);
   }
   function clubSuspended() { return !!(window.CombatTutorial?.active?.()||window.CombatTutorial?.originalEquipment?.()); } // Includes tutorial loading/travel before its room becomes active.
+  const canAcquire=()=>!festival.hasPendingRig()&&!club.hasPendingRig()&&!clubSuspended(); // Both venues wait for outstanding civilian rig cleanup and tutorial ownership before acquiring a new encounter.
   window.FestivalDuels={
     ...festival,
-    init(deps){sharedDeps=deps;festival.init(deps);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
+    init(deps){sharedDeps=deps;festival.init({...deps,canAcquire});club.init({...deps,canAcquire,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
       open:()=>clubMeetingDay()&&clubHour()>=21&&clubHour()<26&&!clubSuspended()});},
     clear(){festival.clear();club.clear();},
     update(){// Clean the previous area's encounter before allowing the current venue to acquire actors.
