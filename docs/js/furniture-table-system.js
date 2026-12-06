@@ -34,7 +34,8 @@
       window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${area}:${key}`); // Replacing a placement must remove its old support immediately.
       window.FurniturePuzzleRuntime?.unregisterNode?.(area, key, entry.root);
       window.RopeFurniture?.unregister?.(area, key);
-      entries.delete(key); // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
+      entries.delete(key);
+      if(entry.playerMargin&&entry.playerMargin===playerMargins.get(area))recomputePlayerMargin(area); // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
     }
     const entry = { id, area, record, root, def }; // Holds live roots so moving/rotating a table carries its surface contents and targeting together.
     entries.set(id, entry);
@@ -81,6 +82,7 @@
       window.FurniturePuzzleRuntime?.unregisterNode?.(areaId(area), id, entry.root);
       window.RopeFurniture?.unregister?.(areaId(area), id);
       list.delete(id);
+      if(entry.playerMargin&&entry.playerMargin===playerMargins.get(areaId(area)))recomputePlayerMargin(areaId(area));
       collisionAreas.delete(areaId(area)); focusStamp = null; surfaceProbe.valid = false;
       return true;
     }
@@ -533,22 +535,28 @@
     }
     return false;
   }
+  function recomputePlayerMargin(area) {
+    let margin=0; // Recalculate only when the former maximum shrinks or is removed.
+    for(const entry of entries(area).values())margin=Math.max(margin,entry.playerMargin||0);
+    if(margin)playerMargins.set(area,margin);else playerMargins.delete(area);
+  }
   function refreshPlayerEnvelope(entry) {
     const api=window.PlayerFurnitureCollision; // Optional in isolated NPC/editor fixtures.
+    const previous=entry.playerMargin||0; // Used to retire stale broad-phase expansion.
+    entry.playerEnvelopeSource=api?.source(entry.root);
     entry.playerEnvelope=api?.localEnvelope(entry.root)||null;
     entry.playerShapeStamp=null;
     entry.playerShapeCache=null;
-    entry.playerMargin=0;
-    if(!entry.playerEnvelope)return; // Legacy/editor fixtures need no player transform measurement.
-    const frame=placementFrame(entry,null);
-    const margin=api.extraMargin(entry.playerEnvelope,frame,entry.root);
+    const margin=entry.playerEnvelope?api.extraMargin(entry.playerEnvelope,placementFrame(entry,null),entry.root):0; // Legacy fixtures keep their footprint.
     entry.playerMargin=margin;
     if(margin>(playerMargins.get(entry.area)||0))playerMargins.set(entry.area,margin);
+    else if(previous>margin&&previous===playerMargins.get(entry.area))recomputePlayerMargin(entry.area);
   }
   function preciseParts(entry,stamp) {
     const api=window.PlayerFurnitureCollision;
     if(!api||!entry.playerEnvelope)return null;
     const source=api.source(entry.root); // Async model swaps must never reuse old part geometry.
+    if(source!==entry.playerEnvelopeSource)return null; // A replacement needs a refreshed placement envelope first.
     if(stamp!=null&&entry.playerShapeStamp===stamp&&entry.playerSource===source)return entry.playerShapes;
     entry.playerShapeStamp=stamp;
     if(entry.playerSource!==source){entry.playerShapeCache=null;entry.playerSource=source;}
@@ -558,12 +566,12 @@
   }
   function hasPrecisePlacement(area,id) {
     const entry=entries(area).get(String(id)); // Interior generated tile may be bypassed only when its exact live owner is present.
-    return !!(entry?.root?.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
+    return !!(entry?.root?.parent&&solid(entry)&&entry.playerEnvelope&&window.PlayerFurnitureCollision?.source(entry.root)===entry.playerEnvelopeSource);
   }
   function hasPreciseRoot(root) {
     const relation=root?.userData?.furnitureRelationship;
     const entry=relation&&entries(relation.area).get(String(relation.id));
-    return !!(entry?.root===root&&root.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
+    return !!(entry&&entry.root===root&&root?.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
   }
   function playerCanUseTile(area,tile) {
     return tile?.npcFurnitureCollider===true&&!!tile.playerFurnitureTileOwners?.length
@@ -576,7 +584,7 @@
   function refreshPlayerGeometry(root) {
     const relation=root?.userData?.furnitureRelationship;
     const entry=relation&&entries(relation.area).get(String(relation.id));
-    if(entry?.root===root)refreshPlayerEnvelope(entry);
+    if(entry&&entry.root===root)refreshPlayerEnvelope(entry);
   }
   function coarseOverlap(f,x,z,half) {
     const dx=x-f.x,dz=z-f.z,c=Math.abs(f.cos),s=Math.abs(f.sin),margin=half*(c+s);
