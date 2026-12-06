@@ -3,6 +3,7 @@
   'use strict';
   let deps = null; // Live inventory and the game's modal input gate.
   let root = null, page = null, confirmation = null, observer = null; // One reusable letter reader and its resize subscription.
+  let scheduleSelected = null; // The highlighted upcoming bout, selected with LB/RB or the paper toolbar.
   let scheduleSession = false; // The duel board shares the exact proposal reader, texture, controls and modal gate.
   let mailSession = null; // Mail shares the proposal paper and controls, but never the purchase path.
   let selected = 0, previousFocus = null; // Letter index and focus restored when the reader closes.
@@ -196,7 +197,14 @@ From my estimation we'd need:`,
   function renderSchedule() {
     const api=global.FestivalDuels, data=api?.boardData?.(); // Read the authoritative program only when opening or changing the signup.
     const shell=node('section','','proposal-shell'), toolbar=node('nav','','proposal-toolbar');
-    toolbar.append(node('span','Hachutukara · Friendly duels','proposal-position'));
+    const choices=(data?.rows||[]).filter(row=>row.signable);
+    if (!choices.some(row=>row.index===scheduleSelected)) scheduleSelected=data?.next ?? null;
+    if (data?.signup) scheduleSelected=data.signup.after;
+    const previous=button('‹',()=>flip(-1)), next=button('›',()=>flip(1));
+    previous.disabled=next.disabled=!!data?.signup||choices.length<2;
+    previous.setAttribute('aria-label','Previous upcoming bout (LB)'); next.setAttribute('aria-label','Next upcoming bout (RB)');
+    previous.appendChild(node('span',' [LB]','proposal-hint')); next.appendChild(node('span',' [RB]','proposal-hint'));
+    toolbar.append(previous,node('span','Hachutukara · Friendly duels','proposal-position'),next);
     const back=button('Close',close); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
     const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
     page=node('article','','proposal-paper');
@@ -204,14 +212,15 @@ From my estimation we'd need:`,
     page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Times are estimates when you are watching the fights; away from the arena, each slot lasts 45 minutes.'));
     for (const row of data?.rows||[]) {
       const line=node('p',row.time+'  ·  '+row.fighters.join(' vs. ')+' — '+row.status+(row.exhibition?' (exhibition)':''));
-      if(row.index===data.next) line.style.fontWeight='bold';
+      if(row.index===scheduleSelected) { line.style.fontWeight='bold'; line.style.borderLeft='3px solid #473f31'; line.style.paddingLeft='8px'; }
       page.appendChild(line);
       if(data.signup?.after===row.index) {
-        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':'After this bout (about '+data.signup.time+')'));
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===1320?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
         note.style.fontWeight='bold'; page.appendChild(note);
       }
     }
-    const control=button(data?.signup?'Withdraw signup':'Sign up after the highlighted bout',changeSignup);
+    const selectedRow=choices.find(row=>row.index===scheduleSelected);
+    const control=button(data?.signup?'Withdraw signup':selectedRow?'Sign up after the '+selectedRow.time+' bout':'Signups closed',changeSignup);
     control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.active:!data?.canSign;
     control.setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
     if(deps.isDevMode?.()) {
@@ -222,13 +231,13 @@ From my estimation we'd need:`,
   function changeSignup() {
     const api=global.FestivalDuels, data=api?.boardData?.();
     if (!scheduleSession || !data || (data.signup&&(data.signup.done||data.signup.active))) return;
-    const result=data.signup?api.cancelSignup():api.signUp(); // No purchase or mail side effects.
+    const result=data.signup?api.cancelSignup():api.signUp(scheduleSelected); // No purchase or mail side effects.
     deps.showToast?.(result.message,result.ok); render();
   }
   function openDuelSchedule() {
     if (!deps || !global.FestivalDuels?.nearBoard?.()) return false;
     ensureUI(); if(!root.hidden) return false;
-    scheduleSession=true; mailSession=null; previousFocus=document.activeElement;
+    scheduleSession=true; scheduleSelected=null; mailSession=null; previousFocus=document.activeElement;
     root.setAttribute('aria-label','Hachutukara duel schedule'); root.hidden=false;
     root.classList.toggle('proposal-controller',!!global.ControllerInput?.frame?.()?.pad);
     ignoreOpeningConfirm=true;
@@ -237,7 +246,16 @@ From my estimation we'd need:`,
     catch(error) { global.__farmLog?.('[duel schedule] '+String(error),'warn'); close(); return false; }
   }
   function flip(delta) {
-    if (confirmation || scheduleSession) return;
+    if (confirmation) return;
+    if (scheduleSession) {
+      const data=global.FestivalDuels?.boardData?.();
+      if (data?.signup) return;
+      const choices=(data?.rows||[]).filter(row=>row.signable);
+      if (choices.length<2) return;
+      const at=choices.findIndex(row=>row.index===scheduleSelected);
+      scheduleSelected=choices[(Math.max(0,at)+delta+choices.length)%choices.length].index;
+      render(); return;
+    }
     const count = (mailSession?.letters || letters).length; // Both modes navigate their own collection.
     selected = (selected + delta + count) % count;
     render();
