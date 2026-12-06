@@ -8,7 +8,7 @@
   const MOUNT_SPEED_PER_RANK = 0.04;
   const MOUNT_ACCEL_PER_RANK = 0.10;
   const MOUNT_MANEUVER_PER_RANK = 0.08;
-  const MOUNT_VAULT_FORWARD_PER_RANK = 0.10; // Used at manual vault launch; saved perk ID stays unchanged.
+  const MOUNT_VAULT_FORWARD_PER_RANK = 0.10; // Scales the extra 3D camera-directed impulse at manual vault launch; saved perk ID stays unchanged.
   const MOUNT_MELEE_DAMAGE_PER_RANK = 0.06; // Battle Saddle enhances damage after real mounted speed is measured.
   const MOUNT_MELEE_STAMINA_PER_RANK = 0.05; // Weapon Discipline discounts mounted melee stamina cost only.
   const MOUNT_BURST_DURATION_PER_RANK = 0.08; // Sustained Gallop keeps its saved rank and now builds mounted windup speed sooner.
@@ -45,7 +45,7 @@
     { id: 'mountSpeed', name: 'Fleet Stride', maxRank: 5, desc: '+4% base riding speed per rank.' },
     { id: 'mountAcceleration', name: 'Quick Start', maxRank: 5, desc: '+10% riding acceleration per rank.' },
     { id: 'mountManeuverability', name: 'Sure Turning', maxRank: 5, desc: '+8% mounted turning rate per rank.' },
-    { id: 'mountCliffClimb', name: 'Cliff Runner', maxRank: 5, desc: '+10% camera-forward horizontal vault launch speed per rank.' },
+    { id: 'mountCliffClimb', name: 'Cliff Runner', maxRank: 5, desc: '+10% camera-directed vault impulse per rank, including vertical aim.' },
     { id: 'mountMeleeDamage', name: 'Battle Saddle', maxRank: 5, desc: '+6% mounted melee damage per rank, including momentum-scaled hits.' },
     { id: 'mountMeleeStamina', name: 'Weapon Discipline', maxRank: 5, desc: '-5% stamina spent on mounted melee abilities per rank.' },
     { id: 'mountCombatBurst', name: 'Sustained Gallop', maxRank: 5, desc: '+8% quicker mounted Quick Attack and Mounted Charge speed buildup during windup per rank.' },
