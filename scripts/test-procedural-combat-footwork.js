@@ -498,4 +498,151 @@ assert(composerSource.includes('if (!kickPortraitActive) applyRenderedFacingDead
 assert(gameSource.includes('window.BanditCombat?.trackKickPortrait?.(c)'));
 assert(banditSource.includes("captureRenderTransforms(roots, 'kick-portrait', undo, true"));
 assert(banditSource.includes("id: 'hostile-kick-portrait'"));
+// Authoring uses the shipped sampler, and seeking backward cannot carry a previous kick's chamber into Neutral.
+const scrubActor = rig();
+const scrubKick = progress => tick(scrubActor.legs, 0, { kick: { side: 'right', style: 'side', progress, previewFromNeutral: true, wf: .25, sf: .5, hf: .8 } }, 1);
+const firstChamber = scrubKick(.125);
+scrubKick(.7);
+const secondChamber = scrubKick(.125);
+for (const side of ['left', 'right']) for (const coordinate of ['targetX', 'targetY', 'targetZ']) near(firstChamber[side][coordinate], secondChamber[side][coordinate]);
+for (const axis of ['pitch','yaw','roll']) near(firstChamber.kick.bodyRotationDeg[axis], secondChamber.kick.bodyRotationDeg[axis]);
+const zeroWindup = tick(scrubActor.legs, 0, { kick: { side: 'right', style: 'side', progress: 0, wf: 0, sf: .4, hf: 1, previewFromNeutral: true } }, 1);
+near(zeroWindup.kick.bodyRotationDeg.yaw, -45);
+const fullHold = tick(scrubActor.legs, 0, { kick: { side: 'right', style: 'side', progress: .99, wf: 0, sf: .4, hf: 1, previewFromNeutral: true } }, 1);
+near(fullHold.kick.bodyRotationDeg.yaw, -90);
+scrubActor.legs.dispose();
+
+// Drive the actual controls with DOM-shaped fields, not a copy of the event handlers.
+const editorHtml = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
+const authorFields = new Map();
+function authorField(id, type, dataset = {}) {
+  const events = {}; // Minimal DOM event registration allows the actual bind callbacks to execute.
+  const field = { id, type, dataset, value: '', hidden: false, disabled: false,
+    addEventListener(event, callback) { (events[event] ||= []).push(callback); },
+    emit(event) { for (const callback of events[event] || []) callback(); } };
+  authorFields.set(id, field); return field;
+}
+for (const [id, type] of [['kickStyle','select-one'],['kickSide','select-one'],['kickHeight','number'],['kickReach','number'],['kickFields','div'],['kickAuthoringStatus','div'],['kickResetRotation','button']]) authorField(id,type);
+const authorAngles = [];
+for (const phase of ['windup','strike']) for (const axis of ['pitch','yaw','roll']) for (const type of ['number','range']) {
+  const id = 'kick-' + phase + '-' + axis + (type === 'range' ? '-slider' : '');
+  assert(editorHtml.includes('id="' + id + '"'), 'visible authoring field must exist: ' + id);
+  authorAngles.push(authorField(id,type,{kickPhase:phase,kickAxis:axis}));
+}
+const authorButtons = ['neutral','windup','strike'].map(phase => authorField('preview-' + phase,'button',{kickPreview:phase}));
+const authorDocument = { getElementById: id => authorFields.get(id), querySelectorAll: selector => selector === '[data-kick-axis]' ? authorAngles : authorButtons };
+const authorWindow = { ProceduralLegAnimation: context.window.ProceduralLegAnimation };
+vm.runInNewContext(fs.readFileSync('docs/js/attack-editor-kick-controls.js','utf8'), { window: authorWindow, document: authorDocument });
+const kickAuthor = authorWindow.AttackEditorKickControls;
+let authoredKick = null, focus = null, allowed = true;
+const authorUi = kickAuthor.bind({ getKick: () => authoredKick, setKick: k => { authoredKick = k; }, getAvailability: () => ({allowed, live:true}), focusPhase: phase => { focus = phase; } });
+const field = id => authorFields.get(id);
+const edit = (id,value,event='change') => { field(id).value = String(value); field(id).emit(event); };
+authorUi.sync();
+assert.equal(field('kickFields').hidden,true);
+edit('kickStyle','side');
+assert.equal(authoredKick.side,'right');
+assert.equal(field('kickFields').hidden,false);
+assert.equal(field('kick-strike-yaw').placeholder,'-90');
+assert.equal(focus,'strike');
+edit('kickSide','left');
+assert.equal(field('kick-strike-yaw').placeholder,'90');
+edit('kick-windup-roll-slider',33,'input');
+assert.equal(authoredKick.bodyRotationDeg.windup.roll,33);
+assert.equal(field('kick-windup-roll').value,'33');
+assert.equal(focus,'windup');
+edit('kick-strike-pitch',0);
+assert.equal(authoredKick.bodyRotationDeg.strike.pitch,0,'zero is an authored angle, not an absent field');
+edit('kick-strike-yaw',-60);
+const mirrored = kickAuthor.mirror(authoredKick);
+assert.equal(mirrored.side,'right');
+assert.equal(mirrored.bodyRotationDeg.windup.roll,-33);
+assert.equal(mirrored.bodyRotationDeg.strike.yaw,60);
+assert.equal(mirrored.bodyRotationDeg.strike.pitch,0);
+assert.equal(authoredKick.side,'left','mirroring must not mutate the original profile');
+edit('kick-windup-roll','');
+assert.equal(authoredKick.bodyRotationDeg.windup,undefined);
+assert.equal(field('kick-windup-roll-slider').value,'-12');
+edit('kickHeight',99);
+near(authoredKick.height,1);
+edit('kickReach',-10);
+near(authoredKick.reach,0);
+field('kickResetRotation').emit('click');
+assert.equal(authoredKick.bodyRotationDeg,undefined);
+authorButtons[0].emit('click'); assert.equal(focus,'neutral');
+allowed=false; authorUi.sync(); assert.equal(field('kickStyle').disabled,true);
+allowed=true; authorUi.sync();
+edit('kickStyle','off'); assert.equal(authoredKick,null);
+assert.equal(kickAuthor.normalize({style:'off',side:'right'}),null);
+assert.equal(kickAuthor.normalize({side:'bad'}),null);
+const roundtrip = kickAuthor.normalize(JSON.parse(JSON.stringify(mirrored)));
+assert.equal(roundtrip.bodyRotationDeg.strike.yaw,60);
+
+// The core editor persists combo data immediately and exports the same metadata.
+// Execute the actual setter rather than merely matching its source text.
+const authoredEntry = { damageMul: 2 };
+const editContext = new Function('window','actionStatsEntry','currentAction','kickAuthoringAvailability','refreshJsonView',
+  'const anim = {}; const kickAuthoringUi = null;\n' + extractFunction(editorHtml,'setAuthoredKick','applySelectedAction') +
+  '\nreturn { setAuthoredKick, anim };')(authorWindow,()=>authoredEntry,()=>({}),()=>({live:true}),()=>{});
+editContext.setAuthoredKick(roundtrip);
+assert.equal(authoredEntry.kick.bodyRotationDeg.strike.yaw,60);
+assert.equal(authoredEntry.damageMul,2,'kick authoring does not mutate practical damage');
+editContext.setAuthoredKick(null);
+assert.equal(authoredEntry.kick,undefined);
+assert.equal(editContext.anim.kick,null);
+assert(editorHtml.includes('exported.kick = window.AttackEditorKickControls.normalize(anim.kick)'));
+assert(editorHtml.includes('setAuthoredKick(data.kick)'));
+assert(editorHtml.includes('source.kick = window.AttackEditorKickControls.normalize(entry?.kick)'));
+assert(editorHtml.includes('kickPreview.restore(); // Start from the canonical rig'));
+assert(editorHtml.includes('previewFromNeutral: true'));
+assert(editorHtml.indexOf('let editorLegs = null') < editorHtml.indexOf('function refreshPreviewDebug()'), 'early mobile diagnostics must not access an uninitialized binding');
+
+// Exercise reversible three-axis preview placement without WebGL, with actual quaternion products.
+class PV extends Vector3 {
+  add(v) { return this.set(this.x+v.x,this.y+v.y,this.z+v.z); }
+  sub(v) { return this.set(this.x-v.x,this.y-v.y,this.z-v.z); }
+  multiply(v) { return this.set(this.x*v.x,this.y*v.y,this.z*v.z); }
+  applyQuaternion(q) {
+    const {x,y,z}=this, ix=q.w*x+q.y*z-q.z*y, iy=q.w*y+q.z*x-q.x*z, iz=q.w*z+q.x*y-q.y*x, iw=-q.x*x-q.y*y-q.z*z;
+    return this.set(ix*q.w-iw*q.x-iy*q.z+iz*q.y,iy*q.w-iw*q.y-iz*q.x+ix*q.z,iz*q.w-iw*q.z-ix*q.y+iy*q.x);
+  }
+}
+class PQ extends Quaternion {
+  identity() { return this.copy({x:0,y:0,z:0,w:1}); }
+  normalize() { const n=Math.hypot(this.x,this.y,this.z,this.w)||1;return this.copy({x:this.x/n,y:this.y/n,z:this.z/n,w:this.w/n}); }
+  premultiply(q) { return this.copy(new PQ(q.x,q.y,q.z,q.w).multiply(this)); }
+  setFromEuler(e) { return this.setFromAxisAngle({x:0,y:1,z:0},e.y).multiply(new PQ().setFromAxisAngle({x:1,y:0,z:0},e.x)).multiply(new PQ().setFromAxisAngle({x:0,y:0,z:1},e.z)); }
+}
+class PE { set(x,y,z,order){Object.assign(this,{x,y,z,order});return this;} }
+class PN {
+  constructor(parent=null){this.parent=parent;this.position=new PV();this.quaternion=new PQ();this.scale=new PV(1,1,1);}
+  updateWorldMatrix(){}
+  localToWorld(v){v.multiply(this.scale).applyQuaternion(this.quaternion).add(this.position);return this.parent?this.parent.localToWorld(v):v;}
+  worldToLocal(v){if(this.parent)this.parent.worldToLocal(v);v.sub(this.position).applyQuaternion(new PQ().copy(this.quaternion).invert());return v.multiply(new PV(1/this.scale.x,1/this.scale.y,1/this.scale.z));}
+  getWorldPosition(v){return this.localToWorld(v.set(0,0,0));}
+}
+const portraitRig = new PN(), bodyScale = new PN(portraitRig), legNode = new PN(bodyScale), footNode = new PN(legNode);
+bodyScale.scale.set(1.2,1.2,1.2);
+portraitRig.position.set(.3,0,-.2); portraitRig.quaternion.setFromAxisAngle({x:0,y:1,z:0},.4);
+footNode.position.set(.15,.04,.1);
+const previewController = kickAuthor.createPreview({Vector3:PV,Quaternion:PQ,Euler:PE});
+let pantsUpdates=0;
+const fakeLegHandle = {group:legNode,standingPosteriorY:.5,getStanceDrop:()=>0,getKickBodyRotation:()=>({pitch:.2,yaw:-1.4,roll:.6}),pants:{update:()=>pantsUpdates++}};
+const footBefore=footNode.getWorldPosition(new PV()), rootBefore=portraitRig.getWorldPosition(new PV());
+const hipBefore=legNode.localToWorld(new PV(0,.5,0));
+const rootQBefore=new PQ().copy(portraitRig.quaternion);
+for(let i=0;i<5;i++){
+  assert(previewController.apply(portraitRig,fakeLegHandle));
+  const footAfter=footNode.getWorldPosition(new PV()), hipAfter=legNode.localToWorld(new PV(0,.5,0));
+  const portraitHip=bodyScale.localToWorld(new PV(0,.5,0));
+  for(const axis of ['x','y','z']){
+    near(footBefore[axis],footAfter[axis]);near(hipBefore[axis],hipAfter[axis]);near(hipBefore[axis],portraitHip[axis]);
+    near(previewController.basePosition(portraitRig)[axis],rootBefore[axis]);
+  }
+  assert(Math.abs(portraitRig.quaternion.x)>0.01 && Math.abs(portraitRig.quaternion.z)>0.01,'pitch and roll reach the portrait, not just yaw');
+  previewController.restore();
+  for(const axis of ['x','y','z'])near(portraitRig.position[axis],rootBefore[axis]);
+  for(const axis of ['x','y','z','w'])near(portraitRig.quaternion[axis],rootQBefore[axis]);
+}
+assert.equal(pantsUpdates,5);
 console.log('procedural combat footwork: passed');
