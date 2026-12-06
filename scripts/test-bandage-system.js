@@ -265,6 +265,46 @@ busyReason = null;
 assert.deepEqual(forbiddenCancels, [], 'bandaging never aborts a competing action');
 assert.equal(locks.getDebug().length, 0);
 
+// The render-only scope restores exact prior visibility without acquiring locks.
+const tool = {visible:true}, item = {visible:false}; // Independent prop visibility states.
+assert.equal(bandage.suspendHeldVisuals(tool,item), null);
+assert(bandage.start());
+const restoreProps = bandage.suspendHeldVisuals(tool,item);
+assert.equal(tool.visible,false);
+assert.equal(item.visible,false);
+assert.equal(locks.getDebug().length,0);
+restoreProps();
+assert.equal(tool.visible,true);
+assert.equal(item.visible,false);
+bandage.cancel();
+for (const [name, method] of [['AdventuringJug','isGestureActive'],['AdventuringTools','isThrowSequenceActive']]) {
+  let busy = true; // Both direct and already-running action paths must beat healing.
+  window[name] = {[method]:()=>busy};
+  assert.equal(bandage.start(),false);
+  busy = false;
+  assert(bandage.start());
+  busy = true;
+  bandage.update(1,false);
+  assert.equal(bandage.active,false);
+  delete window[name];
+}
+window.Mounts = {rideState:'mountingUp'};
+assert.equal(bandage.start(),false);
+window.Mounts.rideState='mounted';
+assert(bandage.start(),'ordinary mounted movement does not cancel bandaging');
+window.Mounts.rideState='climbLeap';
+bandage.update(1,false);
+assert.equal(bandage.active,false);
+delete window.Mounts;
+assert(bandage.start());
+window.ProceduralHandFrameDriver = {syncNow(){throw Error('synthetic presentation failure');}};
+const survivingLock = locks.acquire({owner:'priority-action',participants:[{id:'player',channels:['actions']}]});
+assert.equal(bandage.active,false);
+assert.equal(locks.isLocked('player','actions'),true);
+survivingLock.release();
+assert.equal(locks.getDebug().length,0);
+delete window.ProceduralHandFrameDriver;
+
 // Exercise the actual compositor and late hand sentinel; never accumulate a roll across render passes.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/js/rig-transform-layers.js'), 'utf8'), context);
 delete window.Combat.input.abortAllPresses;
