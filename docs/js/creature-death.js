@@ -109,11 +109,19 @@
   function _prepareScorch(c) {
     if (c.deathCause !== 'fire') return;
     const clonedMaterials = []; // Disposed alongside the owning avatar instead of leaking when the corpse is looted.
+    const ownedWingMaterials = new Set(); // The flying rig already owns its materials; shared pose meshes must be charred only once.
     c._deathScorch = clonedMaterials; // Per-corpse tint records preserve the unmodified material color across animation frames.
     c.avatarRef?.group?.traverse?.(object => {
       if (!object.isMesh || !object.material) return;
       const clone = material => {
         if (!material?.color?.clone || !material.clone) return material;
+        if (window.TzatzulLiveVisuals?.ownsRigMesh?.(c, object)) {
+          if (!ownedWingMaterials.has(material)) {
+            ownedWingMaterials.add(material);
+            clonedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive?.clone?.() || null, rigOwned: true });
+          }
+          return material; // Preserve the rig's own disposal, shared grip material and tint references.
+        }
         const individual = material.clone();
         individual.onBeforeCompile = material.onBeforeCompile; // Keep pants occlusion/depth shaders when fire creates a corpse-local material.
         individual.customProgramCacheKey = material.customProgramCacheKey;
@@ -128,7 +136,7 @@
     const priorDispose = c.avatarRef?.dispose; // Original avatar teardown still owns textures, meshes and original materials.
     if (typeof priorDispose === 'function') {
       c.avatarRef.dispose = function disposeScorchedAvatar(...args) {
-        for (const entry of clonedMaterials) entry.material.dispose?.();
+        for (const entry of clonedMaterials) if (!entry.rigOwned) entry.material.dispose?.();
         clonedMaterials.length = 0;
         return priorDispose.apply(this, args);
       };
