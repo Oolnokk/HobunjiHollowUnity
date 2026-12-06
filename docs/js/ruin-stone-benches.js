@@ -90,18 +90,24 @@
         if(!collider){owner.dispose();return null;} // Optional furnishings never invalidate the dungeon's generation.
         const record={id,key:KEY,col:site.x-1,row:site.z-.5,rotYDeg:site.yaw*180/Math.PI,nonColliding:true};
         tables.registerPlacement(MAP,record,group,{sit:true,fw:2,fd:1,ruinSeatOnly:true}); // Normal named seat transforms; collision stays with ruin occupancy.
-        const reachable=()=>{ // Cheap story/range rejection before the shared seat-reservation lookup or prompt geometry work.
+        const reachBlock=()=>{ // Cheap story/range rejection before the shared seat-reservation lookup or prompt geometry work.
           const floor=root.DevRandomRuin?.getPlayerGroundSupportY?.(),p=deps?.player,tile=deps?.TILE;
-          if(!p||!(tile>0)||!Number.isFinite(floor)||Math.abs(floor-site.y)>.15||disposed||!group.parent||deps?.canSitInRuin?.()===false)return false;
+          if(!p||!(tile>0))return 'player-not-ready';
+          if(disposed||!group.parent)return 'disposed';
+          if(!Number.isFinite(floor)||Math.abs(floor-site.y)>.15)return 'different-floor';
           const dx=p.x/tile-site.x,dz=(p.y/tile-site.z)*(site.yaw===0?1:-1);
-          return dz>=dimensions.d/2+.02&&dz<=dimensions.d/2+1.05&&Math.abs(dx)<=dimensions.w/2+.27; // Enter from the reserved front approach, never through the back or neighboring wall.
+          if(!(dz>=dimensions.d/2+.02&&dz<=dimensions.d/2+1.05&&Math.abs(dx)<=dimensions.w/2+.27))return 'outside-front-approach';
+          return deps?.canSitInRuin?.()===false?'player-state':null; // Enter from the reserved front approach, never through the back or neighboring wall.
         };
         for(let index=0;index<data.seatAnchors.length;index++){
+          const target={furnitureId:id,furnitureKey:KEY,seatIndex:index}; // Stable named-seat identity for the prompt and press-time reservation check.
+          const blockReason=()=>reachBlock()||(tables.isSeatTaken?.(MAP,target,'player')?'occupied':null);
           const control={kind:'ruinStoneBench',object:group,promptRoot:group,floorY:site.y,range:1.5,priority:12,touchIcon:'🪑',
             label:'Sit · seat '+(index+1),
-            available:()=>reachable()&&!tables.isSeatTaken?.(MAP,{furnitureId:id,furnitureKey:KEY,seatIndex:index},'player'),
+            available:()=>blockReason()===null,
+            seatDebug:()=>({reason:blockReason(),floor:root.DevRandomRuin?.getPlayerGroundSupportY?.(),navigation:deps?.areaNavigationDebug?.(),jump:deps?.player?._freeJump?.phase||null,climbing:!!deps?.player?.climbing,onClimbSurface:!!deps?.player?.onClimbSurface,lunging:!!deps?.player?.lunging,player:deps?.player&&{x:deps.player.x/deps.TILE,z:deps.player.y/deps.TILE}}), // On-demand browser/mobile diagnostics, not part of the per-frame probe.
             onPress:()=>{
-              if(!reachable())return;
+              if(blockReason()!==null)return;
               const result=deps?.beginSitInteraction?.(KEY,record.col,record.row,2,1,record.rotYDeg,index,id);
               if(!result?.ok)showToast?.(result?.message||'Cannot sit right now.',false);
             }};
@@ -112,7 +118,7 @@
     }catch(error){owner.dispose();throw error;}
     mounted.add(owner);return owner;
   }
-  root.RuinStoneBenches=Object.freeze({mount,choose,projectRooms,clearScene:scene=>{for(const owner of mounted)if(owner.scene===scene)owner.dispose();},snapshot:()=>({latestChange:'Altar-derived seats with story-correct height, approach clearance and safe teardown.',benches:[...mounted].flatMap(o=>o.snapshot()),rejected:[...mounted].flatMap(o=>o.rejected)})});
+  root.RuinStoneBenches=Object.freeze({mount,choose,projectRooms,clearScene:scene=>{for(const owner of mounted)if(owner.scene===scene)owner.dispose();},snapshot:()=>({latestChange:'Altar-derived seats with story-correct height, approach clearance, press-time reservation checks and safe teardown.',benches:[...mounted].flatMap(o=>o.snapshot()),rejected:[...mounted].flatMap(o=>o.rejected)})});
   const SP=root.DevRandomRuinSimplePuzzles;
   if(!SP?.registerComposer)return;
   let ground=null;
