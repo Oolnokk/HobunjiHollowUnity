@@ -336,6 +336,10 @@ await CharacterVisuals.captureVisibilityReport() // "X is invisible": per charac
                                              // (also Settings → Dev Tools → "Character visibility report", copies the text)
 CharacterHeldTools.snapshot()                // player vs holder meshes, per-appearance metal variants
 CloudForestAvatarDepthOccluder.snapshot()    // mist depth helpers per character part
+BaseCostAB.run()                             // ON-DEVICE (~1 min; also menu → Debug → "⏱ Base cost A/B", shows a copyable report):
+                                             //   removes one part of the frame per window: renderOff / halfResolution / outlinesOff / heldReplayOff
+                                             //   (HeldObjectRenderOrder.setDiagnosticBypass) / npcLogicOff / npcsHidden / grassHidden / terrainHidden /
+                                             //   skyHidden / rainHidden; reports fps, frame, game-loop and render ms and what each saves.
 RenderABBenchmark.run()                      // ON-DEVICE (~45 s; also Settings → Dev Tools → "Render A/B benchmark", copies the report):
                                              //   variants default / outlinesOff / painterlyOff / halfResolution / nearForest / fadedTreesDrawn / treeInstancingOn / propBatchesOff / gearParticlesEveryPass / npcWeaponsXray / skinnedScissorOff / mistOff / rainOff / cloudsOff
                                              //   (+ frameScopeOff via { variants: [...] }): fps, p90, render CPU, triangles, GPU where timer queries exist;
