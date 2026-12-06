@@ -25031,7 +25031,7 @@
       const _toolTexLoader = window.CharacterHeldTools.textureLoader;
       function ensureToolTexture(key) { return window.CharacterHeldTools.ensureToolTexture(key); }
       for (const key of Object.keys(TOOL_ITEM_DEFS)) if (!TOOL_ITEM_DEFS[key].modular) ensureToolTexture(key);
-      function refreshMetalToolWorldTexture(itemKey) { return window.CharacterHeldTools.refreshMetalToolWorldTexture(itemKey); }
+      function refreshMetalToolWorldTexture(itemKey, refreshOptions) { return window.CharacterHeldTools.refreshMetalToolWorldTexture(itemKey, refreshOptions); }
       function makeToolPlaneMesh(itemKey, opts = {}) { return window.CharacterHeldTools.makeToolPlaneMesh(itemKey, opts); }
       function setToolMeshLoadedState(mesh, itemKey, loaded) { return window.CharacterHeldTools.setToolMeshLoadedState(mesh, itemKey, loaded); }
 

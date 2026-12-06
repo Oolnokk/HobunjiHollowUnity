@@ -904,6 +904,19 @@
 
   // Returns a cached canvas for all pixel-affecting options. Mastery only
   // supplies oxidationAmount; it does not alter the reference algorithm.
+  // The pixel identity getRecoloredCanvas caches on, for callers that skip
+  // a refresh whose inputs have not changed (js/character-held-tools.js).
+  function recolorIdentity(spritePath, opts = {}) {
+    const modular = window.ModularWeapons?.decode?.(spritePath);
+    const modularRevision = modular ? (window.ModularWeapons.diagnostics(spritePath)?.revision || 0) : 0;
+    const patterns = normalizeAuthoredPatterns(opts);
+    return [spritePath, modularRevision, opts.sourceHex || SOURCE_HEX, opts.targetHex, opts.verdigrisHex || '',
+      clamp01(opts.oxidationAmount).toFixed(3), opts.seed ?? DEFAULT_OXIDATION_SEED, opts.blotchCount ?? DEFAULT_BLOTCH_COUNT,
+      opts.outlineWidth ?? DEFAULT_OUTLINE_WIDTH, opts.hueToleranceDeg ?? DEFAULT_HUE_TOL_DEG,
+      opts.saturationTolerance ?? DEFAULT_SAT_TOL, opts.alphaMin ?? DEFAULT_ALPHA_MIN, opts.saturationMode || 'target',
+      patterns.length ? JSON.stringify(patterns) : '', _cacheGeneration].join('|');
+  }
+
   function getRecoloredCanvas(spritePath, opts = {}) {
     const seed = opts.seed ?? DEFAULT_OXIDATION_SEED;
     const blotchCount = opts.blotchCount ?? DEFAULT_BLOTCH_COUNT;
@@ -956,6 +969,7 @@
     debugLog(opts, 'recolor request', requestInfo);
     const cached = _canvasCache.get(cacheKey);
     if (cached) {
+      _canvasCache.delete(cacheKey); _canvasCache.set(cacheKey, cached); // Least-recently-used eviction: a canvas still worn is never the one dropped.
       debugLog(opts, 'canvas cache hit', { spritePath, oxidationAmount });
       return Promise.resolve(cached);
     }
@@ -1043,6 +1057,7 @@
     buildOxidationMask, // Shared irregular texture reveal mask.
     buildOxidationOutlineMask, // Shared authored-style black perimeter for other texture reveals.
     getRecoloredCanvas,
+    recolorIdentity,
     clearCache,
     rgbToHsv,
     hsvToRgb,
