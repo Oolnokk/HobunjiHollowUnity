@@ -79,7 +79,10 @@
     return !!a && deps.getArea()==='town' && !!p && pointInside(a,p.c,p.r,4);
   }
   function fighterName(id) {
-    return label((deps?.getWalkers?.()||[]).find(w=>w.rec?.id===id) || {rec:{id}});
+    const walker=(deps?.getWalkers?.()||[]).find(w=>w.rec?.id===id);
+    const rec=walker?.rec || (deps?.getNpcs?.()||[]).find(n=>n.id===id); // Use named residents even if their live rigs have not loaded.
+    return label({rec:rec||{id:id.replace(/_/g,' ')}});
+
   }
   function clockLabel(minute) {
     return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
@@ -91,33 +94,39 @@
     const activeIndex=match?.slot ? schedule.slots.indexOf(match.slot) : -1;
     const next=activeIndex>=0 ? activeIndex : schedule.slots.findIndex((s,i)=>!schedule.started.has(i) && s.minute+SLOT_INTERVAL_MINUTES>minute);
     const rows=schedule.slots.map((s,i)=>({index:i, time:clockLabel(s.minute), fighters:s.fighters.map(fighterName), exhibition:s.exhibition,
-      status:i===activeIndex?'In progress':schedule.started.has(i)?'Played':s.minute+SLOT_INTERVAL_MINUTES<=minute?'Elapsed':'Upcoming'}));
+      status:i===activeIndex?'In progress':schedule.started.has(i)?'Played':s.minute+SLOT_INTERVAL_MINUTES<=minute?'Elapsed':'Upcoming',
+      signable:i===activeIndex||(!schedule.started.has(i)&&s.minute+SLOT_INTERVAL_MINUTES>minute)}));
     return {rows, next, signup:signup?{...signup,active:!!match?.signup,opponentName:fighterName(signup.opponent),time:clockLabel(signup.dueMinute)}:null,
       canSign:nearBoard()&&next>=0&&minute<22*60&&!signup};
   }
-  function signUp() {
+  function signUp(after) {
     const data=boardData(); // Revalidate on the actual interaction, not the displayed snapshot.
     if (!data?.canSign) return {ok:false,message:'No open signup is available today.'};
-    const predecessor=schedule.slots[data.next];
+    const index=after===undefined?data.next:after; // Default to the next bout; later upcoming bouts may also be chosen.
+    if (!Number.isInteger(index)||!data.rows[index]?.signable) return {ok:false,message:'Choose an upcoming bout.'};
+    const predecessor=schedule.slots[index];
     const candidates=roster.filter(id=>!predecessor.fighters.includes(id));
-    const walkers=deps.getWalkers()||[];
-    const eligible=candidates.filter(id=>walkers.some(w=>w.rec?.id===id && available(w,true)&&deps.canFight?.(w.rec)!==false));
+    const walkers=deps.getWalkers()||[], records=deps.getNpcs?.()||[]; // Eligibility comes from authored profiles, not whether an NPC rig is currently loaded.
+    const eligible=candidates.filter(id=>{
+      const rec=walkers.find(w=>w.rec?.id===id)?.rec || records.find(n=>n.id===id);
+      return !!rec&&!rec.dead&&!rec.deceased&&deps.canFight?.(rec)!==false;
+    });
     if (!eligible.length) return {ok:false,message:'No eligible opponent is available.'};
     // Deterministic opponent avoids rerolls and never recruits an exhibition veteran.
-    const opponent=eligible[(schedule.day+data.next)%eligible.length];
-    signup={day:schedule.day,after:data.next,opponent,dueMinute:Math.min(21*60+59,predecessor.minute+SLOT_INTERVAL_MINUTES),ready:false,done:false};
+    const opponent=eligible[(schedule.day+index)%eligible.length];
+    signup={day:schedule.day,after:index,opponent,dueMinute:predecessor.minute+SLOT_INTERVAL_MINUTES,ready:false,done:false};
     deps.save?.();
     return {ok:true,message:'Signed up against '+fighterName(opponent)+'.'};
   }
   function cancelSignup() {
-    if (!signup || signup.done || match?.signup) return {ok:false,message:'No pending signup to cancel.'};
+    if (!nearBoard() || !signup || signup.done || match?.signup) return {ok:false,message:'No pending signup to cancel.'};
     signup=null; deps.save?.(); return {ok:true,message:'Signup withdrawn.'};
   }
   function restoreSignup(saved) {
     signup=null;
     if (!saved || !Number.isFinite(saved.day) || !Number.isInteger(saved.after) || saved.after<0 || saved.after>=SLOT_COUNT ||
       !rosterSet.has(saved.opponent) || !Number.isFinite(saved.dueMinute)) return;
-    signup={day:saved.day,after:saved.after,opponent:saved.opponent,dueMinute:Math.min(21*60+59,Math.max(FIRST_SLOT_MINUTE,saved.dueMinute)),ready:!!saved.ready,done:!!saved.done};
+    signup={day:saved.day,after:saved.after,opponent:saved.opponent,dueMinute:FIRST_SLOT_MINUTE+(saved.after+1)*SLOT_INTERVAL_MINUTES,ready:!!saved.ready,done:!!saved.done};
   }
   function pointInside(a,x,z,margin=0) {
     const dx=x-a.x,dz=z-a.z;
@@ -210,7 +219,7 @@
     nextCheckAt=time()+RETRY_MS;
     lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
     if (signup && signup.day===m.day) {
-      if (m.slot===schedule?.slots[signup.after] && m.hits.size>0 && !signup.ready && (m.winner || reason==='time-limit' || reason==='fighter-left-ring')) {
+      if (m.slot===schedule?.slots[signup.after] && m.hits.size>0 && !signup.ready && watching(m.arena) && (m.winner || reason==='time-limit' || reason==='fighter-left-ring')) {
         signup.ready=true; deps.save?.(); // Observed predecessor really entered combat and has now ended.
       }
       if (m.signup && m.hits.size>0 && reason!=='reset') { signup.done=true; deps.save?.(); } // Never replay a started player bout.
@@ -313,7 +322,7 @@
     if (!deps?.isFestivalDay?.()) return;
     prepareSchedule(); // Restores and debug jumps can arrive after midnight.
     if (deps.paused?.() || now < nextCheckAt) return;
-    if (signup && !signup.done && !signup.ready && deps.hour()*60>=signup.dueMinute) {
+    if (signup && !signup.done && !signup.ready && deps.hour()*60+1e-7>=signup.dueMinute) {
       signup.ready=true; deps.save?.(); // A missed predecessor advances on its normal 45-minute calendar boundary.
     }
     if (!open()) return; // No offscreen combat; only the signup's clock advances away from town.
