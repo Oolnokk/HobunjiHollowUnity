@@ -3,6 +3,7 @@
   'use strict';
   let deps = null; // Live inventory and the game's modal input gate.
   let root = null, page = null, confirmation = null, observer = null; // One reusable letter reader and its resize subscription.
+  let scheduleSession = false; // The duel board shares the exact proposal reader, texture, controls and modal gate.
   let mailSession = null; // Mail shares the proposal paper and controls, but never the purchase path.
   let selected = 0, previousFocus = null; // Letter index and focus restored when the reader closes.
   let ignoreOpeningConfirm = false; // Prevents the held interaction A press from also accepting the letter.
@@ -102,7 +103,8 @@ From my estimation we'd need:`,
           const binding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Shared press edges distinguish a fresh A press from the interaction still being held.
           if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return;
         }
-        if (!mailSession) confirmation ? accept() : ask();
+        if (scheduleSession) changeSignup();
+        else if (!mailSession) confirmation ? accept() : ask();
       }
       else if (event.detail.action === 'cancel') confirmation ? dismissConfirmation() : close();
       else if (!confirmation) flip(event.detail.action === 'previous' ? -1 : 1);
@@ -114,7 +116,7 @@ From my estimation we'd need:`,
     document.addEventListener('keydown', event => {
       if (root.hidden) return;
       if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        if (!mailSession) return;
+        if (!mailSession && !scheduleSession) return;
         // The Pack is inert, but game.js's global menu hotkeys still see keyboard events unless the reader owns them.
         event.stopImmediatePropagation();
         if (event.key === 'Tab') {
@@ -141,6 +143,7 @@ From my estimation we'd need:`,
   }
   function render() {
     observer?.disconnect(); root.replaceChildren(); confirmation = null;
+    if (scheduleSession) { renderSchedule(); return; }
     const letter = (mailSession?.letters || letters)[selected], status = mailSession ? null : global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
     const shell = node('section', '', 'proposal-shell'); // Toolbar stays visible while the entire letter scrolls underneath it.
     const toolbar = node('nav', '', 'proposal-toolbar'); // Both arrows stay tappable even with only one proposal.
@@ -190,8 +193,51 @@ From my estimation we'd need:`,
     scroll.appendChild(page); shell.append(toolbar, scroll); root.appendChild(shell);
     observer.observe(page); drawBackground();
   }
+  function renderSchedule() {
+    const api=global.FestivalDuels, data=api?.boardData?.(); // Read the authoritative program only when opening or changing the signup.
+    const shell=node('section','','proposal-shell'), toolbar=node('nav','','proposal-toolbar');
+    toolbar.append(node('span','Hachutukara · Friendly duels','proposal-position'));
+    const back=button('Close',close); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
+    const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
+    page=node('article','','proposal-paper');
+    const background=node('canvas'); background.setAttribute('aria-hidden','true'); page.appendChild(background);
+    page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Times are estimates when you are watching the fights; away from the arena, each slot lasts 45 minutes.'));
+    for (const row of data?.rows||[]) {
+      const line=node('p',row.time+'  ·  '+row.fighters.join(' vs. ')+' — '+row.status+(row.exhibition?' (exhibition)':''));
+      if(row.index===data.next) line.style.fontWeight='bold';
+      page.appendChild(line);
+      if(data.signup?.after===row.index) {
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.ready?'Ready — return to the ring':'After this bout (about '+data.signup.time+')'));
+        note.style.fontWeight='bold'; page.appendChild(note);
+      }
+    }
+    const control=button(data?.signup?'Withdraw signup':'Sign up after the highlighted bout',changeSignup);
+    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.ready:!data?.canSign;
+    control.setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
+    if(deps.isDevMode?.()) {
+      const debug=node('details'); debug.append(node('summary','Duel schedule diagnostics'),node('pre',JSON.stringify({change:'Arena signup board',data,background:textureState},null,2))); page.appendChild(debug);
+    }
+    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground();
+  }
+  function changeSignup() {
+    const api=global.FestivalDuels, data=api?.boardData?.();
+    if (!scheduleSession || !data || (data.signup&&(data.signup.done||data.signup.ready))) return;
+    const result=data.signup?api.cancelSignup():api.signUp(); // No purchase or mail side effects.
+    deps.showToast?.(result.message,result.ok); render();
+  }
+  function openDuelSchedule() {
+    if (!deps || !global.FestivalDuels?.nearBoard?.()) return false;
+    ensureUI(); if(!root.hidden) return false;
+    scheduleSession=true; mailSession=null; previousFocus=document.activeElement;
+    root.setAttribute('aria-label','Hachutukara duel schedule'); root.hidden=false;
+    root.classList.toggle('proposal-controller',!!global.ControllerInput?.frame?.()?.pad);
+    ignoreOpeningConfirm=true;
+    deps.setInteractionBlocked(true);
+    try { render(); root.querySelector('[data-ctrl-cancel]')?.focus?.(); return true; }
+    catch(error) { global.__farmLog?.('[duel schedule] '+String(error),'warn'); close(); return false; }
+  }
   function flip(delta) {
-    if (confirmation) return;
+    if (confirmation || scheduleSession) return;
     const count = (mailSession?.letters || letters).length; // Both modes navigate their own collection.
     selected = (selected + delta + count) % count;
     render();
@@ -231,7 +277,7 @@ From my estimation we'd need:`,
     ensureUI(); if (!root.hidden) return true;
     const confirmBinding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Respect the player's mapped confirm input.
     ignoreOpeningConfirm = !!global.ControllerInput?.frame?.()?.isDown(confirmBinding);
-    mailSession = null; root.setAttribute('aria-label', 'Town improvement proposals');
+    scheduleSession=false; mailSession = null; root.setAttribute('aria-label', 'Town improvement proposals');
     selected = Math.min(selected, letters.length - 1); previousFocus = document.activeElement; root.hidden = false;
     root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
     deps.setInteractionBlocked(true); render();
@@ -243,7 +289,7 @@ From my estimation we'd need:`,
     const menu = document.getElementById('menuPanel'); // Mail is opened from the already-paused Pack; do not release that pause on close.
     const oldInert = menu?.inert;
     previousFocus = document.activeElement;
-    mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id };
+    scheduleSession=false; mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id };
     selected = Math.max(0, received.findIndex(letter => letter.id === id));
     root.setAttribute('aria-label', 'Received letters');
     root.hidden = false;
@@ -258,7 +304,7 @@ From my estimation we'd need:`,
     if (!root || root.hidden) return;
     observer.disconnect(); root.hidden = true; confirmation = null;
     const session = mailSession; // Restore the exact underlying Pack modal state instead of unpausing the world.
-    mailSession = null;
+    scheduleSession=false; mailSession = null;
     if (session) {
       if (session.menu) session.menu.inert = session.oldInert;
       const currentChip = Array.from(document.querySelectorAll?.('.inv-key-chip') || []).find(chip => chip.dataset.keyItemId === session.focusKey);
@@ -289,5 +335,5 @@ From my estimation we'd need:`,
     desk.parent.add(pile); desk.attach(pile); // Preserve world sizing while inheriting subsequent desk movement.
     return pile;
   }
-  global.TownProposals = { init(value) { deps = value; }, open, openMail, close, makeInteractable, attachLetters, requirements };
+  global.TownProposals = { init(value) { deps = value; }, open, openMail, openDuelSchedule, close, makeInteractable, attachLetters, requirements };
 })(window);
