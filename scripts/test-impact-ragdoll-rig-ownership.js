@@ -422,3 +422,86 @@ function creature() {
 }
 
 console.log('Ragdoll scoped pivot ownership: prone, replacement, live impacts, corpse, and cleanup PASS');
+
+
+// Integrate the real flying presenter with the real shared impact sampler.
+// The mesh fixture models Three's parent ownership and deliberately uses the
+// same authored clip bank as the existing land-animal regression.
+(async () => {
+  const corpses = new Set(), actors = new Set(); // Live and death registries have separate lifetimes.
+  const roots = new Map(); // One alternate wing rig per native avatar.
+  const makeFlyingRig = () => {
+    const root = new Group();
+    root.rotation = { x: 0, y: 0, z: 0 };
+    root.scale = { x: 1, y: 1, z: 1, setScalar(n) { this.x = this.y = this.z = n; } };
+    root.visible = true;
+    return { root, pose: null, update(_camera, pose) { this.pose = pose; },
+      dispose() { root.parent?.remove(root); } };
+  };
+  const makeBird = (kind, ruin = false) => {
+    const bird = creature(), group = bird.avatarRef.group;
+    new Group().add(group); // A mounted native actor must be in a scene.
+    for (const plane of [bird.avatarRef.frontPlane, bird.avatarRef.backPlane]) {
+      plane.isMesh = true; plane.visible = true; plane.geometry = { parameters: { height: .9 } };
+    }
+    Object.assign(bird, { id: kind, creatureKey: kind, isRuinSkeeri: ruin, isWildPingdort: kind === 'pingdort',
+      areaId: 'test-flight', state: 'idle', x: 64, y: 64, tzatzulFlightPose: 'flap',
+      pingdortFlightPose: 'flap', skeeriFlightPose: 'flap' });
+    actors.add(bird); return bird;
+  };
+  const birds = [makeBird('tzatzul'), makeBird('pingdort'), makeBird('skeeri-small', true)];
+  const register = (bird, ready) => { const wing = makeFlyingRig(); roots.set(bird, wing); return ready ? wing : Promise.resolve(wing); };
+  window.TzatzulRegistration = { KIND: 'tzatzul', HATCHLING_KIND: 'tzatzul-hatchling', identityFor: () => ({}),
+    createRig: () => register(birds[0], false) };
+  window.PingdortRegistration = { createRig: () => register(birds[1], false) };
+  window.SkeeriRuins = { SPECIES: { small: { key: 'skeeri-small' } },
+    createRig: () => register(birds[2], false), createReadyRig: () => register(birds[2], true) };
+  window.CreatureDeath = { getCorpseObjects: () => corpses };
+  vm.runInNewContext(fs.readFileSync('docs/js/tzatzul-live-visuals.js','utf8'),context);
+  const visuals = window.TzatzulLiveVisuals;
+  visuals.init({ hostileObjects: actors, getCurrentArea: () => 'test-flight', TILE: 64 });
+  visuals.tick(.016);
+  await new Promise(resolve => setImmediate(resolve));
+  visuals.tick(.016);
+  const originalClip = clip; // Restore the fixture after using the actual authored prone bank.
+  clip = JSON.parse(fs.readFileSync('docs/config/animations/spinthrow-blend-v1.json','utf8')).clips.left.clip;
+  for (const bird of birds) {
+    const wing = roots.get(bird);
+    assert(wing, bird.id+' mounts its authored wing art');
+    assert.equal(wing.pose,'flap');
+    assert(impact.triggerCreature(bird,'impact','front')>0);
+    const pivot = bird.avatarRef.impactPivot;
+    assert.equal(wing.root.parent,pivot,'the visible rig follows the exact same directional impact transform as the native card');
+    visuals.tick(.016);
+    assert.equal(wing.pose,'glide','regular hit suppresses the flapping pose while the shared reaction plays');
+    assert.equal(bird.avatarRef.frontPlane.visible,false,'no duplicate native card after reparent');
+    impact.stopCreature(bird);
+    visuals.tick(.016);
+    assert.equal(wing.pose,'flap','flight art recovers when the shared reaction ends');
+    bird.prone = true;
+    assert(impact.triggerCreature(bird,'breakThrow','front')>0);
+    impact.updateCreature(bird,clip.durationSeconds+.01);
+    visuals.tick(.016);
+    assert.equal(wing.pose,'perched');
+    assert.equal(wing.root.parent,bird._impactRagdollPlayback.pivot);
+    const q = wing.root.parent.quaternion;
+    assert(Math.abs(1-2*(q.x*q.x+q.z*q.z))<.2,'the visible wing rig inherits the real horizontal prone pose');
+    bird.prone=false;impact.updateCreature(bird,.016);
+    visuals.tick(.016);assert.equal(wing.pose,'flap');
+    bird.health=0;bird.state='dying';actors.delete(bird);corpses.add(bird);
+    assert(impact.startCreatureDeath(bird,'front')>0);
+    assert.equal(wing.pose,'perched','death on a previously used pivot folds immediately');
+    impact.sampleCreatureDeath(bird,1);
+    visuals.tick(.016);
+    assert.equal(wing.root.parent,bird._deathRecordedThrow.pivot);
+    assert.equal(bird.avatarRef.backPlane.visible,false);
+    bird.state='corpse';visuals.tick(.016);
+    assert.equal(wing.root.parent,bird._deathRecordedThrow.pivot,'lootable corpse retains its posed individual wing artwork');
+    corpses.delete(bird);visuals.tick(.016);
+    assert.equal(wing.root.parent,null,'looting releases the flying rig');
+    assert.equal(bird.avatarRef.frontPlane.visible,true,'cleanup restores native visibility even under a ragdoll pivot');
+    impact.stopCreatureDeath(bird);
+  }
+  clip=originalClip;
+  console.log('Flying rig uses shared impact, knockdown, recovery and death playback PASS');
+})().catch(error => { console.error(error); process.exitCode=1; });
