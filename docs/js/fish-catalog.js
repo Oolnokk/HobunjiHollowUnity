@@ -255,7 +255,7 @@
   }
   function load(path) {
     if(imgCache.has(path))return imgCache.get(path);
-    const p=new Promise((res,rej)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>res(i);i.onerror=()=>rej(new Error(`Failed fish sprite ${path}`));i.src=path});
+    const p=new Promise((res,rej)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>res(i.decode?i.decode().then(()=>i,()=>i):i);/* Decoded off the main thread before the canvas job draws it. */i.onerror=()=>rej(new Error(`Failed fish sprite ${path}`));i.src=path});
     imgCache.set(path,p);p.catch(()=>{if(imgCache.get(path)===p)imgCache.delete(path);});return p;
   }
   const canvasJob = fn => window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(fn) : fn();
