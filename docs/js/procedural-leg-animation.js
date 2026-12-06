@@ -1074,6 +1074,7 @@
       motionMode: 'idle', // Reported by the existing mobile leg diagnostics.
       kickStart: null, // Entry pose captured once per kick; the combat clock owns each subsequent sample.
       kickBodyRotation: null, // Shared portrait-local pitch/yaw/roll sample; consumed by the render-only body composers.
+      kickHipsRotated: false, // Active only while the kick owns the anatomical hip anchors.
       lungeActive: false, // Retains planted foot anchors until the lunge finishes.
       lungeFeet: null, // Allocated once below, reused by grounded lunge footwork.
       phase: 0,
@@ -1195,7 +1196,8 @@
     // scan below can correct idleLeftX/idleRightX after this leg's hip was
     // already built from the rough fixed-fraction guess).
     function syncHipX(side) {
-      legChains[side].hip.position.x = side === 'left' ? state.idleLeftX : state.idleRightX;
+      if (state.kickHipsRotated) setKickHipAnchors(state.kickBodyRotation);
+      else legChains[side].hip.position.x = side === 'left' ? state.idleLeftX : state.idleRightX;
     }
 
     function standingLegLength() {
@@ -1212,8 +1214,9 @@
       legLengthMultiplier = next;
       const contact = (state.leftContactY + state.rightContactY) * .5; // Feet remain planted: leg growth moves the hip, not the shoe geometry.
       posteriorY = contact + (restPosteriorY - contact) * legLengthMultiplier;
+      if (state.kickHipsRotated) setKickHipAnchors(state.kickBodyRotation);
       for (const side of ['left', 'right']) {
-        legChains[side].hip.position.y = posteriorY;
+        if (!state.kickHipsRotated) legChains[side].hip.position.y = posteriorY;
         if (state[side]) applyLegChain(side); // Contact changes still re-solve the real joints once.
       }
       state.anatomyRevision++; // Pants cuff bindings refresh only when hip proportion or sole contact actually changes.
@@ -1315,6 +1318,31 @@
       }
     }
 
+    let kickHipFrame = null; // Lazy scratch; ordinary gait never pays for kick pelvis math.
+    function setKickHipAnchors(rotation) {
+      if (!rotation && !state.kickHipsRotated) return;
+      const centerY = posteriorY - state.stanceDrop; // Exactly the posterior pivot used by the portrait compositors.
+      if (rotation) {
+        const q = kickHipFrame ||= { rotation: new THREE.Quaternion(), inverse: new THREE.Quaternion(), euler: new THREE.Euler(0,0,0,'YXZ'), offset: new THREE.Vector3() };
+        q.rotation.setFromEuler(q.euler.set(rotation.pitch, rotation.yaw, rotation.roll,'YXZ'));
+        for (const side of ['left','right']) {
+          const hip = legChains[side].hip;
+          q.offset.set(side === 'left' ? state.idleLeftX : state.idleRightX,0,0).applyQuaternion(q.rotation);
+          hip.position.set(q.offset.x, centerY + q.offset.y, q.offset.z);
+          hip.quaternion.copy(q.rotation); // Both the hip socket and its axes follow the portrait.
+        }
+        state.kickHipsRotated = true;
+      } else {
+        for (const side of ['left','right']) {
+          const hip = legChains[side].hip;
+          hip.position.set(side === 'left' ? state.idleLeftX : state.idleRightX,centerY,0);
+          hip.quaternion.setFromAxisAngle(footAxisX,0);
+        }
+        state.kickHipsRotated = false;
+        syncHipYaw(); // Restore normal stance ownership, never leave a kick roll on a walking hip.
+      }
+    }
+
     const kickShinNeutral = new THREE.Quaternion(); // The modeled neutral foot attachment relative to its calf.
     function kickShinFollow(side, target = state[`${side}Target`]) {
       if (state.motionMode !== 'kick' || state.kickStart?.side !== side || !target) return 0;
@@ -1344,7 +1372,10 @@
         hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z, foldForward: kickPole,
         foldMaxLength: state.motionMode === 'kick' ? Math.max(0.001, posteriorY - contactY) : state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
       });
-      chain.thigh.quaternion.copy(solved.thighQuaternion);
+      // IK solves in the stationary leg-root frame. Convert only the thigh
+      // into the rotated hip's local frame; the calf is already thigh-local.
+      if (state.kickHipsRotated) chain.thigh.quaternion.copy(kickHipFrame.inverse.copy(chain.hip.quaternion).invert().multiply(solved.thighQuaternion));
+      else chain.thigh.quaternion.copy(solved.thighQuaternion);
       chain.calf.position.set(0, -solved.thighLength, 0);
       chain.calf.quaternion.copy(solved.calfLocalQuaternion);
       chain.calf.userData.hobunjiCalfLength = solved.calfLength; // Lets the Pants rig place the ankle: calf origin + calf-down * calfLength.
@@ -1803,6 +1834,7 @@
     function applyWorldFootTargets(targets,footWorldQuaternion=null,allowExtendedReach=false,allowDeepFold=false) {
       if(state.disposed || !window.LegBones)return false;
       prepareLegSolve(); // External foot contact also has to begin from the clean, undecorated IK pose.
+      setKickHipAnchors(null); // Paired contacts cannot inherit a rotated kick socket.
       root.updateWorldMatrix(true,false);
       pairedBend ||= new THREE.Euler(); // Lazily initialized only for an explicitly owned paired pose.
       for(const side of ['left','right']) {
@@ -1967,6 +1999,7 @@
       body.pitch = sampleKickAngle(kick, authoredRotation, 'pitch', chamberWeight, strikeWeight);
       body.yaw = sampleKickAngle(kick, authoredRotation, 'yaw', chamberWeight, strikeWeight);
       body.roll = sampleKickAngle(kick, authoredRotation, 'roll', chamberWeight, strikeWeight);
+      setKickHipAnchors(body); // Move sockets first, then solve both legs to their independent ankle targets.
       const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
       const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
       for (let i = 0; i < 2; i++) {
@@ -1981,7 +2014,6 @@
         const chamberReach = Math.min(reach, sideKick ? 0.06 : 0.14);
         const windupTarget = striking && validKickFootTarget(kick.footTargets?.windup) ? kick.footTargets.windup : null;
         const strikeTarget = striking && validKickFootTarget(kick.footTargets?.strike) ? kick.footTargets.strike : null;
-        const custom = windupTarget || strikeTarget; // Missing endpoints retain their original procedural motion.
         const wx = windupTarget ? Math.max(-1, Math.min(1, windupTarget.x)) : 0;
         const sx = strikeTarget ? Math.max(-1, Math.min(1, strikeTarget.x)) : 0;
         const wy = windupTarget ? Math.max(0, Math.min(2, windupTarget.y)) : chamberLift;
@@ -1998,13 +2030,8 @@
         state[`${side}Roll`] = initial.roll * (1 - entry); // Only the previous gait roll fades out during entry.
         // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
         // Preserve a running entry stride until the windup has finished.
-        if (custom && (neutral || p >= wf || entry > .999)) {
-          constrainKickFoot(target, side, length, contactY);
-        } else if (p >= wf && striking) {
-          const hip = legChains[side].hip.position;
-          const dx = target.x - hip.x, dy = target.y - hip.y;
-          const available = Math.sqrt(Math.max(0, length * length - dx * dx - dy * dy));
-          target.z = hip.z + Math.max(-available, Math.min(available, target.z - hip.z));
+        if (striking && (neutral || p >= wf || entry > .999)) {
+          constrainKickFoot(target, side, length, contactY); // Full 3D reach now measured from the rotated hip, for default and custom kicks.
         }
         applyLegChain(side);
       }
@@ -2020,6 +2047,7 @@
       if (!kick) { state.kickStart = null; state.kickBodyRotation = null; }
       else state.lungeActive = false; // An explicit strike sample replaces the lunge's foot ownership.
       if (!externalFootTargets) prepareLegSolve(); // Normal gait/seat/hover recovers the prior clean solved frame before damping.
+      setKickHipAnchors(null); // Reset the previous sample before scale/stance/contact owners run, including interruptions.
       syncFootBodyScale(!externalFootTargets && !state.lungeActive && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne);
       if (externalFootTargets) {
         if (applyWorldFootTargets(externalFootTargets, null, externalFootExtendedReach, externalFootDeepFold)) {
@@ -2204,6 +2232,7 @@
         footOrientation: {
           kickShinFollow: { left: kickShinFollow('left'), right: kickShinFollow('right') }, // 0 = floor-level, 1 = calf-local neutral.
           rootYawDeg: root.rotation.y * 180 / Math.PI,
+          kickHipAnchors: state.kickHipsRotated ? { left: { ...legChains.left.hip.position }, right: { ...legChains.right.hip.position } } : null, // Mobile-readable moving pelvis socket positions.
           leftHipYawDeg: legChains.left.hip.rotation.y * 180 / Math.PI,
           rightHipYawDeg: legChains.right.hip.rotation.y * 180 / Math.PI,
           leftLocalQuaternion: state.left && [state.left.quaternion.x, state.left.quaternion.y, state.left.quaternion.z, state.left.quaternion.w],
@@ -2323,7 +2352,8 @@
       getRestStance: () => {
         const stance = {};
         for (const side of ['left', 'right']) {
-          const hip = legChains[side].hip.position;
+          // Never bind pants against a moving kick socket, even if its GLB finishes loading mid-strike.
+          const hip = state.kickHipsRotated ? { x: side === 'left' ? state.idleLeftX : state.idleRightX, y: posteriorY - state.stanceDrop, z: 0 } : legChains[side].hip.position;
           stance[side] = { hip: { x: hip.x, y: hip.y, z: hip.z }, ankle: { x: side === 'left' ? state.idleLeftX : state.idleRightX, y: (side === 'left' ? state.leftContactY : state.rightContactY) - state.stanceDrop, z: 0 } }; // Minus the sink: the group is raised by it, so in the body's frame the standing ankle (and the pants' rest bind) never moves.
         }
         return stance;

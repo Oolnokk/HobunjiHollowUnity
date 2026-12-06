@@ -12,6 +12,10 @@ class Vector3 {
   lengthSq() { return this.dot(this); }
   normalize() { const n = Math.sqrt(this.lengthSq()) || 1; return this.set(this.x / n, this.y / n, this.z / n); }
   lerp(v, t) { return this.set(this.x + (v.x - this.x) * t, this.y + (v.y - this.y) * t, this.z + (v.z - this.z) * t); }
+  applyQuaternion(q) {
+    const p = new Quaternion(this.x,this.y,this.z,0), result = new Quaternion(q.x,q.y,q.z,q.w).multiply(p).multiply(new Quaternion(q.x,q.y,q.z,q.w).invert());
+    return this.set(result.x,result.y,result.z);
+  }
 }
 class Quaternion {
   constructor(x = 0, y = 0, z = 0, w = 1) { Object.assign(this, { x, y, z, w }); }
@@ -19,6 +23,13 @@ class Quaternion {
   setFromAxisAngle(axis, angle) { // Real foot-roll ownership uses this instead of retaining a stale yaw.
     const halfSin = Math.sin(angle * .5); // Sets the intended roll quaternion for subsequent gait assertions.
     return this.copy({ x: axis.x * halfSin, y: axis.y * halfSin, z: axis.z * halfSin, w: Math.cos(angle * .5) });
+  }
+  setFromEuler(e) {
+    // Independent composition of the same YXZ order used by the actual portrait.
+    const y = new Quaternion().setFromAxisAngle({x:0,y:1,z:0},e.y);
+    const x = new Quaternion().setFromAxisAngle({x:1,y:0,z:0},e.x);
+    const z = new Quaternion().setFromAxisAngle({x:0,y:0,z:1},e.z);
+    return this.copy(y.multiply(x).multiply(z));
   }
   multiply(q) {
     const a = new Quaternion(this.x, this.y, this.z, this.w); // Snapshot the left factor before overwriting this scratch quaternion.
@@ -54,7 +65,7 @@ class Group {
   }
   traverse(fn) { fn(this); this.children.forEach(child => child.traverse(fn)); }
 }
-const THREE = { Group, Vector3, Quaternion,
+const THREE = { Group, Vector3, Quaternion, Euler: class { constructor(x,y,z,order){this.set(x,y,z,order);} set(x,y,z,order){Object.assign(this,{x,y,z,order});return this;} },
   Matrix4: class { copy() { return this; } invert() { return this; } },
   Box3: class { makeEmpty() { return this; } isEmpty() { return true; } },
 }; // Geometry-free transforms keep this regression test independent of WebGL and network dependencies.
@@ -459,6 +470,18 @@ for (let i = 0; i < 2; i++) {
   near(strike.kick.bodyRotationDeg.pitch, -10);
   near(strike.kick.bodyRotationDeg.yaw, i === 0 ? 90 : -90);
   near(strike.kick.bodyRotationDeg.roll, i === 0 ? -38 : 38);
+  const hipFrame = new Quaternion().setFromEuler({x:-10*Math.PI/180,y:strike.kick.bodyRotationDeg.yaw*Math.PI/180,z:strike.kick.bodyRotationDeg.roll*Math.PI/180});
+  const rest = sideRigs[i].legs.getRestStance();
+  for (const side of sides) {
+    const expected = new Vector3(rest[side].hip.x,0,0).applyQuaternion(hipFrame);
+    const hip = strike.footOrientation.kickHipAnchors[side];
+    near(hip.x,expected.x); near(hip.y,rest[side].hip.y+expected.y); near(hip.z,expected.z);
+    const joint = sideRigs[i].legs.group.children.find(n=>n.name===side+'_hip');
+    const thigh = joint.children.find(n=>n.name===side+'_thigh');
+    // Fixture solver outputs identity in root space. The local thigh must counter the hip orientation.
+    const q = new Quaternion().copy(joint.quaternion).multiply(thigh.quaternion);
+    near(q.x,0); near(q.y,0); near(q.z,0); near(q.w,1);
+  }
   const rechamber = sideSample(i, .65 + (1 - .65) * .55);
   near(rechamber[sides[i]].targetY, chamber[sides[i]].targetY);
   near(rechamber[sides[i]].targetZ, chamber[sides[i]].targetZ);
@@ -467,6 +490,12 @@ for (let i = 0; i < 2; i++) {
   assert(Math.abs(recovering.kick.bodyRotationDeg.roll) < 38);
   assert.equal(sideSample(i, 1).kick.bodyRotationDeg, null);
   assert.equal(sideRigs[i].legs.getKickBodyRotation(), null);
+  for(const side of sides) {
+    const hip=sideRigs[i].legs.group.children.find(n=>n.name===side+'_hip');
+    const rest=sideRigs[i].legs.getRestStance()[side].hip;
+    near(hip.position.x,rest.x); near(hip.position.z,0); near(hip.quaternion.w,1);
+    near(hip.quaternion.x,0); near(hip.quaternion.y,0); near(hip.quaternion.z,0);
+  }
 }
 const explicit = { windup: { pitch: 15, yaw: 20, roll: -5 }, strike: { pitch: 25, yaw: -30, roll: 70 } };
 const authored = sideSample(0, .48, { bodyRotationDeg: explicit });
@@ -550,7 +579,9 @@ const roundTripAnkle=scrubActor.legs.worldToKickFootTarget('right',ankleWorld);
 for(const axis of ['x','y','z']) near(roundTripAnkle[axis],customProfile.footTargets.windup[axis]);
 const far=scrubActor.legs.worldToKickFootTarget('right',new Vector3(1e3,1e3,-1e3));
 assert(far && Object.values(far).every(Number.isFinite));
-assert(Math.hypot(far.x,far.y-1,far.z)<=1.00001,'drag cannot overextend the leg');
+const rotatedHip = seekBack.footOrientation.kickHipAnchors.right;
+const farAnkle = {x:customNeutral.right.targetX+far.x*len,y:customNeutral.right.targetY+far.y*len,z:far.z*len};
+assert(Math.hypot(farAnkle.x-rotatedHip.x,farAnkle.y-rotatedHip.y,farAnkle.z-rotatedHip.z)<=len+1e-8,'drag cannot overextend the leg from its moving hip');
 assert.equal(scrubActor.legs.worldToKickFootTarget('left',ankleWorld),null);
 scrubActor.legs.dispose();
 
