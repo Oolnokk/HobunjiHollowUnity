@@ -7231,6 +7231,7 @@
           directionX: c._banditLungeDirX, directionZ: c._banditLungeDirY,
           kick: c._banditSwingPose?.kick ? window.BanditCombat?.getKickSample?.(c) : null, // Only opted-in attacks sample kick footwork.
         });
+        if (rigInView && c._banditSwingPose?.kick) window.BanditCombat?.trackKickPortrait?.(c); // Only active kick candidates enter the render registry.
         window.ImpactRagdollPlayback?.updateCreature?.(c, dt);
         if (c.avatarRef.swarm) c.avatarRef.update(Math.hypot(c.vx || 0, c.vy || 0), performance.now(), dt, c.def.moveSpeed, c._attachVisualSpread || 1); // Honeyfuzzle swarm (js/honeyfuzzle-swarm.js): runs even while a named attack (Swarm) owns the creature.
 
