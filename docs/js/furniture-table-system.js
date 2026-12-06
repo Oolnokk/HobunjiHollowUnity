@@ -6,7 +6,8 @@
   const areas = new Map(); // Area -> placed furniture, indexed once at placement/rebuild time.
   const services = new Map(); // Provider id -> content-owned meal/shop/display actions.
   const collisionAreas = new Map(); // Per-area reusable spatial buckets for the many NPC pathfinding probes in a frame.
-  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
+  const playerMargins = new Map(); // Area-wide maximum broad-phase extension; only player queries use it.
+  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerNear:0, playerPreparations:0, playerPartTests:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
   const COLLISION_CELL = 4; // Tile width of broad-phase buckets; exact oriented tests still decide collisions.
   let deps = null; // Existing game seating and actor adapters, injected by game.js.
   const point = { x: 0, y: 0, z: 0 }; // Non-Three fallback used by data-only editor/tests.
@@ -22,7 +23,7 @@
       window.RopeFurniture?.unregister?.(scope,entry.id); // Unregister burden hooks and rope art when their furniture disappears.
     }
     placementEntries?.clear(); // Reject unresolved AuthoredFurniture.load callbacks that captured this Map.
-    areas.delete(scope); collisionAreas.delete(scope); focusStamp=null;
+    areas.delete(scope); collisionAreas.delete(scope); playerMargins.delete(scope); focusStamp=null;
   }
   function registerPlacement(area, record, root, def = {}) {
     area = areaId(area);
@@ -39,6 +40,7 @@
     entries.set(id, entry);
     window.TableChairPlacement?.refreshArea?.(area, entries.values(), id); // Only the changed table or chair needs a transform refresh.
     collisionAreas.delete(area); // Same-frame placement/replacement must invalidate the broad phase too.
+    refreshPlayerEnvelope(entry); // Placement-time broad bounds only; no player shape tests here.
     focusStamp = null; // Placement changes invalidate any cached interaction target.
     window.NpcFurnitureWardrobes?.primeArea?.(area); // Authored map storage receives its real furniture-to-NPC binding asynchronously.
     surfaceProbe.valid=false; // New/replaced furniture must be visible to camera proximity immediately.
@@ -57,6 +59,7 @@
       }
       const bounds = new window.THREE.Box3().setFromObject(root); // One asset-readiness measurement, never scene traversal during interaction queries.
       if (!bounds.isEmpty()) entry.height=(bounds.max.y-bounds.min.y)/Math.max(.001,Math.abs(root.scale?.y||1));
+      refreshPlayerEnvelope(entry); // Async authored replacement/scale must update the player's conservative envelope.
       if(record.walkableElevation)window.HobunjiWalkableElevation?.registerObject?.(root,{id:`placed-furniture:${area}:${id}`,kind:'placed-furniture',area,sourceId:id,sourceKey:record.key}); // Reuses the inn-stage/porch support registry for both player and NPC elevation.
     });
     if (Array.isArray(record.surfaceItems) && root?.userData) {
@@ -530,6 +533,83 @@
     }
     return false;
   }
+  function refreshPlayerEnvelope(entry) {
+    const api=window.PlayerFurnitureCollision; // Optional in isolated NPC/editor fixtures.
+    entry.playerEnvelope=api?.localEnvelope(entry.root)||null;
+    entry.playerShapeStamp=null;
+    entry.playerShapeCache=null;
+    const frame=placementFrame(entry,null);
+    const margin=api?.extraMargin(entry.playerEnvelope,frame,entry.root)||0;
+    entry.playerMargin=margin;
+    if(margin>(playerMargins.get(entry.area)||0))playerMargins.set(entry.area,margin);
+  }
+  function preciseParts(entry,stamp) {
+    const api=window.PlayerFurnitureCollision;
+    if(!api||!entry.playerEnvelope)return null;
+    const source=api.source(entry.root); // Async model swaps must never reuse old part geometry.
+    if(stamp!=null&&entry.playerShapeStamp===stamp&&entry.playerSource===source)return entry.playerShapes;
+    entry.playerShapeStamp=stamp;
+    if(entry.playerSource!==source){entry.playerShapeCache=null;entry.playerSource=source;}
+    entry.playerShapeCache ||= new WeakMap();
+    collisionStats.playerPreparations++;
+    return entry.playerShapes=api.prepare(entry.root,entry.playerShapeCache);
+  }
+  function hasPrecisePlacement(area,id) {
+    const entry=entries(area).get(String(id)); // Interior generated tile may be bypassed only when its exact live owner is present.
+    return !!(entry?.root?.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
+  }
+  function ownsPlacement(area,root) {
+    const id=root?.userData?.furnitureRelationship?.id; // Avoid rescanning old decorative object arrays for registered pieces.
+    return id!=null&&entries(area).get(String(id))?.root===root;
+  }
+  function refreshPlayerGeometry(root) {
+    const relation=root?.userData?.furnitureRelationship;
+    const entry=relation&&entries(relation.area).get(String(relation.id));
+    if(entry?.root===root)refreshPlayerEnvelope(entry);
+  }
+  function coarseOverlap(f,x,z,half) {
+    const dx=x-f.x,dz=z-f.z,c=Math.abs(f.cos),s=Math.abs(f.sin),margin=half*(c+s);
+    return Math.abs(dx*f.cos-dz*f.sin)<f.w+margin&&Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
+      &&Math.abs(dx)<f.w*c+f.d*s+half&&Math.abs(dz)<f.w*s+f.d*c+half;
+  }
+  function entryBlocksPlayer(entry,x,z,half,feetY,stamp) {
+    if(!entry.root?.parent)return false;
+    collisionStats.candidates++;
+    const frame=placementFrame(entry,stamp);
+    if(!coarseOverlap(frame,x,z,half+(entry.playerMargin||0)))return false; // Exact geometry is never prepared for distant candidates.
+    collisionStats.playerNear++;
+    const shapes=preciseParts(entry,stamp);
+    if(!shapes)return coarseOverlap(frame,x,z,half); // Legacy fallback is intentionally conservative.
+    collisionStats.playerPartTests+=shapes.length;
+    return window.PlayerFurnitureCollision.blocks(shapes,x,z,half,Number.isFinite(feetY)?feetY:frame.y);
+  }
+  function blocksPlayerBox(area,x,z,half=0,feetY=null) {
+    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(half)||half<0)return false;
+    collisionStats.playerQueries++;
+    area=areaId(area);
+    if(!areas.has(area))return false;
+    const stamp=deps?.frameId?.();
+    if(stamp==null){
+      for(const entry of entries(area).values())if(entry.root?.parent&&solid(entry)&&entryBlocksPlayer(entry,x,z,half,feetY,stamp))return true;
+      return false;
+    }
+    // Reuse the same spatial buckets NPCs already build. Expand only the player lookup for authored overhangs.
+    const index=collisionIndex(area,stamp),reach=half+(playerMargins.get(area)||0),visit=collisionStats.playerQueries;
+    for(let c=Math.floor((x-reach)/COLLISION_CELL);c<=Math.floor((x+reach)/COLLISION_CELL);c++){
+      const column=index.columns.get(c);
+      if(!column)continue;
+      for(let r=Math.floor((z-reach)/COLLISION_CELL);r<=Math.floor((z+reach)/COLLISION_CELL);r++){
+        const bucket=column.get(r);
+        if(!bucket)continue;
+        for(const entry of bucket){
+          if(entry.playerVisit===visit)continue;
+          entry.playerVisit=visit;
+          if(entryBlocksPlayer(entry,x,z,half,feetY,stamp))return true;
+        }
+      }
+    }
+    return false;
+  }
   function grassFootprintKeys(area) {
     const keys = new Set(); // Computed only on placement/rebuild; grass filtering restores from its existing immutable source matrices.
     for (const entry of entries(area).values()) {
@@ -738,5 +818,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, hasPrecisePlacement, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
 })();
