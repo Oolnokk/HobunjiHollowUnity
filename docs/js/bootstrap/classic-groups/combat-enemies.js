@@ -10,7 +10,7 @@
     "js/combat/npc-duel-staging.js?v=20261122h2eade76",
     "js/combat/npc-combat-profiles.js?v=20261130namedRoster4",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
-    "js/combat/combat-bandit.js?v=20261206kickPose1",
+    "js/combat/combat-bandit.js?v=20261206kickPose2",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",
     "js/combat/bandit-rank-wardrobe.js?v=20261031rankwardrobe1",
     "js/combat/combat-ghoul-wyrm-witches.js?v=20261027hcd7121b",
