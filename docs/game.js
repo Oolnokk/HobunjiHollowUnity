@@ -20657,7 +20657,7 @@
       // of solid terrain / map edges), shared by the player and by creature
       // attacks that need to know when a forced movement (e.g. a pounce leap)
       // has run into something.
-      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body') {
+      function canOccupyAt(wx, wy, radius, worldY = null, channel = 'body', playerFeetY = null) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         const minCol = window.GridTileAccessors.getActiveMinCol?.() ?? 0; // The farm can grow west of its original origin.
         if (wx - radius < minCol * TILE || wy - radius < 0 || wx + radius >= aC * TILE || wy + radius >= aR * TILE) return false;
@@ -20666,7 +20666,7 @@
         // than the mover cannot slip between two corner samples. worldY is
         // only passed by projectile sweeps, so shots can clear low props.
         if (channel === 'player' && window.WorldCollision?.playerBlocksBox) {
-          if (window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,radius/TILE,player.physicalFeetY)) return false;
+          if (window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,radius/TILE,Number.isFinite(playerFeetY)?playerFeetY:player.physicalFeetY,worldY)) return false;
         } else if (window.WorldCollision) {
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY, channel)) return false;
         } else {
@@ -20691,13 +20691,19 @@
         for (const [dx, dy] of [[-radius, -radius], [radius, -radius], [-radius, radius], [radius, radius]]) {
           const x = (wx + dx) / TILE, z = (wy + dy) / TILE;
           if (grid[Math.floor(z)]?.[Math.floor(x)]?._banditTentCollisionId) return false;
-          if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
+          if(window.WorldCollision?.playerBlocksBox){
+            if(window.AreaFootprintBlockers?.blocksBox?.(currentArea,x,z,0,feetY+.05)||furnitureOnlyBlocksMovementAt(currentArea,x,z,feetY+.05,true,true))return false;
+          }else if (furnitureBlocksMovementAt(currentArea, x, z, feetY + 0.05)) return false;
         }
         const footprintY = feetY + radius / TILE + 0.055; // Full-body footprint probes start above the support surface, so upper ruin floors never block their own walker.
         // A narrow blocker can touch the middle of the player footprint while
         // missing all four sampled corners. Test the FULL box at real feet Y.
         // canOccupyAt checks tile cover separately with a projectile underside
         // offset and must not be the sole authority for narrow 3D furniture.
+        if(window.WorldCollision?.playerBlocksBox){
+          if(window.WorldCollision.declaredBodyBlocks(currentArea,wx/TILE,wy/TILE,radius/TILE,feetY,1.25))return false;
+          return canOccupyAt(wx,wy,radius,footprintY,'player',feetY); // Exact body and native terrain checks use the same physical height.
+        }
         if (window.WorldCollision) {
           if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,radius / TILE,feetY,1.25)
             || window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, footprintY)) return false;
@@ -22542,8 +22548,7 @@
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
-        const playerFurnitureTile = channel==='player' && tile.playerFurnitureTileOwners?.length
-          && tile.playerFurnitureTileOwners.every(id=>id!=null&&window.FurnitureTableSystem?.hasPrecisePlacement?.(currentArea,id)); // Never bypass manual walls, jail bars or missing geometry.
+        const playerFurnitureTile = channel==='player' && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls, jail bars or missing geometry.
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
@@ -34276,6 +34281,7 @@
         canPlayerOccupy, // Normal grounded movement authority.
         canPlayerOccupyAtHeight, // Jump uses native world collision at the physical foot height.
         furnitureBlocksMovementAt, // Allows only finite-height cover to be jumped; otherwise retains normal furniture collision.
+        playerFurnitureOnlyBlocksMovementAt: (area,x,z,worldY)=>furnitureOnlyBlocksMovementAt(area,x,z,worldY,true,true), // Raised balcony exemption retains legacy non-registry furniture without reintroducing coarse registered furniture.
       });
 
       // Climbable wall surfaces (js/climb-surfaces.js): attach on a forward dodge via
