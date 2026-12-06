@@ -14,7 +14,7 @@ const boardBeam=arena.parts.find(p=>p.id==='duel-schedule-beam');
 const paper=arena.parts.find(p=>p.id==='duel-schedule-paper');
 assert.equal(boardBeam.kind,'beam');
 assert.equal(boardBeam.transform.x,corner.transform.x);assert.equal(boardBeam.transform.z,corner.transform.z);
-assert.equal(boardBeam.transform.y-boardBeam.transform.sy/2,corner.transform.y+corner.transform.sy/2);
+assert(Math.abs((boardBeam.transform.y-boardBeam.transform.sy/2)-(corner.transform.y+corner.transform.sy/2))<1e-9,'beam sits exactly on the corner post');
 assert.equal(paper.kind,'banner');assert.equal(paper.materialTexture,'canvas.png');assert(paper.visiblePaperPlane);
 assert.equal(paper.transform.x,corner.transform.x);
 assert(!boardBeam.railingCollision&&!paper.railingCollision&&!boardBeam.walkableElevation&&!paper.walkableElevation);
