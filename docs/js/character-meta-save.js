@@ -55,15 +55,28 @@
     return true;
   }
 
+  // Each flush rewrites the whole save blob (tens of ms on a large save) and
+  // combat XP schedules one every hit. Wait for a quiet spell after the last
+  // change (capped, so steady XP still saves); folder/cloud snapshots already
+  // include pending fields (capturePending), and hide/close flushes at once.
+  const QUIET_MS = 8000, MAX_WAIT_MS = 30000;
+  let quietTimer = null, firstPendingAt = 0;
   function schedule(patch) {
     const characterId = window.__hobunjiPlayerProfile?.characterId;
     if (!characterId) return;
     pending.set(characterId, Object.assign(pending.get(characterId) || {}, patch));
-    if (queued) return;
-    queued = true;
-    const commit = () => { queued = false; flush(); };
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(commit, { timeout: 1500 });
-    else setTimeout(commit, 100);
+    const now = Date.now();
+    const wasIdle = !queued;
+    if (!queued) { queued = true; firstPendingAt = now; }
+    const toIdle = () => {
+      quietTimer = null;
+      const commit = () => { queued = false; flush(); };
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(commit, { timeout: 1000 });
+      else commit();
+    };
+    if (typeof window.setTimeout !== 'function') { if (wasIdle) toIdle(); return; } // Timer-less hosts keep one idle write per batch.
+    if (quietTimer !== null) window.clearTimeout(quietTimer);
+    quietTimer = window.setTimeout(toIdle, Math.max(0, Math.min(QUIET_MS, firstPendingAt + MAX_WAIT_MS - now)));
   }
 
   window.addEventListener?.('pagehide', flush);
