@@ -206,7 +206,7 @@ From my estimation we'd need:`,
     previous.setAttribute('aria-label','Previous upcoming bout (LB)'); next.setAttribute('aria-label','Next upcoming bout (RB)');
     previous.appendChild(node('span',' [LB]','proposal-hint')); next.appendChild(node('span',' [RB]','proposal-hint'));
     toolbar.append(previous,node('span','Hachutukara · Friendly duels','proposal-position'),next);
-    const back=button('Close',close); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
+    const back=button('Close',close); back.appendChild(node('span',' [B]','proposal-hint')); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
     const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
     page=node('article','','proposal-paper');
     const background=node('canvas'); background.setAttribute('aria-hidden','true'); page.appendChild(background);
@@ -230,7 +230,9 @@ From my estimation we'd need:`,
     if(deps.isDevMode?.()) {
       const debug=node('details'); debug.append(node('summary','Duel schedule diagnostics'),node('pre',JSON.stringify({change:'Arena signup board',data,background:textureState},null,2))); page.appendChild(debug);
     }
-    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground(); scroll.scrollTop=scrollTop; (control.disabled?back:control).focus?.();
+    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground();
+    (control.disabled?back:control).focus?.({preventScroll:true}); // Do not jump to the bottom signup button while reading the programme.
+    scroll.scrollTop=scrollTop;
   }
   function changeSignup() {
     const api=global.FestivalDuels, data=api?.boardData?.();
@@ -246,7 +248,7 @@ From my estimation we'd need:`,
     root.classList.toggle('proposal-controller',!!global.ControllerInput?.frame?.()?.pad);
     ignoreOpeningConfirm=true;
     deps.setInteractionBlocked(true);
-    try { render(); root.querySelector('[data-ctrl-cancel]')?.focus?.(); return true; }
+    try { render(); return true; }
     catch(error) { global.__farmLog?.('[duel schedule] '+String(error),'warn'); close(); return false; }
   }
   function flip(delta) {
