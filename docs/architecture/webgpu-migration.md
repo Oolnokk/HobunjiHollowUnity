@@ -166,6 +166,16 @@ calls those steps, so the GLSL patch is unchanged there.
 - **Converted materials with equal cache keys share one node graph.** A port
   must read per-material values per draw (`fromDrawn`, `textureFromDrawn`,
   `lookup`), never from a closure.
+- **The texture a graph is built against decides how it is read.** three
+  compiles a Nearest/Nearest (or float) texture to a sampler-less `textureLoad`
+  with its wrap mode baked into the WGSL; any other texture gets a real sampler
+  whose filter and wrap come from the texture bound at draw time. A texture
+  swapped in per draw (`textureFromDrawn`) must therefore be built against a
+  Linear placeholder, or every map it reads is clamped and nearest-sampled (that
+  hid the 6x5-tiled rain sheets).
+- First-use work (new render objects, node/WGSL builds, pipelines) is counted by
+  `js/renderer-build-counters.js` (`RendererBuildCounters.snapshot()` /
+  `since(t)`) and reported per slow frame by Pixel Probe's performance window.
 - Code that copies `onBeforeCompile` to a new material (ghost, scorch, lit
   variants) calls `HobunjiNodePorts.copy(source, target)` too.
 - A ported material is marked `hobunjiNodePort`. The bundle logs the rest as

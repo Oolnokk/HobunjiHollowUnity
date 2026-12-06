@@ -59,7 +59,14 @@
   function textureFromDrawn(read) {
     const THREE = window.THREE;
     if (!placeholderTexture) {
+      // The graph is built against this placeholder, and three decides there how the texture is read: a
+      // Nearest/Nearest texture counts as unfilterable and compiles to a sampler-less textureLoad with its
+      // wrap mode baked in. DataTexture defaults (Nearest, clamp) therefore froze every drawn map to
+      // clamped nearest-pixel reads, which hid tiled maps such as the 6x5 rain sheets. Linear filtering
+      // keeps a real sampler, whose filter and wrap come from the texture bound at draw time.
       placeholderTexture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+      placeholderTexture.minFilter = placeholderTexture.magFilter = THREE.LinearFilter;
+      placeholderTexture.wrapS = placeholderTexture.wrapT = THREE.RepeatWrapping;
       placeholderTexture.needsUpdate = true;
     }
     return THREE.TSL.texture(placeholderTexture).onObjectUpdate(frame => read(frame) || placeholderTexture);

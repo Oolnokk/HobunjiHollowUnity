@@ -74,6 +74,7 @@
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     installDrawHookOnlySkip(renderer);
     const ready = renderer.init().then(() => {
+      window.RendererBuildCounters?.install?.(renderer); // First-use shader/pipeline build counters for Pixel Probe.
       console.info(`[HobunjiRenderer] WebGPURenderer ready (${renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend)`);
       return renderer;
     }, error => {
