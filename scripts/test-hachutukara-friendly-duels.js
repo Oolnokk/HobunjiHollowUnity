@@ -7,6 +7,7 @@ const walkers=ids.map(id=>({rec:{id,name:id},area:'town',root:{parent:{},positio
 const player={x:34.5*32,y:45.5*32,health:100,maxHealth:100};
 let now=0,area='town',active=true,restores=0,loan=false,blocked=false,paused=false,canStartPlayer=true,hour=15,date=1,seedCreations=0;
 const toasts=[];
+let signupSaves=0; // Observe the real persistence callback only on reservation transitions.
 let onHour; // Drive the same midnight boundary callback the live calendar calls.
 const spawned=new Set();
 const win={
@@ -17,7 +18,7 @@ const context={window:win,Math,performance:{now:()=>now}};
 win.VegetationCropRendering={mbRng(seed){seedCreations++;return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);}};
 vm.runInNewContext(fs.readFileSync('docs/js/festival-duels.js','utf8'),context);
 const api=win.FestivalDuels;
-const cfg={tile:32,now:()=>now,hour:()=>hour,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
+const cfg={tile:32,now:()=>now,hour:()=>hour,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>signupSaves++,toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
 function follow(){for(const w of walkers){const t=api.targetFor(w.rec);if(t){w.area=t.area;w.root.position.x=t.c+.5;w.root.position.z=t.r+.5;}}}
 async function flush(){for(let i=0;i<6;i++)await Promise.resolve();}
 (async()=>{
@@ -88,5 +89,44 @@ api.update();assert.equal(api.diagnostics().phase,'idle','unavailable veteran do
 hour=21.25;now+=5000;api.update();
 assert.equal(api.diagnostics().phase,'approach','unavailable veteran does not stall the next scheduled matchup');
 assert(!api.diagnostics().exhibition);
-console.log('Seeded Hachutukara program, travel, busy arena, invitations, opponent isolation, defeat and cleanup passed');
+// Physical board, deterministic opponent, observed completion, and a real scheduled player bout.
+const placement=map.decor.find(p=>p.key==='festivalDuelArena');
+function atBoard(){player.x=(placement.col+3-2.9)*32;player.y=(placement.row+2.5+2.4)*32;}
+function atWest(){const t=api.diagnostics().starts.west;player.x=(t.c+.5)*32;player.y=(t.r+.5)*32;}
+function resetDay(){api.clear();date++;now=0;hour=15.25;area='town';active=true;walkers[6].rec.dead=false;atBoard();}
+resetDay();
+assert(api.nearBoard());assert(api.boardData().canSign);
+assert.equal(api.signUp(-1).ok,false,'invalid predecessor is rejected');
+assert(api.signUp(0).ok);
+const reserved=api.serializeSignup();
+assert.equal(reserved.after,0);assert.equal(reserved.dueMinute,16*60);
+assert(!api.diagnostics().schedule[0].fighters.includes(reserved.opponent));
+assert(api.diagnostics().roster.includes(reserved.opponent));
+assert(!api.signUp(0).ok,'duplicate signup rejected');
+api.update();follow();api.update();await flush();
+assert.equal(api.diagnostics().phase,'fighting');[a,b]=spawned;
+for(let i=0;i<3;i++)api.recordHit(a,b,5,{});
+api.update();assert(api.serializeSignup().ready,'observed bout finish advances before 16:00');
+now+=5000;api.update();assert(api.diagnostics().playerBout);assert.equal(api.diagnostics().fighters[0],reserved.opponent);
+follow();atWest();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');
+[a]=spawned;for(let i=0;i<3;i++)api.recordHit(player,a,5,{});
+api.update();assert(api.serializeSignup().done);assert(!api.boardData().canSign);assert(!loan);assert.equal(spawned.size,0);
+// Select a later bout, withdraw and reselect, reload, then let the civil clock advance while away.
+resetDay();assert(api.signUp(2).ok);assert(api.cancelSignup().ok);assert(api.signUp(2).ok);
+const savedSignup=JSON.parse(JSON.stringify(api.serializeSignup()));
+api.clear();api.restoreSignup(savedSignup);area='farm';hour=17.49;api.update();
+assert.equal(api.serializeSignup().opponent,savedSignup.opponent);
+assert(!api.serializeSignup().ready,'no early advancement offscreen');
+hour=17.5;api.update();assert(api.serializeSignup().ready,'three 45-minute slot boundaries advance the chosen predecessor');
+assert.equal(api.diagnostics().phase,'idle');assert.equal(spawned.size,0);
+area='town';atBoard();now+=5000;api.update();assert(api.diagnostics().playerBout);
+area='farm';api.update();assert(api.serializeSignup().ready&&!api.serializeSignup().done,'leaving before combat preserves your place');
+date++;hour=0;api.update();assert.equal(api.serializeSignup(),null,'civil day rollover expires stale reservations');
+// Leaving during a preceding fight must not turn a cancelled bout into an observed completion.
+resetDay();assert(api.signUp(0).ok);api.update();follow();api.update();await flush();
+area='farm';api.update();assert(!api.serializeSignup().ready);
+hour=15.99;now+=5000;api.update();assert(!api.serializeSignup().ready);
+hour=16;api.update();assert(api.serializeSignup().ready);
+assert(signupSaves>=7,'persistent transitions use the existing world save callback');
+console.log('Seeded Hachutukara duels and board signup: observed finishes, later selections, 45-minute absence, withdrawal, reload and cleanup passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
