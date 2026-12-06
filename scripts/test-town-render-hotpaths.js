@@ -942,4 +942,18 @@ assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20
 gridDebug = context.window.GridTileAccessors.debugSnapshot();
 assert.equal(gridDebug.buildingFootprintCacheBuilds, 2, 'building transform changes invalidate the cache');
 
+// Building-entrance tiles stay walkable through a cached set that follows a replaced transition list at once.
+let townTransitions = [{ target: 'building', col: 12, row: 20 }];
+context.window.GridTileAccessors.init({
+  getCurrentArea: () => 'town',
+  getWorldTownTransitions: () => townTransitions,
+  getTownBuildingGroups: () => [{ bldg: building, piece }],
+  getTownBuildingDefs: () => [building],
+  _zoneBuildingGroups: new Map(),
+  _zoneLayouts: new Map(),
+});
+assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), false, 'a building entrance tile is walkable');
+townTransitions = [];
+assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), true, 'a replaced transition list is seen at once');
+
 console.log('Town render hot-path checks passed.');
