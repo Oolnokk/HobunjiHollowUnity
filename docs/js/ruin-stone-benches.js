@@ -3,6 +3,20 @@
   'use strict';
   const KEY='ruinStoneBench', MAP='map_i_dev_random_ruin';
   const mounted=new Set(); // Live generation owners for debug snapshots.
+  let deps=null; // Shared DevSpawner injection supplies the live player and normal seated-state authority.
+  const init=root.DevSpawner?.init;
+  if(init)root.DevSpawner.init=function(value){deps=value;return init.call(this,value);};
+  function projectRooms(meta,origin,cs,storyY=0,eligible=null){
+    const rawRooms=meta?.rooms||[]; // Match original room IDs, including the native room system's prefixed IDs.
+    const allowed=eligible&&new Map(eligible.map(r=>[r.id.slice(r.id.indexOf(':')+1),r]));
+    const doorPoint=door=>({axis:door.axis==='x'?'x':'z',x:origin.x+(door.axis==='x'?door.boundary:door.center)*cs,z:origin.z+(door.axis==='x'?door.center:door.boundary)*cs,width:Math.max(cs,(Number(door.widthCells)||1)*cs)});
+    return rawRooms.flatMap(raw=>{
+      const existing=allowed?.get(String(raw.id));if(allowed&&!existing)return [];
+      const doors=(meta.doorways||[]).filter(d=>d.from===raw.id||d.to===raw.id).map(doorPoint);
+      const entrance=meta.entrance;if(entrance&&String(raw.id)===String(meta.dungeonProgression?.entranceRoomId||'room_1'))doors.push(doorPoint(entrance));
+      return [{id:existing?.id||raw.id,x:origin.x+raw.col*cs,z:origin.z+raw.row*cs,w:raw.w*cs,d:raw.h*cs,y:storyY+(Number(meta.floorSurfaceY)||0),supportYAt:existing?.supportYAt,doors}];
+    });
+  }
   function candidates(room){
     if(room.w<4.5||room.d<3.7)return [];
     const left=room.x+1.55,right=room.x+room.w-1.55,north=room.z+.9,south=room.z+room.d-.9;
@@ -16,10 +30,16 @@
       const front=site.z+facing*(dimensions.d/2+1.05);
       const box={minX:site.x-half,maxX:site.x+half,minZ:Math.min(site.z-facing*depth,front),maxZ:Math.max(site.z-facing*depth,front),minY:y,maxY:y+1.25};
       if(spawn&&spawn.x>box.minX-.7&&spawn.x<box.maxX+.7&&spawn.z>box.minZ-.7&&spawn.z<box.maxZ+.7)continue;
-      if(doors.some(door=>Math.abs(door.x-site.x)<(Number(door.width)||1)/2+half+.5&&Math.abs(door.z-site.z)<1.8))continue;
+      if(doors.some(door=>{ // Reserve the full aperture and an inward crossing lane, for either wall orientation.
+        const span=(Number(door.width)||1)/2+.45,reach=1.65;
+        const dx=door.axis==='x'?reach:span,dz=door.axis==='x'?span:reach;
+        return box.minX<door.x+dx&&box.maxX>door.x-dx&&box.minZ<door.z+dz&&box.maxZ>door.z-dz;
+      }))continue;
       if(!clear.box(box))continue;
       let grounded=true;
-      for(const x of [box.minX+.08,site.x,box.maxX-.08])for(const z of [site.z-facing*depth*.75,site.z,front-.08*facing]){
+      // Sample the entire footprint/approach at sub-tile spacing, not just nine isolated points.
+      for(let ix=0;ix<=Math.ceil((box.maxX-box.minX)/.45);ix++)for(let iz=0;iz<=Math.ceil((box.maxZ-box.minZ)/.45);iz++){
+        const x=box.minX+.06+(box.maxX-box.minX-.12)*ix/Math.ceil((box.maxX-box.minX)/.45),z=box.minZ+.06+(box.maxZ-box.minZ-.12)*iz/Math.ceil((box.maxZ-box.minZ)/.45);
         const h=support(x,z,room);
         if(!Number.isFinite(h)||Math.abs(h-y)>.10||blocked(x,z,y))grounded=false;
       }
@@ -27,15 +47,17 @@
     }
     return null;
   }
-  function mount({scene,parent,rooms,controls=[],addControl,removeControl,tag,limit=1,showToast,spawn=null}){
+  function mount({scene,clearanceRoot=scene,parent,rooms,scope,controls=[],addControl,removeControl,tag,limit=1,showToast,spawn=null}){
     const data=root.AuthoredFurniture?.peek?.(KEY),THREE=root.THREE,DS=root.DynamicSurfaces;
     const tables=root.FurnitureTableSystem,occupancy=root.DevRandomRuinTileOccupancy,reservations=root.RuinPlacementClearance;
-    if(!data?.seatAnchors?.length||!THREE||!DS?.sampleSupport||!tables?.registerPlacement||!occupancy?.addSolidBox||!reservations?.reservations)return null;
+    if(!rooms?.length||!data?.seatAnchors?.length||!THREE||!DS?.sampleSupport||!tables?.registerPlacement||!occupancy?.addSolidBox||!reservations?.reservations)return null;
     const seat=data.parts.find(p=>p.id==='seat')?.transform;
     if(!seat||!(seat.sx>0&&seat.sz>0))return null;
     const dimensions={w:seat.sx,d:seat.sz,h:seat.y+seat.sy/2}; // Collision follows the authored slab, not the two-tile placement grid.
-    const owned=[],registered=[]; // Track exactly the scene objects, seat IDs and controls this owner creates.
-    const owner={dispose(){
+    const owned=[],registered=[],rejected=[]; // Track exactly the scene objects, seat IDs and controls this owner creates.
+    let disposed=false; // Idempotent teardown: an old composer cannot clear the new generation's colliders.
+    const owner={scene,dispose(){
+      if(disposed)return;disposed=true;
       for(const control of registered)removeControl?.(control);
       for(const entry of owned){
         tables.unregisterPlacement(MAP,entry.id);
@@ -44,36 +66,42 @@
       }
       occupancy.clearSolids?.(tag);
       owned.length=0;registered.length=0;mounted.delete(owner);
-    },snapshot:()=>owned.map(e=>({id:e.id,x:e.site.x,y:e.site.y,z:e.site.z,yaw:e.site.yaw,seats:data.seatAnchors.length}))};
-    const clear=reservations.reservations(scene,THREE,controls);
+    },snapshot:()=>owned.map(e=>({id:e.id,x:e.site.x,y:e.site.y,z:e.site.z,yaw:e.site.yaw,seats:data.seatAnchors.length})),rejected};
+    const clear=reservations.reservations(clearanceRoot,THREE,controls); // Upper stories scan only their own scene subtree, never previously generated stories.
     const support=(x,z,room)=>{
       const expected=room.supportYAt?.(x,z)??room.y;
       if(!Number.isFinite(expected))return NaN;
-      const sample=DS.sampleSupport(x,z,{minY:expected-.16,maxY:expected+.16,pad:.02});
+      const sample=DS.sampleSupport(x,z,{scope,minY:expected-.16,maxY:expected+.16,pad:.02});
       return Number.isFinite(sample?.y)?sample.y:NaN;
     };
-    const blocked=(x,z,y)=>!!occupancy.solidAt?.(x,z,.12,y+.1)||!!DS.blockerAt?.(x,z,{radius:.12,y,actorHeight:1.25})||!!DS.pointInPit?.(x,z,.12,y);
+    const blocked=(x,z,y)=>!!occupancy.solidAt?.(x,z,.12,y+.1)||!!DS.blockerAt?.(x,z,{radius:.12,y,actorHeight:1.25})||!!(scope==='dev-random-ruin-interior'&&DS.pointInPit?.(x,z,.12,y)); // Native stories use exact supported cells; legacy floor-zero voids are height-independent.
     try{
       for(const room of rooms||[]){
         if(owned.length>=limit)break;
         const site=choose(room,clear,support,blocked,dimensions,room.doors,spawn);
-        if(!site)continue;
+        if(!site){rejected.push(String(room.id));continue;}
         const group=root.AuthoredFurniture.buildGroup(data),id=tag+':'+room.id;
         group.name=id;group.userData.ruinFurnitureKey=KEY;
         group.position.set(site.x,site.y,site.z);group.rotation.y=site.yaw;parent.add(group);
         owned.push({id,group,site});
         // The standard ruin mesh scanner skips props shorter than .36; register the low bench explicitly.
-        occupancy.addSolidBox(id,{cx:site.x,cz:site.z,halfX:dimensions.w/2,halfZ:dimensions.d/2,yaw:site.yaw,minY:site.y,maxY:site.y+dimensions.h},null,tag);
+        const collider=occupancy.addSolidBox(id,{cx:site.x,cz:site.z,halfX:dimensions.w/2,halfZ:dimensions.d/2,yaw:site.yaw,minY:site.y,maxY:site.y+dimensions.h},null,tag);
+        if(!collider)throw new Error('Ruin seat collision is unavailable');
         const record={id,key:KEY,col:site.x-1,row:site.z-.5,rotYDeg:site.yaw*180/Math.PI,nonColliding:true};
         tables.registerPlacement(MAP,record,group,{sit:true,fw:2,fd:1,ruinSeatOnly:true}); // Normal named seat transforms; collision stays with ruin occupancy.
+        const reachable=()=>{ // Cheap story/range rejection before the shared seat-reservation lookup or prompt geometry work.
+          const floor=root.DevRandomRuin?.getPlayerGroundSupportY?.(),p=deps?.player,tile=deps?.TILE;
+          if(!p||!(tile>0)||!Number.isFinite(floor)||Math.abs(floor-site.y)>.15||disposed||!group.parent||deps?.canSitInRuin?.()===false)return false;
+          const dx=p.x/tile-site.x,dz=(p.y/tile-site.z)*(site.yaw===0?1:-1);
+          return dz>=dimensions.d/2+.02&&dz<=dimensions.d/2+1.05&&Math.abs(dx)<=dimensions.w/2+.27; // Enter from the reserved front approach, never through the back or neighboring wall.
+        };
         for(let index=0;index<data.seatAnchors.length;index++){
           const control={kind:'ruinStoneBench',object:group,promptRoot:group,floorY:site.y,range:1.5,priority:12,touchIcon:'🪑',
             label:'Sit · seat '+(index+1),
-            available:()=>!tables.isSeatTaken?.(MAP,{furnitureId:id,furnitureKey:KEY,seatIndex:index},'player'),
+            available:()=>reachable()&&!tables.isSeatTaken?.(MAP,{furnitureId:id,furnitureKey:KEY,seatIndex:index},'player'),
             onPress:()=>{
-              const floor=root.DevRandomRuin?.getPlayerGroundSupportY?.();
-              if(!Number.isFinite(floor)||Math.abs(floor-site.y)>.35||!group.parent)return;
-              const result=root.FoliageFurnitureRuntime?.sitAtPlacement?.(KEY,record.col,record.row,2,1,record.rotYDeg,index,id);
+              if(!reachable())return;
+              const result=deps?.beginSitInteraction?.(KEY,record.col,record.row,2,1,record.rotYDeg,index,id);
               if(!result?.ok)showToast?.(result?.message||'Cannot sit right now.',false);
             }};
           registered.push(control);addControl?.(control);
@@ -83,7 +111,7 @@
     }catch(error){owner.dispose();throw error;}
     mounted.add(owner);return owner;
   }
-  root.RuinStoneBenches=Object.freeze({mount,choose,snapshot:()=>({latestChange:'Altar-derived stone benches with two seats and floor-aware prompts.',benches:[...mounted].flatMap(o=>o.snapshot())})});
+  root.RuinStoneBenches=Object.freeze({mount,choose,projectRooms,clearScene:scene=>{for(const owner of mounted)if(owner.scene===scene)owner.dispose();},snapshot:()=>({latestChange:'Altar-derived seats with story-correct height, approach clearance and safe teardown.',benches:[...mounted].flatMap(o=>o.snapshot()),rejected:[...mounted].flatMap(o=>o.rejected)})});
   const SP=root.DevRandomRuinSimplePuzzles;
   if(!SP?.registerComposer)return;
   let ground=null;
@@ -91,11 +119,8 @@
   SP.registerComposer({id:'ruinStoneBenches',
     buildLate(kit,context,_rng,usedRooms){
       if(context.singleRoomTrial||context.hachutu||context.noLoot)return;
-      const rooms=(context.meta?.rooms||[]).filter(r=>!usedRooms.has(r.id)).map(r=>{
-        const b=kit.roomBounds(context.meta,r);
-        return {id:r.id,x:b.minX,z:b.minZ,w:b.maxX-b.minX,d:b.maxZ-b.minZ,y:Number(context.meta.floorSurfaceY)||0,doors:kit.roomDoorways(context,r)};
-      });
-      ground=mount({scene:context.scene,parent:kit.group(),rooms,controls:[...kit.state.controls],addControl:c=>controls.push(c),removeControl:c=>{const i=controls.indexOf(c);if(i>=0)controls.splice(i,1);},tag:'ruin-benches-ground',limit:2,showToast:kit.deps?.showToast,spawn:context.spawn});
+      const rooms=projectRooms(context.meta,context.floorOrigin||{x:kit.PAD,z:kit.PAD},(Number(context.meta?.cellSize)||.5)*(context.tileScale||2)).filter(r=>!usedRooms.has(r.id));
+      ground=mount({scene:context.scene,parent:kit.group(),rooms,scope:context.floorScope,controls:[...kit.state.controls,...(root.DevRandomRuin?.getInteractionControls?.()||[])],addControl:c=>controls.push(c),removeControl:c=>{const i=controls.indexOf(c);if(i>=0)controls.splice(i,1);},tag:'ruin-benches-ground',limit:2,showToast:kit.deps?.showToast,spawn:context.spawn});
     },
     controls:()=>controls,
     clear(){ground?.dispose();ground=null;controls.length=0;},

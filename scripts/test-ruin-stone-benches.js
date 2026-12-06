@@ -18,3 +18,13 @@ assert.equal(choose(room,clear,()=>4,()=>true,dims),null);
 assert.equal(choose(room,clear,(x)=>x,()=>false,dims),null);
 assert.equal(choose({...room,w:3},clear,()=>4,()=>false,dims),null);
 console.log('Ruin stone bench dimensions and safe placement passed');
+
+const projected=window.RuinStoneBenches.projectRooms({cellSize:.5,rooms:[{id:'room_1',col:2,row:3,w:7,h:6}],doorways:[{from:'room_1',axis:'x',boundary:2,center:5,widthCells:3}]},{x:40,z:70},1);
+assert.equal(projected[0].x,42);assert.equal(projected[0].z,73);
+assert.equal(projected[0].doors[0].x,42);assert.equal(projected[0].doors[0].z,75);
+assert.equal(projected[0].doors[0].width,3);
+const doors=[{axis:'z',x:1.55,z:0,width:2},{axis:'z',x:5.45,z:6,width:2},{axis:'z',x:5.45,z:0,width:2},{axis:'z',x:1.55,z:6,width:2}];
+assert.equal(choose(room,clear,()=>4,()=>false,dims,doors),null);
+assert.equal(choose(room,clear,()=>4,()=>false,dims,[],{x:1.55,z:.9}).x,5.45);
+assert.equal(choose(room,clear,()=>4,(x,z)=>x>1.0&&x<1.5&&z>1.0&&z<1.5,dims).x,5.45);
+assert(fs.readFileSync('docs/game.js','utf8').includes('const seatSurfaceY = ruinSeatSupport?.y ?? ruinGroundY ?? activeSurfaceYAtWorld'));
