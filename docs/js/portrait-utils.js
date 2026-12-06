@@ -429,7 +429,7 @@ function loadImg(relPath) {
     throw error;
   });
 
-  window.HobunjiLiveLoadingStatus?.track?.(promise, 'portrait art').catch(() => {}); // Corner status; failures are handled below.
+  globalThis.HobunjiLiveLoadingStatus?.track?.(promise, 'portrait art').catch(() => {}); // Corner status; failures are handled below.
 
   // Once the image resolves, upgrade the cache entry from Promise → Image so
   // subsequent calls get a synchronous hit and renderProfile can skip await.

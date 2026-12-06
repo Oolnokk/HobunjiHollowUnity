@@ -207,6 +207,14 @@ calls those steps, so the GLSL patch is unchanged there.
   parked, and only carried out after a pipeline or program has gone unused for
   10 s (`PIPELINE_IDLE_MS`). One that is requested again before then is found
   in three's own caches. Counts: `renderer._pipelines.hobunjiDeferredRelease`.
+- One render list, and so one LightsNode, per camera layer mask. three keeps
+  one LightsNode per scene and sets on it the lights the camera's layers can
+  see on each `render()` call. The PNG-plane occluder, outline mask and held
+  replays draw the same scene with the same camera on other layers, which see
+  no lights. Each switch changed the shared node's key, so every object drawn in
+  more than one of those passes had its render object, node state and bind
+  groups rebuilt every frame: in the farmhouse that was 564 rebuilds in 47
+  frames, and none with this change.
 
 `js/render-hooks.js` routes `WebGPURenderer.prototype.render` through the
 shared `WebGLRenderer.prototype.render` chain, and the base at its bottom calls

@@ -79,6 +79,45 @@ function deferPipelineReleases(pipelines) {
   return state;
 }
 
+// One render list, and so one LightsNode, per camera layer mask. three keeps a
+// single LightsNode per scene and sets on it whatever lights the camera's
+// layers can see on that render() call. The game renders the same scene with
+// the same camera on other layer masks (PNG-plane occluder depth, outline
+// mask, held-object replays), and those see no lights; so the shared node's
+// key changed back and forth inside every frame, and each object drawn in
+// both passes had its render object, node state and bind groups thrown away
+// and rebuilt (about a dozen PNG planes a frame in the farmhouse). With a list
+// per mask each pass keeps its own LightsNode and its own cached render
+// objects, which is what WebGL's per-program light state amounted to.
+function keyRenderListsByLayers(renderLists) {
+  if (!renderLists || renderLists.hobunjiLayerKeyed) return;
+  renderLists.hobunjiLayerKeyed = true;
+  const get = renderLists.get, dispose = renderLists.dispose;
+  let byScene = new WeakMap(); // scene -> camera -> Map(mask -> { lighting, list })
+  let RenderList = null;
+  renderLists.get = function hobunjiLayerKeyedRenderList(scene, camera, lighting) {
+    const mask = (camera?.layers?.mask ?? 1) >>> 0;
+    let byCamera = byScene.get(scene);
+    if (!byCamera) byScene.set(scene, byCamera = new WeakMap());
+    let byMask = byCamera.get(camera);
+    if (!byMask) byCamera.set(camera, byMask = new Map());
+    let entry = byMask.get(mask);
+    if (!entry || entry.lighting !== lighting) {
+      if (!RenderList) RenderList = get.call(this, scene, camera, lighting).constructor; // three does not export it.
+      const list = new RenderList(lighting, scene, camera);
+      if (typeof lighting?.createNode === 'function') list.lightsNode = lighting.createNode();
+      byMask.set(mask, entry = { lighting, list });
+    }
+    entry.list.frameId = this._frameId;
+    this._activeLists.add(entry.list);
+    return entry.list;
+  };
+  renderLists.dispose = function hobunjiLayerKeyedDispose() {
+    byScene = new WeakMap();
+    return dispose.call(this);
+  };
+}
+
 function patchOcclusionReports(backend, listeners) {
   if (!backend?.hobunjiReportsOcclusion && backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
     backend.hobunjiReportsOcclusion = true;
@@ -398,6 +437,7 @@ class WebGPURenderer extends BaseWebGPURenderer {
     if (this._initialized === false) return undefined;
     this.hobunjiInitTextureGuard();
     deferPipelineReleases(this._pipelines)?.sweep(); // Managers are new after a device rebuild.
+    keyRenderListsByLayers(this._renderLists);
     return super.render(scene, camera);
   }
 
