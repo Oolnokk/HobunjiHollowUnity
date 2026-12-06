@@ -84,9 +84,10 @@
   function prepare(root,cache){
     const meshes=parts(root);
     if(!meshes)return null;
-    root.updateWorldMatrix?.(true,true); // Only reached after a nearby player broad-phase hit.
+    root.updateWorldMatrix?.(true,false); // Only reached after a nearby player broad-phase hit.
     const shapes=[];
     for(const mesh of meshes){
+      mesh.updateWorldMatrix?.(false,false); // Only authored direct parts, not decorative descendants.
       const matrix=mesh.matrixWorld?.elements;
       if(!matrix)return null;
       const geometry=mesh.geometry,box=geometry.boundingBox;
