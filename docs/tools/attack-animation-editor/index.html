@@ -235,6 +235,28 @@ canvas{display:block;width:100%;height:100%}
       <div class="help"><b>These fields move the tool.</b> Tool X/Y/Z position translates the held item; Tool X/Y/Z rotation rotates that item. Character Y rotation turns the whole character. Selecting a pose freezes the viewport on that exact key pose, and the sliders + 3D gizmo edit the same pose.</div>
     </div>
 
+    <details class="advancedDetails" id="kickAuthoring">
+      <summary>Kick / full portrait rotation</summary>
+      <div class="field"><label for="kickStyle">Kick style</label><select id="kickStyle"><option value="off">Off — ordinary attack</option><option value="forward">Forward kick</option><option value="side">Side kick</option></select></div>
+      <div class="help" id="kickAuthoringStatus"></div>
+      <div id="kickFields" hidden>
+        <div class="compactGrid">
+          <div class="field"><label for="kickSide">Striking leg</label><select id="kickSide"><option value="left">Left</option><option value="right">Right</option></select></div>
+          <div class="field"><label for="kickHeight">Height (leg lengths)</label><input id="kickHeight" type="number" min="0.2" max="1" step="0.01" value="0.78"></div>
+          <div class="field"><label for="kickReach">Reach (leg lengths)</label><input id="kickReach" type="number" min="0" max="0.98" step="0.01" value="0.90"></div>
+        </div>
+        <div class="help">Additional pelvis-relative portrait rotation. The support foot stays grounded. Blank angles inherit the runtime default for the selected style and leg; 0 is an explicit override.</div>
+      <div class="row" style="margin-top:8px"><b>Windup portrait rotation</b><button type="button" class="secondary" data-kick-preview="windup">Preview</button></div>
+      <div class="field"><label for="kick-windup-pitch">Pitch (°)</label><div class="fieldRow"><input id="kick-windup-pitch-slider" type="range" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="pitch"><input id="kick-windup-pitch" type="number" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="pitch" style="width:88px"></div></div>
+      <div class="field"><label for="kick-windup-yaw">Yaw (°)</label><div class="fieldRow"><input id="kick-windup-yaw-slider" type="range" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="yaw"><input id="kick-windup-yaw" type="number" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="yaw" style="width:88px"></div></div>
+      <div class="field"><label for="kick-windup-roll">Roll (°)</label><div class="fieldRow"><input id="kick-windup-roll-slider" type="range" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="roll"><input id="kick-windup-roll" type="number" min="-180" max="180" step="1" data-kick-phase="windup" data-kick-axis="roll" style="width:88px"></div></div>
+      <div class="row" style="margin-top:8px"><b>Strike portrait rotation</b><button type="button" class="secondary" data-kick-preview="strike">Preview</button></div>
+      <div class="field"><label for="kick-strike-pitch">Pitch (°)</label><div class="fieldRow"><input id="kick-strike-pitch-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="pitch"><input id="kick-strike-pitch" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="pitch" style="width:88px"></div></div>
+      <div class="field"><label for="kick-strike-yaw">Yaw (°)</label><div class="fieldRow"><input id="kick-strike-yaw-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="yaw"><input id="kick-strike-yaw" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="yaw" style="width:88px"></div></div>
+      <div class="field"><label for="kick-strike-roll">Roll (°)</label><div class="fieldRow"><input id="kick-strike-roll-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="roll"><input id="kick-strike-roll" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="roll" style="width:88px"></div></div>
+        <div class="row"><button type="button" class="secondary" id="kickResetRotation">Restore automatic angles</button><button type="button" class="secondary" data-kick-preview="neutral">Preview neutral</button></div>
+      </div>
+    </details>
     <div class="row" style="margin-top:9px">
       <button id="flipBtn" class="warn">⇋ Mirror animation</button>
       <button id="toolEndFlipBtn" class="secondary">↕ Tool End Flip: Off</button>
@@ -322,7 +344,8 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
-<script src="../../js/procedural-leg-animation.js?v=20261206kickPose2"></script>
+<script src="../../js/procedural-leg-animation.js?v=20261206kickPose3"></script>
+<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor1"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261127localPoseAudit2"></script>
@@ -395,6 +418,7 @@ scene.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0,
 // carried along with the body automatically, same as game.js's parent/child setup.
 const rig = new THREE.Group();
 scene.add(rig);
+const kickPreview = window.AttackEditorKickControls.createPreview(THREE); // Restore its temporary portrait tilt before every ordinary pose solve.
 // The live game scales the assembled character body on playerMesh while toolHolder
 // remains a scene-level sibling. Mirror that ownership here: CharacterRigScale
 // owns only this body root; toolBase stays directly under the unscaled body-yaw rig.
@@ -715,6 +739,7 @@ syncNeckPreviewControls();
 
 // Feet and pants, built exactly as the game builds the player's (js/procedural-leg-animation.js + js/pants-garment-renderer.js).
 function disposePreviewLegs() {
+  kickPreview.restore(); // Species/rig rebuilds never capture a temporary kick transform as their standing baseline.
   if (!editorLegs) return;
   try { editorLegs.dispose(); } catch (error) { logDebug('Preview legs dispose failed: ' + error.message); }
   editorLegs = null;
@@ -746,7 +771,7 @@ $('toggleLegBones').addEventListener('click', () => {
   window.ProceduralLegAnimation?.setShowBones(next);
   $('toggleLegBones').setAttribute('aria-pressed', String(next));
   $('toggleLegBones').textContent = next ? '🦴 Hide leg bones' : '🦴 Show leg bones';
-  editorLegs?.update(0, 0, false, null, {}); // Guides are shown/hidden when the chain is re-solved.
+  applyPoseToRig(poseAt(previewT).pose); // Re-solve the current kick or ordinary pose without clearing the authored legs.
 });
 
 async function rebuildAvatar(speciesId, gender) {
@@ -1199,6 +1224,7 @@ let anim = {
   headRelative: false, // Selected animation's reference frame, persisted through import/export and history.
   toolEndFlip: false,
   worldUpright: false, // Persisted per-animation idle orientation.
+  kick: null, // Optional shared procedural kick profile; saved with animation and live combo values.
   spinBasisDeg: 0,
   spinRevolutions: 0,
   projectileSpin: null,
@@ -1640,6 +1666,7 @@ $('flipBtn').onclick = () => {
   anim.poses.neutral = flipPose(anim.poses.neutral);
   anim.poses.windup = flipPose(anim.poses.windup);
   anim.poses.strike = flipPose(anim.poses.strike);
+  if (anim.kick) setAuthoredKick(window.AttackEditorKickControls.mirror(anim.kick));
   window.HobunjiAttackEditorHandShoulderControls?.loadFromAnimationObject?.({ poses: anim.poses });
   toolMirrored = !toolMirrored;
   toolBase.position.x = toolBaseSideX();
@@ -1815,6 +1842,7 @@ function applyPreset(preset) {
     anim.name = preset.name;
     $('animName').value = anim.name;
   }
+  anim.kick = window.AttackEditorKickControls.normalize(preset.kick); // Reset/action changes load the selected attack's profile, never the previous attack's.
   anim.poses.neutral = { ...neutralPoseFor(preset.style), ...(preset.neutral || {}) };
   const presetEndpointLength = preset.still ? SharedAttackPose.validFlailLength(anim.poses.neutral.flailLengthScale) : 1; // Still idle previews keep their authored connector length throughout the timeline.
   anim.poses.windup = { flailLengthScale: presetEndpointLength, ...preset.windup };
@@ -1917,13 +1945,13 @@ let toolBaseRestY = 0; // toolBase's un-sunk Y, recorded by rebuildAvatar.
 let editorLegs = null; // ProceduralLegAnimation handle (feet + pants) under characterBodyScaleRoot.
 let appliedBodySinkPct = 0;
 let appliedWorldSink = 0; // World distance the body root is currently lowered by (so a rebuild can restore the standing baseline).
-function applyBodySink(pct, bodyYawDeg = 0) {
+function applyBodySink(pct, bodyYawDeg = 0, kick = null) {
   const sinkUnits = Math.max(0, pct) / 100 * currentAvatarModelHeight; // Body-root-local units, like the leg handle's own.
   let applied = sinkUnits;
   if (editorLegs) {
     editorLegs.setStanceYawDeg(bodyYawDeg); // The leg on the side away from the turn leads and swings about its hip so its foot points forward.
     editorLegs.setStanceDrop(sinkUnits, true);
-    editorLegs.update(0, 0, false, null, {}); // dt 0: no gait, but re-solves the chain and re-skins the pants.
+    editorLegs.update(0, 0, false, null, kick ? { kick } : {}); // Stateless timeline samples drive the actual shared leg solver.
     applied = editorLegs.getStanceDrop();
   }
   appliedBodySinkPct = currentAvatarModelHeight > 0 ? applied / currentAvatarModelHeight * 100 : 0;
@@ -2015,9 +2043,12 @@ function updateGroundPreviewStatus(now){
   if(node.textContent!==text)node.textContent=text;
 }
 function applyPoseToRig(pose) {
+  kickPreview.restore(); // Start from the canonical rig, not last frame's rendered pelvis rotation.
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
-  applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
+  const kick = !handCalibrationPresentationActive && anim.sequence === 'attack' && anim.kick && previewT < 1
+    ? { ...anim.kick, progress: previewT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
+  applyBodySink(handCalibrationPresentationActive || kick ? 0 : sinkPctForPose(pose), pose.bodyYaw, kick);
   // Body rotation (rig) is applied first/separately from the tool's own local pose —
   // toolBase/toolHolder are children of rig, so this automatically carries the tool
   // along with the body, same as game.js's playerMesh.rotation.y for sweep swings.
@@ -2093,6 +2124,7 @@ function applyPoseToRig(pose) {
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
   applyWeaponGroundPreview();
+  if (kick) kickPreview.apply(rig, editorLegs); // Rotate portrait, hands and held weapon while keeping the independently solved legs grounded.
 }
 
 // ── Unified gameplay Action registry + practical effects ─────────────────
@@ -2220,6 +2252,7 @@ function prepareTemplateForAction(action, entry) {
   const source = templateForAction(action);
   if (!source) return null;
   source.name = action.label;
+  if (action.statsPath?.[0] === 'combo') source.kick = window.AttackEditorKickControls.normalize(entry?.kick); // Already anatomical for this particular combo step, including Backhand.
   const power = action.usePower ? Number(entry?.power ?? entry?.POWER ?? 1) : 1;
   if (Number.isFinite(power) && power !== 1 && source.style === 'sweep') {
     source.windup.bodyYaw = safeNum(source.windup.bodyYaw, 0) * power;
@@ -2307,6 +2340,23 @@ function applyRuntimeTimingForAction(action, entry) {
   syncTimingControlsFromAnim();
 }
 
+let kickAuthoringUi = null; // Core state remains the source of truth for imported/undoable animation data.
+function kickAuthoringAvailability() {
+  const action = currentAction();
+  return { allowed: action.practical !== false && anim.sequence === 'attack' && anim.style !== 'ranged',
+    live: action.statsPath?.[0] === 'combo' && !!actionStatsEntry(action) };
+}
+function setAuthoredKick(profile) {
+  anim.kick = window.AttackEditorKickControls.normalize(profile);
+  if (kickAuthoringAvailability().live) {
+    const entry = actionStatsEntry(currentAction()); // Existing local attack-values override is the runtime delivery path.
+    if (anim.kick) entry.kick = window.AttackEditorKickControls.normalize(anim.kick);
+    else delete entry.kick;
+  }
+  kickAuthoringUi?.sync();
+  refreshJsonView();
+}
+
 function applySelectedAction({ play = true } = {}) {
   const action = currentAction();
   const entry = actionStatsEntry(action);
@@ -2319,6 +2369,7 @@ function applySelectedAction({ play = true } = {}) {
   $('animName').value = action.label;
   anim.name = action.label;
   $('animStyle').value = anim.style;
+  kickAuthoringUi?.sync();
   $('actionSourceHelp').textContent = action.group === 'Musical instrument actions'
     ? 'Playing one sounded note is this instrument’s action. Its animation has no hitbox, damage, knockback or combat stamina cost. Flute and Kurraya are authored separately.'
     : action.practical === false
@@ -2605,6 +2656,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   setHandCalibrationPresentation(active) {
     handCalibrationPresentationActive = !!active;
     if (handCalibrationPresentationActive) {
+      kickPreview.restore();
       rig.rotation.set(0, 0, 0); // Immediate neutralization on tab entry; the animation loop is also guarded in applyPoseToRig().
       rig.quaternion.identity();
       rig.updateMatrix?.();
@@ -2652,6 +2704,7 @@ function exportAnimObject() {
     worldUpright: anim.worldUpright === true,
     poses: { neutral: { ...anim.poses.neutral }, windup: { ...anim.poses.windup }, strike: { ...anim.poses.strike } },
   };
+  if (anim.kick) exported.kick = window.AttackEditorKickControls.normalize(anim.kick);
   if (anim.spinRevolutions > 0 || anim.spinBasisDeg) {
     exported.spinBasisDeg = Number(anim.spinBasisDeg) || 0;
     exported.spinRevolutions = Math.max(0, Number(anim.spinRevolutions) || 0);
@@ -2756,6 +2809,7 @@ function loadAnimObject(data) {
   // than silently growing a pause into a previously-authored animation.
   anim.holdFrac = safeNum(data.holdFrac, anim.strikeFrac);
   anim.durationS = safeNum(data.durationS, anim.durationS);
+  setAuthoredKick(data.kick); // Import and history restore replace the profile, including explicit removal in older exports.
   anim.headRelative = (data.headRelative ?? data.poses?.neutral?.headRelative) === true;
   anim.toolEndFlip = data.toolEndFlip === true;
   anim.worldUpright = data.worldUpright === true;
@@ -2995,7 +3049,7 @@ async function bakeStatuePiece({poseKey='neutral',includeWeapon=true,name='Posed
     const sample=phasePreviewT(poseKey);
     previewT=sample; $('scrub').value=sample; updateTimelineMarker(sample);
     applyPoseToRig(anim.poses[poseKey]);
-    editorLegs?.update?.(0,0,true,null,{});
+    if (!anim.kick) editorLegs?.update?.(0,0,true,null,{}); // A statue captured mid-kick retains its actual procedural legs.
     await new Promise(resolve=>requestAnimationFrame(resolve)); // Let existing hand/weapon frame owners settle before freezing the rig.
     if(previewT!==sample)throw Error('The editor pose changed during the statue capture.');
     replayPreviewFlail(sample); // Existing deterministic swing reconstruction fixes chain/head at the authored phase, not an idle droop.
@@ -3097,7 +3151,7 @@ function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
     attacking: sampleT > 0.001 && sampleT < 0.999, progress: sampleT,
     resetHeadMotion, cameraPosition: camera.position, // NPC deadzone uses the actual preview camera.
     movementRoot: rig, // Whole-character turn contributes to idle flail drag in the preview.
-    movementPosition: rig.position, // Preview character stays stationary unless authoring moves the rig; animation itself cannot tilt the hanging chain.
+    movementPosition: kickPreview.basePosition(rig), // The temporary rotation around the pelvis is not physical locomotion.
     windupFrac: anim.windupFrac, strikeFrac: anim.strikeFrac, holdFrac: anim.holdFrac,
     flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, sampleT, anim.windupFrac, anim.strikeFrac, anim.holdFrac, anim.sequence), // Same keyframe interpolation as player and enemy swings.
     yawTravelDeg: window.HobunjiWeaponSpriteAssemblies?.flailYawTravel(anim.poses?.windup, anim.poses?.strike), // Authored travel remains available in mobile diagnostics.
@@ -3143,6 +3197,9 @@ function animate() {
   updateGroundPreviewStatus(now);
   renderer.render(scene, camera); // Head-anchored and hand-anchored tools now share the normal preview draw.
 }
+kickAuthoringUi = window.AttackEditorKickControls.bind({ getKick: () => anim.kick, setKick: setAuthoredKick,
+  getAvailability: kickAuthoringAvailability, focusPhase: phase => { selectEditPhase(phase); } });
+kickAuthoringUi.sync();
 animate();
 
 $('windupFracVal').textContent = `${Math.round(anim.windupFrac * 100)}%`;
