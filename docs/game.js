@@ -2473,28 +2473,36 @@
       }
 
       function saveSkillProgress(snapshot, deferSave = false) {
-        if (deferSave) {
-          const progress = { skillLevels: snapshot.levels, skillExperience: snapshot.experience }; // Mirrors live progression before the coalesced disk write.
-          Object.assign(window.__hobunjiPlayerProfile || {}, progress);
-          window.CharacterMetaSave.schedule(progress);
-          return;
-        }
-        // Character-scoped so skill progression follows the character across worlds.
-        window.CharacterMetaSave.update(character => {
-          character.skillLevels = { ...snapshot.levels };
-          character.skillExperience = { ...snapshot.experience };
-          Object.assign(window.__hobunjiPlayerProfile, { skillLevels: character.skillLevels, skillExperience: character.skillExperience });
-        });
+        const profile = window.__hobunjiPlayerProfile; // Capture the exact world/member owning this XP, including deferred combat rewards.
+        if (!profile?.worldId || !profile.characterId) return;
+        const worldId = profile.worldId;
+        const characterId = profile.characterId;
+        const progress = { skillLevels: { ...snapshot.levels }, skillExperience: { ...snapshot.experience } }; // Immutable snapshot for browser and folder saves.
+        Object.assign(profile, progress);
+        const applyProgress = (_character, meta) => {
+          const world = (meta.worlds || []).find(entry => entry.id === worldId);
+          if (!world) return;
+          world.members ||= {};
+          const member = world.members[characterId] ||= window.FarmAccess.defaultWorldMemberState();
+          Object.assign(member, progress);
+        };
+        // Stage even immediate writes first: if browser quota rejects one,
+        // the latest XP must supersede any older queued XP in folder captures.
+        const saves = window.CharacterMetaSave; // Shared scoped metadata transaction queue.
+        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress)) return;
+        if (deferSave || !saves.update(() => {})) saves.schedule({});
       }
 
-      // Perk ranks are character-scoped, same as skill levels/XP above — a
-      // Combat/Alchemy/Foraging/Fishing perk build follows the character
-      // across worlds rather than staying behind with one farm.
-      function savePerkProgress(snapshot) {
-        window.CharacterMetaSave.update(character => {
-          character.perkRanks = snapshot;
-          Object.assign(window.__hobunjiPlayerProfile, { perkRanks: character.perkRanks });
-        });
+      // Preferred perk purchases are character-owned. Applied ranks are
+      // reconstructed from that plan and this world's skill point budget.
+      function savePerkProgress(snapshot, plan) {
+        const profile = window.__hobunjiPlayerProfile; // Keep authored choices live even if browser storage is full.
+        if (!profile?.characterId) return;
+        const patch = { perkRanks: snapshot, ...(plan ? { perkPlan: plan } : {}) }; // Complete preferred build for browser/folder capture.
+        Object.assign(profile, patch);
+        const saves = window.CharacterMetaSave; // Stage before attempting synchronous persistence.
+        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch))) return;
+        if (!saves.update(() => {})) saves.schedule({});
       }
 
       // Persists the personal stable (companions) — mirrors saveGearInventory()'s
@@ -10114,6 +10122,9 @@
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
+        const skillProfile = window.__hobunjiPlayerProfile || _playerData; // Awards mirror XP here; startup captures must not overwrite it with unrestored runtime defaults.
+        if (skillProfile?.skillLevels) member.skillLevels = { ...skillProfile.skillLevels };
+        if (skillProfile?.skillExperience) member.skillExperience = { ...skillProfile.skillExperience };
         member.nonGearInventory = { ...inventory };
         member.packClothing    = [...packClothing];
         member.npcRelationships = window.DialogueContent?.npcRelationshipsSnapshot();
@@ -35106,7 +35117,7 @@
         window.Rootledoots?.restore?.(playerData.rootledootState);
         window.AnimalHides?.restore?.(playerData.isNewWorld ? null : playerData.animalHides, inventory); // Restore coat records only after the authoritative bag counts load.
         window.SkillSystem.restore(playerData);
-        window.PerkSystem?.restore(playerData);
+        window.PerkSystem?.restorePreferredBuild(playerData);
 
         // NPC relationships/memory and quest progress are likewise world-scoped
         // per character.

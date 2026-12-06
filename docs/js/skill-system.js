@@ -162,7 +162,7 @@
 
   function persist(write = true, deferSave = false) {
     const levels = Object.fromEntries(Object.keys(SKILLS).map(key => [key, level(key)])); // Used to keep the old level-shaped save field compatible.
-    const snapshot = { levels, experience: { ...experience } }; // Used by the injected character-save adapter.
+    const snapshot = { levels, experience: { ...experience } }; // Used by the injected world-member save adapter.
     if (write) deps?.saveSkillProgress?.(snapshot, deferSave);
     return snapshot;
   }
@@ -212,6 +212,7 @@
         announcedOverhead = window.WorldPopupText?.queueLevelUp?.(`${SKILLS[skillKey].label} Level ${reachedLevel}!`) === true || announcedOverhead;
       }
       if (!announcedOverhead) deps?.showToast?.(`${SKILLS[skillKey].icon} ${SKILLS[skillKey].label} reached level ${afterLevel}!`, true);
+      window.PerkSystem?.reconcileEarnedPoints?.(skillKey); // Replay remembered choices only when earned levels change.
     }
     deps?.debugLog?.(`[skills] ${SKILLS[skillKey].label} +${gain}${reason ? ` (${reason})` : ''}; level ${afterLevel}`);
     notifyAward(skillKey, gain, reason, deferSave);

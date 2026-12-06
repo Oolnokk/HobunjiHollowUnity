@@ -138,6 +138,10 @@
   let deps = null;
   const ranks = { combat: {}, alchemy: {}, foraging: {}, fishing: {}, mining: {}, farming: {}, cooking: {} }; // skillKey -> perkId -> rank
 
+  const preferredOrder = {}; // Character-owned purchase sequence, including ranks not yet earned in this world.
+  const activeOrder = {}; // Tracks the actually applied subset for manual editing and refunds.
+  let worldBuild = false; // Only the world-save handoff uses budget-limited preference replay.
+
   function init(injectedDeps = {}) { deps = injectedDeps; render(); }
 
   function findPerk(skillKey, perkId) { return (TREES[skillKey] || []).find(p => p.id === perkId) || null; }
@@ -206,7 +210,10 @@
     const perk = findPerk(skillKey, perkId);
     if (!perk || pointsAvailable(skillKey) <= 0 || purchasedRank(skillKey, perkId) >= perk.maxRank) return false;
     if (purchasedRank(skillKey, perkId) === 0 && tierLocked(skillKey, perk.tier)) return false;
-    ranks[skillKey][perkId] = purchasedRank(skillKey, perkId) + 1;
+    if (worldBuild) {
+      preferredOrder[skillKey] = [...(activeOrder[skillKey] || []), perkId];
+      reconcileTree(skillKey);
+    } else ranks[skillKey][perkId] = purchasedRank(skillKey, perkId) + 1;
     persist();
     render();
     return true;
@@ -214,7 +221,13 @@
 
   function decrease(skillKey, perkId) {
     if (purchasedRank(skillKey, perkId) <= 0) return false;
-    ranks[skillKey][perkId] -= 1;
+    if (worldBuild) {
+      const order = [...(activeOrder[skillKey] || [])]; // A manual refund authors a new plan from the currently affordable tree.
+      order.splice(order.lastIndexOf(perkId), 1);
+      preferredOrder[skillKey] = order;
+      reconcileTree(skillKey);
+      preferredOrder[skillKey] = [...activeOrder[skillKey]]; // Discard ranks made ineligible by this refund.
+    } else ranks[skillKey][perkId] -= 1;
     persist();
     render();
     return true;
@@ -223,6 +236,8 @@
   function resetTree(skillKey) {
     if (!ranks[skillKey]) return;
     ranks[skillKey] = {};
+    preferredOrder[skillKey] = [];
+    activeOrder[skillKey] = [];
     persist();
     render();
   }
@@ -366,12 +381,76 @@
     return { amount: amount * damageMul, options: { ...options, footingDamageMultiplier: (Number.isFinite(priorFooting) ? priorFooting : 1) * mods.footingDamage } };
   }
 
-  // ── Save/load — perks are character-scoped, same as skill levels/XP ──
-  function persist() { deps?.savePerkProgress?.(serialize()); }
-
+  // ── Save/load — the character remembers choices, the world earns points ──
   function serialize() { return JSON.parse(JSON.stringify(ranks)); }
 
+  function serializePlan() {
+    return Object.fromEntries(Object.keys(TREES).map(key => [key, [...(preferredOrder[key] || [])]]));
+  }
+
+  function persist() {
+    if (!worldBuild) return deps?.savePerkProgress?.(serialize());
+    const desiredRanks = {}; // Keep the old rank-map field compatible without truncating the future build.
+    for (const key of Object.keys(TREES)) {
+      desiredRanks[key] = {};
+      for (const id of preferredOrder[key] || []) desiredRanks[key][id] = (desiredRanks[key][id] || 0) + 1;
+    }
+    deps?.savePerkProgress?.(desiredRanks, serializePlan());
+  }
+
+  function normalizePlan(skillKey, plan, legacyRanks) {
+    const tree = TREES[skillKey]; // Current catalog validates both legacy rank maps and ordered plans.
+    const source = Array.isArray(plan) ? plan : [...tree].sort((a, b) => a.tier - b.tier).flatMap(perk =>
+      Array(Math.max(0, Math.min(perk.maxRank, Math.floor(Number(legacyRanks?.[perk.id]) || 0)))).fill(perk.id));
+    const counts = new Map(); // Cap each saved choice at the currently authored maximum.
+    const order = [];
+    for (const id of source) {
+      const perk = findPerk(skillKey, id);
+      if (!perk || (counts.get(id) || 0) >= perk.maxRank) continue;
+      counts.set(id, (counts.get(id) || 0) + 1);
+      order.push(id);
+    }
+    return order;
+  }
+
+  function reconcileTree(skillKey) {
+    if (!TREES[skillKey]) return;
+    ranks[skillKey] = {};
+    activeOrder[skillKey] = [];
+    const budget = pointsEarned(skillKey); // Never apply more purchased ranks than the current world's earned points.
+    const remaining = [...(preferredOrder[skillKey] || [])]; // Recheck the earliest blocked choice after each prerequisite purchase.
+    while (remaining.length && activeOrder[skillKey].length < budget) {
+      const index = remaining.findIndex(id => {
+        const perk = findPerk(skillKey, id);
+        return perk && purchasedRank(skillKey, id) < perk.maxRank &&
+          (purchasedRank(skillKey, id) > 0 || !tierLocked(skillKey, perk.tier));
+      });
+      if (index < 0) break;
+      const [id] = remaining.splice(index, 1); // A budget increase extends the same deterministic sequence, even for outdated plans.
+      ranks[skillKey][id] = purchasedRank(skillKey, id) + 1;
+      activeOrder[skillKey].push(id);
+    }
+  }
+
+  function reconcileEarnedPoints(skillKey) {
+    if (!worldBuild || !TREES[skillKey]) return;
+    reconcileTree(skillKey);
+    render();
+  }
+
+  function restorePreferredBuild(playerData = {}) {
+    worldBuild = true;
+    for (const key of Object.keys(TREES)) {
+      preferredOrder[key] = normalizePlan(key, playerData.perkPlan?.[key], playerData.perkRanks?.[key]);
+      reconcileTree(key);
+    }
+    render(); // Merely entering a lower-level world must never overwrite the character's full plan.
+  }
+
+  // Raw rank restoration remains available for standalone simulation/test fixtures.
+  // Live world loading always calls restorePreferredBuild instead.
   function restore(playerData = {}) {
+    worldBuild = false;
     const saved = playerData.perkRanks && typeof playerData.perkRanks === 'object' ? playerData.perkRanks : {};
     for (const skillKey of Object.keys(TREES)) {
       ranks[skillKey] = {};
@@ -396,6 +475,12 @@
   };
   const openTrees = new Set();
 
+  function confirmPlanReplacement(skillKey) {
+    const deferred = worldBuild ? (preferredOrder[skillKey]?.length || 0) - pointsSpent(skillKey) : 0; // Protect ranks that are invisible at this world's current level.
+    return deferred <= 0 || !window.confirm || window.confirm(
+      `Replace this character's remembered ${TREE_META[skillKey].label} build? This discards ${deferred} not-yet-earned rank(s) in every world.`);
+  }
+
   function render() {
     const container = document.getElementById('perkTrees');
     if (!container) return;
@@ -403,18 +488,20 @@
       const meta = TREE_META[skillKey];
       const earned = pointsEarned(skillKey), spent = pointsSpent(skillKey), available = pointsAvailable(skillKey);
       const isOpen = openTrees.has(skillKey);
+      const remembered = worldBuild ? Math.max(0, (preferredOrder[skillKey]?.length || 0) - spent) : 0; // Mobile-visible deferred build diagnostics.
       const tiers = [...new Set(TREES[skillKey].map(p => p.tier))].sort((a, b) => a - b);
       const body = tiers.map(tier => {
         const locked = tierLocked(skillKey, tier);
         const perkRows = TREES[skillKey].filter(p => p.tier === tier).map(perk => {
           const current = purchasedRank(skillKey, perk.id);
           const bonus = bonusRank(skillKey, perk.id); // Shown separately so equipment ranks never look like spent points.
+          const pending = worldBuild ? Math.max(0, (preferredOrder[skillKey] || []).filter(id => id === perk.id).length - current) : 0; // Reveal the specific remembered choices on mobile.
           const maxed = current >= perk.maxRank;
           const rowLocked = locked && current === 0;
           return `<div class="perk-row${maxed ? ' maxed' : ''}${rowLocked ? ' locked' : ''}" data-perk="${perk.id}">
             <div class="perk-copy"><div class="perk-name">${perk.name}</div><div class="perk-desc">${current > 0 ? perk.desc(current) : `Rank 1: ${perk.desc(1)}`}</div></div>
             <button type="button" class="perk-btn" data-perk-action="dec" data-skill="${skillKey}" data-perk-id="${perk.id}" ${current <= 0 ? 'disabled' : ''}>−</button>
-            <span class="perk-rank">${current}/${perk.maxRank}${bonus > 0 ? ` <span title="Bonus ranks from equipped trinkets">+${bonus}</span>` : ''}</span>
+            <span class="perk-rank">${current}/${perk.maxRank}${bonus > 0 ? ` <span title="Bonus ranks from equipped trinkets">+${bonus}</span>` : ''}${pending ? ` <small title="Remembered, not yet earned">(+${pending} planned)</small>` : ''}</span>
             <button type="button" class="perk-btn" data-perk-action="inc" data-skill="${skillKey}" data-perk-id="${perk.id}" ${(maxed || available <= 0 || rowLocked) ? 'disabled' : ''}>+</button>
           </div>`;
         }).join('');
@@ -428,7 +515,7 @@
           <span class="perk-tree-points">${available} pt${available === 1 ? '' : 's'} available (${spent}/${earned} spent)</span>
           <span class="perk-tree-caret">▶</span>
         </button>
-        <div class="perk-tree-body">${body}<button type="button" class="perk-tree-reset" data-perk-reset="${skillKey}">Reset ${meta.label} perks</button></div>
+        <div class="perk-tree-body">${remembered ? `<div class="perk-tier-label">${remembered} remembered rank(s) will unlock automatically. Editing this tree replaces its remembered setup.</div>` : ''}${body}<button type="button" class="perk-tree-reset" data-perk-reset="${skillKey}">Reset ${meta.label} perks</button></div>
       </div>`;
     }).join('');
     container.querySelectorAll('[data-perk-toggle]').forEach(button => button.addEventListener('click', () => {
@@ -438,14 +525,18 @@
     }));
     container.querySelectorAll('[data-perk-action]').forEach(button => button.addEventListener('click', () => {
       const { perkAction, skill, perkId } = button.dataset;
+      if (!confirmPlanReplacement(skill)) return;
       if (perkAction === 'inc') increase(skill, perkId); else decrease(skill, perkId);
     }));
-    container.querySelectorAll('[data-perk-reset]').forEach(button => button.addEventListener('click', () => resetTree(button.dataset.perkReset)));
+    container.querySelectorAll('[data-perk-reset]').forEach(button => button.addEventListener('click', () => {
+      const skill = button.dataset.perkReset;
+      if (confirmPlanReplacement(skill)) resetTree(skill);
+    }));
   }
 
   window.PerkSystem = {
     TREES,
-    init, restore, serialize,
+    init, restore, restorePreferredBuild, reconcileEarnedPoints, serialize, serializePlan,
     rank, purchasedRank, bonusRank, registerBonusRankProvider, totalRankCapacity, maxPointsForSkill, pointEntitlementAtLevel, pointsGrantedAtLevel,
     pointsEarned, pointsSpent, pointsAvailable,
     increase, decrease, resetTree,
