@@ -533,8 +533,7 @@ const sampleCustom = progress => tick(scrubActor.legs,0,{kick:{...customProfile,
 const customNeutral = sampleCustom(0);
 const customChamber = sampleCustom(.25);
 const customStrike = sampleCustom(.5);
-const anatomy = scrubActor.legs.getMotionAnatomy?.()?.find(a=>a.side==='right');
-const len = anatomy?.length || customNeutral.legLength || (customStrike.right.hipY - customNeutral.right.targetY);
+const len = customNeutral.gait.legLength; // Real shared debug anatomy, identical for the fixture's two legs.
 assert(Number.isFinite(len) && len>0, 'standing length available for authored target');
 near(customChamber.right.targetX-customNeutral.right.targetX,.18*len);
 near(customChamber.right.targetY-customNeutral.right.targetY,.55*len);
