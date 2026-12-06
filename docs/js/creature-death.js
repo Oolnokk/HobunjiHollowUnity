@@ -322,6 +322,8 @@
   }
 
   function beginInternal(c, fromX, fromY) {
+    const flyingStartY = c.def?.isFlyingSpecies && !c._wildlifeVisualsReleased
+      ? c.avatarRef?.group?.position?.y : undefined; // Snapshot visible flight height before releasing perch support.
     if(c.isRuinSkeeri&&c.onBranch&&Number.isFinite(c.branchSurfaceY)){
       const landing=window.SkeeriRuins?.flightLandingY?.(c.x/deps.TILE,c.y/deps.TILE,c.branchSurfaceY); // Ruin deck/pit or mine flock floor: the corpse stays reachable.
       c.shaftSupportY=Number.isFinite(landing)?landing:c.branchSurfaceY; // Capture the deck or real pit height before releasing the synthetic perch.
@@ -364,6 +366,11 @@
     const clipSeconds = window.ImpactRagdollPlayback?.startCreatureDeath?.(c, c.deathDirection) || 0;
     c.deathRecorded = clipSeconds > 0;
     c.deathDurationS = c.deathRecorded ? clipSeconds * (c.deathCause === 'blunt' ? 0.78 : 1) : DEATH_FALLBACK_DURATION_S;
+    const floorAtStart = Number.isFinite(flyingStartY) ? corpseFloor(c, Math.floor(c.x / deps.TILE), Math.floor(c.y / deps.TILE)) : undefined;
+    c.deathAirLift = Number.isFinite(floorAtStart)
+      ? Math.max(0, flyingStartY - floorAtStart - (Number(c.halfHeight) || 0.3)) : 0; // Only flyers inherit positive height; grounded death timing remains unchanged.
+    if (c.deathAirLift > 0.05) c.deathDurationS = Math.max(c.deathDurationS, Math.sqrt(2 * c.deathAirLift / 18)); // Approximate gravity-driven minimum time for a high fall; reuse the corpse clock.
+
     c.deathStartX = c.x; c.deathStartY = c.y;
     c.deathTargetX = rest.x; c.deathTargetY = rest.y;
     c.corpseCol = rest.col; c.corpseRow = rest.row;
@@ -457,6 +464,7 @@
       deathDebug.lastBegin.hadImpulse = !!c.deathHadImpulse;
       deathDebug.lastBegin.surfaceY=c.deathSurfaceY;
       deathDebug.lastBegin.targetSurfaceY=c.deathTargetSurfaceY;
+      deathDebug.lastBegin.airLift=c.deathAirLift || 0;
       return true;
     } catch (error) {
       return recover(c, fromX, fromY, error);
@@ -501,7 +509,8 @@
           ? c.deathSurfaceY+(c.deathTargetSurfaceY-c.deathSurfaceY)*eased : corpseFloor(c,col,row);
         const halfHeight = Number(c.halfHeight) || 0.3;
         const bodyHeightFraction = c.deathRecorded ? 1 - 0.18 * eased : 1 - 0.88 * eased; // Keeps recorded root offsets aligned, but lets fallback corpses descend continuously instead of snapping downward at the last frame.
-        grp.position.set(c.x / TILE, surfY + halfHeight * bodyHeightFraction, c.y / TILE);
+        grp.position.set(c.x / TILE, surfY + halfHeight * bodyHeightFraction
+          + (c.deathAirLift || 0) * (1 - t * t), c.y / TILE); // Descend from the actual aerial pose; no teleport or separate death physics owner.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, surfY + deps.characterGroundShadowSurfaceOffset(), grp.position.z);
   
         if (c.deathRecorded) {
