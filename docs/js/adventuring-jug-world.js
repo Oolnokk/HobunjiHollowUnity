@@ -212,6 +212,7 @@
     ensureArea();
     if(gesture||flights.length>=MAX_FLIGHTS||!scene)return false;
     if(action!=='jug_pour'&&!rules.getState(local()).units)return false;
+    window.BandageSystem?.cancel?.('action', {action}); // An accepted jug gesture owns the hands, even on direct calls.
     gesture={action,elapsed:0,released:false,releaseDue:false,area,actor:local()};
     lastGesture={action,phase:'windup',released:false};return true;
   }
@@ -345,6 +346,7 @@
   }
   window.AdventuringJug=Object.freeze({
     init,held,buttons,use,advancePose,releasePose,cancelGesture,registerReceptacle,beginDodge,dodgeStep,update,escapeTarget,isUndead,
+    isGestureActive:()=>!!gesture, // Read-only ownership for low-priority actions.
     onBelt:()=>!held()&&!!rules?.hasLiquid(local()),
     restore:(actor,state)=>{
       clear();
