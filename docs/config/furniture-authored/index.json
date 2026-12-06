@@ -330,6 +330,10 @@
       "file": "config/furniture-authored/ruinRopeMount.json"
     },
     {
+      "key": "ruinStoneBench",
+      "file": "config/furniture-authored/ruinStoneBench.json"
+    },
+    {
       "key": "servingPot",
       "file": "config/furniture-authored/servingPot.json"
     },

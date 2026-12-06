@@ -147,7 +147,8 @@ runtime.init({
   assert(game.includes('window.FoliageFurnitureRuntime?.objectAt(currentArea, col, row)'));
   assert(game.includes('window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)'));
   assert(game.includes('wildernessFoliageFurniture: workspace.wildernessFoliageFurniture || []'));
-  assert.match(game, /const seatSurfaceY = activeSurfaceYAtWorld\(seat\.x, seat\.z\);[\s\S]{0,300}const seatAbsoluteWorldY = Number\.isFinite\(seat\.worldY\) \? seat\.worldY : seatSurfaceY \+ seat\.y;/);
+  assert.match(game, /const ruinGroundY = currentArea === 'map_i_dev_random_ruin' \? window\.DevRandomRuin\?\.getPlayerGroundSupportY\?\.\(\) : null;/);
+  assert.match(game, /const seatSurfaceY = ruinSeatSupport\?\.y \?\? ruinGroundY \?\? activeSurfaceYAtWorld\(seat\.x, seat\.z\);[\s\S]{0,300}const seatAbsoluteWorldY = Number\.isFinite\(seat\.worldY\) \? seat\.worldY : seatSurfaceY \+ seat\.y;/);
   assert.match(game, /activeCameraTarget = \{ position: new THREE\.Vector3\(seat\.x, seatAbsoluteWorldY \+ 0\.15, seat\.z\) \};/);
   assert.match(game, /seatWorldY: seatAbsoluteWorldY - seatSurfaceY,[\s\S]{0,100}seatSurfaceY,[\s\S]{0,100}seatAbsoluteWorldY,/);
   const pixelProbe = read('docs/js/pixel-probe.js').toString('utf8');
