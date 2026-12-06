@@ -363,7 +363,9 @@ HeldObjectRenderOrder.setSkinnedScissorEnabled(false)  // A/B: skinned bodies fo
                                              //   still falls back ('skinned-draw-hook') unless it publishes __hobunjiXrayBoundParity
                                              //   (hand/foot/portrait outline-parity adapters do: both poses are bounded) or flags the
                                              //   hook hobunjiRotatesAboutWorldOrigin (shoulder-pet world yaw: the box widens to a sphere
-                                             //   about the mesh origin). snapshot().fullscreenMeshes names the meshes that still fall back.
+                                             //   about the mesh origin). Passive wrapper hooks (read-only captures, overlay
+                                             //   material sync) set hook.hobunjiDrawHookWraps = previousHook (or null) and are looked
+                                             //   through. snapshot().fullscreenMeshes names the meshes that still fall back.
 RenderHooks.setTiming(true)                  // per-hook ms
 RenderHooks.setEnabled('crop-sprite-art', false) // A/B one hook
 HobunjiRenderLayers.describe(mask)           // bits → names

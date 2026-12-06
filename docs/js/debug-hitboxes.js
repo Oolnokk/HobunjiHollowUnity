@@ -288,6 +288,7 @@
           matrixWorld: Array.from(this.matrixWorld.elements),
         };
       };
+      skinnedPlane.onBeforeRender.hobunjiDrawHookWraps = state.previousBefore; // Read-only capture: held-replay bounds follow the wrapped hook.
     }
     state.sourcePixel = { x: Number(sourcePixel?.x), y: Number(sourcePixel?.y) };
     state.portraitRoot = portraitRoot;
@@ -341,6 +342,7 @@
           captureMode: 'visible-shoulder-pet-plane-onBeforeRender',
         };
       };
+      plane.onBeforeRender.hobunjiDrawHookWraps = previousBefore; // Read-only capture: held-replay bounds follow the wrapped hook.
       state.hookedPlanes.add(plane);
     }
     return state;

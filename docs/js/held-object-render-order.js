@@ -2271,12 +2271,21 @@
   // scale. Its bones are descendants, so every vertex stays inside a sphere
   // around that origin through the farthest bounded corner: includeLocalBox
   // widens each box to that sphere instead of forcing a full-screen replay.
+  // A wrapper that only reads state (the shoulder-attachment captures, the
+  // split-overlay material sync) names the hook it wraps as
+  // hobunjiDrawHookWraps; bounds are decided by the innermost hook that moves.
+  function effectiveDrawHook(mesh) {
+    let hook = mesh?.onBeforeRender;
+    for (let depth = 0; depth < 8 && typeof hook?.hobunjiDrawHookWraps === 'function'; depth++) hook = hook.hobunjiDrawHookWraps;
+    return hook;
+  }
   function rotatesAboutWorldOrigin(mesh) {
-    return mesh?.onBeforeRender?.hobunjiRotatesAboutWorldOrigin === true;
+    return effectiveDrawHook(mesh)?.hobunjiRotatesAboutWorldOrigin === true;
   }
   function hasPerDrawHook(mesh) {
-    const hook = mesh.onBeforeRender;
+    const hook = effectiveDrawHook(mesh);
     return typeof hook === 'function' && hook !== THREE.Object3D.prototype.onBeforeRender
+      && hook.hobunjiDrawHookWraps !== null // A passive wrapper around no hook at all.
       && !(mesh.__hobunjiXrayBoundParity && mesh.__hobunjiXrayBoundParity.hook === hook);
   }
   // Calls include(box, matrix) for each bone box and its skin matrix under one
@@ -2736,10 +2745,12 @@
         if (!geometry.boundingBox) geometry.computeBoundingBox();
         if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return true;
       }
-      replayScissorRect.rotationOrigin = mesh.onBeforeRender?.hobunjiRotatesAboutWorldOrigin === true // Rotation-only draw hook (see rotatesAboutWorldOrigin).
+      let drawHook = mesh.onBeforeRender; // Innermost moving hook under passive wrappers (see effectiveDrawHook).
+      for (let depth = 0; depth < 8 && typeof drawHook?.hobunjiDrawHookWraps === 'function'; depth++) drawHook = drawHook.hobunjiDrawHookWraps;
+      replayScissorRect.rotationOrigin = drawHook?.hobunjiRotatesAboutWorldOrigin === true // Rotation-only draw hook (see rotatesAboutWorldOrigin).
         ? (replayScissorRect.originScratch ||= new THREE.Vector3()).setFromMatrixPosition(mesh.matrixWorld) : null;
       const parity = mesh.__hobunjiXrayBoundParity;
-      const capturedPose = parity && parity.hook === mesh.onBeforeRender && parity.isFresh?.()
+      const capturedPose = parity && parity.hook === drawHook && parity.isFresh?.()
         ? parity.visibleMatrixWorld : null; // May be the alternative matrix in the real parity draw.
       // A fixed one- or two-pass loop avoids allocating a closure or array for
       // each tool, NPC hand and foot during every projected x-ray bounds test.

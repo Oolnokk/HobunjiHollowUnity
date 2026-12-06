@@ -685,10 +685,10 @@
   // shared by the world chathead bubble (renderChathead, below) and any 2D
   // DOM chathead icon (renderChatheadImage, exported — see its own use in
   // js/relationships-panel.js). Returns the bounds actually used.
-  function compositeChatheadSquare(sourceCanvas, targetContext, size, padding = 7) {
+  function compositeChatheadSquare(sourceCanvas, targetContext, size, padding = 7, knownBounds = null) {
     targetContext.clearRect(0, 0, size, size);
     targetContext.imageSmoothingEnabled = false;
-    const bounds = portraitBounds(sourceCanvas);
+    const bounds = knownBounds || portraitBounds(sourceCanvas);
     const sourceSize = sourceCanvas.width;
     const sx = Math.max(0, bounds.x - padding), sy = Math.max(0, bounds.y - padding);
     const sw = Math.min(sourceSize - sx, bounds.width + padding * 2);
@@ -714,7 +714,13 @@
       if (!state.active.includes(event)) return;
       // Fit every visible head/head-cosmetic pixel into the square; torso, arms,
       // and body cosmetics were omitted from the render-only profile above.
-      const bounds = compositeChatheadSquare(source, event.headPart.canvas.getContext('2d'), 200);
+      // The crop box is rescanned (a full-canvas getImageData) only every couple
+      // of seconds: breathing/emote frames stay inside the padding, and a
+      // steady crop keeps the head from jittering in the square.
+      const scanNow = performance.now();
+      const reuse = event.headBounds && scanNow - (event.headBoundsAt || 0) < 2000 ? event.headBounds : null;
+      const bounds = compositeChatheadSquare(source, event.headPart.canvas.getContext('2d'), 200, 7, reuse);
+      if (!reuse) { event.headBounds = bounds; event.headBoundsAt = scanNow; }
       event.headPart.plane.userData.portraitBounds = { ...bounds }; // Mobile Pixel Probe/debug inspection hook.
       event.headPart.texture.needsUpdate = true;
     }).catch(error => state.deps?.debugLog?.(`[ambient-dialogue] chathead render failed: ${error?.message || error}`, 'warn'))

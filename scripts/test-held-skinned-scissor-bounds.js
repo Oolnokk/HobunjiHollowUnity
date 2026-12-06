@@ -202,6 +202,15 @@ assert.ok(tightest < 0.25, `the rectangle stays local to the body (best coverage
   hooked.mesh.onBeforeRender = () => {}; // e.g. shoulder-pet yaw re-poses the bones at draw time.
   assert.equal(scissor([hooked.mesh]).ok, false);
   assert.equal(api.reason(), 'skinned-draw-hook');
+  const wrappedUnknown = function passiveCapture() {};
+  wrappedUnknown.hobunjiDrawHookWraps = function unknownAnimation() {};
+  hooked.mesh.onBeforeRender = wrappedUnknown; // A passive wrapper never hides an unknown hook underneath.
+  assert.equal(scissor([hooked.mesh]).ok, false);
+  assert.equal(api.reason(), 'skinned-draw-hook');
+  const wrappedNothing = function passiveCapture() {};
+  wrappedNothing.hobunjiDrawHookWraps = null;
+  hooked.mesh.onBeforeRender = wrappedNothing; // A passive wrapper around no hook is boundable.
+  assert.equal(scissor([hooked.mesh]).ok, true, api.reason());
 
   // A rotation-only hook (shoulder-pet world yaw) keeps the world origin, so a
   // sphere through the farthest bounded corner covers every yaw it can draw.
@@ -210,7 +219,10 @@ assert.ok(tightest < 0.25, `the rectangle stays local to the body (best coverage
     pose(yawed, seed * 131); yawed.mesh.skeleton.update();
     const hook = function applyShoulderPetWorldYaw() {};
     hook.hobunjiRotatesAboutWorldOrigin = true;
-    yawed.mesh.onBeforeRender = hook;
+    // Behind a passive wrapper (split-overlay material sync, shoulder captures) half the time.
+    const wrapper = function shoulderSplitParityBeforeRender() {};
+    wrapper.hobunjiDrawHookWraps = hook;
+    yawed.mesh.onBeforeRender = seed % 2 ? wrapper : hook;
     const { ok, out } = scissor([yawed.mesh]);
     assert.ok(ok, `rotation-only hook bounded (${api.reason()})`);
     for (let k = 0; k < 8; k++) {
