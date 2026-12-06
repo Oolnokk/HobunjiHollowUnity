@@ -4514,6 +4514,8 @@
     // Retained as a compatibility no-op for the former camera-mode toggle.
     // Ground/grass x-ray is now an invariant of held weapon presentation.
     setEnabled() { enabled = true; },
+    // Base cost A/B only (js/base-cost-ab.js): true skips the held/character redraw so its share of the frame can be measured.
+    setDiagnosticBypass(value) { enabled = value !== true; return !enabled; },
     enforceHeldInvariant() {
       if (classificationScheduled) flushClassification();
       for (const mesh of heldRegistry) enforceHeldMesh(mesh);
