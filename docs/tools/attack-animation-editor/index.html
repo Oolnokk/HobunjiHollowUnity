@@ -2049,8 +2049,9 @@ function applyPoseToRig(pose, sampleT = previewT) {
   kickPreview.restore(); // Start from the canonical rig, not last frame's rendered pelvis rotation.
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
-  const kick = !handCalibrationPresentationActive && anim.sequence === 'attack' && anim.kick && sampleT < 1
-    ? { ...anim.kick, progress: sampleT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
+  const kickT = sampleT === 1 && anim.holdFrac === 1 ? 1 - 1e-9 : sampleT; // A deliberately return-less timeline still exposes its final strike endpoint.
+  const kick = !handCalibrationPresentationActive && anim.kick && kickAuthoringAvailability().allowed && kickT < 1
+    ? { ...anim.kick, progress: kickT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
   applyBodySink(handCalibrationPresentationActive || kick ? 0 : sinkPctForPose(pose), pose.bodyYaw, kick);
   // Body rotation (rig) is applied first/separately from the tool's own local pose —
   // toolBase/toolHolder are children of rig, so this automatically carries the tool
@@ -2349,8 +2350,9 @@ function kickAuthoringAvailability() {
     live: action.statsPath?.[0] === 'combo' && !!actionStatsEntry(action) };
 }
 function setAuthoredKick(profile) {
-  anim.kick = window.AttackEditorKickControls.normalize(profile);
-  if (kickAuthoringAvailability().live) {
+  const availability = kickAuthoringAvailability(); // Non-melee imports cannot silently activate a kick behind disabled controls.
+  anim.kick = availability.allowed ? window.AttackEditorKickControls.normalize(profile) : null;
+  if (availability.live) {
     const entry = actionStatsEntry(currentAction()); // Existing local attack-values override is the runtime delivery path.
     if (anim.kick) entry.kick = window.AttackEditorKickControls.normalize(anim.kick);
     else delete entry.kick;
