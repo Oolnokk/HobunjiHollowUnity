@@ -512,6 +512,7 @@
     window.FurniturePatternSurfaces?.applyOverrides?.(target, target.userData?.patternOverrides); // Instance decorations survive asynchronous replacement of the procedural placeholder.
     window.InteriorEnvironmentRuntime?.fitCeilingFurniture?.(target); // Asynchronously upgraded ladders reach the correct ceiling, even if the scene was already built.
     window.InteriorFireFloorRuntime?.onAuthoredFurnitureReady?.(target, data, data.key || target.userData?.authoredFurnitureKey); // Reattaches part-bound ambient VFX only after the real authored mesh map exists.
+    window.FurnitureTableSystem?.refreshPlayerGeometry?.(target); // Refresh registered player bounds after the authored geometry replaces the placeholder.
     return true;
   }
 

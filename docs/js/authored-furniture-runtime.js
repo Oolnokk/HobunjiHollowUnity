@@ -338,6 +338,7 @@
       setItemPlacements(group, data, data.itemPlacements); // Move displayed objects to their newly stretched surface positions.
     for (const [surfaceId, anchor] of group?.userData?.payloadAttachmentAnchors || [])
       createSurfaceAnchor(group, surfaceId, anchor.userData?.surfaceNormalOffset ?? .012); // Existing children keep following their relocated anchors.
+    window.FurnitureTableSystem?.refreshPlayerGeometry?.(group); // Spanning parts may move beyond their previous envelope.
     return result;
   }
 
