@@ -70,7 +70,7 @@
     };
     const paper=recipe?.parts?.find(part=>part.id==='duel-schedule-paper')?.transform;
     const bx=Number(paper?.x??-2.9)*signedX, bz=Number(paper?.z??2.482)*signedZ; // Fallback agrees with the authored sheet before the furniture cache loads.
-    const board=(!recipe||paper)&&Number.isFinite(bx)&&Number.isFinite(bz)?{x:x+bx*cos+bz*sin,z:z-bx*sin+bz*cos}:null;
+    const board=(paper||!window.AuthoredFurniture?.peek)&&Number.isFinite(bx)&&Number.isFinite(bz)?{x:x+bx*cos+bz*sin,z:z-bx*sin+bz*cos}:null;
     return cachedArena = {key:[p.id,x,z,angle,sx,sz,width,depth].join(':'),x,z,cos,sin,halfX:width*sx/2,halfZ:depth*sz/2,
       board,
       west:station(-width/4,0,90,'Preparing for a friendly duel'),
