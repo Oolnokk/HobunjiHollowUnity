@@ -67,10 +67,11 @@
     const state = tracked.get(actor); // No scan or rig creation when an untracked animal receives a hit.
     if (!state?.rig || state.group !== actor.avatarRef?.group || impactPivot(actor, state.group) !== pivot) return;
     const root = state.rig.root; // Local transforms are already expressed in the same native card basis.
-    if (root.parent === pivot) return;
-    if (root.parent !== state.group && root.parent !== state.impactPivot) return;
-    pivot.add(root);
-    state.impactPivot = pivot;
+    if (root.parent !== pivot) {
+      if (!root.parent || (root.parent !== state.group && root.parent !== state.impactPivot)) return;
+      pivot.add(root);
+      state.impactPivot = pivot;
+    }
     if (!(actor.health > 0)) {
       // Fold before the first corpse frame, including deaths between wildlife ticks.
       present(actor, state, deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null);
@@ -193,6 +194,10 @@
     const pose = collapsed ? 'perched' : reacting && normalPose === 'flap' ? 'glide' : normalPose;
     const pivot = impactPivot(actor, state.group); // Late asynchronous mounts and native rig replacement reuse the current impact parent.
     if (pivot && state.rig.root.parent !== pivot) syncImpactPivot(actor, pivot);
+    else if (!pivot && state.impactPivot && state.rig.root.parent === state.impactPivot) {
+      state.group.add(state.rig.root); // A sprite generation can replace its plane pair between impacts.
+      state.impactPivot = null;
+    }
     // A head-rigged bird can look around on its undeformed native perch. Keep that
     // rig visible instead of replacing it with the articulated body's flat card.
     if (!collapsed && !reacting && ownedBird && pose === 'perched' && actor.avatarRef?.headRig) {
