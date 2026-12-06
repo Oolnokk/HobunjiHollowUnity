@@ -229,7 +229,9 @@ calls those steps, so the GLSL patch is unchanged there.
   `render()` calls since startup and `drawCalls` never resets.
   `js/world-render-pipeline.js` holds the reset for each world frame and
   publishes `frameDraws()`; read that (or diff the counters around one render,
-  as `js/render-ab-benchmark.js` does) instead of the raw values.
+  as `js/render-ab-benchmark.js`, `lastCapture().passes` and the Pixel Probe
+  performance window do) instead of the raw values. Inside a world frame
+  autoReset is off, so per-pass counts are always end minus start there.
 - WebGL's raw scissor state and `getCurrentViewport`. `renderer.state.scissor(rect)`
   and `setScissorTest` take WebGL's bottom-left, drawing-buffer-pixel rectangle
   and set three's own scissor (top-left, logical pixels, or the render target's

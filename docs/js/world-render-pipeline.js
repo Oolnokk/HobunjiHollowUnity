@@ -571,7 +571,18 @@
       catch (error) { captureMainCensusError = String(error?.message || error); }
     }
     // At the last capture hook before native r128 rendering, true requests a full scene matrix walk.
-    return { startedAt: performance.now(), pass: currentPass, worldScene, sceneAutoUpdate: ctx.scene?.autoUpdate === true };
+    const info = ctx.renderer?.info?.render;
+    return { startedAt: performance.now(), pass: currentPass, worldScene, sceneAutoUpdate: ctx.scene?.autoUpdate === true,
+      draws0: Number(info?.drawCalls ?? info?.calls) || 0, triangles0: Number(info?.triangles) || 0 };
+  }
+  // renderFrame turns autoReset off so counters total the frame, and WebGPU
+  // never resets them itself: there a pass's count is end minus start. WebGL
+  // with autoReset clears them as each render() begins, so the end value is it.
+  function passDelta(renderer, end, start) {
+    const value = Number(end);
+    if (!Number.isFinite(value)) return null;
+    const accumulates = renderer?.info?.autoReset === false || renderer?.isWebGPURenderer === true;
+    return accumulates ? Math.max(0, value - start) : value;
   }
   function recordPassEnd(ctx, state) {
     if (!captureRecords || !state) return;
@@ -588,8 +599,9 @@
       layers: describe ? describe(ctx.camera?.layers?.mask) : ctx.camera?.layers?.mask,
       override: scene?.overrideMaterial ? (scene.overrideMaterial.name || scene.overrideMaterial.type) : null,
       target: rt ? `${rt.width}x${rt.height}` : 'canvas',
-      draws: renderer.info?.render?.calls ?? null,
-      triangles: renderer.info?.render?.triangles ?? null,
+      // Per-pass counts (see passDelta).
+      draws: passDelta(renderer, renderer.info?.render?.drawCalls ?? renderer.info?.render?.calls, state.draws0),
+      triangles: passDelta(renderer, renderer.info?.render?.triangles, state.triangles0),
       ms: Number((performance.now() - state.startedAt).toFixed(3)),
     });
     if (state.pass === 'main' && state.worldScene && state.sceneAutoUpdate &&

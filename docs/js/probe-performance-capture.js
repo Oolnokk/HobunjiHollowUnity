@@ -193,7 +193,7 @@
       nativeMatrixWrapFailures: s.matrixFailures,
       countersAtStart:s.startCounters, countersAtEnd:endCounters, counterDeltas:counterChanges(s.startCounters,endCounters),
       worldCollision:collisionDelta?{...collisionDelta,candidatesPerStaticQuery:collisionDelta.staticQueries>0?round(collisionDelta.staticCandidates/collisionDelta.staticQueries):null,maxStaticCandidatesPerSchedulerFrame:s.schedulerOff?s.maxCollisionCandidates:null,staticQueryTiming:staticTiming?{calls:staticTiming.calls,totalMs:round(staticTiming.totalMs),maxMs:round(staticTiming.maxMs)}:null}:null,
-      notes: 'Wall-clock CPU submission timings, not GPU execution or stack samples. Inclusive subsystem buckets overlap; scheduler pre-render is inside the driver. Frame intervals use actual scheduler callback entry time and include browser scheduling/wait. RAF timestamp intervals are separate. First completed frame excluded (one-shot census/warmup). Frames without world rendering or failed drivers excluded. Native counts are renderer.info at submission end; nested submissions are not separately timed. Outside-frame brackets are reported separately for the whole recording, including warmup; they do not attribute uninstrumented browser work. Mixed areas are not a controlled comparison.',
+      notes: 'Wall-clock CPU submission timings, not GPU execution or stack samples. Inclusive subsystem buckets overlap; scheduler pre-render is inside the driver. Frame intervals use actual scheduler callback entry time and include browser scheduling/wait. RAF timestamp intervals are separate. First completed frame excluded (one-shot census/warmup). Frames without world rendering or failed drivers excluded. Native draw/triangle counts are per-pass renderer.info deltas; nested submissions are not separately timed. Outside-frame brackets are reported separately for the whole recording, including warmup; they do not attribute uninstrumented browser work. Mixed areas are not a controlled comparison.',
     };
     return lastReport;
   }
@@ -270,14 +270,25 @@
               else s.matrixFailures++;
             } catch (_) { s.matrixFailures++; }
           }
+          const startInfo = ctx.renderer?.info?.render;
+          state.draws0 = Number(startInfo?.drawCalls ?? startInfo?.calls) || 0;
+          state.triangles0 = Number(startInfo?.triangles) || 0;
           state.start = clock();
           return state;
         },
         afterRender(ctx,state) {
           if (!state || session !== s || s.frame !== state.frame) return;
           const info = ctx.renderer?.info?.render;
-          add(state.frame.passes,state.key,Math.max(0,clock()-state.start),Number(info?.calls)||0,
-            Number(info?.triangles)||0,state.matrixMs,state.matrixCalls);
+          // Per-pass deltas: WebGPU never resets these counters itself (its
+          // calls counter is a lifetime render() count) and renderFrame turns
+          // autoReset off to total a frame (see world-render-pipeline.js).
+          // WebGL with autoReset clears the counters at the start of each
+          // render(), so its end value is already this pass's own count.
+          const r = ctx.renderer, accumulates = r?.info?.autoReset === false || r?.isWebGPURenderer === true;
+          const draws1 = Number(info?.drawCalls ?? info?.calls) || 0, triangles1 = Number(info?.triangles) || 0;
+          add(state.frame.passes,state.key,Math.max(0,clock()-state.start),
+            accumulates ? Math.max(0,draws1-state.draws0) : draws1,
+            accumulates ? Math.max(0,triangles1-state.triangles0) : triangles1,state.matrixMs,state.matrixCalls);
         },
         after(_ctx,state) { state?.restore?.(); },
       });
