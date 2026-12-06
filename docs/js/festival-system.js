@@ -1345,7 +1345,7 @@
     guestRecoveryInFlight.clear(); guestRecoveryCursor = 0; // Reset the resident recovery worker during world switches.
     window.FestivalDialogue?.init?.({ getTownMap: deps.getTownMap });
     window.FestivalDuels?.init?.({
-      ...deps.duel, getLayout:layout, getWalkers:deps.getWalkers, getArea:deps.getArea,
+      ...deps.duel, getLayout:layout, getWalkers:deps.getWalkers, getNpcs:deps.getNpcs, getArea:deps.getArea,
       getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast, save:deps.save,
       isFestivalDay:()=>festival()?.id==='hachutukara',
       open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
