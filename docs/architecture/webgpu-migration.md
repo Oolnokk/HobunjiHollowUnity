@@ -176,6 +176,11 @@ calls those steps, so the GLSL patch is unchanged there.
 - First-use work (new render objects, node/WGSL builds, pipelines) is counted by
   `js/renderer-build-counters.js` (`RendererBuildCounters.snapshot()` /
   `since(t)`) and reported per slow frame by Pixel Probe's performance window.
+- A hand-written `NodeMaterial` that builds its own uniform nodes gets its own
+  cache key, so every new instance pays a full node/WGSL build. Effects that
+  create materials at runtime (the combat weapon glow: 10 layers per weapon
+  part) build ONE shared `fragmentNode` and read per-material values through
+  `HobunjiNodePorts.fromDrawn` / `textureFromDrawn`.
 - Code that copies `onBeforeCompile` to a new material (ghost, scorch, lit
   variants) calls `HobunjiNodePorts.copy(source, target)` too.
 - A ported material is marked `hobunjiNodePort`. The bundle logs the rest as

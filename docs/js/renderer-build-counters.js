@@ -20,10 +20,20 @@
   let installedOn = null;
   const round = n => Math.round(n * 1000) / 1000;
 
+  // Unnamed meshes are labelled by their nearest named ancestor (`ancestor>Mesh`), so churn from
+  // anonymous effect meshes still points at the system that owns them.
+  function objectName(object) {
+    if (object.name) return object.name;
+    let node = object.parent;
+    for (let hops = 0; node && hops < 6; node = node.parent, hops++) {
+      if (node.name && !node.isScene) return `${node.name}>${object.type || 'Object3D'}`;
+    }
+    return node?.isScene ? `${node.name || 'scene'}>${object.type || 'Object3D'}` : (object.parent ? object.type || 'Object3D' : `detached ${object.type || 'Object3D'}`);
+  }
   function label(object, material) {
     const pass = window.WorldRenderPipeline?.currentPass?.() || '-';
     const mat = material ? `${material.type || 'Material'}${material.name ? ':' + material.name : ''}` : '-';
-    const obj = object ? (object.name || object.type || 'Object3D') : '-';
+    const obj = object ? objectName(object) : '-';
     return `${pass} | ${mat} | ${obj}`.slice(0, 160);
   }
   function note(kind, ms, text) {

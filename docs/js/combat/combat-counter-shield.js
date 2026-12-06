@@ -178,25 +178,43 @@
   }
 
   // WebGPURenderer: the silhouette shader below in TSL, same uniform names.
-  function makeNodeSilhouetteMaterial(texture, opacity) {
-    const { Fn, If, Discard, uniform, texture: textureNode, uv, vec4, pow, sin, mix } = THREE.TSL;
-    const material = new THREE.NodeMaterial();
-    Object.assign(material, { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, lights: false });
-    const map = textureNode(texture);
-    const u = material.uniforms = {
-      map: { get value() { return map.value; }, set value(v) { if (v) map.value = v; } }, // Disposal writes null; keep the last real texture bound.
-      glowColor: uniform(new THREE.Color(FIELD_COLOR)), glowOpacity: uniform(opacity),
-      flowTime: uniform(0), flowStrength: uniform(0), flowSpeed: uniform(0),
-    };
-    material.fragmentNode = Fn(() => {
+  // Every silhouette material shares ONE node graph whose values are read from
+  // the drawn material each draw (HobunjiNodePorts.fromDrawn). A graph per
+  // material made three build a fresh node graph + WGSL for every glow layer:
+  // 10 layers x each weapon part, about 48 builds (36 ms) in one combat frame.
+  let sharedSilhouetteFragment = null;
+  function silhouetteFragmentNode() {
+    if (sharedSilhouetteFragment) return sharedSilhouetteFragment;
+    const ports = window.HobunjiNodePorts;
+    const { Fn, If, Discard, uv, vec4, pow, sin, mix } = THREE.TSL;
+    const value = (key, fallback) => ({ material }) => material?.uniforms?.[key]?.value ?? fallback;
+    const map = ports.textureFromDrawn(({ material }) => material?.uniforms?.map?.value);
+    const glowColor = ports.fromDrawn(new THREE.Color(FIELD_COLOR), value('glowColor'));
+    const glowOpacity = ports.fromDrawn(0, value('glowOpacity', 0));
+    const flowTime = ports.fromDrawn(0, value('flowTime', 0));
+    const flowStrength = ports.fromDrawn(0, value('flowStrength', 0));
+    const flowSpeed = ports.fromDrawn(0, value('flowSpeed', 0));
+    sharedSilhouetteFragment = Fn(() => {
       const vUv = uv();
       const a = map.sample(vUv).a.toVar();
       If(a.lessThan(0.01), () => { Discard(); });
-      const tongue = pow(sin(vUv.y.mul(15).sub(u.flowTime.mul(u.flowSpeed))).mul(0.5).add(0.5), 3);
+      const tongue = pow(sin(vUv.y.mul(15).sub(flowTime.mul(flowSpeed))).mul(0.5).add(0.5), 3);
       const tipLift = mix(0.78, 1.16, vUv.y);
-      const flow = mix(1, tongue.mul(0.72).add(0.62).mul(tipLift), u.flowStrength).toVar();
-      return vec4(u.glowColor.mul(flow), a.mul(u.glowOpacity).mul(flow));
+      const flow = mix(1, tongue.mul(0.72).add(0.62).mul(tipLift), flowStrength).toVar();
+      return vec4(glowColor.mul(flow), a.mul(glowOpacity).mul(flow));
     })();
+    return sharedSilhouetteFragment;
+  }
+  function makeNodeSilhouetteMaterial(texture, opacity) {
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, lights: false });
+    let boundMap = texture;
+    material.uniforms = {
+      map: { get value() { return boundMap; }, set value(v) { if (v) boundMap = v; } }, // Disposal writes null; keep the last real texture bound.
+      glowColor: { value: new THREE.Color(FIELD_COLOR) }, glowOpacity: { value: opacity },
+      flowTime: { value: 0 }, flowStrength: { value: 0 }, flowSpeed: { value: 0 },
+    };
+    material.fragmentNode = silhouetteFragmentNode();
     return material;
   }
 
