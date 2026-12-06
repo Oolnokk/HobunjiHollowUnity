@@ -74,6 +74,7 @@
     CROP_BILLBOARD: 500,
     HEFTROOT_BILLBOARD: 600,
     CROP_SPRITE_ART: 700,
+    CROP_BILLBOARD_BATCHES: 750, // After every crop facing/anchoring/sway hook: reads final plane matrices (crop-billboard-batches.js).
     ACTOR_RENDER_PLACEMENT: 790, // Wildlife carry placement comes before actor-specific draw hooks.
     PLAYER_BODY_COMPOSER: 800,
     NPC_PERFORMANCE_LOCK: 900,

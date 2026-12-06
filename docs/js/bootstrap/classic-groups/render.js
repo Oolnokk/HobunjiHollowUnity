@@ -19,6 +19,7 @@
     "js/render-ab-benchmark.js?v=20261206h2eaaf5f", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261123pr2110rebase1",
+    "js/crop-billboard-batches.js?v=20261206cropBatch1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
     "js/zone-prop-render-batches.js?v=20261205hd16c1ac",
     "js/wilderness-distance-cull.js?v=20261119h89ca824", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261204slushLimit1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).
@@ -30,7 +31,7 @@
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261129protectOutline1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
-    "js/render-optimization-settings.js?v=20261204h40e0d82" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
+    "js/render-optimization-settings.js?v=20261206h1b26fc0" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.
