@@ -15,10 +15,10 @@
       var choice = '';
       try { choice = new URLSearchParams(location.search).get('renderer') || localStorage.getItem('hobunjiRenderer') || ''; } catch (_) {}
       window.__hobunjiRendererChoice = choice === 'webgpu' || choice === 'webgpu-webgl' ? choice : 'webgl';
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261205webgpu10"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206bgu1"></scr' + 'ipt>');
     })();
   </script>
-  <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261205r187b"></scr' + 'ipt>');</script>
+  <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261206bgu1"></scr' + 'ipt>');</script>
   <!-- Parser-time dependency gate used by modules that may be dynamically
        injected long before game.js. Keep this near the top: livestock
        genotype persistence and Porakaneki faction hooks can request it while
@@ -314,7 +314,7 @@
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261114classicGroups3" data-classic-group="wilderness-generation"></script>
-  <script src="js/foliage-furniture-renderer.js?v=20261204hae9961c"></script>
+  <script src="js/foliage-furniture-renderer.js?v=20261206sharedThree1"></script>
   <script src="js/foliage-furniture-runtime.js?v=20261202consolidation1"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of

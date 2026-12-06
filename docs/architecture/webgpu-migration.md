@@ -275,3 +275,12 @@ not to a wrong frame):
 
 The 18 `new THREE.WebGLRenderer` sites (game, previews, tools) go through one
 renderer factory before stage 3, so the flag switches them all.
+
+One three.js per page: the hidden V27 foliage-generator iframe
+(`js/foliage-furniture-renderer.js`) used to import three r160 and its addons
+from unpkg. Its import map now points at blob modules that re-export the game's
+`window.THREE` (the bundles carry `THREE.BufferGeometryUtils` for it), and its
+preview renderer and controls are inert stubs.
+
+Smaller leftovers that do not change a frame are listed in
+[known-cleanups.md](known-cleanups.md).
