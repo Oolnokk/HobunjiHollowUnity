@@ -2684,6 +2684,7 @@
         // mapData.furniture entries otherwise: placeable, moveable and
         // duplicateable in the Interior Editor like anything else.
         alchemyTable:  { itemKey: 'alchemyTableFurniture',  icon: '⚗️', name: 'Alchemy Cauldron',     price: 55, fw: 1, fd: 1, color: 0x6b4a8a, area: 'interior', desc: 'A home cauldron for brewing potions using the same recipes as the potion shop.' },
+        duelScheduleBoard: { itemKey:'duelScheduleBoardFurniture', icon:'📜', name:'Duel Schedule Board', price:0, fw:1, fd:1, color:0x8a6a3a, area:'interior', desc:'A posted sparring programme.', fixture:true }, // Authored shared venue notice; never sold or carried.
         bulletinBoard: { itemKey: 'bulletinBoardFurniture', icon: '📋', name: 'Bulletin Board',       price: 0,  fw: 1, fd: 1, color: 0x8a6a3a, area: 'interior', desc: 'A notice board for public tasks and favors.', fixture: true },
         // Keystone chamber on mine floors 10..90 (TownMine.placeKeystoneChamber,
         // js/mine-keystone-chamber.js). Authored dark-grey variants of the ruin door,
@@ -15475,6 +15476,7 @@
       // currently standing in mapId; only removes the player/tool meshes
       // from the outgoing scene when they actually are.
       function discardBuildingScene(mapId, options = {}) {
+        if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(null); // No ghost interaction on scene discard.
         window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
         const info = _buildingScenes.get(mapId);
@@ -15628,7 +15630,7 @@
         }
         try {
           if (!mapData) {
-            const resp = await fetch('config/maps/' + mapId + '.json');
+            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261206fightClub1':'')); // Refresh the changed basement layout without invalidating every interior.
             if (resp.ok) { mapData = await resp.json(); loadSource = 'config'; }
           }
         } catch(_) {}
@@ -15925,6 +15927,7 @@
           // dev-placed/moved/removed pieces; returns the authored list untouched otherwise.
           const buildingFurniture = window.DevMapFurniture?.mergeBuildingFurniture?.(mapId, mapData.furniture) || mapData.furniture || [];
           const buildingCameraFurniture = []; // Capture true rendered furniture geometry once, not an entire interior-scene traverse every camera frame.
+          let duelBoardMesh=null; // Publish only the completed scene's actual paper mesh, not a guessed interaction coordinate.
           for (const f of buildingFurniture) {
             const def = allFurnDefs[f.itemKey];
             const furnitureKey = furnKeyByItemKey[f.itemKey];
@@ -15948,7 +15951,9 @@
             // signs, doors) count even though they have no procedural CATALOG recipe —
             // only a build with no geometry at all falls back to the placeholder box.
             const renderKey = def?.procKey && def.procKey !== furnitureKey ? def.procKey : furnitureKey;
-            const builtModel = renderKey ? buildFurnitureVisual(renderKey, color) : null;
+            const boardRecipe=furnitureKey==='duelScheduleBoard'?await window.AuthoredFurniture?.load?.(furnitureKey):null;
+            if(furnitureKey==='duelScheduleBoard')ensureCurrentBuildingLoad();
+            const builtModel = boardRecipe?window.AuthoredFurniture.buildGroup(boardRecipe,color):renderKey ? buildFurnitureVisual(renderKey, color) : null;
             window.FurniturePatternSurfaces?.applyOverrides?.(builtModel, f.patternOverrides);
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
@@ -15978,6 +15983,7 @@
               bScene.add(ph);
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
             }
+            if(mapId==='map_i_watchhouse_arena'&&f.id==='fight_club_schedule'&&boardRecipe)duelBoardMesh=renderedFurniture.userData?.meshById?.get('duel-schedule-paper')||null;
             // Keep a live record shared by the registry and NPC stations, so the chair can move if its table is registered later.
             const furnitureRecord = { ...f, key: furnitureKey, area: mapId, mesh: renderedFurniture };
             furnitureRecord.npcStationId = registerChairNpcStation(furnitureKey, f.col, f.row, f.rotY || 0,
@@ -16244,6 +16250,10 @@
           const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
+          if(mapId==='map_i_watchhouse_arena'){
+            const boardPoint=new THREE.Vector3(); // Reused for live editor transform queries; no per-action allocation.
+            window.FestivalDuels?.setClubBoard?.(duelBoardMesh?()=>duelBoardMesh.getWorldPosition(boardPoint):null);
+          }
           if (info.disconnectedFloorTilesRemoved > 0) window.__farmLog?.(`[cavern] ${mapId}: sealed ${info.disconnectedFloorTilesRemoved} unreachable floor tiles`, 'warn', mapData.wallStyle === 'mine' ? 'mine' : undefined);
           for (const w of npcWalkers) {
             if (w.root._pendingBuildingAdd === mapId) {
