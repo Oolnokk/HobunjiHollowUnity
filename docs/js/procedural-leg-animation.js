@@ -2014,7 +2014,8 @@
       state.hoverStrength = damp(state.hoverStrength, 0, 10, dt); // Normal locomotion regains ownership smoothly after hover ends.
       const speed = Number.isFinite(speedWorldUnitsPerSecond) ? Math.max(0, speedWorldUnitsPerSecond) : 0;
       const isGaiting = speed > 0.02; // Used here to detect the exact moving-to-stopped edge and clear the final stride pose without a multi-second damping tail.
-      if (!isGaiting && (state.wasGaiting || releasedKick)) {
+      const stoppedGait = !isGaiting && state.wasGaiting; // The existing moving-to-idle edge remains independent of kick release.
+      if (stoppedGait || (!isGaiting && releasedKick)) {
         state.gaitStrength = 0;
         state.phase = 0;
         placeIdleTarget('left', state.leftContactY);
