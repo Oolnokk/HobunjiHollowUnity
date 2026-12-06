@@ -703,7 +703,7 @@
   function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
-    if (festival()?.id==='hachutukara' && window.FestivalDuels?.canOpenBoard?.()) return {icon:'📜',label:'Read duel schedule',action:'festival_activity',allowed:true,style:'primary'};
+    if (window.FestivalDuels?.canOpenBoard?.()) return {icon:'📜',label:'Read duel schedule',action:'festival_activity',allowed:true,style:'primary'};
     if (!hachutukaraOpen()) return null;
     if (socialGathering()) return null; // The corner board is the only Hachutukara venue prompt.
     const prop = festival()?.id === 'tzizkhanash' ? activityProps().find(p=>p.activity.type !== 'remembrance' && atProp(p)) : nearestActivity(); // Offering remains directly usable even when remembrance radii overlap.
@@ -867,7 +867,8 @@
   function serialize() {
     const copy=JSON.parse(JSON.stringify(state));
     copy.duelProgram=window.FestivalDuels?.serializeProgram?.()||null; // Preserve consumed and completed NPC slots without saving transient combat actors.
-    copy.duelSignup=window.FestivalDuels?.serializeSignup?.()||null; // Day-scoped player reservation survives saves and travel.
+    copy.duelSignup=window.FestivalDuels?.serializeSignup?.()||null;
+    copy.fightClub=window.FestivalDuels?.serializeClub?.()||null; // Separate overnight reservation; festival signups never overwrite it. // Day-scoped player reservation survives saves and travel.
     const now=worldHour(); // Persist festival food time in calendar-hours rather than page-session seconds.
     copy.feastBuffDurationHours=FOOD_PORTION_HOURS; // Save the timer schema so old 24-hour-per-portion saves migrate exactly once.
     copy.feastBuffs=(state.feastBuffs||[]).map(entry=>({...entry,remainingHours:Math.max(0,entry.expiresHour-now)})).filter(entry=>entry.remainingHours>0);
@@ -882,6 +883,7 @@
     window.FestivalDuels?.clear?.();
     window.FestivalDuels?.restoreProgram?.(saved?.duelProgram);
     window.FestivalDuels?.restoreSignup?.(saved?.duelSignup);
+    window.FestivalDuels?.restoreClub?.(saved?.fightClub);
     window.FestivalDialogue?.resetStory?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
     if (saved?.festivalFunEarned && typeof saved.festivalFunEarned === 'object')
@@ -1052,15 +1054,19 @@
   }
   function npcTarget(rec) {
     const release=()=>{gatheringAssignments.delete(rec.id);window.FurnitureTableSystem?.setSeatTarget?.(rec.id,null);return null;};
-    if(!deps||!festival()||deps.isFestivalSuspended?.()||!HOME_IDS.has(rec.homeId)||rec.deceased||rec.dead||rec.visitorPresence)return release();
+    if(!deps||rec.deceased||rec.dead||rec.visitorPresence)return release();
+    // Active ring reservations work on ordinary weekdays as well as festivals, but paired dancing retains its lease.
+    if(pendingDance?.targetNpcId!==rec.id&&dance?.targetNpcId!==rec.id) {
+      const duelTarget=window.FestivalDuels?.targetFor?.(rec);
+      if(duelTarget){release();return duelTarget;}
+    }
+    if(!festival()||deps.isFestivalSuspended?.()||!HOME_IDS.has(rec.homeId))return release();
     if (rec.id === 'father_hunundi_hodu' && blossomHostReady()) {
       const meeting = blossomHostTownTarget();
       if (meeting) { release(); return meeting; } // Hand-in takes priority over ordinary temple and banquet stations; existing ceremony override still wins during crowning.
     }
     if (pendingDance?.targetNpcId === rec.id) return window.NpcFollowing?.target?.(rec,pendingDance.followSession,1.5) || pendingDance.waitTarget;
     if (dance?.targetNpcId === rec.id) return dance.holdTarget; // Do not resume dining, mingling or a separate NPC dance under the live paired-pose lock.
-    const duelTarget=window.FestivalDuels?.targetFor?.(rec); // Keep a player-directed paired dance ahead of ambient arena attendance.
-    if(duelTarget){release();return duelTarget;}
     if (rec.id === 'father_hunundi_hodu') {
       const target = storyTarget(); // The stage belongs to Hunundi until the nightly program hands it to the musicians.
       if (target) { release(); return target; }
@@ -1351,7 +1357,7 @@
       getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast, save:deps.save,
       isFestivalDay:()=>festival()?.id==='hachutukara', suspended:deps.isFestivalSuspended,
       open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
-      blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(),
+      blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(), weekday:()=>window.CalendarSystem.currentWeekdayName(),
     });
     window.FestivalBlossomCeremony?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea}); // Reuses the authored movable festival stage and real NPC walkers.
     window.FestivalPotluckContest?.registerRewardVisit?.(deps,()=>{
@@ -1456,6 +1462,7 @@
     }
     window.NpcWardrobe?.registerAppearanceDecorator('festivals', festivalMaskAppearance);
     window.NpcScheduling?.registerTargetOverride('festivals', npcTarget);
+    window.NpcScheduling?.registerTargetOverride('fight-club',rec=>window.FestivalDuels?.clubAttendance?.(rec),-10); // Ordinary club attendance yields to festival duties and higher-priority quests.
     window.EffectBuffBar?.registerProvider('festivals', () => [...buffEntries(), ...foodDurationEntries()]);
     window.CookingSystem?.registerExternalFoodProvider?.('gorkunash-feast', festivalFoodStacks); // One provider prevents doubling the food buffs when two festival services are registered.
   }
