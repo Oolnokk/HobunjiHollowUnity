@@ -31674,6 +31674,7 @@
         enterZoneDebug: (mapId, col, row) => enterZone(mapId, col, row),
         enterBuildingDebug: (mapId, col, row) => enterBuilding(mapId, col, row),
         enterTownDebug: (col, row) => enterTown(col, row),
+        travelDebug: (target) => performTravel(target), // e.g. { target: 'farm', targetCol: 17, targetRow: 6 }
         setOutlines: (v) => { s_outlines = !!v; },
         playerNeckPivotInfo: () => {
           let avatarGroup = null;
