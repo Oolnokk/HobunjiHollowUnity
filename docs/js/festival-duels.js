@@ -483,9 +483,9 @@
   function clubSuspended() { return !!window.CombatTutorial?.active?.(); }
   window.FestivalDuels={
     ...festival,
-    init(deps){sharedDeps=deps;festival.init(deps);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
+    init(deps){sharedDeps=deps;festival.init(deps);club.setBoardPosition(null);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
       open:()=>clubMeetingDay()&&clubHour()>=21&&clubHour()<26&&!clubSuspended()});},
-    clear(){festival.clear();club.clear();club.setBoardPosition(null);},
+    clear(){festival.clear();club.clear();},
     update(){// Clean the previous area's encounter before allowing the current venue to acquire actors.
       if(clubSelected()){festival.update();club.update();}else{club.update();festival.update();}
     },
