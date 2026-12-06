@@ -703,7 +703,7 @@
   function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
-    if (festival()?.id==='hachutukara' && !deps?.isBlocked?.() && window.FestivalDuels?.nearBoard?.()) return {icon:'📜',label:'Read duel schedule',action:'festival_activity',allowed:true,style:'primary'};
+    if (festival()?.id==='hachutukara' && window.FestivalDuels?.canOpenBoard?.()) return {icon:'📜',label:'Read duel schedule',action:'festival_activity',allowed:true,style:'primary'};
     if (!hachutukaraOpen()) return null;
     if (socialGathering()) return null; // The corner board is the only Hachutukara venue prompt.
     const prop = festival()?.id === 'tzizkhanash' ? activityProps().find(p=>p.activity.type !== 'remembrance' && atProp(p)) : nearestActivity(); // Offering remains directly usable even when remembrance radii overlap.
