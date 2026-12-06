@@ -277,8 +277,70 @@
   // Animal dens are a solid rock volume (see buildAnimalDenMeshes) except
   // their south-facing mouth tile, which stays walkable — it's both the
   // doorway gap in the mesh and the cavern-entrance transition tile.
+  // Spatial index of dens. A large save's Cloud Forest trace spent ~10 ms of every moving frame inside
+  // ONE isAnimalDenCollisionTile call (the player's tile-speed lookup), walking every den in the zone; a
+  // fresh world answers the same query in 0.5 µs. Dens are bucketed by DEN_INDEX_CELL-tile cells over the
+  // union of their footprint, authored collision bounds and rects, so a query only runs the unchanged
+  // per-den test below on dens that could contain the tile. The index is rebuilt when the den list (or
+  // CaveSiteSystem's filtered view of it) changes identity or length, when the den module's collision
+  // generation changes, and at most DEN_INDEX_TTL_MS apart otherwise (den relocation edits fields in place).
+  // setDenIndexEnabled(false) restores the full scan (Settings → Render optimizations).
+  const DEN_INDEX_CELL = 16;
+  const DEN_INDEX_TTL_MS = 1000;
+  const DEN_INDEX_MAX_CELLS = 64; // A den wider than this many cells is checked on every query instead.
+  let denIndexEnabled = true;
+  const denIndexes = new WeakMap(); // dens array -> { length, generation, builtAt, cells: Map, always: [] }
+  const denIndexStats = { builds: 0, queries: 0, candidates: 0, lastDenCount: 0 };
+  const NO_DENS = [];
+  function buildDenIndex(dens) {
+    const cells = new Map(), always = [];
+    for (const den of dens) {
+      const w = den.w || 1, h = den.h || 1;
+      let x0 = den.x, y0 = den.y, x1 = den.x + w, y1 = den.y + h; // Exclusive max, like the tests below.
+      if (!den.collapsed) {
+        const state = denCollisionState(den);
+        const b = state?.bounds;
+        if (b) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+        for (const r of (state?.rects || [])) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
+      }
+      if (![x0, y0, x1, y1].every(Number.isFinite)) { always.push(den); continue; }
+      const cx0 = Math.floor(x0 / DEN_INDEX_CELL), cy0 = Math.floor(y0 / DEN_INDEX_CELL);
+      const cx1 = Math.floor((x1 - 1e-9) / DEN_INDEX_CELL), cy1 = Math.floor((y1 - 1e-9) / DEN_INDEX_CELL);
+      if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > DEN_INDEX_MAX_CELLS) { always.push(den); continue; }
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+        const key = cx * 65536 + cy;
+        let list = cells.get(key);
+        if (!list) cells.set(key, list = []);
+        list.push(den);
+      }
+    }
+    denIndexStats.builds++;
+    denIndexStats.lastDenCount = dens.length;
+    return { cells, always };
+  }
+  function denCandidates(dens, col, row) {
+    if (!denIndexEnabled || dens.length < 8) return dens; // A handful of dens is cheaper to scan directly.
+    const api = window.ZoneDenTotemFeatures;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let index = denIndexes.get(dens);
+    if (!index || index.length !== dens.length || index.generation !== (api?.denCollisionGeneration?.() ?? 0)
+      || now - index.builtAt > DEN_INDEX_TTL_MS) {
+      index = buildDenIndex(dens);
+      index.length = dens.length;
+      index.generation = api?.denCollisionGeneration?.() ?? 0; // Read after the build: its own state lookups may advance it.
+      index.builtAt = now;
+      denIndexes.set(dens, index);
+    }
+    denIndexStats.queries++;
+    const cell = index.cells.get(Math.floor(col / DEN_INDEX_CELL) * 65536 + Math.floor(row / DEN_INDEX_CELL)) || NO_DENS;
+    if (!index.always.length) { denIndexStats.candidates += cell.length; return cell; }
+    const both = cell.length ? cell.concat(index.always) : index.always;
+    denIndexStats.candidates += both.length;
+    return both;
+  }
+
   function isAnimalDenCollisionTile(col, row, area) {
-    for (const den of (deps._zoneLayouts.get(area)?.dens || [])) {
+    for (const den of denCandidates(deps._zoneLayouts.get(area)?.dens || NO_DENS, col, row)) {
       const w = den.w || 1, h = den.h || 1;
       if (den.collapsed) {
         // A cleared den loses its usable entrance after the player leaves:
@@ -339,9 +401,12 @@
         buildingFootprintCacheBuilds,
         buildingFootprintCacheHits,
         denStateMemo: { enabled: denStateMemoEnabled, ...denMemoStats },
+        denIndex: { enabled: denIndexEnabled, cellTiles: DEN_INDEX_CELL, ...denIndexStats },
       };
     },
     denStateMemoEnabled: () => denStateMemoEnabled,
     setDenStateMemoEnabled(value) { denStateMemoEnabled = value !== false; denStateMemo = null; return denStateMemoEnabled; },
+    denIndexEnabled: () => denIndexEnabled,
+    setDenIndexEnabled(value) { denIndexEnabled = value !== false; return denIndexEnabled; },
   };
 })();

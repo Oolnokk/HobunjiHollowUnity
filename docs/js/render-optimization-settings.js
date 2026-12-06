@@ -233,6 +233,11 @@
       available: () => typeof window.GridTileAccessors?.setDenStateMemoEnabled === 'function',
       read: () => window.GridTileAccessors.denStateMemoEnabled?.(), write: on => window.GridTileAccessors.setDenStateMemoEnabled(on) },
 
+    { group: 'Game loop', id: 'denIndex', name: 'Index animal dens for collision', on: true,
+      desc: 'Collision checks (player movement, creature pathfinding) only test dens near the tile instead of every den in the zone. Off: every den is tested.',
+      available: () => typeof window.GridTileAccessors?.setDenIndexEnabled === 'function',
+      read: () => window.GridTileAccessors.denIndexEnabled?.(), write: on => window.GridTileAccessors.setDenIndexEnabled(on) },
+
     { group: 'Frame', id: 'adaptiveRenderQuality', name: 'Adaptive render quality', on: true,
       desc: 'While the frame rate stays under about 24 fps, temporarily turns off animal X-ray replays, then the player\'s X-ray, and brings them back when there is headroom. Depth outlines are never changed. An ineffective reduction is reverted at once. Your own Settings choices are never overwritten.',
       available: () => typeof window.RenderQualityGovernor?.setEnabled === 'function',
