@@ -15474,6 +15474,7 @@
       // currently standing in mapId; only removes the player/tool meshes
       // from the outgoing scene when they actually are.
       function discardBuildingScene(mapId, options = {}) {
+        if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(null); // No ghost interaction on scene discard.
         window.HarlyaoNightMarch?.beforeDenDiscard?.(mapId); // Return temporary shelter residents before ordinary cave teardown owns its native occupants.
         invalidatePendingBuildingLoad(mapId); // Live layout swaps invalidate a pending older interior, not just cached geometry.
         const info = _buildingScenes.get(mapId);
@@ -16247,7 +16248,10 @@
           const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
-          if(mapId==='map_i_watchhouse_arena')window.FestivalDuels?.setClubBoard?.(duelBoardMesh?()=>duelBoardMesh.getWorldPosition(new THREE.Vector3()):null);
+          if(mapId==='map_i_watchhouse_arena'){
+            const boardPoint=new THREE.Vector3(); // Reused for live editor transform queries; no per-action allocation.
+            window.FestivalDuels?.setClubBoard?.(duelBoardMesh?()=>duelBoardMesh.getWorldPosition(boardPoint):null);
+          }
           if (info.disconnectedFloorTilesRemoved > 0) window.__farmLog?.(`[cavern] ${mapId}: sealed ${info.disconnectedFloorTilesRemoved} unreachable floor tiles`, 'warn', mapData.wallStyle === 'mine' ? 'mine' : undefined);
           for (const w of npcWalkers) {
             if (w.root._pendingBuildingAdd === mapId) {
