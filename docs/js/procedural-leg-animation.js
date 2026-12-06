@@ -1315,6 +1315,13 @@
       }
     }
 
+    const kickShinNeutral = new THREE.Quaternion(); // The modeled neutral foot attachment relative to its calf.
+    function kickShinFollow(side, target = state[`${side}Target`]) {
+      if (state.motionMode !== 'kick' || state.kickStart?.side !== side || !target) return 0;
+      const contactY = state[`${side}ContactY`];
+      const length = Math.max(.001, posteriorY - contactY);
+      return smoothstep01((target.y - contactY) / (length * .12)); // Blend off floor-leveling over the first 12% of leg length; reverse on landing.
+    }
     const kickVerticalPole = { x: 0, y: 1, z: 0 }; // Alternate knee bend when the striking ankle is directly forward/backward.
     function applyLegChain(side) {
       const mesh = state[side];
@@ -1323,7 +1330,8 @@
       if (!mesh || !chain || !target || !window.LegBones) return;
       const support = mesh.userData.groundSupportBox; // Construction-time sole envelope; absent for geometry-free test rigs.
       const grounded = usesFloorContact() && !externalFootTargets && !state.hoverEnabled && !!support;
-      const lift = grounded ? rolledSoleOffset(support, mesh.scale, state[`${side}Roll`], state.extremityYRatio) : 0;
+      const followsShin = kickShinFollow(side, target); // Actual ankle height, including dragged endpoints.
+      const lift = grounded ? rolledSoleOffset(support, mesh.scale, state[`${side}Roll`], state.extremityYRatio) * (1 - followsShin) : 0;
       mesh.userData.groundSoleOffsetY = lift; // Existing mobile diagnostics report the additional support height.
       const contactY = state[`${side}ContactY`]; // Neutral support height in the same frame as the gait target.
       const solvedY = grounded ? Math.max(contactY, target.y) + lift : target.y; // A landing, resized foot or lunge onto raised ground may retain a stale below-floor target.
@@ -1341,10 +1349,13 @@
       chain.calf.quaternion.copy(solved.calfLocalQuaternion);
       chain.calf.userData.hobunjiCalfLength = solved.calfLength; // Lets the Pants rig place the ankle: calf origin + calf-down * calfLength.
       mesh.position.set(0, -solved.calfLength, 0);
-      if (grounded || state.stanceDrop > 1e-4) {
-        // Grounded feet keep their authored stride roll but no longer inherit shin pitch/bend; the precalculated sole support now matches the IK target.
+      if (followsShin >= 1) {
+        mesh.quaternion.copy(kickShinNeutral); // Inherit the actual calf quaternion on all three axes.
+      } else if (grounded || state.stanceDrop > 1e-4 || followsShin > 0) {
+        // Ground contacts retain their roll and sole leveling. Lift/landing blends into/out of the shin frame.
         footLevel.copy(solved.thighQuaternion).multiply(solved.calfLocalQuaternion).invert();
         mesh.quaternion.copy(footLevel).multiply(footRoll.setFromAxisAngle(footAxisX, state[`${side}Roll`]));
+        if (followsShin > 0) mesh.quaternion.slerp(kickShinNeutral, followsShin);
       } else {
         applyFootRollOnly(mesh, state[`${side}Roll`]);
       }
@@ -1888,7 +1899,7 @@
     function kickSoleLift(side) {
       const foot = state[side], support = foot?.userData?.groundSupportBox;
       return support && !state.hoverEnabled && !externalFootTargets
-        ? rolledSoleOffset(support, foot.scale, state[`${side}Roll`], state.extremityYRatio) : 0;
+        ? rolledSoleOffset(support, foot.scale, state[`${side}Roll`], state.extremityYRatio) * (1 - kickShinFollow(side)) : 0;
     }
 
     // Project the requested ankle onto the reachable sphere, accounting for
@@ -1980,11 +1991,11 @@
         const lateral = striking ? length * (wx * chamberWeight + sx * strikeWeight) : 0;
         const lift = striking ? length * (wy * chamberWeight + sy * strikeWeight) : 0;
         const forward = striking ? length * (wz * chamberWeight + sz * strikeWeight) : 0;
-        const roll = striking ? -0.12 * chamberWeight - (sideKick ? 0.48 : 0.32) * strikeWeight : 0;
+        // The ankle follows the solved shin instead of a separately authored kick pitch.
         target.set(initial.x + (idleX - initial.x) * entry + lateral,
           contactY + initial.y * (1 - entry) + lift,
           initial.z * (1 - entry) + state.splitZ[side] * recovery * entry + forward);
-        state[`${side}Roll`] = initial.roll * (1 - entry) + roll;
+        state[`${side}Roll`] = initial.roll * (1 - entry); // Only the previous gait roll fades out during entry.
         // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
         // Preserve a running entry stride until the windup has finished.
         if (custom && (neutral || p >= wf || entry > .999)) {
@@ -2191,6 +2202,7 @@
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
         footOrientation: {
+          kickShinFollow: { left: kickShinFollow('left'), right: kickShinFollow('right') }, // 0 = floor-level, 1 = calf-local neutral.
           rootYawDeg: root.rotation.y * 180 / Math.PI,
           leftHipYawDeg: legChains.left.hip.rotation.y * 180 / Math.PI,
           rightHipYawDeg: legChains.right.hip.rotation.y * 180 / Math.PI,

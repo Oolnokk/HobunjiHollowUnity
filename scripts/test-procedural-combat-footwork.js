@@ -554,6 +554,42 @@ assert(Math.hypot(far.x,far.y-1,far.z)<=1.00001,'drag cannot overextend the leg'
 assert.equal(scrubActor.legs.worldToKickFootTarget('left',ankleWorld),null);
 scrubActor.legs.dispose();
 
+// Simulate non-neutral thigh and calf rotations. The actual foot ownership
+// code must not counter-rotate the shin at either authored kick endpoint.
+{
+  const originalLegSolver = context.window.LegBones.solveTwoBoneLeg;
+  context.window.LegBones.solveTwoBoneLeg = (three, options) => {
+    const result = originalLegSolver(three, options);
+    result.thighQuaternion.setFromAxisAngle({x:1,y:0,z:0}, .45);
+    result.calfLocalQuaternion.setFromAxisAngle({x:0,y:0,z:1}, -.7);
+    return result;
+  };
+  const shinParent = new Group();
+  const shinRig = context.window.ProceduralLegAnimation.attach(THREE,shinParent,{speciesId:'support-test',modelHeight:1});
+  for(const side of ['left','right']) {
+    const opposite = side==='left'?'right':'left';
+    const qKey = side+'LocalQuaternion', supportKey=opposite+'LocalQuaternion';
+    const sample = progress => tick(shinRig,0,{kick:{side,style:'side',progress,previewFromNeutral:true,wf:.25,sf:.5,hf:.8,footTargets:{windup:{x:.1,y:.55,z:.1},strike:{x:.2,y:.8,z:.5}}}},1);
+    for(const progress of [.25,.5,.7]) {
+      const d=sample(progress);
+      near(d.footOrientation.kickShinFollow[side],1);
+      near(d.footOrientation.kickShinFollow[opposite],0);
+      const q=d.footOrientation[qKey];
+      q.forEach((v,i)=>near(v,i===3?1:0));
+      assert(Math.abs(d.footOrientation[supportKey][0])+Math.abs(d.footOrientation[supportKey][2])>.1,'support foot counter-levels the non-neutral shin');
+      near(d.groundSupport[side].offsetY,0);
+    }
+    const landing=sample(.99999);
+    assert(landing.footOrientation.kickShinFollow[side]<.001,'landing returns to floor orientation');
+    const neutral=sample(0);
+    near(neutral.footOrientation.kickShinFollow[side],0);
+    const released=tick(shinRig,0,{},1);
+    near(released.footOrientation.kickShinFollow[side],0);
+  }
+  shinRig.dispose();
+  context.window.LegBones.solveTwoBoneLeg=originalLegSolver;
+}
+
 // Drive the actual controls with DOM-shaped fields, not a copy of the event handlers.
 const editorHtml = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
 const authorFields = new Map();
