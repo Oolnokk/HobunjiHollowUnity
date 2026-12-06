@@ -205,13 +205,14 @@ From my estimation we'd need:`,
     previous.disabled=next.disabled=!!data?.signup||choices.length<2||!data?.canSign;
     previous.setAttribute('aria-label','Previous upcoming bout (LB)'); next.setAttribute('aria-label','Next upcoming bout (RB)');
     previous.appendChild(node('span',' [LB]','proposal-hint')); next.appendChild(node('span',' [RB]','proposal-hint'));
-    toolbar.append(previous,node('span','Hachutukara · Friendly duels','proposal-position'),next);
+    toolbar.append(previous,node('span',data?.title||'Hachutukara · Friendly duels','proposal-position'),next);
     const back=button('Close',close); back.appendChild(node('span',' [B]','proposal-hint')); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
     const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
     page=node('article','','proposal-paper');
     const background=node('canvas'); background.setAttribute('aria-hidden','true'); page.appendChild(background);
     page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Use the arrows to choose the bout before yours. While away, each slot lasts 45 minutes.'));
-    if(data?.closed) page.appendChild(node('p','Sparring has ended for today.'));
+    if(data?.notice) page.appendChild(node('p',data.notice));
+    if(data?.closed) page.appendChild(node('p','No further bouts for this meeting.'));
     else if(data?.suspended) page.appendChild(node('p','Signups are suspended until the festival resumes.'));
     for (const row of data?.rows||[]) {
       const line=node('p',row.time+'  ·  '+row.fighters.join(' vs. ')+' — '+row.status+(row.exhibition?' (exhibition)':''));
@@ -219,7 +220,7 @@ From my estimation we'd need:`,
       if(row.index===scheduleSelected) { line.style.fontWeight='bold'; line.style.borderLeft='3px solid #473f31'; line.style.paddingLeft='8px'; }
       page.appendChild(line);
       if(data.signup?.after===row.index) {
-        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed / ended':data.signup.expired?'Missed — sparring has ended':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===1320?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed / ended':data.signup.expired?'Missed — sparring has ended':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===(data.closeMinute??1320)?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
         note.style.fontWeight='bold'; page.appendChild(note);
       }
     }
@@ -244,7 +245,7 @@ From my estimation we'd need:`,
     if (!deps || !global.FestivalDuels?.canOpenBoard?.()) return false;
     ensureUI(); if(!root.hidden) return false;
     scheduleSession=true; scheduleSelected=null; mailSession=null; previousFocus=document.activeElement;
-    root.setAttribute('aria-label','Hachutukara duel schedule'); root.hidden=false;
+    root.setAttribute('aria-label',(global.FestivalDuels?.boardData?.()?.title||'Duel')+' schedule'); root.hidden=false;
     root.classList.toggle('proposal-controller',!!global.ControllerInput?.frame?.()?.pad);
     ignoreOpeningConfirm=true;
     deps.setInteractionBlocked(true);
