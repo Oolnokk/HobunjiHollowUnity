@@ -67,6 +67,9 @@
   pane.innerHTML=[
     '<section class="fed-section">',
     '<h2>Carryable world objects</h2>',
+    '<label class="row"><input type="checkbox" id="carryKeepAvatar"> Keep carrier visible in other editor modes</label>',
+    '<div class="g2"><label>Carrier species<select id="carryPreviewSpecies"></select></label><label>Gender<select id="carryPreviewGender"></select></label></div>',
+    '<p class="muted">The carrier is a non-selectable reference; its species and visibility do not change exported furniture.</p>',
     '<div class="section"><h2>Family baby grips</h2>',
     '<p class="muted">Move or rotate the baby directly; the adult stays fixed. The left hand grip is offset from the infant posterior, the right from its neck joint, independent of portrait size. Held/back positions remain separate.</p>',
     '<div class="g2"><button type="button" id="carryBabyEdit">Edit baby grips</button><button type="button" id="carryBabyReturn">Return to furniture grips</button></div>',
@@ -134,7 +137,7 @@
     '<label>Back fine Z<input id="carryPortraitZ" type="number" step="0.01"></label>',
     '</div></div>',
     '<div class="section"><h2>Held avatar preview</h2>',
-    '<label class="row"><input type="checkbox" id="carryShowAvatar" checked> Show Mao’ao avatar automatically in Carryable mode</label>',
+    '<label class="row"><input type="checkbox" id="carryShowAvatar" checked> Show carrier avatar in Carryable mode</label>',
     '<button type="button" id="carryFrameHoldingPose">Frame holding pose</button>',
     '<p class="muted tight">The purple posterior is calculated from the exact avatar model and shared character rig rule; the cyan attachment point is offset from it. Real hands use the combat handFromTool GLB calibration, with editable individual grip rotations.</p>',
     '<div class="pill" id="carryAvatarStatus">An avatar preview appears automatically when Carryable mode opens.</div></div>',
@@ -186,6 +189,8 @@
   elbowGuideRoot.name='baby_carry_elbow_editor_guides';heldPreview.add(elbowGuideRoot);
   const elbowShoulderScratch=new THREE.Vector3(),elbowHandScratch=new THREE.Vector3(),elbowWorldScratch=new THREE.Vector3(); // Temporary world↔carrier transforms for midpoint/marker updates.
   let previewEnabled=true,previewStarted=false,previewActor=null,previewHands=null,modelW=.9,modelH=.9;
+  let keepCarrierVisible=false,previewSpecies='mao-ao',previewGender='male',previewTicket=0; // Editor-only reference settings and async replacement guard.
+  let furniturePreviewPose=null; // Retain the chosen furniture mount when leaving Carryable mode.
   let previewPortraitModel=null,previewSource='not-started'; // Replaces the immediate placeholder with loaded portrait art; mobile diagnostics report which is visible.
   let previewPosterior=new THREE.Vector3(0,.42,0),posteriorMarker=null,attachmentMarker=null,attachmentLine=null;
   const handLocalEuler=new THREE.Euler(0,0,0,'XYZ'),handLocalQuat=new THREE.Quaternion();
@@ -197,7 +202,15 @@
   const babyMountWorld=new THREE.Vector3(),babyAnchorWorld=new THREE.Vector3(); // Reused preview math: same posterior-based mount as Shattercasks.alignHeldVase.
   const babyEulerScratch=new THREE.Euler(0,0,0,'XYZ'),babyRotationScratch=new THREE.Quaternion(); // Shared inverse Euler/quaternion conversion for direct baby rotation.
   const status=message=>{const node=document.getElementById('carryAvatarStatus');if(node)node.textContent=message;};
-  const previewActive=()=>activeEditorMode==='carry'&&previewEnabled;
+  const previewActive=()=>activeEditorMode==='carry'?previewEnabled:keepCarrierVisible&&!editingBaby;
+  const hidePreviewGuidesOutsideCarry=()=>{ // The retained avatar must never expose carry gizmos in other modes.
+    const show=activeEditorMode==='carry';
+    if(posteriorMarker)posteriorMarker.visible=show;
+    if(attachmentMarker)attachmentMarker.visible=show;
+    if(attachmentLine)attachmentLine.visible=show;
+    if(!show)elbowGuideRoot.visible=false;
+  };
+  const carrierLabel=()=>humanize(previewSpecies)+' '+humanize(previewGender);
   // The Attack Editor's Proximal +Y shoulder/elbow hand solver calls this only for
   // this furniture author's Mao'ao preview avatar; no global player/NPC arm targets are changed.
   window.HobunjiFurnitureBabyElbowFor=(side,avatarRoot)=>
@@ -248,6 +261,7 @@
     state.carryable.elbows[side]={x:Number(offset.x.toFixed(4)),y:Number(offset.y.toFixed(4)),z:Number(offset.z.toFixed(4))};
   }
   function babyPoseIsBack() {
+    if(!editingBaby&&activeEditorMode!=='carry')return (furniturePreviewPose||(state.carryable.npcOnly?'back':'anchor'))==='back';
     return state.selectedType==='carry'&&(state.selectedId==='back'||(state.selectedId==='baby'&&babyPoseView==='back'));
   }
   function babyOrientation() {
@@ -274,6 +288,7 @@
   }
   function syncHoldingPreview(){
     heldPreview.visible=previewActive()&&!!previewActor;
+    hidePreviewGuidesOutsideCarry();
     if(!heldPreview.visible&&!editingBaby)return;
     const isBack=babyPoseIsBack();
     const a=isBack?state.carryable.backCarry:state.carryable.billboardAnchor,p=a.position,r=a.rotation;
@@ -328,7 +343,7 @@
     if(previewHands&&previewActor){
       for(const side of ['left','right'])previewHands.setSideVisible?.(side,!isBack);
       (editingBaby?babyPoseFrame:root).updateWorldMatrix(true,false);
-      const calibration=window.ProceduralHandAttachments?.modelCalibrationForSpecies?.('mao-ao','male',modelH);
+      const calibration=window.ProceduralHandAttachments?.modelCalibrationForSpecies?.(previewSpecies,previewGender,modelH);
       for(const side of (isBack?[]:['left','right'])){
         const h=state.carryable.handTargets[side],world=new THREE.Vector3(h.x,h.y,h.z);
         (editingBaby?babyPoseFrame:root).localToWorld(world);
@@ -340,7 +355,8 @@
       }
       updateBabyElbowGuides();
     }
-    status((editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at posterior + offset · scale '+scale.toFixed(2));
+    hidePreviewGuidesOutsideCarry();
+    status(carrierLabel()+' · '+(editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at posterior + offset · scale '+scale.toFixed(2));
   }
   function frameHoldingPreview(){
     const bounds=new THREE.Box3().setFromObject(editingBaby?babyReference:root);
@@ -355,19 +371,19 @@
   function installPreviewPortrait(portrait,placeholder=false){
     const width=Number(effectiveAvatarConfig().worldModelWidth)||.9;
     const options={backCanvas:portrait.back,profile:portrait.profile,
-      speciesId:'mao-ao',gender:'male',appearance:{speciesId:'mao-ao',species:'mao-ao',gender:'male'},
-      npcRecord:{species:'mao-ao',gender:'male'},name:'carry_preview_maoao',
+      speciesId:previewSpecies,gender:previewGender,appearance:{speciesId:previewSpecies,species:previewSpecies,gender:previewGender},
+      npcRecord:{species:previewSpecies,gender:previewGender},name:'carry_preview_'+previewSpecies,
       modelWidth:width,modelHeight:width};
     let model;
-    if(placeholder)model=buildFallbackSeatedAvatarModel(portrait,options,'mao-ao','male');
+    if(placeholder)model=buildFallbackSeatedAvatarModel(portrait,options,previewSpecies,previewGender);
     else{
       try{
         model=window.PNGPlaneAvatar?.buildSinglePlaneAvatarModel
           ?window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(THREE,portrait.front,options)
-          :buildFallbackSeatedAvatarModel(portrait,options,'mao-ao','male');
+          :buildFallbackSeatedAvatarModel(portrait,options,previewSpecies,previewGender);
       }catch(error){
         log('Carry avatar runtime model unavailable; using rendered portrait plane. '+(error?.message||error),'warn');
-        model=buildFallbackSeatedAvatarModel(portrait,options,'mao-ao','male');
+        model=buildFallbackSeatedAvatarModel(portrait,options,previewSpecies,previewGender);
       }
     }
     if(!model)throw new Error('Carry preview avatar model could not be constructed');
@@ -395,9 +411,10 @@
     }
     modelH=nextHeight;modelW=nextWidth;
     model.position.y=modelH/2;
+    model.traverse(node=>{if(node.isMesh)node.raycast=()=>{};}); // Reference geometry cannot intercept editor picking.
     previewActor.add(model);previewPortraitModel=model;
-    const profile=window.HOBUNJI_ATTACHMENT_RIG_PROFILES?.characters?.['mao-ao::male']||{};
-    const fromModel=posteriorAnchorForModel(model,'mao-ao','male').position;
+    const profile=attachmentProfileFor(previewSpecies,previewGender)||{};
+    const fromModel=posteriorAnchorForModel(model,previewSpecies,previewGender).position;
     const sharedY=window.HOBUNJI_ATTACHMENT_RIG_MATH?.characterPosteriorY?.(
       profile.posteriorRule,modelH,Number(model.userData?.handAttachY));
     previewPosterior=new THREE.Vector3(
@@ -406,7 +423,7 @@
       Number(profile.anchors?.posterior?.position?.z)||fromModel.z);
     if(!placeholder&&!previewHands){
       previewHands=window.ProceduralHandAttachments?.attach?.(THREE,previewActor,{
-        name:'carry_preview',speciesId:'mao-ao',gender:'male',modelHeight:modelH,
+        name:'carry_preview',speciesId:previewSpecies,gender:previewGender,modelHeight:modelH,
         handAttachY:Number(model.userData?.handAttachY)||modelH*.45,
         avatarRoot:previewActor,
         bodyColors:portrait.profile?.appearance?.bodyColors||portrait.profile?.bodyColors
@@ -415,26 +432,29 @@
     previewSource=placeholder?'placeholder':'runtime-portrait'; // Mobile debug distinguishes instant feedback from completed loading.
     if(editingBaby)setBabyBones(!!el('carryBabyBones').checked); // Reconnect paper bones after async GLB arrival.
     syncHoldingPreview();
-    if(avatarGroup)avatarGroup.visible=!heldPreview.visible; // Hide the separate Avatar-tab reference when the Carryable preview exists.
-    if(previewActive())frameHoldingPreview();
+    if(avatarGroup)avatarGroup.visible=!!state.avatar.visible&&!heldPreview.visible; // Respect the independent Avatar-tab visibility preference.
+    if(activeEditorMode==='carry'&&previewActive())frameHoldingPreview();
   }
   async function startPreview(){
-    if(previewStarted||!previewEnabled)return;
+    if(previewStarted||!previewActive())return;
     previewStarted=true;
+    const ticket=++previewTicket, species=previewSpecies, gender=previewGender; // Ignore results from earlier species selections.
     try{
       // Opening the Carryable tab must not wait on async portrait or cosmetic assets.
       installPreviewPortrait({front:placeholderAvatarCanvas('runtimePortrait'),back:null,profile:null},true);
-      status('Showing Mao’ao reference avatar · loading rendered portrait and hands…');
+      status('Showing '+carrierLabel()+' reference · loading portrait and hands…');
     }catch(error){
       log('Carry preview immediate avatar failed: '+(error?.stack||error),'warn');
     }
     try{
-      const portrait=await renderSeatPortrait('mao-ao','male');
+      const portrait=await renderSeatPortrait(species,gender);
+      if(ticket!==previewTicket)return;
       installPreviewPortrait(portrait);
-      if(!previewHands)status('Mao’ao avatar shown; hand assets unavailable, grip guides remain.');
+      if(!previewHands)status(carrierLabel()+' shown; hand assets unavailable, grip guides remain.');
     }catch(error){
+      if(ticket!==previewTicket)return;
       if(previewActor){
-        status('Mao’ao reference avatar shown (portrait assets unavailable).');
+        status(carrierLabel()+' reference shown (portrait assets unavailable).');
         log('Carry preview kept visible fallback: '+(error?.stack||error),'warn');
       }else{
         previewStarted=false;
@@ -445,20 +465,42 @@
   }
   function setHoldingVisibility(){
     heldPreview.visible=previewActive()&&!!previewActor;
-    if(avatarGroup)avatarGroup.visible=!(previewActive()&&!!previewActor);
+    if(avatarGroup)avatarGroup.visible=!!state.avatar.visible&&!(previewActive()&&!!previewActor);
     if(previewActive())startPreview();
     syncHoldingPreview();
   }
   const originalBuildAvatarFromCanvas=buildAvatarFromCanvas; // Keeps the standalone Avatar-tab model hidden if a late portrait rebuild happens in Carryable mode.
   buildAvatarFromCanvas=function(...args){
     const result=originalBuildAvatarFromCanvas(...args);
-    if(avatarGroup)avatarGroup.visible=!(previewActive()&&!!previewActor); // Async cosmetics must not reveal a duplicate avatar over the active Carryable preview.
+    if(avatarGroup)avatarGroup.visible=!!state.avatar.visible&&!(previewActive()&&!!previewActor); // Async cosmetics must not reveal a duplicate avatar over the active Carryable preview.
     return result;
   };
   document.getElementById('carryShowAvatar').addEventListener('change',e=>{
     previewEnabled=!!e.target.checked;setHoldingVisibility();
   });
   document.getElementById('carryFrameHoldingPose').addEventListener('click',frameHoldingPreview);
+  const speciesSelect=el('carryPreviewSpecies'),genderSelect=el('carryPreviewGender'); // Reuse the seating editor's authoritative species catalog.
+  const configuredSpecies=window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species||{};
+  const speciesOptions=[...new Set([...availableSeatSpecies(),...Object.keys(configuredSpecies).filter(key=>configuredSpecies[key]?.genders?.length)])].sort();
+  for(const species of speciesOptions)speciesSelect.add(new Option(humanize(species),species));
+  if(!speciesOptions.includes(previewSpecies))previewSpecies=speciesOptions[0]||'mao-ao';
+  speciesSelect.value=previewSpecies;
+  function syncCarrierGenders(){
+    const configured=configuredSpecies[previewSpecies]?.genders; // Never request a nonexistent authored gender.
+    const genders=Array.isArray(configured)&&configured.length?configured:['male','female'];
+    if(!genders.includes(previewGender))previewGender=genders[0];
+    genderSelect.replaceChildren(...genders.map(g=>new Option(humanize(g),g)));
+    genderSelect.value=previewGender;
+  }
+  syncCarrierGenders();
+  function replaceCarrierPreview(){
+    ++previewTicket;previewStarted=false; // Invalidate any in-flight portrait load.
+    previewHands?.dispose?.();previewHands=null;
+    setHoldingVisibility(); // Rebuild only on selection, not on every render frame.
+  }
+  speciesSelect.onchange=()=>{previewSpecies=speciesSelect.value;syncCarrierGenders();replaceCarrierPreview();};
+  genderSelect.onchange=()=>{previewGender=genderSelect.value;replaceCarrierPreview();};
+  el('carryKeepAvatar').onchange=event=>{keepCarrierVisible=!!event.target.checked;setHoldingVisibility();};
 
 
   function elbowSide(id) { return id==='elbowLeft'?'left':id==='elbowRight'?'right':null; }
@@ -720,6 +762,7 @@
     if(!guides[id])return;
     if(id==='anchor'||id==='back')babyPoseView=id; // The next Move/Rotate Baby edits the explicitly chosen held/back pose.
     else if(id==='left'||id==='right'||elbowSide(id))babyPoseView='anchor'; // Hand/elbow controls only operate while the baby is HELD in arms.
+    if(!editingBaby&&['anchor','back','left','right'].includes(id))furniturePreviewPose=id==='back'?'back':'anchor';
     state.selectedType='carry';
     state.selectedId=id;
     if(editingBaby)setBabyBones(!!el('carryBabyBones')?.checked); // Re-enable real paper arms after switching back from back-stow.
@@ -1109,6 +1152,7 @@
   loadData=function(data){
     if(editingBaby)returnToFurniture();
     state.carryable=normalized(data?.carryable);
+    furniturePreviewPose=null; // New furniture starts from its own default mount.
     const result=originalLoad(data);
     createGuides();
     renderControls();
@@ -1134,7 +1178,7 @@
     babyRotateProxy.visible=mode==='carry'&&editingBaby;
     document.querySelectorAll('[data-left-tab]').forEach(tab=>
       tab.classList.toggle('active',tab.dataset.leftTab===mode));
-    if(mode==='carry')select(state.carryable.npcOnly?'back':'anchor'); // NPC luggage defaults to its actual back mount.
+    if(mode==='carry')select(furniturePreviewPose||(state.carryable.npcOnly?'back':'anchor')); // NPC luggage defaults to its actual back mount.
     setHoldingVisibility();
     if(mode==='carry')frameHoldingPreview();
     return result;
@@ -1144,7 +1188,7 @@
   renderControls();
   window.HobunjiCarryableFurnitureAuthor={
     normalize:normalized,
-    snapshot:()=>({carryable:cloneJson(state.carryable),editingBaby,randomBabyCount:babyPreviewRolls,randomBabyStatus:babyPreviewStatus,storedFurnitureUnchanged:!!savedFurnitureCarry,babyProfile:window.FamilyBabyCarryPose?.snapshot?.()||null,selected:state.selectedType==='carry'?state.selectedId:null,backPreview:babyPoseIsBack(),preview:{visible:heldPreview.visible,ready:!!previewActor,hands:!!previewHands,source:previewSource,babyPoseView,babyPortraitWidth,babyPortraitHeight,babyGripAnchors,babyBoneView:!!el('carryBabyBones')?.checked,babyElbows:cloneJson(state.carryable?.elbows||{}),babyPortraitUV:false,infantWorldPosition:editingBaby?babyPoseFrame.position.toArray():null,infantWorldQuaternion:editingBaby?babyPoseFrame.quaternion.toArray():null,adultStationary:editingBaby}})
+    snapshot:()=>({carryable:cloneJson(state.carryable),editingBaby,randomBabyCount:babyPreviewRolls,randomBabyStatus:babyPreviewStatus,storedFurnitureUnchanged:!!savedFurnitureCarry,babyProfile:window.FamilyBabyCarryPose?.snapshot?.()||null,selected:state.selectedType==='carry'?state.selectedId:null,backPreview:babyPoseIsBack(),preview:{visible:heldPreview.visible,keepVisible:keepCarrierVisible,species:previewSpecies,gender:previewGender,ready:!!previewActor,hands:!!previewHands,source:previewSource,babyPoseView,babyPortraitWidth,babyPortraitHeight,babyGripAnchors,babyBoneView:!!el('carryBabyBones')?.checked,babyElbows:cloneJson(state.carryable?.elbows||{}),babyPortraitUV:false,infantWorldPosition:editingBaby?babyPoseFrame.position.toArray():null,infantWorldQuaternion:editingBaby?babyPoseFrame.quaternion.toArray():null,adultStationary:editingBaby}})
   };
   if(bootStatus)bootStatus.hidden=true; // Hide the pending notice only after the complete Carryable API is ready.
 })();
