@@ -8,12 +8,13 @@ const file=path=>fs.readFileSync(path,'utf8');
 const native=new Map(); // Registered actual cliff ledges, keyed by area.
 const drops=[]; // Verify a killed flying carrier releases its original victim at the actual midair position.
 const flightEndpoints=[]; // Records actual generated flight legs to catch out-of-grid scout destinations.
+const attachmentCounts = new WeakMap(); // Each attach builds a native branch adapter in production.
 const supports={
   point:(id,x,y,worldY)=>({id,dimension:0,x,y,worldY}),
   line:(id,start,end)=>{flightEndpoints.push(end);return {id,dimension:1,start,end};},
   register(area,p){if(!native.has(area))native.set(area,new Map());native.get(area).set(p.id,p);return true;},
   unregister(area,id){return native.get(area)?.delete(id)||false;},
-  attach(c,p,t=0){if(c.health<=0)return false;c.onPerch=p;c.branchT=t;c.x=p.dimension? p.start.x:p.x;c.y=p.dimension?p.start.y:p.y;c.branchSurfaceY=p.dimension?p.start.worldY:p.worldY;return true;},
+  attach(c,p,t=0){if(c.health<=0)return false;attachmentCounts.set(c,(attachmentCounts.get(c)||0)+1);c.onPerch=p;c.branchT=t;c.x=p.dimension? p.start.x:p.x;c.y=p.dimension?p.start.y:p.y;c.branchSurfaceY=p.dimension?p.start.worldY:p.worldY;return true;},
   constrain(c){const p=c.onPerch;if(!p)return false;const t=Math.max(0,Math.min(1,c.branchT));if(p.dimension===1){c.x=p.start.x+(p.end.x-p.start.x)*t;c.y=p.start.y+(p.end.y-p.start.y)*t;c.branchSurfaceY=p.start.worldY+(p.end.worldY-p.start.worldY)*t;}return true;},
   forget(c){if(!c.onPerch)return false;c.onPerch=null;return true;},
   release(c,reason){if(!c.onPerch)return null;drops.push({c,reason,x:c.x,y:c.y});c.onPerch=null;return {fell:true};},
@@ -148,7 +149,9 @@ w.TzatzulFlightRuntime.forEachCaptive((prey, carrier) => activeCaptives.push([pr
 assert.deepEqual(activeCaptives, [[carryPrey, farBird]]);
 assert.equal(farBird.tzatzulCarrying,true,'gripping art is selected');
 assert.equal(carryPrey.tzatzulCapturedBy,farBird._tzFlight.identity.id,'prey is marked against double targeting');
-assert(w.TzatzulFlightRuntime.__test.carryCaptive(farBird),'prey follows the native elevated flight support');
+const countBeforeFollow = attachmentCounts.get(carryPrey);
+for (let frame = 0; frame < 60; frame++) assert(w.TzatzulFlightRuntime.__test.carryCaptive(farBird));
+assert.equal(attachmentCounts.get(carryPrey), countBeforeFollow, '60 same-leg updates reuse the captive attachment');
 assert.strictEqual(carryPrey.onPerch,farBird.onPerch,'same support carries prey through 3D flight');
 carryPrey.avatarRef.group.quaternion.angle=-1.5; // A native animation advances while the gameplay actor is airborne.
 assert(w.TzatzulFlightRuntime.__test.releaseCaptive(carryPrey,'returned to roost'),'arrival safely releases surviving prey');
@@ -487,3 +490,71 @@ assert.match(file('docs/index.html'),/animal-shoulder-spline\.js\?v=[A-Za-z0-9_-
 assert.match(file('docs/js/wildlife-debug-panel.js'), /function renderTzatzulCensus\(/,
   'mobile wildlife developer tab displays flight activity and rig-loading errors');
 console.log('Tzatzul real cliff roosts, bounded flight, swoops, and wildlife turnover PASS.');
+
+// A veteran owns no authored roost and stays in the original exterior map.
+w.VeteranWildlife = { roll: () => ({ rank: 2, seed: 3 }) };
+w.Music = { isNightTime: () => false };
+const veteranDrops = [];
+deps.beginTzatzulDrop = (prey, height) => {
+  veteranDrops.push({ prey, height });
+  prey._knockbackLedgeFall = {};
+  return true;
+};
+deps.canPlayerOccupy = () => true;
+assert.equal(w.TzatzulFlightRuntime.ensureZone(zone), 1);
+const veteran = [...creatures].find(actor => actor._tzFlight?.wandering);
+assert(veteran);
+assert.equal(veteran.tzatzulNestMapId, undefined);
+assert.equal(veteran.tzatzulRoostId, undefined);
+assert.equal(w.TzatzulFlightRuntime.ensureZone(zone), 0);
+const victim = { creatureKey: 'bandit', health: 40, isBandit: true, areaId: zone, x: veteran.x, y: veteran.y };
+assert(w.TzatzulFlightRuntime.__test.capture(veteran, victim));
+assert(w.TzatzulFlightRuntime.__test.returnHome(veteran));
+for (let frame = 0; frame < 50 && !veteranDrops.length; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteranDrops.length, 1);
+assert.equal(attachmentCounts.get(victim), 2, 'capture and ascent attach once each through the full carried sequence');
+assert.equal(veteranDrops[0].prey, victim);
+assert(veteranDrops[0].height > 11, 'drop transfers actual talon height above the floor');
+assert.equal(victim.tzatzulCapturedBy, null);
+assert.equal(veteran._tzFlight.phase, 'watch-drop');
+w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'watch-drop', 'bird waits for the landing owner');
+victim._knockbackLedgeFall = null;
+victim.health = 0;
+for (let frame = 0; frame < 50 && veteran._tzFlight.phase !== 'feeding'; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'feeding');
+assert.equal(veteran.onPerch, null, 'feeding happens on the ground');
+assert.equal(veteran.x, victim.x);
+assert.equal(veteran.y, victim.y);
+w.Music.isNightTime = () => true;
+for (let frame = 0; frame < 120 && veteran._tzFlight.phase !== 'sleeping'; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'sleeping');
+assert.equal(veteran._animalSleeping, true);
+assert.equal(veteran.tzatzulInNest, undefined);
+console.log('Nestless veteran Tzatzul drops, feeds, and sleeps outdoors.');
+
+player.health = 100;
+player.x = veteran.x; player.y = veteran.y;
+w.Music.isNightTime = () => false;
+w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._animalSleeping, false, 'dawn wakes the outdoor sleeper');
+assert(w.TzatzulFlightRuntime.__test.capture(veteran, player), 'a wandering bird can carry the player without any nest');
+assert(w.TzatzulFlightRuntime.__test.returnHome(veteran));
+for (let frame = 0; frame < 50 && veteranDrops.length < 2; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteranDrops.length, 2, 'player drop enters the same landing owner exactly once');
+assert.equal(veteranDrops.at(-1).prey, player);
+assert.equal(player.tzatzulCapturedBy, null);
+player._knockbackLedgeFall = null;
+assert(veteran._tzFlight.huntRecoveryS > 5, 'survivor gets time to recover from a completed drop');
+w.TzatzulFlightRuntime.update(.1); // Let the bird finish watching the survivor land.
+player.x = veteran.x + 64; player.y = veteran.y;
+assert(w.TzatzulFlightRuntime.__test.choosePrey(veteran) === player, 'survivor is still in hunting range');
+w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'search', 'bird scouts instead of immediately diving at a nearby survivor');
+const huntsBeforeDusk = w.TzatzulFlightRuntime.debugSnapshot().swoops;
+w.Music.isNightTime = () => true;
+deps.canPlayerOccupy = () => false;
+for (let frame = 0; frame < 30; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'search', 'a blocked sleep site triggers a scout leg');
+assert.equal(veteran._tzFlight.sleepLandingBlocked, true);
+assert.equal(w.TzatzulFlightRuntime.debugSnapshot().swoops, huntsBeforeDusk, 'a blocked sleep site does not restart the hunt');

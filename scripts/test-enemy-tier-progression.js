@@ -36,6 +36,44 @@ assert.equal(progression.clampTier(99), 7, 'bad positive tier cannot overlevel e
 assert.equal(progression.clampTier(NaN), 0, 'invalid editor input is safe');
 assert.equal(progression.dangerBand(3), 'easy');
 assert.equal(progression.dangerBand(4), 'hard');
+// Probability tests use the live policy. Every tier remains possible, both town prosperity and geography shift the mean.
+const expectedDanger = weights => weights.reduce((sum, weight, tier) => sum + weight * tier, 0);
+for (let base = 0; base <= 7; base++) {
+  let previous = -1;
+  for (let town = 0; town <= 12; town++) {
+    const weights = progression.dangerWeights(base, town);
+    close(weights.reduce((sum, weight) => sum + weight, 0), 1, 'normalized danger weights');
+    assert(weights.every(weight => weight > 0), 'all danger tiers remain available');
+    const mean = expectedDanger(weights);
+    assert(mean > previous, 'every Town Value increment increases expected danger');
+    previous = mean;
+    if (base > 0) assert(mean > expectedDanger(progression.dangerWeights(base - 1, town)), 'geography continues to increase danger');
+    assert.equal(progression.rollDangerTier(base, () => 0, town), 0);
+    assert.equal(progression.rollDangerTier(base, () => 0.999999999, town), 7);
+    assert.equal(progression.rollDangerTier(base, () => 0, town, [4, 5, 6, 7]), 4);
+    assert.equal(progression.rollDangerTier(base, () => 0.999999999, town, [0, 1, 2, 3]), 3);
+  }
+}
+const freshTreasure = [0.62, 0.25, 0.10, 0.03];
+assert.deepEqual(Array.from(progression.treasureWeights(freshTreasure, 0)), freshTreasure);
+const lateTreasure = progression.treasureWeights(freshTreasure, 12);
+close(lateTreasure[3], 0.17, 'ancient treasure becomes more frequent');
+close(lateTreasure.reduce((sum, weight) => sum + weight, 0), 1, 'normalized treasure probabilities');
+assert(lateTreasure.every(weight => weight > 0), 'every treasure tier remains obtainable');
+assert.equal(progression.townProgress(-5), 0);
+assert.equal(progression.townProgress(999), 1);
+assert.equal(progression.townProgress(NaN), 0);
+assert.equal(progression.rewardProgress(7, 0), 1, 'rare early dangers have valuable rewards');
+close(progression.rewardProgress(0, 12), 0.35, 'prosperity modestly improves rewards from easier encounters');
+assert.equal(progression.rewardProgress(undefined, 12), 1, 'unguarded loot uses Town Value alone');
+for (let town = 0; town <= 12; town++) {
+  for (let tier = 1; tier <= 7; tier++) {
+    assert(progression.rewardProgress(tier, town) > progression.rewardProgress(tier - 1, town), 'harder fights always have higher reward quality');
+  }
+}
+assert.match(read('docs/js/bandit-camps.js'), /rollDangerTier\?\.\(geographicTier, deps\.rnd\)/, 'new camps sample danger during generation');
+assert.match(read('docs/js/wild-treasure.js'), /treasureWeights\?\.\(earlyWeights\)/, 'weekly treasure scatter samples the prosperity curve');
+assert.match(bounty, /rollDangerTier\?\.\(2, Math\.random, undefined, tierChoices\)/, 'unspawned bounty targets honor progression and offer band');
 for (const tier of [0,1,2,3,4,5,6,7]) {
   assert.equal(progression.progressionStep(tier), Math.floor(tier / 2), 'gear and mastery improve every second tier');
   for (const rank of ['grunt', 'lieutenant', 'captain', 'flasker']) {

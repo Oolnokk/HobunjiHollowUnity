@@ -86,6 +86,7 @@
     const tags = Array.isArray(def.tags) ? def.tags.join(' ') : '';
     const context = joined + ' ' + tags;
     // Lessons are always a priority, even when a legacy definition has another spriteIcon.
+    if (def.masteryUnlock?.type?.startsWith('companion-')) return null; // Keep manual/cask inventory icons instead of assigning scroll artwork.
     if (def.masteryUnlock && /tablet/i.test(key)) {
       return { spriteIcon: 'stone_tablet.png', spriteColor: 0xA79D87, spriteMode: 'direct' };
     }

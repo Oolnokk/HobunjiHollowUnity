@@ -413,7 +413,10 @@
 
     const role = progression.roleForEntry?.(entry) || 'companion';
     const genericDefs = (progression.trees?.[role] || []).filter(def => !String(def.id).startsWith('species_'));
-    if (role === 'companion') appendTacticalLoadout(panel, entry);
+    if (role === 'companion') {
+      appendTacticalLoadout(panel, entry);
+      window.AnimalAttackMastery?.appendUI(panel,entry,abilityDefs(entry),progression,currentDeps()?.CREATURE_DB?.[entry.kind] || window.CREATURE_DB?.[entry.kind] || {});
+    }
     appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
     if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesCombatPerksForEntry(entry));
 

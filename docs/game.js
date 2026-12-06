@@ -3881,6 +3881,21 @@
         );
       }
 
+      function beginTzatzulDrop(entity, airborneY) {
+        const groundY = knockbackSurfaceAtPixel(entity.x, entity.y); // Same landing height and collision resolver as a cliff shove.
+        const dropWorld = airborneY - groundY;
+        if (!Number.isFinite(groundY) || !Number.isFinite(dropWorld) || dropWorld <= KNOCKBACK_LEDGE_HEIGHT_EPSILON || entity._knockbackLedgeFall) return false;
+        const dropTiers = dropWorld / Math.max(0.001, PLATEAU_UNIT); // Collision damage is based on the actual height above ground.
+        entity._knockbackLedgeFall = {
+          startX: entity.x, startY: entity.y, endX: entity.x, endY: entity.y,
+          startSurfaceY: airborneY, endSurfaceY: groundY, visualSurfaceY: airborneY,
+          elapsed: 0, duration: window.FormatUtils.clamp(0.14 + dropTiers * 0.055, 0.16, 0.36),
+          dropWorld, dropTiers, dirX: 0, dirY: 0,
+        };
+        window.KnockbackCollisionImpact?.cancel?.(entity);
+        return true;
+      }
+
       window.HobunjiCliffFallImpact = Object.freeze({
         resolve: resolveKnockbackLedgeFallImpact,
       }); // One landing authority shared by natural prone falls and horizontal cliff knockback.
@@ -5447,7 +5462,8 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const def = CREATURE_DB[creatureKey];
+        const originalDef = CREATURE_DB[creatureKey]; // Per-instance veteran tuning never mutates the species catalog.
+        const def = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
@@ -5467,10 +5483,12 @@
         const modelHeight = modelWidth * (def.spriteAspect || (600 / 1375));
         const visualGenotype = opts.visualSizeClass && opts.genotype
           ? { ...opts.genotype, sizeClass: opts.visualSizeClass } : opts.genotype; // A wild adult's presentation size never rewrites its inherited offspring genes.
-        const sizeScale = window.CreatureGenetics.creatureSizeScale(creatureKey, visualGenotype); // Applies Animation Author size-class values in-world.
+        const authoredSizeScale = window.CreatureGenetics.creatureSizeScale(creatureKey, visualGenotype); // Applies Animation Author size-class values in-world.
+        const veteranScale = 1+(window.VeteranWildlife?.tier(opts.veteran)?.extraScale||0); // Additional veteran growth beyond the size-class upgrade.
+        const sizeScale = veteranScale===1?authoredSizeScale:{...authoredSizeScale,x:authoredSizeScale.x*veteranScale,y:authoredSizeScale.y*veteranScale};
         const authoredGroundOffset = window.CreatureGenetics.creatureGroundOffset(creatureKey, visualGenotype); // Optional absolute floor-to-origin lift measured in Rigging; null means keep automatic half-height placement.
         const halfH = modelHeight * sizeScale.y / 2; // Existing automatic prism floor-to-origin distance, retained as the fallback and physical half-height.
-        const groundLift = Number.isFinite(authoredGroundOffset) ? authoredGroundOffset : halfH; // Replaces, rather than adds to/subtracts from, the automatic terrain baseline.
+        const groundLift = Number.isFinite(authoredGroundOffset) ? authoredGroundOffset*veteranScale : halfH; // Replaces, rather than adds to/subtracts from, the automatic terrain baseline.
         const idUniq = (performance.now() | 0) + '_' + Math.floor(Math.random() * 100000);
         const avatarRef = dataCreatureAvatar(); // Data-only wildlife retains an empty transform group, never image/rig allocations.
         const groundShadow = null; // Allocated with the character rig only when it is promoted into the visible bubble.
@@ -5515,6 +5533,8 @@
         }
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
+        window.VeteranWildlife?.configure(creature); // Resolve veteran name, mastery cap and scar identity before visuals are created.
+        window.AnimalAttackMastery?.configureWild(creature, rnd); // Spawn-local attack builds, never player weapon unlocks.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;
@@ -5679,11 +5699,13 @@
           type: 'creature_corpse',
           promptRoot: c._wildlifeVisualsReleased ? null : (c.avatarRef?.group || null), // A far, data-only corpse has no rig to anchor a prompt to.
           getButtons() {
-            return [{ icon: '🍖', label: 'Butcher ' + c.def.label, action: 'obj_loot_corpse', style: 'primary', allowed: true }];
+            return [{ icon: '🍖', label: 'Butcher ' + (c.veteran ? c.name : c.def.label), action: 'obj_loot_corpse', style: 'primary', allowed: true }];
           },
           onAction(action) {
             if (action !== 'obj_loot_corpse') return { ok: false, message: 'Unknown action.' };
             const gained = window.LootRolling.rollLootPool(c.def.lootPool, { entity: c });
+            const lesson = window.AnimalAttackMastery?.rollLoot(c, rnd); // Found lessons belong to the actual defeated animal's attack family and rank.
+            if (lesson && ITEM_DEFS[lesson]) gained[lesson] = (gained[lesson] || 0) + 1;
             const parts = [];
             Object.entries(gained).forEach(([key, qty]) => {
               const previousCount = Math.max(0, Number(inventory[key]) || 0); // The accepted amount, not the rolled amount, determines how many hides retain provenance.
@@ -5854,6 +5876,8 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
+        if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Spectators cannot damage duelists; duelists cannot harm spectators.
         if (c?.stableRole === 'shoulderPet') return false; // Reject before hit effects, knockback, credit or resource transactions.
         if (c?._deathTransitionStarted || c?.state === 'dying' || c?.state === 'corpse') return false; // Late committed attacks cannot mutate a corpse.
@@ -6018,6 +6042,8 @@
       }
 
       function damagePlayer(amount, fromX, fromY, knockbackPxS = PLAYER_KNOCKBACK_PX_S, dmgOpts) {
+        const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
+        if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:undefined; // NPC-only bouts cannot damage the player.
         if (player._timeKnockedOut) return dmgOpts?.environmentalImpact === true ? { applied: 0, lethal: false } : undefined; // Passed out waiting for a revive (js/time-consensus.js): cannot be hurt or killed meanwhile.
         const environmentalImpact = dmgOpts?.environmentalImpact === true; // Collision Health damage cannot be countered or treated as a second incoming attack.
@@ -7293,6 +7319,7 @@
         // knows, otherwise composeFrame silently no-ops for them (spec not
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
+        const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
         const appearancePriority = c.health > 0 && (c.master || player) === player && ['companion', 'mount', 'shoulderPet'].includes(c.stableRole) ? 'pet' : 'normal'; // Only the player's own living companion roles outrank wild creatures.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
@@ -7326,7 +7353,7 @@
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
           }
           if (c.currentFrameUrl !== c.def.sprites.idle || c._blinkAppliedShut !== blinkShut || needsRetry) {
-            const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, c.genotype, blinkShut, appearancePriority);
+            const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
             c.currentFrameUrl = c.def.sprites.idle;
             c._blinkAppliedShut = blinkShut;
             if (genotypeKind && applied) {
@@ -7367,7 +7394,7 @@
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
         }
         if (c.currentFrameUrl !== url || c._blinkAppliedShut !== blinkShut || needsRetry) {
-          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, c.genotype, blinkShut, appearancePriority);
+          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
           c.currentFrameUrl = url;
           c._blinkAppliedShut = blinkShut;
           if (genotypeKind && applied) {
@@ -7763,11 +7790,12 @@
           const def = c.def;
           const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
+          const veteranNight = !!c.veteran && !!window.Music?.isNightTime?.(); // Solitary ground animals stop wherever dusk finds them.
           const herdNight = !!c.herdKey && !!window.Music?.isNightTime?.(); // Used by open-air herd sleeping; unlike den packs these animals remain visible in a tight group.
-          if (!herdNight && c._animalSleeping) {
+          if ((!herdNight && !veteranNight || c.state === 'chase' || c.state === 'patrol-chase' || c.knockbackT > 0) && c._animalSleeping) {
             c._animalSleeping = false;
             c.scaleY = 1;
-            if (c.state === 'herd-sleeping' || c.state === 'herd-settling') c.state = 'idle';
+            if (c.state === 'herd-sleeping' || c.state === 'herd-settling' || c.state === 'veteran-sleeping') c.state = 'idle';
           }
 
           // Aggro/chase locks onto whichever player is nearest at the moment
@@ -7785,7 +7813,10 @@
             c.targetPlayer = null; // Dead, downed, departed or unloaded targets must not hold enemy aggro indefinitely.
             if (c.state === 'chase' || c.state === 'searching') c.state = 'return';
           }
-          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx); // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
+          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          if (c.veteran && c._animalSleeping && c.state !== 'veteran-sleeping') {
+            c._animalSleeping = false; c.scaleY = 1; // Wake immediately when a threat or damage interrupts ground sleep.
+          } // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
           // The den-night/retaliation/chase branches outrank forage animation.
           // Cancel its residual dive/chew pose here rather than waiting for
           // tickForage (which those higher-priority branches never reach).
@@ -7828,7 +7859,7 @@
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
           // 'fleeing-low-health' below and applyWildlifeSkirmishDamage).
-          const onFleeCooldown = c._fleeCooldownUntil > performance.now();
+          const onFleeCooldown = c._fleeCooldownUntil > performance.now() || window.VeteranWildlife?.fleeing(c);
           const livestockLookCandidate = def.hostile === false
             && !onFleeCooldown
             && distToPlayer <= LIVESTOCK_LOOK_RANGE_PX;
@@ -8035,7 +8066,7 @@
             // specifically) — beelines onto the prey and lands plain bite
             // damage through applyWildlifeSkirmishDamage on cooldown.
             const prey = c.targetCreature;
-            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health';
+            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey);
             if (preyGone) {
               c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'idle';
               if (c._voorgRearKickThreat) c._voorgRearKickSpent = true; // Don't wander or hunt after an interrupted defense.
@@ -8209,7 +8240,7 @@
                         halfConeRad: attackHalfConeRad,
                         direction: enemyAim?.direction,
                       })) {
-                        const biteDamageOptions = { tag: attackTag, afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(attackTag), attacker: c }; // Routes creature targets through their normal resilience/downed pipeline.
+                        const biteDamageOptions = { tag: attackTag, afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(attackTag), attacker: c, animalAttackId: 'basic' }; // Routes creature targets through their normal resilience/downed pipeline.
                         window.DamageAuthority.hit(targetPlayer, def.attackDamage, c.x, c.y, HOSTILE_BITE_KNOCKBACK_PX_S, biteDamageOptions); // Routes by who was actually bitten (local player, another player, or a companion).
                         window.AudioSystem?.playCreatureClawHit(c);
                       }
@@ -8223,6 +8254,19 @@
           } else if (c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle') {
             // The camp planner will provide the next destination. Never wander back to the position it sampled on its last coarse tick.
             c.vx = 0; c.vy = 0;
+          } else if (c.veteran && veteranNight) {
+            c.state = 'veteran-sleeping';
+            c._animalSleeping = true;
+            c.vx = 0; c.vy = 0;
+            c.scaleY = 0.5; // Shared sleep presentation normalizes the grounded pose.
+            aimAngle = idleCreatureAimAngle(c.groupRot);
+          } else if (c.veteran) {
+            c.state = 'idle'; // Returning from a hunt resumes wandering at the current location.
+            if (!c.wanderTarget || c.wanderT <= entityDt) {
+              c.homeX = c.x; c.homeY = c.y; // Leash and wander center follow each newly planned leg.
+            }
+            moving = wanderTick(c, entityDt, c.homeX, c.homeY, TILE * 5);
+            aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
             if (moving) aimAngle = creatureTravelAim(c);
@@ -9656,7 +9700,7 @@
                     const attackId = tacticalAttack?.id || (kickSpecies
                       ? (window.VoorgAssRearKick.canUse(c) ? 'rearKick' : 'guardCharge')
                       : (useRealAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : 'guardCharge')); // Legacy cadence remains the fallback for enemy pets or unavailable training.
-                    window.ResourceSystem?.spendStamina(c, companionAttackCost, 'creature attack',
+                    window.ResourceSystem?.spendStamina(c, companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1), 'creature attack',
                       { actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial' }); // Named companion moves and Guard Charge may spend Hyped only once.
                     const startedModular = window.Combat?.animalAttacks?.start(c, attackId, { target }) ||
                       (dist > def.attackRangePx && attackId !== 'guardCharge' && window.Combat?.animalAttacks?.start(c, 'guardCharge', { target })); // At lunge range a rejected special needs a real approach, not an out-of-range bite.
@@ -9664,14 +9708,14 @@
                     if (startedModular) {
                       aimAngle = c.facing;
                     } else {
-                      window.__farmLog?.(`[wildlife] companion ${c.creatureKey} (${c.id}): "${attackId}" failed to start against target (fallback: plain bite telegraph).`, 'wildlife');
+                      if (attackId !== 'basic') window.__farmLog?.(`[wildlife] companion ${c.creatureKey} (${c.id}): "${attackId}" failed to start against target (fallback: plain bite telegraph).`, 'wildlife');
                       c._companionBiteTarget = target; // Keep the telegraph's committed target alive through changes in the decision cache.
                       window.Combat.telegraph.start(c, {
                         windupS: BITE_TELEGRAPH_WINDUP_S,
                         strikeS: BITE_TELEGRAPH_STRIKE_S,
                         onStrike: () => {
                           if (window.CompanionCombatResponse.validFocus(target, currentArea) && Math.hypot(target.x - c.x, target.y - c.y) <= def.attackRangePx && (window.RangedWeapons?.hasLineOfSight?.(c, target, true) ?? true)) {
-                            const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
+                            const damageOptions = { tag: def.attackTag || 'sharp', afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(def.attackTag), attacker: c, animalAttackId: 'basic' }; // Fallback animal bites retain their attacker identity for scent spending and debuff attribution.
                             if (window.ActorRegistry.isPlayer(target)) window.DamageAuthority.hit(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
                             else if (window.CompanionOffense) window.CompanionOffense.damageCreature(damageCreature, c, target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions); // Shared Whistle/Sicced companion empowerment (js/combat/companion-offense.js).
                             else damageCreature(target, def.attackDamage, c.x, c.y, COMPANION_BITE_KNOCKBACK_PX_S, damageOptions);
@@ -19043,7 +19087,7 @@
         if (iiIconEl) delete iiIconEl.dataset.animalHeadRequest;
         applyItemSpriteIcon(iiIconEl, def, key);
         window.InventoryStacks.applyHeadIcon(iiIconEl, LIVESTOCK_ITEM_KINDS[key], stack?.genotype, stack?.variant);
-        set('iiName',  `${def.label} ×${count}`);
+        set('iiName',  `${hideRecord?.veteranAdjective ? hideRecord.veteranAdjective+' ' : ''}${def.label} ×${count}`);
         set('iiPrice', def.sellPrice > 0 ? `${unitPrice}g each` : '');
         set('iiQuality', isHide
           ? (hideRecord ? `${starGlyphs(hideRecord.stars)} ${hideRecord.rarity?.tier || 'Common'} coat rarity` : 'Unrecorded hide (legacy stock)')
@@ -33817,6 +33861,7 @@
       });
 
       window.WildlifeSpawn?.init({
+        beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
         companionObjects, // Tzatzuls hunt companions through the same target collection as wildlife.
         worldSurfaceY: (x, y) => activeSurfaceYAtWorld(x / TILE, y / TILE), // Flight hitboxes/carry height use the actual current terrain elevation.
         getTzatzulCarryAnchor: actor => actor === player ? playerAttachmentAnchor('posterior')

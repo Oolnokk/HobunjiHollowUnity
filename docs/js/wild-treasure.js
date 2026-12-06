@@ -76,8 +76,10 @@
   function rollTreasureTier(random) {
     let roll = Math.max(0, Math.min(0.999999999, Number(random()) || 0)); // Separate seed stream ensures existing scatter positions do not change.
     let cumulativeWeight = 0; // Preserve exact 62%, 25%, 10%, 3% rarity boundaries without subtraction rounding at each tier.
-    for (const [tier, config] of Object.entries(TREASURE_TIERS)) {
-      cumulativeWeight += config.weight;
+    const earlyWeights = Object.values(TREASURE_TIERS).map(config => config.weight); // Preserve the authored fresh-world odds.
+    const weights = window.EnemyTierProgression?.treasureWeights?.(earlyWeights) ?? earlyWeights; // Weekly generation only; saved placements and rewards never reroll.
+    for (const [tier] of Object.entries(TREASURE_TIERS)) {
+      cumulativeWeight += weights[Number(tier) - 1];
       if (roll < cumulativeWeight) return Number(tier);
     }
     return 4;

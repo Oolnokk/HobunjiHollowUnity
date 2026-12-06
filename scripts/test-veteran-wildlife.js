@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const window={TownMine:{getTownValue:()=>5},CreatureGenetics:{creatureSizeClass:()=> 'medium'},CreatureGeneticsRender:{SPECIES:{wolf:{}}}};
+vm.runInNewContext(fs.readFileSync('docs/js/veteran-wildlife.js','utf8'),{window,performance:{now:()=>100}});
+const V=window.VeteranWildlife;
+for(let t=0;t<5;t++)assert.equal(V.roll(t,()=>0),null);
+assert.equal(V.roll(5,()=>0).rank,1);
+assert.equal(V.roll(12,()=>.99),null);
+let i=0;assert.equal(V.roll(12,()=>[0,.99,.5][i++]).rank,4);
+const def={sprites:{idle:'wolf'},maxHealth:100,maxStamina:50,attackDamage:10,chaseSpeed:10};
+const opts={genotype:{sizeClass:'medium'},denKey:'den',streamVisuals:true};
+const next=V.spawnOptions('wolf',opts,{wolf:def},()=>0);
+assert.equal(next.visualSizeClass,'large');assert.equal(next.denKey,undefined);assert.equal(opts.denKey,'den');
+const strong=V.definition(def,{rank:4,seed:12},64);assert.equal(strong.maxHealth,700);assert.equal(def.maxHealth,100);
+const a={name:'Wolf',creatureKey:'wolf',genotype:{sizeClass:'medium'},veteran:{rank:4,seed:1},health:700,maxHealth:700,x:0,y:0,areaId:'a',state:'idle'};
+V.configure(a);assert.equal(a.name,'Dread Wolf');assert.equal(a.veteranMasteryCap,5);assert.equal(a.genotype.veteranScars,undefined);
+const prey={health:10,x:2,y:0,areaId:'a'},player={health:10,x:5,y:0,areaId:'a'};
+assert.equal(V.updateThreat(a,1,[prey],[player],[],{tile:64},()=>null),true);assert.equal(a.targetCreature,prey);
+a.health=100;V.updateThreat(a,1,[prey],[player],[],{tile:64},()=>null);assert(V.fleeing(a));assert.equal(a.targetCreature,null);
+assert(V.TIERS.every((t,j)=>j===0||t.cuts>V.TIERS[j-1].cuts&&t.length>V.TIERS[j-1].length));
+console.log('Veteran wildlife: threshold, scaling, provenance, retreat and scar tuning passed');

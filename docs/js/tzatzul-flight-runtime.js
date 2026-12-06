@@ -9,6 +9,9 @@
   const TERRITORY_TILES = 40; // Prey search stays within the home spire's territory.
   const SCOUT_RADIUS_TILES = 20; // Empty hunts sweep broad circuits instead of waiting on a perch.
   const NEST_STAY_HOURS = .5; // Successful deliveries keep the parent in its cave for thirty in-game minutes.
+  const TALON_DROP_HEIGHT = 12; // World height above local terrain, resolved by the native cliff landing.
+  const DROP_RECOVERY_SECONDS = 6; // Gives a survivor time to regain control and move after the fall.
+  const FEED_SECONDS = 5; // Brief exposed feeding window after a successful kill.
   const REST_SECONDS = 5; // Initial roost warm-up and a fallback for dev worlds without a clock.
   const SPEED_TILES_PER_SECOND = 7; // Flight travel across world tiles.
   const TERRAIN_CLEARANCE_WORLD = 1.3; // Exterior body clearance above real plateau tops.
@@ -125,7 +128,36 @@
       stats.spawned++; count++;
       mark(bird, 'roosted on bird-only cliff spire ' + roost.id);
     }
-    return count;
+    return count + spawnWanderingVeteran(area, available);
+  }
+  function spawnWanderingVeteran(area, available) {
+    const key = 'wandering-tzatzul:' + area; // Independent of the nest population and daily den turnover.
+    if (spawnedThisDay.has(key) || !window.VeteranWildlife || !deps.player) return 0;
+    const random = deps.rnd || Math.random; // Use the wildlife seed stream already injected by the game.
+    spawnedThisDay.add(key);
+    const veteran = window.VeteranWildlife.roll(window.TownMine?.getTownValue?.() ?? 0, random);
+    if (!veteran) return 0;
+    const origin = available[0]?.support || deps.player; // Cliff geography seeds the first location only.
+    const angle = veteran.seed / 4294967296 * Math.PI * 2; // Deterministic first scouting position.
+    const point = scoutPosition(area, origin.x + Math.cos(angle) * tile() * 8, origin.y + Math.sin(angle) * tile() * 8);
+    const identity = window.TzatzulRegistration?.identityFor?.(area, available.length);
+    if (!identity) return 0;
+    const bird = deps.makeCreatureEntity('tzatzul', point.x, point.y, {
+      veteran, visualSizeClass: 'large', streamVisuals: true, wildlifeRole: 'predator',
+    });
+    if (!bird) return 0;
+    bird.tzatzulIdentity = { ...identity, id: key };
+    bird._tzFlight = {
+      identity: bird.tzatzulIdentity, populationKey: key, wandering: true,
+      phase: 'perched', elapsed: 0, rest: 0, scoutIndex: veteran.seed % 1000,
+      orbitDirection: 1, orbitLegs: 0,
+    };
+    if (!startLeg(bird, { ...point, worldY: surface(point.x, point.y) + 5 }, 'search')) return 0;
+    deps.hostileObjects.add(bird);
+    actors.add(bird);
+    stats.spawned++;
+    mark(bird, 'wandering veteran arrived');
+    return 1;
   }
   function viable(bird, other) {
     return other && other !== bird && other.health > 0 && other.areaId === bird.areaId
@@ -206,6 +238,7 @@
   }
   function canAbductPlayer(bird) {
     const mapId = bird?.tzatzulNestMapId;
+    if (bird?._tzFlight?.wandering) return deps.getCurrentArea?.() === bird.areaId;
     return !!mapId && typeof deps?.enterBuilding === 'function'
       && window.TzatzulNestInterior?.isNestMap?.(mapId) === true
       && nestExit?.area !== bird.areaId
@@ -236,13 +269,20 @@
     if (bird?._tzFlight?.captive === prey) bird._tzFlight.captive = null;
     if (bird) bird.tzatzulCarrying = false;
     const proneAirDrop = reason === 'knocked prone midair'; // A combat knockdown transfers physical height to the regular cliff-fall owner rather than charging a flat perch impact.
-    const fellFromTalons = proneAirDrop || reason === 'fled carrying prey' || reason === 'carrier knocked from perch'
+    const huntingDrop = bird?._tzFlight?.wandering && record.areaId === deps.getCurrentArea?.() && ['hunting drop', 'carrier died', 'fled carrying prey', 'carrier knocked from perch'].includes(reason);
+    const releaseHeight = n(prey.branchSurfaceY); // Snapshot actual talon elevation before support is relinquished.
+    const fellFromTalons = huntingDrop || proneAirDrop || reason === 'fled carrying prey' || reason === 'carrier knocked from perch'
       || reason === 'carrier died'; // A killed carrier drops its actual prey; unloaded scenes still use the safe pickup.
     prey.tzatzulCapturedBy = null; // End talon attachment before native fall/knockback runs.
-    if (proneAirDrop) window.PerchSupport?.forget?.(prey); // The caller has snapshotted branchSurfaceY and will land via the shared cliff collision profile.
+    if (huntingDrop) window.PerchSupport?.forget?.(prey); // The wildlife callback starts the normal ledge fall without flat perch damage.
+    else if (proneAirDrop) window.PerchSupport?.forget?.(prey); // The caller has snapshotted branchSurfaceY and will land via the shared cliff collision profile.
     else if (fellFromTalons) window.PerchSupport?.release?.(prey, 'dropped by Tzatzul'); // Existing elevated-perch fall injury and footing, exactly once.
     window.PerchSupport?.forget?.(prey); // Restore native ground movement, never leave a dangling synthetic branch.
     prey.onBranch = null; prey.branchT = 0; prey.branchSurfaceY = 0;
+    if (huntingDrop && prey.health > 0) {
+      deps.beginTzatzulDrop?.(prey, releaseHeight);
+      bird._tzFlight.huntRecoveryS = DROP_RECOVERY_SECONDS;
+    }
     if (prey.health > 0) prey.state = record.state; // Death already owns the dying/corpse state; releasing cannot revive its AI.
     if (record.player) {
       prey.vx = 0; prey.vy = 0; // Native cave entry needs a grounded, stationary exterior exit record.
@@ -276,19 +316,28 @@
     return true;
   }
   function carryCaptive(bird) {
-    const prey = bird?._tzFlight?.captive;
+    const flight = bird?._tzFlight; // The active leg owns the captive's position.
+    const prey = flight?.captive;
     if (!prey) return false;
+    const record = captured.get(prey); // Reused for validation and nest delivery observation.
     if (!(bird.health > 0) || !(prey.health > 0)
       || (prey === deps.player ? deps.getCurrentArea?.() !== bird.areaId : prey.areaId !== bird.areaId)
-      || !deps.hostileObjects.has(bird) || captured.get(prey)?.bird !== bird) {
+      || !deps.hostileObjects.has(bird) || record?.bird !== bird) {
       releaseCaptive(prey, !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable'); return false;
     }
     stabilizeCaptive(prey); // Talon attachment, not a delayed ground hit or dodge, owns movement during flight.
-    if (!bird.onPerch || !window.PerchSupport?.attach?.(prey, bird.onPerch, bird.branchT)) {
+    const support = bird.onPerch; // Shared with the captive until the next flight leg.
+    const perches = window.PerchSupport;
+    let held = false; // Reattach only when the native support changes or was cleared.
+    if (support && prey.onPerch === support) {
+      prey.branchT = bird.branchT;
+      held = perches?.constrain?.(prey) === true;
+    }
+    if (!held && (!support || !perches?.attach?.(prey, support, bird.branchT))) {
       releaseCaptive(prey, 'flight support lost'); return false;
     }
-    observeCarry(prey, captured.get(prey));
-    prey.tzatzulCapturedBy = bird._tzFlight.identity.id;
+    if (!flight.wandering) observeCarry(prey, record); // Only nest delivery checks whether the captive was rendered.
+    prey.tzatzulCapturedBy = flight.identity.id;
     prey.state = 'tzatzul-carried';
     prey.branchSurfaceY = Math.max(surface(prey.x, prey.y) + .1, n(bird.branchSurfaceY) - .46); // Body hangs from authored talon socket below the parent.
     return true;
@@ -326,6 +375,7 @@
     const isPlayer = prey === deps?.player; // Only the actual player can use native nest entry, not an arbitrary isPlayer actor.
     if (!prey || (!isPlayer && prey.isPlayer) || !(prey.health > 0)
       || (isPlayer ? !canAbductPlayer(bird) || window.PlayerDowned?.isDowned?.() : !canCarry(prey))
+      || (bird?._tzFlight?.wandering && (prey._knockbackLedgeFall || prey._knockbackLedgeAir))
       || prey.tzatzulCapturedBy || captured.has(prey) || !bird?._tzFlight
       || bird._tzFlight.captive || !bird.onPerch
       || (isPlayer && (playerNeedsTime(bird, prey) || bird._tzFlight.readyingReleaseArmed))) return false; // Never grab from a previously committed dive while an activity is protected.
@@ -365,20 +415,21 @@
       : Math.max(2 * tile(), coordinate); // Dev/preview worlds without a cliff graph retain their safe lower bound.
     return { x: edge(x, network?.cols), y: edge(y, network?.rows) };
   }
-  function seekFood(bird) {
+  function seekFood(bird, scoutOnly = false) {
     const state = bird?._tzFlight;
     if (!state || state.captive || state.phase === 'in-nest') return false;
-    const nearby = choosePrey(bird);
-    if (nearby && swoop(bird, nearby)) return true;
+    const nearby = scoutOnly || state.retreating || state.huntRecoveryS > 0 ? null : choosePrey(bird); // Sleep landing retries and retreat skip the prey scan.
+    if (nearby && (!state.wandering || bird.onPerch) && !state.retreating && swoop(bird, nearby)) return true;
     // No prey in local detection range: scout independently of distant actor positions.
     const index = state.scoutIndex++; // Stable golden-angle circuits sample new hunting ground after each empty leg.
     const angle = index * 2.399963229728653; // Separates successive scouting spokes.
     const radius = SCOUT_RADIUS_TILES * (.65 + index % 3 * .2);
+    const origin = state.roost || bird; // A loner samples ahead of its current position, without circling a home point.
     const position = scoutPosition(bird.areaId,
-      n(state.roost.x) + Math.cos(angle) * radius * tile(),
-      n(state.roost.y) + Math.sin(angle) * radius * tile());
+      n(origin.x) + Math.cos(angle) * radius * tile(),
+      n(origin.y) + Math.sin(angle) * radius * tile());
     if (startLeg(bird, { ...position,
-      worldY: Math.max(n(state.roost.worldY), surface(position.x, position.y) + 5) }, 'search')) {
+      worldY: Math.max(n(state.roost?.worldY), surface(position.x, position.y) + 5) }, 'search')) {
       stats.scouts++; return true;
     }
     return false;
@@ -413,7 +464,7 @@
     if (!profile) return linear; // Indoor boss uses native cave obstruction collisions.
     const scaled = t * profile.count, index = Math.min(profile.count, Math.floor(scaled));
     const next = Math.min(profile.count, index + 1);
-    const heights = leg.mode === 'swoop' ? profile.dive : profile.level; // Bounded preplanned heights avoid per-frame terrain scans.
+    const heights = (leg.mode === 'swoop' || leg.mode === 'wander-land') ? profile.dive : profile.level; // Bounded preplanned heights avoid per-frame terrain scans.
     const terrainHeight = heights[index] + (heights[next] - heights[index]) * (scaled - index);
     return Math.max(linear, terrainHeight); // No sudden plateau-edge teleport, and the bird stays clear of the rock body.
   }
@@ -424,7 +475,7 @@
       worldY: bird.onBranch || bird.onPerch ? n(bird.branchSurfaceY, surface(bird.x, bird.y)) : surface(bird.x, bird.y) };
     const end = { x: n(endpoint.x), y: n(endpoint.y), worldY: n(endpoint.worldY, start.worldY) };
     const leg = flight.start(bird, 'tzatzul:flight:' + ++flightSerial + ':' + state.identity.id, start, end, {
-      unit: tile(), speed: SPEED_TILES_PER_SECOND, minDuration: .55, maxDuration: 5, horizontalTiming: true,
+      unit: tile(), speed: SPEED_TILES_PER_SECOND, minDuration: .55, maxDuration: 5, horizontalTiming: phase !== 'talon-ascent' && phase !== 'wander-land',
       poseKey: 'tzatzulFlightPose', pitchKey: 'tzatzulDivePitchRad', dive: phase === 'swoop',
     }); // Canonical facing, pitch, timing and native perch attachment.
     if (!leg) return false;
@@ -481,6 +532,14 @@
     const state = bird?._tzFlight;
     if (state) {
       state.readyingReleaseArmed = false; state.readyingWarning = false; state.readyingActivity = null; // Returning to a real perch abandons the old readying session.
+    }
+    if (state?.wandering) {
+      if (state.captive) {
+        const prey = state.captive; // Rise vertically over the pickup tile so neither victim crosses a wall during release.
+        if (startLeg(bird, { x: bird.x, y: bird.y, worldY: surface(bird.x, bird.y) + TALON_DROP_HEIGHT }, 'talon-ascent', prey)) return true;
+        releaseCaptive(prey, 'hunting drop');
+      }
+      return seekFood(bird);
     }
     if (state?.roost && startLeg(bird, state.roost, 'return')) return true;
     if (state?.captive) releaseCaptive(state.captive, 'roost lost'); // Never leave live prey trapped on a nonexistent return path.
@@ -561,7 +620,7 @@
     const combat = window.Combat?.deps;
     const beforeHealth = target.health; // Invulnerability/dodge rejection must also reject talon capture.
     const damage = Math.max(1, n(bird.def?.attackDamage, 24));
-    const opts = { attacker: bird, tag: 'sharp', aerialSwoop: true, impactCollider: 'body' };
+    const opts = { attacker: bird, tag: 'sharp', animalAttackId: 'flyingCompanionDive', aerialSwoop: true, impactCollider: 'body' };
     let applied = false;
     if ((target === deps.player || window.ActorRegistry?.isPlayer(target)) && typeof combat?.damagePlayer === 'function') {
       if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); else combat.damagePlayer(damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); applied = true; // Cave boss blasts the player across the arena; the existing wall knockback path owns any secondary collision.
@@ -574,6 +633,7 @@
       target: target === deps.player ? 'player' : target.creatureKey || 'creature',
       sweptFraction: +entry.toFixed(3), phase: state.phase, collider: 'body' };
     if (applied) { stats.hits++; mark(bird, 'headfirst body dive hit');
+      if (state.wandering && target.health <= 0 && target !== deps.player && !target._downed) state.meal = target;
       if (!bird._tzNestMother && target.health > 0 && target.health < beforeHealth) capture(bird, target); } // Exterior birds abduct; boss mother attacks without restarting the cave transition.
     else { stats.misses++; mark(bird, 'body contact (damage unavailable)'); }
     return applied;
@@ -619,6 +679,22 @@
       state.struck = true; stats.misses++; mark(bird, 'body missed committed dive');
     }
     state.segment = null;
+    if (state.wandering && state.phase === 'talon-ascent') {
+      state.meal = state.captive; // Wait for the regular victim update to resolve the actual landing before deciding to eat.
+      if (state.captive) releaseCaptive(state.captive, 'hunting drop');
+      state.phase = 'watch-drop'; state.elapsed = 0; state.target = null;
+      mark(bird, 'dropped prey from hunting height');
+      return;
+    }
+    if (state.wandering && state.phase === 'wander-land') {
+      window.PerchSupport?.forget?.(bird);
+      bird.onBranch = null; bird.branchT = 0; bird.branchSurfaceY = 0;
+      state.phase = state.meal ? 'feeding' : 'sleeping'; state.elapsed = 0;
+      bird.tzatzulFlightPose = 'perched'; bird.tzatzulDivePitchRad = 0;
+      bird._animalSleeping = state.phase === 'sleeping';
+      if (state.meal) mark(bird, 'feeding on fallen prey');
+      return;
+    }
     if (state.phase === 'swoop') {
       if (state.readyingReleaseArmed && state.target === deps.player) {
         // Even if a temporary obstruction prevented the mid-dive diversion, the old attack must
@@ -627,10 +703,17 @@
         return;
       }
       if (bird._tzNestMother || state.captive) returnHome(bird);
+      else if (state.wandering && state.meal) { state.phase = 'watch-drop'; state.elapsed = 0; }
       else seekFood(bird);
       return;
     }
-    if (state.phase === 'search') { seekFood(bird); return; }
+    if (state.phase === 'search') {
+      if (state.wandering && state.sleepLandingBlocked) {
+        state.sleepLandingBlocked = false; // The next update can land at this new spot.
+        state.phase = 'perched';
+      } else seekFood(bird);
+      return;
+    }
     if (state.phase === 'readying') {
       const foe = state.target; // Keep circling the selected player; do not retarget to another actor during the activity.
       if (!foe || !(foe.health > 0) || (foe.areaId && foe.areaId !== bird.areaId) || foe._denHidden) {
@@ -681,6 +764,53 @@
       } else if (!startCombatOrbit(bird)) mark(bird, 'lost roost; no combat foe to circle');
     }
   }
+  function landWanderer(bird, point) {
+    if (deps.canPlayerOccupy && !deps.canPlayerOccupy(point.x, point.y)) return false;
+    return startLeg(bird, { x: point.x, y: point.y, worldY: surface(point.x, point.y) }, 'wander-land');
+  }
+  function updateWanderer(bird, state, dt, shelter) {
+    if (bird.prone || bird.knockbackT > 0 || bird._knockbackLedgeFall || bird._knockbackLedgeAir) return false;
+    if (state.huntRecoveryS > 0) state.huntRecoveryS = Math.max(0, state.huntRecoveryS - dt);
+    const night = shelter || (window.Music?.isNightTime?.() ?? false); // Same sleep schedule used by ground wildlife.
+    if (state.phase === 'watch-drop') {
+      state.elapsed += dt;
+      if (state.meal?._knockbackLedgeFall && state.elapsed < 2) return true; // Native gravity/impact still owns the victim.
+      const prey = state.meal;
+      if (prey && prey !== deps.player && prey.health <= 0 && !prey._downed && prey.areaId === bird.areaId && landWanderer(bird, prey)) return true;
+      state.meal = null; state.phase = 'perched'; // Let the next tick honor dusk and retreat before hunting again.
+      return true;
+    }
+    if (state.phase === 'feeding') {
+      state.elapsed += dt;
+      if (state.elapsed < FEED_SECONDS) {
+        const pitch = 36 + 22 * Math.sin(state.elapsed * 11); // Reuse the bird's existing native head joint for pecking.
+        bird.avatarRef?.updateHeadRotation?.(pitch, dt);
+        return true;
+      }
+      window.ResourceSystem?.applyHealthRecovery?.(bird, bird.maxHealth * .10);
+      bird.avatarRef?.updateHeadRotation?.(0, dt);
+      state.meal = null; state.phase = 'perched';
+    }
+    const healthFraction = bird.health / Math.max(1, bird.maxHealth); // Local recovery flight replaces nest shelter.
+    state.retreating = healthFraction <= (state.retreating ? .50 : .20);
+    if (state.phase === 'sleeping' && night) return true;
+    if (state.phase === 'sleeping') { bird._animalSleeping = false; state.phase = 'perched'; }
+    if (state.retreating && state.captive) {
+      releaseCaptive(state.captive, 'fled carrying prey');
+      state.phase = 'perched'; state.segment = null;
+    }
+    if (state.phase === 'wander-land' || state.phase === 'talon-ascent') { advance(bird, dt); return true; }
+    if (night && !state.captive &&
+        (state.phase === 'perched' || !state.segment || state.phase === 'search' && !state.sleepLandingBlocked)) {
+      if (!landWanderer(bird, bird)) {
+        state.sleepLandingBlocked = seekFood(bird, true); // Complete one safe scout leg before probing again.
+      }
+      return true;
+    }
+    if (state.segment) advance(bird, dt);
+    else seekFood(bird);
+    return true;
+  }
   let lastArea = null; // Changed-zone detection refreshes scene roots and abandons previous player pursuit.
   function update(dt) {
     if (!deps?.hostileObjects) return;
@@ -715,6 +845,12 @@
           if (bird.onPerch && !bird.prone && !(bird.knockbackT > 0)) returnHome(bird);
           continue; // Never advance a committed attack against the player's new entrance coordinates.
         }
+      }
+      if (state.wandering && updateWanderer(bird, state, step, stormShelter)) continue;
+      if (state.wandering) {
+        if (state.captive) releaseCaptive(state.captive, 'carrier knocked from perch');
+        state.phase = 'await-roost'; state.segment = null; state.meal = null; bird._animalSleeping = false;
+        continue; // Native knockback/fall owns the motion until the bird can take flight again.
       }
       if (state.phase === 'in-nest') {
         if (stormShelter) continue; // Suspend the normal 30-minute cave-stay deadline until 06:00.
@@ -758,7 +894,7 @@
     }
   }
   function onDayAdvance() {
-    const living = new Set([...actors].filter(c => c.health > 0).map(c => c._tzFlight?.roostId));
+    const living = new Set([...actors].filter(c => c.health > 0).map(c => c._tzFlight?.populationKey || c._tzFlight?.roostId));
     for (const key of spawnedThisDay) if (!living.has(key)) spawnedThisDay.delete(key);
   }
   function debugSnapshot() {
@@ -780,7 +916,7 @@
     releaseProneCaptive: prey => releaseCaptive(prey, 'knocked prone midair'), // Called only by the shared prone transition; preserves position for physical descent.
     carrierOf: prey => captured.get(prey)?.bird || null, // Direct lookup for player draw placement.
     forEachCaptive: visit => { for (const [prey, record] of captured) visit(prey, record.bird); },
-    owns: bird => !!(actors.has(bird) || window.TzatzulNestEncounter?.owns?.(bird)) && !!bird._tzFlight && bird.health > 0 && !!bird.onPerch && !bird.prone && (!(bird.knockbackT > 0) || (bird._tzFlight.captive && bird.health > n(bird.maxHealth, 1) * .3)), // Indoor mothers share the canonical flight/body owner; no competing ground movement.
+    owns: bird => !!(actors.has(bird) || window.TzatzulNestEncounter?.owns?.(bird)) && !!bird._tzFlight && bird.health > 0 && (!!bird.onPerch || bird._tzFlight.wandering) && !bird._knockbackLedgeFall && !bird._knockbackLedgeAir && !bird.prone && (!(bird.knockbackT > 0) || (bird._tzFlight.captive && bird.health > n(bird.maxHealth, 1) * .3)), // Indoor mothers share the canonical flight/body owner; no competing ground movement.
     resistsCarryKnockback: bird => !!bird?._tzFlight?.captive && bird.health > n(bird.maxHealth, 1) * .3 && !bird.prone, // Small hits do not drop a carried victim until the bird flees.
     sweptBodyHit, // Nest obstacles use the exact same continuous body sweep as prey contact.
     flightTargetBox: targetBox, // Trained flyers and boulder impacts share the arena's live target volume.

@@ -57,6 +57,8 @@
     if (!target) return undefined;
     if (reg?.isPlayer(target) && !reg.isLocalPlayer(target)) {
       if (!remoteHandler) { record(target, amount, opts, 'unhandled', 'remote-player'); return undefined; }
+      const mastery = window.AnimalAttackMastery?.modifyHit(opts?.attacker,amount,knockbackPxS,opts); // Remote actors bypass game.js's local damage adapter.
+      if(mastery){amount=mastery.amount;knockbackPxS=mastery.knockback;opts=mastery.opts;}
       const result = remoteHandler(target, amount, fromX, fromY, knockbackPxS, opts);
       record(target, amount, opts, 'remote', 'remote-player');
       return result;
