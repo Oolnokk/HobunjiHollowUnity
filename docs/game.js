@@ -5878,6 +5878,7 @@
           c._wildlifeVisualLodHidden = false;
           c.avatarRef.group.visible = true;
         }
+        window.WildlifeVisualLod.revealHiddenBandit(c); // Far-hidden bandits (js/wildlife-visual-lod.js) die visibly.
         });
         try {
           window.CreatureDeath.begin(c, fromX ?? c.x, fromY ?? c.y);

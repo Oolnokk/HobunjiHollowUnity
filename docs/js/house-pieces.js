@@ -37,9 +37,9 @@
     // Whole-NPC camera broad-phase: temporarily hides off-view visual rigs
     // across every color/depth/outline pass without pausing walker simulation.
     ['NpcViewFrustumCull', 'npc-view-frustum-cull.js?v=20261206h27533dd'],
-    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261204oneWayTent2'],
+    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261206h50a57ad'],
     // Wildlife's own visibility/render-cost LOD (distance-hidden avatar/shadow/ring HUD), sibling to the bandit-sleep LOD just above.
-    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261204marchShelter1'],
+    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261206hbd1bbbc'],
     // Adds the Harlyao-zone second darkness pass, then re-clears lantern/furniture-light masks. Terror later supplies the cached stack darkness/radius modifiers read by this adapter.
     ['HarlyaoNightMarchAtmosphere', 'harlyao-night-march-atmosphere.js?v=20261127lightContinuity'],
     // Reusable solid-color translucent/emissive character treatment plus one cheap WeatherFX lantern-style glow provider per formation/object group.
