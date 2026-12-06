@@ -48,7 +48,9 @@ assert.equal(registered.size,1);assert.equal(colliders.size,1);assert.equal(cont
 const record=owner.snapshot()[0];
 player.x=record.x*32;player.y=(record.z+.8)*32;
 assert(controls.every(c=>c.available()));
-controls[1].onPress();assert.equal(calls[0][5],1);assert.equal(calls[0][6],record.id);
+controls[1].onPress();
+assert.equal(calls.length,1);
+assert.deepEqual(calls[0],['ruinStoneBench',record.x-1,record.z-.5,2,1,record.yaw*180/Math.PI,1,record.id]); // Match the actual eight-argument beginSitInteraction contract, including yaw and named seat identity.
 floor=0;assert(controls.every(c=>!c.available()));controls[0].onPress();assert.equal(calls.length,1);
 floor=4;player.y=(record.z-.8)*32;assert(controls.every(c=>!c.available()));
 player.y=(record.z+.8)*32;occupied=true;assert(controls.every(c=>!c.available()));
