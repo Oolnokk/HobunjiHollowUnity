@@ -248,6 +248,17 @@
     obj?.traverse?.(child => { if (child.isMesh) child.layers.enable(1); });
   }
 
+  // A single source of truth for mirrored side-kick defaults, including authoring placeholders.
+  function kickDefaultAngleDeg(style, side, phase, axis) {
+    if (style !== 'side') return 0;
+    const sign = side === 'right' ? 1 : -1; // Anatomical side mirrors yaw and roll only.
+    const strike = phase === 'strike';
+    if (axis === 'pitch') return strike ? -10 : -5;
+    if (axis === 'yaw') return -sign * (strike ? 90 : 45);
+    if (axis === 'roll') return sign * (strike ? 38 : 12);
+    return 0;
+  }
+
   function smoothstep01(value) {
     const t = Math.max(0, Math.min(1, value));
     return t * t * (3 - 2 * t);
@@ -1845,11 +1856,14 @@
     function applyKickFootwork(kick) {
       const p = kick.progress; // Normalized progress on the caller's windup/strike/hold/return clock.
       let start = state.kickStart; // Retains the current stride's entry pose rather than snapping to a fresh stance.
-      if (!start || start.side !== kick.side || p < start.progress) {
+      if (!start || start.side !== kick.side || p < start.progress || kick.previewFromNeutral === true) {
+        // The authoring viewport is a stateless scrubber: every sample starts
+        // at Neutral, rather than depending on the order the user scrubs frames.
+        const neutral = kick.previewFromNeutral === true;
         start = state.kickStart = {
           side: kick.side, progress: p,
-          left: { x: state.leftTarget.x, y: state.leftTarget.y - state.leftContactY, z: state.leftTarget.z, roll: state.leftRoll },
-          right: { x: state.rightTarget.x, y: state.rightTarget.y - state.rightContactY, z: state.rightTarget.z, roll: state.rightRoll },
+          left: neutral ? { x: state.idleLeftX, y: 0, z: 0, roll: 0 } : { x: state.leftTarget.x, y: state.leftTarget.y - state.leftContactY, z: state.leftTarget.z, roll: state.leftRoll },
+          right: neutral ? { x: state.idleRightX, y: 0, z: 0, roll: 0 } : { x: state.rightTarget.x, y: state.rightTarget.y - state.rightContactY, z: state.rightTarget.z, roll: state.rightRoll },
         };
       }
       start.progress = p;
@@ -1864,18 +1878,16 @@
       // the pelvis without rotating the planted legs a second time.
       const authoredRotation = kick.bodyRotationDeg; // Optional explicit windup/strike Euler endpoints, in anatomical axes.
       if (kick.style === 'side' || authoredRotation) {
-        const sign = kick.side === 'right' ? 1 : -1; // Right/left defaults mirror around the sagittal plane.
-        const sideKick = kick.style === 'side';
         const body = state.kickBodyRotation ||= { pitch: 0, yaw: 0, roll: 0 }; // Reused sample, never allocated during ordinary gait.
         const radians = Math.PI / 180;
-        const sample = (axis, defaultWindup, defaultStrike) => {
-          const w = Number.isFinite(authoredRotation?.windup?.[axis]) ? authoredRotation.windup[axis] : defaultWindup;
-          const st = Number.isFinite(authoredRotation?.strike?.[axis]) ? authoredRotation.strike[axis] : defaultStrike;
+        const sample = axis => {
+          const w = Number.isFinite(authoredRotation?.windup?.[axis]) ? authoredRotation.windup[axis] : kickDefaultAngleDeg(kick.style, kick.side, 'windup', axis);
+          const st = Number.isFinite(authoredRotation?.strike?.[axis]) ? authoredRotation.strike[axis] : kickDefaultAngleDeg(kick.style, kick.side, 'strike', axis);
           return (w + (st - w) * extension) * entry * (1 - recovery) * radians;
         }; // The same chamber, extension, hold and recovery factors drive all three axes.
-        body.pitch = sample('pitch', sideKick ? -5 : 0, sideKick ? -10 : 0);
-        body.yaw = sample('yaw', sideKick ? -sign * 45 : 0, sideKick ? -sign * 90 : 0);
-        body.roll = sample('roll', sideKick ? sign * 12 : 0, sideKick ? sign * 38 : 0);
+        body.pitch = sample('pitch');
+        body.yaw = sample('yaw');
+        body.roll = sample('roll');
       } else state.kickBodyRotation = null;
       const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
       const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
@@ -2248,6 +2260,7 @@
     syncScaleForParent, // Shared scale runtime notifies already-attached feet when portrait/leg ratios diverge.
     alignPortraitWithLegs, // Preview and game use exactly the same floor-relative hip/portrait reconnection.
     worldQuaternionWithoutScale, // Scale-independent orientation shared with the climb renderer.
+    kickDefaultAngleDeg, // Authoring UI displays the exact runtime defaults without duplicating the mirrored values.
     setShowBones: (visible) => { showLegBoneGuides = !!visible; },
     get showBones() { return showLegBoneGuides; },
   };
