@@ -40,8 +40,10 @@
     return earlyWeights.map((weight, index) => weight + (lateWeights[index] - weight) * progress);
   }
   function rewardProgress(encounterTier, townValue) {
-    // Reward quality follows the harder of the actual encounter and town progression.
-    return Math.max(clampTier(encounterTier) / MAX_TIER, townProgress(townValue));
+    const prosperity = townProgress(townValue); // Used for non-encounter sources such as unguarded chests.
+    if (!Number.isFinite(encounterTier)) return prosperity;
+    const danger = clampTier(encounterTier) / MAX_TIER; // High-tier early enemies remain rewarding; easy enemies never match them.
+    return danger + (1 - danger) * prosperity * 0.35;
   }
   function progressionStep(tier) { return Math.floor(clampTier(tier) / TIER_STEP_DIVISOR); }
   function dangerBand(tier) { return clampTier(tier) <= 3 ? 'easy' : 'hard'; }

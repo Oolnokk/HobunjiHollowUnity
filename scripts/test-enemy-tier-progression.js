@@ -64,7 +64,13 @@ assert.equal(progression.townProgress(-5), 0);
 assert.equal(progression.townProgress(999), 1);
 assert.equal(progression.townProgress(NaN), 0);
 assert.equal(progression.rewardProgress(7, 0), 1, 'rare early dangers have valuable rewards');
-assert.equal(progression.rewardProgress(0, 12), 1, 'prosperity still affects rewards from easier encounters');
+close(progression.rewardProgress(0, 12), 0.35, 'prosperity modestly improves rewards from easier encounters');
+assert.equal(progression.rewardProgress(undefined, 12), 1, 'unguarded loot uses Town Value alone');
+for (let town = 0; town <= 12; town++) {
+  for (let tier = 1; tier <= 7; tier++) {
+    assert(progression.rewardProgress(tier, town) > progression.rewardProgress(tier - 1, town), 'harder fights always have higher reward quality');
+  }
+}
 assert.match(read('docs/js/bandit-camps.js'), /rollDangerTier\?\.\(geographicTier, deps\.rnd\)/, 'new camps sample danger during generation');
 assert.match(read('docs/js/wild-treasure.js'), /treasureWeights\?\.\(earlyWeights\)/, 'weekly treasure scatter samples the prosperity curve');
 assert.match(bounty, /rollDangerTier\?\.\(2, Math\.random, undefined, tierChoices\)/, 'unspawned bounty targets honor progression and offer band');
