@@ -549,6 +549,30 @@ const authorDocument = { getElementById: id => authorFields.get(id), querySelect
 const authorWindow = { ProceduralLegAnimation: context.window.ProceduralLegAnimation };
 vm.runInNewContext(fs.readFileSync('docs/js/attack-editor-kick-controls.js','utf8'), { window: authorWindow, document: authorDocument });
 const kickAuthor = authorWindow.AttackEditorKickControls;
+const standaloneActions = kickAuthor.standaloneActions();
+assert.equal(standaloneActions.length,4);
+assert.equal(new Set(standaloneActions.map(a=>a.id)).size,4);
+for (const action of standaloneActions) {
+  assert(action.standaloneKick && !action.statsPath && !action.templateId);
+  const preset=kickAuthor.standaloneTemplate(action.id);
+  assert(preset.kick && preset.durationS>0 && preset.windupFrac<preset.strikeFrac && preset.strikeFrac<=preset.holdFrac && preset.holdFrac<1);
+  for (const phase of ['neutral','windup','strike']) {
+    assert(preset[phase].rightHand.enabled && !preset[phase].secondaryGrip.enabled && !preset[phase].dualWield.enabled);
+    near(preset[phase].bodyYaw,0);
+  }
+  const height=preset.kick.height;
+  preset.kick.height=999;
+  preset.neutral.rightHand.x=999;
+  near(kickAuthor.standaloneTemplate(action.id).kick.height,height);
+  assert(kickAuthor.standaloneTemplate(action.id).neutral.rightHand.x!==999);
+}
+assert.equal(kickAuthor.standaloneTemplate('swing_forehand'),null);
+assert(editorHtml.includes('...window.AttackEditorKickControls.standaloneActions()'));
+assert(editorHtml.includes('if (currentAction().standaloneKick) exported.standaloneKick = true'));
+assert(editorHtml.includes('toolBase.visible = !handCalibrationPresentationActive && !unarmed'));
+assert(editorHtml.includes('if (standalone && currentActionId !== standalone.id)'));
+assert(editorHtml.includes('if (!unarmed) applyWeaponGroundPreview()'));
+assert(fs.readFileSync('docs/js/procedural-hand-frame-driver.js','utf8').includes('return syncStandaloneKickHands(record, diagnostic)'));
 let authoredKick = null, focus = null, allowed = true;
 const authorUi = kickAuthor.bind({ getKick: () => authoredKick, setKick: k => { authoredKick = k; }, getAvailability: () => ({allowed, live:true}), focusPhase: phase => { focus = phase; } });
 const field = id => authorFields.get(id);

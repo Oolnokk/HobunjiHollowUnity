@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261206kickPose5"></script>
-<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor3"></script>
+<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor4"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261127localPoseAudit2"></script>
@@ -356,7 +356,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261127carryClearFast1"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261204h542ad93"></script>
+<script src="../../js/held-action-animations.js?v=20261206standaloneKick1"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -697,7 +697,7 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: kick preview stability — rebuilds the full base yaw before sampling, never reuses Euler pitch/roll from the previous frame.',
+    'Latest: four independent standalone unarmed kick animations; no existing weapon attack modified.',
     (() => { const d = editorLegs?.getStandingPoseDebug?.()?.kick; return d?.active ? 'Kick: ' + d.side + ' · ' + Math.round(d.progress * 100) + '% · portrait ' + JSON.stringify(d.bodyRotationDeg) : 'Kick: inactive'; })(),
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
@@ -2047,6 +2047,8 @@ function updateGroundPreviewStatus(now){
 }
 function applyPoseToRig(pose, sampleT = previewT) {
   kickPreview.restore(); // Start from the canonical rig, not last frame's rendered pelvis rotation.
+  const unarmed = currentAction().standaloneKick === true; // Standalone attack owns hand poses, never a held tool.
+  toolBase.visible = !handCalibrationPresentationActive && !unarmed;
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
   const kickT = sampleT === 1 && anim.holdFrac === 1 ? 1 - 1e-9 : sampleT; // A deliberately return-less timeline still exposes its final strike endpoint.
@@ -2128,7 +2130,8 @@ function applyPoseToRig(pose, sampleT = previewT) {
   if (anim.worldUpright && previewT <= .00001)
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
-  applyWeaponGroundPreview();
+  if (!unarmed) applyWeaponGroundPreview();
+  else window.HeldGroundPose?.skip?.('standalone-unarmed-kick');
   if (kick) kickPreview.apply(rig, editorLegs); // Rotate portrait, hands and held weapon while keeping the independently solved legs grounded.
 }
 
@@ -2137,6 +2140,7 @@ function applyPoseToRig(pose, sampleT = previewT) {
 // but the editor no longer exposes that implementation split to the user.
 // Selecting one Action loads the matching animation and practical record together.
 const ACTION_DEFS = [
+  ...window.AttackEditorKickControls.standaloneActions(), // Independent unarmed animation IDs; no statsPath or weapon template.
   { id: 'swing_forehand', group: 'Melee attacks', label: 'Forehand Swing', statsPath: ['combo','swingCombo',0], templateId: 'hatchet_swing', practical: true },
   { id: 'swing_backhand', group: 'Melee attacks', label: 'Backhand Swing', statsPath: ['combo','swingCombo',1], templateId: 'hatchet_swing', practical: true, mirror: true },
   { id: 'swing_cleave', group: 'Melee attacks', label: 'Cleave', statsPath: ['combo','swingCombo',2], templateId: 'hatchet_swing', practical: true, usePower: true },
@@ -2173,7 +2177,7 @@ const ACTION_DEFS = [
 ];
 
 let attackValuesConfig = null;
-let currentActionId = ACTION_DEFS[0].id;
+let currentActionId = ACTION_DEFS.find(action => action.id === 'swing_forehand').id; // Preserve the editor's existing initial selection.
 
 function getAtPath(obj, path) {
   let cur = obj;
@@ -2224,6 +2228,7 @@ function cloneAnimationTemplate(source = {}) {
   };
 }
 function templateForAction(action) {
+  if (action.standaloneKick) return window.AttackEditorKickControls.standaloneTemplate(action.id);
   if (action.heldAnimationKey) {
     const held = window.HeldActionAnimations?.[action.heldAnimationKey];
     if (!held) return null;
@@ -2348,6 +2353,7 @@ function applyRuntimeTimingForAction(action, entry) {
 function kickAuthoringAvailability() {
   const action = currentAction();
   return { allowed: action.practical !== false && anim.sequence === 'attack' && anim.style !== 'ranged',
+    standalone: action.standaloneKick === true,
     live: action.statsPath?.[0] === 'combo' && !!actionStatsEntry(action) };
 }
 function setAuthoredKick(profile) {
@@ -2375,7 +2381,10 @@ function applySelectedAction({ play = true } = {}) {
   anim.name = action.label;
   $('animStyle').value = anim.style;
   kickAuthoringUi?.sync();
-  $('actionSourceHelp').textContent = action.group === 'Musical instrument actions'
+  $('toolSpriteSelect').disabled = action.standaloneKick === true; // No weapon sprite is used by standalone kicks.
+  $('actionSourceHelp').textContent = action.standaloneKick
+    ? 'Standalone unarmed attack animation. The right-hand keyframes author a mirrored two-hand guard. Export this animation independently; no existing combat action or damage record is modified.'
+    : action.group === 'Musical instrument actions'
     ? 'Playing one sounded note is this instrument’s action. Its animation has no hitbox, damage, knockback or combat stamina cost. Flute and Kurraya are authored separately.'
     : action.practical === false
     ? 'Non-attack action: animation remains fully editable; practical attack effect is fixed at zero.'
@@ -2437,6 +2446,13 @@ function renderZeroPracticalFields(action) {
 
 function renderStatFields() {
   const action = currentAction();
+  if (action.standaloneKick) {
+    $('showHitbox').checked = false;
+    $('showHitbox').disabled = true;
+    $('statFields').innerHTML = '<div class="help">No gameplay attack values assigned. This is an independent animation.</div>';
+    $('practicalActionHelp').textContent = 'Damage, hitbox and binding are intentionally unassigned.';
+    return;
+  }
   if (action.practical === false) {
     renderZeroPracticalFields(action);
     return;
@@ -2643,6 +2659,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
   get transformControls() { return transformControls; },
   setOffhandAuthoringBase(active) { offhandAuthoringBase = !!active; toolBase.position.x = toolBaseSideX(); toolBase.updateMatrixWorld?.(true); refreshGizmoTarget(); },
   get toolKey() { return currentToolKey; },
+  get standaloneKick() { return currentAction().standaloneKick === true; }, // The hand driver bypasses held-tool grips for these actions only.
   previewTorchIdlePose(pose) {
     if (currentActionId !== 'torch_idle' || !pose) return false;
     anim.poses.neutral = { ...anim.poses.neutral, ...pose }; // The exported torch has distinct Windup/Strike: sidebar edits only the live Neutral.
@@ -2668,7 +2685,7 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
       rig.updateMatrixWorld?.(true);
     }
     if (avatarModel) avatarModel.visible = !handCalibrationPresentationActive;
-    toolBase.visible = !handCalibrationPresentationActive; // Hides weapon, target marker and every animation-derived held-item transform.
+    toolBase.visible = !handCalibrationPresentationActive && !currentAction().standaloneKick; // Standalone kicks remain unarmed after calibration.
     if (handCalibrationPresentationActive && gizmoMode !== 'off') setGizmoMode('off');
     updateHitboxWedge();
   },
@@ -2709,6 +2726,7 @@ function exportAnimObject() {
     worldUpright: anim.worldUpright === true,
     poses: { neutral: { ...anim.poses.neutral }, windup: { ...anim.poses.windup }, strike: { ...anim.poses.strike } },
   };
+  if (currentAction().standaloneKick) exported.standaloneKick = true;
   if (anim.kick) exported.kick = window.AttackEditorKickControls.normalize(anim.kick);
   if (anim.spinRevolutions > 0 || anim.spinBasisDeg) {
     exported.spinBasisDeg = Number(anim.spinBasisDeg) || 0;
@@ -2798,7 +2816,15 @@ $('loadFile').onchange = async () => {
 };
 function safeNum(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 function loadAnimObject(data) {
-  const action = currentAction(); // Import replaces pose/timing for this Action; it never changes which gameplay action is selected.
+  // Standalone exports must return to their own action, never overwrite a selected weapon combo.
+  const standalone = ACTION_DEFS.find(entry => entry.standaloneKick && entry.id === data.actionId);
+  if (data.standaloneKick && !standalone) throw Error('Unknown standalone kick action.');
+  if (standalone && currentActionId !== standalone.id) {
+    currentActionId = standalone.id;
+    $('actionSelect').value = currentActionId;
+    applySelectedAction({play:false});
+  }
+  const action = currentAction(); // Ordinary imports keep the existing selected-action behavior.
   const actionSource = prepareTemplateForAction(action, actionStatsEntry(action));
   if (data.style && actionSource?.style && data.style !== actionSource.style) {
     logDebug(`Imported style "${data.style}" ignored; ${action.label} uses "${actionSource.style}".`);
@@ -3041,6 +3067,7 @@ async function bakeStatuePiece({poseKey='neutral',includeWeapon=true,name='Posed
   if(!['neutral','windup','strike'].includes(poseKey))throw Error('Choose Neutral, Windup or Strike.');
   try{await statueAvatarRebuildPromise;}catch(error){throw Error('NPC avatar rebuild failed: '+error.message);}
   if(!avatarModel)throw Error('NPC preview rig has not loaded yet.');
+  if(includeWeapon && currentAction().standaloneKick)throw Error('Standalone kicks are unarmed; disable Include Weapon.');
   if(includeWeapon && !toolPlaneMesh)throw Error('The chosen weapon has not finished loading.');
   const assembly=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(record=>record.itemKey===currentToolKey&&record.attached);
   if(includeWeapon&&assembly&&!assembly.loaded)throw Error('The weapon assembly is still loading its connector/head/layers. Export only when the whole weapon is visible.');
@@ -3152,6 +3179,7 @@ resize();
 let lastFlailPreviewT = -1; // Detect timeline seeks for deterministic physics reconstruction.
 document.addEventListener('input', () => { lastFlailPreviewT = -1; }); // Parameter edits also invalidate a paused physical preview.
 function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
+  if (currentAction().standaloneKick) return; // No hidden weapon physics for an unarmed attack.
   window.HobunjiWeaponSpriteAssemblies?.setAction(toolPlaneMesh, {
     attacking: sampleT > 0.001 && sampleT < 0.999, progress: sampleT,
     resetHeadMotion, cameraPosition: camera.position, // NPC deadzone uses the actual preview camera.
@@ -3165,6 +3193,7 @@ function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
   window.HobunjiWeaponSpriteAssemblies?.tick(sampleDt); // No gameplay scheduler runs in the standalone ESM preview.
 }
 function replayPreviewFlail(targetT) {
+  if (currentAction().standaloneKick) { applyPoseToRig(poseAt(targetT).pose, targetT); return; }
   applyPoseToRig(poseAt(0).pose, 0);
   updatePreviewFlail(0,0,true);
   const steps=Math.ceil(targetT*Math.max(.05,anim.durationS)*120); // The same 120Hz deterministic replay as the existing paused-scrub preview.

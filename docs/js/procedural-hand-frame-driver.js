@@ -856,8 +856,35 @@
     return offhandIdle;
   }
 
+  // Standalone kick previews use avatar-local hand keyframes, not invisible weapon
+  // grips. The left guard mirrors the editable right hand; ordinary actions are untouched.
+  function syncStandaloneKickHands(record, diagnostic) {
+    const pose = freeRightHandFor(record, null);
+    if (!pose || !(pose.influence > 0) || !record.avatarRoot?.localToWorld) {
+      applyFallbackBoth(record);
+      return diagnostic ? { standaloneKick:true, authored:false } : null;
+    }
+    const scratch = record._standaloneKickHands ||= { position:new record.THREE.Vector3(), orientation:new record.THREE.Quaternion() }; // Reuse socket scratch for both hands.
+    const calibration = modelCalibrationForRecord(record);
+    applyFallbackBoth(record);
+    for (const side of ['right','left']) {
+      const sign = side === 'left' ? -1 : 1;
+      scratch.position.set(sign*(Number(pose.x)||0),Number(pose.y)||0,Number(pose.z)||0);
+      record.avatarRoot.localToWorld(scratch.position);
+      hierarchyWorldQuaternion(record,record.avatarRoot,scratch.orientation)
+        .multiply(quaternionFromDeg(record,{pitch:pose.pitch,yaw:sign*(Number(pose.yaw)||0),roll:sign*(Number(pose.roll)||0)}));
+      record.rig.placeHandWorld?.(side,scratch.position,scratch.orientation,calibration,Math.max(0,Math.min(1,pose.influence)));
+      ensureFallbackState(record).owners[side] = 'standalone-kick-guard';
+    }
+    record.secondaryActive = false;
+    record.lastToolKey = null;
+    record.lastVisualGripBasis = null;
+    return diagnostic ? {standaloneKick:true,authored:true} : null;
+  }
+
   function syncRigToTool(record, toolHolder, diagnostic = false) {
     if (!record?.rig || !toolHolder?.parent || syncing) return null;
+    if (inAttackEditor() && global.HobunjiAttackEditorToolContext?.standaloneKick) return syncStandaloneKickHands(record, diagnostic);
     if (!toolHolder.visible) {
       applyFallbackBoth(record);
       record.secondaryActive = false;

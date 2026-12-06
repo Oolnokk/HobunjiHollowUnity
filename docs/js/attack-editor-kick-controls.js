@@ -7,6 +7,35 @@
   const limit = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
   const numeric = (v, fallback, lo, hi) => typeof v === 'number' && Number.isFinite(v) ? limit(v, lo, hi) : fallback;
 
+  // Independent authored attacks. Each factory creates fresh pose objects so switching,
+  // mirroring, resetting or exporting a kick cannot change any weapon template.
+  const STANDALONE_KICKS = [
+    { id: 'kick_front_snap', label: 'Front Snap Kick', durationS: .62, timing: [.32,.47,.56], side: 'right', style: 'forward', height: .68, reach: .88,
+      windup: [-7,0,6], strike: [-13,0,10], hands: [[-.19,.04,.16],[-.17,.12,.19],[-.22,.06,.15]] },
+    { id: 'kick_front_push', label: 'Front Push Kick', durationS: .94, timing: [.36,.55,.70], side: 'left', style: 'forward', height: .53, reach: .95,
+      windup: [-10,0,-7], strike: [-24,0,-14], hands: [[-.20,.03,.15],[-.19,.10,.14],[-.26,-.01,.06]] },
+    { id: 'kick_side_low', label: 'Low Side Kick', durationS: .82, timing: [.38,.53,.64], side: 'right', style: 'side', height: .35, reach: .92,
+      windup: [-4,-38,10], strike: [-7,-83,20], hands: [[-.19,.04,.15],[-.17,.10,.16],[-.25,.02,.04]] },
+    { id: 'kick_side_high', label: 'High Side Kick', durationS: 1.16, timing: [.40,.56,.68], side: 'left', style: 'side', height: .94, reach: .96,
+      windup: [-6,48,-17], strike: [-10,90,-42], hands: [[-.20,.05,.16],[-.18,.13,.18],[-.27,-.02,.05]] },
+  ]; // Editor action registry and reset/import source; no gameplay damage or bindings.
+  function standaloneActions() {
+    return STANDALONE_KICKS.map(({id,label}) => ({id,label,group:'Standalone kicks', standaloneKick:true, practical:true}));
+  }
+  function standaloneTemplate(id) {
+    const data = STANDALONE_KICKS.find(entry => entry.id === id);
+    if (!data) return null;
+    const rotation = ([pitch,yaw,roll]) => ({pitch,yaw,roll});
+    const guard = ([x,y,z]) => ({x:0,y:0,z:0,pitch:0,yaw:0,roll:0,bodyYaw:0,bodySink:0,
+      secondaryGrip:{enabled:false},dualWield:{enabled:false},offhandIdle:{enabled:false},
+      rightHand:{enabled:true,x,y,z,pitch:-20,yaw:0,roll:-15}}); // Both unarmed hands use the mirrored avatar-local guard.
+    return {id:data.id,label:data.label,name:data.label,style:'thrust',sequence:'attack',durationS:data.durationS,
+      windupFrac:data.timing[0],strikeFrac:data.timing[1],holdFrac:data.timing[2],
+      neutral:guard(data.hands[0]),windup:guard(data.hands[1]),strike:guard(data.hands[2]),
+      kick:{style:data.style,side:data.side,height:data.height,reach:data.reach,
+        bodyRotationDeg:{windup:rotation(data.windup),strike:rotation(data.strike)}}};
+  }
+
   function normalize(raw) {
     if (!raw || raw.style === 'off' || (raw.side !== 'left' && raw.side !== 'right')) return null;
     const out = { style: raw.style === 'side' ? 'side' : 'forward', side: raw.side,
@@ -43,7 +72,7 @@
       style.value = kick?.style || 'off';
       byId('kickFields').hidden = !kick || !availability.allowed;
       byId('kickAuthoringStatus').textContent = availability.allowed
-        ? availability.live ? 'Combo attack: changes are included in attack-values.json and its local override.' : 'Animation JSON draft only: this action does not yet consume kick metadata in gameplay.'
+        ? availability.standalone ? 'Standalone unarmed attack animation: export its own JSON; no weapon attack or gameplay stats are changed.' : availability.live ? 'Combo attack: changes are included in attack-values.json and its local override.' : 'Animation JSON draft only: this action does not yet consume kick metadata in gameplay.'
         : 'Kick poses are available for melee attack sequences.';
       if (!kick) return;
       side.value = kick.side; height.value = String(kick.height); reach.value = String(kick.reach);
@@ -144,5 +173,5 @@
     }
     return { restore, apply, basePosition: rig => saved?.rig === rig ? saved.position : rig.position };
   }
-  window.AttackEditorKickControls = Object.freeze({ normalize, mirror, bind, createPreview, setBaseYaw });
+  window.AttackEditorKickControls = Object.freeze({ normalize, mirror, bind, createPreview, setBaseYaw, standaloneActions, standaloneTemplate });
 })();
