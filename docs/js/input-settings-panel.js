@@ -79,14 +79,14 @@
       setProgressionResetStatus('Skill/perk reset is unavailable because progression did not finish loading.', true);
       return;
     }
-    if (window.confirm && !window.confirm('Reset this world's skill levels to 0 and erase this character's remembered perk builds in every world? This cannot be undone.')) return;
+    if (window.confirm && !window.confirm("Reset this world's skill levels to 0 and erase this character's remembered perk builds in every world? This cannot be undone.")) return;
 
     const zeroProgress = Object.fromEntries(Object.keys(skillSystem.SKILLS).map(skillKey => [skillKey, 0])); // Used as the complete zero-XP/zero-level snapshot for every current and future registered skill.
     for (const skillKey of Object.keys(perkSystem.TREES)) perkSystem.resetTree(skillKey);
     skillSystem.restore({ skillExperience: zeroProgress, skillLevels: zeroProgress });
     skillSystem.snapshot();
     perkSystem.render?.();
-    setProgressionResetStatus('Reset complete: this world's skill progress and the character's remembered perk builds are cleared.');
+    setProgressionResetStatus("Reset complete: this world's skill progress and the character's remembered perk builds are cleared.");
   }
 
   function resetMotesOfProwess() {
