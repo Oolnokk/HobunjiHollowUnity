@@ -227,7 +227,41 @@ assert.equal(context.window.ClimbSystem.jumpAction(), true);
 const blocked = context.window.Mounts.ridingDebug.lastVault;
 assert(blocked.distanceTiles < 0.5, 'solid cliff limits the physical vault');
 assert.equal(blocked.endY, 0, 'no automatic leap to the upper plateau');
+assert(blocked.previewBlocked || blocked.distanceTiles < 0.5, 'obstruction limits the preview, not the launch impulse');
 assert.equal(m.y, 11.5 * TILE, 'planning never teleports the mount');
 assert.equal(despawned, null);
+
+// Check high-speed steep downward aim (whole-vector safety cap) and uphill
+// contact (no endpoint-driven mutation of velocity). Use the real launch owner.
+const near = (a, b, msg) => assert(Math.abs(a - b) < 1e-8, msg + ': ' + a + ' vs ' + b);
+context.window.PlayerJump = { groundSupportYAt: (_x, _z, ceiling) => 0 <= ceiling ? 0 : null, canOccupyAir: (_x, _z, feet) => feet >= -1e-7 };
+m._mountHop = null;
+deps.getKeyboardVector = () => ({ active: true, x: 1, y: 0 });
+deps.input.x = 1;
+for (let i = 0; i < 90; i++) context.window.Mounts.updateMountedMovement(1/60);
+m.x = player.x = 5*TILE; m.y = player.y = 11.5*TILE;
+const steepBase = releaseAtPitch(-Math.PI/3, 1);
+const steepTrained = releaseAtPitch(-Math.PI/3, 1.5);
+near(steepTrained.releaseForwardTilesS - steepBase.releaseForwardTilesS, steepTrained.aimBonusForwardTilesS, 'steep downward forward delta is exact');
+near(steepTrained.releaseUpTilesS - steepBase.releaseUpTilesS, steepTrained.aimBonusUpTilesS, 'steep downward vertical delta is exact');
+assert(steepTrained.releaseUpTilesS > 0, 'steep downward liftoff is positive');
+assert(steepTrained.peakArc >= 0.08 - 1e-8, 'minimum lift is physically represented by the actual impulse');
+assert(steepTrained.aimBonusLimited, 'fast, steep downward aim reaches the whole-vector safety limit');
+m._mountHop = null;
+context.window.PlayerJump = {
+  groundSupportYAt: (x, _z, ceiling) => { const floor = x >= 5.7 ? 0.45 : 0; return floor <= ceiling ? floor : null; },
+  canOccupyAir: (x, _z, feet) => feet >= (x >= 5.7 ? 0.45 : 0) - 1e-7,
+};
+const uphillBase = releaseAtPitch(Math.PI/6, 1);
+const uphillTrained = releaseAtPitch(Math.PI/6, 1.5);
+near(uphillTrained.releaseForwardTilesS - uphillBase.releaseForwardTilesS, uphillTrained.aimBonusForwardTilesS, 'uphill target does not rewrite forward launch');
+near(uphillTrained.releaseUpTilesS - uphillBase.releaseUpTilesS, uphillTrained.aimBonusUpTilesS, 'uphill target does not rewrite vertical launch');
+assert(uphillTrained.endY === 0.45 || uphillTrained.previewBlocked, 'preview reports actual reachable support or collision');
+for (let i = 0; i < 240 && m._mountHop; i++) {
+  context.window.Mounts.updateMountedMovement(1/60);
+  assert(context.window.PlayerJump.canOccupyAir(m.x/TILE,m.y/TILE,player.physicalFeetY), 'trained uphill flight never penetrates terrain');
+}
+assert.equal(m._mountHop, null, 'trained uphill flight terminates');
+
 
 console.log('mounted physical cliff vault and training checks passed');
