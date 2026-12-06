@@ -163,6 +163,25 @@ class WebGPURenderer extends BaseWebGPURenderer {
     // a TSL port says so with `hobunjiNodePort` (docs/js/node-material-ports.js);
     // the rest are counted here, the other half of the stage 2 to-do list.
     this.hobunjiIgnoredPatches = new Map();
+    // WebGL's colour-mask lock (renderer.state.buffers.color.setMask/setLocked).
+    // The held-object and PNG-occluder depth passes use it to draw depth only.
+    // Without it they redrew the whole world for depth every frame. A locked mask
+    // draws each object with colorWrite off, the same as WebGL's global mask.
+    const colorMask = {
+      mask: true,
+      locked: false,
+      setMask(mask) { if (!this.locked) this.mask = !!mask; },
+      setLocked(locked) { this.locked = !!locked; },
+      reset() { this.mask = true; this.locked = false; },
+    };
+    this.state = { buffers: { color: colorMask } };
+    const renderObjectDirect = this._renderObjectDirect;
+    this._renderObjectDirect = function hobunjiColorMaskedDraw(object, material, ...rest) {
+      if (colorMask.mask || !material || material.colorWrite === false) return renderObjectDirect.call(this, object, material, ...rest);
+      material.colorWrite = false;
+      try { return renderObjectDirect.call(this, object, material, ...rest); } finally { material.colorWrite = true; }
+    };
+    this._handleObjectFunction = this._renderObjectDirect;
     // A texture marked for update with no image (a loader slot not filled yet)
     // throws in three's uploader and then leaves its binding without a GPU
     // texture; WebGLRenderer skips it. Give it three's loading path instead.

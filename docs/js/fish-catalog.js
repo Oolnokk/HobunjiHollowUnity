@@ -267,7 +267,7 @@
     const i=await load(path);
     return canvasJob(async()=>{
       const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
-      const x=c.getContext('2d');x.drawImage(i,0,0);
+      const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0); // CPU-backed: read back at once, no GPU readback stall.
       const d=x.getImageData(0,0,c.width,c.height);
       await processPixels('fish-pattern',d.data,{color},()=>patternSteps(d.data,color));
       await window.PixelWorkYield?.maybeYield?.();x.putImageData(d,0,0);return c;
@@ -285,7 +285,7 @@
     }
     return canvasJob(async()=>{
       const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
-      const x=c.getContext('2d');x.drawImage(i,0,0);const d=x.getImageData(0,0,c.width,c.height);
+      const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0);const d=x.getImageData(0,0,c.width,c.height);
       await processPixels('fish-base',d.data,{key:f.key,sourceKey:path},()=>recolorSteps(d.data,f.key,path));
       await window.PixelWorkYield?.maybeYield?.();x.putImageData(d,0,0);return c;
     });

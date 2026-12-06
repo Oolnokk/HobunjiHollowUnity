@@ -169,7 +169,7 @@
     const canvas = document.createElement('canvas'); // Shared-size tint buffer for layered authored icons.
     canvas.width = image.naturalWidth || image.width;
     canvas.height = image.naturalHeight || image.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }); // CPU-backed: read back at once, no GPU readback stall.
     if (!ctx || !canvas.width || !canvas.height) throw new Error('Sprite layer has no usable image pixels');
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -231,7 +231,7 @@
       const mushroomScale = mode === 'mushroom' ? Math.min(1, MUSHROOM_RUNTIME_MAX_EDGE / Math.max(sourceWidth, sourceHeight)) : 1; // Restricts only small mushroom renders, never other sprite families.
       canvas.width=Math.max(1,Math.round(sourceWidth*mushroomScale));
       canvas.height=Math.max(1,Math.round(sourceHeight*mushroomScale));
-      const ctx=canvas.getContext('2d');
+      const ctx=canvas.getContext('2d',{willReadFrequently:true}); // CPU-backed: read back at once, no GPU readback stall.
       if (mushroomScale < 1) {
         ctx.imageSmoothingEnabled=true;
         ctx.imageSmoothingQuality='high'; // Retain the user's antialiased outline when sampling down to an on-screen sprite.
@@ -265,7 +265,7 @@
 
   function loadFishCatalogForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
-    parserOrderedScript('fish-catalog.js','fish-catalog','20261125pixelWorker1',()=>!!window.FishCatalog);
+    parserOrderedScript('fish-catalog.js','fish-catalog','20261206h34a3404',()=>!!window.FishCatalog);
   }
   function loadFishingEventsForGame(){
     if(typeof document==='undefined'||!document.getElementById('fishingOverlay'))return;
