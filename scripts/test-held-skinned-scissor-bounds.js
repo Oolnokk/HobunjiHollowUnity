@@ -203,6 +203,24 @@ assert.ok(tightest < 0.25, `the rectangle stays local to the body (best coverage
   assert.equal(scissor([hooked.mesh]).ok, false);
   assert.equal(api.reason(), 'skinned-draw-hook');
 
+  // A rotation-only hook (shoulder-pet world yaw) keeps the world origin, so a
+  // sphere through the farthest bounded corner covers every yaw it can draw.
+  for (let seed = 21; seed <= 26; seed++) {
+    const yawed = makeRig({ offsetX: 0.4 });
+    pose(yawed, seed * 131); yawed.mesh.skeleton.update();
+    const hook = function applyShoulderPetWorldYaw() {};
+    hook.hobunjiRotatesAboutWorldOrigin = true;
+    yawed.mesh.onBeforeRender = hook;
+    const { ok, out } = scissor([yawed.mesh]);
+    assert.ok(ok, `rotation-only hook bounded (${api.reason()})`);
+    for (let k = 0; k < 8; k++) {
+      yawed.mesh.rotation.set(0, (k / 8) * Math.PI * 2, 0); // Any world yaw the hook could choose at draw time.
+      yawed.owner.updateMatrixWorld(true);
+      yawed.mesh.skeleton.update();
+      assertContains(out, yawed.mesh, yawed.mesh.skeleton.boneMatrices, `seed ${seed} yaw ${k}`);
+    }
+  }
+
   const morphed = makeRig();
   pose(morphed, 9); morphed.mesh.skeleton.update();
   morphed.mesh.geometry.morphAttributes.position = [morphed.mesh.geometry.attributes.position.clone()];

@@ -361,7 +361,9 @@ HeldObjectRenderOrder.setOtherWeaponXrayLimit(n)       // only the n armed non-p
 HeldObjectRenderOrder.setSkinnedScissorEnabled(false)  // A/B: skinned bodies force full-screen held/x-ray replays again (reason skinned-mesh).
                                              //   On (default) they are bounded per bone; a hook that can re-pose a mesh at draw time
                                              //   still falls back ('skinned-draw-hook') unless it publishes __hobunjiXrayBoundParity
-                                             //   (hand/foot/portrait outline-parity adapters do: both poses are bounded).
+                                             //   (hand/foot/portrait outline-parity adapters do: both poses are bounded) or flags the
+                                             //   hook hobunjiRotatesAboutWorldOrigin (shoulder-pet world yaw: the box widens to a sphere
+                                             //   about the mesh origin). snapshot().fullscreenMeshes names the meshes that still fall back.
 RenderHooks.setTiming(true)                  // per-hook ms
 RenderHooks.setEnabled('crop-sprite-art', false) // A/B one hook
 HobunjiRenderLayers.describe(mask)           // bits → names

@@ -2266,6 +2266,14 @@
     skinnedInfluenceCache.set(geometry, entry);
     return entry;
   }
+  // A draw hook flagged hobunjiRotatesAboutWorldOrigin (the shoulder-pet world
+  // yaw) only replaces the mesh's world rotation, keeping its world position and
+  // scale. Its bones are descendants, so every vertex stays inside a sphere
+  // around that origin through the farthest bounded corner: includeLocalBox
+  // widens each box to that sphere instead of forcing a full-screen replay.
+  function rotatesAboutWorldOrigin(mesh) {
+    return mesh?.onBeforeRender?.hobunjiRotatesAboutWorldOrigin === true;
+  }
   function hasPerDrawHook(mesh) {
     const hook = mesh.onBeforeRender;
     return typeof hook === 'function' && hook !== THREE.Object3D.prototype.onBeforeRender
@@ -2276,7 +2284,7 @@
   function forEachSkinnedBox(mesh, poseMatrix, include) {
     const skeleton = mesh.skeleton, bones = skeleton?.bones;
     if (!bones?.length || !mesh.bindMatrix || !mesh.bindMatrixInverse) return 'skinned-missing-skeleton';
-    if (hasPerDrawHook(mesh)) return 'skinned-draw-hook'; // e.g. shoulder-pet yaw re-poses the bones at draw time; parity adapters are bounded above.
+    if (hasPerDrawHook(mesh) && !rotatesAboutWorldOrigin(mesh)) return 'skinned-draw-hook'; // An unknown draw-time re-pose cannot be bounded; parity adapters are bounded above.
     const influence = skinnedInfluenceBoxes(mesh.geometry, bones.length);
     if (influence.reason) return influence.reason;
     const uploaded = skeleton.boneMatrices; // What the GPU drew with if the skeleton is not refreshed this frame.
@@ -2728,6 +2736,8 @@
         if (!geometry.boundingBox) geometry.computeBoundingBox();
         if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return true;
       }
+      replayScissorRect.rotationOrigin = mesh.onBeforeRender?.hobunjiRotatesAboutWorldOrigin === true // Rotation-only draw hook (see rotatesAboutWorldOrigin).
+        ? (replayScissorRect.originScratch ||= new THREE.Vector3()).setFromMatrixPosition(mesh.matrixWorld) : null;
       const parity = mesh.__hobunjiXrayBoundParity;
       const capturedPose = parity && parity.hook === mesh.onBeforeRender && parity.isFresh?.()
         ? parity.visibleMatrixWorld : null; // May be the alternative matrix in the real parity draw.
@@ -2737,7 +2747,13 @@
         const matrix = poseIndex === 0 ? mesh.matrixWorld : capturedPose;
         if (skinned) {
           const failure = forEachSkinnedBox(mesh, matrix, (box, skinMatrix) => includeLocalBox(mesh, box, skinMatrix));
-          if (failure) { lastScissorFailureReason = failure; return false; }
+          if (failure) {
+            lastScissorFailureReason = failure;
+            const label = `${mesh.name || mesh.type}${failure === 'skinned-draw-hook' ? '@' + (mesh.onBeforeRender.name || 'anonymous') : ''}`;
+            const counts = replayScissorRect.fullscreenMeshes ||= Object.create(null); // Mesh (and hook) -> fullscreen replays it forced.
+            counts[label] = (counts[label] || 0) + 1;
+            return false;
+          }
         } else if (!includeLocalBox(mesh, geometry.boundingBox, matrix)) return false;
       }
       if (skinned) skinnedScissorBounds++;
@@ -2755,6 +2771,17 @@
         scissorBox.min.x -= lateral; scissorBox.max.x += lateral;
         scissorBox.min.z -= lateral; scissorBox.max.z += lateral;
         scissorBox.min.y -= lateral; scissorBox.max.y += dungeonRise;
+      }
+      const origin = replayScissorRect.rotationOrigin;
+      if (origin) { // Any draw-time yaw about the origin stays inside this sphere's box.
+        const dx = Math.max(Math.abs(scissorBox.min.x - origin.x), Math.abs(scissorBox.max.x - origin.x));
+        const dy = Math.max(Math.abs(scissorBox.min.y - origin.y), Math.abs(scissorBox.max.y - origin.y));
+        const dz = Math.max(Math.abs(scissorBox.min.z - origin.z), Math.abs(scissorBox.max.z - origin.z));
+        const radius = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!Number.isFinite(radius)) { lastScissorFailureReason = 'non-finite-projection'; return false; }
+        scissorBox.min.set(origin.x - radius, origin.y - radius, origin.z - radius);
+        scissorBox.max.set(origin.x + radius, origin.y + radius, origin.z + radius);
+        replayScissorRect.rotationHookBounds = (replayScissorRect.rotationHookBounds || 0) + 1; // Boxes widened for a rotation-only draw hook.
       }
       return includeBox(scissorBox);
     }
@@ -4296,6 +4323,8 @@
       fullscreenReplays: fullscreenReplayCount,
       lastReplayDecision, // What the last held replay that actually ran did (not overwritten by the all-off fast path).
       fullscreenReasons: { ...fullscreenReasonCounts },
+      fullscreenMeshes: { ...(replayScissorRect.fullscreenMeshes || {}) },
+      rotationHookBounds: replayScissorRect.rotationHookBounds || 0,
       lastHeldFullscreenReason,
       baseReplayCandidates: lastBaseReplayCandidates,
       baseOffscreenFiltered: lastBaseOffscreenFiltered,

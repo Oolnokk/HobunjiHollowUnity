@@ -13676,6 +13676,7 @@
         findNpcWalker,
         listNpcWalkersInArea,
         findStationsByRole,
+        resolveNpcStationTarget, // Zone life re-checks a held seat each tick.
       });
       window.NpcSocialStimuli.init({
         getPlayerPosition: () => ({ x: player.x / TILE, z: player.y / TILE }),
