@@ -68,6 +68,26 @@ const TSL_PATCHES = [
   ],
 ];
 
+// WebGPURenderer (build/three.webgpu.js). Not r128 compat: robustness.
+const WEBGPU_PATCHES = [
+  [
+    // A lost device (a GPU process crash reads "A valid external Instance
+    // reference no longer exists") rejects every popErrorScope() still
+    // pending, and three leaves those promises uncaught: one "Uncaught (in
+    // promise) OperationError" per pipeline. A lost device's scope holds no
+    // error worth reporting; the device-loss handler (entry-webgpu.js) owns
+    // what happens next.
+    'device.popErrorScope().then( ( err ) => {',
+    'device.popErrorScope().catch( () => null ).then( ( err ) => { /* Hobunji: no uncaught rejection on device loss */',
+    2,
+  ],
+  [
+    'const errorScopePromise = device.popErrorScope();',
+    'const errorScopePromise = device.popErrorScope().catch( () => null ); /* Hobunji: no uncaught rejection on device loss */',
+    2,
+  ],
+];
+
 function applyPatches(source, patches, label) {
   for (const [from, to, expected = 1] of patches) {
     const count = source.split(from).length - 1;
@@ -87,6 +107,10 @@ export const r128SourcePatches = {
         if (count !== expected) throw new Error(`r128 source patch matched ${count} times (expected ${expected}): ${from}`);
         source = source.split(from).join(to);
       }
+      return { contents: source, loader: 'js' };
+    });
+    build.onLoad({ filter: /[\\/]three[\\/]build[\\/]three\.webgpu\.js$/ }, async args => {
+      const source = applyPatches(await readFile(args.path, 'utf8'), WEBGPU_PATCHES, 'WebGPU source');
       return { contents: source, loader: 'js' };
     });
     build.onLoad({ filter: /[\\/]three[\\/]build[\\/]three\.tsl\.js$/ }, async args => {
