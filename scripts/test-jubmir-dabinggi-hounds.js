@@ -162,10 +162,9 @@ assert(sack.parts.every(part => part.materialTexture === 'canvas.png' && part.sp
 assert(sack.carryable.enabled && sack.carryable.npcOnly, 'NPC-only luggage must expose carry authoring without player registration');
 assert(!sack.carryable.hitbox.enabled);
 assert.equal(sack.tileBase.visible, true);
-assert(Math.abs(sack.parts[0].transform.y - sack.parts[0].transform.sy/2 - .1881)<1e-9, 'preserve authored tile clearance');
-assert.equal(sack.parts[0].transform.sx,.6783);
-assert.equal(sack.carryable.backCarry.position.z,.15);
-assert.equal(sack.carryable.backCarry.position.y, .445);
+assert(Math.abs(sack.parts[0].transform.y - sack.parts[0].transform.sy/2 - .23565)<1e-9, 'preserve authored tile clearance');
+assert.deepEqual(sack.parts[0].transform,{x:0,y:.5509,z:-.1064,rx:0,ry:0,rz:0,sx:.8173,sy:.6305,sz:.715});
+assert.deepEqual(sack.carryable.backCarry.position,{x:-.0489,y:.3426,z:.1565});
 assert.equal(sack.carryable.referenceCarrierHeight, .9);
 const editor = fs.readFileSync('docs/tools/furniture-avatar-author/index.html', 'utf8');
 assert(editor.includes('docs/config/furniture-authored/traderSack.json'));
@@ -221,8 +220,8 @@ if (THREE) {
     const liveAnchor = bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z));
     assert(liveAnchor.distanceTo(new THREE.Vector3(0,.34+.297,-.09)) < 1e-6, 'authored anchor must meet the posterior plus its offset');
     const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
-    assert(size.y > .65 && size.x > .55, 'revised sack remains substantial relative to portrait');
-    assert(Math.abs(bag.position.z-(-.09-.15*.9))<1e-6,'live mount uses revised anchor depth');
+    assert(size.y > .58 && size.x > .7 && size.z > .6, 'revised sack remains substantial relative to portrait');
+    assert(bag.position.distanceTo(new THREE.Vector3(.0489*.9,.34+.297-.3426*.9,-.09-.1565*.9))<1e-6,'live mount uses revised anchor in all three axes');
     for (const part of bag.children) {
       assert(part.layers.mask & 2);
       assert.equal(part.raycast(), undefined);
