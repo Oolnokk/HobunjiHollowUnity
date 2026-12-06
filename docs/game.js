@@ -164,6 +164,7 @@
       let menuOpen = false;
       let mainMenuOpen = false; // True only for the real main menu panel (not modal gates that reuse menuOpen); drives the world-render throttle.
       function openMenu(targetPanel = 'inventory') {
+        window.BandageSystem?.cancel?.('menu'); // The menu is a competing action; a plain simulation pause still freezes healing.
         finishQuickHeldDrink('interrupted');
         window.AlchemyFlasks?.cancelQuickFlask?.('menu');
         menuOpen = true;
@@ -17836,6 +17837,7 @@
 
       // ── Scene transition fade ─────────────────────────────────────
       function startSceneTransition(callback) {
+        window.BandageSystem?.cancel?.('scene-transition'); // Direct scene transitions may bypass contextual action routing.
         window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
@@ -28072,6 +28074,10 @@
       // presentation bracket, the main/outline/mist/seam passes and the
       // composite — now lives in js/world-render-pipeline.js (renderFrame).
       function renderWorldPasses(now) { window.WorldRenderPipeline.renderFrame(now); }
+      window.WorldRenderPipeline.registerRenderScope({
+        id: 'bandage-held-props', owner: 'bandage-system.js', order: 4500,
+        suspend: () => window.BandageSystem?.suspendHeldVisuals?.(toolHolder, heldItemHolder),
+      }); // Restores both prop visibilities before gameplay resumes, including on render failure.
 
       // Debug hitbox/collider overlay (Settings → Dev Tools → Show Hitboxes)
       // now lives in js/debug-hitboxes.js — call via window.DebugHitboxes.draw().
