@@ -17,6 +17,7 @@
     const avatar = actor.avatarRef; // Streaming and retirement can replace this with a fresh generation.
     if (avatar && !releasedAvatars.has(avatar)) {
       releasedAvatars.add(avatar);
+      window.TzatzulLiveVisuals?.release?.(actor, 'native avatar disposal'); // Retire the owned wing rig and its textures before the native group is torn down.
       detach(avatar.group, fallbackScene);
       avatar.dispose?.();
     }

@@ -226,6 +226,7 @@
     if (oldPivot?.isObject3D && oldPivot.parent
       && front.parent === oldPivot && back.parent === oldPivot
       && belongsToCreatureAvatar(oldPivot, avatarRef.group)) {
+      window.TzatzulLiveVisuals?.syncImpactPivot?.(entity, oldPivot); // The visible wing rig shares the same authored transform as the native card.
       return oldPivot; // All of the planes, pivot and current avatar root belong to this exact rig generation.
     }
     oldPivot?.parent?.remove?.(oldPivot); // Retire stale rendered cards rather than leaving a duplicate ghost of the old impact pose.
@@ -240,6 +241,7 @@
     pivot.add(front);
     pivot.add(back);
     avatarRef.impactPivot = pivot;
+    window.TzatzulLiveVisuals?.syncImpactPivot?.(entity, pivot); // Attach the alternate artwork before the very first impact/death sample.
     return pivot;
   }
 
