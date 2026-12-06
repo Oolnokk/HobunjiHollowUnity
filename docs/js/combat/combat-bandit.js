@@ -3298,7 +3298,11 @@
     return undo;
   }
   function restoreKickPortraits(_ctx, undo) {
-    for (let i = (undo?.length || 0) - 1; i >= 0; i--) undo[i]();
+    let firstError = null; // A garment failure cannot strand the remaining actors in their draw-only transforms.
+    for (let i = (undo?.length || 0) - 1; i >= 0; i--) {
+      try { undo[i](); } catch (error) { firstError ||= error; }
+    }
+    if (firstError) throw firstError;
   }
 
   function updateBanditToolMesh(c) {
