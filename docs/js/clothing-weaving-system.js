@@ -2254,7 +2254,8 @@
           'clothing-trim'
         ); // Second pass deliberately sits above ordinary patterns and builds its own black outline/unmerge boundary.
       }
-      rendered.push(furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img); // Exact source detail survives drawn motifs and regular reweaving.
+      const protectedArt=furHood ? (furApi?.preserveProtectedColors?.(shadingSource,img,furHood,role) || img) : img; // Natural hide markings are already baked.
+      rendered.push(!furPaintMaskOnly&&furHood?.veteran ? (window.VeteranWildlife?.scarredCanvas(protectedArt,furHood.veteran,role)||protectedArt) : protectedArt); // Exact source detail survives drawn motifs and regular reweaving.
     }
     if (!rendered.length) return { canvas: null, layers };
     const width = Math.max(...rendered.map(img => img.naturalWidth || img.width || 0));
@@ -3263,7 +3264,8 @@
     const trimColorHex = trimColorHexForDescriptor(descriptor); // Fixed trim independently reuses A, B, or C after the ordinary weave pass.
     const appliedTint = swapPatternColors ? portraitTintForHex(tint, patternColorHex) : naturalHex ? portraitTintForHex(tint, naturalHex) : tint;
     const tinted = keyedAnimal || baseTintResolver(img, sourceKey, appliedTint); // Only the selective Grehlr part bypasses normal whole-layer portrait tint.
-    if (!patterns.length && !trimPattern && !naturalMarkings.length) return descriptor?.furHood ? (furApi?.preserveProtectedColors?.(img,tinted,descriptor.furHood,descriptor.role) || tinted) : tinted;
+    const finishFur=art=>{const protectedArt=descriptor?.furHood?(furApi?.preserveProtectedColors?.(img,art,descriptor.furHood,descriptor.role)||art):art;return descriptor?.furHood?.veteran?(window.VeteranWildlife?.scarredCanvas(protectedArt,descriptor.furHood.veteran,descriptor.role)||protectedArt):protectedArt;}; // Same scar compositor for worn sprites and icons.
+    if (!patterns.length && !trimPattern && !naturalMarkings.length) return finishFur(tinted);
     const tintKey = keyedAnimal ? `grehlr:${naturalHex || ''}:${furApi.patternColorFor?.(descriptor.furHood,'coloredstripe') || ''}`
       : appliedTint?.mode === 'shadeFill' ? `shade:${(appliedTint.rgb || []).join(',')}` : appliedTint?.mode === 'hueSatFill' ? `huesat:${appliedTint.hue}:${appliedTint.sat}` : 'none';
     const prefix = `runtime:${normalizeAssetPath(sourceKey)}:${tintKey}:swap${swapPatternColors ? 1 : 0}`;
@@ -3298,7 +3300,7 @@
             'clothing-trim'
           ); // Trim goes last so it overlaps reusable motifs and receives its own independent black outline.
         }
-        if (descriptor?.furHood) decorated = furApi?.preserveProtectedColors?.(img,decorated,descriptor.furHood,descriptor.role) || decorated; // Last pass protects the immutable source swatches even from optional motifs.
+        if (descriptor?.furHood) decorated = finishFur(decorated); // Last pass protects the immutable source swatches even from optional motifs.
         rememberPatternedCanvas(fullKey, decorated, pendingEpoch); // Old in-flight garment work cannot repopulate a reset cache.
         return decorated;
       })()
@@ -3307,7 +3309,7 @@
       pendingPatternCanvasPromises.set(fullKey, pending);
     }
     onPatternPending?.(pending);
-    return descriptor?.furHood ? (furApi?.preserveProtectedColors?.(img,tinted,descriptor.furHood,descriptor.role) || tinted) : tinted;
+    return finishFur(tinted);
   }
 
   function flushPortraitRenderGate() {

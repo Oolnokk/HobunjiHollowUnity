@@ -5447,7 +5447,8 @@
       const creaturePlaneGroundOffset = window.CreatureGroundAnchor.planeOffset;
 
       function makeCreatureEntity(creatureKey, x, y, opts = {}) {
-        const def = CREATURE_DB[creatureKey];
+        const originalDef = CREATURE_DB[creatureKey]; // Per-instance veteran tuning never mutates the species catalog.
+        const def = originalDef && (window.VeteranWildlife?.definition(originalDef,opts.veteran,TILE) || originalDef);
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
@@ -5467,10 +5468,12 @@
         const modelHeight = modelWidth * (def.spriteAspect || (600 / 1375));
         const visualGenotype = opts.visualSizeClass && opts.genotype
           ? { ...opts.genotype, sizeClass: opts.visualSizeClass } : opts.genotype; // A wild adult's presentation size never rewrites its inherited offspring genes.
-        const sizeScale = window.CreatureGenetics.creatureSizeScale(creatureKey, visualGenotype); // Applies Animation Author size-class values in-world.
+        const authoredSizeScale = window.CreatureGenetics.creatureSizeScale(creatureKey, visualGenotype); // Applies Animation Author size-class values in-world.
+        const veteranScale = 1+(window.VeteranWildlife?.tier(opts.veteran)?.extraScale||0); // Additional veteran growth beyond the size-class upgrade.
+        const sizeScale = veteranScale===1?authoredSizeScale:{...authoredSizeScale,x:authoredSizeScale.x*veteranScale,y:authoredSizeScale.y*veteranScale};
         const authoredGroundOffset = window.CreatureGenetics.creatureGroundOffset(creatureKey, visualGenotype); // Optional absolute floor-to-origin lift measured in Rigging; null means keep automatic half-height placement.
         const halfH = modelHeight * sizeScale.y / 2; // Existing automatic prism floor-to-origin distance, retained as the fallback and physical half-height.
-        const groundLift = Number.isFinite(authoredGroundOffset) ? authoredGroundOffset : halfH; // Replaces, rather than adds to/subtracts from, the automatic terrain baseline.
+        const groundLift = Number.isFinite(authoredGroundOffset) ? authoredGroundOffset*veteranScale : halfH; // Replaces, rather than adds to/subtracts from, the automatic terrain baseline.
         const idUniq = (performance.now() | 0) + '_' + Math.floor(Math.random() * 100000);
         const avatarRef = dataCreatureAvatar(); // Data-only wildlife retains an empty transform group, never image/rig allocations.
         const groundShadow = null; // Allocated with the character rig only when it is promoted into the visible bubble.
@@ -5515,6 +5518,7 @@
         }
         creature.genotype = window.VoorgAssRegistration?.displayGenotypeFor?.(creatureKey, creature.genotype) ?? creature.genotype; // Old/wizard-spawned Voorg-Asses without genes still render their coat-colored default beard; no random reroll.
         window.__farmLog?.(`[size-render] ${creatureKey}: ${sizeScale.sizeClass} at ${Math.round(sizeScale.x * 100)}% × ${Math.round(sizeScale.y * 100)}%`, 'wildlife');
+        window.VeteranWildlife?.configure(creature); // Resolve veteran name, mastery cap and scar identity before visuals are created.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
         return creature;
@@ -7291,6 +7295,7 @@
         // knows, otherwise composeFrame silently no-ops for them (spec not
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
+        const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
         const appearancePriority = c.health > 0 && (c.master || player) === player && ['companion', 'mount', 'shoulderPet'].includes(c.stableRole) ? 'pet' : 'normal'; // Only the player's own living companion roles outrank wild creatures.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
@@ -7324,7 +7329,7 @@
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
           }
           if (c.currentFrameUrl !== c.def.sprites.idle || c._blinkAppliedShut !== blinkShut || needsRetry) {
-            const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, c.genotype, blinkShut, appearancePriority);
+            const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
             c.currentFrameUrl = c.def.sprites.idle;
             c._blinkAppliedShut = blinkShut;
             if (genotypeKind && applied) {
@@ -7365,7 +7370,7 @@
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
         }
         if (c.currentFrameUrl !== url || c._blinkAppliedShut !== blinkShut || needsRetry) {
-          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, c.genotype, blinkShut, appearancePriority);
+          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
           c.currentFrameUrl = url;
           c._blinkAppliedShut = blinkShut;
           if (genotypeKind && applied) {
@@ -7826,7 +7831,7 @@
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
           // 'fleeing-low-health' below and applyWildlifeSkirmishDamage).
-          const onFleeCooldown = c._fleeCooldownUntil > performance.now();
+          const onFleeCooldown = c._fleeCooldownUntil > performance.now() || window.VeteranWildlife?.fleeing(c);
           const livestockLookCandidate = def.hostile === false
             && !onFleeCooldown
             && distToPlayer <= LIVESTOCK_LOOK_RANGE_PX;
@@ -8033,7 +8038,7 @@
             // specifically) — beelines onto the prey and lands plain bite
             // damage through applyWildlifeSkirmishDamage on cooldown.
             const prey = c.targetCreature;
-            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health';
+            const preyGone = !prey || prey.health <= 0 || prey.areaId !== c.areaId || prey.state === 'fleeing-low-health' || window.VeteranWildlife?.fleeing(prey);
             if (preyGone) {
               c.state = c._voorgRearKickThreat ? 'fleeing-low-health' : 'idle';
               if (c._voorgRearKickThreat) c._voorgRearKickSpent = true; // Don't wander or hunt after an interrupted defense.

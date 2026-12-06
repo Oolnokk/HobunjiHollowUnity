@@ -1412,7 +1412,7 @@
           carriedBabyCount: motherBabyCount,
         } : {}),
       };
-      const creature = deps.makeCreatureEntity(creatureKey, x, y, opts);
+      const creature = deps.makeCreatureEntity(creatureKey, x, y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (!creature) continue;
       if (isMother) attachRoamingHerdBabiesToMother(creature, motherBabyCount);
       deps.hostileObjects.add(creature);
@@ -1684,7 +1684,7 @@
       }
       const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator' }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
-      const creature = deps.makeCreatureEntity(speciesKey, x, y, opts);
+      const creature = deps.makeCreatureEntity(speciesKey, x, y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }
       else window.__farmLog?.(`[wildlife] ${denKey}: makeCreatureEntity("${speciesKey}") returned null (attempt ${i + 1}/${count}) — bad/missing CREATURE_DB entry?`, 'wildlife');
     }
