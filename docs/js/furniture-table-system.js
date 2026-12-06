@@ -7,7 +7,7 @@
   const services = new Map(); // Provider id -> content-owned meal/shop/display actions.
   const collisionAreas = new Map(); // Per-area reusable spatial buckets for the many NPC pathfinding probes in a frame.
   const playerMargins = new Map(); // Area-wide maximum broad-phase extension; only player queries use it.
-  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerCandidates:0, playerNear:0, playerPreparations:0, playerPartTests:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
+  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerCandidates:0, playerNear:0, playerPreparations:0, playerPartTests:0, playerSupportQueries:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
   const COLLISION_CELL = 4; // Tile width of broad-phase buckets; exact oriented tests still decide collisions.
   let deps = null; // Existing game seating and actor adapters, injected by game.js.
   const point = { x: 0, y: 0, z: 0 }; // Non-Three fallback used by data-only editor/tests.
@@ -560,6 +560,15 @@
     const entry=entries(area).get(String(id)); // Interior generated tile may be bypassed only when its exact live owner is present.
     return !!(entry?.root?.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
   }
+  function hasPreciseRoot(root) {
+    const relation=root?.userData?.furnitureRelationship;
+    const entry=relation&&entries(relation.area).get(String(relation.id));
+    return !!(entry?.root===root&&root.parent&&solid(entry)&&preciseParts(entry,deps?.frameId?.()));
+  }
+  function playerCanUseTile(area,tile) {
+    return tile?.npcFurnitureCollider===true&&!!tile.playerFurnitureTileOwners?.length
+      &&tile.playerFurnitureTileOwners.every(id=>id!=null&&hasPrecisePlacement(area,id));
+  }
   function ownsPlacement(area,root) {
     const id=root?.userData?.furnitureRelationship?.id; // Avoid rescanning old decorative object arrays for registered pieces.
     return id!=null&&entries(area).get(String(id))?.root===root;
@@ -574,28 +583,45 @@
     return Math.abs(dx*f.cos-dz*f.sin)<f.w+margin&&Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
       &&Math.abs(dx)<f.w*c+f.d*s+half&&Math.abs(dz)<f.w*s+f.d*c+half;
   }
-  function entryBlocksPlayer(entry,x,z,half,feetY,stamp) {
-    if(!entry.root?.parent)return false;
+  function entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax) {
+    if(!entry.root?.parent)return null;
     collisionStats.playerCandidates++;
     const frame=placementFrame(entry,stamp);
-    if(!coarseOverlap(frame,x,z,half+(entry.playerMargin||0)))return false; // Exact geometry is never prepared for distant candidates.
+    if(!coarseOverlap(frame,x,z,half+(entry.playerMargin||0)))return null;
     collisionStats.playerNear++;
     const shapes=preciseParts(entry,stamp);
-    if(!shapes)return coarseOverlap(frame,x,z,half); // Legacy fallback is intentionally conservative.
+    if(supportMax!==undefined){
+      if(!shapes)return null; // Unrefined pieces retain their semantic jump support provider.
+      collisionStats.playerPartTests+=shapes.length;
+      const y=window.PlayerFurnitureCollision.supportAt(shapes,x,z,supportMax);
+      return y==null?null:{y,kind:'furniture',id:entry.id};
+    }
+    if(!shapes){
+      if(Number.isFinite(legacyY)&&(legacyY<frame.y||legacyY>frame.y+(entry.height||1)*Math.abs(entry.root.scale?.y||1)))return false;
+      return coarseOverlap(frame,x,z,half); // Unsupported geometry retains its old collision envelope.
+    }
     collisionStats.playerPartTests+=shapes.length;
     return window.PlayerFurnitureCollision.blocks(shapes,x,z,half,Number.isFinite(feetY)?feetY:frame.y);
   }
-  function blocksPlayerBox(area,x,z,half=0,feetY=null) {
-    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(half)||half<0)return false;
+  function playerQuery(area,x,z,half,feetY,legacyY,supportMax) {
+    const support=supportMax!==undefined; // Shared nearby candidate traversal, no second spatial registry.
+    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(half)||half<0)return support?null:false;
     collisionStats.playerQueries++;
+    if(support)collisionStats.playerSupportQueries++;
     area=areaId(area);
-    if(!areas.has(area))return false;
+    if(!areas.has(area))return support?null:false;
     const stamp=deps?.frameId?.();
+    let best=null;
     if(stamp==null){
-      for(const entry of entries(area).values())if(entry.root?.parent&&solid(entry)&&entryBlocksPlayer(entry,x,z,half,feetY,stamp))return true;
-      return false;
+      for(const entry of entries(area).values()){
+        if(!entry.root?.parent||!solid(entry))continue;
+        const hit=entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax);
+        if(!hit)continue;
+        if(!support)return true;
+        if(!best||hit.y>best.y)best=hit;
+      }
+      return support?best:false;
     }
-    // Reuse the same spatial buckets NPCs already build. Expand only the player lookup for authored overhangs.
     const index=collisionIndex(area,stamp),reach=half+(playerMargins.get(area)||0),visit=collisionStats.playerQueries;
     for(let c=Math.floor((x-reach)/COLLISION_CELL);c<=Math.floor((x+reach)/COLLISION_CELL);c++){
       const column=index.columns.get(c);
@@ -606,11 +632,20 @@
         for(const entry of bucket){
           if(entry.playerVisit===visit)continue;
           entry.playerVisit=visit;
-          if(entryBlocksPlayer(entry,x,z,half,feetY,stamp))return true;
+          const hit=entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax);
+          if(!hit)continue;
+          if(!support)return true;
+          if(!best||hit.y>best.y)best=hit;
         }
       }
     }
-    return false;
+    return support?best:false;
+  }
+  function blocksPlayerBox(area,x,z,half=0,feetY=null,legacyY=null) {
+    return playerQuery(area,x,z,half,feetY,legacyY,undefined);
+  }
+  function playerSupportAt(area,x,z,maxY=Infinity) {
+    return playerQuery(area,x,z,0,null,null,maxY);
   }
   function grassFootprintKeys(area) {
     const keys = new Set(); // Computed only on placement/rebuild; grass filtering restores from its existing immutable source matrices.
@@ -820,5 +855,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, hasPrecisePlacement, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, playerSupportAt, hasPrecisePlacement, hasPreciseRoot, playerCanUseTile, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
 })();
