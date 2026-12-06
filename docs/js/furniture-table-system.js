@@ -382,7 +382,7 @@
       const wardrobe = window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record);
       const puzzle = entry.root?.userData?.furniturePuzzle;
       const isBurdenPlate = puzzle?.role === 'activator' && ['burdenPlate','keyStatue'].includes(puzzle.behavior);
-      if ((!entry.def.sit && !wardrobe && !isBurdenPlate) || !entry.root?.parent) continue;
+      if (entry.def.ruinSeatOnly || (!entry.def.sit && !wardrobe && !isBurdenPlate) || !entry.root?.parent) continue; // Floor-aware ruin controls own these prompts.
       const x = entry.record.col, z = entry.record.row; // Preserve actual rotation, scale and offsets for exterior benches and storage furniture.
       entry.root.updateWorldMatrix?.(true, false);
       const matrix = entry.root.matrixWorld?.elements;
@@ -561,7 +561,7 @@
     focusStamp=stamp;focusArea=area;focusRay=ray;focusPlayerX=player.x;focusPlayerZ=player.z;
     focusCandidates.length=0;socialCandidates.length=0;
     for(const entry of entries(area).values()) {
-      if(!entry.root?.parent)continue;
+      if(!entry.root?.parent||entry.def.ruinSeatOnly)continue; // Avoid a second generic chair prompt for generated ruin seats.
       const f=placementFrame(entry);
       const puzzle = entry.root.userData?.furniturePuzzle;
       const isBurdenPlate = puzzle?.role === 'activator' && ['burdenPlate','keyStatue'].includes(puzzle.behavior);
