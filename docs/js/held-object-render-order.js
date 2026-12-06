@@ -3665,9 +3665,11 @@
     if (tintOverlay) groups = splitXrayGroupsForTint(groups, tintScopeByMesh, nearbyTintCovers);
     if (!groups.length && !tintOverlay) { emptyHeldReplayTransactionsAvoided++; return; } // No gear color or intersecting water can change a pixel.
     const hasScissorApi = !!(glState?.scissor && glState?.setScissorTest); // Separates unavailable GL scissor support from unsafe geometry.
-    let scissored = replayScissorEnabled && hasScissorApi && replayScissorRect(renderer, camera, scissorMeshes, scissorRect);
+    // Airborne gear clears depth and rebuilds it; where clears ignore the scissor (WebGPU) that must cover the whole frame.
+    const unclippedClear = rebuildAirborne && !!glState?.scissorClearsWholeTarget;
+    let scissored = replayScissorEnabled && hasScissorApi && !unclippedClear && replayScissorRect(renderer, camera, scissorMeshes, scissorRect);
     lastHeldFullscreenReason = scissored ? 'none' : !replayScissorEnabled ? 'disabled'
-      : !hasScissorApi ? 'scissor-api-unavailable' : lastScissorFailureReason;
+      : !hasScissorApi ? 'scissor-api-unavailable' : unclippedClear ? 'airborne-unclipped-depth-clear' : lastScissorFailureReason;
     if (scissored && (scissorRect.z <= 0 || scissorRect.w <= 0)) { emptyHeldReplayTransactionsAvoided++; return; } // Valid empty union: no drawable pixel, stencil or depth change.
     const groupCullCandidates = groups.length > 1 ? [] : null; // Reuse the union cull traversal for tighter group depth draws.
     const ordinaryCandidates = groups.length ? [] : null; // Filled only by a successful union cull.

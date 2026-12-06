@@ -223,6 +223,15 @@ calls those steps, so the GLSL patch is unchanged there.
   depth. Without the lock, WebGPU cleared depth and redrew the whole world for
   depth on every frame, then redrew the ground as well. The PNG-plane occluder
   uses the lock to keep unregistered layer-4 meshes depth-only.
+- WebGL's raw scissor state and `getCurrentViewport`. `renderer.state.scissor(rect)`
+  and `setScissorTest` take WebGL's bottom-left, drawing-buffer-pixel rectangle
+  and set three's own scissor (top-left, logical pixels, or the render target's
+  scissor); the next `setRenderTarget()` puts the renderer's scissor back, as on
+  WebGL. The held-object replay clips itself to the held gear's rectangle with
+  these and hides everything outside it. Without them every replay ran full
+  screen: in town, 148 depth-only draws a frame instead of 80. WebGPU clears
+  ignore the scissor, so `state.scissorClearsWholeTarget` is set and the
+  airborne depth rebuild (which clears depth) stays full screen.
 
 `js/render-hooks.js` routes `WebGPURenderer.prototype.render` through the
 shared `WebGLRenderer.prototype.render` chain, and the base at its bottom calls

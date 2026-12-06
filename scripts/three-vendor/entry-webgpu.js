@@ -174,7 +174,60 @@ class WebGPURenderer extends BaseWebGPURenderer {
       setLocked(locked) { this.locked = !!locked; },
       reset() { this.mask = true; this.locked = false; },
     };
-    this.state = { buffers: { color: colorMask } };
+    // WebGL's raw scissor state (renderer.state.scissor/setScissorTest) and
+    // getCurrentViewport. The held-object replay clips itself to the held gear's
+    // screen rectangle with these and drops everything outside it; without them
+    // it ran full screen and redrew every visible object for depth. The rectangle
+    // is in drawing-buffer pixels with WebGL's bottom-left origin; three's WebGPU
+    // scissor is in logical pixels from the top-left. Like WebGL, the next
+    // setRenderTarget() puts the renderer's own scissor back. Clears are not
+    // clipped by it (WebGPU clears whole attachments), so a caller that needs a
+    // clipped clear checks scissorClearsWholeTarget.
+    const renderer = this;
+    const bufferSize = new WEBGPU.Vector2();
+    let saved = null; // { target, rect, test }: the scissor the raw state overrode, put back by setRenderTarget().
+    const scissorOwner = () => {
+      const target = renderer.getRenderTarget();
+      if (!saved) {
+        saved = target
+          ? { target, rect: target.scissor.clone(), test: target.scissorTest }
+          : { target: null, rect: renderer.getScissor(new WEBGPU.Vector4()), test: renderer.getScissorTest() };
+      }
+      return target;
+    };
+    this.state = {
+      buffers: { color: colorMask },
+      scissorClearsWholeTarget: true,
+      scissor(rect) {
+        const target = scissorOwner();
+        const ratio = target ? 1 : renderer.getPixelRatio() || 1;
+        const height = target ? target.height : renderer.getDrawingBufferSize(bufferSize).y;
+        // One extra pixel each side: three floors the logical rectangle times the pixel ratio.
+        const x = Math.max(0, rect.x - 1), top = Math.max(0, height - rect.y - rect.w - 1);
+        if (target) target.scissor.set(x, top, rect.z + 2, rect.w + 2);
+        else renderer.setScissor(x / ratio, top / ratio, (rect.z + 2) / ratio, (rect.w + 2) / ratio);
+      },
+      setScissorTest(test) {
+        const target = scissorOwner();
+        if (target) target.scissorTest = !!test;
+        else renderer.setScissorTest(!!test);
+      },
+    };
+    const setRenderTarget = this.setRenderTarget;
+    this.setRenderTarget = function hobunjiSetRenderTarget(...args) {
+      if (saved) {
+        const { target, rect, test } = saved;
+        saved = null;
+        if (target) { target.scissor.copy(rect); target.scissorTest = test; }
+        else { renderer.setScissor(rect); renderer.setScissorTest(test); }
+      }
+      return setRenderTarget.apply(this, args);
+    };
+    this.getCurrentViewport = function getCurrentViewport(target) {
+      const renderTarget = this.getRenderTarget();
+      if (renderTarget) return target.copy(renderTarget.viewport);
+      return this.getViewport(target).multiplyScalar(this.getPixelRatio()).floor();
+    };
     const renderObjectDirect = this._renderObjectDirect;
     this._renderObjectDirect = function hobunjiColorMaskedDraw(object, material, ...rest) {
       if (colorMask.mask || !material || material.colorWrite === false) return renderObjectDirect.call(this, object, material, ...rest);
