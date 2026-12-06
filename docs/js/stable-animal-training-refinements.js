@@ -199,7 +199,7 @@
     affliction: { label: 'Afflict (+50% buildup, -20% damage / Footing / knockback)', damage: 0.8, footing: 0.8, affliction: 1.5, knockback: 0.8 },
   });
   const ATTACK_LABELS = Object.freeze({ // Names shared with the Stable loadout and mobile diagnostics.
-    guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
+    basic: 'Basic Attack', guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
     grehlrBurrow: 'Burrow Ambush', grehlrStink: 'Stink Spray', causticPellet: 'Caustic Pellet',
     pingdortBoulderBomb: 'Boulder Drop', flyingCompanionDive: 'Dive Attack',
   });
@@ -208,7 +208,7 @@
   function abilityDefs(entry, actor) {
     const species = canonicalSpecies(entry?.kind); // Resolves species-specific aliases before exposing existing moves.
     const def = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {};
-    const ids = new Set(['guardCharge']); // Every fighting companion already has the guard-charge fallback.
+    const ids = new Set(['guardCharge', 'basic']); // Every fighting companion already has the guard-charge fallback.
     const flying=def.isFlyingSpecies===true;
     const canBomb=window.PingdortFlocks?.canBomb?.(entry.kind,entry.genotype,def)
       ?? (flying&&(window.CreatureGenetics?.creatureSizeClass?.(entry.kind,entry.genotype)||entry.genotype?.sizeClass||def.defaultSizeClass)==='large'); // Stable UI and live dispatch use the same Size rule.
@@ -302,7 +302,7 @@
   function enabledSpecialAttackIds(actor) {
     const entry = entryForActor(actor); // Only the owner's fighting companion receives tactical Furious interrupts.
     const tactics = entry && tacticsForEntry(entry, actor);
-    return Object.entries(tactics?.abilities || {}).filter(([id, setup]) => id !== 'guardCharge' && setup.frequency > 0).map(([id]) => id);
+    return Object.entries(tactics?.abilities || {}).filter(([id, setup]) => id !== 'guardCharge' && id !== 'basic' && setup.frequency > 0).map(([id]) => id);
   }
 
   function prepareFuriousSpecial(actor, id) {
@@ -413,7 +413,10 @@
 
     const role = progression.roleForEntry?.(entry) || 'companion';
     const genericDefs = (progression.trees?.[role] || []).filter(def => !String(def.id).startsWith('species_'));
-    if (role === 'companion') appendTacticalLoadout(panel, entry);
+    if (role === 'companion') {
+      appendTacticalLoadout(panel, entry);
+      window.AnimalAttackMastery?.appendUI(panel,entry,abilityDefs(entry),progression,currentDeps()?.CREATURE_DB?.[entry.kind] || window.CREATURE_DB?.[entry.kind] || {});
+    }
     appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
     if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesCombatPerksForEntry(entry));
 

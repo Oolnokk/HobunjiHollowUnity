@@ -152,7 +152,7 @@
     const def = ATTACKS[id];
     if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0)) return false;
     const deps = window.Combat.deps;
-    const additionalStaminaCost = Math.max(0, Number(def.additionalStaminaCost?.(c, ctx, deps)) || 0);
+    const additionalStaminaCost = Math.max(0, Number(def.additionalStaminaCost?.(c, ctx, deps)) || 0) * (window.AnimalAttackMastery?.stat(c,id,'staminaCostMul') ?? 1);
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
       const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
@@ -164,6 +164,7 @@
         actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial',
       }); // Pounce's actual top-up may also spend Hyped; the entire paid amount funds one double attack.
     }
+    ctx = {...ctx, animalMasteryId:id}; // Committed attack identity for native and approach lunge geometry.
     const phase = beginSpecialPhase(c, def, ctx, deps);
     const hype = ctx?.furiousSpecial ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c);
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
@@ -241,10 +242,10 @@
     state.lungeAngle = target && Number.isFinite(target.x) && Number.isFinite(target.y)
       ? Math.atan2(target.y - c.y, target.x - c.x) : (Number(c.facing) || 0);
     state.lungeTargets = options.targets || (target ? [target] : []); // Eligible actors sampled against the moving cone.
-    state.lungeRangePx = Math.max(0, Number(options.rangePx) || 0); // Cone reach used only for stopping the charge.
+    state.lungeRangePx = Math.max(0, Number(options.rangePx) || 0) * (window.AnimalAttackMastery?.stat(c, context?.animalMasteryId || c._animalAttack?.id || 'basic','rangeMul') ?? 1); // Cone reach used only for stopping the charge.
     state.lungeHalfConeRad = Math.max(0, Number(options.halfConeRad) || 0); // Cone width shared with the eventual special.
     const echoRatio = Number.isFinite(state.feyHypedEchoRatio) ? Math.max(0, state.feyHypedEchoRatio) : 1; // The second creature special's physical burst has 2%-per-point reach; its hit cone remains authoritative.
-    const mobility = window.ResourceSystem?.movementMultiplier?.(c, 'lunge') ?? 1; // All creature special lunges share the same scalar movement budget.
+    const mobility = (window.ResourceSystem?.movementMultiplier?.(c, 'lunge') ?? 1) * (window.AnimalAttackMastery?.stat(c, context?.animalMasteryId || c._animalAttack?.id || 'basic','lungeMul') ?? 1); // All creature special lunges share the same scalar movement budget.
     state.lungeMaxDistancePx = Math.max(0, Number(options.maxDistancePx) || 0) * echoRatio * mobility; // Finite movement budget after commitment.
     state.lungeSpeedPxS = Math.max(1, Number(options.speedPxS) || 1) * echoRatio * mobility; // A reduced second lunge cannot travel its full original budget on a slow frame.
     state.lungeCollideRadiusPx = Math.max(0, Number(options.collideRadiusPx) || (deps.TILE || 32) * 0.32);

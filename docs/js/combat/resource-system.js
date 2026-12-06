@@ -1491,6 +1491,7 @@
     if (before > 0 && entity.health <= 0) entity._lethalDamageCause = String(opts.tag || opts.damageType || opts.reason || 'impact').toLowerCase();
 
     applyAttackAfflictions(entity, opts);
+    window.AnimalAttackMastery?.applyAccepted(entity, opts, amount); // Only accepted resource hits can grant mastery statuses.
     if (opts.fixedAfflictionBuildup) {
       // On-hit flat buildup belongs inside the authoritative damage transaction: invulnerability,
       // blocked attacks and intercepted damage never call applyDamage. Unlike percentage-based
