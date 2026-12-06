@@ -27,11 +27,7 @@
   // off-screen toward the player. 'mountingUp': the mount has arrived and
   // the player is lerping up onto it. 'mounted': steady-state riding —
   // movement input steers the mount (see updateMountedMovement) instead of
-  // the player. 'climbLeap': a scripted crouch-and-leap crossing a cliff
-  // face the dismounted climb system would otherwise lerp the player across
-  // (see startClimbLeap/updateClimbLeap) — steering is suppressed the same
-  // way mountingUp/dismountingDown suppress it, but the mount (and pinned
-  // rider) keep rendering exactly as they do in 'mounted'. 'dismountingDown':
+  // the player. 'dismountingDown':
   // the player is lerping back off the mount. 'rushingOut': the (now
   // riderless) mount is dashing away off-screen before despawning.
   let mountRideState = 'none';
@@ -48,11 +44,6 @@
   let mountRushOutAngle = 0;
   let mountRushOutT = 0;
   let mountRushInT = 0;
-  // Leap state lives on the mount entity itself as `_climbLeap` (mirroring
-  // the existing `onBranch`/`branchSurfaceY` per-entity override pattern) so
-  // game.js's updateCreatureMesh can read `_climbLeap.surfaceY` directly,
-  // the same way it already reads `onBranch`'s branchSurfaceY — see its
-  // `surfY` ternary.
   const WHEAT_MAX = 6; // Six OoT-style boost charges displayed by the riding HUD.
   const WHEAT_RECOVER_S = 3.3; // Seconds without an active surge before one spent charge regrows.
   const BOOST_DURATION_S = 3.2; // One wheat sustains a gallop long enough to build and use its momentum.
@@ -106,22 +97,6 @@
   const MOUNT_SPAWN_DIST_TILES = 9;
   const MOUNT_TRANSITION_S = 0.35; // how long the rider's lerp on/off the mount takes
 
-  // A mounted cliff crossing: basically Pounce's own windup/uncrouch/leap
-  // shape (see combat-animal-attacks.js) applied to the mount instead of a
-  // hostile — crouch in place, spring up, then fly the same start->landing
-  // path a dismounted wall climb would cross on foot. The vertical arc rides
-  // on top of the authored elevation change (see updateClimbLeap) rather
-  // than a fixed height, so a tall plateau reads as a bigger leap than a
-  // single ledge.
-  const MOUNT_CLIMB_LEAP_WINDUP_S = 0.32;
-  const MOUNT_CLIMB_LEAP_UNCROUCH_S = 0.12;
-  const MOUNT_CLIMB_LEAP_CROUCH_SCALE_Y = 0.72;
-  const MOUNT_CLIMB_LEAP_BASE_S = 0.45;   // flight duration for a single-tile wall; extended a bit per extra wall tile below
-  const MOUNT_CLIMB_LEAP_MAX_S = 0.85;
-  const MOUNT_CLIMB_LEAP_PER_WALL_TILE_S = 0.1;
-  const MOUNT_CLIMB_LEAP_MIN_ARC_UNITS = 0.35;
-  const MOUNT_CLIMB_LEAP_ARC_FRACTION = 0.45; // extra rise above the straight elevation change, as a fraction of that change
-
   // Two native layers are intentional. A single recorded footstep tops out
   // at HTMLAudioElement volume=1, so merely raising the old 3x multiplier to
   // 6x can be silently clamped. Two simultaneous 3x layers preserve the
@@ -168,7 +143,7 @@
 
   function refreshMountWheatHud() {
     if (!mountWheatHud) return;
-    const visible = mountRideState === 'mounted' || mountRideState === 'climbLeap';
+    const visible = mountRideState === 'mounted';
     const signature = [visible, wheatRemaining, mountBoostS > 0].join(':');
     if (lastHudSignature === signature) return;
     lastHudSignature = signature;
@@ -184,7 +159,7 @@
 
   function pressMountedAction(actionId) {
     if (mountRideState !== 'mounted' || gameInputBlocked()) return false;
-    return actionId === 'dodge' ? accelerateMount() : actionId === 'jump' ? (window.ClimbSystem?.jumpAction?.() ?? jumpMount()) : false; // Preserve existing mounted cliff crossings; jumpMount handles open ground.
+    return actionId === 'dodge' ? accelerateMount() : actionId === 'jump' ? (mountRideEntity?._mountHop ? true : jumpMount()) : false; // Mounted Jump always uses the physical vault and consumes repeat presses in flight.
   }
 
   function gameInputBlocked(event = null) {
@@ -658,93 +633,10 @@
     mountDismountTargetY = mountRideEntity.y + Math.sin(sideAngle) * deps.TILE * 0.6;
   }
 
-  // Called from ClimbSystem.startClimb when a 'wall' (cliff) climb target is
-  // found while steadily mounted. Reuses the exact same start tile ->
-  // climb.landCol/landRow landing tile a dismounted climb would cross, so
-  // the mount lands exactly where the player's own feet would have.
-  function startClimbLeap(climb) {
-    const m = mountRideEntity;
-    if (mountRideState !== 'mounted' || !m || m._mountHop || climb?.type !== 'wall') return false; // Never overlap a normal rock hop with a scripted cliff crossing.
-    const currentArea = deps.getCurrentArea();
-    const grid = deps.getActiveGrid();
-    const startCol = deps.clamp(Math.floor(m.x / deps.TILE), window.GridTileAccessors?.getActiveMinCol?.() ?? 0, deps.getActiveCols() - 1);
-    const startRow = deps.clamp(Math.floor(m.y / deps.TILE), 0, deps.getActiveRows() - 1);
-    const startTile = grid[startRow]?.[startCol];
-    const landTile = grid[climb.landRow]?.[climb.landCol];
-    if (!startTile || !landTile) return false;
-    const angle = Math.atan2(climb.dir.y, climb.dir.x);
-    const surfaceStartY = deps.tileSurfaceYInArea(startTile, currentArea);
-    const surfaceEndY = deps.tileSurfaceYInArea(landTile, currentArea);
-    const lock = window.CharacterActionLocks?.acquire?.({
-      owner: 'mount-climb-leap',
-      reason: 'leaping the cliff face on mount-back',
-      participants: ['player'],
-      channels: ['movement', 'tools', 'actions'],
-    }) || null;
-    m._climbLeap = {
-      stage: 'windup', t: 0,
-      startX: m.x, startY: m.y,
-      endX: (climb.landCol + 0.5) * deps.TILE, endY: (climb.landRow + 0.5) * deps.TILE,
-      surfaceStartY, surfaceEndY, surfaceY: surfaceStartY,
-      leapDurationS: deps.clamp(MOUNT_CLIMB_LEAP_BASE_S + (climb.wallTiles || 0) * MOUNT_CLIMB_LEAP_PER_WALL_TILE_S, MOUNT_CLIMB_LEAP_BASE_S, MOUNT_CLIMB_LEAP_MAX_S),
-      lock,
-    };
-    resetMountVaultPose(m);
-    mountRideState = 'climbLeap';
-    mountCruiseHeading = mountAngle = angle;
-    m.facing = angle;
-    m.vx = 0; m.vy = 0;
-    mountCurrentSpeedPxS = 0;
-    deps.setFacingAngle(angle);
-    deps.player.angle = angle;
-    window.__farmLog?.(`[mount] climb-leap started wallTiles=${climb.wallTiles}`, 'wildlife');
-    return true;
-  }
-
-  function updateClimbLeap(dt) {
-    const m = mountRideEntity;
-    const leap = m?._climbLeap;
-    if (!m || !leap) { if (m) { m._climbLeap = null; mountRideState = 'mounted'; } else mountRideState = 'none'; return; }
-    leap.t += dt;
-
-    if (leap.stage === 'windup') {
-      const t = deps.clamp(leap.t / MOUNT_CLIMB_LEAP_WINDUP_S, 0, 1);
-      m.scaleY = 1 - (1 - MOUNT_CLIMB_LEAP_CROUCH_SCALE_Y) * (1 - Math.pow(1 - t, 3));
-      if (t >= 1) { leap.stage = 'uncrouch'; leap.t = 0; }
-    } else if (leap.stage === 'uncrouch') {
-      const t = deps.clamp(leap.t / MOUNT_CLIMB_LEAP_UNCROUCH_S, 0, 1);
-      m.scaleY = MOUNT_CLIMB_LEAP_CROUCH_SCALE_Y + (1 - MOUNT_CLIMB_LEAP_CROUCH_SCALE_Y) * (1 - Math.pow(1 - t, 3));
-      if (t >= 1) { m.scaleY = 1; leap.stage = 'leap'; leap.t = 0; }
-    } else {
-      const t = deps.clamp(leap.t / leap.leapDurationS, 0, 1);
-      const eased = 1 - Math.pow(1 - t, 2); // quick launch, settles into the landing
-      m.x = leap.startX + (leap.endX - leap.startX) * eased;
-      m.y = leap.startY + (leap.endY - leap.startY) * eased;
-      leap.surfaceY = leap.surfaceStartY + (leap.surfaceEndY - leap.surfaceStartY) * eased;
-      const archUnits = Math.max(MOUNT_CLIMB_LEAP_MIN_ARC_UNITS, Math.abs(leap.surfaceEndY - leap.surfaceStartY) * MOUNT_CLIMB_LEAP_ARC_FRACTION);
-      m._banditLungeHopCurrent = archUnits * Math.sin(Math.min(1, t) * Math.PI); // shared creature-renderer arc slot, see combat-animal-attacks.js's own use for Pounce
-      if (t >= 1) {
-        m.x = leap.endX; m.y = leap.endY;
-        leap.surfaceY = leap.surfaceEndY;
-        m._banditLungeHopCurrent = 0;
-        leap.lock?.release?.();
-        m._climbLeap = null;
-        mountRideState = 'mounted';
-        window.AudioSystem?.playObjectSfx?.(window.AudioSystem?.objectSfxConfig?.().climbStep);
-      }
-    }
-
-    m.vx = 0; m.vy = 0;
-    deps.player.x = m.x; deps.player.y = m.y;
-    deps.player.vx = 0; deps.player.vy = 0;
-    updateMountedCreatureMesh(m, dt, m.facing);
-  }
-
   // A broken-Footing rider or mount cannot remain attached to a moving
   // carrier. Release in place instead of lerping a ragdoll through a wall.
   function releaseProneMountedPair(m) {
-    if (!m || !['mounted', 'mountingUp', 'climbLeap'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
-    m._climbLeap?.lock?.release?.();
+    if (!m || !['mounted', 'mountingUp'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
     clearMountHop(m, true);
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
@@ -769,7 +661,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); m._climbLeap?.lock?.release?.(); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -785,7 +677,6 @@
     if (!mountAllowedInArea(currentArea)) {
       // Covers rushing, mounting, mounted, and dismissing states alike; no
       // mount mesh is ever relocated into an interior scene.
-      m._climbLeap?.lock?.release?.();
       resetMountVaultPose(m);
       m._mountHop = null; m._banditLungeHopCurrent = 0; // No airborne presentation or stale vault on an indoor-dismissed carrier.
       deps.despawnCreature(m);
@@ -850,11 +741,6 @@
       // Position/heading itself is driven by updateMountedMovement; this just
       // keeps the mount mesh synchronized with its logical transform.
       updateMountedCreatureMesh(m, dt, m.facing);
-      return;
-    }
-
-    if (mountRideState === 'climbLeap') {
-      updateClimbLeap(dt);
       return;
     }
 
@@ -1086,10 +972,7 @@
   function pinMountedRiderMesh(riderMesh, seatLift = 0) {
     const m = mountRideEntity;
     const carrierPosition = m?.avatarRef?.group?.position;
-    // 'climbLeap' keeps rendering exactly like 'mounted' — the rider stays
-    // pinned to the mount's carrier mesh (crouch squash and leap arc
-    // included) throughout the crossing, same as steady riding.
-    if ((mountRideState !== 'mounted' && mountRideState !== 'climbLeap') || !carrierPosition || !riderMesh?.position) {
+    if (mountRideState !== 'mounted' || !carrierPosition || !riderMesh?.position) {
       mountRenderSync.active = false;
       return false;
     }
@@ -1275,7 +1158,8 @@
     const direct = pitch >= 0 ? 1 : 0;
     const profile = window.Combat?.meleeLungeProfile?.(basePx, pitch, 0, 1, direct, direct, !!direct);
     const pitchFraction = Math.abs(pitch) / (Math.PI / 2); // Compatibility for isolated tools/fixtures before Combat initializes.
-    const distancePx = Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))));
+    const vaultForwardMultiplier = deps.clamp(Number(mountedTrainingModifiers().vaultForwardSpeed) || 1, 1, 1.5); // Saved Cliff Runner ranks scale only horizontal launch, once per vault.
+    const distancePx = Math.min(VAULT_MAX_TILES * deps.TILE, Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))))) * vaultForwardMultiplier; // Preserve bounded planning (at most 10.5 tiles at max rank).
     const pitchRise = Math.max(0, Number(profile?.verticalTravelUnits ?? (rangeTiles * (1 - 0.5 * pitchFraction) * Math.sin(pitch))));
     const naturalArc = VAULT_BASE_ARC * (1 - 0.65 * Math.max(0, -Math.sin(pitch)));
     const riseBudget = naturalArc + pitchRise;
@@ -1301,7 +1185,7 @@
         distancePx: travel, dirX, dirY, duration, arc,
         driftSpeedPxS: travel / duration, releaseVy, fallSpeed: -releaseVy, fallElapsed: 0, // Frozen world-space launch velocity and elapsed air time.
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
-        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, blocked: false,
+        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, vaultForwardMultiplier, blocked: false,
       };
       const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2),
         Math.ceil((releaseVy + Math.abs(releaseVy - VAULT_GRAVITY * duration)) * duration / VAULT_STEP_TILES));
@@ -1329,7 +1213,7 @@
     mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, vaultForwardMultiplier: plan.vaultForwardMultiplier, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
@@ -1751,7 +1635,6 @@
     updateMountRide,
     updateMountedMovement,
     pinMountedRiderMesh,
-    startClimbLeap,
     get rideState() { return mountRideState; },
     get rideEntity() { return mountRideEntity; },
     get heading() { return mountAngle; },
