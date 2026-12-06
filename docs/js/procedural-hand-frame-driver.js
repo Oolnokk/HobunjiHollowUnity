@@ -1018,6 +1018,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${record.name || 'avatar'}_direct_hand_sync`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = -100000;
     sentinel.onBeforeRender = () => {

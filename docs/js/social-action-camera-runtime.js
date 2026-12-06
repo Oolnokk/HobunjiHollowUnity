@@ -221,6 +221,7 @@
       material.colorWrite = false;
       state.sentinel = new THREE.Mesh(geometry, material);
       state.sentinel.name = 'player_social_dance_camera_sync';
+      (state.sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
       state.sentinel.frustumCulled = false;
       state.sentinel.renderOrder = -99970;
       state.sentinel.onBeforeRender = (_renderer, _scene, camera) => sampleCamera(camera);

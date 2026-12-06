@@ -154,6 +154,7 @@ Registered hooks, in order (lower runs first, its restore runs last):
 | 500 | `crop-billboard-presentation` | frame | crop-billboard-presentation.js | crops anchored to soil under water |
 | 600 | `heftroot-billboard` | frame | heftroot-billboard-bridge.js | heftroot planes face the camera |
 | 700 | `crop-sprite-art` | frame | crop-sprite-art.js | crop billboards face the camera |
+| 750 | `crop-billboard-batches` | frame | crop-billboard-batches.js | after the crop hooks above: visible crop billboard planes (cluster plants, heftroot) hidden and drawn as one `InstancedMesh` per texture/colour/alpha/depth state, layers and render order (transparent groups back to front, bounds via `InstancedMeshBounds`); planes restored at `endWorldFrame` |
 | 800 | `player-body-composer` | frame | player-body-transform-composer.js | composed player body, deadzone, head aim, neck limit, pants re-skin |
 | 900 | `npc-performance-reaction-lock` | frame | npc-performance-reaction-lock-runtime.js | hides social targets of instrument-locked NPCs |
 | 950 | `family-baby-limbs` | frame | family-baby-limbs.js | carried baby's cloned 3D hands/feet wave and kick; rest pose restored |
@@ -407,6 +408,18 @@ the held colour overlay. If its material writes no depth and no stencil it is
 skipped in the colourless depth submissions (`hideColorOnlyHeldVfx`). Keep VFX
 that way (`depthWrite: false`, no stencil) unless it must occlude. Every
 separate sprite is a draw call in each colour pass that includes it.
+
+**Draw-hook sentinels submit no draw.** A mesh that exists only so its
+`onBeforeRender` runs in render order (the colorless one-triangle sentinels of
+the hand frame driver, forearm alignment, NPC and player dance, yawn, dance
+camera and bandage) sets `userData.hobunjiDrawHookOnly = true`
+(`HobunjiRenderer.markDrawHookOnly`). `js/renderer-backend.js` wraps each
+renderer's per-object draw (WebGPU `_renderObjectDirect`, WebGL
+`renderBufferDirect`); both run `onBeforeRender` first, so the hook keeps its
+order and per-pass calls and only the submission is skipped
+(`HobunjiRenderer.drawHookOnlyStats`). Unmarked, each was a full draw in every
+pass that drew its character: about four per NPC, six on the player.
+`scripts/test-draw-hook-only-sentinels.js` fails on an unmarked sentinel builder.
 
 ### Kanthic engraving presentation
 

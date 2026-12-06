@@ -21,6 +21,34 @@
   const choice = requested !== 'webgl' && typeof THREE?.WebGPURenderer === 'function' ? requested : 'webgl';
   const readyByRenderer = new WeakMap();
 
+  // Draw-hook sentinels: tiny colorless meshes that exist only so their
+  // onBeforeRender runs in render order (hand/forearm/dance/yawn pose sync,
+  // dance camera sampling, bandage arm roll). Each was a real draw submission
+  // in every pass that drew its character (about four per NPC, six on the
+  // player), the largest avoidable share of the main pass in a busy town.
+  // Both renderers call object.onBeforeRender and only then the per-object
+  // draw (WebGPU: this._renderObjectDirect, re-read every render; WebGL:
+  // this.renderBufferDirect), so an instance-level wrapper keeps every hook,
+  // its order and its per-pass calls, and skips only the submission.
+  // Mark a sentinel with markDrawHookOnly(mesh).
+  const drawHookOnlyStats = { skipped: 0 };
+  function markDrawHookOnly(mesh) {
+    if (mesh) (mesh.userData ||= {}).hobunjiDrawHookOnly = true;
+    return mesh;
+  }
+  function installDrawHookOnlySkip(renderer) {
+    const key = renderer?.isWebGPURenderer ? '_renderObjectDirect' : 'renderBufferDirect';
+    const objectArg = renderer?.isWebGPURenderer ? 0 : 4; // WebGL: (camera, scene, geometry, material, object, group).
+    const draw = renderer?.[key];
+    if (typeof draw !== 'function' || draw.hobunjiDrawHookOnlySkip) return;
+    const wrapped = function hobunjiSkipDrawHookOnly(...args) {
+      if (args[objectArg]?.userData?.hobunjiDrawHookOnly === true) { drawHookOnlyStats.skipped++; return undefined; }
+      return draw.apply(this, args);
+    };
+    wrapped.hobunjiDrawHookOnlySkip = true;
+    renderer[key] = wrapped;
+  }
+
   function isWebGPU(renderer) {
     return !!renderer?.isWebGPURenderer;
   }
@@ -29,6 +57,7 @@
   function create(params = {}) {
     if (choice === 'webgl') {
       const renderer = new THREE.WebGLRenderer(params);
+      installDrawHookOnlySkip(renderer);
       readyByRenderer.set(renderer, Promise.resolve(renderer));
       return renderer;
     }
@@ -43,6 +72,7 @@
     // Same output as the compat WebGLRenderer (r128-compat item 2): colors are
     // authored for linear output, so no sRGB encode on the canvas.
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    installDrawHookOnlySkip(renderer);
     const ready = renderer.init().then(() => {
       console.info(`[HobunjiRenderer] WebGPURenderer ready (${renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend)`);
       return renderer;
@@ -197,5 +227,5 @@
     return renderer?.hobunjiDeviceState ? { ...renderer.hobunjiDeviceState } : null;
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState };
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats };
 })();

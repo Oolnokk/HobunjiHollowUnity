@@ -125,12 +125,12 @@
   const controllerSelectionUi = new URL('controller-selection-ui.js?v=20261204archOverflow3', base).href; // Gives held controller arches opener-based navigation without an authored mode shift.
   const archButtonLabels = new URL('arch-button-labels.js?v=20261204h8c13415', base).href; // Adds centered non-attack meanings plus live lower-right configured-input subscripts to gameplay arch icons.
   const inputDefaultsResetUi = new URL('input-default-reset-ui.js?v=20261119cfShortCull1', base).href; // Adds independent keyboard/controller Reset to Defaults buttons after the Settings binding lists render.
-  const bandageSystem = new URL('bandage-system.js?v=20261206yield2', base).href; // Bandaging yields to these action locks and must exist before the post-load Potion Select adapter can route quick taps into it.
+  const bandageSystem = new URL('bandage-system.js?v=20261206h33b376e', base).href; // Bandaging yields to these action locks and must exist before the post-load Potion Select adapter can route quick taps into it.
   const socialRhythmRuntime = new URL('social-rhythm-runtime.js?v=20260925metromix1', base).href;
   const socialRenderBridge = new URL('social-action-r128-render-bridge.js?v=20260903social5', base).href;
   const npcAmbientMusicStimuliRuntime = new URL('npc-ambient-music-stimuli-runtime.js?v=20260903social10', base).href;
   const npcSocialInhibitionRuntime = new URL('npc-social-inhibition-runtime.js?v=20261201rigOwners2', base).href;
-  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261202rigDance4', base).href;
+  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261206h6b7505b', base).href;
   const socialBodyPlaneRuntime = new URL('social-action-body-plane-runtime.js?v=20261125idleGate1', base).href;
   const socialCameraRuntime = new URL('social-action-camera-runtime.js?v=20260903social7', base).href;
   const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261119hsmileRace2', base).href;
