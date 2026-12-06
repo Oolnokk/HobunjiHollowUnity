@@ -248,4 +248,49 @@ windowStub.CreatureDeath.updateCorpses(0.04);
 assert.equal(invalidClock.actor.state, 'corpse');
 assert.ok(corpses.has(invalidClock.actor));
 assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
+
+
+// High flying deaths preserve the actual airborne starting point and settle
+// with the same recorded tail and loot registry, not a ground teleport.
+const airborne = makeActor('sharp').actor;
+airborne.def = { isFlyingSpecies: true };
+airborne.avatarRef.group.position.y = 8.5;
+assert.equal(windowStub.CreatureDeath.begin(airborne, airborne.x, airborne.y), true);
+assert.equal(airborne.deathAirLift, 8);
+windowStub.CreatureDeath.updateCorpses(.016);
+assert(airborne.avatarRef.group.position.y > 8.4, 'first death sample begins at the actual flying height');
+let previousY = airborne.avatarRef.group.position.y;
+for (let i = 0; i < 100 && airborne.state === 'dying'; i++) {
+  windowStub.CreatureDeath.updateCorpses(.016);
+  assert(airborne.avatarRef.group.position.y <= previousY + 1e-6, 'death root descends continuously');
+  previousY = airborne.avatarRef.group.position.y;
+}
+assert.equal(airborne.state, 'corpse');
+assert(Math.abs(airborne.avatarRef.group.position.y - .41) < 1e-8, 'recorded corpse rests at the ordinary ground height');
+assert(corpses.has(airborne));
+const groundedFlyer = makeActor('sharp').actor;
+groundedFlyer.def = { isFlyingSpecies: true };
+windowStub.CreatureDeath.begin(groundedFlyer);
+assert.equal(groundedFlyer.deathAirLift, 0, 'grounded bird has no artificial fall');
+for (let i = 0; i < 100; i++) windowStub.CreatureDeath.updateCorpses(.016);
+
+// The folded and gripping meshes share a uniquely owned rig material.
+// Char that material once in place and leave its disposal to the rig.
+const wingedFire = makeActor('burningHealth');
+const wingMaterial = new Material();
+for (const mesh of wingedFire.pieces.slice(0, 2)) mesh.material = wingMaterial;
+windowStub.TzatzulLiveVisuals = { ownsRigMesh: (actor, mesh) => actor === wingedFire.actor && wingedFire.pieces.slice(0, 2).includes(mesh) };
+let wingDisposals = 0;
+wingMaterial.dispose = () => { wingDisposals++; };
+wingedFire.actor.avatarRef.dispose = () => {};
+windowStub.CreatureDeath.begin(wingedFire.actor);
+assert.equal(wingedFire.pieces[0].material, wingMaterial, 'retain owned wing material and shared grip binding');
+assert.equal(wingedFire.pieces[1].material, wingMaterial);
+assert.equal(wingedFire.actor._deathScorch.filter(entry => entry.material === wingMaterial).length, 1);
+for (let i = 0; i < 100; i++) windowStub.CreatureDeath.updateCorpses(.016);
+assert(wingMaterial.color.value <= .061);
+wingedFire.actor.avatarRef.dispose();
+assert.equal(wingDisposals, 0, 'native corpse disposal does not free a material owned by the flying rig');
+delete windowStub.TzatzulLiveVisuals;
+
 console.log('Recorded creature death: causes, recoil, spray, scorch, loot, fallback, offscreen and cleanup passed');
