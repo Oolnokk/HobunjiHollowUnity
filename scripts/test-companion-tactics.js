@@ -63,6 +63,7 @@ const beforeCombatSaves = saves; // Selection is entirely in memory until an exp
 const counts = {}; // Smooth weighted rotation yields the exact configured action share without random streaks.
 for (let i = 0; i < 40; i++) { const id = tactics.chooseAttack(actor).id; counts[id] = (counts[id] || 0) + 1; }
 assert.deepEqual(counts, { guardCharge: 30, pounce: 10 });
+assert.equal(tactics.tacticsForEntry(stable[0]).abilities.basic.frequency, 0, 'Basic is available to train while existing tactics keep their cadence');
 assert.equal(saves, beforeCombatSaves);
 assert.equal(tactics.setTactics('baby', {}).ok, false);
 assert.equal(tactics.setTactics('mount', {}).ok, false);

@@ -402,10 +402,10 @@
       : Math.max(2 * tile(), coordinate); // Dev/preview worlds without a cliff graph retain their safe lower bound.
     return { x: edge(x, network?.cols), y: edge(y, network?.rows) };
   }
-  function seekFood(bird) {
+  function seekFood(bird, scoutOnly = false) {
     const state = bird?._tzFlight;
     if (!state || state.captive || state.phase === 'in-nest') return false;
-    const nearby = choosePrey(bird);
+    const nearby = scoutOnly || state.retreating ? null : choosePrey(bird); // Sleep landing retries and retreat skip the prey scan.
     if (nearby && (!state.wandering || bird.onPerch) && !state.retreating && swoop(bird, nearby)) return true;
     // No prey in local detection range: scout independently of distant actor positions.
     const index = state.scoutIndex++; // Stable golden-angle circuits sample new hunting ground after each empty leg.
@@ -694,7 +694,13 @@
       else seekFood(bird);
       return;
     }
-    if (state.phase === 'search') { seekFood(bird); return; }
+    if (state.phase === 'search') {
+      if (state.wandering && state.sleepLandingBlocked) {
+        state.sleepLandingBlocked = false; // The next update can land at this new spot.
+        state.phase = 'perched';
+      } else seekFood(bird);
+      return;
+    }
     if (state.phase === 'readying') {
       const foe = state.target; // Keep circling the selected player; do not retarget to another actor during the activity.
       if (!foe || !(foe.health > 0) || (foe.areaId && foe.areaId !== bird.areaId) || foe._denHidden) {
@@ -757,8 +763,7 @@
       if (state.meal?._knockbackLedgeFall && state.elapsed < 2) return true; // Native gravity/impact still owns the victim.
       const prey = state.meal;
       if (prey && prey !== deps.player && prey.health <= 0 && !prey._downed && prey.areaId === bird.areaId && landWanderer(bird, prey)) return true;
-      state.meal = null;
-      seekFood(bird);
+      state.meal = null; state.phase = 'perched'; // Let the next tick honor dusk and retreat before hunting again.
       return true;
     }
     if (state.phase === 'feeding') {
@@ -782,8 +787,10 @@
     }
     if (state.phase === 'wander-land' || state.phase === 'talon-ascent') { advance(bird, dt); return true; }
     if (night && !state.captive &&
-        (state.phase === 'perched' || !state.segment || state.phase === 'search' && state.segment.elapsed >= state.segment.duration - dt)) {
-      if (!landWanderer(bird, bird)) seekFood(bird);
+        (state.phase === 'perched' || !state.segment || state.phase === 'search' && !state.sleepLandingBlocked)) {
+      if (!landWanderer(bird, bird)) {
+        state.sleepLandingBlocked = seekFood(bird, true); // Complete one safe scout leg before probing again.
+      }
       return true;
     }
     if (state.segment) advance(bird, dt);

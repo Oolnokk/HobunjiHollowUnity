@@ -397,10 +397,10 @@
       const biteAngle = distance > 1 ? Math.atan2(target.y - state.centerY, target.x - state.centerX) : creature.facing; // Used to give knockback a stable outward direction at/near circle center.
       const sourceX = state.centerX - Math.cos(biteAngle) * deps.TILE * 0.35; // Used as the bite's knockback source X.
       const sourceY = state.centerY - Math.sin(biteAngle) * deps.TILE * 0.35; // Used as the bite's knockback source Y.
-      const damageTag = creature.def.attackTag || 'sharp'; // Used to preserve the Grehlr's authored sharp affliction identity.
+      const damageTag = 'sharp'; // Burrow Ambush uses sharp buildup independently of the basic attack.
       const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag?.(damageTag); // Used by the shared damage path to apply the species-consistent affliction.
       const damage = creature.def.attackDamage * tuning.DAMAGE_MULTIPLIER; // Used as the heavy emergence bite health/footing pressure.
-      const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature }; // Used to route affliction and damage-type footing behavior through existing combat code.
+      const damageOptions = { tag: damageTag, afflictionBonuses, attacker: creature, animalAttackId: 'grehlrBurrow' }; // Used to route affliction and damage-type footing behavior through existing combat code.
 
       if (state.targetKind === 'player') { // The player the bite was aimed at takes it: a guest through the remote-player route, never the local player's damagePlayer.
         if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, sourceX, sourceY, tuning.KNOCKBACK_PX_S, damageOptions);
