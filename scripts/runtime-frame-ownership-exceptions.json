@@ -681,5 +681,14 @@
     "function": "WebGPURenderer animation loop / Info timestamp polling",
     "reason": "Generated three.js bundle loaded only with ?renderer=webgpu. Its internal requestAnimationFrame calls back renderer.setAnimationLoop, which the game never uses (RuntimeFrameScheduler drives rendering), and GPU timestamp query resolution. Never edit the bundle by hand; see docs/architecture/webgpu-migration.md.",
     "migrationStage": "not-planned"
+  },
+  {
+    "file": "docs/js/renderer-backend.js",
+    "owner": "HobunjiRenderer",
+    "classification": "one-shot",
+    "function": "afterNextFrame",
+    "reason": "Resolves once inside the next animation frame, after the game loop's draw and before presentation, so a debug readback (pixel probe) can copy a WebGPU canvas texture; it never reschedules itself.",
+    "migrationStage": "not-planned",
+    "line": 123
   }
 ]

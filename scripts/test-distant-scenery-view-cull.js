@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 
+const queriesCode = fs.readFileSync('docs/js/occlusion-queries.js', 'utf8'); // Shared WebGL2/WebGPU query adapter.
 const code = fs.readFileSync('docs/js/distant-scenery-view-cull.js', 'utf8'); // Shipping culler, not a copied test algorithm.
 const instanced = fs.readFileSync('docs/js/instanced-mesh-view-cull.js', 'utf8'); // Existing render scope must restore distant scenery in finally.
 const actors = fs.readFileSync('docs/js/actor-render-occlusion.js', 'utf8'); // Shared after-base depth slot must submit GPU proxies.
@@ -123,6 +124,7 @@ const window={
   },
   NorthernCliffsPlateauBackdrop:{getActiveRoot:()=>plateau.parent?plateau:null},
 };
+vm.runInNewContext(queriesCode,{window,Math,Number,Object,Map,WeakMap,Array,WeakSet,String,Error,performance});
 vm.runInNewContext(code,{window,Math,Number,Object,Map,Array,WeakSet,String,Error});
 const cull=window.DistantSceneryViewCull;
 assert(cull?.installed);

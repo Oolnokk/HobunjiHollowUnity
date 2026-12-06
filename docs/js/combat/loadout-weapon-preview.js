@@ -81,12 +81,14 @@
 
   function initializeRenderer() {
     if (state.renderer) return true;
-    if (!stage || typeof THREE === 'undefined' || !THREE.WebGLRenderer) {
+    if (!stage || typeof THREE === 'undefined' || (!window.HobunjiRenderer && !THREE.WebGLRenderer)) {
       setStatus('3D renderer unavailable');
       return false;
     }
     try {
-      state.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'low-power' }); // Pixel-art planes need no expensive edge multisampling.
+      // The game's renderer kind (js/renderer-backend.js): the preview draws the live weapon's own materials, node materials under WebGPU.
+      const params = { alpha: true, antialias: false, powerPreference: 'low-power' }; // Pixel-art planes need no expensive edge multisampling.
+      state.renderer = window.HobunjiRenderer ? window.HobunjiRenderer.create(params) : new THREE.WebGLRenderer(params);
       state.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PREVIEW_MAX_PIXEL_RATIO));
       state.renderer.setClearColor(0x000000, 0);
       state.renderer.domElement.setAttribute('aria-hidden', 'true');

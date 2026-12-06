@@ -853,12 +853,22 @@
     // spot — WebGL readPixels origin is bottom-left, unlike DOM CSS Y.
     const scaleX = canvas.width / rect.width, scaleY = canvas.height / rect.height;
     const fbX = Math.round(cssX * scaleX), fbY = Math.round(canvas.height - cssY * scaleY);
-    let pxBuf = null;
-    try {
-      const gl = renderer.getContext();
-      pxBuf = new Uint8Array(4);
-      gl.readPixels(fbX, fbY, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
-    } catch (e) { /* readback can fail on some GPUs/contexts — still report the raycast hits below */ }
+    // fbX/fbY (bottom-left origin) -> Promise of RGBA bytes. Issued right
+    // after the render it samples. HobunjiRenderer.readPixels also covers
+    // WebGPURenderer, which has no gl.readPixels (js/renderer-backend.js).
+    const backend = window.HobunjiRenderer;
+    const readFramebufferPixel = (px, py) => {
+      if (backend?.readPixels) return backend.readPixels(renderer, px, canvas.height - 1 - py, 1, 1);
+      const gl = renderer.getContext(), b = new Uint8Array(4);
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b);
+      return Promise.resolve(b);
+    };
+    // WebGPU cannot read a frame after it is presented: sample the next frame
+    // instead, from inside it. The screenshot below comes from that same frame.
+    if (renderer.isWebGPURenderer && backend?.afterNextFrame) await backend.afterNextFrame();
+    const pxRead = readFramebufferPixel(fbX, fbY).catch(() => null);
+    const screenshotSource = backend?.captureCanvas ? backend.captureCanvas(renderer).catch(() => canvas) : Promise.resolve(canvas);
+    let pxBuf = await pxRead; // null: readback can fail on some GPUs/contexts — still report the raycast hits below
 
     // Every mesh along this screen ray, nearest first — not just the winner.
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
@@ -886,7 +896,7 @@
     // forced its own render) consistently did not.
     let screenshotDataUrl = null;
     try {
-      const rawDataUrl = canvas.toDataURL('image/png');
+      const rawDataUrl = (await screenshotSource).toDataURL('image/png');
       // Mark exactly where the click/tap landed — canvas.toDataURL's
       // pixel space is top-left-origin like any normal image (unlike
       // WebGL readPixels' bottom-left fbX/fbY above), so the marker
@@ -919,10 +929,12 @@
     let blendCheck = null;
     if (pxBuf) {
       try {
-        const gl3 = renderer.getContext();
         const savedVis2 = [];
         activeScene.traverse(o => { if (o.visible !== undefined) savedVis2.push([o, o.visible]); });
-        const sample2 = (px, py) => { const b = new Uint8Array(4); gl3.readPixels(px, py, 1, 1, gl3.RGBA, gl3.UNSIGNED_BYTE, b); return Array.from(b); };
+        // Each read is issued right after its isolated render; all are awaited
+        // only once the scene is restored, so the game never draws a frame with
+        // the isolation visibility applied.
+        const sample2 = (px, py) => readFramebufferPixel(px, py).then(b => Array.from(b || [0, 0, 0, 0]), () => [0, 0, 0, 0]);
         const hideAll = () => { for (const [obj] of savedVis2) obj.visible = false; };
         const restoreAll = () => { for (const [obj, vis] of savedVis2) obj.visible = vis; };
 
@@ -949,9 +961,11 @@
         if (playerAvatarGroup) playerAvatarGroup.visible = true;
         for (const c of activeCreatures) c.avatarRef.group.visible = true;
         _pixelProbeRenderScene(renderer, activeScene, camera);
-        const normal = sample2(fbX, fbY);
+        const normalRead = sample2(fbX, fbY);
 
         restoreAll(); _pixelProbeRenderScene(renderer, activeScene, camera);
+        const normal = await normalRead;
+        for (const cand of candidates) cand.color = await cand.color;
 
         const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
         let bestMatch = null, bestDist = Infinity;
@@ -1141,11 +1155,17 @@
     // classic source of z-fighting between close, overlapping geometry
     // that never reproduces on a desktop/software-renderer test.
     try {
-      const gl3 = renderer.getContext();
-      const dbg = gl3.getExtension('WEBGL_debug_renderer_info');
-      const gpu = dbg ? gl3.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '(unavailable — extension not exposed)';
-      lines.push(`GPU: ${gpu}`);
-      lines.push(`Context: ${gl3 instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl3.getParameter(gl3.DEPTH_BITS)}  STENCIL_BITS=${gl3.getParameter(gl3.STENCIL_BITS)}  devicePixelRatio=${window.devicePixelRatio}`);
+      const described = window.HobunjiRenderer?.describeContext?.(renderer);
+      if (described) {
+        lines.push(`GPU: ${described.gpu}`);
+        lines.push(`Context: ${described.context}  devicePixelRatio=${window.devicePixelRatio}`);
+      } else {
+        const gl3 = renderer.getContext();
+        const dbg = gl3.getExtension('WEBGL_debug_renderer_info');
+        const gpu = dbg ? gl3.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '(unavailable — extension not exposed)';
+        lines.push(`GPU: ${gpu}`);
+        lines.push(`Context: ${gl3 instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl3.getParameter(gl3.DEPTH_BITS)}  STENCIL_BITS=${gl3.getParameter(gl3.STENCIL_BITS)}  devicePixelRatio=${window.devicePixelRatio}`);
+      }
     } catch (e) { lines.push('GPU/context info: (read failed)'); }
     lines.push(`Area: ${currentArea}   CSS(${cssX.toFixed(0)},${cssY.toFixed(0)}) framebuffer(${fbX},${fbY})`);
     const feetY = window.DevRandomRuin?.getPlayerGroundSupportY?.() ?? deps.player?.physicalFeetY ?? playerMesh.position.y; // Inspect the physical surface during a tap, outside the render loop.
@@ -1717,8 +1737,7 @@
     const flickerSamples = [];
     const facingSamples = []; // Parallel 45-frame transform trace correlated one-to-one with flickerSamples.
     try {
-      const glF = renderer.getContext();
-      const bufF = new Uint8Array(4);
+
       // Races requestAnimationFrame against a plain timer so a tab where
       // rAF is throttled or never fires (some headless/backgrounded
       // contexts) can't hang this diagnostic indefinitely — it just
@@ -1732,8 +1751,8 @@
       const captureStart = Date.now();
       for (let i = 0; i < 45 && (Date.now() - captureStart) < 8000; i++) {
         await nextTick();
-        glF.readPixels(fbX, fbY, 1, 1, glF.RGBA, glF.UNSIGNED_BYTE, bufF);
-        const color = [bufF[0], bufF[1], bufF[2], bufF[3]]; // Frozen before the reused readPixels buffer changes next frame.
+        const bufF = (await readFramebufferPixel(fbX, fbY).catch(() => null)) || [0, 0, 0, 0];
+        const color = [bufF[0], bufF[1], bufF[2], bufF[3]];
         flickerSamples.push(color);
         facingSamples.push({
           color,

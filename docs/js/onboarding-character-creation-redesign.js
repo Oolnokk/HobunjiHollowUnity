@@ -381,6 +381,8 @@
   }
 
   function makeRuntimeShellOutlineMaterial(THREE) {
+    // Node-material renderers (WebGPU) draw the same inverted-hull shell in TSL.
+    if (window.OutlineNodeMaterials?.enabled?.(THREE)) return window.OutlineNodeMaterials.shell(THREE);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide,
       fog: true,
@@ -584,9 +586,11 @@
 
   function makePreviewScene(canvas) {
     const THREE = window.THREE;
-    if (!THREE?.WebGLRenderer) throw new Error('Three.js runtime is unavailable.');
+    if (!THREE?.WebGLRenderer && !window.HobunjiRenderer) throw new Error('Three.js runtime is unavailable.');
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: false });
+    // The game's renderer kind (js/renderer-backend.js): the avatar factories build node materials under WebGPU.
+    const params = { canvas, antialias: true, alpha: true, preserveDrawingBuffer: false };
+    const renderer = window.HobunjiRenderer ? window.HobunjiRenderer.create(params) : new THREE.WebGLRenderer(params);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     if ('outputEncoding' in renderer && THREE.LinearEncoding !== undefined) renderer.outputEncoding = THREE.LinearEncoding; // Runtime r128 leaves outputEncoding at its LinearEncoding default; the old sRGB override gamma-washed the unlit PNG planes.
 

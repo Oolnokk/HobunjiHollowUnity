@@ -555,7 +555,8 @@
     if (_houseLayout3d) return _houseLayout3d;
     const canvas = document.getElementById('houseLayout3dCanvas');
     if (!canvas || !deps.scene || typeof THREE === 'undefined') return null;
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // The game's renderer kind (js/renderer-backend.js): this draws the live scene, whose materials are node materials under WebGPU.
+    const renderer = window.HobunjiRenderer ? window.HobunjiRenderer.create({ canvas, antialias: true }) : new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.autoClear = false; // manual clear() once per frame, see _renderHouseLayout3d — lets the overlay scene draw over the real one without a second clear
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
     camera.up.set(0, 0, -1); // straight down would leave the default (0,1,0) up parallel to the view direction

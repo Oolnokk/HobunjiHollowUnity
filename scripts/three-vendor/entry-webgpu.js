@@ -125,6 +125,46 @@ class WebGPURenderer extends BaseWebGPURenderer {
         attribute.needsUpdate = true;
       }
     };
+    // Occlusion query results (objects with occlusionTest) as a per-object
+    // list, for docs/js/occlusion-queries.js. three only keeps a WeakSet of the
+    // occluded objects of the latest resolution, which cannot say which
+    // submission a result belongs to. This is three's own
+    // WebGPUBackend.resolveOccludedAsync (r187), plus the notification. If
+    // init() falls back to the WebGL2 backend this patch is left behind with
+    // the WebGPU backend; the adapter checks the live backend's
+    // hobunjiReportsOcclusion flag (a function name would not survive minifying).
+    this.hobunjiOcclusionListeners = new Set();
+    const backend = this.backend;
+    if (backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
+      const listeners = this.hobunjiOcclusionListeners;
+      backend.hobunjiReportsOcclusion = true;
+      backend.resolveOccludedAsync = async function hobunjiResolveOccludedAsync(renderContext) {
+        const occlusionData = this.getOcclusionData(renderContext);
+        const { currentOcclusionQueryBuffer: buffer, currentOcclusionQueryObjects: objects } = occlusionData;
+        if (!buffer || !objects) return;
+        occlusionData.currentOcclusionQueryObjects = null;
+        occlusionData.currentOcclusionQueryBuffer = null;
+        const occluded = new WeakSet();
+        const samplesPassed = new Array(objects.length);
+        try {
+          await buffer.mapAsync(GPUMapMode.READ);
+          const results = new BigUint64Array(buffer.getMappedRange());
+          for (let i = 0; i < objects.length; i++) {
+            if (objects[i] === undefined) continue;
+            samplesPassed[i] = results[i] !== BigInt(0);
+            if (!samplesPassed[i]) occluded.add(objects[i]);
+          }
+        } catch (error) {
+          return; // Device lost or buffer destroyed: no result, so callers stay visible.
+        } finally {
+          try { buffer.destroy(); } catch (_) {}
+        }
+        occlusionData.occluded = occluded;
+        for (const listener of listeners) {
+          try { listener(objects, samplesPassed); } catch (error) { console.warn('[HobunjiRenderer] occlusion listener failed', error); }
+        }
+      };
+    }
     const defaultOnBeforeRender = webgpu.Object3D.prototype.onBeforeRender;
     // The draw in progress, for drawObjectNow(): a hook running inside that
     // draw (onBeforeRender / onAfterRender) can add a draw to the same pass,

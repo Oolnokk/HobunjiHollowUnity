@@ -132,10 +132,22 @@
     }
   }
 
+  let _deviceLost = false; // WebGPURenderer: set by onDeviceLost, never cleared (no restore).
   function _bindRendererContextRecovery(renderer = window.__hobunjiGameRenderer) {
     const canvas = renderer?.domElement;
     if (!canvas?.addEventListener || canvas === _boundRendererCanvas) return;
     _boundRendererCanvas = canvas;
+    if (renderer.isWebGPURenderer && typeof renderer.onDeviceLost === 'function') {
+      // WebGPU has no "restored" event: a lost device stays lost until a new
+      // renderer is built. Count it for the diagnostics; three logs the reason.
+      const previousOnDeviceLost = renderer.onDeviceLost;
+      renderer.onDeviceLost = function hobunjiDeviceLost(info) {
+        _contextLossCount++;
+        _deviceLost = true;
+        _lastContextEvent = `device-lost@${Math.round(performance.now())}ms${info?.reason ? ` (${info.reason})` : ''}`;
+        return previousOnDeviceLost.call(this, info);
+      };
+    }
     canvas.addEventListener('webglcontextlost', event => {
       _contextLossCount++;
       _lastContextEvent = `lost@${Math.round(performance.now())}ms`;
@@ -304,7 +316,7 @@
         rendererBuffer = `${Math.round(_presentationBufferSize.x)}x${Math.round(_presentationBufferSize.y)}`;
       }
       if (rect) expectedFramebuffer = `${Math.round(rect.width * pixelRatio)}x${Math.round(rect.height * pixelRatio)}`;
-      try { contextLost = !!renderer.getContext?.()?.isContextLost?.(); } catch (_) {}
+      try { contextLost = _deviceLost || !!renderer.getContext?.()?.isContextLost?.(); } catch (_) {}
     }
     const overlayPixelRatio = _overlayPixelRatio();
     const expectedOverlay = rect ? `${Math.round(rect.width * overlayPixelRatio)}x${Math.round(rect.height * overlayPixelRatio)}` : 'unknown';
