@@ -60,6 +60,6 @@
   document.write('<script src="js/dev-random-ruin-dungeon-fire.js?v=20261130spikeDepthAudit2"></scr' + 'ipt>'); // One-shot ranged ignition, ice/plasm mechanisms, and modular ceiling Burdens.
   document.write('<script src="js/dev-random-ruin-interactions.js?v=20261204worldInputAudit4"></scr' + 'ipt>');
   document.write('<script src="js/dev-random-ruin-glyph-circuits.js?v=20261123hdca48af"></scr' + 'ipt>');
-  document.write('<script src="js/ruin-stone-benches.js?v=20261206stoneBenchAudit2"></scr' + 'ipt>'); // Late optional seating composer.
+  document.write('<script src="js/ruin-stone-benches.js?v=20261206stoneBenchAudit3"></scr' + 'ipt>'); // Late optional seating composer.
   document.write('<script src="js/dev-random-ruin-runtime-coverage.js?v=20261114adventRuin2"></scr' + 'ipt>');
 })();

@@ -20,7 +20,8 @@
   function candidates(room){
     if(room.w<4.5||room.d<3.7)return [];
     const left=room.x+1.55,right=room.x+room.w-1.55,north=room.z+.9,south=room.z+room.d-.9;
-    return [{x:left,z:north,yaw:0},{x:right,z:south,yaw:Math.PI},{x:right,z:north,yaw:0},{x:left,z:south,yaw:Math.PI}];
+    const center=room.x+room.w/2; // Additional wall positions help when both corners contain hardware.
+    return [{x:left,z:north,yaw:0},{x:right,z:south,yaw:Math.PI},{x:right,z:north,yaw:0},{x:left,z:south,yaw:Math.PI},{x:center,z:north,yaw:0},{x:center,z:south,yaw:Math.PI}];
   }
   function choose(room,clear,support,blocked,dimensions,doors=[],spawn=null){
     const half=dimensions.w/2+.27,depth=dimensions.d/2+.19; // Reserve space to stand in front of either seat.
@@ -38,10 +39,10 @@
       if(!clear.box(box))continue;
       let grounded=true;
       // Sample the entire footprint/approach at sub-tile spacing, not just nine isolated points.
-      for(let ix=0;ix<=Math.ceil((box.maxX-box.minX)/.45);ix++)for(let iz=0;iz<=Math.ceil((box.maxZ-box.minZ)/.45);iz++){
+      for(let ix=0;grounded&&ix<=Math.ceil((box.maxX-box.minX)/.45);ix++)for(let iz=0;iz<=Math.ceil((box.maxZ-box.minZ)/.45);iz++){
         const x=box.minX+.06+(box.maxX-box.minX-.12)*ix/Math.ceil((box.maxX-box.minX)/.45),z=box.minZ+.06+(box.maxZ-box.minZ-.12)*iz/Math.ceil((box.maxZ-box.minZ)/.45);
         const h=support(x,z,room);
-        if(!Number.isFinite(h)||Math.abs(h-y)>.10||blocked(x,z,y))grounded=false;
+        if(!Number.isFinite(h)||Math.abs(h-y)>.10||blocked(x,z,y)){grounded=false;break;}
       }
       if(grounded)return {...site,y,box};
     }
@@ -86,7 +87,7 @@
         owned.push({id,group,site});
         // The standard ruin mesh scanner skips props shorter than .36; register the low bench explicitly.
         const collider=occupancy.addSolidBox(id,{cx:site.x,cz:site.z,halfX:dimensions.w/2,halfZ:dimensions.d/2,yaw:site.yaw,minY:site.y,maxY:site.y+dimensions.h},null,tag);
-        if(!collider)throw new Error('Ruin seat collision is unavailable');
+        if(!collider){owner.dispose();return null;} // Optional furnishings never invalidate the dungeon's generation.
         const record={id,key:KEY,col:site.x-1,row:site.z-.5,rotYDeg:site.yaw*180/Math.PI,nonColliding:true};
         tables.registerPlacement(MAP,record,group,{sit:true,fw:2,fd:1,ruinSeatOnly:true}); // Normal named seat transforms; collision stays with ruin occupancy.
         const reachable=()=>{ // Cheap story/range rejection before the shared seat-reservation lookup or prompt geometry work.

@@ -320,7 +320,6 @@
     annotateWorkspace,
     recordsForMap,
     makeZoneSitObject,
-    sitAtPlacement: (key, col, row, w, d, yaw, index, id) => deps?.sit?.(key, col, row, w, d, yaw, index, id) || {ok:false,message:'Sitting is not ready yet.'}, // Generated named seats use the injected normal player sitting authority.
     registerExternalInstance,
     unregisterExternalInstance,
     objectAt,
