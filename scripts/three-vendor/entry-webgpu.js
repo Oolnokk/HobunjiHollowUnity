@@ -36,6 +36,49 @@ function whenVisible() {
   });
 }
 
+// Pipeline and shader reuse. three releases a render pipeline, and its shader
+// modules, the moment no render object uses it. The game's depth replays
+// (held-object compositor, PNG-plane occluder, score-note actor depth) flip
+// colorWrite/depthWrite/depthFunc/stencil on the same materials every frame
+// and restore them afterwards, so each flip released the other state's
+// pipeline and the next frame compiled it again: hundreds of
+// createShaderModule calls a second in a still farmhouse. WebGL keeps its
+// programs, so it never paid this. Releases are parked instead, and only made
+// once a pipeline or program has stayed unused for PIPELINE_IDLE_MS; one that
+// is asked for again in the meantime is found in three's own caches and
+// revived. Swept from render() at most once a second.
+const PIPELINE_IDLE_MS = 10000;
+const PIPELINE_SWEEP_MS = 1000;
+function deferPipelineReleases(pipelines) {
+  if (!pipelines || pipelines.hobunjiDeferredRelease) return pipelines?.hobunjiDeferredRelease || null;
+  const releasePipeline = pipelines._releasePipeline;
+  const releaseProgram = pipelines._releaseProgram;
+  if (typeof releasePipeline !== 'function' || typeof releaseProgram !== 'function') return null;
+  const parked = new Map(); // pipeline or program -> [time parked, real release]
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  pipelines._releasePipeline = function hobunjiParkPipeline(pipeline) { parked.set(pipeline, [now(), releasePipeline]); };
+  pipelines._releaseProgram = function hobunjiParkProgram(program) { parked.set(program, [now(), releaseProgram]); };
+  const state = { parked, released: 0, revived: 0, lastSweep: 0 };
+  state.sweep = (force = false) => {
+    const t = now();
+    if (!force && t - state.lastSweep < PIPELINE_SWEEP_MS) return;
+    state.lastSweep = t;
+    // Pipelines before programs: a pipeline's release must not find its programs gone.
+    for (const pass of [false, true]) {
+      for (const [item, [at, release]] of parked) {
+        if ((release === releaseProgram) !== pass) continue;
+        if (item.usedTimes > 0) { parked.delete(item); state.revived++; continue; }
+        if (!force && t - at < PIPELINE_IDLE_MS) continue;
+        parked.delete(item);
+        release.call(pipelines, item);
+        state.released++;
+      }
+    }
+  };
+  pipelines.hobunjiDeferredRelease = state;
+  return state;
+}
+
 function patchOcclusionReports(backend, listeners) {
   if (!backend?.hobunjiReportsOcclusion && backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
     backend.hobunjiReportsOcclusion = true;
@@ -354,6 +397,7 @@ class WebGPURenderer extends BaseWebGPURenderer {
   render(scene, camera) {
     if (this._initialized === false) return undefined;
     this.hobunjiInitTextureGuard();
+    deferPipelineReleases(this._pipelines)?.sweep(); // Managers are new after a device rebuild.
     return super.render(scene, camera);
   }
 
