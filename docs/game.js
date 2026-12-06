@@ -3524,10 +3524,10 @@
       }
 
       // NPC sweeps already checked the whole footprint against structural providers.
-      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false) {
+      function furnitureOnlyBlocksMovementAt(area, x, z, worldY = null, skipTable = false, playerOnly = false) {
         if (!skipTable && window.FurnitureTableSystem?.blocksBox(area, x, z, 0, worldY)) return true; // Exterior and locale furniture share the normal NPC/player movement authority.
         if (_isZoneArea(area) && window.FoliageFurnitureRuntime?.blocksPoint(area, x, z, worldY)) return true;
-        if (interiorFurnitureObjects.some(obj => obj.area === area && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
+        if (interiorFurnitureObjects.some(obj => obj.area === area && !(playerOnly && window.FurnitureTableSystem?.ownsPlacement?.(area,obj.mesh)) && decorativeFurnitureBlocksPoint(obj, x, z))) return true;
         if (area === 'interior' && _derivedHearthMeshes.some(h => {
           const dx = x - h.cx, dz = z - h.cz;
           const cos = Math.cos(-h.yaw), sin = Math.sin(-h.yaw);
@@ -15683,11 +15683,25 @@
           }
           // Colliders override back to solid
           const manualColliderKeys = new Set(mapData._interiorManualColliderKeys || []); // Explicit authored walls remain hard blockers even beneath a seat.
+          // Generated furniture tiles remain solid for NPCs, but the player may use a registered exact owner.
+          const furnitureTileOwners = new Map(); // Built once with the interior grid, never in movement.
+          const jailColliderKeys = new Set((mapData.jailBarTiles || []).map(tile => `${tile[0]},${tile[1]}`));
+          if (Array.isArray(mapData._interiorManualColliderKeys)) for (const f of mapData.furniture || []) {
+            if (!window.InteriorFurnitureGrid?.providesCollision(f) || window.InteriorFurnitureGrid.isDynamicMechanism(f)) continue;
+            for (const [c,r] of window.InteriorFurnitureGrid.occupiedTiles(f,mapData.furniture)) {
+              const key=`${c},${r}`;
+              let ids=furnitureTileOwners.get(key);
+              if(!ids)furnitureTileOwners.set(key,ids=[]);
+              ids.push(f.id==null?null:String(f.id));
+            }
+          }
           for (const [c, r] of (mapData.colliders || [])) {
             if (bGrid[r]?.[c]) {
               bGrid[r][c].type = TileType.ROCK;
               bGrid[r][c].npcFurnitureCollider = Array.isArray(mapData._interiorManualColliderKeys)
                 && floorSet.has(`${c},${r}`) && !manualColliderKeys.has(`${c},${r}`);
+              if(bGrid[r][c].npcFurnitureCollider && !jailColliderKeys.has(`${c},${r}`))
+                bGrid[r][c].playerFurnitureTileOwners=furnitureTileOwners.get(`${c},${r}`)||null;
             }
           }
           // Build transitions from exits array
@@ -20391,7 +20405,7 @@
         // out). If so, snap straight to the nearest genuinely clear tile
         // instead, so getting stuck never requires guessing which
         // direction happens to be open.
-        if (!ridingRuinRope && inputStrength > 0.001 && !_playerWasMoving && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72)) {
+        if (!ridingRuinRope && inputStrength > 0.001 && !_playerWasMoving && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72, null, 'player')) {
           const rescue = findNearestWalkableTileCenter(player.x, player.y);
           if (rescue) { player.x = rescue.x; player.y = rescue.y; player.vx = 0; player.vy = 0; }
         }
@@ -20454,7 +20468,7 @@
 
 
         // ── Tile-speed lookup ─────────────────────────────────
-        const rawSpeed = tileSpeedAt(player.x, player.y);
+        const rawSpeed = tileSpeedAt(player.x, player.y, null, 'player');
         // If the player ever gets nudged onto an invalid edge/solid sample, keep input alive so they can step back out.
         const speedMul = rawSpeed === null ? 1 : rawSpeed;
 
@@ -20651,17 +20665,19 @@
         // against the whole square, not just its corners, so props narrower
         // than the mover cannot slip between two corner samples. worldY is
         // only passed by projectile sweeps, so shots can clear low props.
-        if (window.WorldCollision) {
+        if (channel === 'player' && window.WorldCollision?.playerBlocksBox) {
+          if (window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,radius/TILE,player.physicalFeetY)) return false;
+        } else if (window.WorldCollision) {
           if (window.WorldCollision.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY, channel)) return false;
         } else {
           if (window.AreaFootprintBlockers?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
           if (window.FurnitureTableSystem?.blocksBox(currentArea, wx / TILE, wy / TILE, radius / TILE, worldY)) return false;
         }
         const tileWorldY = Number.isFinite(worldY) ? worldY - radius / TILE : worldY; // Include the projectile underside when testing finite tile cover.
-        return tileSpeedAt(wx - radius, wy - radius, tileWorldY) !== null
-            && tileSpeedAt(wx + radius, wy - radius, tileWorldY) !== null
-            && tileSpeedAt(wx - radius, wy + radius, tileWorldY) !== null
-            && tileSpeedAt(wx + radius, wy + radius, tileWorldY) !== null;
+        return tileSpeedAt(wx - radius, wy - radius, tileWorldY, channel, true) !== null
+            && tileSpeedAt(wx + radius, wy - radius, tileWorldY, channel, true) !== null
+            && tileSpeedAt(wx - radius, wy + radius, tileWorldY, channel, true) !== null
+            && tileSpeedAt(wx + radius, wy + radius, tileWorldY, channel, true) !== null;
       }
 
       function canPlayerOccupyAtHeight(wx, wy, feetY) {
@@ -20704,7 +20720,7 @@
 
       function canPlayerOccupy(wx, wy) {
         if (window.InteriorDoorTiles?.blocksBox(currentArea, wx / TILE, wy / TILE, PLAYER_RADIUS * 0.72 / TILE)) return false; // Closed interior doors stop the player only (js/interior-door-tiles.js); NPC pathing ignores them.
-        if (canOccupyAt(wx, wy, PLAYER_RADIUS * 0.72)) return true;
+        if (canOccupyAt(wx, wy, PLAYER_RADIUS * 0.72, null, 'player')) return true;
         // Universal "unstuck" escape: if the player's own true position is
         // itself embedded in solid geometry (spawned/teleported into a wall
         // sliver, a boundary tile a mesh fix didn't quite seal, etc.), the
@@ -20721,9 +20737,9 @@
         // Caverns never use the center-only escape path: it can let an
         // invalid spawn cross a one-tile wall into the inter-tunnel void.
         // updateMovement's strict nearest-tile rescue handles that state.
-        if (!_isCavernBuildingArea(currentArea) && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72)) {
+        if (!_isCavernBuildingArea(currentArea) && !canOccupyAt(player.x, player.y, PLAYER_RADIUS * 0.72, null, 'player')) {
           // Still check registered narrow obstacles at the candidate center.
-          return canOccupyAt(wx, wy, 0);
+          return canOccupyAt(wx, wy, 0, null, 'player');
         }
         return false;
       }
@@ -22511,7 +22527,7 @@
 
       // Projectile tile-cover heights (projectileTileCoverBase/Top) now live in js/projectile-tile-cover.js.
 
-      function tileSpeedAt(wx, wy, worldY = null) {
+      function tileSpeedAt(wx, wy, worldY = null, channel = 'body', occupancyChecked = false) {
         const aC = window.GridTileAccessors.getActiveCols(), aR = window.GridTileAccessors.getActiveRows();
         if (wx < window.GridTileAccessors.getActiveMinCol() * TILE || wy < 0 || wx >= aC * TILE || wy >= aR * TILE) return null;
         const col  = Math.floor(wx / TILE);
@@ -22526,7 +22542,9 @@
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
-        if (isSolid(type)) {
+        const playerFurnitureTile = channel==='player' && tile.playerFurnitureTileOwners?.length
+          && tile.playerFurnitureTileOwners.every(id=>id!=null&&window.FurnitureTableSystem?.hasPrecisePlacement?.(currentArea,id)); // Never bypass manual walls, jail bars or missing geometry.
+        if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
           if (coverTopY != null && worldY <= coverTopY + 0.01) return null;
@@ -22572,7 +22590,12 @@
         if (currentArea === 'farm' && (window.GridTileAccessors.isHouseFootprint(col, row) || window.GridTileAccessors.isFarmBuildingCollisionTile(col, row))) return null;
         if (currentArea === 'town' && window.GridTileAccessors.isTownBuildingCollisionTile(col, row)) return null;
         if (_isZoneArea(currentArea) && window.GridTileAccessors.isTownBuildingCollisionTile(col, row, currentArea)) return null;
-        if (!projectile && furnitureBlocksMovementAt(currentArea, wx / TILE, wy / TILE)) return null;
+        if (!projectile) {
+          if(channel==='player'&&window.WorldCollision?.playerBlocksBox){
+            if(!occupancyChecked&&window.WorldCollision.playerBlocksBox(currentArea,wx/TILE,wy/TILE,0,player.physicalFeetY))return null;
+            if(furnitureOnlyBlocksMovementAt(currentArea,wx/TILE,wy/TILE,null,true,true))return null;
+          } else if(furnitureBlocksMovementAt(currentArea,wx/TILE,wy/TILE))return null;
+        }
         // Farm terrain no longer slows movement — keeps farm traversal feeling
         // as snappy as town, matching the player's uniform GRASS speed there.
         if (currentArea === 'farm') return 1.00;
@@ -31946,7 +31969,7 @@
         zoneLayouts: _zoneLayouts,
         zoneScenes: _zoneScenes,
         getActiveGrid: window.GridTileAccessors.getActiveGrid,
-        getPlayerTerrainSpeedMul: () => tileSpeedAt(player.x, player.y), // Stationary companion speed uses the player's actual bridge-aware terrain movement.
+        getPlayerTerrainSpeedMul: () => tileSpeedAt(player.x, player.y, null, 'player'), // Stationary companion speed uses the player's actual bridge-aware terrain movement.
         tileSurfaceYInArea,
         activeSurfaceYAtWorld,
         // HobunjiAmbientBgs (js/ambient-biome-audio.js) reads the area grid,
