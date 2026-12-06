@@ -130,7 +130,8 @@
   // Allocates a fresh pose: call once per swing, not per frame.
   function comboStepPose(comboId, step) {
     const templateId = COMBO_TEMPLATE_IDS[comboId];
-    return (templateId && window.AttackPoseTemplates?.poseFor(templateId, step?.power || 1)) || step?.pose || null;
+    const pose = (templateId && window.AttackPoseTemplates?.poseFor(templateId, step?.power || 1)) || step?.pose || null; // Keep the shared player/enemy authored weapon pose.
+    return step?.kick ? { ...pose, kick: step.kick } : pose; // An opt-in step can drive the same procedural kick on either actor.
   }
 
   function registerCombo(id, label, steps, templateId) {
