@@ -15,7 +15,7 @@
       var choice = '';
       try { choice = new URLSearchParams(location.search).get('renderer') || localStorage.getItem('hobunjiRenderer') || ''; } catch (_) {}
       window.__hobunjiRendererChoice = choice === 'webgpu' || choice === 'webgpu-webgl' ? choice : 'webgl';
-      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206devloss2"></scr' + 'ipt>');
+      if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206devloss3"></scr' + 'ipt>');
     })();
   </script>
   <script>if (!window.THREE) document.write('<script src="vendor/three/three.global.min.js?v=20261206devloss1"></scr' + 'ipt>');</script>
@@ -55,7 +55,7 @@
   <script src="js/held-ground-pose-trace.js?v=20261127trace1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261110cloneaudit2"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261124cpuAudit2"></script> <!-- Opt-in render-only idle-time optimization. -->
-  <script src="js/instanced-mesh-bounds.js?v=20261125mergeAudit1"></script>
+  <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
   <script src="js/WallBuilder.js?v=20261125propScope1"></script>
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>

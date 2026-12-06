@@ -27,6 +27,15 @@ const { PMREMGenerator: WebGPUPMREMGenerator, WebGPURenderer: BaseWebGPURenderer
   };
 }
 
+// Resolves now, or when a hidden document is shown again.
+function whenVisible() {
+  if (typeof document === 'undefined' || !document.hidden) return Promise.resolve();
+  return new Promise(resolve => {
+    const shown = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', shown); resolve(); };
+    document.addEventListener('visibilitychange', shown);
+  });
+}
+
 function patchOcclusionReports(backend, listeners) {
   if (!backend?.hobunjiReportsOcclusion && backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
     backend.hobunjiReportsOcclusion = true;
@@ -257,6 +266,9 @@ class WebGPURenderer extends BaseWebGPURenderer {
       const delays = WebGPURenderer.DEVICE_RETRY_DELAYS_MS;
       for (let attempt = 0; attempt < delays.length && !this.hobunjiDisposed; attempt++) {
         await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+        // Chrome can drop the GPU while the tab is in the background and only
+        // bring it back once the tab is shown: do not spend attempts before then.
+        await whenVisible();
         if (this.hobunjiDisposed) break;
         try {
           await this.hobunjiRebuildBackend();
@@ -274,6 +286,15 @@ class WebGPURenderer extends BaseWebGPURenderer {
       state.status = this.hobunjiDisposed ? 'disposed' : 'failed';
       if (!this.hobunjiDisposed) {
         state.failures++;
+        // One more round the next time the tab is shown (after a hide).
+        if (typeof document !== 'undefined') {
+          const retry = () => {
+            if (document.hidden) return;
+            document.removeEventListener('visibilitychange', retry);
+            if (!this.hobunjiDisposed && this.hobunjiDeviceState.status === 'failed') this.hobunjiRecoverDevice();
+          };
+          document.addEventListener('visibilitychange', retry);
+        }
         console.error('[HobunjiRenderer] could not restore the graphics device; reload the page to draw again');
         this.hobunjiNotifyDevice({ type: 'failed', error: state.lastError });
       }
