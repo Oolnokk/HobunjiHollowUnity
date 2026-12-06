@@ -196,11 +196,11 @@ assert(api.signUp(4).ok);const clubReservation=api.serializeClub().signup;
 assert.equal(clubReservation.dueMinute,1485);assert.equal(api.serializeSignup(),null,'club must not populate festival reservation');
 // Both sessions can be signed up separately on a festival evening that also hosts the club.
 active=true;area='town';hour=15.25;atBoard();assert(api.signUp(0).ok);const festivalReservation=api.serializeSignup();
-active=false;area=clubArea;hour=23.99;atClubBoard();api.update();
+active=false;area='farm';hour=23.99;api.update();
 assert(!api.serializeClub().signup.ready);
 date++;weekday='Tothu';hour=.74;now+=5000;api.update();assert(!api.serializeClub().signup.ready);
 assert.equal(api.serializeClub().signup.day,clubReservation.day,'midnight retains the meeting start date');
-hour=.75;now+=5000;api.update();assert(api.serializeClub().signup.ready);assert(api.diagnostics().playerBout);
+hour=.75;now+=5000;area=clubArea;atClubBoard();api.update();assert(api.serializeClub().signup.ready);assert(api.diagnostics().playerBout);
 assert.equal(api.targetFor(walkers.find(w=>w.rec.id===clubReservation.opponent).rec).area,clubArea);
 follow();atWest();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');assert(loan);
 [a]=spawned;for(let i=0;i<3;i++)api.recordHit(player,a,5,{});api.update();assert(api.serializeClub().signup.done);assert(!loan);assert.equal(spawned.size,0);
