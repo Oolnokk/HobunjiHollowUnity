@@ -7,7 +7,7 @@
   const services = new Map(); // Provider id -> content-owned meal/shop/display actions.
   const collisionAreas = new Map(); // Per-area reusable spatial buckets for the many NPC pathfinding probes in a frame.
   const playerMargins = new Map(); // Area-wide maximum broad-phase extension; only player queries use it.
-  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerNear:0, playerPreparations:0, playerPartTests:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
+  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerCandidates:0, playerNear:0, playerPreparations:0, playerPartTests:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
   const COLLISION_CELL = 4; // Tile width of broad-phase buckets; exact oriented tests still decide collisions.
   let deps = null; // Existing game seating and actor adapters, injected by game.js.
   const point = { x: 0, y: 0, z: 0 }; // Non-Three fallback used by data-only editor/tests.
@@ -574,7 +574,7 @@
   }
   function entryBlocksPlayer(entry,x,z,half,feetY,stamp) {
     if(!entry.root?.parent)return false;
-    collisionStats.candidates++;
+    collisionStats.playerCandidates++;
     const frame=placementFrame(entry,stamp);
     if(!coarseOverlap(frame,x,z,half+(entry.playerMargin||0)))return false; // Exact geometry is never prepared for distant candidates.
     collisionStats.playerNear++;
