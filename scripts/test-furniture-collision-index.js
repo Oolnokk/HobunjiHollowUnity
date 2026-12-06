@@ -78,6 +78,9 @@ for(const target of [runtime(true),runtime(false)]){
   const before=target.api.snapshot('town').collision;
   assert.equal(target.api.blocksPlayerBox('town',25,25,.16,0),false);
   assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'far player does not prepare parts');
+  assert(target.api.hasPrecisePlacement('town','precise'));
+  assert(!target.api.hasPreciseRoot(undefined));
+  assert.equal(target.api.snapshot('town').collision.playerPreparations,before.playerPreparations,'tile-owner readiness never prepares distant parts');
   assert.equal(target.api.blocksBox('town',0,0,.16),true,'NPC and projectile footprint unchanged');
   assert.equal(target.api.blocksPlayerBox('town',0,0,.16,0),false,'player fits between legs');
   assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,0),true,'leg stops body');
@@ -93,6 +96,10 @@ for(const target of [runtime(true),runtime(false)]){
   const previous=target.api.snapshot('town').collision;
   target.api.blocksBox('town',.75,0,.16);
   assert.equal(target.api.snapshot('town').collision.playerPreparations,previous.playerPreparations,'NPC query never invokes narrow phase');
+  entry.root.userData.meshById.set('overhang',leg(2.25,0));
+  target.api.refreshPlayerGeometry(entry.root);
+  assert(target.api.blocksPlayerBox('town',2.25,0,.16,0),'overhanging authored parts remain in player broad phase');
+  assert(!target.api.blocksBox('town',2.25,0,.16),'overhang does not change NPC footprint');
   target.api.unregisterPlacement('town','precise');
   assert(!target.api.blocksPlayerBox('town',.75,0,.16,0),'removed furniture has no ghost blocker');
   assert(!target.api.hasPrecisePlacement('town','precise'));
