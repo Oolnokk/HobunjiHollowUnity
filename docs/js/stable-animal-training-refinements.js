@@ -208,8 +208,9 @@
   function abilityDefs(entry, actor) {
     const species = canonicalSpecies(entry?.kind); // Resolves species-specific aliases before exposing existing moves.
     const def = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {};
-    const ids = new Set(['guardCharge', 'basic']); // Every fighting companion already has the guard-charge fallback.
+    const ids = new Set(['guardCharge']); // Every fighting companion already has the guard-charge fallback.
     const flying=def.isFlyingSpecies===true;
+    if(!flying)ids.add('basic'); // Flying companions retain their dedicated strike dispatch.
     const canBomb=window.PingdortFlocks?.canBomb?.(entry.kind,entry.genotype,def)
       ?? (flying&&(window.CreatureGenetics?.creatureSizeClass?.(entry.kind,entry.genotype)||entry.genotype?.sizeClass||def.defaultSizeClass)==='large'); // Stable UI and live dispatch use the same Size rule.
     const attacks=flying?[canBomb?'pingdortBoulderBomb':'flyingCompanionDive']:(def.attacks||[]);

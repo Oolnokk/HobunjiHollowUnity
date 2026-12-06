@@ -1467,7 +1467,7 @@
   function applyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
-    if (!(amount > 0)) return 0;
+    if (!(amount > 0)) { window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
     entity.lastAttackReceivedAt = nowMs();
 
     let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage"); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.

@@ -19053,7 +19053,7 @@
         if (iiIconEl) delete iiIconEl.dataset.animalHeadRequest;
         applyItemSpriteIcon(iiIconEl, def, key);
         window.InventoryStacks.applyHeadIcon(iiIconEl, LIVESTOCK_ITEM_KINDS[key], stack?.genotype, stack?.variant);
-        set('iiName',  `${def.label} ×${count}`);
+        set('iiName',  `${hideRecord?.veteranAdjective ? hideRecord.veteranAdjective+' ' : ''}${def.label} ×${count}`);
         set('iiPrice', def.sellPrice > 0 ? `${unitPrice}g each` : '');
         set('iiQuality', isHide
           ? (hideRecord ? `${starGlyphs(hideRecord.stars)} ${hideRecord.rarity?.tier || 'Common'} coat rarity` : 'Unrecorded hide (legacy stock)')

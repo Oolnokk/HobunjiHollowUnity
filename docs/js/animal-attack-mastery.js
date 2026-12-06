@@ -87,7 +87,7 @@
   function effects(actor,id='basic'){
     if(!actor)return empty;
     const entry=entryFor(actor),build=entry?.companionMasteries?.[id]||actor._animalMasteries?.[id];
-    if(!build)return empty;
+    if(!build||typeof build!=='object')return empty;
     const cap=entry?rankFor(entry):actor._animalMasteryRank||0;
     const type=typeFor(actor.creatureKey||entry?.kind,id,actor.def),prior=cache.get(build);
     if(prior?.cap===cap&&prior.type===type&&prior.id===id)return prior.effects;
@@ -108,14 +108,15 @@
     if(!actor||opts?.animalMasteryApplied||opts?.environmental||opts?.environmentalImpact||!actor.creatureKey||(!actor._animalMasteries&&!actor.isCompanion))return null;
     const id=attackId(actor,opts),e=effects(actor,id);
     if(e===empty)return null;
-    const next={...opts,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
+    const type=typeFor(actor.creatureKey,id,actor.def); // Each committed attack owns its family, not the animal's default tag.
+    const next={...opts,tag:type==='biological'?(opts?.tag==='sharp'||opts?.tag==='blunt'?'biological':opts?.tag||'biological'):type,animalMasteryApplied:true,animalMasteryId:id,animalMasteryEffects:e};
     next.afflictionBonuses={...opts?.afflictionBonuses};
     for(const [key,value] of Object.entries(e.afflictions))next.afflictionBonuses[key]=(next.afflictionBonuses[key]||0)+value;
-    return {amount:amount*(1+(e.stats.damageMul||0)),knockback:knockback*(1+(e.stats.knockbackMul||0)),opts:next};
+    return {amount:amount*(1+(e.stats.damageMul||0)),knockback:Number.isFinite(knockback)?knockback*(1+(e.stats.knockbackMul||0)):knockback,opts:next};
   }
   const quickCooldowns=new WeakMap(); // Per attacking animal/target/attack; rapid swarm ticks cannot spam conditional bonuses.
   function applyAccepted(target,opts,amount){
-    const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0)return;
+    const actor=opts?.attacker,e=opts?.animalMasteryEffects;if(!e||!actor||!target||target.health<=0||target._downed||target._deathTransitionStarted)return;
     const res=window.ResourceSystem,power=Math.max(1,Number(actor.def?.attackDamage)||Number(amount)||1);
     if(!(amount>0))for(const [id,mul] of Object.entries(e.afflictions))res?.addAffliction?.(target,id,power*mul);
     if(!Object.keys(e.quick).length&&!e.debuffs.length&&!e.instant.length)return;

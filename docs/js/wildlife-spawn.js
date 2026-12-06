@@ -1210,7 +1210,7 @@
 
   function isDenPackAlive(denKey) {
     if (window.HarlyaoNightMarch?.hasShelteredNativePack?.(denKey)) return true;
-    for (const c of deps.hostileObjects) if (c.denKey === denKey && c.health > 0) return true;
+    for (const c of deps.hostileObjects) if ((c.denKey === denKey || c.veteranSourceDenKey === denKey) && c.health > 0) return true;
     return false;
   }
 
@@ -1218,7 +1218,7 @@
   function removeRoamingHerdSlot(herdKey) {
     let removed = 0; // Count used by midnight diagnostics; not required for the ordinary spawn loop.
     for (const creature of [...deps.hostileObjects]) {
-      if (creature.herdKey !== herdKey || creature.health <= 0) continue; // Leave lootable corpses and unrelated released livestock untouched.
+      if ((creature.herdKey !== herdKey && creature.veteranSourceHerdKey !== herdKey) || creature.health <= 0) continue; // Leave lootable corpses and unrelated released livestock untouched.
       deps.hostileObjects.delete(creature);
       deps.despawnCreature?.(creature); // Use the existing full scene/rig cleanup, never only remove an actor from the Set.
       removed++;
@@ -1270,7 +1270,7 @@
   }
 
   function isRoamingHerdAlive(herdKey) {
-    for (const c of deps.hostileObjects) if (c.herdKey === herdKey && c.health > 0) return true;
+    for (const c of deps.hostileObjects) if ((c.herdKey === herdKey || c.veteranSourceHerdKey === herdKey) && c.health > 0) return true;
     return false;
   }
 

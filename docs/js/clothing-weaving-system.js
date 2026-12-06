@@ -3272,7 +3272,8 @@
     const colorHex = swapPatternColors ? clothColorHex : patternColorHex;
     const basePatternKey = patternStackCanvasKey(tinted, patterns, colorHex, prefix);
     const trimSlot = normalizeTrimDyeSlot(descriptor?.weaving?.trim?.dyeSlot);
-    const fullKey = `${basePatternKey}|natural-markings:${compactPatternCacheKey(JSON.stringify(naturalMarkings))}` + (trimPattern
+    const scarKey = descriptor?.furHood?.veteran ? '|scar:' + descriptor.furHood.veteran.rank + ':' + descriptor.furHood.veteran.seed : ''; // Prevent differently scarred trophies from sharing a patterned canvas.
+    const fullKey = `${basePatternKey}|natural-markings:${compactPatternCacheKey(JSON.stringify(naturalMarkings))}${scarKey}` + (trimPattern
       ? `|garment-trim:${trimSlot}:${trimColorHex}:${compactPatternCacheKey(JSON.stringify(trimPattern))}`
       : ''); // Final-cache key includes both passes so trim-only and woven+trim sprites never alias plain woven output.
     const cached = cachedPatternedCanvas(fullKey);
