@@ -74,7 +74,12 @@
       const n=a.map(v=>v/len);
       tests.push({x:n[0],y:n[1],z:n[2],ax:Math.abs(n[0]),ay:Math.abs(n[1]),az:Math.abs(n[2]),r:edges.reduce((s,e)=>s+Math.abs(dot(e,n)),0)});
     }
-    return {center,tests};
+    const faces=normals.map(a=>{
+      const len=Math.hypot(...a);if(len<EPS)return null;
+      const n=a.map(v=>v/len);
+      return {x:n[0],y:n[1],z:n[2],ay:Math.abs(n[1]),r:edges.reduce((s,e)=>s+Math.abs(dot(e,n)),0)};
+    }).filter(Boolean); // Cached actual part-bound faces for vertical support.
+    return {center,tests,faces};
   }
   function prepare(root,cache){
     const meshes=parts(root);
@@ -110,5 +115,30 @@
     }
     return false;
   }
-  return Object.freeze({source,localEnvelope,extraMargin,prepare,blocks});
+  // Intersect a vertical line with the same transformed part bounds used for body collision.
+  // Only a true top face with an upward normal can support a landing.
+  function supportAt(shapes,x,z,maxY){
+    let best=null;
+    for(const shape of shapes){
+      const dx=x-shape.center[0],dz=z-shape.center[2];
+      let lo=-Infinity,hi=Infinity,normalY=0,inside=true;
+      if(shape.faces.length!==3)continue; // Degenerate planes are not physical landing surfaces.
+      for(const a of shape.faces){
+        const q=a.x*dx+a.z*dz;
+        if(a.ay<EPS){
+          if(Math.abs(q)>=a.r-EPS){inside=false;break;}
+          continue;
+        }
+        const y1=(-a.r-q)/a.y,y2=(a.r-q)/a.y;
+        lo=Math.max(lo,Math.min(y1,y2));
+        const upper=Math.max(y1,y2);
+        if(upper<hi){hi=upper;normalY=a.ay;}
+        if(hi<lo){inside=false;break;}
+      }
+      const y=hi+shape.center[1];
+      if(inside&&normalY>=.5&&Number.isFinite(y)&&y<=maxY&&(best==null||y>best))best=y;
+    }
+    return best;
+  }
+  return Object.freeze({source,localEnvelope,extraMargin,prepare,blocks,supportAt});
 });
