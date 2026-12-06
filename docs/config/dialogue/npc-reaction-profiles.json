@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Shared personality-driven NPC ambient reactions. The Ambient Dialogue Editor owns this file. Empty reaction pools are silent; unassigned NPCs use the default profile.",
+  "description": "Shared personality-driven NPC ambient reactions. The Ambient Dialogue Editor owns this file. Empty reaction pools are silent; unassigned NPCs use the default profile. Individual characterExclusions remove exact inherited source lines without changing shared personalities. Dedicated voiceProfiles provide complete reaction pools for Leaf and Porakaneki without changing shared personality assignments.",
   "settings": {
     "reactionRadiusTiles": 4,
     "cooldownMs": 9000,
@@ -479,5 +479,214 @@
     "nohuknuk": "neighborly",
     "mother_rahayobi": "neighborly",
     "squall": "stern"
+  },
+  "characterExclusions": {
+    "pahu": [
+      "Nope. Dance somewhere else.",
+      "Oof. Maybe a different song?"
+    ],
+    "hreesh": [
+      "Good control.",
+      "They mind you. Good."
+    ],
+    "kzubug": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "jubmir": [
+      "You're enjoying yourself."
+    ],
+    "takua_ao_hakaru": [
+      "That's pleasant."
+    ],
+    "garanki_gabu": [
+      "Oh, that's stupid. I love it.",
+      "Nope. Dance somewhere else.",
+      "Oof. Maybe a different song?"
+    ],
+    "father_hunundi_hodu": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "khannibarri_agent": [
+      "There you are, {animalName}.",
+      "That's the spirit!"
+    ],
+    "kinami_kunji": [
+      "Well. I suppose a little foolishness is harmless."
+    ],
+    "dzibim_khibu": [
+      "Oof. Maybe a different song?"
+    ]
+  },
+  "voiceProfiles": {
+    "leaf": {
+      "label": "Leaf · fewest words",
+      "animal": {
+        "recognized": [
+          "Hello, {animalName}.",
+          "Hey, {animalName}."
+        ],
+        "sizeTwoLarger": [
+          "It's huge."
+        ],
+        "sizeOneLarger": [
+          "It's big."
+        ],
+        "sizeOneSmaller": [
+          "It's small."
+        ],
+        "sizeTwoSmaller": [
+          "It's tiny."
+        ],
+        "trained": {
+          "mount": [
+            "It's trained."
+          ],
+          "companion": [
+            "It listens."
+          ],
+          "shoulderPet": [
+            "It's comfortable."
+          ]
+        },
+        "familiar": {
+          "mount": [
+            "It's calmer."
+          ],
+          "companion": [
+            "It's tamer."
+          ],
+          "shoulderPet": [
+            "It's settled."
+          ]
+        },
+        "wary": {
+          "mount": [
+            "Keep it steady."
+          ],
+          "companion": [
+            "Keep it close."
+          ],
+          "shoulderPet": [
+            "What's that?"
+          ]
+        }
+      },
+      "silliness": {
+        "positive": [
+          "Funny.",
+          "I laughed."
+        ],
+        "negative": [
+          "Stop.",
+          "Enough."
+        ]
+      },
+      "dance": {
+        "positive": [
+          "Not bad.",
+          "Well done."
+        ],
+        "negative": [
+          "No.",
+          "I'll pass."
+        ]
+      },
+      "music": {
+        "positive": [
+          "It's nice.",
+          "I like it."
+        ],
+        "negative": [
+          "Play quietly.",
+          "That's enough."
+        ]
+      }
+    },
+    "porakaneki": {
+      "label": "Porakaneki · warning dialect",
+      "animal": {
+        "recognized": [
+          "Ah, {animalName}.",
+          "You back, {animalName}."
+        ],
+        "sizeTwoLarger": [
+          "Never see {species} so big."
+        ],
+        "sizeOneLarger": [
+          "That {species} big."
+        ],
+        "sizeOneSmaller": [
+          "That {species} little."
+        ],
+        "sizeTwoSmaller": [
+          "Never see {species} so little."
+        ],
+        "trained": {
+          "mount": [
+            "{species} listen good."
+          ],
+          "companion": [
+            "{animalName} listen good."
+          ],
+          "shoulderPet": [
+            "It like up there."
+          ]
+        },
+        "familiar": {
+          "mount": [
+            "It no fear you now."
+          ],
+          "companion": [
+            "It know you now."
+          ],
+          "shoulderPet": [
+            "It happy there."
+          ]
+        },
+        "wary": {
+          "mount": [
+            "Keep {species} back.",
+            "No want trouble."
+          ],
+          "companion": [
+            "It bite?",
+            "Keep {animalName} close."
+          ],
+          "shoulderPet": [
+            "What that on shoulder?"
+          ]
+        }
+      },
+      "silliness": {
+        "positive": [
+          "Ha! You funny.",
+          "Do again!"
+        ],
+        "negative": [
+          "No want that.",
+          "Go way."
+        ]
+      },
+      "dance": {
+        "positive": [
+          "You dance good.",
+          "Do again!"
+        ],
+        "negative": [
+          "No want dance.",
+          "Dance over there."
+        ]
+      },
+      "music": {
+        "positive": [
+          "That good song.",
+          "Play more."
+        ],
+        "negative": [
+          "No want noise.",
+          "Play far way."
+        ]
+      }
+    }
   }
 }

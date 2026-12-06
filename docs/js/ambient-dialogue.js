@@ -118,6 +118,7 @@
 
   function excludesWeekdayGreeting(walker) {
     const rec = walker.rec; // Authored NPC roles/tags and generated walker flags both identify excluded speakers.
+    if (state.settings.weekdayGreetingExcludedNpcIds?.includes(rec.id)) return true; // Named speakers whose authored voice or routine does not fit the generic workweek pool.
     if (rec.isChild || rec.role === 'child' || rec.tags?.includes('child')) return true;
     return !!(walker.isBarbarian || rec.isBarbarian || walker.isTribeHunter || walker.isPorakanekiHunter
       || WEEKDAY_EXCLUDED_TRIBES.has(walker.tribeId) || WEEKDAY_EXCLUDED_TRIBES.has(rec.tribeId)
@@ -125,7 +126,7 @@
       || WEEKDAY_EXCLUDED_TRIBES.has(String(rec.species || '').toLowerCase())
       || WEEKDAY_EXCLUDED_TRIBES.has(rec.appearance?.speciesId)
       || rec.tags?.some(tag => WEEKDAY_EXCLUDED_TRIBES.has(tag))
-      || rec.id === 'porakaneki_chief' || rec.id === 'omgurku_chief' || rec.id === 'baruhi_chief');
+      || /^(?:porakaneki|omgurku|baruhi)(?:[_:-]|$)/i.test(String(rec.id || ''))); // Stable tribal IDs also cover generated residents before all record flags arrive.
   }
 
   function weekdayGreetingFor(walker, targetId, day) {
@@ -140,13 +141,18 @@
     return typeof line === 'string' && line.trim() ? line : null;
   }
 
+  function ambientVoiceFor(speakerId) {
+    const id = speakerId === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(String(speakerId || '')) ? 'porakaneki' : null; // Existing NPC IDs distinguish the two authored voices, including generated tribal hunters.
+    return id ? state.settings.voicePools?.[id] : null;
+  }
+
   function greetingLinesFor(speakerId, targetId) {
     const spouseLines = targetId === 'player' ? window.RomanceSystem?.spouseDialogueFor?.(speakerId)?.greetings : null; // Only the player's married partner receives the post-wedding pool.
     if (spouseLines?.length) return spouseLines;
     const authored = state.settings.npcGreetings?.[speakerId];
     if (targetId === 'player' && authored?.player?.length) return authored.player;
     if (targetId !== 'player' && authored?.friends?.[targetId]?.length) return authored.friends[targetId];
-    return state.settings.greetingTemplates;
+    return ambientVoiceFor(speakerId)?.greetings || state.settings.greetingTemplates;
   }
 
   const PLAYER_GREETING_NAME_EXCEPTIONS = new Set([
@@ -1110,7 +1116,7 @@
 
   function crowd(root, tone = 'cheer', options = {}) {
     const normalizedTone = tone === 'jeer' ? 'jeer' : 'cheer';
-    const lines = options.lines || state.settings.crowdLines[normalizedTone];
+    const lines = options.lines || ambientVoiceFor(options.speakerId)?.crowd?.[normalizedTone] || state.settings.crowdLines[normalizedTone]; // Scripted overrides remain authoritative; otherwise use the speaker's own crowd voice.
     return show(root, options.text || pick(lines), { ...options, mode: 'overhead', tone: normalizedTone });
   }
 
@@ -1130,7 +1136,8 @@
   function resolveAlcoholOffer(walker) {
     const fallback = state.settings.npcAlcoholOffers?.default || DEFAULTS.npcAlcoholOffers.default;
     const authored = state.settings.npcAlcoholOffers?.[walker?.rec?.id] || {};
-    const cfg = { ...fallback, ...authored };
+    const voice = ambientVoiceFor(walker?.rec?.id)?.alcohol; // Only the spoken response changes, not acceptance mode or conditions.
+    const cfg = { ...fallback, ...voice, ...authored };
     const mode = cfg.acceptMode === 'never' ? 'never' : cfg.acceptMode === 'conditional' ? 'conditional' : 'always';
     const accepted = mode === 'always' || (mode === 'conditional'
       && (window.ConditionRegistry?.entryEligible?.({ conditions: cfg.acceptConditions || {} }, alcoholConditionWorld(walker)) ?? true));

@@ -112,6 +112,25 @@ vm.runInContext(runtimeSource, context, { filename: 'npc-silliness-reaction-runt
   assert.equal(context.NpcReactionProfiles.profileForNpc('child_k42z').id, 'child', 'generated player child IDs use the child reaction personality');
   assert.equal(context.NpcReactionProfiles.profileForNpc('child_not_valid!').id, 'neighborly', 'unrelated IDs do not accidentally gain the child profile');
   assert.equal(context.NpcReactionProfiles.profileForNpc('spearhead_unumanuk').id, 'stern', 'Spearhead uses stern reaction personality');
+  // Individual exclusions operate on original templates and never change the family for other NPCs.
+  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'leaf', category: 'animal', tier: 'trained', role: 'mount' }), "It's trained.", 'Leaf gets his own concise grammatically correct mount response');
+  for (const npcId of ['porakaneki_chief','porakaneki_great_camp_shaman','porakaneki_great_camp_merchant','porakaneki_small_test:resident:0']) {
+    assert.equal(context.NpcReactionProfiles.getDebug(npcId).voiceProfileId, 'porakaneki');
+    assert.equal(context.NpcReactionProfiles.resolve({ npcId, category:'animal', tier:'trained', role:'companion', values:{animalName:'Moss'} }), 'Moss listen good.');
+  }
+  assert.equal(context.NpcReactionProfiles.getDebug('omgurku_chief').voiceProfileId, null);
+  assert.equal(context.NpcReactionProfiles.getDebug('leaf').profileId, 'stern', 'Leaf retains the shared personality assignment');
+  assert.equal(context.NpcReactionProfiles.getDebug('leaf').voiceProfileId, 'leaf');
+  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'spearhead_unumanuk', category: 'animal', tier: 'trained', role: 'mount' }), 'Good control.', 'Spearhead retains the same family line');
+  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'pahu', category: 'music', polarity: 'negative' }), null, 'Pahu has no fitting negative music line in this pool');
+  assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'foroji_funji', category: 'music', polarity: 'negative' }), 'Oof. Maybe a different song?', 'Foroji still has the playful music reaction');
+  assert.ok(context.NpcReactionProfiles.getDebug('hreesh').excludedReactionLines.includes('Good control.'), 'mobile diagnostics report individual exclusions');
+  for (const [id, excluded] of Object.entries(config.characterExclusions)) {
+    const voiceId = id === 'leaf' ? 'leaf' : /^porakaneki(?:[_:-]|$)/i.test(id) ? 'porakaneki' : null; // Exclusions refer to the effective dedicated or shared profile.
+    const profile = config.voiceProfiles?.[voiceId] || config.profiles[config.assignments[id] || config.defaultProfile];
+    const source = JSON.stringify(profile);
+    for (const line of excluded) assert.ok(source.includes(JSON.stringify(line)), id + ' exclusion is in the inherited profile: ' + line);
+  }
   const childDance = context.NpcReactionProfiles.resolve({ npcId: 'gantami_ginju', category: 'dance', polarity: 'positive', seed: 'test' }); // Resolver output verifies social profile routing.
   assert.ok(config.profiles.child.dance.positive.includes(childDance), 'dance reaction resolves from assigned child profile');
   assert.equal(context.NpcReactionProfiles.resolve({ npcId: 'child_k42z', category: 'animal', tier: 'recognition', role: 'mount' }), null, 'retired recognition tier never produces dialogue');
@@ -167,6 +186,7 @@ vm.runInContext(runtimeSource, context, { filename: 'npc-silliness-reaction-runt
   assert.ok(properAnimal && !properAnimal.includes('{'), 'animal reaction resolves placeholders through assigned proper profile');
   const debug = context.NpcReactionProfiles.getDebug(); // Public debug surface is required for mobile diagnosis without console access.
   assert.equal(debug.profileCount, 6, 'debug reports authored profile count');
+  assert.equal(debug.voiceProfileCount, 2, 'mobile debug reports both dedicated voices separately');
   console.log('NPC reaction personality profiles passed.');
 })().catch(error => {
   console.error(error);

@@ -125,7 +125,7 @@ vm.runInNewContext(read('docs/js/calendar-system.js'), { window: calendarWindow,
 const weekdayForDay = calendarWindow.CalendarSystem.weekdayNameForDay;
 assert.deepEqual(weekdayNames, weekdayNames.map((_, i) => weekdayForDay(i + 1)));
 const weekdayWindow = {}; // Isolated production selection and template helpers with real authored config.
-const weekdayRuntime = runtime.replace('window.AmbientDialogue = api;', 'window.testWeekday = { state, weekdayGreetingFor, templateLine, mergeSettings, tryGreeting, setShow: fn => { show = fn; } }; window.AmbientDialogue = api;');
+const weekdayRuntime = runtime.replace('window.AmbientDialogue = api;', 'window.testWeekday = { state, weekdayGreetingFor, greetingLinesFor, templateLine, mergeSettings, tryGreeting, crowd, resolveAlcoholOffer, setShow: fn => { show = fn; } }; window.AmbientDialogue = api;');
 vm.runInNewContext(weekdayRuntime, { window: weekdayWindow, localStorage: { setItem() {}, getItem() { return null; } } });
 const weekdayHelpers = weekdayWindow.testWeekday;
 weekdayHelpers.state.settings = weekdayHelpers.mergeSettings(config);
@@ -182,6 +182,35 @@ for (const id of ['gantami_ginju', 'porakaneki_chief', 'baruhi_chief']) {
     assert.equal(weekdayHelpers.weekdayGreetingFor({ rec }, 'player', day), null, id + ' never receives shared weekday lines');
   }
 }
+for (const id of config.weekdayGreetingExcludedNpcIds) for (let day = 1; day <= 28; day++) {
+  assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id } }, 'player', day), null, id + ' retains the individual weekday opt-out');
+}
+assert.ok(config.npcGreetings.father_hunundi_hodu.player.includes('A blessed {weekDay}, {targetName}!'), 'authored calendar blessing is preserved');
+assert.deepEqual(config.npcAlcoholOffers.leaf.acceptLines, ['Just one swig.'], 'Leaf has only the fitting inherited alcohol acceptance line');
+assert.deepEqual(config.voicePools.porakaneki.alcohol.acceptLines, ['I take.', 'Thank you.']);
+assert.deepEqual(config.voicePools.leaf.greetings, ['Hey...', 'Hello.']);
+for (const id of ['porakaneki_chief','porakaneki_great_camp_shaman','porakaneki_great_camp_merchant','porakaneki_small_test:resident:0']) {
+  for (let day = 1; day <= 28; day++) {
+    assert.equal(weekdayHelpers.weekdayGreetingFor({rec:{id}},'player',day),null,'Tribal ID alone excludes weekday greetings');
+    const spoken = weekdayHelpers.templateLine('Tester',id,'player',day);
+    assert(config.voicePools.porakaneki.greetings.map(line=>line.replace('{targetName}','Tester')).includes(spoken),'Actual tribal greeting: '+spoken);
+  }
+  const offer = weekdayHelpers.resolveAlcoholOffer({rec:{id}});
+  assert.equal(offer.accepted,true);
+  assert(config.voicePools.porakaneki.alcohol.acceptLines.includes(offer.text),'Actual tribal alcohol response: '+offer.text);
+}
+assert.equal(weekdayHelpers.templateLine('Pahu','leaf','pahu',1).includes('Pahu') || config.npcGreetings.leaf.friends.pahu.includes(weekdayHelpers.templateLine('Pahu','leaf','pahu',1)),true,'Leaf retains his short named greeting');
+assert(!config.voicePools.porakaneki.alcohol.acceptLines.includes(weekdayHelpers.resolveAlcoholOffer({rec:{id:'omgurku_chief'}}).text),'Omgurku retain normal alcohol responses');
+for (const id of ['leaf','porakaneki_great_camp_merchant','ordinary_npc']) {
+  const pool = config.voicePools[id==='leaf'?'leaf':id.startsWith('porakaneki')?'porakaneki':'']?.crowd || config.crowdLines;
+  for (const tone of ['cheer','jeer']) {
+    let event; weekdayHelpers.setShow((root,text,opts)=>{event={text,opts};return true});
+    weekdayHelpers.crowd({},tone,{speakerId:id});
+    assert(pool[tone].includes(event.text),'Crowd source follows voice: '+id);
+    weekdayHelpers.crowd({},tone,{speakerId:id,text:'Scripted crowd line'});
+    assert.equal(event.text,'Scripted crowd line','Explicit authored event line still wins');
+  }
+}
 weekdayHelpers.state.deps.getWeekDay = () => 'Unknown';
 assert.equal(weekdayHelpers.weekdayGreetingFor({ rec: { id: 'test' } }, 'player', 1), null);
 assert.match(runtime, /const weekdayLine = override\?\.text \? null : weekdayGreetingFor/);
@@ -236,7 +265,7 @@ const editorScript = editor.match(/<script>\s*([\s\S]*?)<\/script>/)[1]; // Exec
 const editorPrefix = editorScript.slice(0, editorScript.indexOf("document.querySelectorAll('[data-mode]')"));
 const elements = { status: {}, weekdayLines: { value: 'Happy {weekDay}!' }, editor: { lastElementChild: { querySelector: () => elements.preview } }, preview: {} };
 const authorWindow = {};
-vm.runInNewContext(editorPrefix + '\nwindow.testWeekdayEditor={state, normalizeConfig, renderWeekday, WEEKDAYS};', { window: authorWindow, document: { getElementById: id => elements[id] } });
+vm.runInNewContext(editorPrefix + '\nwindow.testWeekdayEditor={state, normalizeConfig, renderWeekday, effectiveAlcoholOffer, saveAlcoholOfferField, renderCrowd, WEEKDAYS};', { window: authorWindow, document: { getElementById: id => elements[id] } });
 const author = authorWindow.testWeekdayEditor;
 assert.deepEqual(Array.from(author.WEEKDAYS), weekdayNames);
 author.state.config = author.normalizeConfig({});
@@ -250,4 +279,26 @@ elements.weekdayLines.value = '';
 elements.weekdayLines.oninput();
 assert.equal(author.state.config.weekdayGreetings.Naru.length, 0);
 
-console.log('Ambient Dialogue editor, weekday greetings and indexed animal voice checks passed.');
+// Opening and exporting a dedicated voice must not materialize generic villager lines.
+author.state.config = author.normalizeConfig(JSON.parse(JSON.stringify(config)));
+const chiefId = 'porakaneki_chief';
+const beforeOpen = JSON.stringify(author.state.config);
+const chiefPreview = author.effectiveAlcoholOffer(chiefId);
+assert.deepEqual(Array.from(chiefPreview.acceptLines), config.voicePools.porakaneki.alcohol.acceptLines);
+assert.equal(JSON.stringify(author.state.config), beforeOpen, 'Browsing an inherited voice is non-mutating');
+chiefPreview.acceptLines.push('Temporary preview');
+assert.equal(JSON.stringify(author.state.config), beforeOpen, 'Preview is detached');
+author.saveAlcoholOfferField(chiefId, 'acceptMode', 'never');
+assert.deepEqual(Object.keys(author.state.config.npcAlcoholOffers[chiefId]), ['acceptMode'], 'Only the intentionally edited field is persisted');
+assert.deepEqual(Array.from(author.effectiveAlcoholOffer(chiefId).refuseLines), config.voicePools.porakaneki.alcohol.refuseLines, 'Other fields still inherit the tribe voice');
+const voiceInput={dataset:{voiceId:'porakaneki',voiceField:'cheer'},value:'Good!\nWe win!'};
+elements.cheers={};elements.jeers={};elements.editor.querySelectorAll=()=>[voiceInput];
+author.renderCrowd();
+assert.match(elements.editor.innerHTML,/Porakaneki · ambient voice/);
+assert.match(elements.editor.innerHTML,/Leaf · ambient voice/);
+voiceInput.oninput();
+assert.deepEqual(Array.from(author.state.config.voicePools.porakaneki.crowd.cheer),['Good!','We win!']);
+assert.deepEqual(Array.from(author.state.config.crowdLines.cheer),config.crowdLines.cheer,'Voice edits never overwrite generic crowd');
+assert.deepEqual(JSON.parse(JSON.stringify(author.state.config)).voicePools.porakaneki.crowd.cheer,['Good!','We win!'],'Dedicated pools survive export serialization');
+
+console.log('Ambient Dialogue editor, weekday greetings, dedicated voices and indexed animal voice checks passed.');
