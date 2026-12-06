@@ -3881,6 +3881,21 @@
         );
       }
 
+      function beginTzatzulDrop(entity, airborneY) {
+        const groundY = knockbackSurfaceAtPixel(entity.x, entity.y); // Same landing height and collision resolver as a cliff shove.
+        const dropWorld = airborneY - groundY;
+        if (!Number.isFinite(groundY) || !Number.isFinite(dropWorld) || dropWorld <= KNOCKBACK_LEDGE_HEIGHT_EPSILON || entity._knockbackLedgeFall) return false;
+        const dropTiers = dropWorld / Math.max(0.001, PLATEAU_UNIT); // Collision damage is based on the actual height above ground.
+        entity._knockbackLedgeFall = {
+          startX: entity.x, startY: entity.y, endX: entity.x, endY: entity.y,
+          startSurfaceY: airborneY, endSurfaceY: groundY, visualSurfaceY: airborneY,
+          elapsed: 0, duration: window.FormatUtils.clamp(0.14 + dropTiers * 0.055, 0.16, 0.36),
+          dropWorld, dropTiers, dirX: 0, dirY: 0,
+        };
+        window.KnockbackCollisionImpact?.cancel?.(entity);
+        return true;
+      }
+
       window.HobunjiCliffFallImpact = Object.freeze({
         resolve: resolveKnockbackLedgeFallImpact,
       }); // One landing authority shared by natural prone falls and horizontal cliff knockback.
@@ -7773,11 +7788,12 @@
           const def = c.def;
           const attackSpeedMul = window.ResourceSystem?.getExhaustionSpeed?.(c) ?? 1; // Exhaustion and Sluggish share the hostile cadence clock.
           c.attackCooldownT = Math.max(0, c.attackCooldownT - entityDt * attackSpeedMul);
+          const veteranNight = !!c.veteran && !!window.Music?.isNightTime?.(); // Solitary ground animals stop wherever dusk finds them.
           const herdNight = !!c.herdKey && !!window.Music?.isNightTime?.(); // Used by open-air herd sleeping; unlike den packs these animals remain visible in a tight group.
-          if (!herdNight && c._animalSleeping) {
+          if ((!herdNight && !veteranNight || c.state === 'chase' || c.state === 'patrol-chase' || c.knockbackT > 0) && c._animalSleeping) {
             c._animalSleeping = false;
             c.scaleY = 1;
-            if (c.state === 'herd-sleeping' || c.state === 'herd-settling') c.state = 'idle';
+            if (c.state === 'herd-sleeping' || c.state === 'herd-settling' || c.state === 'veteran-sleeping') c.state = 'idle';
           }
 
           // Aggro/chase locks onto whichever player is nearest at the moment
@@ -7795,7 +7811,10 @@
             c.targetPlayer = null; // Dead, downed, departed or unloaded targets must not hold enemy aggro indefinitely.
             if (c.state === 'chase' || c.state === 'searching') c.state = 'return';
           }
-          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx); // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
+          window.WildlifeFoodWeb?.updateThreats?.(c, entityDt, currentHostilesFrame, simPlayers, npcWalkers, foodWebCtx);
+          if (c.veteran && c._animalSleeping && c.state !== 'veteran-sleeping') {
+            c._animalSleeping = false; c.scaleY = 1; // Wake immediately when a threat or damage interrupts ground sleep.
+          } // Food-chain hunting + food-site defense coexist with existing enemy/creature states.
           // The den-night/retaliation/chase branches outrank forage animation.
           // Cancel its residual dive/chew pose here rather than waiting for
           // tickForage (which those higher-priority branches never reach).
@@ -8233,6 +8252,19 @@
           } else if (c.isTribeHunter && c._porakanekiPlannerControlled && c.state === 'idle') {
             // The camp planner will provide the next destination. Never wander back to the position it sampled on its last coarse tick.
             c.vx = 0; c.vy = 0;
+          } else if (c.veteran && veteranNight) {
+            c.state = 'veteran-sleeping';
+            c._animalSleeping = true;
+            c.vx = 0; c.vy = 0;
+            c.scaleY = 0.5; // Shared sleep presentation normalizes the grounded pose.
+            aimAngle = idleCreatureAimAngle(c.groupRot);
+          } else if (c.veteran) {
+            c.state = 'idle'; // Returning from a hunt resumes wandering at the current location.
+            if (!c.wanderTarget || c.wanderT <= entityDt) {
+              c.homeX = c.x; c.homeY = c.y; // Leash and wander center follow each newly planned leg.
+            }
+            moving = wanderTick(c, entityDt, c.homeX, c.homeY, TILE * 5);
+            aimAngle = moving ? Math.atan2(c.vy, c.vx) : idleCreatureAimAngle(c.groupRot);
           } else if (c.state === 'return') {
             moving = travelCreatureToward(c, c.homeX, c.homeY, def.moveSpeed, entityDt);
             if (moving) aimAngle = creatureTravelAim(c);
@@ -33816,6 +33848,7 @@
       });
 
       window.WildlifeSpawn?.init({
+        beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
         companionObjects, // Tzatzuls hunt companions through the same target collection as wildlife.
         worldSurfaceY: (x, y) => activeSurfaceYAtWorld(x / TILE, y / TILE), // Flight hitboxes/carry height use the actual current terrain elevation.
         getTzatzulCarryAnchor: actor => actor === player ? playerAttachmentAnchor('posterior')

@@ -487,3 +487,44 @@ assert.match(file('docs/index.html'),/animal-shoulder-spline\.js\?v=[A-Za-z0-9_-
 assert.match(file('docs/js/wildlife-debug-panel.js'), /function renderTzatzulCensus\(/,
   'mobile wildlife developer tab displays flight activity and rig-loading errors');
 console.log('Tzatzul real cliff roosts, bounded flight, swoops, and wildlife turnover PASS.');
+
+// A veteran owns no authored roost and stays in the original exterior map.
+w.VeteranWildlife = { roll: () => ({ rank: 2, seed: 3 }) };
+w.Music = { isNightTime: () => false };
+const veteranDrops = [];
+deps.beginTzatzulDrop = (prey, height) => {
+  veteranDrops.push({ prey, height });
+  prey._knockbackLedgeFall = {};
+  return true;
+};
+deps.canPlayerOccupy = () => true;
+assert.equal(w.TzatzulFlightRuntime.ensureZone(zone), 1);
+const veteran = [...creatures].find(actor => actor._tzFlight?.wandering);
+assert(veteran);
+assert.equal(veteran.tzatzulNestMapId, undefined);
+assert.equal(veteran.tzatzulRoostId, undefined);
+assert.equal(w.TzatzulFlightRuntime.ensureZone(zone), 0);
+const victim = { creatureKey: 'bandit', health: 40, isBandit: true, areaId: zone, x: veteran.x, y: veteran.y };
+assert(w.TzatzulFlightRuntime.__test.capture(veteran, victim));
+assert(w.TzatzulFlightRuntime.__test.returnHome(veteran));
+for (let frame = 0; frame < 50 && !veteranDrops.length; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteranDrops.length, 1);
+assert.equal(veteranDrops[0].prey, victim);
+assert(veteranDrops[0].height > 11, 'drop transfers actual talon height above the floor');
+assert.equal(victim.tzatzulCapturedBy, null);
+assert.equal(veteran._tzFlight.phase, 'watch-drop');
+w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'watch-drop', 'bird waits for the landing owner');
+victim._knockbackLedgeFall = null;
+victim.health = 0;
+for (let frame = 0; frame < 50 && veteran._tzFlight.phase !== 'feeding'; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'feeding');
+assert.equal(veteran.onPerch, null, 'feeding happens on the ground');
+assert.equal(veteran.x, victim.x);
+assert.equal(veteran.y, victim.y);
+w.Music.isNightTime = () => true;
+for (let frame = 0; frame < 120 && veteran._tzFlight.phase !== 'sleeping'; frame++) w.TzatzulFlightRuntime.update(.1);
+assert.equal(veteran._tzFlight.phase, 'sleeping');
+assert.equal(veteran._animalSleeping, true);
+assert.equal(veteran.tzatzulInNest, undefined);
+console.log('Nestless veteran Tzatzul drops, feeds, and sleeps outdoors.');

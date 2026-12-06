@@ -33,7 +33,7 @@
     const current=opts.visualSizeClass||window.CreatureGenetics?.creatureSizeClass?.(kind,opts.genotype)||def.defaultSizeClass||'medium';
     const visualSizeClass=current==='small'?'medium':'large'; // Presentation only, not inheritable.
     const next={...opts,veteran,visualSizeClass,wildlifeRole:'predator',veteranSourceDenKey:opts.denKey||null,veteranSourceHerdKey:opts.herdKey||null}; // Count toward the original population without inheriting pack behavior.
-    for(const key of ['herdKey','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','denKey','denEntranceX','denEntranceY','linkedPatchId','grazingPatchId','patrolRoute','waterTile'])delete next[key];
+    for(const key of ['herdKey','herdHomeX','herdHomeY','herdSleepX','herdSleepY','herdSleepOffsetX','herdSleepOffsetY','denKey','denEntranceX','denEntranceY','linkedPatchId','grazingPatchId','grazingTile','patrolRoute','patrolPoints','waterTile'])delete next[key];
     return next;
   }
   function definition(def,record,tile){

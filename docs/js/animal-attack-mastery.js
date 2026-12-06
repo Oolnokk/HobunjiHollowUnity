@@ -65,7 +65,7 @@
     const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['basic','guardCharge']);
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
     if(/grehlr/i.test(kind))ids.add('grehlrStink');
-    if (kind === 'pingdort') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
+    if (kind === 'pingdort' || kind === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
   function configureWild(actor,random=Math.random){

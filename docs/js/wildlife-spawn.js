@@ -1218,7 +1218,7 @@
   function removeRoamingHerdSlot(herdKey) {
     let removed = 0; // Count used by midnight diagnostics; not required for the ordinary spawn loop.
     for (const creature of [...deps.hostileObjects]) {
-      if ((creature.herdKey !== herdKey && creature.veteranSourceHerdKey !== herdKey) || creature.health <= 0) continue; // Leave lootable corpses and unrelated released livestock untouched.
+      if (creature.herdKey !== herdKey || creature.health <= 0) continue; // Solitary veterans and lootable corpses survive herd rotation.
       deps.hostileObjects.delete(creature);
       deps.despawnCreature?.(creature); // Use the existing full scene/rig cleanup, never only remove an actor from the Set.
       removed++;
