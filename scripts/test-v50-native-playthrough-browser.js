@@ -110,11 +110,18 @@ const cdn={
       });
       assert(benchAudit.upper.length>0&&benchAudit.controls===benchAudit.upper.length*2&&benchAudit.registered,'Native floors must mount usable two-seat benches: '+JSON.stringify(benchAudit));
       const bench=benchAudit.upper[0]; // Reserve a real front approach, and remember the entrance for the existing puzzle solver.
-      await page.evaluate(b=>{
+      const approach=await page.evaluate(b=>{
         const api=window.DevRandomRuin;
-        api.setPlayerWorldPoint({x:b.x,z:b.z+(b.yaw===0?1:-1)*.8,y:b.y},{grounded:true,snapCamera:false});
+        window.PlayerJump?.reset?.(); // A test teleport is not a jump landing: discard any previous flight owner before setting the new grounded point.
+        const moved=api.setPlayerWorldPoint({x:b.x,z:b.z+(b.yaw===0?1:-1)*.8,y:b.y},{grounded:true,snapCamera:false});
+        const control=api.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===b.id);
+        return {moved,diagnostic:control?.seatDebug?.()};
       },bench);
-      await page.waitForFunction(id=>window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id)?.available?.(),bench.id,{timeout:15000});
+      assert(approach.moved,'Could not set the grounded bench approach: '+JSON.stringify({bench,approach}));
+      await page.waitForFunction(id=>window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id)?.available?.(),bench.id,{timeout:15000,polling:100}).catch(async error=>{
+        const diagnostic=await page.evaluate(id=>window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id)?.seatDebug?.(),bench.id);
+        throw new Error('Generated bench never became available: '+JSON.stringify({bench,approach,diagnostic}),{cause:error});
+      });
       const pose=await page.evaluate(id=>{
         window.DevRandomRuin.getInteractionControls().find(c=>c.kind==='ruinStoneBench'&&c.object?.name===id).onPress();
         const sit=window.__hobunjiFurnitureDebug.sitState;
