@@ -887,6 +887,13 @@
     for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);
   }
 
+  function hasPlayerStagedAction() {
+    for (const action of activeStaged) {
+      if (!action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player)) return true;
+    }
+    return false;
+  }
+
   function cancelAllStaged() {
     for (const action of Array.from(activeStaged)) {
       if (action.data?.isBandit) continue;
@@ -956,6 +963,7 @@
     playerMeleeThreat,
     currentPlayerMeleeThreat,
     cancelAllStaged,
+    hasPlayerStagedAction, // Non-mutating eligibility check for low-priority bandaging.
     cancelStagedForAttacker,
     meleeAimSolution,
     targetInsideAttackCone,
