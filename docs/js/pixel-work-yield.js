@@ -39,8 +39,13 @@
       }
     }finally{yielding=null;}
   }
+  // Behind an opaque loading screen nobody sees a long frame, so cooperating loops take bigger slices and the
+  // area's art finishes sooner (the world-map loader waits for it). Checked at most once per slice.
+  const COVERED_SLICE_MS = 32;
+  function sliceBudget(){try{return window.LoadingScreenRuntime?.coversWorld?.()===true?COVERED_SLICE_MS:SLICE_MS;}catch(_){return SLICE_MS;}}
   function maybeYield() {
     if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
+    if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
     return new Promise(resolve=>{waiters.push(resolve);releaseWaiters();});
   }
 

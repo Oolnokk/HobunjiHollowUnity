@@ -1042,6 +1042,7 @@
       if (_pendingCanvasCache.get(cacheKey) === work) _pendingCanvasCache.delete(cacheKey);
     });
     _pendingCanvasCache.set(cacheKey, work);
+    globalThis.HobunjiLiveLoadingStatus?.track?.(work, 'metal art').catch(() => {}); // World-map loaders wait for queued recolors; failures are handled above.
     return work;
   }
 

@@ -11,6 +11,13 @@
   const LORE_FONT_URL = 'assets/hud/KhymeryyanRomanLetters+Numbers.otf.ttf';
   const TANKAN_FONT_URL = 'assets/hud/tankanscript_rotated_flipped_horiz.otf';
   const MIN_VISIBLE_MS = 5000; // Used by hide() so boot/map loaders stay readable for at least five seconds.
+  // A world-map loader stays up after the area is built until its queued background work (sprite/portrait/metal art,
+  // fetches, three.js assets, shader compiles) has been quiet for SETTLE_QUIET_MS, at most SETTLE_MAX_MS. Without it
+  // the screen lifted on a half-settled area and that art then ran in 50-100 ms chunks during play (often combat).
+  const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
+  const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
+  const SETTLE_MAX_MS = 20000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
+  const SETTLE_POLL_MS = 120;
   const TIP_ROTATE_MS = 10000; // Used by startTipRotation() so long loading screens show a fresh tip every ten seconds.
   const BUILDING_AREA_RE = /^(?:interior|map_i_)/i; // Used only as a fallback until the canonical building-area accessor is initialized.
   const BUILDING_CALL_RE = /\b(?:enterBuilding|enterInterior|exitBuilding|leaveBuilding|exitInterior|leaveInterior)\b/i; // Used to suppress explicit building entry/exit callbacks.
@@ -713,10 +720,48 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     }
   }
 
+  function backgroundWorkPending() {
+    try { return Number(window.HobunjiLiveLoadingStatus?.pendingCount?.()) || 0; } catch (_) { return 0; }
+  }
+  function shaderCompileCount() {
+    try { const t = window.RendererBuildCounters?.snapshot?.(); return t ? (t.programs || 0) + (t.pipelines || 0) : 0; } catch (_) { return 0; }
+  }
+  // Resolves once the area's background work has been quiet long enough, the cap elapses, or a newer loader replaces this one.
+  function waitForBackgroundSettle(generation) {
+    const started = nowMs();
+    let quietSince = null, compiles = shaderCompileCount();
+    state.settle = { generation, started, polls: 0, lastPending: backgroundWorkPending(), outcome: 'waiting' };
+    return new Promise(resolve => {
+      const finish = outcome => {
+        if (state.settle?.generation === generation) { state.settle.outcome = outcome; state.settle.ms = Math.round(nowMs() - started); }
+        resolve();
+      };
+      const poll = () => {
+        if (generation !== state.generation || state.finalHiddenGeneration === generation || state.introduction) { finish('superseded'); return; }
+        const t = nowMs(), pending = backgroundWorkPending(), nextCompiles = shaderCompileCount();
+        state.settle.polls++; state.settle.lastPending = pending;
+        if (pending || nextCompiles !== compiles) quietSince = null;
+        else if (quietSince === null) quietSince = t;
+        compiles = nextCompiles;
+        const elapsed = t - started;
+        setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
+        if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
+        if (elapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
+        setTimeout(poll, SETTLE_POLL_MS);
+      };
+      poll();
+    });
+  }
+
   function hide(reason = 'map-ready') {
     if (state.introduction) return Promise.resolve(); // Ordinary map completion cannot dismiss a staged introduction.
     if (!state.generation) return Promise.resolve();
     const generation = state.generation; // Used to make a delayed five-second hide harmless if a newer world transition starts first.
+    if (SETTLE_REASON_RE.test(reason) && typeof setTimeout === 'function' && state.settleGeneration !== generation) {
+      state.settleGeneration = generation; // One settle wait per loader; the follow-up hide() below goes straight through.
+      state.reason = 'settling-background-work';
+      return waitForBackgroundSettle(generation).then(() => (generation === state.generation ? hide(reason) : undefined));
+    }
     state.reason = reason;
     setProgress(100, 'map-ready');
     const wait = Math.max(0, MIN_VISIBLE_MS - (nowMs() - state.visibleSince));
@@ -1093,6 +1138,9 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       transitionHookInstalled: state.transitionHookInstalled,
       dependencyInitHooks: state.dependencyInitHooks,
       suppressedByOnboarding: state.suppressedByOnboarding,
+      settle: state.settle ? { ...state.settle } : null, // Last world-map settle wait: outcome, ms, polls, lastPending.
+      settleQuietMs: SETTLE_QUIET_MS,
+      settleMaxMs: SETTLE_MAX_MS,
     }),
     formatDebug,
   });

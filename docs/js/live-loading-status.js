@@ -166,6 +166,7 @@
     installed: true,
     begin,
     track,
+    pendingCount, // O(1): fetches + three.js assets + explicit art/world tasks. The world-map loader waits on it.
     snapshot() {
       const activity = pending(); // Copyable Pixel Probe diagnostics, never assembled in the game loop.
       return {
