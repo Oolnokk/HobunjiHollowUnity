@@ -525,6 +525,34 @@ const zeroWindup = tick(scrubActor.legs, 0, { kick: { side: 'right', style: 'sid
 near(zeroWindup.kick.bodyRotationDeg.yaw, -45);
 const fullHold = tick(scrubActor.legs, 0, { kick: { side: 'right', style: 'side', progress: .99, wf: 0, sf: .4, hf: 1, previewFromNeutral: true } }, 1);
 near(fullHold.kick.bodyRotationDeg.yaw, -90);
+// Authored ankle coordinates override only their specified endpoint; the
+// other leg is still planted, and the same pose is independent of seek order.
+const customProfile = { side:'right',style:'side',previewFromNeutral:true,wf:.25,sf:.5,hf:.8,
+  footTargets:{windup:{x:.18,y:.55,z:-.12},strike:{x:-.25,y:.8,z:.65}} };
+const sampleCustom = progress => tick(scrubActor.legs,0,{kick:{...customProfile,progress}},1);
+const customNeutral = sampleCustom(0);
+const customChamber = sampleCustom(.25);
+const customStrike = sampleCustom(.5);
+const anatomy = scrubActor.legs.getMotionAnatomy?.()?.find(a=>a.side==='right');
+const len = anatomy?.length || customNeutral.legLength || (customStrike.right.hipY - customNeutral.right.targetY);
+assert(Number.isFinite(len) && len>0, 'standing length available for authored target');
+near(customChamber.right.targetX-customNeutral.right.targetX,.18*len);
+near(customChamber.right.targetY-customNeutral.right.targetY,.55*len);
+near(customChamber.right.targetZ,-.12*len);
+near(customStrike.right.targetX-customNeutral.right.targetX,-.25*len);
+near(customStrike.right.targetY-customNeutral.right.targetY,.8*len);
+near(customStrike.right.targetZ,.65*len);
+for(const key of ['targetX','targetY','targetZ']) near(customStrike.left[key],customNeutral.left[key]);
+sampleCustom(.92);
+const seekBack=sampleCustom(.25);
+for(const key of ['targetX','targetY','targetZ']) near(seekBack.right[key],customChamber.right[key]);
+const ankleWorld=scrubActor.legs.getKickFootTargetWorld('right',new Vector3());
+const roundTripAnkle=scrubActor.legs.worldToKickFootTarget('right',ankleWorld);
+for(const axis of ['x','y','z']) near(roundTripAnkle[axis],customProfile.footTargets.windup[axis]);
+const far=scrubActor.legs.worldToKickFootTarget('right',new Vector3(1e3,1e3,-1e3));
+assert(far && Object.values(far).every(Number.isFinite));
+assert(Math.hypot(far.x,far.y-1,far.z)<=1.00001,'drag cannot overextend the leg');
+assert.equal(scrubActor.legs.worldToKickFootTarget('left',ankleWorld),null);
 scrubActor.legs.dispose();
 
 // Drive the actual controls with DOM-shaped fields, not a copy of the event handlers.
@@ -549,6 +577,17 @@ const authorDocument = { getElementById: id => authorFields.get(id), querySelect
 const authorWindow = { ProceduralLegAnimation: context.window.ProceduralLegAnimation };
 vm.runInNewContext(fs.readFileSync('docs/js/attack-editor-kick-controls.js','utf8'), { window: authorWindow, document: authorDocument });
 const kickAuthor = authorWindow.AttackEditorKickControls;
+const customTargetProfile = kickAuthor.normalize({style:'side',side:'right',footTargets:{windup:{x:.2,y:.4,z:-.3},strike:{x:-.5,y:1,z:.7}}});
+assert.equal(customTargetProfile.footTargets.windup.z,-.3);
+const mirroredTargets=kickAuthor.mirror(customTargetProfile);
+near(mirroredTargets.footTargets.windup.x,-.2);
+near(mirroredTargets.footTargets.strike.x,.5);
+near(mirroredTargets.footTargets.strike.y,1);
+near(customTargetProfile.footTargets.windup.x,.2);
+assert.equal(kickAuthor.normalize({style:'side',side:'right',footTargets:{windup:{x:NaN,y:0,z:0}}}).footTargets,undefined);
+assert(editorHtml.includes('editorLegs?.worldToKickFootTarget?.(anim.kick.side, kickFootGizmo.position)'));
+assert(editorHtml.includes('(profile.footTargets ||= {})[editPhase] = target'));
+assert(editorHtml.includes('if (!transformControls.dragging || !anim.kick'));
 const standaloneActions = kickAuthor.standaloneActions();
 assert.equal(standaloneActions.length,4);
 assert.equal(new Set(standaloneActions.map(a=>a.id)).size,4);

@@ -41,6 +41,10 @@
     const out = { style: raw.style === 'side' ? 'side' : 'forward', side: raw.side,
       height: numeric(raw.height, .78, .2, 1), reach: numeric(raw.reach, .90, 0, .98) };
     for (const phase of PHASES) {
+      const point = raw.footTargets?.[phase]; // Optional complete XYZ endpoint in leg-length units.
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        (out.footTargets ||= {})[phase] = { x: limit(point.x,-1,1), y: limit(point.y,0,2), z: limit(point.z,-1,1) };
+      }
       for (const axis of AXES) {
         const value = raw.bodyRotationDeg?.[phase]?.[axis]; // Omitted angles inherit mirrored runtime defaults; zero is a real authored value.
         if (typeof value !== 'number' || !Number.isFinite(value)) continue;
@@ -54,6 +58,7 @@
     const out = normalize(raw); // Deep independent copy for history, import and action switching.
     if (!out) return null;
     out.side = out.side === 'left' ? 'right' : 'left';
+    for (const phase of PHASES) if (out.footTargets?.[phase]) out.footTargets[phase].x *= -1;
     for (const phase of PHASES) for (const axis of ['yaw', 'roll']) {
       if (out.bodyRotationDeg?.[phase]?.[axis] != null) out.bodyRotationDeg[phase][axis] *= -1;
     }
@@ -76,6 +81,12 @@
         : 'Kick poses are available for melee attack sequences.';
       if (!kick) return;
       side.value = kick.side; height.value = String(kick.height); reach.value = String(kick.reach);
+      for (const phase of PHASES) {
+        const status = byId('kickFootStatus-' + phase), reset = byId('kickFootReset-' + phase);
+        const target = kick.footTargets?.[phase];
+        if (status) status.textContent = target ? 'Custom ankle · ' + ['x','y','z'].map(axis => axis.toUpperCase()+' '+target[axis].toFixed(2)).join(' · ') : 'Automatic ankle';
+        if (reset) reset.disabled = !target;
+      }
       for (const field of fields) {
         const phase = field.dataset.kickPhase, axis = field.dataset.kickAxis;
         const value = kick.bodyRotationDeg?.[phase]?.[axis];
@@ -94,7 +105,13 @@
       if (style.value === 'off') commit(null);
       else commit({ ...(getKick() || { side: 'right' }), style: style.value }, 'strike');
     });
-    side.addEventListener('change', () => { const k = getKick(); if (k) commit({ ...k, side: side.value }, 'strike'); });
+    side.addEventListener('change', () => {
+      const k = normalize(getKick());
+      if (!k || k.side === side.value) return;
+      k.side = side.value;
+      for (const phase of PHASES) if (k.footTargets?.[phase]) k.footTargets[phase].x *= -1; // Reflect authored ankle offsets when switching kicking leg.
+      commit(k, 'strike');
+    });
     for (const [field, key] of [[height, 'height'], [reach, 'reach']]) {
       field.addEventListener('change', () => { const k = getKick(); if (k) commit({ ...k, [key]: field.value === '' ? k[key] : Number(field.value) }, 'strike'); });
     }
@@ -116,6 +133,14 @@
     }
     for (const button of document.querySelectorAll('[data-kick-preview]')) {
       button.addEventListener('click', () => focusPhase(button.dataset.kickPreview));
+    }
+    for (const phase of PHASES) {
+      byId('kickFootReset-' + phase)?.addEventListener('click', () => {
+        const k = normalize(getKick());
+        if (!k?.footTargets?.[phase]) return;
+        delete k.footTargets[phase];
+        commit(k, phase); // Other phase and portrait angles are untouched.
+      });
     }
     byId('kickResetRotation').addEventListener('click', () => {
       const k = normalize(getKick()); if (k) { delete k.bodyRotationDeg; commit(k, 'strike'); }

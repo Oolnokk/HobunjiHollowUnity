@@ -1315,6 +1315,7 @@
       }
     }
 
+    const kickVerticalPole = { x: 0, y: 1, z: 0 }; // Alternate knee bend when the striking ankle is directly forward/backward.
     function applyLegChain(side) {
       const mesh = state[side];
       const chain = legChains[side];
@@ -1329,8 +1330,10 @@
       const solveTarget = solvedY === target.y ? target : groundedSolveTarget.copy(target); // Do not accumulate corrections into animation state.
       solveTarget.y = solvedY;
       const bend = legBend[side];
+      const kickDz = solveTarget.z - chain.hip.position.z; // Detect the singular forward-pole direction for kick IK.
+      const kickPole = state.motionMode === 'kick' && Math.hypot(solveTarget.x - chain.hip.position.x, solveTarget.y - chain.hip.position.y) < Math.abs(kickDz) * 1e-4 ? kickVerticalPole : null;
       const solved = window.LegBones.solveTwoBoneLeg(THREE, {
-        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z,
+        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z, foldForward: kickPole,
         foldMaxLength: state.motionMode === 'kick' ? Math.max(0.001, posteriorY - contactY) : state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
       });
       chain.thigh.quaternion.copy(solved.thighQuaternion);
@@ -1876,6 +1879,51 @@
       return (w * chamberWeight + st * strikeWeight) * Math.PI / 180;
     }
 
+    // Optional anatomical targets are offsets from the standing ankle, in
+    // leg lengths. Raw config may bypass the editor, so validate at runtime too.
+    function validKickFootTarget(point) {
+      return point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+    }
+
+    function kickSoleLift(side) {
+      const foot = state[side], support = foot?.userData?.groundSupportBox;
+      return support && !state.hoverEnabled && !externalFootTargets
+        ? rolledSoleOffset(support, foot.scale, state[`${side}Roll`], state.extremityYRatio) : 0;
+    }
+
+    // Project the requested ankle onto the reachable sphere, accounting for
+    // the foot solver's automatic sole clearance. Avoid singular hip targets.
+    function constrainKickFoot(target, side, length, contactY) {
+      const hip = legChains[side].hip.position, sole = kickSoleLift(side);
+      target.y = Math.max(contactY, target.y);
+      const dx = target.x - hip.x, dy = target.y + sole - hip.y, dz = target.z - hip.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1e-8) { target.set(hip.x, Math.max(contactY, hip.y - length * .025 - sole), hip.z); return target; }
+      const scale = Math.max(length * .025, Math.min(length, distance)) / distance;
+      if (Math.abs(scale - 1) > 1e-9) target.set(hip.x + dx * scale, Math.max(contactY, hip.y + dy * scale - sole), hip.z + dz * scale);
+      return target;
+    }
+
+    let kickAuthorPoint = null; // Lazy scratch used only by interactive foot-target authoring.
+    function getKickFootTargetWorld(side, out) {
+      if (state.disposed || state.motionMode !== 'kick' || side !== state.kickStart?.side || !out) return null;
+      root.updateWorldMatrix(true, false);
+      out.copy(state[`${side}Target`]);
+      out.y += kickSoleLift(side);
+      return root.localToWorld(out); // Gizmo follows the actual ankle, not the tilted portrait.
+    }
+    function worldToKickFootTarget(side, point) {
+      if (state.disposed || state.motionMode !== 'kick' || side !== state.kickStart?.side || !validKickFootTarget(point)) return null;
+      const contact = state[`${side}ContactY`], idleX = side === 'left' ? state.idleLeftX : state.idleRightX;
+      const length = Math.max(.001, posteriorY - contact);
+      kickAuthorPoint ||= new THREE.Vector3();
+      root.updateWorldMatrix(true, false);
+      const local = root.worldToLocal(kickAuthorPoint.copy(point));
+      local.y -= kickSoleLift(side);
+      constrainKickFoot(local, side, length, contact);
+      return { x: (local.x - idleX) / length, y: (local.y - contact) / length, z: local.z / length };
+    }
+
     function applyKickFootwork(kick) {
       const p = kick.progress; // Normalized progress on the caller's windup/strike/hold/return clock.
       let start = state.kickStart; // Retains the current stride's entry pose rather than snapping to a fresh stance.
@@ -1920,16 +1968,28 @@
         const sideKick = kick.style === 'side'; // More tightly chambered side kick, with a stronger heel-first extension.
         const chamberLift = Math.min(height, sideKick ? 0.57 : 0.48);
         const chamberReach = Math.min(reach, sideKick ? 0.06 : 0.14);
-        const lift = striking ? length * (chamberLift * chamberWeight + height * strikeWeight) : 0;
-        const forward = striking ? length * (chamberReach * chamberWeight + reach * strikeWeight) : 0;
+        const windupTarget = striking && validKickFootTarget(kick.footTargets?.windup) ? kick.footTargets.windup : null;
+        const strikeTarget = striking && validKickFootTarget(kick.footTargets?.strike) ? kick.footTargets.strike : null;
+        const custom = windupTarget || strikeTarget; // Missing endpoints retain their original procedural motion.
+        const wx = windupTarget ? Math.max(-1, Math.min(1, windupTarget.x)) : 0;
+        const sx = strikeTarget ? Math.max(-1, Math.min(1, strikeTarget.x)) : 0;
+        const wy = windupTarget ? Math.max(0, Math.min(2, windupTarget.y)) : chamberLift;
+        const sy = strikeTarget ? Math.max(0, Math.min(2, strikeTarget.y)) : height;
+        const wz = windupTarget ? Math.max(-1, Math.min(1, windupTarget.z)) : chamberReach;
+        const sz = strikeTarget ? Math.max(-1, Math.min(1, strikeTarget.z)) : reach;
+        const lateral = striking ? length * (wx * chamberWeight + sx * strikeWeight) : 0;
+        const lift = striking ? length * (wy * chamberWeight + sy * strikeWeight) : 0;
+        const forward = striking ? length * (wz * chamberWeight + sz * strikeWeight) : 0;
         const roll = striking ? -0.12 * chamberWeight - (sideKick ? 0.48 : 0.32) * strikeWeight : 0;
-        target.set(initial.x + (idleX - initial.x) * entry,
+        target.set(initial.x + (idleX - initial.x) * entry + lateral,
           contactY + initial.y * (1 - entry) + lift,
           initial.z * (1 - entry) + state.splitZ[side] * recovery * entry + forward);
         state[`${side}Roll`] = initial.roll * (1 - entry) + roll;
         // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
         // Preserve a running entry stride until the windup has finished.
-        if (p >= wf && striking) {
+        if (custom && (neutral || p >= wf || entry > .999)) {
+          constrainKickFoot(target, side, length, contactY);
+        } else if (p >= wf && striking) {
           const hip = legChains[side].hip.position;
           const dx = target.x - hip.x, dy = target.y - hip.y;
           const available = Math.sqrt(Math.max(0, length * length - dx * dx - dy * dy));
@@ -2222,6 +2282,7 @@
         state.motionMode = previous.motionMode;
         state.runLean = previous.runLean;
       },
+      getKickFootTargetWorld, worldToKickFootTarget, // Editor gizmo round-trips the same solved ankle in species-independent units.
       getKickBodyRotation: () => state.motionMode === 'kick' && !externalFootTargets && !state.disposed ? state.kickBodyRotation : null, // Borrowed radians sample, read-only for portrait renderers.
       getRunLean: () => state.runLean, // Allocation-free body-composition input independent of debug mesh scans.
       // Weapon-stance lowering: the caller asks for a hip drop in root-local units (fraction of height × modelHeight, see weapon-stance-drop-runtime.js);

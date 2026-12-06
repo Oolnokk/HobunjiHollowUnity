@@ -254,6 +254,13 @@ canvas{display:block;width:100%;height:100%}
       <div class="field"><label for="kick-strike-pitch">Pitch (°)</label><div class="fieldRow"><input id="kick-strike-pitch-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="pitch"><input id="kick-strike-pitch" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="pitch" style="width:88px"></div></div>
       <div class="field"><label for="kick-strike-yaw">Yaw (°)</label><div class="fieldRow"><input id="kick-strike-yaw-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="yaw"><input id="kick-strike-yaw" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="yaw" style="width:88px"></div></div>
       <div class="field"><label for="kick-strike-roll">Roll (°)</label><div class="fieldRow"><input id="kick-strike-roll-slider" type="range" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="roll"><input id="kick-strike-roll" type="number" min="-180" max="180" step="1" data-kick-phase="strike" data-kick-axis="roll" style="width:88px"></div></div>
+        <div class="hr"></div>
+        <b>Striking foot · inverse kinematics</b>
+        <div class="help">Move the ankle in 3D at Windup or Strike. The knee follows the existing two-bone IK; the other foot stays planted. Custom targets replace Height/Reach for that phase, in leg-length units. Reset either phase to its automatic pose.</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="kickFootMove-windup">Move windup foot</button><button type="button" class="secondary" id="kickFootReset-windup">Auto</button></div>
+        <div class="help" id="kickFootStatus-windup">Automatic ankle</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="secondary" id="kickFootMove-strike">Move strike foot</button><button type="button" class="secondary" id="kickFootReset-strike">Auto</button></div>
+        <div class="help" id="kickFootStatus-strike">Automatic ankle</div>
         <div class="row"><button type="button" class="secondary" id="kickResetRotation">Restore automatic angles</button><button type="button" class="secondary" data-kick-preview="neutral">Preview neutral</button></div>
       </div>
     </details>
@@ -344,8 +351,8 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
-<script src="../../js/procedural-leg-animation.js?v=20261206kickPose6"></script>
-<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor5"></script>
+<script src="../../js/procedural-leg-animation.js?v=20261206kickPose7"></script>
+<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor6"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261127localPoseAudit2"></script>
@@ -697,7 +704,7 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: kick portrait rotation preserves the existing camera-facing head; the neck strength slider controls the compensation.',
+    'Latest: drag either kick phase ankle with the shared transform gizmo; custom targets drive real two-bone IK and species-scaled export.',
     (() => { const d = editorLegs?.getStandingPoseDebug?.()?.kick; return d?.active ? 'Kick: ' + d.side + ' · ' + Math.round(d.progress * 100) + '% · portrait ' + JSON.stringify(d.bodyRotationDeg) : 'Kick: inactive'; })(),
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
@@ -902,7 +909,7 @@ toolBase.add(toolHolder);
 const transformControls = new TransformControls(camera, renderer.domElement);
 scene.add(transformControls);
 let gizmoMode = 'off'; // 'off' | 'translate' | 'rotate'
-let gizmoTargetMode = 'tool'; // Gizmo can edit the tool, a virtual Nut/Bridge endpoint, or the avatar-local right hand.
+let gizmoTargetMode = 'tool'; // Shared gizmo edits tool, grip endpoints, free hand or striking ankle.
 let editPhase = 'windup'; // Single source of truth for pose tabs, sliders, and TransformControls.
 
 transformControls.addEventListener('dragging-changed', e => { controls.enabled = !e.value; });
@@ -916,6 +923,9 @@ const gizmoProxy = new THREE.Object3D();
 toolBase.add(gizmoProxy);
 const freeHandGizmo = new THREE.Object3D(); // Tracks the selected keyframe's right-hand position independently of the instrument.
 freeHandGizmo.name = 'attack_editor_free_right_hand';
+const kickFootGizmo = new THREE.Object3D(); // Scene-space ankle proxy does not inherit temporary torso tilt or body scale.
+kickFootGizmo.name = 'attack_editor_kick_foot_gizmo';
+scene.add(kickFootGizmo);
 const gripAxisMarkers = { // The authored Nut/Bridge sockets live beside the real Kurraya geometry and render through its two opaque sprite planes.
   start: new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 8), new THREE.MeshBasicMaterial({ color: 0x22d3ee, depthTest: false, depthWrite: false })),
   end: new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, depthWrite: false })),
@@ -968,17 +978,35 @@ function syncGizmoProxy() {
   gizmoProxy.position.copy(toolHolder.position).add(proxyPivotWorldOffset(toolHolder.quaternion));
   gizmoProxy.updateMatrixWorld(true);
 }
-const gizmoTarget = () => gizmoTargetMode === 'rightHand' ? freeHandGizmo
-  : gripAxisMarkers[gizmoTargetMode] || gizmoProxy;
+function syncKickFootGizmo() {
+  if (!anim.kick || !['windup','strike'].includes(editPhase)) return false;
+  if (!editorLegs?.getKickFootTargetWorld?.(anim.kick.side, kickFootGizmo.position)) return false;
+  kickFootGizmo.updateMatrixWorld(true);
+  return true;
+}
+const gizmoTarget = () => gizmoTargetMode === 'kickFoot' ? kickFootGizmo
+  : gizmoTargetMode === 'rightHand' ? freeHandGizmo : gripAxisMarkers[gizmoTargetMode] || gizmoProxy;
 function refreshGizmoTarget() {
   syncGripAxisMarkers(); // Keep both points aligned after tool change, species scale, or numeric grip edits.
   if (gizmoMode === 'off') return;
-  if (gizmoTargetMode === 'rightHand') syncFreeHandGizmo();
+  if (gizmoTargetMode === 'kickFoot') {
+    if (!syncKickFootGizmo()) { setGizmoMode('off'); return; }
+  } else if (gizmoTargetMode === 'rightHand') syncFreeHandGizmo();
   else if (!gripAxisMarkers[gizmoTargetMode]) syncGizmoProxy();
   transformControls.attach(gizmoTarget());
 }
 
 transformControls.addEventListener('objectChange', () => {
+  if (transformControls.object === kickFootGizmo) {
+    if (!transformControls.dragging || !anim.kick || !['windup','strike'].includes(editPhase)) return;
+    const target = editorLegs?.worldToKickFootTarget?.(anim.kick.side, kickFootGizmo.position);
+    if (!target) return;
+    const profile = window.AttackEditorKickControls.normalize(anim.kick);
+    (profile.footTargets ||= {})[editPhase] = target; // Same JSON/undo/local combo path as portrait angles.
+    setAuthoredKick(profile);
+    applyPoseToRig(anim.poses[editPhase]); // Immediate real leg IK and pants deformation while dragging.
+    return;
+  }
   if (transformControls.object === freeHandGizmo) {
     const right = anim.poses[editPhase].rightHand ||= { enabled: true };
     right.enabled = true;
@@ -1039,14 +1067,16 @@ transformControls.addEventListener('objectChange', () => {
 
 function setGizmoMode(mode, target = 'tool') {
   gizmoMode = mode;
-  gizmoTargetMode = target; // Existing toolbar returns to tool; Nut/Bridge and Free Hand buttons deliberately select a different target.
+  gizmoTargetMode = target; // Existing toolbar returns to tool; special buttons select their respective proxy.
+  transformControls.setSpace(target === 'kickFoot' ? 'world' : 'local'); // Move the actual ankle in world XYZ, not in the rotating torso frame.
   if (mode === 'off') {
     transformControls.detach();
   } else {
     focusPreviewOnPhase(editPhase); // The visible frame and edited pose can no longer diverge.
     refreshGizmoTarget();
-    transformControls.setMode(mode);
+    if (gizmoMode !== 'off') transformControls.setMode(mode);
   }
+  mode = gizmoMode; // A missing ankle/neutral phase may have detached the gizmo during refresh.
   $('gizmoOffBtn').classList.toggle('active', mode === 'off');
   $('gizmoMoveBtn').classList.toggle('active', mode === 'translate');
   $('gizmoRotateBtn').classList.toggle('active', mode === 'rotate');
@@ -3228,12 +3258,24 @@ function animate() {
     refreshPreviewDebug(); // Existing mobile debug panel shows the reconstructed physical state.
   } else updatePreviewFlail(previewT, playing ? dt : 0);
   lastFlailPreviewT = previewT;
+  if (transformControls.object === kickFootGizmo && !transformControls.dragging) {
+    if (!syncKickFootGizmo()) setGizmoMode('off'); // Snap to the reachable ankle on release; do not fight the pointer during dragging.
+  }
   updateGroundPreviewStatus(now);
   renderer.render(scene, camera); // Head-anchored and hand-anchored tools now share the normal preview draw.
 }
 kickAuthoringUi = window.AttackEditorKickControls.bind({ getKick: () => anim.kick, setKick: setAuthoredKick,
   getAvailability: kickAuthoringAvailability, focusPhase: phase => { selectEditPhase(phase); } });
 kickAuthoringUi.sync();
+for (const phase of ['windup','strike']) {
+  $('kickFootMove-' + phase).addEventListener('click', () => {
+    if (!anim.kick || !kickAuthoringAvailability().allowed) return;
+    selectEditPhase(phase);
+    setGizmoMode('translate','kickFoot');
+    if (gizmoMode === 'off') logDebug('Kick foot gizmo unavailable until the avatar leg rig is ready.');
+    else logDebug('Move ' + anim.kick.side + ' ankle at ' + phase + ' · live two-bone IK.');
+  });
+}
 animate();
 
 $('windupFracVal').textContent = `${Math.round(anim.windupFrac * 100)}%`;
