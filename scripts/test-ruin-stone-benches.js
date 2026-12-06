@@ -51,10 +51,10 @@ assert(controls.every(c=>c.available()));
 controls[1].onPress();
 assert.equal(calls.length,1);
 assert.deepEqual(calls[0],['ruinStoneBench',record.x-1,record.z-.5,2,1,record.yaw*180/Math.PI,1,record.id]); // Match the actual eight-argument beginSitInteraction contract, including yaw and named seat identity.
-floor=0;assert(controls.every(c=>!c.available()));controls[0].onPress();assert.equal(calls.length,1);
-floor=4;player.y=(record.z-.8)*32;assert(controls.every(c=>!c.available()));
-player.y=(record.z+.8)*32;occupied=true;assert(controls.every(c=>!c.available()));
-occupied=false;canSit=false;assert(controls.every(c=>!c.available()));
+floor=0;assert(controls.every(c=>!c.available()));assert.equal(controls[0].seatDebug().reason,'different-floor');controls[0].onPress();assert.equal(calls.length,1);
+floor=4;player.y=(record.z-.8)*32;assert(controls.every(c=>!c.available()));assert.equal(controls[0].seatDebug().reason,'outside-front-approach');controls[0].onPress();assert.equal(calls.length,1);
+player.y=(record.z+.8)*32;occupied=true;assert(controls.every(c=>!c.available()));assert.equal(controls[0].seatDebug().reason,'occupied');controls[0].onPress();assert.equal(calls.length,1);
+occupied=false;canSit=false;assert(controls.every(c=>!c.available()));assert.equal(controls[0].seatDebug().reason,'player-state');controls[0].onPress();assert.equal(calls.length,1);
 fixture.RuinStoneBenches.clearScene(scene);
 assert.equal(registered.size,0);assert.equal(colliders.size,0);assert.equal(controls.length,0);assert.equal(disposed,2);
 const successor=fixture.RuinStoneBenches.mount(options);
