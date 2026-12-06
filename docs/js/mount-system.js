@@ -1158,11 +1158,22 @@
     const direct = pitch >= 0 ? 1 : 0;
     const profile = window.Combat?.meleeLungeProfile?.(basePx, pitch, 0, 1, direct, direct, !!direct);
     const pitchFraction = Math.abs(pitch) / (Math.PI / 2); // Compatibility for isolated tools/fixtures before Combat initializes.
-    const vaultForwardMultiplier = deps.clamp(Number(mountedTrainingModifiers().vaultForwardSpeed) || 1, 1, 1.5); // Saved Cliff Runner ranks scale only horizontal launch, once per vault.
-    const distancePx = Math.min(VAULT_MAX_TILES * deps.TILE, Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))))) * vaultForwardMultiplier; // Preserve bounded planning (at most 10.5 tiles at max rank).
+    const vaultForwardMultiplier = deps.clamp(Number(mountedTrainingModifiers().vaultForwardSpeed) || 1, 1, 1.5); // Saved Cliff Runner ranks strengthen the 3D camera-directed impulse once at takeoff.
+    const baseDistancePx = Math.min(VAULT_MAX_TILES * deps.TILE, Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))))); // Original untrained horizontal reach.
     const pitchRise = Math.max(0, Number(profile?.verticalTravelUnits ?? (rangeTiles * (1 - 0.5 * pitchFraction) * Math.sin(pitch))));
     const naturalArc = VAULT_BASE_ARC * (1 - 0.65 * Math.max(0, -Math.sin(pitch)));
-    const riseBudget = naturalArc + pitchRise;
+    const baseRiseBudget = naturalArc + pitchRise; // Preserve untrained vault height and natural lift.
+    const baseReleaseVy = Math.sqrt(2 * VAULT_GRAVITY * baseRiseBudget); // Untrained vertical launch velocity in world units/s.
+    const baseFlatDuration = 2 * baseReleaseVy / VAULT_GRAVITY; // Same-floor flight time used to recover the untrained horizontal velocity.
+    const aimY = Math.sin(pitch), aimHorizontal = Math.cos(pitch); // Signed vertical and horizontal components of the unit camera vector.
+    const requestedAimBonus = rangeTiles / levelFlightSeconds * (vaultForwardMultiplier - 1); // Rank bonus is a fraction of the level-aim launch speed, even for vertical aim.
+    const aimBonus = aimY < 0 ? Math.min(requestedAimBonus, Math.max(0, (baseReleaseVy - 0.25) / -aimY)) : requestedAimBonus; // Grounded vaults keep a small positive liftoff; limit the entire bonus vector, not just its Y component.
+    const aimBonusForward = aimBonus * aimHorizontal, aimBonusUp = aimBonus * aimY; // Camera-aligned extra world velocity, including a downward component.
+    const trainedReleaseVy = baseReleaseVy + aimBonusUp; // Add the camera impulse to ordinary lift rather than multiplying that lift.
+    const riseBudget = aimBonusUp === 0 ? baseRiseBudget : trainedReleaseVy * trainedReleaseVy / (2 * VAULT_GRAVITY); // Recompute the reachable height from the new ballistic impulse.
+    const trainedFlatDuration = 2 * trainedReleaseVy / VAULT_GRAVITY; // Upward/downward aim changes airtime through gravity, not time scaling.
+    const distancePx = aimBonus === 0 ? baseDistancePx : Math.min(VAULT_MAX_TILES * 1.5 * deps.TILE,
+      (baseDistancePx / baseFlatDuration + aimBonusForward * deps.TILE) * trainedFlatDuration); // Replan collision-safe reach from velocity and airtime; retain a finite travel/work cap.
     const dirX = Math.cos(yaw), dirY = Math.sin(yaw);
     const distanceTiles = distancePx / deps.TILE;
     // Try the intended landing first, then shorten in bounded increments until the full
@@ -1185,7 +1196,7 @@
         distancePx: travel, dirX, dirY, duration, arc,
         driftSpeedPxS: travel / duration, releaseVy, fallSpeed: -releaseVy, fallElapsed: 0, // Frozen world-space launch velocity and elapsed air time.
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
-        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, vaultForwardMultiplier, blocked: false,
+        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, vaultForwardMultiplier, aimBonusForward, aimBonusUp, blocked: false,
       };
       const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2),
         Math.ceil((releaseVy + Math.abs(releaseVy - VAULT_GRAVITY * duration)) * duration / VAULT_STEP_TILES));
@@ -1213,7 +1224,7 @@
     mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, vaultForwardMultiplier: plan.vaultForwardMultiplier, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, vaultForwardMultiplier: plan.vaultForwardMultiplier, aimBonusForwardTilesS: plan.aimBonusForward, aimBonusUpTilesS: plan.aimBonusUp, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
