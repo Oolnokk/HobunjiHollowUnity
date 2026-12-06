@@ -435,7 +435,7 @@ console.log('Ragdoll scoped pivot ownership: prone, replacement, live impacts, c
     root.rotation = { x: 0, y: 0, z: 0 };
     root.scale = { x: 1, y: 1, z: 1, setScalar(n) { this.x = this.y = this.z = n; } };
     root.visible = true;
-    return { root, pose: null, update(_camera, pose) { this.pose = pose; },
+    return { root, pose: null, update(_camera, pose, _seconds, _carrying, _blink, _foot, rigidImpact) { this.pose = pose; this.rigidImpact = rigidImpact; },
       dispose() { root.parent?.remove(root); } };
   };
   const makeBird = (kind, ruin = false) => {
@@ -474,10 +474,12 @@ console.log('Ragdoll scoped pivot ownership: prone, replacement, live impacts, c
     assert.equal(wing.root.parent,pivot,'the visible rig follows the exact same directional impact transform as the native card');
     visuals.tick(.016);
     assert.equal(wing.pose,'glide','regular hit suppresses the flapping pose while the shared reaction plays');
+    assert.equal(wing.rigidImpact,true,'authored impact suppresses camera counter-rotation');
     assert.equal(bird.avatarRef.frontPlane.visible,false,'no duplicate native card after reparent');
     impact.stopCreature(bird);
     visuals.tick(.016);
     assert.equal(wing.pose,'flap','flight art recovers when the shared reaction ends');
+    assert.equal(wing.rigidImpact,false,'camera correction resumes after the hit');
     bird.prone = true;
     assert(impact.triggerCreature(bird,'breakThrow','front')>0);
     impact.updateCreature(bird,clip.durationSeconds+.01);
@@ -491,6 +493,7 @@ console.log('Ragdoll scoped pivot ownership: prone, replacement, live impacts, c
     bird.health=0;bird.state='dying';actors.delete(bird);corpses.add(bird);
     assert(impact.startCreatureDeath(bird,'front')>0);
     assert.equal(wing.pose,'perched','death on a previously used pivot folds immediately');
+    assert.equal(wing.rigidImpact,true,'death stays in the authored body orientation');
     impact.sampleCreatureDeath(bird,1);
     visuals.tick(.016);
     assert.equal(wing.root.parent,bird._deathRecordedThrow.pivot);
