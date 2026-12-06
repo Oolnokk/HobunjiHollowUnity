@@ -14,12 +14,13 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Each materialized Slagothim trader carries a large canvas sack and has two independently owned Dabinggi-hounds; Jubmir retains his authored rescue coat.',
+    latestChange: 'Trader sacks use the shared authored furniture asset; each trader retains two independently owned Dabinggi-hounds.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
   const owners = new Map(); // Live trader ID -> one stable master, two hounds, and an NPC-only back burden.
-  const pillowPart = {"id":"part_msc116t0_flbxn","kind":"box","name":"Basic Bed Box","transform":{"x":0,"y":0.25,"z":-0.6256,"rx":0,"ry":0,"rz":0,"sx":0.7176,"sy":0.08,"sz":0.2944},"color":"#ae7e50","segments":4,"taperAxis":"y","topScaleX":0.92,"topScaleZ":0.92,"bottomScaleX":1,"bottomScaleZ":1,"topSkewX":0,"topSkewZ":0,"innerScale":0.68,"basinDepth":0.18,"liquidContainerId":null,"liquidLevel":0.5,"wonkiness":0.015,"materialRole":"fabric","materialTexture":"canvas.png","materialRotationDeg":0,"materialCapTexture":null,"materialCapRotationDeg":0,"materialFillEnabled":false,"materialFillColor":null,"materialFillMode":"auto","surfaceOpacity":1,"substanceColor":"#8b6540","substanceFillOpacity":0,"timelineUseSubstanceColor":false,"textureDataUrl":null,"textureName":"","textureTransparent":true,"textureTileSize":1,"tint":1.25}; // Copy of the authored basic-bed pillow; only its trader adaptation changes.
+  const BAG_KEY = 'traderSack'; // Canonical authored furniture shared with the editor.
+  let bagLoadRequested = false; // The entourage requests the asset once, not on every 100 ms poll.
   let posterior = null; // Shared scratch vector for the standard back-burden mounting solver.
   let originalMakeDefaultGenotype = null; // Preserves CreatureGenetics.makeDefaultGenotype before the rescue-only wrapper is installed.
 
@@ -166,56 +167,35 @@
     return hound;
   }
 
-  function roundedPillow(THREE, furniture, dimensions, color, center, name) {
-    // Preserve the authored pillow's canvas material. Puff its flat box into a
-    // genuinely curved, stuffed silhouette; use the normal volumetric outline.
-    const part = { ...pillowPart, name, color, kind: 'sphere', transform: {
-      x: center[0], y: center[1], z: center[2], rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1,
-    }};
-    const mesh = furniture.buildPartMesh(part, 0x91673e);
-    try {
-    const positions = mesh.geometry.getAttribute('position'); // Sphere vertices -> rounded rectangular sack.
-    const puff = v => Math.sign(v) * Math.pow(Math.min(1, Math.abs(v * 2)), .68);
-    for (let i = 0; i < positions.count; i++) positions.setXYZ(i,
-      puff(positions.getX(i)) * dimensions[0] * .5,
-      puff(positions.getY(i)) * dimensions[1] * .5,
-      puff(positions.getZ(i)) * dimensions[2] * .5);
-    positions.needsUpdate = true;
-    // Analytical superellipsoid normals remain smooth at the duplicated UV seam/poles.
-    const normals = mesh.geometry.getAttribute('normal');
-    const gradient = (v, radius) => Math.sign(v) * Math.pow(Math.abs(v / radius), 2 / .68 - 1) / radius;
-    for (let i = 0; i < positions.count; i++) {
-      const x = gradient(positions.getX(i), dimensions[0] * .5);
-      const y = gradient(positions.getY(i), dimensions[1] * .5);
-      const z = gradient(positions.getZ(i), dimensions[2] * .5);
-      const length = Math.hypot(x, y, z) || 1;
-      normals.setXYZ(i, x / length, y / length, z / length);
-    }
-    normals.needsUpdate = true;
-    mesh.geometry.computeBoundingBox();
-    mesh.geometry.computeBoundingSphere();
-    if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
-    else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
-    else mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
-    mesh.raycast = () => {}; // Permanent NPC luggage is never a player interaction/target.
-    return mesh;
-    } catch (error) {
-      mesh.geometry?.dispose?.();
-      mesh.material?.dispose?.();
-      throw error;
-    }
-  }
-
   function makeBag() {
-    const THREE = window.THREE, furniture = window.ProceduralFurniture;
-    if (!THREE?.Group || !furniture?.buildPartMesh) return null;
+    const THREE = window.THREE, furniture = window.ProceduralFurniture, authored = window.AuthoredFurniture;
+    if (!THREE?.Group || !furniture?.buildPartMesh || !authored?.peek) return null;
+    const data = authored.peek(BAG_KEY); // Existing furniture cache; geometry is built only once per live trader.
+    if (!data?.parts?.length) {
+      if (!bagLoadRequested && authored.load) {
+        bagLoadRequested = true;
+        authored.load(BAG_KEY).then(result => {
+          if (!result?.parts?.length) {
+            status.lastError = 'Missing authored trader sack: ' + BAG_KEY;
+            window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
+          }
+        });
+      }
+      return null;
+    }
     const group = new THREE.Group();
     group.name = 'trader_bag_burden';
-    group.userData.npcOnlyBurden = true; // Deliberately not registered in the player pickup/throw registry.
+    group.userData.npcOnlyBurden = true; // Never register as a player pickup or throw object.
+    group.userData.authoredFurnitureKey = BAG_KEY;
     try {
-      group.add(roundedPillow(THREE, furniture, [.88, 1.05, .50], '#98704a', [0,0,0], 'Stuffed canvas trader sack'));
-      group.add(roundedPillow(THREE, furniture, [.66,.22,.38], '#87603d', [0,.49,-.02], 'Folded canvas mouth'));
-      group.add(roundedPillow(THREE, furniture, [.67,.075,.39], '#533b26', [0,.40,-.02], 'Dark sack binding'));
+      for (const part of data.parts) {
+        const mesh = furniture.buildPartMesh(part, 0x91673e);
+        group.add(mesh); // Own geometry immediately, including if outline configuration throws.
+        if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
+        else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
+        else mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+        mesh.raycast = () => {}; // Permanent NPC luggage is never a player interaction/target.
+      }
       return group;
     } catch (error) {
       group.traverse(node => { if (node.isMesh) { node.geometry?.dispose?.(); node.material?.dispose?.(); } });

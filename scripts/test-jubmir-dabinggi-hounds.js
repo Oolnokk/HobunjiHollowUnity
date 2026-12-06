@@ -153,6 +153,19 @@ assert.equal(companionObjects.size, 2);
 assert.equal(api.releaseWalker(trader), false);
 window._npcWalkers.pop();
 
+// Repository authoring and runtime must share one source even without Three.
+const sack = JSON.parse(fs.readFileSync('docs/config/furniture-authored/traderSack.json', 'utf8'));
+const furnitureIndex = JSON.parse(fs.readFileSync('docs/config/furniture-authored/index.json', 'utf8'));
+assert.equal(furnitureIndex.furniture.filter(entry => entry.key === sack.key).length, 1);
+assert.equal(sack.parts.length, 3);
+assert(sack.parts.every(part => part.materialTexture === 'canvas.png' && part.sphereExponent === .68));
+assert(!sack.carryable?.enabled, 'NPC luggage must not be a registered carryable');
+const editor = fs.readFileSync('docs/tools/furniture-avatar-author/index.html', 'utf8');
+assert(editor.includes('docs/config/furniture-authored/traderSack.json'));
+assert(editor.includes("window.AuthoredFurniture.load('traderSack')"));
+assert(editor.includes('ProceduralFurniture.createRoundedSphereGeometry(part)'));
+assert(source.includes("const BAG_KEY = 'traderSack'"));
+
 // Real Three geometry and production back-mount solver when available.
 let THREE;
 try { THREE = require('three'); } catch (_) {}
@@ -165,10 +178,15 @@ if (THREE) {
     shatter.slice(start, end) + '\nreturn solveCarryMount;')(THREE, finite, new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3());
   let builds = 0, disposals = 0;
   window.THREE = THREE;
+  const procedural = fs.readFileSync('docs/js/procedural-furniture.js', 'utf8'); // Exercise the actual shared geometry function.
+  const geometryStart = procedural.indexOf('  function createRoundedSphereGeometry(');
+  const geometryEnd = procedural.indexOf('\n  function buildPartMesh(', geometryStart);
+  const createGeometry = new Function('THREE', procedural.slice(geometryStart, geometryEnd) + '\nreturn createRoundedSphereGeometry;')(THREE);
+  window.AuthoredFurniture = { peek(key) { assert.equal(key, sack.key); return sack; } };
   window.ProceduralFurniture = { buildPartMesh(part) {
     assert.equal(part.materialTexture, 'canvas.png');
     builds++;
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(.5, 16, 10), new THREE.MeshLambertMaterial({ color: part.color }));
+    const mesh = new THREE.Mesh(createGeometry(part), new THREE.MeshLambertMaterial({ color: part.color }));
     mesh.position.set(part.transform.x, part.transform.y, part.transform.z);
     mesh.geometry.addEventListener('dispose', () => disposals++);
     return mesh;
@@ -184,6 +202,7 @@ if (THREE) {
     api.sync();
     const bag = body.children.find(child => child.name === 'trader_bag_burden');
     assert(bag && bag.userData.npcOnlyBurden);
+    assert.equal(bag.userData.authoredFurnitureKey, sack.key);
     assert.equal(bag.children.length, 3);
     assert(bag.position.z < 0);
     const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
