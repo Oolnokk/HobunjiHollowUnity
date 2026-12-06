@@ -343,7 +343,13 @@
   // with enough saturation to not be outline/highlight detail, are recolored.
   // Classified once from the untouched base sprite, before belly/eye layers.
   function sourceKeyPredicate(px, sourceKey) {
-    const matches = window.ColorFill.sourceKeyMask(px, sourceKey); // Same HSV conventions as the shared shade-fill; the pixel worker builds the identical mask.
+    let matches;
+    if (typeof window.ColorFill?.sourceKeyMask === 'function') matches = window.ColorFill.sourceKeyMask(px, sourceKey); // Same HSV conventions as the shared shade-fill; the pixel worker builds the identical mask.
+    else { // Minimal ColorFill (tests, stripped tool pages): exact authored-colour match only.
+      const keyRgb = hexToRgb(sourceKey.hex);
+      matches = new Uint8Array(px.length >> 2);
+      for (let i = 0; i < px.length; i += 4) matches[i >> 2] = px[i + 3] > 0 && px[i] === keyRgb[0] && px[i + 1] === keyRgb[1] && px[i + 2] === keyRgb[2] ? 1 : 0;
+    }
     const predicate = i => matches[i >> 2] === 1;
     predicate.mask = matches; // Lets recolorPixels hand the flags to ColorFill without per-pixel closure calls.
     return predicate;

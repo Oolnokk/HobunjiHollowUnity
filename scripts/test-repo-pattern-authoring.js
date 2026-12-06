@@ -53,7 +53,7 @@ assert.match(colorFill, /isAuthoredWhite\(sourceData\[i\], sourceData\[i \+ 1\],
 assert.match(spriteRecolor, /directShadeFillPixels\(data, \[tr, tg, tb\], null\)/, 'SpriteRecolor direct mode routes through the shared shade-fill implementation');
 assert.doesNotMatch(spriteRecolor, /CreatureGeneticsRender\?\.recolorPixels/, 'pattern tint must not delegate back into the animal renderer');
 assert.match(weaving, /window\.ColorFill\?\.shadeFillPixels/, 'woven motif ink uses the canonical ColorFill shade implementation directly');
-assert.match(weaving, /sourceData: shadeSourceData,[\s\S]*?samplePredicate:[\s\S]*?applyPredicate:/, 'woven motifs measure source shading separately from their paint mask');
+assert.match(weaving, /sourceData: shadeSourceData,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/, 'woven motifs measure source shading separately from their paint mask');
 assert.match(renderer, /window\.ColorFill\?\.shadeFillPixels/, 'animal base and genetic pattern recoloring use the same canonical ColorFill implementation');
 assert.doesNotMatch(tool, /ctx\.createPattern\(/, 'preview must not tile the background texture');
 assert.match(tool, /'pattern-tool:weaving:' \+ background/, 'Weaving preview cache identity includes its mode plus the selected weaving background');
