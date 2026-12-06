@@ -10122,11 +10122,9 @@
         if (saveClock === true) world.calendar = snapshotWorldCalendar();
         if (typeof pendingOrdersWorldId !== 'undefined' && pendingOrdersWorldId === worldId) world.pendingSupplyOrders = pendingOrders.map(order => ({ ...order })); // World-scoped paid receipts survive reload and changes of player character.
         const member = world.members[charId] || (world.members[charId] = defaultWorldMemberState());
-        const skillProgress = window.SkillSystem?.snapshot?.(false); // Include live world XP in explicit browser/folder captures without another write.
-        if (skillProgress) {
-          member.skillLevels = skillProgress.levels;
-          member.skillExperience = skillProgress.experience;
-        }
+        const skillProfile = window.__hobunjiPlayerProfile || _playerData; // Awards mirror XP here; startup captures must not overwrite it with unrestored runtime defaults.
+        if (skillProfile?.skillLevels) member.skillLevels = { ...skillProfile.skillLevels };
+        if (skillProfile?.skillExperience) member.skillExperience = { ...skillProfile.skillExperience };
         member.nonGearInventory = { ...inventory };
         member.packClothing    = [...packClothing];
         member.npcRelationships = window.DialogueContent?.npcRelationshipsSnapshot();
