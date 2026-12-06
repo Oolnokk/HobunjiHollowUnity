@@ -324,6 +324,139 @@
     return window.NpcActivities.noPlan('free-time: no opportunity (including wander) could resolve — no walker?');
   }
 
+  // ── Zone life (the 'spendTime' activity, see npc-activities.js) ───────
+  // An NPC already inside its beat's area decides what to do there from
+  // what the place offers and what it wants, then commits to that choice for
+  // a while instead of re-scoring every frame (which would make a seated NPC
+  // stand up the moment a chat partner walks past). Off-screen NPCs only
+  // consider places (seats, role spots, wandering): people and performances
+  // are judged once the player is there to see it.
+  const ZONE_BASE = { sit: 10, chat: 14, watchPerformance: 18, visit: 8, wander: 5 };
+  const ZONE_HOLD_MS = { sit: [60000, 150000], chat: [25000, 50000], watchPerformance: [40000, 90000], visit: [40000, 90000], wander: [20000, 45000] };
+  const ZONE_LABELS = { sit: 'sitting', chat: 'chatting', watchPerformance: 'watching a performance', visit: '', wander: 'wandering' };
+
+  function seatAtTable(area, station) {
+    if (station.tableId) return true;
+    try { return !!window.FurnitureTableSystem?.tableForSeat?.(area, station); } catch (_) { return false; }
+  }
+
+  function zoneHoldValid(hold, ctx, area) {
+    const { walker, npcId } = ctx;
+    if (!hold || hold.area !== area || hold.beatId !== ctx.beat.id || nowMs() >= hold.untilMs) return false;
+    if (hold.key === 'sit') {
+      const station = deps.resolveNpcStationTarget?.(hold.stationId);
+      return !!station && !window.NpcActivities.isStationOccupied(station, ctx);
+    }
+    if (hold.key === 'chat') {
+      const partner = deps.findNpcWalker(hold.partnerId);
+      return !!partner && partner.area === area && walker.area === area
+        && Math.hypot(partner.root.position.x - walker.root.position.x, partner.root.position.z - walker.root.position.z) <= 14;
+    }
+    if (hold.key === 'watchPerformance') {
+      const p = walker.root.position;
+      const found = window.NpcSocialStimuli?.strongestNear?.(walker.area, p.x, p.z);
+      return !!found && found.stimulus.id === hold.stimulusId;
+    }
+    return true; // visit/wander: a place, nothing to go stale.
+  }
+
+  function runZoneLife(ctx, area) {
+    const { npcId, walker, beat } = ctx;
+    const day = ctx.now?.day;
+    const memory = getMemory(npcId);
+    const hold = memory.zoneHold;
+    if (zoneHoldValid(hold, ctx, area)) {
+      return window.NpcActivities.ready({ ...hold.target }, `still ${hold.key} (${Math.round((hold.untilMs - nowMs()) / 1000)}s left)`);
+    }
+    const wants = new Set(Array.isArray(beat.wants) ? beat.wants : []);
+    const preferRoles = Array.isArray(beat.preferRoles) ? beat.preferRoles : [];
+    const personality = ctx.rec?.personality || {};
+    const pos = walker.root.position;
+    const visible = walker.area === deps.getCurrentArea();
+    const decision = (memory.zoneDecisions = (memory.zoneDecisions || 0) + 1);
+    const noise = salt => seedNoise(npcId, day, `zone:${beat.id}:${salt}:${decision}`);
+    const repeat = key => (hold && hold.key === key ? -4 : 0); // A fresh decision leans toward something different.
+    const currentStationId = walker.currentScheduleTarget?.stationId || null; // Arrival seat or last choice: staying put is natural.
+    const candidates = [{ key: 'wander', score: ZONE_BASE.wander + (wants.has('wander') ? 10 : 0) + repeat('wander') + noise('wander') }];
+
+    // Seats: one best free seat, valued by what this NPC came to do.
+    const seats = window.NpcActivities.stationsInArea(area, ['sit']);
+    let bestSeat = null;
+    for (const seat of seats) {
+      const id = seat.stationId || seat.id;
+      if (window.NpcActivities.isStationOccupied(seat, ctx)) continue;
+      const atTable = (wants.has('eat') || wants.has('drink')) && seatAtTable(area, seat);
+      const roleBonus = preferRoles.some(r => seat.roles?.includes(r)) ? 12 : 0;
+      const d = Math.hypot(pos.x - (seat.c + 0.5), pos.z - (seat.r + 0.5));
+      const score = ZONE_BASE.sit + (wants.has('sit') ? 6 : 0) + (atTable ? 10 : 0) + roleBonus
+        + (personality.restfulness ?? 0.5) * 6 - d * 0.25 + (id === currentStationId ? 8 : 0) + repeat('sit') + noise('seat:' + id);
+      if (!bestSeat || score > bestSeat.score) bestSeat = { key: 'sit', stationId: id, score };
+    }
+    if (bestSeat) candidates.push(bestSeat);
+
+    // Non-seat spots the area advertises for this kind of visit (the square, the temple grounds).
+    for (const spot of window.NpcActivities.stationsInArea(area, preferRoles)) {
+      if (spot.pose === 'sit' || window.NpcActivities.isStationOccupied(spot, ctx)) continue;
+      const id = spot.stationId || spot.id;
+      const d = Math.hypot(pos.x - (spot.c + 0.5), pos.z - (spot.r + 0.5));
+      const score = ZONE_BASE.visit + (wants.has('visit') ? 6 : 0) - d * 0.15 + (id === currentStationId ? 6 : 0) + repeat('visit') + noise('spot:' + id);
+      if (!candidates.some(c => c.key === 'visit' && c.score >= score)) {
+        const at = candidates.findIndex(c => c.key === 'visit');
+        if (at >= 0) candidates.splice(at, 1);
+        candidates.push({ key: 'visit', stationId: id, score });
+      }
+    }
+
+    if (visible) {
+      const incoming = liveInvitationTo(npcId);
+      const inviter = incoming ? deps.findNpcWalker(incoming.fromId) : null;
+      if (inviter && inviter.area === area) {
+        candidates.push({ key: 'chat', partnerId: incoming.fromId, meetingPoint: incoming,
+          score: ZONE_BASE.chat + 12 + (wants.has('chat') ? 6 : 0) + (personality.sociability ?? 0.5) * 6 + relationshipBonus(ctx.rec, incoming.fromId) + noise('chat-accept') });
+      }
+      let partner = null, partnerD = Infinity;
+      for (const w of deps.listNpcWalkersInArea?.(area) || []) {
+        if (!w.rec?.id || w.rec.id === npcId) continue;
+        const obligation = w.currentScheduleTarget?.obligation;
+        const availability = obligation ? 1 - window.NpcAgenda.obligationWeight(obligation) / window.NpcAgenda.obligationWeight('critical') : 0.6;
+        if (availability < 0.15) continue;
+        const d = Math.hypot(pos.x - w.root.position.x, pos.z - w.root.position.z);
+        if (d <= 9 && d < partnerD) { partnerD = d; partner = w; }
+      }
+      if (partner) {
+        const invitation = proposeInvitationTo(npcId, partner, pos);
+        candidates.push({ key: 'chat', partnerId: partner.rec.id, meetingPoint: invitation,
+          score: ZONE_BASE.chat + (wants.has('chat') ? 6 : 0) + (personality.sociability ?? 0.5) * 10 + relationshipBonus(ctx.rec, partner.rec.id)
+            - partnerD * 0.5 + (memory.lastPartnerId === partner.rec.id ? -6 : 0) + repeat('chat') + noise('chat') });
+      }
+      const found = window.NpcSocialStimuli?.strongestNear?.(walker.area, pos.x, pos.z);
+      if (found) {
+        candidates.push({ key: 'watchPerformance', stimulus: found.stimulus,
+          score: ZONE_BASE.watchPerformance * found.proximity * (0.4 + 0.6 * clamp01(personality.musicalInterest ?? 0.5)) + (wants.has('music') ? 8 : 0) + repeat('watchPerformance') + noise('watch') });
+      }
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    memory.lastOpportunityScores = candidates.map(c => ({ key: c.key, score: Math.round(c.score * 10) / 10 }));
+    for (const chosen of candidates) {
+      const label = beat.activityLabel || ZONE_LABELS[chosen.key] || chosen.key;
+      const choiceBeat = chosen.key === 'visit'
+        ? { id: `${beat.id}:visit`, activity: 'goToStation', destinationStationId: chosen.stationId, obligation: beat.obligation, activityLabel: label }
+        : { id: `${beat.id}:${chosen.key}`, activity: chosen.key, obligation: beat.obligation, activityLabel: label };
+      const res = window.NpcActivities.resolveDestination(window.NpcAgenda.normalizeAgendaBeat(choiceBeat, 0), {
+        ...ctx, opportunityStationId: chosen.stationId, opportunityPartnerId: chosen.partnerId, opportunityStimulus: chosen.stimulus, opportunityMeetingPoint: chosen.meetingPoint,
+      });
+      if (res.status !== window.NpcActivities.STATUS.READY) continue;
+      const range = ZONE_HOLD_MS[chosen.key] || ZONE_HOLD_MS.wander;
+      const holdMs = range[0] + window.NpcAgenda.dailySeed(npcId, day, `zone-hold:${beat.id}:${decision}`) * (range[1] - range[0]);
+      memory.zoneHold = { beatId: beat.id, area, key: chosen.key, stationId: chosen.stationId || null, partnerId: chosen.partnerId || null,
+        stimulusId: chosen.stimulus?.id || null, target: { ...res.target }, untilMs: nowMs() + holdMs };
+      memory.lastPartnerId = chosen.partnerId || null;
+      return { ...res, reason: `chose ${chosen.key} in ${area}` };
+    }
+    return window.NpcActivities.noPlan('zone life: nothing in ' + area + ' could resolve');
+  }
+
   // ── Main entry point ─────────────────────────────────────────────────
   function finalize(memory, result, source, beat, walker) {
     const target = result?.target || null;
@@ -478,5 +611,5 @@
     };
   }
 
-  window.NpcActivityPlanner = { init, resolveNpcTarget, runFreeTime, debugSnapshot };
+  window.NpcActivityPlanner = { init, resolveNpcTarget, runFreeTime, runZoneLife, debugSnapshot };
 })();

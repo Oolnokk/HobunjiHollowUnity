@@ -1677,6 +1677,9 @@
         worldNormal: [worldElements[8], worldElements[9], worldElements[10]],
       };
     };
+    // Replaces only the world rotation (position and scale are kept), so held
+    // replays can bound it with a sphere instead of a full-screen fallback.
+    applyShoulderPetWorldYaw.hobunjiRotatesAboutWorldOrigin = true;
     frontMesh.onBeforeRender = applyShoulderPetWorldYaw;
     backMesh.onBeforeRender = applyShoulderPetWorldYaw;
 
