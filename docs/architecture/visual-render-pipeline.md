@@ -421,6 +421,26 @@ order and per-pass calls and only the submission is skipped
 pass that drew its character: about four per NPC, six on the player.
 `scripts/test-draw-hook-only-sentinels.js` fails on an unmarked sentinel builder.
 
+**Held replay depth cull.** In a supplement replay (base depth kept, protected
+covers such as grass and cutouts redrawn for depth only), `cullReplayGroup`
+also hides any occluder whose bounding sphere lies wholly beyond the farthest
+view depth of the group's gear (`replayScissorRect.maxViewDepth`, plus a 0.5
+margin): it cannot cover the gear. Sprites and instanced meshes without live
+bounds (`InstancedMeshBounds.tag`) are never depth-culled. A full depth rebuild
+(airborne, or no colour-mask lock) gets no limit. A/B switch:
+`setReplayDepthCullEnabled`; counters `replayDepthCulled` /
+`lastReplayDepthCulled` in the held-order snapshot. In a grassy scene the
+depth-only replay fell from 106 to 34 draws.
+`scripts/test-held-replay-depth-cull.js` covers it.
+
+**Transparent double-sided materials draw once.** three r146+ draws a
+transparent `DoubleSide` material twice (back faces, then front); r128 drew it
+once, and every portrait, pants, hand and foot material was authored for that.
+r128 compat item 13 (`docs/architecture/webgpu-migration.md`) makes
+`forceSinglePass` true unless `material.userData.hobunjiTwoPassTransparent ===
+true`. Set that flag only on a material that truly needs the back-to-front
+two-pass sort.
+
 ### Kanthic engraving presentation
 
 Kanthic only: after the main scene and (when enabled) mist/shell depth restores, `CloudForestFog` applies the existing lighting canvas as a fullscreen texture without clearing depth, then renders the occupied room/shaft's original additive glyph geometry against the same depth buffer. The DOM lighting canvas is hidden only when already applied on the GPU and restored outside the effect. Other traditions retain their existing Canvas2D radial illumination. The original scene's glow visibility is restored in the world frame's finally block. No scene-wide depth raycasts, CPU atlas triangle projection or platform silhouette clipping are used for Kanthic.

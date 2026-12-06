@@ -254,6 +254,22 @@ export function installR128Compat(THREE) {
     }
   };
 
+  // 13. One draw per transparent double-sided object. r146+ draws a
+  //     transparent DoubleSide material twice, back faces then front faces
+  //     (unless material.forceSinglePass); r128 drew it once. Every PNG
+  //     portrait, pants grid, 3D hand and foot, crop and leaf card the game
+  //     authored that way therefore cost two draw submissions in every pass
+  //     (both WebGLRenderer and WebGPURenderer read the flag). Material's
+  //     constructor assigns forceSinglePass = false, so the default comes from
+  //     an accessor: true (r128), unless the material opts in to the two-pass
+  //     order with userData.hobunjiTwoPassTransparent = true. Assignments are
+  //     ignored; nothing in the game sets it.
+  Object.defineProperty(THREE.Material.prototype, 'forceSinglePass', {
+    configurable: true,
+    get() { return this.userData?.hobunjiTwoPassTransparent !== true; },
+    set(_) {},
+  });
+
   // 9. THREE.SRGBColorSpace did not exist in r128, so the ~90 places that
   //    set `texture.colorSpace = THREE.SRGBColorSpace` (often guarded by
   //    `if (THREE.SRGBColorSpace)`) did nothing and those PNGs drew their raw
@@ -263,5 +279,5 @@ export function installR128Compat(THREE) {
   //    constant; sRGB decoding is still requested via texture.encoding (item 3).
   THREE.SRGBColorSpace = NoColorSpace;
 
-  THREE.__hobunjiR128Compat = Object.freeze({ version: 1, encoding: true, linearOutput: true, legacyLights: true, shaderVocabulary: true, resizableTextures: true, finiteRaycastHits: true, shaderSrgbDecode: true, hiddenSrgbColorSpace: true, independentCloneImages: true, geometryBounds: true, realSrgbColorSpace: SRGBColorSpace });
+  THREE.__hobunjiR128Compat = Object.freeze({ version: 1, encoding: true, linearOutput: true, legacyLights: true, shaderVocabulary: true, resizableTextures: true, finiteRaycastHits: true, shaderSrgbDecode: true, hiddenSrgbColorSpace: true, independentCloneImages: true, geometryBounds: true, singlePassTransparent: true, realSrgbColorSpace: SRGBColorSpace });
 }

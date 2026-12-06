@@ -130,4 +130,14 @@ assert.equal(frustum.intersectsObject(foreign), true, 'the fallback works on a g
 const avatarSource = fs.readFileSync(path.join(root, 'docs/js/png-plane-avatar.js'), 'utf8');
 assert.match(avatarSource, /shared\?\.__hobunjiR128Compat && typeof shared\.OrbitControls === 'function'\) return \{ THREE: shared/);
 
+// 13. A transparent double-sided material draws once, as in r128 (not back then front).
+const twoSided = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
+assert.equal(twoSided.forceSinglePass, true, 'transparent DoubleSide is single-pass by default');
+twoSided.forceSinglePass = false;
+assert.equal(twoSided.forceSinglePass, true, 'assignments keep the r128 single pass');
+assert.equal(twoSided.clone().forceSinglePass, true);
+twoSided.userData.hobunjiTwoPassTransparent = true;
+assert.equal(twoSided.forceSinglePass, false, 'explicit opt-in to the two-pass order');
+assert.equal(compat.singlePassTransparent, true);
+
 console.log('three vendor compat: ok (r' + THREE.REVISION + ')');

@@ -2672,12 +2672,43 @@
     return culled;
   }
 
-  function cullReplayGroup(camera, candidates) {
+  // depthLimit: the farthest view depth of the group's own gear, hands and
+  // feet (replayScissorRect.maxViewDepth). Only for a supplement replay, which
+  // keeps the base depth: an occluder wholly beyond every pixel of the gear can
+  // never cover it, and the base depth already holds it. Grass chunks were the
+  // bulk of those draws: with the camera close the scissor spans most of the
+  // screen, and every chunk in it was resubmitted.
+  const DEPTH_CULL_MARGIN = 0.5; // World units: grass sway / shader nudges beyond the CPU bounds.
+  let replayDepthCullEnabled = true;
+  let replayDepthCulled = 0, lastReplayDepthCulled = 0, lastReplayDepthLimit = null, lastReplayDepthCandidates = 0;
+  let depthCullSphere = null, depthCullCenter = null; // Created on first use.
+  function beyondDepthLimit(object, camera, depthLimit) {
+    if (object.isSprite) return false;
+    if (!depthCullSphere) { depthCullSphere = new THREE.Sphere(); depthCullCenter = new THREE.Vector3(); }
+    let sphere = instancedReplaySphere(object);
+    if (!sphere) {
+      if (object.isInstancedMesh && !hasAuthoredInstanceBounds(object)) return false; // Base-geometry bounds only: unknown extent.
+      const geometry = object.geometry;
+      if (!geometry) return false;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      if (!geometry.boundingSphere || !(geometry.boundingSphere.radius >= 0)) return false;
+      sphere = depthCullSphere.copy(geometry.boundingSphere).applyMatrix4(object.matrixWorld);
+    }
+    const viewDepth = -depthCullCenter.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse).z;
+    return Number.isFinite(viewDepth) && viewDepth - sphere.radius > depthLimit + DEPTH_CULL_MARGIN;
+  }
+  function cullReplayGroup(camera, candidates, depthLimit = Infinity) {
     if (!candidates.length || !setReplayCullFrustum(camera, elevationScissorRect, scissorTargetWidth, scissorTargetHeight)) return null;
     const hidden = new Map(); // Restored immediately after this group’s colorless depth draw.
+    const depthCull = replayDepthCullEnabled && Number.isFinite(depthLimit);
+    lastReplayDepthCulled = 0;
+    lastReplayDepthLimit = Number.isFinite(depthLimit) ? Math.round(depthLimit * 100) / 100 : String(depthLimit);
+    lastReplayDepthCandidates = candidates.length;
     for (const object of candidates) {
       if (!object.visible || hasAlternateReplayPose(object)) continue;
-      if (replayFrustumIntersects(object)) continue;
+      const inside = replayFrustumIntersects(object);
+      if (inside && !(depthCull && beyondDepthLimit(object, camera, depthLimit))) continue;
+      if (inside) { replayDepthCulled++; lastReplayDepthCulled++; } // In the scissor, but wholly behind the gear.
       hidden.set(object, true);
       object.visible = false;
     }
@@ -2734,6 +2765,7 @@
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const near = Number(camera.near) || 0;
+    replayScissorRect.maxViewDepth = -Infinity; // Farthest view depth of any projected box (see cullReplayGroup's depth limit).
     function includeBounds(mesh) {
       const geometry = mesh?.geometry; // Used to project one held mesh or one visible child with a live enchantment emitter.
       const skinned = !!mesh?.isSkinnedMesh && skinnedScissorEnabled; // Bounded per bone (forEachSkinnedBox).
@@ -2822,6 +2854,7 @@
         scissorCorner.set(corner & 1 ? max.x : min.x, corner & 2 ? max.y : min.y, corner & 4 ? max.z : min.z);
         scissorCorner.applyMatrix4(camera.matrixWorldInverse);
         view[corner * 3] = scissorCorner.x; view[corner * 3 + 1] = scissorCorner.y; view[corner * 3 + 2] = scissorCorner.z;
+        if (-scissorCorner.z > replayScissorRect.maxViewDepth) replayScissorRect.maxViewDepth = -scissorCorner.z;
         if (perspective && scissorCorner.z > -near) behind++;
       }
       if (behind === 8) return true; // Wholly behind the near plane: the GPU clips every fragment of it.
@@ -3746,7 +3779,7 @@
     lastHeldFullscreenReason = scissored ? 'none' : !replayScissorEnabled ? 'disabled'
       : !hasScissorApi ? 'scissor-api-unavailable' : unclippedClear ? 'airborne-unclipped-depth-clear' : lastScissorFailureReason;
     if (scissored && (scissorRect.z <= 0 || scissorRect.w <= 0)) { emptyHeldReplayTransactionsAvoided++; return; } // Valid empty union: no drawable pixel, stencil or depth change.
-    const groupCullCandidates = groups.length > 1 ? [] : null; // Reuse the union cull traversal for tighter group depth draws.
+    const groupCullCandidates = groups.length > 1 || (groups.length && replayDepthCullEnabled) ? [] : null; // Reuse the union cull traversal for tighter group depth draws (and the per-group depth cull).
     const ordinaryCandidates = groups.length ? [] : null; // Filled only by a successful union cull.
     let ordinarySnapshot = null; // Same-frame visible snapshot, never retained across renders.
     let replayCulled = null;
@@ -3835,6 +3868,7 @@
 
       for (const group of groups) {
         const groupScissored = scissored && applyElevationScissor(renderer, camera, group.meshes, glState);
+        const groupDepthLimit = groupScissored ? replayScissorRect.maxViewDepth : Infinity; // This group's farthest gear depth.
         const supplementDepth = canLockColorMask && !rebuildAirborne; // Airborne gear must not reuse base sky/backdrop depth.
         if (supplementDepth) ordinaryDepthClearsAvoided++;
         else {
@@ -3859,7 +3893,7 @@
         let backgroundHidden = null; // Only the colorless depth submission drops the visual horizon; the world and final depth restore retain it.
         let colorOnlyHidden = null; // Held-gear VFX with no depth/stencil writes: no-ops while the colour mask is locked.
         try {
-          if (groupScissored && groupCullCandidates) groupCulled = cullReplayGroup(camera, groupCullCandidates);
+          if (groupScissored && groupCullCandidates) groupCulled = cullReplayGroup(camera, groupCullCandidates, supplementDepth ? groupDepthLimit : Infinity);
           if (groupScissored) npcReplayRestore = window.NpcViewFrustumCull?.suspendOutsideReplayRect?.(
             scene, camera, elevationScissorRect, scissorTargetWidth, scissorTargetHeight, group.meshes);
           backgroundHidden = backgroundMeshes.length && !supplementDepth ? hideObjects(backgroundMeshes) : null;
@@ -4348,6 +4382,7 @@
       replayScissorEnabled, autoInertReplayEnabled, // Read by the Settings toggles (render-optimization-settings.js).
       lastReplayCulled: lastReplayCulledCount,
       lastReplayKept: lastReplayKeptCount,
+      replayDepthCullEnabled, replayDepthCulled, lastReplayDepthCulled, lastReplayDepthLimit, lastReplayDepthCandidates,
       lastReplayInstancedCulled, lastReplayInstancedKept, lastReplayInert: lastReplayInertCount, autoInertReplaySkips: autoInertReplayCount, colorOnlyDepthSkipEnabled, colorOnlyDepthSkips, skinnedScissorEnabled, skinnedScissorBounds, nearPlaneClippedBoxes: replayScissorRect.nearPlaneClippedBoxes || 0, replayParticipants: replayParticipantPolicy, shortXraySpecies: [...shortXraySpecies], feetWaterTintDistance, localReplayRingEnabled, localReplayTileRadius: XRAY_TILE_RADIUS, localReplayRingSkips, nonParticipantReplaySkips, otherWeaponXrayLimit, otherWeaponXrayBudgetSkips, lastOtherWeaponXrayActors, heldOwnerLinkEnabled, gearParticlesOnceEnabled, gearParticleSkips, lastGearParticles,
       instancedReplaySphereReuses,
       baseWorldRenders: baseWorldRenderCount,
@@ -4449,6 +4484,7 @@
     debugLogSnapshot,
     setReplayScissorEnabled: value => { replayScissorEnabled = value !== false; return replayScissorEnabled; },
     setReplayCullEnabled: value => { replayCullEnabled = value !== false; return replayCullEnabled; },
+    setReplayDepthCullEnabled: value => { replayDepthCullEnabled = value !== false; return replayDepthCullEnabled; }, // A/B: occluders behind the gear.
     setAutoInertReplayEnabled: value => { autoInertReplayEnabled = value !== false; return autoInertReplayEnabled; },
     setColorOnlyDepthSkipEnabled: value => { colorOnlyDepthSkipEnabled = value !== false; return colorOnlyDepthSkipEnabled; },
     setSkinnedScissorEnabled: value => { skinnedScissorEnabled = value !== false; return skinnedScissorEnabled; },
