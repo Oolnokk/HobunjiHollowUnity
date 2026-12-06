@@ -168,6 +168,13 @@
       ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,worldY)
       ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,worldY));
   }
+  // Only the local player opts into authored per-part collision. Shared native providers keep their existing semantics.
+  function playerBlocksBox(area,x,z,half=0,feetY=null){
+    if(!validBox(x,z,half))return true;
+    stats.queries++;
+    return !!(staticHit(area,x,z,half,null,'body')||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,half,null)
+      ||(root.FurnitureTableSystem?.blocksPlayerBox ? root.FurnitureTableSystem.blocksPlayerBox(area,x,z,half,feetY) : root.FurnitureTableSystem?.blocksBox?.(area,x,z,half,null)));
+  }
   // A raised actor occupies its entire vertical body interval, not just a
   // sphere around its feet. The native adapters retain their legacy samples.
   function declaredBodyBlocks(area,x,z,half,feetY,actorHeight=1.25){
