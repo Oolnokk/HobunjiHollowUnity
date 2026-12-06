@@ -52,7 +52,11 @@
     const baseChance = guaranteedScroll ? 1 : Math.min(1, Math.max(0, sourceChance * (window.FestivalSystem?.fortuneMultiplier?.(fortuneId) || 1))); // Ordinary loot retains its authored fortune odds.
     const chance = context.bonusReward ? Math.sqrt(baseChance) : baseChance; // Chance remains a source-specific configurable probability.
     if (random() >= chance && chance < 1) { lastMasteryRoll = { poolId, dropped: false, chance, fortuneId }; return {}; }
-    const ranks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0).map(([rank, weight]) => [rank, context.bonusReward ? Math.sqrt(Number(weight)) : weight]); // Weighted rank is rolled only after the single per-source drop chance succeeds.
+    const authoredRanks = Object.entries(config.rankWeights).filter(([, weight]) => Number(weight) > 0); // Keep each source's exclusive rank and lesson availability.
+    const combatSource = /^mastery_(bandit|captain|tent|ruin_|final_|lich_)/.test(poolId); // Leave mine, den, and unrelated lesson progression intact.
+    const progress = combatSource ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier ?? context.entity?.banditTier) ?? 0) : 0;
+    const minRank = Math.min(...authoredRanks.map(([rank]) => Number(rank))); // Used to bias ranks within, never outside, the authored pool.
+    const ranks = authoredRanks.map(([rank, weight]) => [rank, (context.bonusReward ? Math.sqrt(Number(weight)) : Number(weight)) * (1 + progress * Math.max(0, Number(rank) - minRank) * 2)]); // Higher available ranks become more common as threat/prosperity increases.
     let roll = random() * ranks.reduce((sum, [, weight]) => sum + Number(weight), 0); // Unnormalized weights preserve the captain's stated 66:33 ratio.
     let rank = Number(ranks.at(-1)?.[0]); // Rounding-safe fallback for the final weighted bucket.
     for (const [value, weight] of ranks) { roll -= Number(weight); if (roll < 0) { rank = Number(value); break; } }
@@ -213,6 +217,7 @@
     const candidates = context.excludeTrinkets ? entries.filter(entry => !String(entry.itemKey || '').startsWith('trinket_')) : entries; // Retain equipment exclusivity for bonus rolls.
     const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? candidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : candidates, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
+    const banditChestProgress = poolId === 'banditChest' ? (window.EnemyTierProgression?.rewardProgress?.(context.encounterTier) ?? 0) : 0; // Higher-value camps carry more gold; ordinary authored quantities stay unchanged.
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {
         const artifacts = window.ArtifactCollection?.rollArtifacts?.(entry.tier, 'harlyao', context.bonusReward === true) || {}; // Configured guaranteed batch of weighted Harlyao artifacts, alongside existing optional loot.
@@ -233,6 +238,7 @@
       } else {
         qty = min + Math.floor(window.GameRandom.random() * (max - min + 1));
       }
+      if (entry.itemKey === 'gold' && banditChestProgress > 0) qty = Math.round(qty * (1 + 2 * banditChestProgress)); // At full progression, up to triple the small baseline chest gold.
       if (qty > 0) gained[entry.itemKey] = (gained[entry.itemKey] || 0) + qty;
     }
     if (masteryPool) {
