@@ -703,8 +703,9 @@
   function hachutukaraOpen() { return festival()?.id !== 'hachutukara' || (festivalHours() && !deps?.isFestivalSuspended?.()); } // Shared opening gate for prompts, claims and costumes.
   function actionButton() {
     if (dance||pendingDance||remembrance) return { icon: '■', label: remembrance?'Stop remembering':pendingDance?'Cancel invitation':'Stop dancing', action: 'festival_stop_dance', allowed: true, style: 'secondary' };
+    if (festival()?.id==='hachutukara' && !deps?.isBlocked?.() && window.FestivalDuels?.nearBoard?.()) return {icon:'📜',label:'Read duel schedule',action:'festival_activity',allowed:true,style:'primary'};
     if (!hachutukaraOpen()) return null;
-    if (socialGathering()) return null; // No Hachutukara venue prompts, including legacy locally edited maps.
+    if (socialGathering()) return null; // The corner board is the only Hachutukara venue prompt.
     const prop = festival()?.id === 'tzizkhanash' ? activityProps().find(p=>p.activity.type !== 'remembrance' && atProp(p)) : nearestActivity(); // Offering remains directly usable even when remembrance radii overlap.
     if (festival()?.id === 'tzizkhanash' && prop?.activity?.type === 'remembrance') return null; // Standing at the shrine automatically joins the observance.
     if (prop?.festivalLocale && ['dance','story','duel','music','remembrance'].includes(prop.activity.type)
@@ -865,6 +866,7 @@
   }
   function serialize() {
     const copy=JSON.parse(JSON.stringify(state));
+    copy.duelSignup=window.FestivalDuels?.serializeSignup?.()||null; // Day-scoped player reservation survives saves and travel.
     const now=worldHour(); // Persist festival food time in calendar-hours rather than page-session seconds.
     copy.feastBuffDurationHours=FOOD_PORTION_HOURS; // Save the timer schema so old 24-hour-per-portion saves migrate exactly once.
     copy.feastBuffs=(state.feastBuffs||[]).map(entry=>({...entry,remainingHours:Math.max(0,entry.expiresHour-now)})).filter(entry=>entry.remainingHours>0);
@@ -877,6 +879,7 @@
     window.NpcSharedMeals?.clear?.();
     window.FestivalLocaleActivities?.clear?.();
     window.FestivalDuels?.clear?.();
+    window.FestivalDuels?.restoreSignup?.(saved?.duelSignup);
     window.FestivalDialogue?.resetStory?.();
     if(saved?.festivalFun&&typeof saved.festivalFun==='object')for(const [id,points] of Object.entries(saved.festivalFun))if(/^[a-z0-9_-]+$/i.test(id)&&Number.isFinite(points))state.festivalFun[id]=Math.min(GORKUNASH_MAX_FUN,Math.max(0,points));
     if (saved?.festivalFunEarned && typeof saved.festivalFunEarned === 'object')
@@ -1343,7 +1346,7 @@
     window.FestivalDialogue?.init?.({ getTownMap: deps.getTownMap });
     window.FestivalDuels?.init?.({
       ...deps.duel, getLayout:layout, getWalkers:deps.getWalkers, getArea:deps.getArea,
-      getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast,
+      getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast, save:deps.save,
       isFestivalDay:()=>festival()?.id==='hachutukara',
       open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
       blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(),
