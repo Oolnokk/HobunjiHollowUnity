@@ -174,7 +174,8 @@ assert(code.includes('rearHeadwearXray') &&
   'rear headwear/head-xray has a distinct reversible render layer above the held vessel');
 assert(author.includes('id="carryShowAvatar"') && author.includes('id="carryFrameHoldingPose"'),
   'Carryable mode provides visible avatar toggle and framing controls');
-assert(author.includes("renderSeatPortrait('mao-ao','male')") &&
+assert(author.includes('renderSeatPortrait(species,gender)') &&
+  author.includes('species=previewSpecies, gender=previewGender') &&
   author.includes('buildSinglePlaneAvatarModel') &&
   author.includes('ProceduralHandAttachments?.attach?.'),
   'Carryable preview uses game avatar portrait and real procedural hand attachment models');
@@ -182,9 +183,9 @@ assert(author.includes('placeHandWorld?.(side,world') && author.includes('state.
   author.includes('previewActor.scale.setScalar'),
   'preview positions real hand rigs using authored hand targets and avatar-relative anchor scale');
 assert(author.includes('syncHoldingPreview();') &&
-  author.includes("activeEditorMode==='carry'&&previewEnabled") &&
+  author.includes("activeEditorMode==='carry'?previewEnabled:keepCarrierVisible&&!editingBaby") &&
   !author.includes('state.avatar.visible=true'),
-  'avatar preview updates live only in Carryable mode without modifying exported avatar settings');
+  'avatar preview is automatic in Carryable mode and optionally retained elsewhere without modifying exported avatar settings');
 assert(asset.carryable.billboardAnchor.coordinateSpace==='posterior-relative' &&
   Object.values(asset.carryable.billboardAnchor.posteriorOffset).every(Number.isFinite),
   'Shattercask declares posterior-relative XYZ offset independently of mesh-space mounting point');
@@ -218,7 +219,7 @@ assert(author.includes('state.carryable.handTargets[id].rotation') &&
   'each grip has a local rotation gizmo rather than an unrotatable proxy sphere');
 const handAttachments=fs.readFileSync(path.join(root,'docs/js/procedural-hand-attachments.js'),'utf8');
 assert(handAttachments.includes('modelCalibrationForSpecies,') &&
-  author.includes("modelCalibrationForSpecies?.('mao-ao','male',modelH)") &&
+  author.includes('modelCalibrationForSpecies?.(previewSpecies,previewGender,modelH)') &&
   handDriver.includes("if (target.mode === 'authored-world') {") &&
   handDriver.includes('scratch.authoredQuaternion.setFromEuler(scratch.authoredEuler)'),
   'editor and gameplay use shared GLB hand calibration and zero-allocation authored rotations');

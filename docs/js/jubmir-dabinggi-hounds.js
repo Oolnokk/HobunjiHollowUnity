@@ -14,12 +14,14 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Hounds now spawn in-game: game.js exposes makeCreatureEntity/despawnCreature/cutscenePreviewActive on Combat.deps, and the pair only exists while Jubmir is in the player\'s current area. Jubmir now carries two black-brown, golden-striped Dabinggi-hounds that use the normal animal companion AI around his live NPC walker; the opening rescue uses the same authored coat.',
+    latestChange: 'Authored sack colors and back mounts retained; each materialized trader starts with two escorts, fallen escorts do not instantly respawn.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
-  let master = null; // Stable companion-master adapter updated from Jubmir's walker each poll.
-  const hounds = new Set(); // Tracks only Jubmir-owned spawned hounds so cleanup never touches player companions.
+  const owners = new Map(); // Live trader ID -> one stable master, two hounds, and an NPC-only back burden.
+  const BAG_KEY = 'traderSack'; // Canonical authored furniture shared with the editor.
+  let bagLoadRequested = false; // The entourage requests the asset once, not on every 100 ms poll.
+  let posterior = null; // Shared scratch vector for the standard back-burden mounting solver.
   let originalMakeDefaultGenotype = null; // Preserves CreatureGenetics.makeDefaultGenotype before the rescue-only wrapper is installed.
 
   function makeJubmirHoundGenotype() {
@@ -85,11 +87,14 @@
     return isOpeningRescueActive() || (typeof value === 'function' ? !!value() : !!value);
   }
 
-  function updateMaster(walker, deps) {
-    const tile = Number(deps?.TILE) || 32; // Converts scheduler tile-space roots into creature pixel-space coordinates.
-    if (!master) {
-      master = { x: 0, y: 0, angle: 0, climbing: false, areaId: null, npcId: OWNER_NPC_ID }; // Shape matches game.js's documented companion master contract.
-    }
+  function isTrader(walker) {
+    return walkerNpcId(walker) === OWNER_NPC_ID || walker?._slagothimTrader === true || walker?.rec?.slagothimTrader === true;
+  }
+
+  function updateMaster(walker, deps, entry = owners.get(walkerNpcId(walker))) {
+    if (!entry) return null;
+    const master = entry.master;
+    const tile = Number(deps?.TILE) || 32; // NPC tile coordinates -> companion pixels.
     master.x = Number(walker.root.position.x) * tile;
     master.y = Number(walker.root.position.z) * tile;
     master.angle = Number(walker.rot) || Number(walker.root.rotation?.y) || 0;
@@ -98,81 +103,185 @@
     return master;
   }
 
-  function removeHound(hound, deps) {
-    if (!hound) return;
-    deps?.companionObjects?.delete?.(hound);
+  function removeHound(entry, hound, deps) {
+    const wasLive = deps?.companionObjects?.delete?.(hound); // Death/streaming may already have retired this actor.
     try {
-      deps?.despawnCreature?.(hound);
-    } catch (error) {
-      status.lastError = error?.message || String(error);
+      if (wasLive && !hound._deathTransitionStarted && !window.CreatureDeath?.getCorpseObjects?.()?.has(hound)) deps?.despawnCreature?.(hound);
     }
-    hounds.delete(hound);
+    catch (error) { status.lastError = error?.message || String(error); }
+    entry.hounds.delete(hound);
+  }
+
+  function removeBag(entry) {
+    const bag = entry.bag;
+    if (!bag) return;
+    bag.parent?.remove?.(bag);
+    bag.traverse(node => {
+      if (!node.isMesh) return;
+      node.geometry?.dispose?.();
+      node.material?.dispose?.(); // Furniture owns the shared canvas texture.
+    });
+    entry.bag = null;
+    entry.mount = null;
+  }
+
+  function removeOwner(id, entry, deps) {
+    for (const hound of entry.hounds) removeHound(entry, hound, deps);
+    removeBag(entry);
+    owners.delete(id);
+  }
+
+  function releaseWalker(walker, deps = combatDeps()) {
+    const id = walkerNpcId(walker), entry = owners.get(id); // Match the generation, never an unrelated replacement walker.
+    if (!entry || entry.walker !== walker) return false;
+    removeOwner(id, entry, deps);
+    status.activeHounds = [...owners.values()].reduce((sum, owner) => sum + owner.hounds.size, 0);
+    return true;
   }
 
   function cleanup(deps = combatDeps()) {
-    for (const hound of [...hounds]) removeHound(hound, deps);
+    for (const [id, entry] of owners) removeOwner(id, entry, deps);
     status.activeHounds = 0;
   }
 
-  function pruneDeadOrForeign(deps) {
-    for (const hound of [...hounds]) {
-      if (!hound || hound.health <= 0 || hound.master !== master || (master?.areaId && hound.areaId && hound.areaId !== master.areaId)) {
-        removeHound(hound, deps);
-      }
-    }
-  }
-
-  function spawnHound(slot, deps) {
-    if (typeof deps?.makeCreatureEntity !== 'function' || !deps?.companionObjects?.add || !master) return null;
-    const tile = Number(deps.TILE) || 32; // Sets a compact two-sided formation around Jubmir before normal companion AI takes over.
-    const side = slot % 2 === 0 ? -1 : 1; // Alternates the authored pair to Jubmir's left and right on spawn.
-    const spawnX = master.x + side * tile * 0.72;
-    const spawnY = master.y + tile * 0.48;
-    const genotype = makeJubmirHoundGenotype(); // Shared exact coat data used by both persistent entourage slots.
-    const hound = deps.makeCreatureEntity(CREATURE_KIND, spawnX, spawnY, {
-      isCompanion: true,
-      master,
-      homeX: master.x,
-      homeY: master.y,
-      state: 'idle',
-      genotype,
-      name: 'Jubmir’s Dabinggi-hound',
+  function spawnHound(entry, slot, deps) {
+    if (typeof deps?.makeCreatureEntity !== 'function' || !deps?.companionObjects?.add) return null;
+    const master = entry.master;
+    const tile = Number(deps.TILE) || 32; // Compact left/right initial formation.
+    const side = slot === 0 ? -1 : 1;
+    const genotype = entry.genotypes[slot] ||= master.npcId === OWNER_NPC_ID
+      ? makeJubmirHoundGenotype()
+      : (window.CreatureGenetics?.makeDefaultGenotype?.(CREATURE_KIND) || makeJubmirHoundGenotype());
+    const hound = deps.makeCreatureEntity(CREATURE_KIND, master.x + side * tile * .72, master.y + tile * .48, {
+      isCompanion: true, master, homeX: master.x, homeY: master.y, state: 'idle', genotype,
+      name: entry.walker.rec?.name ? entry.walker.rec.name + '’s Dabinggi-hound' : 'Trader’s Dabinggi-hound',
     });
     if (!hound) return null;
     hound.isCompanion = true;
     hound.master = master;
     hound.genotype = genotype;
-    hound.npcCompanionOwnerId = OWNER_NPC_ID;
+    hound.npcCompanionOwnerId = master.npcId;
     hound.npcCompanionSlot = slot;
     deps.companionObjects.add(hound);
-    hounds.add(hound);
+    entry.hounds.add(hound);
     return hound;
+  }
+
+  function makeBag() {
+    const THREE = window.THREE, furniture = window.ProceduralFurniture, authored = window.AuthoredFurniture;
+    if (!THREE?.Group || !furniture?.buildPartMesh || !authored?.peek) return null;
+    const data = authored.peek(BAG_KEY); // Existing furniture cache; geometry is built only once per live trader.
+    if (!data?.parts?.length || !data.carryable?.backCarry) {
+      if (!bagLoadRequested && authored.load) {
+        bagLoadRequested = true;
+        authored.load(BAG_KEY).then(result => {
+          if (!result?.parts?.length || !result.carryable?.backCarry) {
+            status.lastError = 'Missing authored trader sack: ' + BAG_KEY;
+            window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
+          }
+        });
+      }
+      return null;
+    }
+    const group = new THREE.Group();
+    group.name = 'trader_bag_burden';
+    group.userData.npcOnlyBurden = true; // Never register as a player pickup or throw object.
+    group.userData.authoredFurnitureKey = BAG_KEY;
+    group.userData.authoredCarryable = data.carryable; // Cached immutable Shattercask-format mount, not a registered burden.
+    try {
+      for (const part of data.parts) {
+        const mesh = furniture.buildPartMesh(part, 0x91673e);
+        // The generic textured furniture path resets color to white. Restore the authored canvas tint for trader luggage only.
+        mesh.material?.color?.set?.(part.color || '#91673e');
+        group.add(mesh); // Own geometry immediately, including if outline configuration throws.
+        if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
+        else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
+        else mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+        mesh.raycast = () => {}; // Permanent NPC luggage is never a player interaction/target.
+      }
+      return group;
+    } catch (error) {
+      group.traverse(node => { if (node.isMesh) { node.geometry?.dispose?.(); node.material?.dispose?.(); } });
+      throw error;
+    }
+  }
+
+  function syncBag(entry) {
+    const walker = entry.walker, body = walker._npcCharacterRigRoot || walker.root;
+    const api = window.Shattercasks, THREE = window.THREE;
+    if (!body?.add || !api?.solveCarryMount || !api?.carrierPosteriorLocal || !THREE?.Vector3) return;
+    if (!entry.bag) entry.bag = makeBag();
+    if (!entry.bag) return;
+    const ud = walker.avatarGroup?.userData || {};
+    const height = Math.max(.3, Number(ud.portraitModelHeight) || .9);
+    const liveY = Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
+    const old = entry.mount;
+    if (entry.bag.parent === body && old?.body === body && old.height === height && old.liveY === liveY &&
+        old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY) return;
+    posterior ||= new THREE.Vector3();
+    api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
+      modelHeight: height, handAttachY: ud.handAttachY, liveY });
+    if (entry.bag.parent !== body) body.add(entry.bag);
+    // Shattercask-format back mount; only adapt authored reference scale/offsets
+    // to the actual carrier height. Do not mutate shared furniture data.
+    const carryable = entry.bag.userData.authoredCarryable, back = carryable.backCarry;
+    const reference = Number(carryable.referenceCarrierHeight);
+    const ratio = reference > 0 ? height / reference : 1;
+    const scaledOffset = value => ({ x: (Number(value?.x)||0)*ratio, y: (Number(value?.y)||0)*ratio, z: (Number(value?.z)||0)*ratio });
+    api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
+      size: (Number(back.size)||1)/ratio, posteriorOffset: scaledOffset(back.posteriorOffset),
+      portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
+    entry.mount = { body, height, liveY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {
     try {
       installGeneticsOverride();
-      const deps = combatDeps(); // Live combat/game dependency object supplies the canonical creature and companion collections.
-      const walker = findJubmirWalker(); // Active scheduler representation determines whether Jubmir is visibly present in this area.
-      status.ownerPresent = !!walker;
-      status.ownerArea = walker?.area || null;
-      const playerArea = deps?.getCurrentArea?.() ?? null; // Hounds spawn into the active scene, so they only exist while Jubmir shares the player's area.
-      if (!deps || !walker || (playerArea != null && walker.area !== playerArea) || cutsceneOwnsCreatures(deps)) {
-        cleanup(deps);
-        return false;
+      const deps = combatDeps();
+      const walkers = liveWalkers(); // One scheduler scan, reused for the owner diagnostic and wanted list.
+      const jubmir = walkers.find(walker => walkerNpcId(walker) === OWNER_NPC_ID && walker?.root?.position && walker.root.visible !== false) || null;
+      status.ownerPresent = !!jubmir;
+      status.ownerArea = jubmir?.area || null;
+      const area = deps?.getCurrentArea?.() ?? null;
+      const wanted = new Map(); // Only materialized traders in the active scene.
+      const suppressHounds = !deps || cutsceneOwnsCreatures(deps) || window.HarlyaoNightMarch?.suppressesExterior?.(area) === true;
+      for (const walker of walkers) {
+        if (!walkerNpcId(walker) || !isTrader(walker) || walker._npcVisitorDisposed || !walker?.root?.position || walker.root.visible === false ||
+            (area == null || walker.area !== area) ||
+            (walkerNpcId(walker) !== OWNER_NPC_ID && window.HarlyaoNightMarch?.suppressesExterior?.(walker.area))) continue;
+        wanted.set(walkerNpcId(walker), walker);
       }
-      updateMaster(walker, deps);
-      pruneDeadOrForeign(deps);
-      while (hounds.size < HOUND_COUNT) {
-        const usedSlots = new Set([...hounds].map(hound => Number(hound.npcCompanionSlot))); // Prevents both respawned hounds from taking the same side.
-        const slot = [0, 1].find(candidate => !usedSlots.has(candidate)); // Selects the first missing authored pair slot.
-        if (slot == null || !spawnHound(slot, deps)) break;
+      for (const [id, entry] of owners) {
+        if (!wanted.has(id) || wanted.get(id) !== entry.walker || entry.master.areaId !== wanted.get(id).area) removeOwner(id, entry, deps);
       }
-      status.activeHounds = hounds.size;
-      return hounds.size === HOUND_COUNT;
+      for (const [id, walker] of wanted) {
+        let entry = owners.get(id);
+        if (!entry) {
+          entry = { walker, master: { npcId: id, x: 0, y: 0, angle: 0, climbing: false, areaId: walker.area },
+            hounds: new Set(), genotypes: [], lostSlots: 0, bag: null, mount: null };
+          owners.set(id, entry);
+        }
+        updateMaster(walker, deps, entry);
+        try { syncBag(entry); } // Presentation failure must not prevent companion cleanup or spawning.
+        catch (error) { status.lastError = 'bag: ' + (error?.message || String(error)); removeBag(entry); }
+        for (const hound of entry.hounds) {
+          // A killed escort stays dead for this materialization, rather than regenerating in combat every poll.
+          if (hound.health <= 0 || hound._deathTransitionStarted) entry.lostSlots |= 1 << hound.npcCompanionSlot;
+          if (suppressHounds || hound.health <= 0 || hound._deathTransitionStarted || hound.master !== entry.master ||
+              (hound.areaId && hound.areaId !== walker.area) || !deps.companionObjects?.has?.(hound)) removeHound(entry, hound, deps);
+        }
+        if (suppressHounds) continue;
+        let occupied = entry.lostSlots; // Reserve fallen slots until the owner leaves/re-enters the scene.
+        for (const hound of entry.hounds) occupied |= 1 << hound.npcCompanionSlot;
+        for (let slot = 0; slot < HOUND_COUNT; slot++) {
+          if (!(occupied & (1 << slot))) spawnHound(entry, slot, deps);
+        }
+      }
+      status.activeHounds = [...owners.values()].reduce((sum, entry) => sum + entry.hounds.size, 0);
+      return !suppressHounds && wanted.size > 0 && [...owners.values()].every(entry => (entry.hounds.size + (entry.lostSlots & 1 ? 1 : 0) + (entry.lostSlots & 2 ? 1 : 0)) === HOUND_COUNT);
     } catch (error) {
       status.lastError = error?.message || String(error);
-      window.__farmLog?.(`[jubmir-hounds] ${status.lastError}`, 'error');
+      window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
       return false;
     }
   }
@@ -190,7 +299,9 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      trackedHounds: [...hounds].map(hound => ({
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, area: entry.master.areaId })),
+      trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
+        owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,
         health: hound.health,
         areaId: hound.areaId,
@@ -198,7 +309,7 @@
         x: hound.x,
         y: hound.y,
       })),
-      master: master ? { x: master.x, y: master.y, areaId: master.areaId } : null,
+      master: owners.has(OWNER_NPC_ID) ? { ...owners.get(OWNER_NPC_ID).master } : null,
     };
   }
 
@@ -206,6 +317,7 @@
     install,
     sync,
     cleanup,
+    releaseWalker,
     makeJubmirHoundGenotype,
     debugSnapshot,
     __test: Object.freeze({ findJubmirWalker, updateMaster, installGeneticsOverride }),

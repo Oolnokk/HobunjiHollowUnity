@@ -390,6 +390,10 @@
       "file": "config/furniture-authored/townStairBridge.json"
     },
     {
+      "key": "traderSack",
+      "file": "config/furniture-authored/traderSack.json"
+    },
+    {
       "key": "trough",
       "file": "config/furniture-authored/trough.json"
     },
