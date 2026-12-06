@@ -675,6 +675,20 @@
   }
 
   // A failure part-way rolls back the composed body before propagating the error.
+  const KICK_PORTRAIT_CHANNEL = 'kick-portrait'; // Temporary full portrait rotation around the real posterior.
+  function syncKickPortraitChannel() {
+    const player = window.Combat?.deps?.player;
+    const rotation = playerLegHandle?.getKickBodyRotation?.(); // Borrowed from the actual solved kick frame.
+    if (!rotation || player?.prone || player?.dodging || player?.climbing || player?.onRope
+        || window.Combat?.isStaggered?.(player) || window.ImpactRagdollPlayback?.isActive?.()
+        || window.PlayerCrawl?.isActive?.() || window.CharacterActionLocks?.isLocked?.('player', 'pose')) {
+      clearChannel(KICK_PORTRAIT_CHANNEL);
+      return false;
+    }
+    setChannel(KICK_PORTRAIT_CHANNEL, { priority: 250, mode: 'override', rotation, order: 'YXZ', absoluteLegs: true });
+    return true;
+  }
+
   function composePlayerBodyForRender(camera, scene) {
     const undo = [];
     const pantsDuringRender = playerLegHandle?.pants || null; // Reskins the player's actual garment after render-only joint transforms and again after rollback.
@@ -702,6 +716,9 @@
       renderDebug.baseFacingYaw = Math.atan2(renderFacingForward.x, renderFacingForward.z); // Never allow the temporary weapon yaw to choose a different deadzone edge.
     }
     const poseLocked=window.CharacterActionLocks?.isLocked?.('player','pose'); // Explicit paired poses already solve limbs against their final roots; ordinary additive sway must not move them afterward.
+    const kickPortraitActive = !carryOwner && syncKickPortraitChannel(); // Explicit authored rotation takes precedence over ordinary billboard-facing adjustments.
+    if (carryOwner) clearChannel(KICK_PORTRAIT_CHANNEL);
+    renderDebug.kickPortraitActive = kickPortraitActive;
     if (playerMesh && !poseLocked && !carryOwner) {
       const bodyDelta = resolveDelta('player');
       const externalDelta = resolveDelta('external');
@@ -735,7 +752,7 @@
       }
     }
 
-    if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    if (playerMesh && !carryOwner) { if (!kickPortraitActive) applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
     lastRenderDebug = renderDebug;
     if (pantsDuringRender?.update) {
       try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }
