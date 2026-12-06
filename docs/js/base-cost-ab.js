@@ -17,7 +17,8 @@
 //   grassHidden / terrainHidden / skyHidden / rainHidden
 //                    that part of the scene not drawn
 // Windows are interleaved and their order rotates each round so background
-// drift hits every variant equally. For each it reports fps, frame time, the
+// drift hits every variant equally; a settle period comes first and a second
+// default window (defaultAgain) shows the noise floor. For each it reports fps, frame time, the
 // game-loop (frame driver) time and the world-render CPU time; frame time minus
 // driver time is roughly GPU, compositor and browser wait.
 //
@@ -121,17 +122,44 @@
     return variants;
   }
 
+  // Where a frame's time goes, beyond the game loop: the scheduler's whole
+  // requestAnimationFrame callback (input, pre-game, game loop, post-game), and
+  // the browser's own rendering steps after it (style, layout, paint, commit),
+  // timed by a message posted when the callback ends -- it is delivered once
+  // those steps have run. Interval minus both is time nothing in this tab was
+  // working: waiting on the GPU, on vsync, or on a browser frame-rate cap.
+  function makeFrameSplitter() {
+    const channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+    let sink = null, begunAt = 0, postedAt = 0, postedSink = null;
+    if (channel) channel.port1.onmessage = () => { postedSink?.after.push(performance.now() - postedAt); postedSink = null; };
+    return {
+      set sink(value) { sink = value; },
+      observer: {
+        beginFrame: () => { begunAt = performance.now(); },
+        driver: ms => { sink?.driver.push(ms); },
+        endFrame: () => {
+          if (!sink) return;
+          const now = performance.now();
+          sink.raf.push(now - begunAt);
+          if (channel && !postedSink) { postedAt = now; postedSink = sink; channel.port2.postMessage(0); }
+        },
+      },
+      close() { if (channel) { channel.port1.onmessage = null; channel.port1.close(); } },
+    };
+  }
+
   async function run(options = {}) {
     if (running) throw new Error('Base cost A/B already running.');
     const pipeline = window.WorldRenderPipeline;
     if (!pipeline?.renderFrame || !window.RenderHooks?.register) throw new Error('WorldRenderPipeline / RenderHooks not loaded.');
-    const rounds = Math.max(1, Math.min(6, Number(options.rounds) || 2));
+    const rounds = Math.max(1, Math.min(6, Number(options.rounds) || 3));
     const framesPerWindow = Math.max(15, Math.min(300, Number(options.framesPerWindow) || 40));
     const warmupFrames = 15; // Resolution and outline switches reallocate targets; keep that hitch out of the window.
+    const settleFrames = Math.max(0, Number(options.settleFrames ?? 90)); // Closing the menu resumes the game; its catch-up work skewed the first window.
     running = true;
     const state = { skipRender: false, restore: [] };
     const originalRenderFrame = pipeline.renderFrame;
-    let current = null; // { render: [], driver: [] } of the window being measured.
+    let current = null; // Sink of the window being measured.
     pipeline.renderFrame = function baseCostRenderFrame(now) {
       if (state.skipRender) return undefined;
       const start = performance.now();
@@ -139,16 +167,20 @@
       finally { current?.render.push(performance.now() - start); }
     };
     // The scheduler allows one timing observer; the Pixel Probe's performance
-    // window may hold it, in which case driver time is simply not reported.
-    const releaseObserver = window.RuntimeFrameScheduler?.registerTimingObserver?.({
-      driver: ms => { current?.driver.push(ms); },
-    }) || null;
+    // window may hold it, in which case only frame and render times are reported.
+    const splitter = makeFrameSplitter();
+    const releaseObserver = window.RuntimeFrameScheduler?.registerTimingObserver?.(splitter.observer) || null;
     const variants = buildVariants(state);
+    // A second, identical default window per round: the difference between the two defaults is the noise floor.
+    variants.splice(1, 0, { id: 'defaultAgain', apply() {}, undo() {} });
     const wanted = Array.isArray(options.variants) ? options.variants : null;
-    const active = variants.filter(v => v.id === 'default' || !wanted || wanted.includes(v.id));
-    const results = Object.fromEntries(active.map(v => [v.id, { intervals: [], render: [], driver: [], hidden: null }]));
+    const active = variants.filter(v => v.id === 'default' || v.id === 'defaultAgain' || !wanted || wanted.includes(v.id));
+    const emptySink = () => ({ intervals: [], render: [], driver: [], raf: [], after: [], hidden: null });
+    const results = Object.fromEntries(active.map(v => [v.id, emptySink()]));
     const area = window.__hobunjiFurnitureDebug?.currentArea?.() || null;
     try {
+      options.onProgress?.({ variant: 'settling', index: 0, total: rounds * active.length });
+      for (let i = 0; i < settleFrames; i++) await nextFrame();
       let step = 0;
       for (let round = 0; round < rounds; round++) {
         const order = active.map((_, i) => active[(i + round) % active.length]);
@@ -159,20 +191,20 @@
           if (typeof hidden === 'number') results[variant.id].hidden = hidden;
           try {
             current = null;
+            splitter.sink = null;
             for (let i = 0; i < warmupFrames; i++) await nextFrame();
-            const sink = { render: [], driver: [] };
+            const sink = results[variant.id];
             current = sink;
+            splitter.sink = sink;
             let previous = await nextFrame();
             for (let i = 0; i < framesPerWindow; i++) {
               const now = await nextFrame();
-              results[variant.id].intervals.push(now - previous);
+              sink.intervals.push(now - previous);
               previous = now;
             }
-            current = null;
-            results[variant.id].render.push(...sink.render);
-            results[variant.id].driver.push(...sink.driver);
           } finally {
             current = null;
+            splitter.sink = null;
             variant.undo();
           }
         }
@@ -181,28 +213,46 @@
       current = null;
       progress = null;
       releaseObserver?.();
+      splitter.close();
       pipeline.renderFrame = originalRenderFrame;
       for (const restore of state.restore) { try { restore(); } catch (_) {} }
       running = false;
     }
 
-    const summary = Object.fromEntries(Object.entries(results).map(([id, data]) => {
+    const opt = values => values.length ? round1(mean(values)) : null;
+    const summarize = data => {
       const avg = mean(data.intervals);
-      return [id, {
+      const raf = opt(data.raf), after = opt(data.after);
+      return {
         fps: round1(1000 / Math.max(0.001, avg)),
         frameMs: round1(avg),
+        medianFrameMs: round1(percentile(data.intervals, 0.5)),
         p90FrameMs: round1(percentile(data.intervals, 0.9)),
-        driverMs: data.driver.length ? round1(mean(data.driver)) : null,
-        renderMs: data.render.length ? round1(mean(data.render)) : null,
+        minFrameMs: round1(percentile(data.intervals, 0)),
+        driverMs: opt(data.driver),
+        rafMs: raf,
+        browserMs: after,
+        idleMs: raf != null && after != null ? round1(Math.max(0, avg - raf - after)) : null,
+        renderMs: opt(data.render),
         hiddenObjects: data.hidden,
-      }];
-    }));
-    const base = summary.default;
+      };
+    };
+    const summary = Object.fromEntries(Object.entries(results).map(([id, data]) => [id, summarize(data)]));
+    const pooled = emptySink(); // Baseline: both default windows of every round.
+    for (const id of ['default', 'defaultAgain']) for (const key of ['intervals', 'render', 'driver', 'raf', 'after']) pooled[key].push(...(results[id]?.[key] || []));
+    const base = summarize(pooled);
+    const noiseMs = round1(Math.abs((summary.default?.frameMs || 0) - (summary.defaultAgain?.frameMs || 0)));
     for (const [id, row] of Object.entries(summary)) {
-      if (id === 'default') continue;
+      if (id === 'default' || id === 'defaultAgain') continue;
       row.savesMs = round1(base.frameMs - row.frameMs);
       row.savesPct = Math.round((base.frameMs - row.frameMs) / Math.max(0.001, base.frameMs) * 100);
     }
+    // Frame pacing: a frame interval stuck near a multiple of the shortest one
+    // while the tab was idle for much of it points at vsync or a frame-rate cap.
+    const all = Object.values(results).flatMap(data => data.intervals);
+    const vsync = percentile(all, 0.02) || 16.7;
+    const bucket = n => all.filter(ms => Math.round(ms / vsync) === n).length;
+    const pacing = { vsyncMs: round1(vsync), oneVsync: bucket(1), twoVsyncs: bucket(2), threeVsyncs: bucket(3), more: all.filter(ms => Math.round(ms / vsync) > 3).length, total: all.length };
     const renderer = window.__hobunjiGameRenderer;
     lastReport = {
       at: new Date().toISOString(),
@@ -211,9 +261,13 @@
       devicePixelRatio: window.devicePixelRatio,
       rounds,
       framesPerWindow,
+      baseline: base,
+      noiseMs,
+      pacing,
       variants: summary,
     };
     const describe = {
+      defaultAgain: 'same as default (noise check)',
       renderOff: 'world not drawn (logic + UI + browser only)',
       halfResolution: 'half resolution (GPU pixel work)',
       outlinesOff: 'outline/depth/paint passes off',
@@ -225,16 +279,21 @@
       skyHidden: 'sky not drawn',
       rainHidden: 'rain not drawn',
     };
-    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} ms (p90 ${row.p90FrameMs})`
-      + `${row.driverMs != null ? `  game loop ${row.driverMs}` : ''}${row.renderMs != null ? `  render ${row.renderMs}` : ''}`
+    const ms = value => value == null ? '-' : String(value);
+    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (med ${row.medianFrameMs}, p90 ${row.p90FrameMs})`
+      + `  loop ${ms(row.driverMs)}  rAF ${ms(row.rafMs)}  browser ${ms(row.browserMs)}  idle ${ms(row.idleMs)}  render ${ms(row.renderMs)}`
       + `${row.savesMs != null ? `  → saves ${row.savesMs} ms (${row.savesPct}%)` : ''}`
       + `${row.hiddenObjects != null ? `  [${row.hiddenObjects} objects]` : ''}${describe[id] ? `  ${describe[id]}` : ''}`;
-    const others = Object.entries(summary).filter(([id]) => id !== 'default').sort((a, b) => b[1].savesMs - a[1].savesMs);
+    const others = Object.entries(summary).filter(([id]) => id !== 'default' && id !== 'defaultAgain').sort((a, b) => b[1].savesMs - a[1].savesMs);
     lastText = [
       `Base cost A/B — ${lastReport.at} — area ${area} — ${lastReport.renderer} @ dpr ${round1(lastReport.devicePixelRatio)}`,
-      fmt('default', base),
+      fmt('BASELINE', base) + `  (both default windows; noise between them ${noiseMs} ms)`,
+      fmt('default', summary.default),
+      fmt('defaultAgain', summary.defaultAgain),
       ...others.map(([id, row]) => fmt(id, row)),
-      `${rounds} rounds × ${framesPerWindow} frames per variant, interleaved. Frame minus game loop ≈ GPU/compositor/browser wait.`,
+      `pacing: shortest frames ≈ ${pacing.vsyncMs} ms; of ${pacing.total} frames ${pacing.oneVsync} took 1×, ${pacing.twoVsyncs} 2×, ${pacing.threeVsyncs} 3×, ${pacing.more} more.`,
+      `columns (ms): loop = game loop; rAF = whole frame callback (loop + input/pre/post-game work); browser = style/layout/paint after it; idle = frame − rAF − browser (GPU, vsync or a frame-rate cap).`,
+      `${rounds} rounds × ${framesPerWindow} frames per variant, interleaved after ${settleFrames} settle frames.`,
       navigator.userAgent,
     ].join('\n');
     return lastReport;
@@ -280,7 +339,7 @@
   async function runFromMenu() {
     if (running) return;
     if (document.getElementById('menuPanel')?.classList.contains('open')) document.getElementById('mpClose')?.click(); // An open menu pauses the game and throttles the world render.
-    showStatus('Base cost A/B: stand still and leave the controls alone (about a minute)…');
+    showStatus('Base cost A/B: stand still and leave the controls alone (about a minute and a half)…');
     try {
       await new Promise(resolve => setTimeout(resolve, 1500));
       await run({ onProgress: p => showStatus(`Base cost A/B ${p.index}/${p.total}: ${p.variant} — stand still…`) });

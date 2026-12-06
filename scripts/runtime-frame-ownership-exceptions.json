@@ -654,7 +654,7 @@
     "function": "nextFrame (base cost A/B measurement windows)",
     "reason": "Developer-triggered on-device base-cost A/B: awaits a fixed number of real animation frames (rounds x variants x (warmup + measured frames)) to time real frame intervals, then stops; it never reschedules itself or runs without an explicit Debug-tab/console request.",
     "migrationStage": "not-planned",
-    "line": 37
+    "line": 38
   },
   {
     "file": "docs/js/character-visuals.js",
