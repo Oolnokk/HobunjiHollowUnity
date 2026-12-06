@@ -2486,23 +2486,23 @@
           const member = world.members[characterId] ||= window.FarmAccess.defaultWorldMemberState();
           Object.assign(member, progress);
         };
-        if (deferSave) {
-          // Reuse the existing coalesced queue, but key the mutation by world
-          // so switching worlds cannot redirect an outstanding XP save.
-          if (window.CharacterMetaSave.stageMutation('skill-progress:' + worldId, applyProgress)) {
-            window.CharacterMetaSave.schedule({});
-          }
-        } else window.CharacterMetaSave.update(applyProgress);
+        // Stage even immediate writes first: if browser quota rejects one,
+        // the latest XP must supersede any older queued XP in folder captures.
+        const saves = window.CharacterMetaSave; // Shared scoped metadata transaction queue.
+        if (!saves.stageMutation('skill-progress:' + worldId, applyProgress)) return;
+        if (deferSave || !saves.update(() => {})) saves.schedule({});
       }
 
       // Preferred perk purchases are character-owned. Applied ranks are
       // reconstructed from that plan and this world's skill point budget.
       function savePerkProgress(snapshot, plan) {
-        window.CharacterMetaSave.update(character => {
-          character.perkRanks = snapshot;
-          if (plan) character.perkPlan = plan;
-          Object.assign(window.__hobunjiPlayerProfile, { perkRanks: character.perkRanks, perkPlan: character.perkPlan });
-        });
+        const profile = window.__hobunjiPlayerProfile; // Keep authored choices live even if browser storage is full.
+        if (!profile?.characterId) return;
+        const patch = { perkRanks: snapshot, ...(plan ? { perkPlan: plan } : {}) }; // Complete preferred build for browser/folder capture.
+        Object.assign(profile, patch);
+        const saves = window.CharacterMetaSave; // Stage before attempting synchronous persistence.
+        if (!saves.stageMutation('preferred-perks', character => Object.assign(character, patch))) return;
+        if (!saves.update(() => {})) saves.schedule({});
       }
 
       // Persists the personal stable (companions) — mirrors saveGearInventory()'s
