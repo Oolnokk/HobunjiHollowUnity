@@ -200,7 +200,7 @@ assert(Math.abs(mountedTraining.meleeStamina - 0.85) < 1e-9, 'Weapon Discipline 
 assert(Math.abs(mountedTraining.combatBurstDuration - 1.32) < 1e-9, 'Sustained Gallop increases technique bursts');
 assert.equal(stable[1].animalPerks.mountCliffClimb, 1, 'existing useful Cliff Runner ranks survive normalization');
 assert.equal(mountedTraining.vaultForwardSpeed, 1.1, 'saved Cliff Runner rank now boosts vault launch velocity');
-assert.match(api.trees.mount.find(p => p.id === 'mountCliffClimb').desc, /vault launch speed/);
+assert.match(api.trees.mount.find(p => p.id === 'mountCliffClimb').desc, /camera-directed vault impulse/);
 context.Mounts.updateMountRide(1);
 assert.equal(mountedChecks.rideDt, 1, 'Cliff Runner does not scale elapsed ride time');
 
