@@ -2,6 +2,7 @@
   'use strict';
 
   const MAX_LEVEL = 30; // Companion progression cap; other Stable roles retain level 10.
+  const TARGET_TRAINING_FRACTION = 0.5; // Match skill perks: max-level entitlement is half of purchasable ranks, rounded up.
   const OTHER_ROLE_MAX_LEVEL = 10; // Used by maxLevelForEntry for mounts and shoulder pets.
   const SERVICE_TICK_MS = 10000;
   const SERVICE_XP = 2;
@@ -143,9 +144,28 @@
     return Object.values(entry?.animalPerks || {}).reduce((sum, rank) => sum + clampInt(rank, 0, 99), 0);
   }
 
+  function totalRankCapacity(entry) {
+    if (!entry) return 0;
+    const defs = api.perkDefsForEntry?.(entry) || (TREES[roleForEntry(entry)] || []); // Species-specific availability, not all species registered in the shared companion tree.
+    return defs.reduce((sum, def) => sum + Math.max(0, Math.floor(Number(def.maxRank) || 0)), 0);
+  }
+
+  function maxPointsForEntry(entry) {
+    return Math.ceil(totalRankCapacity(entry) * TARGET_TRAINING_FRACTION);
+  }
+
+  function pointEntitlementAtLevel(entry, level) {
+    if (!entry) return 0;
+    const cap = maxLevelForEntry(entry); // Preserve the distinct companion and mount/shoulder level caps.
+    const maxPoints = maxPointsForEntry(entry); // Recomputed from live definitions only when querying the budget, never per movement frame.
+    return Math.round(clampInt(level, 0, cap) / cap * maxPoints);
+  }
+
   function availablePoints(entry) {
+    if (!entry) return 0;
     normalizeEntry(entry);
-    return Math.max(0, entry.level - spentPoints(entry));
+    // Retain existing purchased ranks even if an old save is over budget; no further purchases until earned entitlement exceeds spent points.
+    return Math.max(0, pointEntitlementAtLevel(entry, entry.level) - spentPoints(entry));
   }
 
   function xpToNext(level, entry) {
@@ -227,6 +247,7 @@
     if (entry.level >= maxLevelForEntry(entry)) return { ok: true, levels: 0, amount: 0 };
     const amount = Math.max(0, Math.round((Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : 0) * xpGainMultiplier(entry)));
     if (!amount) return { ok: false, levels: 0, amount: 0 };
+    const previousLevel = entry.level; // Compare entitlement only when this XP award actually gains a level.
     entry.stableXp += amount;
     let levels = 0;
     while (entry.level < maxLevelForEntry(entry)) {
@@ -239,7 +260,8 @@
     if (entry.level >= maxLevelForEntry(entry)) entry.stableXp = 0;
     persist();
     if (levels) {
-      currentDeps()?.showToast?.(`🐾 ${entry.name || entry.kind || 'Animal'} reached level ${entry.level}! +${levels} training point${levels === 1 ? '' : 's'}.`, true);
+      const granted = pointEntitlementAtLevel(entry, entry.level) - pointEntitlementAtLevel(entry, previousLevel); // Exact newly earned points across all levels gained, including zero-point levels.
+      currentDeps()?.showToast?.(`🐾 ${entry.name || entry.kind || 'Animal'} reached level ${entry.level}!${granted ? ` +${granted} training point${granted === 1 ? '' : 's'}.` : ''}`, true);
       window.__farmLog?.(`[stable-level] ${entry.id} +${levels} level(s) from ${source}; now ${entry.level}.`, 'farm');
     }
     return { ok: true, levels, amount };
@@ -890,6 +912,9 @@
         xp: entry.stableXp,
         nextXp: xpToNext(entry.level, entry),
         spent: spentPoints(entry),
+        earned: pointEntitlementAtLevel(entry, entry.level),
+        maxPoints: maxPointsForEntry(entry),
+        rankCapacity: totalRankCapacity(entry),
         available: availablePoints(entry),
         perks: { ...entry.animalPerks },
       })),
@@ -937,6 +962,7 @@
     spendPoint,
     perkRank,
     spentPoints,
+    totalRankCapacity, maxPointsForEntry, pointEntitlementAtLevel,
     availablePoints,
     activeEntryForRole,
     rapportMultiplierDetails,
