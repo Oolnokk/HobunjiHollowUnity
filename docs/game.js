@@ -16649,9 +16649,13 @@
         if (needsBuild) await window.LoadingScreenRuntime?.show();
         const zi = buildZoneScene(mapId, col, row);
         if (!zi) { if (needsBuild) window.LoadingScreenRuntime?.hide(); return; }
-        window.ReagentPlants.ensureZoneReagents(mapId);
-        window.WildBerries.ensureZone(mapId); // after reagents, so it can see today's reagent tiles and avoid them
-        window.WildTreasure.ensureZone(mapId); // after both, so it can avoid their tiles too
+        // Optional zone features: one that throws (a failed script download, a
+        // missing calendar input) is logged and skipped. Uncaught here it left
+        // currentArea unchanged and the loading screen up while the old map ran.
+        const ensureZoneFeature = (label, run) => { try { run(); } catch (error) { console.error(`[enterZone] ${label} failed for ${mapId}:`, error); } };
+        ensureZoneFeature('reagents', () => window.ReagentPlants.ensureZoneReagents(mapId));
+        ensureZoneFeature('berries', () => window.WildBerries.ensureZone(mapId)); // after reagents, so it can see today's reagent tiles and avoid them
+        ensureZoneFeature('treasure', () => window.WildTreasure.ensureZone(mapId)); // after both, so it can avoid their tiles too
         const fromScene = window.GridTileAccessors.getActiveScene();
         _currentBuildingMapId = null;
         currentArea = mapId;
@@ -31748,7 +31752,7 @@
         getWaresPools: () => WARES_POOLS,
         currentWeekdayName: window.CalendarSystem.currentWeekdayName,
         currentSeason: window.CalendarSystem.currentSeason,
-        fishingTimeOfDay: () => window.Fishing.timeOfDay(),
+        fishingTimeOfDay: () => window.Fishing?.timeOfDay?.() || null,
         normalizeStationLabel,
         canAccessContent,
         setQuestStatus: window.QuestProgressStore.setStatus,
