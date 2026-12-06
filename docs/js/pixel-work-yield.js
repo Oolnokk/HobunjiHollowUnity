@@ -24,14 +24,23 @@
     }
     return new Promise(resolve => setTimeout(resolve,0));
   }
+  // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
+  // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
+  const waiters=[];
+  async function releaseWaiters() {
+    if(yielding)return;
+    yielding=true;
+    try{
+      while(waiters.length){
+        try{await yieldToMain();}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
+        yields++;sliceStart=now();
+        waiters.shift()();
+      }
+    }finally{yielding=null;}
+  }
   function maybeYield() {
-    if(yielding)return yielding;
-    if(now()-sliceStart<SLICE_MS)return Promise.resolve();
-    yields++;
-    yielding=Promise.resolve().then(yieldToMain).catch(()=>new Promise(resolve=>setTimeout(resolve,0))).finally(()=>{
-      sliceStart=now();yielding=null;
-    });
-    return yielding;
+    if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
+    return new Promise(resolve=>{waiters.push(resolve);releaseWaiters();});
   }
 
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load

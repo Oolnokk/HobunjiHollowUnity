@@ -37,5 +37,14 @@ const api = sandbox.PixelWorkYield;
   await api.maybeYield();
   assert.equal(api.getDebug().yields, 1, 'the budget restarts after a yield');
 
-  console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up');
+  // Several jobs waiting on one yield: each resumes only with a fresh slice. A job that spends
+  // its slice makes the others wait for another task instead of running in the same one.
+  clock += api.SLICE_MS + 1;
+  const resumedAt = [];
+  const job = async (name) => { await api.maybeYield(); resumedAt.push([name, api.getDebug().yields]); clock += api.SLICE_MS + 1; };
+  await Promise.all([job('a'), job('b'), job('c')]);
+  assert.equal(resumedAt.length, 3);
+  assert.equal(new Set(resumedAt.map(([, t]) => t)).size, 3, 'each job resumes after its own yield: ' + JSON.stringify(resumedAt));
+
+  console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });
