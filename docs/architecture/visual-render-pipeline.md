@@ -160,6 +160,7 @@ Registered hooks, in order (lower runs first, its restore runs last):
 | 950 | `family-baby-limbs` | frame | family-baby-limbs.js | carried baby's cloned 3D hands/feet wave and kick; rest pose restored |
 | 1000 | `npc-social-inhibition` | frame | npc-social-inhibition-runtime.js | NPC social facing / dance sway |
 | 5000 | `geometry-auto-lod` | render | geometry-auto-lod.js | Opt-in geometry substitutions, restored after every draw |
+| 899999000 | `hidden-static-matrix-skip` | render | hidden-static-matrix-skip.js | world scene only: installs/restores a scene-instance `updateMatrixWorld` that skips hidden, already-computed subtrees inside static producer roots (wilderness chunks, dense wall, path bricks, mesa tiers, background/landmark scenery, grass chunk groups); every 30th walk is a full walk; A/B `HiddenStaticMatrixSkip.setEnabled(false)` |
 | 900000000 | `dense-wall-static-matrices` | render | dense-forest-wall-batches.js | opt-in r128 owner-specific static branch matrix reuse; installs/restores only the active scene instance method during native rendering |
 
 The opt-in `performance-debug-native-pass` hook (order 1e9, render scope) records native CPU per observed submission on the gameplay renderer only. The `render passes` timing bucket remains the whole-world-frame total. Disabling the profiler unregisters the hook; live GPU counters and active-scene reads use the renderer and pipeline owners directly.

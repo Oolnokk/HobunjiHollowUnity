@@ -3610,3 +3610,21 @@ The protected-cap-only experiment above caused visible regressions: wilderness f
   ~6 ms idle-callback slices (same FNV pair, same digests). A 4.9 MB entity measured 11–28 ms to stringify plus 9–18 ms to
   hash in one task; the hash now splits into 256K-char slices. A single entity's `JSON.stringify` remains one block.
 
+### 6 Dec 2026: hidden static scenery skips the render-time matrix walk
+
+A device trace (large save, Cloud Forest, WebGPU, menu open) put 541 ms of
+`updateMatrix` / `updateMatrixWorld` / `multiplyMatrices` self time inside
+three's own `_renderScene` scene walks over ~80 world frames (~6.8 ms a frame),
+unlike the headless town measurement above, where the walk was small. Headless
+Cloud Forest census: ~3,300 of 6,200 scene nodes sit in hidden subtrees (the
+distance cull's hidden chunk vegetation groups, hidden dense-wall and
+path-brick chunks, mesa tiers replaced by their render batches), and no chunk
+node moved in 25 s. `js/hidden-static-matrix-skip.js` (render hook, world
+scene only) walks static producer roots itself and skips a hidden subtree
+once its matrices have been computed; actors, effects, visible nodes and
+custom `updateMatrixWorld` overrides keep the native path, and every 30th
+walk is a full one. Headless: `updateMatrix` calls 12,451 → 6,877 per frame,
+one walk 1.6 → 1.15 ms, and all 3,225 nodes under static roots matched a
+native full walk exactly. A/B: Settings → Render optimizations → "Skip matrix
+work for hidden static scenery", or `HiddenStaticMatrixSkip.setEnabled(false)`.
+
