@@ -211,6 +211,7 @@
     owner.lightSources=()=>owner.disposed?[]:brazierLights; // Read-only compositor feed, owned by this native floor runtime.
     const disposeMeshes=new Set(),controls=[],scopes=[]; // These are owned by native V50 floors, not the existing one-floor V50 entry.
     const views=[];
+    const benchOwners=[]; // Optional seat registrations belong to each native floor generation.
     function addControl(control){ruin.controls.push(control);controls.push(control);}
     function removeControl(control){
       const i=ruin.controls.indexOf(control);if(i>=0)ruin.controls.splice(i,1);
@@ -261,6 +262,7 @@
           object?.parent?.remove?.(object); // Do not traverse and dispose native mesh resources again with the corridor root.
         }
       }
+      for(const seating of benchOwners)seating.dispose();
       for(const fire of nativeFlames)fire.dispose?.(); // Native floor rerolls release the exact authored campfire particle renderer.
       for(const control of [...controls])removeControl(control);
       for(const scope of scopes){DS.clearScope(scope);Dev.unregisterShaftGrid?.(scope);}
@@ -569,6 +571,11 @@
             options.showToast?.(network?.complete?'All wing braziers are lit — the Great Door\'s binding breaks.':network?.braziers?`Wing brazier ignited (${network.lit}/${network.braziers}).`:'Wing brazier ignited.',true);
           }
         });
+        const stageIds=new Set(analysis.stages.map(room=>String(room.id))); // Optional seats never occupy a stage's active puzzle hardware or future travel.
+        const eligible=nativeRooms.filter(room=>!stageIds.has(room.id.slice(room.id.indexOf(':')+1)));
+        const projected=root.RuinStoneBenches?.projectRooms?.(meta,{x:place.originX,z:place.originZ},place.cs,floor.y,eligible);
+        const seating=root.RuinStoneBenches?.mount?.({scene:rec.scene,clearanceRoot:group,parent:group,rooms:projected,scope,controls,addControl,removeControl,tag:'ruin-benches-native-'+item.floor,limit:1,showToast:options.showToast});
+        if(seating)benchOwners.push(seating); // Mount only after stage hardware and the goal brazier.
         views.push({floor:item.floor,root:group});
       }
       updateGoals();

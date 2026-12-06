@@ -88,3 +88,4 @@ jobs:
           node scripts/test-skeeri-livestock.js
           node scripts/test-ruin-hidden-secrets.js
           node scripts/test-ruin-hidden-secrets-native.js
+          node scripts/test-ruin-stone-benches.js

@@ -5032,7 +5032,9 @@
         const placedSeat = window.FurnitureTableSystem?.seatTransform(currentArea, seatTarget);
         const seat = placedSeat || (!furnitureId ? resolveSeatWorldTransform(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex) : null); // Named chairs cannot become imaginary seats.
         if (!seat) return { ok: false, message: 'Nowhere to sit there.' };
-        const seatSurfaceY = activeSurfaceYAtWorld(seat.x, seat.z); // Used to lift the seated camera with zone plateau/ramp terrain.
+        const ruinGroundY = currentArea === 'map_i_dev_random_ruin' ? window.DevRandomRuin?.getPlayerGroundSupportY?.() : null; // Stacked ruin floors use the same physical ground as the avatar, not the flat interior tile.
+        const ruinSeatSupport = Number.isFinite(ruinGroundY) ? window.DynamicSurfaces?.sampleSupport?.(seat.x, seat.z, {minY:ruinGroundY-.16,maxY:ruinGroundY+.16,pad:.02}) : null;
+        const seatSurfaceY = ruinSeatSupport?.y ?? ruinGroundY ?? activeSurfaceYAtWorld(seat.x, seat.z); // Relative hip height must not include the story elevation a second time.
         const seatAbsoluteWorldY = Number.isFinite(seat.worldY) ? seat.worldY : seatSurfaceY + seat.y; // Match the actual chair's world height, without adding its ground elevation twice.
         const targetX = seat.x * TILE, targetY = seat.z * TILE;
         const targetAngle = seat.facingRad;
@@ -33405,6 +33407,14 @@
       });
 
       window.DevSpawner?.init({
+        beginSitInteraction, // Generated ruin seats use the normal seated state, not a developer-only entry point.
+        canSitInRuin: () => !sitInteraction && !player._freeJump && !player.climbing && !player.onClimbSurface && !player.prone && !player.lunging && areaNavigationAvailable(),
+        cancelRuinSeat: () => { // A forced reroll/exit must not carry an old seat or camera into a different scene.
+          if (sitInteraction?.furnitureKey !== 'ruinStoneBench') return;
+          const previous = sitInteraction; sitInteraction = null;
+          enterDefaultCameraMode(previous.prevCameraMode); activeCameraTarget = previous.prevCameraTarget ?? null;
+          window.NpcScheduling?.invalidateTargetDecisions?.();
+        },
         canUseAreaNavigation: areaNavigationAvailable, // Native ruin doors use the same player/modal eligibility gate.
         areaNavigationDebug, // Reports the exact blocker to the ruin/mobile diagnostic snapshot.
         corpseObjects, despawnCreature, // Random Test Ruin sanctum lich raises its fallen skeletons by replacing their corpses.

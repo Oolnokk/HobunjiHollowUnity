@@ -122,12 +122,12 @@
       "file": "config/furniture-authored/doubleBed.json"
     },
     {
-      "key": "duelScheduleBoard",
-      "file": "config/furniture-authored/duelScheduleBoard.json"
-    },
-    {
       "key": "dresser",
       "file": "config/furniture-authored/dresser.json"
+    },
+    {
+      "key": "duelScheduleBoard",
+      "file": "config/furniture-authored/duelScheduleBoard.json"
     },
     {
       "key": "dryingRack",
@@ -332,6 +332,10 @@
     {
       "key": "ruinRopeMount",
       "file": "config/furniture-authored/ruinRopeMount.json"
+    },
+    {
+      "key": "ruinStoneBench",
+      "file": "config/furniture-authored/ruinStoneBench.json"
     },
     {
       "key": "servingPot",
