@@ -55,7 +55,7 @@
       if(cachedArena)return cachedArena;
       const station=(x,z,rotY,activity)=>({area:areaId,c:x-.5,r:z-.5,rotY,pose:'stand',activity,overrideOwner:'festival-duels'});
       // The existing trial room has a 16x16 floor; leave benches, stairs and perimeter paths untouched.
-      return cachedArena={key:venueId,x:10.5,z:10.5,cos:1,sin:0,halfX:4,halfZ:3.5,board:clubBoard,
+      return cachedArena={key:venueId,x:10.5,z:10.5,cos:1,sin:0,halfX:4,halfZ:3.5,board:null,
         west:station(8.5,10.5,90,'Preparing for a friendly duel'),east:station(12.5,10.5,270,'Preparing for a friendly duel'),
         spectators:[station(5.5,9.5,90,'Watching friendly duels'),station(15.5,9.5,270,'Watching friendly duels'),station(7.5,6.5,0,'Watching friendly duels'),station(13.5,6.5,0,'Watching friendly duels')]};
     }
@@ -89,8 +89,9 @@
   }
   function nearBoard() {
     if ((!config.interior&&!deps?.isFestivalDay?.()) || deps?.getArea?.() !== areaId) return false;
-    const a=arena(), p=deps.getPlayerTile(); // Cached arena transform follows editor moves, scale and rotation.
-    return !!a?.board && !!p && Math.hypot(p.c-a.board.x,p.r-a.board.z)<=1.65;
+    const a=arena(), p=deps.getPlayerTile(); // The interior provider reads the live authored mesh; the exterior uses its cached placement.
+    const board=config.interior?(typeof clubBoard==='function'?clubBoard():clubBoard):a?.board;
+    return !!board&&!!p&&Number.isFinite(board.x)&&Number.isFinite(board.z)&&Math.hypot(p.c-board.x,p.r-board.z)<=1.65;
   }
   function canOpenBoard() { return nearBoard()&&!deps.blocked?.()&&!deps.paused?.(); } // Read access and signup access differ while the reader owns the pause.
   function watching(a=arena()) {
@@ -441,17 +442,17 @@
     clear();
     deps = injected;
     unregisterClock?.();
-    unregisterClock = window.CalendarSystem?.registerClockHandlers?.({
+    unregisterClock = !config.interior?window.CalendarSystem?.registerClockHandlers?.({
       onHour: ({hour}) => { if (hour === 0 && deps.isFestivalDay()) prepareSchedule(); },
-    });
+    }):null;
   }
   const attendance=new Map([...roster,...veterans].map((id,index)=>[id,{area:areaId,c:index<4?5:15,r:5+(index%4)*2,rotY:index<4?90:270,pose:'stand',activity:'Attending fight club',overrideOwner:'fight-club'}])); // Seven distinct, clear perimeter positions.
   function attendanceTarget(rec) {
-    if(!config.interior||!deps?.isFestivalDay?.()||deps.hour()*60<FIRST_SLOT_MINUTE||afterClosing()||deps.suspended?.()||rec?.dead||rec?.deceased||rec?.visitorPresence)return null;
+    if(!config.interior||!attendance.has(rec?.id)||!deps?.isFestivalDay?.()||deps.hour()*60<FIRST_SLOT_MINUTE||afterClosing()||deps.suspended?.()||rec?.dead||rec?.deceased||rec?.visitorPresence)return null;
     return attendance.get(rec?.id)||null;
   }
   return {init,clear,prepareSchedule,update,canInvite,challenge,targetFor,attendanceTarget,canHit,recordHit,defeat,nearBoard,canOpenBoard,boardData,signUp,cancelSignup,restoreSignup,
-    setBoardPosition:(position)=>{clubBoard=position?{x:position.x,z:position.z}:null;cachedArena=null;},
+    setBoardPosition:position=>{clubBoard=typeof position==='function'?position:position?{x:position.x,z:position.z}:null;},
     ownsMatch:()=>!!match,
     serializeProgram,restoreProgram,
     // A save during an already-started player bout must not offer the same bout again on reload.
@@ -483,7 +484,7 @@
   function clubSuspended() { return !!window.CombatTutorial?.active?.(); }
   window.FestivalDuels={
     ...festival,
-    init(deps){sharedDeps=deps;festival.init(deps);club.setBoardPosition(null);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
+    init(deps){sharedDeps=deps;festival.init(deps);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
       open:()=>clubMeetingDay()&&clubHour()>=21&&clubHour()<26&&!clubSuspended()});},
     clear(){festival.clear();club.clear();},
     update(){// Clean the previous area's encounter before allowing the current venue to acquire actors.
@@ -491,7 +492,8 @@
     },
     nearBoard:()=>venue().nearBoard(),canOpenBoard:()=>venue().canOpenBoard(),boardData:()=>venue().boardData(),
     signUp:index=>venue().signUp(index),cancelSignup:()=>venue().cancelSignup(),
-    canInvite:w=>venue().canInvite(w),challenge:w=>venue().challenge(w),
+    canInvite:w=>(!matchOwner()||matchOwner()===venue())&&venue().canInvite(w),
+    challenge:w=>matchOwner()&&matchOwner()!==venue()?{ok:false,message:'Another duel is ending.'}:venue().challenge(w),
     targetFor:rec=>festival.targetFor(rec)||club.targetFor(rec),
     clubAttendance:rec=>club.attendanceTarget(rec),
     setClubBoard:position=>club.setBoardPosition(position),
