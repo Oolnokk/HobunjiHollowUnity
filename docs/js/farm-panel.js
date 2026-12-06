@@ -322,6 +322,7 @@
       petRapportHearts: rapportApi?.getPetHearts?.(entry) ?? null,
       knownByTown: rapportApi?.isKnownByTown?.(entry) ?? null,
       availablePoints: availablePoints(entry),
+      trainingBudget: progression()?.trainingBudget?.(entry) || null, // Copyable mobile point entitlement and legacy over-budget diagnostics.
       perks: { ...(entry.animalPerks || {}) },
       perkIds: perkDefsForEntry(entry).map(def => def.id),
       tactics: role === 'companion' ? refinements()?.tacticsForEntry?.(entry) || null : null,
@@ -425,10 +426,12 @@
       panel.appendChild(makeText('div', 'Animal training failed to load. Use Debug This Animal below and report the result.', 'font-size:11px;color:#ff9d8f;'));
     } else {
       const points = availablePoints(entry);
-      const nextXp = entry.level >= max ? 0 : Number(api.xpToNext?.(entry.level)) || 0;
+      const nextXp = entry.level >= max ? 0 : Number(api.xpToNext?.(entry.level, entry)) || 0;
       const xpText = entry.level >= max ? 'MAX LEVEL' : `${entry.stableXp || 0}/${nextXp} XP`;
       panel.appendChild(makeText('div', `Level ${entry.level}/${max} · ${xpText} · ${points} training point${points === 1 ? '' : 's'} available`, 'font-size:11px;font-weight:700;'));
 
+      const budget = api.trainingBudget?.(entry); // Display the current and final point budget, not just the unspent remainder.
+      if (budget) panel.appendChild(makeText('div', `${budget.spent}/${budget.earned} points spent · ${budget.maxPoints} at max level${budget.overBudget ? ` · ${budget.overBudget} legacy ranks over budget` : ''}`, 'font-size:11px;opacity:.78;'));
       const rapportSection = buildPetRapportSection(entry); // Relationship display belongs above all trainable perks so it reads as state, not as another perk.
       if (rapportSection) panel.appendChild(rapportSection);
 

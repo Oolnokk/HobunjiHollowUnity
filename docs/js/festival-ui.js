@@ -117,6 +117,7 @@
     // ControllerUI enters this detail group with scroll:false, so reveal the confirm control before it tries to focus it.
   }
   function open(anchor = system().nearestActivity()) {
+    if (window.FestivalDuels?.canOpenBoard?.()) return window.TownProposals?.openDuelSchedule?.()===true;
     if (!anchor || !system().atProp(anchor) || !system().festival() || system().festival().id === 'hachutukara') return false;
     // A joinable locale begins through the ordinary Action input, without another festival menu.
     // Offerings, masks and gift selection retain their necessary inventory/choice menus.

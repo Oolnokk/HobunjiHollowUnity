@@ -1032,6 +1032,7 @@
     ]
   ],
   "furniture": [
+    {"id":"fight_club_schedule","itemKey":"duelScheduleBoardFurniture","col":6,"row":16,"rotY":180,"gridW":1,"gridD":1},
     {
       "id": "training_bench_west",
       "itemKey": "benchFurniture",

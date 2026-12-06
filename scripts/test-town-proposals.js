@@ -119,4 +119,24 @@ assert.equal(keydown('i').stopped,false,'closed reader no longer owns shortcuts'
 blocked = false; // Simulate the player closing the Pack before visiting the proposal desk.
 proposals.open(); assert.equal(root.querySelector('h2').textContent, 'A Foundry for Hobunji Hollow');
 proposals.close();
-console.log('Town proposal and mail reader modes passed');
+// Schedule uses exactly the same paper but only calls the duel reservation authority.
+let reservation=null, signCalls=0;
+const scheduleRows=[{index:0,time:'15:15',fighters:['Oddclaw','Sloomi'],status:'Upcoming',signable:true},{index:1,time:'16:00',fighters:['Taku’a','Nashkha'],status:'Upcoming',signable:true}];
+window.FestivalDuels={
+  nearBoard:()=>true,canOpenBoard:()=>!blocked,
+  boardData:()=>({rows:scheduleRows,next:0,canSign:!reservation,signup:reservation}),
+  signUp(index){signCalls++;reservation={after:index,opponentName:'Namu’i',time:'16:45',ready:false,done:false};return {ok:true,message:'Signed up'};},
+  cancelSignup(){reservation=null;return {ok:true,message:'Withdrawn'};}
+};
+frame.pressed.clear();
+assert(proposals.openDuelSchedule());assert(blocked);
+assert.equal(root.querySelector('h2').textContent,'Evening sparring programme');
+assert(acceptButton().textContent.includes('15:15'));
+press('confirm');press('confirm');assert.equal(signCalls,0,'repeated held confirm cannot sign up');
+press('next');assert(acceptButton().textContent.includes('16:00'));
+frame.pressed.add('Button2');press('confirm');assert.equal(signCalls,1);assert.equal(reservation.after,1);
+assert.equal(root.querySelectorAll('.proposal-cost').length,0);assert.equal(saves,2,'schedule must not purchase a foundry');
+acceptButton().click();assert.equal(reservation,null);
+press('cancel');assert.equal(blocked,false);assert.equal(root.hidden,true);
+proposals.open();assert.equal(root.querySelector('h2').textContent,'A Foundry for Hobunji Hollow');proposals.close();
+console.log('Town proposal, mail and duel schedule reader modes passed');

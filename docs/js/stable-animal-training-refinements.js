@@ -407,10 +407,12 @@
     panel.addEventListener('click', event => event.stopPropagation());
 
     const points = progression.availablePoints?.(entry) || 0;
-    const nextXp = entry.level >= maxLevelForEntry(entry) ? 0 : progression.xpToNext?.(entry.level) || 0;
+    const nextXp = entry.level >= maxLevelForEntry(entry) ? 0 : progression.xpToNext?.(entry.level, entry) || 0;
     const xpText = entry.level >= maxLevelForEntry(entry) ? 'MAX LEVEL' : `${entry.stableXp || 0}/${nextXp} XP`;
     panel.appendChild(makeText('div', `Level ${entry.level}/${maxLevelForEntry(entry)} · ${xpText} · ${points} training point${points === 1 ? '' : 's'} available`, 'font-size:11px;font-weight:700;'));
 
+    const budget = progression.trainingBudget?.(entry); // Same point diagnostics in the fallback Stable tree.
+    if (budget) panel.appendChild(makeText('div', `${budget.spent}/${budget.earned} points spent · ${budget.maxPoints} at max level${budget.overBudget ? ` · ${budget.overBudget} legacy ranks over budget` : ''}`, 'font-size:11px;opacity:.78;'));
     const role = progression.roleForEntry?.(entry) || 'companion';
     const genericDefs = (progression.trees?.[role] || []).filter(def => !String(def.id).startsWith('species_'));
     if (role === 'companion') {
@@ -487,6 +489,7 @@
       liveTactics: actor?.stableId === entry?.id ? { lastMove: actor?._companionTacticLastMove || null, focus: actor?._companionTacticEffect?.label || 'Balanced' } : null,
       xp: entry?.stableXp || 0,
       availablePoints: progression.availablePoints?.(entry) || 0,
+      trainingBudget: progression.trainingBudget?.(entry) || null,
       perks: { ...(entry?.animalPerks || {}) },
       speciesCombatPerks: role === 'companion' ? speciesCombatPerksForEntry(entry).map(def => ({ id: def.id, rank: progression.perkRank?.(entry, def.id) || 0, maxRank: def.maxRank })) : [],
       combatModifiers: role === 'companion' ? companionCombatModifiers(entry) : null,
