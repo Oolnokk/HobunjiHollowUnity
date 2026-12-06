@@ -239,10 +239,10 @@
         const bottomRatio = actor.avatarRef?.groundAnchorBottomRatio; // Shared with the native opacity correction, including a late image decode.
         const footY = hatchling && Number.isFinite(bottomRatio) ? .5 - bottomRatio : undefined; // Normalized perched-plane coordinates for the camera pitch hinge.
         state.rig.update(fallback,
-          pose, seconds, !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY);
+          pose, seconds, !collapsed && !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY, collapsed || reacting);
         state.rigPresentationFailed = false; // A recovered rig may resume sound on its next simulation beat.
         if (!initial && !(actor.isRuinSkeeri && usesLateSkeeriPresentation())) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
-        if (!(Number(actor.hitFlashT) > 0) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
+        if (!actor._deathScorch && (!(Number(actor.hitFlashT) > 0) || !(actor.health > 0)) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
         const swoop = !reacting && !collapsed && pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
         const compositor = window.ActorRigCompositor;
         if (compositor) compositor.setSolvedEuler(state.rig.root, 0, Math.PI / 2, swoop);
@@ -535,11 +535,17 @@
     after: restoreWildlifeCarry,
   });
 
+  function ownsRigMesh(actor, mesh) {
+    const root = tracked.get(actor)?.rig?.root; // Only materials belonging to this particular live wing rig may be scorched in place.
+    if (!root) return false;
+    for (let node = mesh; node; node = node.parent) if (node === root) return true;
+    return false;
+  }
   function snapshot() {
     return { ...debug, activeArea: area, tracked: tracked.size,
       liveRigs: [...tracked.values()].filter(state => !!state.rig).length,
       loading: [...tracked.values()].filter(state => state.loading).length };
   }
-  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, syncImpactPivot, trackRuinSkeeri, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
+  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, syncImpactPivot, ownsRigMesh, trackRuinSkeeri, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
     applyPlayerCarryPlacement: (group, placement, undo) => applyCarryPlacement(deps.player, group, placement, undo) });
 })();
