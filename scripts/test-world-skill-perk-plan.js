@@ -113,7 +113,22 @@ function testWorldProgression(read, check) {
   const legacy = { id: 'legacy', playerId: 'p', gearInventory: {}, stats: {}, skillLevels: { combat: 7 }, skillExperience: { combat: 123 }, perkRanks: { combat: { [first[0].id]: 2 } } };
   const existing = { id: 'existing', members: { legacy: {} } };
   const other = { id: 'other', members: { legacy: { skillLevels: { combat: 3 }, skillExperience: { combat: 25 } } } };
-  const legacyMeta = { characters: [legacy], worlds: [existing, other] };
+  const oldOwner = { id: 'old-owner', characterId: 'legacy' }; // Old owner field and no member record: exercise real startup normalization.
+  const oldFarmhand = { id: 'old-farmhand', ownerCharacterId: 'someone', farmhands: [{ characterId: 'legacy' }] };
+  const secondChar = { id: 'second', playerId: 'p2', stats: {}, skillExperience: { fishing: 88 } };
+  const secondWorld = { id: 'second-world', ownerCharacterId: 'second' };
+  const legacyMeta = { characters: [legacy, secondChar], worlds: [existing, other, oldOwner, oldFarmhand, secondWorld] };
+  const migrationStart = onboarding.indexOf('function migrateSaveMeta(');
+  const migrationEnd = onboarding.indexOf('  // ── Public API', migrationStart);
+  const ensureMember = (w,id) => ((w.members ||= {})[id] ||= { skillLevels: {}, skillExperience: {} }); // Match the actual new-member defaults.
+  const migrate = new Function('ensureWorldMember', 'makeDefaultFarmhandPermissions', onboarding.slice(migrationStart, migrationEnd) + ';return migrateSaveMeta;')(ensureMember, () => ({}));
+  migrate(legacyMeta);
+  check(oldOwner.members.legacy.skillExperience.combat === 123, 'old owner without a member record retains XP during startup');
+  check(oldFarmhand.members.legacy.skillExperience.combat === 123, 'old farmhand grant without a member record retains XP');
+  check(secondWorld.members.second.skillExperience.fishing === 88, 'all legacy characters migrate before joining any new world');
+  check(!secondChar.skillExperience, 'inactive legacy character XP is removed once migrated');
+  legacyMeta.worlds.push({ id: 'fresh', members: { legacy: {skillLevels:{},skillExperience:{}} } });
+  migrate(legacyMeta); // Re-running migration must not refill a new world or overwrite an existing one.
   const boot = {};
   const select = new Function('window', '_saveMeta', '_selCharId', '_selWorldId', 'worldsForCharacter', 'ensureWorldMember', 'ensureCharacterStarterFlute', 'saveSaveMeta', 'saveProfile', 'isWorldOwner', 'getFarmhandPermissions', '_el', 'setTimeout', 'removeOnboardingOverlay', 'document', 'CustomEvent', selectCode + ';_playSaveSelect();');
   function play(worldId) {
@@ -125,7 +140,6 @@ function testWorldProgression(read, check) {
   check(play('existing').skillExperience.combat === 123, 'legacy XP migrates into an existing world');
   check(!legacy.skillExperience && !legacy.skillLevels, 'migration consumes old character XP once');
   check(play('other').skillExperience.combat === 25, 'migration never overwrites an already-scoped world');
-  legacyMeta.worlds.push({ id: 'fresh', members: { legacy: {} } });
   const fresh = play('fresh');
   check(!fresh.skillExperience.combat && fresh.perkRanks.combat[first[0].id] === 2, 'new membership starts at zero but keeps preferences');
 }
