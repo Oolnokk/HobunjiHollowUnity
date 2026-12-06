@@ -929,6 +929,7 @@
   function release(caravan) {
     caravan._generation = (caravan._generation || 0) + 1; // Invalidates an in-flight build.
     for (const walker of (caravan._walkers || [])) {
+      window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Also covers the fallback walker teardown.
       if (!deps?.despawnNpcWalker?.(walker)) walker.root?.parent?.remove?.(walker.root);
     }
     caravan._walkers = null;

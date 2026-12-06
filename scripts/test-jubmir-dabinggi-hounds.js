@@ -136,6 +136,77 @@ api.sync();
 assert.equal(companionObjects.size, 2);
 assert(traderPair.every(hound => hound.despawned));
 
+// Death owns the corpse; the entourage owns only its live pair.
+window._npcWalkers.push(trader);
+api.sync();
+const dying = [...companionObjects].find(hound => hound.npcCompanionOwnerId === trader.rec.id);
+dying.health = 0;
+dying._deathTransitionStarted = true;
+companionObjects.delete(dying);
+const despawnCount = despawned.length;
+api.sync();
+assert.equal(companionObjects.size, 4);
+assert.equal(despawned.length, despawnCount);
+assert(!dying.despawned);
+assert.equal(api.releaseWalker(trader), true);
+assert.equal(companionObjects.size, 2);
+assert.equal(api.releaseWalker(trader), false);
+window._npcWalkers.pop();
+
+// Real Three geometry and production back-mount solver when available.
+let THREE;
+try { THREE = require('three'); } catch (_) {}
+if (THREE) {
+  const shatter = fs.readFileSync('docs/js/shattercasks.js', 'utf8');
+  const start = shatter.indexOf('  function solveCarryMount(');
+  const end = shatter.indexOf('\n  }\n', start) + 4;
+  const finite = (v, f = 0) => Number.isFinite(Number(v)) ? Number(v) : f;
+  const solve = new Function('THREE', 'finite', 'heldAnchorEuler', 'authoredAnchorQuat', 'posteriorOffset', 'heldAnchorOffset',
+    shatter.slice(start, end) + '\nreturn solveCarryMount;')(THREE, finite, new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3());
+  let builds = 0, disposals = 0;
+  window.THREE = THREE;
+  window.ProceduralFurniture = { buildPartMesh(part) {
+    assert.equal(part.materialTexture, 'canvas.png');
+    builds++;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(.5, 16, 10), new THREE.MeshLambertMaterial({ color: part.color }));
+    mesh.position.set(part.transform.x, part.transform.y, part.transform.z);
+    mesh.geometry.addEventListener('dispose', () => disposals++);
+    return mesh;
+  }};
+  window.Shattercasks = { carrierPosteriorLocal(out) { return out.set(0, .34, 0); }, solveCarryMount: solve,
+    registerBurden() { throw Error('NPC-only bag must never enter the player registry'); } };
+  for (const species of ['tletingan','nuhongan','longoran']) {
+    const body = new THREE.Group(), portrait = new THREE.Group();
+    body.add(portrait);
+    portrait.userData = { speciesId: species, gender: 'male', portraitModelHeight: .9 };
+    trader._npcCharacterRigRoot = body; trader.avatarGroup = portrait;
+    window._npcWalkers.push(trader);
+    api.sync();
+    const bag = body.children.find(child => child.name === 'trader_bag_burden');
+    assert(bag && bag.userData.npcOnlyBurden);
+    assert.equal(bag.children.length, 3);
+    assert(bag.position.z < 0);
+    const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
+    assert(size.y > .9 && size.x > .7, 'oversized relative to portrait');
+    for (const part of bag.children) {
+      assert(part.layers.mask & 2);
+      assert.equal(part.raycast(), undefined);
+      assert([...part.geometry.attributes.normal.array].every(Number.isFinite));
+    }
+    const before = builds;
+    api.sync();
+    assert.equal(builds, before, 'no geometry churn on unchanged pose');
+    portrait.rotation.y = 1.7;
+    assert.equal(bag.parent, body);
+    const disposedBefore = disposals;
+    assert(api.releaseWalker(trader));
+    assert.equal(bag.parent, null);
+    assert.equal(disposals - disposedBefore, 3);
+    window._npcWalkers.pop();
+  }
+  api.cleanup();
+}
+
 // The module reads its spawn/despawn seam from Combat.deps, so game.js must actually supply it there.
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const initStart = game.indexOf('window.Combat?.init({');

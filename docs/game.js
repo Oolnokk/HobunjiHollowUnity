@@ -9291,7 +9291,7 @@
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Player-owned pets/mounts are not wildlife; hostile beastmaster companions are.
         for (const c of visualCompanionObjects) {
           if (c.health <= 0) continue;
-          if (c.areaId !== currentArea || (marchSuppressesArea && c.banditCompanion)) continue;
+          if (c.areaId !== currentArea || (marchSuppressesArea && (c.banditCompanion || c.npcCompanionOwnerId))) continue;
           if (c.stableRole !== 'shoulderPet' && c.tzatzulCapturedBy) {
             window.TzatzulLiveVisuals?.updateCompanionLocomotion?.(c, dt, 0, false, true); // A carrier owns height and position, not follower flight.
             updateCreatureMesh(c, dt, c.facing);
@@ -9523,12 +9523,12 @@
           if (c.treasureCue && !_treasureCueTargetStillBuried(c.treasureCue)) {
             _clearCompanionTreasureCue(c, dt, 'treasure revealed, found, or area left');
           }
-          if (!isBanditCompanion && !target && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
+          if (!isBanditCompanion && !c.npcCompanionOwnerId && !target && !c._followOwnerDownCliff && c.knockbackT <= 0 && !c.treasureCue && distToMaster <= FOLLOW_FAR_PX && _isZoneArea(currentArea)) {
             window.RuinSites?.trackNearby?.(c, master, dt);
             const treasureHint = window.WildTreasure?.nearestBuriedPixelPos(currentArea, master.x, master.y);
             if (treasureHint && treasureHint.dist <= TREASURE_HINT_RANGE_PX) _startCompanionTreasureCue(c, treasureHint);
           }
-          const playerIdle = !isBanditCompanion && !target && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle());
+          const playerIdle = !isBanditCompanion && !c.npcCompanionOwnerId && !target && (playerIdleThisFrame ??= _isPlayerGenuinelyIdle()); // Trader escorts follow their own masters.
           if (c.watchPlayerIdle && (!playerIdle || distToMaster > FOLLOW_FAR_PX)) _clearCompanionWatchIdle(c, !playerIdle ? 'player became active' : 'follow distance required');
           if (!target && !c._followOwnerDownCliff && !c.treasureCue && !c.watchPlayerIdle && playerIdle && distToMaster <= FOLLOW_NEAR_PX) {
             const startChance = 1 - Math.pow(1 - COMPANION_WATCH_IDLE_RATE_PER_SEC, Math.max(0, dt));
@@ -14668,6 +14668,7 @@
         const index = npcWalkers.indexOf(walker); // Used to remove exactly this completed departure without touching another NPC.
         if (!walker || walker._npcVisitorDisposed || (index < 0 && allowUnregistered !== true)) return false; // Async encounter builders may return an owned rig before roster adoption.
         walker._npcVisitorDisposed = true; // Retirement is idempotent, including an explicitly unadopted result.
+        window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Detach the NPC-only burden before generic rig disposal.
         window.FamilyBabyFollow?.clearWalker?.(walker); // Retire crawl ownership before disposing the live rig.
         window.BedLiePose?.releaseNpc?.(walker);
         walker.root?.parent?.remove?.(walker.root);

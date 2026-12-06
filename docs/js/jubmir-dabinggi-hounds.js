@@ -103,8 +103,10 @@
   }
 
   function removeHound(entry, hound, deps) {
-    deps?.companionObjects?.delete?.(hound);
-    try { deps?.despawnCreature?.(hound); }
+    const wasLive = deps?.companionObjects?.delete?.(hound); // Death/streaming may already have retired this actor.
+    try {
+      if (wasLive && !hound._deathTransitionStarted && !window.CreatureDeath?.getCorpseObjects?.()?.has(hound)) deps?.despawnCreature?.(hound);
+    }
     catch (error) { status.lastError = error?.message || String(error); }
     entry.hounds.delete(hound);
   }
@@ -126,6 +128,14 @@
     for (const hound of entry.hounds) removeHound(entry, hound, deps);
     removeBag(entry);
     owners.delete(id);
+  }
+
+  function releaseWalker(walker, deps = combatDeps()) {
+    const id = walkerNpcId(walker), entry = owners.get(id); // Match the generation, never an unrelated replacement walker.
+    if (!entry || entry.walker !== walker) return false;
+    removeOwner(id, entry, deps);
+    status.activeHounds = [...owners.values()].reduce((sum, owner) => sum + owner.hounds.size, 0);
+    return true;
   }
 
   function cleanup(deps = combatDeps()) {
@@ -163,6 +173,7 @@
       x: center[0], y: center[1], z: center[2], rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1,
     }};
     const mesh = furniture.buildPartMesh(part, 0x91673e);
+    try {
     const positions = mesh.geometry.getAttribute('position'); // Sphere vertices -> rounded rectangular sack.
     const puff = v => Math.sign(v) * Math.pow(Math.min(1, Math.abs(v * 2)), .68);
     for (let i = 0; i < positions.count; i++) positions.setXYZ(i,
@@ -170,11 +181,29 @@
       puff(positions.getY(i)) * dimensions[1] * .5,
       puff(positions.getZ(i)) * dimensions[2] * .5);
     positions.needsUpdate = true;
-    mesh.geometry.computeVertexNormals();
+    // Analytical superellipsoid normals remain smooth at the duplicated UV seam/poles.
+    const normals = mesh.geometry.getAttribute('normal');
+    const gradient = (v, radius) => Math.sign(v) * Math.pow(Math.abs(v / radius), 2 / .68 - 1) / radius;
+    for (let i = 0; i < positions.count; i++) {
+      const x = gradient(positions.getX(i), dimensions[0] * .5);
+      const y = gradient(positions.getY(i), dimensions[1] * .5);
+      const z = gradient(positions.getZ(i), dimensions[2] * .5);
+      const length = Math.hypot(x, y, z) || 1;
+      normals.setXYZ(i, x / length, y / length, z / length);
+    }
+    normals.needsUpdate = true;
+    mesh.geometry.computeBoundingBox();
     mesh.geometry.computeBoundingSphere();
-    mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
+    if (window.HobunjiOutlines?.markShellOutline) window.HobunjiOutlines.markShellOutline(mesh);
+    else if (window.WorldRenderPipeline?.markShellOutline) window.WorldRenderPipeline.markShellOutline(mesh);
+    else mesh.layers.enable(window.HobunjiRenderLayers?.SHELL_OUTLINE ?? 1);
     mesh.raycast = () => {}; // Permanent NPC luggage is never a player interaction/target.
     return mesh;
+    } catch (error) {
+      mesh.geometry?.dispose?.();
+      mesh.material?.dispose?.();
+      throw error;
+    }
   }
 
   function makeBag() {
@@ -204,7 +233,7 @@
     const height = Math.max(.3, Number(ud.portraitModelHeight) || .9);
     const liveY = Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
     const old = entry.mount;
-    if (old?.body === body && old.height === height && old.liveY === liveY &&
+    if (entry.bag.parent === body && old?.body === body && old.height === height && old.liveY === liveY &&
         old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY) return;
     posterior ||= new THREE.Vector3();
     api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
@@ -227,9 +256,9 @@
       status.ownerArea = jubmir?.area || null;
       const area = deps?.getCurrentArea?.() ?? null;
       const wanted = new Map(); // Only materialized traders in the active scene.
-      const suppressHounds = !deps || cutsceneOwnsCreatures(deps);
+      const suppressHounds = !deps || cutsceneOwnsCreatures(deps) || window.HarlyaoNightMarch?.suppressesExterior?.(area) === true;
       for (const walker of liveWalkers()) {
-        if (!isTrader(walker) || !walker?.root?.position || walker.root.visible === false ||
+        if (!isTrader(walker) || walker._npcVisitorDisposed || !walker?.root?.position || walker.root.visible === false ||
             (area != null && walker.area !== area) ||
             (walkerNpcId(walker) !== OWNER_NPC_ID && window.HarlyaoNightMarch?.suppressesExterior?.(walker.area))) continue;
         wanted.set(walkerNpcId(walker), walker);
@@ -245,14 +274,17 @@
           owners.set(id, entry);
         }
         updateMaster(walker, deps, entry);
-        syncBag(entry); // Bag stays on the NPC even when a cutscene owns creature spawning.
+        try { syncBag(entry); } // Presentation failure must not prevent companion cleanup or spawning.
+        catch (error) { status.lastError = 'bag: ' + (error?.message || String(error)); removeBag(entry); }
         for (const hound of entry.hounds) {
           if (suppressHounds || hound.health <= 0 || hound.master !== entry.master ||
               (hound.areaId && hound.areaId !== walker.area) || !deps.companionObjects?.has?.(hound)) removeHound(entry, hound, deps);
         }
         if (suppressHounds) continue;
+        let occupied = 0; // Two-bit mask avoids temporary arrays each polling cycle.
+        for (const hound of entry.hounds) occupied |= 1 << hound.npcCompanionSlot;
         for (let slot = 0; slot < HOUND_COUNT; slot++) {
-          if (![...entry.hounds].some(hound => hound.npcCompanionSlot === slot)) spawnHound(entry, slot, deps);
+          if (!(occupied & (1 << slot))) spawnHound(entry, slot, deps);
         }
       }
       status.activeHounds = [...owners.values()].reduce((sum, entry) => sum + entry.hounds.size, 0);
@@ -295,6 +327,7 @@
     install,
     sync,
     cleanup,
+    releaseWalker,
     makeJubmirHoundGenotype,
     debugSnapshot,
     __test: Object.freeze({ findJubmirWalker, updateMaster, installGeneticsOverride }),
