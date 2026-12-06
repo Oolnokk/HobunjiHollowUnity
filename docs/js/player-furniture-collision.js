@@ -3,7 +3,7 @@
   const api=factory();
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.PlayerFurnitureCollision=api;
-})(typeof self!=='undefined'?self:globalThis,function(){
+})(typeof window!=='undefined'?window:typeof self!=='undefined'?self:globalThis,function(){
   'use strict';
   const EPS=1e-8, PAD=.12; // Small conservative placement-envelope allowance.
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
