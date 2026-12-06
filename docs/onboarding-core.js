@@ -1438,10 +1438,11 @@
     // existing memberships, never in a newly joined or created world.
     if (char.skillLevels || char.skillExperience) {
       for (const existing of _saveMeta.worlds || []) {
-        const member = existing.members?.[char.id]; // Only memberships that existed before the split inherit legacy progress.
-        if (!member) continue;
-        if (!Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
-        if (!Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
+        const previousMember = existing.members?.[char.id]; // Recognize older owned worlds that predate member records, too.
+        if (!previousMember && existing.ownerCharacterId !== char.id) continue;
+        const member = previousMember || ensureWorldMember(existing, char.id);
+        if (!previousMember || !Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
+        if (!previousMember || !Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
       }
       delete char.skillLevels;
       delete char.skillExperience;
