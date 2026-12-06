@@ -10,6 +10,7 @@
   const SCOUT_RADIUS_TILES = 20; // Empty hunts sweep broad circuits instead of waiting on a perch.
   const NEST_STAY_HOURS = .5; // Successful deliveries keep the parent in its cave for thirty in-game minutes.
   const TALON_DROP_HEIGHT = 12; // World height above local terrain, resolved by the native cliff landing.
+  const DROP_RECOVERY_SECONDS = 6; // Gives a survivor time to regain control and move after the fall.
   const FEED_SECONDS = 5; // Brief exposed feeding window after a successful kill.
   const REST_SECONDS = 5; // Initial roost warm-up and a fallback for dev worlds without a clock.
   const SPEED_TILES_PER_SECOND = 7; // Flight travel across world tiles.
@@ -278,7 +279,10 @@
     else if (fellFromTalons) window.PerchSupport?.release?.(prey, 'dropped by Tzatzul'); // Existing elevated-perch fall injury and footing, exactly once.
     window.PerchSupport?.forget?.(prey); // Restore native ground movement, never leave a dangling synthetic branch.
     prey.onBranch = null; prey.branchT = 0; prey.branchSurfaceY = 0;
-    if (huntingDrop && prey.health > 0) deps.beginTzatzulDrop?.(prey, releaseHeight);
+    if (huntingDrop && prey.health > 0) {
+      deps.beginTzatzulDrop?.(prey, releaseHeight);
+      bird._tzFlight.huntRecoveryS = DROP_RECOVERY_SECONDS;
+    }
     if (prey.health > 0) prey.state = record.state; // Death already owns the dying/corpse state; releasing cannot revive its AI.
     if (record.player) {
       prey.vx = 0; prey.vy = 0; // Native cave entry needs a grounded, stationary exterior exit record.
@@ -312,19 +316,28 @@
     return true;
   }
   function carryCaptive(bird) {
-    const prey = bird?._tzFlight?.captive;
+    const flight = bird?._tzFlight; // The active leg owns the captive's position.
+    const prey = flight?.captive;
     if (!prey) return false;
+    const record = captured.get(prey); // Reused for validation and nest delivery observation.
     if (!(bird.health > 0) || !(prey.health > 0)
       || (prey === deps.player ? deps.getCurrentArea?.() !== bird.areaId : prey.areaId !== bird.areaId)
-      || !deps.hostileObjects.has(bird) || captured.get(prey)?.bird !== bird) {
+      || !deps.hostileObjects.has(bird) || record?.bird !== bird) {
       releaseCaptive(prey, !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable'); return false;
     }
     stabilizeCaptive(prey); // Talon attachment, not a delayed ground hit or dodge, owns movement during flight.
-    if (!bird.onPerch || !window.PerchSupport?.attach?.(prey, bird.onPerch, bird.branchT)) {
+    const support = bird.onPerch; // Shared with the captive until the next flight leg.
+    const perches = window.PerchSupport;
+    let held = false; // Reattach only when the native support changes or was cleared.
+    if (support && prey.onPerch === support) {
+      prey.branchT = bird.branchT;
+      held = perches?.constrain?.(prey) === true;
+    }
+    if (!held && (!support || !perches?.attach?.(prey, support, bird.branchT))) {
       releaseCaptive(prey, 'flight support lost'); return false;
     }
-    observeCarry(prey, captured.get(prey));
-    prey.tzatzulCapturedBy = bird._tzFlight.identity.id;
+    if (!flight.wandering) observeCarry(prey, record); // Only nest delivery checks whether the captive was rendered.
+    prey.tzatzulCapturedBy = flight.identity.id;
     prey.state = 'tzatzul-carried';
     prey.branchSurfaceY = Math.max(surface(prey.x, prey.y) + .1, n(bird.branchSurfaceY) - .46); // Body hangs from authored talon socket below the parent.
     return true;
@@ -405,7 +418,7 @@
   function seekFood(bird, scoutOnly = false) {
     const state = bird?._tzFlight;
     if (!state || state.captive || state.phase === 'in-nest') return false;
-    const nearby = scoutOnly || state.retreating ? null : choosePrey(bird); // Sleep landing retries and retreat skip the prey scan.
+    const nearby = scoutOnly || state.retreating || state.huntRecoveryS > 0 ? null : choosePrey(bird); // Sleep landing retries and retreat skip the prey scan.
     if (nearby && (!state.wandering || bird.onPerch) && !state.retreating && swoop(bird, nearby)) return true;
     // No prey in local detection range: scout independently of distant actor positions.
     const index = state.scoutIndex++; // Stable golden-angle circuits sample new hunting ground after each empty leg.
@@ -757,6 +770,7 @@
   }
   function updateWanderer(bird, state, dt, shelter) {
     if (bird.prone || bird.knockbackT > 0 || bird._knockbackLedgeFall || bird._knockbackLedgeAir) return false;
+    if (state.huntRecoveryS > 0) state.huntRecoveryS = Math.max(0, state.huntRecoveryS - dt);
     const night = shelter || (window.Music?.isNightTime?.() ?? false); // Same sleep schedule used by ground wildlife.
     if (state.phase === 'watch-drop') {
       state.elapsed += dt;
