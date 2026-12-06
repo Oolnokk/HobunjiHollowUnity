@@ -9,6 +9,7 @@ const stable = [
   { id: 'pet1', kind: 'bird', name: 'Pip', role: 'shoulderPet', level: 0 },
 ];
 let saveCount = 0;
+const levelToasts = []; // Capture actual point-grant notifications, including zero-point levels.
 let activeCompanionId = 'comp1';
 let activeMountId = 'mount1';
 let activeShoulderPetId = 'pet1';
@@ -40,7 +41,7 @@ const farmDeps = {
   getActiveCompanionId: () => activeCompanionId,
   getActiveMountId: () => activeMountId,
   getActiveShoulderPetId: () => activeShoulderPetId,
-  showToast() {},
+  showToast(message) { levelToasts.push(message); },
 };
 
 const dialogueStates = new Map([['friend1', { favor: 3, memory: [] }]]);
@@ -240,5 +241,52 @@ assert.equal(originalDialogueTreeId, 'ordinary', 'subsequent conversations also 
 assert.equal(dialogueStates.get('friend1').memory.filter(m => m.event === 'stableAnimalRecognized:comp1').length, recognitionMemories.length, 'animal recognition is only recorded once');
 assert.doesNotMatch(fs.readFileSync('docs/js/stable-animal-progression.js', 'utf8'), /stable_animal_recognition_/, 'retired one-off recognition tree is no longer generated');
 
+// Install the complete production tree extensions in their actual load order.
+vm.runInContext(fs.readFileSync('docs/js/stable-companion-resilience.js', 'utf8'), context);
+vm.runInContext(fs.readFileSync('docs/js/stable-animal-training-refinements.js', 'utf8'), context);
+context.StableAnimalTrainingRefinements.install();
+const hound = { id: 'fullHound', role: 'companion', kind: 'dabinggi-hound', level: 30, animalPerks: {} };
+const grehlr = { id: 'fullGrehlr', role: 'companion', kind: 'grehlr', level: 30, animalPerks: {} };
+const newMount = { id: 'fullMount', role: 'mount', kind: 'gar-wolf', level: 0, animalPerks: {} };
+const newPet = { id: 'fullPet', role: 'shoulderPet', kind: 'pingdort', level: 0, animalPerks: {} };
+stable.push(hound, grehlr, newMount, newPet);
+context.FarmAnimals.init(farmDeps); // Refinements capture the same live Stable collection as the base owner.
+context.FarmPanel.init(farmDeps);
+for (const [entry, capacity, budget] of [[hound,69,35],[grehlr,69,35],[newMount,35,18],[newPet,8,4]]) {
+  assert.equal(api.totalRankCapacity(entry), capacity, 'actual eligible production tree capacity');
+  assert.equal(api.maxPointsForEntry(entry), budget, 'half of actual production tree rounded up');
+  const cap = api.maxLevelForEntry(entry);
+  let total = 0;
+  for (let level = 1; level <= cap; level++) {
+    const grant = api.pointEntitlementAtLevel(entry, level) - api.pointEntitlementAtLevel(entry, level-1);
+    assert(grant >= 0, 'entitlement never decreases with leveling');
+    total += grant;
+  }
+  assert.equal(total, budget, 'all per-level grants telescope to the exact max budget');
+  assert.equal(api.pointEntitlementAtLevel(entry, -10), 0);
+  assert.equal(api.pointEntitlementAtLevel(entry, 9999), budget);
+}
+assert.equal(api.spendPoint(hound.id, 'species_grehlr_burrowAmbush').ok, false, 'cannot buy another species perk');
+assert(api.spendPoint(hound.id, 'species_dabinggi_toxicPounce').ok);
+assert.equal(api.availablePoints(hound), 34);
+hound.animalPerks.species_grehlr_burrowAmbush = 3; // A legacy mismatched species rank is inert, not a penalty on the valid tree.
+assert.equal(api.spentPoints(hound), 1);
+assert.equal(hound.animalPerks.species_grehlr_burrowAmbush, 3, 'never silently erase existing stored ranks');
+const extension = { id: 'testFutureMountPerk', maxRank: 3 };
+api.trees.mount.push(extension);
+assert.equal(api.maxPointsForEntry(newMount), 19, 'future perk additions recalculate existing entitlements without migration');
+api.trees.mount.pop();
+assert.equal(api.maxPointsForEntry(newMount), 18);
+api.awardXp(newPet, 40, 'zero-point-level');
+assert.equal(newPet.level, 1);
+assert.equal(api.availablePoints(newPet), 0);
+assert.doesNotMatch(levelToasts.at(-1), /training point/, 'level granting no points does not advertise a point');
+api.awardXp(newPet, 60, 'one-point-level');
+assert.equal(api.availablePoints(newPet), 1);
+assert.match(levelToasts.at(-1), /\+1 training point\./);
+api.awardXp(newMount, 100, 'two-level-grant');
+assert.equal(newMount.level, 2);
+assert.equal(api.availablePoints(newMount), 4);
+assert.match(levelToasts.at(-1), /\+4 training points\./, 'multi-level grant reports actual entitlement delta');
 assert(saveCount > 0, 'progression mutations persist through the existing stable save function');
 console.log('Stable animal progression regression tests passed.');
