@@ -578,7 +578,11 @@
     mesh.userData.authoredPart = part; // Pattern placement/instance edits use the same immutable authored definition.
     mesh.userData.rockShape=rock;
     window.FurniturePatternSurfaces?.applyPart?.(mesh, renderPart);
-    if (part.kind === 'banner'&&!rock) { mat.visible = false; mesh.castShadow = false; } // Converted banners are visible stone rather than hidden fabric guides.
+    if (part.kind === 'banner'&&!rock) {
+      mat.visible = part.visiblePaperPlane === true; // Opt-in static authored paper; ordinary cloth guides remain invisible.
+      if (part.visiblePaperPlane === true) mat.side=THREE.DoubleSide;
+      mesh.castShadow = false;
+    } // Converted banners are visible stone rather than hidden fabric guides.
     return mesh;
   }
 
