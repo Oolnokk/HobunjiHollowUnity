@@ -130,15 +130,18 @@
   // working: waiting on the GPU, on vsync, or on a browser frame-rate cap.
   function makeFrameSplitter() {
     const channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
-    let sink = null, begunAt = 0, postedAt = 0, postedSink = null;
+    let sink = null, diag = null, begunAt = 0, postedAt = 0, postedSink = null;
     if (channel) channel.port1.onmessage = () => { postedSink?.after.push(performance.now() - postedAt); postedSink = null; };
     return {
       set sink(value) { sink = value; },
+      set diag(value) { diag = value; },
       observer: {
         beginFrame: () => { begunAt = performance.now(); },
         driver: ms => { sink?.driver.push(ms); },
+        subscriber: (id, phase, ms) => { if (diag) diag.subscribers.set(`${phase}/${id}`, (diag.subscribers.get(`${phase}/${id}`) || 0) + ms); },
         endFrame: () => {
           if (!sink) return;
+          if (diag) diag.frames++;
           const now = performance.now();
           sink.raf.push(now - begunAt);
           if (channel && !postedSink) { postedAt = now; postedSink = sink; channel.port2.postMessage(0); }
@@ -146,6 +149,24 @@
       },
       close() { if (channel) { channel.port1.onmessage = null; channel.port1.close(); } },
     };
+  }
+
+  function breakdownLines(diag) {
+    const frames = Math.max(1, diag.frames);
+    const top = (map, n, value = v => v) => [...map.entries()].sort((a, b) => value(b[1]) - value(a[1])).slice(0, n);
+    const lines = [];
+    if (diag.passes.size) {
+      const passes = top(diag.passes, 12, e => e.ms);
+      const total = passes.reduce((sum, [, e]) => sum + e.ms, 0) / frames;
+      lines.push(`default render by pass (CPU ms / draws / renders per frame; total ${round1(total)} ms): ${passes.map(([k, e]) => `${k} ${round1(e.ms / frames)}/${round1(e.draws / frames)}d/${round1(e.renders / frames)}r`).join('; ')}`);
+    }
+    if (diag.subscribers.size) {
+      lines.push(`default frame work outside the game loop (ms per frame): ${top(diag.subscribers, 10).map(([k, ms]) => `${k} ${round1(ms / frames)}`).join('; ')}`);
+    }
+    if (diag.domRecords) {
+      lines.push(`default page writes: ${round1(diag.domRecords / frames)} DOM changes per frame; top: ${top(diag.dom, 12).map(([k, n]) => `${k} ×${round1(n / frames)}`).join('; ')}`);
+    }
+    return lines;
   }
 
   async function run(options = {}) {
@@ -169,6 +190,45 @@
     // The scheduler allows one timing observer; the Pixel Probe's performance
     // window may hold it, in which case only frame and render times are reported.
     const splitter = makeFrameSplitter();
+    // Breakdown of the as-shipped windows only: render time and draws per
+    // pipeline pass, per-subscriber scheduler time outside the game loop, and
+    // which page elements are written to each frame (the browser column).
+    const diag = { frames: 0, passes: new Map(), subscribers: new Map(), dom: new Map(), domRecords: 0, collecting: false };
+    const passHookOff = window.RenderHooks.register({
+      id: 'base-cost-ab-passes', owner: 'base-cost-ab.js', order: 1e9,
+      before: ctx => {
+        if (!diag.collecting) return null;
+        const info = ctx?.renderer?.info?.render;
+        return { start: performance.now(), draws0: Number(info?.drawCalls ?? info?.calls) || 0 };
+      },
+      afterRender: (ctx, state) => {
+        if (!state) return;
+        const ms = performance.now() - state.start;
+        const info = ctx?.renderer?.info?.render;
+        const draws1 = Number(info?.drawCalls ?? info?.calls) || 0;
+        const key = (pipeline.currentPass?.() || 'other') + (ctx?.depth > 0 ? ' (nested)' : '');
+        const entry = diag.passes.get(key) || { ms: 0, draws: 0, renders: 0 };
+        entry.ms += ms;
+        entry.draws += draws1 >= state.draws0 ? draws1 - state.draws0 : draws1;
+        entry.renders++;
+        diag.passes.set(key, entry);
+      },
+    });
+    const elementKey = node => {
+      const element = node?.nodeType === 1 ? node : node?.parentElement;
+      const owner = element?.closest?.('[id]');
+      return owner ? '#' + owner.id : (element?.className && typeof element.className === 'string' ? '.' + element.className.split(' ')[0] : element?.tagName?.toLowerCase() || '?');
+    };
+    const domObserver = typeof MutationObserver === 'function' ? new MutationObserver(records => {
+      if (!diag.collecting) return;
+      diag.domRecords += records.length;
+      for (const record of records) {
+        if (record.target?.id === 'baseCostAbOverlay' || record.target?.closest?.('#baseCostAbOverlay')) continue;
+        const key = `${elementKey(record.target)} ${record.type === 'attributes' ? record.attributeName : record.type}`;
+        diag.dom.set(key, (diag.dom.get(key) || 0) + 1);
+      }
+    }) : null;
+    domObserver?.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     const releaseObserver = window.RuntimeFrameScheduler?.registerTimingObserver?.(splitter.observer) || null;
     const variants = buildVariants(state);
     // A second, identical default window per round: the difference between the two defaults is the noise floor.
@@ -196,6 +256,7 @@
             const sink = results[variant.id];
             current = sink;
             splitter.sink = sink;
+            if (variant.id === 'default' || variant.id === 'defaultAgain') { diag.collecting = true; splitter.diag = diag; }
             let previous = await nextFrame();
             for (let i = 0; i < framesPerWindow; i++) {
               const now = await nextFrame();
@@ -205,6 +266,8 @@
           } finally {
             current = null;
             splitter.sink = null;
+            splitter.diag = null;
+            diag.collecting = false;
             variant.undo();
           }
         }
@@ -214,6 +277,8 @@
       progress = null;
       releaseObserver?.();
       splitter.close();
+      passHookOff?.();
+      domObserver?.disconnect();
       pipeline.renderFrame = originalRenderFrame;
       for (const restore of state.restore) { try { restore(); } catch (_) {} }
       running = false;
@@ -227,6 +292,7 @@
         fps: round1(1000 / Math.max(0.001, avg)),
         frameMs: round1(avg),
         medianFrameMs: round1(percentile(data.intervals, 0.5)),
+        trimFrameMs: round1(mean(data.intervals.slice().sort((a, b) => a - b).slice(0, Math.max(1, Math.ceil(data.intervals.length * 0.9))))), // Slowest 10% dropped: random hitches dominated the mean.
         p90FrameMs: round1(percentile(data.intervals, 0.9)),
         minFrameMs: round1(percentile(data.intervals, 0)),
         driverMs: opt(data.driver),
@@ -241,11 +307,12 @@
     const pooled = emptySink(); // Baseline: both default windows of every round.
     for (const id of ['default', 'defaultAgain']) for (const key of ['intervals', 'render', 'driver', 'raf', 'after']) pooled[key].push(...(results[id]?.[key] || []));
     const base = summarize(pooled);
-    const noiseMs = round1(Math.abs((summary.default?.frameMs || 0) - (summary.defaultAgain?.frameMs || 0)));
+    const noiseMs = round1(Math.abs((summary.default?.trimFrameMs || 0) - (summary.defaultAgain?.trimFrameMs || 0)));
     for (const [id, row] of Object.entries(summary)) {
       if (id === 'default' || id === 'defaultAgain') continue;
-      row.savesMs = round1(base.frameMs - row.frameMs);
-      row.savesPct = Math.round((base.frameMs - row.frameMs) / Math.max(0.001, base.frameMs) * 100);
+      row.savesMs = round1(base.trimFrameMs - row.trimFrameMs); // Compared on the trimmed mean; see noiseMs for what counts as real.
+      row.savesPct = Math.round((base.trimFrameMs - row.trimFrameMs) / Math.max(0.001, base.trimFrameMs) * 100);
+      row.significant = Math.abs(row.savesMs) > noiseMs;
     }
     // Frame pacing: a frame interval stuck near a multiple of the shortest one
     // while the tab was idle for much of it points at vsync or a frame-rate cap.
@@ -280,17 +347,18 @@
       rainHidden: 'rain not drawn',
     };
     const ms = value => value == null ? '-' : String(value);
-    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (med ${row.medianFrameMs}, p90 ${row.p90FrameMs})`
+    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (trim ${row.trimFrameMs}, med ${row.medianFrameMs}, p90 ${row.p90FrameMs})`
       + `  loop ${ms(row.driverMs)}  rAF ${ms(row.rafMs)}  browser ${ms(row.browserMs)}  idle ${ms(row.idleMs)}  render ${ms(row.renderMs)}`
-      + `${row.savesMs != null ? `  → saves ${row.savesMs} ms (${row.savesPct}%)` : ''}`
+      + `${row.savesMs != null ? `  → saves ${row.savesMs} ms (${row.savesPct}%)${row.significant ? '' : ' ~noise'}` : ''}`
       + `${row.hiddenObjects != null ? `  [${row.hiddenObjects} objects]` : ''}${describe[id] ? `  ${describe[id]}` : ''}`;
     const others = Object.entries(summary).filter(([id]) => id !== 'default' && id !== 'defaultAgain').sort((a, b) => b[1].savesMs - a[1].savesMs);
     lastText = [
       `Base cost A/B — ${lastReport.at} — area ${area} — ${lastReport.renderer} @ dpr ${round1(lastReport.devicePixelRatio)}`,
-      fmt('BASELINE', base) + `  (both default windows; noise between them ${noiseMs} ms)`,
+      fmt('BASELINE', base) + `  (both default windows; trimmed-mean noise between them ${noiseMs} ms)`,
       fmt('default', summary.default),
       fmt('defaultAgain', summary.defaultAgain),
       ...others.map(([id, row]) => fmt(id, row)),
+      ...breakdownLines(diag),
       `pacing: shortest frames ≈ ${pacing.vsyncMs} ms; of ${pacing.total} frames ${pacing.oneVsync} took 1×, ${pacing.twoVsyncs} 2×, ${pacing.threeVsyncs} 3×, ${pacing.more} more.`,
       `columns (ms): loop = game loop; rAF = whole frame callback (loop + input/pre/post-game work); browser = style/layout/paint after it; idle = frame − rAF − browser (GPU, vsync or a frame-rate cap).`,
       `${rounds} rounds × ${framesPerWindow} frames per variant, interleaved after ${settleFrames} settle frames.`,
