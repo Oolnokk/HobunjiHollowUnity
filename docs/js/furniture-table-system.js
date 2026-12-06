@@ -538,8 +538,10 @@
     entry.playerEnvelope=api?.localEnvelope(entry.root)||null;
     entry.playerShapeStamp=null;
     entry.playerShapeCache=null;
+    entry.playerMargin=0;
+    if(!entry.playerEnvelope)return; // Legacy/editor fixtures need no player transform measurement.
     const frame=placementFrame(entry,null);
-    const margin=api?.extraMargin(entry.playerEnvelope,frame,entry.root)||0;
+    const margin=api.extraMargin(entry.playerEnvelope,frame,entry.root);
     entry.playerMargin=margin;
     if(margin>(playerMargins.get(entry.area)||0))playerMargins.set(entry.area,margin);
   }
