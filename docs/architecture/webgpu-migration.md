@@ -215,6 +215,13 @@ calls those steps, so the GLSL patch is unchanged there.
   more than one of those passes had its render object, node state and bind
   groups rebuilt every frame: in the farmhouse that was 564 rebuilds in 47
   frames, and none with this change.
+- WebGL's colour-mask lock. `renderer.state.buffers.color` has `setMask` and
+  `setLocked`, like WebGL's colour buffer state. While the mask is off, each
+  draw runs with its material's `colorWrite` off. The held-object compositor
+  uses the lock to add only the needed occluders on top of the base pass's
+  depth. Without the lock, WebGPU cleared depth and redrew the whole world for
+  depth on every frame, then redrew the ground as well. The PNG-plane occluder
+  uses the lock to keep unregistered layer-4 meshes depth-only.
 
 `js/render-hooks.js` routes `WebGPURenderer.prototype.render` through the
 shared `WebGLRenderer.prototype.render` chain, and the base at its bottom calls
