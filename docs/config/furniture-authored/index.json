@@ -122,6 +122,10 @@
       "file": "config/furniture-authored/doubleBed.json"
     },
     {
+      "key": "duelScheduleBoard",
+      "file": "config/furniture-authored/duelScheduleBoard.json"
+    },
+    {
       "key": "dresser",
       "file": "config/furniture-authored/dresser.json"
     },
