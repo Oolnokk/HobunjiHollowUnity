@@ -4,9 +4,9 @@
   if (window.BuildingInteriorRuntimeFurniture) return;
 
   const TILE_SPAN_URL = '../../js/furniture-tile-span.js?v=20261114vertical1'; // Shared stretch solver required before authored mesh construction.
-  const AUTHORED_RUNTIME_URL = '../../js/authored-furniture-runtime.js?v=20261206traderFullAudit6'; // Used to load the same authored furniture group builder as gameplay.
+  const AUTHORED_RUNTIME_URL = '../../js/authored-furniture-runtime.js?v=20261206preciseAudit4'; // Used to load the same authored furniture group builder as gameplay.
   const LIVE_ROOT_URL = '../../js/live-root-growth.js?v=20261130wovenNests2'; // Shared completed nest geometry before the fallback builder installs.
-  const VESSEL_RUNTIME_URL = '../../js/furniture-vessel-runtime.js?v=20261130wovenNests2'; // Used to install gameplay's live procedural-to-authored furniture upgrade wrapper.
+  const VESSEL_RUNTIME_URL = '../../js/furniture-vessel-runtime.js?v=20261206preciseAudit4'; // Used to install gameplay's live procedural-to-authored furniture upgrade wrapper.
   const AUTHORED_CONFIG_BASE = '../../config/furniture-authored/'; // Used to resolve authored furniture JSON correctly from this nested editor page.
   const RUNTIME_TEXTURE_PREFIX = 'assets/textures/'; // Used to recognize game-root-relative furniture texture requests emitted by ProceduralFurniture.
   const EDITOR_TEXTURE_PREFIX = '../../assets/textures/'; // Used to redirect those texture requests to docs/assets/textures from the nested editor.
