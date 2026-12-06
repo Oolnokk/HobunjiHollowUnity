@@ -2,13 +2,13 @@
   "schema": "hobunji_furniture_authored_runtime.v1",
   "key": "traderSack",
   "name": "Trader Sack",
-  "notes": "Oversized brown canvas trader luggage adapted from the authored basic-bed pillow. NPC-only; origin is the existing back-burden mount, not the floor.",
+  "notes": "Oversized brown canvas trader luggage adapted from the authored basic-bed pillow. Floor-relative geometry centered on a 1×1 tile; NPC-only back mount follows the Shattercask carryable schema. Reference carrier height .9 preserves proportional sack size.",
   "footprint": {
     "w": 1,
     "d": 1
   },
   "tileBase": {
-    "visible": false,
+    "visible": true,
     "tileSize": 1,
     "footprintW": 1,
     "footprintD": 1,
@@ -22,7 +22,7 @@
       "name": "Stuffed canvas trader sack",
       "transform": {
         "x": 0,
-        "y": 0,
+        "y": 0.525,
         "z": 0,
         "rx": 0,
         "ry": 0,
@@ -70,7 +70,7 @@
       "name": "Folded canvas mouth",
       "transform": {
         "x": 0,
-        "y": 0.49,
+        "y": 1.015,
         "z": -0.02,
         "rx": 0,
         "ry": 0,
@@ -118,7 +118,7 @@
       "name": "Dark sack binding",
       "transform": {
         "x": 0,
-        "y": 0.4,
+        "y": 0.925,
         "z": -0.02,
         "rx": 0,
         "ry": 0,
@@ -160,5 +160,89 @@
       "tint": 1.25,
       "sphereExponent": 0.68
     }
-  ]
+  ],
+  "id": "traderSack",
+  "carryable": {
+    "enabled": true,
+    "npcOnly": true,
+    "referenceCarrierHeight": 0.9,
+    "billboardAnchor": {
+      "coordinateSpace": "posterior-relative",
+      "position": {
+        "x": 0,
+        "y": 0.445,
+        "z": -0.25
+      },
+      "rotation": {
+        "x": 0,
+        "y": 180,
+        "z": 0
+      },
+      "posteriorOffset": {
+        "x": 0,
+        "y": 0.297,
+        "z": -0.09
+      },
+      "size": 1.1111111111111112
+    },
+    "backCarry": {
+      "coordinateSpace": "posterior-relative",
+      "position": {
+        "x": 0,
+        "y": 0.445,
+        "z": 0.25
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "posteriorOffset": {
+        "x": 0,
+        "y": 0.297,
+        "z": -0.09
+      },
+      "size": 1.1111111111111112,
+      "portraitAnchor": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    },
+    "handTargets": {
+      "left": {
+        "x": -0.44,
+        "y": 0.525,
+        "z": 0,
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      },
+      "right": {
+        "x": 0.44,
+        "y": 0.525,
+        "z": 0,
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        }
+      }
+    },
+    "hitbox": {
+      "enabled": false,
+      "center": {
+        "x": 0,
+        "y": 0.5625,
+        "z": 0
+      },
+      "size": {
+        "x": 0.88,
+        "y": 1.125,
+        "z": 0.5
+      }
+    }
+  }
 }

@@ -21,6 +21,8 @@
     const pivot=a=>['posterior','neck'].includes(a?.pivot)?{pivot:a.pivot}:{}; // Family-baby anatomical mount pivot; absent on furniture.
     return {
       enabled:obj.enabled===true,
+      ...(obj.npcOnly===true?{npcOnly:true}:{}), // NPC-only authoring does not make luggage a player burden.
+      ...(Number(obj.referenceCarrierHeight)>0?{referenceCarrierHeight:Number(obj.referenceCarrierHeight)}:{}), // Preserve relative sizing through import/export.
       billboardAnchor:{
         coordinateSpace:'posterior-relative',...pivot(anchor),
         position:vector(pos,{x:0,y:.53,z:0}),
@@ -77,6 +79,7 @@
     '<div class="pill" id="carryBabyStatus" role="status">Furniture carry mode selected.</div></div>',
     '<p class="muted">Move Baby translates the infant in all three axes while the adult stays still; Rotate Baby turns the infant about its carried mount. Select Back-carry anchor to switch poses. Purple marks the adult posterior; cyan is the mounted baby pivot.</p>',
     '<label class="row"><input type="checkbox" id="carryEnabled"> Enable carrying for this furniture</label>',
+    '<p class="muted" id="carryNpcOnlyNote" hidden>NPC-only luggage: Back-carry anchor controls the live trader pose. It is not a player pickup or projectile.</p>',
     '<div class="g2"><button type="button" id="carrySelectAnchor">▣ Held anchor</button><button type="button" id="carrySelectBack">▣ Back-carry anchor</button></div>',
     '<div class="g2"><button type="button" id="carrySelectLeft">◉ Left hand grip</button><button type="button" id="carrySelectRight">◉ Right hand grip</button></div>',
     '<div id="carryBabyPortraitSection" class="section" hidden><h2>Baby portrait grips</h2>',
@@ -274,14 +277,16 @@
     if(!heldPreview.visible&&!editingBaby)return;
     const isBack=babyPoseIsBack();
     const a=isBack?state.carryable.backCarry:state.carryable.billboardAnchor,p=a.position,r=a.rotation;
-    const scale=Math.max(.1,Number(a.size)||1);
+    const reference=Number(state.carryable.referenceCarrierHeight); // Same proportional mount calibration as NPC trader luggage.
+    const ratio=isBack&&reference>0?modelH/reference:1;
+    const scale=Math.max(.1,(Number(a.size)||1)/ratio);
     const offset=a.posteriorOffset||{};
     const fine=isBack?a.portraitAnchor||{}:{}; // Back fine offset is added to the same posterior as gameplay.
     const mountPoint=previewPosterior;
     const attachmentOffset=tempOffset.set(
       (Number(offset.x)||0)+(Number(fine.x)||0),
       (Number(offset.y)||0)+(Number(fine.y)||0),
-      (Number(offset.z)||0)+(Number(fine.z)||0));
+      (Number(offset.z)||0)+(Number(fine.z)||0)).multiplyScalar(ratio);
     tempRotation.setFromEuler(babyEulerScratch.set(r.x*DEG,r.y*DEG,r.z*DEG,'XYZ'));
     if(editingBaby){
       // Game: baby.quaternion=inverse(anchor.rotation), baby.scale=1/anchor.size,
@@ -467,6 +472,7 @@
     const c=state.carryable,id=state.selectedType==='carry'?state.selectedId:'anchor';
     const pos=id==='baby'?babyRotateProxy.position:positionGuide(id)||c.billboardAnchor.position;
     el('carryEnabled').checked=!!c.enabled;
+    el('carryNpcOnlyNote').hidden=!c.npcOnly;
     el('carryGuideLabel').textContent=id==='baby'?(babyTransformMode==='translate'?'Move baby':'Rotate baby')+' · '+(babyPoseView==='back'?'back carry':'held'):id==='anchor'?'Held anchor':id==='back'?'Back-carry anchor':id==='left'?'Left hand grip':id==='right'?'Right hand grip':id==='elbowLeft'?'Left elbow (shoulder-relative)':id==='elbowRight'?'Right elbow (shoulder-relative)':'Impact hitbox center';
     const portraitSection=el('carryBabyPortraitSection'); // Grip authoring uses image UV, never scene X/Y units.
     if(portraitSection)portraitSection.hidden=!editingBaby;
@@ -683,7 +689,7 @@
     }
     refreshGuides();
     // Rebind to the new marker after any furniture rebuild or JSON import.
-    if(activeEditorMode==='carry')select(state.selectedType==='carry'&&guides[state.selectedId]?state.selectedId:'anchor');
+    if(activeEditorMode==='carry')select(state.selectedType==='carry'&&guides[state.selectedId]?state.selectedId:(state.carryable.npcOnly?'back':'anchor'));
     updateBabyElbowGuides();
   }
   function refreshGuides() {
@@ -1128,7 +1134,7 @@
     babyRotateProxy.visible=mode==='carry'&&editingBaby;
     document.querySelectorAll('[data-left-tab]').forEach(tab=>
       tab.classList.toggle('active',tab.dataset.leftTab===mode));
-    if(mode==='carry')select('anchor'); // Furniture default; editBaby() selects the baby grip.
+    if(mode==='carry')select(state.carryable.npcOnly?'back':'anchor'); // NPC luggage defaults to its actual back mount.
     setHoldingVisibility();
     if(mode==='carry')frameHoldingPreview();
     return result;

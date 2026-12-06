@@ -14,7 +14,7 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Trader sacks use the shared authored furniture asset; each trader retains two independently owned Dabinggi-hounds.',
+    latestChange: 'Trader sacks use a floor-relative authored model and editable Shattercask-format back mount; each trader retains two independently owned hounds.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
@@ -171,11 +171,11 @@
     const THREE = window.THREE, furniture = window.ProceduralFurniture, authored = window.AuthoredFurniture;
     if (!THREE?.Group || !furniture?.buildPartMesh || !authored?.peek) return null;
     const data = authored.peek(BAG_KEY); // Existing furniture cache; geometry is built only once per live trader.
-    if (!data?.parts?.length) {
+    if (!data?.parts?.length || !data.carryable?.backCarry) {
       if (!bagLoadRequested && authored.load) {
         bagLoadRequested = true;
         authored.load(BAG_KEY).then(result => {
-          if (!result?.parts?.length) {
+          if (!result?.parts?.length || !result.carryable?.backCarry) {
             status.lastError = 'Missing authored trader sack: ' + BAG_KEY;
             window.__farmLog?.('[trader-entourage] ' + status.lastError, 'error');
           }
@@ -187,6 +187,7 @@
     group.name = 'trader_bag_burden';
     group.userData.npcOnlyBurden = true; // Never register as a player pickup or throw object.
     group.userData.authoredFurnitureKey = BAG_KEY;
+    group.userData.authoredCarryable = data.carryable; // Cached immutable Shattercask-format mount, not a registered burden.
     try {
       for (const part of data.parts) {
         const mesh = furniture.buildPartMesh(part, 0x91673e);
@@ -219,11 +220,15 @@
     api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
       modelHeight: height, handAttachY: ud.handAttachY, liveY });
     if (entry.bag.parent !== body) body.add(entry.bag);
-    // Same posterior solver as other back-stowed burdens. Size is inverse scale;
-    // local portrait dimensions and the body rig account for all three species.
-    api.solveCarryMount(entry.bag, { backCarry: { size: 1 / height,
-      position: { x: 0, y: -.08, z: .25 }, rotation: { x: 0, y: 0, z: 0 },
-      posteriorOffset: { x: 0, y: height * .33, z: -height * .10 } } }, true, posterior);
+    // Shattercask-format back mount; only adapt authored reference scale/offsets
+    // to the actual carrier height. Do not mutate shared furniture data.
+    const carryable = entry.bag.userData.authoredCarryable, back = carryable.backCarry;
+    const reference = Number(carryable.referenceCarrierHeight);
+    const ratio = reference > 0 ? height / reference : 1;
+    const scaledOffset = value => ({ x: (Number(value?.x)||0)*ratio, y: (Number(value?.y)||0)*ratio, z: (Number(value?.z)||0)*ratio });
+    api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
+      size: (Number(back.size)||1)/ratio, posteriorOffset: scaledOffset(back.posteriorOffset),
+      portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
     entry.mount = { body, height, liveY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 

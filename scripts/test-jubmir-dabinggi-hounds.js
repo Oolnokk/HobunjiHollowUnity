@@ -159,12 +159,20 @@ const furnitureIndex = JSON.parse(fs.readFileSync('docs/config/furniture-authore
 assert.equal(furnitureIndex.furniture.filter(entry => entry.key === sack.key).length, 1);
 assert.equal(sack.parts.length, 3);
 assert(sack.parts.every(part => part.materialTexture === 'canvas.png' && part.sphereExponent === .68));
-assert(!sack.carryable?.enabled, 'NPC luggage must not be a registered carryable');
+assert(sack.carryable.enabled && sack.carryable.npcOnly, 'NPC-only luggage must expose carry authoring without player registration');
+assert(!sack.carryable.hitbox.enabled);
+assert.equal(sack.tileBase.visible, true);
+assert.equal(sack.parts[0].transform.y - sack.parts[0].transform.sy/2, 0, 'model rests on tile floor');
+assert.equal(sack.carryable.backCarry.position.y, .445);
+assert.equal(sack.carryable.referenceCarrierHeight, .9);
 const editor = fs.readFileSync('docs/tools/furniture-avatar-author/index.html', 'utf8');
 assert(editor.includes('docs/config/furniture-authored/traderSack.json'));
 assert(editor.includes("window.AuthoredFurniture.load('traderSack')"));
 assert(editor.includes('ProceduralFurniture.createRoundedSphereGeometry(part)'));
 assert(source.includes("const BAG_KEY = 'traderSack'"));
+assert(editor.includes('normalize(entry.carryable)') && editor.includes('carryable:cloneJson(state.carryable'));
+const carryEditor = fs.readFileSync('docs/tools/furniture-avatar-author/carryable-objects.js','utf8');
+assert(carryEditor.includes("state.carryable.npcOnly?'back':'anchor'"));
 
 // Real Three geometry and production back-mount solver when available.
 let THREE;
@@ -205,6 +213,14 @@ if (THREE) {
     assert.equal(bag.userData.authoredFurnitureKey, sack.key);
     assert.equal(bag.children.length, 3);
     assert(bag.position.z < 0);
+    const anchor = sack.carryable.backCarry;
+    bag.updateMatrixWorld(true);
+    const liveAnchor = bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z));
+    assert(liveAnchor.distanceTo(new THREE.Vector3(0,.34+.297,-.09)) < 1e-6, 'authored anchor must meet the posterior plus its offset');
+    const legacy = new THREE.Group();
+    solve(legacy,{backCarry:{size:1/.9,position:{x:0,y:-.08,z:.25},rotation:{x:0,y:0,z:0},posteriorOffset:{x:0,y:.297,z:-.09}}},true,new THREE.Vector3(0,.34,0));
+    legacy.updateMatrixWorld(true);
+    assert(bag.localToWorld(new THREE.Vector3(0,.525,0)).distanceTo(legacy.position)<1e-6,'floor-relative rebase must preserve the previous carried body center');
     const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
     assert(size.y > .9 && size.x > .7, 'oversized relative to portrait');
     for (const part of bag.children) {
