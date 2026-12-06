@@ -83,6 +83,13 @@ for(const target of [runtime(true),runtime(false)]){
   assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,0),true,'leg stops body');
   assert.equal(target.api.blocksPlayerBox('town',.75,0,.16,.8),false,'body above part clears it');
   assert(target.api.hasPrecisePlacement('town','precise'));
+  assert.equal(target.api.playerSupportAt('town',.75,0,1)?.y,.75,'land on individual part top');
+  assert.equal(target.api.playerSupportAt('town',0,0,1),null,'no aggregate floating support in the gap');
+  assert.equal(target.api.playerSupportAt('town',.75,0,.7),null,'cannot land on a top above the descending feet');
+  assert(target.api.playerCanUseTile('town',{npcFurnitureCollider:true,playerFurnitureTileOwners:['precise']}));
+  assert(!target.api.playerCanUseTile('town',{npcFurnitureCollider:true,playerFurnitureTileOwners:['precise','missing']}),'missing owner must retain tile collision');
+  assert(!target.api.playerCanUseTile('town',{npcFurnitureCollider:false,playerFurnitureTileOwners:['precise']}),'structural tile cannot bypass');
+  assert(target.api.hasPreciseRoot(entry.root));
   const previous=target.api.snapshot('town').collision;
   target.api.blocksBox('town',.75,0,.16);
   assert.equal(target.api.snapshot('town').collision.playerPreparations,previous.playerPreparations,'NPC query never invokes narrow phase');
