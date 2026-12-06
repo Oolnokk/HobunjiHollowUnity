@@ -88,12 +88,32 @@
     return makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset);
   }
 
+  // Ring arcs are rebuilt whenever a resource value changes. Arcs with the same color, opacity and
+  // blending share one material (none is changed after creation), so a rebuild only makes new
+  // geometry: no new material for the renderer to set up (WebGPU builds per new material).
+  const sharedArcMaterials = new Map();
+  const sharedArcMaterialSet = new WeakSet(); // Shared arc materials outlive their meshes.
+  const MAX_SHARED_ARC_MATERIALS = 128;
+  function sharedArcMaterial(color, opacity, additive) {
+    const key = `${typeof color === 'number' ? color : String(color)}|${Math.round(opacity * 1000)}|${additive ? 1 : 0}`;
+    let material = sharedArcMaterials.get(key);
+    if (material) return material;
+    if (sharedArcMaterials.size >= MAX_SHARED_ARC_MATERIALS) return null;
+    material = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, depthTest: false, fog: false,
+      ...(additive ? { blending: THREE.AdditiveBlending } : {}),
+    });
+    sharedArcMaterialSet.add(material);
+    sharedArcMaterials.set(key, material);
+    return material;
+  }
+
   function makeArcMeshFromBuffers(vertices, indices, color, opacity, additive, renderOrderOffset) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const material = new THREE.MeshBasicMaterial({
+    const material = sharedArcMaterial(color, opacity, additive) || new THREE.MeshBasicMaterial({
       color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
       // X-ray through grass billboards/foliage/anything else in front —
       // this HUD should always read, not get lost behind ground clutter.
@@ -508,8 +528,9 @@
     if (object.children) while (object.children.length) disposeObject(object.children.pop());
     if (object.geometry) object.geometry.dispose();
     if (object.material) {
-      if (Array.isArray(object.material)) object.material.forEach(m => m.dispose());
-      else object.material.dispose();
+      const release = m => { if (m && !sharedArcMaterialSet.has(m)) m.dispose?.(); };
+      if (Array.isArray(object.material)) object.material.forEach(release);
+      else release(object.material);
     }
   }
 
