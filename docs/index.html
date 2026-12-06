@@ -119,7 +119,7 @@
   <script src="js/belt-stow-torch-display.js?v=20261122stowSplit1"></script> <!-- Torch-only PNG, source pivot and optional preview flame. -->
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
-  <script src="js/adventuring-jug-world.js?v=20261202h9b54ac9"></script>
+  <script src="js/adventuring-jug-world.js?v=20261206yield2"></script>
   <script src="js/adventuring-tools.js?v=20261202collisionAudit2"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
@@ -212,7 +212,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261206yield1"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261206yield2"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261130weekend3"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -3054,7 +3054,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261205townValue1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261206h3f9d8b4"></script>
+  <script src="game.js?v=20261206bandageAudit2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

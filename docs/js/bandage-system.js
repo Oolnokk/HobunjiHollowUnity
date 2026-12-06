@@ -349,11 +349,26 @@
     return finish(reason, extra);
   }
 
+  function suspendHeldVisuals(tool, item) {
+    if (!state.active) return null;
+    const toolVisible = tool?.visible; // Restored after the world draw; never changes gameplay eligibility.
+    const itemVisible = item?.visible;
+    if (tool) tool.visible = false;
+    if (item) item.visible = false;
+    return () => {
+      if (tool) tool.visible = toolVisible;
+      if (item) item.visible = itemVisible;
+    };
+  }
+
   function blockReason(player, starting = false) {
     const nativeReason = global.Combat?.deps?.getBandageBlockReason?.(); // Reuses native action/pose state without taking ownership.
     if (nativeReason) return nativeReason;
     if (player.prone || player.dodging || player.climbing || player.lunging || player._freeJump
         || global.Combat?.isStaggered?.(player)) return 'incompatible-state';
+    const ride = global.Mounts?.rideState; // Mount transitions own the pose, not ordinary mounted locomotion.
+    if (ride === 'mountingUp' || ride === 'mountingDown' || ride === 'climbLeap') return 'mount-transition';
+    if (global.AdventuringJug?.isGestureActive?.() || global.AdventuringTools?.isThrowSequenceActive?.()) return 'action-in-progress';
     if (!starting) return null; // New locks and attack commits interrupt synchronously at their existing entry points.
     const locks = global.CharacterActionLocks;
     if (locks?.isLocked?.(PLAYER_ID, 'actions') || locks?.isLocked?.(PLAYER_ID, 'tools')
@@ -489,6 +504,7 @@
     cancel,
     update,
     sampleCurve,
+    suspendHeldVisuals, // World render scope: hide held props without suppressing gameplay.
     get active() { return state.active; },
     debugSnapshot() {
       const elapsedMs = state.active ? state.elapsedMs : state.lastEnd?.elapsedMs || 0;
@@ -497,7 +513,7 @@
         active: state.active,
         paused: state.active && state.paused,
         clock: 'gameplay-delta',
-        latestChange: 'Bandaging yields to other actions; harmful affliction cleansing still preserves enhancements and drunkenness.',
+        latestChange: 'Bandaging yields to other actions; held props are hidden only during rendering.',
         cost: 'time-and-interruption-only',
         durationMs: DURATION_MS,
         midpointMs: DURATION_MS / 2,

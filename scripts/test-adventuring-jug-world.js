@@ -69,13 +69,20 @@ assert.equal(jug.debug().units,12);
 assert.equal(perform('jug_pour'),false,'full refill is not a pour');
 assert.equal(jug.debug().units,12);
 water=false;
+let bandageCancels=0; // Accepted direct jug actions interrupt only once, rejected overlaps do not.
+window.BandageSystem={cancel(reason,detail){assert.equal(reason,'action');assert.equal(detail.action,'jug_pour');bandageCancels++;}};
+assert.equal(jug.isGestureActive(),false);
 assert(jug.use('jug_pour'));
+assert.equal(jug.isGestureActive(),true);
 assert.equal(jug.use('jug_splash'),false,'No overlapping liquid gestures');
+assert.equal(bandageCancels,1);
+delete window.BandageSystem;
 assert.equal(jug.debug().units,12,'Windup spends no units');
 const idle=jug.advancePose(0);assert.equal(idle.pitch,90);
 const mid=jug.advancePose(.12);assert(mid.pitch>90&&mid.pitch<205);
 assert.equal(jug.releasePose(),false,'No early strike');
 held=false;jug.update(.01);held=true;
+assert.equal(jug.isGestureActive(),false);
 assert.equal(jug.releasePose(),false,'Stowing cancels a pending pour');
 assert.equal(jug.debug().units,12);
 assert(jug.use('jug_pour'));jug.advancePose(10); // Strike pose exists, but the mouth has not been committed.
