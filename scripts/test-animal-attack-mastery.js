@@ -7,7 +7,19 @@ const m=w.AnimalAttackMastery;
 assert.equal(m.typeFor('dabinggi-hound','basic'),'biological');
 assert.equal(m.typeFor('grehlr','grehlrStink'),'biological');
 assert.equal(m.typeFor('drenkirra','causticPellet'),'biological');
-assert.equal(m.typeFor('dabinggi-hound','guardCharge'),'blunt');
+assert.equal(m.typeFor('grehlr', 'grehlrBurrow', { attackTag: 'blunt' }), 'sharp');
+for (const attack of ['guardCharge', 'pounce']) {
+  for (const species of ['uumkaoii', "Uumkao'ii", 'Uumkao’ii', 'nazgraku', 'nelk']) {
+    assert.equal(m.typeFor(species, attack, { attackTag: 'sharp' }), 'blunt');
+  }
+  for (const species of ['dabinggi-hound', 'grehlr', 'moot', 'gar-wolf']) {
+    assert.equal(m.typeFor(species, attack, { attackTag: 'blunt' }), 'sharp');
+  }
+}
+assert.equal(m.typeFor('pingdort', 'guardCharge'), 'biological');
+assert.equal(m.typeFor('pingdort', 'flyingCompanionDive'), 'biological');
+assert.equal(m.typeFor('pingdort', 'pingdortBoulderBomb'), 'blunt');
+assert.equal(m.typeFor('tzatzul', 'flyingCompanionDive'), 'sharp');
 assert.equal(m.row('sharp','pounce',1)[0].ability,'chargedBreaker');
 assert.equal(m.row('sharp','pounce',2)[0].ability,'opportunistJab');
 assert.equal(m.validLesson('companion-sharp',2,'learned'),true);

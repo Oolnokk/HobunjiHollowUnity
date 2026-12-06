@@ -2,7 +2,8 @@
 (function () {
   'use strict';
   const TYPES = ['blunt', 'sharp', 'biological']; // Separate from melee weapon unlocks.
-  const explicit = {guardCharge:'blunt',rearKick:'blunt',pounce:'sharp',grehlrBurrow:'blunt',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
+  const bluntLungers = new Set(['uumkaoii', 'nazgraku', 'nelk']); // Shared species exceptions for Pounce and Guard Charge.
+  const explicit = {rearKick:'blunt',grehlrBurrow:'sharp',grehlrStink:'biological',causticPellet:'biological',swarm:'biological',pingdortBoulderBomb:'blunt',flyingCompanionDive:'sharp'};
   const biological = [
     ['windedStamina', .9, 'Winding secretion'], ['poisonedHealth', .42, 'Venomous secretion'],
     ['infectedStamina', .6, 'Septic secretion'], ['corrodedHealth', .45, 'Caustic secretion'],
@@ -10,7 +11,12 @@
   ].map(([id,power,label])=>({effectId:'bio_'+id,label,desc:'Adds '+id.replace(/([A-Z])/g,' $1').toLowerCase()+' buildup on contact.',afflictions:{[id]:power}})); // Existing ResourceSystem statuses, no new magical affliction registry.
   function typeFor(kind,id,def={}) {
     if(id==='basic' && /dabinggi/i.test(kind||''))return 'biological';
-    if(explicit[id])return explicit[id];
+    const species = String(kind || '').toLowerCase(); // Use the same species identity for Stable entries and live attacks.
+    if (species === 'pingdort' && (id === 'guardCharge' || id === 'flyingCompanionDive')) return 'biological';
+    if (id === 'guardCharge' || id === 'pounce') {
+      return bluntLungers.has(species.replace(/['’]/g, '')) ? 'blunt' : 'sharp';
+    }
+    if(Object.hasOwn(explicit,id))return explicit[id];
     const tag=String(def.attackTag||'sharp').toLowerCase();
     return /poison|toxin|corros|biolog/.test(tag)?'biological':tag==='blunt'?'blunt':'sharp';
   }
@@ -59,6 +65,7 @@
     const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['basic','guardCharge']);
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
     if(/grehlr/i.test(kind))ids.add('grehlrStink');
+    if (kind === 'pingdort') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
   function configureWild(actor,random=Math.random){
@@ -138,13 +145,15 @@
     const title=document.createElement('strong');title.textContent='Attack masteries · '+rankFor(entry)+'/5 ranks (one per six levels)';box.append(title);
     for(const ability of abilities){
       const type=typeFor(entry.kind,ability.id,def),head=document.createElement('b');head.textContent=ability.label+' · '+type;box.append(head);
+      let previousRankValid = true; // Prevent editing ranks after a missing or newly incompatible choice.
       for(let rank=1;rank<=5;rank++){
         const select=document.createElement('select');select.style.cssText='min-width:0;width:100%';
         const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Rank '+rank+' — '+(rank>rankFor(entry)?'Level '+rank*6+' required':'Choose mastery');select.append(placeholder);
         const choices=available(type,ability.id,rank);
         for(const option of choices){const el=document.createElement('option');el.value=option.effectId;el.textContent=option.label;select.append(el);}
         select.value=entry.companionMasteries?.[ability.id]?.[rank]||'';
-        select.disabled=rank>rankFor(entry)||(rank>1&&!entry.companionMasteries?.[ability.id]?.[rank-1]);
+        select.disabled=rank>rankFor(entry)||!previousRankValid;
+        previousRankValid=previousRankValid&&choices.some(option=>option.effectId===select.value);
         select.addEventListener('change',()=>{
           if(select.disabled||!choices.some(o=>o.effectId===select.value))return;
           const builds=entry.companionMasteries||{},old=builds[ability.id]||{};

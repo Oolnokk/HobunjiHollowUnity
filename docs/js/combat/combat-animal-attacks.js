@@ -553,7 +553,7 @@
     }
 
     // stage === 'leap'
-    const dmgTag = c.def.attackTag || 'sharp';
+    const dmgTag = window.AnimalAttackMastery?.typeFor(c.creatureKey, 'pounce') || 'sharp'; // Use the same family for impact and lunge afflictions.
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
     const stopReason = advanceLeap(c, state, dt, deps, afflictionBonuses);
     if (!stopReason) return true;
@@ -573,7 +573,7 @@
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
     if (isPlayer) hitPlayer(deps, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     else if (window.CompanionOffense) window.CompanionOffense.damageCreature(deps.damageCreature, c, ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c }); // Whistle/Sicced empowerment for player companions; wild attackers pass through unchanged.
-    else deps.damageCreature(ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses });
+    else deps.damageCreature(ref, state.damage, c.x, c.y, POUNCE_KNOCKBACK_PX_S, { tag: dmgTag, afflictionBonuses, attacker: c });
     deps.playCreatureClawHit?.(c);
     return false; // hit landed; stop in place (update() lowers the hop)
   }
@@ -641,9 +641,9 @@
     if (!stopReason) return true;
     const ref = stopReason === 'target' ? state.lungeContact : null;
     if (!ref) return false; // Covered its distance or hit terrain.
-    const dmgTag = c.def.attackTag || 'blunt';
+    const dmgTag = window.AnimalAttackMastery?.typeFor(c.creatureKey, 'guardCharge') || 'sharp'; // Resolve the actual impact even on untrained animals.
     const afflictionBonuses = window.ResourceSystem?.afflictionBonusesForTag(dmgTag);
-    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0); // Wild Moot and defending nest adults can inflict blunt Health damage; existing companion Guard Charge stays knockback-only.
+    const chargeDamage = Math.max(0, Number(c.def?.guardChargeDamage) || 0); // Wild Moot and defending nest adults can inflict direct Health damage; existing companion Guard Charge stays knockback-only.
     const chargeOptions = { tag: dmgTag, afflictionBonuses, attacker: c }; // Shared damage attribution for both player and creature charge contacts.
     const isPlayer = state.targets.some(target => target.isPlayer && target.ref === ref);
     if (isPlayer) hitPlayer(deps, ref, chargeDamage, c.x, c.y, GUARD_CHARGE_KNOCKBACK_PX_S, chargeOptions);
