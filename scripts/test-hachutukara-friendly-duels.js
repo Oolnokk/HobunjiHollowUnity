@@ -7,18 +7,19 @@ const walkers=ids.map(id=>({rec:{id,name:id},area:'town',root:{parent:{},positio
 const player={x:34.5*32,y:45.5*32,health:100,maxHealth:100};
 let now=0,area='town',active=true,restores=0,loan=false,blocked=false,paused=false,canStartPlayer=true,hour=15,date=1,seedCreations=0;
 const toasts=[];
+let saveFails=false, delayedSpawn=null; // Exercise storage rejection and travel between asynchronous combat loads.
 let signupSaves=0; // Observe the real persistence callback only on reservation transitions.
 let onHour; // Drive the same midnight boundary callback the live calendar calls.
 const spawned=new Set();
 const win={
   __hobunjiPlayerProfile:{worldId:'duel-test'},
   CalendarSystem:{registerClockHandlers(h){onHour=h.onHour;return ()=>{onHour=null;};}},
-  NpcCombatProfiles:{async spawn(id,p){const actor={npcId:id,x:p.c*32,y:p.r*32,health:10000,maxHealth:10000,maxStamina:100,maxFooting:100};spawned.add(actor);return actor;},activate(a,on){a.combatTutorialHostile=on;return true;},release(a){spawned.delete(a);return true;}}};
+  NpcCombatProfiles:{async spawn(id,p){if(delayedSpawn)await delayedSpawn;const actor={npcId:id,x:p.c*32,y:p.r*32,health:10000,maxHealth:10000,maxStamina:100,maxFooting:100};spawned.add(actor);return actor;},activate(a,on){a.combatTutorialHostile=on;return true;},release(a){spawned.delete(a);return true;}}};
 const context={window:win,Math,performance:{now:()=>now}};
 win.VegetationCropRendering={mbRng(seed){seedCreations++;return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);}};
 vm.runInNewContext(fs.readFileSync('docs/js/festival-duels.js','utf8'),context);
 const api=win.FestivalDuels;
-const cfg={tile:32,now:()=>now,hour:()=>hour,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>signupSaves++,toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
+const cfg={tile:32,now:()=>now,hour:()=>hour,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>{signupSaves++;return !saveFails;},toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
 function follow(){for(const w of walkers){const t=api.targetFor(w.rec);if(t){w.area=t.area;w.root.position.x=t.c+.5;w.root.position.z=t.r+.5;}}}
 async function flush(){for(let i=0;i<6;i++)await Promise.resolve();}
 (async()=>{
@@ -163,5 +164,24 @@ let recipe={parts:[{id:'duel-schedule-paper',transform:{x:2.9,z:-2.4}}]};
 win.AuthoredFurniture={peek:()=>recipe};assert(!api.nearBoard(),'old corner no longer opens the moved paper');
 player.x=(placement.col+3+2.9)*32;player.y=(placement.row+2.5-2.4)*32;assert(api.nearBoard());
 recipe={parts:[]};assert(!api.nearBoard(),'removed paper cannot leave a ghost prompt');delete win.AuthoredFurniture;
-console.log('Seeded Hachutukara duels and board signup: observed/elapsed timing, selection, persistence, offscreen cleanup, opponent recovery and authored board access passed');
+// Storage rejection cannot falsely report that a reservation was created or withdrawn.
+resetDay();saveFails=true;assert(!api.signUp(0).ok);assert.equal(api.serializeSignup(),null);
+saveFails=false;assert(api.signUp(0).ok);const beforeFailedCancel=api.serializeSignup();
+saveFails=true;assert(!api.cancelSignup().ok);assert.deepEqual(api.serializeSignup(),beforeFailedCancel);
+saveFails=false;assert(api.cancelSignup().ok);
+// Real festival calendar reports false on the next day, not another Hachutukara.
+assert(api.signUp(0).ok);active=false;date++;hour=0;api.update();
+assert.equal(api.serializeSignup(),null);assert.equal(api.serializeProgram(),null);
+// A rig may resolve between scheduler ticks after the player has left the observation radius.
+resetDay();assert(api.signUp(0).ok);api.update();follow();
+let finishLoad;delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
+api.update();assert.equal(api.diagnostics().phase,'loading');
+player.x=2*32;player.y=2*32;finishLoad();await flush();delayedSpawn=null;
+assert.equal(api.diagnostics().phase,'idle');assert.equal(spawned.size,0);assert(!api.serializeSignup().ready);
+assert(!api.serializeProgram().started.includes(0),'abandoned loading must not consume a bout');
+// Likewise, an open modal may not be interrupted by an NPC rig finishing its load.
+resetDay();api.update();follow();delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
+api.update();paused=true;blocked=true;finishLoad();await flush();delayedSpawn=null;paused=false;blocked=false;
+assert.equal(spawned.size,0);assert.equal(api.diagnostics().phase,'idle');
+console.log('Seeded Hachutukara duels and board signup: timing, persistence, storage rejection, real rollover, async cancellation and authored board access passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
