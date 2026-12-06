@@ -3207,6 +3207,118 @@
     return applied * (ref.group?.scale?.y || 1);
   }
 
+  // Read the actual attack/tail clock only for explicitly authored kicks.
+  function getBanditKickSample(c) {
+    const kick = c?._banditSwingPose?.kick; // Optional metadata carried by the shared attack pose.
+    if (!kick || c.prone || c.health <= 0 || c.dodging || c.tzatzulCapturedBy || c._rangedMode || c._banditFlaskActionActive || window.Combat?.isStaggered?.(c)) return null;
+    const SAP = window.SharedAttackPose; // Same windup/strike/hold/return clock as the weapon renderer.
+    if (!SAP) return null;
+    const action = c._banditAction || c._banditPreparedCharge?.action; // The live action outranks a previous return tail.
+    const tail = c._banditToolTail;
+    let elapsedS; // Actual staged-action elapsed time or the existing cosmetic return clock.
+    if (action) {
+      if (action.cancelled) return null;
+      const durationS = Math.max(0.0001, action.windupS + action.strikeS + (Number(c._banditSwingReturnS) || 0));
+      SAP.swingTimeline(banditTimeline, durationS, action.windupS / durationS, (action.windupS + action.strikeS) / durationS, c._banditSwingHoldS);
+      elapsedS = action.t;
+    } else if (tail) {
+      SAP.swingTimeline(banditTimeline, tail.durationS, tail.windupFrac, tail.strikeFrac, tail.holdS);
+      elapsedS = tail.baseElapsedS + (performance.now() - tail.startMs) / 1000;
+    } else return null;
+    if (!(elapsedS >= 0 && elapsedS < banditTimeline.totalS)) return null;
+    return { ...kick, progress: elapsedS / banditTimeline.totalS, wf: banditTimeline.wf, sf: banditTimeline.sf, hf: banditTimeline.hf };
+  }
+
+  // Only actors actually solving a rotating kick enter the render registry.
+  const kickPortraitActors = new Set(); // No extra scan of the ordinary hostile population.
+  function trackKickPortrait(c) {
+    if (c?.avatarRef?.legs?.getKickBodyRotation?.()) kickPortraitActors.add(c);
+    else kickPortraitActors.delete(c);
+  }
+
+  let kickPortraitScratch = null; // Allocate world-pivot math only when a rotating kick first renders.
+  function applyKickPortrait(c, undo) {
+    const avatar = c.avatarRef, legs = avatar?.legs, group = avatar?.group;
+    const rotation = legs?.getKickBodyRotation?.(); // The exact same phase sampled by the foot solver.
+    if (!rotation || !group?.parent || !getBanditKickSample(c) || c.prone || c.tzatzulCapturedBy) {
+      kickPortraitActors.delete(c);
+      return;
+    }
+    if (group.visible === false) return;
+    const compositor = window.ActorRigCompositor, api = window.ProceduralLegAnimation;
+    if (!compositor?.captureRenderTransforms || !api?.worldQuaternionWithoutScale || compositor.renderPoseOwner?.(group)) return;
+    const T = deps?.THREE || window.THREE; // Use the live renderer's own Three instance.
+    if (!T) return;
+    const q = kickPortraitScratch ||= {
+      pivot: new T.Vector3(), position: new T.Vector3(), base: new T.Quaternion(),
+      delta: new T.Quaternion(), inverse: new T.Quaternion(), local: new T.Quaternion(),
+      parent: new T.Quaternion(), euler: new T.Euler(0, 0, 0, 'YXZ'),
+      frontHeadWorld: new T.Quaternion(), backHeadWorld: new T.Quaternion(), headParent: new T.Quaternion(), // Separate card frames; never mirror the same local correction blindly.
+    };
+    // The enemy leg frame includes the portrait's side-facing correction. Use that
+    // frame rather than the AI heading or the center-anchored enemy group axes.
+    legs.group.updateWorldMatrix(true, false);
+    legs.group.localToWorld(q.pivot.set(0, legs.standingPosteriorY - (legs.getStanceDrop?.() || 0), 0));
+    api.worldQuaternionWithoutScale(legs.group, q.base);
+    q.delta.copy(q.base).multiply(q.local.setFromEuler(q.euler.set(rotation.pitch, rotation.yaw, rotation.roll, 'YXZ')))
+      .multiply(q.inverse.copy(q.base).invert());
+    const candidates = [avatar.frontPlane, avatar.backPlane, avatar.handsPivot, avatar.handRigAvatarRoot, c._banditToolHolder]; // Visible portrait, free hands, shoulder/weapon anchors.
+    const roots = candidates.filter((node, i) => node?.isObject3D && node.parent && candidates.indexOf(node) === i
+      && !candidates.some(other => { if (!other || other === node) return false; for (let p = node.parent; p; p = p.parent) if (p === other) return true; return false; }));
+    if (!roots.length || !compositor.captureRenderTransforms(roots, 'kick-portrait', undo, true, ['position', 'quaternion'])) return;
+    // Rollback re-skins the garment after its ordinary roots are restored.
+    if (legs.pants?.update) undo.splice(undo.length - roots.length, 0, () => legs.pants.update(true));
+    const frontNeck = avatar.neckJoint?.front, backNeck = avatar.neckJoint?.back;
+    const headOwned = !c._maskboundHeadtakerNeckControlled && frontNeck?.parent && backNeck?.parent
+      && api.counterKickHeadRotation && compositor.captureRenderTransforms([frontNeck, backNeck], 'kick-portrait-head', undo, false, ['quaternion']);
+    if (headOwned) {
+      api.worldQuaternionWithoutScale(frontNeck, q.frontHeadWorld);
+      api.worldQuaternionWithoutScale(backNeck, q.backHeadWorld);
+    }
+    for (const node of roots) {
+      node.updateWorldMatrix(true, false);
+      node.getWorldPosition(q.position).sub(q.pivot).applyQuaternion(q.delta).add(q.pivot);
+      api.worldQuaternionWithoutScale(node, q.local).premultiply(q.delta);
+      node.parent.worldToLocal(q.position);
+      q.local.premultiply(api.worldQuaternionWithoutScale(node.parent, q.parent).invert());
+      node.position.copy(q.position);
+      node.quaternion.copy(q.local);
+      node.updateWorldMatrix(true, true);
+    }
+    if (headOwned) {
+      api.counterKickHeadRotation(frontNeck, q.frontHeadWorld, q.headParent);
+      api.counterKickHeadRotation(backNeck, q.backHeadWorld, q.headParent);
+      frontNeck.updateWorldMatrix(true, true);
+      backNeck.updateWorldMatrix(true, true);
+    }
+    legs.pants?.update?.(true); // The pants' portrait parent moved; the actual feet deliberately did not.
+  }
+
+  function prepareKickPortraits(ctx) {
+    const undo = [];
+    try {
+      for (const c of kickPortraitActors) {
+        const group = c.avatarRef?.group; // Do not apply a game-world pose in an unrelated editor render.
+        if (ctx?.scene?.isScene && group?.parent) {
+          let p = group; while (p && p !== ctx.scene) p = p.parent;
+          if (!p) { if (!getBanditKickSample(c)) kickPortraitActors.delete(c); continue; }
+        }
+        applyKickPortrait(c, undo);
+      }
+    } catch (error) {
+      restoreKickPortraits(ctx, undo);
+      throw error;
+    }
+    return undo;
+  }
+  function restoreKickPortraits(_ctx, undo) {
+    let firstError = null; // A garment failure cannot strand the remaining actors in their draw-only transforms.
+    for (let i = (undo?.length || 0) - 1; i >= 0; i--) {
+      try { undo[i](); } catch (error) { firstError ||= error; }
+    }
+    if (firstError) throw firstError;
+  }
+
   function updateBanditToolMesh(c) {
     if (c?._banditPreparedCharge && (c.prone || c.health <= 0 || c.state !== 'chase' || c.tzatzulCapturedBy)) {
       releaseBanditCharge(c, c._banditPreparedCharge.target); // A prone/dead/carried fighter may skip its melee AI; its visible weapon renderer must not preserve a stale held pose.
@@ -3856,6 +3968,8 @@
     restNeckLook, setBanditBodyYaw,
     updateMovementHeadLook,
     updateToolMesh: measuredBanditToolMesh, // Unchanged gameplay/pose calculation, with optional per-bandit swing timing.
+    getKickSample: getBanditKickSample, // Leg solve samples the live attack clock even after an offscreen animation skip.
+    trackKickPortrait, // Register only the currently solved rotating kick for render-scoped body composition.
     get swingPoseCpuMs() { return { ...banditSwingPoseCpuStats }; }, // Cheap mobile diagnostics without a full performance snapshot.
     updateTrailArc: () => {}, // Shared Combat.update owns ribbon lifetime; legacy API remains callable.
     fireCounterRiposte: fireBanditCounterRiposte,
@@ -3874,4 +3988,7 @@
     get attackSlots() { return _banditAttackSlots; },
     get queueRings() { return _banditQueueRings; },
   };
+  window.RenderHooks?.register?.({ id: 'hostile-kick-portrait', owner: 'combat-bandit.js',
+    order: (window.RenderHooks.ORDER?.PLAYER_BODY_COMPOSER ?? 800) - 1, scope: 'frame',
+    before: prepareKickPortraits, after: restoreKickPortraits }); // After wildlife placement, before player/body attachment draws.
 })();

@@ -295,6 +295,7 @@
       // would have reached. power=1 prevents a changed Neutral from rescaling them.
       power: 1,
       pose: {
+        ...(authoredPose?.kick ? { kick: authoredPose.kick } : {}), // The legs read this attack-only metadata, independently of baked weapon endpoints.
         neutral: { dualWield: { enabled: true }, ...authoredPose?.neutral, secondaryGrip: { ...authoredPose?.neutral?.secondaryGrip, enabled: false }, ...sequence.neutral, bodySink: idleSink },
         returnNeutral: { ...sequence.returnNeutral, bodySink: idleSink },
         neutralMirrorSign: sequence.startNeutralSign,

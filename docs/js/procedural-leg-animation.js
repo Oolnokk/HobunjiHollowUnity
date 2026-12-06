@@ -49,6 +49,17 @@
     return out.normalize();
   }
 
+  // Preserve the already-solved camera/target-facing head across a draw-only kick
+  // rotation. Convert the pre-kick world quaternion into the final neck parent's
+  // local frame, including pitch and roll and ignoring mirrored portrait scales.
+  function counterKickHeadRotation(neck, worldBefore, scratch, strength = 1) {
+    if (!neck?.parent || !neck.quaternion || !worldBefore || !scratch || !(strength > 0)) return false;
+    worldQuaternionWithoutScale(neck.parent, scratch).invert().multiply(worldBefore).normalize();
+    if (strength === 1) neck.quaternion.copy(scratch);
+    else neck.quaternion.slerp(scratch, Math.min(2, strength)); // The editor's existing 0–200% neck preview strength.
+    return true;
+  }
+
   function normalizeKey(value) {
     return String(value || '').trim().toLowerCase().replace(/[’']/g, '').replace(/_/g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
   }
@@ -246,6 +257,21 @@
   // so this only needs to mirror the same convention, not call into it.
   function markOutline(obj) {
     obj?.traverse?.(child => { if (child.isMesh) child.layers.enable(1); });
+  }
+
+  // A single source of truth for mirrored side-kick defaults, including authoring placeholders.
+  function kickDefaultAngleDeg(style, side, phase, axis) {
+    const sign = side === 'right' ? 1 : -1; // Anatomical side mirrors yaw and roll only.
+    const strike = phase === 'strike';
+    if (style !== 'side') {
+      if (axis === 'pitch') return strike ? -18 : -6; // Counterbalance a forward kick without turning its heading.
+      if (axis === 'roll') return sign * (strike ? 9 : 5);
+      return 0;
+    }
+    if (axis === 'pitch') return strike ? -10 : -5;
+    if (axis === 'yaw') return -sign * (strike ? 90 : 45);
+    if (axis === 'roll') return sign * (strike ? 38 : 12);
+    return 0;
   }
 
   function smoothstep01(value) {
@@ -1046,6 +1072,9 @@
       runLean: 0, // Current forward body pitch consumed by player/enemy render composition.
       runBlend: 0, // Blends combat running into the existing walking gait.
       motionMode: 'idle', // Reported by the existing mobile leg diagnostics.
+      kickStart: null, // Entry pose captured once per kick; the combat clock owns each subsequent sample.
+      kickBodyRotation: null, // Shared portrait-local pitch/yaw/roll sample; consumed by the render-only body composers.
+      kickHipsRotated: false, // Active only while the kick owns the anatomical hip anchors.
       lungeActive: false, // Retains planted foot anchors until the lunge finishes.
       lungeFeet: null, // Allocated once below, reused by grounded lunge footwork.
       phase: 0,
@@ -1167,7 +1196,8 @@
     // scan below can correct idleLeftX/idleRightX after this leg's hip was
     // already built from the rough fixed-fraction guess).
     function syncHipX(side) {
-      legChains[side].hip.position.x = side === 'left' ? state.idleLeftX : state.idleRightX;
+      if (state.kickHipsRotated) setKickHipAnchors(state.kickBodyRotation);
+      else legChains[side].hip.position.x = side === 'left' ? state.idleLeftX : state.idleRightX;
     }
 
     function standingLegLength() {
@@ -1184,8 +1214,9 @@
       legLengthMultiplier = next;
       const contact = (state.leftContactY + state.rightContactY) * .5; // Feet remain planted: leg growth moves the hip, not the shoe geometry.
       posteriorY = contact + (restPosteriorY - contact) * legLengthMultiplier;
+      if (state.kickHipsRotated) setKickHipAnchors(state.kickBodyRotation);
       for (const side of ['left', 'right']) {
-        legChains[side].hip.position.y = posteriorY;
+        if (!state.kickHipsRotated) legChains[side].hip.position.y = posteriorY;
         if (state[side]) applyLegChain(side); // Contact changes still re-solve the real joints once.
       }
       state.anatomyRevision++; // Pants cuff bindings refresh only when hip proportion or sole contact actually changes.
@@ -1249,7 +1280,7 @@
     const groundedSolveTarget = new THREE.Vector3(); // Reused corrected ankle target; the gait phase and uncorrected swing lift remain untouched.
     function usesFloorContact() {
       return state.motionMode === 'idle' || state.motionMode === 'walk' || state.motionMode === 'run'
-        || state.motionMode === 'maskbound-lurch' || state.motionMode === 'lunge';
+        || state.motionMode === 'maskbound-lurch' || state.motionMode === 'lunge' || state.motionMode === 'kick';
     }
 
     const footLevel = new THREE.Quaternion(), footRoll = new THREE.Quaternion(), footAxisX = new THREE.Vector3(1, 0, 0); // Scratch for levelling and restoring feet to their complete neutral orientation.
@@ -1287,6 +1318,39 @@
       }
     }
 
+    let kickHipFrame = null; // Lazy scratch; ordinary gait never pays for kick pelvis math.
+    function setKickHipAnchors(rotation) {
+      if (!rotation && !state.kickHipsRotated) return;
+      const centerY = posteriorY - state.stanceDrop; // Exactly the posterior pivot used by the portrait compositors.
+      if (rotation) {
+        const q = kickHipFrame ||= { rotation: new THREE.Quaternion(), inverse: new THREE.Quaternion(), euler: new THREE.Euler(0,0,0,'YXZ'), offset: new THREE.Vector3() };
+        q.rotation.setFromEuler(q.euler.set(rotation.pitch, rotation.yaw, rotation.roll,'YXZ'));
+        for (const side of ['left','right']) {
+          const hip = legChains[side].hip;
+          q.offset.set(side === 'left' ? state.idleLeftX : state.idleRightX,0,0).applyQuaternion(q.rotation);
+          hip.position.set(q.offset.x, centerY + q.offset.y, q.offset.z);
+          hip.quaternion.copy(q.rotation); // Both the hip socket and its axes follow the portrait.
+        }
+        state.kickHipsRotated = true;
+      } else {
+        for (const side of ['left','right']) {
+          const hip = legChains[side].hip;
+          hip.position.set(side === 'left' ? state.idleLeftX : state.idleRightX,centerY,0);
+          hip.quaternion.setFromAxisAngle(footAxisX,0);
+        }
+        state.kickHipsRotated = false;
+        syncHipYaw(); // Restore normal stance ownership, never leave a kick roll on a walking hip.
+      }
+    }
+
+    const kickShinNeutral = new THREE.Quaternion(); // The modeled neutral foot attachment relative to its calf.
+    function kickShinFollow(side, target = state[`${side}Target`]) {
+      if (state.motionMode !== 'kick' || state.kickStart?.side !== side || !target) return 0;
+      const contactY = state[`${side}ContactY`];
+      const length = Math.max(.001, posteriorY - contactY);
+      return smoothstep01((target.y - contactY) / (length * .12)); // Blend off floor-leveling over the first 12% of leg length; reverse on landing.
+    }
+    const kickVerticalPole = { x: 0, y: 1, z: 0 }; // Alternate knee bend when the striking ankle is directly forward/backward.
     function applyLegChain(side) {
       const mesh = state[side];
       const chain = legChains[side];
@@ -1294,26 +1358,35 @@
       if (!mesh || !chain || !target || !window.LegBones) return;
       const support = mesh.userData.groundSupportBox; // Construction-time sole envelope; absent for geometry-free test rigs.
       const grounded = usesFloorContact() && !externalFootTargets && !state.hoverEnabled && !!support;
-      const lift = grounded ? rolledSoleOffset(support, mesh.scale, state[`${side}Roll`], state.extremityYRatio) : 0;
+      const followsShin = kickShinFollow(side, target); // Actual ankle height, including dragged endpoints.
+      const lift = grounded ? rolledSoleOffset(support, mesh.scale, state[`${side}Roll`], state.extremityYRatio) * (1 - followsShin) : 0;
       mesh.userData.groundSoleOffsetY = lift; // Existing mobile diagnostics report the additional support height.
       const contactY = state[`${side}ContactY`]; // Neutral support height in the same frame as the gait target.
       const solvedY = grounded ? Math.max(contactY, target.y) + lift : target.y; // A landing, resized foot or lunge onto raised ground may retain a stale below-floor target.
       const solveTarget = solvedY === target.y ? target : groundedSolveTarget.copy(target); // Do not accumulate corrections into animation state.
       solveTarget.y = solvedY;
       const bend = legBend[side];
+      const kickDz = solveTarget.z - chain.hip.position.z; // Detect the singular forward-pole direction for kick IK.
+      const kickPole = state.motionMode === 'kick' && Math.hypot(solveTarget.x - chain.hip.position.x, solveTarget.y - chain.hip.position.y) < Math.abs(kickDz) * 1e-4 ? kickVerticalPole : null;
       const solved = window.LegBones.solveTwoBoneLeg(THREE, {
-        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z,
-        foldMaxLength: state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
+        hip: chain.hip.position, foot: solveTarget, bendDegX: bend.x, bendDegZ: bend.z, foldForward: kickPole,
+        foldMaxLength: state.motionMode === 'kick' ? Math.max(0.001, posteriorY - contactY) : state.lungeActive ? standingLegLength() : state.gaitStrideLength > 0.001 ? (standingLegLength() + Math.hypot(standingLegLength(), state.gaitStrideLength * 0.5)) * 0.5 : state.stanceDrop > 0.0001 ? standingLegLength() : 0, // Legs just straighten (and slightly extend) at the extremes of a stride; the knees fold forward in between. A lowered stance keeps the full bone length and bends the knees.
       });
-      chain.thigh.quaternion.copy(solved.thighQuaternion);
+      // IK solves in the stationary leg-root frame. Convert only the thigh
+      // into the rotated hip's local frame; the calf is already thigh-local.
+      if (state.kickHipsRotated) chain.thigh.quaternion.copy(kickHipFrame.inverse.copy(chain.hip.quaternion).invert().multiply(solved.thighQuaternion));
+      else chain.thigh.quaternion.copy(solved.thighQuaternion);
       chain.calf.position.set(0, -solved.thighLength, 0);
       chain.calf.quaternion.copy(solved.calfLocalQuaternion);
       chain.calf.userData.hobunjiCalfLength = solved.calfLength; // Lets the Pants rig place the ankle: calf origin + calf-down * calfLength.
       mesh.position.set(0, -solved.calfLength, 0);
-      if (grounded || state.stanceDrop > 1e-4) {
-        // Grounded feet keep their authored stride roll but no longer inherit shin pitch/bend; the precalculated sole support now matches the IK target.
+      if (followsShin >= 1) {
+        mesh.quaternion.copy(kickShinNeutral); // Inherit the actual calf quaternion on all three axes.
+      } else if (grounded || state.stanceDrop > 1e-4 || followsShin > 0) {
+        // Ground contacts retain their roll and sole leveling. Lift/landing blends into/out of the shin frame.
         footLevel.copy(solved.thighQuaternion).multiply(solved.calfLocalQuaternion).invert();
         mesh.quaternion.copy(footLevel).multiply(footRoll.setFromAxisAngle(footAxisX, state[`${side}Roll`]));
+        if (followsShin > 0) mesh.quaternion.slerp(kickShinNeutral, followsShin);
       } else {
         applyFootRollOnly(mesh, state[`${side}Roll`]);
       }
@@ -1761,6 +1834,7 @@
     function applyWorldFootTargets(targets,footWorldQuaternion=null,allowExtendedReach=false,allowDeepFold=false) {
       if(state.disposed || !window.LegBones)return false;
       prepareLegSolve(); // External foot contact also has to begin from the clean, undecorated IK pose.
+      setKickHipAnchors(null); // Paired contacts cannot inherit a rotated kick socket.
       root.updateWorldMatrix(true,false);
       pairedBend ||= new THREE.Euler(); // Lazily initialized only for an explicitly owned paired pose.
       for(const side of ['left','right']) {
@@ -1833,11 +1907,147 @@
       }
     }
 
+    // The attack owner supplies its current normalized clock, never a second animation timer.
+    // Omit motion.kick (or pass progress >= 1) to release the pose. +Z is anatomical forward.
+    function validKickSample(kick) {
+      return kick && kick.style !== 'off' && (kick.side === 'left' || kick.side === 'right')
+        && Number.isFinite(kick.progress) && kick.progress >= 0 && kick.progress < 1;
+    }
+
+    // Stateless endpoint interpolation; no per-frame closure for each active kick.
+    function sampleKickAngle(kick, rotation, axis, chamberWeight, strikeWeight) {
+      const windup = rotation?.windup?.[axis], strike = rotation?.strike?.[axis];
+      const w = Number.isFinite(windup) ? Math.max(-180, Math.min(180, windup)) : kickDefaultAngleDeg(kick.style, kick.side, 'windup', axis);
+      const st = Number.isFinite(strike) ? Math.max(-180, Math.min(180, strike)) : kickDefaultAngleDeg(kick.style, kick.side, 'strike', axis);
+      return (w * chamberWeight + st * strikeWeight) * Math.PI / 180;
+    }
+
+    // Optional anatomical targets are offsets from the standing ankle, in
+    // leg lengths. Raw config may bypass the editor, so validate at runtime too.
+    function validKickFootTarget(point) {
+      return point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+    }
+
+    function kickSoleLift(side) {
+      const foot = state[side], support = foot?.userData?.groundSupportBox;
+      return support && !state.hoverEnabled && !externalFootTargets
+        ? rolledSoleOffset(support, foot.scale, state[`${side}Roll`], state.extremityYRatio) * (1 - kickShinFollow(side)) : 0;
+    }
+
+    // Project the requested ankle onto the reachable sphere, accounting for
+    // the foot solver's automatic sole clearance. Avoid singular hip targets.
+    function constrainKickFoot(target, side, length, contactY) {
+      const hip = legChains[side].hip.position, sole = kickSoleLift(side);
+      target.y = Math.max(contactY, target.y);
+      const dx = target.x - hip.x, dy = target.y + sole - hip.y, dz = target.z - hip.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1e-8) { target.set(hip.x, Math.max(contactY, hip.y - length * .025 - sole), hip.z); return target; }
+      const scale = Math.max(length * .025, Math.min(length, distance)) / distance;
+      if (Math.abs(scale - 1) > 1e-9) target.set(hip.x + dx * scale, Math.max(contactY, hip.y + dy * scale - sole), hip.z + dz * scale);
+      return target;
+    }
+
+    let kickAuthorPoint = null; // Lazy scratch used only by interactive foot-target authoring.
+    function getKickFootTargetWorld(side, out) {
+      if (state.disposed || state.motionMode !== 'kick' || side !== state.kickStart?.side || !out) return null;
+      root.updateWorldMatrix(true, false);
+      out.copy(state[`${side}Target`]);
+      out.y += kickSoleLift(side);
+      return root.localToWorld(out); // Gizmo follows the actual ankle, not the tilted portrait.
+    }
+    function worldToKickFootTarget(side, point) {
+      if (state.disposed || state.motionMode !== 'kick' || side !== state.kickStart?.side || !validKickFootTarget(point)) return null;
+      const contact = state[`${side}ContactY`], idleX = side === 'left' ? state.idleLeftX : state.idleRightX;
+      const length = Math.max(.001, posteriorY - contact);
+      kickAuthorPoint ||= new THREE.Vector3();
+      root.updateWorldMatrix(true, false);
+      const local = root.worldToLocal(kickAuthorPoint.copy(point));
+      local.y -= kickSoleLift(side);
+      constrainKickFoot(local, side, length, contact);
+      return { x: (local.x - idleX) / length, y: (local.y - contact) / length, z: local.z / length };
+    }
+
+    function applyKickFootwork(kick) {
+      const p = kick.progress; // Normalized progress on the caller's windup/strike/hold/return clock.
+      let start = state.kickStart; // Retains the current stride's entry pose rather than snapping to a fresh stance.
+      const neutral = kick.previewFromNeutral === true; // Scrubbing is independent of prior samples; runtime still captures live entry gait.
+      if (!start || start.side !== kick.side || start.previewNeutral !== neutral || (!neutral && p < start.progress)) {
+        // The authoring viewport is a stateless scrubber: every sample starts
+        // at Neutral, rather than depending on the order the user scrubs frames.
+        start = state.kickStart = {
+          side: kick.side, progress: p, previewNeutral: neutral,
+          left: neutral ? { x: state.idleLeftX, y: 0, z: 0, roll: 0 } : { x: state.leftTarget.x, y: state.leftTarget.y - state.leftContactY, z: state.leftTarget.z, roll: state.leftRoll },
+          right: neutral ? { x: state.idleRightX, y: 0, z: 0, roll: 0 } : { x: state.rightTarget.x, y: state.rightTarget.y - state.rightContactY, z: state.rightTarget.z, roll: state.rightRoll },
+        };
+      }
+      start.progress = p;
+      const customTiming = Number.isFinite(kick.wf) && Number.isFinite(kick.sf) && Number.isFinite(kick.hf)
+        && kick.wf >= 0 && kick.wf < kick.sf && kick.sf <= kick.hf && kick.hf <= 1; // Accepts SharedAttackPose.swingTimeline boundaries.
+      const wf = customTiming ? kick.wf : 0.30, sf = customTiming ? kick.sf : 0.48, hf = customTiming ? kick.hf : 0.65; // Chamber, impact, hold, then recover.
+      const entry = wf <= 0 ? 1 : smoothstep01(p / wf); // Settle the supporting foot before impact.
+      const extension = smoothstep01((p - wf) / (sf - wf)); // Rapid extension on the existing strike clock.
+      const returnT = hf >= 1 ? 0 : Math.max(0, Math.min(1, (p - hf) / (1 - hf))); // No secondary timer.
+      const retract = smoothstep01(returnT / 0.55); // Re-chamber the striking knee before setting the foot down.
+      const plant = smoothstep01((returnT - 0.55) / 0.45); // Finish the landing with zero endpoint velocity.
+      const chamberWeight = entry * (1 - extension + extension * retract) * (1 - plant);
+      const strikeWeight = entry * extension * (1 - retract);
+      const recovery = smoothstep01(returnT); // Return support to any residual split stance.
+      // Forward kicks counterbalance with a small lean; side kicks rotate the
+      // portrait about its pelvis while the existing independent leg rig stays in attack space.
+      const authoredRotation = kick.bodyRotationDeg; // Optional literal windup/strike Euler endpoints.
+      const body = state.kickBodyRotation ||= { pitch: 0, yaw: 0, roll: 0 }; // Reused only during a kick.
+      body.pitch = sampleKickAngle(kick, authoredRotation, 'pitch', chamberWeight, strikeWeight);
+      body.yaw = sampleKickAngle(kick, authoredRotation, 'yaw', chamberWeight, strikeWeight);
+      body.roll = sampleKickAngle(kick, authoredRotation, 'roll', chamberWeight, strikeWeight);
+      setKickHipAnchors(body); // Move sockets first, then solve both legs to their independent ankle targets.
+      const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
+      const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? 'left' : 'right'; // Reuse the canonical left/right foot targets and pants rig.
+        const contactY = state[`${side}ContactY`], idleX = i === 0 ? state.idleLeftX : state.idleRightX;
+        const target = state[`${side}Target`], initial = start[side]; // Existing scratch target and attack-entry sample.
+        if (neutral) initial.x = idleX; // A resized or late-loaded preview shoe can change its neutral anchor without restarting playback.
+        const length = Math.max(0.001, posteriorY - contactY); // Respects each leg's current anatomy.
+        const striking = side === kick.side;
+        const sideKick = kick.style === 'side'; // More tightly chambered side kick, with a stronger heel-first extension.
+        const chamberLift = Math.min(height, sideKick ? 0.57 : 0.48);
+        const chamberReach = Math.min(reach, sideKick ? 0.06 : 0.14);
+        const windupTarget = striking && validKickFootTarget(kick.footTargets?.windup) ? kick.footTargets.windup : null;
+        const strikeTarget = striking && validKickFootTarget(kick.footTargets?.strike) ? kick.footTargets.strike : null;
+        const wx = windupTarget ? Math.max(-1, Math.min(1, windupTarget.x)) : 0;
+        const sx = strikeTarget ? Math.max(-1, Math.min(1, strikeTarget.x)) : 0;
+        const wy = windupTarget ? Math.max(0, Math.min(2, windupTarget.y)) : chamberLift;
+        const sy = strikeTarget ? Math.max(0, Math.min(2, strikeTarget.y)) : height;
+        const wz = windupTarget ? Math.max(-1, Math.min(1, windupTarget.z)) : chamberReach;
+        const sz = strikeTarget ? Math.max(-1, Math.min(1, strikeTarget.z)) : reach;
+        const lateral = striking ? length * (wx * chamberWeight + sx * strikeWeight) : 0;
+        const lift = striking ? length * (wy * chamberWeight + sy * strikeWeight) : 0;
+        const forward = striking ? length * (wz * chamberWeight + sz * strikeWeight) : 0;
+        // The ankle follows the solved shin instead of a separately authored kick pitch.
+        target.set(initial.x + (idleX - initial.x) * entry + lateral,
+          contactY + initial.y * (1 - entry) + lift,
+          initial.z * (1 - entry) + state.splitZ[side] * recovery * entry + forward);
+        state[`${side}Roll`] = initial.roll * (1 - entry); // Only the previous gait roll fades out during entry.
+        // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
+        // Preserve a running entry stride until the windup has finished.
+        if (striking && (neutral || p >= wf || entry > .999)) {
+          constrainKickFoot(target, side, length, contactY); // Full 3D reach now measured from the rotated hip, for default and custom kicks.
+        }
+        applyLegChain(side);
+      }
+    }
+
     function update(dt, speedWorldUnitsPerSecond, suppressed, seatedPose, motion) {
       dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0; // Bounds animation integration after backgrounding or invalid inputs.
       if (!motion?.lunging || motion?.airborne || suppressed || seatedPose) state.lungeActive = false;
       if (state.disposed) return;
+      const kick = !externalFootTargets && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne
+        && validKickSample(motion?.kick) ? motion.kick : null; // Exclusive contact/seat/airborne/death always wins.
+      const releasedKick = !kick && state.kickStart !== null; // Discard the entry capture even if a higher-priority pose takes over.
+      if (!kick) { state.kickStart = null; state.kickBodyRotation = null; }
+      else state.lungeActive = false; // An explicit strike sample replaces the lunge's foot ownership.
       if (!externalFootTargets) prepareLegSolve(); // Normal gait/seat/hover recovers the prior clean solved frame before damping.
+      setKickHipAnchors(null); // Reset the previous sample before scale/stance/contact owners run, including interruptions.
       syncFootBodyScale(!externalFootTargets && !state.lungeActive && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne);
       if (externalFootTargets) {
         if (applyWorldFootTargets(externalFootTargets, null, externalFootExtendedReach, externalFootDeepFold)) {
@@ -1870,7 +2080,7 @@
       lastSeatedPoseDebug = null;
       legChains.left.thigh.position.set(0, 0, 0);
       legChains.right.thigh.position.set(0, 0, 0);
-      const stanceDropAllowed = !suppressed && !state.hoverEnabled && !motion?.airborne; // Mounts, hover and falls own the whole-body pose.
+      const stanceDropAllowed = !kick && !suppressed && !state.hoverEnabled && !motion?.airborne; // Mounts, hover and falls own the whole-body pose.
       state.stanceDropAllowed = stanceDropAllowed;
       if (motion?.lunging || !stanceDropAllowed) { if (legChains.left.hip.rotation.y || legChains.right.hip.rotation.y) syncHipYaw(); }
       const wantedDrop = stanceDropAllowed ? Math.min(state.stanceDropTarget,stanceDropMax) : 0;
@@ -1906,6 +2116,14 @@
         publishSolvedLegPose(); // Hover/airborne IK publishes the completed current pose.
         return;
       }
+      if (kick) {
+        state.motionMode = 'kick';
+        state.gaitStrideLength = 0;
+        state.gaitCadenceHz = 0;
+        applyKickFootwork(kick);
+        publishSolvedLegPose(); // Same authoritative IK baseline used by the pants and additive rig effects.
+        return;
+      }
       if (motion?.lunging) {
         if (!state.lungeActive) beginLunge(motion.directionX, motion.directionZ);
         state.motionMode = 'lunge';
@@ -1919,7 +2137,8 @@
       state.hoverStrength = damp(state.hoverStrength, 0, 10, dt); // Normal locomotion regains ownership smoothly after hover ends.
       const speed = Number.isFinite(speedWorldUnitsPerSecond) ? Math.max(0, speedWorldUnitsPerSecond) : 0;
       const isGaiting = speed > 0.02; // Used here to detect the exact moving-to-stopped edge and clear the final stride pose without a multi-second damping tail.
-      if (!isGaiting && state.wasGaiting) {
+      const stoppedGait = !isGaiting && state.wasGaiting; // The existing moving-to-idle edge remains independent of kick release.
+      if (stoppedGait || (!isGaiting && releasedKick)) {
         state.gaitStrength = 0;
         state.phase = 0;
         placeIdleTarget('left', state.leftContactY);
@@ -1979,6 +2198,8 @@
       unregisterScaleHandle(handle); // Remove all registrations on despawn or editor exit.
       externalFootTargets = null;
       externalFootDeepFold = false;
+      state.kickStart = null;
+      state.kickBodyRotation = null;
       portraitGuides?.dispose();
       parent.remove(root);
       disposeObjectResources(root);
@@ -2004,11 +2225,14 @@
       const rightBounds = footBoundsInRoot(state.right);
       const currentLegLength = standingLegLength(); // Shown in mobile-facing diagnostics so stride scaling can be verified without a console.
       return {
-        lastChange: 'Scaled sole envelopes drive grounded ankle height; pants depth push cannot sink a grounded shoe below its floor',
+        lastChange: 'Attack-clock kick pose temporarily replaces gait and restores normal leg ownership on release',
+        kick: { active: state.motionMode === 'kick', side: state.kickStart?.side || null, progress: state.kickStart?.progress ?? null, bodyRotationDeg: state.kickBodyRotation ? { pitch: state.kickBodyRotation.pitch * 180 / Math.PI, yaw: state.kickBodyRotation.yaw * 180 / Math.PI, roll: state.kickBodyRotation.roll * 180 / Math.PI } : null }, // Existing mobile-visible pose diagnostics.
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
         footOrientation: {
+          kickShinFollow: { left: kickShinFollow('left'), right: kickShinFollow('right') }, // 0 = floor-level, 1 = calf-local neutral.
           rootYawDeg: root.rotation.y * 180 / Math.PI,
+          kickHipAnchors: state.kickHipsRotated ? { left: { ...legChains.left.hip.position }, right: { ...legChains.right.hip.position } } : null, // Mobile-readable moving pelvis socket positions.
           leftHipYawDeg: legChains.left.hip.rotation.y * 180 / Math.PI,
           rightHipYawDeg: legChains.right.hip.rotation.y * 180 / Math.PI,
           leftLocalQuaternion: state.left && [state.left.quaternion.x, state.left.quaternion.y, state.left.quaternion.z, state.left.quaternion.w],
@@ -2099,6 +2323,8 @@
         state.motionMode = previous.motionMode;
         state.runLean = previous.runLean;
       },
+      getKickFootTargetWorld, worldToKickFootTarget, // Editor gizmo round-trips the same solved ankle in species-independent units.
+      getKickBodyRotation: () => state.motionMode === 'kick' && !externalFootTargets && !state.disposed ? state.kickBodyRotation : null, // Borrowed radians sample, read-only for portrait renderers.
       getRunLean: () => state.runLean, // Allocation-free body-composition input independent of debug mesh scans.
       // Weapon-stance lowering: the caller asks for a hip drop in root-local units (fraction of height × modelHeight, see weapon-stance-drop-runtime.js);
       // update() eases toward it and getStanceDrop() reports what is really applied so the body channel lowers by exactly the same amount.
@@ -2126,7 +2352,8 @@
       getRestStance: () => {
         const stance = {};
         for (const side of ['left', 'right']) {
-          const hip = legChains[side].hip.position;
+          // Never bind pants against a moving kick socket, even if its GLB finishes loading mid-strike.
+          const hip = state.kickHipsRotated ? { x: side === 'left' ? state.idleLeftX : state.idleRightX, y: posteriorY - state.stanceDrop, z: 0 } : legChains[side].hip.position;
           stance[side] = { hip: { x: hip.x, y: hip.y, z: hip.z }, ankle: { x: side === 'left' ? state.idleLeftX : state.idleRightX, y: (side === 'left' ? state.leftContactY : state.rightContactY) - state.stanceDrop, z: 0 } }; // Minus the sink: the group is raised by it, so in the body's frame the standing ankle (and the pants' rest bind) never moves.
         }
         return stance;
@@ -2162,6 +2389,8 @@
     syncScaleForParent, // Shared scale runtime notifies already-attached feet when portrait/leg ratios diverge.
     alignPortraitWithLegs, // Preview and game use exactly the same floor-relative hip/portrait reconnection.
     worldQuaternionWithoutScale, // Scale-independent orientation shared with the climb renderer.
+    counterKickHeadRotation, // Shared camera/target-facing neck counter-rotation for kick previews and live hostile portraits.
+    kickDefaultAngleDeg, // Authoring UI displays the exact runtime defaults without duplicating the mirrored values.
     setShowBones: (visible) => { showLegBoneGuides = !!visible; },
     get showBones() { return showLegBoneGuides; },
   };
