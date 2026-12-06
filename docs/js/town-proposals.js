@@ -207,12 +207,12 @@ From my estimation we'd need:`,
       if(row.index===data.next) line.style.fontWeight='bold';
       page.appendChild(line);
       if(data.signup?.after===row.index) {
-        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.ready?'Ready — return to the ring':'After this bout (about '+data.signup.time+')'));
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':'After this bout (about '+data.signup.time+')'));
         note.style.fontWeight='bold'; page.appendChild(note);
       }
     }
     const control=button(data?.signup?'Withdraw signup':'Sign up after the highlighted bout',changeSignup);
-    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.ready:!data?.canSign;
+    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.active:!data?.canSign;
     control.setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
     if(deps.isDevMode?.()) {
       const debug=node('details'); debug.append(node('summary','Duel schedule diagnostics'),node('pre',JSON.stringify({change:'Arena signup board',data,background:textureState},null,2))); page.appendChild(debug);
@@ -221,7 +221,7 @@ From my estimation we'd need:`,
   }
   function changeSignup() {
     const api=global.FestivalDuels, data=api?.boardData?.();
-    if (!scheduleSession || !data || (data.signup&&(data.signup.done||data.signup.ready))) return;
+    if (!scheduleSession || !data || (data.signup&&(data.signup.done||data.signup.active))) return;
     const result=data.signup?api.cancelSignup():api.signUp(); // No purchase or mail side effects.
     deps.showToast?.(result.message,result.ok); render();
   }
