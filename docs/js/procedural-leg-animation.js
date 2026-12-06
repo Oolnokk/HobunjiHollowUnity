@@ -250,9 +250,13 @@
 
   // A single source of truth for mirrored side-kick defaults, including authoring placeholders.
   function kickDefaultAngleDeg(style, side, phase, axis) {
-    if (style !== 'side') return 0;
     const sign = side === 'right' ? 1 : -1; // Anatomical side mirrors yaw and roll only.
     const strike = phase === 'strike';
+    if (style !== 'side') {
+      if (axis === 'pitch') return strike ? -18 : -6; // Counterbalance a forward kick without turning its heading.
+      if (axis === 'roll') return sign * (strike ? 9 : 5);
+      return 0;
+    }
     if (axis === 'pitch') return strike ? -10 : -5;
     if (axis === 'yaw') return -sign * (strike ? 90 : 45);
     if (axis === 'roll') return sign * (strike ? 38 : 12);
@@ -1849,8 +1853,16 @@
     // The attack owner supplies its current normalized clock, never a second animation timer.
     // Omit motion.kick (or pass progress >= 1) to release the pose. +Z is anatomical forward.
     function validKickSample(kick) {
-      return kick && (kick.side === 'left' || kick.side === 'right')
+      return kick && kick.style !== 'off' && (kick.side === 'left' || kick.side === 'right')
         && Number.isFinite(kick.progress) && kick.progress >= 0 && kick.progress < 1;
+    }
+
+    // Stateless endpoint interpolation; no per-frame closure for each active kick.
+    function sampleKickAngle(kick, rotation, axis, chamberWeight, strikeWeight) {
+      const windup = rotation?.windup?.[axis], strike = rotation?.strike?.[axis];
+      const w = Number.isFinite(windup) ? Math.max(-180, Math.min(180, windup)) : kickDefaultAngleDeg(kick.style, kick.side, 'windup', axis);
+      const st = Number.isFinite(strike) ? Math.max(-180, Math.min(180, strike)) : kickDefaultAngleDeg(kick.style, kick.side, 'strike', axis);
+      return (w * chamberWeight + st * strikeWeight) * Math.PI / 180;
     }
 
     function applyKickFootwork(kick) {
@@ -1870,25 +1882,21 @@
       const customTiming = Number.isFinite(kick.wf) && Number.isFinite(kick.sf) && Number.isFinite(kick.hf)
         && kick.wf >= 0 && kick.wf < kick.sf && kick.sf <= kick.hf && kick.hf <= 1; // Accepts SharedAttackPose.swingTimeline boundaries.
       const wf = customTiming ? kick.wf : 0.30, sf = customTiming ? kick.sf : 0.48, hf = customTiming ? kick.hf : 0.65; // Chamber, impact, hold, then recover.
-      const entry = wf <= 0 ? 1 : smoothstep01(p / wf); // The support foot settles during windup.
-      const extension = smoothstep01((p - wf) / (sf - wf)); // Fast extension to the strike pose.
-      const recovery = hf >= 1 ? 0 : smoothstep01((p - hf) / (1 - hf)); // Return both targets to the ordinary standing stance.
-      // Side kicks turn the portrait's lateral axis toward the attack heading, while the
-      // foot solver still extends along the attack's forward axis. The torso pivots at
-      // the pelvis without rotating the planted legs a second time.
-      const authoredRotation = kick.bodyRotationDeg; // Optional explicit windup/strike Euler endpoints, in anatomical axes.
-      if (kick.style === 'side' || authoredRotation) {
-        const body = state.kickBodyRotation ||= { pitch: 0, yaw: 0, roll: 0 }; // Reused sample, never allocated during ordinary gait.
-        const radians = Math.PI / 180;
-        const sample = axis => {
-          const w = Number.isFinite(authoredRotation?.windup?.[axis]) ? authoredRotation.windup[axis] : kickDefaultAngleDeg(kick.style, kick.side, 'windup', axis);
-          const st = Number.isFinite(authoredRotation?.strike?.[axis]) ? authoredRotation.strike[axis] : kickDefaultAngleDeg(kick.style, kick.side, 'strike', axis);
-          return (w + (st - w) * extension) * entry * (1 - recovery) * radians;
-        }; // The same chamber, extension, hold and recovery factors drive all three axes.
-        body.pitch = sample('pitch');
-        body.yaw = sample('yaw');
-        body.roll = sample('roll');
-      } else state.kickBodyRotation = null;
+      const entry = wf <= 0 ? 1 : smoothstep01(p / wf); // Settle the supporting foot before impact.
+      const extension = smoothstep01((p - wf) / (sf - wf)); // Rapid extension on the existing strike clock.
+      const returnT = hf >= 1 ? 0 : Math.max(0, Math.min(1, (p - hf) / (1 - hf))); // No secondary timer.
+      const retract = smoothstep01(returnT / 0.55); // Re-chamber the striking knee before setting the foot down.
+      const plant = smoothstep01((returnT - 0.55) / 0.45); // Finish the landing with zero endpoint velocity.
+      const chamberWeight = entry * (1 - extension + extension * retract) * (1 - plant);
+      const strikeWeight = entry * extension * (1 - retract);
+      const recovery = smoothstep01(returnT); // Return support to any residual split stance.
+      // Forward kicks counterbalance with a small lean; side kicks rotate the
+      // portrait about its pelvis while the existing independent leg rig stays in attack space.
+      const authoredRotation = kick.bodyRotationDeg; // Optional literal windup/strike Euler endpoints.
+      const body = state.kickBodyRotation ||= { pitch: 0, yaw: 0, roll: 0 }; // Reused only during a kick.
+      body.pitch = sampleKickAngle(kick, authoredRotation, 'pitch', chamberWeight, strikeWeight);
+      body.yaw = sampleKickAngle(kick, authoredRotation, 'yaw', chamberWeight, strikeWeight);
+      body.roll = sampleKickAngle(kick, authoredRotation, 'roll', chamberWeight, strikeWeight);
       const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
       const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
       for (let i = 0; i < 2; i++) {
@@ -1898,18 +1906,23 @@
         if (neutral) initial.x = idleX; // A resized or late-loaded preview shoe can change its neutral anchor without restarting playback.
         const length = Math.max(0.001, posteriorY - contactY); // Respects each leg's current anatomy.
         const striking = side === kick.side;
-        const lift = striking ? length * (0.38 + (height - 0.38) * extension) * (1 - recovery) : 0;
-        const forward = striking ? length * (0.12 + (reach - 0.12) * extension) * (1 - recovery) : 0;
-        const roll = striking ? -0.25 * extension * (1 - recovery) : 0;
+        const sideKick = kick.style === 'side'; // More tightly chambered side kick, with a stronger heel-first extension.
+        const chamberLift = Math.min(height, sideKick ? 0.57 : 0.48);
+        const chamberReach = Math.min(reach, sideKick ? 0.06 : 0.14);
+        const lift = striking ? length * (chamberLift * chamberWeight + height * strikeWeight) : 0;
+        const forward = striking ? length * (chamberReach * chamberWeight + reach * strikeWeight) : 0;
+        const roll = striking ? -0.12 * chamberWeight - (sideKick ? 0.48 : 0.32) * strikeWeight : 0;
         target.set(initial.x + (idleX - initial.x) * entry,
-          contactY + initial.y * (1 - entry) + lift * entry,
-          initial.z * (1 - entry) + (state.splitZ[side] * recovery + forward) * entry);
-        state[`${side}Roll`] = initial.roll * (1 - entry) + roll * entry;
-        // Preserve the entry stride during its blend, then bound the kick by actual bone reach.
+          contactY + initial.y * (1 - entry) + lift,
+          initial.z * (1 - entry) + state.splitZ[side] * recovery * entry + forward);
+        state[`${side}Roll`] = initial.roll * (1 - entry) + roll;
+        // Respect the actual three-dimensional hip-to-ankle reach, not just Y/Z.
+        // Preserve a running entry stride until the windup has finished.
         if (p >= wf && striking) {
-          const vertical = target.y - legChains[side].hip.position.y; // Hip may still be rising from a sunk stance.
-          const available = Math.sqrt(Math.max(0, length * length - vertical * vertical));
-          target.z = Math.max(-available, Math.min(available, target.z));
+          const hip = legChains[side].hip.position;
+          const dx = target.x - hip.x, dy = target.y - hip.y;
+          const available = Math.sqrt(Math.max(0, length * length - dx * dx - dy * dy));
+          target.z = hip.z + Math.max(-available, Math.min(available, target.z - hip.z));
         }
         applyLegChain(side);
       }

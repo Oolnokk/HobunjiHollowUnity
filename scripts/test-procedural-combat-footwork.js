@@ -354,6 +354,10 @@ for (const height of [0.5, 1, 2]) {
     near(actor.legs.getRunLean(), 0);
     const hold = sample(.62);
     near(hold[side].targetZ, strike[side].targetZ);
+    const retracted = sample(.65 + (1 - .65) * .55);
+    near(retracted[side].targetY, chamber[side].targetY); // Re-chamber before planting.
+    near(retracted[side].targetZ, chamber[side].targetZ);
+    near(retracted[support].targetY, retracted[support].contactY);
     const recovery = sample(.95);
     assert(recovery[side].targetZ < strike[side].targetZ);
     const resumed = sample(1);
@@ -377,6 +381,7 @@ for (const height of [0.5, 1, 2]) {
     assert.equal(tick(actor.legs, 2, { airborne: true, kick: { side, progress: .48 } }, 1).motionMode, 'airborne');
     assert.equal(tick(actor.legs, 2, { kick: { side: 'invalid', progress: .48 } }, 1).motionMode, 'walk');
     assert.equal(tick(actor.legs, 2, { kick: { side, progress: NaN } }, 1).motionMode, 'walk');
+    assert.equal(tick(actor.legs, 2, { kick: { style: 'off', side, progress: .48 } }, 1).motionMode, 'walk');
     actor.legs.dispose();
   }
 }
@@ -454,6 +459,10 @@ for (let i = 0; i < 2; i++) {
   near(strike.kick.bodyRotationDeg.pitch, -10);
   near(strike.kick.bodyRotationDeg.yaw, i === 0 ? 90 : -90);
   near(strike.kick.bodyRotationDeg.roll, i === 0 ? -38 : 38);
+  const rechamber = sideSample(i, .65 + (1 - .65) * .55);
+  near(rechamber[sides[i]].targetY, chamber[sides[i]].targetY);
+  near(rechamber[sides[i]].targetZ, chamber[sides[i]].targetZ);
+  for (const axis of ['pitch', 'yaw', 'roll']) near(rechamber.kick.bodyRotationDeg[axis], chamber.kick.bodyRotationDeg[axis]);
   const recovering = sideSample(i, .9);
   assert(Math.abs(recovering.kick.bodyRotationDeg.roll) < 38);
   assert.equal(sideSample(i, 1).kick.bodyRotationDeg, null);
@@ -469,7 +478,13 @@ sideSample(0, .48);
 rig0.update(1/60, 0, false, undefined, { airborne: true, kick: { side: 'left', style: 'side', progress: .48 } });
 assert.equal(rig0.getKickBodyRotation(), null, 'airborne pose releases portrait rotation');
 rig0.update(1/60, 0, false, undefined, { kick: { side: 'left', progress: .48 } });
-assert.equal(rig0.getKickBodyRotation(), null, 'legacy forward kick leaves portrait rotation alone');
+const forwardRotation = rig0.getKickBodyRotation();
+near(forwardRotation.pitch, -18 * Math.PI / 180);
+near(forwardRotation.yaw, 0);
+near(forwardRotation.roll, -9 * Math.PI / 180);
+const explicitZero = { windup: { pitch: 0, yaw: 0, roll: 0 }, strike: { pitch: 0, yaw: 0, roll: 0 } };
+rig0.update(1/60, 0, false, undefined, { kick: { side: 'left', progress: .48, bodyRotationDeg: explicitZero } });
+for (const axis of ['pitch', 'yaw', 'roll']) near(rig0.getKickBodyRotation()[axis], 0);
 for (const actor of sideRigs) actor.legs.dispose();
 
 // Player composer consumes the real sampled three-axis rotation, preserves
