@@ -431,4 +431,71 @@ assert.equal(comboAdapter('poke', { kick: profile }).kick, profile);
 assert.equal(comboAdapter('poke', {}).kick, undefined);
 assert(fs.readFileSync('docs/js/weapon-tool-stances.js', 'utf8').includes('...(authoredPose?.kick ? { kick: authoredPose.kick } : {})'),
   'weapon stance rebaking must preserve explicit kick metadata');
+// Side kicks own full portrait rotation on the same phase clock without moving the support foot.
+const sideRigs = [rig(), rig()];
+const sides = ['left', 'right'];
+const sideSample = (index, progress, extra = {}) => {
+  const legs = sideRigs[index].legs;
+  legs.update(1/60, 0, false, undefined, { kick: { side: sides[index], style: 'side', progress, ...extra } });
+  return legs.getStandingPoseDebug();
+};
+for (let i = 0; i < 2; i++) {
+  const support = sides[1-i]; // Opposite leg stays solved against the floor.
+  const initial = sideSample(i, 0);
+  for (const axis of ['pitch', 'yaw', 'roll']) near(initial.kick.bodyRotationDeg[axis], 0);
+  const chamber = sideSample(i, .3);
+  const strike = sideSample(i, .48);
+  const hold = sideSample(i, .62);
+  near(strike[support].targetY, strike[support].contactY);
+  for (const axis of ['pitch', 'yaw', 'roll']) {
+    assert(Math.abs(strike.kick.bodyRotationDeg[axis]) > Math.abs(chamber.kick.bodyRotationDeg[axis]));
+    near(hold.kick.bodyRotationDeg[axis], strike.kick.bodyRotationDeg[axis]);
+  }
+  near(strike.kick.bodyRotationDeg.pitch, -10);
+  near(strike.kick.bodyRotationDeg.yaw, i === 0 ? 90 : -90);
+  near(strike.kick.bodyRotationDeg.roll, i === 0 ? -38 : 38);
+  const recovering = sideSample(i, .9);
+  assert(Math.abs(recovering.kick.bodyRotationDeg.roll) < 38);
+  assert.equal(sideSample(i, 1).kick.bodyRotationDeg, null);
+  assert.equal(sideRigs[i].legs.getKickBodyRotation(), null);
+}
+const explicit = { windup: { pitch: 15, yaw: 20, roll: -5 }, strike: { pitch: 25, yaw: -30, roll: 70 } };
+const authored = sideSample(0, .48, { bodyRotationDeg: explicit });
+for (const axis of ['pitch', 'yaw', 'roll']) near(authored.kick.bodyRotationDeg[axis], explicit.strike[axis]);
+const rig0 = sideRigs[0].legs;
+rig0.update(1/60, 0, true, undefined, { kick: { side: 'left', style: 'side', progress: .48 } });
+assert.equal(rig0.getKickBodyRotation(), null, 'suppression releases portrait rotation');
+sideSample(0, .48);
+rig0.update(1/60, 0, false, undefined, { airborne: true, kick: { side: 'left', style: 'side', progress: .48 } });
+assert.equal(rig0.getKickBodyRotation(), null, 'airborne pose releases portrait rotation');
+rig0.update(1/60, 0, false, undefined, { kick: { side: 'left', progress: .48 } });
+assert.equal(rig0.getKickBodyRotation(), null, 'legacy forward kick leaves portrait rotation alone');
+for (const actor of sideRigs) actor.legs.dispose();
+
+// Player composer consumes the real sampled three-axis rotation, preserves
+// solved leg world poses and clears the named channel on interruption.
+const composerSource = fs.readFileSync('docs/js/player-body-transform-composer.js', 'utf8');
+let activeRotation = { pitch: -.2, yaw: -1.3, roll: .6 }, activeChannel = null;
+const composerWindow = { Combat: { deps: { player: {} } }, ImpactRagdollPlayback: { isActive: () => false } };
+const syncKickChannel = new Function('window','playerLegHandle','setChannel','clearChannel',
+  "const KICK_PORTRAIT_CHANNEL = 'kick-portrait';\n" +
+  extractFunction(composerSource, 'syncKickPortraitChannel', 'composePlayerBodyForRender') +
+  '\nreturn syncKickPortraitChannel;')(
+  composerWindow, { getKickBodyRotation: () => activeRotation },
+  (name, value) => { assert.equal(name, 'kick-portrait'); activeChannel = value; },
+  () => { activeChannel = null; });
+assert.equal(syncKickChannel(), true);
+assert.equal(activeChannel.rotation, activeRotation);
+assert.equal(activeChannel.absoluteLegs, true);
+assert.equal(activeChannel.order, 'YXZ');
+composerWindow.Combat.deps.player.dodging = true;
+assert.equal(syncKickChannel(), false);
+assert.equal(activeChannel, null);
+composerWindow.Combat.deps.player.dodging = false;
+activeRotation = null;
+assert.equal(syncKickChannel(), false);
+assert(composerSource.includes('if (!kickPortraitActive) applyRenderedFacingDeadzone'));
+assert(gameSource.includes('window.BanditCombat?.trackKickPortrait?.(c)'));
+assert(banditSource.includes("captureRenderTransforms(roots, 'kick-portrait', undo, true"));
+assert(banditSource.includes("id: 'hostile-kick-portrait'"));
 console.log('procedural combat footwork: passed');
