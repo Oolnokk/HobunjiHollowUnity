@@ -2766,20 +2766,52 @@
       scissorBox.max.set(scissorCorner.x + radius, scissorCorner.y + radius, scissorCorner.z + radius);
       return includeBox(scissorBox);
     }
+    // View-space corners for near-plane clipping (x,y,z per corner; index bits x=1, y=2, z=4).
+    const view = replayScissorRect.viewCorners || (replayScissorRect.viewCorners = new Float64Array(24));
+    function includeProjected(x, y, z) {
+      scissorCorner.set(x, y, z).applyMatrix4(camera.projectionMatrix);
+      if (!Number.isFinite(scissorCorner.x) || !Number.isFinite(scissorCorner.y)) return false;
+      if (scissorCorner.x < minX) minX = scissorCorner.x;
+      if (scissorCorner.x > maxX) maxX = scissorCorner.x;
+      if (scissorCorner.y < minY) minY = scissorCorner.y;
+      if (scissorCorner.y > maxY) maxY = scissorCorner.y;
+      return true;
+    }
     function includeBox({ min, max }) {
+      const perspective = !!camera.isPerspectiveCamera;
+      let behind = 0;
       for (let corner = 0; corner < 8; corner++) {
         scissorCorner.set(corner & 1 ? max.x : min.x, corner & 2 ? max.y : min.y, corner & 4 ? max.z : min.z);
         scissorCorner.applyMatrix4(camera.matrixWorldInverse);
-        if (camera.isPerspectiveCamera && scissorCorner.z > -near) {
-          lastScissorFailureReason = 'near-plane-intersection';
-          return false; // Never clip uncertain near-plane projections.
-        }
-        scissorCorner.applyMatrix4(camera.projectionMatrix);
-        if (scissorCorner.x < minX) minX = scissorCorner.x;
-        if (scissorCorner.x > maxX) maxX = scissorCorner.x;
-        if (scissorCorner.y < minY) minY = scissorCorner.y;
-        if (scissorCorner.y > maxY) maxY = scissorCorner.y;
+        view[corner * 3] = scissorCorner.x; view[corner * 3 + 1] = scissorCorner.y; view[corner * 3 + 2] = scissorCorner.z;
+        if (perspective && scissorCorner.z > -near) behind++;
       }
+      if (behind === 8) return true; // Wholly behind the near plane: the GPU clips every fragment of it.
+      // A box crossing the near plane is clipped to it exactly as the GPU clips
+      // its triangles: the visible part is the hull of the in-front corners and
+      // the points where box edges cross z = -near, so their projections bound
+      // every pixel it can draw. (This used to force a full-screen replay.)
+      for (let corner = 0; corner < 8; corner++) {
+        const z = view[corner * 3 + 2];
+        if (behind && z > -near) continue;
+        if (!includeProjected(view[corner * 3], view[corner * 3 + 1], z)) { lastScissorFailureReason = 'non-finite-projection'; return false; }
+      }
+      if (!behind) return true;
+      for (let a = 0; a < 8; a++) {
+        for (let bit = 1; bit < 8; bit <<= 1) {
+          if (a & bit) continue; // Each of the 12 edges once: from the corner with this axis bit clear.
+          const b = a | bit;
+          const za = view[a * 3 + 2], zb = view[b * 3 + 2];
+          if ((za > -near) === (zb > -near)) continue;
+          const t = (-near - za) / (zb - za);
+          if (!includeProjected(view[a * 3] + (view[b * 3] - view[a * 3]) * t,
+            view[a * 3 + 1] + (view[b * 3 + 1] - view[a * 3 + 1]) * t, -near)) {
+            lastScissorFailureReason = 'non-finite-projection';
+            return false;
+          }
+        }
+      }
+      replayScissorRect.nearPlaneClippedBoxes = (replayScissorRect.nearPlaneClippedBoxes || 0) + 1;
       return true;
     }
     if (worldBox && !includeBox(worldBox)) return false;
@@ -2969,7 +3001,7 @@
     // The ordinary scene contains water far from the character even on dry
     // tiles. Do not pay for extra rendering passes when none of that
     // water/slush can overlap hands, held gear or feet. Match the existing
-    // replay scissor's conservative projection, including near-plane fallback.
+    // replay scissor's conservative projection, including near-plane clipping.
     if (!replayScissorRect(renderer, camera, overlayMeshes, footTintScreenRect)) return true;
     if (footTintScreenRect.z <= 0 || footTintScreenRect.w <= 0) return false;
     if (!setReplayCullFrustum(camera, footTintScreenRect, scissorTargetWidth, scissorTargetHeight)) return true;
@@ -4276,7 +4308,7 @@
       replayScissorEnabled, autoInertReplayEnabled, // Read by the Settings toggles (render-optimization-settings.js).
       lastReplayCulled: lastReplayCulledCount,
       lastReplayKept: lastReplayKeptCount,
-      lastReplayInstancedCulled, lastReplayInstancedKept, lastReplayInert: lastReplayInertCount, autoInertReplaySkips: autoInertReplayCount, colorOnlyDepthSkipEnabled, colorOnlyDepthSkips, skinnedScissorEnabled, skinnedScissorBounds, replayParticipants: replayParticipantPolicy, shortXraySpecies: [...shortXraySpecies], feetWaterTintDistance, localReplayRingEnabled, localReplayTileRadius: XRAY_TILE_RADIUS, localReplayRingSkips, nonParticipantReplaySkips, otherWeaponXrayLimit, otherWeaponXrayBudgetSkips, lastOtherWeaponXrayActors, heldOwnerLinkEnabled, gearParticlesOnceEnabled, gearParticleSkips, lastGearParticles,
+      lastReplayInstancedCulled, lastReplayInstancedKept, lastReplayInert: lastReplayInertCount, autoInertReplaySkips: autoInertReplayCount, colorOnlyDepthSkipEnabled, colorOnlyDepthSkips, skinnedScissorEnabled, skinnedScissorBounds, nearPlaneClippedBoxes: replayScissorRect.nearPlaneClippedBoxes || 0, replayParticipants: replayParticipantPolicy, shortXraySpecies: [...shortXraySpecies], feetWaterTintDistance, localReplayRingEnabled, localReplayTileRadius: XRAY_TILE_RADIUS, localReplayRingSkips, nonParticipantReplaySkips, otherWeaponXrayLimit, otherWeaponXrayBudgetSkips, lastOtherWeaponXrayActors, heldOwnerLinkEnabled, gearParticlesOnceEnabled, gearParticleSkips, lastGearParticles,
       instancedReplaySphereReuses,
       baseWorldRenders: baseWorldRenderCount,
       selectiveOverlays: selectiveOverlayCount,

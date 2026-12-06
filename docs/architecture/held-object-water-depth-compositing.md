@@ -411,8 +411,11 @@ reconstruction. The elevation shader discards only same-height, front-facing
 upward floor fragments in an eligible holder neighborhood; different-height top faces, vertical walls and ceilings
 continue to write depth.
 The screen-space scissor, per-scene registries, and conservative cover/
-overlay overlap check limit the cost. Near-plane/uncertain geometry can
-fall back to the full tint path. Framebuffers with no usable stencil
+overlay overlap check limit the cost. Bounds that cross the camera near
+plane (the player's own gear with the shoulder camera pulled in) are clipped
+to that plane before projection, exactly as the GPU clips them, so they keep
+a scissor; only non-finite or otherwise uncertain geometry falls back to the
+full tint path. Framebuffers with no usable stencil
 keep conservative cover occlusion rather than painting unsupported
 partial tint.
 

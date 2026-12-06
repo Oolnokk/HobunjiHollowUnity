@@ -424,9 +424,12 @@
       .catch(() => {});
   }
 
+  const leafDriftScratch = new THREE.Color(); // Drift checks compare without allocating two Colors per leaf material.
   function leafMaterialDrifted(material, tint) {
     if (!material?.color?.isColor) return false;
-    return material.color.getHex() !== seasonalLeafColor(material, tint).getHex();
+    const base = leafBaseColors.get(material);
+    if (!base) return true; // Never tinted through applySeasonalLeafTint: sync records its base.
+    return material.color.getHex() !== leafDriftScratch.copy(base).lerp(tint, LEAF_SEASON_BLEND).getHex();
   }
 
   // Per-frame work touches only the tiny registered target sets. There is no
@@ -461,6 +464,15 @@
     return false;
   }
 
+  // A season change is checked every frame (a handful of comparisons). The
+  // drift scan walks every registered grass/leaf/weed material, which is
+  // thousands in a busy town, so it runs at most once per DRIFT_CHECK_MS;
+  // new materials are tinted as they are created (setValues), so the scan only
+  // repairs colours some other code overwrote.
+  const DRIFT_CHECK_MS = 1000;
+  const clockNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  let lastDriftCheckAt = -Infinity;
+  const watchStats = { seasonSyncs: 0, driftChecks: 0, driftCorrections: 0, lastDriftCheckMs: 0 };
   function watchSeasonTint() {
     const season = currentSeason(); // Existing watchdog; one calendar lookup for all appearance properties.
     const tint = currentSeasonTint(season);
@@ -469,8 +481,19 @@
       const hideGrass = season?.hideGrassBillboards === true;
       const groundHex = currentGrassSurfaceTint(tint, season).getHex();
       if (tint.getHex() !== lastAppliedTintHex || groundHex !== lastAppliedGroundHex || density !== lastAppliedDensity || hideGrass !== lastAppliedGrassHidden) {
+        watchStats.seasonSyncs++;
         syncAll(true, 'season changed');
-      } else if (registeredTargetDrifted(tint, density, groundHex, hideGrass)) {
+        lastDriftCheckAt = clockNow();
+        return;
+      }
+      const now = clockNow();
+      if (now - lastDriftCheckAt < DRIFT_CHECK_MS) return;
+      lastDriftCheckAt = now;
+      watchStats.driftChecks++;
+      const drifted = registeredTargetDrifted(tint, density, groundHex, hideGrass);
+      watchStats.lastDriftCheckMs = Math.round((clockNow() - now) * 100) / 100;
+      if (drifted) {
+        watchStats.driftCorrections++;
         syncAll(true, 'registered target drift corrected');
       }
     }
@@ -509,6 +532,7 @@
       grassTextures: [...grassTextureNames],
       lastAppliedTint: lastAppliedTintHex == null ? null : `#${lastAppliedTintHex.toString(16).padStart(6, '0')}`,
       lastAppliedDensity,
+      watch: { ...watchStats, driftCheckIntervalMs: DRIFT_CHECK_MS },
     }),
   };
 })();

@@ -322,11 +322,10 @@ Rules:
 
 ```js
 WorldRenderPipeline.captureFrame();          // next frame: every native render
-WorldRenderPipeline.lastCapture().passes     // [{ pass, worldScene, sceneAutoUpdate, layers:[names], override, target, draws, triangles, ms }]
+WorldRenderPipeline.lastCapture().passes     // [{ pass, worldScene, sceneAutoUpdate, layers:[names], override, target, draws, triangles, ms }] (draws/triangles are this pass's own)
 WorldRenderPipeline.lastCapture().mainMatrixCensus // Draw-state graph after scopes/hooks, including hidden descendants.
 WorldRenderPipeline.lastCapture().scopeTimings // One-shot scope preparation elapsed ms.
 WorldRenderPipeline.snapshot()               // last frame: native renders, scopes, errors
-WorldRenderPipeline.frameDraws()             // whole-frame draws/triangles/render() calls, both backends (Pixel Probe drawsPerFrame)
 WorldRenderPipeline.frameDraws()             // whole-frame draws/triangles/render() calls, both backends (Pixel Probe drawsPerFrame)
 WorldRenderPipeline.setScopeEnabled('zone-prop-batches', false) // A/B one scope
 RenderHooks.getDebug()                       // hooks in order: calls/applies/skips/errors
