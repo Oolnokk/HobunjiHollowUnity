@@ -119,6 +119,23 @@ assert.equal(companionObjects.size, 0, 'no respawn while areas differ');
 playerArea = 'map_hobunji_town';
 assert.equal(api.sync(), true, 'returning to Jubmir\'s area restores the pair');
 
+// Caravan members each own their own pair, without affecting the existing Jubmir pair.
+const trader = { ...walker, rec: { id: 'slagothim_trader:test:0', slagothimTrader: true },
+  root: { ...walker.root, position: { x: 15, z: 25 } } };
+window._npcWalkers.push(trader);
+assert.equal(api.sync(), true);
+assert.equal(companionObjects.size, 4);
+const traderPair = [...companionObjects].filter(hound => hound.npcCompanionOwnerId === trader.rec.id);
+assert.equal(traderPair.length, 2);
+assert.equal(traderPair[0].master.x, 480);
+assert.notEqual(traderPair[0].master, [...companionObjects].find(hound => hound.npcCompanionOwnerId === 'jubmir').master);
+assert.equal(api.sync(), true);
+assert.equal(companionObjects.size, 4);
+window._npcWalkers.pop();
+api.sync();
+assert.equal(companionObjects.size, 2);
+assert(traderPair.every(hound => hound.despawned));
+
 // The module reads its spawn/despawn seam from Combat.deps, so game.js must actually supply it there.
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const initStart = game.indexOf('window.Combat?.init({');
