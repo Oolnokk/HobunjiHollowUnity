@@ -13,11 +13,11 @@
     { globalKey: 'ANIMAL_GROWTH_CONFIG', src: 'config/animal-growth-config.js?v=20261019hd965d6f' },
     { globalKey: 'AnimalBabyArrival', src: 'js/animal-baby-arrival.js?v=20261125hourlyDanger3' },
     { globalKey: 'AnimalGrowth', src: 'js/animal-growth.js?v=20261024naming1' },
-    { globalKey: 'StableAnimalProgression', src: 'js/stable-animal-progression.js?v=20261206vaultTraining1' },
+    { globalKey: 'StableAnimalProgression', src: 'js/stable-animal-progression.js?v=20261206vaultTraining2' },
     { globalKey: 'StableAnimalPerkAdjustments', src: 'js/stable-animal-perk-adjustments.js?v=20261206vaultTraining1' },
     { globalKey: 'CompanionResilience', src: 'js/stable-companion-resilience.js?v=20261024resil1' }, // Appends offense/defense/revival perks to the tree perk-adjustments just replaced.
     { globalKey: 'StableAnimalTownFamiliarity', src: 'js/stable-animal-town-familiarity.js?v=20261204bonding1' },
-    { globalKey: 'StableAnimalTrainingRefinements', src: 'js/stable-animal-training-refinements.js?v=20261206guardMastery1' },
+    { globalKey: 'StableAnimalTrainingRefinements', src: 'js/stable-animal-training-refinements.js?v=20261206vaultTraining2' },
     { globalKey: 'StableAnimalXpEvents', src: 'js/stable-animal-xp-events.js?v=20261129perchedAudit1' },
     { globalKey: 'JubmirDabinggiHounds', src: 'js/jubmir-dabinggi-hounds.js?v=20261206traderFullAudit5' },
     { globalKey: 'BARN_INCUBATOR_CONFIG', src: 'config/barn-incubator-config.js?v=20261012h24b6e66' },
