@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261206kickPose3"></script>
-<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor1"></script>
+<script src="../../js/attack-editor-kick-controls.js?v=20261206kickAuthor2"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261127localPoseAudit2"></script>
@@ -419,6 +419,8 @@ scene.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0,
 const rig = new THREE.Group();
 scene.add(rig);
 const kickPreview = window.AttackEditorKickControls.createPreview(THREE); // Restore its temporary portrait tilt before every ordinary pose solve.
+let editorLegs = null; // Live preview rig; initialized before early mobile diagnostics and avatar setup.
+let kickAuthoringUi = null; // Bound after the animation editor initializes its action registry.
 // The live game scales the assembled character body on playerMesh while toolHolder
 // remains a scene-level sibling. Mirror that ownership here: CharacterRigScale
 // owns only this body root; toolBase stays directly under the unscaled body-yaw rig.
@@ -1944,7 +1946,6 @@ function poseChannelsAt(t) {
 // Sinks the whole previewed body (portrait, hands, tool base) by `pct` of its total height. The leg handle raises its group by the same amount so
 // the soles stay on the floor and folds the two-bone legs at full length (knees bend); update(0) re-skins the pants onto the bent legs.
 let toolBaseRestY = 0; // toolBase's un-sunk Y, recorded by rebuildAvatar.
-let editorLegs = null; // ProceduralLegAnimation handle (feet + pants) under characterBodyScaleRoot.
 let appliedBodySinkPct = 0;
 let appliedWorldSink = 0; // World distance the body root is currently lowered by (so a rebuild can restore the standing baseline).
 function applyBodySink(pct, bodyYawDeg = 0, kick = null) {
@@ -2342,7 +2343,6 @@ function applyRuntimeTimingForAction(action, entry) {
   syncTimingControlsFromAnim();
 }
 
-let kickAuthoringUi = null; // Core state remains the source of truth for imported/undoable animation data.
 function kickAuthoringAvailability() {
   const action = currentAction();
   return { allowed: action.practical !== false && anim.sequence === 'attack' && anim.style !== 'ranged',
