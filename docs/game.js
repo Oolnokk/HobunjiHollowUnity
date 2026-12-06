@@ -10196,14 +10196,25 @@
         if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
         if (pendingLootMemberSave) saveMemberWorldData(); // Only the canonical serializer writes member data.
       }
+      // Each flush rewrites the whole save blob (~100 ms on a large save), and a
+      // fight produces a loot or vegetation event every few hits. Wait for a quiet
+      // spell after the last one (capped, so steady farming still saves), instead
+      // of flushing 1.5 s after every strike. Hiding or closing the page flushes now.
+      const LOOT_SAVE_QUIET_MS = 8000, LOOT_SAVE_MAX_WAIT_MS = 30000;
+      let lootSaveTimer = null, lootSaveFirstPendingAt = 0;
       function scheduleLootMemberSave(farmLayoutChanged = false) {
         pendingVegetationFarmSave ||= farmLayoutChanged === true;
         pendingLootMemberSave = true; // Inventory and tile changes have already completed synchronously.
-        if (queuedLootMemberSave) return;
-        queuedLootMemberSave = true;
-        const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
-        if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1500 });
-        else setTimeout(flush, 100);
+        const nowMs = Date.now();
+        if (!queuedLootMemberSave) { queuedLootMemberSave = true; lootSaveFirstPendingAt = nowMs; }
+        if (lootSaveTimer !== null) clearTimeout(lootSaveTimer);
+        const delay = Math.max(0, Math.min(LOOT_SAVE_QUIET_MS, lootSaveFirstPendingAt + LOOT_SAVE_MAX_WAIT_MS - nowMs));
+        lootSaveTimer = setTimeout(() => {
+          lootSaveTimer = null;
+          const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
+          if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1000 });
+          else flush();
+        }, delay);
       }
       window.addEventListener?.('pagehide', flushLootMemberSave); // Persist pending loot and vegetation changes before a tab/page closes.
       document.addEventListener?.('visibilitychange', () => { if (document.hidden) flushLootMemberSave(); });

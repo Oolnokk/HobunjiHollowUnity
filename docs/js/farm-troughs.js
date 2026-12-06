@@ -225,6 +225,16 @@
       return;
     }
 
+    // Sleepers only exist beside a loaded trough mesh. Without one, skip the
+    // livestock read: after any save write it re-parses the whole save blob
+    // (17 ms on a large save, every 750 ms timer tick that follows a write).
+    let anyLoadedTrough = false;
+    for (const entry of _meshRegistry.values()) if (entry?.group?.parent) { anyLoadedTrough = true; break; }
+    if (!anyLoadedTrough) {
+      for (const livestockId of [..._sleepingLivestock.keys()]) _disposeSleepingLivestock(livestockId, 'no loaded assigned trough');
+      return;
+    }
+
     const farmBuildings = deps.getFarmBuildings();
     const barnsById = new Map(farmBuildings.filter(b => b.kind === 'barn').map(b => [b.id, b]));
     const livestock = deps.loadWorldLivestock();
