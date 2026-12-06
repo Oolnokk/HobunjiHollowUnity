@@ -26,6 +26,8 @@
   let menuControlsCompact = false; // Reported in mobile-visible diagnostics and used to keep the measured header mode stable.
   let menuControlRelayoutTimer = null; // Debounces resize/orientation bursts so mobile rotation triggers one menu-header measurement after layout settles.
   let menuControlRelayouts = 0; // Mobile-visible count of responsive menu-header recalculations.
+  let menuControlMeasurementsPending = false; // True when a relayout arrived while the menu was closed; measured on the next open.
+  let menuControlMeasurementsSkipped = 0; // Closed-menu relayouts that avoided a forced page layout.
 
   function localSave() {
     return window.LocalSaveFolder || null;
@@ -90,13 +92,27 @@
     return Boolean(tabs && tabs.scrollWidth > tabs.clientWidth + 1);
   }
 
+  function menuPanelOpen() {
+    return typeof document?.getElementById === 'function' && Boolean(document.getElementById('menuPanel')?.classList?.contains('open'));
+  }
+
   function labelMenuControls() {
     if (typeof document?.querySelector !== 'function' || typeof document?.getElementById !== 'function') return false;
     const controls = document.querySelector('#menuPanel .mp-ctrls'); // Existing control-row parent receives readable labels without replacing handlers.
     if (!controls) return false;
 
-    applyMenuControlLabels(false); // Prefer readable full labels whenever the current viewport has room.
-    if (menuTabsOverflow()) applyMenuControlLabels(true); // Compact the sibling controls only when the live tab strip would otherwise overlap.
+    if (menuPanelOpen()) {
+      applyMenuControlLabels(false); // Prefer readable full labels whenever the current viewport has room.
+      if (menuTabsOverflow()) applyMenuControlLabels(true); // Compact the sibling controls only when the live tab strip would otherwise overlap.
+      menuControlMeasurementsPending = false;
+    } else {
+      // A closed menu has nothing on screen to fit. Reading scrollWidth here forced a whole-page
+      // layout of the running game (~90 ms in a town Pixel Probe) every time the menu closed; the
+      // fit is measured instead when the panel next opens (its class change schedules a relayout).
+      applyMenuControlLabels(menuControlsCompact);
+      menuControlMeasurementsPending = true;
+      menuControlMeasurementsSkipped++;
+    }
 
     disableFarmResetControl();
     syncMenuOverlayControls();
@@ -326,10 +342,12 @@
       lastError: lastError || null,
       lastRecoveryWarning: lastRecoveryWarning || null,
       menuControlsCompact,
-      menuTabsFit: !menuTabsOverflow(),
+      menuTabsFit: menuPanelOpen() ? !menuTabsOverflow() : null, // Not measured while closed (forced layout).
       menuControlRelayouts,
       relayoutPending: Boolean(menuControlRelayoutTimer),
-      latestChange: 'Quit proceeds after a successful primary folder save even if secondary recovery history fails.',
+      measurementPending: menuControlMeasurementsPending,
+      closedMenuMeasurementsSkipped: menuControlMeasurementsSkipped,
+      latestChange: 'Menu header fit is measured only while the menu is open, so closing it no longer forces a page layout; quit still proceeds after a successful primary folder save.',
       farmResetDisabled: typeof document?.getElementById === 'function' && document.getElementById(RESET_BUTTON_ID)?.disabled === true,
       labeledMenuButtons: typeof document?.getElementById === 'function'
         ? MENU_CONTROL_LABELS.filter(spec => {
