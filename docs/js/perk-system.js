@@ -418,23 +418,17 @@
     ranks[skillKey] = {};
     activeOrder[skillKey] = [];
     const budget = pointsEarned(skillKey); // Never apply more purchased ranks than the current world's earned points.
-    let remaining = [...(preferredOrder[skillKey] || [])]; // Locked choices can wait while later foundational choices become eligible.
+    const remaining = [...(preferredOrder[skillKey] || [])]; // Recheck the earliest blocked choice after each prerequisite purchase.
     while (remaining.length && activeOrder[skillKey].length < budget) {
-      const blocked = [];
-      const previous = activeOrder[skillKey].length;
-      for (const id of remaining) {
-        if (activeOrder[skillKey].length >= budget) break;
+      const index = remaining.findIndex(id => {
         const perk = findPerk(skillKey, id);
-        if (!perk || purchasedRank(skillKey, id) >= perk.maxRank) continue;
-        if (purchasedRank(skillKey, id) === 0 && tierLocked(skillKey, perk.tier)) {
-          blocked.push(id);
-          continue;
-        }
-        ranks[skillKey][id] = purchasedRank(skillKey, id) + 1;
-        activeOrder[skillKey].push(id);
-      }
-      if (activeOrder[skillKey].length === previous) break;
-      remaining = blocked;
+        return perk && purchasedRank(skillKey, id) < perk.maxRank &&
+          (purchasedRank(skillKey, id) > 0 || !tierLocked(skillKey, perk.tier));
+      });
+      if (index < 0) break;
+      const [id] = remaining.splice(index, 1); // A budget increase extends the same deterministic sequence, even for outdated plans.
+      ranks[skillKey][id] = purchasedRank(skillKey, id) + 1;
+      activeOrder[skillKey].push(id);
     }
   }
 
@@ -481,6 +475,12 @@
   };
   const openTrees = new Set();
 
+  function confirmPlanReplacement(skillKey) {
+    const deferred = worldBuild ? (preferredOrder[skillKey]?.length || 0) - pointsSpent(skillKey) : 0; // Protect ranks that are invisible at this world's current level.
+    return deferred <= 0 || !window.confirm || window.confirm(
+      `Replace this character's remembered ${TREE_META[skillKey].label} build? This discards ${deferred} not-yet-earned rank(s) in every world.`);
+  }
+
   function render() {
     const container = document.getElementById('perkTrees');
     if (!container) return;
@@ -495,12 +495,13 @@
         const perkRows = TREES[skillKey].filter(p => p.tier === tier).map(perk => {
           const current = purchasedRank(skillKey, perk.id);
           const bonus = bonusRank(skillKey, perk.id); // Shown separately so equipment ranks never look like spent points.
+          const pending = worldBuild ? Math.max(0, (preferredOrder[skillKey] || []).filter(id => id === perk.id).length - current) : 0; // Reveal the specific remembered choices on mobile.
           const maxed = current >= perk.maxRank;
           const rowLocked = locked && current === 0;
           return `<div class="perk-row${maxed ? ' maxed' : ''}${rowLocked ? ' locked' : ''}" data-perk="${perk.id}">
             <div class="perk-copy"><div class="perk-name">${perk.name}</div><div class="perk-desc">${current > 0 ? perk.desc(current) : `Rank 1: ${perk.desc(1)}`}</div></div>
             <button type="button" class="perk-btn" data-perk-action="dec" data-skill="${skillKey}" data-perk-id="${perk.id}" ${current <= 0 ? 'disabled' : ''}>−</button>
-            <span class="perk-rank">${current}/${perk.maxRank}${bonus > 0 ? ` <span title="Bonus ranks from equipped trinkets">+${bonus}</span>` : ''}</span>
+            <span class="perk-rank">${current}/${perk.maxRank}${bonus > 0 ? ` <span title="Bonus ranks from equipped trinkets">+${bonus}</span>` : ''}${pending ? ` <small title="Remembered, not yet earned">(+${pending} planned)</small>` : ''}</span>
             <button type="button" class="perk-btn" data-perk-action="inc" data-skill="${skillKey}" data-perk-id="${perk.id}" ${(maxed || available <= 0 || rowLocked) ? 'disabled' : ''}>+</button>
           </div>`;
         }).join('');
@@ -524,9 +525,13 @@
     }));
     container.querySelectorAll('[data-perk-action]').forEach(button => button.addEventListener('click', () => {
       const { perkAction, skill, perkId } = button.dataset;
+      if (!confirmPlanReplacement(skill)) return;
       if (perkAction === 'inc') increase(skill, perkId); else decrease(skill, perkId);
     }));
-    container.querySelectorAll('[data-perk-reset]').forEach(button => button.addEventListener('click', () => resetTree(button.dataset.perkReset)));
+    container.querySelectorAll('[data-perk-reset]').forEach(button => button.addEventListener('click', () => {
+      const skill = button.dataset.perkReset;
+      if (confirmPlanReplacement(skill)) resetTree(skill);
+    }));
   }
 
   window.PerkSystem = {
