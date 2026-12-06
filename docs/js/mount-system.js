@@ -1142,6 +1142,59 @@
     return plan.startGroundY + plan.releaseVy * seconds - 0.5 * VAULT_GRAVITY * seconds * seconds;
   }
 
+  // Preview the trained trajectory without changing the committed velocity or
+  // moving the carrier. Actual contact/obstruction is still owned by updateManualVault.
+  function previewTrainedVault(m, plan) {
+    const flatSeconds = 2 * plan.releaseVy / VAULT_GRAVITY; // Same-floor flight; allow an extra second for a lower landing.
+    const horizon = Math.max(flatSeconds, plan.duration) + 1;
+    const maxSpeed = Math.max(plan.driftSpeedPxS / deps.TILE, plan.releaseVy, Math.abs(plan.releaseVy - VAULT_GRAVITY * horizon)); // Bound step spacing in all axes.
+    const samples = Math.max(12, Math.ceil(horizon * maxSpeed / (VAULT_STEP_TILES * 0.5)));
+    let previousY = plan.startGroundY, lastClearTime = 0, safeGroundY = plan.startGroundY;
+    for (let i = 1; i <= samples; i++) {
+      const time = horizon * i / samples;
+      const distance = plan.driftSpeedPxS * time;
+      const x = m.x + plan.dirX * distance, y = m.y + plan.dirY * distance;
+      const feetY = vaultFeetY(plan, time);
+      const descending = VAULT_GRAVITY * time > plan.releaseVy;
+      const ground = descending ? vaultGroundAt(x, y, Math.max(previousY, feetY) + VAULT_LAND_TOLERANCE) : null;
+      if (descending && Number.isFinite(ground) && ground <= previousY + 1e-8 && feetY <= ground && vaultAirClear(x, y, ground)) {
+        const contactTime = deps.clamp((plan.releaseVy + Math.sqrt(Math.max(0, plan.releaseVy ** 2 - 2 * VAULT_GRAVITY * (ground - plan.startGroundY)))) / VAULT_GRAVITY, lastClearTime, time);
+        const contactDistance = plan.driftSpeedPxS * contactTime;
+        const cx = m.x + plan.dirX * contactDistance, cy = m.y + plan.dirY * contactDistance;
+        const contactGround = vaultGroundAt(cx, cy, ground + VAULT_LAND_TOLERANCE);
+        const sameFloor = Number.isFinite(contactGround) && Math.abs(contactGround - ground) < 1e-6 && vaultAirClear(cx, cy, ground);
+        return { distancePx: sameFloor ? contactDistance : distance, endGroundY: ground, duration: sameFloor ? contactTime : time, previewBlocked: false, previewComplete: true };
+      }
+      const traversableCover = descending && ground == null && window.PlayerJump?.canTraverseAirWithoutSupport?.(x / deps.TILE, y / deps.TILE);
+      if (!vaultAirClear(x, y, feetY) || (descending && ((!Number.isFinite(ground) && !traversableCover) || ground > Math.max(previousY, feetY) + 1e-8))) {
+        return { distancePx: plan.driftSpeedPxS * lastClearTime, endGroundY: safeGroundY, duration: flatSeconds, previewBlocked: true, previewComplete: true };
+      }
+      if (Number.isFinite(ground)) safeGroundY = ground;
+      previousY = feetY;
+      lastClearTime = time;
+    }
+    // A particularly deep drop can outlast the diagnostic horizon; the live sweep continues until actual contact.
+    return { distancePx: plan.driftSpeedPxS * lastClearTime, endGroundY: null, duration: horizon, previewBlocked: false, previewComplete: false };
+  }
+
+  function trainVaultLaunch(m, base, multiplier, referenceSpeed) {
+    if (!base || multiplier <= 1) return base;
+    const aimY = Math.sin(base.pitch), aimHorizontal = Math.cos(base.pitch); // Full unit camera direction, with signed pitch.
+    const requested = referenceSpeed * (multiplier - 1); // Per-rank bonus relative to nominal level-aim launch speed.
+    const minLift = Math.min(base.releaseVy, Math.sqrt(2 * VAULT_GRAVITY * 0.08)); // Preserve a small physically meaningful hop even with steep downward aim.
+    const magnitude = aimY < 0 ? Math.min(requested, Math.max(0, (base.releaseVy - minLift) / -aimY)) : requested; // Limit the entire vector, never one component separately.
+    const aimBonusForward = magnitude * aimHorizontal, aimBonusUp = magnitude * aimY;
+    const releaseVy = base.releaseVy + aimBonusUp;
+    const plan = { ...base,
+      driftSpeedPxS: base.driftSpeedPxS + aimBonusForward * deps.TILE,
+      releaseVy, fallSpeed: -releaseVy, arc: releaseVy * releaseVy / (2 * VAULT_GRAVITY),
+      vaultForwardMultiplier: multiplier, aimBonusForward, aimBonusUp,
+      baseReleaseForward: base.driftSpeedPxS / deps.TILE, baseReleaseUp: base.releaseVy,
+      aimBonusLimited: magnitude < requested - 1e-8,
+    }; // Freeze the real velocity before any terrain/landing preview; no range clipping or endpoint-driven acceleration.
+    return { ...plan, ...previewTrainedVault(m, plan) };
+  }
+
   function planManualVault(m) {
     const { yaw, pitch } = vaultAim();
     const startGroundY = vaultGroundAt(m.x, m.y, Number.isFinite(m._mountedTownSurfaceY) && m.areaId === 'town'
@@ -1158,22 +1211,11 @@
     const direct = pitch >= 0 ? 1 : 0;
     const profile = window.Combat?.meleeLungeProfile?.(basePx, pitch, 0, 1, direct, direct, !!direct);
     const pitchFraction = Math.abs(pitch) / (Math.PI / 2); // Compatibility for isolated tools/fixtures before Combat initializes.
-    const vaultForwardMultiplier = deps.clamp(Number(mountedTrainingModifiers().vaultForwardSpeed) || 1, 1, 1.5); // Saved Cliff Runner ranks strengthen the 3D camera-directed impulse once at takeoff.
-    const baseDistancePx = Math.min(VAULT_MAX_TILES * deps.TILE, Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction))))); // Original untrained horizontal reach.
+    const vaultForwardMultiplier = deps.clamp(Number(mountedTrainingModifiers().vaultForwardSpeed) || 1, 1, 1.5); // Read training once per manual launch, not per frame.
+    const distancePx = Math.max(0, Number(profile?.distancePx ?? (basePx * (pitch >= 0 ? (1 - 0.5 * pitchFraction) * Math.cos(pitch) : 1 - pitchFraction)))); // Preserve the original untrained projection.
     const pitchRise = Math.max(0, Number(profile?.verticalTravelUnits ?? (rangeTiles * (1 - 0.5 * pitchFraction) * Math.sin(pitch))));
     const naturalArc = VAULT_BASE_ARC * (1 - 0.65 * Math.max(0, -Math.sin(pitch)));
-    const baseRiseBudget = naturalArc + pitchRise; // Preserve untrained vault height and natural lift.
-    const baseReleaseVy = Math.sqrt(2 * VAULT_GRAVITY * baseRiseBudget); // Untrained vertical launch velocity in world units/s.
-    const baseFlatDuration = 2 * baseReleaseVy / VAULT_GRAVITY; // Same-floor flight time used to recover the untrained horizontal velocity.
-    const aimY = Math.sin(pitch), aimHorizontal = Math.cos(pitch); // Signed vertical and horizontal components of the unit camera vector.
-    const requestedAimBonus = rangeTiles / levelFlightSeconds * (vaultForwardMultiplier - 1); // Rank bonus is a fraction of the level-aim launch speed, even for vertical aim.
-    const aimBonus = aimY < 0 ? Math.min(requestedAimBonus, Math.max(0, (baseReleaseVy - 0.25) / -aimY)) : requestedAimBonus; // Grounded vaults keep a small positive liftoff; limit the entire bonus vector, not just its Y component.
-    const aimBonusForward = aimBonus * aimHorizontal, aimBonusUp = aimBonus * aimY; // Camera-aligned extra world velocity, including a downward component.
-    const trainedReleaseVy = baseReleaseVy + aimBonusUp; // Add the camera impulse to ordinary lift rather than multiplying that lift.
-    const riseBudget = aimBonusUp === 0 ? baseRiseBudget : trainedReleaseVy * trainedReleaseVy / (2 * VAULT_GRAVITY); // Recompute the reachable height from the new ballistic impulse.
-    const trainedFlatDuration = 2 * trainedReleaseVy / VAULT_GRAVITY; // Upward/downward aim changes airtime through gravity, not time scaling.
-    const distancePx = aimBonus === 0 ? baseDistancePx : Math.min(VAULT_MAX_TILES * 1.5 * deps.TILE,
-      (baseDistancePx / baseFlatDuration + aimBonusForward * deps.TILE) * trainedFlatDuration); // Replan collision-safe reach from velocity and airtime; retain a finite travel/work cap.
+    const riseBudget = naturalArc + pitchRise;
     const dirX = Math.cos(yaw), dirY = Math.sin(yaw);
     const distanceTiles = distancePx / deps.TILE;
     // Try the intended landing first, then shorten in bounded increments until the full
@@ -1196,7 +1238,7 @@
         distancePx: travel, dirX, dirY, duration, arc,
         driftSpeedPxS: travel / duration, releaseVy, fallSpeed: -releaseVy, fallElapsed: 0, // Frozen world-space launch velocity and elapsed air time.
         safeX: m.x, safeY: m.y, safeGroundY: startGroundY,
-        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, vaultForwardMultiplier, aimBonusForward, aimBonusUp, blocked: false,
+        takeoffSpeedPxS: mountCurrentSpeedPxS, speedRatio, nominalCruisePxS: nominalCruise, vaultForwardMultiplier: 1, aimBonusForward: 0, aimBonusUp: 0, baseReleaseForward: travel / duration / deps.TILE, baseReleaseUp: releaseVy, blocked: false,
       };
       const samples = Math.max(12, Math.ceil(travel / (deps.TILE * VAULT_STEP_TILES) * 2),
         Math.ceil((releaseVy + Math.abs(releaseVy - VAULT_GRAVITY * duration)) * duration / VAULT_STEP_TILES));
@@ -1207,7 +1249,7 @@
           clear = false; break;
         }
       }
-      if (clear) return plan;
+      if (clear) return trainVaultLaunch(m, plan, vaultForwardMultiplier, rangeTiles / levelFlightSeconds);
     }
     return null;
   }
@@ -1224,7 +1266,7 @@
     mountHeadingRebased = true; // The camera already looks along plan.yaw; following this snap would swing the view by the free-look offset.
     mountBreathClockS = 0;
     ridingDebug.manualJumps++;
-    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, vaultForwardMultiplier: plan.vaultForwardMultiplier, aimBonusForwardTilesS: plan.aimBonusForward, aimBonusUpTilesS: plan.aimBonusUp, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
+    ridingDebug.lastVault = { pitchDeg: plan.pitch * 180 / Math.PI, yawDeg: plan.yaw * 180 / Math.PI, distanceTiles: plan.distancePx / deps.TILE, takeoffSpeedPxS: plan.takeoffSpeedPxS, speedRatio: plan.speedRatio, nominalCruisePxS: plan.nominalCruisePxS, startY: plan.startGroundY, endY: plan.endGroundY, peakArc: plan.arc, duration: plan.duration, releaseForwardTilesS: plan.driftSpeedPxS / deps.TILE, releaseUpTilesS: plan.releaseVy, gravityTilesS2: VAULT_GRAVITY, speedMultiplier: 1, vaultForwardMultiplier: plan.vaultForwardMultiplier, aimBonusForwardTilesS: plan.aimBonusForward, aimBonusUpTilesS: plan.aimBonusUp, baseReleaseForwardTilesS: plan.baseReleaseForward, baseReleaseUpTilesS: plan.baseReleaseUp, aimBonusLimited: !!plan.aimBonusLimited, previewBlocked: !!plan.previewBlocked, previewComplete: plan.previewComplete !== false, phase: 'rise', flightSeconds: 0, descentSeconds: 0, blocked: false }; // Copyable mobile diagnostics.
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
