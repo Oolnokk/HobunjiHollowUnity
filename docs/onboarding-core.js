@@ -2055,12 +2055,17 @@
           appliedDyes:      saved.appliedDyes || {},
           gearInventory:    makeDefaultGear(),
           perkRanks:        saved.perkRanks || {},
+          perkPlan:         saved.perkPlan || null,
           combatTechniqueUnlocks: Array.isArray(saved.combatTechniqueUnlocks) ? [...saved.combatTechniqueUnlocks] : [],
           stats:            makeDefaultStats(),
           createdAt:        Date.now(),
           lastPlayed:       Date.now(),
         });
         const newWorld = makeDefaultWorld(charId);
+        Object.assign(newWorld.members[charId], {
+          skillLevels: { ...(saved.skillLevels || {}) },
+          skillExperience: { ...(saved.skillExperience || {}) },
+        }); // Preserve any progression in the original single-profile save.
         _saveMeta.worlds.push(newWorld);
         saveSaveMeta(_saveMeta);
         _selCharId  = charId;
