@@ -14,7 +14,7 @@
   function reasonsAt(wx,wz,half,feetY,ctx){
     const out=[],T=ctx.TILE,area=ctx.area;
     if(root.InteriorDoorTiles?.blocksBox?.(area,wx,wz,half))out.push('closed interior door');
-    if(root.WorldCollision)out.push(...root.WorldCollision.explain(area,wx,wz,half,null));
+    if(root.WorldCollision)out.push(...root.WorldCollision.explain(area,wx,wz,half,null,'player',feetY));
     else {
       const ids=root.AreaFootprintBlockers?.explain?.(area,wx,wz,half,null)||[];
       for(const id of ids)out.push('footprint:'+id);
@@ -22,7 +22,7 @@
     }
     if(ctx.tileSpeedAt){
       for(const [dx,dz] of [[-half,-half],[half,-half],[-half,half],[half,half]]){
-        if(ctx.tileSpeedAt((wx+dx)*T,(wz+dz)*T,null)===null){out.push('tile not walkable at '+Math.floor(wx+dx)+','+Math.floor(wz+dz));break;}
+        if(ctx.tileSpeedAt((wx+dx)*T,(wz+dz)*T,null,'player')===null){out.push('tile not walkable at '+Math.floor(wx+dx)+','+Math.floor(wz+dz));break;}
       }
     }
     const b=root.DynamicSurfaces?.blockerAt?.(wx,wz,{worldY:feetY,radius:half,actorHeight:1.25});
