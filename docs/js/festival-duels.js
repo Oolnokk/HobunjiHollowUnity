@@ -9,6 +9,7 @@
   const HIT_LIMIT = 3, APPROACH_MS = 60000, BOUT_MS = 90000, RETRY_MS = 4000;
   const MAX_AUTONOMOUS_APPROACH_HOURS = 1.5; // Allow an interior-to-arena walk across a slot boundary.
   const FIRST_SLOT_MINUTE=config.firstMinute, CLOSE_MINUTE=config.closeMinute, SLOT_INTERVAL_MINUTES=45, SLOT_COUNT=Math.ceil((CLOSE_MINUTE-FIRST_SLOT_MINUTE)/SLOT_INTERVAL_MINUTES); // Final partial slot ends at venue closing.
+  let pendingRigLoads=0; // Tutorial acquisition waits for any cancelled asynchronous named combat rig to finish releasing.
   let deps, match = null, nextCheckAt = 0, lastResult = null, lastError = '', waitingFor = '';
   let schedule = null; // One seeded program per civil date. Only bouts that reach combat consume their slot.
   let restoredProgram = null; // Small save snapshot, consumed when the seeded program for that day is reconstructed.
@@ -285,7 +286,10 @@
     try {
       for(const w of m.walkers) {
         const target=m.targets.get(w.rec.id);
-        const actor=await window.NpcCombatProfiles?.spawn?.(w.rec.id,{area:areaId,c:target.c+.5,r:target.r+.5,festivalDuel:true});
+        let actor;
+        pendingRigLoads++;
+        try { actor=await window.NpcCombatProfiles?.spawn?.(w.rec.id,{area:areaId,c:target.c+.5,r:target.r+.5,festivalDuel:true}); }
+        finally { pendingRigLoads--; }
         if(match!==m||!open()||deps.day()!==m.day||((m.slot||m.signup)&&!watching(m.arena))||deps.paused?.()||deps.blocked?.()){
           releaseActor(actor);
           if(match===m)cleanup(m,'loading-interrupted');
@@ -453,7 +457,7 @@
   }
   return {init,clear,prepareSchedule,update,canInvite,challenge,targetFor,attendanceTarget,canHit,recordHit,defeat,nearBoard,canOpenBoard,boardData,signUp,cancelSignup,restoreSignup,
     setBoardPosition:position=>{clubBoard=typeof position==='function'?position:position?{x:position.x,z:position.z}:null;},
-    ownsMatch:()=>!!match,
+    ownsMatch:()=>!!match,hasPendingRig:()=>pendingRigLoads>0,
     serializeProgram,restoreProgram,
     // A save during an already-started player bout must not offer the same bout again on reload.
     serializeSignup:()=>signup?{...signup,done:signup.done||!!(match?.signup&&match.enteredCombat)}:null,
@@ -481,7 +485,7 @@
     const weekday=sharedDeps.weekday?.();
     return sharedDeps.hour()<2?followingWeekdays.has(weekday):meetingWeekdays.has(weekday);
   }
-  function clubSuspended() { return !!window.CombatTutorial?.active?.(); }
+  function clubSuspended() { return !!(window.CombatTutorial?.active?.()||window.CombatTutorial?.originalEquipment?.()); } // Includes tutorial loading/travel before its room becomes active.
   window.FestivalDuels={
     ...festival,
     init(deps){sharedDeps=deps;festival.init(deps);club.init({...deps,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
@@ -504,6 +508,11 @@
     playerActive:()=>!!matchOwner()?.playerActive(),
     originalEquipment:()=>matchOwner()?.originalEquipment()||null,
     cancel:()=>matchOwner()?.cancel(),
+    prepareTutorial(){
+      // Release borrowed equipment and civilian rig ownership before the tutorial captures its own player snapshot.
+      const owner=matchOwner();if(owner)owner.cancel();
+      return !festival.hasPendingRig()&&!club.hasPendingRig();
+    },
     serializeClub:()=>({program:club.serializeProgram(),signup:club.serializeSignup()}),
     restoreClub:saved=>{club.restoreProgram(saved?.program);club.restoreSignup(saved?.signup);},
     diagnostics:()=>({...venue().diagnostics(),venue:clubSelected()?'watchhouse':'hachutukara',club:club.diagnostics()})
