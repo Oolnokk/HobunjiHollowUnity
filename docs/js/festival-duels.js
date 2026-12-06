@@ -9,6 +9,7 @@
   const FIRST_SLOT_MINUTE = 15 * 60 + 15, SLOT_INTERVAL_MINUTES = 45, SLOT_COUNT = 9; // 15:15–21:15, within festival hours.
   let deps, match = null, nextCheckAt = 0, lastResult = null, lastError = '', waitingFor = '';
   let schedule = null; // One seeded program per civil date. Only bouts that reach combat consume their slot.
+  let signup = null; // Persist the player's selected predecessor and assigned opponent for the civil day.
   let unregisterClock; // Release the midnight handler if the festival runtime is initialized again.
   let arenaLayout, cachedArena; // Recompute world-space positions only when the effective layout changes.
   function prepareSchedule() {
@@ -31,6 +32,7 @@
       return {minute:FIRST_SLOT_MINUTE + index * SLOT_INTERVAL_MINUTES, fighters, exhibition};
     });
     schedule = {day,slots,started:new Set()};
+    if (signup?.day !== day) signup = null;
     nextCheckAt = 0;
     waitingFor = 'first scheduled bout';
   }
@@ -62,9 +64,60 @@
       return {area:'town',c:pt.x-.5,r:pt.z-.5,rotY:((rotY+(Number(p.rotY)||0))%360+360)%360,pose:'stand',activity,overrideOwner:'festival-duels'};
     };
     return cachedArena = {key:[p.id,x,z,angle,sx,sz,width,depth].join(':'),x,z,cos,sin,halfX:width*sx/2,halfZ:depth*sz/2,
+      board:world(-2.9,2.4), // Same local corner as the authored paper and vertical beam.
       west:station(-width/4,0,90,'Preparing for a friendly duel'),
       east:station(width/4,0,270,'Preparing for a friendly duel'),
       spectators:[station(-width/2-.5,-1,90,'Watching friendly duels'),station(width/2+.5,-1,270,'Watching friendly duels'),station(-width/2+.5,-depth/2-.5,180,'Watching friendly duels'),station(width/2-.5,-depth/2-.5,180,'Watching friendly duels')]};
+  }
+  function nearBoard() {
+    if (!deps?.isFestivalDay?.() || deps.getArea() !== 'town') return false;
+    const a=arena(), p=deps.getPlayerTile(); // Cached arena transform follows editor moves, scale and rotation.
+    return !!a && !!p && Math.hypot(p.c-a.board.x,p.r-a.board.z)<=1.65;
+  }
+  function watching(a=arena()) {
+    const p=deps?.getPlayerTile?.();
+    return !!a && deps.getArea()==='town' && !!p && pointInside(a,p.c,p.r,4);
+  }
+  function fighterName(id) {
+    return label((deps?.getWalkers?.()||[]).find(w=>w.rec?.id===id) || {rec:{id}});
+  }
+  function clockLabel(minute) {
+    return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+  }
+  function boardData() {
+    prepareSchedule();
+    if (!schedule) return null;
+    const minute=deps.hour()*60;
+    const activeIndex=match?.slot ? schedule.slots.indexOf(match.slot) : -1;
+    const next=activeIndex>=0 ? activeIndex : schedule.slots.findIndex((s,i)=>!schedule.started.has(i) && s.minute+SLOT_INTERVAL_MINUTES>minute);
+    const rows=schedule.slots.map((s,i)=>({index:i, time:clockLabel(s.minute), fighters:s.fighters.map(fighterName), exhibition:s.exhibition,
+      status:i===activeIndex?'In progress':schedule.started.has(i)?'Played':s.minute+SLOT_INTERVAL_MINUTES<=minute?'Elapsed':'Upcoming'}));
+    return {rows, next, signup:signup?{...signup,opponentName:fighterName(signup.opponent),time:clockLabel(signup.dueMinute)}:null,
+      canSign:nearBoard()&&next>=0&&minute<22*60&&!signup};
+  }
+  function signUp() {
+    const data=boardData(); // Revalidate on the actual interaction, not the displayed snapshot.
+    if (!data?.canSign) return {ok:false,message:'No open signup is available today.'};
+    const predecessor=schedule.slots[data.next];
+    const candidates=roster.filter(id=>!predecessor.fighters.includes(id));
+    const walkers=deps.getWalkers()||[];
+    const eligible=candidates.filter(id=>walkers.some(w=>w.rec?.id===id && available(w,true)&&deps.canFight?.(w.rec)!==false));
+    if (!eligible.length) return {ok:false,message:'No eligible opponent is available.'};
+    // Deterministic opponent avoids rerolls and never recruits an exhibition veteran.
+    const opponent=eligible[(schedule.day+data.next)%eligible.length];
+    signup={day:schedule.day,after:data.next,opponent,dueMinute:Math.min(21*60+59,predecessor.minute+SLOT_INTERVAL_MINUTES),ready:false,done:false};
+    deps.save?.();
+    return {ok:true,message:'Signed up against '+fighterName(opponent)+'.'};
+  }
+  function cancelSignup() {
+    if (!signup || signup.done || match?.signup) return {ok:false,message:'No pending signup to cancel.'};
+    signup=null; deps.save?.(); return {ok:true,message:'Signup withdrawn.'};
+  }
+  function restoreSignup(saved) {
+    signup=null;
+    if (!saved || !Number.isFinite(saved.day) || !Number.isInteger(saved.after) || saved.after<0 || saved.after>=SLOT_COUNT ||
+      !rosterSet.has(saved.opponent) || !Number.isFinite(saved.dueMinute)) return;
+    signup={day:saved.day,after:saved.after,opponent:saved.opponent,dueMinute:Math.min(21*60+59,Math.max(FIRST_SLOT_MINUTE,saved.dueMinute)),ready:!!saved.ready,done:!!saved.done};
   }
   function pointInside(a,x,z,margin=0) {
     const dx=x-a.x,dz=z-a.z;
@@ -120,6 +173,7 @@
   }
   function challenge(w) {
     const reject = message => { deps?.toast?.(message,false); return {ok:false,message}; };
+    if (match?.signup) return reject('Your scheduled duel is already being prepared.');
     if (!ringFreeForInvitation()) return reject('The arena is busy. Ask again after the duel.');
     if (!canInvite(w) || deps.blocked?.() || deps.canStartPlayer?.()===false || !localPlayer()) return reject('You or that fighter is unavailable.');
     const p = deps.getPlayerTile();
@@ -155,6 +209,12 @@
     for (const w of m.reserved) w._npcScheduleDecision = null;
     nextCheckAt=time()+RETRY_MS;
     lastResult={fighters:m.walkers.map(w=>w.rec.id),playerBout:m.playerBout,exhibition:m.exhibition,winner:m.winner===m.player&&m.playerBout?'player':m.winner?.npcId||null,reason,scores:[...m.hits.values()]};
+    if (signup && signup.day===m.day) {
+      if (m.slot===schedule?.slots[signup.after] && m.hits.size>0 && !signup.ready) {
+        signup.ready=true; deps.save?.(); // Observed predecessor really entered combat and has now ended.
+      }
+      if (m.signup && m.hits.size>0) { signup.done=true; deps.save?.(); } // Never replay a started player bout.
+    }
     if(m.playerBout)deps.toast?.(m.winner===m.player?'You won the friendly duel!':m.winner?'Your opponent wins the friendly duel.':'Friendly duel ended.',m.winner===m.player);
     else if(m.winner)window.__farmLog?.('[festival duels] '+m.winner.npcId+' won','social');
   }
@@ -229,7 +289,7 @@
       if(m.phase==='finishing'){cleanup(m);return;}
       const a=arena();
       if(!open()||deps.day()!==m.day||!a||a.key!==m.arena.key||m.walkers.some(w=>w.rec.dead||w.rec.deceased||
-        ((m.phase!=='approach'||m.playerBout)&&(w.area!=='town'||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
+        ((m.phase!=='approach'||(m.playerBout&&!m.signup))&&(w.area!=='town'||!w.root?.parent)))){cleanup(m,'festival-or-area-changed');return;}
       if(deps.paused?.()){
         // SimClock is a synchronized wall-time clock. Pausing must not burn the approach or fight timer.
         if(m.pausedAt==null)m.pausedAt=now;
@@ -249,9 +309,22 @@
       }
       return;
     }
-    if (!open()) return;
+    if (!deps?.isFestivalDay?.()) return;
     prepareSchedule(); // Restores and debug jumps can arrive after midnight.
     if (deps.paused?.() || now < nextCheckAt) return;
+    if (signup && !signup.done && !signup.ready && deps.hour()*60>=signup.dueMinute) {
+      signup.ready=true; deps.save?.(); // A missed predecessor advances on its normal 45-minute calendar boundary.
+    }
+    if (!open()) return; // No offscreen combat; only the signup's clock advances away from town.
+    if (signup?.ready && !signup.done && watching() && !autonomousBlocked() && deps.canStartPlayer?.()!==false && localPlayer()) {
+      nextCheckAt=now+RETRY_MS;
+      const a=arena(), w=(deps.getWalkers()||[]).find(w=>w.rec?.id===signup.opponent&&available(w,true));
+      if (a && w && deps.canFight?.(w.rec)!==false) {
+        const called=makeMatch([w],true,a);
+        if(called) { called.signup=true; deps.toast?.('Your scheduled duel is ready! Meet '+label(w)+' at the west starting position.',true); }
+      }
+      return;
+    }
     const slot = dueSlot();
     if (!slot) { waitingFor = 'next scheduled bout'; return; }
     if (autonomousBlocked()) { waitingFor = 'arena busy'; return; }
@@ -268,6 +341,7 @@
   function clear() {
     if (match) cleanup(match,'reset');
     schedule = null;
+    signup = null;
     nextCheckAt = 0;
     lastResult = null;
     lastError = waitingFor = '';
@@ -281,7 +355,8 @@
       onHour: ({hour}) => { if (hour === 0 && deps.isFestivalDay()) prepareSchedule(); },
     });
   }
-  window.FestivalDuels={init,clear,prepareSchedule,update,canInvite,challenge,targetFor,canHit,recordHit,defeat,
+  window.FestivalDuels={init,clear,prepareSchedule,update,canInvite,challenge,targetFor,canHit,recordHit,defeat,nearBoard,boardData,signUp,cancelSignup,restoreSignup,
+    serializeSignup:()=>signup?{...signup}:null,
     originalEquipment:()=>match?.original||null,removed:actor=>{if(actor?._festivalDuel)actor._festivalDuelRemoved=true;},
     playerCanTarget:actor=>!actor?._festivalDuel||canHit(localPlayer(),actor),
     playerActive:()=>!!(match?.playerBout&&match.original),
@@ -290,5 +365,5 @@
       exhibition:!!match?.exhibition,playerBout:!!match?.playerBout,starts:match?{west:match.arena.west,east:match.arena.east}:null,
       scores:match?[...match.hits.values()]:[],spectators:match?[...match.targets.keys()].filter(id=>!match.walkers.some(w=>w.rec.id===id)):[],
       scheduleDay:schedule?.day,schedule:schedule?.slots.map((slot,index)=>({...slot,fighters:[...slot.fighters],started:schedule.started.has(index)})),
-      waitingFor:match?'':waitingFor,lastResult,lastError})};
+      signup:signup?{...signup}:null,waitingFor:match?'':waitingFor,lastResult,lastError})};
 })();
