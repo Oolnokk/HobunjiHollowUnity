@@ -618,6 +618,12 @@
     // this bucket includes the complete world render pipeline per frame.
     const renderPassPerf = PerfProfiler?.begin('render passes');
     mainPassMatricesFresh = null; // Each frame's outline passes may only reuse that frame's own main-pass walk.
+    // Whole-frame draw totals. WebGL zeroes info.render per render() call (autoReset) and WebGPU only
+    // resets it inside three's own animation loop, so neither reports "draws this frame" on its own:
+    // hold the reset for the frame and read the totals when it ends.
+    const info = renderer.info;
+    const infoAutoReset = info ? info.autoReset : undefined;
+    if (info?.reset) { info.autoReset = false; info.reset(); }
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
     window.ProbePerformanceCapture?.markArea?.(area);
@@ -688,6 +694,11 @@
         captureStaticWallAudit = null;
       }
       pass('idle');
+      if (info?.render) {
+        const r = info.render;
+        stats.frameDraws = { draws: Number(r.drawCalls ?? r.calls) || 0, triangles: Math.round(Number(r.triangles) || 0), renderCalls: Number(r.frameCalls ?? nativeRenders) || 0 };
+        info.autoReset = infoAutoReset;
+      }
       stats.frames++;
       stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
         depthOutlineDistanceTaper: completed && outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,
@@ -1093,6 +1104,7 @@
     getOutlineRenderingConfig: () => JSON.parse(JSON.stringify(outlineRenderingConfig)),
     applyOutlineRenderingConfig,
     currentPass: () => currentPass,
+    frameDraws: () => stats.frameDraws || null, // See renderFrame: whole-frame totals, not the last render() call's.
     frameCount: () => stats.frames, // Allocation-free world-frame counter (RenderQualityGovernor tells rendered frames from throttled ones).
     captureFrame,
     lastCapture: () => capture,
@@ -1105,6 +1117,7 @@
       depthOutlineWobble,
       frames: stats.frames,
       lastFrame: stats.lastFrame ? { ...stats.lastFrame } : null,
+      frameDraws: stats.frameDraws ? { ...stats.frameDraws } : null, // Draws/triangles/render() calls of the last whole world frame, both backends.
       scopes: scopes.map(scope => ({ id: scope.id, owner: scope.owner, order: scope.order, enabled: scope.enabled, errors: scope.errors, lastError: scope.lastError })),
       renderHooks: window.RenderHooks?.list?.() || null,
       mainPassMatrixReuse: { enabled: reuseMainPassMatrices, ...matrixReuseStats },

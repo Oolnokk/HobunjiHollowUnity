@@ -13842,7 +13842,7 @@
           return true;
         },
       });
-      const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
+      const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area and off-camera (js/npc-view-frustum-cull.js wasOffscreen) walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
       const npcFloorSeatTransforms = new WeakMap(); // Ground-seat collision and surface checks are reused for the existing schedule-decision lease.
@@ -14417,11 +14417,12 @@
             const distanceTiles = sameArea ? Math.hypot(root.position.x - player.x / TILE, root.position.z - player.y / TILE) : Infinity;
             this._npcLodFar = sameArea && window.EntityDistanceLod.isFar(!!this._npcLodFar, distanceTiles, NPC_LOD_NEAR_TILES, NPC_LOD_FAR_TILES);
             const isVisibleArea = sameArea && !this._npcLodFar;
+            const offscreenInArea = sameArea && !!window.NpcViewFrustumCull?.wasOffscreen?.(this); // Left out of the last world render: nobody can see this gait either.
             this._offAreaForFacing = !sameArea && typeof this.area === 'string' && !!this.area; // Cutscene doubles never pass through here, so they keep the camera-relative facing.
             // Off-area walkers can't be seen at all: settle their resting pose
             // at ~2 Hz instead of solving it (plus the drunk layer) every frame.
             if (this.legs) {
-              if (sameArea) { this._offAreaLegsDt = 0; this.legs.update(dt, this._moveSpeedTiles, !isVisibleArea, seatedPose, { allowSpeedRun: this._npcRunning }); }
+              if (sameArea && !offscreenInArea) { this._offAreaLegsDt = 0; this.legs.update(dt, this._moveSpeedTiles, !isVisibleArea, seatedPose, { allowSpeedRun: this._npcRunning }); }
               else if ((this._offAreaLegsDt = (this._offAreaLegsDt || 0) + dt) >= NPC_OFF_AREA_LEGS_INTERVAL_S) { this.legs.update(this._offAreaLegsDt, this._moveSpeedTiles, true, seatedPose, { allowSpeedRun: this._npcRunning }); this._offAreaLegsDt = 0; }
             }
             if (this._npcRunLeanPivot) {
@@ -31791,7 +31792,9 @@
         currentAreaOcclusionMeshCount: () => currentAreaOcclusionMeshes().length,
         enterZoneDebug: (mapId, col, row) => enterZone(mapId, col, row),
         enterBuildingDebug: (mapId, col, row) => enterBuilding(mapId, col, row),
-        enterTownDebug: (col, row) => enterTown(col, row),
+        // No tile given: the town centre (a bare call used to spawn the player at NaN, which left every
+        // player-skinned portrait with NaN bone matrices and skewed headless town measurements).
+        enterTownDebug: (col, row) => enterTown(Number.isFinite(col) ? col : Math.floor((_townZone?.cols || 60) / 2), Number.isFinite(row) ? row : Math.floor((_townZone?.rows || 50) / 2)),
         travelDebug: (target) => performTravel(target), // e.g. { target: 'farm', targetCol: 17, targetRow: 6 }
         setOutlines: (v) => { s_outlines = !!v; },
         playerNeckPivotInfo: () => {

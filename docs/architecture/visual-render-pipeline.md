@@ -326,6 +326,8 @@ WorldRenderPipeline.lastCapture().passes     // [{ pass, worldScene, sceneAutoUp
 WorldRenderPipeline.lastCapture().mainMatrixCensus // Draw-state graph after scopes/hooks, including hidden descendants.
 WorldRenderPipeline.lastCapture().scopeTimings // One-shot scope preparation elapsed ms.
 WorldRenderPipeline.snapshot()               // last frame: native renders, scopes, errors
+WorldRenderPipeline.frameDraws()             // whole-frame draws/triangles/render() calls, both backends (Pixel Probe drawsPerFrame)
+WorldRenderPipeline.frameDraws()             // whole-frame draws/triangles/render() calls, both backends (Pixel Probe drawsPerFrame)
 WorldRenderPipeline.setScopeEnabled('zone-prop-batches', false) // A/B one scope
 RenderHooks.getDebug()                       // hooks in order: calls/applies/skips/errors
 CharacterVisuals.audit('map_western_slope')  // characters by kind + which visual systems cover them
@@ -342,7 +344,7 @@ RenderABBenchmark.run()                      // ON-DEVICE (~45 s; also Settings 
                                              //   also: held/x-ray replays per frame (scissored vs fullscreen + reason) and the
                                              //   top draws per pass for one sampled frame (what actually fills each pass)
 ?renderContext=lean                          // reload flag: no canvas MSAA, no preserveDrawingBuffer (report shows the context attributes)
-HeldObjectRenderOrder.snapshot()             // replay scissor/fullscreen counts + reasons, culled/kept, colorOnlyDepthSkips
+HeldObjectRenderOrder.snapshot()             // replay scissor/fullscreen counts + reasons, culled/kept, colorOnlyDepthSkips; lastReplayDecision/fullscreenReasons describe replays that actually ran; lastReplayDecision/fullscreenReasons describe replays that actually ran
 HeldObjectRenderOrder.setColorOnlyDepthSkipEnabled(false) // A/B: draw no-op VFX (enchantment motes) in colourless replays again
 HeldObjectRenderOrder.setGearParticlesOnceEnabled(false) // A/B: particles on held gear (enchantment motes, weapon-layer fire) drawn in the base
                                              //   pass and every replay group again; on (default) they draw once, in the overlay of the

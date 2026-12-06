@@ -168,6 +168,11 @@
   let lastWaterClipOverflow = 0; // Number of owners when a crowded frame exceeds the conservative shader capacity.
   let scissoredReplayCount = 0; // Replays whose passes were clipped to the held/foot screen rectangle.
   let fullscreenReplayCount = 0; // Replays that fell back to full-framebuffer passes (see replayScissorRect).
+  // Reason for the last replay that actually ran, written only by replaySelectiveHeldOverlay. The
+  // all-off fast path and empty frames rewrite lastHeldFullscreenReason several times a frame, so a
+  // report would otherwise show their reason instead of what the held replay did.
+  let lastReplayDecision = 'none';
+  const fullscreenReasonCounts = Object.create(null); // reason -> fullscreen replays since load.
   let lastReplayScissorCoverage = 1; // Fraction of the framebuffer the last replay's passes touched.
   let lastScissorFailureReason = 'none'; // Reason the latest scissor attempt rejected an unsafe viewport or mesh.
   let lastHeldFullscreenReason = 'none'; // Held-pass fallback cause, captured before later bounds checks can overwrite it.
@@ -3708,7 +3713,9 @@
       } else {
         fullscreenReplayCount++;
         lastReplayScissorCoverage = 1;
+        fullscreenReasonCounts[lastHeldFullscreenReason] = (fullscreenReasonCounts[lastHeldFullscreenReason] || 0) + 1;
       }
+      lastReplayDecision = scissored ? 'scissored' : 'fullscreen:' + lastHeldFullscreenReason;
       renderer.autoClear = false;
       renderer.autoClearColor = false;
       renderer.autoClearDepth = false;
@@ -4255,6 +4262,8 @@
       missingStencilFootReplaySkips: missingStencilFootReplaySkipCount,
       scissoredReplays: scissoredReplayCount,
       fullscreenReplays: fullscreenReplayCount,
+      lastReplayDecision, // What the last held replay that actually ran did (not overwritten by the all-off fast path).
+      fullscreenReasons: { ...fullscreenReasonCounts },
       lastHeldFullscreenReason,
       baseReplayCandidates: lastBaseReplayCandidates,
       baseOffscreenFiltered: lastBaseOffscreenFiltered,
@@ -4296,7 +4305,7 @@
     const signature = JSON.stringify(state);
     if (signature !== lastDebugSignature) {
       lastDebugSignature = signature;
-      const message = `[held-depth] enabled=${state.enabled} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
+      const message = `[held-depth] enabled=${state.enabled} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} lastReplay=${state.lastReplayDecision} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
       if (typeof window.__farmLog === 'function') window.__farmLog(message, 'render');
       else console.debug(message);
     }

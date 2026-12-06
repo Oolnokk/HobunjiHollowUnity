@@ -273,10 +273,14 @@
           const syncedEntry = synced.passes[key] || (synced.passes[key] = { ms: 0, renders: 0 });
           return { start, syncedEntry };
         }
-        if (!breakdown) return { start: performance.now() };
+        // Counters before this render(): world-render-pipeline.js holds info.render for the whole
+        // frame (both backends), so this render's share is the difference, not the raw value.
+        const r0 = ctx?.renderer?.info?.render;
+        const draws0 = Number(r0?.drawCalls ?? r0?.calls) || 0, tris0 = Number(r0?.triangles) || 0;
+        if (!breakdown) return { start: performance.now(), draws0, tris0 };
         const key = passKey(passLabel(pipeline, ctx?.scene, ctx?.renderer));
         const entry = breakdown.passes[key] || (breakdown.passes[key] = { ms: 0, draws: 0, triangles: 0, renders: 0, gpu: [] });
-        return { start: performance.now(), entry, key, query: gpuTimer && !(ctx?.depth > 0) ? gpuTimer.begin() : null }; // Timer queries cannot nest: a render inside a render is CPU-timed only.
+        return { start: performance.now(), draws0, tris0, entry, key, query: gpuTimer && !(ctx?.depth > 0) ? gpuTimer.begin() : null }; // Timer queries cannot nest: a render inside a render is CPU-timed only.
       },
       afterRender: (ctx, state) => {
         if (state.syncedEntry) {
@@ -287,12 +291,17 @@
         }
         const ms = performance.now() - state.start;
         nativeMsThisFrame += ms;
-        if (current) current.triangles += Number(ctx.renderer?.info?.render?.triangles) || 0;
+        const r1 = ctx.renderer?.info?.render;
+        const draws1 = Number(r1?.drawCalls ?? r1?.calls) || 0, tris1 = Number(r1?.triangles) || 0;
+        // A counter below its start value was reset inside this render (autoReset): then the raw value is this render's.
+        const drawsHere = draws1 >= state.draws0 ? draws1 - state.draws0 : draws1;
+        const trisHere = tris1 >= state.tris0 ? tris1 - state.tris0 : tris1;
+        if (current) current.triangles += trisHere;
         if (!state.entry) return;
         if (state.query) gpuTimer.end(state.query, state.entry.gpu);
         state.entry.ms += ms;
-        state.entry.draws += Number(ctx.renderer?.info?.render?.calls) || 0;
-        state.entry.triangles += Number(ctx.renderer?.info?.render?.triangles) || 0;
+        state.entry.draws += drawsHere;
+        state.entry.triangles += trisHere;
         state.entry.renders++;
         if (contributorFrame) addDrawContributors(contributorFrame, state.key, ctx);
       },

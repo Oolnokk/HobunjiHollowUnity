@@ -223,6 +223,13 @@ calls those steps, so the GLSL patch is unchanged there.
   depth. Without the lock, WebGPU cleared depth and redrew the whole world for
   depth on every frame, then redrew the ground as well. The PNG-plane occluder
   uses the lock to keep unregistered layer-4 meshes depth-only.
+- `renderer.info.render` is not a per-frame count on either backend. WebGL
+  resets it at every `render()` call; WebGPU resets it only inside three's own
+  animation loop, which the game does not use, so there `render.calls` counts
+  `render()` calls since startup and `drawCalls` never resets.
+  `js/world-render-pipeline.js` holds the reset for each world frame and
+  publishes `frameDraws()`; read that (or diff the counters around one render,
+  as `js/render-ab-benchmark.js` does) instead of the raw values.
 - WebGL's raw scissor state and `getCurrentViewport`. `renderer.state.scissor(rect)`
   and `setScissorTest` take WebGL's bottom-left, drawing-buffer-pixel rectangle
   and set three's own scissor (top-left, logical pixels, or the render target's

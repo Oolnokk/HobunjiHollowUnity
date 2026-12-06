@@ -2,7 +2,7 @@
   'use strict';
   // render: classic scripts in their original parser execution order. Add modules here, not in index.html.
   const scriptUrls = [
-    "js/npc-view-frustum-cull.js?v=20261110frustumWire1",
+    "js/npc-view-frustum-cull.js?v=20261206h27533dd",
     "js/instanced-mesh-view-cull.js?v=20261125sceneRegistry1",
     "js/instanced-brick-lod.js?v=20261125sceneRegistry1", // Render scope: far default-brick meshes draw an octant-hull brick (world-render-pipeline.js).
     "js/grass-billboard-render-chunks.js?v=20261201coldmuckGround2",
@@ -16,7 +16,7 @@
     "js/character-held-tools.js?v=20261129jarBeltParity1", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261204h75b2805", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261205nodeParity2", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
-    "js/render-ab-benchmark.js?v=20261128depthInkAudit2", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
+    "js/render-ab-benchmark.js?v=20261206h2eaaf5f", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261123pr2110rebase1",
     "js/zone-prop-render-batches.js?v=20261205hd16c1ac",
