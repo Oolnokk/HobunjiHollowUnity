@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Runtime-drives docs/js/mount-system.js in an isolated vm context, taking a
-// summoned mount all the way from 'none' through 'mounted', then through a
-// full startClimbLeap/updateClimbLeap crossing, to verify the actual state
-// machine and position/elevation math end to end (not just source shape).
-
+// Runtime-drives the mount and ClimbSystem to prove that a former wall-leap
+// approach now launches the physical, camera-directed vault.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -163,70 +160,108 @@ assert.equal(context.window.Mounts.rideState, 'mounted', 'mount settles into ste
 const m = context.window.Mounts.rideEntity;
 assert(m, 'a rideEntity exists once mounted');
 
-// ── Face the incline wall and trigger the leap ────────────────────────
-m.x = 5 * TILE; m.y = 11.5 * TILE; // Start on ground row 11; row 10 is incline and row 9 is the first upper landing.
-player.x = m.x; player.y = m.y;
-const climb = {
-  type: 'wall', dir: { x: 0, y: -1 }, landCol: 5, landRow: 9,
-  startElevTier: 0, landElevTier: 1, wallTiles: 1,
+// Start next to the old cliff target; a level camera pointing along the foot
+// of the wall must launch east, not snap north to a scripted landing.
+m.x = player.x = 5 * TILE;
+m.y = player.y = 11.5 * TILE;
+let multiplier = 1;
+context.window.StableAnimalProgression = {
+  mountRidingModifiers: () => ({ vaultForwardSpeed: multiplier }),
 };
-
-assert.equal(context.window.CharacterActionLocks.isLocked('player', 'movement'), false, 'player movement is unlocked before the leap');
-const started = context.window.ClimbSystem.jumpAction();
-assert.equal(started, true, 'mounted Jump routes through ClimbSystem and starts the original wall leap');
-assert.equal(context.window.Mounts.rideState, 'climbLeap', 'ride state switches to the scripted leap');
-assert.equal(context.window.CharacterActionLocks.isLocked('player', 'movement'), true, 'player movement locks for the duration of the leap, same as any other scripted crossing');
-assert.equal(context.window.CharacterActionLocks.isLocked('player', 'actions'), true, 'actions lock too, so climb/dodge cannot be re-triggered mid-leap');
-
-// Reject a second leap while one is already in progress (mountRideState is no longer 'mounted').
-assert.equal(context.window.Mounts.startClimbLeap(climb), false, 'a leap cannot be re-triggered while one is already playing');
-
-let sawCrouch = false;
-let sawArc = false;
-let ticks = 0;
-const startX = m.x, startY = m.y;
-while (context.window.Mounts.rideState === 'climbLeap' && ticks < 500) {
-  context.window.Mounts.updateMountRide(1 / 60);
-  if (m.scaleY < 0.95) sawCrouch = true;
-  if ((m._banditLungeHopCurrent || 0) > 0.05) sawArc = true;
-  // The mount must never be left mid-air with the pre-leap tile's elevation
-  // once it has actually started moving away from the start tile.
-  ticks++;
+context.window.PlayerJump = {
+  groundSupportYAt: (_x, z, ceiling) => {
+    const floor = z < 11 ? 3 : 0;
+    return floor <= ceiling ? floor : null;
+  },
+  canOccupyAir: (_x, z, feet) => z >= 11 || feet >= 3,
+};
+assert.equal(typeof context.window.Mounts.startClimbLeap, 'undefined');
+assert.equal(context.window.ClimbSystem.getClimbTarget(), null);
+assert.equal(context.window.ClimbSystem.jumpAction(), true);
+assert.equal(context.window.Mounts.rideState, 'mounted');
+assert.equal(m._mountHop?.manual, true);
+const base = { ...context.window.Mounts.ridingDebug.lastVault };
+assert.equal(base.yawDeg, 0, 'camera bearing owns the launch');
+assert.equal(base.vaultForwardMultiplier, 1);
+assert.equal(context.window.CharacterActionLocks.isLocked('player', 'movement'), false);
+assert.equal(context.window.ClimbSystem.jumpAction(), true);
+assert.equal(context.window.Mounts.ridingDebug.manualJumps, 1, 'no repeated launch in flight');
+// Compare the exact same initial position/momentum without advancing a frame.
+m._mountHop = null;
+multiplier = 1.5;
+assert.equal(context.window.ClimbSystem.jumpAction(), true);
+const trained = context.window.Mounts.ridingDebug.lastVault;
+assert.equal(trained.vaultForwardMultiplier, 1.5);
+assert(Math.abs(trained.releaseForwardTilesS / base.releaseForwardTilesS - 1.5) < 1e-9);
+assert.equal(trained.releaseUpTilesS, base.releaseUpTilesS);
+assert.equal(trained.duration, base.duration);
+assert.equal(trained.gravityTilesS2, base.gravityTilesS2);
+assert.equal(trained.aimBonusUpTilesS, 0, 'level aim adds no vertical impulse');
+function releaseAtPitch(pitch, training) {
+  m._mountHop = null;
+  multiplier = training;
+  context.window.Combat = { deps: { getPlayerMeleeAimDirection: () => ({ x: Math.cos(pitch), y: Math.sin(pitch), z: 0 }) } };
+  assert.equal(context.window.ClimbSystem.jumpAction(), true);
+  return { ...context.window.Mounts.ridingDebug.lastVault };
 }
-assert(ticks < 500, 'the leap actually completes within a bounded number of frames instead of hanging');
-assert(sawCrouch, 'the windup stage visibly crouches the mount before it leaps, matching Pounce\'s own windup');
-assert(sawArc, 'the leap stage adds a rising arc on top of the straight elevation lerp');
+for (const pitch of [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+  const plain = releaseAtPitch(pitch, 1); // Identical starting position and running momentum.
+  const perk = releaseAtPitch(pitch, 1.5);
+  const deltaForward = perk.releaseForwardTilesS - plain.releaseForwardTilesS;
+  const deltaUp = perk.releaseUpTilesS - plain.releaseUpTilesS;
+  assert(Math.abs(deltaForward - perk.aimBonusForwardTilesS) < 1e-8, 'horizontal launch delta matches the projected camera impulse');
+  assert(Math.abs(deltaUp - perk.aimBonusUpTilesS) < 1e-8, 'vertical launch delta matches the signed camera impulse');
+  assert(Math.abs(deltaForward * Math.sin(pitch) - deltaUp * Math.cos(pitch)) < 1e-8, 'bonus vector is parallel to the full camera aim');
+  assert(pitch > 0 ? perk.peakArc > plain.peakArc : perk.peakArc < plain.peakArc, 'up/down pitch changes peak height in the intended direction');
+  assert(pitch > 0 ? perk.duration > plain.duration : perk.duration < plain.duration, 'gravity resolves the new airtime');
+  assert(perk.releaseUpTilesS > 0, 'downward aim still permits a finite grounded takeoff');
+  assert.equal(perk.gravityTilesS2, plain.gravityTilesS2);
+}
+delete context.window.Combat;
+multiplier = 1.5;
+// A straight northward launch into a wall taller than the natural arc
+// must shorten rather than use the obsolete scripted crossing.
+m._mountHop = null;
+deps.cameraFacingAngleRad = () => -Math.PI / 2;
+assert.equal(context.window.ClimbSystem.jumpAction(), true);
+const blocked = context.window.Mounts.ridingDebug.lastVault;
+assert(blocked.distanceTiles < 0.5, 'solid cliff limits the physical vault');
+assert.equal(blocked.endY, 0, 'no automatic leap to the upper plateau');
+assert(blocked.previewBlocked || blocked.distanceTiles < 0.5, 'obstruction limits the preview, not the launch impulse');
+assert.equal(m.y, 11.5 * TILE, 'planning never teleports the mount');
+assert.equal(despawned, null);
 
-assert.equal(context.window.Mounts.rideState, 'mounted', 'ride state returns to steady riding once the leap lands');
-assert.equal(m.scaleY, 1, 'the mount is back to its normal scale after landing');
-assert.equal(m._banditLungeHopCurrent, 0, 'the arc offset is cleared after landing');
-assert.equal(m._climbLeap, null, 'the leap state is cleared after landing');
-assert.equal(m.x, (climb.landCol + 0.5) * TILE, 'the mount lands exactly on the landing tile center X, the same tile a dismounted climb would land on');
-assert.equal(m.y, (climb.landRow + 0.5) * TILE, 'the mount lands exactly on the landing tile center Y');
-assert.equal(player.x, m.x, 'the rider tracks the mount\'s X throughout and after the leap');
-assert.equal(player.y, m.y, 'the rider tracks the mount\'s Y throughout and after the leap');
-assert.equal(context.window.CharacterActionLocks.isLocked('player', 'movement'), false, 'the movement lock is released once the leap completes');
-assert(objectSfxCalls.some(cfg => cfg?.url === 'climbstep.mp3'), 'landing plays the same climb-step cue a dismounted climb uses');
-assert(m.x !== startX || m.y !== startY, 'the mount actually traveled from the base of the wall to the top');
+// Check high-speed steep downward aim (whole-vector safety cap) and uphill
+// contact (no endpoint-driven mutation of velocity). Use the real launch owner.
+const near = (a, b, msg) => assert(Math.abs(a - b) < 1e-8, msg + ': ' + a + ' vs ' + b);
+context.window.PlayerJump = { groundSupportYAt: (_x, _z, ceiling) => 0 <= ceiling ? 0 : null, canOccupyAir: (_x, _z, feet) => feet >= -1e-7 };
+m._mountHop = null;
+deps.getKeyboardVector = () => ({ active: true, x: 1, y: 0 });
+deps.input.x = 1;
+for (let i = 0; i < 90; i++) context.window.Mounts.updateMountedMovement(1/60);
+m.x = player.x = 5*TILE; m.y = player.y = 11.5*TILE;
+const steepBase = releaseAtPitch(-Math.PI/3, 1);
+const steepTrained = releaseAtPitch(-Math.PI/3, 1.5);
+near(steepTrained.releaseForwardTilesS - steepBase.releaseForwardTilesS, steepTrained.aimBonusForwardTilesS, 'steep downward forward delta is exact');
+near(steepTrained.releaseUpTilesS - steepBase.releaseUpTilesS, steepTrained.aimBonusUpTilesS, 'steep downward vertical delta is exact');
+assert(steepTrained.releaseUpTilesS > 0, 'steep downward liftoff is positive');
+assert(steepTrained.peakArc >= 0.08 - 1e-8, 'minimum lift is physically represented by the actual impulse');
+assert(steepTrained.aimBonusLimited, 'fast, steep downward aim reaches the whole-vector safety limit');
+m._mountHop = null;
+context.window.PlayerJump = {
+  groundSupportYAt: (x, _z, ceiling) => { const floor = x >= 5.7 ? 0.45 : 0; return floor <= ceiling ? floor : null; },
+  canOccupyAir: (x, _z, feet) => feet >= (x >= 5.7 ? 0.45 : 0) - 1e-7,
+};
+const uphillBase = releaseAtPitch(Math.PI/6, 1);
+const uphillTrained = releaseAtPitch(Math.PI/6, 1.5);
+near(uphillTrained.releaseForwardTilesS - uphillBase.releaseForwardTilesS, uphillTrained.aimBonusForwardTilesS, 'uphill target does not rewrite forward launch');
+near(uphillTrained.releaseUpTilesS - uphillBase.releaseUpTilesS, uphillTrained.aimBonusUpTilesS, 'uphill target does not rewrite vertical launch');
+assert(uphillTrained.endY === 0.45 || uphillTrained.previewBlocked, 'preview reports actual reachable support or collision');
+for (let i = 0; i < 240 && m._mountHop; i++) {
+  context.window.Mounts.updateMountedMovement(1/60);
+  assert(context.window.PlayerJump.canOccupyAir(m.x/TILE,m.y/TILE,player.physicalFeetY), 'trained uphill flight never penetrates terrain');
+}
+assert.equal(m._mountHop, null, 'trained uphill flight terminates');
 
-// ── pinMountedRiderMesh must keep working (not just the movement/mesh path) while climbLeap is active ──
-m.x = 5 * TILE; m.y = 9.9 * TILE;
-const climbBack = { type: 'wall', dir: { x: 0, y: 1 }, landCol: 5, landRow: 11, startElevTier: 1, landElevTier: 0, wallTiles: 1 };
-context.window.Mounts.startClimbLeap(climbBack);
-context.window.Mounts.updateMountRide(1 / 60);
-assert.equal(context.window.Mounts.rideState, 'climbLeap', 'a second, downward leap starts cleanly after the first one finished');
-const riderMesh = { position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } };
-const pinned = context.window.Mounts.pinMountedRiderMesh(riderMesh, 0.2);
-assert.equal(pinned, true, 'the rider mesh still pins to the mount carrier mid-leap, not just in steady mounted state');
-assert.equal(riderMesh.position.x, m.avatarRef.group.position.x, 'the pinned rider tracks the mount carrier X mid-leap');
-assert.equal(riderMesh.position.z, m.avatarRef.group.position.z, 'the pinned rider tracks the mount carrier Z mid-leap');
 
-// Let the downward leap finish and confirm it lands on the lower tile.
-ticks = 0;
-while (context.window.Mounts.rideState === 'climbLeap' && ticks < 500) { context.window.Mounts.updateMountRide(1 / 60); ticks++; }
-assert.equal(m.x, (climbBack.landCol + 0.5) * TILE, 'the downward leap also lands exactly on its landing tile center X');
-assert.equal(m.y, (climbBack.landRow + 0.5) * TILE, 'the downward leap also lands exactly on its landing tile center Y');
-
-assert.equal(despawned, null, 'nothing about the leap itself despawns the mount');
-
-console.log('mounted climb leap checks passed');
+console.log('mounted physical cliff vault and training checks passed');

@@ -398,7 +398,7 @@
   'use strict';
   if (window.LivestockNursery) return;
   const nurserySrc = 'js/livestock-nursery.js?v=20261204runTiming1';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261206traderFullAudit5';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261206vaultAudit5';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);
