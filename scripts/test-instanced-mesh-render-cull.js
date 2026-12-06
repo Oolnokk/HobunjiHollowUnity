@@ -348,7 +348,7 @@ for (const [object, why] of [[halfDepth, 'one depth-writing material'], [hookMes
   assert(!autoCulled.has(object), `${why} keeps the object in the replay`);
 }
 assert.equal(replay.stats().lastReplayInertCount, 4, 'auto-inert leaves are counted with the tagged ones');
-assert.match(heldSource, /if \(replayFrustumIntersects\(object\)\) continue;/, 'cullReplayGroup shares the instance-aware test');
+assert.match(heldSource, /const inside = replayFrustumIntersects\(object\);\n\s*if \(inside && !\(depthCull/, 'cullReplayGroup shares the instance-aware test');
 
 // ── Wiring ──────────────────────────────────────────────────────────────────
 { // Render scopes are owned by js/world-render-pipeline.js: execute a frame, including a failing one.

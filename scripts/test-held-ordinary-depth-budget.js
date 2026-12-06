@@ -62,7 +62,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     airborneDepthRebuilds: 0, backgroundDepthMeshesExcluded: 0,
     objectProto: { onBeforeRender: undefined }, internalReplay: false,
     lastBaseStencilBits: tint ? 8 : 0, replayScissorEnabled: staleStencil || emptyScissor, replayCullEnabled: false,
-    replayScissorRect: () => true, scissorRect: { z: emptyScissor ? 0 : 2, w: 1 }, scissorTargetWidth: 3, scissorTargetHeight: 1,
+    replayScissorRect: () => true, replayDepthCullEnabled: false, /* Depth cull: scripts/test-held-replay-depth-cull.js. */ scissorRect: { z: emptyScissor ? 0 : 2, w: 1 }, scissorTargetWidth: 3, scissorTargetHeight: 1,
     scissoredReplayCount: 0, applyElevationScissor: () => false,
     restoreRendererScissor() { scissorTest = false; },
     classifyReplayOwners: (_scene, meshes) => ({ ordinary: [...meshes], scopes: [], hasUnknownOwner: false, tintScopeByMesh: new Map() }), // Every held part is an ordinary-depth part: nothing is exempted from the floor.
