@@ -122,18 +122,20 @@ function testCarryableTabBoot() {
 function testCarryableAutomaticAvatarPreview() {
   const author=read('docs/tools/furniture-avatar-author/carryable-objects.js'); // Automatic preview must be visible even while cosmetics render asynchronously.
   assert.match(author,/if\(previewActive\(\)\)startPreview\(\)/,'opening an active Carryable tab automatically requests its preview');
-  assert.match(author,/if\(mode==='carry'\)select\('anchor'\);[\s\S]{0,140}setHoldingVisibility\(\)/,'changing to Carryable mode activates avatar visibility');
+  assert.match(author,/if\(mode==='carry'\)select\(furniturePreviewPose\|\|\(state\.carryable\.npcOnly\?'back':'anchor'\)\);[^\n]*\n\s*setHoldingVisibility\(\)/,'changing to Carryable mode activates avatar visibility');
+  assert.match(author,/speciesSelect\.onchange=.*replaceCarrierPreview\(\)/,'species changes rebuild the actual preview');
+  assert.match(author,/if\(ticket!==previewTicket\)return;/,'stale portrait requests cannot overwrite the selected species');
   const fallback=author.indexOf("installPreviewPortrait({front:placeholderAvatarCanvas('runtimePortrait'),back:null,profile:null},true)");
-  const asyncLoad=author.indexOf("const portrait=await renderSeatPortrait('mao-ao','male')");
+  const asyncLoad=author.indexOf("const portrait=await renderSeatPortrait(species,gender)");
   assert(fallback>=0&&asyncLoad>fallback,'avatar placeholder is constructed synchronously before waiting on actual portrait assets');
   assert.match(author,/previewActor\.add\(model\);previewPortraitModel=model/,'the automatic fallback is attached as a visible model');
   assert.match(author,/previewActor\.remove\(previewPortraitModel\)/,'the real portrait replaces rather than duplicates the placeholder');
-  assert.match(author,/if\(previewActor\)\{[\s\S]{0,110}reference avatar shown \(portrait assets unavailable\)/,'a failed portrait load keeps the fallback visible');
-  assert.match(author,/if\(previewActive\(\)\)frameHoldingPreview\(\)/,'opening the tab frames the automatically shown avatar');
+  assert.match(author,/if\(previewActor\)\{[\s\S]{0,110}reference shown \(portrait assets unavailable\)/,'a failed portrait load keeps the fallback visible');
+  assert.match(author,/if\(activeEditorMode==='carry'&&previewActive\(\)\)frameHoldingPreview\(\)/,'opening the tab frames the automatically shown avatar');
   assert.match(author,/source:previewSource/,'mobile diagnostics distinguish placeholder and actual portrait');
   assert.match(author,/const originalBuildAvatarFromCanvas=buildAvatarFromCanvas/,
     'Carryable preview must remain selected even when the Avatar tab builds its portrait later');
-  assert.match(author,/if\(avatarGroup\)avatarGroup\.visible=!\(previewActive\(\)\&\&!!previewActor\)/,
+  assert.match(author,/if\(avatarGroup\)avatarGroup\.visible=!!state\.avatar\.visible&&!\(previewActive\(\)&&!!previewActor\)/,
     'late main-avatar rebuild must not overlay a second avatar over the carry preview');
 }
 

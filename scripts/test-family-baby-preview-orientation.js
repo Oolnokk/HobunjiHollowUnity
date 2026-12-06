@@ -8,6 +8,9 @@ const html=fs.readFileSync('docs/tools/furniture-avatar-author/index.html','utf8
 const start=source.indexOf('  function babyPoseIsBack() {'),end=source.indexOf('  function frameHoldingPreview(){',start);
 assert(start>=0&&end>start,'the runtime baby preview solver is separately testable');
 const portion=source.slice(start,end);
+const policyStart=source.indexOf('  const previewActive='),policyEnd=source.indexOf('  // The Attack Editor',policyStart);
+assert(policyStart>=0&&policyEnd>policyStart,'extract the actual retained-preview visibility helpers');
+const previewPolicy=source.slice(policyStart,policyEnd);
 assert.match(source,/id="carryBabyRotate">Rotate Baby<\/button>/,'baby orientation is a mobile button');
 assert.match(source,/babyPoseFrame\.add\(babyReference\)/,'baby portrait is parented to gameplay-space pose');
 assert.match(source,/babyPoseFrame\.add\(guideRoot\)/,'grip markers share the exact baby-local frame');
@@ -112,14 +115,20 @@ const make=new Function('THREE','ctx',`
   const handLocalEuler=new THREE.Euler(),handLocalQuat=new THREE.Quaternion();
   const handTurn={left:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,Math.PI/2,0)),
     right:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,-Math.PI/2,0))};
-  const heldPreview={visible:false},status=s=>logged.push(s),previewActive=()=>flags.previewEnabled&&flags.activeEditorMode==='carry';
+  const heldPreview={visible:false},status=s=>logged.push(s),humanize=s=>s;
+  let previewEnabled=flags.previewEnabled,activeEditorMode=flags.activeEditorMode,keepCarrierVisible=false;
+  let previewSpecies='mao-ao',previewGender='male',furniturePreviewPose=null; // Mutable editor preview settings for the real policy helpers.
+  const elbowGuideRoot={visible:true}; // Guide visibility is observable independently of carrier visibility.
   const posteriorMarker={position:new THREE.Vector3()},attachmentMarker={position:new THREE.Vector3()};
   const attachmentLine={geometry:{setFromPoints:()=>{}}};
   let modelH=.9,babyPoseView='anchor';
   let editingBaby=true,transformDragging=false;
   const updateBabyElbowGuides=()=>{}; // This test isolates the held/world pose; bone view is checked separately.
+  ${previewPolicy}
   ${portion}
   return {syncHoldingPreview,babyOrientation,authorBabyRotation,authorBabyTranslation,babyPoseIsBack,heldPreview,
+    previewActive,posteriorMarker,attachmentMarker,attachmentLine,elbowGuideRoot,
+    setMode(mode){activeEditorMode=mode;},setKeep(value){keepCarrierVisible=value;},setEnabled(value){previewEnabled=value;},setFurniturePose(value){furniturePreviewPose=value;},
     setEdit(value){editingBaby=value;},setView(value){babyPoseView=value;},setDragging(value){transformDragging=value;}};
 `)(T,{state,previewActor,babyPoseFrame,babyRotateProxy,previewPosterior,previewHands,root,window,flags,logged});
 
@@ -203,4 +212,16 @@ make.syncHoldingPreview();
 closeVec(babyPoseFrame.position,new Vector3(),'non-baby editing restores identity guide frame');
 closeVec(previewActor.position,beforePosition,'furniture editing retains original adult around stationary furniture');
 assert(near(previewActor.scale.x,held.size),'furniture held preview retains scale');
-console.log('PASS inverse gameplay baby rotation, stationary adult, mount pivot, hands, back pose and furniture mode');
+// Retained reference: leaving Carryable preserves the authored pose, not its gizmos.
+make.setFurniturePose('back');make.syncHoldingPreview();
+const retainedPosition=previewActor.position.toArray(),retainedRotation=previewActor.quaternion.toArray();
+make.setMode('parts');make.setKeep(true);make.syncHoldingPreview();
+assert.equal(make.heldPreview.visible,true,'retained carrier stays visible outside Carryable');
+assert.deepEqual(previewActor.position.toArray(),retainedPosition,'retained reference keeps back mount position');
+assert.deepEqual(previewActor.quaternion.toArray(),retainedRotation,'retained reference keeps back mount rotation');
+for(const guide of [make.posteriorMarker,make.attachmentMarker,make.attachmentLine,make.elbowGuideRoot])assert.equal(guide.visible,false,'retained reference hides carry guides');
+make.setKeep(false);make.syncHoldingPreview();assert.equal(make.heldPreview.visible,false,'retention is opt-in');
+make.setMode('carry');make.syncHoldingPreview();assert.equal(make.heldPreview.visible,true,'returning to Carryable automatically shows the reference');
+make.setEnabled(false);make.syncHoldingPreview();assert.equal(make.heldPreview.visible,false,'Carryable visibility toggle still works');
+make.setMode('parts');make.setKeep(true);make.setEdit(true);assert.equal(make.previewActive(),false,'isolated baby preview cannot leak into other modes');
+console.log('PASS inverse gameplay baby rotation, stationary adult, mount pivot, hands, back pose, furniture mode and retained carrier visibility');
