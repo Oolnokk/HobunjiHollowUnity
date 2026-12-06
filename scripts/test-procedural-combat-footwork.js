@@ -335,4 +335,49 @@ assert.equal(lurch.legs.getStandingPoseDebug().motionMode, 'suppressed', 'death/
 lunge.legs.update(NaN, Infinity, false);
 assert.strictEqual(lunge.legs.getStandingPoseDebug().motionMode, 'idle');
 assert.strictEqual(lunge.legs.getStandingPoseDebug().gait.strideLength, 0);
+// Kick footwork uses the same live rig and external combat clock, without a new animation timer.
+for (const height of [0.5, 1, 2]) {
+  for (const side of ['left', 'right']) {
+    const actor = rig(height), support = side === 'left' ? 'right' : 'left'; // Both anatomical sides and multiple species proportions.
+    const before = tick(actor.legs, 2, { combat: true }, 80);
+    const sample = (progress, extra = {}) => tick(actor.legs, 2, { combat: true, kick: { side, progress, ...extra } }, 1);
+    const entry = sample(0);
+    assert.equal(entry.motionMode, 'kick');
+    near(entry[side].targetY, before[side].targetY);
+    near(entry[side].targetZ, before[side].targetZ);
+    const chamber = sample(.30);
+    const strike = sample(.48);
+    assert(strike[side].targetZ > chamber[side].targetZ);
+    assert(strike[side].targetY > chamber[side].targetY);
+    near(strike[support].targetY, strike[support].contactY);
+    near(strike.gait.cadenceHz, 0);
+    near(actor.legs.getRunLean(), 0);
+    const hold = sample(.62);
+    near(hold[side].targetZ, strike[side].targetZ);
+    const recovery = sample(.95);
+    assert(recovery[side].targetZ < strike[side].targetZ);
+    const resumed = sample(1);
+    assert.equal(resumed.motionMode, 'run');
+    assert.equal(resumed.kick.active, false);
+    assert.equal(resumed.kick.side, null);
+    assert(resumed.gait.cadenceHz > 0);
+    sample(.3);
+    const custom = sample(.7, { wf: .5, sf: .7, hf: .8, height: .6, reach: .7 });
+    near(custom[side].targetZ, custom.gait.legLength * .7);
+    actor.legs.update(1 / 60, 0, false);
+    const idle = actor.legs.getStandingPoseDebug();
+    assert.equal(idle.motionMode, 'idle');
+    near(idle[side].targetY, idle[side].contactY);
+    near(idle[side].targetZ, 0);
+    sample(.48);
+    actor.legs.update(1 / 60, 2, true, undefined, { kick: { side, progress: .48 } });
+    assert.equal(actor.legs.getStandingPoseDebug().motionMode, 'suppressed');
+    assert.equal(actor.legs.getStandingPoseDebug().kick.side, null);
+    sample(.48);
+    assert.equal(tick(actor.legs, 2, { airborne: true, kick: { side, progress: .48 } }, 1).motionMode, 'airborne');
+    assert.equal(tick(actor.legs, 2, { kick: { side: 'invalid', progress: .48 } }, 1).motionMode, 'walk');
+    assert.equal(tick(actor.legs, 2, { kick: { side, progress: NaN } }, 1).motionMode, 'walk');
+    actor.legs.dispose();
+  }
+}
 console.log('procedural combat footwork: passed');
