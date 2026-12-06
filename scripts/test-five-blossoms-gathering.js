@@ -48,7 +48,9 @@ W.FurnitureTableSystem={
   setSeatTarget(){},isSeatTaken:()=>false,
 };
 W.NpcScheduling={
-  registerTargetOverride(_owner,fn){this.override=fn},
+  overrides:new Map(), // Match the real scheduler's independent, prioritized providers.
+  registerTargetOverride(owner,fn,priority=0){this.overrides.set(owner,{fn,priority});},
+  override(rec){for(const {fn} of [...this.overrides.values()].sort((a,b)=>b.priority-a.priority)){const target=fn(rec);if(target)return target;}return null;},
   resolveNpcStationTarget(id){const s=layout.npcStations.find(x=>x.id===id);return s?{...s,area:'town',c:s.col,r:s.row,stationId:s.id}:null;},
   listInstrumentPerformers:()=>[{area:'town'}],
 };
