@@ -23,8 +23,10 @@ assert.equal(Q.forRenderer({ capabilities: { isWebGL2: false }, getContext: () =
 
 // WebGPU backend with the bundle's listener patch.
 const listeners = new Set();
+const deviceListeners = new Set();
 const renders = [];
 const renderer = {
+  hobunjiDeviceListeners: deviceListeners,
   isWebGPURenderer: true, autoClear: true, shadowMap: { autoUpdate: true },
   backend: { hobunjiReportsOcclusion: true, resolveOccludedAsync: async () => {} },
   hobunjiOcclusionListeners: listeners,
@@ -75,6 +77,18 @@ assert.equal(q.result(he), null);
 now += 2;
 assert.equal(q.result(he), true);
 assert.equal(q.snapshot().timeouts, 1);
+
+// A device loss answers everything in flight as visible at once.
+now = 5000;
+const hf = q.create(); q.track(a, hf); q.submitted();
+const hg2 = q.create(); q.track(b, hg2); // Tracked, not yet submitted.
+for (const l of deviceListeners) l({ type: 'lost' });
+assert.equal(q.result(hf), true, 'in-flight query fails open on device loss');
+assert.equal(q.result(hg2), true, 'unsubmitted query fails open on device loss');
+assert.equal(q.snapshot().queued, 0);
+assert.equal(q.snapshot().deviceLosses, 1);
+emit([a], [false]); // A late answer from the old device finds no batch.
+assert.equal(q.result(hf), true);
 
 // WebGL2 adapter: begin/end around the draw, non-blocking polling.
 const calls = [];

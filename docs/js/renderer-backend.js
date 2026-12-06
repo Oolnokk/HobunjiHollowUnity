@@ -172,5 +172,30 @@
     };
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext };
+  // Dev/test: lose the renderer's GPU device the way a driver reset does, to
+  // exercise the rebuild in scripts/three-vendor/entry-webgpu.js. WebGPU: the
+  // device is destroyed and the loss reported (three ignores the 'destroyed'
+  // reason a plain destroy() gives). WebGL (either renderer): the context is
+  // lost and restored restoreAfterMs later.
+  function simulateDeviceLoss(renderer, { restoreAfterMs = 500 } = {}) {
+    const device = isWebGPU(renderer) ? renderer.backend?.device : null;
+    if (device) {
+      device.destroy();
+      renderer.onDeviceLost({ api: 'WebGPU', message: 'simulated device loss', reason: 'unknown' });
+      return true;
+    }
+    const gl = isWebGPU(renderer) ? renderer.backend?.gl : renderer?.getContext?.();
+    const ext = gl?.getExtension?.('WEBGL_lose_context');
+    if (!ext) return false;
+    ext.loseContext();
+    setTimeout(() => ext.restoreContext(), restoreAfterMs);
+    return true;
+  }
+
+  // { status: 'ok' | 'recovering' | 'failed' | 'disposed', losses, recoveries, ... } on WebGPURenderer; null otherwise.
+  function deviceState(renderer) {
+    return renderer?.hobunjiDeviceState ? { ...renderer.hobunjiDeviceState } : null;
+  }
+
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState };
 })();

@@ -132,21 +132,52 @@
     }
   }
 
-  let _deviceLost = false; // WebGPURenderer: set by onDeviceLost, never cleared (no restore).
+  let _deviceLost = false; // WebGPURenderer: true from a device loss until it is rebuilt.
+  let _deviceFailed = false; // WebGPURenderer gave up rebuilding (status 'failed').
+  function _queueSurfaceRepair() {
+    if (_contextRepairQueued) return;
+    _contextRepairQueued = true;
+    const run = () => {
+      _contextRepairQueued = false;
+      ensurePresentationSurface({
+        forceRenderer: true,
+        refreshScene: true,
+        dispatchResize: true,
+        reason: 'context-restored',
+      });
+    };
+    setTimeout(run, 0); // One-shot post-restore defer; no animation-frame ownership is needed for this recovery task.
+  }
+
   function _bindRendererContextRecovery(renderer = window.__hobunjiGameRenderer) {
     const canvas = renderer?.domElement;
     if (!canvas?.addEventListener || canvas === _boundRendererCanvas) return;
     _boundRendererCanvas = canvas;
-    if (renderer.isWebGPURenderer && typeof renderer.onDeviceLost === 'function') {
-      // WebGPU has no "restored" event: a lost device stays lost until a new
-      // renderer is built. Count it for the diagnostics; three logs the reason.
-      const previousOnDeviceLost = renderer.onDeviceLost;
-      renderer.onDeviceLost = function hobunjiDeviceLost(info) {
-        _contextLossCount++;
-        _deviceLost = true;
-        _lastContextEvent = `device-lost@${Math.round(performance.now())}ms${info?.reason ? ` (${info.reason})` : ''}`;
-        return previousOnDeviceLost.call(this, info);
-      };
+    if (renderer.isWebGPURenderer && renderer.hobunjiDeviceListeners) {
+      // WebGPURenderer rebuilds itself after a device loss (WebGPU) or once
+      // the browser restores its WebGL2 context (fallback backend); see
+      // scripts/three-vendor/entry-webgpu.js. Its events replace the canvas
+      // events here, so a fallback-backend loss is not counted twice.
+      renderer.hobunjiDeviceListeners.add(event => {
+        const at = Math.round(performance.now());
+        if (event.type === 'lost') {
+          _contextLossCount++;
+          _deviceLost = true;
+          _lastContextEvent = `device-lost@${at}ms${event.info?.reason ? ` (${event.info.reason})` : ''}`;
+        } else if (event.type === 'restored') {
+          _contextRestoreCount++;
+          _deviceLost = false;
+          _lastContextEvent = `device-restored@${at}ms (attempt ${event.attempt})`;
+          _queueSurfaceRepair();
+        } else if (event.type === 'failed') {
+          _deviceFailed = true;
+          _lastContextEvent = `device-restore-failed@${at}ms`;
+          const message = 'Graphics device lost and could not be restored. Reload the page to keep playing.';
+          window.__farmLog?.(message, 'error');
+          try { window.ToastNotifications?.showToast?.(message, false); } catch (_) {}
+        }
+      });
+      return;
     }
     canvas.addEventListener('webglcontextlost', event => {
       _contextLossCount++;
@@ -158,18 +189,7 @@
     canvas.addEventListener('webglcontextrestored', () => {
       _contextRestoreCount++;
       _lastContextEvent = `restored@${Math.round(performance.now())}ms`;
-      if (_contextRepairQueued) return;
-      _contextRepairQueued = true;
-      const run = () => {
-        _contextRepairQueued = false;
-        ensurePresentationSurface({
-          forceRenderer: true,
-          refreshScene: true,
-          dispatchResize: true,
-          reason: 'context-restored',
-        });
-      };
-      setTimeout(run, 0); // One-shot post-restore defer; no animation-frame ownership is needed for this recovery task.
+      _queueSurfaceRepair();
     });
   }
 
@@ -328,6 +348,8 @@
       sourceTextureRebuilds: _sourceTextureRebuilds,
       sourceTextureFailures: _sourceTextureFailures,
       contextLost,
+      deviceStatus: renderer?.hobunjiDeviceState?.status || null,
+      deviceRestoreFailed: _deviceFailed,
       repairs: _presentationRepairCount,
       css: rect ? `${rect.width}x${rect.height}` : 'unknown',
       framebuffer,

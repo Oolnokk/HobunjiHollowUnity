@@ -11,7 +11,7 @@ in three stages. Every stage ships on its own.
 | Stage | What | Status |
 |---|---|---|
 | 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
-| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **done**: every game material and patch has a TSL version (a full tour draws no skipped material); stencil, colour mask, occlusion queries, pixel readback and the in-game previews work on WebGPU. Left: recovery from a lost WebGPU device (below) |
+| 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **done**: every game material and patch has a TSL version (a full tour draws no skipped material); stencil, colour mask, occlusion queries, pixel readback, the in-game previews and device-loss recovery work on WebGPU. Left: GPU pass timing in two debug tools (below) |
 | 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists; making it the default is not started. Check it on real GPUs (desktop and phone) first: headless testing here runs SwiftShader |
 
 ## Stage 1 — how three.js is loaded now
@@ -289,6 +289,27 @@ Ported off direct GL:
   WebGPU it reports when the queue finished the frame's work.
 - GPU info lines come from `HobunjiRenderer.describeContext` (adapter info on
   WebGPU).
+- Device loss: a WebGL context comes back by itself, but a WebGPU device never
+  does, and three's default handler stops drawing for good. The bundle's
+  `WebGPURenderer` rebuilds itself in place (`_onDeviceLost`,
+  `hobunjiRecoverDevice` in `scripts/three-vendor/entry-webgpu.js`). It makes a
+  new backend on the same canvas and runs three's `init()` again, which makes
+  fresh managers. Every geometry, texture, pipeline and render target then
+  re-uploads on its next draw from the CPU-side data three keeps. Nothing in
+  the game frees that data, and every render target is redrawn each frame, so
+  nothing needs restoring by hand. The renderer object stays the same, so
+  everything holding it keeps working. Frames are skipped during the rebuild.
+  It retries after 0.25, 1, 3, 8 and 15 s, then reports `failed`. On the WebGL2
+  fallback backend it waits for the browser's `webglcontextrestored` first.
+  The old backend is dropped, not disposed: `WebGLBackend.dispose()` would
+  lose the restored context again. Listeners in
+  `renderer.hobunjiDeviceListeners` get `lost` / `restored` / `failed`.
+  `js/weather-fx.js` uses them for its diagnostics and runs its existing
+  context-restored surface repair after `restored`. On `failed` it shows a
+  toast asking for a reload. `js/occlusion-queries.js` answers queries in
+  flight as visible on `lost`. Preview renderers recover the same way.
+  `HobunjiRenderer.simulateDeviceLoss(renderer)` and `deviceState(renderer)`
+  are there to test it.
 
 Direct GL that still has no WebGPU path (each degrades to "feature off",
 not to a wrong frame):
@@ -297,10 +318,6 @@ not to a wrong frame):
   use `EXT_disjoint_timer_query_webgl2`, and the benchmark's synced fallback
   uses `readPixels`. On WebGPU both report CPU time only. WebGPURenderer's
   `trackTimestamp` option is the replacement.
-- Device loss: `js/weather-fx.js` counts a lost WebGPU device
-  (`renderer.onDeviceLost`) in its diagnostics. Unlike a WebGL context, a
-  WebGPU device is never restored, so recovering means building a new renderer
-  and re-uploading every resource. Nothing does that yet.
 
 One three.js per page: the hidden V27 foliage-generator iframe
 (`js/foliage-furniture-renderer.js`) used to import three r160 and its addons
