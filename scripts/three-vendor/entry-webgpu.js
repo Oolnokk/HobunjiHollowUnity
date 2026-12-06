@@ -27,6 +27,38 @@ const { PMREMGenerator: WebGPUPMREMGenerator, WebGPURenderer: BaseWebGPURenderer
   };
 }
 
+function patchOcclusionReports(backend, listeners) {
+  if (!backend?.hobunjiReportsOcclusion && backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
+    backend.hobunjiReportsOcclusion = true;
+    backend.resolveOccludedAsync = async function hobunjiResolveOccludedAsync(renderContext) {
+      const occlusionData = this.getOcclusionData(renderContext);
+      const { currentOcclusionQueryBuffer: buffer, currentOcclusionQueryObjects: objects } = occlusionData;
+      if (!buffer || !objects) return;
+      occlusionData.currentOcclusionQueryObjects = null;
+      occlusionData.currentOcclusionQueryBuffer = null;
+      const occluded = new WeakSet();
+      const samplesPassed = new Array(objects.length);
+      try {
+        await buffer.mapAsync(GPUMapMode.READ);
+        const results = new BigUint64Array(buffer.getMappedRange());
+        for (let i = 0; i < objects.length; i++) {
+          if (objects[i] === undefined) continue;
+          samplesPassed[i] = results[i] !== BigInt(0);
+          if (!samplesPassed[i]) occluded.add(objects[i]);
+        }
+      } catch (error) {
+        return; // Device lost or buffer destroyed: no result, so callers stay visible.
+      } finally {
+        try { buffer.destroy(); } catch (_) {}
+      }
+      occlusionData.occluded = occluded;
+      for (const listener of listeners) {
+        try { listener(objects, samplesPassed); } catch (error) { console.warn('[HobunjiRenderer] occlusion listener failed', error); }
+      }
+    };
+  }
+}
+
 class WebGPURenderer extends BaseWebGPURenderer {
   constructor(parameters) {
     super(parameters);
@@ -134,37 +166,12 @@ class WebGPURenderer extends BaseWebGPURenderer {
     // the WebGPU backend; the adapter checks the live backend's
     // hobunjiReportsOcclusion flag (a function name would not survive minifying).
     this.hobunjiOcclusionListeners = new Set();
-    const backend = this.backend;
-    if (backend?.isWebGPUBackend && typeof backend.resolveOccludedAsync === 'function' && typeof backend.getOcclusionData === 'function') {
-      const listeners = this.hobunjiOcclusionListeners;
-      backend.hobunjiReportsOcclusion = true;
-      backend.resolveOccludedAsync = async function hobunjiResolveOccludedAsync(renderContext) {
-        const occlusionData = this.getOcclusionData(renderContext);
-        const { currentOcclusionQueryBuffer: buffer, currentOcclusionQueryObjects: objects } = occlusionData;
-        if (!buffer || !objects) return;
-        occlusionData.currentOcclusionQueryObjects = null;
-        occlusionData.currentOcclusionQueryBuffer = null;
-        const occluded = new WeakSet();
-        const samplesPassed = new Array(objects.length);
-        try {
-          await buffer.mapAsync(GPUMapMode.READ);
-          const results = new BigUint64Array(buffer.getMappedRange());
-          for (let i = 0; i < objects.length; i++) {
-            if (objects[i] === undefined) continue;
-            samplesPassed[i] = results[i] !== BigInt(0);
-            if (!samplesPassed[i]) occluded.add(objects[i]);
-          }
-        } catch (error) {
-          return; // Device lost or buffer destroyed: no result, so callers stay visible.
-        } finally {
-          try { buffer.destroy(); } catch (_) {}
-        }
-        occlusionData.occluded = occluded;
-        for (const listener of listeners) {
-          try { listener(objects, samplesPassed); } catch (error) { console.warn('[HobunjiRenderer] occlusion listener failed', error); }
-        }
-      };
-    }
+    patchOcclusionReports(this.backend, this.hobunjiOcclusionListeners);
+    // Device loss: see _onDeviceLost / hobunjiRecoverDevice below.
+    this.hobunjiDeviceListeners = new Set();
+    this.hobunjiDeviceState = { status: 'ok', losses: 0, recoveries: 0, failures: 0, lastLoss: null, lastError: null };
+    this.hobunjiDisposed = false;
+    this.hobunjiRecovery = null;
     const defaultOnBeforeRender = webgpu.Object3D.prototype.onBeforeRender;
     // The draw in progress, for drawObjectNow(): a hook running inside that
     // draw (onBeforeRender / onAfterRender) can add a draw to the same pass,
@@ -218,6 +225,109 @@ class WebGPURenderer extends BaseWebGPURenderer {
     });
   }
 
+  // Device loss. three's default only logs and stops drawing for good; a WebGL
+  // context comes back on its own but a WebGPU device never does. So the
+  // renderer rebuilds itself in place: a new backend on the same canvas, then
+  // three's init() again, which makes fresh managers. Every geometry, texture,
+  // pipeline and render target re-uploads on its next draw from the CPU-side
+  // data three keeps, and code holding this renderer keeps working. Frames are
+  // skipped while it runs (render() below). Listeners in
+  // hobunjiDeviceListeners get { type: 'lost' | 'restored' | 'failed' }.
+  _onDeviceLost(info) {
+    super._onDeviceLost(info);
+    const state = this.hobunjiDeviceState;
+    if (!state) return; // Lost before the constructor finished.
+    state.losses++;
+    state.lastLoss = { api: info?.api || null, reason: info?.reason || null, message: String(info?.message || ''), at: Date.now() };
+    this.hobunjiNotifyDevice({ type: 'lost', info: state.lastLoss });
+    if (!this.hobunjiDisposed) this.hobunjiRecoverDevice();
+  }
+
+  hobunjiNotifyDevice(event) {
+    for (const listener of this.hobunjiDeviceListeners || []) {
+      try { listener({ renderer: this, ...event }); } catch (error) { console.warn('[HobunjiRenderer] device listener failed', error); }
+    }
+  }
+
+  hobunjiRecoverDevice() {
+    if (this.hobunjiRecovery) return this.hobunjiRecovery;
+    const state = this.hobunjiDeviceState;
+    state.status = 'recovering';
+    this.hobunjiRecovery = (async () => {
+      const delays = WebGPURenderer.DEVICE_RETRY_DELAYS_MS;
+      for (let attempt = 0; attempt < delays.length && !this.hobunjiDisposed; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+        if (this.hobunjiDisposed) break;
+        try {
+          await this.hobunjiRebuildBackend();
+          state.status = 'ok';
+          state.recoveries++;
+          state.lastError = null;
+          console.info(`[HobunjiRenderer] device restored (${this.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend, attempt ${attempt + 1})`);
+          this.hobunjiNotifyDevice({ type: 'restored', attempt: attempt + 1 });
+          return true;
+        } catch (error) {
+          state.lastError = String(error?.message || error);
+          console.warn(`[HobunjiRenderer] device restore attempt ${attempt + 1} failed: ${state.lastError}`);
+        }
+      }
+      state.status = this.hobunjiDisposed ? 'disposed' : 'failed';
+      if (!this.hobunjiDisposed) {
+        state.failures++;
+        console.error('[HobunjiRenderer] could not restore the graphics device; reload the page to draw again');
+        this.hobunjiNotifyDevice({ type: 'failed', error: state.lastError });
+      }
+      return false;
+    })().finally(() => { this.hobunjiRecovery = null; });
+    return this.hobunjiRecovery;
+  }
+
+  async hobunjiRebuildBackend() {
+    const old = this.backend;
+    const canvas = this.domElement;
+    if (old.isWebGLBackend) {
+      // A WebGL context is restored by the browser (three prevents the
+      // default on webglcontextlost); getContext() then hands back the same,
+      // now working, context.
+      if (old.gl?.isContextLost?.()) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { canvas.removeEventListener('webglcontextrestored', done); reject(new Error('WebGL context not restored')); }, 20000);
+          function done() { clearTimeout(timer); resolve(); }
+          canvas.addEventListener('webglcontextrestored', done, { once: true });
+        });
+      }
+      canvas.removeEventListener('webglcontextlost', old._onContextLost);
+    }
+    // The old backend is dropped, not disposed: its device is gone, and
+    // WebGLBackend.dispose() would lose the context again.
+    const parameters = { ...old.parameters, canvas };
+    delete parameters.device;
+    delete parameters.context;
+    const backend = new old.constructor(parameters);
+    const fallback = this._getFallback;
+    this._getFallback = null; // The canvas already has a context of this backend's kind.
+    this.backend = backend;
+    this._initialized = false;
+    this._initPromise = null;
+    this._isDeviceLost = false;
+    this._frameBufferTargets.clear(); // Output targets belong to the old device; three recreates them on demand.
+    try {
+      await this.init();
+    } catch (error) {
+      this._initPromise = null;
+      this._isDeviceLost = true;
+      throw error;
+    } finally {
+      this._getFallback = fallback;
+    }
+    patchOcclusionReports(backend, this.hobunjiOcclusionListeners);
+  }
+
+  dispose() {
+    this.hobunjiDisposed = true;
+    return super.dispose();
+  }
+
   // render() and clear() throw before the async init() resolves; the game
   // creates its renderer synchronously, so skip frames until it is ready.
   render(scene, camera) {
@@ -231,5 +341,7 @@ class WebGPURenderer extends BaseWebGPURenderer {
     return super.clear(color, depth, stencil);
   }
 }
+
+WebGPURenderer.DEVICE_RETRY_DELAYS_MS = [250, 1000, 3000, 8000, 15000];
 
 publishThree({ ...webgpu, WebGPURenderer, WebGPUPMREMGenerator }, 'webgpu');

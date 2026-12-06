@@ -110,6 +110,16 @@
       }
     });
 
+    // Queries in flight on a lost device never answer: read them as visible
+    // now rather than after the timeout, and start clean on the rebuilt one.
+    renderer.hobunjiDeviceListeners?.add(event => {
+      if (event.type !== 'lost') return;
+      for (const batch of queue) settle(batch, null, null);
+      if (open) settle(open, null, null);
+      queue.length = 0; open = null; lastWasSentinel = true;
+      stats.deviceLosses = (stats.deviceLosses || 0) + 1;
+    });
+
     adapter = {
       kind: 'webgpu',
       create() { return { done: false, passed: true, submittedAt: 0 }; },

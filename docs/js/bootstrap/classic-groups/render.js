@@ -6,7 +6,7 @@
     "js/instanced-mesh-view-cull.js?v=20261125sceneRegistry1",
     "js/instanced-brick-lod.js?v=20261125sceneRegistry1", // Render scope: far default-brick meshes draw an octant-hull brick (world-render-pipeline.js).
     "js/grass-billboard-render-chunks.js?v=20261201coldmuckGround2",
-    "js/occlusion-queries.js?v=20261206occlusion2", // Renderer-neutral GPU occlusion queries for actor-render-occlusion.js and distant-scenery-view-cull.js.
+    "js/occlusion-queries.js?v=20261206devloss1", // Renderer-neutral GPU occlusion queries for actor-render-occlusion.js and distant-scenery-view-cull.js.
     "js/actor-render-occlusion.js?v=20261206occlusion1",
     "js/outline-composite-material.js?v=20261205nodeParity2",
     "js/sky-dome-node-materials.js?v=20261205skyTsl1", // TSL sky/cloud materials sky-dome.js uses under WebGPURenderer.
