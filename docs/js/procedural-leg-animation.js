@@ -1047,6 +1047,7 @@
       runBlend: 0, // Blends combat running into the existing walking gait.
       motionMode: 'idle', // Reported by the existing mobile leg diagnostics.
       kickStart: null, // Entry pose captured once per kick; the combat clock owns each subsequent sample.
+      kickBodyRotation: null, // Shared portrait-local pitch/yaw/roll sample; consumed by the render-only body composers.
       lungeActive: false, // Retains planted foot anchors until the lunge finishes.
       lungeFeet: null, // Allocated once below, reused by grounded lunge footwork.
       phase: 0,
@@ -1858,6 +1859,24 @@
       const entry = smoothstep01(p / wf); // The support foot settles during windup.
       const extension = smoothstep01((p - wf) / (sf - wf)); // Fast extension to the strike pose.
       const recovery = smoothstep01((p - hf) / (1 - hf)); // Return both targets to the ordinary standing stance.
+      // Side kicks turn the portrait's lateral axis toward the attack heading, while the
+      // foot solver still extends along the attack's forward axis. The torso pivots at
+      // the pelvis without rotating the planted legs a second time.
+      const authoredRotation = kick.bodyRotationDeg; // Optional explicit windup/strike Euler endpoints, in anatomical axes.
+      if (kick.style === 'side' || authoredRotation) {
+        const sign = kick.side === 'right' ? 1 : -1; // Right/left defaults mirror around the sagittal plane.
+        const sideKick = kick.style === 'side';
+        const body = state.kickBodyRotation ||= { pitch: 0, yaw: 0, roll: 0 }; // Reused sample, never allocated during ordinary gait.
+        const radians = Math.PI / 180;
+        const sample = (axis, defaultWindup, defaultStrike) => {
+          const w = Number.isFinite(authoredRotation?.windup?.[axis]) ? authoredRotation.windup[axis] : defaultWindup;
+          const st = Number.isFinite(authoredRotation?.strike?.[axis]) ? authoredRotation.strike[axis] : defaultStrike;
+          return (w + (st - w) * extension) * entry * (1 - recovery) * radians;
+        }; // The same chamber, extension, hold and recovery factors drive all three axes.
+        body.pitch = sample('pitch', sideKick ? -5 : 0, sideKick ? -10 : 0);
+        body.yaw = sample('yaw', sideKick ? -sign * 45 : 0, sideKick ? -sign * 90 : 0);
+        body.roll = sample('roll', sideKick ? sign * 12 : 0, sideKick ? sign * 38 : 0);
+      } else state.kickBodyRotation = null;
       const height = Number.isFinite(kick.height) ? Math.max(0.2, Math.min(1, kick.height)) : 0.78; // Impact lift relative to anatomical leg length.
       const reach = Number.isFinite(kick.reach) ? Math.max(0, Math.min(0.98, kick.reach)) : 0.90; // Forward reach fraction; constrained again against the actual hip below.
       for (let i = 0; i < 2; i++) {
@@ -1890,7 +1909,7 @@
       const kick = !externalFootTargets && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne
         && validKickSample(motion?.kick) ? motion.kick : null; // Exclusive contact/seat/airborne/death always wins.
       const releasedKick = !kick && state.kickStart !== null; // Discard the entry capture even if a higher-priority pose takes over.
-      if (!kick) state.kickStart = null;
+      if (!kick) { state.kickStart = null; state.kickBodyRotation = null; }
       else state.lungeActive = false; // An explicit strike sample replaces the lunge's foot ownership.
       if (!externalFootTargets) prepareLegSolve(); // Normal gait/seat/hover recovers the prior clean solved frame before damping.
       syncFootBodyScale(!externalFootTargets && !state.lungeActive && !seatedPose && !suppressed && !state.hoverEnabled && !motion?.airborne);
@@ -2043,6 +2062,7 @@
       externalFootTargets = null;
       externalFootDeepFold = false;
       state.kickStart = null;
+      state.kickBodyRotation = null;
       portraitGuides?.dispose();
       parent.remove(root);
       disposeObjectResources(root);
@@ -2069,7 +2089,7 @@
       const currentLegLength = standingLegLength(); // Shown in mobile-facing diagnostics so stride scaling can be verified without a console.
       return {
         lastChange: 'Attack-clock kick pose temporarily replaces gait and restores normal leg ownership on release',
-        kick: { active: state.motionMode === 'kick', side: state.kickStart?.side || null, progress: state.kickStart?.progress ?? null }, // Existing mobile-visible pose diagnostics.
+        kick: { active: state.motionMode === 'kick', side: state.kickStart?.side || null, progress: state.kickStart?.progress ?? null, bodyRotationDeg: state.kickBodyRotation ? { pitch: state.kickBodyRotation.pitch * 180 / Math.PI, yaw: state.kickBodyRotation.yaw * 180 / Math.PI, roll: state.kickBodyRotation.roll * 180 / Math.PI } : null }, // Existing mobile-visible pose diagnostics.
         motionMode: state.motionMode,
         instancePosteriorFixed: fixedPosterior, gaitReachLimit: Number.isFinite(gaitReachLimit)?gaitReachLimit:null, stanceDropMax: Number.isFinite(stanceDropMax)?stanceDropMax:null, // Mobile diagnostics for short-legged actors.
         footOrientation: {
@@ -2164,6 +2184,7 @@
         state.motionMode = previous.motionMode;
         state.runLean = previous.runLean;
       },
+      getKickBodyRotation: () => state.motionMode === 'kick' && !externalFootTargets && !state.disposed ? state.kickBodyRotation : null, // Borrowed radians sample, read-only for portrait renderers.
       getRunLean: () => state.runLean, // Allocation-free body-composition input independent of debug mesh scans.
       // Weapon-stance lowering: the caller asks for a hip drop in root-local units (fraction of height × modelHeight, see weapon-stance-drop-runtime.js);
       // update() eases toward it and getStanceDrop() reports what is really applied so the body channel lowers by exactly the same amount.
