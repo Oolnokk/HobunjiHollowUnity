@@ -695,7 +695,8 @@ function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
+    'Latest: kick authoring — shared leg IK with pelvis-relative pitch/yaw/roll and deterministic timeline scrubbing.',
+    (() => { const d = editorLegs?.getStandingPoseDebug?.()?.kick; return d?.active ? 'Kick: ' + d.side + ' · ' + Math.round(d.progress * 100) + '% · portrait ' + JSON.stringify(d.bodyRotationDeg) : 'Kick: inactive'; })(),
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
@@ -1562,6 +1563,7 @@ renderActivePosePanel();
 // for clarity/export inspection but no longer form an independent editing path.
 $('playbackSequence').addEventListener('change', () => {
   anim.sequence = $('playbackSequence').value;
+  kickAuthoringUi?.sync();
   updateTimelineSegments();
   refreshJsonView();
 });
@@ -2042,12 +2044,12 @@ function updateGroundPreviewStatus(now){
     ' · rotation '+number(s.angleDeg)+'° · grip drift '+number(s.gripPivotDrift??(s.dual?.right?.gripPivotDrift!=null||s.dual?.left?.gripPivotDrift!=null?Math.max(s.dual?.right?.gripPivotDrift??0,s.dual?.left?.gripPivotDrift??0):null))+' · lift '+number(s.gripLift)+' · '+(s.clearanceStrategy||'')+' · lowest Y '+number(s.originalMinY)+' → '+number(s.finalMinY)+' · floor 0'+(s.contactSource?' · '+s.contactSource:'')+(suspended?' · rope '+(suspended.fittedScale*100).toFixed(1)+'% · '+(suspended.trailing?'trailing':suspended.reason)+' · head Y '+number(suspended.headMinY):'');
   if(node.textContent!==text)node.textContent=text;
 }
-function applyPoseToRig(pose) {
+function applyPoseToRig(pose, sampleT = previewT) {
   kickPreview.restore(); // Start from the canonical rig, not last frame's rendered pelvis rotation.
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
-  const kick = !handCalibrationPresentationActive && anim.sequence === 'attack' && anim.kick && previewT < 1
-    ? { ...anim.kick, progress: previewT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
+  const kick = !handCalibrationPresentationActive && anim.sequence === 'attack' && anim.kick && sampleT < 1
+    ? { ...anim.kick, progress: sampleT, wf: anim.windupFrac, sf: anim.strikeFrac, hf: anim.holdFrac, previewFromNeutral: true } : null; // Shared runtime sample; no second timeline.
   applyBodySink(handCalibrationPresentationActive || kick ? 0 : sinkPctForPose(pose), pose.bodyYaw, kick);
   // Body rotation (rig) is applied first/separately from the tool's own local pose —
   // toolBase/toolHolder are children of rig, so this automatically carries the tool
@@ -2809,7 +2811,6 @@ function loadAnimObject(data) {
   // than silently growing a pause into a previously-authored animation.
   anim.holdFrac = safeNum(data.holdFrac, anim.strikeFrac);
   anim.durationS = safeNum(data.durationS, anim.durationS);
-  setAuthoredKick(data.kick); // Import and history restore replace the profile, including explicit removal in older exports.
   anim.headRelative = (data.headRelative ?? data.poses?.neutral?.headRelative) === true;
   anim.toolEndFlip = data.toolEndFlip === true;
   anim.worldUpright = data.worldUpright === true;
@@ -2873,6 +2874,7 @@ function loadAnimObject(data) {
   $('strikeFracVal').textContent = `${Math.round(anim.strikeFrac * 100)}%`;
   $('holdFracVal').textContent = `${Math.round(anim.holdFrac * 100)}%`;
   $('durationS').value = anim.durationS;
+  setAuthoredKick(data.kick); // Import and history restore replace the profile, including explicit removal in older exports.
   renderActivePosePanel();
   selectEditPhase(editPhase);
   updateTimelineSegments();
@@ -3160,12 +3162,12 @@ function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
   window.HobunjiWeaponSpriteAssemblies?.tick(sampleDt); // No gameplay scheduler runs in the standalone ESM preview.
 }
 function replayPreviewFlail(targetT) {
-  applyPoseToRig(poseAt(0).pose);
+  applyPoseToRig(poseAt(0).pose, 0);
   updatePreviewFlail(0,0,true);
   const steps=Math.ceil(targetT*Math.max(.05,anim.durationS)*120); // The same 120Hz deterministic replay as the existing paused-scrub preview.
   for(let step=1;step<=steps;step++){
     const t=targetT*step/steps;
-    applyPoseToRig(poseAt(t).pose);
+    applyPoseToRig(poseAt(t).pose, t);
     updatePreviewFlail(t,Math.max(.05,anim.durationS)*targetT/steps);
   }
 }
