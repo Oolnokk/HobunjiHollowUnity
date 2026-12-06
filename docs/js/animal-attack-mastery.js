@@ -10,9 +10,9 @@
     ['frostbittenStamina', .65, 'Freezing secretion'], ['burningHealth', .42, 'Scalding secretion'],
   ].map(([id,power,label])=>({effectId:'bio_'+id,label,desc:'Adds '+id.replace(/([A-Z])/g,' $1').toLowerCase()+' buildup on contact.',afflictions:{[id]:power}})); // Existing ResourceSystem statuses, no new magical affliction registry.
   function typeFor(kind,id,def={}) {
-    if(id==='basic' && /dabinggi/i.test(kind||''))return 'biological';
     const species = String(kind || '').toLowerCase(); // Use the same species identity for Stable entries and live attacks.
-    if (species === 'pingdort' && (id === 'guardCharge' || id === 'flyingCompanionDive')) return 'biological';
+    if (id === 'guardCharge' && (species === 'dabinggi-hound' || species === 'pingdort')) return 'biological';
+    if (id === 'flyingCompanionDive' && species === 'pingdort') return 'biological';
     if (id === 'guardCharge' || id === 'pounce') {
       return bluntLungers.has(species.replace(/['’]/g, '')) ? 'blunt' : 'sharp';
     }
@@ -21,17 +21,17 @@
     return /poison|toxin|corros|biolog/.test(tag)?'biological':tag==='blunt'?'blunt':'sharp';
   }
   function row(type,id,rank,getTree=window.CombatProgression?.getTree) {
-    if(!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
+    if(id==='basic'||!TYPES.includes(type)||!Number.isInteger(rank)||rank<1||rank>5)return [];
     if(type==='biological'){
       const order=[0,1,2,3,4,5],first=(rank-1)%4; // Two initial choices, other natural effects taught by casks.
       return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
     }
-    const heavy=id!=='basic'&&rank%2===1;
+    const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
     return getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[];
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
-    for(const id of ['basic','special'])for(const o of row(type,id,rank,getTree).slice(2))options.set(o.effectId,o);
+    for(const id of ['guardCharge','special'])for(const o of row(type,id,rank,getTree).slice(2))options.set(o.effectId,o);
     return [...options.values()];
   }
   function lessonType(type){return 'companion-'+type;}
@@ -62,7 +62,7 @@
     return row(type,id,rank).filter((o,i)=>i<2||window.CombatProgression?.hasEffectUnlock?.(lessonType(type),rank,o.effectId));
   }
   function attackIds(actor){
-    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['basic','guardCharge']);
+    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['guardCharge']);
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
     if(/grehlr/i.test(kind))ids.add('grehlrStink');
     if (kind === 'pingdort' || kind === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
@@ -91,9 +91,13 @@
   }
   const cache=new WeakMap(); // Rebuild only when the chosen attack or saved build changes.
   const empty={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
+  function savedBuild(entry, id) {
+    const builds = entry?.companionMasteries; // Reuse compatible selections from the preview's Basic Attack slot.
+    return builds?.[id] ?? (id === 'guardCharge' ? builds?.basic : undefined);
+  }
   function effects(actor,id='basic'){
-    if(!actor)return empty;
-    const entry=entryFor(actor),build=entry?.companionMasteries?.[id]||actor._animalMasteries?.[id];
+    if(!actor||id==='basic')return empty;
+    const entry=entryFor(actor),build=savedBuild(entry,id)||actor._animalMasteries?.[id];
     if(!build||typeof build!=='object')return empty;
     const cap=entry?rankFor(entry):actor._animalMasteryRank||0;
     const type=typeFor(actor.creatureKey||entry?.kind,id,actor.def),prior=cache.get(build);
@@ -145,18 +149,19 @@
     const title=document.createElement('strong');title.textContent='Attack masteries · '+rankFor(entry)+'/5 ranks (one per six levels)';box.append(title);
     for(const ability of abilities){
       const type=typeFor(entry.kind,ability.id,def),head=document.createElement('b');head.textContent=ability.label+' · '+type;box.append(head);
+      const saved = savedBuild(entry, ability.id); // Display the same validated build the attack uses.
       let previousRankValid = true; // Prevent editing ranks after a missing or newly incompatible choice.
       for(let rank=1;rank<=5;rank++){
         const select=document.createElement('select');select.style.cssText='min-width:0;width:100%';
         const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Rank '+rank+' — '+(rank>rankFor(entry)?'Level '+rank*6+' required':'Choose mastery');select.append(placeholder);
         const choices=available(type,ability.id,rank);
         for(const option of choices){const el=document.createElement('option');el.value=option.effectId;el.textContent=option.label;select.append(el);}
-        select.value=entry.companionMasteries?.[ability.id]?.[rank]||'';
+        select.value=saved?.[rank]||'';
         select.disabled=rank>rankFor(entry)||!previousRankValid;
         previousRankValid=previousRankValid&&choices.some(option=>option.effectId===select.value);
         select.addEventListener('change',()=>{
           if(select.disabled||!choices.some(o=>o.effectId===select.value))return;
-          const builds=entry.companionMasteries||{},old=builds[ability.id]||{};
+          const builds=entry.companionMasteries||{},old=saved||{};
           entry.companionMasteries={...builds,[ability.id]:{...old,[rank]:select.value}};progression.saveStable?.();
           // Re-render the local panel to expose the next rank without closing the expanded Stable card.
           const parent=box.parentNode;box.remove();if(parent)appendUI(parent,entry,abilities,progression,def);

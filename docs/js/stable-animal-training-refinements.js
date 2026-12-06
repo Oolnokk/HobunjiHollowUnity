@@ -199,7 +199,7 @@
     affliction: { label: 'Afflict (+50% buildup, -20% damage / Footing / knockback)', damage: 0.8, footing: 0.8, affliction: 1.5, knockback: 0.8 },
   });
   const ATTACK_LABELS = Object.freeze({ // Names shared with the Stable loadout and mobile diagnostics.
-    basic: 'Basic Attack', guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
+    guardCharge: 'Guard Charge', pounce: 'Pounce', swarm: 'Swarm', rearKick: 'Rear Kick',
     grehlrBurrow: 'Burrow Ambush', grehlrStink: 'Stink Spray', causticPellet: 'Caustic Pellet',
     pingdortBoulderBomb: 'Boulder Drop', flyingCompanionDive: 'Dive Attack',
   });
@@ -210,7 +210,6 @@
     const def = actor?._stableTrainingBaseDef || actor?.def || currentDeps()?.CREATURE_DB?.[entry?.kind] || window.CREATURE_DB?.[entry?.kind] || {};
     const ids = new Set(['guardCharge']); // Every fighting companion already has the guard-charge fallback.
     const flying=def.isFlyingSpecies===true;
-    if(!flying)ids.add('basic'); // Flying companions retain their dedicated strike dispatch.
     const canBomb=window.PingdortFlocks?.canBomb?.(entry.kind,entry.genotype,def)
       ?? (flying&&(window.CreatureGenetics?.creatureSizeClass?.(entry.kind,entry.genotype)||entry.genotype?.sizeClass||def.defaultSizeClass)==='large'); // Stable UI and live dispatch use the same Size rule.
     const attacks=flying?[canBomb?'pingdortBoulderBomb':'flyingCompanionDive']:(def.attacks||[]);
@@ -220,7 +219,7 @@
       ids.add(id);
     }
     if (species === 'grehlr' && (!window.CreatureGenetics?.creatureSizeClass || window.CreatureGenetics.creatureSizeClass(entry.kind, entry.genotype) === 'medium')) ids.add('grehlrStink');
-    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'basic' ? 0 : id === 'guardCharge' ? (flying || def.realAttackEvery === 1 ? 1 : 3) : (flying || id === 'rearKick') ? 4 : 1 }));
+    return [...ids].map(id => ({ id, label: ATTACK_LABELS[id] || id, defaultFrequency: id === 'guardCharge' ? (flying || def.realAttackEvery === 1 ? 1 : 3) : (flying || id === 'rearKick') ? 4 : 1 }));
   }
 
   function effectIds(attackId) {
@@ -303,7 +302,7 @@
   function enabledSpecialAttackIds(actor) {
     const entry = entryForActor(actor); // Only the owner's fighting companion receives tactical Furious interrupts.
     const tactics = entry && tacticsForEntry(entry, actor);
-    return Object.entries(tactics?.abilities || {}).filter(([id, setup]) => id !== 'guardCharge' && id !== 'basic' && setup.frequency > 0).map(([id]) => id);
+    return Object.entries(tactics?.abilities || {}).filter(([id, setup]) => id !== 'guardCharge' && setup.frequency > 0).map(([id]) => id);
   }
 
   function prepareFuriousSpecial(actor, id) {
