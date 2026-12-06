@@ -14,7 +14,7 @@
   const cutsceneRepoScenes = new URL('./cutscene-director-repo-scenes.js?v=20261126h1998b69', src).href; // Used only by Cutscene Director to load shipping repo cutscene builders into its existing JSON import path.
   const cutsceneRepoTag = isCutsceneDirector ? `<script src="${cutsceneRepoScenes}"></script>` : '';
   const isAnimationAuthor = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname); // Used to preload portrait-utils.js's synchronous ColorFill dependency only for Animation Author.
-  const animationAuthorColorFill = new URL('./color-fill.js?v=20261117h93b0e83', src).href; // Used before Animation Author's repository-runtime loader can execute portrait-utils.js.
+  const animationAuthorColorFill = new URL('./color-fill.js?v=20261206h8727c70', src).href; // Used before Animation Author's repository-runtime loader can execute portrait-utils.js.
   const animationAuthorColorFillTag = isAnimationAuthor ? `<script src="${animationAuthorColorFill}"></script>` : ''; // Keeps parser-time ColorFill ordering explicit without changing other tools.
   const isCharacterStudio = /\/tools\/character-studio\/(?:index\.html)?$/.test(location.pathname); // Used to install derived-species appearance metadata before Character Studio reads scratchbones-config.js.
   const characterStudioMammakhbuur = new URL('./character-studio-mammakhbuur-config.js?v=20261112longoran1', src).href; // Supplies Mammakhbuur plus full Nuhongan/Tletingan inheritance before Character Studio initializes.

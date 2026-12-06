@@ -1,6 +1,7 @@
 // Shared cooperative budget and serialized asset pixel jobs. CPU math for
-// fish/item sprites can run in one worker, with identical local fallback.
-// Other consumers (weaving, genetics) keep using maybeYield as before.
+// fish/item sprites and creature coat shade-fills (kind 'shade-fill', from
+// creature-genetics-render.js) run in one worker, with identical local
+// fallback. Other consumers (weaving) keep using maybeYield as before.
 (function () {
   'use strict';
 
@@ -77,6 +78,7 @@
         pending=null;clearTimeout(p.timer);
         stats.workerMs+=Number(m.ms)||0;
         if(m.fish)stats.workerFish=m.fish;
+        if(m.shadeFill)window.ColorFill?.recordShadeFill?.(m.shadeFill); // Pixel Probe's named-fill diagnostics.
         p.resolve(m.buffer);
       };
       worker.onerror=event=>{event.preventDefault?.();failWorker(new Error(event.message||'Pixel worker failed'));};

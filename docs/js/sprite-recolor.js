@@ -155,7 +155,8 @@
     let img = _imgCache.get(spritePath);
     if (img) return img.__loadPromise || Promise.resolve(img);
     img = new Image();
-    const p=new Promise((resolve,reject)=>{ img.onload=()=>resolve(img); img.onerror=()=>{ if (_imgCache.get(spritePath) === img) _imgCache.delete(spritePath); reject(new Error('Failed to load recolorable sprite '+spritePath)); }; });
+    // decode() before resolving: the job's first drawImage would otherwise decode the whole PNG on the main thread (35-80 ms tasks).
+    const p=new Promise((resolve,reject)=>{ img.onload=()=>resolve(img.decode ? img.decode().then(()=>img,()=>img) : img); img.onerror=()=>{ if (_imgCache.get(spritePath) === img) _imgCache.delete(spritePath); reject(new Error('Failed to load recolorable sprite '+spritePath)); }; });
     img.crossOrigin='anonymous';
     img.__loadPromise=p;
     img.src=spritePath;
