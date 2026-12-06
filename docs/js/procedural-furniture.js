@@ -525,6 +525,28 @@
     return mesh;
   }
 
+  // Shared with the furniture editor; opt-in only, so existing sphere assets retain their geometry.
+  function createRoundedSphereGeometry(part) {
+    const t = part.transform; // Full authored dimensions for each independent axis.
+    const radius = [t.sx, t.sy, t.sz].map(v => Math.max(.001, Number(v) || 1) * .5);
+    const exponent = Math.max(.1, Math.min(2, Number(part.sphereExponent) || 1));
+    const geometry = new THREE.SphereGeometry(.5, 16, 10);
+    const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+    const puff = v => Math.sign(v) * Math.pow(Math.min(1, Math.abs(v * 2)), exponent);
+    const gradient = (v, r) => Math.sign(v) * Math.pow(Math.abs(v / r), 2 / exponent - 1) / r;
+    for (let i = 0; i < positions.count; i++) {
+      const x = puff(positions.getX(i)) * radius[0], y = puff(positions.getY(i)) * radius[1], z = puff(positions.getZ(i)) * radius[2];
+      positions.setXYZ(i, x, y, z);
+      const nx = gradient(x, radius[0]), ny = gradient(y, radius[1]), nz = gradient(z, radius[2]);
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normals.setXYZ(i, nx / length, ny / length, nz / length);
+    }
+    positions.needsUpdate = normals.needsUpdate = true;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
   function buildPartMesh(part, baseColor) {
     let geo;
     const t = part.transform;
@@ -547,7 +569,7 @@
     if (part.kind === 'banner') {
       geo = new THREE.PlaneGeometry(Math.max(.01, t.sx || 1), Math.max(.01, t.sy || 1), 12, 16);
     } else if (part.kind === 'sphere') {
-      geo = new THREE.SphereGeometry(0.5 * Math.max(t.sx, t.sy, t.sz), 16, 10);
+      geo = part.sphereExponent != null ? createRoundedSphereGeometry(part) : new THREE.SphereGeometry(0.5 * Math.max(t.sx, t.sy, t.sz), 16, 10);
     } else if (part.kind === 'hoop') {
       geo = createHoopGeometry(part);
     } else if (part.kind === 'barrel' || part.kind === 'cup') {
@@ -1092,6 +1114,7 @@ function campfireRecipe() {
     hangingSignSupportPart,
     buildFurnitureGroup,
     buildPartMesh,
+    createRoundedSphereGeometry,
     configureBillboardSurface,
     createRockGeometry,
     applyRockContacts,

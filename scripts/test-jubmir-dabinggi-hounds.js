@@ -119,6 +119,135 @@ assert.equal(companionObjects.size, 0, 'no respawn while areas differ');
 playerArea = 'map_hobunji_town';
 assert.equal(api.sync(), true, 'returning to Jubmir\'s area restores the pair');
 
+// Caravan members each own their own pair, without affecting the existing Jubmir pair.
+const trader = { ...walker, rec: { id: 'slagothim_trader:test:0', slagothimTrader: true },
+  root: { ...walker.root, position: { x: 15, z: 25 } } };
+window._npcWalkers.push(trader);
+assert.equal(api.sync(), true);
+assert.equal(companionObjects.size, 4);
+const traderPair = [...companionObjects].filter(hound => hound.npcCompanionOwnerId === trader.rec.id);
+assert.equal(traderPair.length, 2);
+assert.equal(traderPair[0].master.x, 480);
+assert.notEqual(traderPair[0].master, [...companionObjects].find(hound => hound.npcCompanionOwnerId === 'jubmir').master);
+assert.equal(api.sync(), true);
+assert.equal(companionObjects.size, 4);
+window._npcWalkers.pop();
+api.sync();
+assert.equal(companionObjects.size, 2);
+assert(traderPair.every(hound => hound.despawned));
+
+// Death owns the corpse; the entourage owns only its live pair.
+window._npcWalkers.push(trader);
+api.sync();
+const dying = [...companionObjects].find(hound => hound.npcCompanionOwnerId === trader.rec.id);
+dying.health = 0;
+dying._deathTransitionStarted = true;
+companionObjects.delete(dying);
+const despawnCount = despawned.length;
+api.sync();
+assert.equal(companionObjects.size, 3, 'a fallen trader escort does not respawn in combat');
+api.sync();
+assert.equal(companionObjects.size, 3, 'death stays reserved across later polls');
+assert.equal(despawned.length, despawnCount);
+assert(!dying.despawned);
+window.Combat.deps.cutscenePreviewActive=true;api.sync();assert.equal(companionObjects.size,0);
+window.Combat.deps.cutscenePreviewActive=false;api.sync();assert.equal(companionObjects.size,3,'temporary cutscene suppression does not resurrect a fallen escort');
+assert.equal(api.releaseWalker(trader), true);
+assert.equal(companionObjects.size, 2);
+assert.equal(api.releaseWalker(trader), false);
+window._npcWalkers.pop();
+playerArea=null;api.sync();assert.equal(companionObjects.size,0,'no spawning before active area is ready');
+playerArea='map_hobunji_town';api.sync();assert.equal(companionObjects.size,2);
+
+// Repository authoring and runtime must share one source even without Three.
+const sack = JSON.parse(fs.readFileSync('docs/config/furniture-authored/traderSack.json', 'utf8'));
+const furnitureIndex = JSON.parse(fs.readFileSync('docs/config/furniture-authored/index.json', 'utf8'));
+assert.equal(furnitureIndex.furniture.filter(entry => entry.key === sack.key).length, 1);
+assert.equal(sack.parts.length, 3);
+assert(sack.parts.every(part => part.materialTexture === 'canvas.png' && part.sphereExponent === .68));
+assert(sack.carryable.enabled && sack.carryable.npcOnly, 'NPC-only luggage must expose carry authoring without player registration');
+assert(!sack.carryable.hitbox.enabled);
+assert.equal(sack.tileBase.visible, true);
+assert(Math.abs(sack.parts[0].transform.y - sack.parts[0].transform.sy/2 - .23565)<1e-9, 'preserve authored tile clearance');
+assert.deepEqual(sack.parts[0].transform,{x:0,y:.5509,z:-.1064,rx:0,ry:0,rz:0,sx:.8173,sy:.6305,sz:.715});
+assert.deepEqual(sack.carryable.backCarry.position,{x:-.0489,y:.3426,z:.1565});
+assert.equal(sack.carryable.referenceCarrierHeight, .9);
+const editor = fs.readFileSync('docs/tools/furniture-avatar-author/index.html', 'utf8');
+assert(editor.includes('docs/config/furniture-authored/traderSack.json'));
+assert(editor.includes("window.AuthoredFurniture.load('traderSack')"));
+assert(editor.includes('ProceduralFurniture.createRoundedSphereGeometry(part)'));
+assert(source.includes("const BAG_KEY = 'traderSack'"));
+assert(editor.includes('normalize(entry.carryable)') && editor.includes('furnitureCarryable?.()'), 'database save must preserve furniture carry profile, not isolated baby draft');
+const carryEditor = fs.readFileSync('docs/tools/furniture-avatar-author/carryable-objects.js','utf8');
+assert(carryEditor.includes("state.carryable.npcOnly?'back':'anchor'"));
+for(const marker of ['carryKeepAvatar','carryPreviewSpecies','carryPreviewGender','ticket!==previewTicket','node.raycast=()=>{}','previewHands?.dispose?.()'])assert(carryEditor.includes(marker),marker);
+
+// Real Three geometry and production back-mount solver when available.
+let THREE;
+try { THREE = require('three'); } catch (_) {}
+if (THREE) {
+  const shatter = fs.readFileSync('docs/js/shattercasks.js', 'utf8');
+  const start = shatter.indexOf('  function solveCarryMount(');
+  const end = shatter.indexOf('\n  }\n', start) + 4;
+  const finite = (v, f = 0) => Number.isFinite(Number(v)) ? Number(v) : f;
+  const solve = new Function('THREE', 'finite', 'heldAnchorEuler', 'authoredAnchorQuat', 'posteriorOffset', 'heldAnchorOffset',
+    shatter.slice(start, end) + '\nreturn solveCarryMount;')(THREE, finite, new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3());
+  let builds = 0, disposals = 0;
+  window.THREE = THREE;
+  const procedural = fs.readFileSync('docs/js/procedural-furniture.js', 'utf8'); // Exercise the actual shared geometry function.
+  const geometryStart = procedural.indexOf('  function createRoundedSphereGeometry(');
+  const geometryEnd = procedural.indexOf('\n  function buildPartMesh(', geometryStart);
+  const createGeometry = new Function('THREE', procedural.slice(geometryStart, geometryEnd) + '\nreturn createRoundedSphereGeometry;')(THREE);
+  window.AuthoredFurniture = { peek(key) { assert.equal(key, sack.key); return sack; } };
+  window.ProceduralFurniture = { buildPartMesh(part) {
+    assert.equal(part.materialTexture, 'canvas.png');
+    builds++;
+    const mesh = new THREE.Mesh(createGeometry(part), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    mesh.position.set(part.transform.x, part.transform.y, part.transform.z);
+    mesh.geometry.addEventListener('dispose', () => disposals++);
+    return mesh;
+  }};
+  window.Shattercasks = { carrierPosteriorLocal(out) { return out.set(0, .34, 0); }, solveCarryMount: solve,
+    registerBurden() { throw Error('NPC-only bag must never enter the player registry'); } };
+  for (const species of ['tletingan','nuhongan','longoran']) {
+    const body = new THREE.Group(), portrait = new THREE.Group();
+    body.add(portrait);
+    portrait.userData = { speciesId: species, gender: 'male', portraitModelHeight: .9 };
+    trader._npcCharacterRigRoot = body; trader.avatarGroup = portrait;
+    window._npcWalkers.push(trader);
+    api.sync();
+    const bag = body.children.find(child => child.name === 'trader_bag_burden');
+    assert(bag && bag.userData.npcOnlyBurden);
+    assert.equal(bag.userData.authoredFurnitureKey, sack.key);
+    assert.equal(bag.children.length, 3);
+    assert(bag.position.z < 0);
+    const anchor = sack.carryable.backCarry;
+    bag.updateMatrixWorld(true);
+    const liveAnchor = bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z));
+    assert(liveAnchor.distanceTo(new THREE.Vector3(0,.34+.297,-.09)) < 1e-6, 'authored anchor must meet the posterior plus its offset');
+    const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
+    assert(size.y > .58 && size.x > .7 && size.z > .6, 'revised sack remains substantial relative to portrait');
+    assert(bag.position.distanceTo(new THREE.Vector3(.0489*.9,.34+.297-.3426*.9,-.09-.1565*.9))<1e-6,'live mount uses revised anchor in all three axes');
+    for (const [i,part] of bag.children.entries()) {
+      assert.equal(part.material.color.getHexString(),sack.parts[i].color.slice(1),'restore authored tint after texture application');
+      assert(part.layers.mask & 2);
+      assert.equal(part.raycast(), undefined);
+      assert([...part.geometry.attributes.normal.array].every(Number.isFinite));
+    }
+    const before = builds;
+    api.sync();
+    assert.equal(builds, before, 'no geometry churn on unchanged pose');
+    portrait.rotation.y = 1.7;
+    assert.equal(bag.parent, body);
+    const disposedBefore = disposals;
+    assert(api.releaseWalker(trader));
+    assert.equal(bag.parent, null);
+    assert.equal(disposals - disposedBefore, 3);
+    window._npcWalkers.pop();
+  }
+  api.cleanup();
+}
+
 // The module reads its spawn/despawn seam from Combat.deps, so game.js must actually supply it there.
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const initStart = game.indexOf('window.Combat?.init({');

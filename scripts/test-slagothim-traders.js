@@ -299,11 +299,18 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   assert.equal(saves(), savesAfterBulk, 'failed purchases do not save or change stock');
   inventory.fish_winter = 4;
   caravan.dist = 12.5;
+  caravan.members[0].speciesId = 'longoran';
+  caravan.members[0].roster = null;
+  caravan.members[1].speciesId = 'nuhongan';
+  caravan.members[1].roster = { appearance: { speciesId: 'nuhongan', gender: 'male' } };
   const saved = JSON.parse(JSON.stringify(T.serialize()));
+  assert.equal(saved.caravans[0].members[0].speciesId, 'longoran');
   T.restore(null);
   assert.equal(T.debugSnapshot().caravans.length, 0);
   T.restore(saved);
   const restored = T.debugSnapshot().caravans[0];
+  assert.equal(T.__test.state.caravans[0].members[0].speciesId, 'longoran');
+  assert.equal(T.__test.state.caravans[0].members[1].roster.appearance.speciesId, 'nuhongan');
   assert.equal(restored.id, caravan.id);
   assert.equal(restored.dist, 12.5);
   assert.deepEqual([...restored.stock], ['Winter Fish×2@66g'], 'remaining bulk-purchase stock persists across reload');

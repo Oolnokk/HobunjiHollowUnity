@@ -688,6 +688,12 @@
     return FALLBACK_NAMES[hashSeed(seedText) % FALLBACK_NAMES.length];
   }
 
+  // Trader population weights are 6:3:1, not a forced composition in each small caravan.
+  function rollTraderSpecies(rng) {
+    const roll = rng(); // Seeded once when a member is created; persisted with the abstract caravan.
+    return roll < .1 ? 'longoran' : roll < .4 ? 'nuhongan' : 'tletingan';
+  }
+
   function createCaravan(day) {
     const id = `caravan_${day}_${++state.seq}`;
     const rng = seededRng(`${worldSeedLabel()}:${id}`);
@@ -696,7 +702,7 @@
     const members = [];
     for (let i = 0; i < memberCount; i++) {
       const gender = 'male'; // Slagothim caravan merchants are exclusively male; other Slagothim remain unrestricted.
-      const speciesId = window.HobunjiLongoranSpecies?.rollSubspecies?.(rng) || 'tletingan'; // Seed once per caravan member: 5% Longoran; Nuhongan at 20% of Tletingan frequency.
+      const speciesId = rollTraderSpecies(rng); // Target 60% Tletingan, 30% Nuhongan, 10% Longoran.
       members.push({ index: i, gender, speciesId, name: memberName(`${worldSeedLabel()}:${id}:${i}`, gender), roster: null });
     }
     return {
@@ -923,7 +929,12 @@
   function release(caravan) {
     caravan._generation = (caravan._generation || 0) + 1; // Invalidates an in-flight build.
     for (const walker of (caravan._walkers || [])) {
-      if (!deps?.despawnNpcWalker?.(walker)) walker.root?.parent?.remove?.(walker.root);
+      window.JubmirDabinggiHounds?.releaseWalker?.(walker); // Also covers the fallback walker teardown.
+      if (!deps?.despawnNpcWalker?.(walker)) {
+        walker.root?.parent?.remove?.(walker.root);
+        const index=deps?.npcWalkers?.indexOf?.(walker); // Fallback must not leave a detached trader eligible for a new escort pair.
+        if(index>=0)deps.npcWalkers.splice(index,1);
+      }
     }
     caravan._walkers = null;
     caravan._walkerArea = null;
@@ -1265,7 +1276,7 @@
       seq: state.seq,
       caravans: state.caravans.map(caravan => ({
         id: caravan.id, day: caravan.day, legs: caravan.legs, destination: caravan.destination,
-        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, name: member.name, roster: member.roster || null })),
+        members: caravan.members.map(member => ({ index: member.index, gender: member.gender, speciesId: member.speciesId || member.roster?.appearance?.speciesId || 'tletingan', name: member.name, roster: member.roster || null })),
         legIndex: caravan.legIndex, dist: caravan.dist, pauseIdx: caravan.pauseIdx, pauseLeft: caravan.pauseLeft,
         stock: caravan.stock, announced: caravan.announced, passNoticeLeg: caravan.passNoticeLeg,
       })),
@@ -1284,6 +1295,7 @@
         id: String(raw.id), day: num(raw.day, 0), legs: raw.legs, destination: raw.destination || null,
         members: raw.members.map((member, index) => ({
           index, gender: 'male',
+          speciesId: member.roster?.appearance?.speciesId || member.speciesId || rollTraderSpecies(seededRng(`${worldSeedLabel()}:${raw.id}:${index}:species`)),
           name: member.gender === 'female'
             ? memberName(`${worldSeedLabel()}:${raw.id}:${index}`, 'male')
             : String(member.name || FALLBACK_NAMES[index % FALLBACK_NAMES.length]),
@@ -1471,6 +1483,6 @@
     awardBanditTentRapport,
     spawnCaravan, // Dev/testing: force a caravan in at the southern road now.
     debugSnapshot,
-    __test: Object.freeze({ setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
+    __test: Object.freeze({ rollTraderSpecies, setTownValueForDev, skipToNextStop, registerDevCompanionPanel, dailySpawnChance, maxActiveCaravans, findRoute, buildZoneGrid, gridForArea, legRoute, advance, pointAt, rollStock, buildItinerary, createCaravan, rollMemberRoster, hoursUntilMarket, isTravelHour, hoursUntilTravel, tilesPerHour, maybeRollSpawn, state, gridCache, outOfSeasonFish, outOfSeasonProduce, checkClosestPass, memberTarget, steerWalkers }),
   });
 })();
