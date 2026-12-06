@@ -570,10 +570,12 @@
   }
 
   // Default per-character-in-this-world data. This is world-scoped: it stays
-  // behind when a character leaves the world, unlike gear/skills/stats which
+  // behind when a character leaves the world, unlike gear/perk plans/stats which
   // travel with the character between worlds.
   function makeDefaultMemberState() {
     return {
+      skillLevels:      {},           // Earned skill levels for this world member only.
+      skillExperience:  {},           // Cumulative XP for this world member only.
       nonGearInventory: {},           // general resource inventory (seeds/crops/gold/etc.)
       packClothing:     [],           // unequipped clothing sitting in this world's pack
       npcRelationships: {},           // { [npcId]: { favor, memory: [{event, day, ts}] } }
@@ -1432,6 +1434,18 @@
     if (!char.playerId) char.playerId = genPlayerId();     // migrate pre-existing characters
     if (!char.stats)    char.stats    = makeDefaultStats();
 
+    // Legacy character-wide XP had no world attribution. Preserve it once in
+    // existing memberships, never in a newly joined or created world.
+    if (char.skillLevels || char.skillExperience) {
+      for (const existing of _saveMeta.worlds || []) {
+        const member = existing.members?.[char.id]; // Only memberships that existed before the split inherit legacy progress.
+        if (!member) continue;
+        if (!Object.hasOwn(member, 'skillLevels')) member.skillLevels = { ...(char.skillLevels || {}) };
+        if (!Object.hasOwn(member, 'skillExperience')) member.skillExperience = { ...(char.skillExperience || {}) };
+      }
+      delete char.skillLevels;
+      delete char.skillExperience;
+    }
     const worlds = worldsForCharacter(_saveMeta, char.id);
     let world, isNewWorld;
     if (_selWorldId === 'new' || (!_selWorldId && worlds.length === 0)) {
@@ -1463,9 +1477,10 @@
       combatTechniqueUnlocks: [...(char.combatTechniqueUnlocks || [])],
       equipmentSlots:    { ...(char.equipmentSlots || {}) },
       activeTool:        char.activeTool || null,
-      skillLevels:       { ...(char.skillLevels    || makeDefaultSkills()) },
-      skillExperience:   { ...(char.skillExperience || {}) },
+      skillLevels:       { ...(memberState.skillLevels || {}) },
+      skillExperience:   { ...(memberState.skillExperience || {}) },
       perkRanks:         { ...(char.perkRanks || {}) },
+      perkPlan:          char.perkPlan || null, // Ordered character build, independent of the world's earned points.
       stats:             { ...char.stats },
       // Character-scoped personal livestock collection (companions) — travels
       // with the character between worlds, unlike farm livestock which
@@ -1837,10 +1852,9 @@
         })(),
         equipmentSlots:  { instrument: 'flute' }, // A fresh character starts with the owned flute already assigned.
         instrumentPatternLoadout: {}, // This character starts with independent instrument slots, filled lazily from legacy/default patterns.
-        skillLevels:      makeDefaultSkills(),
-        skillExperience:  {},
         combatTechniqueUnlocks: [],
         perkRanks:        {},
+        perkPlan:         {},
         stats:            makeDefaultStats(),
         stable:           [],   // backfilled with the starter dabinggi-hound lazily in game.js
         activeCompanionId: null,
@@ -1865,8 +1879,10 @@
       playerData.equipmentSlots = { ...newChar.equipmentSlots }; // Carry starter instrument assignment into the just-created live player.
       playerData.instrumentPatternLoadout = { ...newChar.instrumentPatternLoadout }; // Match returning-character load state before the player-ready event.
       playerData.combatTechniqueUnlocks = [...(newChar.combatTechniqueUnlocks || [])];
-      playerData.skillLevels    = newChar.skillLevels;
-      playerData.skillExperience = newChar.skillExperience;
+      playerData.skillLevels    = { ...memberState.skillLevels };
+      playerData.skillExperience = { ...memberState.skillExperience };
+      playerData.perkRanks       = {};
+      playerData.perkPlan        = {};
       playerData.stats          = newChar.stats;
       playerData.stable         = newChar.stable;
       playerData.activeCompanionId = newChar.activeCompanionId;
@@ -2037,8 +2053,7 @@
           equippedCosmetics: saved.equippedCosmetics || [],
           appliedDyes:      saved.appliedDyes || {},
           gearInventory:    makeDefaultGear(),
-          skillLevels:      makeDefaultSkills(),
-          skillExperience:  {},
+          perkRanks:        saved.perkRanks || {},
           combatTechniqueUnlocks: Array.isArray(saved.combatTechniqueUnlocks) ? [...saved.combatTechniqueUnlocks] : [],
           stats:            makeDefaultStats(),
           createdAt:        Date.now(),
