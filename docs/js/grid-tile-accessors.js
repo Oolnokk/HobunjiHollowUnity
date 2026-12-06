@@ -172,13 +172,32 @@
   // `area` defaults to 'town'; any zone mapId with its own merged buildings
   // (see _spawnZoneBuildings / _zoneBuildingGroups) is also accepted, so the
   // same collision rules apply to a building placed on a plateau zone map.
+  // Building-entrance tiles as a set. NPC path searches ask this for every
+  // node they expand, and scanning the transition list each time was the
+  // single largest self cost inside updateNpcWalkers. Transitions are
+  // replaced as a list on town load but door coordinates are also snapped in
+  // place when a piece loads (town-zone-buildings.js), so the set is rebuilt
+  // when the list changes and at most every ENTRANCE_TILES_TTL_MS otherwise.
+  const ENTRANCE_TILES_TTL_MS = 500;
+  let entranceTilesSource = null, entranceTilesLength = -1, entranceTilesAt = -Infinity;
+  const entranceTiles = new Set();
+  function townEntranceTiles() {
+    const list = deps.getWorldTownTransitions() || [];
+    const now = Date.now();
+    if (list !== entranceTilesSource || list.length !== entranceTilesLength || now - entranceTilesAt > ENTRANCE_TILES_TTL_MS) {
+      entranceTiles.clear();
+      for (const t of list) if (t.target === 'building') entranceTiles.add(t.col * 65536 + t.row);
+      entranceTilesSource = list; entranceTilesLength = list.length; entranceTilesAt = now;
+    }
+    return entranceTiles;
+  }
   function isTownBuildingCollisionTile(col, row, area, worldY = null) {
     area = area || 'town';
     if (Number.isFinite(worldY) && window.HobunjiWalkableElevation?.isAboveBalconyAt?.(col+.5,row+.5,worldY,area))
       return false; // Movement at or above a walkable deck never collides with its building shell.
     if (area === 'town') {
       // Building-entrance transition tiles are always walkable (they ARE the door approach)
-      if (deps.getWorldTownTransitions().some(t => t.target === 'building' && t.col === col && t.row === row)) return false;
+      if (townEntranceTiles().has(col * 65536 + row)) return false;
       // Every building must be checked regardless of whether ITS OWN piece
       // has finished loading — _buildingFootprintBlocks already falls back
       // to a bbox check per-entry when `piece` is null. Previously this
