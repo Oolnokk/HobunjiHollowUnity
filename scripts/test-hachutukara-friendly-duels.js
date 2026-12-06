@@ -219,5 +219,11 @@ win.CombatTutorial={active:()=>true};api.update();assert.equal(spawned.size,0);a
 // Regular off-days and daytime openings: board is informational and no offscreen combat starts.
 resetClub('Muunu');assert(api.boardData().closed);assert(!api.signUp(0).ok);assert(!api.clubAttendance(walkers[0].rec));api.update();assert.equal(spawned.size,0);
 resetClub('Naru');hour=20.5;assert(api.boardData().canSign);assert(!api.clubAttendance(walkers[0].rec));api.update();assert.equal(spawned.size,0);
+// Tutorial handoff cancels an in-progress club encounter before capturing player state.
+resetClub();api.update();follow();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');
+assert(api.prepareTutorial());assert.equal(spawned.size,0);assert.equal(api.diagnostics().phase,'idle');
+resetClub();api.update();follow();delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
+api.update();assert.equal(api.prepareTutorial(),false,'tutorial cannot race a pending named rig');
+finishLoad();await flush();delayedSpawn=null;assert(api.prepareTutorial());assert.equal(spawned.size,0);
 console.log('Shared duel scheduler: Hachutukara, Watch House overnight calendar, independent saves, attendance, tutorial exclusion and lifecycle passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
