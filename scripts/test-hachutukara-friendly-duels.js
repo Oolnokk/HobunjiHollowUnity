@@ -8,6 +8,7 @@ const player={x:34.5*32,y:45.5*32,health:100,maxHealth:100};
 let now=0,area='town',active=true,restores=0,loan=false,blocked=false,paused=false,canStartPlayer=true,hour=15,date=1,seedCreations=0;
 const toasts=[];
 let saveFails=false, delayedSpawn=null; // Exercise storage rejection and travel between asynchronous combat loads.
+let weekday='Anan'; // Drive the same calendar weekday adapter as the recurring club.
 let signupSaves=0; // Observe the real persistence callback only on reservation transitions.
 let onHour; // Drive the same midnight boundary callback the live calendar calls.
 const spawned=new Set();
@@ -19,7 +20,7 @@ const context={window:win,Math,performance:{now:()=>now}};
 win.VegetationCropRendering={mbRng(seed){seedCreations++;return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);}};
 vm.runInNewContext(fs.readFileSync('docs/js/festival-duels.js','utf8'),context);
 const api=win.FestivalDuels;
-const cfg={tile:32,now:()=>now,hour:()=>hour,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>{signupSaves++;return !saveFails;},toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
+const cfg={tile:32,now:()=>now,hour:()=>hour,weekday:()=>weekday,isFestivalDay:()=>active,getArea:()=>area,open:()=>active,blocked:()=>blocked,paused:()=>paused,canStartPlayer:()=>canStartPlayer,getLayout:()=>map,getWalkers:()=>walkers,getPlayer:()=>player,getPlayerTile:()=>({c:player.x/32,r:player.y/32}),day:()=>date,save:()=>{signupSaves++;return !saveFails;},toast:x=>toasts.push(x),canStandAt:()=>true,capturePlayer:()=>({equipmentSlots:{},health:player.health}),preparePlayer(){loan=true;},restorePlayer(original){loan=false;player.health=original.health;restores++;}};
 function follow(){for(const w of walkers){const t=api.targetFor(w.rec);if(t){w.area=t.area;w.root.position.x=t.c+.5;w.root.position.z=t.r+.5;}}}
 async function flush(){for(let i=0;i<6;i++)await Promise.resolve();}
 (async()=>{
@@ -184,5 +185,39 @@ assert(!api.serializeProgram().started.includes(0),'abandoned loading must not c
 resetDay();api.update();follow();delayedSpawn=new Promise(resolve=>{finishLoad=resolve;});
 api.update();paused=true;blocked=true;finishLoad();await flush();delayedSpawn=null;paused=false;blocked=false;
 assert.equal(spawned.size,0);assert.equal(api.diagnostics().phase,'idle');
-console.log('Seeded Hachutukara duels and board signup: timing, persistence, storage rejection, real rollover, async cancellation and authored board access passed');
+// The same lifecycle runs in an independent overnight venue and preserves both reservations.
+const clubArea='map_i_watchhouse_arena';
+function atClubBoard(){player.x=6.5*32;player.y=16.5*32;}
+function resetClub(dayName='Naru'){api.clear();date++;weekday=dayName;hour=21;now=0;area=clubArea;active=false;atClubBoard();api.setClubBoard({x:6.5,z:16.5});}
+resetClub();assert(api.canOpenBoard());assert.equal(api.boardData().venueId,'watchhouse');assert.equal(api.boardData().rows[0].time,'21:00');assert.equal(api.boardData().rows.at(-1).time,'01:30');
+assert.equal(api.boardData().rows.length,7);
+assert.equal(api.clubAttendance(walkers[0].rec).area,clubArea);
+assert(api.signUp(4).ok);const clubReservation=api.serializeClub().signup;
+assert.equal(clubReservation.dueMinute,1485);assert.equal(api.serializeSignup(),null,'club must not populate festival reservation');
+// Both sessions can be signed up separately on a festival evening that also hosts the club.
+active=true;area='town';hour=15.25;atBoard();assert(api.signUp(0).ok);const festivalReservation=api.serializeSignup();
+active=false;area=clubArea;hour=23.99;atClubBoard();api.update();
+assert(!api.serializeClub().signup.ready);
+date++;weekday='Tothu';hour=.74;now+=5000;api.update();assert(!api.serializeClub().signup.ready);
+assert.equal(api.serializeClub().signup.day,clubReservation.day,'midnight retains the meeting start date');
+hour=.75;now+=5000;api.update();assert(api.serializeClub().signup.ready);assert(api.diagnostics().playerBout);
+assert.equal(api.targetFor(walkers.find(w=>w.rec.id===clubReservation.opponent).rec).area,clubArea);
+follow();atWest();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');assert(loan);
+[a]=spawned;for(let i=0;i<3;i++)api.recordHit(player,a,5,{});api.update();assert(api.serializeClub().signup.done);assert(!loan);assert.equal(spawned.size,0);
+assert(!api.boardData().canSign);assert.equal(api.serializeSignup(),null,'old festival date is expired independently');
+// Across midnight save and restore: same seeded pairings, opponent and slot time.
+resetClub('Hronu');assert(api.signUp(5).ok);const clubSave=JSON.parse(JSON.stringify(api.serializeClub()));const clubRows=api.boardData().rows.map(r=>r.fighters.join(','));
+api.clear();api.restoreClub(clubSave);date++;weekday='Kruru';hour=1.1;now=5000;area='farm';api.update();
+assert.equal(api.serializeClub().signup.opponent,clubSave.signup.opponent);assert(!api.serializeClub().signup.ready);
+hour=1.5;api.update();assert(api.serializeClub().signup.ready);assert.equal(spawned.size,0);
+area=clubArea;atClubBoard();assert.deepEqual(Array.from(api.boardData().rows,r=>r.fighters.join(',')),Array.from(clubRows));
+hour=2;now+=5000;api.update();assert.equal(api.serializeClub().signup,null);assert(api.boardData().closed);assert(!api.clubAttendance(walkers[0].rec));assert.equal(spawned.size,0);
+// Spearhead's tutorial has priority over club matches and ordinary attendance.
+resetClub();win.CombatTutorial={active:()=>true};assert(api.boardData().suspended);assert(!api.signUp(0).ok);assert(!api.clubAttendance(walkers[0].rec));api.update();assert.equal(api.diagnostics().phase,'idle');
+delete win.CombatTutorial;assert(api.signUp(0).ok);api.update();follow();api.update();await flush();assert.equal(api.diagnostics().phase,'fighting');
+win.CombatTutorial={active:()=>true};api.update();assert.equal(spawned.size,0);assert(!api.serializeClub().signup.ready);delete win.CombatTutorial;
+// Regular off-days and daytime openings: board is informational and no offscreen combat starts.
+resetClub('Muunu');assert(api.boardData().closed);assert(!api.signUp(0).ok);assert(!api.clubAttendance(walkers[0].rec));api.update();assert.equal(spawned.size,0);
+resetClub('Naru');hour=20.5;assert(api.boardData().canSign);assert(!api.clubAttendance(walkers[0].rec));api.update();assert.equal(spawned.size,0);
+console.log('Shared duel scheduler: Hachutukara, Watch House overnight calendar, independent saves, attendance, tutorial exclusion and lifecycle passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
