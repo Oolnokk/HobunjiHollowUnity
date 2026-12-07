@@ -74,11 +74,11 @@ assert.equal(inventory.questReward, 1);
 
   class SaleElement {
     constructor() { this.children = []; this.nodes = new Map(); this.classList = { toggle() {} }; this.dataset = {}; }
-    set innerHTML(value) { this.html = value; this.children = []; this.nodes.clear(); }
+    set innerHTML(value) { this.html = value; this.children.forEach(child => { child.parentElement = null; }); this.children = []; this.nodes.clear(); }
     get innerHTML() { return this.html; }
     get childElementCount() { return this.children.length; }
-    appendChild(child) { this.children.push(child); child.parent = this; return child; }
-    remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
+    appendChild(child) { this.children.push(child); child.parentElement = this; return child; }
+    remove() { this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = null; }
     querySelector(selector) {
       if (!this.nodes.has(selector)) this.nodes.set(selector, new SaleElement());
       return this.nodes.get(selector);
@@ -138,5 +138,19 @@ assert.equal(inventory.questReward, 1);
   assert.equal(panel.sellInventoryAtStore('a', 1).earned, 7);
   assert.equal(packBuilds, 1);
   assert.equal(saves, 4);
+  // A stale detached control must not sell newly acquired items after a list rebuild.
+  bigPack.a = 3;
+  rowA.querySelector('.gs-sell-one').click();
+  assert.equal(bigPack.a, 3);
+  assert.equal(saves, 4);
+  // A still-visible stale row is reconciled even when the inventory changed externally.
+  window.GeneralStore.render();
+  const staleRow = list.children[0];
+  bigPack.a = 0;
+  staleRow.querySelector('.gs-sell-stack').click();
+  assert.equal(list.children[0].className, 'gs-sell-empty');
+  assert.equal(saves, 4);
+  assert.equal(window.GeneralStore.debugSnapshot().lastSale.saveFailed, false);
+  assert.equal(typeof window.GeneralStore.debugSnapshot().lastSale.saveMs, 'number');
 
 console.log('shipping box item pricing ok');
