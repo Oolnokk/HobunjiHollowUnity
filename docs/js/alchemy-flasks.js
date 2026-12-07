@@ -212,7 +212,7 @@
 
   function splashRadius(definition, playerOwned = true, flaskmasterRadius = null) {
     const rank = playerOwned ? (window.PerkSystem?.rank('alchemy', 'empowerFlasks') || 0) : 0; // Shared preview/impact perk authority.
-    const trinketRadius = !playerOwned ? 1 : (flaskmasterRadius ?? window.TrinketSystem?.combatMultiplier?.('flaskRadius') ?? 1); // NPC flasks never inherit the wearer's equipment; launched player flasks keep their release-time bonus.
+    const trinketRadius = flaskmasterRadius ?? (playerOwned ? window.TrinketSystem?.combatMultiplier?.('flaskRadius') ?? 1 : 1); // NPC flasks never inherit the wearer's equipment; launched player flasks keep their release-time bonus.
     return (definition.splashRadius || window.AlchemySystem.DEFAULT_SPLASH_RADIUS_TILES) * (1 + rank * 0.1) * trinketRadius;
   }
 
@@ -396,7 +396,7 @@
     const durationS = flightDuration(distanceTiles); // Readable distance-scaled travel time.
     const flaskmasterPower = window.TrinketSystem?.combatMultiplier?.('flaskPower') || 1; // Captured at the wearer's throw release; swapping trinkets mid-flight cannot change the payload.
     const flaskmasterRadius = window.TrinketSystem?.combatMultiplier?.('flaskRadius') || 1; // Keeps the flight's impact footprint equal to its authored release-time bonus.
-    projectiles.push(makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius }));
+    projectiles.push(makeProjectile({ itemKey: state.itemKey, payload: state.payload, definition: state.definition, sourceEntity: deps.getPlayer?.(), area: deps.getCurrentArea?.(), t: 0, durationS, distanceTiles, trailAccumulator:0, origin: { x: origin.x, y: origin.y, z: origin.z }, target, flaskmasterPower, flaskmasterRadius }));
     deps.inventory[state.itemKey]--; deps.clampInventoryStack?.(state.itemKey); // Debit only after the thrown sprite has captured the outgoing majority tint.
     emitSfx('release', { itemKey: state.itemKey, recipeId: state.definition.id, x: origin.x, y: origin.y, z: origin.z });
     aimState = null;
@@ -440,6 +440,8 @@
       definition,
       area: sourceEntity.areaId ?? deps.getCurrentArea?.(),
       sourceEntity,
+      flaskmasterPower: window.TrinketSystem?.statMultiplier?.(sourceEntity, 'flaskPower') || 1, // Snapshot the actual NPC's own gear at launch.
+      flaskmasterRadius: window.TrinketSystem?.statMultiplier?.(sourceEntity, 'flaskRadius') || 1,
       playerOwned: false,
       t: 0,
       durationS,
@@ -458,7 +460,8 @@
     const x = projectile.target.x * tile; // Splash center X.
     const y = projectile.target.z * tile; // Splash center Y.
     const playerOwned = projectile.playerOwned !== false; // Existing release-time ownership; NPC throws cannot claim local credit.
-    const killCreditAttacker = playerOwned ? deps.getPlayer?.() : null; // Used for both instant affliction and persistent ground fire.
+    const responsibleActor = projectile.sourceEntity || (playerOwned ? deps.getPlayer?.() : null); // Thrower persists through flight and splash.
+    const killCreditAttacker = responsibleActor; // Existing reward authority independently filters non-team sources.
     if(projectile.definition.application==='groundFire'){
       window.PersistentGroundFire?.ignite?.({area:projectile.area,x:projectile.target.x,
         z:projectile.target.z,y:projectile.target.y,
@@ -468,13 +471,13 @@
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
     entities.forEach(entity => {
-      const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (playerOwned ? projectile.flaskmasterPower || 1 : 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
+      const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (projectile.flaskmasterPower || 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, responsibleActor, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
     });
     deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Presentation-only burst.
     spawnImpactEffect(projectile, radiusTiles);
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
-    lastImpact = { recipeId: projectile.definition.id, x, y, radiusTiles, affected, flaskmasterPower: playerOwned ? projectile.flaskmasterPower || 1 : 1, at: performance.now() };
+    lastImpact = { recipeId: projectile.definition.id, x, y, radiusTiles, affected, flaskmasterPower: projectile.flaskmasterPower || 1, sourceId: responsibleActor?.id || null, at: performance.now() };
     disposeProjectile(projectile);
   }
 

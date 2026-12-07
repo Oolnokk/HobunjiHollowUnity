@@ -1192,6 +1192,7 @@
   RS.applyDamage = function drunkenAwareApplyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet' || !(amount > 0) || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
     entity.lastAttackReceivedAt = performance.now();
+    RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {
       const bonus = Math.min(RS.getAffliction(entity, "bruisedHealth"), finalDamage);
@@ -1206,6 +1207,7 @@
     if (convertible > 0) {
       removeDrunk(entity, DRUNK_HEALTH_ID, convertible);
       const added = original.addAffliction(entity, "bleedingHealth", convertible); // Actual converted Bleeding buildup.
+      RS.recordCombatImpact?.(entity, opts, added);
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Drunken conversion is a real damaging contribution even when ordinary Health is unchanged.
       RS.showAttackEffect?.(entity, 'bleedingHealth', added, opts);
     }
@@ -1216,6 +1218,7 @@
     if (transaction.ordinaryRemaining > 0) entity.health = round1(clamp(before - transaction.ordinaryRemaining, 0, original.getEffectiveMax(entity, "health")));
     if (entity === window.Combat?.deps?.player && opts.attacker?.rootledoot && entity.health <= 0) window.Rootledoots?.noteDown?.(opts.attacker, Math.max(0, transaction.ordinaryRemaining - before)); // Actual excess after damage conversion/absorption, before Health clamp.
     const lost = round1(before - (Number(entity.health) || 0));
+    RS.recordCombatImpact?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid);
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
     RS.settleSoulweight(entity, lost, transaction);
 

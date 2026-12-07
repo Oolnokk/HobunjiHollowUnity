@@ -735,8 +735,13 @@
     else if (definition.application === 'affliction' || definition.application === 'groundFire') {
       const id = definition.application === 'groundFire' ? 'burningHealth' : definition.afflictionId; // Instant splash; ground fire also persists in the world.
       const resource = window.ResourceSystem;
-      if (options.killCreditAttacker && resource?.addAttackAffliction) resource.addAttackAffliction(entity, id, amount, { environmental: true, killCreditAttacker: options.killCreditAttacker }); // Uses actual damaging buildup, without a second popup or attack scaling.
-      else resource?.addAffliction?.(entity, id, amount);
+      const impactOpts = { environmental: true, responsibleActor: options.responsibleActor ?? options.killCreditAttacker ?? null, killCreditAttacker: options.killCreditAttacker, damageSource: 'flask' }; // Keep combat responsibility independent of rewards.
+      if (!options.skipEmpower && options.killCreditAttacker && resource?.addAttackAffliction) resource.addAttackAffliction(entity, id, amount, impactOpts); // Retain the existing player splash path.
+      else {
+        const added = resource?.addAffliction?.(entity, id, amount); // Preserve the NPC splash's existing magnitude rules.
+        if (resource?.AFFLICTIONS?.[id]?.family && resource.AFFLICTIONS[id].family !== 'enhanced') resource.recordCombatImpact?.(entity, impactOpts, added);
+        if (added > 0 && (resource?.AFFLICTIONS?.[id]?.family === 'damage' || ['entrancedHealth','bruisedHealth','frostbittenStamina'].includes(id))) window.PlayerDowned?.recordDamageContribution?.(entity, impactOpts, added);
+      }
     }
     else if (definition.application === 'buff') addTimedEffect(definition, factor, options.potencyTier || 0);
     else if (definition.application === 'narcotic') {

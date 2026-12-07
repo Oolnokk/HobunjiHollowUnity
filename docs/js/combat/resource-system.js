@@ -1438,6 +1438,7 @@
     const beforeFire = buildup && (id === 'kindlingHealth' || id === 'burningHealth') ? getAffliction(entity, 'kindlingHealth') + getAffliction(entity, 'burningHealth') : null; // Exclude preexisting fire from new buildup.
     const added = window.ResourceSystem.addAffliction(entity, id, amount * vulnerability); // Incoming hit buildup only; do not amplify self-inflicted or beneficial resource grants.
     if (buildup) recordBruisedDotBuildup(entity, id, added, beforeFire, buildup);
+    if (AFFLICTIONS[id]?.family && AFFLICTIONS[id].family !== 'enhanced') recordCombatImpact(entity, opts, added); // Initial harmful buildup only; DoT ticks use other APIs.
     if (added > 0 && (AFFLICTIONS[id]?.family === 'damage' || id === 'entrancedHealth' || id === 'bruisedHealth' || id === 'frostbittenStamina')) {
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Damaging buildup itself is participation; later ticks need not guess who last hit.
     }
@@ -1464,11 +1465,50 @@
     }
   }
 
+  // Runtime-only attribution; no saved actor references, timers or per-frame scans.
+  const recentCombatImpacts = new WeakMap(); // Two distinct sources are enough for Cross Strike even after a self-authored follow-up.
+  const directImpactSources = new WeakMap(); // Physical carrier-hit triggers use the source of this exact impact, not older affliction history.
+  function responsibleActor(opts = {}) {
+    return Object.hasOwn(opts, 'responsibleActor') ? opts.responsibleActor : opts.attacker || null;
+  }
+  function sameCombatActor(a, b) {
+    return a === b || !!(a && b && a.id != null && b.id != null && a.id === b.id);
+  }
+  function recordCombatImpact(entity, opts = {}, amount = 0, at = nowMs()) {
+    const actor = responsibleActor(opts); // Environmental reward ownership is intentionally not a fallback.
+    if (!(amount > 0) || !entity || !actor || sameCombatActor(actor, entity) || !Number.isFinite(at)) return;
+    const entry = { actor, at, source: opts.damageSource || opts.reason || opts.tag || 'attack' }; // Accepted incoming impact, not periodic damage.
+    const previous = recentCombatImpacts.get(entity);
+    const other = previous?.[0] && !sameCombatActor(previous[0].actor, actor) ? previous[0] : previous?.[1];
+    recentCombatImpacts.set(entity, other && !sameCombatActor(other.actor, actor) ? [entry, other] : [entry]);
+  }
+  function recordDirectImpactSource(entity, opts = {}) {
+    const actor = responsibleActor(opts); // Unknown direct hits must erase a previous hit's source.
+    if (actor) directImpactSources.set(entity, { actor, at: entity.lastAttackReceivedAt });
+    else directImpactSources.delete(entity);
+  }
+  function getLastDirectImpactActor(entity) {
+    const entry = entity && directImpactSources.get(entity);
+    return entry && entry.at === entity.lastAttackReceivedAt ? entry.actor : null;
+  }
+  function hasRecentOtherCombatImpact(entity, attacker, windowMs = 1000, at = nowMs()) {
+    return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
+      hit.at <= at && at - hit.at <= windowMs && !sameCombatActor(hit.actor, attacker));
+  }
+  function hasRecentCombatImpactFrom(entity, attacker, windowMs = 2000, at = nowMs()) {
+    return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
+      hit.at <= at && at - hit.at <= windowMs && sameCombatActor(hit.actor, attacker));
+  }
+  function recentCombatImpactSnapshot(entity) {
+    return (recentCombatImpacts.get(entity) || []).map(hit => ({ actorId: hit.actor.id ?? hit.actor.name ?? null, at: hit.at, source: hit.source }));
+  }
+
   function applyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
     if (!(amount > 0)) { window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
     entity.lastAttackReceivedAt = nowMs();
+    recordDirectImpactSource(entity, opts); // Retain the actual source before a carrier-hit explosion can run.
 
     let finalDamage = amount * timedDebuffModifier(entity, "incomingDamage"); // Exposed and future timed vulnerability effects amplify the actual incoming direct-damage transaction.
     if (opts.heavy) {
@@ -1484,6 +1524,7 @@
     const before = entity.health;
     entity.health = round1(clamp(entity.health - transaction.ordinaryRemaining, 0, getEffectiveMax(entity, "health")));
     const lost = round1(before - entity.health);
+    recordCombatImpact(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only real Health/reserve loss qualifies.
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Only actual Health/reserve loss qualifies.
     settleSoulweight(entity, lost, transaction);
     // Shared player/NPC damage path: retain the real lethal weapon type, not a
@@ -1754,6 +1795,7 @@
     spendStamina,
     spendFooting,
     applyDamage,
+    recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.
