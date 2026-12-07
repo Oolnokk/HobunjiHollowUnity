@@ -1,0 +1,44 @@
+'use strict';
+// Exercise the real shared mount module in isolation; no browser/GPU required.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const src = fs.readFileSync('docs/js/mount-system.js','utf8');
+const window = {};
+vm.runInNewContext(src,{window,Math,Number,WeakMap,Object,document:{getElementById:()=>null}});
+const mounts = window.Mounts;
+const angleDiff = (a,b) => Math.atan2(Math.sin(a-b),Math.cos(a-b));
+const deps = { ACCEL: 800, DECEL: 600, TILE: 48, clamp: (x,a,b)=>Math.max(a,Math.min(b,x)), angleDiff };
+// HUD init short-circuits without a browser document.
+mounts.init(deps);
+assert.equal(mounts.npcMountKind('omgurku'), 'omgurku');
+assert.equal(mounts.npcMountKind('porakaneki','nazgraku'),'nazgraku');
+assert.equal(mounts.npcMountKind('porakaneki'),null);
+assert(Math.abs(mounts.npcMountedTopSpeed(200)-220)<1e-9);
+const a={id:'a',_npcMountedKind:'omgurku',areaId:'zone'},b={id:'b',_npcMountedKind:'nazgraku',areaId:'zone'};
+const top=mounts.npcMountedTopSpeed(200);
+mounts.beginNpcRideFrame(a,0.1,true);
+mounts.beginNpcRideFrame(b,0.1,true);
+const first=mounts.npcGroundStep(a,1000,0,top,top,0.1,true);
+assert(first.dx>0 && first.speed<top,'mount accelerates rather than instantly reaching full speed');
+const bStep=mounts.npcGroundStep(b,0,1000,top,top,0.1,false);
+assert(Math.abs(bStep.dx)<1e-6&&bStep.dy>0,'actor-specific heading and independent boosts');
+for(let i=0;i<10;i++){mounts.beginNpcRideFrame(a,0.1,true);mounts.npcGroundStep(a,1000,0,top,top,0.1,true);}
+assert(first.speed>top,'wheat ramps above cruise using shared rules');
+mounts.beginNpcRideFrame(a,0.1,true);
+const previous=first.heading;
+mounts.npcGroundStep(a,0,1000,top,top,0.1,false);
+assert(Math.abs(angleDiff(first.heading,previous))<Math.PI/2,'turning has a speed-dependent limit');
+mounts.acceptNpcGroundStep(a,0,0.1);
+assert(mounts.npcRideDebug.blocked>0,'blocked travel reports collision drag');
+mounts.beginNpcRideFrame(a,0.1,false);
+assert.equal(mounts.npcGroundStep(a,100,0,top,top,0.1,true),null,'unrendered actor never runs detailed steering');
+assert.equal(mounts.npcMountedDamageMultiplier(a),1,'hidden actor cannot retain gallop damage');
+mounts.beginNpcRideFrame(a,0.1,true);
+assert(mounts.npcGroundStep(a,1000,0,top,top,0.1,false).speed<top,'waking cannot reuse stale momentum');
+const game=fs.readFileSync('docs/game.js','utf8'), bandit=fs.readFileSync('docs/js/combat/combat-bandit.js','utf8');
+assert.match(bandit,/npcMountKind\?\.\(roster\.appearance\?\.speciesId, roster\.mountSpecies\)/);
+assert.match(game,/npcMountKind\?\.\(appearance\.speciesId, rec\?\.mountSpecies\)/);
+assert.match(game,/npcGroundStep\(c,/);
+assert.match(game,/npcGroundStep\(this,/);
+console.log('shared NPC mount movement regressions passed');
