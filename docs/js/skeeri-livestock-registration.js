@@ -10,7 +10,7 @@
     perched: 'assets/creaturesprites/skeeri_planebent_perched.png',
     wings: 'assets/creaturesprites/skeeri_wings.png',
   }); // Reuses the existing authored planebent Skeeri artwork.
-  const COLORS = Object.freeze([
+  const PLANEBENT_COLORS = Object.freeze([
     ['rust', '#854e48'], ['ochre', '#967d55'],
     ['seaglass', '#497a75'], ['blue', '#5f788d'],
     ['indigo', '#56506b'], ['violet', '#6b536d'],
@@ -31,7 +31,8 @@
     if(livestock.resources) delete livestock.resources[KIND]; // Live-bearing Skeeri never produce farm eggs.
     const genetics = game.creatureGenetics || (game.creatureGenetics = {});
     const palettes = genetics.palettes || (genetics.palettes = {});
-    palettes[KIND] ||= COLORS.map(([id,hex]) => ({id,name:id,hex,weight:1})); // Existing genetics handles random coats and offspring.
+    palettes[KIND] = palettes.default; // Natural Skeeri share the mammalian palette by reference, including its rarity weights.
+    palettes['skeeri-planebent'] ||= PLANEBENT_COLORS.map(([id,hex]) => ({id,name:id,hex,weight:1})); // Preserve legacy planar breeding colors.
     return true;
   }
 

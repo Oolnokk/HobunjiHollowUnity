@@ -11,7 +11,7 @@ const inventory = {}; // The same count-based bag shape used by FarmAnimals and 
 const stats = {saves:0,genotypes:[],refreshes:0}; // Tracks successful transactions without assuming any UI DOM.
 const W = {
   SCRATCHBONES_CONFIG:{game:{livestock:{itemKinds:{},resources:{},animalWidths:{},diet:{}},
-    creatureGenetics:{palettes:{default:[{id:'brown',name:'Brown',hex:'#65403d',weight:1}]}}}},
+    creatureGenetics:{palettes:{default:[{id:'brown',name:'Brown',hex:'#65403d',weight:4},{id:'cream',name:'Cream',hex:'#c7aa77',weight:4},{id:'charcoal',name:'Charcoal',hex:'#55585c',weight:4}]}}}},
   __hobunjiPlayerProfile:{worldId:'world-alpha'},
   InventoryStacks:{MAX_TOTAL:3},
   CreatureGeneticsRender:{SPECIES:{}},
@@ -43,7 +43,8 @@ assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.itemKinds.fertileSkeeriEgg,'sk
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.itemKinds.skeeriEgg,undefined,'ordinary eggs must never hatch');
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.resources.skeeri,undefined,'live-bearing Skeeri never produce eggs');
 assert.equal(W.SCRATCHBONES_CONFIG.game.livestock.diet.skeeri,'predator');
-assert.equal(W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes.skeeri.length,6);
+assert.equal(W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes.skeeri,W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes.default,'natural Skeeri use the canonical mammalian palette');
+assert.equal(W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes['skeeri-planebent'].length,6);
 const db={'gar-wolf':{label:'Gar-wolf'}},defs={},bagItems=[]; // Registration matches WildlifeSpawn's injected registries.
 assert(api.register({CREATURE_DB:db,ITEM_DEFS:defs,inventoryItems:bagItems}));
 assert.equal(db.skeeri.hostile,false);
@@ -127,12 +128,17 @@ for (const sizeClass of ['small','medium','large']) {
   const parentA = genetic.makeDefaultGenotype('skeeri');
   const parentB = genetic.makeDefaultGenotype('skeeri');
   assert(colors.has(parentA.base.color) && colors.has(parentB.base.color),
-    'fresh Skeeri coats must use authored palette colors');
+    'fresh Skeeri coats must use mammalian palette colors');
+  assert.equal(parentA.skeeriTradition,'natural');
+  assert(colors.has(parentA.secondary.color));
   parentA.sizeClass=sizeClass;
   parentB.sizeClass=sizeClass;
   const offspring = genetic.crossOffspring(parentA,parentB,'skeeri',0);
   assert.equal(offspring.sizeClass,sizeClass,'size must remain inherited when mutation chance is zero');
   assert(colors.has(offspring.base.color),'offspring must retain an allowed Skeeri coat');
+  assert(colors.has(offspring.secondary.color));
+  assert.equal(offspring.skeeriTradition,'natural');
+  assert.equal(offspring.skeeriPattern,offspring.secondary.color);
   const role = sizeClass==='small'?'shoulderPet':'companion';
   assert.equal(genetic.stableEntryRole({kind:'skeeri',genotype:offspring}),role,
     'Stable must obey Pingdort size-to-role limits');
@@ -140,6 +146,7 @@ for (const sizeClass of ['small','medium','large']) {
     'on-screen traits must agree with actual Stable slot eligibility');
 }
 
+const planarColors = new Set(W.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes['skeeri-planebent'].map(entry=>entry.hex));
 const sire=genetic.makeDefaultGenotype('skeeri');
 const dam=genetic.makeDefaultGenotype('skeeri');
 Object.assign(sire,{skeeriTradition:'hronal',secondary:{...sire.secondary,color:'#967d55'},skeeriPattern:'#967d55',skeeriEyes:'#ff8027'});
@@ -149,9 +156,25 @@ for(let n=0;n<25;n++){
   const parent=[sire,dam].find(candidate=>candidate.skeeriTradition===chick.skeeriTradition);
   assert(parent,'a domesticated offspring must inherit one real parent tradition');
   assert.equal(chick.skeeriPattern,chick.secondary.color,'marking colors follow inherited body color B');
-  assert(colors.has(chick.secondary.color),'inherited B uses an allowed Skeeri coat color');
+  assert(planarColors.has(chick.secondary.color),'planebent inherited B uses the preserved planar coat palette');
+  assert(planarColors.has(chick.base.color));
   assert.equal(api.paletteForGenotype(chick).pattern,chick.secondary.color,'flying rig reads the shared B gene');
   assert.equal(chick.skeeriEyes,parent.skeeriEyes,'glowing eyes must follow the same parent');
+}
+// Exercise the real natural wild palette and crossbreeding without touching the renderer.
+const wildHost = {SCRATCHBONES_CONFIG:W.SCRATCHBONES_CONFIG};
+vm.runInNewContext(read('docs/js/skeeri-ruins.js'),{window:wildHost,console});
+for(let i=0;i<40;i++){
+  const a=wildHost.SkeeriRuins.paletteFor('natural','mine:'+i);
+  const b=wildHost.SkeeriRuins.paletteFor('natural','mine:'+i);
+  assert.deepEqual(a,b,'natural wild colors are deterministic');
+  assert(colors.has(a.body)&&colors.has(a.pattern),'both wild pigments use the mammalian palette');
+  assert.notEqual(a.body,a.pattern);
+  assert.equal(a.theme,'natural');
+  const natural=genetic.makeDefaultGenotype('skeeri');
+  const mixed=genetic.crossOffspring(natural,sire,'skeeri',1);
+  const allowed=mixed.skeeriTradition==='natural'?colors:planarColors;
+  assert(allowed.has(mixed.base.color)&&allowed.has(mixed.secondary.color),'mixed offspring and mutations use the inherited tradition palette');
 }
 const geneticsSource=read('docs/js/creature-genetics.js');
 assert(geneticsSource.includes('skeeri: []'),'normal livestock genotype inheritance is required');
