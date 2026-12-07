@@ -3076,7 +3076,7 @@
     // Snapshot the source (and shading source) pixels before the first yield
     // below, so the composite never mixes two states of a caller's canvas.
     const out = Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = out.getContext('2d');
+    const ctx = out.getContext('2d', { willReadFrequently: true }); // Read back here and again by callers (furniture engraving carve).
     ctx.drawImage(imageOrCanvas, 0, 0, width, height);
     const base = ctx.getImageData(0, 0, width, height);
     let shadeSourceData = base.data; // Defaults to the visible base for callers that do not have the pre-tint raster.
@@ -3186,23 +3186,30 @@
 
     if (typeof directShadeFill !== 'function') throw new Error('ColorFill unavailable during woven pattern composition');
     await window.PixelWorkYield?.maybeYield();
+    // Per-pixel flag arrays rather than predicates: ColorFill's mask fast path picks the same
+    // pixels without a closure call per pixel, which kept this one step a long task on big sprites.
+    const overpassStrand = overpassInkHex && overpassIndex >= 0 ? sampledMasks[overpassIndex] : null;
+    const primaryApply = new Uint8Array(pixelCount);
+    for (let p = 0; p < pixelCount; p++) primaryApply[p] = garmentMask[p] && combinedMask[p] && !(overpassStrand && overpassStrand[p]) ? 1 : 0;
     directShadeFill(base.data, [r, g, b], {
       sourceData: shadeSourceData,
       debugLabel,
       samplePredicate: i => !!garmentMask[i >> 2],
-      applyPredicate: i => {
-        const p = i >> 2;
-        return !!garmentMask[p] && !!combinedMask[p] && (!overpassInkHex || !sampledMasks[overpassIndex]?.[p]);
-      },
+      sampleMask: garmentMask,
+      applyMask: primaryApply,
     });
-    if (overpassInkHex && overpassIndex >= 0) {
+    if (overpassStrand) {
       // A second shade-fill pass uses the uncolored authored source, not the primary ink, so the
       // overpass retains its own dye/shading without bleeding into the under-strand or its clearance.
+      await window.PixelWorkYield?.maybeYield();
+      const overpassApply = new Uint8Array(pixelCount);
+      for (let p = 0; p < pixelCount; p++) overpassApply[p] = garmentMask[p] && overpassStrand[p] ? 1 : 0;
       directShadeFill(base.data, hexRgb(overpassInkHex), {
         sourceData: shadeSourceData,
         debugLabel,
         samplePredicate: i => !!garmentMask[i >> 2],
-        applyPredicate: i => !!garmentMask[i >> 2] && !!sampledMasks[overpassIndex][i >> 2],
+        sampleMask: garmentMask,
+        applyMask: overpassApply,
       });
     }
 

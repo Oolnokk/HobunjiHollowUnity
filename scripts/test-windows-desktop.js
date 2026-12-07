@@ -36,10 +36,15 @@ for (const value of [
 
 const index = fs.readFileSync(path.join(roots.gameRoot, 'index.html'), 'utf8');
 const localized = localizeGameHtml(index);
-assert.ok(localized.includes('src="/__desktop_vendor__/three.min.js"'));
-assert.ok(localized.includes('src="/__desktop_vendor__/TransformControls.js"'));
+// The game page loads its own bundled three.js from docs/vendor; nothing to rewrite.
+assert.match(localized, /src="vendor\/three\/three\.global\.min\.js\?v=[A-Za-z0-9_-]+"/, 'Game page loads the bundled three.js');
 assert.ok(!localized.includes('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'));
 assert.ok(!localized.includes('https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js'));
+// Tool pages still reference r128 on the CDN and are served from the desktop vendor copies.
+const toolPage = localizeGameHtml('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>'
+  + '<script src="https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js"></script>');
+assert.ok(toolPage.includes('src="/__desktop_vendor__/three.min.js"'));
+assert.ok(toolPage.includes('src="/__desktop_vendor__/TransformControls.js"'));
 assert.ok(localized.includes('js/local-save-folder.js'), 'Retains existing save code');
 assert.ok(localized.includes('game.js'), 'Retains original game entry point');
 

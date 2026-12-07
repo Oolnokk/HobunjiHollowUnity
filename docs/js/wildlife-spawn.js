@@ -1964,6 +1964,39 @@
     if (isLocalListenerZone(zoneId)) deps.showToast(`${motherDef.label || 'A drenkirra Nestmother'} is nesting nearby.`, false);
   }
 
+  // Nest trees are chosen on the zone's first frame; bandit camps stamp later and clear the trees under their
+  // footprint. Camps stay clear of chosen nest trees (nestTreeAvoidPoints), and a camp that still clears one, such as
+  // a saved camp restamped on its old footprint, retires the nest and its family here so nothing is left hanging in
+  // the air; the next nest pass picks a standing tree and spawns a new family there.
+  function nestTreeAvoidPoints(zoneId, minDistance) {
+    if (!(minDistance > 0)) return [];
+    return (_nestTreeSelectionCache.get(zoneId) || []).map(entry => ({ col: entry.col + 0.5, row: entry.row + 0.5, minDistance }));
+  }
+  function onFloraCleared(zoneId, tiles) {
+    const selected = _nestTreeSelectionCache.get(zoneId);
+    if (!selected?.length || !tiles?.length) return 0;
+    const cleared = new Set(tiles.map(t => `${t.x},${t.y}`));
+    let retired = 0;
+    for (let i = selected.length - 1; i >= 0; i--) {
+      const entry = selected[i];
+      if (!cleared.has(entry.key)) continue;
+      selected.splice(i, 1); // The next ensureCurrentZoneNestTrees pass selects a standing tree in its place.
+      const key = `${zoneId}:nesttree:${entry.key}`;
+      const nest = entry.branch?.nest;
+      if (nest?.mesh) { nest.mesh.parent?.remove(nest.mesh); nest.mesh = null; }
+      if (entry.branch) entry.branch.nest = null;
+      for (const creature of [...deps.hostileObjects]) {
+        if (creature.nestTreeKey !== key || creature.health <= 0) continue; // Corpses stay lootable.
+        deps.hostileObjects.delete(creature);
+        deps.despawnCreature?.(creature); // The replacement nest brings its own family; never two packs for one nest slot.
+      }
+      nestTreeEverSpawned.delete(key); pendingNestTreeRespawn.delete(key); nestTreeLastKnownAlive.delete(key);
+      retired++;
+      window.__farmLog?.(`[wildlife] Drenkirra nest at (${entry.col},${entry.row}) retired: its tree was cleared for a camp.`, 'wildlife');
+    }
+    return retired;
+  }
+
   function ensureCurrentZoneNestTrees() {
     const currentArea = deps.getCurrentArea();
     if (currentArea !== NEST_TREE_ZONE_ID) return;
@@ -2293,6 +2326,8 @@
       }
       return { zoneId, configuredHerds: herdCount, species: [...(zdef.roamingHerdSpecies || [])], herds };
     },
+    nestTreeAvoidPoints, // Bandit camps keep their footprints off chosen Drenkirra nest trees.
+    onFloraCleared, // Camps report the tree tiles they clear; nests on them are retired and re-picked.
     __test: Object.freeze({
       findCliffDenRelocationSite,
       sourceScaleTileView,

@@ -43,6 +43,7 @@
             '#ifdef USE_MAP\n  diffuseColor.a *= texture2D( map, vUv ).a;\n#endif');
         };
         mat.customProgramCacheKey = () => 'perception-mask';
+        window.HobunjiNodePorts?.mapAlphaOnly(mat, 'perception-mask'); // WebGPURenderer twin.
         byCategory.set(key, mat);
       } else if (mat.map !== map) {
         // Sprite animations can swap the source's texture; follow it.
@@ -68,7 +69,7 @@
       maskRT = new T.WebGLRenderTarget(1, 1, { minFilter: T.LinearFilter, magFilter: T.LinearFilter, format: T.RGBAFormat, depthBuffer: false });
       postScene = new T.Scene();
       postCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-      postMaterial = new T.ShaderMaterial({
+      postMaterial = window.HobunjiNodePorts?.enabled() ? nodePostMaterial(T, maskRT) : new T.ShaderMaterial({
         uniforms: { tMask: { value: null }, uTexel: { value: new T.Vector2(1, 1) }, uTime: { value: 0 } },
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
         // Inside a silhouette: a soft pulsing tint. Just outside: a bright
@@ -98,6 +99,41 @@
       const quad = new T.Mesh(new T.PlaneGeometry(2, 2), postMaterial);
       quad.frustumCulled = false;
       postScene.add(quad);
+    }
+
+    // WebGPURenderer version of the post shader above: same taps and weights.
+    // Render-target texture, sampled at texture-space V (js/outline-composite-material.js).
+    function nodePostMaterial(T, target) {
+      const { Fn, If, Discard, texture, uniform, uv, vec2, vec3, vec4, float, sin, select, positionGeometry } = T.TSL;
+      const material = new T.NodeMaterial();
+      Object.assign(material, { name: 'hobunji_perception_mask_post', transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+      const tMask = texture(target.texture);
+      const u = material.uniforms = {
+        tMask: { get value() { return tMask.value; }, set value(v) { if (v) tMask.value = v; } },
+        uTexel: uniform(new T.Vector2(1, 1)), uTime: uniform(0),
+      };
+      material.vertexNode = vec4(positionGeometry.xy, 0, 1);
+      material.fragmentNode = Fn(() => {
+        const coord = vec2(uv().x, uv().y.oneMinus()).toVar();
+        const c = tMask.sample(coord).toVar();
+        const result = vec4(c.rgb, sin(u.uTime.mul(3)).mul(0.08).add(0.34)).toVar();
+        If(c.a.lessThanEqual(0.5), () => {
+          const best = float(0).toVar(), col = vec3(0).toVar();
+          for (let i = 0; i < 8; i++) {
+            const ang = i * 0.7853982;
+            for (let r = 1; r <= 3; r++) {
+              const s = tMask.sample(coord.add(vec2(Math.cos(ang) * r, Math.sin(ang) * r).mul(u.uTexel))).toVar();
+              const w = s.a.mul(r === 1 ? 1 : (r === 2 ? 0.85 : 0.45)).toVar();
+              col.assign(select(w.greaterThan(best), s.rgb, col));
+              best.assign(select(w.greaterThan(best), w, best));
+            }
+          }
+          If(best.lessThanEqual(0.01), () => { Discard(); });
+          result.assign(vec4(col, best));
+        });
+        return result;
+      })();
+      return material;
     }
 
     const _size = { v: null };

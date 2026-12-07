@@ -106,6 +106,7 @@
       }
       changed++;
     }
+    if (changed && !restore) window.WildlifeSpawn?.onFloraCleared?.(zoneId, snapshots.filter(snap => snap.type === 'shrub')); // A cleared nest tree must not leave its nest floating.
     if (changed && zi) deps.refreshZoneGroundVisuals(zoneId);
     return changed;
   }
@@ -1465,13 +1466,23 @@
   function wildernessChunkSizeTiles() {
     return Math.max(1, Math.floor(Number(window.WildernessChunks?.constants?.CHUNK_TILES) || 16));
   } // Canonical chunk size shared with the streamed wilderness renderer.
+  const BANDIT_MIN_ENTRY_DISTANCE_FLOOR = 6; // Last-resort entry buffer when the authored distance leaves no site.
   function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks) {
+    const authoredEntryDistance = Math.max(0, Number(placement.minDistanceFromEntry) || 0);
+    const entryDistances = [...new Set([authoredEntryDistance, Math.round(authoredEntryDistance / 2), Math.min(authoredEntryDistance, BANDIT_MIN_ENTRY_DISTANCE_FLOOR)])];
+    for (const minDistanceFromEntry of entryDistances) {
+      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry);
+      if (instance) return instance;
+    }
+    return null;
+  } // Keeps camps well away from the arrival road, relaxing only when the zone has no farther site.
+  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry) {
     let instance = null;
     for (const clearance of [placement.clearanceTiles ?? 2, 1, 0]) {
       instance = window.TemporaryLocales.stamp(view, localeDef, {
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
-        minDistanceFromEntry: placement.minDistanceFromEntry,
+        minDistanceFromEntry,
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1487,7 +1498,8 @@
     const view = _banditZoneView(zoneId);
     if (!view) return null;
     const placement = localeDef.placement || {};
-    const caveAvoid = window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(deps.zoneLayouts?.get?.(zoneId)) || []; // Reuse the shared live Banubu cave site, not a duplicate hardcoded location.
+    const caveAvoid = (window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(deps.zoneLayouts?.get?.(zoneId)) || []) // Reuse the shared live Banubu cave site, not a duplicate hardcoded location.
+      .concat(window.WildlifeSpawn?.nestTreeAvoidPoints?.(zoneId, placement.minDistanceFromNestTree ?? 12) || []); // Chosen Drenkirra nest trees are never cleared for a camp.
     let avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12).concat(caveAvoid);
     let avoidChunks = porakanekiAvoidChunks(zoneId);
     let instance = null;

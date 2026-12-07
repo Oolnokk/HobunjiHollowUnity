@@ -216,6 +216,7 @@
     material.colorWrite = false;
     sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = 'player_yawn_stretch_final_hand_pose';
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = -99985; // Just after the -100000 normal hand driver and -99990 dance presentation.
     sentinel.onBeforeRender = () => { if (entry) { suppressHeldVisuals(); syncHandOwnership(); applyStretch(); } };

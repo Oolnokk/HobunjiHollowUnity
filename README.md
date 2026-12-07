@@ -404,6 +404,13 @@ will need addressing.
 - Saved per character per world as `member.romanceState`. Executable coverage:
   `scripts/test-romance-dating.js`.
 
+### NPC agendas: fixed posts vs. deciding in the zone
+
+- Fixed tiles are for posts only: shopkeepers at their counters, smiths/carpenters/farmers/the Watch at work, Father Hunundi at the altar for prayers and Temple Service, Eldress Teacup at the communion fire during the Spirit Counsel, musicians performing, and everyone's own bed at night.
+- Everything else (meals, visits to the inn, days off, evenings at home, time in the square, attending services) is an `activity: "spendTime"` agenda beat naming only an **area** (`destinationArea`), what the NPC came for (`wants`: sit/eat/drink/chat/music/wander/visit) and optional `preferRoles`/`arrivalStationId`/`arrivalRole`. The NPC heads for an arrival spot there; once inside, `NpcActivityPlanner.runZoneLife` (`docs/js/npc-activity-planner.js`) picks from what the place actually offers (free seats, seats at tables for eating/drinking, people to talk to, a performance, role spots, room to wander), weighted by wants and personality, and holds that choice for 20–150 s before deciding again. People and performances are judged while the player is in the area; off-screen NPCs choose only among places.
+- Chairs named by tile in agenda data (`furniture_chair_<area>_<col>_<row>`) resolve to the chair registered on that tile even when it registered under its furniture instance id (`NpcScheduling.resolveNpcStationTarget`). Before this, seats such as Aliri's inn chair were never found and she wandered wherever she stood. A `spendTime` arrival seat that is missing or taken is only a preference; the NPC picks another spot in the area.
+- Long bed-only "home" windows were split into an evening at home (`spendTime` in the household's main room) and a shorter sleep. `scripts/test-npc-agenda-data-integrity.js` rejects a new leisure/plan beat pinned to a station.
+
 ### Family roadmap and hybrid schedules
 
 - An adoption dream now offers a direct decision before opening child creation. You may accept, or postpone until a later farmhouse sleep after **1, 14, or 28 in-game days**; the chosen earliest day persists through saves. Biological pregnancy and eggs are unchanged.

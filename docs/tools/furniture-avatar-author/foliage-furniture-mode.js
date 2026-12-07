@@ -20,13 +20,13 @@
     await loadClassicScript('furniture-daylight-windows.js?v=20261026ha5312a8');
     await loadClassicScript('furniture-decal-catalog.js?v=20260907a');
     await loadClassicScript('furniture-piece-animations.js?v=20261004hd781699');
-    await loadClassicScript('../../js/color-fill.js?v=20261117h93b0e83');
+    await loadClassicScript('../../js/color-fill.js?v=20261206h8727c70');
     await loadClassicScript('../../js/motif-store.js?v=20260920patterns1');
     await loadClassicScript('../../js/pattern-library.js?v=20261026hPlayerDefaults5');
     await loadClassicScript('../../js/repo-pattern-library.js?v=20261111h873ccf1');
     await loadClassicScript('../../js/pattern-authoring.js?v=20261124patternNestAudit5');
-    await loadClassicScript('../../js/clothing-weaving-system.js?v=20261206loneWildlife1');
-    await loadClassicScript('../../js/furniture-pattern-surfaces.js?v=20261128hd05951c');
+    await loadClassicScript('../../js/clothing-weaving-system.js?v=20261206h7491bed');
+    await loadClassicScript('../../js/furniture-pattern-surfaces.js?v=20261206h002a15d');
     await loadClassicScript('furniture-patterns.js?v=20261026hOverpassInk3');
   })().catch(error => console.error('[Furniture Author Extensions]', error));
 })();

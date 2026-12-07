@@ -151,6 +151,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${record.options.name || record.rig?.speciesId || 'avatar'}_free_hand_forearm_align`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     // Normal hand sync: -100000. Dance translation: -99990. Forearm orientation
     // must happen after both and before the visible hand is drawn.

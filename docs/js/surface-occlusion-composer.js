@@ -75,7 +75,7 @@
       || data.isRichFoliageBillboard === true
       || (object.isInstancedMesh && data.isBillboard === true)
       || someMaterial(object.material, material => !!(
-        material?.isShaderMaterial
+        (material?.isShaderMaterial || material?.isNodeMaterial)
         && material.uniforms?.uGrassTex
         && material.uniforms?.uDensity
         && material.uniforms?.uStrength

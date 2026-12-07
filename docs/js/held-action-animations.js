@@ -427,11 +427,11 @@
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
     new URL('js/procedural-hand-attachments.js?v=20261127wristIntegrated8', docsBase).href,
-    new URL('js/procedural-hand-outline-parity.js?v=20261127screenMaskParity1', docsBase).href,
+    new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261204h735a989', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
     new URL('js/procedural-hand-shoulder-aim.js?v=20261201h86132ce', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261127idleMainMerge1', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261206h762d343', docsBase).href,
   ];
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time

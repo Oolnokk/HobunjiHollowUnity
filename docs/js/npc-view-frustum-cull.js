@@ -13,6 +13,12 @@
   let frustum = null, viewProjection = null, bounds = null; // Reused world-view primitives per render call.
   let clipProjection = null; // Crops the existing perspective/orthographic camera to a scissored depth-pass rectangle.
   let renderWalkers = null, renderScene = null; // Active only during renderWorldPasses; NEVER retained into simulation.
+  // Walkers the last world render left out because their generous bound sphere was off-camera. The
+  // walker update reads it (wasOffscreen) to settle their procedural legs/pants at the off-area cadence
+  // instead of solving a gait nobody can see. Only a recent result counts, so a camera cut or a frame
+  // without world passes can never keep a visible NPC on the slow cadence.
+  let offscreenWalkers = new WeakSet(), offscreenAt = -Infinity;
+  const OFFSCREEN_RESULT_MAX_AGE_MS = 250;
   const stats = {
     frames: 0, eligible: 0, hidden: 0, inside: 0, close: 0,
     inactive: 0, replayChecks: 0, replayHidden: 0, diagnostic: false, enabled: true,
@@ -41,6 +47,7 @@
       frustum.setFromProjectionMatrix(viewProjection);
     }
     const changed = []; // Only roots hidden by this call, not NPCs already hidden by gameplay.
+    const offscreen = new WeakSet(); // Becomes offscreenWalkers once the whole list is classified.
     let eligible = 0, hidden = 0, inside = 0, close = 0, inactive = 0;
     const cameraMatrix = camera.matrixWorld?.elements; // World eye handles parented cutscene cameras.
     const eyeX = cameraMatrix?.[12] ?? camera.position?.x ?? 0;
@@ -70,7 +77,10 @@
       changed.push(root);
       root.visible = false;
       hidden++;
+      if (!diagnosticHideAll) offscreen.add(walker);
     }
+    offscreenWalkers = offscreen;
+    offscreenAt = performance.now();
     Object.assign(stats, { frames: stats.frames + 1, eligible, hidden, inside, close, inactive,
       replayChecks: 0, replayHidden: 0, diagnostic: diagnosticHideAll, enabled }); // One world-render snapshot.
     renderWalkers = walkers; // Scoped registration lets the held renderer cull NPC occluders in its local depth rectangles.
@@ -138,7 +148,8 @@
   window.NpcViewFrustumCull = Object.freeze({
     suspendForRender,
     suspendOutsideReplayRect,
-    setEnabled(value) { enabled = value !== false; stats.enabled = enabled; return enabled; },
+    setEnabled(value) { enabled = value !== false; stats.enabled = enabled; offscreenWalkers = new WeakSet(); return enabled; },
+    wasOffscreen(walker) { return !!walker && performance.now() - offscreenAt <= OFFSCREEN_RESULT_MAX_AGE_MS && offscreenWalkers.has(walker); },
     setDiagnosticHideAll(value) { diagnosticHideAll = value === true; stats.diagnostic = diagnosticHideAll; return diagnosticHideAll; },
     get enabled() { return enabled; },
     get diagnosticHideAll() { return diagnosticHideAll; },

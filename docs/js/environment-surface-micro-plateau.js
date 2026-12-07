@@ -300,6 +300,12 @@
     target.alphaMap = slushAlphaMask;
     target.onBeforeCompile = compileSlushMask;
     target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
+    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
+      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
+      const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
+      this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
+      return base();
+    });
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
     target.opacity = 1; // The separate alpha mask alone controls physical blending.
     target.needsUpdate = true;

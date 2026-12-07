@@ -81,6 +81,8 @@ jobs:
               "assets/game/index.html",
               "assets/game/js/local-save-folder-core.js",
               "assets/game/android-bridge.js",
+              "assets/game/vendor/three/three.global.min.js",
+              "assets/game/vendor/three/three.webgpu.global.min.js",
               "assets/vendor/three.min.js",
               "assets/vendor/TransformControls.js",
           }
@@ -90,7 +92,8 @@ jobs:
                   raise SystemExit("Missing Android game assets: " + ", ".join(sorted(missing)))
               html = archive.read("assets/game/index.html").decode("utf-8")
               assert 'src="android-bridge.js"' in html, "Android save bridge is not loaded"
-              assert "../vendor/three.min.js" in html, "Three.js was not localized"
+              for bundle in ("three.global.min.js", "three.webgpu.global.min.js"):
+                  assert f'src="vendor/three/{bundle}?v=' in html, f"Local Three.js bundle is not loaded: {bundle}"
           # Google Drive's native authorization protects much more sensitive data
           # than ordinary game scripts. Never ship executable off-origin JS.
           from html.parser import HTMLParser

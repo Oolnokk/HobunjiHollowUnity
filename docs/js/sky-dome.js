@@ -294,8 +294,13 @@
     };
   }
 
+  // WebGPURenderer runs only node materials: js/sky-dome-node-materials.js holds
+  // TSL versions of the shaders below (same uniforms). Keep the two in step.
+  const nodeSky = () => window.SkyDomeNodeMaterials?.enabled(deps.THREE) ? window.SkyDomeNodeMaterials : null;
+
   function makeSkyMaterial() {
     const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().sky(THREE);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide, depthTest: false, depthWrite: false, transparent: false, fog: false,
       uniforms: {
@@ -320,6 +325,9 @@
     // Keep depth testing against terrain and cloud masks, but decouple sky depth
     // from camera-centered shell geometry so distant scenery stays in front.
     material.userData = Object.assign({}, material.userData, { skyLayerDepthNdc: depth });
+    if (material.isNodeMaterial) { nodeSky()?.setLayerDepth(deps.THREE, material, depth); return; }
+    window.HobunjiNodePorts?.clipPosition(material, 'sky-layer-depth:' + depth, (builder, clip) =>
+      deps.THREE.TSL.vec4(clip.xy, clip.w.mul(window.HobunjiNodePorts.ndcDepth(builder, depth)), clip.w)); // Celestial sprites under WebGPURenderer.
     material.onBeforeCompile = shader => {
       shader.uniforms.uSkyLayerDepth = { value: depth };
       shader.vertexShader = 'uniform float uSkyLayerDepth;\n' + shader.vertexShader.replace(
@@ -331,6 +339,7 @@
 
   function makeCloudMaterial(texture) {
     const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().cloud(THREE, texture);
     return new THREE.ShaderMaterial({
       // depthTest stays on (unlike the base sky sphere, which is opaque and
       // relies on draw order instead) because this material is transparent:
@@ -437,7 +446,8 @@
       const rgba = canvas.getContext('2d')?.getImageData(0, 0, w, h)?.data;
       if (!rgba) return null;
       const out = erodeCloudAlpha(rgba, w, h);
-      const texture = new THREE.DataTexture(out, w, h, THREE.LuminanceFormat, THREE.UnsignedByteType);
+      const texture = new THREE.DataTexture(out, w, h, THREE.RedFormat, THREE.UnsignedByteType); // Single-channel mask read as .r; LuminanceFormat no longer exists in current three.js.
+      texture.unpackAlignment = 1; // Rows are 1 byte per texel, so any width is tightly packed.
       texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.minFilter = THREE.LinearFilter; texture.magFilter = THREE.LinearFilter; texture.generateMipmaps = false;
       texture.needsUpdate = true;
@@ -450,6 +460,7 @@
 
   function makeErodedCloudDepthMaskMaterial(maskTexture) {
     const THREE = deps.THREE;
+    if (nodeSky()) return nodeSky().erodedDepthMask(THREE, maskTexture, CLOUD_DEPTH_ALPHA_CUTOFF);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide, colorWrite: false, depthTest: true, depthWrite: true, fog: false, blending: THREE.NoBlending,
       uniforms: { ...makeScreenSkyUniforms(), uMask: { value: maskTexture }, uOffset: { value: new THREE.Vector2() }, uCutoff: { value: CLOUD_DEPTH_ALPHA_CUTOFF } },
@@ -469,6 +480,7 @@
     const THREE = deps.THREE;
     const width = Math.max(1, Number(texture?.image?.width) || 2048);
     const height = Math.max(1, Number(texture?.image?.height) || 1024);
+    if (nodeSky()) return nodeSky().depthMask(THREE, texture, new THREE.Vector2(1 / width, 1 / height), CLOUD_DEPTH_EROSION_PX, CLOUD_DEPTH_ALPHA_CUTOFF);
     return new THREE.ShaderMaterial({
       side: THREE.BackSide,
       colorWrite: false,

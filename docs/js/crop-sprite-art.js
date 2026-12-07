@@ -426,6 +426,9 @@
     getArt: cropKey => CROP_ART[cropKey] ? { ...CROP_ART[cropKey] } : null,
     applyItemArt,
     registerPlaceholder,
+    forEachBillboardPlane(fn) { // Live cluster planes, for js/crop-billboard-batches.js (after updateBillboards has faced them).
+      for (const anchor of activeBillboards) for (const plant of anchor?.children || []) if (plant.userData?.hobunjiCropClusterMember) fn(plant);
+    },
     setLegacyDiscoveryEnabled(value) { legacyDiscoveryForced = value === true; return legacyDiscoveryForced; },
     getDebug: () => ({
       ...lastItemSync,

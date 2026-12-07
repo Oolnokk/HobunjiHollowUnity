@@ -25,16 +25,16 @@
     "js/combat/combat-combo.js?v=20261130livingGustAudit1",
     "js/combat/combat-quickattacks.js?v=20261205cooldownCue1",
     "js/combat/combat-mounted.js?v=20261130livingGustAudit1",
-    "js/combat/combat-counter-shield.js?v=20261203step2Disposal1",
-    "js/combat/combat-blink-dodge.js?v=20261130exhaustDodgeAudit3",
+    "js/combat/combat-counter-shield.js?v=20261205h408feb6",
+    "js/combat/combat-blink-dodge.js?v=20261205h354cba7",
     "js/combat/combat-charged-breaker.js?v=20261130livingGustAudit1",
     "js/combat/combat-flurry.js?v=20261130livingGustAudit1",
     "js/combat/combat-loadout-ui.js?v=20261206vaultAudit4",
     "js/combat/combat-enchantments.js?v=20261130livingGustAudit3",
     "js/combat/fey-illusions.js?v=20261127h64ecb2f",
     "js/combat/fey-hyped-attacks.js?v=20261127formulaProgress1",
-    "js/combat/weapon-enchantment-vfx.js?v=20261130crosswindCurlAudit2",
-    "js/combat/loadout-weapon-preview.js?v=20261118instrumentSubtabPreview1"
+    "js/combat/weapon-enchantment-vfx.js?v=20261207hbe9b743",
+    "js/combat/loadout-weapon-preview.js?v=20261206ha10702e"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.

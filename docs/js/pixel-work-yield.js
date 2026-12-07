@@ -1,13 +1,14 @@
 // Shared cooperative budget and serialized asset pixel jobs. CPU math for
-// fish/item sprites can run in one worker, with identical local fallback.
-// Other consumers (weaving, genetics) keep using maybeYield as before.
+// fish/item sprites and creature coat shade-fills (kind 'shade-fill', from
+// creature-genetics-render.js) run in one worker, with identical local
+// fallback. Other consumers (weaving) keep using maybeYield as before.
 (function () {
   'use strict';
 
   const SLICE_MS = 6; // Budget for cooperating pixel loops, not a hard browser task deadline.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261202he75e9b7',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261206h6a89f30',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
   let pending=null; // At most one transferred pixel buffer is outstanding.
@@ -24,14 +25,28 @@
     }
     return new Promise(resolve => setTimeout(resolve,0));
   }
+  // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
+  // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
+  const waiters=[];
+  async function releaseWaiters() {
+    if(yielding)return;
+    yielding=true;
+    try{
+      while(waiters.length){
+        try{await yieldToMain();}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
+        yields++;sliceStart=now();
+        waiters.shift()();
+      }
+    }finally{yielding=null;}
+  }
+  // Behind an opaque loading screen nobody sees a long frame, so cooperating loops take bigger slices and the
+  // area's art finishes sooner (the world-map loader waits for it). Checked at most once per slice.
+  const COVERED_SLICE_MS = 32;
+  function sliceBudget(){try{return window.LoadingScreenRuntime?.coversWorld?.()===true?COVERED_SLICE_MS:SLICE_MS;}catch(_){return SLICE_MS;}}
   function maybeYield() {
-    if(yielding)return yielding;
-    if(now()-sliceStart<SLICE_MS)return Promise.resolve();
-    yields++;
-    yielding=Promise.resolve().then(yieldToMain).catch(()=>new Promise(resolve=>setTimeout(resolve,0))).finally(()=>{
-      sliceStart=now();yielding=null;
-    });
-    return yielding;
+    if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
+    if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
+    return new Promise(resolve=>{waiters.push(resolve);releaseWaiters();});
   }
 
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load
@@ -39,11 +54,12 @@
   // Do not recursively await a canvas job from inside another canvas job.
   function runCanvasJob(fn) {
     stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
+    const finish=globalThis.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
     const run=tail.then(async()=>{
       stats.queued--;stats.active++;
       const started=now();
       try{await maybeYield();return await fn();}
-      finally{stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);}
+      finally{stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);finish?.();}
     });
     tail=run.catch(()=>{}); // A failed image must not poison the queue.
     return run;
@@ -67,6 +83,7 @@
         pending=null;clearTimeout(p.timer);
         stats.workerMs+=Number(m.ms)||0;
         if(m.fish)stats.workerFish=m.fish;
+        if(m.shadeFill)window.ColorFill?.recordShadeFill?.(m.shadeFill); // Pixel Probe's named-fill diagnostics.
         p.resolve(m.buffer);
       };
       worker.onerror=event=>{event.preventDefault?.();failWorker(new Error(event.message||'Pixel worker failed'));};

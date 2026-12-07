@@ -74,6 +74,7 @@
     CROP_BILLBOARD: 500,
     HEFTROOT_BILLBOARD: 600,
     CROP_SPRITE_ART: 700,
+    CROP_BILLBOARD_BATCHES: 750, // After every crop facing/anchoring/sway hook: reads final plane matrices (crop-billboard-batches.js).
     ACTOR_RENDER_PLACEMENT: 790, // Wildlife carry placement comes before actor-specific draw hooks.
     PLAYER_BODY_COMPOSER: 800,
     NPC_PERFORMANCE_LOCK: 900,
@@ -177,7 +178,7 @@
   }
 
   function renderHooksBaseRender(scene, camera, ...rest) {
-    const native = nativeRenderOf(this);
+    const native = (this.isWebGPURenderer && webgpuNative) || nativeRenderOf(this);
     if (!native) throw new Error('RenderHooks: this renderer has no native render(); was it constructed before the r128 bridge?');
     return dispatch(this, native, scene, camera, rest);
   }
@@ -271,17 +272,31 @@
   // only when none exists, then wrap the constructor so instances delegate
   // render() to the prototype. Loading first, this module's base is the one
   // they find; both bridges keep doing their constructor work unchanged.
-  const proto = THREE.WebGLRenderer.prototype;
-  if (typeof proto.render !== 'function') {
-    proto.render = renderHooksBaseRender;
+  //
+  // WebGPURenderer (only in the ?renderer=webgpu bundle; see js/renderer-backend.js)
+  // has its own render(), but the game's older modules wrap only
+  // WebGLRenderer.prototype.render. So WebGPURenderer.prototype.render runs that
+  // whole shared chain, looked up per call so later wrappers count, and the
+  // base at its bottom calls the native render of the renderer being drawn.
+  const webglProto = THREE.WebGLRenderer.prototype;
+  const webgpuProto = THREE.WebGPURenderer?.prototype;
+  const webgpuNative = typeof webgpuProto?.render === 'function' ? webgpuProto.render : null;
+  if (typeof webglProto.render !== 'function') {
+    webglProto.render = renderHooksBaseRender;
   } else {
     // Something already provides a prototype render (another three build, or
     // a bridge that loaded first). Sit directly above it instead.
-    const previous = proto.render;
-    proto.render = function renderHooksOverExistingBase(scene, camera, ...rest) {
-      return dispatch(this, previous, scene, camera, rest);
+    const previous = webglProto.render;
+    webglProto.render = function renderHooksOverExistingBase(scene, camera, ...rest) {
+      return dispatch(this, (this.isWebGPURenderer && webgpuNative) || previous, scene, camera, rest);
     };
-    proto.render.__hobunjiRenderHooksBase = true;
+    webglProto.render.__hobunjiRenderHooksBase = true;
+  }
+  if (webgpuNative) {
+    webgpuProto.render = function renderThroughSharedChain(scene, camera, ...rest) {
+      return webglProto.render.call(this, scene, camera, ...rest);
+    };
+    webgpuProto.render.__hobunjiRenderHooksSharedChain = true;
   }
 
   function getDebug() {

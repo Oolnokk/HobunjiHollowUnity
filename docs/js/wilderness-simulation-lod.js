@@ -106,6 +106,7 @@
     if (!isSleeping(c)) return;
     c.areaId = c._wildernessLodAreaId;
     c._wildernessLodSleeping = false;
+    c._wildlifeVisualLodHidden = false; // Shown here; js/wildlife-visual-lod.js re-applies its far-bandit hide on the next hostile tick.
     setBanditVisuals(c, true);
     wakeTransitions++;
   }

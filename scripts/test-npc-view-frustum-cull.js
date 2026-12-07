@@ -71,6 +71,9 @@ replayRestore();
 assert.equal(remoteInFrame.visible,true,'restore the local replay-hidden NPC before other draws');
 restore();
 assert.equal(offscreen.visible,true,'world render must restore hidden roots before the next NPC AI update');
+assert.equal(culler.wasOffscreen(walkers[3]),true,'the walker update learns which NPC the last render left out (slow leg cadence)');
+assert.equal(culler.wasOffscreen(walkers[1]),false,'an on-camera NPC keeps its every-frame gait');
+assert.equal(culler.wasOffscreen(walkers[4]),false,'a gameplay-hidden NPC is not reported as off-camera');
 assert.equal(hidden.visible,false,'existing hidden flags are never overwritten by restore');
 
 camera.projectionMatrix.maxX=10; // A different camera bearing must change the visible cohort immediately.
@@ -78,6 +81,10 @@ const restore2=culler.suspendForRender(walkers,scene,camera);
 assert.equal(visible.visible,false,'camera turn hides distant former on-screen NPCs');
 restore2();
 assert.equal(visible.visible,true,'turn-back visual restoration is reversible');
+assert.equal(culler.wasOffscreen(walkers[1]),true,'each render replaces the off-camera set');
+culler.setEnabled(false);
+assert.equal(culler.wasOffscreen(walkers[1]),false,'disabling the cull never leaves an NPC on the slow cadence');
+culler.setEnabled(true);
 
 culler.setDiagnosticHideAll(true);
 let undo=culler.suspendForRender(walkers,scene,camera);

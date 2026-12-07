@@ -820,7 +820,9 @@
         .multiply(mesh.skeleton.bones[i].matrixWorld).multiply(mesh.skeleton.boneInverses[i]).multiply(mesh.bindMatrix);
     }
     for (let i = 0; i < positions.count; i++) {
-      mesh.boneTransform(i, point);
+      // applyBoneTransform (current three.js) skins the vector it is given; r128's boneTransform read the vertex itself.
+      if (mesh.applyBoneTransform) mesh.applyBoneTransform(i, point.fromBufferAttribute(original, i));
+      else mesh.boneTransform(i, point);
       rigid &&= Math.abs(point.x - original.getX(i)) < POSE_EPSILON &&
         Math.abs(point.y - original.getY(i)) < POSE_EPSILON && Math.abs(point.z) < POSE_EPSILON &&
         Math.abs(uv.getX(i) - (point.x / width + 0.5)) < POSE_EPSILON &&
@@ -1505,6 +1507,23 @@
     material.customProgramCacheKey = function sharedFaceMirrorCacheKey() {
       return 'hobunji-shared-face-mirror|' + (previousCacheKey ? previousCacheKey.call(this) : '');
     };
+    // WebGPURenderer: the same mirror as a colorNode (js/node-material-ports.js).
+    // Map and matrix come from the drawn material every draw, like the GLSL uniforms.
+    window.HobunjiNodePorts?.extend(material, 'setupDiffuseColor', 'shared-face-mirror', function sharedFaceMirrorNode(builder, base) {
+      if (this.map && !this.colorNode) {
+        const THREE = window.THREE, { texture, uniform, uv, vec2, vec3, mix, materialReference } = THREE.TSL;
+        const map = texture(this.map).onObjectUpdate(({ material: drawn }) => drawn.map || undefined);
+        const mirror = uniform(0).onObjectUpdate(({ material: drawn }) => (sharedFaceTextures.has(drawn.map) ? 1 : 0));
+        const uvMatrix = uniform(new THREE.Matrix3()).onObjectUpdate(({ material: drawn }) => {
+          if (drawn.map?.matrixAutoUpdate) drawn.map.updateMatrix();
+          return drawn.map?.matrix;
+        });
+        const coord = uv();
+        const mirroredUv = uvMatrix.mul(vec3(mix(coord.x, coord.x.oneMinus(), mirror), coord.y, 1)).xy;
+        this.colorNode = materialReference('color', 'color').mul(map.sample(vec2(mirroredUv)));
+      }
+      return base();
+    });
     const baseClone = material.clone; // Material.copy drops onBeforeCompile, so clones (fades, depth occluders) re-enable it.
     if (typeof baseClone === 'function') material.clone = function sharedFaceMirrorClone() { return enableSharedFaceMirror(baseClone.call(this)); };
     return material;
@@ -1658,6 +1677,9 @@
         worldNormal: [worldElements[8], worldElements[9], worldElements[10]],
       };
     };
+    // Replaces only the world rotation (position and scale are kept), so held
+    // replays can bound it with a sphere instead of a full-screen fallback.
+    applyShoulderPetWorldYaw.hobunjiRotatesAboutWorldOrigin = true;
     frontMesh.onBeforeRender = applyShoulderPetWorldYaw;
     backMesh.onBeforeRender = applyShoulderPetWorldYaw;
 
@@ -2213,6 +2235,10 @@
   }
 
   async function loadThreeModules() {
+    // The game page's vendored three.js (docs/vendor/three) already carries OrbitControls. Preview scenes must use that same copy:
+    // objects from a second three.js (the r128 module below) put into a game scene crash its renderer (no intersectsFrustum).
+    const shared = window.THREE;
+    if (shared?.__hobunjiR128Compat && typeof shared.OrbitControls === 'function') return { THREE: shared, OrbitControls: shared.OrbitControls };
     const c = cfg();
     const threeUrl = c.threeModuleUrl;
     const controlsUrl = c.orbitControlsModuleUrl;

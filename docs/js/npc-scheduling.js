@@ -257,8 +257,24 @@
     });
     if (changed) targetRevision++;
   }
+  // Agenda data names chairs by tile (furniture_chair_<area>_<col>_<row>),
+  // but a chair with a furniture instance id registers as
+  // furniture_chair_<area>_<furnitureId>. A tile-form id that is not
+  // registered resolves to the chair on that tile, under its real id, so
+  // occupancy and seating see one seat.
+  const TILE_CHAIR_ID = /^furniture_chair_(.+)_(\d+)_(\d+)$/;
+  function chairOnTile(stationId) {
+    const match = TILE_CHAIR_ID.exec(String(stationId || ''));
+    if (!match) return null;
+    const area = match[1], c = Number(match[2]), r = Number(match[3]);
+    for (const station of npcStationsById.values()) {
+      if (station.area === area && station.c === c && station.r === r && station.pose === 'sit'
+        && String(station.id).startsWith('furniture_chair_')) return station;
+    }
+    return null;
+  }
   function resolveNpcStationTarget(stationId) {
-    const station = npcStationsById.get(stationId);
+    const station = npcStationsById.get(stationId) || chairOnTile(stationId);
     return station ? { ...station, stationId: station.id } : null;
   }
   function replaceMapNpcStations(stations, area) {

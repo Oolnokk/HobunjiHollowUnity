@@ -3,11 +3,11 @@
 'use strict';
 self.window=self;
 self.__hobunjiPixelWorker=true;
-importScripts('color-fill.js?v=20261117h93b0e83','sprite-recolor.js?v=20261204h9b4821f','fish-catalog.js?v=20261125pixelWorker1');
+importScripts('color-fill.js?v=20261206h8727c70','sprite-recolor.js?v=20261206ha8d427c','fish-catalog.js?v=20261206h34a3404');
 self.onmessage=event=>{
   const {id,kind,args,buffer}=event.data;
   try{
-    const data=new Uint8ClampedArray(buffer),started=performance.now();
+    const data=new Uint8ClampedArray(buffer),started=performance.now();let shadeFill=null;
     if(kind==='fish-base'){
       for(const _ of self.FishCatalog.pixelSteps(data,args.key,args.sourceKey)){}
     }else if(kind==='fish-pattern'){
@@ -16,7 +16,13 @@ self.onmessage=event=>{
       // The direct shade reference fallback uses the caller's actual config.
       self.SCRATCHBONES_CONFIG={game:{portrait:{tinting:args.config}}};
       self.SpriteRecolor.recolorImageData(data,args.targetHex,args.mode,args.opts);
+    }else if(kind==='shade-fill'){
+      // Creature coats (js/creature-genetics-render.js recolorPixelsAsync): the same ColorFill call as the main thread.
+      self.SCRATCHBONES_CONFIG={game:{portrait:{tinting:args.config}}};
+      const mask=args.sourceKey?self.ColorFill.sourceKeyMask(data,args.sourceKey):(args.mask||null);
+      self.ColorFill.shadeFillPixels(data,args.targetRgb,{applyMask:mask,sampleMask:mask,shadeReference:args.shadeReference||null,debugLabel:args.debugLabel||null});
+      shadeFill=self.ColorFill.debugSnapshot().lastShadeFill;
     }else throw new Error('Unknown pixel job '+kind);
-    self.postMessage({id,buffer,ms:performance.now()-started,fish:self.FishCatalog.getPixelDebug()},[buffer]);
+    self.postMessage({id,buffer,ms:performance.now()-started,fish:self.FishCatalog.getPixelDebug(),shadeFill},[buffer]);
   }catch(error){self.postMessage({id,error:String(error?.message||error)});}
 };

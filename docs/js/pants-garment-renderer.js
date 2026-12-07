@@ -424,6 +424,45 @@
   ].join('\n');
   let gpuSkinGlobal = true; // A/B switch for diagnostics (PantsGarmentRenderer.setGpuSkinning).
 
+  // WebGPURenderer: the same GPU skin and overlay mask in TSL (js/node-material-ports.js).
+  // Pants materials share one compiled graph, so every uniform is read from the
+  // drawn material's own maskUniforms each draw.
+  const pantsUniformsByMaterial = new WeakMap();
+  function installPantsNodePort(material, maskUniforms) {
+    const ports = global.HobunjiNodePorts;
+    if (!ports?.enabled()) return;
+    pantsUniformsByMaterial.set(material, maskUniforms);
+    const THREE = global.THREE, U = ({ material: drawn }) => ports.lookup(pantsUniformsByMaterial, drawn);
+    const slot = (name, initial) => ports.fromDrawn(initial, frame => U(frame)?.[name]?.value);
+    const arraySlot = (name, index, initial) => ports.fromDrawn(initial, frame => U(frame)?.[name]?.value?.[index]);
+    let local = null; // vPantsLocal, shared by the position and opacity steps of one build.
+    ports.extend(material, 'setupPosition', 'pants-gpu-skin', function pantsSkinNode(builder, base) {
+      const { attribute, positionGeometry, vec2, varying, select } = THREE.TSL;
+      const w0 = attribute('pantsSkinW0', 'vec4'), w1 = attribute('pantsSkinW1', 'float');
+      const ring = attribute('pantsRingInfluence', 'vec2'), spine = attribute('pantsSpineShift', 'vec3');
+      const bone = i => arraySlot('uPantsBoneM', i, new THREE.Matrix3()).mul(positionGeometry).add(arraySlot('uPantsBoneT', i, new THREE.Vector3()));
+      const skinned = positionGeometry.mul(w0.x).add(bone(0).mul(w0.y)).add(bone(1).mul(w0.z)).add(bone(2).mul(w0.w)).add(bone(3).mul(w1))
+        .add(arraySlot('uPantsRingShift', 0, new THREE.Vector3()).mul(ring.x)).add(arraySlot('uPantsRingShift', 1, new THREE.Vector3()).mul(ring.y)).toVar();
+      const gpu = slot('uPantsGpuSkin', 0).greaterThan(0.5);
+      // The mask lives in portrait space: skinned, before the spine carries it (CPU path: the buffer includes the shift).
+      local = varying(select(gpu, skinned.xy, positionGeometry.xy.sub(spine.xy)), 'vPantsLocal');
+      this.positionNode = select(gpu, skinned.add(spine), positionGeometry);
+      return base();
+    });
+    ports.extend(material, 'setupDiffuseColor', 'pants-mask', function pantsMaskNode(builder, base) {
+      const { vec2, float, step, select, materialOpacity } = THREE.TSL;
+      const mask = ports.textureFromDrawn(frame => U(frame)?.uPantsMask?.value);
+      const origin = slot('uPantsMaskO', new THREE.Vector2()), inv = slot('uPantsMaskInv', new THREE.Vector4());
+      const pd = (local || vec2(0)).sub(origin);
+      const pc = vec2(inv.x.mul(pd.x).add(inv.y.mul(pd.y)), inv.z.mul(pd.x).add(inv.w.mul(pd.y)));
+      const inside = step(0, pc.x).mul(step(pc.x, 1)).mul(step(0, pc.y)).mul(step(pc.y, 1));
+      const covered = inside.mul(mask.sample(vec2(pc.x, pc.y.oneMinus())).a);
+      const base0 = this.opacityNode ? float(this.opacityNode) : materialOpacity;
+      this.opacityNode = select(slot('uPantsMaskOn', 0).greaterThan(0.5), base0.mul(covered.oneMinus()), base0); // Before the alpha test, as in GLSL.
+      return base();
+    });
+  }
+
   function installGpuSkin(THREE, handle, enabled) {
     const count = handle.basePositions.length / 3, weights = handle.weights;
     const w0 = new Float32Array(count * 4), w1 = new Float32Array(count), ring = new Float32Array(count * 2);
@@ -746,6 +785,7 @@
       material.customProgramCacheKey = function pantsMaskCacheKey() {
         return 'pantsOverlayMaskSpineGpuSkin|' + (previousCacheKey?.call(this) || '');
       };
+      installPantsNodePort(material, handle.maskUniforms);
       return { texture, material };
     };
 

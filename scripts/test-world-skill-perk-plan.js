@@ -57,6 +57,10 @@ function testWorldProgression(read, check) {
   const storage = { getItem: () => raw, setItem: (_key, value) => { if (failWrite) throw Error('quota'); raw = value; } };
   window.__hobunjiPlayerProfile = { characterId: 'a', worldId: 'one' };
   window.requestIdleCallback = fn => idle.push(fn);
+  const __timers = new Map(); let __tid = 0; // Quiet-period timers advanced explicitly before the idle write.
+  const runTimers = () => { for (const [id, fn] of [...__timers]) { __timers.delete(id); fn(); } };
+  window.setTimeout = fn => { __timers.set(++__tid, fn); return __tid; };
+  window.clearTimeout = id => __timers.delete(id);
   new Function('window', 'localStorage', read('docs/js/character-meta-save.js'))(window, storage);
   const game = read('docs/game.js');
   const start = game.indexOf('function saveSkillProgress(');
@@ -74,6 +78,8 @@ function testWorldProgression(read, check) {
   window.CharacterMetaSave.capturePending(pending);
   check(pending.worlds[0].members.a.skillExperience.combat === 12, 'folder capture includes latest pending XP');
   check(pending.worlds[1].members.a.skillExperience.combat === 21, 'folder capture retains separate worlds');
+  check(__timers.size === 1, 'combat XP coalesces to one pending write');
+  runTimers();
   check(idle.length === 1, 'combat XP coalesces to one idle callback');
   idle.shift()();
   let meta = JSON.parse(raw);
@@ -85,7 +91,7 @@ function testWorldProgression(read, check) {
   save.saveSkillProgress(xp(40), true);
   save.saveSkillProgress(xp(41));
   save.savePerkProgress({ combat: { [first[0].id]: 1 } }, { combat: [first[0].id] });
-  idle.shift()();
+  runTimers(); idle.shift()();
   meta = JSON.parse(raw);
   check(meta.worlds[0].members.a.skillExperience.combat === 41, 'immediate XP wins over pending XP');
   check(meta.characters[0].perkPlan.combat[0] === first[0].id, 'the preferred build is character-scoped');
@@ -99,7 +105,7 @@ function testWorldProgression(read, check) {
   check(recovery.worlds[0].members.a.skillExperience.combat === 51, 'folder capture uses newest immediate XP after browser failure');
   check(recovery.characters[0].perkPlan.combat[0] === first[1].id, 'folder capture preserves new perk build after browser failure');
   check(window.__hobunjiPlayerProfile.perkPlan.combat[0] === first[1].id, 'failed browser write leaves live preferred build current');
-  idle.shift()();
+  runTimers(); idle.shift()();
   failWrite = false;
   window.CharacterMetaSave.flush();
   meta = JSON.parse(raw);

@@ -42,6 +42,8 @@ function buildContext() {
     register(id, fn, options) { registered.set(id, { fn, options }); },
   };
   context.CalendarSystem = { currentSeason: () => null };
+  context.__now = 0; // Fake clock: the drift scan is throttled to once per second.
+  context.performance = { now: () => context.__now };
   context.fetch = undefined; // Skip the terrain-materials.json fetch branch entirely in this fixture.
   vm.createContext(context);
   vm.runInContext(source, context, { filename: 'seasonal-vegetation-tint.js' });
@@ -112,8 +114,13 @@ assert.equal(billboard.uniforms.uDensity.value, 0.45, 'preserve the original Col
 assert.equal(weed.uniforms.uDensity, billboard.uniforms.uDensity);
 assert.equal(billboard.uniforms.uTint.value.getHex(), winterLeafTint.getHex(), 'ordinary seasonal tint stays separate');
 ground.color.copy(winterLeafTint); billboard.visible = true;
+context.__now += 500;
+watchdog();
+assert.equal(ground.color.getHex(), winterLeafTint.getHex(), 'the drift scan is throttled: a frame inside the interval does not rescan');
+context.__now += 600;
 watchdog();
 assert.equal(ground.color.getHex(), winterGroundTint.getHex(), 'existing watchdog repairs a ground-only override');
+assert.equal(context.SeasonalVegetationTint.status().watch.driftCorrections, 1, 'one throttled drift correction is reported');
 assert.equal(billboard.visible, false, 'existing watchdog repairs visibility drift');
 const lateGround = createMaterial({ isMeshBasicMaterial: true, color: new Color(0xffffff),
   map: { userData: { hobunjiSourceUrl: 'assets/textures/wavy_surface.png' } } });

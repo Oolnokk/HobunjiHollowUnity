@@ -244,6 +244,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = 'player_bandage_arm_roll_sync';
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = SENTINEL_RENDER_ORDER;
     sentinel.onBeforeRender = () => { if (state.active) applyArmRoll(); };

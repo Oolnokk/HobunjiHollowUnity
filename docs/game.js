@@ -5878,6 +5878,7 @@
           c._wildlifeVisualLodHidden = false;
           c.avatarRef.group.visible = true;
         }
+        window.WildlifeVisualLod.revealHiddenBandit(c); // Far-hidden bandits (js/wildlife-visual-lod.js) die visibly.
         });
         try {
           window.CreatureDeath.begin(c, fromX ?? c.x, fromY ?? c.y);
@@ -10196,14 +10197,25 @@
         if (pendingVegetationFarmSave && window.FarmEditor.saveFarmLayout()) pendingVegetationFarmSave = false;
         if (pendingLootMemberSave) saveMemberWorldData(); // Only the canonical serializer writes member data.
       }
+      // Each flush rewrites the whole save blob (~100 ms on a large save), and a
+      // fight produces a loot or vegetation event every few hits. Wait for a quiet
+      // spell after the last one (capped, so steady farming still saves), instead
+      // of flushing 1.5 s after every strike. Hiding or closing the page flushes now.
+      const LOOT_SAVE_QUIET_MS = 8000, LOOT_SAVE_MAX_WAIT_MS = 30000;
+      let lootSaveTimer = null, lootSaveFirstPendingAt = 0;
       function scheduleLootMemberSave(farmLayoutChanged = false) {
         pendingVegetationFarmSave ||= farmLayoutChanged === true;
         pendingLootMemberSave = true; // Inventory and tile changes have already completed synchronously.
-        if (queuedLootMemberSave) return;
-        queuedLootMemberSave = true;
-        const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
-        if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1500 });
-        else setTimeout(flush, 100);
+        const nowMs = Date.now();
+        if (!queuedLootMemberSave) { queuedLootMemberSave = true; lootSaveFirstPendingAt = nowMs; }
+        if (lootSaveTimer !== null) clearTimeout(lootSaveTimer);
+        const delay = Math.max(0, Math.min(LOOT_SAVE_QUIET_MS, lootSaveFirstPendingAt + LOOT_SAVE_MAX_WAIT_MS - nowMs));
+        lootSaveTimer = setTimeout(() => {
+          lootSaveTimer = null;
+          const flush = () => { queuedLootMemberSave = false; flushLootMemberSave(); };
+          if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(flush, { timeout: 1000 });
+          else flush();
+        }, delay);
       }
       window.addEventListener?.('pagehide', flushLootMemberSave); // Persist pending loot and vegetation changes before a tab/page closes.
       document.addEventListener?.('visibilitychange', () => { if (document.hidden) flushLootMemberSave(); });
@@ -10296,6 +10308,7 @@
             let workspace, merged;
             if (cached) {
               ({ workspace, merged } = cached);
+              window.WildernessEntryCorridor?.applyMergedTiles?.(merged, workspace, zoneId); // Caches saved before the merged-grid entrance trim.
               debugLog(`Tothal Shift: ${zoneId} restored from cache (same seed as last time)`);
             } else {
               try {
@@ -13735,6 +13748,7 @@
         findNpcWalker,
         listNpcWalkersInArea,
         findStationsByRole,
+        resolveNpcStationTarget, // Zone life re-checks a held seat each tick.
       });
       window.NpcSocialStimuli.init({
         getPlayerPosition: () => ({ x: player.x / TILE, z: player.y / TILE }),
@@ -13841,7 +13855,7 @@
           return true;
         },
       });
-      const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area walkers' procedural legs only settle their resting pose at this cadence.
+      const NPC_OFF_AREA_LEGS_INTERVAL_S = 0.5; // Off-area and off-camera (js/npc-view-frustum-cull.js wasOffscreen) walkers' procedural legs only settle their resting pose at this cadence.
       const NPC_LOD_FAR_TILES = 28;
 
       const npcFloorSeatTransforms = new WeakMap(); // Ground-seat collision and surface checks are reused for the existing schedule-decision lease.
@@ -14416,11 +14430,12 @@
             const distanceTiles = sameArea ? Math.hypot(root.position.x - player.x / TILE, root.position.z - player.y / TILE) : Infinity;
             this._npcLodFar = sameArea && window.EntityDistanceLod.isFar(!!this._npcLodFar, distanceTiles, NPC_LOD_NEAR_TILES, NPC_LOD_FAR_TILES);
             const isVisibleArea = sameArea && !this._npcLodFar;
+            const offscreenInArea = sameArea && !!window.NpcViewFrustumCull?.wasOffscreen?.(this); // Left out of the last world render: nobody can see this gait either.
             this._offAreaForFacing = !sameArea && typeof this.area === 'string' && !!this.area; // Cutscene doubles never pass through here, so they keep the camera-relative facing.
             // Off-area walkers can't be seen at all: settle their resting pose
             // at ~2 Hz instead of solving it (plus the drunk layer) every frame.
             if (this.legs) {
-              if (sameArea) { this._offAreaLegsDt = 0; this.legs.update(dt, this._moveSpeedTiles, !isVisibleArea, seatedPose, { allowSpeedRun: this._npcRunning }); }
+              if (sameArea && !offscreenInArea) { this._offAreaLegsDt = 0; this.legs.update(dt, this._moveSpeedTiles, !isVisibleArea, seatedPose, { allowSpeedRun: this._npcRunning }); }
               else if ((this._offAreaLegsDt = (this._offAreaLegsDt || 0) + dt) >= NPC_OFF_AREA_LEGS_INTERVAL_S) { this.legs.update(this._offAreaLegsDt, this._moveSpeedTiles, true, seatedPose, { allowSpeedRun: this._npcRunning }); this._offAreaLegsDt = 0; }
             }
             if (this._npcRunLeanPivot) {
@@ -16730,9 +16745,13 @@
         if (needsBuild) await window.LoadingScreenRuntime?.show();
         const zi = buildZoneScene(mapId, col, row);
         if (!zi) { if (needsBuild) window.LoadingScreenRuntime?.hide(); return; }
-        window.ReagentPlants.ensureZoneReagents(mapId);
-        window.WildBerries.ensureZone(mapId); // after reagents, so it can see today's reagent tiles and avoid them
-        window.WildTreasure.ensureZone(mapId); // after both, so it can avoid their tiles too
+        // Optional zone features: one that throws (a failed script download, a
+        // missing calendar input) is logged and skipped. Uncaught here it left
+        // currentArea unchanged and the loading screen up while the old map ran.
+        const ensureZoneFeature = (label, run) => { try { run(); } catch (error) { console.error(`[enterZone] ${label} failed for ${mapId}:`, error); } };
+        ensureZoneFeature('reagents', () => window.ReagentPlants.ensureZoneReagents(mapId));
+        ensureZoneFeature('berries', () => window.WildBerries.ensureZone(mapId)); // after reagents, so it can see today's reagent tiles and avoid them
+        ensureZoneFeature('treasure', () => window.WildTreasure.ensureZone(mapId)); // after both, so it can avoid their tiles too
         const fromScene = window.GridTileAccessors.getActiveScene();
         _currentBuildingMapId = null;
         currentArea = mapId;
@@ -16791,6 +16810,12 @@
         if (!grassLeafTex) return null;
         let mat = _reagentPlantMaterials.get(colorHex);
         if (mat) return mat;
+        const nodeGrass = window.GrassBillboardNodeMaterials; // WebGPURenderer: TSL twin.
+        if (nodeGrass?.enabled(THREE)) {
+          mat = nodeGrass.reagentPlant(THREE, { texture: grassLeafTex, color: colorHex });
+          _reagentPlantMaterials.set(colorHex, mat);
+          return mat;
+        }
         mat = new THREE.ShaderMaterial({
           uniforms: {
             uGrassTex: { value: grassLeafTex },
@@ -22682,7 +22707,7 @@
         try { return new URLSearchParams(location.search).get('renderContext') === 'lean' || localStorage.getItem('hobunjiRenderContext') === 'lean'; }
         catch (_) { return false; }
       })();
-      const renderer  = new THREE.WebGLRenderer({ antialias: !leanRenderContext, alpha: false, preserveDrawingBuffer: !leanRenderContext });
+      const renderer  = window.HobunjiRenderer.create({ antialias: !leanRenderContext, alpha: false, preserveDrawingBuffer: !leanRenderContext }); // WebGL by default; ?renderer=webgpu → WebGPURenderer (js/renderer-backend.js).
       renderer.setPixelRatio(window.MobileRenderBudget?.pixelRatio(threeRect.width || window.innerWidth, threeRect.height || window.innerHeight) ?? Math.min(window.devicePixelRatio, 2));
       renderer.setSize(threeRect.width || window.innerWidth, threeRect.height || window.innerHeight);
       renderer.shadowMap.enabled = true;
@@ -22760,34 +22785,21 @@
           .catch(() => {});
       }
 
-      // Dedicated WallBuilder instance for the town's path-as-paved-surface
-      // (buildTownPathBrickSurface below) — kept separate from houseWallBuilder
-      // so it can carry its own tint (path.bricks' #545039, distinct from
-      // building walls' #4d4d4d) without both fighting over one shared
-      // GLB-library material object (build() hands every instanced wall the
-      // exact same material reference — see WallBuilder.js).
-      const pathWallBuilder = new WallBuilder({ glbBasePath: 'assets/models/' });
-      const PATH_SURFACE_RECIPE_ID = 'town_path_surface';
+      // The path-as-paved-surface WallBuilder (separate from houseWallBuilder so
+      // it can carry path.bricks' #545039 tint) and its one-time GLB/recipe load
+      // now live in js/path-brick-builder.js, shared with the background-scenery
+      // and Cloud Forest entrance paving.
+      const pathWallBuilder = window.PathBrickBuilder.builder();
+      const PATH_SURFACE_RECIPE_ID = window.PathBrickBuilder.RECIPE_ID;
       let _pathSurfaceReadyPromise = null;
       function ensurePathSurfaceReady() {
         if (!_pathSurfaceReadyPromise) {
-          _pathSurfaceReadyPromise = Promise.all([
-            pathWallBuilder.loadDefaultGlb(),
-            fetch('assets/models/recipes/walls/wallrecipe2.json').then(r => {
-              if (!r.ok) throw new Error('HTTP ' + r.status + ' fetching wallrecipe2.json');
-              return r.json();
-            }),
-          ]).then(([, recipe]) => {
-            pathWallBuilder.addRecipe(PATH_SURFACE_RECIPE_ID, recipe);
-            pathWallBuilder.tintDefaultGlb('assets/textures/carved_smooth.png', '#545039');
+          _pathSurfaceReadyPromise = window.PathBrickBuilder.ensureReady().then(() => {
             debugLog('Path brick surface: recipe + GLB ready.');
           }).catch(err => {
-            // Logged here too, not just at each call site's own .catch — this
-            // promise is cached and reused by every zone/farm/town caller
-            // (see the singleton guard above), so a failure here otherwise
-            // only ever surfaces as "no bricks anywhere, silently" instead of
-            // pointing at the actual cause (bad fetch, malformed recipe, GLB
-            // load failure).
+            // Logged here as well as at each call site: this promise is reused by
+            // every zone/farm/town caller, so a failure otherwise shows only as
+            // "no bricks anywhere".
             debugLog('Path brick surface: recipe/GLB load failed — ' + err.message, 'warn');
             throw err;
           });
@@ -25031,7 +25043,7 @@
       const _toolTexLoader = window.CharacterHeldTools.textureLoader;
       function ensureToolTexture(key) { return window.CharacterHeldTools.ensureToolTexture(key); }
       for (const key of Object.keys(TOOL_ITEM_DEFS)) if (!TOOL_ITEM_DEFS[key].modular) ensureToolTexture(key);
-      function refreshMetalToolWorldTexture(itemKey) { return window.CharacterHeldTools.refreshMetalToolWorldTexture(itemKey); }
+      function refreshMetalToolWorldTexture(itemKey, refreshOptions) { return window.CharacterHeldTools.refreshMetalToolWorldTexture(itemKey, refreshOptions); }
       function makeToolPlaneMesh(itemKey, opts = {}) { return window.CharacterHeldTools.makeToolPlaneMesh(itemKey, opts); }
       function setToolMeshLoadedState(mesh, itemKey, loaded) { return window.CharacterHeldTools.setToolMeshLoadedState(mesh, itemKey, loaded); }
 
@@ -31797,7 +31809,10 @@
         currentAreaOcclusionMeshCount: () => currentAreaOcclusionMeshes().length,
         enterZoneDebug: (mapId, col, row) => enterZone(mapId, col, row),
         enterBuildingDebug: (mapId, col, row) => enterBuilding(mapId, col, row),
-        enterTownDebug: (col, row) => enterTown(col, row),
+        // No tile given: the town centre (a bare call used to spawn the player at NaN, which left every
+        // player-skinned portrait with NaN bone matrices and skewed headless town measurements).
+        enterTownDebug: (col, row) => enterTown(Number.isFinite(col) ? col : Math.floor((_townZone?.cols || 60) / 2), Number.isFinite(row) ? row : Math.floor((_townZone?.rows || 50) / 2)),
+        travelDebug: (target) => performTravel(target), // e.g. { target: 'farm', targetCol: 17, targetRow: 6 }
         setOutlines: (v) => { s_outlines = !!v; },
         playerNeckPivotInfo: () => {
           let avatarGroup = null;
@@ -31867,7 +31882,7 @@
         getWaresPools: () => WARES_POOLS,
         currentWeekdayName: window.CalendarSystem.currentWeekdayName,
         currentSeason: window.CalendarSystem.currentSeason,
-        fishingTimeOfDay: () => window.Fishing.timeOfDay(),
+        fishingTimeOfDay: () => window.Fishing?.timeOfDay?.() || null,
         normalizeStationLabel,
         canAccessContent,
         setQuestStatus: window.QuestProgressStore.setStatus,

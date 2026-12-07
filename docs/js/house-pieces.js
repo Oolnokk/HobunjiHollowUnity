@@ -10,7 +10,7 @@
   window.HobunjiNaturalSurfaceUvLoaderVersion = naturalSurfaceUvVersion; // Used by Pixel Probe diagnostics to show which coherent natural-surface script generation actually loaded on-device.
   const naturalSurfaceScript = (file) => `${file}?v=${encodeURIComponent(naturalSurfaceUvVersion)}`; // Used only by the tightly-coupled natural-surface UV modules so stale child scripts cannot mix generations.
   const scripts = [
-    ['SurfaceTint', 'surface-tint.js?v=20261007hec88e1c'],
+    ['SurfaceTint', 'surface-tint.js?v=20261205he084ea6'],
     ['NaturalSurfaceMaterialConfig', '../config/natural-surface-materials.js?v=20261027h1fb8ced'],
     ['NaturalSurfaceTextureReady', 'natural-surface-texture-ready.js?v=20260915perf1'],
     ['NaturalSurfaceMaterials', 'natural-surface-materials.js?v=20261027h1fb8ced'],
@@ -20,7 +20,7 @@
     // Uses the Furniture + Avatar Author's shared-edge/adjacent-normal surface recognition before mapping one complete PNG square onto each detected natural terrain surface.
     ['HobunjiSurfaceStretchUV', naturalSurfaceScript('surface-stretch-uv-furniture.js')],
     // Adds a black-only protected-band sampler to wilderness waterways and the permanent town river; waterfall curtains unfold as surface tiles in the same wilderness mapping domain.
-    ['WaterBodyOutlineOverlay', 'water-body-outline-overlay.js?v=20261204h4c2419f'],
+    ['WaterBodyOutlineOverlay', 'water-body-outline-overlay.js?v=20261205hc15fcbd'],
     // A gradual 24° face chain may walk over a rounded ridge, so split upward terrain from cliff-facing triangles before the final side-only unwrap.
     ['NaturalSurfaceCliffRidgeIsolation', naturalSurfaceScript('natural-surface-cliff-ridge-isolation.js')],
     // Used after every older natural-surface/runtime wrapper so flat fallback textures self-heal and legacy cliff UV repair cannot remain authoritative.
@@ -36,14 +36,14 @@
     ['OffscreenRigLod', 'offscreen-rig-lod.js?v=20261114h5c6d7be'],
     // Whole-NPC camera broad-phase: temporarily hides off-view visual rigs
     // across every color/depth/outline pass without pausing walker simulation.
-    ['NpcViewFrustumCull', 'npc-view-frustum-cull.js?v=20261110npcReplayCull2'],
-    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261204oneWayTent2'],
+    ['NpcViewFrustumCull', 'npc-view-frustum-cull.js?v=20261206h27533dd'],
+    ['WildernessSimulationLOD', 'wilderness-simulation-lod.js?v=20261206h50a57ad'],
     // Wildlife's own visibility/render-cost LOD (distance-hidden avatar/shadow/ring HUD), sibling to the bandit-sleep LOD just above.
-    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261204marchShelter1'],
+    ['WildlifeVisualLod', 'wildlife-visual-lod.js?v=20261206hbd1bbbc'],
     // Adds the Harlyao-zone second darkness pass, then re-clears lantern/furniture-light masks. Terror later supplies the cached stack darkness/radius modifiers read by this adapter.
     ['HarlyaoNightMarchAtmosphere', 'harlyao-night-march-atmosphere.js?v=20261127lightContinuity'],
     // Reusable solid-color translucent/emissive character treatment plus one cheap WeatherFX lantern-style glow provider per formation/object group.
-    ['Ghostify', 'ghostify.js?v=20261204marchAudit3'],
+    ['Ghostify', 'ghostify.js?v=20261205heb565f7'],
     // Commander-led Harlyao simulation: persistent offscreen positions, regrouping followers, and individual distance-based promotion to native humanoid travel.
     ['HarlyaoNightMarch', 'harlyao-night-march-runtime.js?v=20261204marchAudit3'],
     // Porakaneki temporary locales can clear ordinary procedural shrub/rock clutter and relax only their own placement margins when dense wilderness would otherwise prevent any camp from existing.
@@ -71,7 +71,7 @@
     // depth writes, so provide a colorless order-889 depth copy before mist 890-892
     // without changing the visible player/pet ordering that relies on depthWrite=false.
     ['CloudForestAvatarDepthOccluder', 'cloud-forest-avatar-depth-occluder.js?v=20261129perchedAudit1'],
-    ['OutlineRenderPerformance', 'outline-render-performance.js?v=20261130ha342a58'],
+    ['OutlineRenderPerformance', 'outline-render-performance.js?v=20261205nodeParity2'],
     // Faceted cliffs and rock geometry use PNG edges; explicitly tagged rounded wilderness stones retain the 3D silhouette shell.
     ['FacetedNaturalSurfaceShellReduction', 'faceted-natural-surface-shell-reduction.js?v=20261119hde95252'],
     ['FarmCliffRockOutline', 'farm-cliff-rock-outline.js?v=20261119h8753fc3'],

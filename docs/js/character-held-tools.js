@@ -106,7 +106,7 @@
   const loadedToolTextures = {}; // itemKey -> "loaded" variant (crossbows).
   const modularToolGeometries = new Map(); // Shared per-item quads let an asynchronous canvas expansion update both hands and every held copy.
   const holderVariantTextures = new Map(); // itemKey|appearance -> recoloured texture for non-player holders of metal items.
-  const stats = { holderVariants: 0, holderMeshes: 0, playerMeshes: 0 };
+  const stats = { holderVariants: 0, holderMeshes: 0, playerMeshes: 0, unchangedRefreshSkips: 0 };
   let factory = null;
   let jugLiquidColor = null; // Latest local contents, including when the jug is stowed or has no mesh yet.
   let jugTexture = null; // One persistent texture shared by rebuilds of the local jug mesh.
@@ -156,10 +156,16 @@
     return tex;
   }
 
-  function recolorInto(texture, def, itemKey, opts) {
+  function recolorInto(texture, def, itemKey, opts, { ifChanged = false } = {}) {
     // Quantized like the icon path so the same cached recolour canvas is reused.
     const quantizedOpts = { ...opts, oxidationAmount: deps.quantizeOxidation(opts.oxidationAmount) };
+    // The hourly refresh (js/metal-craft-shop.js) re-requests every owned tool; a
+    // tool whose pixel inputs did not change keeps its canvas instead of paying a
+    // main-thread recolour (a 600 ms+ hitch with several modular weapons).
+    const identity = window.ToolMetalRecolor?.recolorIdentity?.(def.sprite, quantizedOpts) || null;
+    if (ifChanged && identity && texture.userData?.metalRecolorIdentity === identity) { stats.unchangedRefreshSkips++; return; }
     window.ToolMetalRecolor?.getRecoloredCanvas(def.sprite, quantizedOpts).then(canvas => {
+      if (identity) (texture.userData ||= {}).metalRecolorIdentity = identity;
       texture.image = canvas;
       texture.needsUpdate = true;
       if (def.modular && modularToolGeometries.has(itemKey)) window.ModularWeapons.fitPlaneGeometry(modularToolGeometries.get(itemKey), canvas, TOOL_MODEL_WIDTH);
@@ -169,12 +175,12 @@
   // Swaps the player's copy of a crafted tool to its current metal/verdigris/
   // plating recolour — once its base texture loads and again whenever plating
   // changes. Reinforcement never calls this (it keeps the base-metal look).
-  function refreshMetalToolWorldTexture(itemKey) {
+  function refreshMetalToolWorldTexture(itemKey, refreshOptions) {
     const def = deps.TOOL_ITEM_DEFS[itemKey];
     const opts = deps.playerMetalOptions(itemKey);
     const tex = toolTextures[itemKey];
     if (!def?.sprite || !opts || !tex) return;
-    recolorInto(tex, def, itemKey, opts);
+    recolorInto(tex, def, itemKey, opts, refreshOptions);
   }
 
   // A non-player holder's view of a smithed metal item: its own recolour.

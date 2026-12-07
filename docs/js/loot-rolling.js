@@ -127,7 +127,7 @@
       weekdays: window.CalendarSystem.currentWeekdayName(),
       seasons: window.CalendarSystem.currentSeason().name,
       weather: deps.calendar.weather,
-      timesOfDay: window.Fishing.timeOfDay(),
+      timesOfDay: window.Fishing?.timeOfDay?.() || null, // A failed fishing-minigame.js download must not abort zone entry (treasure scatter rolls this).
       maps: deps.getCurrentArea(),
       playerSpecies: deps.getPlayerData()?.appearance?.speciesId || '',
     };

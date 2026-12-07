@@ -259,33 +259,53 @@
 
   function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function clampByte(v) { return Math.max(0, Math.min(255, Math.round(v))); }
+  function authoredShadeReference(sourceReferenceHex) {
+    if (!sourceReferenceHex) return null; // Base coats may supply an exact authored source color instead of inferring a peak from unrelated sprite details.
+    const colorFill = window.ColorFill;
+    const sourceRgb = hexToRgb(sourceReferenceHex);
+    const luminanceOf = typeof colorFill?.relativeLuminance === 'function'
+      ? colorFill.relativeLuminance
+      : ((r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255);
+    const referenceValue = Math.max(1 / 255, luminanceOf(...sourceRgb));
+    const shadeReference = {
+      baseValue: referenceValue,
+      peakLuminance: referenceValue,
+      count: 0,
+      referenceHex: sourceReferenceHex.toUpperCase(),
+    };
+    if (typeof colorFill?.shadeFillConfig === 'function') shadeReference.config = colorFill.shadeFillConfig();
+    return shadeReference;
+  }
   function recolorPixels(px, targetRgb, predicate, sourceReferenceHex = null, debugLabel = null) {
     const shared = window.ColorFill?.shadeFillPixels;
     if (typeof shared !== 'function') throw new Error('ColorFill unavailable during creature recolor');
-    let shadeReference = null; // Base coats may supply an exact authored source color instead of inferring a peak from unrelated sprite details.
-    if (sourceReferenceHex) {
-      const sourceRgb = hexToRgb(sourceReferenceHex);
-      const luminanceOf = typeof shared.relativeLuminance === 'function'
-        ? shared.relativeLuminance
-        : ((r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255);
-      const referenceValue = Math.max(1 / 255, luminanceOf(...sourceRgb));
-      shadeReference = {
-        baseValue: referenceValue,
-        peakLuminance: referenceValue,
-        count: 0,
-        referenceHex: sourceReferenceHex.toUpperCase(),
-      };
-      if (typeof shared.shadeFillConfig === 'function') shadeReference.config = shared.shadeFillConfig();
-    }
     const flags = predicate?.mask || null; // Typed-array form of the same selection: skips a closure call per pixel in the fill loops.
     shared(px, targetRgb, {
       applyPredicate: predicate || null,
       samplePredicate: predicate || null,
       applyMask: flags,
       sampleMask: flags,
-      shadeReference,
+      shadeReference: authoredShadeReference(sourceReferenceHex),
       debugLabel,
     });
+  }
+  // Same fill as recolorPixels / recolorKeyedPixels, run in the pixel worker
+  // (js/sprite-pixel-worker.js 'shade-fill') so a 1M-pixel coat is not one long
+  // main-thread task. `mask` is a per-pixel Uint8Array or null (whole sprite);
+  // `sourceKey` makes the worker build the keyed mask itself. Falls back to the
+  // synchronous fill when the worker is unavailable.
+  async function recolorPixelsAsync(px, targetRgb, { mask = null, sourceKey = null, sourceReferenceHex = null, debugLabel = null } = {}) {
+    const budget = window.PixelWorkYield;
+    const fallback = () => {
+      if (sourceKey) recolorKeyedPixels(px, targetRgb, sourceKey, sourceReferenceHex, debugLabel);
+      else recolorPixels(px, targetRgb, mask ? maskPredicate({ data: mask }) : null, sourceReferenceHex, debugLabel);
+    };
+    if (!budget?.processPixels || typeof window.ColorFill?.sourceKeyMask !== 'function') { fallback(); return; }
+    const config = window.ColorFill.shadeFillConfig(); // Snapshot the caller's tint config for the worker.
+    await budget.processPixels('shade-fill', px, {
+      targetRgb, mask, sourceKey: sourceKey ? { ...sourceKey } : null,
+      shadeReference: authoredShadeReference(sourceReferenceHex), config, debugLabel,
+    }, fallback);
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
@@ -323,33 +343,12 @@
   // with enough saturation to not be outline/highlight detail, are recolored.
   // Classified once from the untouched base sprite, before belly/eye layers.
   function sourceKeyPredicate(px, sourceKey) {
-    const keyRgb = hexToRgb(sourceKey.hex);
-    const colorFill = window.ColorFill; // Same HSV conventions as the shared shade-fill.
-    const matches = new Uint8Array(px.length >> 2); // One flag per pixel; shade sampling and application both read it.
-    if (typeof colorFill?.rgbToHsv !== 'function' || typeof colorFill?.hueDistance !== 'function') {
+    let matches;
+    if (typeof window.ColorFill?.sourceKeyMask === 'function') matches = window.ColorFill.sourceKeyMask(px, sourceKey); // Same HSV conventions as the shared shade-fill; the pixel worker builds the identical mask.
+    else { // Minimal ColorFill (tests, stripped tool pages): exact authored-colour match only.
+      const keyRgb = hexToRgb(sourceKey.hex);
+      matches = new Uint8Array(px.length >> 2);
       for (let i = 0; i < px.length; i += 4) matches[i >> 2] = px[i + 3] > 0 && px[i] === keyRgb[0] && px[i + 1] === keyRgb[1] && px[i + 2] === keyRgb[2] ? 1 : 0;
-    } else {
-      const keyHsv = colorFill.rgbToHsv(...keyRgb);
-      const tolerance = Number.isFinite(sourceKey.hueTolerance) ? sourceKey.hueTolerance : 20;
-      const minSaturation = Math.max(0.04, keyHsv.s * (Number.isFinite(sourceKey.minSaturationRatio) ? sourceKey.minSaturationRatio : 0.45));
-      const minValue = Number.isFinite(sourceKey.minValue) ? Math.max(0, Math.min(1, sourceKey.minValue)) : 0; // Species-specific outline protection for dark pixels whose noisy hue resembles the coat.
-      const keyH = keyHsv.h, hueDistance = colorFill.hueDistance;
-      for (let i = 0; i < px.length; i += 4) {
-        if (!px[i + 3]) continue;
-        // Inlined rgbToHsv (identical arithmetic, no per-pixel object) — this loop runs over every pixel of a 1M+ pixel sprite.
-        const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
-        const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
-        if (max < minValue || (max === 0 ? 0 : delta / max) < minSaturation) continue; // v and s gates first: they reject most pixels before any hue math.
-        let h = 0;
-        if (delta !== 0) {
-          if (max === r) h = ((g - b) / delta) % 6;
-          else if (max === g) h = (b - r) / delta + 2;
-          else h = (r - g) / delta + 4;
-          h *= 60;
-          if (h < 0) h += 360;
-        }
-        if (hueDistance(h, keyH) <= tolerance) matches[i >> 2] = 1;
-      }
     }
     const predicate = i => matches[i >> 2] === 1;
     predicate.mask = matches; // Lets recolorPixels hand the flags to ColorFill without per-pixel closure calls.
@@ -424,6 +423,23 @@
     return predicate;
   }
 
+  // Readback, recolour and write-back of one sprite as one queued canvas job,
+  // with the per-pixel fill in the pixel worker and a yield between each
+  // step. Serializing with the other sprite jobs keeps the single worker slot
+  // free, so none of them falls back to a long main-thread fill.
+  function paintRecolor(img, targetRgb, options) {
+    const job = async () => {
+      const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, c.width, c.height);
+      await window.PixelWorkYield?.maybeYield();
+      await recolorPixelsAsync(data.data, targetRgb, options);
+      await window.PixelWorkYield?.maybeYield();
+      ctx.putImageData(data, 0, 0);
+      return c;
+    };
+    return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job) : job();
+  }
   async function recoloredBase(url, color, mask, allowUnmasked = false, sourceReferenceHex = null, kind = '', sourceKey = null) {
     const key = `base|${url}|${color}|ref:${sourceReferenceHex || 'auto'}|full:${allowUnmasked}|key:${sourceKey?.hex || ''}`;
     if (_recolorCache.has(key)) return cachedRecolor(key);
@@ -433,20 +449,13 @@
       mask = fitMaskToImage(mask, img.naturalWidth, img.naturalHeight);
       const maskMatches = !!mask && mask.width === img.naturalWidth && mask.height === img.naturalHeight; // Used to choose authored-region recolor versus an explicitly allowed full-sprite recolor.
       if (!maskMatches && !allowUnmasked && !sourceKey) return img;
-      const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      const data = ctx.getImageData(0, 0, c.width, c.height), px = data.data;
       const debugLabel = kind ? `animal-base:${kind}${!maskMatches && sourceKey ? ':hex-target' : ''}` : 'animal-base'; // Shared diagnostics identify both keyed and masked fills.
-      if (!maskMatches && sourceKey) recolorKeyedPixels(px, hexToRgb(color), sourceKey, sourceReferenceHex, debugLabel);
-      else recolorPixels(
-        px,
-        hexToRgb(color),
-        maskMatches ? maskPredicate(mask) : null,
+      return paintRecolor(img, hexToRgb(color), {
+        mask: maskMatches ? mask.data : null,
+        sourceKey: !maskMatches && sourceKey ? sourceKey : null,
         sourceReferenceHex,
         debugLabel,
-      );
-      ctx.putImageData(data, 0, 0);
-      return c;
+      });
     })().catch(err => { if (_recolorCache.get(key) === promise) forgetRecolor(key); throw err; });
     rememberRecolor(key, promise);
     return promise;
@@ -457,13 +466,9 @@
     const promise = (async () => {
       const img = await loadImage(url);
       await window.PixelWorkYield?.maybeYield();
-      const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      const data = ctx.getImageData(0, 0, c.width, c.height), px = data.data;
-      if (sourceKey) recolorKeyedPixels(px, hexToRgb(color), sourceKey, sourceReferenceHex, `animal-pattern:${url}`); // Preserve non-coat detail present in Moot's overcoat PNG.
-      else recolorPixels(px, hexToRgb(color), null);
-      ctx.putImageData(data, 0, 0);
-      return c;
+      return paintRecolor(img, hexToRgb(color), sourceKey // Keyed: preserve non-coat detail present in Moot's overcoat PNG.
+        ? { sourceKey, sourceReferenceHex, debugLabel: `animal-pattern:${url}` }
+        : {});
     })().catch(err => { if (_recolorCache.get(key) === promise) forgetRecolor(key); throw err; });
     rememberRecolor(key, promise);
     return promise;

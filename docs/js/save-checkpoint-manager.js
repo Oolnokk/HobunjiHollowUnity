@@ -30,7 +30,7 @@
   });
   const EMERGENCY_IMPORT_SESSION_KEY = 'hobunjiEmergencyRecoveryImported.v1';
   const CHECKPOINT_VERSION = 1;
-  const AUTO_INTERVAL_MS = 30000;
+  const AUTO_INTERVAL_MS = 90000; // Each checkpoint flushes and serializes the whole live save; every 30 s was a steady source of hitches on large saves.
   const AUTO_GRACE_MS = 45000;
   const AUTO_PREVIOUS_MIN_AGE_MS = 5 * 60 * 1000;
   const RECOVERY_READ_TIMEOUT_MS = 3000; // Folder/File-System-Access reads may never settle after an I/O/browser failure; recovery must remain usable instead of hanging forever.

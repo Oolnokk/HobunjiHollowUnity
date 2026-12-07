@@ -94,6 +94,12 @@ Render-order sentinels such as procedural hands at `-100000` and social dancing 
 
 Every direct `requestAnimationFrame(` call site reachable from `docs/index.html` (the shipped runtime dependency graph — game.js plus every `docs/js/*.js` module it loads, statically or dynamically, transitively) must have an explicit ownership entry in `scripts/runtime-frame-ownership-exceptions.json`. `scripts/test-runtime-frame-ownership.js` crawls that graph the same way a browser would, finds every direct call site, and fails if one has no manifest entry, if a manifest entry is stale (its file no longer exists, is no longer reachable, or no longer contains the call it describes), or if a classification isn't one of the documented values (`scheduler`, `game-loop`, `render-hook`, `timer-event`, `one-shot`, `bounded-animation`, `isolated-context`, `temporary-order-exception`).
 
+Each manifest entry for a named function also has a `line`. The test finds the entry's call
+by looking for `requestAnimationFrame(` within 64 lines after the recorded line. Code added
+above that point (common in `game.js`, and after a rebase) can push the call out of that window.
+The test then reports it as a "stale entry", even though nothing about the call changed.
+Fix it by moving the entry's `line` to the function's current position. Do not delete the entry.
+
 This does not ban `requestAnimationFrame` — it bans an *unclassified* one. A future change touching one file should never require reconstructing this whole document's history to know whether its RAF is intentional; the manifest entry says so directly. Editors and previews under `docs/tools/` load their own `panel-ui.js`/scene setup and are never reachable from `docs/index.html`, so they are outside the audit entirely and need no manifest entries.
 
 ## Diagnostics

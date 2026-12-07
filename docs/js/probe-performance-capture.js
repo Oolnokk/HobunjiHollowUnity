@@ -144,6 +144,7 @@
       ['staticTree', () => window.FoliageGenerator?.identityTreeMatrixStats?.()],
       ['propBatches', () => window.ZonePropRenderBatches?.snapshot?.()],
       ['instanceRegistry', () => window.InstancedMeshBounds?.snapshot?.()],
+      ['rendererBuilds', () => window.RendererBuildCounters?.snapshot?.()], // First-use render objects, node/WGSL builds and GPU pipelines (js/renderer-build-counters.js).
     ]) {
       try {
         const data = read();
@@ -163,6 +164,37 @@
       result[group] = changes;
     }
     return result;
+  }
+  // First-use renderer builds inside one scheduler frame (js/renderer-build-counters.js). Builds
+  // are JS on the frame that needs them; a pass that jumps with no extra draws usually has some.
+  function collectBuilds(s,start) {
+    const list=window.RendererBuildCounters?.eventsSince?.(start);
+    if(!list||!list.length)return null;
+    const b=s.builds, per={renderObjects:0,nodeBuilds:0,nodeBuildMs:0,pipelines:0,pipelineMs:0,programs:0};
+    for(const e of list){
+      if(e.kind==='renderObjects')per.renderObjects++;
+      else if(e.kind==='programs')per.programs++;
+      else if(e.kind==='nodeBuilds'){per.nodeBuilds++;per.nodeBuildMs+=e.ms;}
+      else if(e.kind==='pipelines'){per.pipelines++;per.pipelineMs+=e.ms;}
+      if(e.kind==='programs')continue;
+      const key=e.kind+' | '+e.label;
+      let x=b.byLabel.get(key);
+      if(!x){if(b.byLabel.size>=MAX_KEYS)continue;b.byLabel.set(key,x={count:0,ms:0});}
+      x.count++;x.ms+=e.ms;
+    }
+    b.frames++;
+    for(const k of ['renderObjects','nodeBuilds','nodeBuildMs','pipelines','pipelineMs','programs'])b[k]+=per[k];
+    per.nodeBuildMs=round(per.nodeBuildMs);per.pipelineMs=round(per.pipelineMs);
+    per.costliest=list.filter(e=>e.kind!=='programs').sort((x,y)=>y.ms-x.ms).slice(0,4).map(e=>({kind:e.kind,ms:round(e.ms),label:e.label}));
+    return per;
+  }
+  function buildReport(s,frames) {
+    if(!window.RendererBuildCounters?.installed)return {available:false,note:'Counted on WebGPURenderer only.'};
+    const b=s.builds;
+    return {available:true,framesWithBuilds:b.frames,ofFrames:frames,renderObjects:b.renderObjects,nodeBuilds:b.nodeBuilds,
+      nodeBuildMs:round(b.nodeBuildMs),pipelines:b.pipelines,pipelineMs:round(b.pipelineMs),programs:b.programs,
+      top:[...b.byLabel].sort((x,y)=>y[1].ms-x[1].ms).slice(0,16).map(([label,x])=>({label,count:x.count,ms:round(x.ms)})),
+      note:'Labels are kind | pass | material | object. renderObjects: first draw of an object/material/pass combination; nodeBuilds: new node graph + WGSL (JS); pipelines: new GPU pipeline. Times are inclusive (a render object creation can contain its node build). Counts only frames kept in this window.'};
   }
   function finish(reason = 'tap') {
     const s = session;
@@ -191,9 +223,10 @@
       subsystems: rows(s.buckets, denominator), nativePasses: rows(s.passes, denominator, true),
       outsideFrameSubsystems: [...s.outside.buckets].sort((a,b)=>b[1].totalMs-a[1].totalMs).map(([name,x])=>({name,calls:x.calls,totalMs:round(x.totalMs),maxCallMs:round(x.maxMs)})),
       nativeMatrixWrapFailures: s.matrixFailures,
+      rendererBuilds: buildReport(s, denominator),
       countersAtStart:s.startCounters, countersAtEnd:endCounters, counterDeltas:counterChanges(s.startCounters,endCounters),
       worldCollision:collisionDelta?{...collisionDelta,candidatesPerStaticQuery:collisionDelta.staticQueries>0?round(collisionDelta.staticCandidates/collisionDelta.staticQueries):null,maxStaticCandidatesPerSchedulerFrame:s.schedulerOff?s.maxCollisionCandidates:null,staticQueryTiming:staticTiming?{calls:staticTiming.calls,totalMs:round(staticTiming.totalMs),maxMs:round(staticTiming.maxMs)}:null}:null,
-      notes: 'Wall-clock CPU submission timings, not GPU execution or stack samples. Inclusive subsystem buckets overlap; scheduler pre-render is inside the driver. Frame intervals use actual scheduler callback entry time and include browser scheduling/wait. RAF timestamp intervals are separate. First completed frame excluded (one-shot census/warmup). Frames without world rendering or failed drivers excluded. Native counts are renderer.info at submission end; nested submissions are not separately timed. Outside-frame brackets are reported separately for the whole recording, including warmup; they do not attribute uninstrumented browser work. Mixed areas are not a controlled comparison.',
+      notes: 'Wall-clock CPU submission timings, not GPU execution or stack samples. Inclusive subsystem buckets overlap; scheduler pre-render is inside the driver. Frame intervals use actual scheduler callback entry time and include browser scheduling/wait. RAF timestamp intervals are separate. First completed frame excluded (one-shot census/warmup). Frames without world rendering or failed drivers excluded. Native draw/triangle counts are per-pass renderer.info deltas; nested submissions are not separately timed. Outside-frame brackets are reported separately for the whole recording, including warmup; they do not attribute uninstrumented browser work. Mixed areas are not a controlled comparison.',
     };
     return lastReport;
   }
@@ -213,6 +246,7 @@
       collisionTiming:null, browserStops:[],
       browser:{startPage:pageState(),pageEvents:[],longtask:{supported:false,count:0,totalMs:0,worst:[]},
         'long-animation-frame':{supported:false,count:0,totalMs:0,worst:[]}},
+      builds:{frames:0,renderObjects:0,nodeBuilds:0,nodeBuildMs:0,pipelines:0,pipelineMs:0,programs:0,byLabel:new Map()},
       off: null, schedulerOff: null, hookAvailable: false, matrixFailures: 0, nonWorld: 0, startCounters:counters() };
     observeBrowser(s);
     const collisionStart=window.WorldCollision?.performanceCounters?.(); // Exclude baseline observers and other diagnostic readers.
@@ -270,14 +304,25 @@
               else s.matrixFailures++;
             } catch (_) { s.matrixFailures++; }
           }
+          const startInfo = ctx.renderer?.info?.render;
+          state.draws0 = Number(startInfo?.drawCalls ?? startInfo?.calls) || 0;
+          state.triangles0 = Number(startInfo?.triangles) || 0;
           state.start = clock();
           return state;
         },
         afterRender(ctx,state) {
           if (!state || session !== s || s.frame !== state.frame) return;
           const info = ctx.renderer?.info?.render;
-          add(state.frame.passes,state.key,Math.max(0,clock()-state.start),Number(info?.calls)||0,
-            Number(info?.triangles)||0,state.matrixMs,state.matrixCalls);
+          // Per-pass deltas: WebGPU never resets these counters itself (its
+          // calls counter is a lifetime render() count) and renderFrame turns
+          // autoReset off to total a frame (see world-render-pipeline.js).
+          // WebGL with autoReset clears the counters at the start of each
+          // render(), so its end value is already this pass's own count.
+          const r = ctx.renderer, accumulates = r?.info?.autoReset === false || r?.isWebGPURenderer === true;
+          const draws1 = Number(info?.drawCalls ?? info?.calls) || 0, triangles1 = Number(info?.triangles) || 0;
+          add(state.frame.passes,state.key,Math.max(0,clock()-state.start),
+            accumulates ? Math.max(0,draws1-state.draws0) : draws1,
+            accumulates ? Math.max(0,triangles1-state.triangles0) : triangles1,state.matrixMs,state.matrixCalls);
         },
         after(_ctx,state) { state?.restore?.(); },
       });
@@ -316,13 +361,15 @@
         betweenCallbacksMs:round(Math.max(0,frame.cpuStart-s.previousFrame.end))
       },'intervalMs');
     }
+    frame.builds=collectBuilds(s,frame.cpuStart);
     s.previousStart=frame.cpuStart;
     s.previousFrame={start:frame.start,end,schedulerMs};
     s.loops.push(driverMs);
     s.schedulerFrames.push(schedulerMs);
     if (schedulerMs >= 50 && (s.slowFrames.length < MAX_SLOW || schedulerMs > s.slowFrames.at(-1).schedulerMs)) {
       keepLargest(s.slowFrames,{atMs:round(frame.cpuStart-s.started),schedulerMs:round(schedulerMs),driverMs:round(driverMs),
-        topSubsystems:biggestBuckets(frame.buckets),topNativePasses:biggestBuckets(frame.passes)},'schedulerMs');
+        topSubsystems:biggestBuckets(frame.buckets),topNativePasses:biggestBuckets(frame.passes),
+        rendererBuilds:frame.builds||null},'schedulerMs');
     }
     s.areas.add(frame.area);
     merge(s.buckets,frame.buckets); merge(s.passes,frame.passes);

@@ -20,8 +20,9 @@ const ROOT = path.join(__dirname, '..');
 // Mirrors js/npc-activities.js's registry (register(...) calls) and
 // game.js's KNOWN_ACTIVITY_KEYS/ACTIVITIES_REQUIRING_EXPLICIT_DESTINATION —
 // keep in sync with both if the registry ever changes.
-const KNOWN_ACTIVITY_KEYS = new Set(['legacyScheduleActivity', 'goToStation', 'goToRole', 'work', 'eat', 'drink', 'sleep', 'shop', 'performMusic', 'joinPerformance', 'idle', 'break', 'freeTime', 'socialize', 'visit', 'wander', 'sit', 'chat', 'watchPerformance']);
+const KNOWN_ACTIVITY_KEYS = new Set(['legacyScheduleActivity', 'goToStation', 'goToRole', 'work', 'eat', 'drink', 'sleep', 'shop', 'performMusic', 'joinPerformance', 'idle', 'break', 'freeTime', 'socialize', 'visit', 'wander', 'sit', 'chat', 'watchPerformance', 'spendTime']);
 const ACTIVITIES_REQUIRING_EXPLICIT_DESTINATION = new Set(['work', 'goToStation', 'goToRole']);
+const KNOWN_WANTS = new Set(['sit', 'eat', 'drink', 'chat', 'music', 'wander', 'visit']);
 const KNOWN_OBLIGATIONS = new Set(['critical', 'duty', 'plan', 'leisure']);
 const KNOWN_DAYPARTS = new Set(['dawn', 'morning', 'midday', 'afternoon', 'evening', 'night', 'lateNight']);
 
@@ -134,6 +135,20 @@ function issuesFor(npc) {
     if (beat.obligation && !KNOWN_OBLIGATIONS.has(beat.obligation)) issues.push(`${tag}: obligation "${beat.obligation}" isn't critical/duty/plan/leisure.`);
     if (ACTIVITIES_REQUIRING_EXPLICIT_DESTINATION.has(beat.activity) && !beat.destinationStationId && !beat.destinationRole) {
       issues.push(`${tag}: activity "${beat.activity}" needs destinationStationId or destinationRole.`);
+    }
+    if (beat.activity === 'spendTime') {
+      // Area-only beats: the NPC decides where in the area once there (npc-activity-planner.js runZoneLife).
+      if (!beat.destinationArea) issues.push(`${tag}: spendTime needs destinationArea.`);
+      if (beat.destinationStationId) issues.push(`${tag}: spendTime takes no destinationStationId (use arrivalStationId for where to enter).`);
+      for (const w of beat.wants || []) if (!KNOWN_WANTS.has(w)) issues.push(`${tag}: want "${w}" isn't one of ${[...KNOWN_WANTS].join('/')}.`);
+      issues.push(...checkStationRef(tag, 'arrivalStationId', beat.arrivalStationId, null));
+      issues.push(...checkStationRef(tag, 'arrivalRole', null, beat.arrivalRole));
+      for (const role of beat.preferRoles || []) issues.push(...checkStationRef(tag, 'preferRoles', null, role));
+    }
+    // Fixed tiles are for posts only: on-duty work, ceremonies, performing,
+    // sleeping in one's own bed. Everything else is a spendTime area beat.
+    if (beat.destinationStationId && !['duty', 'critical'].includes(beat.obligation) && !['sleep', 'performMusic'].includes(beat.activity)) {
+      issues.push(`${tag}: leisure/plan beat pinned to station "${beat.destinationStationId}" — use activity "spendTime" with destinationArea instead.`);
     }
     issues.push(...checkStationRef(tag, 'destinationStationId', beat.destinationStationId, null));
     issues.push(...checkStationRef(tag, 'destinationRole', null, beat.destinationRole));
