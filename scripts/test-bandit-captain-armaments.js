@@ -194,8 +194,13 @@ for(const def of Object.values(definitions))if(def.alignment!=='Fey')assert(reac
   assert.equal(itemDefs[boundKey].uniqueInventoryKey, true, 'pack identity rehydrates through the real relic startup path');
   assert.equal(cap.registerBoundWeapon(boundKey).reason, 'license');
   delete itemDefs[boundKey];
-  assert.equal(checkpoint.pending().find(entry => entry.key === boundKey).count, 1, 'codec detects contraband even without a cached catalog entry');
-  assert.equal(checkpoint.confiscate().ok, true);
+  assert.equal(checkpoint.pending().find(entry => entry.key === boundKey).count, 1, 'reserved key detects contraband even without a cached catalog entry');
+  window.ModularWeapons = undefined; // Simulate detection while the weapon catalog is unavailable.
+  try {
+    assert.equal(cap.decodeBoundKey(boundKey), null);
+    assert.equal(checkpoint.pending().find(entry => entry.key === boundKey).count, 1, 'legal detection does not depend on decoding the weapon');
+    assert.equal(checkpoint.confiscate().ok, true);
+  } finally { window.ModularWeapons = modular; }
   assert.equal(bag[boundKey], undefined);
   assert.equal(checkpoint.registerAndReturn('inventory:' + boundKey).reason, 'license');
   licensed = true;
