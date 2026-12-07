@@ -20,7 +20,8 @@ assert.match(source,/el\('carryBabyMove'\)\.onclick=\(\)=>\{babyTransformMode='t
   'Move Baby selects the real translation gizmo');
 assert.match(source,/if\(id==='baby'\)setTransformMode\(babyTransformMode\)/,
   'moving/rotating the baby share the actual movable infant gizmo');
-assert.match(source,/babyPoseFrame\.position\.copy\(babyMountWorld\)\.sub\(babyAnchorWorld\)/,'baby group follows gameplay posterior mount');
+assert.match(source,/babyPoseFrame\.position\.sub\(babyAnchorWorld\)/,'baby group follows gameplay posterior mount');
+assert.match(source,/babyCarrierScaleFrame\.add\(babyPoseFrame\)/,'infant inherits the same anatomical scale as gameplay');
 assert.match(source,/if\(editingBaby\)q\.premultiply\(babyPoseFrame\.quaternion\)/,'preview hands rotate with child pose');
 assert.match(source,/if\(id==='baby'\)\{[\s\S]*?authorBabyRotation\(babyRotateProxy\.quaternion\)/,
   'gizmo sends rotation into existing gameplay anchors, without separate baby rotation data');
@@ -72,6 +73,7 @@ class Vector3{
   add(v){this.x+=v.x;this.y+=v.y;this.z+=v.z;return this;}
   sub(v){this.x-=v.x;this.y-=v.y;this.z-=v.z;return this;}
   multiplyScalar(v){this.x*=v;this.y*=v;this.z*=v;return this;}
+  multiply(v){this.x*=v.x;this.y*=v.y;this.z*=v.z;return this;}
   applyQuaternion(q){
     const v=new Quaternion(this.x,this.y,this.z,0);
     const rot=new Quaternion().copy(q).multiply(v).multiply(new Quaternion().copy(q).invert());
@@ -82,11 +84,12 @@ class Vector3{
 const T={Euler,Quaternion,Vector3};
 const vec=()=>new Vector3(),quat=()=>new Quaternion();
 const pose=()=>({
-  position:vec(),quaternion:quat(),scale:{x:1,setScalar(v){this.x=v;}},
+  position:vec(),quaternion:quat(),scale:{x:1,y:1,z:1,set(x,y,z){Object.assign(this,{x,y,z});},setScalar(v){this.set(v,v,v);}},
   updateWorldMatrix(){},
-  localToWorld(point){return point.multiplyScalar(this.scale.x).applyQuaternion(this.quaternion).add(this.position);},
+  localToWorld(point){point.multiply(this.scale).applyQuaternion(this.quaternion).add(this.position);return this.parent?this.parent.localToWorld(point):point;},
 });
 const previewActor=pose(),babyPoseFrame=pose(),babyRotateProxy=pose();
+babyPoseFrame.parent=pose(); // Model the real scaled carrier parent, not just a translation-only mock.
 const previewPosterior=new Vector3(.07,.43,-.04);
 const state={selectedType:'carry',selectedId:'baby',carryable:{
   billboardAnchor:{position:{x:.05,y:.017,z:-.14},rotation:{x:0,y:55,z:-20},size:1.25,
@@ -121,7 +124,7 @@ const make=new Function('THREE','ctx',`
   const elbowGuideRoot={visible:true}; // Guide visibility is observable independently of carrier visibility.
   const posteriorMarker={position:new THREE.Vector3()},attachmentMarker={position:new THREE.Vector3()};
   const attachmentLine={geometry:{setFromPoints:()=>{}}};
-  let modelH=.9,babyPoseView='anchor';
+  let modelH=.9,babyPoseView='anchor',previewSource='runtime-rig';
   let editingBaby=true,transformDragging=false;
   const updateBabyElbowGuides=()=>{}; // This test isolates the held/world pose; bone view is checked separately.
   ${previewPolicy}
@@ -201,6 +204,20 @@ assert.equal(fieldRefreshes,1,'mobile numeric edit refreshes the active guide co
 assert.equal(JSON.stringify(state.carryable.billboardAnchor.rotation),heldSaved,
   'mobile back baby orientation does not modify held pose');
 
+// Nonuniform carrier scale must transform the whole infant, not just its posterior offset.
+previewActor.userData={carrierRigScale:{x:.8,y:.75,z:.8}};
+state.carryable.referenceCarrierHeight=1.2; // Back mount ratio is .9 / 1.2.
+make.syncHoldingPreview();
+const target=new Vector3(.19,.35,.08);
+make.authorBabyTranslation(target);make.syncHoldingPreview();
+closeVec(babyPoseFrame.localToWorld(new Vector3(back.position.x,back.position.y,back.position.z)),target,'scaled and proportioned back anchor round trips to edited position');
+closeVec(babyRotateProxy.position,target,'scaled gizmo still follows the actual world mount');
+assert.deepEqual([babyPoseFrame.parent.scale.x,babyPoseFrame.parent.scale.y,babyPoseFrame.parent.scale.z],[.8,.75,.8]);
+const localOrigin=babyPoseFrame.localToWorld(new Vector3());
+const localX=babyPoseFrame.localToWorld(new Vector3(.1,0,0));
+const expectedAxis=new Vector3(.1,0,0).multiplyScalar(babyPoseFrame.scale.x).applyQuaternion(babyPoseFrame.quaternion).multiply(babyPoseFrame.parent.scale);
+closeVec(localX.sub(localOrigin),expectedAxis,'infant dimensions and rotation inherit nonuniform anatomy');
+delete state.carryable.referenceCarrierHeight;delete previewActor.userData;
 // Furniture mode must preserve the legacy preview where the object stays still.
 make.setEdit(false);state.selectedId='anchor';
 const beforePosition=new Vector3(...[held.position.x,held.position.y,held.position.z])
