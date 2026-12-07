@@ -122,6 +122,18 @@ assert.deepStrictEqual(carveCall.options.entrance, { col: 10, row: 18, side: 'so
 assert.strictEqual(carveCall.floor.length, basement.floor.length);
 assert(!basement.mesh, 'authored input must remain serializable and unmodified');
 assert.strictEqual(context.CavernGenerator.synthesizeBuildingCavernMapData(basementBuilt), basementBuilt, 'already-generated rooms do not carve twice');
+const normalFootprintCarver = context.CavernSculptor.carveFootprintCavern; // Restore the fixture before testing Color Pools.
+context.CavernSculptor.carveFootprintCavern = () => ({
+  // A single upward-facing rock slab covering a boundary tile, not the rest of the room.
+  mesh: { positions: [3,1.5,3, 3,1.5,4, 4,1.5,4, 4,1.5,3], indices: [0,1,2,0,2,3] },
+});
+const obstructed = context.CavernGenerator.synthesizeBuildingCavernMapData({ ...basement, _interiorManualColliderKeys: [] });
+assert.deepStrictEqual(JSON.parse(JSON.stringify(obstructed.authoredCavernRockBlockers)), [[3,3]]);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(obstructed.colliders)), [[3,3]]);
+assert.deepStrictEqual(Array.from(obstructed._interiorManualColliderKeys), ['3,3'], 'rock cannot become a player-passable furniture collider');
+assert.strictEqual(obstructed.floor, basement.floor, 'rock blocking preserves the painted floor for the renderer');
+assert.strictEqual(obstructed.exits, basement.exits, 'rock blocking never replaces authored stairs');
+context.CavernSculptor.carveFootprintCavern = normalFootprintCarver;
 const builtColorPools = context.CavernGenerator.synthesizeLocaleCavernMapData(colorPools); // Run only after Banubu carve-call assertions so the second synthesis cannot overwrite that fixture.
 assert.strictEqual(builtColorPools.mesh.surfaceMaterial, 'farm-cliff', 'Color Pools synthesized shell carries Banubu-compatible farm-cliff metadata into the shared renderer');
 assert.strictEqual(built.keyGatedDoors[0].requiresKeyItem, 'color_pools_key');

@@ -1338,6 +1338,8 @@
     if (obstacleRoutes) {
       const footRoute = obstacleRoutes.foot || {};
       const mountRoute = obstacleRoutes.mounted || {};
+      const shared = obstacleRoutes.shared; // Copyable counters distinguish cache amortization from local search spikes.
+      if (shared) lines.push(`Shared ground navigation: chunks=${shared.cachedChunks} builds=${shared.fieldBuilds} cells=${shared.fieldCellsScanned ?? '-'} hits=${shared.fieldHits} rayProbesSaved=${shared.rayProbesSaved} nativeRaySamples=${shared.nativeRaySamples} nativeSegmentChecks=${shared.nativeSegmentChecks ?? '-'} searches=${shared.searches} nodes=${shared.nodes} npcSearches=${shared.npcSearches} npcBudgetSkips=${shared.npcBudgetSkips} gradientRoutes=${shared.gradientRoutes}; ${shared.latestChange}`);
       const footSide = footRoute.side > 0 ? 'right' : footRoute.side < 0 ? 'left' : 'none'; // Exposes the contact slide direction on phones.
       lines.push(`Ground steering: foot=${footRoute.status || '-'} blocked=${!!footRoute.blocked} side=${footSide} contact=${Number(footRoute.contactTiles || 0).toFixed(3)}t plans=${footRoute.plans ?? 0} mount=${mountRoute.status || '-'} blocked=${!!mountRoute.blocked} waypoint=${mountRoute.waypoint ? mountRoute.waypoint.col + ',' + mountRoute.waypoint.row : '-'} plans=${mountRoute.plans ?? 0}`);
     }
