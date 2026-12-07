@@ -324,7 +324,7 @@
     lastReport = {
       at: new Date().toISOString(),
       area,
-      renderer: renderer?.isWebGPURenderer ? 'webgpu' : 'webgl',
+      renderer: window.HobunjiRenderer?.backendOf?.(renderer) || 'unavailable', // Distinguish WebGPU from its WebGL2 fallback.
       devicePixelRatio: window.devicePixelRatio,
       rounds,
       framesPerWindow,

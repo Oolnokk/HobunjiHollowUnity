@@ -6,7 +6,7 @@ const { createDesktopUpdates } = require('./update-controller.cjs'); // Dedicate
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { GAME_SCHEME, GAME_URL, getGameAsset, isGameUrl, localizeGameHtml } = require('./game-protocol.cjs');
+const { GAME_SCHEME, gameLaunchUrl, getGameAsset, isGameUrl, localizeGameHtml } = require('./game-protocol.cjs');
 const { configureSaveFolderPermissions } = require('./save-folder-permissions.cjs'); // Tested Electron permission policy for the native folder picker.
 const { showGraphicsStatus } = require('./gpu-diagnostics.cjs'); // On-demand native GPU and main-game WebGL reporting, without DevTools.
 const { createWindowCloseGuard } = require('./window-close-guard.cjs'); // Tested native shutdown guard for a renderer that cannot finish saving.
@@ -232,7 +232,7 @@ function createWindow() {
       message: 'Game files could not be loaded', detail: description + ' (' + code + ')\n' + url, buttons: ['OK'],
     });
   });
-  void win.loadURL(GAME_URL);
+  void win.loadURL(gameLaunchUrl(process.argv));
 }
 
 // Never run two separate desktop processes against the same local save profile.

@@ -8,13 +8,17 @@
   <link rel="stylesheet" href="world-town-progress.css?v=20261111worldProgress1" />
   <!-- three.js, bundled locally as a classic script that sets window.THREE (with GLTFLoader, TransformControls and the
        r128 compatibility layer). Built by scripts/three-vendor; see docs/architecture/webgpu-migration.md.
-       ?renderer=webgpu (or localStorage hobunjiRenderer=webgpu) loads the larger bundle that adds WebGPURenderer
-       and TSL instead; js/renderer-backend.js then creates the game renderer from it. -->
+       WebGPU is preferred when the API is exposed; ?renderer=webgl (or localStorage hobunjiRenderer=webgl)
+       selects the classic renderer. js/renderer-backend.js creates the game renderer from the chosen bundle. -->
   <script>
     (function () {
-      var choice = '';
-      try { choice = new URLSearchParams(location.search).get('renderer') || localStorage.getItem('hobunjiRenderer') || ''; } catch (_) {}
-      window.__hobunjiRendererChoice = choice === 'webgpu' || choice === 'webgpu-webgl' ? choice : 'webgl';
+      var choices = ['webgpu', 'webgl', 'webgpu-webgl']; // Valid overrides for the shared game renderer.
+      var choice = new URLSearchParams(location.search).get('renderer'); // One-launch override takes precedence over saved preference.
+      if (!choices.includes(choice)) {
+        try { choice = localStorage.getItem('hobunjiRenderer'); } catch (_) {}
+      }
+      // Unsupported/insecure environments keep the classic path; WebGPURenderer handles adapter-level WebGL2 fallback.
+      window.__hobunjiRendererChoice = choices.includes(choice) ? choice : (navigator.gpu ? 'webgpu' : 'webgl');
       if (window.__hobunjiRendererChoice !== 'webgl') document.write('<script src="vendor/three/three.webgpu.global.min.js?v=20261206singlePass1"></scr' + 'ipt>');
     })();
   </script>
@@ -35,7 +39,7 @@
   <script src="js/render-layers.js?v=20261124kanthicAudit3"></script>
   <script src="js/render-hooks.js?v=20261205sharedChain1"></script>
   <script src="js/renderer-build-counters.js?v=1"></script>
-  <script src="js/renderer-backend.js?v=20261206devloss1"></script>
+  <script src="js/renderer-backend.js?v=20261207backendReport1"></script>
   <script src="js/node-material-ports.js?v=20261205nodePorts1"></script>
   <script src="js/substance-cover-shell.js?v=20261102coverShell4"></script> <!-- Shared static-mesh surface covering; must load after THREE and before gameplay modules. -->
   <script src="js/audio-mix.js?v=20261025qol2"></script> <!-- Master/Music/Effects volume; must load before any audio code creates an AudioContext or <audio>. -->
