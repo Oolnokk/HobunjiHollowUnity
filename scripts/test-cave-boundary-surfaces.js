@@ -200,6 +200,17 @@ assert.equal(floor.material.map.wrapS,three.ClampToEdgeWrapping);
 assert.equal(floor.userData.naturalSurfaceUvOwner,'HobunjiSurfaceStretchUV');
 const standalone=builder.buildCavernFloorMesh(three,[[0,0]],{},{}); // Editor/standalone builds use the same default material path even without a passed wall instance.
 assert.equal(standalone.material,canonical);
+// Actual authored basement footprint, with its flat ground preserved.
+const basement = require('../docs/config/maps/map_i_watchhouse_arena.json');
+three.TextureLoader = class { load() { return { repeat:{set(){}}, offset:{set(){}}, center:{set(){}} }; } }; // Standalone PNG fallback stub; the live canonical material is supplied by NaturalSurfaceMaterials.
+const basementFloor = builder.buildFlatRockFloorMesh(three, basement.floor, basement.wallStyle, 'assets/');
+assert.equal(basementFloor.material,canonical);
+assert.equal(basementFloor.userData.naturalSurfaceUvOwner,'HobunjiSurfaceStretchUV');
+assert.equal(basementFloor.geometry.index.length,basement.floor.length*6);
+assert(basementFloor.geometry.attributes.position.array.every((v,i)=>i%3!==1 || v===0),'authored basement ground remains at y=0');
+assert.equal(builder.buildFlatRockFloorMesh(three,basement.floor,'mine','assets/',{texture:'boards.png'}),null,'authored floor style takes precedence');
+assert.equal(builder.buildFlatRockFloorMesh(three,basement.floor,'brick','assets/'),null,'ordinary buildings keep their existing floor path');
+assert(fs.readFileSync('docs/game.js','utf8').includes('InteriorSceneBuilder.buildFlatRockFloorMesh(THREE, mapData.floor'),'game wires the authored floor path');
 assert(naturalCalls.every(([family,mode])=>family==='rocks' && mode==='planar-stretch'));
 assert(mappingCalls.every(call=>call.maxPatchWorldSize===6));
 { // docs/config/cave-shape.js drives the carved height: a higher minimum re-carves ordinary caves taller.
