@@ -5,6 +5,7 @@
   "cols": 22,
   "rows": 22,
   "wallStyle": "mine",
+  "interiorLightingMode": "overlay",
   "authoredCavern": {
     "seed": "watchhouse-basement-v1",
     "surfaceMaterial": "farm-cliff",
