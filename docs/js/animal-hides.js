@@ -123,6 +123,22 @@
       pendingConsumed: units.filter(unit => unit.index >= 0 && unit.index < pendingFirst).length,
     };
   }
+  // Merchant previews need two numbers, not cloned specimens or sorted unit lists.
+  function packSaleSummary(key, baselinePrice, availableCount) {
+    const available = count(availableCount); // The count inventory remains authoritative for legacy and tracked hides.
+    if (!isHide(key) || !Number.isFinite(available) || !available) return { ok: false, total: 0, lowest: 0, count: 0 };
+    const list = pack[key] || [];
+    const tracked = Math.min(list.length, available); // Ignore any metadata beyond the actual owned count.
+    const genericPrice = price(baselinePrice);
+    let total = (available - tracked) * genericPrice; // Price implicit legacy slots in constant time.
+    let lowest = available > tracked ? genericPrice : Infinity;
+    for (let i = 0; i < tracked; i++) {
+      const value = price(list[i]?.sellPrice, baselinePrice);
+      total += value;
+      lowest = Math.min(lowest, value);
+    }
+    return { ok: true, total, lowest, count: available };
+  }
   function quote(key, quantity, scope = 'pack', baselinePrice = 1, availableCount = quantity, variant = null, options = {}) {
     const result = selectUnits(key, quantity, scope, baselinePrice, availableCount, variant, options); // Read-only price preview for Pack, Store and Shipping.
     return { ok: result.ok, total: result.total, count: result.count || 0 };
@@ -182,5 +198,5 @@
     const totals = state => Object.fromEntries(Object.entries(state).map(([key, list]) => [key, list.length]));
     return { ...debug, pack: totals(pack), shipping: totals(shipping), errors: debug.errors.slice(-8) };
   }
-  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, quote, consume, transfer, clearShipping, serialize, restore, describe, getDebug });
+  window.AnimalHides = Object.freeze({ isHide, makeRecord, recordFromCreature, groupsFor, packSaleSummary, quote, consume, transfer, clearShipping, serialize, restore, describe, getDebug });
 })();
