@@ -120,4 +120,71 @@ assert(game.includes('tile._banditTentCollisionId && !window.BanditCamps?.allows
 assert(game.includes('if (tile._banditTentCollisionId) return null;'), 'player tile collision remains solid');
 assert(read('docs/js/combat/ranged-weapons.js').includes('start,end,0,owner)'));
 assert(read('docs/js/adventuring-tools.js').includes('origin, point, 0, coverRoot)'));
+// Declared volume sweeps preserve body/projectile flags and contact rules.
+const thinBox=C.registerCollider({area:'sweep',id:'tiny',role:'solid',blocksProjectiles:false,bounds:{minX:.501,maxX:.502,minY:1,maxY:1.01,minZ:0,maxZ:1}});
+const sweepBefore=C.performanceCounters();
+assert(!C.flightClear('sweep',0,1.005,.5,1,1.005,.5,.001,.001),'thin solid blocks flight even when projectiles pass');
+const sweepAfter=C.performanceCounters();
+assert.equal(sweepAfter.staticQueries,sweepBefore.staticQueries,'no repeated declared static point queries');
+assert.equal(sweepAfter.bodySweeps-sweepBefore.bodySweeps,1,'one declared body sweep');
+assert.equal(C.segmentHit('sweep',{x:0,y:1.005,z:.5},{x:1,y:1.005,z:.5}),null,'projectile flag preserved');
+assert(C.flightClear('sweep',0,1.02,.5,1,1.02,.5,.001,.01),'tangent to expanded top does not penetrate');
+assert(!C.flightClear('sweep',.5015,1.005,.5,.5015,1.005,.5,.001,.001),'stationary overlapping body blocks');
+assert(C.flightClear('sweep',0,1.005,2,1,1.005,2,.001,.001),'clear parallel sweep');
+thinBox();
+const diagonal=C.registerCollider({area:'sweep',id:'diagonal',role:'solid',bounds:{minX:39.9,maxX:40.1,minY:0,maxY:1,minZ:39.9,maxZ:40.1}});
+const diagBefore=C.performanceCounters();
+assert(!C.flightClear('sweep',0,.5,0,80,.5,80,.1,.1),'diagonal body finds collider');
+assert(C.performanceCounters().segmentBuckets-diagBefore.segmentBuckets<100,'body avoids rectangular bucket scan');
+assert(!C.flightClear('sweep',80,.5,80,0,.5,0,.1,.1),'reverse diagonal also finds collider');
+diagonal();
+// Exact ground geometry with area-scoped fallback.
+let groundReads=0; // Count actual adapter reads.
+const groundAt=(x,z)=>{groundReads++;return Math.floor(x/64)===2?2:0;};
+const g0={x:.5,y:1,z:.5},g1={x:5.5,y:1,z:.5};
+assert.equal(C.gridGroundSegmentHit(g0,g1,.1,groundAt,64,'town'),.3,'raised tile entered exactly');
+assert.equal(groundReads,3,'one query per crossed cell');
+assert.equal(C.gridGroundSegmentHit({x:.5,y:3,z:.5},{x:5.5,y:3,z:.5},.1,groundAt,64,'town'),null);
+assert.ok(Math.abs(C.gridGroundSegmentHit({x:.5,y:1,z:.5},{x:.5,y:-1,z:.5},0,()=>0,64,'town')-.46)<1e-12,'vertical ground hit');
+assert.ok(Math.abs(C.gridGroundSegmentHit({x:.5,y:1,z:.5},{x:.5,y:-1,z:.5},.1,()=>0,64,'town')-.41)<1e-12,'finite underside');
+assert.equal(C.gridGroundSegmentHit(g0,g1,.1,()=>NaN,64,'town'),undefined,'nonfinite height requires fallback');
+let enabled=true; // Native floor toggles must be read live.
+const releaseFloor=A.registerSurface('continuous',{area:'town',enabled:()=>enabled,surfaceYAt:()=>3});
+assert.equal(C.gridGroundSegmentHit(g0,g1,.1,groundAt,64,'town'),undefined,'custom floor fallback');
+assert.equal(C.gridGroundSegmentHit(g0,g1,.1,groundAt,64,'farm'),.3,'area isolation');
+enabled=false;
+assert.equal(C.gridGroundSegmentHit(g0,g1,.1,groundAt,64,'town'),.3,'disabled override');
+releaseFloor();
+assert.equal(C.gridGroundSegmentHit({x:2.5,y:1,z:.5},{x:3.5,y:1,z:.5},0,groundAt,64,'town'),0,'initial ground overlap');
+// Run production ranged ground and LOS functions in isolated geometry fixtures.
+function testAnalyticalGroundIntegration(source,fp,w,range,run,assert){
+  // Exercise shipped projectile and sight code, including fallback and native ordering.
+  const window={}; // Independent browser-like global for the production collision owners.
+  run(source[fp],{window});run(source[w],{window});
+  const groundAt=(x,z)=>Math.floor(x/64)===2?2:0;
+  let groundReads=0,blockFrom=Infinity,custom=false; // Instrument actual adapter calls.
+  const deps={TILE:64,projectileGridGround:true,getCurrentArea:()=>"town",worldSurfaceY:(x,z)=>{groundReads++;return custom?0:groundAt(x,z)},canOccupyAt:(x)=>{return x/64<blockFrom},hostileObjects:[]};
+  const src=source[range],part=(a,b)=>src.slice(src.indexOf("  function "+a+"("),src.indexOf("  function "+b+"("));
+  const api=new Function("window","deps","THREE",part("steppedTerrainImpact","liquidImpactSurfaceY")+part("computeBanditLos","banditLosStatus")+`
+  function banditLosSegment(c,t){return {start:{x:c.x/64,y:c.height,z:c.y/64},end:{x:t.x/64,y:t.height,z:t.y/64}}}
+  function projectileAimRadiusWorld(){return .1}function shaftCoverT(){return null}function sceneGeometrySightBlock(){return null}function dynamicSupportHitT(){return null}
+  const BANDIT_LOS_TERRAIN_STEP_TILES=.25;
+  return {steppedTerrainImpact,computeBanditLos};`)(window,deps,{MathUtils:{lerp:(a,b,t)=>a+(b-a)*t}});
+  const a={x:.5,y:1,z:.5},b={x:5.5,y:1,z:.5};
+  let hit=api.steppedTerrainImpact(a,b,.1);assert.equal(hit.kind,"ground");assert.equal(hit.t,.3);assert.equal(groundReads,3);
+  const exactReads=groundReads;groundReads=0;deps.projectileGridGround=false;hit=api.steppedTerrainImpact(a,b,.1);assert.equal(hit.kind,"ground");const oldReads=groundReads;assert.ok(oldReads>exactReads);
+  deps.projectileGridGround=true;blockFrom=1.2;hit=api.steppedTerrainImpact(a,b,.1);assert.equal(hit.kind,"solid-tile");assert.ok(hit.t<.3,"native obstruction before ground");
+  blockFrom=Infinity;const release=window.AreaFootprintBlockers.registerSurface("custom",{area:"town",surfaceYAt:()=>0});custom=true;assert.equal(api.steppedTerrainImpact(a,b,.1),null,"custom floor fallback");release();custom=false;
+  assert.equal(api.computeBanditLos({x:32,y:32,height:1},{x:352,y:32,height:1},{ignoreActors:true}).kind,"ground");
+  assert.ok(api.computeBanditLos({x:32,y:32,height:3},{x:352,y:32,height:3},{ignoreActors:true}).clear);
+  let seed=92841;const rng=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const ground=(x,z)=>((Math.floor(x/64)*17+Math.floor(z/64)*31)%7+7)%7*.25;
+  for(let k=0;k<700;k++){const p=()=>({x:rng()*18-9,y:rng()*4-.5,z:rng()*18-9});const a=p(),b=p(),radius=rng()*.2;const got=window.WorldCollision.gridGroundSegmentHit(a,b,radius,ground,64,"town");for(let s=0;s<=1000;s++){const t=s/1000,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=a.y+(b.y-a.y)*t;if(y-radius<=ground(x*64,z*64)+.08){assert.ok(got!=null&&got<=t+1e-9,"missed reference ground "+k);break;}}}
+  assert.equal(exactReads,3);
+  assert.equal(oldReads,24); // Deterministic fixture, not live FPS.
+}
+const groundIntegrationSource={}; // Source dependencies for the isolated fixture.
+for(const file of ['docs/js/area-footprint-blockers.js','docs/js/world-collision.js','docs/js/combat/ranged-weapons.js'])groundIntegrationSource[file]=read(file);
+const groundIntegrationRun=(source,context)=>new Function('window','console',source)(context.window,{log:()=>{}});
+testAnalyticalGroundIntegration(groundIntegrationSource,'docs/js/area-footprint-blockers.js','docs/js/world-collision.js','docs/js/combat/ranged-weapons.js',groundIntegrationRun,assert);
 console.log('world-collision ok');
