@@ -1824,16 +1824,12 @@ function rebuild3D(){
 
   // Floor tiles — wallStyle-aware material (boards.png plank texture by
   // default, flat cavern/canvas colors otherwise), matching the real game.
-  var rockFloor = InteriorSceneBuilder.buildFlatRockFloorMesh(THREE, Array.from(floorSet, key=>key.split(',').map(Number)), interior.wallStyle, '../../assets/', interior.floorStyle || window.__hobunjiInteriorFloorStyleOverride); // Preview the same default underground finish as gameplay.
-  if(rockFloor) previewGroup.add(rockFloor);
-  else {
-    var activeFloorMat = resolveFloorMat(interior.wallStyle);
-    floorSet.forEach(function(key){
-      var p=key.split(','), c=+p[0], r=+p[1];
-      var fl=new THREE.Mesh(new THREE.BoxGeometry(1,0.08,1),activeFloorMat);
-      fl.userData.surfaceFoliageRole="floors"; fl.position.set(c+0.5,-0.04,r+0.5); previewGroup.add(fl);
-    });
-  }
+  var activeFloorMat = resolveFloorMat(interior.wallStyle);
+  floorSet.forEach(function(key){
+    var p=key.split(','), c=+p[0], r=+p[1];
+    var fl=new THREE.Mesh(new THREE.BoxGeometry(1,0.08,1),activeFloorMat);
+    fl.userData.surfaceFoliageRole="floors"; fl.position.set(c+0.5,-0.04,r+0.5); previewGroup.add(fl);
+  });
 
   // Exit zone overlays
   var exitZoneMat3=new THREE.MeshLambertMaterial({color:0xd08020,transparent:true,opacity:0.55});
