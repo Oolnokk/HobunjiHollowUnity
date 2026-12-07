@@ -23,7 +23,7 @@
 
   const RETICLE_CANVAS_PX = 256; // Used for the procedural fallback texture when the authored sprite asset is not present yet.
   const RETICLE_RENDER_ORDER = 1210; // Used to keep the main sight above avatars, matching the popup text layer.
-  const COOLDOWN_MIN_SCALE = 0.15; // Starting face size, interpolated linearly to full size.
+  const COOLDOWN_MIN_SCALE = 0.15; // Fixed face size while cooling; snaps to full size on expiry.
   const FACE_TINTS = [0xffffff, 0x888888, 0x444444]; // Independent cooldown and distance warnings darken cumulatively.
   const RETICLE_SCALE_RATIO = 1.38; // Used to make the opportunity sight clearly larger than the previous body-sized cue.
   const OPPORTUNITY_TEXTURE_URL = 'assets/hud/opportunity_reticle.png'; // Used automatically once the authored HUD sprite is added at this path.
@@ -484,7 +484,7 @@
     const localMs = nowMs + sight.phaseMs; // Per-sight phase: same motion character, desynchronised between targets.
     const t = localMs * 0.001;
     const scalePulse = cooling ? 1 : 1 + Math.sin(t * 8.2 + 0.4) * 0.035 + Math.sin(t * 19.3) * 0.015;
-    const sizeFraction = cooling ? COOLDOWN_MIN_SCALE + (1 - COOLDOWN_MIN_SCALE) * sight.cooldownProgress : 1; // Linear recovery from 15% to 100%.
+    const sizeFraction = cooling ? COOLDOWN_MIN_SCALE : 1; // Hold at 15% until the bonus is ready, then snap to full size.
     const motion = reticleMotion(localMs);
 
     // Convert the irregular sight motion into camera-plane world offsets. The
@@ -702,7 +702,7 @@
       updateDebugBadge(getReadyState());
     },
     snapshot: () => ({
-      latestChange: 'Cooldown reticles grow from 15% to full size; no glow until ready; cooldown and range darkness combine.',
+      latestChange: 'Cooldown reticles stay at 15% and snap to full size on expiry; no glow until ready; cooldown and range darkness combine.',
       targetId: lastTarget?.id || null,
       reachPx: lastReachPx,
       checkedConditions: lastCheckedConditions,
