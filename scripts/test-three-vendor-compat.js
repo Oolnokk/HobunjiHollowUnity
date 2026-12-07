@@ -130,6 +130,68 @@ assert.equal(frustum.intersectsObject(foreign), true, 'the fallback works on a g
 const avatarSource = fs.readFileSync(path.join(root, 'docs/js/png-plane-avatar.js'), 'utf8');
 assert.match(avatarSource, /shared\?\.__hobunjiR128Compat && typeof shared\.OrbitControls === 'function'\) return \{ THREE: shared/);
 
+// Frozen portraits must restore the real renderer's skinning discriminator before live neck turns.
+// Exercise the production draw hooks against the vendored Three mesh, not a shadow implementation.
+function avatarSection(start, end) {
+  const a = avatarSource.indexOf(start), b = avatarSource.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, 'frozen portrait regression source section exists');
+  return avatarSource.slice(a, b);
+}
+const frozenSource = [
+  avatarSection('  function savePortraitPose(', '  function bakePortrait('),
+  avatarSection('  function isPortraitHeadForward(', '  function frozenPoseFor('),
+  avatarSection('  function frozenMaterialsMatch(', '  function prepareFrozenPortraits('),
+  avatarSection('  function beginFrozenDraw(', '  window.RenderHooks?.register({'),
+].join('\n');
+for (const inheritedFlag of [false, true]) {
+  const source = new THREE.PlaneGeometry(1, 1); // Original live mesh restored by the draw hook.
+  const material = new THREE.MeshBasicMaterial();
+  material.skinning = true;
+  const mesh = new THREE.SkinnedMesh(source, material);
+  assert.equal(Object.hasOwn(mesh, 'isSkinnedMesh'), true, 'r187 constructor owns the skinning flag');
+  if (inheritedFlag) { // Model r128's prototype flag while retaining the real mesh and bones.
+    Object.setPrototypeOf(mesh, Object.create(Object.getPrototypeOf(mesh), {
+      isSkinnedMesh: { value: true, writable: true, configurable: true },
+    }));
+    delete mesh.isSkinnedMesh;
+  }
+  mesh.skeleton = new THREE.Skeleton(Array.from({ length: 10 }, () => new THREE.Bone()));
+  const neck = mesh.skeleton.bones[8]; // Current humanoid neck index.
+  const baked = new THREE.PlaneGeometry(1, 1); // Stand-in for the already-baked rigid geometry.
+  const attributes = ['position', 'uv', 'normal', 'skinIndex', 'skinWeight'].map(name => source.attributes[name]);
+  const cache = {
+    source, skeleton: mesh.skeleton, start: source.drawRange.start, count: source.drawRange.count,
+    attributes, versions: attributes.map(attribute => attribute?.version),
+    index: source.index, indexVersion: source.index?.version, current: new Float64Array(100),
+  };
+  const pose = { geometry: baked, values: new Float64Array(100) };
+  const entry = { mesh, cache, animal: false, pose, source, originalMaterial: material, materials: [material] };
+  const frozenContext = {
+    frozenCandidates: [entry], frozenDraws: [], frozenMaterials: new Map(), sharedPortraitMaterials: new WeakSet(),
+    NECK_BONE: 8, POSE_EPSILON: 1e-6,
+  };
+  vm.runInNewContext(frozenSource, frozenContext);
+  frozenContext.savePortraitPose(mesh, pose.values);
+  const draw = { scene: new THREE.Scene(), camera: new THREE.Camera() };
+  for (let i = 0; i < 2; i++) {
+    frozenContext.beginFrozenDraw(draw);
+    assert.equal(mesh.geometry, baked, 'neutral NPC uses the frozen optimization');
+    assert.equal(mesh.isSkinnedMesh, false, 'baked draw is unskinned');
+    frozenContext.endFrozenDraw();
+    assert.equal(mesh.geometry, source, 'draw cleanup returns original geometry');
+    assert.equal(mesh.isSkinnedMesh, true, 'live mesh retains the renderer skinning discriminator');
+    assert.equal(Object.hasOwn(mesh, 'isSkinnedMesh'), !inheritedFlag, 'original flag ownership is restored');
+    assert.equal(material.skinning, true, 'legacy material flag is restored');
+  }
+  neck.rotation.y = 0.5; // A real neck turn after two frozen frames.
+  frozenContext.beginFrozenDraw(draw);
+  assert.equal(frozenContext.frozenDraws.length, 0, 'turned head is not eligible for the rigid cache');
+  assert.equal(mesh.geometry, source, 'turned head keeps the original skinned geometry');
+  assert.equal(mesh.isSkinnedMesh, true, 'current renderer selects the live skinning path');
+  frozenContext.endFrozenDraw();
+  source.dispose(); baked.dispose(); material.dispose(); mesh.skeleton.dispose();
+}
+
 // 13. A transparent double-sided material draws once, as in r128 (not back then front).
 const twoSided = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
 assert.equal(twoSided.forceSinglePass, true, 'transparent DoubleSide is single-pass by default');
