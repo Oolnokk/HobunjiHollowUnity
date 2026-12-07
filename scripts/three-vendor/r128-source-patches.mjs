@@ -39,6 +39,36 @@ const PATCHES = [
     3,
   ],
   [
+    // Buffers: r128 uploaded an attribute array of any typed-array type without
+    // checking its constructor. r187 picks the GL type with `array instanceof
+    // Float32Array` etc. and throws for the rest, so geometry whose arrays were
+    // made in another realm (the ruin generator iframe builds path-brick and
+    // furniture UVs that way) failed to draw. Identify the array by its class
+    // tag instead; gl.bufferData already accepts a typed array of any realm.
+    'throw new Error( \'THREE.WebGLAttributes: Unsupported buffer data format: \' + array );',
+    `/* Hobunji r128 compat: typed array from another realm */
+			type = hobunjiForeignArrayType( gl, array, attribute );
+			if ( type === undefined ) throw new Error( 'THREE.WebGLAttributes: Unsupported buffer data format: ' + array );`,
+  ],
+  [
+    'function WebGLAttributes( gl ) {',
+    `function hobunjiForeignArrayType( gl, array, attribute ) {
+	switch ( Object.prototype.toString.call( array ).slice( 8, -1 ) ) {
+		case 'Float32Array': return gl.FLOAT;
+		case 'Uint16Array': return attribute.isFloat16BufferAttribute ? gl.HALF_FLOAT : gl.UNSIGNED_SHORT;
+		case 'Int16Array': return gl.SHORT;
+		case 'Uint32Array': return gl.UNSIGNED_INT;
+		case 'Int32Array': return gl.INT;
+		case 'Int8Array': return gl.BYTE;
+		case 'Uint8Array': case 'Uint8ClampedArray': return gl.UNSIGNED_BYTE;
+		case 'Float16Array': return gl.HALF_FLOAT;
+	}
+	return undefined;
+}
+
+function WebGLAttributes( gl ) {`,
+  ],
+  [
     'class WebGLRenderer {',
     `function hobunjiIntersectsFrustum( object, frustum ) {
 	return typeof object.intersectsFrustum === 'function' ? object.intersectsFrustum( frustum )
