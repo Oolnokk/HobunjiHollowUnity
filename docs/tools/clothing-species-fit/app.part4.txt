@@ -157,9 +157,9 @@ async function refreshAssets(){
     R.authoredTargetIsBase=!!authored&&!R.garments?.find(g=>g.id===garmentId)?.cfg?.speciesVariants?.[`${species}_${gender}`]; // Headwear falls back to the cosmetic's base parts; that art was not authored for this species and must not be traced as its fitted target.
     const layerCount=cloth?._layers?.length||0; // Distinct authored source rasters, including explicit alternate behind-view images.
     E.clothPng.disabled=!cloth;E.compositePng.disabled=!cloth;
-    E.clothPng.textContent=layerCount>1?`Export ${layerCount} fitted layers ZIP`:(region==='headwear'?'Export fitted headwear PNG':'Export fitted clothing PNG');
+    E.clothPng.textContent=cloth?._appearanceFit?'Export fitted appearance ZIP':layerCount>1?`Export ${layerCount} fitted layers ZIP`:(region==='headwear'?'Export fitted headwear PNG':'Export fitted clothing PNG');
     E.sourceLayerStatus.textContent=cloth
-      ?`${sourceSpecies} ${sourceGender}: ${layerCount} authored source layer${layerCount===1?'':'s'} → ${species} ${gender}. ${layerCount>1?'Export preserves every layer in a ZIP.':'Single-layer PNG export.'}`
+      ?`${sourceSpecies} ${sourceGender}: ${layerCount} authored source layer${layerCount===1?'':'s'} → ${species} ${gender}. ${cloth._appearanceFit?'Export includes wearer-specific cosmetic config and PNGs.':layerCount>1?'Export preserves every layer in a ZIP.':'Single-layer PNG export.'}`
       :`No source garment art for ${sourceSpecies} ${sourceGender} in this slot. Choose another item or starting sprite.`;
     E.exportHeadwearFront.disabled=region!=='headwear'||!cloth?._front;
     E.exportHeadwearBack.disabled=region!=='headwear'||!(cloth?._behindView||cloth?._back);

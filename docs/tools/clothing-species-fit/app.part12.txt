@@ -70,7 +70,7 @@ function setMainWorkflowPatch(sourceCanvas,meta={}){
 function clearMainWorkflowPatch(){
   if(!R.patchWorkflow.active&&!R.patchWorkflow.canvas)return;
   R.patchWorkflow={active:false,canvas:null,descriptor:null,filename:'',patchName:'',revision:(R.patchWorkflow.revision||0)+1};
-  E.clothPng.textContent=R.cloth?._layers?.length>1?`Export ${R.cloth._layers.length} fitted layers ZIP`
+  E.clothPng.textContent=R.cloth?._appearanceFit?'Export fitted appearance ZIP':R.cloth?._layers?.length>1?`Export ${R.cloth._layers.length} fitted layers ZIP`
     :(fitRegion()==='headwear'?'Export fitted headwear PNG':'Export fitted clothing PNG');
   render();
 }

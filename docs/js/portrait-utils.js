@@ -2549,6 +2549,9 @@ function _extractLayersFromParts(partsJson, paletteLayerMap, allowNonPortraitAss
       if (imgUrl) {
         layers.push({
           url: portraitRelPath(imgUrl),
+          ...(head.image?.frame ? { frame: { ...head.image.frame } } : {}), // Direct-image appearance fits can also have padded canvases.
+          ...(head.behindImage?.url ? { behindUrl: portraitRelPath(head.behindImage.url) } : {}),
+          ...(head.behindImage?.frame ? { behindFrame: { ...head.behindImage.frame } } : {}),
           ax:  xf.ax     ?? 0,
           ay:  xf.ay     ?? 0,
           sx:  xf.scaleX ?? 1,
@@ -2707,7 +2710,12 @@ function portraitVariantKeysForFighter(fighter, option) {
 
   const keys = [];
   for (const candidate of candidates) {
-    for (const speciesForm of candidate.speciesForms) keys.push(`${speciesForm}_${candidate.gender}`);
+    for (const speciesForm of candidate.speciesForms) {
+      const key = `${speciesForm}_${candidate.gender}`;
+      if (option?.exactAppearanceFitVariants?.[key] &&
+          (candidate.gender !== gender || _normalizeSpeciesKey(speciesForm) !== speciesId)) continue;
+      keys.push(key); // A fitted appearance belongs only to its authored wearer; base artwork remains the fallback.
+    }
   }
   const fallbackKey = option?.fallbackVariantByGender?.[gender]; // Used only when no same-gender wearer/parent art was authored.
   if (typeof fallbackKey === 'string' && fallbackKey) keys.push(fallbackKey);
@@ -2844,10 +2852,12 @@ function portraitOptionFromJson(entry, json) {
   // Extract per-species-gender variant layers from the speciesVariants block.
   // Keys are "{speciesId}_{genderKey}" (e.g. "mao-ao_male", "kenkari_female").
   const variantLayers = {};
+  const exactAppearanceFitVariants = {}; // Parsed once: prevents new fitted hair/beard from leaking into other species.
   if (json.speciesVariants && typeof json.speciesVariants === 'object') {
     for (const [variantKey, variantData] of Object.entries(json.speciesVariants)) {
       const vLayers = _extractLayersFromParts(variantData && variantData.parts, paletteLayerMap, allowNonPortraitAssets);
       if (vLayers.length) variantLayers[variantKey] = vLayers;
+      if (variantData?.appearanceFitExact === true) exactAppearanceFitVariants[variantKey] = true;
     }
   }
 
@@ -2949,7 +2959,7 @@ function portraitOptionFromJson(entry, json) {
     if (value?.hoodTuftBelowInfluence != null)
       variantHoodTuftBelowInfluence[key] = maskApi?.normalizeVerticalInfluence?.(value.hoodTuftBelowInfluence) ?? 100;
   }
-  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
+  return { id: shortId, label, tintSlot: resolvedTintSlot, layers, variantLayers, exactAppearanceFitVariants, fallbackVariantByGender, slot: json.slot || null, portraitSlot, colorRange, hairSlot, tags, materialTag, hoodLayering, specialHeadwearRules, originalId, onlyExactSpeciesVariant, rewardOnly, hoodCutoutMask, variantHoodCutoutMasks, hoodTuftRoots, variantHoodTuftRoots, hoodTuftMaxStretch, variantHoodTuftMaxStretch, hoodTuftSubdivision, variantHoodTuftSubdivision,
     hoodTuftAboveInfluence, hoodTuftBelowInfluence,
     variantHoodTuftAboveInfluence, variantHoodTuftBelowInfluence,
     beardCutoutAllowedMask, variantBeardCutoutAllowedMasks,

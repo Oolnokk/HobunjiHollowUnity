@@ -3,7 +3,22 @@
 
 const STORE='hobunji_clothing_species_fit_6x6_v2'; // New storage key so earlier 3×3 experiments cannot corrupt this simpler model.
 const BODY_SLOTS=new Set(['torso','overwear','pauldron']); // Categories in the existing body-fitting workflow.
-const HEAD_SLOTS=new Set(['hat','hood','mask']); // Categories in the independent headwear-fitting workflow (masks share the head-attached layer format).
+const APPEARANCE_SLOTS=new Set(['hairFront','hairBack','hairSide','hairSideL','facialHair','eyes','upperFace']); // Head-attached appearance types eligible for the existing head cage.
+const HEAD_SLOTS=new Set(['hat','hood','mask',...APPEARANCE_SLOTS]); // Headwear and appearance use identical fitting coordinates.
+function appearanceFitSlot(entry,cfg){
+  if(cfg?.type!=='appearance')return null;
+  if(APPEARANCE_SLOTS.has(cfg.portraitSlot))return cfg.portraitSlot;
+  const hair=({front:'hairFront',back:'hairBack',side:'hairSide','side-L':'hairSideL'})[cfg.hairSlot];
+  if(hair)return hair;
+  const path=String(entry.path||'').toLowerCase(),name=String(entry.id||'').split('::').pop().toLowerCase();
+  // Match portraitCategoryForEntry's legacy facial/eye classification.
+  if(path.includes('headhair/'))return null;
+  if(path.includes('eyes/'))return 'eyes';
+  if(path.includes('facialhair/'))return 'facialHair';
+  if(name.includes('eye'))return 'eyes';
+  if(/beard|stache|whisker|facial/.test(name))return 'facialHair';
+  return null;
+}
 const GRID_SIZE=6; // Fixed source/target cage resolution requested for this version.
 const HANDLE_RADIUS=5.2; // Visible grid-point radius in native canvas pixels.
 const HIT_RADIUS=13; // Touch-friendly pointer selection radius.
