@@ -5,7 +5,7 @@
   // General Store menu surface. Funji's shop keeps clothing + store selling;
   // specialized shops reuse the same buying UI with their own configured goods.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; lastSale = null; }
 
   function shippingCfg() {
     if (!window.ShippingBoxConfig) throw new Error('ShippingBoxConfig must load before GeneralStore Shipping integration');
@@ -282,13 +282,14 @@
     const store = shippingCfg().store;
     const now = () => window.performance?.now?.() ?? Date.now(); // Used to isolate the transaction and row update on a slow click.
     const started = now();
+    if (row.parentElement !== list) return; // Detached controls from a prior render cannot initiate another sale.
     const result = window.ShippingPanel?.sellInventoryAtStore?.(item.key, quantity, { refreshPack: false });
-    if (!result?.moved) { deps.showToast(store.nothingToSellMessage, false); return; }
     const soldAt = now();
-    deps.showToast(`${store.soldPrefix}${result.moved}× ${item.label}${store.soldForText}${result.earned}${store.goldSuffix}`, true);
+    if (!result?.moved) deps.showToast(store.nothingToSellMessage, false);
+    else deps.showToast(`${store.soldPrefix}${result.moved}× ${item.label}${store.soldForText}${result.earned}${store.goldSuffix}`, true);
     // No other inventory key changes during this synchronous sale. Leave unrelated rows,
     // their event listeners and scroll/focus state alone; requote the actual remaining stack.
-    const remaining = window.ShippingPanel.getSellableInventory(item.key)[0];
+    const remaining = window.ShippingPanel?.getSellableInventory?.(item.key)?.[0];
     if (remaining) row.querySelector('.sh-price').textContent = sellPriceText(remaining, store);
     else {
       row.remove();
@@ -296,9 +297,10 @@
     }
     refreshStoreWallet();
     const finished = now();
-    lastSale = { key: item.key, moved: result.moved, earned: result.earned,
+    if (!result?.moved) return; // Reconcile stale rows but retain the last successful transaction diagnostics.
+    lastSale = { ...window.ShippingPanel?.getLastStoreSale?.(), key: item.key, moved: result.moved, earned: result.earned,
       transactionMs: soldAt - started, rowRefreshMs: finished - soldAt, totalMs: finished - started };
-    if (lastSale.totalMs >= 50) window.__farmLog?.('[general-store] Slow sale: ' + JSON.stringify(lastSale), 'warn');
+    if (lastSale.totalMs >= 50 || lastSale.saveFailed) window.__farmLog?.('[general-store] Sale timing: ' + JSON.stringify(lastSale), 'warn');
   }
 
   function renderGeneralStoreSell(list) {
@@ -311,6 +313,7 @@
     sellable.forEach(item => {
       const row = document.createElement('div');
       row.className = 'shop-row';
+      row.dataset.itemKey = item.key; // Existing controller focus recovery can identify retained rows by item key.
       row.innerHTML = `
         <div class="sh-icon">${item.icon}</div>
         <div class="sh-info">
