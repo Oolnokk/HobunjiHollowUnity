@@ -100,3 +100,23 @@ for (const [stage, expected] of [['windup', true], ['leap', true], ['recover', f
 }
 Combat.animalAttacks.cancel(opportunistTarget);
 assert.equal(Combat.getQuickAttackConditions(deps, opportunistTarget).enemyStriking, false, 'cancelled attacks do not grant the bonus');
+
+// Conditions use the actual attacker/target pair, never a cached cue.
+const targetNew = makeTarget(); targetNew.id='new-target'; targetNew.footing=25;
+const attackerNew = makeTarget(); attackerNew.id='new-attacker'; attackerNew.x=0; attackerNew.health=25;
+const other={id:'friendly-fire-source'}, testDeps={player:attackerNew,TILE:64};
+const evaluate=()=>Combat.getQuickAttackConditions(testDeps,targetNew);
+assert(evaluate().balanceBreaker); targetNew.prone=true; assert(!evaluate().balanceBreaker); targetNew.prone=false;
+assert(evaluate().bloodiedResolve); attackerNew.health=26; assert(!evaluate().bloodiedResolve);
+ResourceSystem.recordCombatImpact(targetNew,{responsibleActor:other},1); assert(evaluate().crossStrike);
+ResourceSystem.recordCombatImpact(targetNew,{attacker:attackerNew},1); assert(evaluate().crossStrike);
+ResourceSystem.recordCombatImpact(attackerNew,{attacker:targetNew},1); assert(evaluate().retaliator);
+targetNew.vx=-160; assert(evaluate().momentumBreaker); targetNew.vx=160; assert(!evaluate().momentumBreaker);
+targetNew.knockbackT=.1; assert(evaluate().reelingStrike); targetNew.prone=true; assert(!evaluate().reelingStrike); targetNew.prone=false; targetNew.knockbackT=0;
+targetNew.physicalFeetY=8; assert(!evaluate().groundingStrike,'elevated support is not airborne');
+targetNew._freeJump={phase:'air'}; assert(evaluate().groundingStrike); targetNew._freeJump={phase:'supported'}; assert(!evaluate().groundingStrike);
+targetNew._animalAttack={state:{stage:'leap',airborne:true}}; assert(evaluate().groundingStrike); targetNew._animalAttack=null;
+targetNew.def={isFlyingSpecies:true}; targetNew.skeeriFlightPose='flap'; assert(evaluate().groundingStrike); targetNew.skeeriFlightPose='perched'; assert(!evaluate().groundingStrike);
+targetNew.tzatzulCapturedBy='bird'; assert(evaluate().groundingStrike); targetNew.tzatzulCapturedBy=null;
+for(const id of ["balanceBreaker","crossStrike","groundingStrike","momentumBreaker","retaliator","reelingStrike","crushingCorner","bloodiedResolve"]) assert.equal(Combat.quickAttackData.TECHNIQUES[id].condKey,id);
+console.log('expanded Quick Attack condition checks passed');

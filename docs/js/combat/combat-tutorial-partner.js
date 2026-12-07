@@ -276,6 +276,7 @@
       exhausted: !!target.exhaustion?.active || (maxStamina > 0 && staminaForCondition <= maxStamina * 0.20),
       behind: behindDot < -0.35,
       lowHealth: finite(target.health) > 0 && maxHealth > 0 && healthForCondition <= maxHealth * 0.30,
+      ...combat.quickAttackData?.additionalConditions?.(deps, target, attacker),
     };
 
     if (combat.quickAttackData) {

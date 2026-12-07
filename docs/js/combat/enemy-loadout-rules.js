@@ -11,7 +11,7 @@
   let error = null;
   const attackChoices = Object.freeze({
     tap1: ['none', 'swingCombo', 'pokeCombo'],
-    tap2: ['none', 'exhaustCutter', 'backstabFlick', 'mercySpike'],
+    tap2: ['none', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'],
     hold1: ['none', 'chargedBreaker'],
     hold2: ['none', 'counterShield'],
   });

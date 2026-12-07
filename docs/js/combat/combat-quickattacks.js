@@ -23,6 +23,60 @@
     return !!(window.Combat.animalAttacks?.isWindingUp?.(target) || window.Combat.animalAttacks?.isStriking?.(target));
   }
 
+  // Only live motion owners qualify: standing on an elevated support is not airborne.
+  function ungroundedTarget(deps, target) {
+    if (target === deps?.player && window.Mounts?.rideState === 'mounted') return true;
+    if (target.tzatzulCapturedBy || target._knockbackLedgeAir || target._knockbackLedgeFall || target._climbFall || target._cliffClimb?.phase === 'fall') return true;
+    if (target._freeJump?.phase === 'air' || target._freeJump?.phase === 'rope' || target._mountHop) return true;
+    if (target.lungeLandingPending && Number.isFinite(target.lungeFlightWorldY)) return true;
+    if (target.lunging && (target.lungeHopCurrent > 0.01 || target.lungeDirectFlightStrength > 0.01)) return true;
+    if (target._banditLunging && target._banditLungeAirborne && target._banditLungeHopCurrent > 0.01) return true;
+    if (target._animalAttack?.state?.airborne && target._animalAttack.state.stage === 'leap') return true;
+    const pose = target.tzatzulFlightPose || target.skeeriFlightPose || target.pingdortFlightPose; // Flight owners expose distinct airborne versus perched poses.
+    return !!(target.def?.isFlyingSpecies && !target.prone && (pose === 'flap' || pose === 'glide' || pose === 'dive' || pose === 'hover' || pose === 'grip' || pose === 'carry' || pose === 'carrying' || target._companionBirdMotion?.mode === 'flight' || target._companionBirdMotion?.mode === 'hop'));
+  }
+
+  function rapidlyApproaching(deps, target, attacker) {
+    const dx = Number(attacker.x) - Number(target.x), dy = Number(attacker.y) - Number(target.y);
+    const distanceSq = dx * dx + dy * dy;
+    if (!(distanceSq > 0.0001)) return false;
+    let vx = Number(target.vx) || 0, vy = Number(target.vy) || 0; // Ordinary motion already uses gameplay pixels/sec.
+    const playerLunge = target.lunging, banditLunge = target._banditLunging; // Native attack lunges use cubic ease-out, not ordinary velocity.
+    if (playerLunge || banditLunge) {
+      const duration = Number(playerLunge ? target.lungeDur : target._banditLungeDur);
+      const remaining = Number(playerLunge ? target.lungeT : target._banditLungeT);
+      const distance = Number(playerLunge ? target.lungeDistancePx : target._banditLungeDistancePx);
+      if (duration > 0 && remaining > 0 && distance > 0) {
+        const speed = 3 * distance * remaining * remaining / (duration * duration * duration); // Exact derivative of the existing ease-out.
+        vx = speed * (Number(playerLunge ? target.lungeDirX : target._banditLungeDirX) || 0);
+        vy = speed * (Number(playerLunge ? target.lungeDirY : target._banditLungeDirY) || 0);
+      }
+    }
+    const radial = vx * dx + vy * dy;
+    const minimumSpeed = Math.max(1, Number(deps?.TILE) || 64) * 2.5; // Fast approach threshold, in tiles/sec; no angle or square-root query.
+    return radial > 0 && radial * radial >= minimumSpeed * minimumSpeed * distanceSq;
+  }
+
+  function additionalConditions(deps, target, attacker = deps?.player) {
+    if (!target || !attacker) return {};
+    const rs = window.ResourceSystem;
+    const at = performance.now(); // One clock read for the event-based openings.
+    const maxFooting = Number(target.maxFooting) || 0;
+    const maxHealth = Number(attacker.maxHealth) || 0;
+    const footing = rs?.getDepletionEquivalentCurrent?.(target, 'footing') ?? target.footing;
+    const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health;
+    return {
+      balanceBreaker: !target.prone && maxFooting > 0 && Number(footing) <= maxFooting * .25,
+      crossStrike: !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000, at),
+      groundingStrike: ungroundedTarget(deps, target),
+      momentumBreaker: rapidlyApproaching(deps, target, attacker),
+      retaliator: !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 2000, at),
+      reelingStrike: !target.prone && (!!window.Combat?.isStaggered?.(target) || Number(target.knockbackT) > 0),
+      crushingCorner: !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 1500, at),
+      bloodiedResolve: maxHealth > 0 && Number(attacker.health) > 0 && Number(health) <= maxHealth * .25,
+    };
+  }
+
   // Shared source of truth for attack execution and readiness cues. The target
   // passed here is the exact creature being inspected: UI may pass the current
   // auto-target, while strike resolution passes each creature actually hit.
@@ -46,6 +100,7 @@
       exhausted: !!target.exhaustion?.active || staminaForCondition <= target.maxStamina * 0.20,
       behind: behindDot < -0.35,
       lowHealth: target.health > 0 && healthForCondition <= target.maxHealth * 0.30,
+      ...additionalConditions(deps, target),
     };
     if (window.Combat?.quickAttackData) {
       window.Combat.quickAttackData.lastConditionCheck = { // Mobile-readable diagnostics for resource-gated Quick Attack readiness.
@@ -59,7 +114,7 @@
         enemyStriking: conditions.enemyStriking,
         attackWindow: target.telegraphState || target._animalAttack?.state?.stage || 'idle', // Mobile diagnostics expose the qualifying windup/strike phase.
         exhausted: conditions.exhausted,
-        lowHealth: conditions.lowHealth,
+        ...conditions,
       };
     }
     return conditions;
@@ -71,6 +126,14 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
+    balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
+    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
+    groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
+    momentumBreaker: {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
+    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 2 seconds"},
+    reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
+    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 1.5 seconds"},
+    bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
     exhaustCutter: { label: 'Exhaust Cutter', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target stamina was empty' },
     backstabFlick: { label: 'Backstab Flick', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
@@ -502,7 +565,7 @@
   window.Combat.quickAttackData = {
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
-    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, refundStamina, quickAttackPose, getReachProfile,
+    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
     bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,

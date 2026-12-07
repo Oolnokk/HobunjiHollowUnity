@@ -1305,8 +1305,8 @@
   function banditQuickAttackChance(c, loadout, conditions) {
     const technique = loadout?.tap2; // Only the actual equipped Quick Attack can compete with the ordinary combo.
     if (technique === 'backstabFlick') return conditions?.behind ? 1 : 0; // A successful flank deserves its own positional payoff.
-    if (technique !== 'exhaustCutter' && technique !== 'mercySpike') return 0;
-    if (!(technique === 'exhaustCutter' ? conditions?.exhausted : conditions?.lowHealth)) return 0;
+    const key = technique === 'exhaustCutter' ? 'exhausted' : technique === 'mercySpike' ? 'lowHealth' : technique; // New technique IDs equal their condition keys.
+    if (!key || !conditions?.[key]) return 0;
     const chance = Number(c?.def?.quickAttackChance); // Materialized from danger tier on the enemy definition.
     return Number.isFinite(chance) ? Math.max(0, Math.min(1, chance)) : BANDIT_QUICK_ATTACK_CHANCE;
   }
@@ -1459,6 +1459,7 @@
       exhausted: !!targetPlayer.exhaustion?.active || staminaForCondition <= targetPlayer.maxStamina * 0.20,
       behind: banditBehindTarget(c, targetPlayer),
       lowHealth: targetPlayer.health > 0 && healthForCondition <= targetPlayer.maxHealth * 0.30,
+      ...window.Combat?.quickAttackData?.additionalConditions?.(deps, targetPlayer, c),
     };
   }
 

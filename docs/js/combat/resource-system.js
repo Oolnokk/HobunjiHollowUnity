@@ -1467,6 +1467,7 @@
 
   // Runtime-only attribution; no saved actor references, timers or per-frame scans.
   const recentCombatImpacts = new WeakMap(); // Two distinct sources are enough for Cross Strike even after a self-authored follow-up.
+  const impactTimesBySource = new WeakMap(); // Retaliator queries any recent source without scanning combatants.
   const directImpactSources = new WeakMap(); // Physical carrier-hit triggers use the source of this exact impact, not older affliction history.
   function responsibleActor(opts = {}) {
     return Object.hasOwn(opts, 'responsibleActor') ? opts.responsibleActor : opts.attacker || null;
@@ -1478,6 +1479,9 @@
     const actor = responsibleActor(opts); // Environmental reward ownership is intentionally not a fallback.
     if (!(amount > 0) || !entity || !actor || sameCombatActor(actor, entity) || !Number.isFinite(at)) return;
     const entry = { actor, at, source: opts.damageSource || opts.reason || opts.tag || 'attack' }; // Accepted incoming impact, not periodic damage.
+    let bySource = impactTimesBySource.get(entity); // Weak keys avoid retaining departed combatants.
+    if (!bySource) { bySource = new WeakMap(); impactTimesBySource.set(entity, bySource); }
+    if (typeof actor === 'object') bySource.set(actor, at);
     const previous = recentCombatImpacts.get(entity);
     const other = previous?.[0] && !sameCombatActor(previous[0].actor, actor) ? previous[0] : previous?.[1];
     recentCombatImpacts.set(entity, other && !sameCombatActor(other.actor, actor) ? [entry, other] : [entry]);
@@ -1496,7 +1500,9 @@
       hit.at <= at && at - hit.at <= windowMs && !sameCombatActor(hit.actor, attacker));
   }
   function hasRecentCombatImpactFrom(entity, attacker, windowMs = 2000, at = nowMs()) {
-    return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
+    if (!attacker) return false;
+    const hitAt = impactTimesBySource.get(entity)?.get(attacker); // Exact actor lookup; two-source history is a stable-ID fallback.
+    return Number.isFinite(hitAt) && hitAt <= at && at - hitAt <= windowMs || !!recentCombatImpacts.get(entity)?.some(hit =>
       hit.at <= at && at - hit.at <= windowMs && sameCombatActor(hit.actor, attacker));
   }
   function recentCombatImpactSnapshot(entity) {
