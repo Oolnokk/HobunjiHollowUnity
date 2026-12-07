@@ -15646,7 +15646,7 @@
         }
         try {
           if (!mapData) {
-            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261207authoredCavern1':'')); // Refresh the changed basement layout without invalidating every interior.
+            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261207authoredCavern2':'')); // Refresh the changed basement layout without invalidating every interior.
             if (resp.ok) { mapData = await resp.json(); loadSource = 'config'; }
           }
         } catch(_) {}
@@ -15808,7 +15808,7 @@
           // near-zero ambient read as almost pure black even right next to
           // the door light in a headless render check, since a point
           // light's falloff only reaches surfaces facing toward it.
-          const isCavernInterior = mapData.wallStyle === 'cavern' || mapData.wallStyle === 'mine';
+          const isCavernInterior = mapData.interiorLightingMode !== 'overlay' && (mapData.wallStyle === 'cavern' || mapData.wallStyle === 'mine'); // Lighting policy is independent of the authored rock geometry.
           bScene.add(new THREE.AmbientLight(0xfff5e0, isCavernInterior ? 0.15 : 0.7));
           const dl = new THREE.DirectionalLight(0xffeedd, isCavernInterior ? 0.08 : 0.5);
           dl.position.set(5, 10, 5);
@@ -16286,7 +16286,7 @@
           occlusionMeshes = window.CameraOcclusionChunks?.replaceLargeMeshes?.(THREE, occlusionMeshes) || occlusionMeshes; // Cavern shells become near-ray-only chunk proxies (camera raycasts were the mine's main per-frame cost).
           window.BanubuCaveClouds?.validateCaveMaterials?.({ THREE, scene: bScene, mapData }); // Repairs malformed cave texture UV transforms once before Three.js renders the scene.
           window.CinematicCameraRuntime?.registerArea?.(mapId, mapData.cinematicCameras || []); // Cave/building cameras share this scene's local tile coordinate space.
-          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
+          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
           if(mapId==='map_i_watchhouse_arena'){
