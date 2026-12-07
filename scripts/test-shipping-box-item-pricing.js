@@ -153,4 +153,51 @@ assert.equal(inventory.questReward, 1);
   assert.equal(window.GeneralStore.debugSnapshot().lastSale.saveFailed, false);
   assert.equal(typeof window.GeneralStore.debugSnapshot().lastSale.saveMs, 'number');
 
+
+  // Run the actual quality and hide owners, not stubs, with a Town Value multiplier.
+  window.HobunjiCookingData = { items: {}, recipes: [], categoryLabels: {}, itemNameTokenOverrides: {},
+    processingTiers: {}, effectLabels: {}, effectPrefixVariants: {}, identityNameRules: {} };
+  function fakeCookingElement() {
+    return { classList: { add() {}, remove() {}, contains() { return false; } },
+      setAttribute() {}, addEventListener() {}, appendChild() {}, querySelector() { return fakeCookingElement(); },
+      querySelectorAll() { return []; }, focus() {} };
+  }
+  const cookingDocument = { getElementById() { return null; }, querySelector() { return null; },
+    addEventListener() {}, createElement: fakeCookingElement, body: { appendChild() {} } };
+  const cookingContext = vm.createContext({ window, document: cookingDocument, performance: { now: () => 0 }, console });
+  vm.runInContext(fs.readFileSync('docs/js/cooking-system.js', 'utf8'), cookingContext);
+  vm.runInContext(fs.readFileSync('docs/js/animal-hides.js', 'utf8'), cookingContext);
+  const mixed = { berries: 5, garWolfHide: 3, gold: 0 };
+  const mixedDefs = { berries: { label: 'Berries', sellPrice: 20, cookingDefaultStars: 3 },
+    garWolfHide: { label: 'Hide', sellPrice: 26 } };
+  const clamp = key => { if (mixed[key] <= 0) delete mixed[key]; };
+  const Cooking = window.CookingSystem, Hides = window.AnimalHides;
+  Cooking.init({ inventory: mixed, ITEM_DEFS: mixedDefs, clampInventoryStack: clamp, inventoryItems: [] });
+  Cooking.recordItemQuality('berries', 2, 2);
+  Cooking.recordItemQuality('berries', 5, 3);
+  Hides.restore({ pack: { garWolfHide: [{ itemKey: 'garWolfHide', sellPrice: 117 },
+    { itemKey: 'garWolfHide', sellPrice: 26 }] } }, mixed);
+  window.TownMine = { applySaleBonus: amount => Math.round(amount * 1.15) };
+  const receipts = []; // Verify saves capture both the payment and the mutated provenance.
+  panel.init({ inventory: mixed, ITEM_DEFS: mixedDefs, BASE_PRICES: {}, clampInventoryStack: clamp,
+    buildInventoryGrid() { throw new Error('hidden Pack was rebuilt'); }, refreshItemScroll() {},
+    saveMemberWorldData() { receipts.push({ gold: mixed.gold, berries: mixed.berries,
+      hides: Hides.serialize().pack.garWolfHide?.length || 0 }); return true; } });
+  assert.equal(panel.getSellableInventory('garWolfHide')[0].totalPrice, Math.round(169 * 1.15));
+  assert.equal(panel.sellInventoryAtStore('berries', 1, { refreshPack: false }).earned, 20);
+  assert.equal(Cooking.availableQualityEntries('berries').find(group => group.stars === 5).count, 3);
+  assert.equal(panel.sellInventoryAtStore('berries', 'stack', { refreshPack: false }).earned, 130);
+  assert.equal(mixed.berries, undefined);
+  assert.equal(panel.sellInventoryAtStore('garWolfHide', 1, { refreshPack: false }).earned, 30);
+  assert.equal(Hides.serialize().pack.garWolfHide.length, 2, 'generic tied cheapest hide sells before recorded specimen');
+  assert.equal(panel.getSellableInventory('garWolfHide')[0].totalPrice, Math.round(143 * 1.15));
+  assert.equal(panel.sellInventoryAtStore('garWolfHide', 'stack', { refreshPack: false }).earned, 164);
+  assert.equal(mixed.garWolfHide, undefined);
+  assert.equal(Hides.serialize().pack.garWolfHide, undefined);
+  assert.equal(mixed.gold, 344);
+  assert.equal(receipts.length, 4);
+  assert.equal(receipts[0].berries, 4);
+  assert.equal(receipts[3].gold, mixed.gold);
+  assert.equal(receipts[3].hides, 0);
+
 console.log('shipping box item pricing ok');
