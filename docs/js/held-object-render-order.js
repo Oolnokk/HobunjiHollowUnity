@@ -156,6 +156,9 @@
   let waterOnlyBranchPruneEnabled = true; // Private water-only passes, never a normal world/depth replay.
   let waterOnlyPrunedFrames = 0, waterOnlyPrunedBranches = 0, waterOnlyPruneFallbacks = 0; // Mobile counters.
   let mixedWaterBranchPruneEnabled = false; // Independent A/B pilot for frames with held gear.
+  let slushSinglePassEnabled = false; // Opt-in render A/B until its coverage and device timing are measured.
+  let slushSinglePassDraws = 0, slushSinglePassFallbacks = 0; // Pixel Probe counts submitted combined draws and rejected wet transactions.
+  let slushSinglePassLastResult = 'idle'; // Diagnose why a sampled wet replay kept both draws.
   let mixedWaterPrunedFrames = 0, mixedWaterPrunedBranches = 0, mixedWaterPruneFallbacks = 0, mixedWaterVisited = 0; // Device work counters.
   let replayRegistryMemoEnabled = false; // Independent A/B for synchronous visibility/classification reuse.
   let registryAncestorReads = 0, registryAncestorHits = 0, frontRegistryReuses = 0; // Shared ancestor checks and avoided front-list collections.
@@ -2126,7 +2129,76 @@
     }
   }
 
-  function prepareOverlayCoverTintMaterials(covers) {
+  function slushSinglePassRejection(covers, camera, rect) {
+    const first = covers[0]; // A generated root owns disjoint X/Z chunks of one cap.
+    if (!first?.parent) return 'missing cover';
+    let low = Infinity, high = -Infinity; // Conservative altitude slab for the scissored cover geometry.
+    let allFlat = true;
+    const planeY = first.geometry?.attributes?.position?.getY?.(0); // Follows depth updates.
+    for (const cover of covers) {
+      const material = cover.material;
+      const box = cover.geometry?.boundingBox;
+      if (cover.parent !== first.parent || cover.userData?.environmentSurfaceRuntime !== true
+          || cover.userData?.hobunjiWaterTileFootprint?.staticSlush !== true
+          || !cover.matrixWorld?.equals(slushWorldGridMatrix) || !box
+          || material?.isMeshBasicMaterial !== true
+          || material.userData?.environmentSurfaceMicroPlateauMaterial !== 'slush'
+          || getSurfaceOcclusionDepthOnly(material) !== undefined) return 'mixed or transformed covers';
+      low = Math.min(low, box.min.y);
+      high = Math.max(high, box.max.y);
+      allFlat &&= cover.geometry.userData.hobunjiFlatSlushCap === true
+        && cover.geometry.attributes.position.getY(0) === planeY;
+    }
+    if (allFlat && Number.isFinite(planeY)) return null;
+    // A cap can have cliffs away from the scissor. Prove a single plane only
+    // where these fragments could actually draw, with a fixed CPU work limit.
+    const bounds = slushReplayTileBounds(camera, rect, low, high);
+    if (!bounds) return 'unbounded camera or scissor';
+    let remaining = 96; // Maximum tile checks before falling back to the existing passes.
+    let height;
+    for (const cover of covers) {
+      const footprint = cover.userData.hobunjiWaterTileFootprint;
+      if (!footprint.bounds || !footprint.slushTileMinHeights || !footprint.slushTileHeights) return 'missing tile bounds';
+      const [left, top, right, bottom] = footprint.bounds;
+      const minX = Math.max(left, bounds.min.x), maxX = Math.min(right, bounds.max.x);
+      const minZ = Math.max(top, bounds.min.z), maxZ = Math.min(bottom, bounds.max.z);
+      if (maxX <= minX || maxZ <= minZ) continue;
+      remaining -= (maxX - minX) * (maxZ - minZ);
+      if (remaining < 0) return 'tile budget';
+      for (let row = minZ; row < maxZ; row++) for (let col = minX; col < maxX; col++) {
+        const cell = (row - top) * (right - left) + col - left;
+        const topY = footprint.slushTileHeights[cell];
+        if (Number.isNaN(topY)) continue; // Dry gap.
+        if (!Number.isFinite(topY) || topY !== footprint.slushTileMinHeights[cell]
+            || (height !== undefined && topY !== height)) return 'uneven slush';
+        height = topY;
+      }
+    }
+    return height === undefined ? 'empty scissor' : null;
+  }
+
+  function slushReplayTileBounds(camera, rect, low, high) {
+    // Intersect the four scissor rays with both ends of the cover altitude slab.
+    // A downward frustum stays inside the X/Z bounds of those eight intersections.
+    if (!rect || !Number.isFinite(low) || !Number.isFinite(high)
+        || camera.matrixWorld.elements[13] <= high) return null;
+    slushReplayBounds.makeEmpty();
+    for (let corner = 0; corner < 4; corner++) {
+      const px = (rect.x + (corner & 1 ? rect.z + 1 : -1)) / scissorTargetWidth * 2 - 1;
+      const py = (rect.y + (corner & 2 ? rect.w + 1 : -1)) / scissorTargetHeight * 2 - 1;
+      // Both samples lie on the ray in WebGL and WebGPU clip spaces.
+      slushRayStart.set(px, py, 0).unproject(camera);
+      slushRayStep.set(px, py, 0.5).unproject(camera).sub(slushRayStart);
+      if (!(slushRayStep.y < -1e-8)) return null; // A ray at/above the horizon has no useful finite tile bound.
+      slushReplayBounds.expandByPoint(slushRayPoint.copy(slushRayStart).addScaledVector(slushRayStep, (low - slushRayStart.y) / slushRayStep.y));
+      slushReplayBounds.expandByPoint(slushRayPoint.copy(slushRayStart).addScaledVector(slushRayStep, (high - slushRayStart.y) / slushRayStep.y));
+    }
+    slushReplayBounds.min.floor();
+    slushReplayBounds.max.ceil();
+    return slushReplayBounds;
+  }
+
+  function prepareOverlayCoverTintMaterials(covers, writeCoverDepth = false) {
     const states = new Map();
     for (const object of covers) {
       forEachMaterial(object.material, material => {
@@ -2138,7 +2210,7 @@
         // unoccluded water overlay would create exactly those color splotches.
         // Preserve overlay depth until after the tint pass.
         material.depthTest = true;
-        material.depthWrite = false;
+        material.depthWrite = writeCoverDepth; // A certified single sheet can publish its depth during the tint.
         material.stencilWrite = true;
         material.stencilWriteMask = 0x00;
         material.stencilFunc = THREE.EqualStencilFunc;
@@ -2331,6 +2403,9 @@
   const scissorRect = new THREE.Vector4();
   const elevationScissorRect = new THREE.Vector4(); // Temporary screen bounds for one actor elevation.
   const participantFrustum = new THREE.Frustum(); // Conservative game-camera bounds for source meshes.
+  const slushReplayBounds = new THREE.Box3(); // Ground-grid bounds of the slush scissor and its altitude range.
+  const slushRayStart = new THREE.Vector3(), slushRayStep = new THREE.Vector3(), slushRayPoint = new THREE.Vector3(); // Reused for the scissor corner intersections.
+  const slushWorldGridMatrix = new THREE.Matrix4(); // Identity reference for the generated world-grid cap.
   const participantProjection = new THREE.Matrix4(); // Reused camera view-projection matrix for source-mesh culling.
   const scissorViewport = new THREE.Vector4();
   const scissorDrawingSize = new THREE.Vector2();
@@ -4037,7 +4112,14 @@
           }
           // Distant meshes remain hidden from ALL replay stages, and the merged
           // shader rejects distant fragments of any nearby mesh as well.
-          const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers);
+          const slushRejection = slushSinglePassEnabled
+            ? slushSinglePassRejection(nearbyTintCovers, camera, scissored ? scissorRect : null) : 'disabled';
+          const combineSlush = slushRejection === null; // Scoped to the exact active cover set.
+          if (slushSinglePassEnabled) {
+            slushSinglePassLastResult = slushRejection ?? 'combined';
+            if (!combineSlush) slushSinglePassFallbacks++;
+          }
+          const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);
           try {
             camera.layers.mask = WATER_REPLAY_MASK;
             const tintPerf = window.PerfProfiler?.begin('held-overlay: submerged gear tint');
@@ -4045,18 +4127,21 @@
             else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
             window.PerfProfiler?.end(tintPerf);
             waterReplayCount++;
+            if (combineSlush) slushSinglePassDraws++;
           } finally {
             restoreMaterialStates(tintStates);
           }
-          const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);
-          try {
-            camera.layers.mask = WATER_REPLAY_MASK;
-            const depthPerf = window.PerfProfiler?.begin('held-overlay: translucent cover depth');
-            if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera);
-            else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
-            window.PerfProfiler?.end(depthPerf);
-          } finally {
-            restoreMaterialStates(coverDepthStates);
+          if (!combineSlush) {
+            const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);
+            try {
+              camera.layers.mask = WATER_REPLAY_MASK;
+              const depthPerf = window.PerfProfiler?.begin('held-overlay: translucent cover depth');
+              if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera);
+              else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
+              window.PerfProfiler?.end(depthPerf);
+            } finally {
+              restoreMaterialStates(coverDepthStates);
+            }
           }
         } finally {
           if (mixedWaterHidden) restoreVisibility(mixedWaterHidden);
@@ -4335,6 +4420,7 @@
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
@@ -4482,6 +4568,7 @@
     performanceCounters: () => ({ // No classification flush; safe for capture start/end.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
@@ -4499,6 +4586,7 @@
     actorXrayDefaults,
     getActorXrayEnabled: group => Object.hasOwn(actorXrayEnabled, group) ? actorXrayEnabled[group] : null,
     setActorXrayEnabled,
+    setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
     setReplayStaticRootPruneEnabled: value => { replayStaticRootPruneEnabled = value !== false; return replayStaticRootPruneEnabled; },

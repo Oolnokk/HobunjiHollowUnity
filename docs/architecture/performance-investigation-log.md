@@ -6,6 +6,12 @@ During a world frame the held-object wrapper also received the renderer's fullsc
 
 The production-wrapper fixture verifies the auxiliary draws still reach the renderer and skip both the full classification scan and world replay preparation. It also verifies the active scene and standalone renderers still classify. Pixel Probe reports the new bypass counter. In a same-session Southern Cloud Forest A/B on the shipped Three.js WebGL backend, both paths submitted 15 native renders, 154 draw calls and 665,486 triangles per frame. The new path bypassed held-object preparation on seven submissions per frame in both four-frame samples. Software rendering and short samples limit timing comparisons. GTX 1060 and native WebGPU frame times remain unmeasured.
 
+## 7 Dec 2026: flat Coldmuck slush tint and depth pilot
+
+The wet replay can combine its blend and depth write wherever the submitted slush is a single horizontal sheet within the scissor. This skips one native cover draw while retaining the original stencil mask and solid-depth occlusion. Writing depth early on overlapping translucent surfaces can change the blend, so the path requires same-height terrain from the same generated cap and rejects mixed water. A scissor projected over the cap's height range limits the flatness check to at most 96 tiles. The option defaults off, and Pixel Probe reports combined draws, fallbacks and the latest result.
+
+The real-framebuffer fixture runs the combined pass and the mixed/uneven fallbacks and matches the existing color and depth expectations for held gear, hands, feet, pants, companion portraits, shoulder-pet layers and foreground geometry. The perspective-camera A/B in Chromium software WebGL reduced submitted draws from 38 to 36 with identical color pixels on both Three.js r128 and vendored r187. The full Coldmuck dev-arena sample used the conservative unbounded-view fallback and stayed at 13 native renders and 75 draws in all six captures. Device frame time remains unmeasured.
+
 ## 6 Dec 2026: Tzatzul captive attachment reuse
 
 The production flight routine was run against the same simulated captive and support for 60 updates. Native attachment rebuilds went from 60 to zero. A new flight leg still attaches once, and landings still use the prey's actual carried height. This measures branch-adapter churn in the flight test fixture. Device frame time remains unmeasured.

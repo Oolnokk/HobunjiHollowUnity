@@ -159,7 +159,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
   // fewer sides, so the low-detail tube follows the full-detail one exactly.
   let _tubeLite = null; // { trunk|root|branch|vine: { ringStep, radial } } while a far twin is built
   let _tubeKind = 'trunk'; // Which profile the next tube uses (set by buildConiferTreeGroupImpl).
-  function buildMeshFromSpineWithRadiusFn({ seedU32, spine, radiusFn, radialSegments, twist, noiseAmt, noiseScale, noiseOctaves, stretchUv = false }) {
+  function buildMeshFromSpineWithRadiusFn({ seedU32, spine, radiusFn, radialSegments, twist, noiseAmt, noiseScale, noiseOctaves, stretchUv = false, centerBaseRing = false }) {
     const { pts, tangents, normals, binormals } = spine;
     const rings = pts.length;
     const lite = _tubeLite ? _tubeLite[_tubeKind] || null : null;
@@ -191,7 +191,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
                         center.y * 0.35 + ny * noiseScale -  31.7,
                         center.z * 0.35 + t * 7            +  72.4,
                         seedU32 ^ 0x91E10DA5, Math.max(1, Math.floor(noiseOctaves)), 2.1, 0.55);
-        const r = rBase * (1 + noiseAmt * 0.35 * (n - 0.5) * 2);
+        const r = rBase * (1 + (centerBaseRing ? clamp01(t / .18) : 1) * noiseAmt * 0.35 * (n - 0.5) * 2); // Symmetric first trunk ring; bark variation eases in above the tile center.
         positions.push(center.x + N.x * nx * r + B.x * ny * r,
                        center.y + N.y * nx * r + B.y * ny * r,
                        center.z + N.z * nx * r + B.z * ny * r);
@@ -224,7 +224,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const geom = buildMeshFromSpineWithRadiusFn({
       seedU32: opts.seedU32, spine, radiusFn: opts.radiusFn,
       radialSegments: opts.radialSegments, twist: opts.twist,
-      noiseAmt: opts.noiseAmt, noiseScale: opts.noiseScale, noiseOctaves: opts.noiseOctaves
+      noiseAmt: opts.noiseAmt, noiseScale: opts.noiseScale, noiseOctaves: opts.noiseOctaves, centerBaseRing: opts.centerBaseRing
     });
     return { geom, spine };
   }
@@ -875,7 +875,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
 
     const trunk = buildWonkyChain({
       seedU32: seedU32 ^ 0xA11CE, length: trunkLen,
-      ringSegments: 10, radialSegments: RADIAL,
+      centerBaseRing: true, ringSegments: 10, radialSegments: RADIAL,
       origin: new T.Vector3(0, 0, 0), direction: UP,
       bend: 0.07 + rand() * 0.05, wonk: 0.08, wonkScale: 1.8,
       twist: 0.15, curl: 0, noiseAmt: 0.25, noiseScale: 1.8,
@@ -1198,7 +1198,6 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     mesh.userData.festivalBlossomFinish = { part, texture, tint, tintTreatment:'body-sprite-tint' }; // Live inspection describes both surfaces.
   }
 
-  const treeRootSpansByVariant = new WeakMap(); // Shared native spine metadata lives outside Object3D.userData so clone() never deep-copies it for every tree.
   // options.lite: emit the far-distance twin of this exact variant (same seed,
   // same random sequence, so every spine, branch, root, vine and leaf position
   // matches). Every part is kept; only tube tessellation drops, most where it
@@ -1243,7 +1242,6 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const instYaw        = rand() * Math.PI * 2;
 
     const woodGeoms = [];
-    const rootSpansLocal = []; // Cached native root centreline samples, consumed by the existing spatial collision index only when this tree is placed.
     const leafGeoms = [];
     const blossomGeoms = []; // Bright flower clusters stay on real native branch tips, without replacing the green canopy.
     const blossomSources = []; // A bounded set of real branch-bloom positions feeds the festival's pooled falling-petal emitter.
@@ -1259,7 +1257,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     _tubeKind = 'trunk';
     const trunk = buildWonkyChain({
       seedU32: seedU32 ^ 0xA11CE, length: trunkLen,
-      ringSegments: RINGS, radialSegments: RADIAL,
+      centerBaseRing: true, ringSegments: RINGS, radialSegments: RADIAL,
       origin: new T.Vector3(0, 0, 0), direction: UP,
       bend: clamp(preset.trunkBend, 0, 2), wonk: clamp(preset.trunkWonk, 0, 2),
       wonkScale: Math.max(0.05, preset.trunkWonkScale), twist: clamp(preset.trunkTwist, 0, 2),
@@ -1322,14 +1320,6 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
           }
         });
         woodGeoms.push(root.geom);
-        const points = [0.12, 0.38, 0.66, 0.9].map(t => {
-          const index = Math.min(root.spine.pts.length - 1, Math.round((root.spine.pts.length - 1) * t));
-          const point = root.spine.pts[index]; // Reuse the actual generated tube spine, never guess root directions from the trunk.
-          return [point.x, point.y, point.z];
-        });
-        const middleRing = Math.round(rootRings * 0.5); // Used only once per shared species variant to approximate the real tapered tube radius.
-        const contactRadius = Math.max(0.035, rootBaseRadius * Math.pow(rootTaperPR, Math.max(0, middleRing - rampRings)) * 0.86);
-        rootSpansLocal.push({ points, radius: contactRadius });
       }
     }
 
@@ -1788,7 +1778,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     }
     unitLeaf.dispose();
 
-    if(rootSpansLocal.length && !lite) treeRootSpansByVariant.set(group,rootSpansLocal); // Immutable variant-local geometry; each placed tree references this one copy.
+    group.userData.trunkBaseLocal = [0, 0, 0]; // The centered base-ring anchor survives GLB export and LOD simplification.
     if(blossomSources.length) group.userData.wildernessBlossomPetalSources = blossomSources; // The particles use real colored branch sites, not guessed canopy-height boxes.
     group.rotation.y = instYaw;
     group.scale.setScalar(instScale * (preset.scaleMul ?? 1));
@@ -1955,9 +1945,8 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const instYaw = rand() * Math.PI * 2;
     inst.rotation.y = instYaw;
     inst.scale.setScalar(instScale * (preset.scaleMul ?? 1));
+    inst.userData.trunkBaseLocal = variant.userData.trunkBaseLocal; // Preserve the authoring anchor on exported instances.
     if (variant.userData.canopyLocal) inst.userData.canopyLocal = variant.userData.canopyLocal;
-    const rootSpans = treeRootSpansByVariant.get(variant); // Read after variant clone so the heavy metadata is never JSON-duplicated.
-    if (rootSpans) inst.userData.wildernessRootSpansLocal = rootSpans; // This specific transform is applied only when building the zone's root spatial index.
     // climbBranchChance is rolled HERE, per tile instance, not per shared
     // variant — every variant's geometry always includes a climb-branch
     // mesh (see buildConiferTreeGroup), so this is purely a per-instance
