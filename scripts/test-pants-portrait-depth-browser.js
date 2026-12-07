@@ -173,8 +173,10 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       camera.lookAt(0, 0, 0);
       camera.updateMatrixWorld(true);
       const output = {}; // Capture cold and warm RGBA reads from each independent framebuffer and scene.
-      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off']) {
+      for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off', 'slush-single-pass', 'slush-single-pass-all-off', 'slush-mixed-cover', 'slush-scissored-sheet', 'slush-nonplanar']) {
         const scene = new T.Scene(), player = new T.Group(), holder = new T.Group();
+        const localProof = mode === 'slush-scissored-sheet' || mode === 'slush-nonplanar'; // Exercise scissor proof without a whole-chunk certificate.
+        const testCombinedSlush = localProof || mode.startsWith('slush-single-pass') || mode === 'slush-mixed-cover';
         scene.add(player, holder);
         holder.userData.hobunjiHeldPortraitOwner = player; // The main-hand holder is a scene sibling in gameplay.
         window.PlayerBodyTransformComposer = { getPlayerMesh: () => player, getVisualRoots: () => [] };
@@ -243,6 +245,34 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           Object.assign(bank.material, { transparent: true, opacity: 0.5, depthWrite: false });
           bank.renderOrder = 0;
           bank.userData.hobunjiWaterTileFootprint = { bounds: [-3, 0, -2, 1] };
+          if (testCombinedSlush) {
+            const cap = new T.Group(); // Mirrors the generated root with disjoint horizontal slabs in world-grid coordinates.
+            scene.add(cap);
+            for (const cover of [water, bank]) {
+              cover.updateMatrix();
+              cover.geometry.applyMatrix4(cover.matrix);
+              cover.position.set(0, 0, 0);
+              cover.rotation.set(0, 0, 0);
+              cap.add(cover);
+              cover.geometry.computeBoundingBox();
+              cover.geometry.userData.hobunjiFlatSlushCap = !localProof;
+              cover.userData.environmentSurfaceRuntime = true;
+              if (localProof) {
+                const {min, max} = cover.geometry.boundingBox;
+                const bounds = [Math.floor(min.x), Math.floor(min.z), Math.ceil(max.x), Math.ceil(max.z)];
+                const count = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]);
+                cover.userData.hobunjiWaterTileFootprint = { staticSlush: true, bounds,
+                  slushTileHeights: new Float32Array(count).fill(max.y),
+                  slushTileMinHeights: new Float32Array(count).fill(mode === 'slush-nonplanar' ? min.y - 0.05 : min.y) };
+              } else {
+                cover.userData.hobunjiWaterTileFootprint = { staticSlush: true };
+              }
+            }
+            if (mode === 'slush-mixed-cover') {
+              bank.userData.waterSurfaceRole = 'test-cover';
+              delete bank.material.userData.environmentSurfaceMicroPlateauMaterial;
+            }
+          }
           wetPants = plane(0xff0000, -2.5, 0.05, 0.20, player);
           wetPants.position.z = 0.25;
           wetPants.userData.hobunjiPantsGarment = true;
@@ -351,8 +381,10 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           };
           return [readAtZ(0), readAtZ(0.25), readAtZ(0.5), readAtZ(0.9)];
         }
+        held.setSlushSinglePassEnabled(testCombinedSlush);
         output[mode] = [];
         for (let frame = 0; frame < 2; frame++) {
+          const before = testCombinedSlush ? held.snapshot() : null; // Count real combined submissions, independently of RGB parity.
           renderer.setRenderTarget(target);
           window.RenderHooks.beginWorldFrame({ renderer, scene, camera });
           try { renderer.render(scene, camera); } finally { window.RenderHooks.endWorldFrame(); }
@@ -370,7 +402,31 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
               dryPetOverlap: read(-2.75, 0.55),
               petPaired: depth.shoulderPetCompositor.active }),
             stencil: depth.stencilBits,
+            ...(before && { combinedSlushDraws: depth.slushSinglePassDraws - before.slushSinglePassDraws,
+              combinedSlushFallbacks: depth.slushSinglePassFallbacks - before.slushSinglePassFallbacks }),
             ...(water && { wetDepth: readWetDepth() }) });
+        }
+        if (mode === 'slush-scissored-sheet') {
+          const angled = new T.PerspectiveCamera(42, 1, 0.1, 20);
+          angled.position.set(2, 7, 4);
+          angled.lookAt(-0.7, 1, 0.35);
+          angled.updateMatrixWorld(true);
+          const capture = enabled => {
+            const before = held.snapshot().slushSinglePassDraws;
+            held.setSlushSinglePassEnabled(enabled);
+            renderer.info.autoReset = false;
+            renderer.info.reset();
+            renderer.setRenderTarget(target);
+            window.RenderHooks.beginWorldFrame({ renderer, scene, camera: angled });
+            try { renderer.render(scene, angled); } finally { window.RenderHooks.endWorldFrame(); }
+            const rgba = new Uint8Array(128 * 128 * 4); // Compare every rasterized pixel in the same perspective view.
+            renderer.readRenderTargetPixels(target, 0, 0, 128, 128, rgba);
+            return { rgba, draws: renderer.info.render.calls, combined: held.snapshot().slushSinglePassDraws - before };
+          };
+          const old = capture(false), next = capture(true);
+          renderer.info.autoReset = true;
+          output.perspectiveComparison = { matchingPixels: old.rgba.every((channel, index) => channel === next.rgba[index]),
+            beforeDraws: old.draws, afterDraws: next.draws, combined: next.combined };
         }
         renderer.setRenderTarget(null);
         target.dispose();
@@ -381,13 +437,15 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       renderer.dispose();
       return output;
     });
-    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off']) {
+    for (const mode of ['cold', 'lower-floor', 'no-stencil', 'water', 'slush', 'player-off', 'actor-defaults', 'water-all-off', 'slush-all-off', 'water-player-off', 'slush-single-pass', 'slush-single-pass-all-off', 'slush-mixed-cover', 'slush-scissored-sheet', 'slush-nonplanar']) {
       const green = [0, 255, 0], yellow = [255, 255, 0]; // Physical floor and scenery colors.
       const wet = mode.startsWith('water') || mode.startsWith('slush'); // Both translucent covers must physically blend.
       const expected = { weapon: green, flail: green, hand: green, wall: yellow,
         visibleWeapon: wet ? [128, 0, 128] : [255, 0, 0],
         stencil: mode === 'no-stencil' ? 0 : 8,
         ...(mode === 'actor-defaults' && { npc: green, animal: green }),
+        ...((mode.startsWith('slush-single-pass') || mode === 'slush-scissored-sheet') && { combinedSlushDraws: 1, combinedSlushFallbacks: 0 }),
+        ...((mode === 'slush-mixed-cover' || mode === 'slush-nonplanar') && { combinedSlushDraws: 0, combinedSlushFallbacks: 1 }),
         ...(wet && { waterDepthWrite: false, portraitAbove: [255, 0, 0], portraitBelow: [128, 0, 128],
           portraitDepthWrite: false, pantsBelow: [128, 0, 128], footAbove: [255, 0, 0],
           handBelow: [128, 0, 128], footBelow: [128, 0, 128], animalBelow: [128, 0, 128], animalAbove: [255, 0, 0],
@@ -397,6 +455,10 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }
     }
+    const perspective = heldPixels.perspectiveComparison;
+    assert(perspective.matchingPixels && perspective.combined === 1 && perspective.afterDraws < perspective.beforeDraws,
+      'perspective slush A/B must retire actual draw calls with identical color: ' + JSON.stringify(perspective));
+    console.log('Flat slush GPU A/B:', JSON.stringify(perspective));
     // Exercise the actual seasonal surface material in an isolated real r128 scene.
     // The earlier synthetic slush fixture only verifies the held-depth policy.
     const slushPage = await browser.newPage();

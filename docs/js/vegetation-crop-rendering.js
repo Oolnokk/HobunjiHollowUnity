@@ -61,6 +61,8 @@
   const windUniforms = { uTime: { value: 0 }, uPhase: { value: 0 }, uStrength: { value: 0.04 }, uColor: { value: new THREE.Color(0x247c3c) } };
 
   function makeVegMaterial(color, phase) {
+    const nodeGrass = window.GrassBillboardNodeMaterials; // WebGPURenderer: TSL twin.
+    if (nodeGrass?.enabled(THREE)) return nodeGrass.windSlab(THREE, { color, phase, height: VEG_H });
     return new THREE.ShaderMaterial({
       uniforms: {
         uTime:     { value: 0 },
@@ -284,10 +286,22 @@
         fragmentShader: _grassBillFrag,
         alphaTest: 0.5, side: THREE.DoubleSide, depthWrite: true,
       };
-      grassBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiSeasonalGrassBillboard' });
-      weedBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiFarmWeedBillboard' });
+      // WebGPURenderer runs only node materials: js/grass-billboard-node-materials.js
+      // holds TSL versions of these three shaders (same uniforms). Keep them in step.
+      const nodeGrass = window.GrassBillboardNodeMaterials?.enabled(THREE) ? window.GrassBillboardNodeMaterials : null;
+      if (nodeGrass) {
+        const nodeUniforms = nodeGrass.uniforms(THREE, { texture: tex, tint: _grassTint, lodVector: _grassLodUniformValue });
+        grassBillboardMat = nodeGrass.billboard(THREE, nodeUniforms, { name: 'hobunjiSeasonalGrassBillboard' });
+        weedBillboardMat = nodeGrass.billboard(THREE, nodeUniforms, { name: 'hobunjiFarmWeedBillboard' });
+      } else {
+        grassBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiSeasonalGrassBillboard' });
+        weedBillboardMat = new THREE.ShaderMaterial({ ...billboardOptions, name: 'hobunjiFarmWeedBillboard' });
+      }
       deps.applySeasonalGrassAppearance();
-      cuttableBillboardGlowMat = new THREE.ShaderMaterial({
+      cuttableBillboardGlowMat = nodeGrass ? nodeGrass.glow(THREE, grassBillboardMat.uniforms, {
+        color: new THREE.Color(deps.combatConfig().cuttableTargetGlow?.color || '#ff2a1f'),
+        alpha: Number(deps.combatConfig().cuttableTargetGlow?.alpha) || 0.42,
+      }) : new THREE.ShaderMaterial({
         uniforms: {
           uGrassTex: { value: tex },
           uTime: grassBillboardMat.uniforms.uTime, // Shared so the selection highlight sways in exact lockstep with the weed cards.

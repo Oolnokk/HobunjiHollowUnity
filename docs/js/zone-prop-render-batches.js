@@ -120,13 +120,18 @@
     return end === fullCount ? first : null;
   }
 
+  // WebGPURenderer's TSL twins of ShaderMaterials (js/node-material-ports.js) are whole custom programs too.
+  function isNodeProgram(material) {
+    return !!material.isNodeMaterial && !!(material.positionNode || material.vertexNode || material.fragmentNode);
+  }
+
   function isCustomShader(material) {
-    return material.isShaderMaterial || material.isRawShaderMaterial || (!!defaultBeforeCompile && material.onBeforeCompile !== defaultBeforeCompile);
+    return material.isShaderMaterial || material.isRawShaderMaterial || isNodeProgram(material) || (!!defaultBeforeCompile && material.onBeforeCompile !== defaultBeforeCompile);
   }
 
   function bakeSafe(material) {
     if (material.userData?.hobunjiWorldBakeSafe === true) return true;
-    if (material.isShaderMaterial || material.isRawShaderMaterial) return false; // A whole custom program: only its owner can vouch for it.
+    if (material.isShaderMaterial || material.isRawShaderMaterial || isNodeProgram(material)) return false; // A whole custom program: only its owner can vouch for it.
     return material.onBeforeCompile?.__hobunjiWorldBakeSafe === true;
   }
 

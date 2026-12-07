@@ -446,6 +446,7 @@
           #endif
         `); // PNG alpha forms the luminous glyph; dark image RGB cannot extinguish it.
       };
+      window.HobunjiNodePorts?.mapAlphaOnly(material); // WebGPURenderer twin.
       mesh.renderOrder = 2; // Bright markings draw over the textured stone without changing its pixels or tint.
       (group.userData.glowDecalMeshes ||= []).push(mesh);
     }

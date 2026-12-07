@@ -82,10 +82,9 @@
   }
   function getWallClimbTarget() {
     const player = deps.player;
-    const mountHeading = window.Mounts?.rideState === 'mounted' ? Number(window.Mounts?.heading) : NaN; // Used below so cliff targeting follows the carrier while rider look remains independent.
-    const wallFacingAngle = Number.isFinite(mountHeading) ? mountHeading : player.angle; // Used by the shared cardinal wall scan for mounted and on-foot climbing.
+    const wallFacingAngle = player.angle; // Scripted wall targeting is exclusively on foot; mounted vaults use camera aim.
     const dir = deps.facingCardinal(wallFacingAngle);
-    climbSafetyDebug.lastWallFacingSource = Number.isFinite(mountHeading) ? 'mount' : 'player';
+    climbSafetyDebug.lastWallFacingSource = 'player';
     climbSafetyDebug.lastWallFacingAngle = wallFacingAngle;
     climbSafetyDebug.lastWallFacingCardinal = dir?.name || `${dir?.x ?? 0},${dir?.y ?? 0}`;
     const grid = deps.getActiveGrid();
@@ -244,6 +243,7 @@
   const BRANCH_JUMP_FACING_COS = 0.7; // ~45 degrees either side of dead-on outward.
   const BRANCH_JUMP_PERP_DOT_MAX = 0.42;
   function getClimbTarget() {
+    if ((deps.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null; // No scripted climb target or prompt during mount ownership.
     if (!deps._isZoneArea(deps.getCurrentArea())) return null;
     const player = deps.player;
     if (player.onCliffBalcony) {
@@ -327,7 +327,7 @@
   function startScriptedWorldClimb(config = {}) {
     const player = deps?.player;
     if (!player || player.climbing) return false;
-    const mountRideState = deps.getMountRideState?.() || 'none';
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none';
     if (mountRideState !== 'none') {
       deps.showToast?.('Dismount before climbing.', false);
       return false;
@@ -415,18 +415,8 @@
   }
 
   function startClimb(climb) {
-    const mountRideState = deps.getMountRideState?.() || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
+    const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
     if (mountRideState !== 'none') {
-      // A cliff (wall) climb while steadily mounted becomes a scripted mount
-      // leap instead of requiring a dismount — see Mounts.startClimbLeap,
-      // which carries the mount+rider from the same start/landing tiles a
-      // dismounted climb would use. Branch climbing still always requires
-      // dismounting first; a mount has no business up a tree.
-      if (climb.type === 'wall' && mountRideState === 'mounted' && window.Mounts?.startClimbLeap?.(climb)) {
-        climbSafetyDebug.lastBlockReason = null;
-        climbSafetyDebug.lastBlockRideState = 'none';
-        return true;
-      }
       climbSafetyDebug.lastBlockReason = 'mounted';
       climbSafetyDebug.lastBlockRideState = mountRideState;
       climbSafetyDebug.lastBlockAt = Date.now();
@@ -1172,6 +1162,9 @@
   function jumpAction() {
     const player = deps?.player;
     if (!player) return false;
+    const rideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Mounted input bypasses all cliff scans and scripted crossings.
+    if (rideState === 'mounted') return window.Mounts?.rideEntity?._mountHop ? true : !!window.Mounts?.jumpMount?.();
+    if (rideState !== 'none') return false;
     const session = player._cliffRouteSession;
     if (session && player.climbing) {
       if (session.moving) return true;
@@ -1180,14 +1173,11 @@
       if (next) beginRouteHop(player, session, next);
       return true;
     }
-    const mounted = window.Mounts?.rideState === 'mounted'; // The ride controller owns the physical jump, but this action still owns cliff-target priority.
-    if (mounted && window.Mounts?.rideEntity?._mountHop) return true; // Don't interrupt an already-airborne mount with a second jump or climb.
-    if (!mounted && player._freeJump) return window.PlayerJump?.start?.() || false; // No double-jump in air; a new press hops off raised furniture.
+    if (player._freeJump) return window.PlayerJump?.start?.() || false;
     if (player.climbing) return false;
-    if (player.onCliffBalcony && !mounted) return jumpFromBalcony();
+    if (player.onCliffBalcony) return jumpFromBalcony();
     const climb = getClimbTarget();
-    if (climb && (!mounted || climb.type === 'wall')) return startClimb(climb);
-    if (mounted) return window.Mounts?.jumpMount?.() || false; // Mounted on open ground: no dismounted PlayerJump state or branch-climb toast.
+    if (climb) return startClimb(climb);
     if (deps?.getCurrentArea?.() === 'map_i_dev_random_ruin') return window.PlayerJump?.start?.() || false; // A dungeon Jump always starts physical jumping; nearby climbable world objects are handled by forward Dodge instead.
     const world = getWorldClimbTarget();
     if (world) { world.start(); return true; }
@@ -1355,6 +1345,7 @@
   };
 
   system.getClimbTarget = () => {
+    if ((deps?.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null;
     const player = deps?.player;
     if (player?.onBranch && !player.onBranch.felled) {
       const angle = Number(player.angle) || 0;

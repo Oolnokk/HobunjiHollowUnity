@@ -632,10 +632,22 @@
   }
 
   // ── Persistence ───────────────────────────────────────────────────────
+  // NPC plot work changes state every few seconds in the background, and each
+  // member save rewrites the whole hobunjiSaveMeta blob (tens of ms on a large
+  // save). Changes coalesce for a minute; every other full save serializes these
+  // plots too, and a hidden or closing page flushes immediately.
+  const PLOT_SAVE_COALESCE_MS = 60000;
+  function flushPendingSave() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer); saveTimer = 0;
+    try { deps?.saveMemberWorldData?.(); } catch (_) {}
+  }
   function scheduleSave() {
     if (saveTimer) return;
-    saveTimer = setTimeout(() => { saveTimer = 0; try { deps?.saveMemberWorldData?.(); } catch (_) {} }, 4000);
+    saveTimer = setTimeout(() => { saveTimer = 0; try { deps?.saveMemberWorldData?.(); } catch (_) {} }, PLOT_SAVE_COALESCE_MS);
   }
+  window.addEventListener?.('pagehide', flushPendingSave);
+  globalThis.document?.addEventListener?.('visibilitychange', () => { if (globalThis.document.hidden) flushPendingSave(); });
   function serialize() { return JSON.parse(JSON.stringify({ version: 1, states, rainedToday })); }
   function restore(saved) {
     states = saved && typeof saved === 'object' && saved.states && typeof saved.states === 'object' ? JSON.parse(JSON.stringify(saved.states)) : {};

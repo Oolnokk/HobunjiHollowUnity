@@ -59,6 +59,35 @@
     return Number.isFinite(target.radius + target.center.x + target.center.y + target.center.z) ? target : null;
   }
 
+  // Three's own frustum test (every pass: world, shadow, preview) reads
+  // mesh.boundingSphere. The r128 compat layer pins an InstancedMesh's to its
+  // base geometry, i.e. one brick at the group origin; an interior wall group
+  // sits at the origin with its bricks ~60 units away, so the whole wall culled
+  // unless the origin was on screen (WebGL: walls came and went with the camera).
+  // A tagged mesh reports the padded all-instances sphere instead, live as
+  // instances change; the geometry sphere stays the fallback when no instance is
+  // finite. Assignments (InstancedMesh constructor/copy) are ignored.
+  const threeSpheres = new WeakMap(); // InstancedMesh -> padded mesh-local Sphere handed to Three.
+  function bindThreeBounds(mesh) {
+    if (threeSpheres.has(mesh)) return;
+    threeSpheres.set(mesh, null); // Sphere made on first read: bounds-only callers need no THREE.Sphere.
+    Object.defineProperty(mesh, 'boundingSphere', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const local = localSphere(this);
+        let out = threeSpheres.get(this);
+        if (!out) threeSpheres.set(this, out = new THREE.Sphere());
+        if (local) { out.copy(local); out.radius += PAD; return out; }
+        const geo = this.geometry;
+        if (!geo) return null;
+        if (!geo.boundingSphere) geo.computeBoundingSphere();
+        return out.copy(geo.boundingSphere);
+      },
+      set(_) {},
+    });
+  }
+
   // track:true also enrols the mesh in the camera-pass cull. Use track:false
   // for meshes Three already culls by authored bounds (only the replay cull
   // needs the tag) or whose instances are scattered too widely to help.
@@ -66,6 +95,7 @@
     if (!mesh?.isInstancedMesh) return mesh;
     const alreadyTagged = mesh.userData.hobunjiInstanceBounds === true; // Preserve the original replay-only enrollment contract.
     mesh.userData.hobunjiInstanceBounds = true;
+    bindThreeBounds(mesh);
     if (track && typeof WeakRef === 'function') {
       if (!alreadyTagged && !trackedSet.has(mesh)) {
         const ref = new WeakRef(mesh);

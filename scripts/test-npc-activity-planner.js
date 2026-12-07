@@ -74,7 +74,7 @@ function makeWalker(rec, area, x, z, extra) {
 }
 
 Activities.init({ resolveNpcStationTarget, findStationsByRole, isBuildingArea, buildingScenes, loadBuildingScene, normalizeNpcArea, findNpcWalker, listNpcWalkersInArea });
-Planner.init({ calendar: { day: 14, time01: 0.5 }, getCurrentArea: () => mockCurrentArea, findNpcWalker, listNpcWalkersInArea, findStationsByRole });
+Planner.init({ calendar: { day: 14, time01: 0.5 }, getCurrentArea: () => mockCurrentArea, findNpcWalker, listNpcWalkersInArea, findStationsByRole, resolveNpcStationTarget });
 Stimuli.init({ getPlayerPosition: () => mockPlayerPos, getCurrentArea: () => mockCurrentArea });
 let mockCurrentArea = 'town';
 let mockPlayerPos = { x: 0, z: 0 };
@@ -403,6 +403,67 @@ let mockPlayerPos = { x: 0, z: 0 };
   // the other's original (8+ tile away) position — proving real coordination, not two unilateral guesses.
   const dist = Math.hypot(aRes.c - bRes.c, aRes.r - bRes.r);
   assert(dist <= 4, `A and B should land near the same shared meeting point (dist=${dist}), not each other's original ~8.5-tile-apart spots`);
+}
+
+// ── O: spendTime — no fixed tile; arrive somewhere the area offers, then decide there and commit ──
+{
+  loadedBuildingAreas.add('map_i_tavern');
+  stationsById.set('tav_stool_1', { id: 'tav_stool_1', label: 'Stool', area: 'map_i_tavern', c: 2, r: 2, pose: 'sit', roles: ['sit'] });
+  stationsById.set('tav_stool_2', { id: 'tav_stool_2', label: 'Stool', area: 'map_i_tavern', c: 8, r: 2, pose: 'sit', roles: ['sit'], tableId: 'table_a' });
+  const beat = { id: 'evening', activity: 'spendTime', obligation: 'plan', window: ['00:00', '23:59'], destinationArea: 'map_i_tavern', wants: ['drink', 'sit'], activityLabel: 'having a drink' };
+  const rec = { id: 'tavern_goer', agenda: [beat], personality: { restfulness: 0.6 } };
+
+  // Pre-spawn: appears at a real spot the area has (a free seat), not an authored tile.
+  const spawn = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: false });
+  assert.equal(spawn.area, 'map_i_tavern');
+  assert(['tav_stool_1', 'tav_stool_2'].includes(spawn.stationId), 'spawns at a seat the tavern actually has');
+
+  // An arrival seat the area does not have is a preference, not a failure: another seat is chosen.
+  const missingArrival = { ...beat, id: 'evening_missing_arrival', arrivalStationId: 'furniture_chair_map_i_tavern_40_40' };
+  const fallbackSpawn = Planner.resolveNpcTarget({ ...rec, id: 'tavern_goer_2', agenda: [missingArrival] }, { legacyResolve: () => null, hasExistingWalker: false });
+  assert.equal(fallbackSpawn?.area, 'map_i_tavern', 'a missing arrival seat falls through to the area\'s own seats');
+
+  // Elsewhere with a walker: heads for the area (an arrival spot inside it).
+  const w = makeWalker(rec, 'town', 1, 1);
+  walkers.push(w);
+  mockCurrentArea = 'town';
+  const travelling = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: true });
+  assert.equal(travelling.area, 'map_i_tavern', 'an NPC outside the area travels to it');
+
+  // Inside, with the player there: chooses from what the place offers. Wanting a drink, the table seat wins.
+  w.area = 'map_i_tavern'; w.root.position = { x: 5, z: 5 };
+  mockCurrentArea = 'map_i_tavern';
+  const first = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: true });
+  assert.equal(first.stationId, 'tav_stool_2', 'a drinker prefers the seat at a table');
+  assert.equal(first.pose, 'sit');
+  assert.equal(first.activity, 'having a drink');
+  w.currentScheduleTarget = first;
+
+  // Committed: a chat partner arriving does not pull a just-seated NPC up every tick.
+  const passer = makeWalker({ id: 'tavern_passer' }, 'map_i_tavern', 6, 3, { currentScheduleTarget: { obligation: 'leisure' } });
+  walkers.push(passer);
+  mockNowMs += 5000;
+  const held = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: true });
+  assert.equal(held.stationId, 'tav_stool_2', 'the seated choice is held for a while');
+  assert(/still sit/.test(held.plannerReason), held.plannerReason);
+
+  // If someone else takes the seat, the hold breaks and the NPC decides again.
+  const taker = makeWalker({ id: 'seat_taker' }, 'map_i_tavern', 8, 2, { currentScheduleTarget: { stationId: 'tav_stool_2', pose: 'sit', area: 'map_i_tavern' } });
+  walkers.push(taker);
+  const after = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: true });
+  assert.notEqual(after.stationId, 'tav_stool_2', 'a taken seat is not kept');
+  walkers = walkers.filter(x => x !== taker && x !== passer && x !== w);
+
+  // Hold expiry: after the longest hold a fresh decision is made.
+  mockNowMs += 200000;
+  walkers.push(w);
+  const later = Planner.resolveNpcTarget(rec, { legacyResolve: () => null, hasExistingWalker: true });
+  assert(later && later.area === 'map_i_tavern' && !/still/.test(later.plannerReason), 'decides again once the hold runs out: ' + later.plannerReason);
+  walkers = walkers.filter(x => x !== w);
+
+  // Missing area is an authoring error.
+  const bad = Activities.resolveDestination({ id: 'x', activity: 'spendTime' }, { npcId: 'n', rec: {}, walker: null, now: { day: 1 } });
+  assert.equal(bad.status, 'INVALID_CONTENT');
 }
 
 console.log('npc activity planner tests passed');

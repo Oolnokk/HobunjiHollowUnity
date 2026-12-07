@@ -72,7 +72,8 @@
         itemKey,
         label: deps.TOOL_ITEM_DEFS[itemKey]?.label || itemKey,
       });
-      deps.refreshMetalToolWorldTexture(itemKey);
+      // Hourly passes recolour only tools whose metal/verdigris inputs changed.
+      deps.refreshMetalToolWorldTexture(itemKey, { ifChanged: reason === 'game-hour' });
     });
     return itemKeys.length;
   }

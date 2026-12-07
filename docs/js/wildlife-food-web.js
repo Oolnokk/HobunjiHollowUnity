@@ -148,6 +148,7 @@
     window.__farmLog?.('[food-web] ' + debug.last, 'wildlife');
   }
   function updateThreats(c, dt, actors, players, walkers, ctx) {
+    if (window.VeteranWildlife?.updateThreat(c,dt,actors,players,walkers,ctx,npcProxy)) return; // Veteran aggression owns the decision instead of ordinary food-web behavior.
     window.WildlifeThreatResponse?.update?.(c, dt, actors, players, ctx); // Shared prey panic and nest defense run on the existing wildlife update cadence.
     if (c?.state === 'herd-panic' || !available(c) || !profile(c)) return;
     const state = stateFor(c), food = profile(c);

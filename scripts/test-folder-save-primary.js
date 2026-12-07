@@ -185,11 +185,13 @@ function runQuitGuardRelayoutBehaviorRegression() {
     return button;
   }
 
+  let menuOpen = true; // Flipped below to prove a closed menu is never measured.
   const menuPanel = { // Supplies only the open-state API consumed by the quit guard.
-    classList: { contains: className => className === 'open' },
+    classList: { contains: className => className === 'open' && menuOpen },
   };
   const controls = {}; // Presence of the menu control row enables responsive label installation.
-  const tabs = { scrollWidth: 480, clientWidth: 300 }; // Forces the narrow/rotated compact-label path throughout this regression.
+  let tabMeasurements = 0; // Each scrollWidth read is a forced page layout in a real browser.
+  const tabs = { get scrollWidth() { tabMeasurements++; return 480; }, clientWidth: 300 }; // Forces the narrow/rotated compact-label path throughout this regression.
   const nodes = new Map([ // Resolves the exact element IDs the production module reads.
     ['menuPanel', menuPanel],
     ['menuPauseBtn', makeButton('Pause')],
@@ -288,6 +290,23 @@ function runQuitGuardRelayoutBehaviorRegression() {
     removedNodes: [{ nodeType: 1 }],
   }]);
   assert(timers.size === 0, 'pane-body rebuilds never schedule a header relayout');
+
+  menuOpen = false; // Closing the menu flips its class; the relayout must not force a page layout.
+  const measuredBeforeClose = tabMeasurements;
+  observerCallback([{ type: 'attributes', target: menuPanel, attributeName: 'class' }]);
+  runPendingTimer();
+  flushObserverMutations();
+  assert(tabMeasurements === measuredBeforeClose, 'closing the menu does not measure the hidden tab strip');
+  const closed = windowObject.__hobunjiFolderSaveQuitDebug.snapshot();
+  assert(closed.measurementPending === true && closed.closedMenuMeasurementsSkipped >= 1, 'closed-menu relayout is deferred, not lost');
+  assert(closed.menuControlsCompact === true, 'closed-menu relayout keeps the last measured label mode');
+
+  menuOpen = true; // Reopening measures again.
+  observerCallback([{ type: 'attributes', target: menuPanel, attributeName: 'class' }]);
+  runPendingTimer();
+  flushObserverMutations();
+  assert(tabMeasurements > measuredBeforeClose, 'reopening the menu measures the tab strip');
+  assert(windowObject.__hobunjiFolderSaveQuitDebug.snapshot().measurementPending === false, 'reopened menu clears the pending measurement');
 }
 
 runQuitGuardRelayoutBehaviorRegression();

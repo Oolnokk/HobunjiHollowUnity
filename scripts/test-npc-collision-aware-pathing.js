@@ -366,3 +366,30 @@ const cutWalker = {
   assert(Math.hypot(walker.root.position.x-c-.5,walker.root.position.z-r-.5)<.01,name+' walks out of bed and reaches its stairs');
  }
 }
+
+// Path-search frame budget: once a frame's searches use the budget, other
+// walkers wait a frame, and a failed local search runs its wide retry later.
+{
+  const realNow = Date.now; let clock = 2e9; Date.now = () => (clock += 5); // Every timed search "takes" at least 5 ms.
+  let frame = 1; window.RuntimeFrameScheduler = { frameId: () => frame };
+  try {
+    const make = id => { const w = { area: 'interior', rec: { id }, root: { position: { x: 1.5, z: 1.5 } }, moveToward() { return true; }, _tryStartGridPath() { return false; } }; window._npcWalkers.push(w); return w; };
+    const a = make('budget_a'), b = make('budget_b'), c = make('budget_c');
+    const stats = () => window.NpcPathfinding.debugSnapshot();
+    const deferredBefore = stats().pathSearchesDeferred || 0;
+    assert.equal(a._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), true, 'the first search of a frame always runs');
+    assert.equal(b._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), false, 'a second search waits once the frame budget is used');
+    assert.equal(stats().pathSearchesDeferred, deferredBefore + 1);
+    frame++;
+    assert.equal(b._tryStartGridPath({ c: 3, r: 1, routeId: 'budget' }), true, 'the deferred walker searches next frame, with no failure backoff');
+    frame++;
+    const wideBefore = stats().pathWideSearchesDeferred || 0, skippedBefore = stats().pathFailuresSkipped;
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false, 'an unreachable target fails its local search');
+    assert.equal(stats().pathWideSearchesDeferred, wideBefore + 1, 'its wide retry is deferred to a later frame');
+    frame++;
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false, 'the wide retry runs and fails');
+    assert.equal(c._tryStartGridPath({ c: 4, r: 4, routeId: 'budget' }), false);
+    assert.equal(stats().pathFailuresSkipped, skippedBefore + 1, 'only the completed (wide) failure starts the backoff');
+  } finally { Date.now = realNow; delete window.RuntimeFrameScheduler; }
+}
+console.log('npc path-search frame budget checks passed');

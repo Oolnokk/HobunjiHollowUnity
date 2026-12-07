@@ -32,7 +32,7 @@
 
   function isShellMaterial(material) {
     return !!(
-      material?.isShaderMaterial
+      (material?.isShaderMaterial || material?.isNodeMaterial)
       && material.side === THREE.BackSide
       && material.uniforms?.uThickness
     );
@@ -40,7 +40,7 @@
 
   function isMaterialIdMaterial(material) {
     return !!(
-      material?.isShaderMaterial
+      (material?.isShaderMaterial || material?.isNodeMaterial)
       && material.uniforms?.uIdColor
     );
   }

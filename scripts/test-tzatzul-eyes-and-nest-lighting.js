@@ -86,6 +86,18 @@ assert(eyes.every(mesh => mesh.material.map.name === 'flying-animal-eyes-blink')
 rig.update(camera, 'flap', 0.4, false, false);
 assert(eyes.every(mesh => mesh.material.map.name === 'flying-animal-eyes'),
   'the eyes reopen on both faces together');
+// Deliberately nonzero deadzone correction must not counter-rotate the
+// authored impact pivot. This tests the actual wing renderer, not a stub.
+win.PerpRotation.perpClamp = () => ({ effectiveTarget: .3 });
+rig.update(camera, 'glide', .5, false, false, 0, false);
+assert.equal(rig.yaw.rotation.y, .3);
+assert.equal(rig.pitch.rotation.x, .3);
+rig.update(camera, 'glide', .5, false, false, 0, true);
+assert.equal(rig.yaw.rotation.y, 0);
+assert.equal(rig.pitch.rotation.x, 0);
+rig.update(camera, 'glide', .5, false, false, 0, false);
+assert.equal(rig.yaw.rotation.y, .3, 'camera deadzone correction resumes after impact');
+win.PerpRotation.perpClamp = () => ({ effectiveTarget: 0 });
 rig.dispose();
 assert(textures.every(texture => texture.disposed), 'all shared eye and body textures are released when the bird despawns');
 

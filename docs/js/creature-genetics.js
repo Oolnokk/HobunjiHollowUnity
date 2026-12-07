@@ -137,7 +137,7 @@
   function _furPaletteEntry(color, kind) {
     const palette = _livestockPalette(kind);
     const normalized = _furNormalizeHex(color) || palette[0].hex;
-    const exact = Object.values(LIVESTOCK_FUR_PALETTES).flat().find(x => x.hex.toLowerCase() === normalized);
+    const exact = Object.values(LIVESTOCK_FUR_PALETTES).flat().find(x => x?.hex?.toLowerCase() === normalized);
     if (exact) return exact;
     const [h, s] = _furRgbToHsv(..._furHexToRgb(normalized));
     let best = palette[0], score = Infinity;
@@ -158,12 +158,13 @@
     let dh = hb[0] - ha[0]; if (dh > 0.5) dh -= 1; if (dh < -0.5) dh += 1;
     const h = (ha[0] + dh * 0.5 + 1) % 1, s = (ha[1] + hb[1]) / 2, v = 0.72;
     const [r, g, b] = _furHsvToRgb(h, s, v);
-    return _furPaletteColor('#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join(''), kind);
+    const blended = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join(''); // Resolve blended Skeeri pigment against the selected palette, not an exact match in another species.
+    return kind === 'skeeri' || kind === 'skeeri-planebent' ? normalizePatternColor(blended, kind, 'secondary') : _furPaletteColor(blended, kind);
   }
   function mutateFurColor(hex, kind) {
     const palette = _livestockPalette(kind);
     const current = _furPaletteEntry(hex, kind), choices = palette.filter(x => x.id !== current.id);
-    return _pickWeightedFurEntry(choices).hex;
+    return _pickWeightedFurEntry(choices.length ? choices : palette).hex; // Single-color palettes cannot mutate to a different entry.
   }
 
   // Perceptual color contrast (CIE Lab deltaE76), used to reward
@@ -579,6 +580,7 @@
         genotype[id] = { color, copies: alwaysPresent ? 2 : (enabled ? 1 : 0), inheritance: 'dominant', enabled };
       }
       genotype.sizeClass = sizeClass;
+      if (kind === 'skeeri') genotype.skeeriTradition = 'natural'; // Fresh non-planebent Skeeri use ordinary coat genetics and undyed eyes.
       const enabledIds = patterns.filter(id => genotype[id].enabled);
       const enabledSummary = enabledIds.map(id => `${id}:${_furPaletteName(genotype[id].color)}`).join(','); // Shown in mobile-accessible farm debug logs.
       window.__farmLog?.(`[genotype] makeDefaultGenotype(${kind}): base=${first.name}(${first.hex}) enabled=[${enabledSummary || 'none'}]`, 'wildlife');
@@ -646,12 +648,17 @@
     const patterns = LIVESTOCK_PATTERN_DEFS[kind];
     if (!patterns) return makeDefaultGenotype(kind);
     const child = {};
-    const baseA = genotypeA?.base || { color: randomFurColor(kind) }, baseB = genotypeB?.base || { color: randomFurColor(kind) };
-    let baseColor = blendFurHex(baseA.color, baseB.color, kind);
-    if (Math.random() < mutationChance) baseColor = mutateFurColor(baseColor, kind);
+    if (kind === 'skeeri') {
+      window.SkeeriLivestockRegistration?.inheritAppearance?.(child, genotypeA, genotypeB); // Select the inherited tradition before resolving pigment.
+      if (!child.skeeriTradition) child.skeeriTradition = genotypeA?.skeeriTradition === 'natural' && genotypeB?.skeeriTradition === 'natural' ? 'natural' : 'hronal'; // Standalone genetics tools may not load registration.
+    }
+    const pigmentKind = kind === 'skeeri' && child.skeeriTradition !== 'natural' ? 'skeeri-planebent' : kind; // Legacy untyped Skeeri retain the planar palette.
+    const baseA = genotypeA?.base || { color: randomFurColor(pigmentKind) }, baseB = genotypeB?.base || { color: randomFurColor(pigmentKind) };
+    let baseColor = blendFurHex(baseA.color, baseB.color, pigmentKind);
+    if (Math.random() < mutationChance) baseColor = mutateFurColor(baseColor, pigmentKind);
     child.base = { color: baseColor, copies: 2, inheritance: 'dominant' };
-    let secondary = normalizePatternColor(blendFurHex(secondaryColor(kind, genotypeA) || randomFurColor(kind), secondaryColor(kind, genotypeB) || randomFurColor(kind), kind), kind, 'secondary'); // B is inherited even when no pattern is expressed.
-    if (Math.random() < mutationChance) secondary = mutatePatternColor(secondary, kind, 'secondary');
+    let secondary = normalizePatternColor(blendFurHex(secondaryColor(kind, genotypeA) || randomFurColor(pigmentKind), secondaryColor(kind, genotypeB) || randomFurColor(pigmentKind), pigmentKind), pigmentKind, 'secondary'); // B is inherited even when no pattern is expressed.
+    if (Math.random() < mutationChance) secondary = mutatePatternColor(secondary, pigmentKind, 'secondary');
     child.secondary = { color: secondary, copies: 2, inheritance: 'dominant' };
     for (const id of patterns) {
       if (_patternAlwaysPresent(kind, id)) {
@@ -668,7 +675,7 @@
       child[id] = { color: patternColor(kind, id, child), copies, inheritance, enabled, carrier: inheritance === 'recessive' && copies === 1 };
     }
     child.sizeClass = inheritedSizeClass(genotypeA, genotypeB, kind, mutationChance);
-    if (kind === 'skeeri') window.SkeeriLivestockRegistration?.inheritAppearance?.(child, genotypeA, genotypeB); // Flying eye and tradition metadata follow one parent; marking pigment is inherited as B.
+    if (kind === 'skeeri') child.skeeriPattern = child.secondary.color; // Compatibility mirror of the inherited B pigment, not an additional allele.
     const childEnabledIds = patterns.filter(id => child[id].enabled);
     const childEnabledSummary = childEnabledIds.map(id => `${id}:${_furPaletteName(child[id].color)}`).join(','); // Helps validate restricted/permanent pattern colors without desktop devtools.
     window.__farmLog?.(`[genotype] crossOffspring(${kind}): base=${_furPaletteName(child.base.color)} enabled=[${childEnabledSummary || 'none'}]`, 'wildlife');

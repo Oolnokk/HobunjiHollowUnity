@@ -153,6 +153,15 @@
       ].join('\n'));
     };
     material.customProgramCacheKey=()=>snowBoundary?'hobunji-background-layer-depth-v2-seam':'hobunji-background-layer-depth-v2';
+    // WebGPURenderer twin of the GLSL above (js/node-material-ports.js).
+    const bias=snowBoundary?SNOW_BOUNDARY_DEPTH_BIAS_NDC:0;
+    window.HobunjiNodePorts?.clipPosition(material,`background-depth:${BACKGROUND_NEAR_DEPTH_NDC}:${BACKGROUND_MAX_DEPTH_NDC}:${BACKGROUND_DEPTH_FALLOFF}:${bias}`,(builder,clip)=>{
+      const {vec4,min,max,mix,float,positionView}=window.THREE.TSL;
+      const distance=max(0,positionView.z.negate());
+      const blend=distance.div(distance.add(BACKGROUND_DEPTH_FALLOFF));
+      const depth=window.HobunjiNodePorts.ndcDepth(builder,mix(float(BACKGROUND_NEAR_DEPTH_NDC),float(BACKGROUND_MAX_DEPTH_NDC),blend).sub(bias));
+      return vec4(clip.xy,min(clip.z,clip.w.mul(depth)),clip.w);
+    });
   }
   function createBackdropMaterial(record){
     const T=window.THREE;

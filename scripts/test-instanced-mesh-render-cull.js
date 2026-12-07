@@ -110,6 +110,24 @@ farWall.setX(1, 20); farWall.instanceMatrix.needsUpdate = true;
 const movedSphere = B.worldSphere(farWall, new Sphere());
 assert(movedSphere.center.x - movedSphere.radius <= 19.5, 'bounds follow an instance update');
 farWall.setX(1, 104); farWall.instanceMatrix.needsUpdate = true;
+// Three's own frustum test reads mesh.boundingSphere (mesh-local). A tagged
+// mesh reports every instance, padded, live; the r128 compat layer otherwise
+// pins it to one brick at the group origin (interior walls then never drew).
+{
+  const wall = instanced([60, 64]);
+  wall.boundingSphere = null; // As the InstancedMesh constructor does.
+  B.tag(wall, { track: false });
+  wall.boundingSphere = new Sphere(new Vector3(0, 0, 0), 1); // As compat computeBoundingSphere/copy would.
+  const s = wall.boundingSphere;
+  assert(s.center.x - s.radius <= 59.5 && s.center.x + s.radius >= 64.5, 'three sees a sphere around all instances');
+  assert(s.radius >= Math.hypot(5, 1, 1) / 2 + B.PAD - 1e-9, 'sphere carries the shared pad');
+  wall.setX(1, 120); wall.instanceMatrix.needsUpdate = true;
+  assert(wall.boundingSphere.center.x + wall.boundingSphere.radius >= 120.5, 'three sees instance updates');
+  const empty = instanced([NaN]);
+  empty.geometry.boundingSphere = new Sphere(new Vector3(0, 0.5, 0), 0.8);
+  B.tag(empty, { track: false });
+  assert.equal(empty.boundingSphere.radius, 0.8, 'no finite instance falls back to the geometry sphere');
+}
 let visited = 0; B.forEachTracked(() => visited++);
 assert.equal(visited, 5, 'tracked meshes are enumerable without a scene traversal');
 const replayOnly = B.tag(instanced([0]), { track: false });
@@ -330,7 +348,7 @@ for (const [object, why] of [[halfDepth, 'one depth-writing material'], [hookMes
   assert(!autoCulled.has(object), `${why} keeps the object in the replay`);
 }
 assert.equal(replay.stats().lastReplayInertCount, 4, 'auto-inert leaves are counted with the tagged ones');
-assert.match(heldSource, /if \(replayFrustumIntersects\(object\)\) continue;/, 'cullReplayGroup shares the instance-aware test');
+assert.match(heldSource, /const inside = replayFrustumIntersects\(object\);\n\s*if \(inside && !\(depthCull/, 'cullReplayGroup shares the instance-aware test');
 
 // ── Wiring ──────────────────────────────────────────────────────────────────
 { // Render scopes are owned by js/world-render-pipeline.js: execute a frame, including a failing one.

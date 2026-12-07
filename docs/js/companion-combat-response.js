@@ -10,7 +10,7 @@
   const DESCENT_ESCAPE_GRACE_MS = 2000; // After landing, keep following the fleeing owner long enough to leave nearby enemies behind.
 
   function validFocus(enemy, areaId) {
-    return !!enemy && Number(enemy.health) > 0 && !enemy._downed && !enemy._deathTransitionStarted && !enemy._denHidden &&
+    return !!enemy && Number(enemy.health) > 0 && !enemy._downed && !enemy._deathTransitionStarted && !enemy._denHidden && !window.VeteranWildlife?.fleeing(enemy) &&
       Number.isFinite(enemy.x) && Number.isFinite(enemy.y) && (!areaId || enemy.areaId == null || enemy.areaId === areaId); // Players may not carry an areaId; ordinary enemy selection below is stricter.
   }
 

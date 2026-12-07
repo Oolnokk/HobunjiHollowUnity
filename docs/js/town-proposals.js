@@ -3,6 +3,9 @@
   'use strict';
   let deps = null; // Live inventory and the game's modal input gate.
   let root = null, page = null, confirmation = null, observer = null; // One reusable letter reader and its resize subscription.
+  let scheduleSelected = null; // The highlighted upcoming bout, selected with LB/RB or the paper toolbar.
+  let scheduleSession = false; // The duel board shares the exact proposal reader, texture, controls and modal gate.
+  let mailSession = null; // Mail shares the proposal paper and controls, but never the purchase path.
   let selected = 0, previousFocus = null; // Letter index and focus restored when the reader closes.
   let ignoreOpeningConfirm = false; // Prevents the held interaction A press from also accepting the letter.
   let texture = null, textureState = 'not loaded'; // Shared background image and console-free diagnostics.
@@ -91,17 +94,18 @@ From my estimation we'd need:`,
     `;
     document.head.appendChild(style);
     root = node('div'); root.id = 'townProposalReader'; root.hidden = true;
-    root.setAttribute('data-ctrl-panel', ''); root.setAttribute('data-ctrl-actions', '');
+    root.setAttribute('data-ctrl-panel', ''); root.setAttribute('data-ctrl-actions', ''); root.setAttribute('data-ctrl-modal', '');
     root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Town improvement proposals');
     root.addEventListener('hobunji-controller-panel-action', event => {
       event.preventDefault(); // ControllerUI owns polling; this panel owns the meaning of A/B/LB/RB.
       if (event.detail.action === 'confirm') {
         if (ignoreOpeningConfirm) {
-          ignoreOpeningConfirm = false;
           const binding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Shared press edges distinguish a fresh A press from the interaction still being held.
-          if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return;
+          if (!global.ControllerInput?.frame?.()?.pressed?.has(binding)) return; // Keep rejecting repeated held events, not just the first one.
+          ignoreOpeningConfirm = false;
         }
-        confirmation ? accept() : ask();
+        if (scheduleSession) changeSignup();
+        else if (!mailSession) confirmation ? accept() : ask();
       }
       else if (event.detail.action === 'cancel') confirmation ? dismissConfirmation() : close();
       else if (!confirmation) flip(event.detail.action === 'previous' ? -1 : 1);
@@ -111,7 +115,22 @@ From my estimation we'd need:`,
     });
     document.body.appendChild(root);
     document.addEventListener('keydown', event => {
-      if (root.hidden || !['Escape', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      if (root.hidden) return;
+      if (!['Escape', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        if (!mailSession && !scheduleSession) return;
+        // The Pack is inert, but game.js's global menu hotkeys still see keyboard events unless the reader owns them.
+        event.stopImmediatePropagation();
+        if (event.key === 'Tab') {
+          event.preventDefault();
+          const buttons = Array.from(root.querySelectorAll('button')).filter(control => !control.disabled); // Native keyboard fallback when ControllerUI has not consumed Tab.
+          if (!buttons.length) return;
+          const index = buttons.indexOf(document.activeElement); // Wrap focus inside the letter, including when the old Pack chip was rebuilt.
+          const next = index < 0 ? (event.shiftKey ? buttons.length - 1 : 0)
+            : (index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+        }
+        return; // Preserve native button activation and scrolling, but never route these keys to the world or underlying menu.
+      }
       event.preventDefault(); event.stopImmediatePropagation();
       if (event.key === 'Escape') confirmation ? dismissConfirmation() : close();
       else if (!confirmation) flip(event.key === 'ArrowLeft' ? -1 : 1);
@@ -124,16 +143,18 @@ From my estimation we'd need:`,
     observer = new ResizeObserver(drawBackground);
   }
   function render() {
+    const scrollTop=scheduleSession?(root.querySelector('.proposal-scroll')?.scrollTop||0):0; // Preserve the reader's position while choosing or withdrawing.
     observer?.disconnect(); root.replaceChildren(); confirmation = null;
-    const letter = letters[selected], status = global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
+    if (scheduleSession) { renderSchedule(scrollTop); return; }
+    const letter = (mailSession?.letters || letters)[selected], status = mailSession ? null : global.TownMine?.improvementStatus(letter.id); // Live proposal and purchased state.
     const shell = node('section', '', 'proposal-shell'); // Toolbar stays visible while the entire letter scrolls underneath it.
     const toolbar = node('nav', '', 'proposal-toolbar'); // Both arrows stay tappable even with only one proposal.
-    toolbar.setAttribute('aria-label', 'Proposal letters');
-    toolbar.append(button('‹', () => flip(-1)), node('span', `${selected + 1} / ${letters.length}`, 'proposal-position'), button('›', () => flip(1)));
-    toolbar.children[0].setAttribute('aria-label', 'Previous proposal (LB)');
+    toolbar.setAttribute('aria-label', mailSession ? 'Received letters' : 'Proposal letters');
+    toolbar.append(button('‹', () => flip(-1)), node('span', `${selected + 1} / ${(mailSession?.letters || letters).length}`, 'proposal-position'), button('›', () => flip(1)));
+    toolbar.children[0].setAttribute('aria-label', mailSession ? 'Previous letter (LB)' : 'Previous proposal (LB)');
     toolbar.children[0].setAttribute('data-ctrl-default', '');
     toolbar.children[0].appendChild(node('span', ' [LB]', 'proposal-hint'));
-    toolbar.children[2].setAttribute('aria-label', 'Next proposal (RB)');
+    toolbar.children[2].setAttribute('aria-label', mailSession ? 'Next letter (RB)' : 'Next proposal (RB)');
     toolbar.children[2].appendChild(node('span', ' [RB]', 'proposal-hint'));
     const back = button('Close', close); // B closes the reader, or dismisses only its confirmation when present.
     back.appendChild(node('span', ' [B]', 'proposal-hint'));
@@ -145,6 +166,12 @@ From my estimation we'd need:`,
     background.setAttribute('aria-hidden', 'true'); page.appendChild(background);
     page.append(node('h2', letter.title), node('p', 'From ' + letter.from + ':'));
     for (const paragraph of letter.body.split('\n\n')) page.appendChild(node('p', paragraph));
+    if (mailSession) {
+      scroll.appendChild(page); shell.append(toolbar, scroll); root.appendChild(shell);
+      observer.observe(page); drawBackground();
+      mailSession.onRead?.(letter.id); // Only a successfully opened page clears this letter's unread state.
+      return;
+    }
     const costs = node('div'); // The actual live costs replace the author's n placeholders at the letter's end.
     for (const resource of requirements(letter.id)) {
       const row = node('div', '', 'proposal-cost'); // Each owned/required fraction has an independent sufficient/insufficient color.
@@ -168,12 +195,80 @@ From my estimation we'd need:`,
     scroll.appendChild(page); shell.append(toolbar, scroll); root.appendChild(shell);
     observer.observe(page); drawBackground();
   }
+  function renderSchedule(scrollTop=0) {
+    const api=global.FestivalDuels, data=api?.boardData?.(); // Read the authoritative program only when opening or changing the signup.
+    const shell=node('section','','proposal-shell'), toolbar=node('nav','','proposal-toolbar');
+    const choices=(data?.rows||[]).filter(row=>row.signable);
+    if (!choices.some(row=>row.index===scheduleSelected)) scheduleSelected=data?.next ?? null;
+    if (data?.signup) scheduleSelected=data.signup.after;
+    const previous=button('‹',()=>flip(-1)), next=button('›',()=>flip(1));
+    previous.disabled=next.disabled=!!data?.signup||choices.length<2||!data?.canSign;
+    previous.setAttribute('aria-label','Previous upcoming bout (LB)'); next.setAttribute('aria-label','Next upcoming bout (RB)');
+    previous.appendChild(node('span',' [LB]','proposal-hint')); next.appendChild(node('span',' [RB]','proposal-hint'));
+    toolbar.append(previous,node('span',data?.title||'Hachutukara · Friendly duels','proposal-position'),next);
+    const back=button('Close',close); back.appendChild(node('span',' [B]','proposal-hint')); back.setAttribute('data-ctrl-cancel',''); toolbar.appendChild(back);
+    const scroll=node('div','','proposal-scroll'); scroll.setAttribute('data-ctrl-scroll','');
+    page=node('article','','proposal-paper');
+    const background=node('canvas'); background.setAttribute('aria-hidden','true'); page.appendChild(background);
+    page.append(node('h2','Evening sparring programme'),node('p','Friendly bouts — first to three landed hits. Use the arrows to choose the bout before yours. While away, each slot lasts 45 minutes.'));
+    if(data?.notice) page.appendChild(node('p',data.notice));
+    if(data?.closed) page.appendChild(node('p','No further bouts for this meeting.'));
+    else if(data?.suspended) page.appendChild(node('p','Signups are suspended until the festival resumes.'));
+    for (const row of data?.rows||[]) {
+      const line=node('p',row.time+'  ·  '+row.fighters.join(' vs. ')+' — '+row.status+(row.exhibition?' (exhibition)':''));
+      line.style.marginBottom='8px';
+      if(row.index===scheduleSelected) { line.style.fontWeight='bold'; line.style.borderLeft='3px solid #473f31'; line.style.paddingLeft='8px'; }
+      page.appendChild(line);
+      if(data.signup?.after===row.index) {
+        const note=node('p','Your duel: you vs. '+data.signup.opponentName+' — '+(data.signup.done?'Completed / ended':data.signup.expired?'Missed — sparring has ended':data.signup.active?'Preparing / in progress':data.signup.ready?'Ready — return to the ring':data.signup.dueMinute===(data.closeMinute??1320)?'After this bout if time permits before closing':'After this bout (about '+data.signup.time+')'));
+        note.style.fontWeight='bold'; page.appendChild(note);
+      }
+    }
+    const selectedRow=choices.find(row=>row.index===scheduleSelected);
+    const control=button(data?.signup?(data.signup.done?'Duel ended':data.signup.expired?'Signups closed':data.signup.active?'Duel called':'Withdraw signup'):selectedRow?'Sign up after the '+selectedRow.time+' bout':'Signups closed',changeSignup);
+    control.className='proposal-accept'; control.disabled=data?.signup?data.signup.done||data.signup.active||data.signup.expired:!data?.canSign;
+    (control.disabled?back:control).setAttribute('data-ctrl-default',''); control.appendChild(node('span',' [A]','proposal-hint')); page.appendChild(control);
+    if(deps.isDevMode?.()) {
+      const debug=node('details'); debug.append(node('summary','Duel schedule diagnostics'),node('pre',JSON.stringify({change:'Arena signup board',data,background:textureState},null,2))); page.appendChild(debug);
+    }
+    scroll.appendChild(page); shell.append(toolbar,scroll); root.appendChild(shell); observer.observe(page); drawBackground();
+    (control.disabled?back:control).focus?.({preventScroll:true}); // Do not jump to the bottom signup button while reading the programme.
+    scroll.scrollTop=scrollTop;
+  }
+  function changeSignup() {
+    const api=global.FestivalDuels, data=api?.boardData?.();
+    if (!scheduleSession || !data || (data.signup?(data.signup.done||data.signup.active||data.signup.expired):!data.canSign)) return;
+    const result=data.signup?api.cancelSignup():api.signUp(scheduleSelected); // No purchase or mail side effects.
+    deps.showToast?.(result.message,result.ok); render();
+  }
+  function openDuelSchedule() {
+    if (!deps || !global.FestivalDuels?.canOpenBoard?.()) return false;
+    ensureUI(); if(!root.hidden) return false;
+    scheduleSession=true; scheduleSelected=null; mailSession=null; previousFocus=document.activeElement;
+    root.setAttribute('aria-label',(global.FestivalDuels?.boardData?.()?.title||'Duel')+' schedule'); root.hidden=false;
+    root.classList.toggle('proposal-controller',!!global.ControllerInput?.frame?.()?.pad);
+    ignoreOpeningConfirm=true;
+    deps.setInteractionBlocked(true);
+    try { render(); return true; }
+    catch(error) { global.__farmLog?.('[duel schedule] '+String(error),'warn'); close(); return false; }
+  }
   function flip(delta) {
     if (confirmation) return;
-    selected = (selected + delta + letters.length) % letters.length;
+    if (scheduleSession) {
+      const data=global.FestivalDuels?.boardData?.();
+      if (data?.signup || !data?.canSign) return;
+      const choices=(data?.rows||[]).filter(row=>row.signable);
+      if (choices.length<2) return;
+      const at=choices.findIndex(row=>row.index===scheduleSelected);
+      scheduleSelected=choices[(Math.max(0,at)+delta+choices.length)%choices.length].index;
+      render(); return;
+    }
+    const count = (mailSession?.letters || letters).length; // Both modes navigate their own collection.
+    selected = (selected + delta + count) % count;
     render();
   }
   function ask() {
+    if (mailSession || scheduleSession) return;
     const status = global.TownMine?.improvementStatus(letters[selected].id); // Check again on tap/A in case inventory changed after opening.
     if (!status || status.built || !status.affordable) { render(); return; }
     confirmation = node('div', '', 'proposal-confirm');
@@ -207,15 +302,41 @@ From my estimation we'd need:`,
     ensureUI(); if (!root.hidden) return true;
     const confirmBinding = global.InputBindings?.getCurrentBindings?.()?.controller?.uiConfirm || 'Button0'; // Respect the player's mapped confirm input.
     ignoreOpeningConfirm = !!global.ControllerInput?.frame?.()?.isDown(confirmBinding);
-    previousFocus = document.activeElement; root.hidden = false;
+    scheduleSession=false; mailSession = null; root.setAttribute('aria-label', 'Town improvement proposals');
+    selected = Math.min(selected, letters.length - 1); previousFocus = document.activeElement; root.hidden = false;
     root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
     deps.setInteractionBlocked(true); render();
     return true;
   }
+  function openMail(received, id, onRead) {
+    if (!deps || !Array.isArray(received) || !received.length) return false;
+    ensureUI(); if (!root.hidden) return false;
+    const menu = document.getElementById('menuPanel'); // Mail is opened from the already-paused Pack; do not release that pause on close.
+    const oldInert = menu?.inert;
+    previousFocus = document.activeElement;
+    scheduleSession=false; mailSession = { letters: received, onRead, menu, oldInert, focusKey: previousFocus?.dataset?.keyItemId || 'mail:' + id };
+    selected = Math.max(0, received.findIndex(letter => letter.id === id));
+    root.setAttribute('aria-label', 'Received letters');
+    root.hidden = false;
+    if (menu) menu.inert = true;
+    root.classList.toggle('proposal-controller', !!global.ControllerInput?.frame?.()?.pad);
+    ignoreOpeningConfirm = true;
+    try { render(); root.querySelector('[data-ctrl-cancel]')?.focus?.(); return true; } catch (error) {
+      global.__farmLog?.('[mail] Reader failed: ' + String(error), 'warn'); close(); return false;
+    }
+  }
   function close() {
     if (!root || root.hidden) return;
     observer.disconnect(); root.hidden = true; confirmation = null;
-    deps.setInteractionBlocked(false); previousFocus?.focus?.();
+    const session = mailSession; // Restore the exact underlying Pack modal state instead of unpausing the world.
+    scheduleSession=false; mailSession = null;
+    if (session) {
+      if (session.menu) session.menu.inert = session.oldInert;
+      const currentChip = Array.from(document.querySelectorAll?.('.inv-key-chip') || []).find(chip => chip.dataset.keyItemId === session.focusKey);
+      (currentChip || previousFocus)?.focus?.();
+    } else {
+      deps.setInteractionBlocked(false); previousFocus?.focus?.();
+    }
   }
   function makeInteractable() {
     return {
@@ -239,5 +360,5 @@ From my estimation we'd need:`,
     desk.parent.add(pile); desk.attach(pile); // Preserve world sizing while inheriting subsequent desk movement.
     return pile;
   }
-  global.TownProposals = { init(value) { deps = value; }, open, close, makeInteractable, attachLetters, requirements };
+  global.TownProposals = { init(value) { deps = value; }, open, openMail, openDuelSchedule, close, makeInteractable, attachLetters, requirements };
 })(window);

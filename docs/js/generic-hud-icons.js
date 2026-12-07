@@ -44,7 +44,7 @@
     try {
       const canvas = document.createElement('canvas'); // Tiny offscreen surface compares the glyph with a missing-character box.
       canvas.width = canvas.height = 48;
-      const context = canvas.getContext('2d'); // Uses platform emoji fonts before the ordinary fallback font.
+      const context = canvas.getContext('2d', { willReadFrequently: true }); // Read twice below. Uses platform emoji fonts before the ordinary fallback font.
       context.font = `32px ${ITEM_EMOJI_FONT_FAMILY}`;
       context.textBaseline = 'top';
       context.fillText(token, 0, 0);

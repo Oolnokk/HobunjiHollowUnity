@@ -300,6 +300,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = `${walker.rec.id}_npc_dance_hand_sync`;
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     // ProceduralHandFrameDriver owns -100000. This deliberately follows it,
     // matching the working player-social dance ownership ordering.

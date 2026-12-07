@@ -76,12 +76,19 @@ assert.ok(tiles.every(t => t.visible) && !holder.visible, 'restore shows the aut
 const rebuilds = batches.snapshot().rebuilds;
 batches.suspendForRender(scene)();
 assert.equal(batches.snapshot().rebuilds, rebuilds, 'unchanged tiles reuse their batches');
+assert.ok(batches.snapshot().farmCachedScans >= 1, 'an unchanged farm reuses its last tile grouping instead of regrouping ~1,000 tiles');
+tiles[3].position.x = 3.5; tiles[3].updateMatrixWorld(); // A moved tile is seen at once, without waiting for the periodic rescan.
+batches.suspendForRender(scene)();
+assert.equal(batches.snapshot().rebuilds, rebuilds + 1, 'a moved tile rebuilds its batch on the next frame');
+tiles[3].position.x = 3; tiles[3].updateMatrixWorld();
+batches.suspendForRender(scene)();
+const rebuildsAfterMove = batches.snapshot().rebuilds;
 tiles[0].geometry.attributes.uv.version++; // e.g. jigsaw re-bakes UVs
 batches.suspendForRender(scene)();
-assert.equal(batches.snapshot().rebuilds, rebuilds + 1, 'a changed tile rebuilds only its own batch');
+assert.equal(batches.snapshot().rebuilds, rebuildsAfterMove + 1, 'a changed tile rebuilds only its own batch');
 scene.remove(tiles[1]); const hoed = tile(1, 0, soilMat, soilColor); // A hoe stroke replaces the tile mesh.
 batches.suspendForRender(scene)();
-assert.equal(batches.snapshot().rebuilds, rebuilds + 3, 'the tile swap rebuilds the cell it left and the cell it joined');
+assert.equal(batches.snapshot().rebuilds, rebuildsAfterMove + 3, 'the tile swap rebuilds the cell it left and the cell it joined');
 tiles[2].visible = false; // e.g. hidden by another system
 const r2 = batches.suspendForRender(scene); r2();
 assert.equal(tiles[2].visible, false, 'a tile hidden by someone else stays hidden and out of the batch');

@@ -16,7 +16,7 @@
   'use strict';
 
   const CONFIG_BASE = window.__hobunjiFurnitureConfigBase || 'config/furniture-authored/';
-  const AUTHORED_ASSET_REVISIONS = Object.freeze({ festivalBlossoms:'20261118blossomVases1', bedroll:'20261129bedrollPlacement2', wallTorch:'20261130wallTorchGrip2', shattercaskBlasting:'20261128unlit1', ruinDefensePlinth:'20261128compositorMaterials1', burdenPlinth:'20261128compositorMaterials1', looseCrate:'20261128compositorMaterials1', crateStack:'20261130caveMaterials1', lifeTotem:'20261128compositorMaterials1', mineLadder:'20261128compositorMaterials1', campfire:'20261128compositorMaterials1' }); // Returning players must receive the new petal-free authored vase, not a cached rigid-flower JSON. // Editor previews resolve the same repository assets from their own document root.
+  const AUTHORED_ASSET_REVISIONS = Object.freeze({ festivalDuelArena:'20261206duelBoard1', traderSack:'20261206traderSack4', festivalBlossoms:'20261118blossomVases1', bedroll:'20261129bedrollPlacement2', wallTorch:'20261130wallTorchGrip2', shattercaskBlasting:'20261128unlit1', ruinDefensePlinth:'20261128compositorMaterials1', burdenPlinth:'20261128compositorMaterials1', looseCrate:'20261128compositorMaterials1', crateStack:'20261130caveMaterials1', lifeTotem:'20261128compositorMaterials1', mineLadder:'20261128compositorMaterials1', campfire:'20261128compositorMaterials1' }); // Returning players must receive the new petal-free authored vase, not a cached rigid-flower JSON. // Editor previews resolve the same repository assets from their own document root.
   let surfaceBuildAncestors = []; // Scoped synchronous construction context survives existing two-argument furniture/VFX wrappers.
   const _cache = new Map(); // furnitureKey -> Promise<data|null>, .__value set once resolved
 
@@ -338,6 +338,7 @@
       setItemPlacements(group, data, data.itemPlacements); // Move displayed objects to their newly stretched surface positions.
     for (const [surfaceId, anchor] of group?.userData?.payloadAttachmentAnchors || [])
       createSurfaceAnchor(group, surfaceId, anchor.userData?.surfaceNormalOffset ?? .012); // Existing children keep following their relocated anchors.
+    window.FurnitureTableSystem?.refreshPlayerGeometry?.(group); // Spanning parts may move beyond their previous envelope.
     return result;
   }
 

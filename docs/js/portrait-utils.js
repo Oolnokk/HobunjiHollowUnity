@@ -429,6 +429,8 @@ function loadImg(relPath) {
     throw error;
   });
 
+  globalThis.HobunjiLiveLoadingStatus?.track?.(promise, 'portrait art').catch(() => {}); // Corner status; failures are handled below.
+
   // Once the image resolves, upgrade the cache entry from Promise → Image so
   // subsequent calls get a synchronous hit and renderProfile can skip await.
   const recordLoadDuration = () => {
@@ -566,7 +568,7 @@ function _resolveTargetHueSat(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_HUESAT_CACHE.has(cacheKey)) return _TARGET_HUESAT_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -603,7 +605,7 @@ function _resolveTargetRgbColor(color, referenceHex) {
   const cacheKey = ref.hex + '|' + filter;
   if (_TARGET_RGB_CACHE.has(cacheKey)) return _TARGET_RGB_CACHE.get(cacheKey);
   if (!_filterSimCanvas) _filterSimCanvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
-  const ctx = _filterSimCanvas.getContext('2d');
+  const ctx = _filterSimCanvas.getContext('2d', { willReadFrequently: true }); // Shared 1x1 probe, read on every call.
   ctx.clearRect(0, 0, 1, 1);
   ctx.filter = filter;
   ctx.fillStyle = `rgb(${ref.r},${ref.g},${ref.b})`;
@@ -1054,6 +1056,15 @@ function installSpritePngInkCoverage(material, cutoff) {
   material.customProgramCacheKey = function spriteInkKey() {
     return 'hobunji-sprite-ink-' + coverage + '|' + (previousKey?.call(this) || '');
   };
+  // WebGPURenderer: the same rule after the node material's alpha test (js/node-material-ports.js).
+  window.HobunjiNodePorts?.extend(material, 'setupDiffuseColor', 'sprite-ink:' + coverage, function spriteInkNode(builder, base) {
+    const result = base();
+    if (!this.map || this.alphaMap) return result; // USE_MAP && !USE_ALPHAMAP
+    const { If, max, diffuseColor, materialOpacity } = window.THREE.TSL;
+    If(materialOpacity.greaterThanEqual(0.999).and(diffuseColor.a.greaterThanEqual(cutoff))
+      .and(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).lessThanEqual(0.025)), () => { diffuseColor.a.assign(1); });
+    return result;
+  });
   const baseClone = material.clone; // Three.js Material.copy drops shader callbacks.
   if (typeof baseClone === 'function') {
     material.clone = function spriteInkClone() {
@@ -1659,7 +1670,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     const blinkUrl = blinkUrlFor(layer?.url);
     if (blinkUrl) blinkOverlayUrlsByBase.set(layer.url, blinkUrl);
   }
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Usually this canvas's first context: portraits are scanned for bounds, masks and rig rows many times.
   // Scale the context when the canvas pixel dimensions differ from the logical render
   // size (e.g. 220×220 cinematic canvases vs the 200×200 logical coordinate space).
   // This keeps all drawing helpers working in the same PORTRAIT_CW×PORTRAIT_CH space

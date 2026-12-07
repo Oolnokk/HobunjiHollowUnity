@@ -21,13 +21,12 @@ const grid = [[
 ]]; // Minimal ground-wall-plateau strip used by getClimbTarget.
 let mountRideState = 'mounted'; // Swapped to none below to prove normal on-foot climbing still starts.
 let toast = null; // Captures mobile-visible rejection feedback.
-let startClimbLeapCalledWith = null;
-let startClimbLeapResult = true; // Flipped false below to exercise the dismount-required fallback when a leap can't actually start.
-let mountHeading = 0; // Used by the regression below to keep the mount facing east while the rider looks elsewhere.
+let vaultCalls = 0;
+const rideEntity = {};
 context.window.Mounts = {
   get rideState() { return mountRideState; },
-  get heading() { return mountHeading; },
-  startClimbLeap: (climbArg) => { startClimbLeapCalledWith = climbArg; return startClimbLeapResult; },
+  get rideEntity() { return rideEntity; },
+  jumpMount() { vaultCalls++; return true; },
 };
 context.window.ClimbSystem.init({
   _isZoneArea: () => true,
@@ -50,41 +49,32 @@ context.window.ClimbSystem.init({
   setLastMoveAngle() {},
 });
 
-player.angle = Math.PI / 2; // Rider looks south; the mounted body still faces the east-hand cliff.
-const climb = context.window.ClimbSystem.getClimbTarget();
-assert(climb, 'mounted cliff detection follows mount heading even when independent rider look points elsewhere');
-assert.equal(context.window.ClimbSystem.debug.lastWallFacingSource, 'mount', 'debug reports that the mount heading owned the wall scan');
-assert.equal(context.window.ClimbSystem.debug.lastWallFacingCardinal, 'east', 'the mounted wall scan resolves the carrier-facing cardinal');
-assert.equal(climb.type, 'wall', 'this is the cliff/wall climb type, not a tree branch');
-
-// A wall (cliff) climb while steadily mounted becomes a scripted mount leap
-// instead of requiring a dismount — see mount-system.js's startClimbLeap.
-assert.equal(context.window.ClimbSystem.startClimb(climb), true, 'mounted wall climbing delegates to a mount leap instead of being rejected');
-assert.deepEqual(startClimbLeapCalledWith, climb, 'the exact same climb target a dismounted climb would use is handed to the mount leap');
-assert.equal(toast, null, 'a successful mount leap never shows the dismount toast');
-assert.equal(player.climbing, false, 'the mounted leap never touches the dismounted player-climbing state — the mount owns its own crossing');
-
-// If a leap genuinely can't start (e.g. an edge case Mounts itself rejects),
-// the original dismount-required rejection still protects against getting
-// stuck instead of silently doing nothing.
-startClimbLeapResult = false;
-assert.equal(context.window.ClimbSystem.startClimb(climb), false, 'a mount leap that fails to start still falls back to requiring a dismount');
-assert.equal(player.climbing, false, 'a rejected mounted climb cannot leave stale scripted climb state behind');
-assert.equal(toast, 'Dismount before climbing.', 'mounted climbing explains the required action on mobile');
-assert.equal(context.window.ClimbSystem.debug.lastBlockRideState, 'mounted', 'debug state records the mount phase that blocked climbing');
-startClimbLeapResult = true;
-
-// Branch (tree) climbing is unaffected — a mount has no business up a tree,
-// so it always still requires dismounting first, leap or no leap.
-toast = null;
-const branchClimb = { type: 'branch', branch: { baseX: 0, baseY: 0, tipX: 0, tipY: 0 } };
-assert.equal(context.window.ClimbSystem.startClimb(branchClimb), false, 'mounted branch climbing is still always rejected');
-assert.equal(toast, 'Dismount before climbing.', 'mounted branch climbing still explains the required action on mobile');
-assert.equal(startClimbLeapCalledWith, climb, 'branch climbs never reach Mounts.startClimbLeap at all');
-
+player.angle = 0; // Face the actual cliff on foot to get a valid scripted target.
 mountRideState = 'none';
-assert.equal(context.window.ClimbSystem.startClimb(climb), true, 'the same cliff remains climbable after dismounting');
-assert.equal(player.climbing, true, 'ordinary on-foot climbing still installs its scripted crossing');
+const climb = context.window.ClimbSystem.getClimbTarget();
+assert.equal(climb?.type, 'wall', 'on-foot cliff target remains valid');
+assert.equal(context.window.ClimbSystem.debug.lastWallFacingSource, 'player');
+mountRideState = 'mounted';
+assert.equal(context.window.ClimbSystem.getClimbTarget(), null, 'mounts do not offer scripted climb prompts');
+assert.equal(context.window.ClimbSystem.startClimb(climb), false, 'direct scripted wall climb is rejected while mounted');
+assert.equal(player.climbing, false);
+assert.equal(toast, 'Dismount before climbing.');
+assert.equal(context.window.ClimbSystem.debug.lastBlockRideState, 'mounted');
+assert.equal(context.window.ClimbSystem.jumpAction(), true, 'mounted jump calls physical vault even when facing a cliff');
+assert.equal(vaultCalls, 1);
+rideEntity._mountHop = { manual: true };
+assert.equal(context.window.ClimbSystem.jumpAction(), true, 'airborne repeat press is consumed');
+assert.equal(vaultCalls, 1);
+delete rideEntity._mountHop;
+mountRideState = 'mountingUp';
+assert.equal(context.window.ClimbSystem.jumpAction(), false, 'mount transitions do not start a foot jump');
+assert.equal(context.window.ClimbSystem.getClimbTarget(), null);
+mountRideState = 'mounted';
+assert.equal(context.window.ClimbSystem.startClimb({ type: 'branch' }), false, 'branch climbs require dismounting');
+mountRideState = 'none';
+assert.equal(context.window.ClimbSystem.startClimb(climb), true, 'same cliff remains climbable after dismount');
+assert.equal(player.climbing, true);
+assert.doesNotMatch(mountSource, /startClimbLeap|climbLeap/, 'old scripted mount leap is removed');
 
 assert.match(mountSource,
   /function beginSummonMount\(\) \{[\s\S]{0,300}if \(deps\.player\.climbing\)[\s\S]{0,220}Finish climbing before calling your mount\./,

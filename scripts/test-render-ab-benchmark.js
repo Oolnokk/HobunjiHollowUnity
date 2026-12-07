@@ -31,7 +31,9 @@ let nativeRender = function (passName, draws, sceneName = 'world') {
     renderLists: { get: () => ({ opaque: items, transparent: passName === 'main' ? [{ object: { name: '', type: 'Mesh', parent: null } }] : [] }) },
   } };
   for (const hook of registered) {
+    ctx.renderer.info.render = { calls: 0, triangles: 0 }; // A real renderer's counters grow during render(); hooks measure the difference.
     const state = hook.before?.(ctx);
+    ctx.renderer.info.render = { calls: draws, triangles: draws * 100 };
     clock += 1;
     gpuPending += draws * 0.01;
     if (hook.scope === 'frame') continue;

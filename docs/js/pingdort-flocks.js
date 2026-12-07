@@ -90,7 +90,8 @@
     state.struck=true;debug.hits++;
     const amount=Math.max(2,Number(actor.def?.attackDamage)||6);
     const damage=window.Combat?.deps?.damageCreature;
-    if(typeof damage==='function')damage(target,amount,actor.x,actor.y,35,{attacker:actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
+    const diveId = 'flyingCompanionDive'; // Wild swoops use the same damage family as the trained dive.
+    if(typeof damage==='function')damage(target,amount,actor.x,actor.y,35,{attacker:actor,tag:'biological',animalAttackId:diveId,aerialSwoop:true,impactCollider:'body'});
     else window.WildlifeSpawn?.applyWildlifeSkirmishDamage?.(actor,target,amount); // Existing ecology fallback for stripped-down sessions.
   }
   function advance(actor,state,dt,target=null){
@@ -626,8 +627,10 @@
       if(state.phase==='dive'&&!state.struck&&state.target?.health>0&&(!state.target.areaId||state.target.areaId===state.area)&&bodySweep(state.target,
         {x:old.x,y:oldY+half.y,z:old.z},{x:now.x,y:newY+half.y,z:now.z},half)){
         state.struck=true;debug.companionDiveHits++;
+        const diveId = 'flyingCompanionDive'; // A failed boulder pickup lands a dive, with the dive's own mastery.
+        const tag = window.AnimalAttackMastery?.typeFor(actor.creatureKey, diveId) || (actor.creatureKey === 'pingdort' ? 'biological' : 'sharp'); // Shared handler also serves other flying species.
         combat?.damageCreature?.(state.target,actor.def?.attackDamage||6,actor.x,actor.y,40,
-          {tag:'sharp',attacker:actor,aerialSwoop:true,impactCollider:'body'});
+          {tag,attacker:actor,animalAttackId:diveId,aerialSwoop:true,impactCollider:'body'});
       }
       if(ended)companionFlight(actor,state,state.home,'land',7);
       return true;

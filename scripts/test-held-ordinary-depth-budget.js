@@ -62,7 +62,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     airborneDepthRebuilds: 0, backgroundDepthMeshesExcluded: 0,
     objectProto: { onBeforeRender: undefined }, internalReplay: false,
     lastBaseStencilBits: tint ? 8 : 0, replayScissorEnabled: staleStencil || emptyScissor, replayCullEnabled: false,
-    replayScissorRect: () => true, scissorRect: { z: emptyScissor ? 0 : 2, w: 1 }, scissorTargetWidth: 3, scissorTargetHeight: 1,
+    replayScissorRect: () => true, replayDepthCullEnabled: false, /* Depth cull: scripts/test-held-replay-depth-cull.js. */ scissorRect: { z: emptyScissor ? 0 : 2, w: 1 }, scissorTargetWidth: 3, scissorTargetHeight: 1,
     scissoredReplayCount: 0, applyElevationScissor: () => false,
     restoreRendererScissor() { scissorTest = false; },
     classifyReplayOwners: (_scene, meshes) => ({ ordinary: [...meshes], scopes: [], hasUnknownOwner: false, tintScopeByMesh: new Map() }), // Every held part is an ordinary-depth part: nothing is exempted from the floor.
@@ -80,6 +80,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     restoreMaterialStates(states) { for (const [material, state] of states) material.depthWrite = state.depthWrite; },
     prepareGroundDepthMaterials: () => new Map(),
     prepareSubmergedOverlayStencilMaterials: () => new Map(), prepareOverlayCoverTintMaterials: () => new Map(), prepareTintCoverDepthMaterials: () => new Map(),
+    slushSinglePassEnabled: false, // The separate production WebGL fixture exercises the opt-in GPU path.
     waterReplayCount: 0, WATER_REPLAY_MASK: 8, HELD_OVERLAY_MASK: 2, GROUND_REPLAY_MASK: 4, PORTRAIT_WATER_MASK: 16,
     waterOnlyBranchPruneEnabled: prune, waterOnlyPrunedFrames:0, waterOnlyPrunedBranches:0, waterOnlyPruneFallbacks:0,
     mixedWaterBranchPruneEnabled:mixedPrune,mixedWaterPrunedFrames:0,mixedWaterPrunedBranches:0,mixedWaterPruneFallbacks:0,mixedWaterVisited:0,
@@ -111,6 +112,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     },
   };
   for (const name of ['lastBaseElevationGroups', 'lastHeldFullscreenReason', 'fullscreenReplayCount', 'lastReplayScissorCoverage', 'nonGroundDepthReplayCount', 'selectiveOverlayCount', 'groundDepthRestoreCount']) scope[name] = 0;
+  scope.fullscreenReasonCounts = Object.create(null); scope.lastReplayDecision = 'none'; // Module-level replay-decision diagnostics.
   const layerStart = source.indexOf('  function suppressDraws(');
   const layerEnd = source.indexOf('  function getSurfaceOcclusionDepthOnly(', layerStart);
   scope.MASK_ALL = 0xffffffff;

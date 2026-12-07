@@ -46,7 +46,7 @@ const pantsMesh = { isMesh: true, userData: { hobunjiPantsGarment: true },
 const portraitMesh = { isMesh: true, userData: {}, material: baseMaterial('ghoul-portrait') }; // Control portrait already has planar normals.
 const group = { userData: {}, traverse: fn => [portraitMesh, pantsMesh].forEach(fn) }; // Production avatar traversal contains both the portrait and separate leg garment.
 class Lambert { constructor(props) { Object.assign(this, props); this.isMeshLambertMaterial = true; } } // Only the class/type transition matters in this material-boundary test.
-const lightingContext = { THREE: { MeshLambertMaterial: Lambert, Color: class {} } }; // Avoids requiring a WebGL context for lighting pipeline regression tests.
+const lightingContext = { THREE: { MeshLambertMaterial: Lambert, Color: class {} }, window: {} }; // window: no WebGPU node ports under test. // Avoids requiring a WebGL context for lighting pipeline regression tests.
 vm.runInNewContext(bandit.slice(lightingStart, lightingEnd) + ';this.makeMineLit=makeGhoulAvatarMineLit;', lightingContext);
 assert.equal(lightingContext.makeMineLit({ group }).group, group, 'Ghoul avatar remains the original instance');
 assert.equal(normalsComputed, 1, 'Ghoul pants gain vertex normals when changing to Lambert lighting');

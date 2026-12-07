@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm'); // Executes the actual renderer close-save script without Electron or browser globals.
 const { persistBeforeClose, CLOSE_SAVE_SCRIPT } = require('../desktop/close-save.cjs'); // Same final-save operation executed by Electron.
 const { createWindowCloseGuard, DEFAULT_SAVE_STALL_MS } = require('../desktop/window-close-guard.cjs'); // Native close watchdog does not depend on a responsive renderer.
-const { GAME_URL, isGameUrl, getGameAsset, localizeGameHtml } = require('../desktop/game-protocol.cjs');
+const { GAME_URL, gameLaunchUrl, isGameUrl, getGameAsset, localizeGameHtml } = require('../desktop/game-protocol.cjs');
 const { configureSaveFolderPermissions } = require('../desktop/save-folder-permissions.cjs'); // Exercised with simulated Electron session events.
 const { WEBGL_STATUS_SCRIPT, describeGraphicsStatus, showGraphicsStatus } = require('../desktop/gpu-diagnostics.cjs'); // On-demand desktop graphics status; never requires a user console.
 
@@ -15,6 +15,12 @@ const roots = { gameRoot: path.join(repo, 'docs'), vendorRoot: path.join(repo, '
 const mapped = url => getGameAsset(url, roots);
 
 assert.equal(GAME_URL, 'hobunji://game/index.html');
+assert.equal(gameLaunchUrl([]), GAME_URL);
+for (const mode of ['webgl', 'webgpu', 'webgpu-webgl']) {
+  assert.equal(gameLaunchUrl(['--renderer=' + mode]), GAME_URL + '?renderer=' + mode);
+  assert.equal(mapped(gameLaunchUrl(['--renderer=' + mode])).file, path.join(repo, 'docs', 'index.html'));
+}
+assert.equal(gameLaunchUrl(['--renderer=invalid']), GAME_URL);
 assert.equal(isGameUrl(GAME_URL), true);
 assert.equal(isGameUrl('https://example.com/index.html'), false);
 assert.equal(isGameUrl('hobunji://wrong/index.html'), false);
@@ -36,10 +42,39 @@ for (const value of [
 
 const index = fs.readFileSync(path.join(roots.gameRoot, 'index.html'), 'utf8');
 const localized = localizeGameHtml(index);
-assert.ok(localized.includes('src="/__desktop_vendor__/three.min.js"'));
-assert.ok(localized.includes('src="/__desktop_vendor__/TransformControls.js"'));
+// Execute the actual parser-time renderer selection, including blocked storage.
+const rendererBootstrap = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1])
+  .find(source => source.includes('window.__hobunjiRendererChoice =')); // Exact inline bootstrap.
+assert.ok(rendererBootstrap);
+function selectRenderer(search, saved, hasGpu = true, storageBlocked = false) {
+  const writes = []; // Script bundle selected by the bootstrap.
+  const page = { window: {}, URLSearchParams, location: { search },
+    navigator: hasGpu ? { gpu: {} } : {},
+    localStorage: { getItem() { if (storageBlocked) throw Error('blocked'); return saved; } },
+    document: { write: script => writes.push(script) } };
+  vm.runInNewContext(rendererBootstrap, page);
+  assert.equal(writes.length, page.window.__hobunjiRendererChoice === 'webgl' ? 0 : 1);
+  if (writes.length) assert.match(writes[0], /three\.webgpu\.global\.min\.js/);
+  return page.window.__hobunjiRendererChoice;
+}
+assert.equal(selectRenderer('', null), 'webgpu');
+assert.equal(selectRenderer('', null, false), 'webgl');
+assert.equal(selectRenderer('', 'webgl'), 'webgl');
+assert.equal(selectRenderer('?renderer=webgpu', 'webgl', true, true), 'webgpu');
+assert.equal(selectRenderer('?renderer=webgl', 'webgpu'), 'webgl');
+assert.equal(selectRenderer('?renderer=webgpu-webgl', null, false), 'webgpu-webgl');
+assert.equal(selectRenderer('?renderer=invalid', 'webgl'), 'webgl');
+assert.equal(selectRenderer('', 'invalid'), 'webgpu');
+assert.equal(selectRenderer('', null, true, true), 'webgpu');
+// The game page loads its own bundled three.js from docs/vendor; nothing to rewrite.
+assert.match(localized, /src="vendor\/three\/three\.global\.min\.js\?v=[A-Za-z0-9_-]+"/, 'Game page loads the bundled three.js');
 assert.ok(!localized.includes('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'));
 assert.ok(!localized.includes('https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js'));
+// Tool pages still reference r128 on the CDN and are served from the desktop vendor copies.
+const toolPage = localizeGameHtml('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>'
+  + '<script src="https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js"></script>');
+assert.ok(toolPage.includes('src="/__desktop_vendor__/three.min.js"'));
+assert.ok(toolPage.includes('src="/__desktop_vendor__/TransformControls.js"'));
 assert.ok(localized.includes('js/local-save-folder.js'), 'Retains existing save code');
 assert.ok(localized.includes('game.js'), 'Retains original game entry point');
 
@@ -130,14 +165,38 @@ async function checkGraphicsStatus() {
     isContextLost: () => false,
   }; // Already-created Three.js WebGL context exposed by the game canvas.
   let contextCalls = 0; // Confirms only the game's canvas is used; no expensive frame readbacks or additional renderers.
-  const webglCanvas = { width: 1200, height: 700, getContext: () => { contextCalls++; return fakeGl; } };
+  const webglCanvas = { width: 1200, height: 700, getContext: () => { throw Error('diagnostics must not acquire a canvas context'); } };
   const page = { document: { querySelector: selector => selector === '#threeContainer canvas' ? webglCanvas : null },
-    window: { devicePixelRatio: 1.25 } };
+    window: { devicePixelRatio: 1.25, __hobunjiGameRenderer: { domElement: webglCanvas,
+      getContext: () => { contextCalls++; return fakeGl; } } } };
   const diagnostics = vm.runInNewContext(WEBGL_STATUS_SCRIPT, page);
   assert.equal(diagnostics.state, 'ready', 'Renderer diagnostics read a live WebGL context');
   assert.equal(diagnostics.unmaskedRenderer, 'ANGLE (NVIDIA GeForce GTX)');
   assert.equal(diagnostics.width, 1200);
   assert.equal(contextCalls, 1, 'Already-created WebGL context is reused exactly once');
+  const gpuPage = { window: { __hobunjiRendererChoice: 'webgpu', devicePixelRatio: 1,
+    __hobunjiGameRenderer: { isWebGPURenderer: true, domElement: webglCanvas,
+      backend: { isWebGPUBackend: true, device: {} } },
+    HobunjiRenderer: { describeContext: () => ({ gpu: 'NVIDIA GTX 1060' }), deviceState: () => ({ status: 'ok' }) } },
+    document: page.document };
+  const gpuResult = vm.runInNewContext(WEBGL_STATUS_SCRIPT, gpuPage);
+  assert.equal(gpuResult.backend, 'webgpu');
+  assert.equal(gpuResult.renderer, 'NVIDIA GTX 1060');
+  assert.equal(contextCalls, 1, 'WebGPU diagnostics never request a WebGL context');
+  const gpuReport = describeGraphicsStatus({ webgl: gpuResult, features: { webgpu: 'enabled', webgl: 'unavailable_software' } });
+  assert.match(gpuReport, /Actual backend: webgpu/);
+  assert.match(gpuReport, /WebGPU is active/);
+  assert.doesNotMatch(gpuReport, /Software rendering is indicated/);
+  gpuPage.window.__hobunjiGameRenderer.backend = { gl: fakeGl };
+  const fallback = vm.runInNewContext(WEBGL_STATUS_SCRIPT, gpuPage);
+  assert.equal(fallback.backend, 'webgpu-webgl2');
+  assert.equal(fallback.unmaskedRenderer, 'ANGLE (NVIDIA GeForce GTX)');
+  assert.match(describeGraphicsStatus({ webgl: fallback, features: { webgl: 'enabled', webgl2: 'unavailable_software' } }), /Software rendering is indicated/);
+  assert.equal(vm.runInNewContext(WEBGL_STATUS_SCRIPT, { document: page.document, window: { __hobunjiRendererChoice: 'webgpu' } }).state, 'not-ready',
+    'Diagnostics never acquire a canvas context before the live renderer exists');
+  gpuPage.window.__hobunjiGameRenderer.backend = { isWebGPUBackend: true };
+  assert.equal(vm.runInNewContext(WEBGL_STATUS_SCRIPT, gpuPage).state, 'not-ready');
+  assert.equal(contextCalls, 1, 'Fallback and initializing diagnostics reuse existing backend state');
   assert.equal(vm.runInNewContext(WEBGL_STATUS_SCRIPT, { document: { querySelector: () => null }, window: {} }).state,
     'not-ready', 'A game still loading has an honest diagnostic status');
 

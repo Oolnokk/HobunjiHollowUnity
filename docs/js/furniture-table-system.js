@@ -6,12 +6,13 @@
   const areas = new Map(); // Area -> placed furniture, indexed once at placement/rebuild time.
   const services = new Map(); // Provider id -> content-owned meal/shop/display actions.
   const collisionAreas = new Map(); // Per-area reusable spatial buckets for the many NPC pathfinding probes in a frame.
-  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
+  const playerIndexes = new Map(); // Persistent player broad phase; invalidated only by placement/geometry changes.
+  const collisionStats = { queries:0, builds:0, candidates:0, classifications:0, playerQueries:0, playerCandidates:0, playerNear:0, playerPreparations:0, playerPartTests:0, playerSupportQueries:0, playerIndexBuilds:0, playerIndexEntries:0 }; // Mobile Pixel Probe counters; read only when diagnostics are requested.
   const COLLISION_CELL = 4; // Tile width of broad-phase buckets; exact oriented tests still decide collisions.
   let deps = null; // Existing game seating and actor adapters, injected by game.js.
   const point = { x: 0, y: 0, z: 0 }; // Non-Three fallback used by data-only editor/tests.
   function areaId(area) { return area === 'map_hobunji_town' || area === 'hobunji_main_town' ? 'town' : area; }
-  function init(value) { deps = value; collisionAreas.clear(); surfaceProbe.valid=false; }
+  function init(value) { deps = value; collisionAreas.clear(); playerIndexes.clear(); surfaceProbe.valid=false; }
   function clearArea(area) {
     const scope=areaId(area); // Used by all per-area registries during a complete scene teardown.
     const placementEntries=areas.get(scope); // Invalidated below so late furniture loads cannot resurrect ropes from the old scene.
@@ -22,7 +23,7 @@
       window.RopeFurniture?.unregister?.(scope,entry.id); // Unregister burden hooks and rope art when their furniture disappears.
     }
     placementEntries?.clear(); // Reject unresolved AuthoredFurniture.load callbacks that captured this Map.
-    areas.delete(scope); collisionAreas.delete(scope); focusStamp=null;
+    areas.delete(scope); collisionAreas.delete(scope); playerIndexes.delete(scope); focusStamp=null;
   }
   function registerPlacement(area, record, root, def = {}) {
     area = areaId(area);
@@ -33,12 +34,15 @@
       window.HobunjiWalkableElevation?.unregister?.(`placed-furniture:${area}:${key}`); // Replacing a placement must remove its old support immediately.
       window.FurniturePuzzleRuntime?.unregisterNode?.(area, key, entry.root);
       window.RopeFurniture?.unregister?.(area, key);
-      entries.delete(key); // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
+      entries.delete(key);
+      // Overlapping rugs own distinct ids; a coincident tile cannot evict another rug or table entry.
     }
     const entry = { id, area, record, root, def }; // Holds live roots so moving/rotating a table carries its surface contents and targeting together.
     entries.set(id, entry);
     window.TableChairPlacement?.refreshArea?.(area, entries.values(), id); // Only the changed table or chair needs a transform refresh.
     collisionAreas.delete(area); // Same-frame placement/replacement must invalidate the broad phase too.
+    playerIndexes.delete(area); // Includes attached chairs moved by refreshArea.
+    refreshPlayerEnvelope(entry); // Placement-time broad bounds only; no player shape tests here.
     focusStamp = null; // Placement changes invalidate any cached interaction target.
     window.NpcFurnitureWardrobes?.primeArea?.(area); // Authored map storage receives its real furniture-to-NPC binding asynchronously.
     surfaceProbe.valid=false; // New/replaced furniture must be visible to camera proximity immediately.
@@ -57,6 +61,7 @@
       }
       const bounds = new window.THREE.Box3().setFromObject(root); // One asset-readiness measurement, never scene traversal during interaction queries.
       if (!bounds.isEmpty()) entry.height=(bounds.max.y-bounds.min.y)/Math.max(.001,Math.abs(root.scale?.y||1));
+      refreshPlayerEnvelope(entry); // Async authored replacement/scale must update the player's conservative envelope.
       if(record.walkableElevation)window.HobunjiWalkableElevation?.registerObject?.(root,{id:`placed-furniture:${area}:${id}`,kind:'placed-furniture',area,sourceId:id,sourceKey:record.key}); // Reuses the inn-stage/porch support registry for both player and NPC elevation.
     });
     if (Array.isArray(record.surfaceItems) && root?.userData) {
@@ -78,6 +83,7 @@
       window.FurniturePuzzleRuntime?.unregisterNode?.(areaId(area), id, entry.root);
       window.RopeFurniture?.unregister?.(areaId(area), id);
       list.delete(id);
+      playerIndexes.delete(areaId(area));
       collisionAreas.delete(areaId(area)); focusStamp = null; surfaceProbe.valid = false;
       return true;
     }
@@ -382,7 +388,7 @@
       const wardrobe = window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record);
       const puzzle = entry.root?.userData?.furniturePuzzle;
       const isBurdenPlate = puzzle?.role === 'activator' && ['burdenPlate','keyStatue'].includes(puzzle.behavior);
-      if ((!entry.def.sit && !wardrobe && !isBurdenPlate) || !entry.root?.parent) continue;
+      if (entry.def.ruinSeatOnly || (!entry.def.sit && !wardrobe && !isBurdenPlate) || !entry.root?.parent) continue; // Floor-aware ruin controls own these prompts.
       const x = entry.record.col, z = entry.record.row; // Preserve actual rotation, scale and offsets for exterior benches and storage furniture.
       entry.root.updateWorldMatrix?.(true, false);
       const matrix = entry.root.matrixWorld?.elements;
@@ -530,6 +536,169 @@
     }
     return false;
   }
+  function refreshPlayerEnvelope(entry) {
+    const api=window.PlayerFurnitureCollision; // Optional in isolated NPC/editor fixtures.
+    entry.playerEnvelopeSource=api?.source(entry.root);
+    entry.playerEnvelope=api?.localEnvelope(entry.root)||null;
+    entry.playerShapeStamp=null;
+    entry.playerShapeCache=null;
+    entry.playerShapes=null;
+    playerIndexes.delete(entry.area); // Rebuild lazily after a real geometry or placement change.
+  }
+  function playerBounds(entry) {
+    const frame=placementFrame(entry,null), c=Math.abs(frame.cos), s=Math.abs(frame.sin);
+    let ex=frame.w*c+frame.d*s, ez=frame.w*s+frame.d*c;
+    const envelope=entry.playerEnvelope;
+    if(envelope){
+      const matrix=entry.root.matrixWorld?.elements;
+      if(matrix){
+        ex=Math.max(ex,Math.abs(matrix[0])*envelope.x+Math.abs(matrix[4])*envelope.y+Math.abs(matrix[8])*envelope.z);
+        ez=Math.max(ez,Math.abs(matrix[2])*envelope.x+Math.abs(matrix[6])*envelope.y+Math.abs(matrix[10])*envelope.z);
+      }else{
+        const x=envelope.x*Math.abs(entry.root.scale?.x||1),z=envelope.z*Math.abs(entry.root.scale?.z||1);
+        ex=Math.max(ex,c*x+s*z);ez=Math.max(ez,s*x+c*z);
+      }
+    }
+    return {minX:frame.x-ex,maxX:frame.x+ex,minZ:frame.z-ez,maxZ:frame.z+ez};
+  }
+  function playerIndex(area) {
+    let index=playerIndexes.get(area);
+    if(index)return index;
+    index={columns:new Map()};
+    playerIndexes.set(area,index);
+    collisionStats.playerIndexBuilds++;
+    // Each placement indexes its own envelope; no area-wide maximum expansion.
+    for(const entry of entries(area).values()){
+      if(!entry.root?.parent)continue;
+      const b=entry.playerBounds=playerBounds(entry);
+      if(!Number.isFinite(b.minX+b.maxX+b.minZ+b.maxZ))continue;
+      collisionStats.playerIndexEntries++;
+      for(let c=Math.floor(b.minX/COLLISION_CELL);c<=Math.floor(b.maxX/COLLISION_CELL);c++){
+        let column=index.columns.get(c);
+        if(!column)index.columns.set(c,column=new Map());
+        for(let r=Math.floor(b.minZ/COLLISION_CELL);r<=Math.floor(b.maxZ/COLLISION_CELL);r++){
+          let bucket=column.get(r);
+          if(!bucket)column.set(r,bucket=[]);
+          bucket.push(entry);
+        }
+      }
+    }
+    return index;
+  }
+  function nearPlayerBounds(b,x,z,half){
+    return !!b&&x+half>=b.minX&&x-half<=b.maxX&&z+half>=b.minZ&&z-half<=b.maxZ;
+  }
+  function preciseParts(entry,stamp) {
+    const api=window.PlayerFurnitureCollision;
+    if(!api||!entry.playerEnvelope)return null;
+    const source=api.source(entry.root); // Async model swaps must never reuse old part geometry.
+    if(source!==entry.playerEnvelopeSource)return null; // A replacement needs a refreshed placement envelope first.
+    if(stamp!=null&&entry.playerShapeStamp===stamp&&entry.playerSource===source)return entry.playerShapes;
+    entry.playerShapeStamp=stamp;
+    if(entry.playerSource!==source){entry.playerShapeCache=null;entry.playerSource=source;}
+    entry.playerShapeCache ||= new WeakMap();
+    collisionStats.playerPreparations++;
+    return entry.playerShapes=api.prepare(entry.root,entry.playerShapeCache);
+  }
+  function hasPrecisePlacement(area,id) {
+    const entry=entries(area).get(String(id)); // Interior generated tile may be bypassed only when its exact live owner is present.
+    return !!(entry?.root?.parent&&solid(entry)&&entry.playerEnvelope&&window.PlayerFurnitureCollision?.source(entry.root)===entry.playerEnvelopeSource
+      && !(entry.playerShapeStamp!=null&&entry.playerShapeStamp===deps?.frameId?.()&&!entry.playerShapes));
+  }
+  function hasPreciseRoot(root,x,z,half=0) {
+    const relation=root?.userData?.furnitureRelationship;
+    const entry=relation&&entries(relation.area).get(String(relation.id));
+    if(!entry||entry.root!==root||!hasPrecisePlacement(relation.area,entry.id))return false;
+    const b=playerIndexes.has(entry.area)?entry.playerBounds:playerBounds(entry);
+    if(Number.isFinite(x)&&Number.isFinite(z)&&!nearPlayerBounds(b,x,z,half))return true; // No distant shape preparation.
+    return !!preciseParts(entry,deps?.frameId?.());
+  }
+  function playerCanUseTile(area,tile) {
+    return tile?.npcFurnitureCollider===true&&!!tile.playerFurnitureTileOwners?.length
+      &&tile.playerFurnitureTileOwners.every(id=>id!=null&&hasPrecisePlacement(area,id));
+  }
+  function ownsPlacement(area,root) {
+    const id=root?.userData?.furnitureRelationship?.id; // Avoid rescanning old decorative object arrays for registered pieces.
+    return id!=null&&entries(area).get(String(id))?.root===root;
+  }
+  function refreshPlayerGeometry(root) {
+    const relation=root?.userData?.furnitureRelationship;
+    const entry=relation&&entries(relation.area).get(String(relation.id));
+    if(entry&&entry.root===root){
+      refreshPlayerEnvelope(entry);
+      collisionAreas.delete(entry.area); // Explicit transform changes refresh both broad phases.
+    }
+  }
+  function coarseOverlap(f,x,z,half) {
+    const dx=x-f.x,dz=z-f.z,c=Math.abs(f.cos),s=Math.abs(f.sin),margin=half*(c+s);
+    return Math.abs(dx*f.cos-dz*f.sin)<f.w+margin&&Math.abs(dx*f.sin+dz*f.cos)<f.d+margin
+      &&Math.abs(dx)<f.w*c+f.d*s+half&&Math.abs(dz)<f.w*s+f.d*c+half;
+  }
+  function entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax) {
+    if(!entry.root?.parent||!solid(entry))return null;
+    collisionStats.playerCandidates++;
+    const bounds=stamp==null?playerBounds(entry):entry.playerBounds;
+    if(!nearPlayerBounds(bounds,x,z,half))return null;
+    const frame=placementFrame(entry,stamp);
+    collisionStats.playerNear++;
+    const shapes=preciseParts(entry,stamp);
+    if(supportMax!==undefined){
+      if(!shapes)return null; // Unrefined pieces retain their semantic jump support provider.
+      collisionStats.playerPartTests+=shapes.length;
+      const y=window.PlayerFurnitureCollision.supportAt(shapes,x,z,supportMax);
+      return y==null?null:{y,kind:'furniture',id:entry.id};
+    }
+    if(!shapes){
+      if(Number.isFinite(legacyY)&&(legacyY<frame.y||legacyY>frame.y+(entry.height||1)*Math.abs(entry.root.scale?.y||1)))return false;
+      return coarseOverlap(frame,x,z,half); // Unsupported geometry retains its old collision envelope.
+    }
+    collisionStats.playerPartTests+=shapes.length;
+    return window.PlayerFurnitureCollision.blocks(shapes,x,z,half,Number.isFinite(feetY)?feetY:frame.y);
+  }
+  function playerQuery(area,x,z,half,feetY,legacyY,supportMax) {
+    const support=supportMax!==undefined; // Shared nearby candidate traversal, no second spatial registry.
+    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(half)||half<0)return support?null:false;
+    collisionStats.playerQueries++;
+    if(support)collisionStats.playerSupportQueries++;
+    area=areaId(area);
+    if(!areas.has(area))return support?null:false;
+    const stamp=deps?.frameId?.();
+    let best=null;
+    if(stamp==null){
+      for(const entry of entries(area).values()){
+        if(!entry.root?.parent||!solid(entry))continue;
+        const hit=entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax);
+        if(!hit)continue;
+        if(!support)return true;
+        if(!best||hit.y>best.y)best=hit;
+      }
+      return support?best:false;
+    }
+    const index=playerIndex(area),reach=half,visit=collisionStats.playerQueries;
+    for(let c=Math.floor((x-reach)/COLLISION_CELL);c<=Math.floor((x+reach)/COLLISION_CELL);c++){
+      const column=index.columns.get(c);
+      if(!column)continue;
+      for(let r=Math.floor((z-reach)/COLLISION_CELL);r<=Math.floor((z+reach)/COLLISION_CELL);r++){
+        const bucket=column.get(r);
+        if(!bucket)continue;
+        for(const entry of bucket){
+          if(entry.playerVisit===visit)continue;
+          entry.playerVisit=visit;
+          const hit=entryPlayerQuery(entry,x,z,half,feetY,legacyY,stamp,supportMax);
+          if(!hit)continue;
+          if(!support)return true;
+          if(!best||hit.y>best.y)best=hit;
+        }
+      }
+    }
+    return support?best:false;
+  }
+  function blocksPlayerBox(area,x,z,half=0,feetY=null,legacyY=null) {
+    return playerQuery(area,x,z,half,feetY,legacyY,undefined);
+  }
+  function playerSupportAt(area,x,z,maxY=Infinity) {
+    return playerQuery(area,x,z,0,null,null,maxY);
+  }
   function grassFootprintKeys(area) {
     const keys = new Set(); // Computed only on placement/rebuild; grass filtering restores from its existing immutable source matrices.
     for (const entry of entries(area).values()) {
@@ -561,7 +730,7 @@
     focusStamp=stamp;focusArea=area;focusRay=ray;focusPlayerX=player.x;focusPlayerZ=player.z;
     focusCandidates.length=0;socialCandidates.length=0;
     for(const entry of entries(area).values()) {
-      if(!entry.root?.parent)continue;
+      if(!entry.root?.parent||entry.def.ruinSeatOnly)continue; // Avoid a second generic chair prompt for generated ruin seats.
       const f=placementFrame(entry);
       const puzzle = entry.root.userData?.furniturePuzzle;
       const isBurdenPlate = puzzle?.role === 'activator' && ['burdenPlate','keyStatue'].includes(puzzle.behavior);
@@ -738,5 +907,5 @@
       surfaceCamera:{...surfaceView,probe:{...surfaceProbe,refreshMs:SURFACE_PROBE_REFRESH_MS}}, collision:{...collisionStats},
       socialReach:deps?.npcReach?.()||6, socialIgnoresColliders:true, area: areaId(area), focused:focused?.kind || null, focusedNpc:focused?.walker?.rec?.id || null, focusedNpcDistance:focused?.walker ? npcDistance(focused.walker) : null, seatReservations:seatClaims.size, wardrobeLocks:{...wardrobeLockDebug}, placements: [...entries(area).values()].map(entry => ({ id: entry.id, tableId: entry.record.tableId || null, serviceId: entry.record.serviceId || null, wardrobeFor: window.NpcFurnitureWardrobes?.ownerForPlacement?.(area, entry.record)?.npcId || null })) };
   }
-  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
+  window.FurnitureTableSystem = { footstepSurfaceAt, nearbySurface, init, clearArea, registerPlacement, unregisterPlacement, assignTable, tableForSeat, members, findSeat, requiresLiveSeat, seatTransform, lieTransform, releaseLieSlot, registerService, aimedService, objectAt, refreshServices, invalidateFocus, snapshot, seatKey, isPlayerSeatTaken, isSeatTaken, setSeatTarget, blocksBox, blocksPlayerBox, playerSupportAt, hasPrecisePlacement, hasPreciseRoot, playerCanUseTile, ownsPlacement, refreshPlayerGeometry, grassFootprintKeys, focusedTarget, npcDistance, companionSeat };
 })();

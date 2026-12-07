@@ -414,7 +414,7 @@
       return window.PerpRotation.perpClamp(state, 0, perps, radius * DEG).effectiveTarget;
     }
 
-    function update(camera, pose, seconds, carrying = false, blinkShut = false, footY = 0) {
+    function update(camera, pose, seconds, carrying = false, blinkShut = false, footY = 0, rigidImpact = false) {
       const grounded = pose === 'perched' || pose === 'hatchling'; // Hatchlings display perched pixels without the adult's bent pose.
       wings.visible = !grounded;
       flying.visible = !grounded && !carrying;
@@ -439,9 +439,10 @@
         || !compositor.canWriteSolvedTransform(pitch, 'position'))) return;
       camera.getWorldPosition(view);
       root.worldToLocal(view);
-      if (Math.hypot(view.x, view.z) > 1e-6) cameraYaw = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
+      if (rigidImpact) cameraYaw = 0; // Authored impact owns orientation; never counter-rotate its body with camera deadzone correction.
+      else if (Math.hypot(view.x, view.z) > 1e-6) cameraYaw = correct(yawState, Math.atan2(view.x, view.z), rig.yawDeadzone);
       const depth = view.x * Math.sin(cameraYaw) + view.z * Math.cos(cameraYaw); // Camera Z after applying canonical yaw.
-      const pitchAngle = pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
+      const pitchAngle = rigidImpact || pose === 'perched' ? 0 : correct(pitchState, Math.atan2(-view.y, depth), rig.pitchDeadzone); // Hatchlings retain their camera tilt.
       if (compositor) {
         compositor.setSolvedEuler(yaw, 0, cameraYaw, 0);
         compositor.setSolvedEuler(pitch, pitchAngle, 0, 0);

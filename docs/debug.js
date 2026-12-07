@@ -5,7 +5,7 @@
   // Seasonal vegetation must patch THREE's texture/material constructors before
   // terrain and foliage assets start loading. Keep it parser-synchronous.
   (function loadSeasonalVegetationTintEarly() {
-    const src = 'js/seasonal-vegetation-tint.js?v=20261201coldmuckGround2';
+    const src = 'js/seasonal-vegetation-tint.js?v=20261205h29958cd';
     if (window.SeasonalVegetationTint || document.querySelector('script[data-seasonal-vegetation-tint]')) return;
     if (document.readyState === 'loading') {
       document.write(`<script src="${src}" data-seasonal-vegetation-tint="1"><\/script>`);
@@ -17,27 +17,12 @@
     document.head.appendChild(script);
   })();
 
-  // Cloud Forest boundary options must arm their WildernessMapGenerator guard
-  // before wilderness-map-generator.js and border-terrain.js execute. Because
-  // debug.js is parser-loaded near the top of index.html, document.write keeps
-  // this small compatibility hook synchronous without changing the large HTML
-  // boot manifest. Outside initial parsing, fall back to a normal script tag.
-  (function loadCloudForestSceneryOptionsEarly() {
-    const src = 'js/cloud-forest-scenery-options.js?v=20261119h61cea9e';
-    if (window.CloudForestSceneryOptions || document.querySelector('script[data-cloud-forest-scenery-options]')) return;
-    if (document.readyState === 'loading') {
-      document.write(`<script src="${src}" data-cloud-forest-scenery-options="1"><\/script>`);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = src;
-    script.dataset.cloudForestSceneryOptions = '1';
-    document.head.appendChild(script);
-  })();
+  // The Cloud Forest boundary options (tree wall vs original cliffs) now live in
+  // js/cloud-forest-runtime.js, loaded from js/temporary-locales.js.
 
   // The Cloud Forest tree batcher must load before cloud-forest-fog.js so it
   // can wrap that module's init() and capture the existing player/scene deps.
-  // Keep this parser-synchronous for the same reason as the scenery guard above.
+  // Keep this parser-synchronous (document.write while the page is still parsing).
   (function loadCloudForestTreeBatcherEarly() {
     const src = 'js/cloud-forest-tree-batcher.js?v=20261119shortCorridor1';
     if (window.CloudForestTreeBatcher || document.querySelector('script[data-cloud-forest-tree-batcher]')) return;
@@ -418,7 +403,7 @@
       return;
     }
     const script = document.createElement('script');
-    script.src = 'js/performance-debug.js?v=20261203step2Profiler1';
+    script.src = 'js/performance-debug.js?v=20261206h5935974';
     script.async = true;
     script.dataset.hobunjiPerformanceDebug = '1';
     script.onload = _installCloudForestDevModeGate;

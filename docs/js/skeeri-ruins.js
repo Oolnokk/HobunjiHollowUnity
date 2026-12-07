@@ -90,25 +90,35 @@
         && Math.abs((a-b+540)%360-180)<=30; // A slight 15–30° fur drift, not a 60° leap to an unrelated hue.
     }).map(item=>item.hue);
   }
-  // Non-planebent (natural) Skeeri: earthy cave coats from the ordinary dye catalog and
-  // plain dark eyes. No tradition hue band and no eye glow: they are not touched by a plane.
+  // Natural Skeeri use the same weighted mammalian coat colors as ordinary
+  // livestock, independently of the planar dye families. Eyes stay undyed.
   const NATURAL = 'natural';
-  const NATURAL_BODY_HUES = Object.freeze(['yellow_green','green','yellow','yellow_orange','orange']);
-  const NATURAL_BODY = Object.freeze(['#6f7350','#5d6a4c','#7a6a4a','#6b5a44','#585e4a']); // Fallback mossy/earth swatches.
-  const NATURAL_PATTERN = Object.freeze(['#3f3a2e','#4a4636','#3a4232','#51402f']);
-  const NATURAL_EYES = Object.freeze(['#1c1a17','#2e2419','#3b2e16','#14161a']);
+  const NATURAL_FALLBACK = Object.freeze([ // Used only before config is available (e.g. standalone previews).
+    {id:'soot-brown',hex:'#5b4c43',weight:4},
+    {id:'charcoal',hex:'#55585c',weight:4},
+    {id:'cream',hex:'#c7aa77',weight:4},
+    {id:'fawn',hex:'#a47650',weight:4},
+    {id:'sable',hex:'#714c37',weight:4},
+  ]);
   const isNatural = palette => palette?.theme === NATURAL;
   function naturalPalette(identity) {
-    const catalog=window.SCRATCHBONES_CONFIG?.game?.dyes?.catalog || window.ScratchbonesAccount?.getDyeCatalog?.() || [];
-    const available=new Map(catalog.filter(entry=>/^#[0-9a-f]{6}$/i.test(entry?.hex||'')).map(entry=>[entry.id,entry.hex]));
-    const pick=ids=>ids.filter(id=>available.has(id)).map(id=>({id,hex:available.get(id)}));
-    const bodies=pick([...BODY_VARIANTS.flatMap(v=>NATURAL_BODY_HUES.map(h=>'dye:CLOTH:'+v+'_'+h)),'dye:CLOTH:brown','dye:CLOTH:olive']);
-    const patterns=pick([...NATURAL_BODY_HUES.map(h=>'dye:CLOTH:dark_muted_'+h),'dye:CLOTH:brown','dye:CLOTH:charcoal']);
-    const eyes=pick(['dye:CLOTH:black','dye:CLOTH:charcoal','dye:CLOTH:brown']);
-    const slot=hash(String(identity)),p=hash(String(identity)+':fur-pattern'),e=hash(String(identity)+':eye');
-    const body=bodies.length?bodies[slot%bodies.length]:null,pattern=patterns.length?patterns[p%patterns.length]:null,eye=eyes.length?eyes[e%eyes.length]:null;
-    return {theme:NATURAL,body:body?.hex||NATURAL_BODY[slot%NATURAL_BODY.length],pattern:pattern?.hex||NATURAL_PATTERN[p%NATURAL_PATTERN.length],
-      eyes:eye?.hex||NATURAL_EYES[e%NATURAL_EYES.length],bodyDyeId:body?.id||null,patternDyeId:pattern?.id||null,eyeDyeId:eye?.id||null};
+    const configured = window.SCRATCHBONES_CONFIG?.game?.creatureGenetics?.palettes?.default;
+    const valid = Array.isArray(configured) ? configured.filter(entry=>/^#[0-9a-f]{6}$/i.test(entry?.hex||'')) : [];
+    const coats = valid.length ? valid : NATURAL_FALLBACK; // Read the canonical weighted palette once per seeded genotype, not per frame.
+    const pick = (pool, seed) => {
+      const total = pool.reduce((sum,entry)=>sum+(entry.weight||1),0);
+      let bits = hash(seed); // Avalanche the FNV seed so sequential mine IDs do not cluster in adjacent color buckets.
+      bits = Math.imul(bits ^ (bits >>> 16), 0x85ebca6b);
+      bits = Math.imul(bits ^ (bits >>> 13), 0xc2b2ae35);
+      let roll = (((bits ^ (bits >>> 16)) >>> 0)/4294967296)*total;
+      for (const entry of pool) { roll -= entry.weight||1; if (roll<0) return entry; }
+      return pool[pool.length-1];
+    };
+    const body = pick(coats,String(identity));
+    const alternatives = coats.filter(entry=>entry.hex!==body.hex); // Prefer visibly distinct inherited A/B pigments when available.
+    const pattern = pick(alternatives.length?alternatives:coats,String(identity)+':fur-pattern');
+    return {theme:NATURAL,body:body.hex,pattern:pattern.hex,eyes:'#333333',
+      bodyDyeId:null,patternDyeId:null,eyeDyeId:null};
   }
   function paletteFor(theme,identity) {
     if(theme===NATURAL)return naturalPalette(identity);

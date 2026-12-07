@@ -154,6 +154,7 @@
   installRenderHook();
 
   window.HobunjiHeftrootBillboardBridge = {
+    forEachPlane(fn) { for (const plane of planes) fn(plane); }, // Live planes, for js/crop-billboard-batches.js.
     getDebug: () => ({
       source: BILLBOARD_PATH,
       scale: BILLBOARD_SCALE,

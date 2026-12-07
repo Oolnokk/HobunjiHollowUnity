@@ -53,7 +53,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 #qhelpPopover .qhelp-close{position:absolute;top:5px;right:9px;cursor:pointer;color:var(--muted);font-weight:800;font-size:13px}
 #qhelpPopover .qhelp-close:hover{color:var(--text)}
 </style>
-<script src="../../js/panel-ui.js?v=20261204rootTotemHill4"></script>
+<script src="../../js/panel-ui.js?v=20261207appearanceFitPanel1"></script>
 <script src="../../js/map-live-preview.js?v=20260910a"></script>
 <script src="../../js/table-chair-placement.js?v=20261102chairreview3"></script>
 </head>
@@ -402,7 +402,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <!-- OrbitControls and TransformControls for r128 -->
 <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/controls/TransformControls.js"></script>
-<script src="../../js/instanced-mesh-bounds.js?v=20261125mergeAudit1"></script>
+<script src="../../js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
 <script src="../../js/WallBuilder.js"></script>
 <script src="../../js/foliage-generator.js?v=20261125treeRuntime2"></script>
 <script src="../../config/natural-surface-materials.js?v=20261027h1fb8ced"></script>
@@ -412,25 +412,25 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
 <script src="../../js/stacked-log-walls.js"></script>
 <script src="../../js/terrain-preview.js"></script>
 <script src="../../js/interior-scene-builder.js?v=20261027hfloorlesswalls1"></script>
-<script src="../../js/color-fill.js?v=20261117h93b0e83"></script>
+<script src="../../js/color-fill.js?v=20261206h8727c70"></script>
 <script src="../../js/interior-ceilings.js?v=20261015h5328b1c"></script>
 <script src="../../config/scratchbones-config.js"></script>
 <script src="../../js/beard-hood-cutout.js?v=20261125pristineCloth1"></script>
-<script src="../../js/portrait-utils.js?v=20261126inkParity1"></script>
+<script src="../../js/portrait-utils.js?v=20261207appearanceFitAudit1"></script>
 <script src="../../js/motif-store.js?v=20261026templepatterns1"></script>
 <script src="../../js/pattern-library.js?v=20261026hPlayerDefaults5"></script>
 <script src="../../js/repo-pattern-library.js?v=20261111h873ccf1"></script>
 <script src="../../js/pattern-authoring.js?v=20261124patternNestAudit5"></script>
-<script src="../../js/clothing-weaving-system.js?v=20261203hachutukaraAudit1"></script>
-<script src="../../js/furniture-pattern-surfaces.js?v=20261128hd05951c"></script>
-<script src="../../js/procedural-furniture.js?v=20261129bedrollPlacement2"></script>
+<script src="../../js/clothing-weaving-system.js?v=20261206h7491bed"></script>
+<script src="../../js/furniture-pattern-surfaces.js?v=20261206h002a15d"></script>
+<script src="../../js/procedural-furniture.js?v=20261206he5da70a"></script>
 <!-- Use the game\'s authored furniture meshes and live fallback upgrade for rug/pattern parity. -->
 <script>window.__hobunjiFurnitureConfigBase = "../../config/furniture-authored/";</script>
 <script src="../../js/furniture-tile-span.js?v=20261114vertical1"></script>
-<script src="../../js/authored-furniture-runtime.js?v=20261130wallTorchGrip2"></script>
+<script src="../../js/authored-furniture-runtime.js?v=20261206hc23a22b"></script>
 <script src="../../js/runtime-frame-scheduler.js?v=20261125gating1"></script>
 <script src="../../js/live-root-growth.js?v=20261130wovenNests2"></script>
-<script src="../../js/furniture-vessel-runtime.js?v=20261130wovenNests2"></script>
+<script src="../../js/furniture-vessel-runtime.js?v=20261206preciseAudit4"></script>
 <script src="../../js/interior-furniture-grid.js?v=20261129bedrollPlacement2"></script>
 <script src="../../js/interior-door-tiles.js?v=20261204h8cf1680"></script>
 <!-- These sidecars require Three.js and the editor's furniture builders above.
@@ -438,7 +438,7 @@ textarea{resize:vertical;min-height:96px;font-family:ui-monospace,SFMono-Regular
      nested tool pages the same wall/window runtime as the game. -->
 <script src="../../js/wall-ornament-placement.js?v=20261119torchPerch1"></script>
 <script src="../../js/daylight-window-runtime.js?v=20261027hglassB1"></script>
-<script src="../../js/building-interior-wall-ornament-editor.js?v=20261130wovenNests2"></script>
+<script src="../../js/building-interior-wall-ornament-editor.js?v=20261206h8a22fc4"></script>
 
 <script>
 (function () {
@@ -533,6 +533,7 @@ var CATALOG = [
   { key:'statueFurniture',        label:'Weathered Statue',  modelFile:'statue_weathered.glb',          fw:1, fd:1, col:0x54585e },
   { key:'counterFurniture',       label:'Shop Counter',      modelFile:'counter_shop.glb',              fw:3, fd:1, col:0x7a5c3a },
   { key:'alchemyTableFurniture',  label:'Alchemy Table',     modelFile:null,                            fw:1, fd:1, col:0x6b4a8a },
+  { key:'duelScheduleBoardFurniture', label:'Duel Schedule Board', modelFile:null, fw:1, fd:1, col:0x8a6a3a }, // Shared sparring notice, editable like the ordinary bulletin board.
   { key:'bulletinBoardFurniture', label:'Bulletin Board',    modelFile:null,                            fw:1, fd:1, col:0x8a6a3a },
   // ── Processing stations ──────────────────────────────────────────────────────
   { key:'pestleFurniture',        label:'Pestle Station',    modelFile:'station_pestle.glb',            fw:1, fd:1, col:0x9a6a3a },

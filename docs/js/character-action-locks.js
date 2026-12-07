@@ -40,6 +40,12 @@
       expiresAt: timeoutMs > 0 ? now + timeoutMs : 0,
     };
     activeLocks.set(token, record);
+    // Bandaging never holds a channel. Real player action/pose owners interrupt it on acquisition.
+    if (window.BandageSystem?.active && participants.some(entry => entry.id === 'player' &&
+        entry.channels.some(channel => channel === 'actions' || channel === 'tools' || channel === 'movement' || channel === 'pose'))) {
+      try { window.BandageSystem.cancel('player-action-lock', { owner: record.owner }); }
+      catch (error) { console.warn('[CharacterActionLocks] bandage cleanup failed', error); } // Presentation failure must not strand a new lock without its handle.
+    }
     return Object.freeze({ token, release: () => release(token) });
   }
 
@@ -111,7 +117,7 @@
   if (typeof location !== 'undefined' && /\/tools\//.test(location.pathname || '')) return;
   const src = document.currentScript?.src || '';
   const base = src ? new URL('.', src).href : 'js/';
-  const chathead = new URL('animal-chathead-frame.js?v=20261127flyerImpactAudit2', base).href;
+  const chathead = new URL('animal-chathead-frame.js?v=20261207heac8c22', base).href;
   const dialogue = new URL('livestock-dialogue.js?v=20260902modular1', base).href;
   const livestockHarvestStaging = new URL('livestock-harvest-staging.js?v=20261119dairyWild1', base).href; // Loads exact multi-avatar harvest playback plus staging before FarmAnimals is assigned.
   const social = new URL('social-action-wheel.js?v=20261204h67c831f', base).href;
@@ -119,17 +125,17 @@
   const controllerSelectionUi = new URL('controller-selection-ui.js?v=20261204archOverflow3', base).href; // Gives held controller arches opener-based navigation without an authored mode shift.
   const archButtonLabels = new URL('arch-button-labels.js?v=20261204h8c13415', base).href; // Adds centered non-attack meanings plus live lower-right configured-input subscripts to gameplay arch icons.
   const inputDefaultsResetUi = new URL('input-default-reset-ui.js?v=20261119cfShortCull1', base).href; // Adds independent keyboard/controller Reset to Defaults buttons after the Settings binding lists render.
-  const bandageSystem = new URL('bandage-system.js?v=20261204preserveEnhanced', base).href; // Bandaging shares these action locks and must exist before the post-load Potion Select adapter can route quick taps into it.
+  const bandageSystem = new URL('bandage-system.js?v=20261206h33b376e', base).href; // Bandaging yields to these action locks and must exist before the post-load Potion Select adapter can route quick taps into it.
   const socialRhythmRuntime = new URL('social-rhythm-runtime.js?v=20260925metromix1', base).href;
   const socialRenderBridge = new URL('social-action-r128-render-bridge.js?v=20260903social5', base).href;
   const npcAmbientMusicStimuliRuntime = new URL('npc-ambient-music-stimuli-runtime.js?v=20260903social10', base).href;
   const npcSocialInhibitionRuntime = new URL('npc-social-inhibition-runtime.js?v=20261201rigOwners2', base).href;
-  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261202rigDance4', base).href;
+  const socialDanceRuntime = new URL('social-action-dance-runtime.js?v=20261206h6b7505b', base).href;
   const socialBodyPlaneRuntime = new URL('social-action-body-plane-runtime.js?v=20261125idleGate1', base).href;
-  const socialCameraRuntime = new URL('social-action-camera-runtime.js?v=20260903social7', base).href;
-  const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261119hsmileRace2', base).href;
-  const proceduralHandForearmAlignmentRuntime = new URL('procedural-hand-forearm-alignment-runtime.js?v=20261122h354e046', base).href;
-  const npcSillinessReactionRuntime = new URL('npc-silliness-reaction-runtime.js?v=20261129perchedAudit1', base).href;
+  const socialCameraRuntime = new URL('social-action-camera-runtime.js?v=20261206hf7b727c', base).href;
+  const npcDancePresentationRuntime = new URL('npc-dance-presentation-runtime.js?v=20261206h60ce2a7', base).href;
+  const proceduralHandForearmAlignmentRuntime = new URL('procedural-hand-forearm-alignment-runtime.js?v=20261206ha8fe821', base).href;
+  const npcSillinessReactionRuntime = new URL('npc-silliness-reaction-runtime.js?v=20261205voiceAudit3', base).href;
   const npcPerformanceReactionLockRuntime = new URL('npc-performance-reaction-lock-runtime.js?v=20261119h3ae2935', base).href; // Loads last so it can guard every social physical-reaction wrapper while an NPC is actively performing an instrument.
   document.write(`<script src="${chathead}"><\/script><script src="${dialogue}"><\/script><script src="${livestockHarvestStaging}"><\/script><script src="${social}"><\/script><script src="${socialArchAdapter}"><\/script><script src="${controllerSelectionUi}"><\/script><script src="${archButtonLabels}"><\/script><script src="${inputDefaultsResetUi}"><\/script><script src="${bandageSystem}"><\/script><script src="${socialRhythmRuntime}"><\/script><script src="${socialRenderBridge}"><\/script><script src="${npcAmbientMusicStimuliRuntime}"><\/script><script src="${npcSocialInhibitionRuntime}"><\/script><script src="${socialDanceRuntime}"><\/script><script src="${socialBodyPlaneRuntime}"><\/script><script src="${socialCameraRuntime}"><\/script><script src="${npcDancePresentationRuntime}"><\/script><script src="${proceduralHandForearmAlignmentRuntime}"><\/script><script src="${npcSillinessReactionRuntime}"><\/script><script src="${npcPerformanceReactionLockRuntime}"><\/script>`);
 })();

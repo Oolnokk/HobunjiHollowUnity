@@ -26,7 +26,9 @@ W.HobunjiCookingData={
  recipes:[{id:'stew',name:'Stew',baseOutputName:'Stew',slots:[{accepts:['vegetable']},{accepts:['meat']}]}],
  items:{a:{id:'a',categories:['vegetable'],primaryEffect:'speed',baseBoost:1},b:{id:'b',categories:['meat'],primaryEffect:'vigor',baseBoost:1}}
 }; // Small valid subset of the actual cooking data API.
-W.NpcScheduling={registerTargetOverride(_id,fn){this.override=fn},resolveNpcStationTarget(id){return this.stations?.find(s=>s.id===id)||null}};
+W.NpcScheduling={overrides:new Map(), // Match the real scheduler's independent, prioritized providers.
+  registerTargetOverride(owner,fn,priority=0){this.overrides.set(owner,{fn,priority});},
+  override(rec){for(const {fn} of [...this.overrides.values()].sort((a,b)=>b.priority-a.priority)){const target=fn(rec);if(target)return target;}return null;},resolveNpcStationTarget(id){return this.stations?.find(s=>s.id===id)||null}};
 W.EffectBuffBar={registerProvider(){},refresh(){}};
 W.NpcWardrobe={registerAppearanceDecorator(){}};
 W.CookingSystem={registerExternalFoodProvider(_id,fn){this.external=fn},availableQualityEntries:()=>[{stars:5,count:1}],consumeQuality:()=>true};

@@ -48,7 +48,9 @@ assert.equal(stable[0].level, 11, 'a previously capped companion immediately res
 assert.equal(stable[0].animalPerks.rapportBond, 2, 'existing perks survive migration');
 assert.equal(progression.awardXp('hound', 1e6).levels, 19, 'large XP awards stop at 30');
 assert.equal(stable[0].stableXp, 0);
-assert.equal(progression.availablePoints(stable[0]), 28, 'extra levels grant ordinary perk points');
+assert.equal(progression.totalRankCapacity(stable[0]), 22, 'isolated fixture includes the original base tree and this species’s six combat ranks');
+assert.equal(progression.maxPointsForEntry(stable[0]), 11, 'maximum level grants half of this fixture tree’s purchasable ranks');
+assert.equal(progression.availablePoints(stable[0]), 9, 'extra levels unlock the remaining tree-derived budget without losing the two purchased ranks');
 for (const id of ['mount', 'pet']) {
   progression.awardXp(id, 1e6);
   assert.equal(progression.findStableEntry(id).level, 10);
@@ -63,6 +65,7 @@ const beforeCombatSaves = saves; // Selection is entirely in memory until an exp
 const counts = {}; // Smooth weighted rotation yields the exact configured action share without random streaks.
 for (let i = 0; i < 40; i++) { const id = tactics.chooseAttack(actor).id; counts[id] = (counts[id] || 0) + 1; }
 assert.deepEqual(counts, { guardCharge: 30, pounce: 10 });
+assert(!('basic' in tactics.tacticsForEntry(stable[0]).abilities), 'Guard Charge is the basic option in companion tactics');
 assert.equal(saves, beforeCombatSaves);
 assert.equal(tactics.setTactics('baby', {}).ok, false);
 assert.equal(tactics.setTactics('mount', {}).ok, false);

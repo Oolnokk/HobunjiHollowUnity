@@ -10,7 +10,7 @@
   const scriptUrls = [
     "js/locale-cave-runtime.js?v=20261010h40fea5e",
     "js/locale-cliff-wall-mounts.js?v=20261105cliffPortal1",
-    "js/puzzle-cave-entrances.js?v=20261129caveRenewalAudit1",
+    "js/puzzle-cave-entrances.js?v=20261205h036d683",
     "js/cave-tripwire-traps.js?v=20261130caveMaterials2",
     "js/cave-site-system.js?v=20261202consolidation1"
   ]; // Versioned game modules owned by this group.

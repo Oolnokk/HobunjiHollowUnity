@@ -23,6 +23,12 @@
   const WIND_CURL_VARIANTS = 4; // Used by the emitter to cycle through the four cached, hand-shaped wind silhouettes.
   const SHAPE_TEXTURE_CACHE = new Map(); // Used by shapeTexture() to share one white alpha sprite texture per particle silhouette.
   const EMITTERS = new Map(); // Used by updateEmitters() to retain pooled particles for each currently visible weapon plane.
+  // Particles are drawn as camera-facing quads in one batched mesh per emitter and texture, not as one
+  // Sprite draw each: a dual-wield multilayer flail had ~96 mote draws per frame (each with its own material
+  // and uniforms, and again in the held-gear replay), the largest single draw source in a device census.
+  // The pooled Sprites stay as invisible logical particles (transform, layers, colour, opacity, rotation)
+  // so the integrator, the held-replay scissor padding and every consumer keep reading the same fields.
+  let batchedMotes = true; // A/B: WeaponEnchantmentVFX.setBatchedMotes(false) draws the sprites themselves again.
 
   let lastScanAt = -Infinity; // Used by update() to throttle held-plane/config resolution.
   let lastHeldWeaponKey = null; // Used by update() to clear existing particles immediately on a held-slot, holster, or weapon change.
@@ -534,6 +540,124 @@
     particle?.sprite?.material?.dispose?.();
   }
 
+  // ---- Batched mote drawing -------------------------------------------------
+  const BATCH_CORNERS = [[-0.5, -0.5, 0, 0], [0.5, -0.5, 1, 0], [0.5, 0.5, 1, 1], [-0.5, 0.5, 0, 1]]; // SpriteMaterial quad corners and UVs (centre 0.5,0.5).
+  let batchScratch = null; // Lazily created vectors/matrices reused for every emitter every frame.
+  // Batching needs the real geometry classes; minimal THREE stubs (unit tests) draw the sprites directly.
+  function batchingActive() {
+    return batchedMotes && typeof THREE.Matrix4 === 'function' && typeof THREE.Matrix3 === 'function'
+      && typeof THREE.BufferGeometry === 'function' && typeof THREE.Mesh === 'function' && typeof THREE.MeshBasicMaterial === 'function';
+  }
+  function batchKey(material) {
+    return `${material.map?.uuid || 'none'}|${material.blending}|${material.toneMapped !== false}`;
+  }
+  function makeBatch(emitter, material) {
+    const capacity = MAX_PARTICLES_PER_PLANE; // Every live particle of one emitter can share one texture.
+    const geometry = new THREE.BufferGeometry();
+    const position = new THREE.BufferAttribute(new Float32Array(capacity * 12), 3);
+    const uv = new THREE.BufferAttribute(new Float32Array(capacity * 8), 2);
+    const color = new THREE.BufferAttribute(new Float32Array(capacity * 16), 4); // rgb = dye, a = per-mote opacity.
+    position.setUsage?.(THREE.DynamicDrawUsage); uv.setUsage?.(THREE.DynamicDrawUsage); color.setUsage?.(THREE.DynamicDrawUsage);
+    const index = new Uint16Array(capacity * 6);
+    for (let i = 0; i < capacity; i++) {
+      const v = i * 4, o = i * 6;
+      index[o] = v; index[o + 1] = v + 1; index[o + 2] = v + 2; index[o + 3] = v; index[o + 4] = v + 2; index[o + 5] = v + 3;
+    }
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    geometry.setAttribute('position', position);
+    geometry.setAttribute('uv', uv);
+    geometry.setAttribute('color', color);
+    geometry.setDrawRange(0, 0);
+    const batchMaterial = new THREE.MeshBasicMaterial({
+      map: material.map, vertexColors: true, transparent: true, depthWrite: false,
+      blending: material.blending, toneMapped: material.toneMapped !== false, side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, batchMaterial);
+    mesh.name = 'weapon_enchantment_mote_batch';
+    mesh.frustumCulled = false; // Vertices are rewritten every frame; the held replay scissors them through the plane's aura padding.
+    mesh.matrixAutoUpdate = false; // Identity in the emitter group's space.
+    mesh.userData.weaponEnchantmentMoteBatch = true;
+    mesh.userData.hobunjiNoOutline = true;
+    emitter.group.add(mesh);
+    return { mesh, geometry, material: batchMaterial, count: 0 };
+  }
+  function hideBatches(emitter) {
+    for (const batch of emitter?.batches?.values?.() || []) { batch.count = 0; batch.geometry.setDrawRange(0, 0); batch.mesh.visible = false; }
+  }
+  function disposeBatches(emitter) {
+    for (const batch of emitter?.batches?.values?.() || []) {
+      batch.mesh.parent?.remove(batch.mesh);
+      batch.geometry.dispose();
+      batch.material.dispose();
+    }
+    emitter?.batches?.clear?.();
+  }
+  // Writes every live particle of one emitter as a camera-facing quad in the emitter group's local space,
+  // reproducing SpriteMaterial: world size = sprite scale x the group's world scale, rotation in view space.
+  function writeEmitterBatches(emitter, camera) {
+    if (!emitter?.group || !emitter.batches) return;
+    const batching = batchingActive();
+    for (const particle of emitter.particles) {
+      const material = particle.sprite?.material;
+      if (material && material.visible !== !batching) material.visible = !batching;
+    }
+    if (!batching || !camera?.matrixWorld) { hideBatches(emitter); return; }
+    if (!batchScratch) batchScratch = { inv: new THREE.Matrix4(), inv3: new THREE.Matrix3(), right: new THREE.Vector3(), up: new THREE.Vector3(), lr: new THREE.Vector3(), lu: new THREE.Vector3() };
+    const { inv, inv3, right, up, lr, lu } = batchScratch;
+    const group = emitter.group;
+    group.updateWorldMatrix(true, false); // Current pose and face side, so the quads face this frame's camera.
+    const ge = group.matrixWorld.elements;
+    const gsx = Math.hypot(ge[0], ge[1], ge[2]), gsy = Math.hypot(ge[4], ge[5], ge[6]);
+    if (!(gsx > 0) || !(gsy > 0)) { hideBatches(emitter); return; }
+    inv3.setFromMatrix4(inv.copy(group.matrixWorld).invert());
+    const ce = camera.matrixWorld.elements;
+    right.set(ce[0], ce[1], ce[2]).normalize();
+    up.set(ce[4], ce[5], ce[6]).normalize();
+    lr.copy(right).applyMatrix3(inv3); // One world unit along the camera's right axis, in group space.
+    lu.copy(up).applyMatrix3(inv3);
+    for (const batch of emitter.batches.values()) batch.count = 0;
+    const layerMask = emitterLayerMask(emitter.plane);
+    const renderOrder = Number(emitter.plane.renderOrder || 0) + 4;
+    for (const particle of emitter.particles) {
+      const sprite = particle.sprite;
+      const material = sprite?.material;
+      if (!sprite?.visible || !material?.map) continue;
+      const key = batchKey(material);
+      let batch = emitter.batches.get(key);
+      if (!batch) { batch = makeBatch(emitter, material); emitter.batches.set(key, batch); }
+      if (batch.count >= MAX_PARTICLES_PER_PLANE) continue;
+      const i = batch.count++;
+      const pos = batch.geometry.attributes.position.array, uv = batch.geometry.attributes.uv.array, col = batch.geometry.attributes.color.array;
+      const w = sprite.scale.x * gsx, h = sprite.scale.y * gsy; // World-space quad size, as the sprite shader derives it.
+      const cos = Math.cos(material.rotation || 0), sin = Math.sin(material.rotation || 0);
+      const px = sprite.position.x, py = sprite.position.y, pz = sprite.position.z;
+      const c = material.color, a = material.opacity;
+      for (let k = 0; k < 4; k++) {
+        const corner = BATCH_CORNERS[k];
+        const ax = corner[0] * w, ay = corner[1] * h;
+        const rx = cos * ax - sin * ay, ry = sin * ax + cos * ay; // View-space offset of this corner.
+        const v = (i * 4 + k);
+        pos[v * 3] = px + lr.x * rx + lu.x * ry;
+        pos[v * 3 + 1] = py + lr.y * rx + lu.y * ry;
+        pos[v * 3 + 2] = pz + lr.z * rx + lu.z * ry;
+        uv[v * 2] = corner[2]; uv[v * 2 + 1] = corner[3];
+        col[v * 4] = c.r; col[v * 4 + 1] = c.g; col[v * 4 + 2] = c.b; col[v * 4 + 3] = a;
+      }
+    }
+    for (const batch of emitter.batches.values()) {
+      const visible = batch.count > 0;
+      batch.mesh.visible = visible;
+      if (!visible) { batch.geometry.setDrawRange(0, 0); continue; }
+      batch.geometry.setDrawRange(0, batch.count * 6);
+      const attrs = batch.geometry.attributes;
+      attrs.position.needsUpdate = true; attrs.uv.needsUpdate = true; attrs.color.needsUpdate = true;
+      batch.geometry.computeBoundingSphere(); // Readers that bound the batch (scissors, debug tools) see this frame's quads.
+      batch.geometry.boundingBox = null;
+      batch.mesh.renderOrder = renderOrder;
+      if ((Number(batch.mesh.layers.mask) >>> 0) !== layerMask) batch.mesh.layers.mask = layerMask;
+    }
+  }
+
   // Expired particles park their sprite (and its own material, needed for the
   // per-particle opacity fade) in the emitter's pool instead of disposing it,
   // so a steady 7-18 spawns/s per blade allocates nothing once warm.
@@ -547,6 +671,7 @@
 
   function clearEmitter(emitter) {
     for (const particle of emitter?.particles || []) retireParticle(emitter, particle);
+    hideBatches(emitter);
     if (emitter) {
       emitter.particles.length = 0;
       if (emitter.plane?.userData) emitter.plane.userData.hobunjiHeldOverlayVfxPadding = 0; // Clear the live overdraw envelope when the aura is reset.
@@ -559,6 +684,7 @@
     emitter.particles.length = 0;
     for (const sprite of emitter.pool || []) disposeParticle({ sprite });
     if (emitter.pool) emitter.pool.length = 0;
+    disposeBatches(emitter);
     emitter.group?.parent?.remove?.(emitter.group);
     if (emitter.plane?.userData) delete emitter.plane.userData.hobunjiHeldOverlayVfxPadding; // No stale scissor enlargement after unequipping.
   }
@@ -572,7 +698,7 @@
     plane.add(group);
     plane.userData = plane.userData || {};
     plane.userData.hobunjiHeldOverlayVfxPadding = 0; // Read by HeldObjectRenderOrder's scissor bounds for only this emitting weapon plane.
-    return { plane, group, particles: [], pool: [], windVariant: 0, accumulator: 0, token: '', lastTime: performance.now(), playerHeld }; // Only the actual player's held sprite may bypass replay culling; NPC and preview motes retain the draw-call optimization.
+    return { plane, group, particles: [], pool: [], batches: new Map(), windVariant: 0, accumulator: 0, token: '', lastTime: performance.now(), playerHeld }; // Only the actual player's held sprite may bypass replay culling; NPC and preview motes retain the draw-call optimization.
   }
 
   function styleFor(state) {
@@ -580,12 +706,17 @@
     return def?.effects?.find(effect => effect.id === state?.effectId) || def?.effects?.[0] || null;
   }
 
-  function syncParticleRenderLayers(sprite, plane, playerHeld = false) {
-    if (!sprite?.layers) return;
+  function emitterLayerMask(plane) {
     const overlayLayer = window.HeldObjectRenderOrder?.HELD_OVERLAY_LAYER; // Used to share the held-weapon selective replay without losing ordinary room rendering.
     const overlays = Number.isInteger(overlayLayer) && overlayLayer > 0 && overlayLayer < 32
       && ((Number(plane?.layers?.mask) >>> overlayLayer) & 1);
-    const wantedMask = (1 | (overlays ? (1 << overlayLayer) : 0)) >>> 0; // Normal rendering stays available if the selective depth replay skips this scene.
+    return (1 | (overlays ? (1 << overlayLayer) : 0)) >>> 0; // Normal rendering stays available if the selective depth replay skips this scene.
+  }
+
+  function syncParticleRenderLayers(sprite, plane, playerHeld = false) {
+    if (!sprite?.layers) return;
+    const wantedMask = emitterLayerMask(plane);
+    const overlays = wantedMask !== 1;
     if ((Number(sprite.layers.mask) >>> 0) !== wantedMask) sprite.layers.mask = wantedMask;
     sprite.userData = sprite.userData || {};
     sprite.userData.hobunjiHeldOverlayParticle = !!overlays && playerHeld; // Only player-held motes are protected from the source-blade scissor's extra frustum cull.
@@ -625,7 +756,10 @@
         toneMapped,
       }); // Per-particle material is intentionally owned because opacity is animated independently.
       sprite = new THREE.Sprite(material); // Used as a camera-legible mote whose position still follows the weapon's local plane transform.
+      sprite.frustumCulled = false; // Drawn by the emitter's batch (material hidden), so per-sprite culling is wasted work.
     }
+    const batching = batchingActive();
+    if (sprite.material.visible !== !batching) sprite.material.visible = !batching; // The batch draws it; the sprite only carries its state.
     sprite.name = `weapon_enchantment_${effect.id}`;
     sprite.renderOrder = Number(emitter.plane.renderOrder || 0) + 4;
     // The held-object renderer hides the parent plane (and its children) in
@@ -828,7 +962,9 @@
   // attack poses show the camera either face, and from behind, the opaque blade
   // depth-hid every particle, so each emitter is mirrored onto the visible face.
   let faceScratch = null; // Lazily created { normal, toCamera, planePos, cameraPos }; this runs every frame.
-  function faceEmittersTowardCamera(emitters = EMITTERS.values(), cameraOverride = null) {
+  function faceEmittersTowardCamera(emitterList = EMITTERS.values(), cameraOverride = null) {
+    // Walked twice (face flip, then batch write): a one-shot iterator such as EMITTERS.values() must be materialised.
+    const emitters = Array.isArray(emitterList) ? emitterList : Array.from(emitterList || []);
     const camera = cameraOverride || window.Combat?.deps?.camera; // A menu preview supplies its own camera; gameplay keeps using the live combat camera. // Live game camera handed to Combat.init.
     if (!camera?.matrixWorld || typeof THREE === 'undefined') return;
     if (!faceScratch) faceScratch = { normal: new THREE.Vector3(), toCamera: new THREE.Vector3(), planePos: new THREE.Vector3(), cameraPos: new THREE.Vector3() };
@@ -844,6 +980,7 @@
       emitter.group.scale.z = side;
       emitter.group.position.z = 0.012 * side;
     }
+    for (const emitter of emitters) writeEmitterBatches(emitter, camera); // After the face flip, so quads use this frame's side.
   }
 
   function clearAllEmitters() {
@@ -1192,6 +1329,8 @@
     createFixedEmitter,
     debugSnapshot,
     copyDebug,
+    setBatchedMotes(value) { batchedMotes = value !== false; return batchedMotes; },
+    batchedMotes: () => batchedMotes,
     forceRefresh() { scanGeneration++; lastScanAt = -Infinity; activeSnapshot = null; clearAllEmitters(); },
     _test: Object.freeze({ makeEmitter, updateEmitters, clearEmitter, disposeEmitter, faceEmittersTowardCamera, metalPixelToLocal }), // Particle lifecycle/pooling regression hooks.
   });

@@ -8,7 +8,6 @@ const vm = require('vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs/js/bandage-system.js'), 'utf8');
 let now = 0; // Drives both the scheduler timestamp and performance.now() for deterministic curve checks.
-let lastLock = null; // Captures the active action lock so completion/cancellation release can be asserted.
 const listeners = new Map(); // Minimal window event bus for resource-change cancellation.
 const player = {
   health:1,
@@ -83,13 +82,6 @@ const window = {
       return voice;
     },
   },
-  CharacterActionLocks:{
-    acquire(options) {
-      let released = false;
-      lastLock = { options, get released() { return released; } };
-      return { release() { released = true; } };
-    },
-  },
   RuntimeFrameScheduler:{
     register() { assert.fail('Healing must be owned by gameLoop, not a browser-frame subscriber'); },
     frameId:() => Math.floor(now / 16),
@@ -107,6 +99,7 @@ class CustomEvent {
 }
 const context = { window, performance:{ now:() => now }, CustomEvent, Math, Number, String, Date, console, setTimeout:fakeSetTimeout, clearTimeout:fakeClearTimeout, Set };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/js/character-action-locks.js'), 'utf8'), context);
 vm.runInContext(source, context, { filename:'bandage-system.js' });
 
 const bandage = window.BandageSystem;
@@ -123,8 +116,10 @@ assert(Math.abs(bandage.sampleCurve(8000, 0.01) - 1) < 1e-9,
   '1% health must reach exactly 100% at eight seconds');
 
 assert.strictEqual(bandage.start({ source:'test' }), true, 'bandaging starts below full health');
-assert.strictEqual(Array.from(lastLock.options.participants[0].channels).join(','), 'tools,actions',
-  'bandaging blocks attacks/tools while leaving movement available');
+assert.equal(bandage.debugSnapshot().actionLocked, false);
+for (const channel of ['actions', 'tools', 'movement', 'pose']) {
+  assert.equal(window.CharacterActionLocks.isLocked('player', channel), false, `bandaging must never block ${channel}`);
+}
 assert.deepStrictEqual(sfxCalls, ['bandageStart'], 'bandaging begins with the authored start cue');
 assert.strictEqual(window.BandageSystem.debugSnapshot().audio.overlapMs, 120, 'bandage loop overlap is exposed as the authored 120 ms lead');
 assert.strictEqual(runNextTimer(), 680, 'first loop starts 120 ms before the 0.8 s start cue ends');
@@ -151,7 +146,7 @@ assert.strictEqual(bandage.debugSnapshot().afflictionCleanse.ratio, 0.2, 'diagno
 assert.strictEqual(bandage.debugSnapshot().afflictionCleanse.totalRemoved, 19.8, 'diagnostics expose the amount of ordinary affliction buildup removed');
 assertEnhancementsPreserved();
 assert.strictEqual(bandage.active, false, 'bandaging completes at full health');
-assert.strictEqual(lastLock.released, true, 'completion releases action ownership');
+assert.equal(window.CharacterActionLocks.getDebug().length, 0, 'bandaging leaves no gameplay locks');
 assert.strictEqual(timers.size, 0, 'completion clears the pending loop retrigger');
 assert(sfxVoices.every(voice => voice.paused), 'completion stops every still-audible overlapping bandage voice');
 
@@ -163,7 +158,7 @@ window.dispatchEvent(new CustomEvent('hobunji-resource-change', {
   detail:{ entity:player, delta:-5, reason:'bandit-hit', immediate:true },
 }));
 assert.strictEqual(bandage.active, false, 'an immediate player hit cancels bandaging');
-assert.strictEqual(lastLock.released, true, 'hit cancellation releases action ownership immediately');
+assert.equal(window.CharacterActionLocks.getDebug().length, 0, 'bandaging leaves no gameplay locks');
 assert.strictEqual(timers.size, 0, 'hit cancellation clears the pending bandage loop retrigger');
 assert(sfxVoices.slice(-1).every(voice => voice.paused), 'hit cancellation stops the current bandage audio immediately');
 
@@ -194,7 +189,7 @@ bandage.update(4, false);
 assert.strictEqual(player.afflictions.bleedingHealth, 0, 'full-Health bandaging can finish clearing ordinary buildup');
 assertEnhancementsPreserved();
 assert.strictEqual(bandage.active, false, 'cleanse-only bandaging completes when no eligible buildup remains');
-assert.strictEqual(lastLock.released, true, 'cleanse-only completion releases action ownership');
+assert.equal(window.CharacterActionLocks.getDebug().length, 0, 'bandaging leaves no gameplay locks');
 
 player.health = 1;
 assert.equal(bandage.start(), true);
@@ -215,24 +210,100 @@ assert.equal(bandage.debugSnapshot().elapsedMs, 4000);
 bandage.update(4, false);
 assert.equal(player.health, 100, 'four more active seconds completes the original eight-second heal');
 assertEnhancementsPreserved();
-assert.equal(lastLock.released, true);
+assert.equal(window.CharacterActionLocks.getDebug().length, 0);
 assert.equal(timers.size, 0);
 
 console.log('Bandage system curve, affliction cleanse/full-Health cleanse, pause/resume, audio, and cancellation tests passed.');
 
 player.health = 20;
-const cancelledOwners = []; // Verifies that pre-existing attacks are disarmed before healing begins.
-window.Combat.input = { abortAllPresses: () => cancelledOwners.push('input') };
-window.Combat.cancelStagedForAttacker = entity => { assert.equal(entity,player); cancelledOwners.push('staged'); };
-window.Combat.deps.cancelPlayerToolAnimation = () => cancelledOwners.push('legacy');
-window.RangedWeapons = {cancelPlayerHold:()=>cancelledOwners.push('ranged-hold'),cancelPlayerAction:()=>cancelledOwners.push('ranged-action')};
-window.AlchemyFlasks = {cancelAim:()=>cancelledOwners.push('flask')};
+const forbiddenCancels = []; // An attempted bandage must never cancel an established action.
+window.Combat.input = { abortAllPresses: () => forbiddenCancels.push('input') };
+window.Combat.cancelStagedForAttacker = () => forbiddenCancels.push('staged');
+window.Combat.deps.cancelPlayerToolAnimation = () => forbiddenCancels.push('legacy');
+window.RangedWeapons = {cancelPlayerHold:()=>forbiddenCancels.push('ranged-hold'),cancelPlayerAction:()=>forbiddenCancels.push('ranged-action')};
+window.AlchemyFlasks = {cancelAim:()=>forbiddenCancels.push('flask')};
+const locks = window.CharacterActionLocks; // Real action-lock registry, not a mock.
+for (const channel of ['actions', 'tools', 'movement', 'pose']) {
+  const held = locks.acquire({owner:'existing-action', participants:[{id:'player',channels:[channel]}]});
+  assert.equal(bandage.start(), false, 'existing action prevents bandaging');
+  assert.equal(locks.isLocked('player', channel), true);
+  held.release();
+  assert(bandage.start());
+  const newer = locks.acquire({owner:'new-action', participants:[{id:'player',channels:[channel]}]});
+  assert.equal(bandage.active, false, 'new action immediately interrupts bandaging');
+  assert.equal(locks.isLocked('player', channel), true, 'new owner retains its lock');
+  assert.equal(bandage.debugSnapshot().lastEnd.owner, 'new-action');
+  newer.release();
+}
 assert(bandage.start());
-assert.deepEqual(cancelledOwners,['input','staged','legacy','ranged-hold','ranged-action','flask']);
+const unrelated = locks.acquire({owner:'npc-action',participants:[{id:'npc:other',channels:['actions']}]});
+assert(bandage.active, 'NPC locks do not interrupt player bandaging');
+unrelated.release();
 bandage.cancel();
-window.Combat.input.abortAllPresses = () => { throw Error('cleanup failed'); };
+window.Combat.hasPlayerStagedAction = () => true;
+assert.equal(bandage.start(), false, 'existing staged attack has priority');
+delete window.Combat.hasPlayerStagedAction;
+window.Combat.input.getState = slot => ({down:slot===1});
+assert.equal(bandage.start(), false, 'existing held input has priority');
+delete window.Combat.input.getState;
+window.RangedWeapons.playerActionState = () => ({kind:'reload'});
+assert.equal(bandage.start(), false, 'ranged action has priority');
+delete window.RangedWeapons.playerActionState;
+let busyReason = 'action-in-progress'; // Simulates the authoritative native game action/pose gate.
+window.Combat.deps.getBandageBlockReason = () => busyReason;
+assert.equal(bandage.start(), false);
+busyReason = null;
+assert(bandage.start());
+bandage.update(2, false);
+const interruptedHealth = player.health; // Partial healing is retained but must not continue after interruption.
+busyReason = 'incompatible-state';
+bandage.update(6, false);
+assert.equal(bandage.active, false);
+assert.equal(player.health, interruptedHealth);
+assert.equal(timers.size, 0);
+busyReason = null;
+assert.deepEqual(forbiddenCancels, [], 'bandaging never aborts a competing action');
+assert.equal(locks.getDebug().length, 0);
+
+// The render-only scope restores exact prior visibility without acquiring locks.
+const tool = {visible:true}, item = {visible:false}; // Independent prop visibility states.
+assert.equal(bandage.suspendHeldVisuals(tool,item), null);
+assert(bandage.start());
+const restoreProps = bandage.suspendHeldVisuals(tool,item);
+assert.equal(tool.visible,false);
+assert.equal(item.visible,false);
+assert.equal(locks.getDebug().length,0);
+restoreProps();
+assert.equal(tool.visible,true);
+assert.equal(item.visible,false);
+bandage.cancel();
+for (const [name, method] of [['AdventuringJug','isGestureActive'],['AdventuringTools','isThrowSequenceActive']]) {
+  let busy = true; // Both direct and already-running action paths must beat healing.
+  window[name] = {[method]:()=>busy};
+  assert.equal(bandage.start(),false);
+  busy = false;
+  assert(bandage.start());
+  busy = true;
+  bandage.update(1,false);
+  assert.equal(bandage.active,false);
+  delete window[name];
+}
+window.Mounts = {rideState:'mountingUp'};
 assert.equal(bandage.start(),false);
-assert.equal(lastLock.released,true,'failed cancellation cannot leave an invisible permanent action lock');
+window.Mounts.rideState='mounted';
+assert(bandage.start(),'ordinary mounted movement does not cancel bandaging');
+window.Mounts.rideState='climbLeap';
+bandage.update(1,false);
+assert.equal(bandage.active,false);
+delete window.Mounts;
+assert(bandage.start());
+window.ProceduralHandFrameDriver = {syncNow(){throw Error('synthetic presentation failure');}};
+const survivingLock = locks.acquire({owner:'priority-action',participants:[{id:'player',channels:['actions']}]});
+assert.equal(bandage.active,false);
+assert.equal(locks.isLocked('player','actions'),true);
+survivingLock.release();
+assert.equal(locks.getDebug().length,0);
+delete window.ProceduralHandFrameDriver;
 
 // Exercise the actual compositor and late hand sentinel; never accumulate a roll across render passes.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'docs/js/rig-transform-layers.js'), 'utf8'), context);

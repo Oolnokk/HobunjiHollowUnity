@@ -126,6 +126,10 @@
       "file": "config/furniture-authored/dresser.json"
     },
     {
+      "key": "duelScheduleBoard",
+      "file": "config/furniture-authored/duelScheduleBoard.json"
+    },
+    {
       "key": "dryingRack",
       "file": "config/furniture-authored/dryingRack.json"
     },
@@ -330,6 +334,10 @@
       "file": "config/furniture-authored/ruinRopeMount.json"
     },
     {
+      "key": "ruinStoneBench",
+      "file": "config/furniture-authored/ruinStoneBench.json"
+    },
+    {
       "key": "servingPot",
       "file": "config/furniture-authored/servingPot.json"
     },
@@ -388,6 +396,10 @@
     {
       "key": "townStairBridge",
       "file": "config/furniture-authored/townStairBridge.json"
+    },
+    {
+      "key": "traderSack",
+      "file": "config/furniture-authored/traderSack.json"
     },
     {
       "key": "trough",

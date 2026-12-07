@@ -237,7 +237,10 @@
       b.elevTier = (t && typeof t.elevTier === 'number') ? t.elevTier : (b._baseTier || 0);
       delete b._baseTier;
     }
-    return { cols: rootMap.cols, rows: rootMap.rows, tiles: outTiles, visualHeights, mesas, rootMap, buildings: outBuildings };
+    const merged = { cols: rootMap.cols, rows: rootMap.rows, tiles: outTiles, visualHeights, mesas, rootMap, buildings: outBuildings };
+    // Trim the wide generated entrance causeway that the submap fold re-adds (js/wilderness-entry-corridor.js).
+    (typeof window !== 'undefined' ? window : globalThis).WildernessEntryCorridor?.applyMergedTiles?.(merged, ws);
+    return merged;
   }
 
   // ── zGrid: dense [r][c] grid buildPlateauMesa/ramp geometry reads ──────────

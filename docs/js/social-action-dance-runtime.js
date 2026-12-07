@@ -302,6 +302,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = 'player_social_dance_blend_sync';
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = -99990; // After the normal hand driver's -100000 sync, before visible hands/feet.
     sentinel.onBeforeRender = () => {

@@ -155,6 +155,9 @@
   let waterOnlyBranchPruneEnabled = true; // Private water-only passes, never a normal world/depth replay.
   let waterOnlyPrunedFrames = 0, waterOnlyPrunedBranches = 0, waterOnlyPruneFallbacks = 0; // Mobile counters.
   let mixedWaterBranchPruneEnabled = false; // Independent A/B pilot for frames with held gear.
+  let slushSinglePassEnabled = false; // Opt-in render A/B until its coverage and device timing are measured.
+  let slushSinglePassDraws = 0, slushSinglePassFallbacks = 0; // Pixel Probe counts submitted combined draws and rejected wet transactions.
+  let slushSinglePassLastResult = 'idle'; // Diagnose why a sampled wet replay kept both draws.
   let mixedWaterPrunedFrames = 0, mixedWaterPrunedBranches = 0, mixedWaterPruneFallbacks = 0, mixedWaterVisited = 0; // Device work counters.
   let replayRegistryMemoEnabled = false; // Independent A/B for synchronous visibility/classification reuse.
   let registryAncestorReads = 0, registryAncestorHits = 0, frontRegistryReuses = 0; // Shared ancestor checks and avoided front-list collections.
@@ -168,6 +171,11 @@
   let lastWaterClipOverflow = 0; // Number of owners when a crowded frame exceeds the conservative shader capacity.
   let scissoredReplayCount = 0; // Replays whose passes were clipped to the held/foot screen rectangle.
   let fullscreenReplayCount = 0; // Replays that fell back to full-framebuffer passes (see replayScissorRect).
+  // Reason for the last replay that actually ran, written only by replaySelectiveHeldOverlay. The
+  // all-off fast path and empty frames rewrite lastHeldFullscreenReason several times a frame, so a
+  // report would otherwise show their reason instead of what the held replay did.
+  let lastReplayDecision = 'none';
+  const fullscreenReasonCounts = Object.create(null); // reason -> fullscreen replays since load.
   let lastReplayScissorCoverage = 1; // Fraction of the framebuffer the last replay's passes touched.
   let lastScissorFailureReason = 'none'; // Reason the latest scissor attempt rejected an unsafe viewport or mesh.
   let lastHeldFullscreenReason = 'none'; // Held-pass fallback cause, captured before later bounds checks can overwrite it.
@@ -209,7 +217,7 @@
   function materialLooksLikeGrassBillboard(material) {
     const materials = Array.isArray(material) ? material : [material];
     return materials.some(entry => !!(
-      entry?.isShaderMaterial
+      (entry?.isShaderMaterial || entry?.isNodeMaterial)
       && entry.uniforms?.uGrassTex
       && entry.uniforms?.uDensity
       && entry.uniforms?.uStrength
@@ -1716,6 +1724,12 @@
 
   function currentFramebufferStencilBits(renderer) {
     try {
+      if (renderer?.isWebGPURenderer === true) { // No GL context to ask; depth24plus-stencil8 when a stencil is attached.
+        const target = renderer.getRenderTarget?.() || null, depthTexture = target?.depthTexture;
+        // A depth texture without a stencil format replaces the stencil attachment, as on WebGL.
+        const stencil = target ? target.stencilBuffer === true && (!depthTexture || depthTexture.format === THREE.DepthStencilFormat) : renderer.stencil !== false;
+        return stencil ? 8 : 0;
+      }
       const gl = renderer?.getContext?.();
       if (!gl) return 0;
       if (gl !== stencilBitsContext) {
@@ -2114,7 +2128,76 @@
     }
   }
 
-  function prepareOverlayCoverTintMaterials(covers) {
+  function slushSinglePassRejection(covers, camera, rect) {
+    const first = covers[0]; // A generated root owns disjoint X/Z chunks of one cap.
+    if (!first?.parent) return 'missing cover';
+    let low = Infinity, high = -Infinity; // Conservative altitude slab for the scissored cover geometry.
+    let allFlat = true;
+    const planeY = first.geometry?.attributes?.position?.getY?.(0); // Follows depth updates.
+    for (const cover of covers) {
+      const material = cover.material;
+      const box = cover.geometry?.boundingBox;
+      if (cover.parent !== first.parent || cover.userData?.environmentSurfaceRuntime !== true
+          || cover.userData?.hobunjiWaterTileFootprint?.staticSlush !== true
+          || !cover.matrixWorld?.equals(slushWorldGridMatrix) || !box
+          || material?.isMeshBasicMaterial !== true
+          || material.userData?.environmentSurfaceMicroPlateauMaterial !== 'slush'
+          || getSurfaceOcclusionDepthOnly(material) !== undefined) return 'mixed or transformed covers';
+      low = Math.min(low, box.min.y);
+      high = Math.max(high, box.max.y);
+      allFlat &&= cover.geometry.userData.hobunjiFlatSlushCap === true
+        && cover.geometry.attributes.position.getY(0) === planeY;
+    }
+    if (allFlat && Number.isFinite(planeY)) return null;
+    // A cap can have cliffs away from the scissor. Prove a single plane only
+    // where these fragments could actually draw, with a fixed CPU work limit.
+    const bounds = slushReplayTileBounds(camera, rect, low, high);
+    if (!bounds) return 'unbounded camera or scissor';
+    let remaining = 96; // Maximum tile checks before falling back to the existing passes.
+    let height;
+    for (const cover of covers) {
+      const footprint = cover.userData.hobunjiWaterTileFootprint;
+      if (!footprint.bounds || !footprint.slushTileMinHeights || !footprint.slushTileHeights) return 'missing tile bounds';
+      const [left, top, right, bottom] = footprint.bounds;
+      const minX = Math.max(left, bounds.min.x), maxX = Math.min(right, bounds.max.x);
+      const minZ = Math.max(top, bounds.min.z), maxZ = Math.min(bottom, bounds.max.z);
+      if (maxX <= minX || maxZ <= minZ) continue;
+      remaining -= (maxX - minX) * (maxZ - minZ);
+      if (remaining < 0) return 'tile budget';
+      for (let row = minZ; row < maxZ; row++) for (let col = minX; col < maxX; col++) {
+        const cell = (row - top) * (right - left) + col - left;
+        const topY = footprint.slushTileHeights[cell];
+        if (Number.isNaN(topY)) continue; // Dry gap.
+        if (!Number.isFinite(topY) || topY !== footprint.slushTileMinHeights[cell]
+            || (height !== undefined && topY !== height)) return 'uneven slush';
+        height = topY;
+      }
+    }
+    return height === undefined ? 'empty scissor' : null;
+  }
+
+  function slushReplayTileBounds(camera, rect, low, high) {
+    // Intersect the four scissor rays with both ends of the cover altitude slab.
+    // A downward frustum stays inside the X/Z bounds of those eight intersections.
+    if (!rect || !Number.isFinite(low) || !Number.isFinite(high)
+        || camera.matrixWorld.elements[13] <= high) return null;
+    slushReplayBounds.makeEmpty();
+    for (let corner = 0; corner < 4; corner++) {
+      const px = (rect.x + (corner & 1 ? rect.z + 1 : -1)) / scissorTargetWidth * 2 - 1;
+      const py = (rect.y + (corner & 2 ? rect.w + 1 : -1)) / scissorTargetHeight * 2 - 1;
+      // Both samples lie on the ray in WebGL and WebGPU clip spaces.
+      slushRayStart.set(px, py, 0).unproject(camera);
+      slushRayStep.set(px, py, 0.5).unproject(camera).sub(slushRayStart);
+      if (!(slushRayStep.y < -1e-8)) return null; // A ray at/above the horizon has no useful finite tile bound.
+      slushReplayBounds.expandByPoint(slushRayPoint.copy(slushRayStart).addScaledVector(slushRayStep, (low - slushRayStart.y) / slushRayStep.y));
+      slushReplayBounds.expandByPoint(slushRayPoint.copy(slushRayStart).addScaledVector(slushRayStep, (high - slushRayStart.y) / slushRayStep.y));
+    }
+    slushReplayBounds.min.floor();
+    slushReplayBounds.max.ceil();
+    return slushReplayBounds;
+  }
+
+  function prepareOverlayCoverTintMaterials(covers, writeCoverDepth = false) {
     const states = new Map();
     for (const object of covers) {
       forEachMaterial(object.material, material => {
@@ -2126,7 +2209,7 @@
         // unoccluded water overlay would create exactly those color splotches.
         // Preserve overlay depth until after the tint pass.
         material.depthTest = true;
-        material.depthWrite = false;
+        material.depthWrite = writeCoverDepth; // A certified single sheet can publish its depth during the tint.
         material.stencilWrite = true;
         material.stencilWriteMask = 0x00;
         material.stencilFunc = THREE.EqualStencilFunc;
@@ -2255,9 +2338,26 @@
     skinnedInfluenceCache.set(geometry, entry);
     return entry;
   }
+  // A draw hook flagged hobunjiRotatesAboutWorldOrigin (the shoulder-pet world
+  // yaw) only replaces the mesh's world rotation, keeping its world position and
+  // scale. Its bones are descendants, so every vertex stays inside a sphere
+  // around that origin through the farthest bounded corner: includeLocalBox
+  // widens each box to that sphere instead of forcing a full-screen replay.
+  // A wrapper that only reads state (the shoulder-attachment captures, the
+  // split-overlay material sync) names the hook it wraps as
+  // hobunjiDrawHookWraps; bounds are decided by the innermost hook that moves.
+  function effectiveDrawHook(mesh) {
+    let hook = mesh?.onBeforeRender;
+    for (let depth = 0; depth < 8 && typeof hook?.hobunjiDrawHookWraps === 'function'; depth++) hook = hook.hobunjiDrawHookWraps;
+    return hook;
+  }
+  function rotatesAboutWorldOrigin(mesh) {
+    return effectiveDrawHook(mesh)?.hobunjiRotatesAboutWorldOrigin === true;
+  }
   function hasPerDrawHook(mesh) {
-    const hook = mesh.onBeforeRender;
+    const hook = effectiveDrawHook(mesh);
     return typeof hook === 'function' && hook !== THREE.Object3D.prototype.onBeforeRender
+      && hook.hobunjiDrawHookWraps !== null // A passive wrapper around no hook at all.
       && !(mesh.__hobunjiXrayBoundParity && mesh.__hobunjiXrayBoundParity.hook === hook);
   }
   // Calls include(box, matrix) for each bone box and its skin matrix under one
@@ -2265,7 +2365,7 @@
   function forEachSkinnedBox(mesh, poseMatrix, include) {
     const skeleton = mesh.skeleton, bones = skeleton?.bones;
     if (!bones?.length || !mesh.bindMatrix || !mesh.bindMatrixInverse) return 'skinned-missing-skeleton';
-    if (hasPerDrawHook(mesh)) return 'skinned-draw-hook'; // e.g. shoulder-pet yaw re-poses the bones at draw time; parity adapters are bounded above.
+    if (hasPerDrawHook(mesh) && !rotatesAboutWorldOrigin(mesh)) return 'skinned-draw-hook'; // An unknown draw-time re-pose cannot be bounded; parity adapters are bounded above.
     const influence = skinnedInfluenceBoxes(mesh.geometry, bones.length);
     if (influence.reason) return influence.reason;
     const uploaded = skeleton.boneMatrices; // What the GPU drew with if the skeleton is not refreshed this frame.
@@ -2302,6 +2402,9 @@
   const scissorRect = new THREE.Vector4();
   const elevationScissorRect = new THREE.Vector4(); // Temporary screen bounds for one actor elevation.
   const participantFrustum = new THREE.Frustum(); // Conservative game-camera bounds for source meshes.
+  const slushReplayBounds = new THREE.Box3(); // Ground-grid bounds of the slush scissor and its altitude range.
+  const slushRayStart = new THREE.Vector3(), slushRayStep = new THREE.Vector3(), slushRayPoint = new THREE.Vector3(); // Reused for the scissor corner intersections.
+  const slushWorldGridMatrix = new THREE.Matrix4(); // Identity reference for the generated world-grid cap.
   const participantProjection = new THREE.Matrix4(); // Reused camera view-projection matrix for source-mesh culling.
   const scissorViewport = new THREE.Vector4();
   const scissorDrawingSize = new THREE.Vector2();
@@ -2644,12 +2747,43 @@
     return culled;
   }
 
-  function cullReplayGroup(camera, candidates) {
+  // depthLimit: the farthest view depth of the group's own gear, hands and
+  // feet (replayScissorRect.maxViewDepth). Only for a supplement replay, which
+  // keeps the base depth: an occluder wholly beyond every pixel of the gear can
+  // never cover it, and the base depth already holds it. Grass chunks were the
+  // bulk of those draws: with the camera close the scissor spans most of the
+  // screen, and every chunk in it was resubmitted.
+  const DEPTH_CULL_MARGIN = 0.5; // World units: grass sway / shader nudges beyond the CPU bounds.
+  let replayDepthCullEnabled = true;
+  let replayDepthCulled = 0, lastReplayDepthCulled = 0, lastReplayDepthLimit = null, lastReplayDepthCandidates = 0;
+  let depthCullSphere = null, depthCullCenter = null; // Created on first use.
+  function beyondDepthLimit(object, camera, depthLimit) {
+    if (object.isSprite) return false;
+    if (!depthCullSphere) { depthCullSphere = new THREE.Sphere(); depthCullCenter = new THREE.Vector3(); }
+    let sphere = instancedReplaySphere(object);
+    if (!sphere) {
+      if (object.isInstancedMesh && !hasAuthoredInstanceBounds(object)) return false; // Base-geometry bounds only: unknown extent.
+      const geometry = object.geometry;
+      if (!geometry) return false;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      if (!geometry.boundingSphere || !(geometry.boundingSphere.radius >= 0)) return false;
+      sphere = depthCullSphere.copy(geometry.boundingSphere).applyMatrix4(object.matrixWorld);
+    }
+    const viewDepth = -depthCullCenter.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse).z;
+    return Number.isFinite(viewDepth) && viewDepth - sphere.radius > depthLimit + DEPTH_CULL_MARGIN;
+  }
+  function cullReplayGroup(camera, candidates, depthLimit = Infinity) {
     if (!candidates.length || !setReplayCullFrustum(camera, elevationScissorRect, scissorTargetWidth, scissorTargetHeight)) return null;
     const hidden = new Map(); // Restored immediately after this group’s colorless depth draw.
+    const depthCull = replayDepthCullEnabled && Number.isFinite(depthLimit);
+    lastReplayDepthCulled = 0;
+    lastReplayDepthLimit = Number.isFinite(depthLimit) ? Math.round(depthLimit * 100) / 100 : String(depthLimit);
+    lastReplayDepthCandidates = candidates.length;
     for (const object of candidates) {
       if (!object.visible || hasAlternateReplayPose(object)) continue;
-      if (replayFrustumIntersects(object)) continue;
+      const inside = replayFrustumIntersects(object);
+      if (inside && !(depthCull && beyondDepthLimit(object, camera, depthLimit))) continue;
+      if (inside) { replayDepthCulled++; lastReplayDepthCulled++; } // In the scissor, but wholly behind the gear.
       hidden.set(object, true);
       object.visible = false;
     }
@@ -2706,6 +2840,7 @@
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const near = Number(camera.near) || 0;
+    replayScissorRect.maxViewDepth = -Infinity; // Farthest view depth of any projected box (see cullReplayGroup's depth limit).
     function includeBounds(mesh) {
       const geometry = mesh?.geometry; // Used to project one held mesh or one visible child with a live enchantment emitter.
       const skinned = !!mesh?.isSkinnedMesh && skinnedScissorEnabled; // Bounded per bone (forEachSkinnedBox).
@@ -2717,8 +2852,12 @@
         if (!geometry.boundingBox) geometry.computeBoundingBox();
         if (!geometry.boundingBox || geometry.boundingBox.isEmpty()) return true;
       }
+      let drawHook = mesh.onBeforeRender; // Innermost moving hook under passive wrappers (see effectiveDrawHook).
+      for (let depth = 0; depth < 8 && typeof drawHook?.hobunjiDrawHookWraps === 'function'; depth++) drawHook = drawHook.hobunjiDrawHookWraps;
+      replayScissorRect.rotationOrigin = drawHook?.hobunjiRotatesAboutWorldOrigin === true // Rotation-only draw hook (see rotatesAboutWorldOrigin).
+        ? (replayScissorRect.originScratch ||= new THREE.Vector3()).setFromMatrixPosition(mesh.matrixWorld) : null;
       const parity = mesh.__hobunjiXrayBoundParity;
-      const capturedPose = parity && parity.hook === mesh.onBeforeRender && parity.isFresh?.()
+      const capturedPose = parity && parity.hook === drawHook && parity.isFresh?.()
         ? parity.visibleMatrixWorld : null; // May be the alternative matrix in the real parity draw.
       // A fixed one- or two-pass loop avoids allocating a closure or array for
       // each tool, NPC hand and foot during every projected x-ray bounds test.
@@ -2726,7 +2865,13 @@
         const matrix = poseIndex === 0 ? mesh.matrixWorld : capturedPose;
         if (skinned) {
           const failure = forEachSkinnedBox(mesh, matrix, (box, skinMatrix) => includeLocalBox(mesh, box, skinMatrix));
-          if (failure) { lastScissorFailureReason = failure; return false; }
+          if (failure) {
+            lastScissorFailureReason = failure;
+            const label = `${mesh.name || mesh.type}${failure === 'skinned-draw-hook' ? '@' + (mesh.onBeforeRender.name || 'anonymous') : ''}`;
+            const counts = replayScissorRect.fullscreenMeshes ||= Object.create(null); // Mesh (and hook) -> fullscreen replays it forced.
+            counts[label] = (counts[label] || 0) + 1;
+            return false;
+          }
         } else if (!includeLocalBox(mesh, geometry.boundingBox, matrix)) return false;
       }
       if (skinned) skinnedScissorBounds++;
@@ -2745,6 +2890,17 @@
         scissorBox.min.z -= lateral; scissorBox.max.z += lateral;
         scissorBox.min.y -= lateral; scissorBox.max.y += dungeonRise;
       }
+      const origin = replayScissorRect.rotationOrigin;
+      if (origin) { // Any draw-time yaw about the origin stays inside this sphere's box.
+        const dx = Math.max(Math.abs(scissorBox.min.x - origin.x), Math.abs(scissorBox.max.x - origin.x));
+        const dy = Math.max(Math.abs(scissorBox.min.y - origin.y), Math.abs(scissorBox.max.y - origin.y));
+        const dz = Math.max(Math.abs(scissorBox.min.z - origin.z), Math.abs(scissorBox.max.z - origin.z));
+        const radius = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!Number.isFinite(radius)) { lastScissorFailureReason = 'non-finite-projection'; return false; }
+        scissorBox.min.set(origin.x - radius, origin.y - radius, origin.z - radius);
+        scissorBox.max.set(origin.x + radius, origin.y + radius, origin.z + radius);
+        replayScissorRect.rotationHookBounds = (replayScissorRect.rotationHookBounds || 0) + 1; // Boxes widened for a rotation-only draw hook.
+      }
       return includeBox(scissorBox);
     }
     function includeParticleBounds(particle) {
@@ -2755,20 +2911,53 @@
       scissorBox.max.set(scissorCorner.x + radius, scissorCorner.y + radius, scissorCorner.z + radius);
       return includeBox(scissorBox);
     }
+    // View-space corners for near-plane clipping (x,y,z per corner; index bits x=1, y=2, z=4).
+    const view = replayScissorRect.viewCorners || (replayScissorRect.viewCorners = new Float64Array(24));
+    function includeProjected(x, y, z) {
+      scissorCorner.set(x, y, z).applyMatrix4(camera.projectionMatrix);
+      if (!Number.isFinite(scissorCorner.x) || !Number.isFinite(scissorCorner.y)) return false;
+      if (scissorCorner.x < minX) minX = scissorCorner.x;
+      if (scissorCorner.x > maxX) maxX = scissorCorner.x;
+      if (scissorCorner.y < minY) minY = scissorCorner.y;
+      if (scissorCorner.y > maxY) maxY = scissorCorner.y;
+      return true;
+    }
     function includeBox({ min, max }) {
+      const perspective = !!camera.isPerspectiveCamera;
+      let behind = 0;
       for (let corner = 0; corner < 8; corner++) {
         scissorCorner.set(corner & 1 ? max.x : min.x, corner & 2 ? max.y : min.y, corner & 4 ? max.z : min.z);
         scissorCorner.applyMatrix4(camera.matrixWorldInverse);
-        if (camera.isPerspectiveCamera && scissorCorner.z > -near) {
-          lastScissorFailureReason = 'near-plane-intersection';
-          return false; // Never clip uncertain near-plane projections.
-        }
-        scissorCorner.applyMatrix4(camera.projectionMatrix);
-        if (scissorCorner.x < minX) minX = scissorCorner.x;
-        if (scissorCorner.x > maxX) maxX = scissorCorner.x;
-        if (scissorCorner.y < minY) minY = scissorCorner.y;
-        if (scissorCorner.y > maxY) maxY = scissorCorner.y;
+        view[corner * 3] = scissorCorner.x; view[corner * 3 + 1] = scissorCorner.y; view[corner * 3 + 2] = scissorCorner.z;
+        if (-scissorCorner.z > replayScissorRect.maxViewDepth) replayScissorRect.maxViewDepth = -scissorCorner.z;
+        if (perspective && scissorCorner.z > -near) behind++;
       }
+      if (behind === 8) return true; // Wholly behind the near plane: the GPU clips every fragment of it.
+      // A box crossing the near plane is clipped to it exactly as the GPU clips
+      // its triangles: the visible part is the hull of the in-front corners and
+      // the points where box edges cross z = -near, so their projections bound
+      // every pixel it can draw. (This used to force a full-screen replay.)
+      for (let corner = 0; corner < 8; corner++) {
+        const z = view[corner * 3 + 2];
+        if (behind && z > -near) continue;
+        if (!includeProjected(view[corner * 3], view[corner * 3 + 1], z)) { lastScissorFailureReason = 'non-finite-projection'; return false; }
+      }
+      if (!behind) return true;
+      for (let a = 0; a < 8; a++) {
+        for (let bit = 1; bit < 8; bit <<= 1) {
+          if (a & bit) continue; // Each of the 12 edges once: from the corner with this axis bit clear.
+          const b = a | bit;
+          const za = view[a * 3 + 2], zb = view[b * 3 + 2];
+          if ((za > -near) === (zb > -near)) continue;
+          const t = (-near - za) / (zb - za);
+          if (!includeProjected(view[a * 3] + (view[b * 3] - view[a * 3]) * t,
+            view[a * 3 + 1] + (view[b * 3 + 1] - view[a * 3 + 1]) * t, -near)) {
+            lastScissorFailureReason = 'non-finite-projection';
+            return false;
+          }
+        }
+      }
+      replayScissorRect.nearPlaneClippedBoxes = (replayScissorRect.nearPlaneClippedBoxes || 0) + 1;
       return true;
     }
     if (worldBox && !includeBox(worldBox)) return false;
@@ -2958,7 +3147,7 @@
     // The ordinary scene contains water far from the character even on dry
     // tiles. Do not pay for extra rendering passes when none of that
     // water/slush can overlap hands, held gear or feet. Match the existing
-    // replay scissor's conservative projection, including near-plane fallback.
+    // replay scissor's conservative projection, including near-plane clipping.
     if (!replayScissorRect(renderer, camera, overlayMeshes, footTintScreenRect)) return true;
     if (footTintScreenRect.z <= 0 || footTintScreenRect.w <= 0) return false;
     if (!setReplayCullFrustum(camera, footTintScreenRect, scissorTargetWidth, scissorTargetHeight)) return true;
@@ -3659,11 +3848,13 @@
     if (tintOverlay) groups = splitXrayGroupsForTint(groups, tintScopeByMesh, nearbyTintCovers);
     if (!groups.length && !tintOverlay) { emptyHeldReplayTransactionsAvoided++; return; } // No gear color or intersecting water can change a pixel.
     const hasScissorApi = !!(glState?.scissor && glState?.setScissorTest); // Separates unavailable GL scissor support from unsafe geometry.
-    let scissored = replayScissorEnabled && hasScissorApi && replayScissorRect(renderer, camera, scissorMeshes, scissorRect);
+    // Airborne gear clears depth and rebuilds it; where clears ignore the scissor (WebGPU) that must cover the whole frame.
+    const unclippedClear = rebuildAirborne && !!glState?.scissorClearsWholeTarget;
+    let scissored = replayScissorEnabled && hasScissorApi && !unclippedClear && replayScissorRect(renderer, camera, scissorMeshes, scissorRect);
     lastHeldFullscreenReason = scissored ? 'none' : !replayScissorEnabled ? 'disabled'
-      : !hasScissorApi ? 'scissor-api-unavailable' : lastScissorFailureReason;
+      : !hasScissorApi ? 'scissor-api-unavailable' : unclippedClear ? 'airborne-unclipped-depth-clear' : lastScissorFailureReason;
     if (scissored && (scissorRect.z <= 0 || scissorRect.w <= 0)) { emptyHeldReplayTransactionsAvoided++; return; } // Valid empty union: no drawable pixel, stencil or depth change.
-    const groupCullCandidates = groups.length > 1 ? [] : null; // Reuse the union cull traversal for tighter group depth draws.
+    const groupCullCandidates = groups.length > 1 || (groups.length && replayDepthCullEnabled) ? [] : null; // Reuse the union cull traversal for tighter group depth draws (and the per-group depth cull).
     const ordinaryCandidates = groups.length ? [] : null; // Filled only by a successful union cull.
     let ordinarySnapshot = null; // Same-frame visible snapshot, never retained across renders.
     let replayCulled = null;
@@ -3700,7 +3891,9 @@
       } else {
         fullscreenReplayCount++;
         lastReplayScissorCoverage = 1;
+        fullscreenReasonCounts[lastHeldFullscreenReason] = (fullscreenReasonCounts[lastHeldFullscreenReason] || 0) + 1;
       }
+      lastReplayDecision = scissored ? 'scissored' : 'fullscreen:' + lastHeldFullscreenReason;
       renderer.autoClear = false;
       renderer.autoClearColor = false;
       renderer.autoClearDepth = false;
@@ -3750,6 +3943,7 @@
 
       for (const group of groups) {
         const groupScissored = scissored && applyElevationScissor(renderer, camera, group.meshes, glState);
+        const groupDepthLimit = groupScissored ? replayScissorRect.maxViewDepth : Infinity; // This group's farthest gear depth.
         const supplementDepth = canLockColorMask && !rebuildAirborne; // Airborne gear must not reuse base sky/backdrop depth.
         if (supplementDepth) ordinaryDepthClearsAvoided++;
         else {
@@ -3774,7 +3968,7 @@
         let backgroundHidden = null; // Only the colorless depth submission drops the visual horizon; the world and final depth restore retain it.
         let colorOnlyHidden = null; // Held-gear VFX with no depth/stencil writes: no-ops while the colour mask is locked.
         try {
-          if (groupScissored && groupCullCandidates) groupCulled = cullReplayGroup(camera, groupCullCandidates);
+          if (groupScissored && groupCullCandidates) groupCulled = cullReplayGroup(camera, groupCullCandidates, supplementDepth ? groupDepthLimit : Infinity);
           if (groupScissored) npcReplayRestore = window.NpcViewFrustumCull?.suspendOutsideReplayRect?.(
             scene, camera, elevationScissorRect, scissorTargetWidth, scissorTargetHeight, group.meshes);
           backgroundHidden = backgroundMeshes.length && !supplementDepth ? hideObjects(backgroundMeshes) : null;
@@ -3917,7 +4111,14 @@
           }
           // Distant meshes remain hidden from ALL replay stages, and the merged
           // shader rejects distant fragments of any nearby mesh as well.
-          const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers);
+          const slushRejection = slushSinglePassEnabled
+            ? slushSinglePassRejection(nearbyTintCovers, camera, scissored ? scissorRect : null) : 'disabled';
+          const combineSlush = slushRejection === null; // Scoped to the exact active cover set.
+          if (slushSinglePassEnabled) {
+            slushSinglePassLastResult = slushRejection ?? 'combined';
+            if (!combineSlush) slushSinglePassFallbacks++;
+          }
+          const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);
           try {
             camera.layers.mask = WATER_REPLAY_MASK;
             const tintPerf = window.PerfProfiler?.begin('held-overlay: submerged gear tint');
@@ -3925,18 +4126,21 @@
             else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
             window.PerfProfiler?.end(tintPerf);
             waterReplayCount++;
+            if (combineSlush) slushSinglePassDraws++;
           } finally {
             restoreMaterialStates(tintStates);
           }
-          const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);
-          try {
-            camera.layers.mask = WATER_REPLAY_MASK;
-            const depthPerf = window.PerfProfiler?.begin('held-overlay: translucent cover depth');
-            if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera);
-            else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
-            window.PerfProfiler?.end(depthPerf);
-          } finally {
-            restoreMaterialStates(coverDepthStates);
+          if (!combineSlush) {
+            const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);
+            try {
+              camera.layers.mask = WATER_REPLAY_MASK;
+              const depthPerf = window.PerfProfiler?.begin('held-overlay: translucent cover depth');
+              if (waterOnlyHidden || mixedWaterHidden) rawRender.call(renderer, scene, camera);
+              else withReplayStaticRootPrune(scene, WATER_REPLAY_MASK, () => rawRender.call(renderer, scene, camera));
+              window.PerfProfiler?.end(depthPerf);
+            } finally {
+              restoreMaterialStates(coverDepthStates);
+            }
           }
         } finally {
           if (mixedWaterHidden) restoreVisibility(mixedWaterHidden);
@@ -3969,7 +4173,7 @@
   function isShellOutlinePass(scene, camera) {
     const material = scene?.overrideMaterial;
     return Number(camera?.layers?.mask ?? 0) >>> 0 === SHELL_MASK
-      && material?.isShaderMaterial
+      && (material?.isShaderMaterial || material?.isNodeMaterial)
       && material.side === THREE.BackSide
       && !!material.uniforms?.uThickness;
   }
@@ -4208,6 +4412,7 @@
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
@@ -4247,6 +4452,10 @@
       missingStencilFootReplaySkips: missingStencilFootReplaySkipCount,
       scissoredReplays: scissoredReplayCount,
       fullscreenReplays: fullscreenReplayCount,
+      lastReplayDecision, // What the last held replay that actually ran did (not overwritten by the all-off fast path).
+      fullscreenReasons: { ...fullscreenReasonCounts },
+      fullscreenMeshes: { ...(replayScissorRect.fullscreenMeshes || {}) },
+      rotationHookBounds: replayScissorRect.rotationHookBounds || 0,
       lastHeldFullscreenReason,
       baseReplayCandidates: lastBaseReplayCandidates,
       baseOffscreenFiltered: lastBaseOffscreenFiltered,
@@ -4259,7 +4468,8 @@
       replayScissorEnabled, autoInertReplayEnabled, // Read by the Settings toggles (render-optimization-settings.js).
       lastReplayCulled: lastReplayCulledCount,
       lastReplayKept: lastReplayKeptCount,
-      lastReplayInstancedCulled, lastReplayInstancedKept, lastReplayInert: lastReplayInertCount, autoInertReplaySkips: autoInertReplayCount, colorOnlyDepthSkipEnabled, colorOnlyDepthSkips, skinnedScissorEnabled, skinnedScissorBounds, replayParticipants: replayParticipantPolicy, shortXraySpecies: [...shortXraySpecies], feetWaterTintDistance, localReplayRingEnabled, localReplayTileRadius: XRAY_TILE_RADIUS, localReplayRingSkips, nonParticipantReplaySkips, otherWeaponXrayLimit, otherWeaponXrayBudgetSkips, lastOtherWeaponXrayActors, heldOwnerLinkEnabled, gearParticlesOnceEnabled, gearParticleSkips, lastGearParticles,
+      replayDepthCullEnabled, replayDepthCulled, lastReplayDepthCulled, lastReplayDepthLimit, lastReplayDepthCandidates,
+      lastReplayInstancedCulled, lastReplayInstancedKept, lastReplayInert: lastReplayInertCount, autoInertReplaySkips: autoInertReplayCount, colorOnlyDepthSkipEnabled, colorOnlyDepthSkips, skinnedScissorEnabled, skinnedScissorBounds, nearPlaneClippedBoxes: replayScissorRect.nearPlaneClippedBoxes || 0, replayParticipants: replayParticipantPolicy, shortXraySpecies: [...shortXraySpecies], feetWaterTintDistance, localReplayRingEnabled, localReplayTileRadius: XRAY_TILE_RADIUS, localReplayRingSkips, nonParticipantReplaySkips, otherWeaponXrayLimit, otherWeaponXrayBudgetSkips, lastOtherWeaponXrayActors, heldOwnerLinkEnabled, gearParticlesOnceEnabled, gearParticleSkips, lastGearParticles,
       instancedReplaySphereReuses,
       baseWorldRenders: baseWorldRenderCount,
       selectiveOverlays: selectiveOverlayCount,
@@ -4288,7 +4498,7 @@
     const signature = JSON.stringify(state);
     if (signature !== lastDebugSignature) {
       lastDebugSignature = signature;
-      const message = `[held-depth] enabled=${state.enabled} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
+      const message = `[held-depth] enabled=${state.enabled} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} lastReplay=${state.lastReplayDecision} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
       if (typeof window.__farmLog === 'function') window.__farmLog(message, 'render');
       else console.debug(message);
     }
@@ -4350,6 +4560,7 @@
     performanceCounters: () => ({ // No classification flush; safe for capture start/end.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
+      slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
@@ -4360,12 +4571,14 @@
     debugLogSnapshot,
     setReplayScissorEnabled: value => { replayScissorEnabled = value !== false; return replayScissorEnabled; },
     setReplayCullEnabled: value => { replayCullEnabled = value !== false; return replayCullEnabled; },
+    setReplayDepthCullEnabled: value => { replayDepthCullEnabled = value !== false; return replayDepthCullEnabled; }, // A/B: occluders behind the gear.
     setAutoInertReplayEnabled: value => { autoInertReplayEnabled = value !== false; return autoInertReplayEnabled; },
     setColorOnlyDepthSkipEnabled: value => { colorOnlyDepthSkipEnabled = value !== false; return colorOnlyDepthSkipEnabled; },
     setSkinnedScissorEnabled: value => { skinnedScissorEnabled = value !== false; return skinnedScissorEnabled; },
     actorXrayDefaults,
     getActorXrayEnabled: group => Object.hasOwn(actorXrayEnabled, group) ? actorXrayEnabled[group] : null,
     setActorXrayEnabled,
+    setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
     setReplayStaticRootPruneEnabled: value => { replayStaticRootPruneEnabled = value !== false; return replayStaticRootPruneEnabled; },
@@ -4389,6 +4602,8 @@
     // Retained as a compatibility no-op for the former camera-mode toggle.
     // Ground/grass x-ray is now an invariant of held weapon presentation.
     setEnabled() { enabled = true; },
+    // Base cost A/B only (js/base-cost-ab.js): true skips the held/character redraw so its share of the frame can be measured.
+    setDiagnosticBypass(value) { enabled = value !== true; return !enabled; },
     enforceHeldInvariant() {
       if (classificationScheduled) flushClassification();
       for (const mesh of heldRegistry) enforceHeldMesh(mesh);

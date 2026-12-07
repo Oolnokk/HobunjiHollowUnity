@@ -4,9 +4,9 @@
 (() => {
   'use strict';
 
-  if (Number(window.ColorFill?.version) >= 8) return;
+  if (Number(window.ColorFill?.version) >= 9) return;
 
-  const VERSION = 8;
+  const VERSION = 9;
   let lastShadeFill = null; // Mobile/debug diagnostics: most recent relative-shading fill.
   const lastShadeFillByLabel = new Map(); // Used by Pixel Probe to retain named renderer passes even when later generic fills overwrite "last".
   let shadeFillSequence = 0; // Monotonic render-pass id used to distinguish a current named fill from an older one in copied diagnostics.
@@ -165,6 +165,45 @@
     return reference;
   }
 
+  // One flag per pixel for authored art whose coat is keyed by a source hue
+  // (creature coats, Omgurku connectors). Pure so the pixel worker can build the
+  // same selection without a main-thread pass over the whole sprite.
+  function sourceKeyMask(px, sourceKey) {
+    const n = parseInt(String(sourceKey.hex).slice(1), 16);
+    const keyRgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const matches = new Uint8Array(px.length >> 2);
+    const keyHsv = rgbToHsv(...keyRgb);
+    const tolerance = Number.isFinite(sourceKey.hueTolerance) ? sourceKey.hueTolerance : 20;
+    const minSaturation = Math.max(0.04, keyHsv.s * (Number.isFinite(sourceKey.minSaturationRatio) ? sourceKey.minSaturationRatio : 0.45));
+    const minValue = Number.isFinite(sourceKey.minValue) ? Math.max(0, Math.min(1, sourceKey.minValue)) : 0; // Species-specific outline protection for dark pixels whose noisy hue resembles the coat.
+    const keyH = keyHsv.h;
+    for (let i = 0; i < px.length; i += 4) {
+      if (!px[i + 3]) continue;
+      // Inlined rgbToHsv (identical arithmetic, no per-pixel object) — this loop runs over every pixel of a 1M+ pixel sprite.
+      const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+      if (max < minValue || (max === 0 ? 0 : delta / max) < minSaturation) continue; // v and s gates first: they reject most pixels before any hue math.
+      let h = 0;
+      if (delta !== 0) {
+        if (max === r) h = ((g - b) / delta) % 6;
+        else if (max === g) h = (b - r) / delta + 2;
+        else h = (r - g) / delta + 4;
+        h *= 60;
+        if (h < 0) h += 360;
+      }
+      if (hueDistance(h, keyH) <= tolerance) matches[i >> 2] = 1;
+    }
+    return matches;
+  }
+
+  // Lets a fill done in the pixel worker show up in the main thread's
+  // diagnostics exactly as if it had run here.
+  function recordShadeFill(entry) {
+    if (!entry || typeof entry !== 'object') return;
+    lastShadeFill = { ...entry, sequence: ++shadeFillSequence };
+    if (lastShadeFill.label) lastShadeFillByLabel.set(lastShadeFill.label, { ...lastShadeFill });
+  }
+
   // Hue/saturation replacement that preserves source HSV value. This remains
   // useful for keyed liquid fills and source-keyed metal regions, but the math
   // lives here rather than in each renderer.
@@ -214,6 +253,8 @@
     shadeFillConfig,
     createShadeReference,
     shadeFillPixels,
+    sourceKeyMask,
+    recordShadeFill,
     hsvValueFillPixels,
     debugSnapshot,
   });

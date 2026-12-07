@@ -401,7 +401,9 @@
       uHobunjiWaterReplayClipRadius: { value: 0 }, // The held renderer supplies the same tile radius used by its CPU guard.
       uHobunjiWaterReplayClipScopes: { value: new Float32Array(24) }, // Six vec4 pairs cover twelve owner tiles with modest WebGL1 uniforms.
     };
-    const material = new THREE.ShaderMaterial({
+    const material = typeof window !== 'undefined' && window.HobunjiRenderer?.nodeMaterials && THREE.TSL
+      ? createNodeMaterial(THREE, uniforms)
+      : new THREE.ShaderMaterial({
       name: 'merged_textured_water_material',
       uniforms,
       vertexShader: `
@@ -482,6 +484,7 @@
 
     if (options.textureUrl) {
       new THREE.TextureLoader().load(options.textureUrl, texture => {
+        const uniforms = material.uniforms; // The node material's uniforms replace the plain ones above.
         texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
         texture.colorSpace = THREE.SRGBColorSpace;
         uniforms.uWaterTexture.value = texture;
@@ -491,6 +494,69 @@
         options.log?.(`[water-render] texture load failed (${options.textureUrl}): ${error?.message || error}`, 'warn');
       });
     }
+    return material;
+  }
+
+  // WebGPURenderer runs only node materials: TSL version of the water shader in
+  // createMaterial(), with the same uniforms object (held-object-render-order.js
+  // writes the replay-clip and depth-only slots). Keep the two in step.
+  // uHobunjiWaterReplayClipScopes stays a plain Float32Array that callers fill
+  // in place; six vec4 uniforms copy it before each render.
+  function createNodeMaterial(THREE, plain) {
+    const {
+      Fn, If, Discard, uniform, texture, attribute, uv, positionWorld, vec2, vec3, vec4, float,
+      fract, dot, mix, clamp, min, length, sin, smoothstep, abs, max,
+    } = THREE.TSL;
+    const material = new THREE.NodeMaterial();
+    Object.assign(material, {
+      name: 'merged_textured_water_material', transparent: true, depthTest: true, depthWrite: false,
+      side: THREE.FrontSide, fog: false, lights: false,
+    });
+    const u = material.uniforms = {
+      uTime: uniform(plain.uTime.value),
+      uWaterTexture: texture(plain.uWaterTexture.value),
+      uDeepColor: uniform(plain.uDeepColor.value),
+      uShallowColor: uniform(plain.uShallowColor.value),
+      uOpacity: uniform(plain.uOpacity.value),
+      uHobunjiSurfaceOcclusionDepthOnly: uniform(0),
+      uHobunjiSurfaceOcclusionDepthAlphaThreshold: uniform(plain.uHobunjiSurfaceOcclusionDepthAlphaThreshold.value),
+      uHobunjiWaterReplayClipScopeCount: uniform(0),
+      uHobunjiWaterReplayClipRadius: uniform(0),
+      uHobunjiWaterReplayClipScopes: plain.uHobunjiWaterReplayClipScopes,
+    };
+    const packed = u.uHobunjiWaterReplayClipScopes.value;
+    const scopePairs = Array.from({ length: 6 }, (_, i) => {
+      const value = new THREE.Vector4();
+      return uniform(value).onRenderUpdate(() => value.fromArray(packed, i * 4));
+    });
+    material.fragmentNode = Fn(() => {
+      const worldXZ = positionWorld.xz;
+      If(u.uHobunjiWaterReplayClipScopeCount.greaterThan(0.5), () => {
+        const nearOwner = float(0).toVar();
+        const near = (center, index) => float(index).lessThan(u.uHobunjiWaterReplayClipScopeCount)
+          .and(max(abs(worldXZ.x.sub(center.x.add(0.5))), abs(worldXZ.y.sub(center.y.add(0.5)))).lessThanEqual(u.uHobunjiWaterReplayClipRadius));
+        scopePairs.forEach((pair, i) => {
+          If(near(pair.xy, i * 2).or(near(pair.zw, i * 2 + 1)), () => { nearOwner.assign(1); });
+        });
+        If(nearOwner.lessThan(0.5), () => { Discard(); });
+      });
+      const vUv = uv();
+      const depth = attribute('aDepth', 'float');
+      const coverage = attribute('aCoverage', 'float');
+      const flow = attribute('aFlow', 'vec2');
+      const textureUv = fract(vUv.add(vec2(u.uTime.mul(TEXTURE_SCROLL_U), u.uTime.mul(TEXTURE_SCROLL_V))));
+      const pattern = dot(u.uWaterTexture.sample(textureUv).rgb, vec3(0.299, 0.587, 0.114));
+      const baseColor = mix(u.uShallowColor, u.uDeepColor, clamp(depth, 0, 1));
+      const flowSheen = min(1, length(flow)).mul(0.045)
+        .mul(sin(vUv.x.add(vUv.y).mul(28).sub(u.uTime.mul(2))).mul(0.5).add(0.5));
+      const surfaceColor = mix(baseColor.mul(0.72), baseColor.mul(1.22), pattern).add(flowSheen);
+      const alpha = u.uOpacity.mul(mix(0.075, 1, smoothstep(0, 1, coverage))).toVar();
+      // Colorless depth replay: faint fringe must not become a full-strength depth occluder.
+      If(u.uHobunjiSurfaceOcclusionDepthOnly.greaterThan(0.5).and(alpha.lessThan(u.uHobunjiSurfaceOcclusionDepthAlphaThreshold)), () => { Discard(); });
+      // Later passes (js/water-body-outline-overlay.js) add colour steps here, as the GLSL patches splice in after flowSheen.
+      const color = (material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor);
+      return vec4(color, alpha);
+    })();
     return material;
   }
 

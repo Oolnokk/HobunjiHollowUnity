@@ -154,11 +154,13 @@ Registered hooks, in order (lower runs first, its restore runs last):
 | 500 | `crop-billboard-presentation` | frame | crop-billboard-presentation.js | crops anchored to soil under water |
 | 600 | `heftroot-billboard` | frame | heftroot-billboard-bridge.js | heftroot planes face the camera |
 | 700 | `crop-sprite-art` | frame | crop-sprite-art.js | crop billboards face the camera |
+| 750 | `crop-billboard-batches` | frame | crop-billboard-batches.js | after the crop hooks above: visible crop billboard planes (cluster plants, heftroot) hidden and drawn as one `InstancedMesh` per texture/colour/alpha/depth state, layers and render order (transparent groups back to front, bounds via `InstancedMeshBounds`); planes restored at `endWorldFrame` |
 | 800 | `player-body-composer` | frame | player-body-transform-composer.js | composed player body, deadzone, head aim, neck limit, pants re-skin |
 | 900 | `npc-performance-reaction-lock` | frame | npc-performance-reaction-lock-runtime.js | hides social targets of instrument-locked NPCs |
 | 950 | `family-baby-limbs` | frame | family-baby-limbs.js | carried baby's cloned 3D hands/feet wave and kick; rest pose restored |
 | 1000 | `npc-social-inhibition` | frame | npc-social-inhibition-runtime.js | NPC social facing / dance sway |
 | 5000 | `geometry-auto-lod` | render | geometry-auto-lod.js | Opt-in geometry substitutions, restored after every draw |
+| 899999000 | `hidden-static-matrix-skip` | render | hidden-static-matrix-skip.js | world scene only: installs/restores a scene-instance `updateMatrixWorld` that skips hidden, already-computed subtrees inside static producer roots (wilderness chunks, dense wall, path bricks, mesa tiers, background/landmark scenery, grass chunk groups); every 30th walk is a full walk; A/B `HiddenStaticMatrixSkip.setEnabled(false)` |
 | 900000000 | `dense-wall-static-matrices` | render | dense-forest-wall-batches.js | opt-in r128 owner-specific static branch matrix reuse; installs/restores only the active scene instance method during native rendering |
 
 The opt-in `performance-debug-native-pass` hook (order 1e9, render scope) records native CPU per observed submission on the gameplay renderer only. The `render passes` timing bucket remains the whole-world-frame total. Disabling the profiler unregisters the hook; live GPU counters and active-scene reads use the renderer and pipeline owners directly.
@@ -322,10 +324,11 @@ Rules:
 
 ```js
 WorldRenderPipeline.captureFrame();          // next frame: every native render
-WorldRenderPipeline.lastCapture().passes     // [{ pass, worldScene, sceneAutoUpdate, layers:[names], override, target, draws, triangles, ms }]
+WorldRenderPipeline.lastCapture().passes     // [{ pass, worldScene, sceneAutoUpdate, layers:[names], override, target, draws, triangles, ms }] (draws/triangles are this pass's own)
 WorldRenderPipeline.lastCapture().mainMatrixCensus // Draw-state graph after scopes/hooks, including hidden descendants.
 WorldRenderPipeline.lastCapture().scopeTimings // One-shot scope preparation elapsed ms.
 WorldRenderPipeline.snapshot()               // last frame: native renders, scopes, errors
+WorldRenderPipeline.frameDraws()             // whole-frame draws/triangles/render() calls, both backends (Pixel Probe drawsPerFrame)
 WorldRenderPipeline.setScopeEnabled('zone-prop-batches', false) // A/B one scope
 RenderHooks.getDebug()                       // hooks in order: calls/applies/skips/errors
 CharacterVisuals.audit('map_western_slope')  // characters by kind + which visual systems cover them
@@ -334,6 +337,10 @@ await CharacterVisuals.captureVisibilityReport() // "X is invisible": per charac
                                              // (also Settings → Dev Tools → "Character visibility report", copies the text)
 CharacterHeldTools.snapshot()                // player vs holder meshes, per-appearance metal variants
 CloudForestAvatarDepthOccluder.snapshot()    // mist depth helpers per character part
+BaseCostAB.run()                             // ON-DEVICE (~1 min; also menu → Debug → "⏱ Base cost A/B", shows a copyable report):
+                                             //   removes one part of the frame per window: renderOff / halfResolution / outlinesOff / heldReplayOff
+                                             //   (HeldObjectRenderOrder.setDiagnosticBypass) / npcLogicOff / npcsHidden / grassHidden / terrainHidden /
+                                             //   skyHidden / rainHidden; reports fps, frame, game-loop and render ms and what each saves.
 RenderABBenchmark.run()                      // ON-DEVICE (~45 s; also Settings → Dev Tools → "Render A/B benchmark", copies the report):
                                              //   variants default / outlinesOff / painterlyOff / halfResolution / nearForest / fadedTreesDrawn / treeInstancingOn / propBatchesOff / gearParticlesEveryPass / npcWeaponsXray / skinnedScissorOff / mistOff / rainOff / cloudsOff
                                              //   (+ frameScopeOff via { variants: [...] }): fps, p90, render CPU, triangles, GPU where timer queries exist;
@@ -342,7 +349,7 @@ RenderABBenchmark.run()                      // ON-DEVICE (~45 s; also Settings 
                                              //   also: held/x-ray replays per frame (scissored vs fullscreen + reason) and the
                                              //   top draws per pass for one sampled frame (what actually fills each pass)
 ?renderContext=lean                          // reload flag: no canvas MSAA, no preserveDrawingBuffer (report shows the context attributes)
-HeldObjectRenderOrder.snapshot()             // replay scissor/fullscreen counts + reasons, culled/kept, colorOnlyDepthSkips
+HeldObjectRenderOrder.snapshot()             // replay scissor/fullscreen counts + reasons, culled/kept, colorOnlyDepthSkips; lastReplayDecision/fullscreenReasons describe replays that actually ran; lastReplayDecision/fullscreenReasons describe replays that actually ran
 HeldObjectRenderOrder.setColorOnlyDepthSkipEnabled(false) // A/B: draw no-op VFX (enchantment motes) in colourless replays again
 HeldObjectRenderOrder.setGearParticlesOnceEnabled(false) // A/B: particles on held gear (enchantment motes, weapon-layer fire) drawn in the base
                                              //   pass and every replay group again; on (default) they draw once, in the overlay of the
@@ -360,7 +367,11 @@ HeldObjectRenderOrder.setOtherWeaponXrayLimit(n)       // only the n armed non-p
 HeldObjectRenderOrder.setSkinnedScissorEnabled(false)  // A/B: skinned bodies force full-screen held/x-ray replays again (reason skinned-mesh).
                                              //   On (default) they are bounded per bone; a hook that can re-pose a mesh at draw time
                                              //   still falls back ('skinned-draw-hook') unless it publishes __hobunjiXrayBoundParity
-                                             //   (hand/foot/portrait outline-parity adapters do: both poses are bounded).
+                                             //   (hand/foot/portrait outline-parity adapters do: both poses are bounded) or flags the
+                                             //   hook hobunjiRotatesAboutWorldOrigin (shoulder-pet world yaw: the box widens to a sphere
+                                             //   about the mesh origin). Passive wrapper hooks (read-only captures, overlay
+                                             //   material sync) set hook.hobunjiDrawHookWraps = previousHook (or null) and are looked
+                                             //   through. snapshot().fullscreenMeshes names the meshes that still fall back.
 RenderHooks.setTiming(true)                  // per-hook ms
 RenderHooks.setEnabled('crop-sprite-art', false) // A/B one hook
 HobunjiRenderLayers.describe(mask)           // bits → names
@@ -379,6 +390,23 @@ run these diagnostic walks or timing calls.
 If a visual is wrong only in one pass (e.g. its outline is offset from the
 sprite), capture a frame and compare which passes draw it and with which layers
 before touching materials.
+
+**Which object owns a pile of draws.** The pass totals do not say what the draws
+are. Unnamed nodes show up only as their type, for example "Group [T]" for an
+unnamed transparent group. To find the owners, wrap the per-object draw function
+for a couple of frames:
+- WebGPU: `renderer._renderObjectDirect(object, material, ...)`;
+- WebGL: `renderer.renderBufferDirect(camera, scene, geometry, material, object, group)`.
+
+Then:
+1. Count only draws where `WorldRenderPipeline.currentPass() === 'main'`.
+2. Walk each object up to its root under `GridTileAccessors.getActiveScene()`.
+3. Group the draws by a signature string. Include the root's name and userData keys,
+   the object's type and name, and the geometry and material types.
+
+That is how the Cloud Forest "unnamed transparent" draws were traced to one held
+weapon's Dead-Light Orb enchantment sprites: 96 draws over 2 frames, a single root.
+Restore the original function afterwards. The wrapper costs time on every draw.
 
 ## 9. Performance notes
 
@@ -402,6 +430,56 @@ the held colour overlay. If its material writes no depth and no stencil it is
 skipped in the colourless depth submissions (`hideColorOnlyHeldVfx`). Keep VFX
 that way (`depthWrite: false`, no stencil) unless it must occlude. Every
 separate sprite is a draw call in each colour pass that includes it.
+
+**Batch many small particles into one mesh.** Weapon enchantment motes
+(`js/combat/weapon-enchantment-vfx.js`) used to be up to 24 Sprites per weapon
+plane, each with its own material. They are now camera-facing quads, rebuilt
+every frame in one indexed `MeshBasicMaterial` mesh per emitter and texture.
+- The vertex colours (itemSize 4) carry the dye colour and the per-mote opacity.
+- The pooled Sprites remain, with `material.visible = false`, as logical
+  particles. Positions, layers, the aura scissor padding and the tests still read
+  them, and both renderers skip their draws.
+
+The batch mesh still counts as held-gear VFX for `HeldObjectRenderOrder`:
+- its parent group has `userData.weaponEnchantmentVfx`;
+- its material writes no depth and no stencil;
+- it has no `onBeforeRender`;
+- it has `frustumCulled = false`;
+- it carries the same layers as the motes.
+
+Keep all of these on any future batch. A/B: `WeaponEnchantmentVFX.setBatchedMotes(false)`.
+
+**Draw-hook sentinels submit no draw.** A mesh that exists only so its
+`onBeforeRender` runs in render order (the colorless one-triangle sentinels of
+the hand frame driver, forearm alignment, NPC and player dance, yawn, dance
+camera and bandage) sets `userData.hobunjiDrawHookOnly = true`
+(`HobunjiRenderer.markDrawHookOnly`). `js/renderer-backend.js` wraps each
+renderer's per-object draw (WebGPU `_renderObjectDirect`, WebGL
+`renderBufferDirect`); both run `onBeforeRender` first, so the hook keeps its
+order and per-pass calls and only the submission is skipped
+(`HobunjiRenderer.drawHookOnlyStats`). Unmarked, each was a full draw in every
+pass that drew its character: about four per NPC, six on the player.
+`scripts/test-draw-hook-only-sentinels.js` fails on an unmarked sentinel builder.
+
+**Held replay depth cull.** In a supplement replay (base depth kept, protected
+covers such as grass and cutouts redrawn for depth only), `cullReplayGroup`
+also hides any occluder whose bounding sphere lies wholly beyond the farthest
+view depth of the group's gear (`replayScissorRect.maxViewDepth`, plus a 0.5
+margin): it cannot cover the gear. Sprites and instanced meshes without live
+bounds (`InstancedMeshBounds.tag`) are never depth-culled. A full depth rebuild
+(airborne, or no colour-mask lock) gets no limit. A/B switch:
+`setReplayDepthCullEnabled`; counters `replayDepthCulled` /
+`lastReplayDepthCulled` in the held-order snapshot. In a grassy scene the
+depth-only replay fell from 106 to 34 draws.
+`scripts/test-held-replay-depth-cull.js` covers it.
+
+**Transparent double-sided materials draw once.** three r146+ draws a
+transparent `DoubleSide` material twice (back faces, then front); r128 drew it
+once, and every portrait, pants, hand and foot material was authored for that.
+r128 compat item 13 (`docs/architecture/webgpu-migration.md`) makes
+`forceSinglePass` true unless `material.userData.hobunjiTwoPassTransparent ===
+true`. Set that flag only on a material that truly needs the back-to-front
+two-pass sort.
 
 ### Kanthic engraving presentation
 

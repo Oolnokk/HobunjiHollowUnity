@@ -140,7 +140,7 @@
         perfState.renderSamples += 1;
         const info = ctx.renderer.info; // Current native submission counters, not preview renderer counters.
         if (info) {
-          perfState.calls = Number(info.render?.calls) || 0;
+          perfState.calls = Number(info.render?.drawCalls ?? info.render?.calls) || 0; // Running total within the world frame (see world-render-pipeline.js renderFrame).
           perfState.triangles = Number(info.render?.triangles) || 0;
           perfState.points = Number(info.render?.points) || 0;
           perfState.lines = Number(info.render?.lines) || 0;
@@ -677,6 +677,15 @@
   const gpuSyncPixelBuffer = new Uint8Array(4);
   function gpuSyncDiagnostic(renderer) {
     if (!gpuSyncDiagnosticEnabled || !profilerEnabled) return;
+    if (renderer?.isWebGPURenderer) {
+      // WebGPU cannot stall the CPU on the GPU: time how long the queue takes to
+      // finish this frame's submitted work instead (resolves on a later task).
+      const done = window.HobunjiRenderer?.gpuDone?.(renderer);
+      if (!done) return;
+      const start = performance.now();
+      done.then(() => recordSubsystem('GPU sync (queue work done)', performance.now() - start), () => {});
+      return;
+    }
     const gl = renderer?.getContext?.();
     if (!gl) return;
     const start = performance.now();
@@ -1409,11 +1418,15 @@
   function getLiveGpuInfo() {
     const info = root.__hobunjiGameRenderer?.info;
     if (!info) return null;
+    const frame = root.WorldRenderPipeline?.frameDraws?.();
     return {
       geometries: Number(info.memory?.geometries) || 0,
       textures: Number(info.memory?.textures) || 0,
-      calls: Number(info.render?.calls) || 0,
-      triangles: Number(info.render?.triangles) || 0,
+      // Whole world-frame totals from js/world-render-pipeline.js. info.render alone is the last
+      // render() call on WebGL and, on WebGPU, a count that never resets outside three's own loop.
+      calls: frame ? frame.draws : Number(info.render?.drawCalls ?? info.render?.calls) || 0,
+      triangles: frame ? frame.triangles : Number(info.render?.triangles) || 0,
+      renderCalls: frame ? frame.renderCalls : null,
     };
   }
 

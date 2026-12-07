@@ -3,15 +3,15 @@
   // npc-schedule: preserved parser-time script order. Maintain member versions here, not in index.html.
   const scriptUrls = [
     "js/npc-agenda.js?v=20261018a",
-    "js/npc-activities.js?v=20261109lazyCaveNpc1",
+    "js/npc-activities.js?v=20261206h19eb0c2",
     "js/npc-social-stimuli.js?v=20260902a",
-    "js/npc-activity-planner.js?v=20261111communion1",
-    "js/npc-scheduling.js?v=20261204hachutukaraStageAudit5",
+    "js/npc-activity-planner.js?v=20261206h6c61d74",
+    "js/npc-scheduling.js?v=20261206h0acc42a",
     "js/weekend-npc-cliques.js?v=20261130weekend3",
-    "js/npc-farm-plots.js?v=20261126familyWork2",
+    "js/npc-farm-plots.js?v=20261206h8da9e42",
     "config/npcs/social-relations.js?v=20261130weekend1",
     "js/npc-social-seating-bridge.js?v=20261111communion1",
-    "js/npc-pathfinding.js?v=20261202rigBed1",
+    "js/npc-pathfinding.js?v=20261206hfbee16d",
     "js/nohuknuk-wilderness.js?v=20261204h61ffcc8",
     "js/npc-route-graph.js?v=20261009h41465f3"
 ]; // Independently versioned modules loaded before game.js.

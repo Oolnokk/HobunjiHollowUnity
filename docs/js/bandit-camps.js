@@ -106,6 +106,7 @@
       }
       changed++;
     }
+    if (changed && !restore) window.WildlifeSpawn?.onFloraCleared?.(zoneId, snapshots.filter(snap => snap.type === 'shrub')); // A cleared nest tree must not leave its nest floating.
     if (changed && zi) deps.refreshZoneGroundVisuals(zoneId);
     return changed;
   }
@@ -555,7 +556,8 @@
     if (!view?.entry || !(per > 0)) return 0;
     const cx = site.x + site.w / 2, cy = site.y + site.h / 2;
     const dist = Math.hypot(cx - view.entry.x, cy - view.entry.y);
-    return deps.clamp(Math.floor(dist / per), 0, maxTier);
+    const geographicTier = deps.clamp(Math.floor(dist / per), 0, maxTier); // Existing distance-based risk remains a strong influence.
+    return window.EnemyTierProgression?.rollDangerTier?.(geographicTier, deps.rnd) ?? geographicTier;
   }
 
   // Only the confirmed death transition can mark a captain dead. Sleeping,
@@ -1464,13 +1466,23 @@
   function wildernessChunkSizeTiles() {
     return Math.max(1, Math.floor(Number(window.WildernessChunks?.constants?.CHUNK_TILES) || 16));
   } // Canonical chunk size shared with the streamed wilderness renderer.
+  const BANDIT_MIN_ENTRY_DISTANCE_FLOOR = 6; // Last-resort entry buffer when the authored distance leaves no site.
   function tryStampBanditCamp(view, localeDef, placement, avoidPoints, avoidChunks) {
+    const authoredEntryDistance = Math.max(0, Number(placement.minDistanceFromEntry) || 0);
+    const entryDistances = [...new Set([authoredEntryDistance, Math.round(authoredEntryDistance / 2), Math.min(authoredEntryDistance, BANDIT_MIN_ENTRY_DISTANCE_FLOOR)])];
+    for (const minDistanceFromEntry of entryDistances) {
+      const instance = tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry);
+      if (instance) return instance;
+    }
+    return null;
+  } // Keeps camps well away from the arrival road, relaxing only when the zone has no farther site.
+  function tryStampBanditCampAt(view, localeDef, placement, avoidPoints, avoidChunks, minDistanceFromEntry) {
     let instance = null;
     for (const clearance of [placement.clearanceTiles ?? 2, 1, 0]) {
       instance = window.TemporaryLocales.stamp(view, localeDef, {
         clearanceTiles: clearance,
         requiresFlatGround: placement.requiresFlatGround !== false,
-        minDistanceFromEntry: placement.minDistanceFromEntry,
+        minDistanceFromEntry,
         clearableTypes: _BANDIT_CLEARABLE_TYPES,
         rng: deps.rnd,
         avoidPoints,
@@ -1486,7 +1498,8 @@
     const view = _banditZoneView(zoneId);
     if (!view) return null;
     const placement = localeDef.placement || {};
-    const caveAvoid = window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(deps.zoneLayouts?.get?.(zoneId)) || []; // Reuse the shared live Banubu cave site, not a duplicate hardcoded location.
+    const caveAvoid = (window.LocaleTerrainPlacement?.isolatedLocaleAvoidPoints?.(deps.zoneLayouts?.get?.(zoneId)) || []) // Reuse the shared live Banubu cave site, not a duplicate hardcoded location.
+      .concat(window.WildlifeSpawn?.nestTreeAvoidPoints?.(zoneId, placement.minDistanceFromNestTree ?? 12) || []); // Chosen Drenkirra nest trees are never cleared for a camp.
     let avoidPoints = porakanekiAvoidPoints(zoneId, placement.minDistanceFromPorakanekiCamp ?? 12).concat(caveAvoid);
     let avoidChunks = porakanekiAvoidChunks(zoneId);
     let instance = null;
@@ -1890,13 +1903,13 @@
           id, title:'Bandit Chest', tier:1, valid,
           onSuccess(award) {
             if (!valid()) return;
-            const gained = deps.rollLootPool('banditChest', {zoneId});
+            const gained = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier});
             obj.chestOpened = true; // Consume before reward callbacks can reenter the chest.
             const parts = window.TrinketSystem?.claimLoot?.(gained, 'bandit-chest') || [];
             parts.push(...grantBanditLoot(gained));
             const bonusCount = Math.min(4, Math.max(0, Math.floor(Number(award?.bonusDrops)||0))); // Match the lockpicking award cap.
             for (let i=0; i<bonusCount; i++) {
-              const extraPool = deps.rollLootPool('banditChest', {zoneId, bonusReward:true});
+              const extraPool = deps.rollLootPool('banditChest', {zoneId, encounterTier: rec.tier, bonusReward:true});
               const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
               const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
               const options = trinkets.length ? trinkets : candidates;

@@ -32,7 +32,7 @@
   }
   function clearOriginal(state) {
     for (const record of state.originals) {
-      if (record.node?.parent === state.group) record.node.visible = record.visible;
+      if (record.node?.parent === state.group || (state.impactPivot && record.node?.parent === state.impactPivot)) record.node.visible = record.visible;
     } // Never restore visibility on disposed or reparented creature planes.
     state.originals.length = 0;
   }
@@ -52,6 +52,31 @@
     debug.lastBird = String(actor?.id || kind(actor) || 'tzatzul') + ':' + reason;
     return true;
   }
+  // The shared impact player reparents the native planes once. The authored
+  // wing rig follows that same local pivot, without its own clip or timer.
+  function impactPivot(actor, group) {
+    const pivot = actor.avatarRef?.impactPivot; // Only the current native plane pair can authorize the visual parent.
+    return pivot?.parent === group && actor.avatarRef?.frontPlane?.parent === pivot
+      && actor.avatarRef?.backPlane?.parent === pivot ? pivot : null;
+  }
+  function rigAttached(state) {
+    const parent = state.rig?.root?.parent; // Accept the ordinary mount and its existing shared impact child.
+    return !!parent && (parent === state.group || (parent === state.impactPivot && parent.parent === state.group));
+  }
+  function syncImpactPivot(actor, pivot) {
+    const state = tracked.get(actor); // No scan or rig creation when an untracked animal receives a hit.
+    if (!state?.rig || state.group !== actor.avatarRef?.group || impactPivot(actor, state.group) !== pivot) return;
+    const root = state.rig.root; // Local transforms are already expressed in the same native card basis.
+    if (root.parent !== pivot) {
+      if (!root.parent || (root.parent !== state.group && root.parent !== state.impactPivot)) return;
+      pivot.add(root);
+      state.impactPivot = pivot;
+    }
+    if (!(actor.health > 0)) {
+      // Fold before the first corpse frame, including deaths between wildlife ticks.
+      present(actor, state, deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null);
+    }
+  }
   function appendPortraitPlane(node, group, ref, out) {
     if (node?.parent === group && node?.isMesh
       && (node.userData?.hobunjiPlaneFace === 'front' || node.userData?.hobunjiPlaneFace === 'back'
@@ -64,6 +89,12 @@
     appendPortraitPlane(ref?.frontPlane, group, ref, out);
     appendPortraitPlane(ref?.backPlane, group, ref, out);
     for (const node of group.children || []) appendPortraitPlane(node, group, ref, out);
+    const pivot = impactPivot(actor, group); // Native sprites remain hidden after the combat owner moves them.
+    if (pivot) {
+      appendPortraitPlane(ref?.frontPlane, pivot, ref, out);
+      appendPortraitPlane(ref?.backPlane, pivot, ref, out);
+      for (const node of pivot.children || []) appendPortraitPlane(node, pivot, ref, out);
+    }
     return out;
   }
   function nativeGroundPlaneY(actor, state) {
@@ -72,7 +103,7 @@
     return Number.isFinite(Number(authoredPlaneY)) ? Number(authoredPlaneY) : 0; // An unscanned or absent plane has the original neutral local offset.
   }
   function cueWingbeat(actor, state, pose) {
-    if (pose !== 'flap' || !state.rig || state.rig.root.parent !== state.group || state.rig.root.visible === false || state.rigPresentationFailed || actor.tzatzulInNest || actor.prone || !(actor.health > 0)) {
+    if (pose !== 'flap' || !state.rig || !rigAttached(state) || state.rig.root.visible === false || state.rigPresentationFailed || actor.tzatzulInNest || actor.prone || actor._downed || actor._impactRagdollPlayback || !(actor.health > 0)) {
       if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor); // A lingering MP3 tail must not sound during a glide, perch or knockdown.
       state.wingflapActive = false;
       state.nextWingbeatAt = 0; // Re-entering a flap pose starts a fresh beat immediately.
@@ -154,13 +185,22 @@
     const hatchling = kind(actor) === window.TzatzulRegistration?.HATCHLING_KIND; // Perched artwork with no adult seated deformation.
     const ownedBird = actor.isCompanion && actor.def?.isFlyingSpecies; // Only tame flyers opt out of the curled wild perch.
     const ownedPose = actor._companionBirdMotion?.mode === 'flight' ? 'flap' : 'perched'; // Hops use folded wings and the native ground pose.
-    const pose = hatchling ? 'hatchling' : ownedBird && !actor._animalAttack && !actor._companionBiteTarget && !actor.tzatzulCapturedBy ? ownedPose : flightPose === 'perched' || flightPose === 'glide'
+    const collapsed = actor.prone || actor._downed || !(actor.health > 0); // Prone and corpse silhouettes fold their wings.
+    const reacting = !!actor._impactRagdollPlayback; // Regular hits suspend flapping without starting a second movement/impact timer.
+    const normalPose = hatchling ? 'hatchling' : ownedBird && !actor._animalAttack && !actor._companionBiteTarget && !actor.tzatzulCapturedBy ? ownedPose : flightPose === 'perched' || flightPose === 'glide'
       || flightPose === 'flap' ? flightPose
       : actor.onBranch ? 'perched'
         : actor._animalAttack || ['chase','patrol-chase','fleeing-low-health'].includes(actor.state) ? 'flap' : 'perched';
+    const pose = collapsed ? 'perched' : reacting && normalPose === 'flap' ? 'glide' : normalPose;
+    const pivot = impactPivot(actor, state.group); // Late asynchronous mounts and native rig replacement reuse the current impact parent.
+    if (pivot && state.rig.root.parent !== pivot) syncImpactPivot(actor, pivot);
+    else if (!pivot && state.impactPivot && state.rig.root.parent === state.impactPivot) {
+      state.group.add(state.rig.root); // A sprite generation can replace its plane pair between impacts.
+      state.impactPivot = null;
+    }
     // A head-rigged bird can look around on its undeformed native perch. Keep that
     // rig visible instead of replacing it with the articulated body's flat card.
-    if (ownedBird && pose === 'perched' && actor.avatarRef?.headRig) {
+    if (!collapsed && !reacting && ownedBird && pose === 'perched' && actor.avatarRef?.headRig) {
       clearOriginal(state);
       state.rig.root.visible = false;
       cueWingbeat(actor, state, 'perched');
@@ -181,7 +221,7 @@
       node.visible = false; // Never let an untinted native replacement draw on top of this bird's individually colored rig.
     }
     planes.length = 0; known.clear(); // Do not retain detached art through scratch storage.
-    if (state.rig.root?.parent === state.group) {
+    if (rigAttached(state)) {
       state.rig.root.visible = !actor.tzatzulInNest; // Parents inside their cave are absent from the exterior renderer.
       // On a few zone-load paths a creature mounts before an active Camera is
       // injected. Always choose one authored pose, or flying/perched/wing
@@ -199,17 +239,17 @@
         const bottomRatio = actor.avatarRef?.groundAnchorBottomRatio; // Shared with the native opacity correction, including a late image decode.
         const footY = hatchling && Number.isFinite(bottomRatio) ? .5 - bottomRatio : undefined; // Normalized perched-plane coordinates for the camera pitch hinge.
         state.rig.update(fallback,
-          pose, seconds, !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY);
+          pose, seconds, !collapsed && !!actor.tzatzulCarrying, window.CreatureBlink?.isShut?.(actor) === true, footY, collapsed || reacting);
         state.rigPresentationFailed = false; // A recovered rig may resume sound on its next simulation beat.
         if (!initial && !(actor.isRuinSkeeri && usesLateSkeeriPresentation())) cueWingbeat(actor, state, pose); // SFX stays in lockstep with the actually rendered wing pose.
-        if (!(Number(actor.hitFlashT) > 0) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
-        const swoop = pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
+        if (!actor._deathScorch && (!(Number(actor.hitFlashT) > 0) || !(actor.health > 0)) && state.rig.restoreTint?.(kind(actor)==='pingdort' ? actor.genotype?.base?.color : undefined)) debug.tintRestores++; // Repair native hit-flash tint and reflect any live Pingdort genotype edits.
+        const swoop = !reacting && !collapsed && pose !== 'perched' && !hatchling ? Number(isSkeeriActor(actor) ? actor.skeeriDivePitchRad : kind(actor)==='pingdort' ? actor.pingdortDivePitchRad : actor.tzatzulDivePitchRad) || 0 : 0; // Shared headfirst swoop pitch.
         const compositor = window.ActorRigCompositor;
         if (compositor) compositor.setSolvedEuler(state.rig.root, 0, Math.PI / 2, swoop);
         else state.rig.root.rotation.z = swoop; // Standalone legacy fixtures.
         if (state.rig.root.position) {
           let hopY = 0; // Only mobile hatchlings add hop height above the same native foot anchor used by every perched bird.
-          if (hatchling) {
+          if (hatchling && !collapsed && !reacting) {
             const moved = state.previousHatchlingPosition && Math.hypot(actor.x - state.previousHatchlingPosition.x, actor.y - state.previousHatchlingPosition.y) > .08;
             state.hopPhase = moved ? ((state.hopPhase || 0) + Math.min(.1, state.renderDt || 0) * HOP_RATE_RAD_S) % (2 * Math.PI) : 0; // Bound the existing hop and planted phases.
             hopY = moved ? Math.max(0, Math.sin(state.hopPhase)) * HOP_HEIGHT : 0;
@@ -255,7 +295,7 @@
       state.rigPresentationFailed = false; // A newly attached rig must not inherit a previous rig's presentation error.
       if (actor.isCompanion && actor.def?.isFlyingSpecies) rig.setPerchSpline?.(null); // Flatten every owned flying species, preserving its authored palette and wing assembly.
       const nativePerch = actor.isCompanion && actor.def?.isFlyingSpecies && actor.avatarRef?.headRig
-        && actor._companionBirdMotion?.mode !== 'flight' && !actor._animalAttack; // Keep the native head rig visible on the first mounted frame.
+        && actor._companionBirdMotion?.mode !== 'flight' && !actor._animalAttack && !actor.prone && !actor._impactRagdollPlayback; // Keep the native head rig visible on the first mounted frame.
       state.originals = nativePerch ? [] : portraitPlanes(actor, group).map(node => ({ node, visible: node.visible }));
       for (const record of state.originals) record.node.visible = false;
       if (nativePerch) rig.root.visible = false;
@@ -271,8 +311,10 @@
       }
       rig.root.rotation.y = Math.PI / 2; // Flying side sprite inherits the same orientation as the native animal front plane.
       if (rig.root.position) rig.root.position.y = nativeGroundPlaneY(actor, state); // Production Three.Group always has position; tolerate lightweight corpse/rig test stubs.
-      group.add(rig.root);
-      if (actor.isRuinSkeeri) present(actor, state, deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null, true); // The first visible frame must not contain both authored poses and their masks.
+      const pivot = impactPivot(actor, group); // A hit may have started while the authored rig was loading.
+      (pivot || group).add(rig.root);
+      state.impactPivot = pivot;
+      if (actor.isRuinSkeeri || actor.prone || actor._impactRagdollPlayback) present(actor, state, deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null, true); // The first visible frame must not contain both authored poses and their masks.
       group.userData ||= {};
       group.userData[isSkeeriActor(actor) ? 'skeeriFlyingRig' : kind(actor)==='pingdort' ? 'pingdortFlyingRig' : 'tzatzulFlyingRig'] = true; // One native avatar owns the corresponding rig.
       debug.mounts++;
@@ -308,18 +350,22 @@
     mount(actor,state);
     return true;
   }
-  function isLootableSkeeriCorpse(actor,state) {
-    return actor.isRuinSkeeri===true && !(actor.health>0) && (actor.state==='dying'||actor.state==='corpse')
+  function isLootableFlyingCorpse(actor,state) {
+    return !(actor.health>0) && (actor.state==='dying'||actor.state==='corpse')
       && actor.areaId===area && state.rig && state.group?.parent && actor.avatarRef?.group===state.group
       && !actor._wildlifeVisualsReleased && window.CreatureDeath?.getCorpseObjects?.()?.has?.(actor)===true;
   }
-  function foldCorpse(actor) {actor.skeeriFlightPose='perched'; actor.skeeriDivePitchRad=0;}
+  function foldCorpse(actor) {
+    if (isSkeeriActor(actor)) { actor.skeeriFlightPose='perched'; actor.skeeriDivePitchRad=0; }
+    else if (kind(actor)==='pingdort') { actor.pingdortFlightPose='perched'; actor.pingdortDivePitchRad=0; }
+    else { actor.tzatzulFlightPose='perched'; actor.tzatzulDivePitchRad=0; }
+  }
   function reconcileGroup(actor,state) {
     if (!state.group || (actor.avatarRef?.group===state.group && !actor._wildlifeVisualsReleased && state.group.parent)) return;
     if (state.wingflapActive) window.AudioSystem?.stopWingflapSfx?.(actor);
     state.wingflapActive=false; state.nextWingbeatAt=0; state.lastPose=null;
     if (state.rig) {clearOriginal(state); state.rig.dispose(); state.rig=null; debug.unmounts++;}
-    state.group=null;
+    state.group=null; state.impactPivot=null;
   }
   function init(injected = {}) {
     deps = injected; // Uses the same lifetime as WildlifeSpawn, not a private global creature roster.
@@ -356,10 +402,10 @@
       || deps.camera || null; // Real combat camera; no new renderer or global camera mutation.
     const deferSkeeri=usesLateSkeeriPresentation(); // Evaluate map ownership once for this update.
     for (const [actor, state] of tracked) {
-      if (isLootableSkeeriCorpse(actor,state)) {
-        foldCorpse(actor); // Death uses the folded pose; the corpse owner rotates the whole group onto the ground.
-        if (deferSkeeri) cueWingbeat(actor,state,'perched'); // Stop audio even if the late render pass is skipped.
-        else present(actor, state, camera); // Keep the authored dye and camera-facing card; no new rig is created for dead actors.
+      if (isLootableFlyingCorpse(actor,state)) {
+        foldCorpse(actor); // The shared corpse player rotates the same pivot used for live hits.
+        if (actor.isRuinSkeeri && deferSkeeri) cueWingbeat(actor,state,'perched'); // Stop audio even if the late render pass is skipped.
+        else if (actor.state === 'dying' || state.lastPose !== 'perched') present(actor, state, camera); // Settled non-Skeeri corpses need no ongoing rig solve.
         continue;
       }
       if (actor.stableRole === 'shoulderPet' || actor.health <= 0 || actor.areaId !== area || (!deps.hostileObjects.has(actor) && !deps.companionObjects?.has?.(actor))) {
@@ -381,7 +427,7 @@
     const camera = deps?.getActiveCamera?.() || window.Combat?.deps?.getActiveCamera?.() || deps?.camera || null; // Use the final active camera, after native actor updates.
     for (const [actor,state] of tracked) {
       if (!actor.isRuinSkeeri || actor.areaId!==area || state.removed) continue;
-      if (isLootableSkeeriCorpse(actor,state)) foldCorpse(actor); // Death may occur after the wildlife tick, before this frame is drawn.
+      if (isLootableFlyingCorpse(actor,state)) foldCorpse(actor); // Death may occur after the wildlife tick, before this frame is drawn.
       else {
         if (!(actor.health>0) || !deps?.hostileObjects?.has(actor)) {
           cueWingbeat(actor,state,'perched'); // A death between simulation and presentation cannot leave a wing sample playing.
@@ -404,7 +450,7 @@
       || !group?.parent || group.visible === false || !belongsToScene(group, scene)) return null;
     const state = tracked.get(bird); // Flight owns the capture record; this map only supplies the carrier's live art.
     const rig = state?.rig;
-    if (!rig?.talonCarry || !rig.root?.parent || rig.root.parent !== bird.avatarRef?.group
+    if (!rig?.talonCarry || !rig.root?.parent || !rigAttached(state)
       || rig.root.visible === false || !belongsToScene(rig.root, scene)) {
       debug.captivePoseUnavailable++;
       debug.lastCaptivePose = 'waiting for carrier rig';
@@ -489,11 +535,17 @@
     after: restoreWildlifeCarry,
   });
 
+  function ownsRigMesh(actor, mesh) {
+    const root = tracked.get(actor)?.rig?.root; // Only materials belonging to this particular live wing rig may be scorched in place.
+    if (!root) return false;
+    for (let node = mesh; node; node = node.parent) if (node === root) return true;
+    return false;
+  }
   function snapshot() {
     return { ...debug, activeArea: area, tracked: tracked.size,
       liveRigs: [...tracked.values()].filter(state => !!state.rig).length,
       loading: [...tracked.values()].filter(state => state.loading).length };
   }
-  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, trackRuinSkeeri, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
+  window.TzatzulLiveVisuals = Object.freeze({ init, tick, snapshot, release, syncImpactPivot, ownsRigMesh, trackRuinSkeeri, updateCompanionLocomotion, companionLift, companionBodyY, tryCompanionFlightStep, getPlayerCarryPlacement,
     applyPlayerCarryPlacement: (group, placement, undo) => applyCarryPlacement(deps.player, group, placement, undo) });
 })();

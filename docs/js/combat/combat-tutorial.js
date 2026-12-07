@@ -123,6 +123,7 @@
     const locked = gate(quest); // Prevents stale dialogue buttons bypassing a level/prerequisite gate.
     if (locked) { deps.toast(locked, false); return false; }
     if (!walker?.root) { deps.toast('Spearhead is not ready. Talk to him again.', false); return false; }
+    if(window.FestivalDuels?.prepareTutorial?.()===false){deps.toast('A sparring partner is still getting ready. Try the lesson again shortly.',false);return false;}
     busy = true;
     try {
       if (quest.mastery || quest.rangedMastery) quest = window.CombatTutorialMastery.build(quest, deps);

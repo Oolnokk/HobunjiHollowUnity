@@ -27,7 +27,6 @@
     startHealth: 0,
     startMaxHealth: 0,
     lastAttackReceivedAt: -Infinity,
-    actionLock: null,
     handRig: null,
     sentinel: null,
     sentinelParent: null,
@@ -245,6 +244,7 @@
     material.colorWrite = false;
     const sentinel = new THREE.Mesh(geometry, material);
     sentinel.name = 'player_bandage_arm_roll_sync';
+    (sentinel.userData ||= {}).hobunjiDrawHookOnly = true; // Hook only: the renderer runs onBeforeRender and skips the draw (js/renderer-backend.js).
     sentinel.frustumCulled = false;
     sentinel.renderOrder = SENTINEL_RENDER_ORDER;
     sentinel.onBeforeRender = () => { if (state.active) applyArmRoll(); };
@@ -335,16 +335,10 @@
     return true;
   }
 
-  function releaseOwnership() {
-    state.actionLock?.release?.();
-    state.actionLock = null;
-  }
-
   function finish(reason, extra = {}) {
     if (!state.active) return false;
     state.active = false;
     stopBandageAudio();
-    releaseOwnership();
     releaseArmRoll();
     state.lastEnd = { reason, at:Date.now(), elapsedMs:state.elapsedMs, ...extra };
     emit(reason === 'complete' ? 'complete' : 'cancel', { reason, ...extra });
@@ -354,6 +348,40 @@
 
   function cancel(reason = 'cancelled', extra = {}) {
     return finish(reason, extra);
+  }
+
+  function suspendHeldVisuals(tool, item) {
+    if (!state.active) return null;
+    const toolVisible = tool?.visible; // Restored after the world draw; never changes gameplay eligibility.
+    const itemVisible = item?.visible;
+    if (tool) tool.visible = false;
+    if (item) item.visible = false;
+    return () => {
+      if (tool) tool.visible = toolVisible;
+      if (item) item.visible = itemVisible;
+    };
+  }
+
+  function blockReason(player, starting = false) {
+    const nativeReason = global.Combat?.deps?.getBandageBlockReason?.(); // Reuses native action/pose state without taking ownership.
+    if (nativeReason) return nativeReason;
+    if (player.prone || player.dodging || player.climbing || player.lunging || player._freeJump
+        || global.Combat?.isStaggered?.(player)) return 'incompatible-state';
+    const ride = global.Mounts?.rideState; // Mount transitions own the pose, not ordinary mounted locomotion.
+    if (ride === 'mountingUp' || ride === 'mountingDown' || ride === 'climbLeap') return 'mount-transition';
+    if (global.AdventuringJug?.isGestureActive?.() || global.AdventuringTools?.isThrowSequenceActive?.()) return 'action-in-progress';
+    if (!starting) return null; // New locks and attack commits interrupt synchronously at their existing entry points.
+    const locks = global.CharacterActionLocks;
+    if (locks?.isLocked?.(PLAYER_ID, 'actions') || locks?.isLocked?.(PLAYER_ID, 'tools')
+        || locks?.isLocked?.(PLAYER_ID, 'movement') || locks?.isLocked?.(PLAYER_ID, 'pose')) return 'player-action-lock';
+    if (global.Combat?.hasPlayerStagedAction?.() || global.RangedWeapons?.playerActionState?.()
+        || global.HobunjiRangedWeaponArchetypes?.ownsThrownInput?.() || global.AlchemyFlasks?.aiming
+        || global.HeldItemActionInput?.isActive?.()) return 'action-in-progress';
+    for (const slot of [1, 2]) {
+      const input = global.Combat?.input?.getState?.(slot); // Only sampled at start; normal attack presses already cancel bandages.
+      if (input?.down || input?.holding || input?.alignmentPending || input?.releaseQueued || input?.attackQueued) return 'action-in-progress';
+    }
+    return null;
   }
 
   function start(options = {}) {
@@ -375,26 +403,9 @@
       state.lastEnd = { reason:'full-health', at:Date.now(), elapsedMs:0 };
       return false;
     }
-    const actionLock = global.CharacterActionLocks?.acquire?.({
-      owner: 'bandaging',
-      reason: 'Bandaging occupies both hands',
-      participants: [{ id:PLAYER_ID, channels:['tools', 'actions'] }],
-    });
-    if (!actionLock) {
-      state.lastError = 'action-lock-unavailable';
-      return false;
-    }
-
-    try {
-      global.Combat?.input?.abortAllPresses?.();
-      global.Combat?.cancelStagedForAttacker?.(player);
-      global.Combat?.deps?.cancelPlayerToolAnimation?.();
-      global.RangedWeapons?.cancelPlayerHold?.();
-      global.RangedWeapons?.cancelPlayerAction?.();
-      global.AlchemyFlasks?.cancelAim?.();
-    } catch (error) {
-      actionLock.release?.();
-      state.lastError = `attack-cancel-failed: ${error?.message || error}`;
+    const blocked = blockReason(player, true);
+    if (blocked) {
+      state.lastError = blocked;
       return false;
     }
     state.active = true;
@@ -408,7 +419,6 @@
     state.afflictionCleansed = 0;
     state.cleanseOnly = cleanseOnly;
     state.lastAttackReceivedAt = Number(player.lastAttackReceivedAt) || -Infinity;
-    state.actionLock = actionLock;
     releaseArmRoll();
     state.lastError = null;
     state.lastEnd = null;
@@ -435,6 +445,9 @@
     if (!(Number(player.health) > 0)) return cancel('player-down');
     const receivedAt = Number(player.lastAttackReceivedAt) || -Infinity;
     if (receivedAt > state.lastAttackReceivedAt) return cancel('hit', { damageReason:'attack-timestamp' });
+
+    const blocked = blockReason(player);
+    if (blocked) return cancel(blocked);
 
     ensureSentinel();
     const maxHealth = effectiveMaxHealth(player);
@@ -492,6 +505,7 @@
     cancel,
     update,
     sampleCurve,
+    suspendHeldVisuals, // World render scope: hide held props without suppressing gameplay.
     get active() { return state.active; },
     debugSnapshot() {
       const elapsedMs = state.active ? state.elapsedMs : state.lastEnd?.elapsedMs || 0;
@@ -500,7 +514,7 @@
         active: state.active,
         paused: state.active && state.paused,
         clock: 'gameplay-delta',
-        latestChange: 'Bandaging cleanses harmful afflictions only; enhanced resources and drunkenness are preserved.',
+        latestChange: 'Bandaging yields to other actions; held props are hidden only during rendering.',
         cost: 'time-and-interruption-only',
         durationMs: DURATION_MS,
         midpointMs: DURATION_MS / 2,
@@ -512,7 +526,7 @@
         startMaxHealth: state.startMaxHealth,
         currentHealth: state.player ? Number(state.player.health) || 0 : null,
         currentMaxHealth: maxHealth || null,
-        actionLocked: !!state.actionLock,
+        actionLocked: false, // Bandaging never owns blocking gameplay channels.
         playerHandCaptured: !!state.handRig,
         hasPreRenderSentinel: !!state.sentinel,
         poseApplications: state.poseApplications,

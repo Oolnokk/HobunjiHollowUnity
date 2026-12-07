@@ -92,7 +92,8 @@ function createWorldRenderPipelineHarness(overrides = {}) {
     PerceptionMode: { renderOverlay: () => record({ kind: 'call', id: 'perception' }) },
     OutlineCompositeMaterial: { create: T => { record({ kind: 'call', id: 'compositeCreate' }); return new T.ShaderMaterial({ uniforms: {
       tColor: { value: null }, tEdgeId: { value: null }, tEdgeIdDepth: { value: null }, tSceneDepth: { value: null }, uTexel: { value: new T.Vector2(1, 1) },
-      uCameraNear: { value: 0 }, uCameraFar: { value: 0 }, uSeamOutlinesOn: { value: 0 }, tShellMaskDepth: {value:null}, uDepthOutlinesOn:{value:0}, uOrthographic:{value:0}, uDepthOutlineDistanceTaper:{value:0}, uDepthOutlineWobble:{value:0}, uOutlineClipToWorld:{value:null}, uDepthFogMode:{value:0}, uDepthFogColor:{value:new T.Color()}, uDepthFogNear:{value:0}, uDepthFogFar:{value:1}, uDepthFogDensity:{value:0}, uSeamColorDistThresh: { value: 0 }, uSeamOcclusionTolerance: { value: 0 } } }); } },
+      uCameraNear: { value: 0 }, uCameraFar: { value: 0 }, uSeamOutlinesOn: { value: 0 }, tShellMaskDepth: {value:null}, uDepthOutlinesOn:{value:0}, uOrthographic:{value:0}, uDepthOutlineDistanceTaper:{value:0}, uDepthOutlineWobble:{value:0}, uOutlineClipToWorld:{value:null}, uDepthFogMode:{value:0}, uDepthFogColor:{value:new T.Color()}, uDepthFogNear:{value:0}, uDepthFogFar:{value:1}, uDepthFogDensity:{value:0}, uSeamColorDistThresh: { value: 0 }, uSeamOcclusionTolerance: { value: 0 } } }); },
+      createCopy: T => { record({ kind: 'call', id: 'compositeCopyCreate' }); return new T.ShaderMaterial({ uniforms: { tSource: { value: null } }, depthTest: false, depthWrite: false, toneMapped: false }); } },
     MobileRenderBudget: { sample: (now, active) => record({ kind: 'call', id: 'budgetSample', active }) },
   };
   Object.assign(window, stubs, overrides.window || {});

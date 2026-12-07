@@ -375,8 +375,8 @@
 // later zone adapters wrap its generator methods without bypassing it.
 if (typeof document !== 'undefined' && document.currentScript) {
   const localeTerrainSrc = new URL('locale-terrain-placement.js', document.currentScript.src).href; // Shared fixed-locale terrain matcher used by the game and Wilderness Lab.
-  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261108karst1', document.currentScript.src).href;
-  const entryCorridorSrc = new URL('wilderness-entry-corridor.js', document.currentScript.src).href;
+  const cloudRuntimeSrc = new URL('cloud-forest-runtime.js?v=20261205treeWall1', document.currentScript.src).href;
+  const entryCorridorSrc = new URL('wilderness-entry-corridor.js?v=20261205gateStage1', document.currentScript.src).href;
   // The earlier wilderness-generation script group already loaded/installed this module with a versioned URL.
   // Never load it a second time from an unversioned URL: older browser caches could silently replace its API.
   if (!window.LocaleTerrainPlacement) document.write('<script src="' + localeTerrainSrc + '"></' + 'script>');

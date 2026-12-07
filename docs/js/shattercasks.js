@@ -465,6 +465,14 @@
       // The visible rear-only replacement supplies depth at its actual color-pass pose, not the hidden original rear material.
       window.PngPlaneOutlineOccluder?.registerDepthMesh?.(overlay);
       window.HobunjiPortraitOutlineParity?.installMeshHook?.(overlay);
+      // The copy above (and the parity lock wrapped around it) only ever draws the
+      // overlay at its own matrixWorld or its source portrait's. Publish that pair
+      // so the held replay can bound it (js/held-object-render-order.js) instead of
+      // redrawing the whole screen on every held-item frame ("skinned-draw-hook").
+      Object.defineProperty(overlay,'__hobunjiXrayBoundParity',{
+        configurable:true,
+        value:{hook:overlay.onBeforeRender,visibleMatrixWorld:mesh.matrixWorld,isFresh:()=>true},
+      });
       skinnedRearOverlays.set(mesh,{overlay,backMaterial,wasVisible:backMaterial.visible,order:mesh.renderOrder});
       mesh.renderOrder=stowed?STOWED_FRONT_RENDER_ORDER:mesh.renderOrder;
       backMaterial.visible=false; // Original rear pass must not double-blend under the overlaid rear.

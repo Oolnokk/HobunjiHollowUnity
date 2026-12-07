@@ -1,5 +1,15 @@
 # Performance investigation log
 
+## 7 Dec 2026: flat Coldmuck slush tint and depth pilot
+
+The wet replay can combine its blend and depth write wherever the submitted slush is a single horizontal sheet within the scissor. This skips one native cover draw while retaining the original stencil mask and solid-depth occlusion. Writing depth early on overlapping translucent surfaces can change the blend, so the path requires same-height terrain from the same generated cap and rejects mixed water. A scissor projected over the cap's height range limits the flatness check to at most 96 tiles. The option defaults off, and Pixel Probe reports combined draws, fallbacks and the latest result.
+
+The real-framebuffer fixture runs the combined pass and the mixed/uneven fallbacks and matches the existing color and depth expectations for held gear, hands, feet, pants, companion portraits, shoulder-pet layers and foreground geometry. The perspective-camera A/B in Chromium software WebGL reduced submitted draws from 38 to 36 with identical color pixels on both Three.js r128 and vendored r187. The full Coldmuck dev-arena sample used the conservative unbounded-view fallback and stayed at 13 native renders and 75 draws in all six captures. Device frame time remains unmeasured.
+
+## 6 Dec 2026: Tzatzul captive attachment reuse
+
+The production flight routine was run against the same simulated captive and support for 60 updates. Native attachment rebuilds went from 60 to zero. A new flight leg still attaches once, and landings still use the prey's actual carried height. This measures branch-adapter churn in the flight test fixture. Device frame time remains unmeasured.
+
 ## 4 Dec 2026: outline passes reuse the main pass's matrix walk; four leads ruled out (headless, town)
 
 Headless, software GL, 640x400 viewport (640x360 world target), town after the ~2.5 min post-start settle, 2.1 GHz Xeon. 30 s CDP CPU profile (500 us sampling) plus PerfProfiler buckets. `gameLoop` ~29-32 ms/frame of JS; `render passes` ~20 ms, of which three.js `render()` ~11 ms (`renderBufferDirect` 3.8, matrix walks 3.4, projection 1.8).
@@ -3606,3 +3616,58 @@ The protected-cap-only experiment above caused visible regressions: wilderness f
   ~6 ms idle-callback slices (same FNV pair, same digests). A 4.9 MB entity measured 11–28 ms to stringify plus 9–18 ms to
   hash in one task; the hash now splits into 256K-char slices. A single entity's `JSON.stringify` remains one block.
 
+### 6 Dec 2026: hidden static scenery skips the render-time matrix walk
+
+A device trace (large save, Cloud Forest, WebGPU, menu open) put 541 ms of
+`updateMatrix` / `updateMatrixWorld` / `multiplyMatrices` self time inside
+three's own `_renderScene` scene walks over ~80 world frames (~6.8 ms a frame),
+unlike the headless town measurement above, where the walk was small. Headless
+Cloud Forest census: ~3,300 of 6,200 scene nodes sit in hidden subtrees (the
+distance cull's hidden chunk vegetation groups, hidden dense-wall and
+path-brick chunks, mesa tiers replaced by their render batches), and no chunk
+node moved in 25 s. `js/hidden-static-matrix-skip.js` (render hook, world
+scene only) walks static producer roots itself and skips a hidden subtree
+once its matrices have been computed; actors, effects, visible nodes and
+custom `updateMatrixWorld` overrides keep the native path, and every 30th
+walk is a full one. Headless: `updateMatrix` calls 12,451 → 6,877 per frame,
+one walk 1.6 → 1.15 ms, and all 3,225 nodes under static roots matched a
+native full walk exactly. A/B: Settings → Render optimizations → "Skip matrix
+work for hidden static scenery", or `HiddenStaticMatrixSkip.setEnabled(false)`.
+
+
+### 7 Dec 2026: enchantment motes drawn as one batch per emitter
+
+A main-pass draw census on the player's device (Cloud Forest, WebGPU) put the
+largest group of unnamed transparent draws on the held weapon: 96 draws a frame
+from `weapon_enchantment_dead-light-orb` Sprites. Each mote was a separate draw
+with its own material, and the held-gear replay drew them again. Nests and
+wildlife were not the cause: 20 creatures, 1 nest tree and 6 dens in the zone.
+`js/combat/weapon-enchantment-vfx.js` now writes every live mote of an emitter
+as a camera-facing quad in one indexed `MeshBasicMaterial` mesh per texture
+(child of the emitter group, same layers and render order). The vertex colour
+holds the dye and the opacity. The pooled Sprites stay as invisible logical
+particles, so the integrator, the replay scissor padding and the tests read the
+same fields.
+
+Headless pixel A/B on WebGL and on WebGPURenderer's WebGL2 backend:
+sprite and batch renders differ by at most 2/255. Draws go from N per emitter
+to 1 per emitter per texture.
+
+A/B toggle: `WeaponEnchantmentVFX.setBatchedMotes(false)`.
+Test: `scripts/test-weapon-enchantment-mote-batch.js`.
+
+Follow-up the same day: in live play, turning batching on made the motes vanish.
+- The cause: gameplay calls `faceEmittersTowardCamera()` with no arguments, so it
+  uses its default, `EMITTERS.values()`. That is a one-shot iterator. The
+  face-flip loop consumed it, and the batch-write loop that followed saw no
+  emitters. The sprites were hidden and no batch was written.
+- The tests and the Loadout preview pass arrays, so none of them caught it.
+- The fix: the function now copies its input into an array, and the test
+  drives a one-shot iterator.
+- The lesson: a function that loops over its emitter argument twice must not
+  take a raw `Map#values()`, and its tests must cover the default argument that
+  gameplay actually uses.
+
+Native WebGPU A/B: the first capture came out blank only because it was
+launched with the WebGL flag `--use-angle=swiftshader`. Relaunched with the
+skill's WebGPU flags, the sprite and batch renders differ by at most 2/255.

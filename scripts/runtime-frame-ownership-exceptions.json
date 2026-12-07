@@ -15,7 +15,7 @@
     "function": "loadBuildingScene",
     "reason": "Defers loading-label rendering to the next paints before worker-backed den carving, mine generation or their synchronous fallbacks; each deferral runs once per scene-load request.",
     "migrationStage": "not-planned",
-    "line": 15486
+    "line": 15568
   },
   {
     "file": "docs/game.js",
@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 36182
+    "line": 36282
   },
   {
     "file": "docs/game.js",
@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 36338
+    "line": 36438
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 36357
+    "line": 36442
   },
   {
     "file": "docs/game.js",
@@ -51,7 +51,7 @@
     "function": "cutsceneRotationTick",
     "reason": "Eases previewed actors' facing every frame for the scene's lifetime, gated on the same running flag every other preview RAF loop checks, so stopping the preview stops it too.",
     "migrationStage": "not-planned",
-    "line": 36448
+    "line": 36533
   },
   {
     "file": "docs/js/action-arc-ui.js",
@@ -648,6 +648,15 @@
     "line": 24
   },
   {
+    "file": "docs/js/base-cost-ab.js",
+    "owner": "BaseCostAB",
+    "classification": "bounded-animation",
+    "function": "nextFrame (base cost A/B measurement windows)",
+    "reason": "Developer-triggered on-device base-cost A/B: awaits a fixed number of real animation frames (rounds x variants x (warmup + measured frames)) to time real frame intervals, then stops; it never reschedules itself or runs without an explicit Debug-tab/console request.",
+    "migrationStage": "not-planned",
+    "line": 38
+  },
+  {
     "file": "docs/js/character-visuals.js",
     "owner": "CharacterVisuals",
     "classification": "bounded-animation",
@@ -673,5 +682,22 @@
     "reason": "Guarded one-shot callback coalesces multiple age inputs; flushAgeRender clears the pending handle and does not recurse.",
     "migrationStage": "not-planned",
     "line": 964
+  },
+  {
+    "file": "docs/vendor/three/three.webgpu.global.min.js",
+    "owner": "three.js (vendored, generated)",
+    "classification": "isolated-context",
+    "function": "WebGPURenderer animation loop / Info timestamp polling",
+    "reason": "Generated three.js bundle loaded only with ?renderer=webgpu. Its internal requestAnimationFrame calls back renderer.setAnimationLoop, which the game never uses (RuntimeFrameScheduler drives rendering), and GPU timestamp query resolution. Never edit the bundle by hand; see docs/architecture/webgpu-migration.md.",
+    "migrationStage": "not-planned"
+  },
+  {
+    "file": "docs/js/renderer-backend.js",
+    "owner": "HobunjiRenderer",
+    "classification": "one-shot",
+    "function": "afterNextFrame",
+    "reason": "Resolves once inside the next animation frame, after the game loop's draw and before presentation, so a debug readback (pixel probe) can copy a WebGPU canvas texture; it never reschedules itself.",
+    "migrationStage": "not-planned",
+    "line": 123
   }
 ]

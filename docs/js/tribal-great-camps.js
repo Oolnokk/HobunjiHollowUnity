@@ -123,14 +123,14 @@
 
   const INTRO={
     porakaneki:[
-      "For generations the Omgurku held my people beneath their hooves. They demanded tribute from us, and when we could give them no more, they took our women instead.",
-      "What could we do? We were small, with little legs, while they had four legs like beasts. We could neither catch them nor outrun them.",
-      "Then the Fifth Wind blew us a gift from the north: a creature the Mashtzarr call the Nazgraku.",
-      "Unlike the stubborn Voorg-ass or the witless Moot, a Nazgraku raised from youth makes a perfect mount. It is swift and agile, and so keen of understanding that it knows its rider's intent before the reins are drawn.",
-      "Now we have four legs of our own. At last we can right those ancient wrongs. We will cleanse the highlands of the Omgurku so that we, our children, and our children's children may live in peace and safety.",
-      "Your people, the cairn-dwellers, have never had cause to fear us. There has never been war between our peoples. When the Omgurku are gone, your descendants shall share in that peace.",
-      "I still have need of help. I know many in your village sympathize with our cause, though wisely they stay out of our quarrel.",
-      "If you wish it, you may fight beneath our banner of justice as one of the Porakaneki, apart from your peaceful village. Will you lend us your strength?",
+      "For many generations Omgurku hold my people under their hooves. They want tribute from us. When we have no more to give, they take our women instead.",
+      "What we do? We small, with little legs. They have four legs like beasts. We no can catch them, no can run way from them.",
+      "Then Fifth Wind blow us gift from north. Creature Mashtzarr call Nazgraku.",
+      "Voorg-ass stubborn, Moot no wit. But raise Nazgraku from little, it make perfect mount. It fast, it turn quick. It know what rider want before rider pull reins.",
+      "Now we have four legs of our own. Now we can put old wrongs right. We will rid highlands of Omgurku. Then we, our children, and children of our children can live safe and in peace.",
+      "Your people, cairn-dwellers, never have reason to fear us. Never war between our peoples. When Omgurku gone, your descendants share that peace.",
+      "I still need help. I know many in your village feel for our people. They wise, stay out of our fight.",
+      "If you want, you can fight under our banner of justice, as one of Porakaneki. Your village stay in peace. You lend us your strength?",
     ],
     omgurku:[
       "You have come to my people in an hour of sorrow and suffering. The Porakaneki hunt us as though we were beasts.",
@@ -139,7 +139,7 @@
       "I can see that you are strong, stranger. Will you lend us that strength? Help me save my people from eradication.",
     ],
   }; // Each chief speaks his own version of the conflict, not an objective narrator.
-  function serviceLine(tribe){const s=TRIBES[tribe];return "On your left sits our trader, who will reward you for bringing us "+s.enemyName+". On your right sits our shaman. Bring him the "+s.ownName+" of those who have fallen to the "+s.enemy+", so that they may receive a proper funeral.";}
+  function serviceLine(tribe){const s=TRIBES[tribe];if(tribe==='porakaneki')return "On left, our trader. You bring him Omgurku horns, he give you reward. On right, our shaman. Bring him Porakaneki quills of those Omgurku kill, so he can give them proper funeral.";return "On your left sits our trader, who will reward you for bringing us "+s.enemyName+". On your right sits our shaman. Bring him the "+s.ownName+" of those who have fallen to the "+s.enemy+", so that they may receive a proper funeral.";}
   function introTree(tribe,first){
     const lines=first?[...INTRO[tribe],serviceLine(tribe)]:[serviceLine(tribe)],id='tribal_'+tribe+(first?'_first_audience':'_audience');
     const nodes=lines.map((line,i)=>({id:'line_'+i,type:'text',text:line,next:i+1<lines.length?'line_'+(i+1):null,expression:'neutral'}));
@@ -147,7 +147,7 @@
   }
   function ultimatumNode(tribe){
     const s=TRIBES[tribe],count=window.NpcGifting?.trophyCount?.(s.enemyKey)||0;
-    return {type:'choice',text:"You are an enemy of my people. You may leave this tent alive, or offer fifteen "+s.enemyName+" as tribute and be spared our wrath.",
+    return {type:'choice',text:tribe==='porakaneki'?"You enemy of my people. You can go way alive, or give fifteen "+s.enemyName+" as tribute. Then we no hurt you.":"You are an enemy of my people. You may leave this tent alive, or offer fifteen "+s.enemyName+" as tribute and be spared our wrath.",
       choices:[{label:'Leave the tent.',actions:[{type:'tribalCampLeave'}]},{label:'Offer 15 '+s.enemyName+' ('+count+'/15)',disabled:count<TRIBUTE,actions:[{type:'tribalCampTribute'}]}]};
   }
   function route(rec,walker){
@@ -161,9 +161,9 @@
     }else{
       const count=window.NpcGifting?.trophyCount?.(s.ownKey)||0;
       let node;
-      if(who.role==='merchant')node={type:'choice',text:'Have you brought trophies from the '+s.enemy+'? Let me show you what we can offer in return.',choices:[{label:'Browse trophy rewards.',actions:[{type:'tribalCampShop'}]},{label:'Farewell.',actions:[]}]};
-      else if(who.role==='shaman')node={type:'choice',text:"If you have recovered any "+s.ownName+", return them to me. Our fallen deserve the funeral rites of their people.",choices:[{label:'Return one ('+count+' carried).',disabled:count<1,actions:[{type:'tribalCampDonate',amount:1}]},{label:'Return all ('+count+').',disabled:count<2,actions:[{type:'tribalCampDonate',amount:'all'}]},{label:'Farewell.',actions:[]}]};
-      else node={type:'text',text:'You stand in the chief’s tent. Speak with respect.',next:null};
+      if(who.role==='merchant')node={type:'choice',text:who.tribe==='porakaneki'?'You bring Omgurku trophies? I show you what we give in return.':'Have you brought trophies from the '+s.enemy+'? Let me show you what we can offer in return.',choices:[{label:'Browse trophy rewards.',actions:[{type:'tribalCampShop'}]},{label:'Farewell.',actions:[]}]};
+      else if(who.role==='shaman')node={type:'choice',text:who.tribe==='porakaneki'?"You find Porakaneki quills, bring them back to me. Our fallen need funeral rites of our people.":"If you have recovered any "+s.ownName+", return them to me. Our fallen deserve the funeral rites of their people.",choices:[{label:'Return one ('+count+' carried).',disabled:count<1,actions:[{type:'tribalCampDonate',amount:1}]},{label:'Return all ('+count+').',disabled:count<2,actions:[{type:'tribalCampDonate',amount:'all'}]},{label:'Farewell.',actions:[]}]};
+      else node={type:'text',text:who.tribe==='porakaneki'?'This chief tent. Speak with respect.':'You stand in the chief’s tent. Speak with respect.',next:null};
       dc.beginSyntheticChoice(rec);dc.renderDlgNode(node);
     }
     lastEvent='dialogue:'+who.tribe+':'+who.role;return true;

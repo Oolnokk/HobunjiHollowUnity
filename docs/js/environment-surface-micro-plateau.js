@@ -300,6 +300,12 @@
     target.alphaMap = slushAlphaMask;
     target.onBeforeCompile = compileSlushMask;
     target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
+    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
+      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
+      const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
+      this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
+      return base();
+    });
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
     target.opacity = 1; // The separate alpha mask alone controls physical blending.
     target.needsUpdate = true;
@@ -635,18 +641,24 @@
     const width = right - chunk.col; // Compact row stride, including clipped edge chunks.
     const slushTileHeights = new Float32Array(width * (bottom - chunk.row)); // NaN denotes a dry tile; Infinity is unknown wet height.
     slushTileHeights.fill(NaN);
+    const slushTileMinHeights = slushTileHeights.slice(); // Exact low corners certify flat tiles inside a wet replay's scissor.
     let covered = 0; // Full chunks can use a constant-time neighborhood test.
     for (let row = chunk.row; row < bottom; row++) {
       for (let col = chunk.col; col < right; col++) {
         const heights = state.cameraHeights[row * state.width + col - state.minCol];
         if (!heights) continue;
-        let top = -Infinity;
-        for (const height of heights) top = Math.max(top, height);
-        slushTileHeights[(row - chunk.row) * width + col - chunk.col] = Number.isFinite(top) ? top : Infinity;
+        let top = -Infinity, bottomY = Infinity; // Bounds of this tile's actual cap triangles.
+        for (const height of heights) {
+          top = Math.max(top, height);
+          bottomY = Math.min(bottomY, height);
+        }
+        const cell = (row - chunk.row) * width + col - chunk.col;
+        slushTileHeights[cell] = Number.isFinite(top) ? top : Infinity;
+        slushTileMinHeights[cell] = bottomY;
         covered++;
       }
     }
-    return { bounds: [chunk.col, chunk.row, right, bottom], slushTileHeights,
+    return { bounds: [chunk.col, chunk.row, right, bottom], slushTileHeights, slushTileMinHeights,
       slushFull: covered === slushTileHeights.length, staticSlush: true };
   }
 
@@ -660,9 +672,15 @@
       const heights = state.cameraHeights[key];
       if (!heights) continue;
       const mask = state.cameraMasks[key];
-      let max = -Infinity;
-      for (let i = 0; i < heights.length; i++) max = Math.max(max, heights[i] + ((mask >> i) & 1) * delta);
-      footprint.slushTileHeights[(row - top) * (right - left) + col - left] = max;
+      let max = -Infinity, min = Infinity; // Refresh both extrema after moving the lifted vertices.
+      for (let i = 0; i < heights.length; i++) {
+        const height = heights[i] + ((mask >> i) & 1) * delta;
+        max = Math.max(max, height);
+        min = Math.min(min, height);
+      }
+      const cell = (row - top) * (right - left) + col - left;
+      footprint.slushTileHeights[cell] = max;
+      footprint.slushTileMinHeights[cell] = min;
     }
   }
 
@@ -691,6 +709,12 @@
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
+    // Certify a single sheet before expanding the cull bounds for changing depth.
+    // A mixture of rooted and lifted vertices can become nonplanar at the next depth step.
+    if (mode === 'slush' && geometry.boundingBox.min.y === geometry.boundingBox.max.y &&
+        (!raisedPositions?.length || raisedPositions.length === vCount)) {
+      geometry.userData.hobunjiFlatSlushCap = true; // Lets the wet replay blend and write depth in one draw.
+    }
     if (raisedPositions) {
       position.setUsage?.(THREE.DynamicDrawUsage);
       const maxDepth = mode === 'slush' ? SLUSH_MAX_DEPTH : isWesternSlope(activeArea) ? SURFACE_DEPTH * 1.5 : SURFACE_DEPTH; // Conservative culling bounds across all depth steps.

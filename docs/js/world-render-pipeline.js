@@ -149,6 +149,7 @@
   // editors (tools/enemy-loadout-editor) can build the exact live material
   // without initialising the pipeline.
   function createShellOutlineMaterial(THREE) {
+    if (window.OutlineNodeMaterials?.enabled(THREE)) return window.OutlineNodeMaterials.shell(THREE); // WebGPURenderer: TSL twin.
     // ── Inverted shell outline ────────────────────────────────────
     // Second render pass: back faces only, vertices extruded along
     // normals → solid black border on every mesh edge. No render
@@ -295,6 +296,12 @@
       uniform vec3 uColor;
       void main() { gl_FragColor = vec4(uColor, 1.0); }
     `;
+    if (window.OutlineNodeMaterials?.enabled(THREE)) { // WebGPURenderer: TSL twins (js/outline-node-materials.js).
+      targetOutlineGreenMat = window.OutlineNodeMaterials.target(THREE, 0x14f22e);
+      targetOutlineRedMat = window.OutlineNodeMaterials.target(THREE, 0xf21f14);
+      _furnitureIdMat = window.OutlineNodeMaterials.materialId(THREE);
+      return;
+    }
     targetOutlineGreenMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       uniforms: { uThickness: { value: 0.009 }, uColor: { value: new THREE.Color(0x14f22e) } },
@@ -564,7 +571,18 @@
       catch (error) { captureMainCensusError = String(error?.message || error); }
     }
     // At the last capture hook before native r128 rendering, true requests a full scene matrix walk.
-    return { startedAt: performance.now(), pass: currentPass, worldScene, sceneAutoUpdate: ctx.scene?.autoUpdate === true };
+    const info = ctx.renderer?.info?.render;
+    return { startedAt: performance.now(), pass: currentPass, worldScene, sceneAutoUpdate: ctx.scene?.autoUpdate === true,
+      draws0: Number(info?.drawCalls ?? info?.calls) || 0, triangles0: Number(info?.triangles) || 0 };
+  }
+  // renderFrame turns autoReset off so counters total the frame, and WebGPU
+  // never resets them itself: there a pass's count is end minus start. WebGL
+  // with autoReset clears them as each render() begins, so the end value is it.
+  function passDelta(renderer, end, start) {
+    const value = Number(end);
+    if (!Number.isFinite(value)) return null;
+    const accumulates = renderer?.info?.autoReset === false || renderer?.isWebGPURenderer === true;
+    return accumulates ? Math.max(0, value - start) : value;
   }
   function recordPassEnd(ctx, state) {
     if (!captureRecords || !state) return;
@@ -581,8 +599,9 @@
       layers: describe ? describe(ctx.camera?.layers?.mask) : ctx.camera?.layers?.mask,
       override: scene?.overrideMaterial ? (scene.overrideMaterial.name || scene.overrideMaterial.type) : null,
       target: rt ? `${rt.width}x${rt.height}` : 'canvas',
-      draws: renderer.info?.render?.calls ?? null,
-      triangles: renderer.info?.render?.triangles ?? null,
+      // Per-pass counts (see passDelta).
+      draws: passDelta(renderer, renderer.info?.render?.drawCalls ?? renderer.info?.render?.calls, state.draws0),
+      triangles: passDelta(renderer, renderer.info?.render?.triangles, state.triangles0),
       ms: Number((performance.now() - state.startedAt).toFixed(3)),
     });
     if (state.pass === 'main' && state.worldScene && state.sceneAutoUpdate &&
@@ -611,6 +630,12 @@
     // this bucket includes the complete world render pipeline per frame.
     const renderPassPerf = PerfProfiler?.begin('render passes');
     mainPassMatricesFresh = null; // Each frame's outline passes may only reuse that frame's own main-pass walk.
+    // Whole-frame draw totals. WebGL zeroes info.render per render() call (autoReset) and WebGPU only
+    // resets it inside three's own animation loop, so neither reports "draws this frame" on its own:
+    // hold the reset for the frame and read the totals when it ends.
+    const info = renderer.info;
+    const infoAutoReset = info ? info.autoReset : undefined;
+    if (info?.reset) { info.autoReset = false; info.reset(); }
     const activeScene = deps.getActiveScene();
     const area = deps.getCurrentArea();
     window.ProbePerformanceCapture?.markArea?.(area);
@@ -681,6 +706,11 @@
         captureStaticWallAudit = null;
       }
       pass('idle');
+      if (info?.render) {
+        const r = info.render;
+        stats.frameDraws = { draws: Number(r.drawCalls ?? r.calls) || 0, triangles: Math.round(Number(r.triangles) || 0), renderCalls: Number(r.frameCalls ?? nativeRenders) || 0 };
+        info.autoReset = infoAutoReset;
+      }
       stats.frames++;
       stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
         depthOutlineDistanceTaper: completed && outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,
@@ -797,12 +827,7 @@
       atmosphereInkScene.name = 'world_screen_ink_pre_atmosphere';
       atmosphereInkScene.userData.hobunjiOutlineSequenceNeutral = true;
       atmosphereInkScene.add(new THREE.Mesh(geometry, _postMat));
-      atmosphereCopyMat = new THREE.ShaderMaterial({
-        uniforms: { tSource: { value: null } },
-        vertexShader: 'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}',
-        fragmentShader: 'uniform sampler2D tSource; varying vec2 vUv; void main(){gl_FragColor=texture2D(tSource,vUv);}',
-        depthTest: false, depthWrite: false, toneMapped: false,
-      });
+      atmosphereCopyMat = window.OutlineCompositeMaterial.createCopy(THREE); // GLSL or TSL by renderer.
       atmosphereCopyScene = new THREE.Scene();
       atmosphereCopyScene.name = 'world_screen_ink_copy';
       atmosphereCopyScene.userData.hobunjiOutlineSequenceNeutral = true;
@@ -1091,6 +1116,7 @@
     getOutlineRenderingConfig: () => JSON.parse(JSON.stringify(outlineRenderingConfig)),
     applyOutlineRenderingConfig,
     currentPass: () => currentPass,
+    frameDraws: () => stats.frameDraws || null, // See renderFrame: whole-frame totals, not the last render() call's.
     frameCount: () => stats.frames, // Allocation-free world-frame counter (RenderQualityGovernor tells rendered frames from throttled ones).
     captureFrame,
     lastCapture: () => capture,
@@ -1103,6 +1129,7 @@
       depthOutlineWobble,
       frames: stats.frames,
       lastFrame: stats.lastFrame ? { ...stats.lastFrame } : null,
+      frameDraws: stats.frameDraws ? { ...stats.frameDraws } : null, // Draws/triangles/render() calls of the last whole world frame, both backends.
       scopes: scopes.map(scope => ({ id: scope.id, owner: scope.owner, order: scope.order, enabled: scope.enabled, errors: scope.errors, lastError: scope.lastError })),
       renderHooks: window.RenderHooks?.list?.() || null,
       mainPassMatrixReuse: { enabled: reuseMainPassMatrices, ...matrixReuseStats },

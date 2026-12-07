@@ -23,10 +23,10 @@
   ensureCompanionScript('NaturalSurfaceMaterials', 'natural-surface-materials.js');
   ensureCompanionScript('LiveRootGrowth', 'live-root-growth.js?v=20261130wovenNests2');
   ensureCompanionScript('FurnitureVesselRuntime', 'furniture-vessel-runtime.js?v=20261130wovenNests2');
-  ensureCompanionScript('FurnitureDecalInk', 'furniture-decal-ink.js?v=20261115chromaticGlow3');
-  ensureCompanionScript('FurnitureDecalRuntime', 'furniture-decal-runtime.js?v=20261115lichInk1');
+  ensureCompanionScript('FurnitureDecalInk', 'furniture-decal-ink.js?v=20261206h62071f9');
+  ensureCompanionScript('FurnitureDecalRuntime', 'furniture-decal-runtime.js?v=20261205h0064a6a');
   ensureCompanionScript('StructuralWrap', 'structural-wrap.js');
-  ensureCompanionScript('DeadzoneBillboard', 'deadzone-billboard.js?v=20260926a');
+  ensureCompanionScript('DeadzoneBillboard', 'deadzone-billboard.js?v=20261205h9d15550');
   ensureCompanionScript('LocaleCaveRuntime', 'locale-cave-runtime.js');
   // Generic rigid piece animation reuses the Root Totem wind helpers and
   // patches AuthoredFurniture.buildGroup before any live furniture is built.

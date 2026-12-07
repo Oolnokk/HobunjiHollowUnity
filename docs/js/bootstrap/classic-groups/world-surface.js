@@ -26,8 +26,8 @@
   // throughout game.js.
   const scriptUrls = [
     "js/terrain-geometry.js?v=20261202localeHillAudit2",
-    "js/vegetation-crop-rendering.js?v=20261204dugSeasonalCover2",
-    "js/grid-tile-accessors.js?v=20261130ha33cf53"
+    "js/vegetation-crop-rendering.js?v=20261205nodeParity2",
+    "js/grid-tile-accessors.js?v=20261206h65ff21f"
   ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

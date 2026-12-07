@@ -51,7 +51,7 @@
           const image = global.ModularWeapons.outlinedImage(source.image);
           if (image === source.image) return source;
           const variant = source.clone(); // Preserve the canonical texture filters and color space.
-          if (variant.source && THREE.Source) variant.source = new THREE.Source(image); // Modern Three clones share Source; do not overwrite the original.
+          if (variant.source && (THREE.TextureSource || THREE.Source)) variant.source = new (THREE.TextureSource || THREE.Source)(image); // Modern Three clones share Source; do not overwrite the original.
           else variant.image = image; // Legacy Three textures store image directly.
           variant.needsUpdate = true;
           return variant;

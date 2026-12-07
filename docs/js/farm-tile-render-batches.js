@@ -45,7 +45,7 @@
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const colorIds = new WeakMap(); // edge-ID Color -> small int for keys
   let nextColorId = 1;
-  const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, skippedIneligible: 0, groupFullScans: 0, groupCachedScans: 0 };
+  const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, skippedIneligible: 0, groupFullScans: 0, groupCachedScans: 0, farmFullScans: 0, farmCachedScans: 0 };
   // Tagged groups are static, and a town holds ~1,300 of their members:
   // re-deriving eligibility, keys and signatures for all of them every frame
   // cost ~2 ms of JS headless. A group's member list is reused while its
@@ -94,6 +94,38 @@
     groupScans.set(group, scan);
     stats.groupFullScans++;
     return scan;
+  }
+  // The farm's ~1,000 terrain tiles are direct scene children. Regrouping them
+  // every frame (eligibility, a string key and a world-matrix update per tile)
+  // cost ~3 ms/frame on a player's machine. The last scan is reused while every
+  // member is still a visible scene child with the same material, geometry,
+  // attribute objects and versions, layers, render order and position; a full
+  // rescan still runs at least every TAGGED_RESCAN_MS (a tile added without
+  // replacing one, or a tag/edge-colour change, waits at most that long and
+  // draws unbatched meanwhile).
+  let farmScan = null; // { scene, scannedAt, members, state: Array, buckets: Map<key, meshes> }
+  const FARM_STATE = 9;
+  function writeFarmState(state, offset, mesh) {
+    const a = mesh.geometry.attributes, p = mesh.position;
+    state[offset] = mesh.material; state[offset + 1] = mesh.geometry;
+    state[offset + 2] = a.position; state[offset + 3] = a.position.version + a.normal.version * 1e-3 + a.uv.version * 1e-6 + (mesh.geometry.index ? mesh.geometry.index.version : -1) * 1e-9;
+    state[offset + 4] = a.normal; state[offset + 5] = a.uv;
+    state[offset + 6] = (mesh.layers.mask >>> 0) + ':' + mesh.renderOrder;
+    state[offset + 7] = p.x * 1e6 + p.y * 1e3 + p.z; state[offset + 8] = mesh.geometry.index || null;
+  }
+  function farmScanStillValid(scene, time) {
+    const scan = farmScan;
+    if (!scan || scan.scene !== scene || time - scan.scannedAt >= TAGGED_RESCAN_MS) return false;
+    const members = scan.members, state = scan.state;
+    for (let i = 0, o = 0; i < members.length; i++, o += FARM_STATE) {
+      const mesh = members[i];
+      if (mesh.parent !== scene || mesh.visible === false || mesh.matrixWorldNeedsUpdate || mesh.material !== state[o] || mesh.geometry !== state[o + 1]) return false;
+      const g = mesh.geometry, a = g.attributes, p = mesh.position;
+      if (a.position !== state[o + 2] || a.normal !== state[o + 4] || a.uv !== state[o + 5] || (g.index || null) !== state[o + 8]) return false;
+      if (a.position.version + a.normal.version * 1e-3 + a.uv.version * 1e-6 + (g.index ? g.index.version : -1) * 1e-9 !== state[o + 3]) return false;
+      if (p.x * 1e6 + p.y * 1e3 + p.z !== state[o + 7] || (mesh.layers.mask >>> 0) + ':' + mesh.renderOrder !== state[o + 6]) return false;
+    }
+    return true;
   }
   function sameMembers(batch, members) {
     if (!batch.mesh || batch.members.length !== members.length) return false;
@@ -315,10 +347,10 @@
       list.push(mesh);
       sources++;
     };
-    const addBucket = (key, meshes, cached) => { // A tagged group's members already grouped by key.
+    const addBucket = (key, meshes, cached, tagged = true) => { // A group's members already grouped by key.
       const list = groups.get(key);
       if (!list) {
-        const copy = meshes.slice(); copy.tagged = true; copy.cached = cached; groups.set(key, copy);
+        const copy = meshes.slice(); copy.tagged = tagged; copy.cached = cached; groups.set(key, copy);
       } else { // Another tagged group in the same cell shares this render state.
         for (let i = 0; i < meshes.length; i++) list.push(meshes[i]);
         if (!cached) list.cached = false; // Any freshly scanned member re-checks the batch signature.
@@ -326,6 +358,8 @@
       sources += meshes.length;
     };
     const time = now();
+    const farmCached = farm && farmScanStillValid(scene, time);
+    if (!farm) farmScan = null;
     for (const child of scene.children) {
       if (child.userData?.hobunjiStaticBatchGroup === true) {
         if (isZone || child.visible === false) continue;
@@ -333,10 +367,21 @@
         for (const [key, meshes] of scan.buckets) addBucket(key, meshes, scan.cached);
         continue;
       }
-      if (!farm || !child.isMesh) continue;
+      if (farmCached || !farm || !child.isMesh) continue;
       if (!eligible(child)) { stats.skippedIneligible++; continue; }
       child.updateMatrixWorld(); // A tile rebuilt since the last render has not had its world matrix computed yet.
       addSource(child, false);
+    }
+    if (farmCached) {
+      for (const [key, meshes] of farmScan.buckets) addBucket(key, meshes, true, false);
+      stats.farmCachedScans++;
+    } else if (farm) {
+      const members = [], buckets = new Map();
+      for (const [key, list] of groups) if (!list.tagged) { buckets.set(key, list.slice()); for (const mesh of list) members.push(mesh); }
+      const state = new Array(members.length * FARM_STATE);
+      members.forEach((mesh, i) => writeFarmState(state, i * FARM_STATE, mesh));
+      farmScan = { scene, scannedAt: time, members, state, buckets };
+      stats.farmFullScans++;
     }
     if (!sources) return null;
     const record = recordFor(scene);
@@ -355,7 +400,7 @@
       if (!batch) { batch = { mesh: null, members: [], signature: null }; record.batches.set(key, batch); }
       // Members from an unchanged cached group scan only need the same identities;
       // their signatures are re-checked on the group's next full scan.
-      const current = members.tagged && members.cached ? sameMembers(batch, members) : isCurrent(batch, members);
+      const current = members.cached ? sameMembers(batch, members) : isCurrent(batch, members);
       if (!current) buildBatch(THREE, record, batch, members, members.tagged === true);
       batch.mesh.visible = true;
       for (const member of members) { member.visible = false; hidden.push(member); }

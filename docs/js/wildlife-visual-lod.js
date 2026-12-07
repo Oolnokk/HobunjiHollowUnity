@@ -45,12 +45,31 @@
   function isStreamableCorpse(c) {
     return c.state === 'corpse' && c.health <= 0 && !!c.streamVisuals && !c.isBandit && !c.isCompanion && !c.keepCorpseAfterLoot && !c.corpseLooted && !c.isAmphibiousFishCorpse;
   }
+  // Far bandits. Bandits used to be pinned visible at every distance, so in a busy wilderness
+  // (bandits fighting wildlife, patrolling, walking home) every gang member far across the zone
+  // kept its whole avatar, weapons and hand rig drawn and its AI ticking every frame. A bandit
+  // with no player/companion target now shares the wildlife radii: hidden beyond the calm release
+  // radius (or the wider combat radius while fighting animals) and ticked by the coarse far-AI
+  // cadence in game.js's updateHostiles. Bandits never stream to data (no streamVisuals), so only
+  // visibility changes. Tribe hunters, the Harlyao march and sealed cave bodies own their own
+  // visibility and stay pinned. A/B: window.__hobunjiFarBanditLod = false.
+  function farBanditStreamable(c) {
+    if (window.__hobunjiFarBanditLod === false || config().farBandits === false) return false;
+    if (c.isTribeHunter || c.isPorakanekiHunter || c.isHarlyaoArmyMember || c._caveCoffinSealed || c._banditTentExit) return false;
+    return !c.targetPlayer; // Anyone fighting a player or companion stays fully simulated and drawn.
+  }
+  function setBanditHeldVisible(c, visible) {
+    if (c._banditToolHolder) c._banditToolHolder.visible = visible;
+    if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = visible && !!c._rangedMode;
+    if (!visible && c._banditTrailMesh) c._banditTrailMesh.visible = false;
+  }
   // Conditions that always keep a live actor's rig, at any distance.
   function alwaysVisible(c) {
     if (c.isRuinSkeeri) return true; // Ruin Skeeri roost 20+ tiles from where you stand in the shaft: streaming them to data made the bomber invisible and unsensable.
     if ((c._tzFlight?.phase && c._tzFlight.phase !== 'perched')
       || c.tzatzulCarrying || c.tzatzulCapturedBy) return true; // Preserve distant spyglass views of original airborne prey.
-    if (c.isBandit || c.isCompanion || c.prone || c._branchDefense || (c.knockbackT || 0) > 0 || (c.retreatT || 0) > 0) return true;
+    if (c.isBandit && !farBanditStreamable(c)) return true;
+    if (c.isCompanion || c.prone || c._branchDefense || (c.knockbackT || 0) > 0 || (c.retreatT || 0) > 0) return true;
     if (window.Combat?.telegraph?.isBusy(c) || window.Combat?.animalAttacks?.isBusy(c)) return true; // Mid-swing: finish the attack before the rig can go.
     return false;
   }
@@ -106,6 +125,7 @@
     if (c.avatarRef?.group) c.avatarRef.group.visible = !shouldHide && !c._denHidden;
     if (c.groundShadow) c.groundShadow.visible = !shouldHide;
     if (c._ringHud) c._ringHud.visible = !shouldHide;
+    if (c.isBandit && c.health > 0) setBanditHeldVisible(c, !shouldHide); // Weapons are separate scene roots, not avatar children.
     if (!shouldHide) c._wildlifeVisualLodJustWoke = true;
     return shouldHide;
   }
@@ -113,6 +133,15 @@
     init: injected => { deps = injected; },
     beginFrame: () => { promotionsRemaining = Math.max(1, Math.min(8, Number(config().promotionsPerFrame) || 1)); },
     releaseForAreaTransfer: actor => { if (!actor?.streamVisuals || !deps?.releaseVisuals) return false; deps.releaseVisuals(actor); return !!actor._wildlifeVisualsReleased; }, // Transfer the logical animal, never its scene-owned rig.
+    // A bandit killed while hidden far away must leave a visible corpse: bandit corpses never
+    // stream, so nothing else would ever show it again.
+    revealHiddenBandit: c => {
+      if (!c?.isBandit || !c._wildlifeVisualLodHidden) return false;
+      c._wildlifeVisualLodHidden = false;
+      if (c.avatarRef?.group) c.avatarRef.group.visible = !c._denHidden;
+      if (c.groundShadow) c.groundShadow.visible = true;
+      return true;
+    },
     update, canHide, canHideWhileFighting, isStreamableCorpse, setWakeRadius, wakeRadius, releaseRadius, setCombatReleaseRadius, combatReleaseRadius, HIDE_TILES, SHOW_TILES,
     snapshot: () => ({ wakeRadiusTiles: wakeRadius(), releaseRadiusTiles: releaseRadius(), combatReleaseRadiusTiles: combatReleaseRadius(), promotions, retirements, promotionsPerFrame: Number(config().promotionsPerFrame) || 1 }),
   });

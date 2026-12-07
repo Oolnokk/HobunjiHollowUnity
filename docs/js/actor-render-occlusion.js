@@ -3,8 +3,9 @@
 
   // Renderer-only culling: gameplay ownership of NPC, hostile and corpse rigs never changes.
   // A generously sized whole-actor frustum keeps behind-camera character rigs out
-  // of every world/outline/x-ray pass. WebGL2 async occlusion queries additionally
-  // reject fully covered character rigs. No synchronous readPixels/GPU wait.
+  // of every world/outline/x-ray pass. Async GPU occlusion queries additionally
+  // reject fully covered character rigs (js/occlusion-queries.js: WebGL2 queries
+  // or WebGPURenderer's occlusionTest). No synchronous readPixels/GPU wait.
   const THREE = window.THREE; // Shared Three.js version used by game.js.
   const ALWAYS_DRAW_TILES = 5; // Nearby actors, interaction partners and their shadows stay visible.
   const FRUSTUM_RADIUS_TILES = 5.5; // Bound at least as generous as the pre-existing NPC whole-rig frustum, including carried weapons.
@@ -41,8 +42,7 @@
 
   let enabled = true; // Dev/mobile override without requiring browser console.
   let gpuEnabled = true; // GPU occlusion can be disabled while retaining cheap frustum culling.
-  let gl = null; // WebGL2 context for non-blocking occlusion queries.
-  let target = null; // WebGL2 ANY_SAMPLES_PASSED_CONSERVATIVE token.
+  let queries = null; // Renderer's occlusion-query adapter (js/occlusion-queries.js).
   let currentScene = null; // Active scene supplied by game.js before main render.
   let currentCamera = null; // Camera for the current render, never saved across area changes.
   let currentRenderer = null; // Current renderer used for the actual _mainRT depth buffer.
@@ -63,8 +63,8 @@
   } // Nested dance/cutscene rigs use their own visibility policies; never guess their transforms.
 
   function release(state) {
-    if (state.pending && gl) {
-      try { gl.deleteQuery(state.pending.query); } catch (_) { /* Context may already be gone. */ }
+    if (state.pending && queries) {
+      try { queries.release(state.pending.handle); } catch (_) { /* Context may already be gone. */ }
     }
     state.pending = null;
 
@@ -87,34 +87,27 @@
   }
 
   function supportsQueries(renderer) {
-    if (!gpuEnabled || queryDisabled || !renderer?.capabilities?.isWebGL2) return false;
-    const context = renderer.getContext?.();
-    if (!context || typeof context.createQuery !== 'function'
-        || typeof context.beginQuery !== 'function'
-        || typeof context.getQueryParameter !== 'function'
-        || typeof context.endQuery !== 'function') return false;
-    if (gl && gl !== context) {
+    if (!gpuEnabled || queryDisabled) return false;
+    const adapter = window.HobunjiOcclusionQueries?.forRenderer?.(renderer);
+    if (!adapter) return false;
+    if (queries && queries !== adapter) {
       for (const state of states.values()) release(state); // Previous context cannot own this renderer's queries.
       clearHistory();
     }
-    gl = context;
-    target = gl.ANY_SAMPLES_PASSED_CONSERVATIVE || gl.ANY_SAMPLES_PASSED;
-    return !!target;
+    queries = adapter;
+    return true;
   }
 
   function pollQueries() {
-    if (!gl || queryDisabled) return;
+    if (!queries || queryDisabled) return;
     for (const state of states.values()) {
       const pending = state.pending;
       if (!pending) continue;
-      let ready = false;
-      try { ready = !!gl.getQueryParameter(pending.query, gl.QUERY_RESULT_AVAILABLE); }
+      let passed = null;
+      try { passed = queries.result(pending.handle); }
       catch (_) { disableGpu('query-result-error'); return; }
-      if (!ready) continue;
-      let passed = true;
-      try { passed = !!gl.getQueryParameter(pending.query, gl.QUERY_RESULT); }
-      catch (_) { disableGpu('query-result-error'); return; }
-      try { gl.deleteQuery(pending.query); } catch (_) { /* Harmless after context loss. */ }
+      if (passed === null) continue;
+      try { queries.release(pending.handle); } catch (_) { /* Harmless after context loss. */ }
       state.pending = null;
       stats.results++;
       // Query results are only authoritative for the view, area and actor
@@ -146,14 +139,14 @@
     proxy.visible = false;
     proxy.onBeforeRender = function () {
       const pending = slot.state?.pending;
-      if (!pending || !gl || queryDisabled) return;
-      gl.beginQuery(target, pending.query);
+      if (!pending || !queries || queryDisabled) return;
+      queries.begin(pending.handle);
       pending.started = true;
     };
     proxy.onAfterRender = function () {
       const pending = slot.state?.pending;
-      if (!pending?.started || !gl) return;
-      gl.endQuery(target);
+      if (!pending?.started || !queries) return;
+      queries.end(pending.handle);
       pending.started = false;
     };
     scene.add(proxy);
@@ -297,9 +290,17 @@
 
   function probeAfterBase() {
     // The distant static-scene owner shares this already-depth-populated render slot.
-    // It performs its own bounded WebGL2 queries without touching actor state.
-    try { window.DistantSceneryViewCull?.probeAfterBase?.(currentRenderer || window.__hobunjiGameRenderer,currentCamera,currentScene); }
+    // It performs its own bounded queries without touching actor state.
+    const renderer = currentRenderer || window.__hobunjiGameRenderer, camera = currentCamera;
+    try { window.DistantSceneryViewCull?.probeAfterBase?.(renderer,camera,currentScene); }
     catch (_) { window.DistantSceneryViewCull?.reset?.(); } // Optional queries fail open.
+    probeActors();
+    // WebGPU resolves a query batch only when another query render follows on
+    // this camera and target; a no-op on WebGL2.
+    try { window.HobunjiOcclusionQueries?.forRenderer?.(renderer)?.flush?.(renderer,camera); } catch (_) {}
+  }
+
+  function probeActors() {
     if (!enabled || !stats.gpuAvailable || !currentRenderer || !currentCamera || !currentScene || !active.length) return;
     eligible.length=0;
     for(const entry of active) if(entry.queryAllowed && !entry.state.pending && stats.frames >= entry.state.nextProbeFrame) eligible.push(entry.state);
@@ -316,14 +317,14 @@
       for(let i=0;i<count;i++) {
         const state=eligible[(start+i)%eligible.length];
         const slot=proxySlot(i), proxy=slot.proxy;
-        const q=gl.createQuery();
-        if (!q) throw Error('create-query-failed');
+        const handle=queries.create();
         const p=state.root.position;
         proxy.position.set(p.x,p.y+Math.min(1.5,state.radius*.3),p.z);
         const side=state.radius*2; // Must enclose the complete character/frustum sphere, not just the PNG torso.
         proxy.scale.set(side,side,side); // Smaller boxes can self-occlude in the already-drawn depth and produce false negatives.
-        state.pending={query:q,started:false,generation,x:p.x,y:p.y,z:p.z,radius:state.radius};
+        state.pending={handle,started:false,generation,x:p.x,y:p.y,z:p.z,radius:state.radius};
         slot.state=state; chosen.push(slot); proxy.visible=true;
+        queries.track(proxy,handle);
         state.nextProbeFrame=stats.frames+PROBE_INTERVAL_FRAMES;
       }
       currentRenderer.autoClear=false; // Preserve the main scene's opaque depth and color.
@@ -331,6 +332,7 @@
       currentCamera.layers.enable(0);
       started=true;
       currentRenderer.render(scene,currentCamera); // One lightweight proxy render, not one render per NPC.
+      queries.submitted();
       stats.probes=chosen.length;
     } catch (_) {
       // If WebGL threw between a mesh's onBeforeRender/onAfterRender hooks,
@@ -338,7 +340,7 @@
       // the WebGL2 context can remain in a broken query state despite the
       // render-only culler falling back to full actor visibility.
       for (const {state} of chosen) if (state.pending?.started) {
-        try { gl.endQuery(target); } catch (_) { /* Context may be lost. */ }
+        try { queries.abort(state.pending.handle); } catch (_) { /* Context may be lost. */ }
         state.pending.started = false;
       }
       disableGpu('query-pass-failed'); // Fail open and keep the scene fully visible.

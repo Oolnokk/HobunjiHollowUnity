@@ -867,7 +867,7 @@ assert.match(creatureRendererSource, /window\.ColorFill\?\.shadeFillPixels/,
   'animals use the same ColorFill shade-fill implementation as weaving');
 assert.match(metalPatternSource, /colorFillApi\(\)\.hsvValueFillPixels/,
   'tool metal and verdigris value-preserving fills use the same ColorFill module');
-assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?samplePredicate:[\s\S]*?garmentMask[\s\S]*?applyPredicate:/,
+assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sampleMask: garmentMask,[\s\S]*?applyMask: primaryApply,/,
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
 assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif'\)/,
   'runtime woven portrait composition passes both optional pattern slots plus the original authored raster and clothing-only diagnostic label');
