@@ -32274,6 +32274,7 @@
           });
           return avatarGroup;
         },
+        projectileGridGround: true, // Combat worldSurfaceY below is tile-constant unless an area floor provider overrides it.
         worldSurfaceY: (x, y) => {
           const exact = window.WorldCollision ? window.WorldCollision.groundSurfaceAt(currentArea, x / TILE, y / TILE) : window.AreaFootprintBlockers?.surfaceYAt?.(currentArea, x / TILE, y / TILE); // True floor where an area's tiles are flat but its floor is not (ruin basins).
           if (Number.isFinite(exact)) return exact;

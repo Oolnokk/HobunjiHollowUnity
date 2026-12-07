@@ -1060,22 +1060,33 @@
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.1)); // Conservative, sub-tile sweeps prevent tunnelling between frames.
     const projectileRadiusPx = radiusWorld * deps.TILE; // Converts the same shot radius for the original world-to-pixel occupancy interface.
+    // Solve ordinary ground once; retain native doors, furniture, displaced
+    // cliff cover, and custom ground overrides.
+    const groundT = deps.projectileGridGround === true
+      ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
+      : undefined; // Preview adapters are not assumed tile-constant.
     const contact = t => {
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
-      if (y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
+      if (groundT === undefined && y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
       return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
     };
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
-      if (!contact(t)) continue;
-      let lo = (i - 1) / samples, hi = t;
+      // Known ground contact bounds the remaining native cover search.
+      const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
+      if (!contact(limit)) {
+        if(groundT != null && groundT<=t)return {kind:'ground',t:groundT};
+        continue;
+      }
+      let lo = (i - 1) / samples, hi = limit;
       for (let k = 0; k < 8; k++) {
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
+      if(groundT != null && groundT<=hi)return {kind:'ground',t:groundT};
       return { kind: contact(hi) || 'solid-tile', t: hi };
     }
     return null;
@@ -2152,6 +2163,14 @@
     if (distancePx > 0.001) {
       const ux = dxPx / distancePx, uy = dyPx / distancePx;
       const sampleCount = Math.max(2, Math.ceil(distancePx / stepPx)); // Always inspect at least the midpoint, including very close doorways.
+      const firstT=1/sampleCount,lastT=(sampleCount-1)/sampleCount; // Preserve the original endpoint exclusions.
+      const groundT = deps.projectileGridGround === true
+        ? window.WorldCollision?.gridGroundSegmentHit?.(
+          {x:(c.x+dxPx*firstT)/deps.TILE,y:segment.start.y+dWorldY*firstT,z:(c.y+dyPx*firstT)/deps.TILE},
+          {x:(c.x+dxPx*lastT)/deps.TILE,y:segment.start.y+dWorldY*lastT,z:(c.y+dyPx*lastT)/deps.TILE},
+          radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
+        : undefined; // Unproven or continuous floor adapters still sample.
+      const groundAtT=groundT==null?groundT:firstT+(lastT-firstT)*groundT; // Original sightline fraction.
       for (let i = 1; i < sampleCount; i++) {
         const travel = distancePx * i / sampleCount;
         const x = c.x + ux * travel;
@@ -2160,8 +2179,12 @@
         if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x / deps.TILE, y / deps.TILE, radiusWorld, rayWorldY)) {
           return { clear: false, kind: 'door', id: 'closed-interior-door' }; // Closed authored doors are separate from the terrain grid and need their own opaque test.
         }
-        const groundY = deps.worldSurfaceY?.(x, y); // Raised walkable terrain also occludes lower shot lines.
-        if (Number.isFinite(groundY) && rayWorldY - radiusWorld <= groundY + 0.08) return { clear: false, kind: 'ground', id: 'raised-terrain' };
+        if(groundAtT!==undefined){
+          if(groundAtT!==null&&groundAtT<=i/sampleCount+1e-12)return {clear:false,kind:'ground',id:'raised-terrain'};
+        }else{
+          const groundY=deps.worldSurfaceY?.(x,y); // Continuous/native floor fallback.
+          if(Number.isFinite(groundY)&&rayWorldY-radiusWorld<=groundY+.08)return {clear:false,kind:'ground',id:'raised-terrain'};
+        }
         if (typeof deps.canOccupyAt === 'function' && !deps.canOccupyAt(x, y, radiusWorld * deps.TILE, rayWorldY, 'projectile')) {
           return { clear: false, kind: 'tile', id: 'solid-tile' };
         }

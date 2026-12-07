@@ -22,6 +22,7 @@ const context = vm.createContext({
   _cameraOcclusionDirVec: { set() { return this; } },
   _cameraOcclusionRaycaster: { set() {}, intersectObjects: () => [] },
 }); // Supplies only existing game dependencies, with controllable terrain and walls.
+vm.runInContext(fs.readFileSync('docs/js/world-collision.js', 'utf8'), context); // Shared analytical geometry dependency.
 vm.runInContext(fs.readFileSync('docs/js/camera-tile-collision.js', 'utf8'), context); // Grid boom collision lives in its own module (window.CameraTileCollision).
 vm.runInContext(game.slice(start, end) + '\nthis.solve = occlusionSafeCameraPosition; this.debug = () => _cameraBoomDebug;', context);
 
