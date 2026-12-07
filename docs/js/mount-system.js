@@ -1464,6 +1464,7 @@
 
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
     let steeringTravelLimit = Infinity; // Only active, aligned ground detours cap the step at a waypoint.
+    let assistedGroundTravel = false; // Sweep long detour steps even while still turning.
     const keyboardVector = deps.getKeyboardVector();
     const usingKeyboard = keyboardVector.active;
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
@@ -1591,8 +1592,9 @@
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
         if (assisted) {
+          assistedGroundTravel = true;
           if (Math.abs(diff) > .7) mountCurrentSpeedPxS = Math.min(mountCurrentSpeedPxS, topSpeed * Math.max(.22, Math.cos(diff))); // Slow sharp turns instead of galloping a wide circle.
-          if (Math.abs(diff) < .3) steeringTravelLimit = assisted.waypointDistance; // Prevent passing a close waypoint at low FPS.
+          if (Math.abs(diff) < .3 && Number.isFinite(assisted.waypointDistance)) steeringTravelLimit = assisted.waypointDistance; // Prevent passing a close waypoint at low FPS.
         }
       }
     }
@@ -1622,7 +1624,7 @@
         const fraction = Math.min(fractionX, fractionY);
         const travelX = m.x + dx * fraction, travelY = m.y + dy * fraction;
         const distance = Math.hypot(travelX-m.x,travelY-m.y); // Ordinary frames retain one native check; long detour steps sweep the actual path.
-        const samples = steeringTravelLimit < Infinity ? Math.max(1,Math.ceil(distance / Math.max(1,deps.PLAYER_RADIUS*.72))) : 1;
+        const samples = assistedGroundTravel ? Math.max(1,Math.ceil(distance / Math.max(1,deps.PLAYER_RADIUS*.72))) : 1;
         let accepted = true;
         for(let i=1;i<=samples;i++)if(!deps.canPlayerOccupy(m.x+(travelX-m.x)*i/samples,m.y+(travelY-m.y)*i/samples)){accepted=false;break;}
         if (accepted) { m.x = travelX; m.y = travelY; }

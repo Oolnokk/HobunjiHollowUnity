@@ -329,11 +329,11 @@
 
     // Commit to a valid escape, especially when it temporarily goes
     // backward out of a U-shaped nook. No forward scans during this detour.
+    const contact=st.contact;st.contact=false; // Consume collision evidence even if following a route this frame.
     if(st.path){
       const result=followRoute(st,x,y,dx,dy,tile,dt,profile.maxTurn);
       if(result)return result;
     }
-    const contact=st.contact;st.contact=false; // Consume collision evidence even if the lookahead cache is optimistic.
     if(st.scanAge>=SCAN_INTERVAL_S||st.forceScan){
       st.probes++;
       const forced=st.forceScan;st.forceScan=false;

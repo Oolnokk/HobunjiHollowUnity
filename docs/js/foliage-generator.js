@@ -1778,6 +1778,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     }
     unitLeaf.dispose();
 
+    group.userData.trunkBaseLocal = [0, 0, 0]; // The centered base-ring anchor survives GLB export and LOD simplification.
     if(blossomSources.length) group.userData.wildernessBlossomPetalSources = blossomSources; // The particles use real colored branch sites, not guessed canopy-height boxes.
     group.rotation.y = instYaw;
     group.scale.setScalar(instScale * (preset.scaleMul ?? 1));
@@ -1944,6 +1945,7 @@ window.FoliageGenerator = (function createFoliageGenerator(T, naturalSurfaces) {
     const instYaw = rand() * Math.PI * 2;
     inst.rotation.y = instYaw;
     inst.scale.setScalar(instScale * (preset.scaleMul ?? 1));
+    inst.userData.trunkBaseLocal = variant.userData.trunkBaseLocal; // Preserve the authoring anchor on exported instances.
     if (variant.userData.canopyLocal) inst.userData.canopyLocal = variant.userData.canopyLocal;
     // climbBranchChance is rolled HERE, per tile instance, not per shared
     // variant — every variant's geometry always includes a climb-branch
