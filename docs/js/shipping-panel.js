@@ -34,6 +34,7 @@
     config();
     initializeConfiguredState();
     deps = injectedDeps;
+    lastStoreSale = null; // Do not carry diagnostic state across member/world initialization.
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureStandaloneWindow, { once: true });
     else ensureStandaloneWindow();
   }
@@ -297,9 +298,12 @@
       if (count < 1 || !def) return []; // Never run rarity/source pricing for unowned items.
       const price = Number(getShipPrice(key));
       if (!Number.isFinite(price) || price < 0) return [];
-      const hideQuote = window.AnimalHides?.isHide?.(key) ? window.AnimalHides.quote(key, count, 'pack', price, count) : null; // Shows a real mixed-hide sale total rather than count × one arbitrary price.
-      const lowestHide = hideQuote?.ok ? window.AnimalHides.quote(key, 1, 'pack', price, count) : null;
-      return [{ key, count, price: saleValue(lowestHide?.ok ? lowestHide.total : price), totalPrice: hideQuote?.ok ? saleValue(hideQuote.total) : undefined, icon: deps.itemIconForKey?.(key) || def.icon || fallbackIcon, label: def.label || key, desc: def.desc || '', cat: def.cat || '' }];
+      const hides = window.AnimalHides; // The provenance owner computes the mixed-price summary without sorting/cloning specimens.
+      const hideSummary = hides?.isHide?.(key) ? hides.packSaleSummary?.(key, price, count) : null;
+      // Fallback keeps this bridge compatible with older loaded provenance modules.
+      const hideQuote = hideSummary ?? (hides?.isHide?.(key) ? hides.quote(key, count, 'pack', price, count) : null);
+      const lowest = hideSummary?.ok ? hideSummary.lowest : hideQuote?.ok ? hides.quote(key, 1, 'pack', price, count)?.total : price;
+      return [{ key, count, price: saleValue(lowest ?? price), totalPrice: hideQuote?.ok ? saleValue(hideQuote.total) : undefined, icon: deps.itemIconForKey?.(key) || def.icon || fallbackIcon, label: def.label || key, desc: def.desc || '', cat: def.cat || '' }];
     });
   }
 
@@ -497,6 +501,7 @@
     isOpen: () => standaloneOpen,
     getDebugState,
     getSellableInventory,
+    getLastStoreSale: () => lastStoreSale ? { ...lastStoreSale } : null, // Cheap diagnostic seam; never invokes the shipping census.
     getShipPrice,
     canShipKey,
     sellInventoryAtStore,
