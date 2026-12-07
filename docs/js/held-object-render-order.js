@@ -3816,6 +3816,7 @@
 
     const glState = renderer.state;
     const stencilBuffer = glState?.buffers?.stencil; // Reset the write mask before clearing the held replay stencil.
+    const preparation = window.PerfProfiler?.begin('held-overlay: participant preparation');
     const overlayMeshes = [...held, ...feet];
     const overlayDrawOrder = rankedHeldOverlayOrder(portraitOrder, overlayMeshes, scene); // Preserve near/far actor stacking while editing equipment ranks.
     const scissorMeshes = bodyTint?.portraits.length ? [...overlayMeshes, ...bodyTint.portraits] : overlayMeshes; // Cover both gear and wet portraits in the final tint pass.
@@ -3847,6 +3848,7 @@
     const tintOverlay = lastBaseStencilBits >= 1
       && hasOverlappingHeldCover(renderer, camera, scissorMeshes, nearbyTintCovers);
     if (tintOverlay) groups = splitXrayGroupsForTint(groups, tintScopeByMesh, nearbyTintCovers);
+    window.PerfProfiler?.end(preparation);
     if (!groups.length && !tintOverlay) { emptyHeldReplayTransactionsAvoided++; return; } // No gear color or intersecting water can change a pixel.
     const hasScissorApi = !!(glState?.scissor && glState?.setScissorTest); // Separates unavailable GL scissor support from unsafe geometry.
     // Airborne gear clears depth and rebuilds it; where clears ignore the scissor (WebGPU) that must cover the whole frame.
@@ -3911,6 +3913,7 @@
       // Multiple actor-elevation groups use the same depth-occluder registries.
       // Resolve visible entries once after hiding overlay participants; their
       // visibility is restored between groups, but membership does not change.
+      const indexTiming = window.PerfProfiler?.begin('held-overlay: depth registry selection');
       const replayMemo = replayRegistryMemoEnabled ? new Map() : null; // One synchronous read batch; never reused after a draw or visibility edit.
       const cutoutDepthMeshes = groups.length && canLockColorMask ? collectVisible(pngDepthRegistry, scene, null, replayMemo) : null;
       const protectedDepthMeshes = groups.length && canLockColorMask ? collectVisible(protectedCoverRegistry, scene, null, replayMemo) : null;
@@ -3919,6 +3922,7 @@
       lastFrontPortraitGearCandidates = 0;
       for (const mesh of overlayMeshes) if (isPortraitMaskedGear(mesh)) lastFrontPortraitGearCandidates++;
       const classifiedFronts = lastFrontPortraitGearCandidates ? collectVisible(frontPortraitRegistry, scene, null, replayMemo) : null;
+      window.PerfProfiler?.end(indexTiming);
       replayMemo?.clear(); // No ancestor state survives the next native submission.
       const portraitMask = lastFrontPortraitGearCandidates
         ? assignPortraitStencilOwners(overlayMeshes, classifiedFronts, scene)
@@ -4100,8 +4104,12 @@
 
       if (tintOverlay) {
         // Only water-only replay has no other depth consumers inside this block.
-        const waterOnlyHidden = !overlayMeshes.length && bodyTint?.portraits.length && scene.children?.length
-          ? pruneWaterOnlyBranches(scene, bodyTint.portraits, renderer) : null;
+        let waterOnlyHidden = null;
+        if (!overlayMeshes.length && bodyTint?.portraits.length && scene.children?.length) {
+          const timing = window.PerfProfiler?.begin('held-overlay: water-only traversal prep');
+          try { waterOnlyHidden = pruneWaterOnlyBranches(scene, bodyTint.portraits, renderer); }
+          finally { window.PerfProfiler?.end(timing); }
+        }
         let mixedWaterHidden = null; // Restore after both private water submissions, even on a native error.
         try {
           if (bodyTint?.portraits.length) stampSubmergedPortraits(renderer, scene, camera, bodyTint.portraits);

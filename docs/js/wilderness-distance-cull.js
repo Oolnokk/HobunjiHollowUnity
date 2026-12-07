@@ -29,6 +29,16 @@
     skippedUnknownBounds: 0, scanMs: 0, enabled: true, distanceTiles,
   }; // Counts render-suppressed meshes, NOT verified GPU draw-call savings.
 
+  const measured = {
+    profiledFrames: 0, candidates: 0, ancestorRejected: 0, unknownBounds: 0,
+    scans: 0, scanMs: 0, ancestorMs: 0, boundsMs: 0, distanceMs: 0, decisionMs: 0,
+    hideMs: 0, restoreMs: 0, hideWrites: 0, restoreWrites: 0, staticCandidates: 0,
+    fallbackCandidates: 0, hiddenSamples: 0, hiddenMarginTiles: 0, visibleSamples: 0,
+    visibleMarginTiles: 0, groupSamples: 0, groupTravelBudgetTiles: 0,
+    playerBudgetSamples: 0, playerBudgetTiles: 0, cameraBudgetSamples: 0, cameraBudgetTiles: 0,
+  };
+  let measureRestore = false;
+
   function prohibited(node) {
     const d = node.userData || {};
     const name = String(node.name || '');
@@ -189,7 +199,13 @@
 
   const frameChanged = []; // Reused every frame; emptied by release().
   function release() {
+    const start = measureRestore ? performance.now() : 0;
     for (let i = 0; i < frameChanged.length; i++) frameChanged[i].visible = true;
+    if (measureRestore) {
+      measured.restoreMs += performance.now() - start;
+      measured.restoreWrites += frameChanged.length;
+      measureRestore = false;
+    }
     frameChanged.length = 0;
     if (activeRestore === release) activeRestore = null;
   } // Restores exactly the render-only changes in the caller's finally.
@@ -208,10 +224,12 @@
     if (!enabled || !isZone || !scene?.isScene || !camera?.isCamera
       || !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) return null;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const profile = window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.();
     let candidates, cameraX, cameraZ; // Scan and camera sampling must fail open before any earlier culler can leak visibility.
     try {
       const record = records.get(scene);
       candidates = needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
+      if (profile && candidates !== record?.candidates) { measured.scans++; measured.scanMs += stats.scanMs; }
       stats.frames++;
       stats.candidates = candidates.length;
       camera.updateMatrixWorld?.(true); // The view may be a cutscene camera unrelated to the player's tile.
@@ -224,22 +242,54 @@
     }
     if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return null;
     const changed = frameChanged; // Only logical-true meshes; never unhide something another system intentionally hid.
+    if (profile) { measured.profiledFrames++; measured.candidates += candidates.length; }
+    const budgets = profile ? new Map() : null;
+    measureRestore = !!profile;
     try {
       for (const { mesh, kind } of candidates) {
-        if (!actuallyVisibleInScene(mesh, scene)) continue;
+        let start = profile ? performance.now() : 0;
+        const visible = actuallyVisibleInScene(mesh, scene);
+        if (profile) measured.ancestorMs += performance.now() - start;
+        if (!visible) { if (profile) measured.ancestorRejected++; continue; }
+        if (profile) start = performance.now();
         const isInstance = mesh.isInstancedMesh === true;
         const bounds = isInstance ? instancedBoundsFor(mesh) : boundsFor(mesh);
-        if (!bounds) { stats.skippedUnknownBounds++; continue; }
+        if (profile) measured.boundsMs += performance.now() - start;
+        if (!bounds) { stats.skippedUnknownBounds++; if (profile) measured.unknownBounds++; continue; }
         stats.tested++;
-        const limit = distanceTiles - (hiddenHistory.get(mesh) ? HYSTERESIS_TILES : 0);
         const distance = isInstance ? nearestInstancedXZ : nearestXZ;
-        const farFromPlayer = distance(bounds, playerPosition.x, playerPosition.z) > limit;
-        const farFromCamera = distance(bounds, cameraX, cameraZ) > limit;
-        const hide = farFromPlayer && farFromCamera;
+        if (profile) start = performance.now();
+        const playerDistance = distance(bounds, playerPosition.x, playerPosition.z);
+        const cameraDistance = distance(bounds, cameraX, cameraZ);
+        if (profile) { measured.distanceMs += performance.now() - start; start = performance.now(); }
+        const limit = distanceTiles - (hiddenHistory.get(mesh) ? HYSTERESIS_TILES : 0);
+        const hide = playerDistance > limit && cameraDistance > limit;
         hiddenHistory.set(mesh, hide);
+        if (profile) {
+          measured.decisionMs += performance.now() - start;
+          // Next evaluation uses the threshold selected by the new history.
+          const nearest = Math.min(playerDistance, cameraDistance);
+          const margin = hide ? nearest - (distanceTiles - HYSTERESIS_TILES) : distanceTiles - nearest;
+          if (hide) { measured.hiddenSamples++; measured.hiddenMarginTiles += margin; }
+          else { measured.visibleSamples++; measured.visibleMarginTiles += margin; }
+          // Producer-tagged, fixed local transform is a prospective cohort only.
+          if (!isInstance && mesh.matrixAutoUpdate === false &&
+              (kind === 'batch' || mesh.userData?.terrainRenderChunk === true)) {
+            measured.staticCandidates++;
+            let group = budgets.get(mesh.parent);
+            if (!group) { group = { player: Infinity, camera: Infinity }; budgets.set(mesh.parent, group); }
+            if (hide) {
+              group.player = Math.min(group.player, playerDistance - distanceTiles + HYSTERESIS_TILES);
+              group.camera = Math.min(group.camera, cameraDistance - distanceTiles + HYSTERESIS_TILES);
+            } else if (playerDistance <= cameraDistance) group.player = Math.min(group.player, margin);
+            else group.camera = Math.min(group.camera, margin);
+          } else measured.fallbackCandidates++;
+        }
         if (!hide) continue;
+        if (profile) start = performance.now();
         mesh.visible = false;
         changed.push(mesh);
+        if (profile) { measured.hideMs += performance.now() - start; measured.hideWrites++; }
         stats.hidden++;
         if (isInstance) stats.hiddenInstanced++;
         if (kind === 'batch') stats.hiddenBatch++;
@@ -252,7 +302,13 @@
       window.__farmLog?.('Wilderness distance cull failed open: ' + String(error), 'warn', 'performance');
       return null;
     }
-    if (!changed.length) return null;
+    if (budgets) for (const group of budgets.values()) {
+      measured.groupSamples++;
+      measured.groupTravelBudgetTiles += Math.min(group.player, group.camera);
+      if (Number.isFinite(group.player)) { measured.playerBudgetSamples++; measured.playerBudgetTiles += group.player; }
+      if (Number.isFinite(group.camera)) { measured.cameraBudgetSamples++; measured.cameraBudgetTiles += group.camera; }
+    }
+    if (!changed.length) { measureRestore = false; return null; }
     activeRestore = release;
     return release;
   }
@@ -275,6 +331,7 @@
   }
 
   window.WildernessDistanceCull = Object.freeze({
+    measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,
     snapshot: () => ({ ...stats, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),

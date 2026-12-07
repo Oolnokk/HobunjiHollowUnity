@@ -293,6 +293,7 @@
         frameMs: round1(avg),
         medianFrameMs: round1(percentile(data.intervals, 0.5)),
         trimFrameMs: round1(mean(data.intervals.slice().sort((a, b) => a - b).slice(0, Math.max(1, Math.ceil(data.intervals.length * 0.9))))), // Slowest 10% dropped: random hitches dominated the mean.
+        p95FrameMs: round1(percentile(data.intervals, 0.95)),
         p90FrameMs: round1(percentile(data.intervals, 0.9)),
         minFrameMs: round1(percentile(data.intervals, 0)),
         driverMs: opt(data.driver),
@@ -347,7 +348,7 @@
       rainHidden: 'rain not drawn',
     };
     const ms = value => value == null ? '-' : String(value);
-    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (trim ${row.trimFrameMs}, med ${row.medianFrameMs}, p90 ${row.p90FrameMs})`
+    const fmt = (id, row) => `${id.padEnd(15)} ${String(row.fps).padStart(5)} fps  frame ${row.frameMs} (trim ${row.trimFrameMs}, med ${row.medianFrameMs}, p90 ${row.p90FrameMs}, p95 ${row.p95FrameMs})`
       + `  loop ${ms(row.driverMs)}  rAF ${ms(row.rafMs)}  browser ${ms(row.browserMs)}  idle ${ms(row.idleMs)}  render ${ms(row.renderMs)}`
       + `${row.savesMs != null ? `  → saves ${row.savesMs} ms (${row.savesPct}%)${row.significant ? '' : ' ~noise'}` : ''}`
       + `${row.hiddenObjects != null ? `  [${row.hiddenObjects} objects]` : ''}${describe[id] ? `  ${describe[id]}` : ''}`;

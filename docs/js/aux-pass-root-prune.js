@@ -51,19 +51,25 @@
   const unions = new WeakMap(); // root -> { mask, childCount }
   const cursors = new WeakMap(); // scene -> next child index to revalidate
   const stats = { frames: 0, passes: 0, prunedRoots: 0, prunedPasses: 0, revalidatedNodes: 0, childCountFailOpen: 0, unknownFailOpen: 0, childIdentityFailOpen: 0 };
+  const measured = { profiledFrames: 0, profiledPasses: 0, unionMs: 0, rootCheckMs: 0, rootsTested: 0, rootsHidden: 0, representedDescendants: 0 };
+  function measuring() { return root.ProbePerformanceCapture?.active || root.PerfProfiler?.isEnabled?.(); }
   let lastPrune = { roots: 0 };
 
   function revalidate(scene, budget = REVALIDATE_NODE_BUDGET) {
     const children = scene?.children;
     if (!children?.length) return;
+    const profile = measuring();
+    if (profile) measured.profiledFrames++;
     let index = cursors.get(scene) || 0, spent = 0, visited = 0;
     while (spent < budget && visited < children.length) {
       if (index >= children.length) index = 0;
       const child = children[index++];
       visited++;
       if (!isStaticSceneryRoot(child)) continue;
+      const start = profile ? performance.now() : 0;
       const union = layerUnion(child);
-      unions.set(child, { mask: union.mask, childCount: child.children.length, refs: child.children.slice() }); // refs: identity check before pruning on cached data.
+      if (profile) measured.unionMs += performance.now() - start;
+      unions.set(child, { mask: union.mask, nodes: union.nodes, childCount: child.children.length, refs: child.children.slice() }); // refs: identity check before pruning on cached data.
       const nodes = union.nodes;
       spent += nodes;
     }
@@ -87,12 +93,15 @@
   function beginPass(scene, passMask) {
     restore(); // Never nest: a missed restore must not leave scenery hidden.
     if (!enabled || !scene?.children) return restore;
+    const profile = measuring();
+    const start = profile ? performance.now() : 0;
     stats.passes++;
     const mask = passMask >>> 0;
     const children = scene.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       if (child.visible === false || !isStaticSceneryRoot(child)) continue;
+      if (profile) measured.rootsTested++;
       const union = unions.get(child);
       if (!union) { stats.unknownFailOpen++; continue; }
       if (union.childCount !== child.children.length) { stats.childCountFailOpen++; unions.delete(child); continue; }
@@ -103,6 +112,12 @@
       if (!same) { stats.childIdentityFailOpen++; unions.delete(child); continue; }
       child.visible = false;
       hidden.push(child);
+      if (profile) measured.representedDescendants += union.nodes - 1;
+    }
+    if (profile) {
+      measured.profiledPasses++;
+      measured.rootCheckMs += performance.now() - start;
+      measured.rootsHidden += hidden.length;
     }
     lastPrune = { roots: hidden.length };
     if (hidden.length) { stats.prunedPasses++; stats.prunedRoots += hidden.length; }
@@ -110,6 +125,7 @@
   }
 
   root.AuxPassRootPrune = {
+    measurementCounters: () => ({ ...measured, revalidatedNodes: stats.revalidatedNodes }),
     beginFrame,
     beginPass,
     restore,
