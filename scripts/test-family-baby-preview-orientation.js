@@ -217,7 +217,7 @@ assert(near(previewActor.scale.x,held.size),'furniture held preview retains scal
 previewActor.userData={carrierRigScale:{x:.8,y:.75,z:.8}};
 make.syncHoldingPreview();
 const scaledMount=new Vector3(previewPosterior.x+.015*.8,previewPosterior.y+.025*.75,previewPosterior.z+.03*.8);
-closeVec(previewActor.localToWorld(scaledMount.clone()),new Vector3(held.position.x,held.position.y,held.position.z),
+closeVec(previewActor.localToWorld(new Vector3(scaledMount.x,scaledMount.y,scaledMount.z)),new Vector3(held.position.x,held.position.y,held.position.z),
   'scaled anatomical posterior and offsets still meet the authored furniture anchor');
 closeVec(make.attachmentMarker.position,scaledMount,'marker displays the actual scaled posterior offset');
 assert(near(previewActor.scale.x,held.size),'anatomy scale must not overwrite the independent inverse mount size');
