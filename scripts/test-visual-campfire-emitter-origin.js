@@ -15,6 +15,7 @@ class BufferAttribute {
 class BufferGeometry {
   constructor() { this.attributes = {}; this.disposed = false; }
   setAttribute(key, attribute) { this.attributes[key] = attribute; }
+  clone() { return new BufferGeometry(); }
   dispose() { this.disposed = true; }
 }
 class PointsMaterial {
@@ -86,3 +87,32 @@ assert.equal(root.children.length, 0, 'fixture cleanup removes shared VFX');
 assert.equal(visual.points.geometry.disposed, true, 'fixture cleanup releases geometry');
 assert.equal(visual.points.material.disposed, true, 'fixture cleanup releases material');
 console.log('canonical campfire multi-origin emitter and GPU cleanup passed');
+
+THREE.InstancedBufferAttribute = BufferAttribute;
+THREE.PointsNodeMaterial = PointsMaterial;
+THREE.Sprite = class extends Points {
+  constructor(material) { super(new BufferGeometry(), material); this.isSprite = true; }
+};
+THREE.TSL = { instancedBufferAttribute: attribute => attribute };
+window.HobunjiRenderer = { nodeMaterials: true };
+const gpu = window.AuthoredFurniture.createEmitterVisual(root, flame, 8); // Same authored multi-wick fixture on the node backend.
+assert.equal(root.children.length, 1);
+assert.equal(gpu.points.isSprite, true);
+assert.equal(gpu.points.count, 0);
+gpu.update(0.5, true, {size: 0.2});
+assert.equal(gpu.points.count, 2);
+assert.equal(gpu.points.visible, true);
+assert.equal(gpu.points.material.size, 0.2);
+const gpuPositions = gpu.points.geometry.attributes.emitterPosition;
+assert.equal(gpu.points.material.positionNode, gpuPositions);
+assert.equal(gpu.points.material.colorNode, gpu.points.geometry.attributes.emitterColor);
+assert(Math.abs(gpuPositions.array[0] - 2) < 0.1);
+assert(Math.abs(gpuPositions.array[3] - 4) < 0.1);
+gpu.update(2.1, false);
+assert.equal(gpu.points.count, 0);
+assert.equal(gpu.points.visible, false);
+gpu.dispose();
+assert.equal(root.children.length, 0);
+assert.equal(gpu.points.geometry.disposed, true);
+assert.equal(gpu.points.material.disposed, true);
+console.log('WebGPU canonical emitter simulation, instance count and cleanup passed');

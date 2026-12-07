@@ -281,7 +281,7 @@ assert.equal(grid[4][5].npcFurnitureCollider, false, 'manual wall under furnitur
 assert.equal(JSON.stringify(grid[4][4].playerFurnitureTileOwners), '["seat"]', 'player bypass requires the actual furniture owner');
 assert.equal(grid[4][5].playerFurnitureTileOwners, undefined, 'manual wall never receives a player bypass');
 assert.equal(grid[4][6].type, 1, 'jail bar remains solid');
-assert.equal(grid[4][6].playerFurnitureTileOwners, undefined, 'jail bar overlapping furniture never receives a player bypass');
+assert.equal(JSON.stringify(grid[4][6].playerFurnitureTileOwners), '["bar-seat","interior_jail_bars_6_4"]', 'both the jail panel and overlapping furniture must own live precision geometry');
 vm.runInNewContext(read('docs/js/npc-pathfinding.js'), { window, console });
 window.NpcPathfinding.init({
   isBuildingArea: () => true,

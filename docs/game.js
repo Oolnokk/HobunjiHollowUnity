@@ -15758,6 +15758,8 @@
           const manualColliderKeys = new Set(mapData._interiorManualColliderKeys || []); // Explicit authored walls remain hard blockers even beneath a seat.
           // Generated furniture tiles remain solid for NPCs, but the player may use a registered exact owner.
           const furnitureTileOwners = new Map(); // Built once with the interior grid, never in movement.
+          // Valid jail panels have their own precise placement. The coarse tile stays solid
+          // until every owner (including a panel overlapping furniture) is ready.
           const jailColliderKeys = new Set((mapData.jailBarTiles || []).map(tile => `${tile[0]},${tile[1]}`));
           if (Array.isArray(mapData._interiorManualColliderKeys)) for (const f of mapData.furniture || []) {
             if (!window.InteriorFurnitureGrid?.providesCollision(f) || window.InteriorFurnitureGrid.isDynamicMechanism(f)) continue;
@@ -15773,8 +15775,11 @@
               bGrid[r][c].type = TileType.ROCK;
               bGrid[r][c].npcFurnitureCollider = Array.isArray(mapData._interiorManualColliderKeys)
                 && floorSet.has(`${c},${r}`) && !manualColliderKeys.has(`${c},${r}`);
-              if(bGrid[r][c].npcFurnitureCollider && !jailColliderKeys.has(`${c},${r}`))
-                bGrid[r][c].playerFurnitureTileOwners=furnitureTileOwners.get(`${c},${r}`)||null;
+              if(bGrid[r][c].npcFurnitureCollider) {
+                const key = `${c},${r}`, ids = furnitureTileOwners.get(key) || [];
+                if (jailColliderKeys.has(key)) ids.push(`interior_jail_bars_${c}_${r}`);
+                bGrid[r][c].playerFurnitureTileOwners=ids.length ? ids : null;
+              }
             }
           }
           // Build transitions from exits array
@@ -22655,7 +22660,7 @@
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
-        const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls, jail bars or missing geometry.
+        const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls or missing geometry, including unloaded jail bars.
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.
