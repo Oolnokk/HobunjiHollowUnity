@@ -106,7 +106,7 @@ const targetNew = makeTarget(); targetNew.id='new-target'; targetNew.footing=25;
 const attackerNew = makeTarget(); attackerNew.id='new-attacker'; attackerNew.x=0; attackerNew.health=25;
 const other={id:'friendly-fire-source'}, testDeps={player:attackerNew,TILE:64};
 const evaluate=()=>Combat.getQuickAttackConditions(testDeps,targetNew);
-assert(evaluate().balanceBreaker); targetNew.prone=true; assert(!evaluate().balanceBreaker); targetNew.prone=false;
+assert(evaluate().balanceBreaker); targetNew.footing=26; assert(!evaluate().balanceBreaker); targetNew.footing=100; assert(!evaluate().balanceBreaker); targetNew.footing=25; targetNew.prone=true; assert(!evaluate().balanceBreaker); targetNew.prone=false;
 assert(evaluate().bloodiedResolve); attackerNew.health=26; assert(!evaluate().bloodiedResolve);
 ResourceSystem.recordCombatImpact(targetNew,{responsibleActor:other},1); assert(evaluate().crossStrike);
 ResourceSystem.recordCombatImpact(targetNew,{attacker:attackerNew},1); assert(evaluate().crossStrike);
@@ -120,3 +120,13 @@ targetNew.def={isFlyingSpecies:true}; targetNew.skeeriFlightPose='flap'; assert(
 targetNew.tzatzulCapturedBy='bird'; assert(evaluate().groundingStrike); targetNew.tzatzulCapturedBy=null;
 for(const id of ["balanceBreaker","crossStrike","groundingStrike","momentumBreaker","retaliator","reelingStrike","crushingCorner","bloodiedResolve"]) assert.equal(Combat.quickAttackData.TECHNIQUES[id].condKey,id);
 console.log('expanded Quick Attack condition checks passed');
+
+// A resolved strike, unlike a windup, creates an opportunity only if all contacts miss.
+assert(!ResourceSystem.hasRecentAttackMiss(targetNew));
+ResourceSystem.resolveTrackedStrike(targetNew, () => {});
+assert(ResourceSystem.hasRecentAttackMiss(targetNew));
+assert(evaluate().opportunistJab);
+ResourceSystem.resolveTrackedStrike(targetNew, () => { ResourceSystem.noteStrikeContact(targetNew); });
+assert(!evaluate().opportunistJab);
+ResourceSystem.resolveTrackedStrike(targetNew, () => {});
+assert(!ResourceSystem.hasRecentAttackMiss(targetNew, 1500, performance.now()+1501));

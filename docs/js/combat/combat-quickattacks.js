@@ -63,9 +63,10 @@
     const at = performance.now(); // One clock read for the event-based openings.
     const maxFooting = Number(target.maxFooting) || 0;
     const maxHealth = Number(attacker.maxHealth) || 0;
-    const footing = rs?.getDepletionEquivalentCurrent?.(target, 'footing') ?? target.footing;
+    const footing = Number(target.footing); // The depletion-equivalent helper supports Health/Stamina only.
     const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health;
     return {
+      opportunistJab: !!rs?.hasRecentAttackMiss?.(target, 1500, at),
       balanceBreaker: !target.prone && maxFooting > 0 && Number(footing) <= maxFooting * .25,
       crossStrike: !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000, at),
       groundingStrike: ungroundedTarget(deps, target),
@@ -126,6 +127,7 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
+    opportunistJab: { label: 'Opportunist Jab', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
     balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
     crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
     groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},

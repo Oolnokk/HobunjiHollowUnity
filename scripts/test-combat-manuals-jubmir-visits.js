@@ -9,6 +9,7 @@ const abilityDefs = [
   ['exhaustCutter', 'Exhaust Cutter', 'quickAttack'],
   ['backstabFlick', 'Backstab Flick', 'quickAttack'],
   ['mercySpike', 'Mercy Spike', 'quickAttack'],
+  ['opportunistJab', 'Opportunist Jab', 'quickAttack'],
   ['balanceBreaker', 'Balance Breaker', 'quickAttack'],
   ['crossStrike', 'Cross Strike', 'quickAttack'],
   ['groundingStrike', 'Grounding Strike', 'quickAttack'],

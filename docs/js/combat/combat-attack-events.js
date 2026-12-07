@@ -122,6 +122,7 @@
   }
 
   function defensive(input = {}) {
+    if (input.defensiveResult === 'block') window.ResourceSystem?.noteStrikeContact?.(); // A blocked committed attack is not a whiff.
     return notify('defensive', makeContext(input));
   }
 

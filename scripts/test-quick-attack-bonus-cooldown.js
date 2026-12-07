@@ -88,6 +88,6 @@ Q.beginBonusEffectCooldown(wolf, { bonusEffectCooldownS: 2 });
 Q.resetBonusEffectCooldowns();
 assert.equal(Q.bonusEffectCooldownProgress(wolf), 1, 'profile reset clears the recharge state');
 
-assert.ok(!registered.opportunistJab && registered.exhaustCutter && registered.backstabFlick && registered.mercySpike, 'enabled Quick Attacks register and Opportunist Jab stays disabled');
+assert.ok(registered.opportunistJab && registered.exhaustCutter && registered.backstabFlick && registered.mercySpike, 'enabled Quick Attacks register and Opportunist Jab is restored');
 
 console.log('Quick Attack bonus cooldown tests passed.');

@@ -1475,9 +1475,32 @@
   function sameCombatActor(a, b) {
     return a === b || !!(a && b && a.id != null && b.id != null && a.id === b.id);
   }
+  const lastAttackOutcome = new WeakMap(); // Latest completed tracked strike per actor.
+  let activeStrike = null; // Synchronous damage callbacks report contact without scanning actors.
+  function noteStrikeContact(actor = null) {
+    if (activeStrike && (!actor || sameCombatActor(actor, activeStrike.actor))) activeStrike.contact = true;
+  }
+  function resolveTrackedStrike(actor, callback) {
+    if (!actor) return callback();
+    const previous = activeStrike; // Restore an enclosing strike after a nested counterattack.
+    const strike = { actor, contact: false }; // Accumulates contact over every target in this strike.
+    activeStrike = strike;
+    try {
+      const result = callback();
+      lastAttackOutcome.set(actor, { missed: !strike.contact, at: nowMs() });
+      return result;
+    } finally {
+      activeStrike = previous;
+    }
+  }
+  function hasRecentAttackMiss(actor, windowMs = 1500, at = nowMs()) {
+    const outcome = actor && lastAttackOutcome.get(actor);
+    return !!outcome?.missed && outcome.at <= at && at - outcome.at <= windowMs;
+  }
   function recordCombatImpact(entity, opts = {}, amount = 0, at = nowMs()) {
     const actor = responsibleActor(opts); // Environmental reward ownership is intentionally not a fallback.
     if (!(amount > 0) || !entity || !actor || sameCombatActor(actor, entity) || !Number.isFinite(at)) return;
+    noteStrikeContact(actor);
     const entry = { actor, at, source: opts.damageSource || opts.reason || opts.tag || 'attack' }; // Accepted incoming impact, not periodic damage.
     let bySource = impactTimesBySource.get(entity); // Weak keys avoid retaining departed combatants.
     if (!bySource) { bySource = new WeakMap(); impactTimesBySource.set(entity, bySource); }
@@ -1488,6 +1511,7 @@
   }
   function recordDirectImpactSource(entity, opts = {}) {
     const actor = responsibleActor(opts); // Unknown direct hits must erase a previous hit's source.
+    if (!opts.environmentalImpact && !opts.noStagger) noteStrikeContact(actor);
     if (actor) directImpactSources.set(entity, { actor, at: entity.lastAttackReceivedAt });
     else directImpactSources.delete(entity);
   }
@@ -1801,6 +1825,7 @@
     spendStamina,
     spendFooting,
     applyDamage,
+    resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.

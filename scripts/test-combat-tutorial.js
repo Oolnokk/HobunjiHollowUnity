@@ -30,7 +30,7 @@ function harness() {
   const rangedSource = fs.readFileSync('docs/js/combat/ranged-weapons.js', 'utf8'); // Real ammo choices feed generated preview stages.
   vm.runInContext(rangedSource.slice(rangedSource.indexOf('  const BASIC_AMMO_EFFECTS'), rangedSource.indexOf('  const AUTHORED_FIRE_POSE')) + ';window.RangedWeapons = { BASIC_AMMO_EFFECTS, SPECIAL_AMMO_TYPES };', context);
   for (const path of ['combat-loadout', 'technique-scrolls', 'combat-progression', 'combat-tutorial-content', 'combat-tutorial-mastery', 'combat-tutorial']) vm.runInContext(fs.readFileSync(`docs/js/combat/${path}.js`, 'utf8'), context, { filename: path });
-  for (const [id, category] of Object.entries({ swingCombo: 'combo', pokeCombo: 'combo', exhaustCutter: 'quickAttack', mercySpike: 'quickAttack', backstabFlick: 'quickAttack', chargedBreaker: 'offensiveHold', acceleratingFlurry: 'offensiveHold', counterShield: 'defensiveHold', blinkDodge: 'defensiveHold' })) window.Combat.abilities.register(id, { category, slotFamily: category === 'combo' || category === 'quickAttack' ? 'tap' : 'hold', label: id });
+  for (const [id, category] of Object.entries({ swingCombo: 'combo', pokeCombo: 'combo', opportunistJab: 'quickAttack', exhaustCutter: 'quickAttack', mercySpike: 'quickAttack', backstabFlick: 'quickAttack', chargedBreaker: 'offensiveHold', acceleratingFlurry: 'offensiveHold', counterShield: 'defensiveHold', blinkDodge: 'defensiveHold' })) window.Combat.abilities.register(id, { category, slotFamily: category === 'combo' || category === 'quickAttack' ? 'tap' : 'hold', label: id });
   const api = window.CombatTutorial; // Actual controller under test.
   api.init({ getQuestProgress: () => progress, getArea: () => area, getGear: () => gear, equipment, toolDefs: { hatchet: { label: 'Test Hatchet', slots: ['weapon'], dmgType: 'sharp' }, crossbow: { label: 'Test Crossbow', slots: ['ranged'] } }, mastery: () => mastery, save: () => { saves++; }, getWalker: () => walker, closeDialogue: () => { dialogue = false; }, openDialogue: async () => { dialogue = true; dialogueCount++; }, dialogueOpen: () => dialogue, toast() {}, capture: () => ({ equipmentSlots: { ...equipment }, activeTool: 'weapon' }), restore: original => { Object.assign(equipment, original.equipmentSlots); restores++; }, enterArena: async practice => { if (failTravel) throw new Error('map unavailable'); area = practice?.area || window.CombatTutorialContent.ARENA; }, exitArena: async () => { area = 'map_i_watchhouse'; }, resetPractice() {}, equip: (key, slot) => { equipment[slot] = key; }, spawnTarget: lesson => { target = { lesson }; return spawnWait ? spawnWait.then(() => target) : target; }, removeTarget: () => { target = null; }, maintainTarget() {} });
   return { loadProfile(profile) { Object.assign(window.__hobunjiPlayerProfile, profile); (listeners.hobunjiPlayerReady || []).forEach(fn => fn({ detail: window.__hobunjiPlayerProfile })); }, setSpawnWait(value) { spawnWait = value; }, advance(ms) { for (let remaining = ms; remaining > 0; remaining -= 100) { clock += Math.min(100, remaining); api.update(); } }, get dialogueCount() { return dialogueCount; }, closeDialogue() { dialogue = false; }, document, api, window, progress, gear, equipment, walker, body, setLevel: value => { combatLevel = value; }, setMastery: value => { mastery = value; }, setFailTravel: value => { failTravel = value; }, setArea: value => { area = value; }, get saves() { return saves; }, get restores() { return restores; }, get target() { return target; }, explain() { api.onNode({ combatTutorialPractice: true }, {}); dialogue = false; api.update(); }, finishStep() { const lesson = api.debugSnapshot().steps.find(s => s.id === api.debugSnapshot().step); this.explain(); for (let i = 0; i < (lesson.count || 1); i++) api.observe(lesson.check, { target, abilityId: lesson.ability, ammoId: lesson.preview?.kind === 'specialAmmo' ? lesson.preview.optionId : 'basic' }); return api.next(); } };
@@ -38,16 +38,16 @@ function harness() {
 (async () => {
   const migrated = harness(); // Existing Jab owners retain an unlocked, equipped quick attack.
   migrated.loadProfile({ combatTechniqueUnlocks: ['opportunistJab'], combatLoadout: { hatchet: { tap2: 'opportunistJab' } } });
-  assert.equal(migrated.window.Combat.loadout.getSlot('tap2'), 'exhaustCutter');
-  assert.equal(migrated.window.TechniqueScrolls.isUnlocked('exhaustCutter'), true);
-  assert.equal(migrated.window.Combat.loadout.setSlot('tap2', 'opportunistJab'), false);
-  assert.deepEqual([...migrated.window.__hobunjiPlayerProfile.combatTechniqueUnlocks], ['exhaustCutter']);
+  assert.equal(migrated.window.Combat.loadout.getSlot('tap2'), 'opportunistJab');
+  assert.equal(migrated.window.TechniqueScrolls.isUnlocked('opportunistJab'), true);
+  assert.equal(migrated.window.Combat.loadout.setSlot('tap2', 'opportunistJab'), true);
+  assert.deepEqual([...migrated.window.__hobunjiPlayerProfile.combatTechniqueUnlocks], ['opportunistJab']);
   assert.equal(migrated.window.CombatTutorialContent.quests.some(quest => quest.steps.some(step => step.ability === 'opportunistJab')), false);
-  const registry = new Map(); // Real Quick Attack registration must exclude the disabled technique, even after config reload.
+  const registry = new Map(); // Real Quick Attack registration must include the restored technique, even after config reload.
   const quickWindow = { Combat: { abilities: { register(id, def) { registry.set(id, def); } } } }; // Minimal production registration boundary.
   vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), { window: quickWindow, document: { addEventListener() {} }, performance: { now: () => 0 }, console });
   quickWindow.Combat.applyQuickAttackConfig(JSON.parse(fs.readFileSync('docs/config/combat/attack-values.json', 'utf8')).quickAttacks);
-  assert.equal(registry.has('opportunistJab'), false);
+  assert.equal(registry.has('opportunistJab'), true);
   assert.equal(registry.has('exhaustCutter'), true);
   const festival = harness(); // World-space sparring reuses the complete controller without adding a permanent quest.
   let festivalActive = true, festivalRewards = 0; // Simulate event rollover and verified completion.
