@@ -138,6 +138,10 @@ function testCarryableAutomaticAvatarPreview() {
   assert.match(author,/ProceduralLegAnimation\?\.attach\?\.\(THREE,previewRig/,'feet share the gameplay anatomy solver');
   assert.match(author,/previewLegs\?\.dispose\?\.\(\);previewLegs=null/,'dispose old species feet before replacing the portrait');
   assert.match(author,/previewLegs\?\.standingPosteriorY/,'mount uses the live procedural posterior, not a stale sprite estimate');
+  assert.match(author,/avatarRoot:model,profile:portrait\.profile,sourceCanvas:portrait\.front/,'hand solver reads the actual portrait source and shoulder metadata');
+  assert.match(author,/onFootVisualsReplaced:[\s\S]{0,600}refreshCarrierPosterior\(model\);syncHoldingPreview\(\)/,'late GLB foot swaps refresh attachment only on asset completion');
+  assert.match(author,/onHandVisualReplaced:\(_side,visual\)=>disableReferencePicking\(visual\)/,'late hand meshes cannot intercept picking');
+  assert.match(author,/PNGPlaneAvatar\.disposeAvatarModel\(previewPortraitModel\)/,'retired skinned portraits unregister from runtime mesh budget');
   assert.match(author,/const originalBuildAvatarFromCanvas=buildAvatarFromCanvas/,
     'Carryable preview must remain selected even when the Avatar tab builds its portrait later');
   assert.match(author,/if\(avatarGroup\)avatarGroup\.visible=!!state\.avatar\.visible&&!\(previewActive\(\)&&!!previewActor\)/,
