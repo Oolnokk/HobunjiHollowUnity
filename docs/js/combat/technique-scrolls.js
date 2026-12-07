@@ -427,7 +427,7 @@
   }
   function decorateLoadout() {
     const pane = document.getElementById('combatLoadoutPane'); // Used for visible learned-count guidance and empty-slot clarity.
-    if (!pane) return;
+    if (!pane || (window.CombatLoadoutUI?.getSubtab?.() || 'weapon') !== 'weapon') return; // Weapon technique guidance is irrelevant on companion and instrument tabs.
     const all = allTechniques(); // Used to calculate visible learned/total progression.
     let status = pane.querySelector('[data-technique-scroll-status]'); // Used to avoid duplicate status blocks across pane rerenders.
     if (!status) { status = document.createElement('div'); status.dataset.techniqueScrollStatus = '1'; status.className = 'loadout-slot-combo-note'; status.style.marginBottom = '8px'; pane.insertBefore(status, pane.querySelector('.loadout-slot') || null); }

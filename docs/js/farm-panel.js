@@ -438,7 +438,10 @@
       const defs = perkDefsForEntry(entry);
       const genericDefs = defs.filter(def => !String(def.id).startsWith('species_'));
       const speciesDefs = defs.filter(def => String(def.id).startsWith('species_'));
-      if (role === 'companion') refinements()?.appendTacticalLoadout?.(panel, entry);
+      if (role === 'companion') {
+        refinements()?.appendTacticalLoadout?.(panel, entry);
+        refinements()?.appendAttackMasteries?.(panel, entry); // Native Stable renderer must mount the same editor as the Loadout tab.
+      }
       appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
       if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesDefs);
       if (!defs.length) panel.appendChild(makeText('div', 'No training perks are registered for this animal.', 'font-size:11px;opacity:.75;'));

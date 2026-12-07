@@ -202,6 +202,13 @@ const refinements = {
     loadout.textContent = 'Tactical Loadout for ' + entry.id;
     panel.appendChild(loadout);
   },
+  appendAttackMasteries(panel, entry) {
+    const editor = new FakeElement('div'); // Proves the real native Stable invokes the shared mastery editor for this animal.
+    editor.className = 'companion-attack-masteries';
+    editor.textContent = 'Attack masteries for ' + entry.id;
+    panel.appendChild(editor);
+    return true;
+  },
   companionCombatModifiers() { return { damage: 1, cooldown: 1, range: 1, staminaCost: 1 }; },
 };
 
@@ -354,6 +361,7 @@ mountRow = stableRowById(stableList, 'mount1');
 assert.equal(descendantsByClass(companionRow, 'stable-entry-perk-tree').length, 1, 'tapping an adult companion expands its tree');
 assert.equal(descendantsByClass(mountRow, 'stable-entry-perk-tree').length, 0, 'other adult animal remains collapsed');
 assert.equal(descendantsByClass(companionRow, 'stable-tactical-loadout').length, 1, 'native companion detail mounts the tactical loadout');
+assert.equal(descendantsByClass(companionRow, 'companion-attack-masteries').length, 1, 'native Stable renders exactly one mastery editor');
 assert.match(allText(companionRow), /General Companion Training/, 'expanded companion shows general training');
 assert.match(allText(companionRow), /Dabinggi Hound Combat/, 'expanded companion shows its species combat branch');
 assert.match(allText(companionRow), /Toxic Pounce/, 'species combat perk is rendered inside the actual card');

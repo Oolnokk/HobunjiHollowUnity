@@ -100,7 +100,7 @@
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
     ['js/inventory-character-effects.js?v=20261201rebound1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
-    ['js/combat/technique-scrolls.js?v=20261127lessonGlow1', () => !!window.TechniqueScrolls],
+    ['js/combat/technique-scrolls.js?v=20261207companionMastery3', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261123youngVoices1', () => Number(window.CombatVocalizations?.version) >= 6],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
