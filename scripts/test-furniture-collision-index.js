@@ -133,3 +133,30 @@ for(const target of [runtime(true),runtime(false)]){
   assert(window.WorldCollision.blocksBox('town',0,0,.17),'legacy collision still blocks NPCs');
   assert(!window.WorldCollision.playerBlocksBox('town',0,0,.17,0),'player channel selects exact furniture');
 }
+
+/* Static jail panels are indexed ONLY by the player channel. */
+for(const target of [runtime(true),runtime(false)]){
+  const root={parent:{},position:{x:0,y:0,z:0},scale:{x:1,y:1,z:1},userData:{}}; // Dedicated static fixture.
+  const identity=(x,y,z)=>[1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1];
+  const bar=x=>({parent:root,visible:true,userData:{authoredPart:{kind:'box'}},geometry:{boundingBox:{min:{x:-.05,y:0,z:-.065},max:{x:.05,y:1.75,z:.065}}},matrix:{elements:identity(x,0,0)},matrixWorld:{elements:identity(x,0,0)}});
+  root.userData.meshById=new Map([['a',bar(-.4)],['b',bar(.4)]]);
+  const id='interior_jail_bars_0_0'; // Production tile owner contract.
+  target.api.registerPlayerPlacement('cells',{id,key:'jailBars'},root,{fw:1,fd:1});
+  assert.equal(target.api.snapshot('cells').placements.length,0,'no ordinary furniture registration');
+  assert.equal(target.api.snapshot('cells').collision.playerOnlyPlacements,1);
+  const before=target.api.snapshot('cells').collision;
+  assert(!target.api.blocksBox('cells',.4,0,.1),'grid owns NPC/projectile collision; no duplicate furniture blocker');
+  assert.equal(target.api.snapshot('cells').collision.builds,before.builds,'no NPC index built for an area of only bars');
+  assert(target.api.hasPrecisePlacement('cells',id));
+  assert(target.api.playerCanUseTile('cells',{npcFurnitureCollider:true,playerFurnitureTileOwners:[id]}));
+  assert(!target.api.blocksPlayerBox('cells',0,0,.1,0),'empty space between bars is walkable');
+  assert(target.api.blocksPlayerBox('cells',.4,0,.1,0),'bar stops the player');
+  assert(!target.api.blocksPlayerBox('cells',.4,0,.1,1.8),'above bar is clear');
+  target.api.unregisterPlayerPlacement('cells',id);
+  assert(!target.api.hasPrecisePlacement('cells',id));
+  assert(!target.api.blocksPlayerBox('cells',.4,0,.1,0),'discard removes blocker');
+  target.api.registerPlayerPlacement('cells',{id,key:'jailBars'},root,{fw:1,fd:1});
+  target.api.clearArea('cells');
+  assert(!target.api.hasPrecisePlacement('cells',id),'scene teardown clears dedicated collision');
+}
+console.log('Player-only static jail collision: indexed and immediate paths, precise gap, teardown and no NPC index.');

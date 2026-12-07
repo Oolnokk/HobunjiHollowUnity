@@ -71,7 +71,12 @@
     for (const exit of mapData.exits || []) for (const tile of exit.tiles || []) if (Array.isArray(tile)) reserved.add(keyOf(tile[0],tile[1]));
     if (field === 'jailDoorTiles') {
       // A permanently solid tile cannot host a swinging gate.
-      for (const tile of mapData.colliders || []) if (Array.isArray(tile)) reserved.add(keyOf(Math.round(Number(tile[0])),Math.round(Number(tile[1]))));
+      // Effective maps also include generated colliders. Only original manual walls veto a gate.
+      if (Array.isArray(mapData._interiorManualColliderKeys)) {
+        for (const key of mapData._interiorManualColliderKeys) reserved.add(key);
+      } else {
+        for (const tile of mapData.colliders || []) if (Array.isArray(tile)) reserved.add(keyOf(Math.round(Number(tile[0])),Math.round(Number(tile[1]))));
+      }
     } else if (field === 'jailBarTiles') {
       for (const gate of jailRecordsOf(mapData,'jailDoorTiles',floorSet)) reserved.add(keyOf(gate.col,gate.row)); // Valid gate wins over an overlapping panel.
     }
@@ -320,6 +325,11 @@
       group.rotation.y = -ROTATION_DEG[record.direction] * Math.PI / 180;
       group.userData = Object.assign(group.userData || {}, { interiorJailBars: record });
       scene.add(group); decorate?.(group); state.bars.push(record);
+      // Reuse the normal furniture broad/narrow phase. Static panels are not door mechanisms.
+      window.FurnitureTableSystem?.registerPlayerPlacement?.(mapId, {
+        id: jailBarPlacementId(record.col, record.row), key: JAIL_BAR_KEY,
+        col: record.col, row: record.row, clearGrass: false,
+      }, group, { fw: 1, fd: 1 });
     }
     const records = [];
     const objectById = new Map();
@@ -355,9 +365,12 @@
     return state;
   }
 
+  function jailBarPlacementId(col, row) { return `interior_jail_bars_${col}_${row}`; } // Shared id with the interior grid's player-only tile bypass.
+
   function discard(mapId) {
     const state = maps.get(mapId); // A rebuilt scene must not retain old gate animation graphs.
     if (state?.doors.length) window.FurniturePuzzleRuntime?.clearMap?.(state.puzzleMapId);
+    for (const record of state?.bars || []) window.FurnitureTableSystem?.unregisterPlayerPlacement?.(mapId, jailBarPlacementId(record.col, record.row));
     maps.delete(mapId);
   }
 
@@ -443,5 +456,5 @@
     return records;
   }
 
-  window.InteriorDoorTiles = Object.freeze({ init, orientation, doorTilesOf, jailRecordsOf, doorRecordsOf, doorGroupsOf, doorPosition, insideFloorForExit, outsideTileForExit, getLightBlockers, doubleDoorData, exitSettings, recordOrientation, build, discard, tick, update, blocksBox, debug });
+  window.InteriorDoorTiles = Object.freeze({ init, orientation, doorTilesOf, jailRecordsOf, jailBarPlacementId, doorRecordsOf, doorGroupsOf, doorPosition, insideFloorForExit, outsideTileForExit, getLightBlockers, doubleDoorData, exitSettings, recordOrientation, build, discard, tick, update, blocksBox, debug });
 })();

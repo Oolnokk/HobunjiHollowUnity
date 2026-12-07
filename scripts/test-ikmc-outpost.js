@@ -9,6 +9,8 @@ const piece = read('docs/config/pieces/ikmc-outpost.json');
 assert.equal(piece.name, 'IKMC Outpost');
 assert.equal(piece.preset, 'outpost');
 assert.equal(piece.wallStyle, 'logs', 'IKMC Outpost exterior must use stacked generated logs');
+const porchTint=fs.readFileSync('docs/js/porch-surface-material.js','utf8').match(/WOOD_TINT = '([^']+)'/)[1]; // Canonical entrance finish, not a second hardcoded swatch.
+assert.equal(piece.logWall.barkColor,porchTint,'IKMC bark uses the same tint as its porch');
 const structuralFaces = piece.base.faces.filter(face => face.outpostFace); // The cabin walls retain their structural bounds even after cutting the south portal.
 assert(structuralFaces.every(face => face.tag === 'wall'), 'structural Outpost walls must retain stacked-log tags');
 assert.deepEqual(new Set(structuralFaces.map(face => face.outpostFace)), new Set(['bottom','top','south','north','west','east']));

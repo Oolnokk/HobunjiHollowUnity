@@ -204,7 +204,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261202planar1'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261207arenaAudit1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -765,6 +765,78 @@
     };
   }
 
+  // Building interiors keep their authored furniture, collision, exits and
+  // layout schema; adapt only the visual footprint to the same locale carver
+  // that generates Banubu's home. No parallel copy of the building map.
+  function synthesizeBuildingCavernMapData(mapData) {
+    const cavern = mapData?.authoredCavern; // Explicit opt-in for authored underground buildings.
+    if (!cavern || mapData.mesh) return mapData;
+    const primary = (mapData.exits || []).find(exit => exit.id === cavern.primaryEntranceConnectorId);
+    const tile = primary?.tiles?.[0]; // The existing building exit remains the gameplay transition.
+    if (!tile || !(mapData.floor || []).some(([c,r]) => c === tile[0] && r === tile[1])) {
+      throw new Error(mapData.id + ' authored cavern requires an entrance on its floor footprint');
+    }
+    const generated = synthesizeLocaleCavernMapData({
+      id: mapData.id, name: mapData.name, cols: mapData.cols, rows: mapData.rows,
+      tiles: Object.fromEntries(mapData.floor.map(tile => [tile.join(','), { type: 'grass' }])),
+      connectors: [{ id: primary.id, col: tile[0], row: tile[1], side: cavern.entranceSide || 'south', targetMap: primary.targetMap }],
+      cavern: { ...cavern, mapId: mapData.id },
+    });
+    // Match procedural cave collision safety: an SDF boundary bulge can
+    // still cover a corner despite the walkable-clearance pass. Keep the
+    // painted render footprint, but never let actors enter solid rock.
+    const protectedKeys = new Set((mapData.exits || []).flatMap(exit => (exit.tiles || []).map(cell => cell.join(',')))); // Keep authored travel destinations reachable.
+    const covered = rockCoveredFloorTiles(mapData.floor, generated.mesh, protectedKeys);
+    const existing = new Set((mapData.colliders || []).map(cell => cell.join(','))); // Preserve authored collision and do not duplicate it.
+    const extra = mapData.floor.filter(cell => covered.has(cell.join(',')) && !existing.has(cell.join(',')));
+    const colliders = extra.length ? [...(mapData.colliders || []), ...extra] : mapData.colliders;
+    return {
+      ...mapData, // Keep all authored gameplay records, including the exit's actual spawn and door settings.
+      colliders,
+      // These are rock blockers, not the precise-player furniture exceptions.
+      _interiorManualColliderKeys: extra.length && Array.isArray(mapData._interiorManualColliderKeys)
+        ? [...new Set([...mapData._interiorManualColliderKeys, ...extra.map(cell => cell.join(','))])]
+        : mapData._interiorManualColliderKeys,
+      authoredCavernRockBlockers: extra,
+      mesh: generated.mesh,
+      floorSurfaceByTile: generated.floorSurfaceByTile,
+      floorSurfaceY: generated.floorSurfaceY,
+      cavernSeed: generated.cavernSeed,
+    };
+  }
+
+  // Use the established pure-data cavern worker for costly authored footprints.
+  // Scene construction and publication stay on the main thread.
+  function synthesizeBuildingCavernMapDataAsync(mapData) {
+    if (!mapData?.authoredCavern || mapData.mesh) return Promise.resolve(mapData);
+    const worker = cavernFloorWorker(); // Reuse the den worker and its request/error routing.
+    const fallback = () => synthesizeBuildingCavernMapData(mapData);
+    if (!worker) return Promise.resolve().then(fallback);
+    const startedAt = performance.now(); // Included in existing mobile cavern-worker diagnostics.
+    _cavernWorkerDebug.started++;
+    return new Promise((resolve, reject) => {
+      const id = ++_nextCavernWorkerJob; // Shared job namespace prevents collisions with ordinary den requests.
+      _cavernWorkerJobs.set(id, { resolve, reject });
+      try { worker.postMessage({ id, authoredBuilding: mapData }); }
+      catch (error) { _cavernWorkerJobs.delete(id); reject(error); }
+    }).then(result => {
+      _cavernWorkerDebug.completed++;
+      _cavernWorkerDebug.lastDurationMs = Math.round(performance.now() - startedAt);
+      // Only geometry/collision results are owned by the worker. Preserve
+      // main-thread authored furniture and transition references.
+      return { ...mapData, mesh: result.mesh, floorSurfaceByTile: result.floorSurfaceByTile,
+        floorSurfaceY: result.floorSurfaceY, cavernSeed: result.cavernSeed,
+        colliders: result.authoredCavernRockBlockers?.length ? result.colliders : mapData.colliders,
+        _interiorManualColliderKeys: result._interiorManualColliderKeys,
+        authoredCavernRockBlockers: result.authoredCavernRockBlockers };
+    }).catch(error => {
+      _cavernWorkerDebug.failures++;
+      _cavernWorkerDebug.lastError = String(error?.message || error);
+      window.__farmLog?.('[cavern-worker] authored building: ' + _cavernWorkerDebug.lastError + '; using synchronous fallback.', 'warn');
+      return fallback();
+    });
+  }
+
   function expandCavernMapData(mapData, clearances, rng) {
     const expandedFloor = window.CavernSculptor.expandFootprint(mapData.floor, clearances); // Locale carver rebuilds visual rock and collision from the same expanded usable footprint.
     // The same roof-height points serve ruins and puzzle chambers. Puzzle chambers
@@ -939,6 +1011,8 @@
     synthesizeCavernMapData,
     loadLocaleCavernDefinition,
     synthesizeLocaleCavernMapData,
+    synthesizeBuildingCavernMapData,
+    synthesizeBuildingCavernMapDataAsync,
     isLocaleCavernMapId,
     __test: Object.freeze({ sealExteriorMouth, cavernFloorCacheKey, mazeHeightOptions }), // Pure helpers for targeted regression coverage.
   };
