@@ -15688,7 +15688,7 @@
         }
         try {
           if (!mapData) {
-            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261206fightClub1':'')); // Refresh the changed basement layout without invalidating every interior.
+            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261207authoredCavern2':'')); // Refresh the changed basement layout without invalidating every interior.
             if (resp.ok) { mapData = await resp.json(); loadSource = 'config'; }
           }
         } catch(_) {}
@@ -15720,6 +15720,16 @@
           mapData = window.MapLayoutSystem.getEffectiveMapData(mapData, window.MapLayoutSystem.currentSnapshot());
         }
         _activeLayoutByMap.set(mapId, mapData?.activeLayoutId || 'default');
+        if (mapData?.authoredCavern && !mapData.mesh) {
+          setGenerationLabel(true);
+          try {
+            await paintGenerationLabel();
+            ensureCurrentBuildingLoad();
+            mapData = await window.CavernGenerator.synthesizeBuildingCavernMapDataAsync(mapData);
+            ensureCurrentBuildingLoad(); // An obsolete worker result must not publish a discarded room.
+            window.__farmLog?.(`[cavern] ${mapId}: authored footprint ${mapData.floor.length} tiles, seed=${mapData.cavernSeed}, rock blockers=${mapData.authoredCavernRockBlockers?.length || 0}`);
+          } finally { setGenerationLabel(false); }
+        }
 
         // ── hobunji_building_interior.v1 schema ──────────────────────────
         if (mapData?.schema === 'hobunji_building_interior.v1') {
@@ -15748,7 +15758,9 @@
           const manualColliderKeys = new Set(mapData._interiorManualColliderKeys || []); // Explicit authored walls remain hard blockers even beneath a seat.
           // Generated furniture tiles remain solid for NPCs, but the player may use a registered exact owner.
           const furnitureTileOwners = new Map(); // Built once with the interior grid, never in movement.
-          const jailColliderKeys = new Set((mapData.jailBarTiles || []).map(tile => `${tile[0]},${tile[1]}`));
+          // Valid jail panels have their own precise placement. The coarse tile stays solid
+          // until every owner (including a panel overlapping furniture) is ready.
+          const jailColliderKeys = new Set((mapData.jailBarTiles?.length ? window.InteriorDoorTiles.jailRecordsOf(mapData,'jailBarTiles',floorSet) : []).map(record => `${record.col},${record.row}`));
           if (Array.isArray(mapData._interiorManualColliderKeys)) for (const f of mapData.furniture || []) {
             if (!window.InteriorFurnitureGrid?.providesCollision(f) || window.InteriorFurnitureGrid.isDynamicMechanism(f)) continue;
             for (const [c,r] of window.InteriorFurnitureGrid.occupiedTiles(f,mapData.furniture)) {
@@ -15763,8 +15775,11 @@
               bGrid[r][c].type = TileType.ROCK;
               bGrid[r][c].npcFurnitureCollider = Array.isArray(mapData._interiorManualColliderKeys)
                 && floorSet.has(`${c},${r}`) && !manualColliderKeys.has(`${c},${r}`);
-              if(bGrid[r][c].npcFurnitureCollider && !jailColliderKeys.has(`${c},${r}`))
-                bGrid[r][c].playerFurnitureTileOwners=furnitureTileOwners.get(`${c},${r}`)||null;
+              if(bGrid[r][c].npcFurnitureCollider) {
+                const key = `${c},${r}`, ids = furnitureTileOwners.get(key) || [];
+                if (jailColliderKeys.has(key)) ids.push(window.InteriorDoorTiles.jailBarPlacementId(c,r));
+                bGrid[r][c].playerFurnitureTileOwners=ids.length ? ids : null;
+              }
             }
           }
           // Build transitions from exits array
@@ -15841,7 +15856,7 @@
           // near-zero ambient read as almost pure black even right next to
           // the door light in a headless render check, since a point
           // light's falloff only reaches surfaces facing toward it.
-          const isCavernInterior = mapData.wallStyle === 'cavern' || mapData.wallStyle === 'mine';
+          const isCavernInterior = mapData.interiorLightingMode !== 'overlay' && (mapData.wallStyle === 'cavern' || mapData.wallStyle === 'mine'); // Lighting policy is independent of the authored rock geometry.
           bScene.add(new THREE.AmbientLight(0xfff5e0, isCavernInterior ? 0.15 : 0.7));
           const dl = new THREE.DirectionalLight(0xffeedd, isCavernInterior ? 0.08 : 0.5);
           dl.position.set(5, 10, 5);
@@ -16319,7 +16334,7 @@
           occlusionMeshes = window.CameraOcclusionChunks?.replaceLargeMeshes?.(THREE, occlusionMeshes) || occlusionMeshes; // Cavern shells become near-ray-only chunk proxies (camera raycasts were the mine's main per-frame cost).
           window.BanubuCaveClouds?.validateCaveMaterials?.({ THREE, scene: bScene, mapData }); // Repairs malformed cave texture UV transforms once before Three.js renders the scene.
           window.CinematicCameraRuntime?.registerArea?.(mapId, mapData.cinematicCameras || []); // Cave/building cameras share this scene's local tile coordinate space.
-          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
+          const info = { scene: bScene, registeredStationIds, grid: bGrid, cols, rows, transitions, vendorZones: mapData.vendorZones || [], routes: buildingRoutes, loadSource, fallback: loadSource !== 'config', name: mapData.name || mapId, wallStyle: mapData.wallStyle || '', interiorLightingMode: mapData.interiorLightingMode || null, entrySpots: mapData.entrySpots || {}, keyDoorGroups, mineFloor: mapData.mineFloor || null, minePlacementSafeTileCount: mapData.minePlacementSafeTileCount ?? null, disconnectedFloorTilesRemoved: mapData.disconnectedFloorTilesRemoved ?? 0, occlusionMeshes };
           ensureCurrentBuildingLoad(); // Publish only the authoritative generation after async work.
           _buildingScenes.set(mapId, info);
           if(mapId==='map_i_watchhouse_arena'){
@@ -22645,7 +22660,7 @@
         if (!projectile) {
           if (tile._banditTentCollisionId) return null;
         }
-        const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls, jail bars or missing geometry.
+        const playerFurnitureTile = channel==='player' && tile.npcFurnitureCollider===true && window.FurnitureTableSystem?.playerCanUseTile?.(currentArea,tile); // Never bypass manual walls or missing geometry, including unloaded jail bars.
         if (isSolid(type) && !playerFurnitureTile) {
           if (!projectile) return null;
           const coverTopY = window.ProjectileTileCover.coverTop(tile, col, row); // One authority shared with the visible projectile-cover overlay.

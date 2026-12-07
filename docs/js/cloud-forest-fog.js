@@ -1469,7 +1469,7 @@
             continue;
           }
         }
-        if(cull&&part.isSprite&&kanthicFrustum.intersectsSprite&&!kanthicFrustum.intersectsSprite(part)){
+        if(cull&&part.isSprite&&part.userData?.hobunjiEmitterBackend!=='instanced-sprite'&&kanthicFrustum.intersectsSprite&&!kanthicFrustum.intersectsSprite(part)){
           hideKanthicFlamePart(part);ruinGlowStats.flamesCulled++;continue;
         }
         let proxy=kanthicFlameProxies.get(part);
@@ -1481,7 +1481,13 @@
           proxy.matrixAutoUpdate=false;proxy.frustumCulled=false;proxy.layers.set(KANTHIC_GLYPH_LAYER);
           kanthicFlameProxies.set(part,proxy);kanthicProxyScene.add(proxy);
         }
-        if(!part.isSprite)proxy.geometry=part.geometry;else proxy.center.copy(part.center); // Sprite material and world matrix preserve the original billboard.
+        if(!part.isSprite)proxy.geometry=part.geometry;
+        else {
+          proxy.center.copy(part.center);
+          if(part.userData?.hobunjiEmitterBackend==='instanced-sprite'){
+            proxy.geometry=part.geometry;proxy.count=part.count; // Borrow the live batch and active instance count, without copying particle simulation.
+          }
+        }
         proxy.material=part.material;proxy.renderOrder=part.renderOrder;
         proxy.kanthicPierceKind=light.faceGlow?null:'fire'; // Existing lich-face proximity remains independent.
         proxy.matrix.copy(part.matrixWorld);proxy.matrixWorldNeedsUpdate=true;proxy.visible=true;

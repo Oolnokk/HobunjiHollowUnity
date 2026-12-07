@@ -76,6 +76,9 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     await page.waitForFunction(()=>window.GridTileAccessors.getCurrentArea()==='interior',null,{timeout:120000});
     const baseline=errors.length;
     logStage('Game started');
+    // Keep the real frame loop running without saturating software WebGL in the wilderness.
+    // Restore rendering before the optional visual screenshot below.
+    await page.evaluate(()=>{const renderer=window.__hobunjiGameRenderer;window.__tribeRestoreRender=renderer.render;renderer.render=function(){};});
     console.log('Omgurku tribe: checking generated wilderness camps');
     // One real wilderness entry waits for the startup Tothal Shift, including its
     // final hostile wipe. Both networks place camps from layouts for all four
@@ -148,8 +151,6 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
     console.log('Omgurku tribe: building the arena fighters');
     await page.evaluate(()=>window.DevSpawner.teleportToDevArena());
     await page.waitForFunction(()=>window.GridTileAccessors.getCurrentArea()==='map_dev_arena',null,{timeout:60000});
-    // Keep the real frame loop running while avoiding software rasterization.
-    await page.evaluate(()=>{const renderer=window.__hobunjiGameRenderer;window.__tribeRestoreRender=renderer.render;renderer.render=function(){};});
     await page.evaluate(()=>{window.__spawnTribeQa=async()=>{
       const deps=window.Combat.deps,cfg=await window.BanditCombat.loadGangConfig();
       const chunkSize=window.PorakanekiCamps.__test.streamChunkSizeTiles();
