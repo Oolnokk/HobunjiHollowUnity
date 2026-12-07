@@ -12038,7 +12038,7 @@
               // tree" for one or both of them.
               if (isDeadBush || isBush || !isNativeBuild) vegGroup.userData.skipOcclusionFade = true;
               const groundY = tileSurfaceY(TileType.GRASS) + tierY;
-              vegGroup.position.set(cx, groundY, cz);
+              vegGroup.position.set(c + .5, groundY, r + .5); // Ground anchor is the native solid tile center, never the roots/canopy bounds.
               if (isShadewood) {
                 // Shadewood only: this is the species the "canopy influence
                 // radius"/"underside height" numbers were actually specified
