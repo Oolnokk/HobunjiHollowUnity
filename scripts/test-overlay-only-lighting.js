@@ -179,6 +179,27 @@ function makeScene(initialChildren = []) {
   assert(refreshCalls > 0,
     'routing an authored building must request an immediate redraw from the shared 2D lighting compositor');
 
+  const arenaMap = JSON.parse(read('docs/config/maps/map_i_watchhouse_arena.json')); // Exercise the actual authored cavern's lighting opt-in.
+  assert(arenaMap.authoredCavern && arenaMap.wallStyle === 'mine');
+  assert.strictEqual(arenaMap.interiorLightingMode, 'overlay');
+  const arenaPoint = lightNode('isPointLight');
+  const arenaScene = makeScene([arenaPoint]);
+  const arenaRecord = { scene: arenaScene, wallStyle: arenaMap.wallStyle, interiorLightingMode: arenaMap.interiorLightingMode };
+  map.set(arenaMap.id, arenaRecord);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(arenaScene.userData.farmhouseFlatLighting, true, 'carved Watch House uses the ordinary neutral baseline');
+  assert.strictEqual(arenaPoint.layers.value, 31, 'arena fixture lights are overlay data, not duplicate physical lighting');
+  assert.strictEqual(arenaScene.getObjectByName('hobunji_overlay_flat_baseline').intensity, 1);
+  const lateLight = lightNode('isPointLight'); // A light added after scene construction must follow the same overlay-only rule.
+  arenaScene.add(lateLight);
+  assert.strictEqual(lateLight.layers.value, 31);
+  assert.strictEqual(flatWindow.FarmhouseFlatLighting.isOrdinaryBuilding('map_i_town_mine_safe', arenaRecord), false);
+  assert.strictEqual(flatWindow.FarmhouseFlatLighting.isOrdinaryBuilding('map_i_other_rock_room', {wallStyle:'mine'}), false);
+  const envSource = read('docs/js/interior-environment-runtime.js');
+  assert(envSource.includes("sceneRecord?.interiorLightingMode === 'overlay'"), 'environment light overrides respect the same opt-in');
+  const gameSource = read('docs/game.js');
+  assert(gameSource.includes("interiorLightingMode: mapData.interiorLightingMode || null"), 'scene publication preserves the lighting policy');
   const denDirectional = lightNode('isDirectionalLight');
   const denScene = makeScene([denDirectional]);
   map.set('map_i_den_test', { scene: denScene });
