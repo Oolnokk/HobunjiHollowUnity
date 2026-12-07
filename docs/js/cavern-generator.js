@@ -765,6 +765,32 @@
     };
   }
 
+  // Building interiors keep their authored furniture, collision, exits and
+  // layout schema; adapt only the visual footprint to the same locale carver
+  // that generates Banubu's home. No parallel copy of the building map.
+  function synthesizeBuildingCavernMapData(mapData) {
+    const cavern = mapData?.authoredCavern; // Explicit opt-in for authored underground buildings.
+    if (!cavern || mapData.mesh) return mapData;
+    const primary = (mapData.exits || []).find(exit => exit.id === cavern.primaryEntranceConnectorId);
+    const tile = primary?.tiles?.[0]; // The existing building exit remains the gameplay transition.
+    if (!tile || !(mapData.floor || []).some(([c,r]) => c === tile[0] && r === tile[1])) {
+      throw new Error(mapData.id + ' authored cavern requires an entrance on its floor footprint');
+    }
+    const generated = synthesizeLocaleCavernMapData({
+      id: mapData.id, name: mapData.name, cols: mapData.cols, rows: mapData.rows,
+      tiles: Object.fromEntries(mapData.floor.map(tile => [tile.join(','), { type: 'grass' }])),
+      connectors: [{ id: primary.id, col: tile[0], row: tile[1], side: cavern.entranceSide || 'south', targetMap: primary.targetMap }],
+      cavern: { ...cavern, mapId: mapData.id },
+    });
+    return {
+      ...mapData, // Keep all authored gameplay records, including the exit's actual spawn and door settings.
+      mesh: generated.mesh,
+      floorSurfaceByTile: generated.floorSurfaceByTile,
+      floorSurfaceY: generated.floorSurfaceY,
+      cavernSeed: generated.cavernSeed,
+    };
+  }
+
   function expandCavernMapData(mapData, clearances, rng) {
     const expandedFloor = window.CavernSculptor.expandFootprint(mapData.floor, clearances); // Locale carver rebuilds visual rock and collision from the same expanded usable footprint.
     // The same roof-height points serve ruins and puzzle chambers. Puzzle chambers
@@ -939,6 +965,7 @@
     synthesizeCavernMapData,
     loadLocaleCavernDefinition,
     synthesizeLocaleCavernMapData,
+    synthesizeBuildingCavernMapData,
     isLocaleCavernMapId,
     __test: Object.freeze({ sealExteriorMouth, cavernFloorCacheKey, mazeHeightOptions }), // Pure helpers for targeted regression coverage.
   };
