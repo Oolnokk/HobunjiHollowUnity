@@ -212,6 +212,16 @@ make.syncHoldingPreview();
 closeVec(babyPoseFrame.position,new Vector3(),'non-baby editing restores identity guide frame');
 closeVec(previewActor.position,beforePosition,'furniture editing retains original adult around stationary furniture');
 assert(near(previewActor.scale.x,held.size),'furniture held preview retains scale');
+// Non-uniform anatomical scale changes the posterior-relative offsets without
+// replacing the inverse authoring transform or moving the furniture itself.
+previewActor.userData={carrierRigScale:{x:.8,y:.75,z:.8}};
+make.syncHoldingPreview();
+const scaledMount=new Vector3(previewPosterior.x+.015*.8,previewPosterior.y+.025*.75,previewPosterior.z+.03*.8);
+closeVec(previewActor.localToWorld(scaledMount),new Vector3(held.position.x,held.position.y,held.position.z),
+  'scaled anatomical posterior and offsets still meet the authored furniture anchor');
+closeVec(make.attachmentMarker.position,scaledMount,'marker displays the actual scaled posterior offset');
+assert(near(previewActor.scale.x,held.size),'anatomy scale must not overwrite the independent inverse mount size');
+delete previewActor.userData;
 // Retained reference: leaving Carryable preserves the authored pose, not its gizmos.
 make.setFurniturePose('back');make.syncHoldingPreview();
 const retainedPosition=previewActor.position.toArray(),retainedRotation=previewActor.quaternion.toArray();
