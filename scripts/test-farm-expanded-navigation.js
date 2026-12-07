@@ -25,11 +25,13 @@ const rider = { x: -18 * 55, y: 10 * 55 };
 // Each production movement sample gets a fresh lexical scope, as it does in the live tick.
 const runRideStep = new vm.Script('{\n' + motionBlock + '\n}', { filename: 'mounted-movement-fixture.js' });
 const rideContext = vm.createContext({ window, deps: { ...deps, canPlayerOccupy: () => true }, m: rider,
-  desiredX: rider.x - 20, desiredY: rider.y, dx: -20, dy: 0, relativeReins: true, windy: false, dt: 1/60, mountCurrentSpeedPxS: 100 });
+  desiredX: rider.x - 20, desiredY: rider.y, dx: -20, dy: 0, travel: 20, assistedGroundTravel: false,
+  relativeReins: true, windy: false, dt: 1/60, mountCurrentSpeedPxS: 100 });
 runRideStep.runInContext(rideContext);
 assert.equal(rider.x, -18 * 55 - 20, 'riding west cannot snap to col zero');
 rideContext.desiredX = -100 * 55;
 rideContext.dx = rideContext.desiredX - rider.x;
+rideContext.travel = Math.hypot(rideContext.dx, rideContext.dy);
 runRideStep.runInContext(rideContext);
 assert.equal(rider.x, -36 * 55 + 15, 'mounted movement still clamps to the real outer boundary');
 // Entering the farm while mounted must read the actual western tile for the mount and shadow.
