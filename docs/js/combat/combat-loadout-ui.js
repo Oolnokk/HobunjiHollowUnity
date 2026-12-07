@@ -488,7 +488,8 @@
     const restoreFocusId = requestedFocusId || focusedLoadoutControlId(pane); // Used to keep repeated controller swaps on the same slot instead of snapping focus back to the menu header.
     const previousScroll = pane.scrollTop; // Only the left loadout list scrolls; rerenders retain its scroll position while the right preview remains fixed.
     pane.innerHTML = '';
-    const loadoutRoot = document.getElementById('mpLoadout'); // CSS expands the list and hides the weapon 3D preview on the Instrument sub-tab.
+    const loadoutRoot = document.getElementById('mpLoadout'); // Non-weapon tabs use the full pane and suspend the weapon viewport.
+    pane.setAttribute('aria-label',activeSubtab === 'companion' ? 'Companion attack masteries' : activeSubtab === 'instrument' ? 'Instrument patterns' : 'Weapon attacks and enchantment settings');
     loadoutRoot?.classList.toggle('instrument-subtab',activeSubtab === 'instrument');
     loadoutRoot?.classList.toggle('companion-subtab',activeSubtab === 'companion');
     const subtabs = document.createElement('div');
@@ -508,6 +509,7 @@
     pane.appendChild(subtabs);
     if (activeSubtab === 'companion') {
       renderCompanionLoadout(pane);
+      pane.scrollTop = previousScroll;
       restoreLoadoutControlFocus(pane,restoreFocusId);
       return;
     }
