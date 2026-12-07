@@ -183,7 +183,7 @@
     await loadScript('../../js/procedural-furniture.js?v=20261206he5da70a', () => !!window.ProceduralFurniture?.buildPartMesh);
     await loadScript('../../js/furniture-tile-span.js?v=20261113span1', () => !!window.FurnitureTileSpan?.apply);
     window.__hobunjiFurnitureConfigBase ||= '../../config/furniture-authored/'; // The shared loader must resolve the repository asset from this nested editor.
-    await loadScript('../../js/authored-furniture-runtime.js?v=20261206signupAudit3', () => !!window.AuthoredFurniture?.buildGroup);
+    await loadScript('../../js/authored-furniture-runtime.js?v=20261207instancedEmitters', () => !!window.AuthoredFurniture?.buildGroup);
     await loadScript('../../js/color-fill.js?v=20261206h8727c70', () => !!window.ColorFill?.shadeFillPixels);
     await loadScript('../../js/beard-hood-cutout.js?v=20261125pristineCloth1', () => !!window.PortraitBeardHoodCutout);
     await loadScript('../../js/portrait-utils.js?v=20261205nodeParity2', () => !!window.getShadeFillCanvas && !!window.parseHexColor);
