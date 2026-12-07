@@ -3649,3 +3649,19 @@ to 1 per emitter per texture.
 
 A/B toggle: `WeaponEnchantmentVFX.setBatchedMotes(false)`.
 Test: `scripts/test-weapon-enchantment-mote-batch.js`.
+
+Follow-up the same day: in live play, turning batching on made the motes vanish.
+- The cause: gameplay calls `faceEmittersTowardCamera()` with no arguments, so it
+  uses its default, `EMITTERS.values()`. That is a one-shot iterator. The
+  face-flip loop consumed it, and the batch-write loop that followed saw no
+  emitters. The sprites were hidden and no batch was written.
+- The tests and the Loadout preview pass arrays, so none of them caught it.
+- The fix: the function now copies its input into an array, and the test
+  drives a one-shot iterator.
+- The lesson: a function that loops over its emitter argument twice must not
+  take a raw `Map#values()`, and its tests must cover the default argument that
+  gameplay actually uses.
+
+Native WebGPU A/B: the first capture came out blank only because it was
+launched with the WebGL flag `--use-angle=swiftshader`. Relaunched with the
+skill's WebGPU flags, the sprite and batch renders differ by at most 2/255.

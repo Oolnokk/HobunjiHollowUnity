@@ -391,6 +391,23 @@ If a visual is wrong only in one pass (e.g. its outline is offset from the
 sprite), capture a frame and compare which passes draw it and with which layers
 before touching materials.
 
+**Which object owns a pile of draws.** The pass totals do not say what the draws
+are. Unnamed nodes show up only as their type, for example "Group [T]" for an
+unnamed transparent group. To find the owners, wrap the per-object draw function
+for a couple of frames:
+- WebGPU: `renderer._renderObjectDirect(object, material, ...)`;
+- WebGL: `renderer.renderBufferDirect(camera, scene, geometry, material, object, group)`.
+
+Then:
+1. Count only draws where `WorldRenderPipeline.currentPass() === 'main'`.
+2. Walk each object up to its root under `GridTileAccessors.getActiveScene()`.
+3. Group the draws by a signature string. Include the root's name and userData keys,
+   the object's type and name, and the geometry and material types.
+
+That is how the Cloud Forest "unnamed transparent" draws were traced to one held
+weapon's Dead-Light Orb enchantment sprites: 96 draws over 2 frames, a single root.
+Restore the original function afterwards. The wrapper costs time on every draw.
+
 ## 9. Performance notes
 
 See `docs/architecture/performance-investigation-log.md` for measurements. In
@@ -413,6 +430,24 @@ the held colour overlay. If its material writes no depth and no stencil it is
 skipped in the colourless depth submissions (`hideColorOnlyHeldVfx`). Keep VFX
 that way (`depthWrite: false`, no stencil) unless it must occlude. Every
 separate sprite is a draw call in each colour pass that includes it.
+
+**Batch many small particles into one mesh.** Weapon enchantment motes
+(`js/combat/weapon-enchantment-vfx.js`) used to be up to 24 Sprites per weapon
+plane, each with its own material. They are now camera-facing quads, rebuilt
+every frame in one indexed `MeshBasicMaterial` mesh per emitter and texture.
+- The vertex colours (itemSize 4) carry the dye colour and the per-mote opacity.
+- The pooled Sprites remain, with `material.visible = false`, as logical
+  particles. Positions, layers, the aura scissor padding and the tests still read
+  them, and both renderers skip their draws.
+
+The batch mesh still counts as held-gear VFX for `HeldObjectRenderOrder`:
+- its parent group has `userData.weaponEnchantmentVfx`;
+- its material writes no depth and no stencil;
+- it has no `onBeforeRender`;
+- it has `frustumCulled = false`;
+- it carries the same layers as the motes.
+
+Keep all of these on any future batch. A/B: `WeaponEnchantmentVFX.setBatchedMotes(false)`.
 
 **Draw-hook sentinels submit no draw.** A mesh that exists only so its
 `onBeforeRender` runs in render order (the colorless one-triangle sentinels of

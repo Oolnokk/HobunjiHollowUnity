@@ -303,6 +303,18 @@ back transparent.
 `scripts/test-tsl-material-ports.js` builds every port from the WebGPU bundle
 and checks its uniforms against the GLSL version.
 
+Renderer behaviours checked in both bundles (both renderers behave the same):
+- **Invisible materials are skipped at projection.** An object whose
+  `material.visible === false` is not pushed to the render list. Its own
+  `visible` flag, its transform updates and its children are unaffected. This
+  lets a Sprite stay as an undrawn logical particle while a batch draws it
+  (enchantment motes).
+- **Vertex colour alpha.** A `color` attribute with itemSize 4 on a material
+  with `vertexColors: true` multiplies the diffuse alpha in both renderers:
+  - WebGL sets `vertexAlphas` from the itemSize;
+  - the node material multiplies the vec4 vertex colour into `diffuseColor`.
+  Per-vertex opacity therefore needs no custom shader.
+
 ## Stage 2 — inventory
 
 GLSL that `WebGPURenderer` will not run (counts at the start of the
