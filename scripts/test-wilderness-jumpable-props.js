@@ -35,51 +35,14 @@ browser.NearbyVolumeCollision.init({
   worldSurfaceY:()=>0,player:{x:0,y:0},debugLog(){},
   options:{enabled:false,projectiles:false},
 });
-assert(blockers.providerIds().includes('wilderness-tree-roots'),'tree roots use one shared physical provider');
-const support = blockers.supportAt(zone,4,3.5,.5); // Foot centre sits on the real raised root's sloping spine.
-assert(support&&support.y>.35&&support.y<.5,'raised roots expose their actual physical top');
-assert.equal(support.kind,'tree root');
-assert.equal(blockers.blocksBox(zone,4,3.5,.08,null),true,'raised root stops walking through its body');
-assert.equal(blockers.blocksBox(zone,4,3.5,.08,1),false,'jumping clears the same raised root');
-assert.equal(blockers.supportAt(zone,4,3.5,.25),null,'a foot below the root crown cannot teleport to its top');
-assert.equal(blockers.supportAt('town',4,3.5,1),null,'other areas never receive current-zone root support');
-assert.equal(blockers.blocksBox('town',4,3.5,.08),false,'other areas never receive current-zone root collision');
-assert.equal(blockers.blocksBox(zone,4,4.2,.04,null),false,'small partly buried roots are walk-over, not invisible tiny walls');
-assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootRidges,2,'mobile diagnostics expose the two cached native roots');
-
+assert(!blockers.providerIds().includes('wilderness-tree-roots'),'no tree-root collision provider is installed');
+for(const y of [null,.25,1])assert.equal(blockers.blocksBox(zone,4,3.5,.08,y),false,'raised roots are visual-only at any body height');
+assert.equal(blockers.supportAt(zone,4,3.5,1),null,'roots do not create raised landing platforms');
+assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootRidges,0,'no native root index is built');
 tree.visible=false;browser.NearbyVolumeCollision.invalidate();
-assert(blockers.supportAt(zone,4,3.5,.5),'render-only vegetation culling cannot remove physical support');
-const detachedChunk={visible:true,children:[tree],parent:scene}; // Real streamed chunk groups contain tree children.
-tree.parent=detachedChunk;
-roots=[detachedChunk];browser.NearbyVolumeCollision.invalidate();
-assert(blockers.supportAt(zone,4,3.5,1),'indexed roots follow the attached chunk subtree');
-const innerTreeGroup={visible:true,children:[tree],parent:detachedChunk}; // Harvested trees can be nested inside a loaded 16-tile chunk.
-tree.parent=innerTreeGroup;detachedChunk.children=[innerTreeGroup];
-browser.NearbyVolumeCollision.invalidate();
-assert(blockers.supportAt(zone,4,3.5,1),'an inner vegetation group remains physically indexed while attached');
-innerTreeGroup.parent=null;detachedChunk.children=[]; // The chunk survives but the harvested subtree is removed.
-assert.equal(blockers.supportAt(zone,4,3.5,1),null,
-  'a removed inner tree group cannot leave roots attached to its still-loaded parent chunk');
-innerTreeGroup.parent=detachedChunk;detachedChunk.children=[innerTreeGroup];
-browser.NearbyVolumeCollision.invalidate();
-assert(blockers.supportAt(zone,4,3.5,1),'reattaching vegetation restores roots on the same active scene');
-detachedChunk.parent=null;roots=[]; // Chunk removed from scene; tree.parent still points to the detached chunk.
-assert.equal(blockers.supportAt(zone,4,3.5,1),null,'detaching a whole chunk must never leave ghost collision, even before a cache rebuild');
-residency++; // A new streamed-chunk residency stamp invalidates the cached root index.
-assert.equal(blockers.supportAt(zone,4,3.5,1),null,'residency invalidation detects the disappeared chunk in the unchanged scene');
-assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootRidges,0,'stale roots are not retained in the spatial index');
-const replacementTree={...tree,visible:true,name:'new-streamed-tree',parent:null}; // A new tree is placed without replacing the scene object.
-const replacementChunk={visible:true,children:[replacementTree],parent:scene};
-replacementTree.parent=replacementChunk;roots=[replacementChunk];residency++;
-assert(blockers.supportAt(zone,4,3.5,1),'streaming in a new tree registers its roots without manual invalidation');
-assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootResidencyVersion,residency,
-  'mobile diagnostics report the chunk version used by the current spatial index');
-const cachedVisits=visits; // Movement near a stable resident chunk must never rescan the scene.
-for(let i=0;i<100;i++)blockers.supportAt(zone,4,3.5,1);
-assert.equal(visits,cachedVisits,'steady-state root support queries perform no fresh scene traversal');
-replacementChunk.parent=null;roots=[];residency++;
-assert.equal(blockers.supportAt(zone,4,3.5,1),null,'unloading a resident tree removes its landing support');
-tree.parent=null;
+assert.equal(blockers.blocksBox(zone,4,3.5,.08),false,'visibility cannot reintroduce root collision');
+tree.parent=null;roots=[];residency++;
+assert.equal(blockers.supportAt(zone,4,3.5,1),null,'streaming and felling leave no root support');
 const regrowthWindow={NearbyVolumeCollision:{invalidations:0,invalidate(){this.invalidations++;}}}; // Isolated actual vegetation-refresh runtime.
 vm.runInNewContext(read('docs/js/zone-regrowth.js'),{window:regrowthWindow,console,Math});
 regrowthWindow.ZoneRegrowth.init({
@@ -148,29 +111,10 @@ assert.equal(browser.PlayerJump.debug.lastEvent,'landed on landmark','mobile jum
 unregister();
 assert.equal(blockers.supportAt(zone,3.5,3.5,1),null,'cleared stone cannot leave an invisible collision platform');
 
-// Representative dense forest: one traversal builds cached root buckets, then
-// hundreds of movement and jump probes read only their nearby buckets.
-roots=Array.from({length:200},(_,i)=>({
-  ...tree,name:'root-stress-'+i,visible:true,
-  position:{x:3.5+(i%20)*3,y:0,z:3.5+Math.floor(i/20)*3},
-  parent:scene,
-}));
+// A dense forest must perform zero scene traversal for body/root queries.
+roots=Array.from({length:200},(_,i)=>({...tree,name:'root-stress-'+i,visible:true,position:{x:3.5+(i%20)*3,y:0,z:3.5+Math.floor(i/20)*3},parent:scene}));
 visits=0;browser.NearbyVolumeCollision.invalidate();
-assert(blockers.supportAt(zone,4,3.5,.6),'indexed forest keeps the nearest test root');
-for(let i=0;i<600;i++){
-  blockers.blocksBox(zone,4,3.5,.08,null);
-  blockers.supportAt(zone,4,3.5,1);
-}
-assert.equal(visits,1,'cached forest geometry is never traversed again on individual movement/jump probes');
-assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootRidges,400,
-  'the index includes only native root spines rather than doing new mesh raycasts');
-const beforeStream=browser.NearbyVolumeCollision.debugSnapshot(); // Counters after the first forest-wide spatial build.
-residency++; // Native chunk residency changed, but every already-placed tree kept its transform.
-assert(blockers.supportAt(zone,4,3.5,.6),'root support remains valid across a new chunk version');
-const afterStream=browser.NearbyVolumeCollision.debugSnapshot(); // Existing placed root geometry must come from the weak cache.
-assert.equal(afterStream.rootCacheBuilds,beforeStream.rootCacheBuilds,
-  'chunk residency refresh must not regenerate already-built world-space root spines');
-assert(afterStream.rootCacheHits>=beforeStream.rootCacheHits+roots.length,
-  'each unchanged native tree reuses its previous transformed root descriptors');
-assert.equal(visits,2,'a chunk revision rebuilds its spatial buckets once, not once per movement probe');
-console.log('ok - wilderness landmarks and tree roots use shared jumpable physical support');
+for(let i=0;i<600;i++){assert.equal(blockers.blocksBox(zone,4,3.5,.08),false);assert.equal(blockers.supportAt(zone,4,3.5,1),null);}
+assert.equal(visits,0,'removed roots never cause a scene traversal during movement or jump queries');
+assert.equal(browser.NearbyVolumeCollision.debugSnapshot().rootRidges,0);
+console.log('ok - wilderness landmarks retain support; tree roots are visual-only');
