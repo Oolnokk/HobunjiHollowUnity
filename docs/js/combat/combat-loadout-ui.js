@@ -51,7 +51,7 @@
     { id: 'hold2', name: 'Mounted Special', desc: 'Action 2 hold: reserved for future mount-only unlockable abilities.', readOnly: true, note: 'No mounted specials have been introduced yet.' },
   ];
   let displayedMode = null; // User-chosen loadout preview; null follows actual riding state on first opening.
-  let activeSubtab = 'weapon'; // Switches between existing weapon abilities and instrument-specific pattern slots.
+  let activeSubtab = 'weapon'; // Switches between weapon abilities, instrument patterns and the active companion's masteries.
 
   // Which level (if any) currently has its options picker expanded — an
   // abilityId+level pair (toolKey is implicitly whatever's equipped right
@@ -114,7 +114,9 @@
   }
 
   function loadoutDebugState() {
+    const companion = window.StableAnimalProgression?.activeEntryForRole?.('companion'); // Active Stable identity and build for mobile debugging.
     return {
+      companionMasteries: companion ? { id: companion.id, kind: companion.kind, level: companion.level, rank: window.AnimalAttackMastery?.rankFor?.(companion), choices: companion.companionMasteries || {} } : null,
       weaponKey: window.Combat.deps?.currentWeaponKey?.() || 'none',
       loadout: window.Combat.loadout.get?.(displayedMode || 'auto') || null,
       loadoutMode: displayedMode || 'auto',
@@ -447,6 +449,38 @@
     }
   }
 
+  function renderCompanionLoadout(pane) {
+    const title = document.createElement('div'); // Matches the other Loadout category headings.
+    title.className = 'settings-section-title';
+    title.textContent = 'Companion Attack Masteries';
+    pane.appendChild(title);
+    const entry = window.StableAnimalProgression?.activeEntryForRole?.('companion'); // Never edit a mount, shoulder pet or inactive animal by accident.
+    const note = document.createElement('div'); // Explains how to reach a usable mastery rank or recover from an empty slot.
+    note.className = 'loadout-note';
+    note.textContent = entry && !entry.stowed && entry.lifeStage !== 'baby'
+      ? (entry.name || entry.kind) + ' · Level ' + entry.level + ' · One mastery rank per six levels. Read Training Manuals or Companion Elixir Casks to unlock additional choices. Builds save per animal.'
+      : 'Equip an adult combat companion in the Stable to assign its attack masteries.';
+    pane.appendChild(note);
+    if (entry && !entry.stowed && entry.lifeStage !== 'baby') {
+      if (!window.StableAnimalTrainingRefinements?.appendAttackMasteries?.(pane, entry)) {
+        const unavailable = document.createElement('div'); // Visible loading/error state rather than an empty tab.
+        unavailable.textContent = 'Companion mastery editor unavailable. Reopen Loadout after the game finishes loading.';
+        pane.appendChild(unavailable);
+      }
+    }
+    if (document.getElementById('settingDevMode')?.checked) {
+      const debug = document.createElement('button'); // Existing mobile clipboard report includes companion identity and saved choices.
+      debug.type = 'button';
+      debug.className = 'ii-btn';
+      debug.id = 'companionMasteryDebug';
+      debug.textContent = '[Dev] Copy Companion Mastery Debug';
+      debug.addEventListener('click', async () => {
+        debug.textContent = await copyLoadoutDebug() ? '[Dev] Companion Debug Copied' : '[Dev] Copy Failed';
+      });
+      pane.appendChild(debug);
+    }
+  }
+
   function render(preferredFocusId = null) {
     const pane = document.getElementById('combatLoadoutPane');
     if (!pane) return;
@@ -456,11 +490,12 @@
     pane.innerHTML = '';
     const loadoutRoot = document.getElementById('mpLoadout'); // CSS expands the list and hides the weapon 3D preview on the Instrument sub-tab.
     loadoutRoot?.classList.toggle('instrument-subtab',activeSubtab === 'instrument');
+    loadoutRoot?.classList.toggle('companion-subtab',activeSubtab === 'companion');
     const subtabs = document.createElement('div');
     subtabs.className = 'ranged-loadout-dev-row';
     subtabs.setAttribute('role','group');
     subtabs.setAttribute('aria-label','Loadout category');
-    for (const [id,label] of [['weapon','Weapon'],['instrument','Instrument']]) {
+    for (const [id,label] of [['weapon','Weapon'],['instrument','Instrument'],['companion','Companion']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'ii-btn';
@@ -471,6 +506,11 @@
       subtabs.appendChild(button);
     }
     pane.appendChild(subtabs);
+    if (activeSubtab === 'companion') {
+      renderCompanionLoadout(pane);
+      restoreLoadoutControlFocus(pane,restoreFocusId);
+      return;
+    }
     if (activeSubtab === 'instrument') {
       renderInstrumentLoadout(pane);
       restoreLoadoutControlFocus(pane,restoreFocusId);

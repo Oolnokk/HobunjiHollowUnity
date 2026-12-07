@@ -29,7 +29,7 @@
     "js/combat/combat-blink-dodge.js?v=20261205h354cba7",
     "js/combat/combat-charged-breaker.js?v=20261130livingGustAudit1",
     "js/combat/combat-flurry.js?v=20261130livingGustAudit1",
-    "js/combat/combat-loadout-ui.js?v=20261206vaultAudit4",
+    "js/combat/combat-loadout-ui.js?v=20261207companionMastery1",
     "js/combat/combat-enchantments.js?v=20261130livingGustAudit3",
     "js/combat/fey-illusions.js?v=20261127h64ecb2f",
     "js/combat/fey-hyped-attacks.js?v=20261127formulaProgress1",
