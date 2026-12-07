@@ -3628,3 +3628,24 @@ one walk 1.6 → 1.15 ms, and all 3,225 nodes under static roots matched a
 native full walk exactly. A/B: Settings → Render optimizations → "Skip matrix
 work for hidden static scenery", or `HiddenStaticMatrixSkip.setEnabled(false)`.
 
+
+### 7 Dec 2026: enchantment motes drawn as one batch per emitter
+
+A main-pass draw census on the player's device (Cloud Forest, WebGPU) put the
+largest group of unnamed transparent draws on the held weapon: 96 draws a frame
+from `weapon_enchantment_dead-light-orb` Sprites. Each mote was a separate draw
+with its own material, and the held-gear replay drew them again. Nests and
+wildlife were not the cause: 20 creatures, 1 nest tree and 6 dens in the zone.
+`js/combat/weapon-enchantment-vfx.js` now writes every live mote of an emitter
+as a camera-facing quad in one indexed `MeshBasicMaterial` mesh per texture
+(child of the emitter group, same layers and render order). The vertex colour
+holds the dye and the opacity. The pooled Sprites stay as invisible logical
+particles, so the integrator, the replay scissor padding and the tests read the
+same fields.
+
+Headless pixel A/B on WebGL and on WebGPURenderer's WebGL2 backend:
+sprite and batch renders differ by at most 2/255. Draws go from N per emitter
+to 1 per emitter per texture.
+
+A/B toggle: `WeaponEnchantmentVFX.setBatchedMotes(false)`.
+Test: `scripts/test-weapon-enchantment-mote-batch.js`.
