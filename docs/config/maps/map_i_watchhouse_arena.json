@@ -5,6 +5,21 @@
   "cols": 22,
   "rows": 22,
   "wallStyle": "mine",
+  "authoredCavern": {
+    "seed": "watchhouse-basement-v1",
+    "surfaceMaterial": "farm-cliff",
+    "primaryEntranceConnectorId": "training_stairs_up",
+    "entranceSide": "south",
+    "generation": {
+      "tileSize": 1,
+      "gridN": 64,
+      "probeRadius": 0.82,
+      "brushRadius": 0.42,
+      "organicJitter": 0,
+      "enforceWalkableClearance": true,
+      "sizeY": 3
+    }
+  },
   "floor": [
     [
       3,
