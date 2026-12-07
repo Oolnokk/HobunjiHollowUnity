@@ -11,6 +11,8 @@
   let shippingSelected = { side: null, key: null };
   let shippingAmount = 0;
   const shippingActiveCat = Object.create(null);
+  let lastStoreSale = null; // On-demand Shipping Debug timing for the latest merchant transaction.
+  const storeNow = () => window.performance?.now?.() ?? Date.now();
 
   function config() {
     if (!window.ShippingBoxConfig) throw new Error('ShippingBoxConfig must load before ShippingPanel.init');
@@ -285,27 +287,32 @@
     return window.TownMine?.applySaleBonus?.(amount) ?? amount;
   }
 
-  function getSellableInventory() {
+  function getSellableInventory(onlyKey) {
     if (!deps) return [];
     const fallbackIcon = panelCfg().iconFallback;
-    return Object.keys(deps.ITEM_DEFS).flatMap(key => {
+    const keys = onlyKey == null ? Object.keys(deps.ITEM_DEFS) : [onlyKey]; // Preserve catalog order on open; a sale requotes only its own row.
+    return keys.flatMap(key => {
       const count = Math.max(0, Number(deps.inventory[key]) || 0);
-      const price = Number(getShipPrice(key));
       const def = deps.ITEM_DEFS[key];
-      if (count < 1 || !Number.isFinite(price) || price < 0 || !def) return [];
+      if (count < 1 || !def) return []; // Never run rarity/source pricing for unowned items.
+      const price = Number(getShipPrice(key));
+      if (!Number.isFinite(price) || price < 0) return [];
       const hideQuote = window.AnimalHides?.isHide?.(key) ? window.AnimalHides.quote(key, count, 'pack', price, count) : null; // Shows a real mixed-hide sale total rather than count × one arbitrary price.
       const lowestHide = hideQuote?.ok ? window.AnimalHides.quote(key, 1, 'pack', price, count) : null;
       return [{ key, count, price: saleValue(lowestHide?.ok ? lowestHide.total : price), totalPrice: hideQuote?.ok ? saleValue(hideQuote.total) : undefined, icon: deps.itemIconForKey?.(key) || def.icon || fallbackIcon, label: def.label || key, desc: def.desc || '', cat: def.cat || '' }];
     });
   }
 
-  function sellInventoryAtStore(key, quantity = 1) {
-    if (!deps || getShipPrice(key) === undefined) return { moved: 0, earned: 0 };
+  function sellInventoryAtStore(key, quantity = 1, { refreshPack = true } = {}) {
+    if (!deps) return { moved: 0, earned: 0 };
+    const started = storeNow(); // Used for transaction-phase diagnostics without changing persistence semantics.
     const available = Math.max(0, Number(deps.inventory[key]) || 0);
     const requested = quantity === storeCfg().stackQuantityToken ? available : Math.max(1, Math.floor(Number(quantity) || 1));
     const moved = Math.min(available, requested);
     if (moved < 1) return { moved: 0, earned: 0 };
-    const price = Math.max(0, Number(getShipPrice(key)) || 0);
+    const quotedPrice = getShipPrice(key); // Compute scarcity pricing once, only for the item actually being sold.
+    if (quotedPrice === undefined) return { moved: 0, earned: 0 };
+    const price = Math.max(0, Number(quotedPrice) || 0);
     // Sells the player's worst-quality stock first so a stray sale can't
     // quietly liquidate a prize-quality unit, and prices each consumed
     // quality tier separately so star quality is actually worth something.
@@ -320,9 +327,14 @@
       deps.clampInventoryStack(key);
     }
     deps.inventory.gold = (deps.inventory.gold || 0) + earned;
-    deps.buildInventoryGrid();
+    const mutatedAt = storeNow(); // Separates pricing/quality/hide work from rendering and persistence.
+    if (refreshPack) deps.buildInventoryGrid(); // General Store is a different pane; switching to Pack builds its live contents.
     deps.refreshItemScroll();
-    deps.saveMemberWorldData();
+    const refreshedAt = storeNow(); // Measures HUD/optional Pack refresh separately from the save.
+    const saved = deps.saveMemberWorldData(); // Keep the existing immediate canonical save for every successful sale.
+    const savedAt = storeNow(); // Retain timings for mobile diagnostics, not a recurring timer.
+    lastStoreSale = { key, moved, earned, refreshPack, saveFailed: saved === false,
+      mutationMs: mutatedAt - started, refreshMs: refreshedAt - mutatedAt, saveMs: savedAt - refreshedAt };
     return { moved, earned };
   }
 
@@ -333,6 +345,7 @@
     const pane = document.getElementById('mpShipping');
     return {
       configVersion: config().version,
+      lastStoreSale,
       open: standaloneOpen,
       pointerLocked: !!document.pointerLockElement,
       panelParent: pane?.parentElement?.id || null,
