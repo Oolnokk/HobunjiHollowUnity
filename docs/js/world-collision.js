@@ -11,7 +11,7 @@
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
   let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
-  const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0}; // Mobile diagnostics, not a separate update loop.
+  const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0,gridSegments:0,gridCells:0,bodySweeps:0,segmentBuckets:0,segmentCandidates:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
   function validBox(x,z,half){return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(half)&&half>=0;}
   function areaIndex(area){
@@ -106,6 +106,43 @@
     staticHit=timed;
     return {stop(){if(staticHit===timed)staticHit=staticHitCore;return {calls,totalMs,maxMs};}};
   }
+  // DDA visits each occupied half-open cell in ray order. A callback returns
+  // the hit fraction or null; true corner-only side cells are not occupied.
+  function gridSegmentFirst(ax,az,bx,bz,visit){
+    if(![ax,az,bx,bz].every(Number.isFinite)||typeof visit!=='function')return null;
+    let x=Math.floor(ax),z=Math.floor(az); // Current cell.
+    const endX=Math.floor(bx),endZ=Math.floor(bz); // Endpoint ownership.
+    if(![x,z,endX,endZ].every(Number.isSafeInteger))return null;
+    const dx=bx-ax,dz=bz-az,sx=Math.sign(dx),sz=Math.sign(dz); // Direction and stride.
+    let enter=0; // Entry fraction of the current cell.
+    stats.gridSegments++;
+    for(;;){
+      const tx=sx===0?Infinity:((sx>0?x+1:x)-ax)/dx; // Next column boundary.
+      const tz=sz===0?Infinity:((sz>0?z+1:z)-az)/dz; // Next row boundary.
+      const exit=Math.min(1,tx,tz); // Departure fraction.
+      if(exit>enter){
+        stats.gridCells++;
+        const hit=visit(x,z,enter,exit); // Native geometry decides if this cell blocks.
+        if(hit!=null)return hit;
+      }
+      if(exit>=1){
+        if(x!==endX||z!==endZ){stats.gridCells++;return visit(endX,endZ,1,1)??null;}
+        return null;
+      }
+      // Recalculate boundary fractions to avoid accumulated rounding drift.
+      if(tx<=tz)x+=sx;
+      if(tz<=tx)z+=sz;
+      enter=exit;
+    }
+  }
+  // Clip a ray to a vertical height band within an occupied grid interval.
+  function heightBandEntry(y,dy,lo,hi,enter,exit){
+    if(!(lo<=hi))return null;
+    if(dy===0)return y>=lo&&y<=hi?enter:null;
+    const a=(lo-y)/dy,b=(hi-y)/dy; // Fractions at the height boundaries.
+    const first=Math.max(enter,Math.min(a,b)); // First overlap in this cell.
+    return first<=Math.min(exit,Math.max(a,b))?first:null;
+  }
   // Exact segment/AABB intersection over the same static buckets as walking.
   // Owners are optional; passing a group preserves existing interaction sight
   // exclusions for a ray aimed at the collider's own interactable object.
@@ -115,30 +152,57 @@
     return false;
   }
   function segmentHit(area,start,end,radius=0,ignoreOwner=null){
+    return declaredSegmentHit(area,start,end,radius,radius,ignoreOwner,false);
+  }
+  // Exact slab math shared by sight/projectiles and finite flying bodies.
+  // Bodies use open overlap like staticHitCore: touching alone is allowed.
+  function declaredSegmentHit(area,start,end,radius,verticalRadius,ignoreOwner,body){
     const index=areas.get(area);if(!index||!index.buckets.size)return null;
-    if(!start||!end||![start.x,start.y,start.z,end.x,end.y,end.z,radius].every(Number.isFinite)||radius<0)return null;
+    if(!start||!end||![start.x,start.y,start.z,end.x,end.y,end.z,radius,verticalRadius].every(Number.isFinite)||radius<0||verticalRadius<0)return null;
     const stamp=++segmentSerial, dx=end.x-start.x,dy=end.y-start.y,dz=end.z-start.z; // Fixed ray displacement for all candidate boxes.
     const minBX=Math.floor((Math.min(start.x,end.x)-radius)/CELL),maxBX=Math.floor((Math.max(start.x,end.x)+radius)/CELL);
     const minBZ=Math.floor((Math.min(start.z,end.z)-radius)/CELL),maxBZ=Math.floor((Math.max(start.z,end.z)+radius)/CELL);
+    if(body)stats.bodySweeps++;
     let nearest=null,best=Infinity;
-    for(let bz=minBZ;bz<=maxBZ;bz++)for(let bx=minBX;bx<=maxBX;bx++){
+    for(let bz=minBZ;bz<=maxBZ;bz++){
+      let firstBX=minBX,lastBX=maxBX; // Existing ray traversal preserves tie ordering.
+      if(body&&dz!==0){
+        // Clip the swept body to this expanded bucket row before computing its X span.
+        const a=(bz*CELL-radius-start.z)/dz,b=((bz+1)*CELL+radius-start.z)/dz; // Row boundary fractions.
+        const enter=Math.max(0,Math.min(a,b)),exit=Math.min(1,Math.max(a,b)); // Row's reachable interval.
+        if(enter>exit)continue;
+        const x0=start.x+dx*enter,x1=start.x+dx*exit; // Row-local swept extent.
+        firstBX=Math.max(minBX,Math.floor((Math.min(x0,x1)-radius-1e-9)/CELL));
+        lastBX=Math.min(maxBX,Math.floor((Math.max(x0,x1)+radius+1e-9)/CELL));
+      }
+      for(let bx=firstBX;bx<=lastBX;bx++){
+      stats.segmentBuckets++;
       const bucket=index.buckets.get(key(bx,bz));if(!bucket)continue;
       for(const record of bucket){
         if(record.segmentVisit===stamp)continue;record.segmentVisit=stamp;
-        if(record.role!=='solid'||!record.blocksProjectiles||belongsToOwner(record.owner,ignoreOwner))continue;
+        if(record.role!=='solid'||(!body&&!record.blocksProjectiles)||belongsToOwner(record.owner,ignoreOwner))continue;
+        stats.segmentCandidates++;
         const b=record.bounds;
         let enter=0,exit=Math.min(1,best);
         for(let axis=0;axis<3;axis++){
           const from=axis===0?start.x:axis===1?start.y:start.z;
           const delta=axis===0?dx:axis===1?dy:dz;
-          const lo=(axis===0?b.minX:axis===1?b.minY:b.minZ)-radius,hi=(axis===0?b.maxX:axis===1?b.maxY:b.maxZ)+radius;
-          if(Math.abs(delta)<1e-10){if(from<lo||from>hi){enter=2;break;}continue;}
+          const pad=axis===1?verticalRadius:radius; // Independent flight height.
+          const lo=(axis===0?b.minX:axis===1?b.minY:b.minZ)-pad,hi=(axis===0?b.maxX:axis===1?b.maxY:b.maxZ)+pad;
+          if(body?delta===0:Math.abs(delta)<1e-10){
+            if(body?(from<=lo||from>=hi):(from<lo||from>hi)){enter=2;break;}
+            continue;
+          }
           let a=(lo-from)/delta,c=(hi-from)/delta;
           if(a>c){const swap=a;a=c;c=swap;}
           enter=Math.max(enter,a);exit=Math.min(exit,c);
           if(enter>exit)break;
         }
-        if(enter<=exit&&enter<best){best=enter;nearest=record;}
+        if(body?enter<exit:enter<=exit&&enter<best){
+          if(body)return record; // Clearance needs only the first overlapping body.
+          best=enter;nearest=record;
+        }
+      }
       }
     }
     return nearest?{t:best,id:nearest.id,object:nearest.owner,bounds:nearest.bounds}:null;
@@ -212,16 +276,17 @@
     if(area==='map_i_dev_random_ruin'){
       const native=root.DevRandomRuin?.flightClear;
       if(typeof native!=='function'||!native(ax,ay,az,bx,by,bz,radius,verticalRadius))return false;
-      if(!areas.get(area)?.buckets.size)return true;
     }
-    const dx=bx-ax,dy=by-ay,dz=bz-az; // Finite sweep between actual body centers.
+    // One exact declared-volume sweep instead of repeated static point queries.
+    if(declaredSegmentHit(area,{x:ax,y:ay,z:az},{x:bx,y:by,z:bz},radius,verticalRadius,null,true))return false;
+    if(area==='map_i_dev_random_ruin')return true; // Native shaft sweep already ran.
+    // Keep opaque native collision providers authoritative until they expose
+    // continuous geometry; no guessed terrain, furniture or dynamic surfaces.
+    const dx=bx-ax,dy=by-ay,dz=bz-az; // Finite sweep between body centers.
     const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy,dz)/Math.min(.2,radius,verticalRadius)));
     for(let i=1;i<=steps;i++){
       const t=i/steps,x=ax+dx*t,y=ay+dy*t,z=az+dz*t;
-      if(area==='map_i_dev_random_ruin'){
-        if(staticHit(area,x,z,radius,y,'body',verticalRadius))return false;
-      }else if(staticHit(area,x,z,radius,y,'body',verticalRadius)
-        ||root.AreaFootprintBlockers?.blocksBox?.(area,x,z,radius,y)
+      if(root.AreaFootprintBlockers?.blocksBox?.(area,x,z,radius,y)
         ||root.FurnitureTableSystem?.blocksBox?.(area,x,z,radius,y)||doorBlocks(area,x,z,radius,y)
         ||dynamicBlockerAt(area,x,z,radius,y-verticalRadius,verticalRadius*2))return false;
     }
@@ -243,6 +308,7 @@
     const snapshot=debugSnapshot(area),counts=snapshot.stats; // Copy only when requested.
     const average=counts.staticQueries?(counts.staticCandidates/counts.staticQueries).toFixed(2):'n/a';
     const lines=[`World collision: queries=${counts.queries} staticQueries=${counts.staticQueries} staticCandidates=${counts.staticCandidates} candidates/staticQuery=${average} declared=${snapshot.records.length} providers=${snapshot.nativeProviders.join(',')||'none'}`];
+    lines.push(`Analytical collision: grid rays=${counts.gridSegments} cells=${counts.gridCells} body sweeps=${counts.bodySweeps} segment buckets=${counts.segmentBuckets} unique candidates=${counts.segmentCandidates}`); // Existing mobile report, no separate loop.
     if(staticWindow){
       const timing=staticWindow.staticQueryTiming; // This timing is sampled only during the armed Pixel Probe capture.
       const timingText=timing?.calls?`${timing.totalMs} ms total / ${timing.maxMs} ms worst`:'no timed queries'; // Distinguishes unsampled from a measured zero.
@@ -260,7 +326,7 @@
       for(const record of index.records.values())records.push({id:record.id,area:id,role:record.role,bounds:record.bounds?{...record.bounds}:null,standable:record.standable});
     }
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
-      latestChange:'WorldCollision: shared physical-prop registration and static-query diagnostics.'};
+      latestChange:'WorldCollision: exact camera grid traversal and declared-volume flight sweeps; native collision retained.'};
   }
-  return Object.freeze({registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({gridSegmentFirst,heightBandEntry,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });

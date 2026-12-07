@@ -120,4 +120,22 @@ assert(game.includes('tile._banditTentCollisionId && !window.BanditCamps?.allows
 assert(game.includes('if (tile._banditTentCollisionId) return null;'), 'player tile collision remains solid');
 assert(read('docs/js/combat/ranged-weapons.js').includes('start,end,0,owner)'));
 assert(read('docs/js/adventuring-tools.js').includes('origin, point, 0, coverRoot)'));
+// Declared volume sweeps preserve body/projectile flags and contact rules.
+const thinBox=C.registerCollider({area:'sweep',id:'tiny',role:'solid',blocksProjectiles:false,bounds:{minX:.501,maxX:.502,minY:1,maxY:1.01,minZ:0,maxZ:1}});
+const sweepBefore=C.performanceCounters();
+assert(!C.flightClear('sweep',0,1.005,.5,1,1.005,.5,.001,.001),'thin solid blocks flight even when projectiles pass');
+const sweepAfter=C.performanceCounters();
+assert.equal(sweepAfter.staticQueries,sweepBefore.staticQueries,'no repeated declared static point queries');
+assert.equal(sweepAfter.bodySweeps-sweepBefore.bodySweeps,1,'one declared body sweep');
+assert.equal(C.segmentHit('sweep',{x:0,y:1.005,z:.5},{x:1,y:1.005,z:.5}),null,'projectile flag preserved');
+assert(C.flightClear('sweep',0,1.02,.5,1,1.02,.5,.001,.01),'tangent to expanded top does not penetrate');
+assert(!C.flightClear('sweep',.5015,1.005,.5,.5015,1.005,.5,.001,.001),'stationary overlapping body blocks');
+assert(C.flightClear('sweep',0,1.005,2,1,1.005,2,.001,.001),'clear parallel sweep');
+thinBox();
+const diagonal=C.registerCollider({area:'sweep',id:'diagonal',role:'solid',bounds:{minX:39.9,maxX:40.1,minY:0,maxY:1,minZ:39.9,maxZ:40.1}});
+const diagBefore=C.performanceCounters();
+assert(!C.flightClear('sweep',0,.5,0,80,.5,80,.1,.1),'diagonal body finds collider');
+assert(C.performanceCounters().segmentBuckets-diagBefore.segmentBuckets<100,'body avoids rectangular bucket scan');
+assert(!C.flightClear('sweep',80,.5,80,0,.5,0,.1,.1),'reverse diagonal also finds collider');
+diagonal();
 console.log('world-collision ok');
