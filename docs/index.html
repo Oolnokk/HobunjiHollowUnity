@@ -297,13 +297,13 @@
   <script src="js/auto-target-cycle.js?v=20261130lockOnSet1"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261114posobj1754"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
   <script src="js/furniture-puzzle-runtime.js?v=20261129jailAudit2"></script>
-  <script src="js/interior-door-tiles.js?v=20261207preciseBars"></script>
+  <script src="js/interior-door-tiles.js?v=20261207jailOwnerAudit2"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
        anchors, processing VFX/warps, livestock stomp points) on top of it -->
   <script src="js/table-chair-placement.js?v=20261102chairreview3"></script>
   <script src="js/player-furniture-collision.js?v=20261206preciseAudit3"></script>
-  <script src="js/furniture-table-system.js?v=20261206hd25538f"></script>
+  <script src="js/furniture-table-system.js?v=20261207playerOnlyBars2"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261103materialv3"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
   <script src="js/authored-furniture-runtime.js?v=20261207instancedEmitters"></script>
@@ -567,7 +567,7 @@
   <script src="js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
   <script src="js/map-layout-system.js?v=20261129jailAudit2"></script>
   <!-- Gives interior furniture an authored tile footprint/quarter-turn transform and derives occupied-tile collision before the scene consumes the effective layout. -->
-  <script src="js/interior-furniture-grid.js?v=20261129bedrollPlacement2"></script>
+  <script src="js/interior-furniture-grid.js?v=20261207jailOwnerAudit2"></script>
   <!-- Keeps authored seat anchors/surfaces on the same post-placement transform as interior-editor furniture visuals. -->
   <script src="js/seat-surface-placement-transform.js?v=20260915seat1"></script>
   <!-- Relationships menu tab render (window.RelationshipsPanel) —
@@ -3072,7 +3072,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261205townValue1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261207arenaFireBars1"></script>
+  <script src="game.js?v=20261207fireBarsAudit2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

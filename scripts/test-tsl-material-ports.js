@@ -204,3 +204,53 @@ const src = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5 });
 assert.equal(outline.sourceMaterial({ renderer: { _currentSourceMaterial: src }, material: targetMat }), src);
 
 console.log('tsl material ports: ok');
+
+/* Actual shipped r187 emitter rather than a stand-in for Sprite/TSL. */
+{
+  load(context, 'docs/js/authored-furniture-runtime.js');
+  const authored=context.AuthoredFurniture;
+  const campfire=JSON.parse(fs.readFileSync(path.join(root,'docs/config/furniture-authored/campfire.json'),'utf8'));
+  const source=campfire.particleEmitters.find(record=>record.type==='fire'); // Canonical shared fire asset.
+  assert(source);
+  const fixture={...source,attachedPartId:null,position:{x:0,y:0,z:0},emissionOrigins:[{x:-.5,y:0,z:0},{x:.5,y:0,z:0}],rate:4,lifetime:2,radius:0,spread:.001,colorA:'#ff0000',colorB:'#0000ff'};
+  const group=new THREE.Group(), scene=new THREE.Scene(); scene.add(group);
+  const visual=authored.createEmitterVisual(group,fixture,8);
+  const sprite=visual.points, material=sprite.material, geometry=sprite.geometry;
+  assert(sprite.isSprite&&material.isPointsNodeMaterial);
+  assert.equal(group.children.length,1);
+  assert.equal(sprite.count,0);
+  const pos=geometry.getAttribute('emitterPosition'), color=geometry.getAttribute('emitterColor');
+  assert(pos.isInstancedBufferAttribute&&color.isInstancedBufferAttribute);
+  assert.equal(material.positionNode.value,pos);
+  assert.equal(material.colorNode.value,color);
+  assert.equal(material.positionNode.instanced,true);
+  assert.equal(material.colorNode.instanced,true);
+  visual.update(.5,true,{size:.2});
+  assert.equal(sprite.count,2); assert.equal(material.size,.2);
+  assert(pos.version>0&&color.version>0,'real buffer versions advance for GPU upload');
+  assert(Math.abs(pos.getX(0)+.5)<.01&&Math.abs(pos.getX(1)-.5)<.01);
+  assert(Math.abs(color.getX(0)-.75)<.001&&Math.abs(color.getZ(0)-.25)<.001,'authored color gradient');
+  // Build actual WGSL. Only bind-group caching is replaced because Node has no GPUDevice.
+  const canvas={width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}};
+  const renderer=new THREE.WebGPURenderer({canvas});
+  renderer._bindings={getSharedBindGroup:group=>group};
+  for(const camera of [new THREE.PerspectiveCamera(50,1,.1,100),new THREE.OrthographicCamera(-2,2,2,-2,.1,100)]){
+    const builder=new THREE.WGSLNodeBuilder(sprite,renderer);
+    builder.camera=camera; builder.scene=scene; builder.build();
+    assert.match(builder.vertexShader,/@vertex/);
+    assert.match(builder.vertexShader,/@location\(\s*1\s*\).*vec3<f32>/,'particle position input');
+    assert.match(builder.vertexShader,/@location\(\s*2\s*\).*vec3<f32>/,'particle color input');
+    assert.match(builder.fragmentShader,/@fragment/);
+    assert.match(builder.fragmentShader,/DiffuseColor/);
+  }
+  visual.update(2.1,false);
+  assert.equal(sprite.count,0); assert.equal(sprite.visible,false);
+  let geometryDisposals=0,materialDisposals=0;
+  geometry.addEventListener('dispose',()=>geometryDisposals++);
+  material.addEventListener('dispose',()=>materialDisposals++);
+  visual.dispose();
+  assert.equal(group.children.length,0);
+  assert.equal(geometryDisposals,1); assert.equal(materialDisposals,1);
+  assert.notEqual(geometry,new THREE.Sprite().geometry,'shared sprite quad not disposed');
+  console.log('Canonical fire: real Three r187 node material, instanced attributes, WGSL camera variants and disposal passed.');
+}

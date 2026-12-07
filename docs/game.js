@@ -15760,7 +15760,7 @@
           const furnitureTileOwners = new Map(); // Built once with the interior grid, never in movement.
           // Valid jail panels have their own precise placement. The coarse tile stays solid
           // until every owner (including a panel overlapping furniture) is ready.
-          const jailColliderKeys = new Set((mapData.jailBarTiles || []).map(tile => `${tile[0]},${tile[1]}`));
+          const jailColliderKeys = new Set((mapData.jailBarTiles?.length ? window.InteriorDoorTiles.jailRecordsOf(mapData,'jailBarTiles',floorSet) : []).map(record => `${record.col},${record.row}`));
           if (Array.isArray(mapData._interiorManualColliderKeys)) for (const f of mapData.furniture || []) {
             if (!window.InteriorFurnitureGrid?.providesCollision(f) || window.InteriorFurnitureGrid.isDynamicMechanism(f)) continue;
             for (const [c,r] of window.InteriorFurnitureGrid.occupiedTiles(f,mapData.furniture)) {
@@ -15777,7 +15777,7 @@
                 && floorSet.has(`${c},${r}`) && !manualColliderKeys.has(`${c},${r}`);
               if(bGrid[r][c].npcFurnitureCollider) {
                 const key = `${c},${r}`, ids = furnitureTileOwners.get(key) || [];
-                if (jailColliderKeys.has(key)) ids.push(`interior_jail_bars_${c}_${r}`);
+                if (jailColliderKeys.has(key)) ids.push(window.InteriorDoorTiles.jailBarPlacementId(c,r));
                 bGrid[r][c].playerFurnitureTileOwners=ids.length ? ids : null;
               }
             }

@@ -259,6 +259,7 @@ assert.equal(gradients[0].radius, 2.4, 'outdoor lantern radius is preserved');
 assert.equal(gradients[0].stops.length, 4, 'outdoor lantern profile remains unchanged');
 console.log('Communion structure, pew bindings and interior linear lighting tests passed');
 
+vm.runInNewContext(read('docs/js/interior-door-tiles.js'), { window });
 vm.runInNewContext(read('docs/js/interior-furniture-grid.js'), { window });
 const gameSource = read('docs/game.js'); // Execute the actual scene grid-construction block against a collision fixture.
 const gridBuild = gameSource.slice(gameSource.indexOf('          const bGrid = Array.from({ length: rows }'), gameSource.indexOf('          // Build transitions from exits array', gameSource.indexOf('          const bGrid = Array.from({ length: rows }'))); // Keeps furniture tagging wired to gameplay, not just a synthetic tile property.
@@ -266,11 +267,13 @@ const fixture = window.InteriorFurnitureGrid.adaptEffectiveMap({ // Solid chair 
   schema: 'hobunji_building_interior.v1', cols: 8, rows: 8,
   floor: Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]),
   colliders: [[5, 4]],
-  jailBarTiles: [[6, 4, 'north']],
+  jailBarTiles: [[6, 4, 'north'], [3, 4, 'invalid'], [2, 4, 'east'], [1, 4, 'south']],
+  jailDoorTiles: [[2, 4, 'east']], doorTiles: [[1, 4]],
   furniture: [
     { id: 'seat', itemKey: 'stoolFurniture', col: 4, row: 4 },
     { id: 'wall-seat', itemKey: 'stoolFurniture', col: 5, row: 4 },
     { id: 'bar-seat', itemKey: 'stoolFurniture', col: 6, row: 4 },
+    { id: 'invalid-bar-seat', itemKey: 'stoolFurniture', col: 3, row: 4 },
   ],
 });
 const gridContext = { window, mapData: fixture, cols: 8, rows: 8, TileType: { ROCK: 1, GRASS: 0 }, CropType: { NONE: 0 } }; // Same inputs used by loadBuildingScene.
@@ -282,6 +285,9 @@ assert.equal(JSON.stringify(grid[4][4].playerFurnitureTileOwners), '["seat"]', '
 assert.equal(grid[4][5].playerFurnitureTileOwners, undefined, 'manual wall never receives a player bypass');
 assert.equal(grid[4][6].type, 1, 'jail bar remains solid');
 assert.equal(JSON.stringify(grid[4][6].playerFurnitureTileOwners), '["bar-seat","interior_jail_bars_6_4"]', 'both the jail panel and overlapping furniture must own live precision geometry');
+assert.equal(JSON.stringify(grid[4][3].playerFurnitureTileOwners), '["invalid-bar-seat"]', 'invalid panel cannot create a phantom exact owner');
+assert.equal(grid[4][2].type, 0, 'valid gate wins over a conflicting static marker');
+assert.equal(grid[4][1].type, 0, 'ordinary door wins over a conflicting static marker');
 vm.runInNewContext(read('docs/js/npc-pathfinding.js'), { window, console });
 window.NpcPathfinding.init({
   isBuildingArea: () => true,

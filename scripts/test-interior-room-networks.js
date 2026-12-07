@@ -206,6 +206,9 @@ assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple
   assert.equal(Doors.jailRecordsOf(conflicting,'jailBarTiles').length,1,'a redundant static collider is safe, but a travel exit or ordinary door must stay clear');
   assert.ok(gates.every(record => record.tiles.length===1 && record.direction==='south'));
   vm.runInNewContext(fs.readFileSync(path.join(root,'docs/js/interior-furniture-grid.js'),'utf8'),sandbox);
+  const collisionFixture = {...conflicting,schema:'hobunji_building_interior.v1'}; // Manual wall invalidates the competing gate, not the static panel.
+  const effective = sandbox.window.InteriorFurnitureGrid.adaptEffectiveMap(collisionFixture);
+  assert.equal(Doors.jailRecordsOf(effective,'jailBarTiles').length,1,'validated panel survives effective-map adaptation');
   const merged = sandbox.window.InteriorFurnitureGrid.mergedColliders(a.m);
   const blocked = new Set(merged.colliders.map(tile=>tile.join(',')));
   for(const bar of bars)assert.ok(blocked.has(`${bar.col},${bar.row}`));
@@ -245,7 +248,7 @@ assert.equal(analyse('map_i_carpenters_F2').rooms, 1, 'family hall is one simple
   const gateDoors=gateWindow.InteriorDoorTiles, objects=new Map(), interaction=new Map(), loads=[], cleared=[];
   let adds=0, registrations=0;
   const placedBars=new Map(); // Tracks the shared precise-collision placement lifecycle.
-  gateWindow.FurnitureTableSystem={registerPlacement:(area,record,group,def)=>placedBars.set(area+'/'+record.id,{record,group,def}),unregisterPlacement:(area,id)=>placedBars.delete(area+'/'+id)};
+  gateWindow.FurnitureTableSystem={registerPlayerPlacement:(area,record,group,def)=>placedBars.set(area+'/'+record.id,{record,group,def}),unregisterPlayerPlacement:(area,id)=>placedBars.delete(area+'/'+id)};
   gateWindow.AuthoredFurniture={peek:key=>{loads.push(key);return key==='jailDoor'?gate:key==='jailBars'?bar:null;},buildGroup:data=>({userData:{blocksMovement:true},position:{set(){}},rotation:{},data})};
   gateWindow.FurniturePuzzleRuntime={registerMap:(id,records,byId)=>{registrations++;for(const record of records)objects.set(record.id,byId.get(record.id));},setMechanism:(id,key,open)=>{objects.get(key).userData.blocksMovement=!open;},clearMap:id=>cleared.push(id)};
   const scene={add(){adds++;}};
