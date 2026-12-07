@@ -128,11 +128,16 @@ function testCarryableAutomaticAvatarPreview() {
   const fallback=author.indexOf("installPreviewPortrait({front:placeholderAvatarCanvas('runtimePortrait'),back:null,profile:null},true)");
   const asyncLoad=author.indexOf("const portrait=await renderSeatPortrait(species,gender)");
   assert(fallback>=0&&asyncLoad>fallback,'avatar placeholder is constructed synchronously before waiting on actual portrait assets');
-  assert.match(author,/previewActor\.add\(model\);previewPortraitModel=model/,'the automatic fallback is attached as a visible model');
-  assert.match(author,/previewActor\.remove\(previewPortraitModel\)/,'the real portrait replaces rather than duplicates the placeholder');
+  assert.match(author,/previewRig\.add\(model\);previewPortraitModel=model/,'the automatic fallback is attached as a visible model');
+  assert.match(author,/previewRig\.remove\(previewPortraitModel\)/,'the real portrait replaces rather than duplicates the placeholder');
   assert.match(author,/if\(previewActor\)\{[\s\S]{0,110}reference shown \(portrait assets unavailable\)/,'a failed portrait load keeps the fallback visible');
   assert.match(author,/if\(activeEditorMode==='carry'&&previewActive\(\)\)frameHoldingPreview\(\)/,'opening the tab frames the automatically shown avatar');
   assert.match(author,/source:previewSource/,'mobile diagnostics distinguish placeholder and actual portrait');
+  assert.match(author,/neckRig:true,meshBudget:'npc',headCanvas:portrait\.head/,'use the NPC skinned portrait and head scan');
+  assert.match(author,/HobunjiCharacterRigScale\?\.applyToParent\?\.\(previewRig,previewSpecies,previewGender\)/,'apply the selected species and gender to the floor-relative rig');
+  assert.match(author,/ProceduralLegAnimation\?\.attach\?\.\(THREE,previewRig/,'feet share the gameplay anatomy solver');
+  assert.match(author,/previewLegs\?\.dispose\?\.\(\);previewLegs=null/,'dispose old species feet before replacing the portrait');
+  assert.match(author,/previewLegs\?\.standingPosteriorY/,'mount uses the live procedural posterior, not a stale sprite estimate');
   assert.match(author,/const originalBuildAvatarFromCanvas=buildAvatarFromCanvas/,
     'Carryable preview must remain selected even when the Avatar tab builds its portrait later');
   assert.match(author,/if\(avatarGroup\)avatarGroup\.visible=!!state\.avatar\.visible&&!\(previewActive\(\)&&!!previewActor\)/,
