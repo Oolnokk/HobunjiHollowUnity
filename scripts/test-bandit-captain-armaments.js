@@ -389,5 +389,35 @@ for(const def of Object.values(definitions))if(def.alignment!=='Fey')assert(reac
       assert.equal(gear.tools[record.key],undefined);
     }
   }
+  // Direct Fey corpse acquisition (not the deferred Heftroot transaction) must atomically start the real quest.
+  const direct = entity(); direct.rootledootBig = true; direct.enemyClass = 'rootledoot';
+  cap.equip(direct, {}, 'captain', 0, {}, deps);
+  const directKey = cap.boundKeyFor(direct); // A genuine encoded modular Fey weapon from the live catalog.
+  const directProfile = { worldId: 'captain-audit', questProgress: {} };
+  const directWindow = { BanditCaptainArmaments: cap, HarlyaoRelics: window.HarlyaoRelics,
+    EnchantmentSystem: window.EnchantmentSystem, __hobunjiPlayerProfile: directProfile,
+    TownMagicCheckpoint: checkpoint, DelversGuild: window.DelversGuild };
+  vm.runInNewContext(fs.readFileSync('docs/js/fey-armament-quest.js', 'utf8'), { window: directWindow, document: { addEventListener() {} } });
+  const directQuest = directWindow.FeyArmamentQuest;
+  directQuest.bindInventoryDeps(deps);
+  // Previous test registered an owned Fey weapon; isolate the new character's gear from that test.
+  const priorTools = { ...gear.tools }, priorEnchantments = { ...gear.weaponEnchantments };
+  gear.tools = {}; gear.weaponEnchantments = {};
+  window.FeyArmamentQuest = directQuest;
+  allowSave = false;
+  assert.equal(cap.grantCorpseWeapon(direct), null);
+  assert.equal(bag[directKey], undefined);
+  assert.equal(directProfile.questProgress[directQuest.QUEST_ID], undefined, 'failed direct Fey acquisition rolls back quest discovery');
+  allowSave = true;
+  assert.match(cap.grantCorpseWeapon(direct), /Bound Fey-touched/);
+  assert.equal(directProfile.questProgress[directQuest.QUEST_ID].stage, 0);
+  assert.equal(checkpoint.confiscate().ok, true);
+  assert.equal(bag[directKey], undefined);
+  assert.match(directQuest.menuStatus().statusText, /custody/);
+  assert.equal(directQuest.dialogueTreeFor('garanki_gabu').id, 'fey_knot_custody_reclaim');
+  assert.equal(checkpoint.registerAndReturn('inventory:' + directKey).ok, true);
+  assert.equal(directQuest.dialogueTreeFor('garanki_gabu').id, 'fey_knot_garanki_first');
+  assert.equal(cap.registerBoundWeapon(directKey).reason, 'quest', 'reclaim never bypasses magical registration');
+  gear.tools = priorTools; gear.weaponEnchantments = priorEnchantments;
   console.log('Bandit captain modular/enchantment/loot/hand-pose regression checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
