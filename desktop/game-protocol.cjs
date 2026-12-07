@@ -7,6 +7,12 @@ const GAME_SCHEME = 'hobunji';
 const GAME_HOST = 'game';
 const GAME_URL = GAME_SCHEME + '://' + GAME_HOST + '/index.html';
 
+// Explicit one-launch renderer override; keep the same origin for existing saves.
+function gameLaunchUrl(args = []) {
+  const mode = args.find(arg => /^--renderer=(webgpu|webgl|webgpu-webgl)$/.test(arg))?.slice('--renderer='.length); // Valid renderer passed to the shared bootstrap.
+  return mode ? GAME_URL + '?renderer=' + mode : GAME_URL;
+}
+
 // Desktop-installed copies of the original game's exact Three.js r128 scripts.
 const VENDOR_PATHS = Object.freeze({
   '/__desktop_vendor__/three.min.js': 'three.min.js',
@@ -54,4 +60,4 @@ function localizeGameHtml(html) {
   return result;
 }
 
-module.exports = { GAME_SCHEME, GAME_URL, getGameAsset, isGameUrl, localizeGameHtml };
+module.exports = { GAME_SCHEME, GAME_URL, gameLaunchUrl, getGameAsset, isGameUrl, localizeGameHtml };

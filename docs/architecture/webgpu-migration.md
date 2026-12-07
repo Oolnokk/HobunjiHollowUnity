@@ -12,7 +12,7 @@ in three stages. Every stage ships on its own.
 |---|---|---|
 | 1 | Upgrade three.js r128 → current, still on `WebGLRenderer` | **done** (r187) |
 | 2 | Port GLSL (`ShaderMaterial`, `onBeforeCompile`) and raw GL to TSL / renderer-neutral code | **done**: every game material and patch has a TSL version (a full tour draws no skipped material); stencil, colour mask, occlusion queries, pixel readback, the in-game previews and device-loss recovery work on WebGPU. Left: GPU pass timing in two debug tools (below) |
-| 3 | `WebGPURenderer` behind `?renderer=webgpu`, then default | flag exists; making it the default is not started. Check it on real GPUs (desktop and phone) first: headless testing here runs SwiftShader |
+| 3 | Prefer `WebGPURenderer` for gameplay | default when the WebGPU API is exposed; classic WebGL override and WebGL2 fallback retained. Real-GPU performance and visual parity still need desktop and phone validation |
 | 3b | `scene.autoUpdate` mapped onto `matrixWorldAutoUpdate` (renamed in r144). The game turns it off for passes that reuse the main pass's matrices; without the alias every extra pass (held replay, PNG depth, outline mask) re-walked the whole scene graph, about 8 ms a frame on the farm in headless Chromium, and checks of `scene.autoUpdate === true` skipped the reuse paths entirely | Stage 3: rename to `matrixWorldAutoUpdate` in game code |
 
 ## Stage 1 — how three.js is loaded now
@@ -101,11 +101,16 @@ Each keeps an r128 fallback while the tool pages still run r128.
 
 ## Stage 2 — how the WebGPU path runs
 
-- `?renderer=webgpu` (or `localStorage.hobunjiRenderer = 'webgpu'`) makes
-  `index.html` load `vendor/three/three.webgpu.global.min.js`: the same three
-  build plus `WebGPURenderer`, node materials and `THREE.TSL`, with the same
-  compat layer. `?renderer=webgpu-webgl` forces WebGPURenderer's WebGL2 backend.
-  Without the flag nothing changes: `three.global.min.js`, `WebGLRenderer`.
+- The shared game page (browser, mobile and Windows desktop) prefers WebGPU
+  when `navigator.gpu` is exposed. `index.html` loads the WebGPU bundle.
+  If an adapter is unavailable, Three.js can fall back to its WebGL2 backend.
+  If the API is absent, the default uses the classic WebGLRenderer bundle.
+- Explicit `?renderer=webgl`, `?renderer=webgpu` or `?renderer=webgpu-webgl`
+  overrides the default and any valid saved `localStorage.hobunjiRenderer`
+  preference. The Windows desktop executable accepts the equivalent
+  `--renderer=webgl` (or other valid mode) argument for one launch.
+  View → Graphics Status reports the actual backend. Standalone authoring
+  tool pages remain on their existing renderer.
 - `js/renderer-backend.js` (`window.HobunjiRenderer`) creates the game renderer.
   `HobunjiRenderer.nodeMaterials` is the single switch material factories read
   to build their TSL version. WebGPURenderer gets linear output, like compat

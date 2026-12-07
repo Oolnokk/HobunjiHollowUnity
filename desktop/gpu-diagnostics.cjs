@@ -2,17 +2,29 @@
 
 // Explicit, on-demand diagnostics: never mutate Chromium GPU flags or sample a frame.
 const WEBGL_STATUS_SCRIPT = `(() => {
-  const canvas = document.querySelector('#threeContainer canvas'); // The live game WebGL surface; not the 2D HUD, map, or editor canvases.
-  if (!canvas) return { state: 'not-ready', error: 'Main game WebGL canvas has not been created.' };
+  const renderer = window.__hobunjiGameRenderer; // Inspect the live gameplay instance, not a preview renderer.
+  const canvas = renderer?.domElement || document.querySelector('#threeContainer canvas'); // The live game drawing surface.
+  if (!canvas) return { state: 'not-ready', error: 'Main game canvas has not been created.' };
+  const requested = window.__hobunjiRendererChoice || 'webgl'; // Requested startup mode, distinct from actual fallback.
   try {
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); // Reuse an existing Three.js context without allocating a new canvas.
-    if (!gl) return { state: 'unavailable', error: 'The main game canvas has no accessible WebGL context.' };
+    const nodeRenderer = renderer?.isWebGPURenderer === true; // Never acquire WebGL on a WebGPU canvas.
+    if (nodeRenderer && renderer.backend?.isWebGPUBackend && renderer.backend.device) {
+      const info = window.HobunjiRenderer?.describeContext?.(renderer); // Read adapter information without GPU work.
+      const deviceState = window.HobunjiRenderer?.deviceState?.(renderer); // Existing device-loss status.
+      return { state: 'ready', requested, backend: 'webgpu', renderer: info?.gpu || '(adapter info unavailable)',
+        deviceStatus: deviceState?.status || null, width: canvas.width, height: canvas.height,
+        pixelRatio: window.devicePixelRatio || 1 };
+    }
+    if (nodeRenderer && !renderer.backend?.gl) return { state: 'not-ready', requested, error: 'WebGPU renderer is initializing or unavailable.' };
+    const backend = nodeRenderer ? 'webgpu-webgl2' : 'webgl'; // Distinguish Three.js fallback from classic WebGL.
+    const gl = nodeRenderer ? renderer.backend.gl : renderer?.getContext?.() || canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return { state: 'unavailable', requested, backend, error: 'The main game canvas has no accessible WebGL context.' };
     const extension = gl.getExtension('WEBGL_debug_renderer_info'); // Chromium can hide the precise adapter; never infer it from an absent extension.
     const detail = parameter => {
       try { return String(gl.getParameter(parameter) ?? '(unknown)'); } catch { return '(unavailable)'; }
     }; // Typed WebGL parameters may be unavailable on a reset context.
     return {
-      state: 'ready',
+      state: 'ready', requested, backend,
       vendor: detail(gl.VENDOR),
       renderer: detail(gl.RENDERER),
       unmaskedVendor: extension ? detail(extension.UNMASKED_VENDOR_WEBGL) : null,
@@ -43,6 +55,7 @@ function describeGraphicsStatus({ accelerationEnabled = null, highPerformanceReq
       accelerationEnabled === false ? 'disabled' : 'not reported'),
     'Discrete GPU preference: ' + (highPerformanceRequested === true ? 'requested at startup (not proof of selection)' :
       highPerformanceRequested === false ? 'not requested' : 'not reported'),
+    'Chromium WebGPU: ' + (features?.webgpu ?? 'not reported'),
     'Chromium WebGL: ' + (features?.webgl ?? 'not reported'),
     'Chromium WebGL2: ' + (features?.webgl2 ?? 'not reported'),
     'GPU compositing: ' + (features?.gpu_compositing ?? 'not reported'),
@@ -53,12 +66,19 @@ function describeGraphicsStatus({ accelerationEnabled = null, highPerformanceReq
   if (typeof gpuInfo?.auxAttributes?.softwareRendering === 'boolean') {
     lines.push('Chromium softwareRendering flag: ' + gpuInfo.auxAttributes.softwareRendering);
   }
-  lines.push('', 'GAME WEBGL CONTEXT');
+  const actualWebGPU = webgl?.backend === 'webgpu'; // The game may have selected a WebGL2 fallback instead.
+  lines.push('', 'GAME GRAPHICS CONTEXT');
+  if (webgl?.requested) lines.push('Requested renderer: ' + webgl.requested);
+  if (webgl?.backend) lines.push('Actual backend: ' + webgl.backend);
   if (webgl?.state === 'ready') {
     lines.push('Renderer: ' + (webgl.unmaskedRenderer || webgl.renderer || '(unknown)'));
-    lines.push('Vendor: ' + (webgl.unmaskedVendor || webgl.vendor || '(unknown)'));
-    lines.push('WebGL version: ' + (webgl.version || '(unknown)'));
-    lines.push('Context lost: ' + (webgl.contextLost ? 'yes' : 'no'));
+    if (actualWebGPU) {
+      lines.push('Device status: ' + (webgl.deviceStatus || 'not reported'));
+    } else {
+      lines.push('Vendor: ' + (webgl.unmaskedVendor || webgl.vendor || '(unknown)'));
+      lines.push('WebGL version: ' + (webgl.version || '(unknown)'));
+      lines.push('Context lost: ' + (webgl.contextLost ? 'yes' : 'no'));
+    }
     lines.push('Drawing buffer: ' + webgl.width + ' × ' + webgl.height + ' pixels (display scale ' + webgl.pixelRatio + ')');
   } else {
     lines.push('Main renderer: ' + (webgl?.error || webgl?.state || 'not available yet'));
@@ -67,9 +87,12 @@ function describeGraphicsStatus({ accelerationEnabled = null, highPerformanceReq
   const softwareRenderer = /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver|warp/i.test(rendererName);
   const chromiumSoftware = gpuInfo?.auxAttributes?.softwareRendering === true;
   const webglStatus = String(features?.webgl || '');
+  const activeStatus = actualWebGPU ? String(features?.webgpu || '') : webglStatus; // Assess the API actually drawing.
   lines.push('', 'ASSESSMENT');
-  if (softwareRenderer || chromiumSoftware || /software/i.test(webglStatus)) {
+  if (softwareRenderer || chromiumSoftware || /software/i.test(activeStatus)) {
     lines.push('Software rendering is indicated. This can severely reduce game performance.');
+  } else if (actualWebGPU && webgl?.state === 'ready') {
+    lines.push('WebGPU is active. Adapter details and device status are reported above; low FPS can still be CPU-bound.');
   } else if (webgl?.state === 'ready' && /enabled|hardware/i.test(webglStatus)) {
     lines.push('WebGL is active and Chromium reports an accelerated path. Low FPS can still be CPU-bound.');
   } else {
@@ -98,13 +121,13 @@ async function showGraphicsStatus({ app, dialog, clipboard, getGameWindow }) {
   try { gpuInfo = await app.getGPUInfo('basic'); }
   catch (error) { errors.push('GPU adapter list: ' + String(error?.message || error)); }
   try { webgl = await win.webContents.executeJavaScript(WEBGL_STATUS_SCRIPT, true); }
-  catch (error) { errors.push('Game WebGL context: ' + String(error?.message || error)); }
+  catch (error) { errors.push('Game graphics context: ' + String(error?.message || error)); }
   if (win.isDestroyed?.()) return null;
   const report = describeGraphicsStatus({ accelerationEnabled, highPerformanceRequested, features, gpuInfo, webgl, errors }); // Shared formatter also used by non-Electron regression tests.
   const choice = await dialog.showMessageBox(win, {
     type: 'info',
     title: 'Hobunji Hollow — Graphics Status',
-    message: 'GPU and WebGL diagnostics',
+    message: 'GPU and renderer diagnostics',
     detail: report,
     buttons: ['Copy Details', 'Close'],
     defaultId: 1, cancelId: 1,
