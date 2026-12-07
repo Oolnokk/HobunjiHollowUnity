@@ -129,4 +129,4 @@ assert(evaluate().opportunistJab);
 ResourceSystem.resolveTrackedStrike(targetNew, () => { ResourceSystem.noteStrikeContact(targetNew); });
 assert(!evaluate().opportunistJab);
 ResourceSystem.resolveTrackedStrike(targetNew, () => {});
-assert(!ResourceSystem.hasRecentAttackMiss(targetNew, 1500, performance.now()+1501));
+assert(!ResourceSystem.hasRecentAttackMiss(targetNew, 1500, context.performance.now()+1501));
