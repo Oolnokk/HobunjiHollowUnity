@@ -430,18 +430,6 @@
     return mesh;
   }
 
-  // Authored underground rooms have flat collision tiles but use the same
-  // natural rock material and connected UV patches as generated cave floors.
-  function buildFlatRockFloorMesh(THREE, floorTiles, wallStyle, texturesBasePath, floorStyle = null) {
-    if (!['mine', 'cavern'].includes(wallStyle) || floorStyle) return null; // Explicit authored finishes retain the regular floor path.
-    const base = texturesBasePath || 'assets/'; // Resolve fallback PNG from the caller's game or tool directory.
-    return buildCavernFloorMesh(THREE, floorTiles, {}, {
-      textureUrl: base + 'textures/carved_smooth.png',
-      color: 0x8a8d91, textureRepeat: 0.42, surfaceMaterial: 'farm-cliff',
-      defaultY: 0, visualLift: 0, name: 'interior_flat_rock_floor',
-    });
-  }
-
   // Canvas tent interior walls use the same canvas.png as the exterior.
   // Every canonical boundary panel remains its own real PlaneGeometry so wall
   // picking/debugging sees the same surface the player sees. PlaneGeometry's
@@ -719,6 +707,6 @@
   root.InteriorSceneBuilder = {
     DEFAULT_WB_OPTS, DOORWAY_TOP_Y, furnitureFloorElevation, windowWallOpenings, openingExcludeQuads, buildWallPanels, buildRoomWallPanels, buildWallGroup, buildFloorMaterial, applyWallOpenings,
     buildCavernWalls, buildCanvasWalls, buildFallbackBoxWalls, panelCornersFor,
-    buildCarvedCavernMesh, buildCavernFloorMesh, buildFlatRockFloorMesh,
+    buildCarvedCavernMesh, buildCavernFloorMesh,
   };
 })(window);
