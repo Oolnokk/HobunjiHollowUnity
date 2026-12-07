@@ -68,6 +68,7 @@
       active, ready, objective: licensed
         ? 'Reclaim your Fey-knotworked weapon from Garanki Gabu, then continue your investigation.'
         : 'Speak to Garanki Gabu about joining the Delver’s Guild, then reclaim your Fey-knotworked weapon.',
+      detail: 'Reclaim the original weapon before showing it to the next person.',
       statusText: 'Weapon in Garanki’s custody — reclaim it still bound; no unbinding is required.',
     };
     return {
@@ -112,7 +113,7 @@
   }
   function maybeStart(options = {}) {
     const store = questStore();
-    if (!store || store[QUEST_ID] || !hasWeapon()) return false;
+    if (!store || store[QUEST_ID] || (!hasWeapon() && !(options.includeCustody === true && heldFeyWeaponKeys().length))) return false;
     store[QUEST_ID] = { status: 'active', stage: 0, progress: descriptor(0) };
     if (options.deferSave === true) {
       if (profile()) profile().questProgress = store; // The acquisition path saves the weapon and quest in one member write.
@@ -127,7 +128,7 @@
   }
   function syncFromInventory() {
     if (!inventoryDeps || !profile()) return false;
-    return maybeStart(); // Legacy Fey items start the quest once, after the player and gear have finished restoring.
+    return maybeStart({ includeCustody: true }); // Restored pack, gear or character-scoped escrow can recover an undiscovered Fey weapon.
   }
   function advance(expectedStage) {
     const current = state();
