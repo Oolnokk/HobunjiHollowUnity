@@ -215,7 +215,7 @@
   }
 
   function accelerateMount() {
-    if (mountRideState !== 'mounted' || !mountRideEntity || wheatRemaining <= 0) return false;
+    if (mountRideState !== 'mounted' || !mountRideEntity || wheatRemaining <= 0 || mountRideEntity._cliffClimb || mountRideEntity._cliffRouteTravel) return false;
     playerWheatClock.boostS = mountBoostS; playerWheatClock.wheat = wheatRemaining; playerWheatClock.recoveryS = wheatRecoveryS;
     spendMountWheat(playerWheatClock);
     mountBoostS = playerWheatClock.boostS; wheatRemaining = playerWheatClock.wheat; wheatRecoveryS = playerWheatClock.recoveryS;
@@ -609,6 +609,7 @@
   }
 
   function beginDismissMount() {
+    if (mountRideEntity?._cliffRouteTravel || mountRideEntity?._cliffClimb) return;
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
     mountActionsClaimed = false;
@@ -632,6 +633,7 @@
   // carrier. Release in place instead of lerping a ragdoll through a wall.
   function releaseProneMountedPair(m) {
     if (!m || !['mounted', 'mountingUp'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
+    clearMountedFootholds(m, true);
     clearMountHop(m, true);
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
@@ -656,7 +658,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { clearMountedFootholds(m, m.areaId === deps.getCurrentArea()); clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -855,9 +857,8 @@
     m._mountVaultMotionFrame = false; // No stale combat momentum cap after cancelling a vault.
   }
 
-  function applyMountVaultTilt(m) {
-    const pitch = m._mountVaultPitch || 0; // Signed tangent to actual flight; zero means no render work.
-    const group = m.avatarRef?.group;
+  function applyMountVaultTilt(m, group = m.avatarRef?.group) {
+    const pitch = m._mountVaultPitch || 0; // Signed tangent to flight or cliff surface.
     if (!pitch || !group?.quaternion?.clone || !group.position?.clone) return;
     const compositor = window.ActorRigCompositor;
     let pose = m._mountVaultRender; // Cached quaternion/axis scratch; no per-frame allocation.
@@ -904,6 +905,81 @@
     m._mountVaultPitch = Math.abs(pitch) < 0.003 && target === 0 ? 0 : pitch;
   }
 
+  function startMountedFootholds(target) {
+    const m = mountRideEntity;
+    if (mountRideState !== 'mounted' || !m || m._mountHop || target?.type !== 'cliffRoute') return false;
+    if (!window.CreatureCliffClimb?.startFootholds?.(m, target.route, target.entry)) return false;
+    mountCurrentSpeedPxS = 0; mountCruiseEnabled = false; mountBoostS = 0;
+    window.GroundObstacleAvoidance?.reset('mounted');
+    return true;
+  }
+
+  function clearMountedFootholds(m, settle) {
+    const route = m._cliffRouteTravel, climb = m._cliffClimb;
+    if (!route && !climb) return;
+    if (settle && route) {
+      const node = route.route.nodes[route.entry];
+      m.x = deps.player.x = node.x * deps.TILE;
+      m.y = deps.player.y = node.z * deps.TILE;
+      deps.player.physicalFeetY = node.y;
+    }
+    m._cliffRouteTravel = null; m._cliffClimb = null;
+    resetMountVaultPose(m);
+  }
+
+  function updateMountedFootholds(m, dt) {
+    if (!m._cliffRouteTravel && !m._cliffClimb) return false;
+    const route = m._cliffRouteTravel, oldClimb = m._cliffClimb;
+    const active = window.CreatureCliffClimb?.update?.(m, dt, null);
+    const climb = m._cliffClimb, node = route?.route.nodes[route.node];
+    const surface = climb?.surfaceY ?? (oldClimb?.phase === 'fall' ? oldClimb.surfaceEndY : node?.y ?? oldClimb?.surfaceEndY);
+    deps.player.x = m.x; deps.player.y = m.y;
+    deps.player.vx = deps.player.vy = m.vx = m.vy = 0;
+    if (Number.isFinite(surface)) deps.player.physicalFeetY = surface;
+    const pose = climb?.phase === 'fall' || oldClimb?.phase === 'fall' ? null : climb?.footholdPose || route?.pose;
+    if (active && pose) {
+      mountAngle = mountCruiseHeading = m.facing = pose.heading;
+      m._mountVaultHeading = pose.heading; m._mountVaultPitch = pose.pitch;
+    } else {
+      m._mountVaultPitch = 0;
+      m._mountVaultLandingY = Number.isFinite(surface) ? surface : null;
+    }
+    updateWheatAndBreathing(m, dt, 0);
+    return true;
+  }
+
+  function syncCliffCreaturePose(actor) {
+    const climb = actor._cliffClimb, route = actor._cliffRouteTravel;
+    const pose = climb?.phase === 'fall' ? null : climb?.footholdPose || route?.pose;
+    const surface = climb?.surfaceY ?? route?.route.nodes[route.node]?.y;
+    if (!pose || !Number.isFinite(surface)) return false;
+    const group = actor.avatarRef?.group;
+    if (!group?.position) return false;
+    actor._mountVaultHeading = pose.heading; actor._mountVaultPitch = pose.pitch;
+    const lift = (actor.groundLift ?? actor.halfHeight ?? 0) * (actor.scaleY ?? 1);
+    const offset = -lift * Math.sin(pose.pitch); // Preserve contact: tilt around the feet, not the sprite centre.
+    const x = actor.x / deps.TILE + offset * Math.cos(pose.heading);
+    const y = surface + lift * Math.cos(pose.pitch);
+    const z = actor.y / deps.TILE + offset * Math.sin(pose.heading);
+    if (window.ActorRigCompositor) window.ActorRigCompositor.setSolvedVector(group, 'position', x, y, z);
+    else group.position.set(x, y, z);
+    applyMountVaultTilt(actor);
+    return true;
+  }
+
+  function clearNpcCliffPose(actor) {
+    if (!actor._mountVaultRender?.applied && !actor._mountVaultPitch) return;
+    removeMountVaultTilt(actor);
+    actor._mountVaultPitch = 0;
+  }
+
+  function syncWalkerCliffPose(walker) {
+    const pose = walker._npcCliffClimb?.mountPose;
+    if (!pose || !npcRideDetailed(walker)) return;
+    walker._mountVaultPitch = pose.pitch; walker._mountVaultHeading = pose.heading;
+    applyMountVaultTilt(walker, walker.root); // The walker root is already floor-anchored.
+  }
+
   function updateMountedCreatureMesh(mount, dt, angle) {
     if (mount._mountVaultRender?.applied) removeMountVaultTilt(mount); // Never accumulate tilt or feed it into the native renderer.
     const manual = mount._mountHop?.manual ? mount._mountHop : null;
@@ -920,6 +996,7 @@
       }
     }
     deps.updateCreatureMesh(mount, dt, angle); // Native rig, HUD and normal locomotion remain authoritative.
+    if (syncCliffCreaturePose(mount)) return;
     const position = mount.avatarRef?.group?.position;
     if (position && exactVault) {
       const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
@@ -977,7 +1054,7 @@
     // *after* this pin. Mirror that single visual delta on the rider there;
     // in town the carrier already stands on the absolute deck top instead.
     const laterAnimalLift = m._mountedTownSurfaceActive ? 0
-      : m._mountHop?.manual ? 0 // A manual vault already carries absolute terrain height; the late animal renderer skips it too.
+      : m._mountHop?.manual || m._cliffRouteTravel || m._cliffClimb ? 0 // Absolute cliff/flight support must not be lifted twice.
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
     const pitch = m._mountVaultRender?.applied ? m._mountVaultPitch : 0; // Follow the tilted seat without rotating the rider's independent attack/look pose.
@@ -989,7 +1066,10 @@
       targetZ += seatShift * Math.sin(m._mountVaultHeading || 0);
       targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
     }
-    if (m._mountHop?.manual) {
+    if (m._cliffClimb || m._cliffRouteTravel) {
+      const y = m._cliffClimb?.surfaceY ?? m._cliffRouteTravel?.route.nodes[m._cliffRouteTravel.node]?.y;
+      if (Number.isFinite(y)) deps.player.physicalFeetY = y;
+    } else if (m._mountHop?.manual) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
     } else if (Number.isFinite(m._mountVaultLandingY)) {
       deps.player.physicalFeetY = m._mountVaultLandingY; // Native player mesh may resample another floor before saddle pin.
@@ -1025,7 +1105,8 @@
     m.areaRows = deps.getActiveRows();
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
-    const interruptedVault = !!m._mountHop?.manual; // Reset old absolute air height only when crossing areas mid-vault.
+    const interruptedVault = !!m._mountHop?.manual || !!m._cliffRouteTravel || !!m._cliffClimb;
+    clearMountedFootholds(m, false);
     resetMountVaultPose(m);
     m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
@@ -1251,7 +1332,7 @@
 
   function jumpMount() {
     const m = mountRideEntity;
-    if (mountRideState !== 'mounted' || !m || m._mountHop) return false;
+    if (mountRideState !== 'mounted' || !m || m._mountHop || m._cliffClimb || m._cliffRouteTravel) return false;
     const plan = planManualVault(m);
     if (!plan) return false;
     m._mountHop = plan;
@@ -1456,6 +1537,7 @@
     }
     if (m.areaId !== currentArea) relocateMountForAreaChange(m);
     if (releaseProneMountedPair(m)) return;
+    if (updateMountedFootholds(m, dt)) return;
 
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
     const keyboardVector = deps.getKeyboardVector();
@@ -1805,6 +1887,7 @@
   window.Mounts = {
     init,
     npcMountKind, beginNpcRideFrame, npcRideDetailed, npcMountedTopSpeed, npcGroundStep, acceptNpcGroundStep, npcMountedDamageMultiplier,
+    startMountedFootholds, clearNpcCliffPose, syncCliffCreaturePose, syncWalkerCliffPose,
     get npcRideDebug() { return { ...npcRideDebug }; },
     toggleMount,
     updateMountRide,

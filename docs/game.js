@@ -6804,6 +6804,7 @@
           enemyPursuitSpeedDebug.lastResolvedPxS = chasePace;
         }
         const baseSpeed = chasePace * devGlobalSpeedMul * heavyMoveMul * stickySpeedMul; // One world pace for both ordinary and cliff-route travel.
+        if (!movementOptions?.tentExit && !c._familyBabyFollower && window.CreatureCliffClimb?.navigate?.(c, tx, ty, baseSpeed, dt)) return true; // Crawling babies use ground routes and the same unseen recovery rather than cliff leaps.
         // Detailed mounted movement owns one collision-tested forward vector;
         // ordinary/unrendered actors retain their existing inexpensive mover.
         if (c._npcMountedKind && !movementOptions?.tentExit && window.Mounts?.npcRideDetailed?.(c)
@@ -6830,7 +6831,7 @@
             return moved > 0;
           }
         }
-        if (!movementOptions?.tentExit && !c._familyBabyFollower && window.CreatureCliffClimb?.navigate?.(c, tx, ty, baseSpeed, dt)) return true; // Crawling babies use ground routes and the same unseen recovery rather than cliff leaps.
+
         const dx = tx - c.x, dy = ty - c.y;
         const dist = Math.hypot(dx, dy);
         const windActive = !!window.ResourceSystem?.hasWindblown?.(c) && !window.ResourceSystem?.windMovementHandled?.(c); // Idle targets still receive additive wind.
@@ -7109,6 +7110,7 @@
       function updateCreatureMesh(c, dt, aimAngle) {
         const isPerched = c.stableRole === 'shoulderPet'; // Keeps attachment rendering but bypasses ground-creature combat presentation.
         if (c._wildlifeVisualsReleased) return; // Coarse logical wildlife has no presentation to update.
+        if (c._npcMountedKind) window.Mounts?.clearNpcCliffPose?.(c);
         const g = c.areaGrid || grid;
         const col = window.FormatUtils.clamp(Math.floor(c.x / TILE), window.GridTileAccessors.getActiveMinCol(c.areaId), (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) - 1);
         const row = window.FormatUtils.clamp(Math.floor(c.y / TILE), 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) - 1);
@@ -7325,6 +7327,7 @@
             if (child.material) child.material.color.setHex(desiredTint);
           });
         }
+        if (c._npcMountedKind && (c._cliffClimb || c._cliffRouteTravel) && !c._rigOffscreenAsleep) window.Mounts?.syncCliffCreaturePose?.(c);
       }
 
       // Ground covered per run-cycle frame advance — picked so a typical
@@ -7893,7 +7896,7 @@
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
           const visuallyLodSleeping = updateWildlifeVisualLod(c, distToPlayer / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
           if (!tickCreatureResources(c, entityDt, visuallyLodSleeping)) continue;
-          if (c._npcMountedKind) window.Mounts?.beginNpcRideFrame?.(c, entityDt, _areaScopeDepth === 0 && !visuallyLodSleeping && !c._wildlifeVisualLodHidden && !!c.avatarRef?.group?.visible && !c.prone && !(c.knockbackT > 0)); // Reuse the hostile's already-computed simulation/visual LOD.
+          if (c._npcMountedKind) window.Mounts?.beginNpcRideFrame?.(c, entityDt, _areaScopeDepth === 0 && !visuallyLodSleeping && !c._wildlifeVisualLodHidden && !!c.avatarRef?.group?.visible && (initialDistanceTiles <= 3 || !c._rigOffscreenAsleep || window.OffscreenRigLod?.enabled === false) && !c.prone && !(c.knockbackT > 0)); // Reuse the hostile's already-computed simulation/visual LOD.
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
           // 'fleeing-low-health' below and applyWildlifeSkirmishDamage).
@@ -14957,8 +14960,12 @@
               if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
-              if (w._npcMountedKind) window.Mounts?.beginNpcRideFrame?.(w, walkerDt, w.area === currentArea && !!w.root?.visible && !w._npcLodFar && !window.NpcViewFrustumCull?.wasOffscreen?.(w));
+              if (w._npcMountedKind) {
+                window.Mounts?.clearNpcCliffPose?.(w);
+                window.Mounts?.beginNpcRideFrame?.(w, walkerDt, w.area === currentArea && !!w.root?.visible && !w._npcLodFar && !window.NpcViewFrustumCull?.wasOffscreen?.(w));
+              }
               w.update(walkerDt);
+              if (w._npcMountedKind) window.Mounts?.syncWalkerCliffPose?.(w);
               if (w._npcMountedKind && oldHeadArea === w.area) window.Mounts?.acceptNpcGroundStep?.(w, Math.hypot(w.root.position.x - oldHeadX, w.root.position.z - oldHeadZ) * TILE, walkerDt);
               if (npcWalkers[i] === w) {
                 if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
@@ -28912,8 +28919,8 @@
             // interaction list uses), so it reads as a mark on the rock.
             const rideState = window.Mounts?.rideState ?? 'none';
             const mounted = rideState === 'mounted';
-            const manualCliff = climbTarget.type === 'cliffRoute'; // Show the new controlled-hop route only while dismounted.
-            const wallAllowed = manualCliff ? rideState === 'none' : rideState === 'none' || mounted;
+            const manualCliff = climbTarget.type === 'cliffRoute';
+            const wallAllowed = rideState === 'none' || (mounted && manualCliff);
             const dir = climbTarget.dir || { x: 0, y: 0 };
             const startCol = Math.floor(player.x / TILE), startRow = Math.floor(player.y / TILE);
             const faceX = dir.x ? (startCol + (dir.x > 0 ? 1 : 0)) * TILE - dir.x * TILE * 0.12 : player.x;
@@ -28922,7 +28929,7 @@
             const cameraY = camera?.position?.y;
             const promptY = Math.max(floorY + 0.9, Math.min(floorY + 2.4, Number.isFinite(cameraY) ? cameraY : floorY + 1.5));
             _climbPromptAnchor.position.set(faceX / TILE, promptY, faceY / TILE);
-            const wallLabel = manualCliff ? 'Climb Handholds'
+            const wallLabel = manualCliff ? (mounted ? 'Ride Footholds' : 'Climb Handholds')
               : climbTarget.descending ? (mounted ? 'Leap Down' : 'Jump Down')
               : (mounted ? 'Leap Up' : 'Climb');
             btns.push({

@@ -82,9 +82,11 @@
   }
   function getWallClimbTarget() {
     const player = deps.player;
-    const wallFacingAngle = player.angle; // Scripted wall targeting is exclusively on foot; mounted vaults use camera aim.
+    const mounted = (deps.getMountRideState?.() || window.Mounts?.rideState) === 'mounted';
+    const heading = mounted ? Number(window.Mounts?.heading) : NaN;
+    const wallFacingAngle = Number.isFinite(heading) ? heading : player.angle;
     const dir = deps.facingCardinal(wallFacingAngle);
-    climbSafetyDebug.lastWallFacingSource = 'player';
+    climbSafetyDebug.lastWallFacingSource = Number.isFinite(heading) ? 'mount' : 'player';
     climbSafetyDebug.lastWallFacingAngle = wallFacingAngle;
     climbSafetyDebug.lastWallFacingCardinal = dir?.name || `${dir?.x ?? 0},${dir?.y ?? 0}`;
     const grid = deps.getActiveGrid();
@@ -243,8 +245,15 @@
   const BRANCH_JUMP_FACING_COS = 0.7; // ~45 degrees either side of dead-on outward.
   const BRANCH_JUMP_PERP_DOT_MAX = 0.42;
   function getClimbTarget() {
-    if ((deps.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null; // No scripted climb target or prompt during mount ownership.
+    const ride = deps.getMountRideState?.() || window.Mounts?.rideState || 'none';
     if (!deps._isZoneArea(deps.getCurrentArea())) return null;
+    if (ride === 'mounted') {
+      const carrier = window.Mounts?.rideEntity;
+      if (carrier?._mountHop || carrier?._cliffRouteTravel || carrier?._cliffClimb) return null;
+      const target = getWallClimbTarget();
+      return target?.type === 'cliffRoute' ? target : null;
+    }
+    if (ride !== 'none') return null;
     const player = deps.player;
     if (player.onCliffBalcony) {
       const network = currentCliffNetwork();
@@ -416,6 +425,7 @@
 
   function startClimb(climb) {
     const mountRideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Used to keep scripted climbing mutually exclusive with every mount transition phase.
+    if (mountRideState === 'mounted' && climb?.type === 'cliffRoute') return !!window.Mounts?.startMountedFootholds?.(climb);
     if (mountRideState !== 'none') {
       climbSafetyDebug.lastBlockReason = 'mounted';
       climbSafetyDebug.lastBlockRideState = mountRideState;
@@ -1162,8 +1172,14 @@
   function jumpAction() {
     const player = deps?.player;
     if (!player) return false;
-    const rideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none'; // Mounted input bypasses all cliff scans and scripted crossings.
-    if (rideState === 'mounted') return window.Mounts?.rideEntity?._mountHop ? true : !!window.Mounts?.jumpMount?.();
+    const rideState = deps.getMountRideState?.() || window.Mounts?.rideState || 'none';
+    if (rideState === 'mounted') {
+      const carrier = window.Mounts?.rideEntity;
+      if (carrier?._mountHop || carrier?._cliffClimb || carrier?._cliffRouteTravel) return true;
+      const footholds = getClimbTarget();
+      if (footholds && startClimb(footholds)) return true;
+      return !!window.Mounts?.jumpMount?.();
+    }
     if (rideState !== 'none') return false;
     const session = player._cliffRouteSession;
     if (session && player.climbing) {

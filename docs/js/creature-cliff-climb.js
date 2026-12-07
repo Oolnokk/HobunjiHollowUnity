@@ -155,7 +155,7 @@
     c.y = climb.startY + (climb.endY - climb.startY) * overall;
     climb.surfaceY = climb.surfaceStartY + (climb.surfaceEndY - climb.surfaceStartY) * overall
       + (active ? Math.sin(localT * Math.PI) * HOP_BOUNCE_UNITS : 0);
-    c.facing = Math.atan2(climb.endY - climb.startY, climb.endX - climb.startX);
+    c.facing = climb.footholdPose?.heading ?? Math.atan2(climb.endY - climb.startY, climb.endX - climb.startX);
     if (climb.t >= total) land(c, false);
   }
 
@@ -272,6 +272,32 @@
       tileY: tile => deps.tileSurfaceYInArea(tile, deps.getCurrentArea()),
     });
   }
+  // Mounted and ordinary creatures share the authored foothold graph.
+  function startFootholds(c, route, entry) {
+    if (!deps || !c || c.health <= 0 || c.prone || c.knockbackT > 0 ||
+        c._cliffClimb || c._cliffRouteTravel || c.areaId !== deps.getCurrentArea() ||
+        !deps.isZoneArea(c.areaId) || !route || (entry !== 0 && entry !== route.upperNode)) return false;
+    const node = route.nodes?.[entry], exit = entry === 0 ? route.upperNode : 0;
+    const next = route.nodes?.[entry + Math.sign(exit - entry)];
+    if (!node || !next || !node.links?.includes(next.id) ||
+        Math.hypot(c.x / deps.TILE - node.x, c.y / deps.TILE - node.z) > 1) return false;
+    c._cliffRouteTravel = { route, entry, node: entry, exit };
+    c._cliffEntryPath = null; c._cliffEntryFailure = null;
+    c._cliffClimbCooldownT = 0; c.vx = 0; c.vy = 0;
+    entryDebug.approaches++;
+    return true;
+  }
+
+  // Actual surface tangent: cosmetic hop bounce must not change the pitch.
+  function footholdPose(from, to, route) {
+    const dx = to.x - from.x, dz = to.z - from.z, rise = to.y - from.y;
+    const horizontal = Math.hypot(dx, dz), sign = rise < 0 ? 1 : -1;
+    return {
+      heading: horizontal > 1e-6 ? Math.atan2(dz, dx) : Math.atan2((route?.normal?.z || 0) * sign, (route?.normal?.x || 0) * sign),
+      pitch: Math.atan2(rise, horizontal),
+    };
+  }
+
   function beginRouteHop(c, start, end, travel) {
     const startY = Number(start.y), endY = Number(end.y);
     c._cliffClimb = {
@@ -286,7 +312,8 @@
       originSurfaceY: travel.route.nodes[travel.entry].y,
       descending: endY < startY,
     };
-    c.facing = Math.atan2(c._cliffClimb.endY - c.y, c._cliffClimb.endX - c.x);
+    c._cliffClimb.footholdPose = travel.pose = footholdPose(start, end, travel.route);
+    c.facing = c._cliffClimb.footholdPose.heading;
     travel.node = end.id; // Only the scripted hop owns c.x/y until it finishes.
     c.vx = 0; c.vy = 0;
     entryDebug.hops++;
@@ -297,13 +324,7 @@
     const targetX = node.x * deps.TILE, targetY = node.z * deps.TILE;
     const distance = Math.hypot(c.x - targetX, c.y - targetY);
     if (distance < deps.TILE * 0.36) {
-      c._cliffRouteTravel = { route, entry, node: entry, exit: entry === 0 ? route.upperNode : 0 };
-      c._cliffEntryPath = null;
-      c._cliffEntryFailure = null;
-      c._cliffClimbCooldownT = 0;
-      c.vx = 0; c.vy = 0; // Route handoff has not moved the actor yet.
-      entryDebug.approaches++;
-      return true;
+      return startFootholds(c, route, entry);
     }
     const entryKey = route.id + '|' + entry;
     if (c._cliffEntryKey !== entryKey || !c._cliffEntryPath?.length) {
@@ -438,6 +459,7 @@
     init,
     update,
     navigate,
+    startFootholds, footholdPose,
     knockOff,
     isClimbing: c => !!c?._cliffClimb,
     tryCompanionLedgeDrop, // Exposed for deterministic regression tests and mobile diagnostics.
