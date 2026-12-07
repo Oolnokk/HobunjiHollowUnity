@@ -5,7 +5,7 @@
   // General Store menu surface. Funji's shop keeps clothing + store selling;
   // specialized shops reuse the same buying UI with their own configured goods.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; lastSale = null; }
 
   function shippingCfg() {
     if (!window.ShippingBoxConfig) throw new Error('ShippingBoxConfig must load before GeneralStore Shipping integration');
@@ -15,6 +15,7 @@
   const DEFAULT_POOL_ID = 'generalStoreWares'; // Used only as the backwards-compatible fallback shop.
   let generalStoreActiveCategory = 'goods'; // Existing tab state; reset when moving between different shop pools.
   let lastRenderedPoolId = null; // Used to avoid carrying Clothing/Sell selection into a goods-only specialist shop.
+  let lastSale = null; // Latest merchant click timing, available in the store debug snapshot.
 
   function shopStock() {
     return window.LootRolling?.getShopStock?.() || {};
@@ -261,41 +262,72 @@
     });
   }
 
-  function sellGeneralStoreItem(item, quantity) {
+  function sellPriceText(item, store) {
+    return `${item.count} ${store.inPackText} · ${item.price}${store.eachText} · ${item.totalPrice ?? item.count * item.price}${store.stackValueText}`;
+  }
+
+  function appendSellEmpty(list, store) {
+    const empty = document.createElement('div');
+    empty.className = 'gs-sell-empty';
+    empty.textContent = store.emptyMessage;
+    list.appendChild(empty);
+  }
+
+  function refreshStoreWallet() {
+    const goldEl = document.getElementById('gsGoldDisplay');
+    if (goldEl) goldEl.innerHTML = `${deps.inventory.gold || 0}<span class="wallet-unit">g</span>`;
+  }
+
+  function sellGeneralStoreItem(item, quantity, row, list) {
     const store = shippingCfg().store;
-    const result = window.ShippingPanel?.sellInventoryAtStore?.(item.key, quantity);
-    if (!result?.moved) { deps.showToast(store.nothingToSellMessage, false); return; }
-    deps.showToast(`${store.soldPrefix}${result.moved}× ${item.label}${store.soldForText}${result.earned}${store.goldSuffix}`, true);
-    renderGeneralStorePage();
+    const now = () => window.performance?.now?.() ?? Date.now(); // Used to isolate the transaction and row update on a slow click.
+    const started = now();
+    if (row.parentElement !== list) return; // Detached controls from a prior render cannot initiate another sale.
+    const result = window.ShippingPanel?.sellInventoryAtStore?.(item.key, quantity, { refreshPack: false });
+    const soldAt = now();
+    if (!result?.moved) deps.showToast(store.nothingToSellMessage, false);
+    else deps.showToast(`${store.soldPrefix}${result.moved}× ${item.label}${store.soldForText}${result.earned}${store.goldSuffix}`, true);
+    // No other inventory key changes during this synchronous sale. Leave unrelated rows,
+    // their event listeners and scroll/focus state alone; requote the actual remaining stack.
+    const remaining = window.ShippingPanel?.getSellableInventory?.(item.key)?.[0];
+    if (remaining) row.querySelector('.sh-price').textContent = sellPriceText(remaining, store);
+    else {
+      row.remove();
+      if (!list.childElementCount) appendSellEmpty(list, store);
+    }
+    refreshStoreWallet();
+    const finished = now();
+    if (!result?.moved) return; // Reconcile stale rows but retain the last successful transaction diagnostics.
+    lastSale = { ...window.ShippingPanel?.getLastStoreSale?.(), key: item.key, moved: result.moved, earned: result.earned,
+      transactionMs: soldAt - started, rowRefreshMs: finished - soldAt, totalMs: finished - started };
+    if (lastSale.totalMs >= 50 || lastSale.saveFailed) window.__farmLog?.('[general-store] Sale timing: ' + JSON.stringify(lastSale), 'warn');
   }
 
   function renderGeneralStoreSell(list) {
     const store = shippingCfg().store;
     const sellable = window.ShippingPanel?.getSellableInventory?.() || [];
     if (!sellable.length) {
-      const empty = document.createElement('div');
-      empty.className = 'gs-sell-empty';
-      empty.textContent = store.emptyMessage;
-      list.appendChild(empty);
+      appendSellEmpty(list, store);
       return;
     }
     sellable.forEach(item => {
       const row = document.createElement('div');
       row.className = 'shop-row';
+      row.dataset.itemKey = item.key; // Existing controller focus recovery can identify retained rows by item key.
       row.innerHTML = `
         <div class="sh-icon">${item.icon}</div>
         <div class="sh-info">
           <div class="sh-name">${deps.esc(item.label)}</div>
           <div class="sh-desc">${deps.esc(item.desc || store.defaultDescription)}</div>
-          <div class="sh-price">${item.count} ${store.inPackText} · ${item.price}${store.eachText} · ${item.totalPrice ?? item.count * item.price}${store.stackValueText}</div>
+          <div class="sh-price">${sellPriceText(item, store)}</div>
         </div>
         <div class="gs-sell-actions">
           <button class="shop-buy-btn gs-sell-one" type="button">${store.sellOneLabel}</button>
           <button class="shop-buy-btn gs-sell-stack" type="button">${store.sellStackLabel}</button>
         </div>
       `;
-      row.querySelector('.gs-sell-one')?.addEventListener('click', () => sellGeneralStoreItem(item, store.singleQuantity));
-      row.querySelector('.gs-sell-stack')?.addEventListener('click', () => sellGeneralStoreItem(item, store.stackQuantityToken));
+      row.querySelector('.gs-sell-one')?.addEventListener('click', () => sellGeneralStoreItem(item, store.singleQuantity, row, list));
+      row.querySelector('.gs-sell-stack')?.addEventListener('click', () => sellGeneralStoreItem(item, store.stackQuantityToken, row, list));
       list.appendChild(row);
     });
   }
@@ -376,8 +408,7 @@
     const sectionTitle = document.getElementById('generalStoreSectionTitle');
     if (sectionTitle) sectionTitle.textContent = `${state.shop.label || 'Shop'} — ${getGeneralStoreCategoryLabel(generalStoreActiveCategory, state)}`;
     const list = document.getElementById('generalStoreList');
-    const goldEl = document.getElementById('gsGoldDisplay');
-    if (goldEl) goldEl.innerHTML = `${deps.inventory.gold || 0}<span class="wallet-unit">g</span>`;
+    refreshStoreWallet();
     if (!list) return;
     list.innerHTML = '';
 
@@ -393,7 +424,8 @@
   function debugSnapshot() {
     const state = activeShopState();
     return {
-      mostRecentChange: 'Repeatable shop goods and clothing support bulk purchases; unique gear remains single-copy.',
+      mostRecentChange: 'Merchant sales refresh only the sold row and wallet, skip hidden Pack rendering, and keep immediate persistence.',
+      lastSale,
       poolId: state.poolId,
       label: state.shop.label,
       mapId: currentMapId(),
