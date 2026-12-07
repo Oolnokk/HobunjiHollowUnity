@@ -988,15 +988,19 @@
       }
       if (!useFrozen) continue;
       mesh.geometry = pose.geometry;
+      entry.hadOwnSkinnedFlag = Object.prototype.hasOwnProperty.call(mesh, 'isSkinnedMesh'); // r187 sets this on the instance; r128 inherits it.
       mesh.isSkinnedMesh = false;
       frozenDraws.push(entry);
     }
   }
 
   function endFrozenDraw() {
-    for (const { mesh, source, materials } of frozenDraws) {
+    for (const { mesh, source, materials, hadOwnSkinnedFlag } of frozenDraws) {
       mesh.geometry = source;
-      delete mesh.isSkinnedMesh;
+      // Restore the live skin on both Three.js versions. Deleting r187's own
+      // flag makes every later head/body pose render as an unskinned mesh.
+      if (hadOwnSkinnedFlag) mesh.isSkinnedMesh = true;
+      else delete mesh.isSkinnedMesh;
       for (const material of materials) material.skinning = true;
     }
     frozenDraws.length = 0;
