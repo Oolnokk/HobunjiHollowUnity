@@ -37,7 +37,7 @@ const document = {
   createElement: tag => new Element(tag),
   getElementById(id) { return id === 'garankiEnchanterList' ? list : id === 'gkGoldDisplay' ? goldDisplay : null; },
 };
-const registered = { trees: {}, contexts: {}, nodes: {} };
+const registered = { trees: {}, contexts: {}, nodes: {}, actions: {} };
 const inventory = { gold: 30000 };
 const gear = { tools: { sword: true }, harlyaoRelics: {}, toolMastery: {}, weaponEnchantments: {} };
 const profile = { worldId: 'quest-test', questProgress: {} };
@@ -89,6 +89,7 @@ const window = {
     registerTreeProvider(id, handler) { registered.trees[id] = handler; },
     registerContextProvider(id, handler) { registered.contexts[id] = handler; },
     registerNodeEnterHandler(id, handler) { registered.nodes[id] = handler; },
+    registerActionHandler(id, handler) { registered.actions[id] = handler; },
   },
   OpeningStoryCutscene: { getStory: () => custodyStory, updateStory(_p, patch) { custodyStory = { ...custodyStory, ...patch }; return true; } },
   DelversGuild: { isMember: () => licensed, canEnchant: () => true, dialogueTree: () => null },
@@ -131,7 +132,12 @@ quest.bindQuestDeps(deps);
 window.ArtifactCollection.init(deps);
 window.ArtifactCollection = { unlocked: () => true, render() {} }; // Service tests bypass unrelated museum-donation milestones.
 
-function treeForGaranki() { return registered.trees.garanki_gabu(); }
+function treeForGaranki(options) { return registered.trees.garanki_gabu({ id: 'garanki_gabu' }, options); }
+function showWeapon(npcId, tree, weaponKey = key) {
+  const node = tree.nodes.find(n => n.choices?.some(c => c.actions?.some(a => a.type === 'showFeyArmament' && a.weaponKey === weaponKey)));
+  const choice = node.choices.find(c => c.actions?.some(a => a.type === 'showFeyArmament' && a.weaponKey === weaponKey));
+  return registered.actions.showFeyArmament(choice.actions[0], { npc: { id: npcId }, tree, node, choice });
+}
 function finish(npcId, tree) {
   const last = tree.nodes[tree.nodes.length - 1]; // Exercises the same entered end node that the real dialogue renderer publishes.
   const before = profile.questProgress[quest.QUEST_ID]?.stage; // Node listeners update state, and Garanki's composed handler does not return a value.
@@ -169,6 +175,12 @@ const first = treeForGaranki();
 assert.equal(first.id, 'fey_knot_garanki_first', 'quest gets Garanki dialogue without replacing the Guild provider');
 registered.nodes.garanki_gabu(first.nodes[0], { npc: { id: 'garanki_gabu' }, tree: first });
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 0, 'opening or abandoning a conversation does not advance the quest');
+assert.equal(first.nodes[0].type, 'choice');
+assert.equal(first.nodes[0].choices[0].label, `Show Garanki Gabu the ${deps.ITEM_DEFS[key].label}`);
+assert.equal(first.nodes[0].choices[0].italic, true);
+assert.notEqual(treeForGaranki({ skipOptionalQuest: quest.QUEST_ID })?.id, first.id, 'ordinary chat bypasses the optional quest');
+assert.equal(finish('garanki_gabu', first), false, 'an endpoint alone cannot progress an unselected offer');
+assert.equal(showWeapon('garanki_gabu', first).ok, true);
 failSave = true;
 assert.equal(finish('garanki_gabu', first), false, 'a rejected quest save cannot advance the first conversation');
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 0);
@@ -178,12 +190,20 @@ assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1);
 
 const jubmir = registered.contexts[quest.QUEST_ID].treeFor({ id: 'jubmir' });
 assert.equal(jubmir.id, 'fey_knot_jubmir');
-assert.equal(jubmir.nodes.filter(node => node.type === 'choice').length, 2);
+assert.equal(jubmir.nodes.filter(node => node.type === 'choice').length, 3);
+assert.equal(jubmir.nodes[0].choices[0].label, `Show Jubmir the ${deps.ITEM_DEFS[key].label}`);
+assert(jubmir.nodes[0].choices.some(c => c.actions?.some(a => a.pool === 'jubmirWares')));
+assert.equal(registered.contexts[quest.QUEST_ID].treeFor({ id: 'jubmir' }, { options: { skipOptionalQuest: quest.QUEST_ID } }), null);
+assert.equal(showWeapon('jubmir', jubmir).ok, true);
 delete inventory[key];
 assert.equal(quest.menuStatus().ready, false, 'Quest Log readiness updates when the weapon is lost');
 assert.match(quest.menuStatus().objective, /Obtain another Fey-knotworked weapon/);
 assert.match(quest.menuStatus().statusText, /Weapon missing/);
 assert.equal(finish('jubmir', jubmir), false, 'cannot advance without a weapon');
+gear.weaponEnchantments.sword = { base: ['feyMist'], flourishes: {} }; // A different eligible weapon must not silently replace the selected one.
+assert.equal(finish('jubmir', jubmir), false, 'cannot substitute another owned Fey weapon after selection');
+assert.equal(showWeapon('jubmir', jubmir).ok, false, 'stale weapon choice is rejected before dialogue');
+delete gear.weaponEnchantments.sword;
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1);
 assert.equal(quest.dialogueTreeFor('jubmir'), null);
 inventory[key] = 1;
@@ -233,11 +253,14 @@ assert.equal(inventory[key], 1, 'the exact original Fey weapon is returned, stil
 assert.equal(checkpoint.pending().length, 0, 'neither legally reclaimed weapon triggers another stop');
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1, 'reclaim preserves existing quest stage');
 assert.equal(quest.menuStatus().ready, true, 'Quest Log readiness recovers as soon as another Fey weapon is owned');
+assert.equal(showWeapon('jubmir', jubmir).ok, true);
 assert.equal(finish('jubmir', jubmir), true);
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 2);
 
 const returning = treeForGaranki();
 assert.equal(returning.id, 'fey_knot_garanki_return');
+assert.equal(finish('garanki_gabu', returning), false);
+assert.equal(showWeapon('garanki_gabu', returning).ok, true);
 failSave = true;
 assert.equal(finish('garanki_gabu', returning), false, 'failed final save cannot unlock Fey services');
 assert.equal(quest.completed(), false);
