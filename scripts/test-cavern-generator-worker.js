@@ -66,6 +66,18 @@ assert.equal(posted.id, 7);
 assert.deepEqual(workerSequences, mainSequences, 'worker RNG is bit-for-bit equivalent to canonical wilderness RNG');
 assert.equal(JSON.stringify(posted.floorData), JSON.stringify(synchronous), 'worker returns the same entrance, floor, and mesh data');
 
+// Exercise the authored request using the real worker and locale adapter,
+// substituting only the expensive footprint carve as in the den fixture.
+const authoredMap = require('../docs/config/maps/map_i_watchhouse_arena.json');
+const footprintStub = () => ({ mesh: { positions: [], indices: [] } }); // No rock intrusion in this isolated transport test.
+workerGlobals.CavernSculptor.carveFootprintCavern = footprintStub;
+workerGlobals.onmessage({ data: { id: 8, authoredBuilding: authoredMap } });
+assert(posted && !posted.error, posted?.error);
+assert.equal(posted.id, 8);
+assert.equal(posted.floorData.cavernSeed, authoredMap.authoredCavern.seed);
+assert.equal(JSON.stringify(posted.floorData.floor), JSON.stringify(authoredMap.floor));
+assert.equal(posted.floorData.interiorLightingMode, 'overlay');
+
 let requests = 0; // Counts expensive jobs, not Promise consumers.
 class FakeWorker {
   constructor() { this.onmessage = null; }
