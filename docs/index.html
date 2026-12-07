@@ -70,7 +70,7 @@
   <script src="js/building-door.js?v=20261114fullentry2"></script>
   <script src="js/tile-pathfinding.js?v=20261122h80205e4"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
-  <script src="js/ground-obstacle-avoidance.js?v=20261207clearance1"></script>
+  <script src="js/ground-obstacle-avoidance.js?v=20261207clearance3"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
@@ -164,7 +164,7 @@
        window.ZoneRegrowth.init(...) alongside the other window.*.init(...)
        calls; js/bandit-camps.js also reads its refreshZoneGroundVisuals
        from its own init() call further down game.js. -->
-  <script src="js/zone-regrowth.js?v=20261204dugSeasonalCover1"></script>
+  <script src="js/zone-regrowth.js?v=20261207clearance3"></script>
   <!-- Player health/stamina/footing regen tick and the vitals-bar HUD
        refresh, extracted out of game.js. Must load before game.js, which
        calls window.PlayerVitals.init(...) alongside the other

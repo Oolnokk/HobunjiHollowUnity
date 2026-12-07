@@ -72,7 +72,7 @@
       area: null, lastX: NaN, lastY: NaN, dirX: 0, dirY: 0, planDirX: 0, planDirY: 0,
       scanAge: Infinity, routeAge: Infinity, blocked: false, clearScans: 0,
       path: null, index: 0, footSide: 0, footStepTiles: 0, footStallS: 0,
-      stallS: 0, bestWaypointDist: Infinity, forceScan: false, targetX: NaN, targetY: NaN, retryAt: -Infinity,
+      stallS: 0, bestWaypointDist: Infinity, forceScan: false, contact: false, failures: 0, targetX: NaN, targetY: NaN, retryAt: -Infinity,
       probes: 0, plans: 0, contactTiles: 0, status: 'idle', // Recent physical travel and stalling close the low-FPS collision gap.
       output: { x: 0, y: 0, engaged: true, turnRad: 0 },
     };
@@ -83,7 +83,7 @@
     const st = states[mode];
     st.path = null;
     st.index = 0;
-    st.stallS=0;st.bestWaypointDist=Infinity;st.forceScan=false;
+    st.stallS=0;st.bestWaypointDist=Infinity;st.forceScan=false;st.contact=false;st.failures=0;
     st.footSide = 0;
     if (mode === 'foot') {
       st.lastX = st.lastY = NaN; // Forget stale walking position after teleport or input release.
@@ -142,13 +142,20 @@
     const lateral=hint?-dy*hint.gx+dx*hint.gy:0,side=lateral<0?-1:1; // Favor increasing clearance.
     const dirs=[[1,0],[-1,0],[0,1],[0,-1]].sort((a,b)=>
       (b[0]*dx+b[1]*dy+.2*side*(-dy*b[0]+dx*b[1]))-(a[0]*dx+a[1]*dy+.2*side*(-dy*a[0]+dx*a[1])));
-    // First try normalize(heading + k * lateral clearance gradient).
-    // A lane is accepted only if both the detour and its forward exit clear.
-    if(!exactGoal&&hint&&Math.abs(lateral)>.15){
-      const vx=dx-dy*side*.85,vy=dy+dx*side*.85,len=Math.hypot(vx,vy);
-      const i=indexOf(Math.floor(x/tile+vx/len*2.4),Math.floor(y/tile+vy/len*2.4));
-      if(i>=0&&i!==start&&clear(i)&&segmentClear(x,y,centerX(i),centerY(i),tile,canOccupy,traverse)
-          &&segmentClear(centerX(i),centerY(i),centerX(i)+dx*profile.lookTiles*tile,centerY(i)+dy*profile.lookTiles*tile,tile,canOccupy,traverse)){
+    // A flat gradient (e.g. a perfectly centered rock) still needs a stable
+    // side. Try a few cheap tangent lanes before the bounded flood. Each
+    // candidate is validated as TWO complete native segments, so a nook
+    // that merely looks open cannot be accepted as an exit.
+    const laneOffsets=[[2,1.4],[1.7,2.4],[1.1,3.1]]; // Near tangent, broad brush, wider turn.
+    for(const [forward,width] of laneOffsets){
+      if(exactGoal&&forward>targetDist*.8)continue;
+      for(const sign of [side,-side]){
+        const i=indexOf(Math.floor(x/tile+dx*forward-dy*sign*width),Math.floor(y/tile+dy*forward+dx*sign*width));
+        if(i<0||i===start||!clear(i))continue;
+        const wx=centerX(i),wy=centerY(i);
+        if(!segmentClear(x,y,wx,wy,tile,canOccupy,traverse))continue;
+        if(exactGoal?!segmentClear(wx,wy,targetX,targetY,tile,canOccupy,traverse):
+          !segmentClear(wx,wy,wx+dx*profile.lookTiles*tile,wy+dy*profile.lookTiles*tile,tile,canOccupy,traverse))continue;
         stats.gradientRoutes++;return [{col:ox+i%SEARCH_WIDTH,row:oy+Math.floor(i/SEARCH_WIDTH)}];
       }
     }
@@ -217,7 +224,7 @@
     st.index=0;st.bestWaypointDist=Infinity;st.stallS=0;
     return st.path?followRoute(st,x,y,dx/dist,dy/dist,tile,dt):null;
   }
-  function noteMountCollision(){const st=states.mounted;if(!st.blocked){st.forceScan=true;st.blocked=true;}}
+  function noteMountCollision(){const st=states.mounted;st.contact=true;if(!st.blocked){st.forceScan=true;st.blocked=true;}}
 
   // The same facing-based action targets used by the game take precedence
   // over foot steering. Query these only after a genuine near-contact probe.
@@ -326,22 +333,25 @@
       const result=followRoute(st,x,y,dx,dy,tile,dt,profile.maxTurn);
       if(result)return result;
     }
+    const contact=st.contact;st.contact=false; // Consume collision evidence even if the lookahead cache is optimistic.
     if(st.scanAge>=SCAN_INTERVAL_S||st.forceScan){
       st.probes++;
       const forced=st.forceScan;st.forceScan=false;
       const hint=clearance(area,x,y,tile);
-      if(hint&&hint.distance>profile.lookTiles+.5&&!forced){
+      if(hint&&hint.distance>profile.lookTiles+.5&&!forced&&!contact){
         const mid=profile.lookTiles*tile*.5,end=profile.lookTiles*tile;
         st.blocked=!canOccupy(x+dx*mid,y+dy*mid)||!canOccupy(x+dx*end,y+dy*end);
         stats.rayProbesSaved+=Math.max(0,Math.ceil(profile.lookTiles/.32)-2);
-      }else st.blocked=forced||!rayIsClear(x,y,dx,dy,profile.lookTiles*tile,tile,canOccupy);
+      }else st.blocked=forced||contact||!rayIsClear(x,y,dx,dy,profile.lookTiles*tile,tile,canOccupy);
       st.clearScans=st.blocked?0:st.clearScans+1;st.scanAge=0;
     }
-    if(!st.blocked){st.status='clear';return null;}
-    if(!st.path&&(st.routeAge>=REPLAN_INTERVAL_S||st.status!=='no-route')){
+    if(!st.blocked){st.status='clear';st.failures=0;return null;}
+    const retryDelay=Math.min(4.4,REPLAN_INTERVAL_S*2**Math.max(0,st.failures-1)); // A stationary fence must not repeatedly burn the entire local search budget.
+    if(!st.path&&(st.routeAge>=retryDelay||st.status!=='no-route')){
       st.planDirX=dx;st.planDirY=dy;
       st.path=findRoute(st,profile,area,x,y,dx,dy,tile,canOccupy);
       st.index=0;st.routeAge=0;st.bestWaypointDist=Infinity;st.stallS=0;
+      st.failures=st.path?0:st.failures+1;
     }
     if(!st.path){st.status='no-route';return null;}
     return followRoute(st,x,y,dx,dy,tile,dt,profile.maxTurn);

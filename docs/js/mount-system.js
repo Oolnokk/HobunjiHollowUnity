@@ -1621,7 +1621,10 @@
         const fractionY = nextY === desiredY || !dy ? 1 : deps.clamp((nextY - m.y) / dy, 0, 1);
         const fraction = Math.min(fractionX, fractionY);
         const travelX = m.x + dx * fraction, travelY = m.y + dy * fraction;
-        const accepted = deps.canPlayerOccupy(travelX, travelY); // One occupancy sample, including diagonal movement.
+        const distance = Math.hypot(travelX-m.x,travelY-m.y); // Ordinary frames retain one native check; long detour steps sweep the actual path.
+        const samples = steeringTravelLimit < Infinity ? Math.max(1,Math.ceil(distance / Math.max(1,deps.PLAYER_RADIUS*.72))) : 1;
+        let accepted = true;
+        for(let i=1;i<=samples;i++)if(!deps.canPlayerOccupy(m.x+(travelX-m.x)*i/samples,m.y+(travelY-m.y)*i/samples)){accepted=false;break;}
         if (accepted) { m.x = travelX; m.y = travelY; }
         if (!accepted || fraction < 1) mountCurrentSpeedPxS *= collisionBleedRate;
         if (!accepted && fraction > 0) window.GroundObstacleAvoidance?.noteMountCollision?.(); // Actual collision invalidates optimistic terrain lookahead.
