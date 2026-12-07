@@ -91,8 +91,9 @@
   // floors and other cavern-walled maps whose own dim lights are the darkness.
   function isOrdinaryBuilding(mapId, sceneRecord) {
     if (!isBuildingArea(mapId)) return false;
-    if (sceneRecord?.wallStyle === 'cavern' || sceneRecord?.wallStyle === 'mine') return false;
-    return !/^map_i_(?:den_|town_mine_)/i.test(String(mapId || ''));
+    if (/^map_i_(?:den_|town_mine_)/i.test(String(mapId || ''))) return false;
+    if (sceneRecord?.interiorLightingMode === 'overlay') return true; // Authored rock rooms can opt into ordinary building lighting without changing wall or combat metadata.
+    return sceneRecord?.wallStyle !== 'cavern' && sceneRecord?.wallStyle !== 'mine';
   }
 
   function applyAuthoredBuildingFlatLighting(mapId, sceneRecord) {
@@ -155,6 +156,7 @@
 
   window.FarmhouseFlatLighting = {
     install,
+    isOrdinaryBuilding,
     applyAuthoredBuildingFlatLighting,
     queueAuthoredBuildingFlatLighting,
     makeOverlayOnly,
