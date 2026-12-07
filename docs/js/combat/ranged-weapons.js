@@ -2513,6 +2513,15 @@
       window.WorldPopupText?.clearAimLabel?.();
       return;
     }
+    // Shared combat AI does not imply bandit identity; keep non-bandit names alone.
+    if (bandit.rootledoot || bandit.rootledootBig || bandit.enemyClass === 'rootledoot') {
+      window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, bandit.def?.label || bandit.name);
+      return;
+    }
+    if (bandit.isTribeHunter || bandit.isPorakanekiHunter || bandit.isOmgurkuHunter || bandit.isBarbarian) {
+      window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, bandit.name || bandit.def?.label);
+      return;
+    }
     const rank = bandit.combatRoleLabel || window.BanditCombat?.RANK_LABEL?.[bandit.banditRank] ||
       String(bandit.banditRank || 'bandit').replace(/\b\w/g, letter => letter.toUpperCase());
     window.WorldPopupText?.setAimLabel?.(bandit.avatarRef.group, (bandit.name || 'Bandit') + (bandit.combatRoleLabel ? ' - ' : ' · ') + rank);
