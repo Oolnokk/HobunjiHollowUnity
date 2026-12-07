@@ -15646,7 +15646,7 @@
         }
         try {
           if (!mapData) {
-            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261206fightClub1':'')); // Refresh the changed basement layout without invalidating every interior.
+            const resp = await fetch('config/maps/' + mapId + '.json' + (mapId==='map_i_watchhouse_arena'?'?v=20261207authoredCavern1':'')); // Refresh the changed basement layout without invalidating every interior.
             if (resp.ok) { mapData = await resp.json(); loadSource = 'config'; }
           }
         } catch(_) {}
@@ -15678,6 +15678,15 @@
           mapData = window.MapLayoutSystem.getEffectiveMapData(mapData, window.MapLayoutSystem.currentSnapshot());
         }
         _activeLayoutByMap.set(mapId, mapData?.activeLayoutId || 'default');
+        if (mapData?.authoredCavern && !mapData.mesh) {
+          setGenerationLabel(true);
+          try {
+            await paintGenerationLabel();
+            ensureCurrentBuildingLoad();
+            mapData = window.CavernGenerator.synthesizeBuildingCavernMapData(mapData);
+            window.__farmLog?.(`[cavern] ${mapId}: authored footprint ${mapData.floor.length} tiles, seed=${mapData.cavernSeed}`);
+          } finally { setGenerationLabel(false); }
+        }
 
         // ── hobunji_building_interior.v1 schema ──────────────────────────
         if (mapData?.schema === 'hobunji_building_interior.v1') {
@@ -15842,20 +15851,14 @@
             if (cavernFloorMesh) bScene.add(cavernFloorMesh);
           } else {
             const farmNaturalColors = mapId.startsWith('map_i_barn_') ? window.FarmWorldSettings.current() : null; // Generated barn rooms, including incubators, use the selected farm finishes.
-            const rockFloor = InteriorSceneBuilder.buildFlatRockFloorMesh(THREE, mapData.floor || [], mapData.wallStyle, 'assets/', mapData.floorStyle); // Flat underground rooms share Banubu's merged rock surface without changing collision or floor height.
-            if (rockFloor) {
-              bScene.add(rockFloor);
-              window.__farmLog?.(`[interior-floor] ${mapId} merged rock floor tiles=${mapData.floor?.length || 0} mapping=${rockFloor.userData?.naturalSurfaceUvOwner || 'fallback'}`);
-            } else {
-              const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, mapData.wallStyle, 'assets/', null, farmNaturalColors);
-              // Floor tiles only for defined floor set
-              for (const [c, r] of (mapData.floor || [])) {
-                const fl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), floorMat);
-                fl.userData.surfaceFoliageRole = "floors";
-                fl.position.set(c + 0.5, -0.05, r + 0.5);
-                if (farmNaturalColors) fl.userData.farmMaterialRole = 'wood';
-                bScene.add(fl);
-              }
+            const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, mapData.wallStyle, 'assets/', null, farmNaturalColors);
+            // Floor tiles only for defined floor set
+            for (const [c, r] of (mapData.floor || [])) {
+              const fl = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), floorMat);
+              fl.userData.surfaceFoliageRole = "floors";
+              fl.position.set(c + 0.5, -0.05, r + 0.5);
+              if (farmNaturalColors) fl.userData.farmMaterialRole = 'wood';
+              bScene.add(fl);
             }
             // Irregular brick walls with gaps at all exit tiles, or for a
             // canvas tent interior (mapData.wallStyle === 'canvas'), flat
