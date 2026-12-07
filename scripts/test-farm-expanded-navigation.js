@@ -24,16 +24,37 @@ const motionBlock = between(mount, '      const minX = (window.GridTileAccessors
 const rider = { x: -18 * 55, y: 10 * 55 };
 // Each production movement sample gets a fresh lexical scope, as it does in the live tick.
 const runRideStep = new vm.Script('{\n' + motionBlock + '\n}', { filename: 'mounted-movement-fixture.js' });
-const rideContext = vm.createContext({ window, deps: { ...deps, canPlayerOccupy: () => true }, m: rider,
-  desiredX: rider.x - 20, desiredY: rider.y, dx: -20, dy: 0, travel: 20, assistedGroundTravel: false,
-  relativeReins: true, windy: false, dt: 1/60, mountCurrentSpeedPxS: 100 });
-runRideStep.runInContext(rideContext);
+let occupancyCalls = 0, collisionNotes = 0; // Verify the normal fast path and swept collision reporting.
+window.GroundObstacleAvoidance = { noteMountCollision: () => { collisionNotes++; } };
+let blockingX = null; // A thin obstruction with a clear endpoint for sweep fixtures.
+const rideContext = vm.createContext({ window, deps: { ...deps, canPlayerOccupy: x => {
+  occupancyCalls++;
+  return blockingX === null || Math.abs(x - blockingX) > 6;
+} }, m: rider, relativeReins: true, windy: false, dt: 1/60, mountCurrentSpeedPxS: 100 });
+function rideStep(dx, dy = 0, assistedGroundTravel = false) {
+  // The fixture starts after the live tick's travel/direction calculation.
+  Object.assign(rideContext, { dx, dy, travel: Math.hypot(dx, dy), assistedGroundTravel,
+    desiredX: rider.x + dx, desiredY: rider.y + dy });
+  occupancyCalls = 0;
+  runRideStep.runInContext(rideContext);
+}
+rideStep(-20);
 assert.equal(rider.x, -18 * 55 - 20, 'riding west cannot snap to col zero');
-rideContext.desiredX = -100 * 55;
-rideContext.dx = rideContext.desiredX - rider.x;
-rideContext.travel = Math.hypot(rideContext.dx, rideContext.dy);
-runRideStep.runInContext(rideContext);
+assert.equal(occupancyCalls, 1, 'ordinary short unassisted travel retains a single occupancy sample');
+rideStep(-100 * 55 - rider.x);
 assert.equal(rider.x, -36 * 55 + 15, 'mounted movement still clamps to the real outer boundary');
+rider.x = -18 * 55;
+blockingX = rider.x + 20;
+rideStep(40);
+assert.equal(rider.x, -18 * 55, 'long unassisted step cannot cross an intervening obstruction');
+assert(occupancyCalls > 1 && collisionNotes === 1, 'long step sweeps and reports native collision');
+blockingX = rider.x + 10;
+rideStep(20, 0, true);
+assert.equal(rider.x, -18 * 55, 'short assisted step also sweeps the detour');
+assert(occupancyCalls >= 1 && collisionNotes === 2, 'detour collision is reported');
+blockingX = null;
+rideStep(40);
+assert.equal(rider.x, -18 * 55 + 40, 'clear swept travel still advances by the full requested distance');
 // Entering the farm while mounted must read the actual western tile for the mount and shadow.
 const mountedGrid = [];
 mountedGrid[10] = [];
