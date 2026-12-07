@@ -1463,6 +1463,7 @@
     if (releaseProneMountedPair(m)) return;
 
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
+    let steeringTravelLimit = Infinity; // Only active, aligned ground detours cap the step at a waypoint.
     const keyboardVector = deps.getKeyboardVector();
     const usingKeyboard = keyboardVector.active;
     let ix = usingKeyboard ? keyboardVector.x : deps.input.x;
@@ -1589,6 +1590,10 @@
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
         const diff = deps.angleDiff(desiredAngle, mountAngle);
         mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
+        if (assisted) {
+          if (Math.abs(diff) > .7) mountCurrentSpeedPxS = Math.min(mountCurrentSpeedPxS, topSpeed * Math.max(.22, Math.cos(diff))); // Slow sharp turns instead of galloping a wide circle.
+          if (Math.abs(diff) < .3) steeringTravelLimit = assisted.waypointDistance; // Prevent passing a close waypoint at low FPS.
+        }
       }
     }
 
@@ -1600,7 +1605,8 @@
     const windy = !!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m);
     let motion = manualHop ? updateManualVault(m, dt, rs, braking ? 0 : inputStrength) : null; // One composed, collision-tested movement owner per frame.
     if (!manualHop && !crossingRocks && (mountCurrentSpeedPxS > 0.01 || windy)) {
-      const dx = Math.cos(mountAngle) * mountCurrentSpeedPxS * dt, dy = Math.sin(mountAngle) * mountCurrentSpeedPxS * dt;
+      const travel = Math.min(mountCurrentSpeedPxS * dt, steeringTravelLimit); // Normal unassisted travel is unchanged.
+      const dx = Math.cos(mountAngle) * travel, dy = Math.sin(mountAngle) * travel;
       motion = windy ? rs.composeMountedMovement?.(deps.player, m, dx, dy, { reference: Math.max(topSpeed, mountCurrentSpeedPxS) * dt, dt, airborne: airborneTravel, voluntary: inputStrength > .01 && !braking }) : null;
       const desiredX = m.x + (motion?.x ?? dx);
       const desiredY = m.y + (motion?.y ?? dy);
@@ -1618,6 +1624,7 @@
         const accepted = deps.canPlayerOccupy(travelX, travelY); // One occupancy sample, including diagonal movement.
         if (accepted) { m.x = travelX; m.y = travelY; }
         if (!accepted || fraction < 1) mountCurrentSpeedPxS *= collisionBleedRate;
+        if (!accepted && fraction > 0) window.GroundObstacleAvoidance?.noteMountCollision?.(); // Actual collision invalidates optimistic terrain lookahead.
       } else {
         // External wind is allowed to displace the carrier sideways.
         if (deps.canPlayerOccupy(nextX, m.y)) m.x = nextX; else mountCurrentSpeedPxS *= collisionBleedRate;

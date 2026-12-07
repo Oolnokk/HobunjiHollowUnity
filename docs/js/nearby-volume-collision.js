@@ -49,7 +49,6 @@
     cachedCombat = false;
     candidates = [];
     spatial = new Map();
-    window.GroundObstacleAvoidance?.invalidate?.(activeArea()); // A changed forest/prop cannot retain an old terrain hint.
     playerHeadCache = { at: -Infinity, value: playerHeadCache.value || 1 };
   }
 
