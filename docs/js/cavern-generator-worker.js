@@ -3,7 +3,7 @@
 'use strict';
 
 self.window = self; // The two existing pure modules export via window.<Namespace>.
-importScripts('cavern-sculptor.js?v=20261202height1', 'cavern-generator.js?v=20261202planar1');
+importScripts('cavern-sculptor.js?v=20261202height1', 'cavern-generator.js?v=20261207arenaAudit1');
 
 // Exactly the canonical FNV-1a + mulberry32 sequence from WildernessMapGenerator.
 // The worker must not load the entire wilderness/scene generator merely to seed
@@ -30,11 +30,13 @@ function makeRng(seedText) {
 self.WildernessMapGenerator = { makeRng }; // Identical generator used by the main-thread code, without loading its world-side effects.
 
 self.onmessage = event => {
-  const { id, seedText, generationOptions, caveShape } = event.data || {};
+  const { id, seedText, generationOptions, caveShape, authoredBuilding } = event.data || {};
   try {
-    if (!Number.isSafeInteger(id) || typeof seedText !== 'string' || !seedText) throw new TypeError('Invalid den generation request');
+    if (!Number.isSafeInteger(id) || (!authoredBuilding && (typeof seedText !== 'string' || !seedText))) throw new TypeError('Invalid cavern generation request');
     self.HobunjiCaveShapeConfig = caveShape || {}; // Per-request snapshot prevents settings drift across concurrently requested dens.
-    const floorData = self.CavernGenerator.generateCavernFloor(seedText, { ...generationOptions, cache: false });
+    const floorData = authoredBuilding
+      ? self.CavernGenerator.synthesizeBuildingCavernMapData(authoredBuilding)
+      : self.CavernGenerator.generateCavernFloor(seedText, { ...generationOptions, cache: false });
     // The sculptor emits large coordinate arrays. Transfer typed buffers
     // when possible rather than cloning them back onto the UI thread.
     const buffers = new Set(); // Eliminates duplicate ArrayBuffers from views sharing the same storage.
