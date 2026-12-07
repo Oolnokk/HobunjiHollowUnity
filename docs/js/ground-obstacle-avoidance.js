@@ -7,7 +7,7 @@
   // permits a very short lateral slide; interaction and jump targets win.
   const PROFILES = Object.freeze({
     foot: { contactTiles: 0.055, lateralTiles: 0.20, maxTurn: Math.PI / 9 }, // Minimum imminent contact probe; widen only to match a real movement step.
-    mounted: { lookTiles: 3.7, goalTiles: 4.6, maxSide: 3, maxTurn: Math.PI * 0.49, maxNodes: 300, padding: 6 },
+    mounted: { lookTiles: 3.7, goalTiles: 4.6, maxSide: 3, maxTurn: Math.PI, maxNodes: 225 },
   }); // Shared tuning for both player and rider steering.
   const states = {
     foot: makeState(),
@@ -15,12 +15,64 @@
   }; // Caches short local routes so neither movement loop runs A* every frame.
   const SCAN_INTERVAL_S = 0.12;
   const REPLAN_INTERVAL_S = 0.55;
+  const CHUNK=12, HALO=6, WIDTH=CHUNK+2*HALO, FIELD_MAX_AGE_MS=1500, FIELD_LIMIT=24; // Lazy shared terrain cache.
+  const SEARCH_RADIUS=7, SEARCH_WIDTH=2*SEARCH_RADIUS+1, SEARCH_SIZE=SEARCH_WIDTH*SEARCH_WIDTH; // Single local search budget.
+  const npcStates=new WeakMap(); // Allocated only for actual NPC obstruction.
+  const stats={fieldBuilds:0,fieldHits:0,rayProbesSaved:0,nativeRaySamples:0,searches:0,nodes:0,npcSearches:0,npcBudgetSkips:0,gradientRoutes:0}; // Pixel Probe counters.
+  const chunks=new Map(); // Active grid identity and bounded chunk residency.
+  let fieldDeps=null,fieldGrid=null,fieldArea=null,nextFieldBuild=-Infinity,nextNpcSearch=-Infinity; // Build/search throttles.
+  const nowMs=()=>fieldDeps?.now?.()??(typeof performance!=='undefined'?performance.now():Date.now());
+  function init(deps){fieldDeps=deps;chunks.clear();fieldGrid=null;fieldArea=null;nextFieldBuild=-Infinity;nextNpcSearch=-Infinity;}
+  function invalidate(area,col,row){
+    if(area!=null&&fieldArea!==area)return;
+    if(!Number.isFinite(col)||!Number.isFinite(row)){chunks.clear();return;}
+    for(const [key,c] of chunks)if(col>=c.x&&col<c.x+WIDTH&&row>=c.y&&row<c.y+WIDTH)chunks.delete(key);
+  }
+  // Two-pass chessboard distance transform. D minus half a cell and the
+  // sub-cell offset is a lower bound on L-infinity clearance to cached solid
+  // terrain. It does NOT certify dynamic props or actor-specific geometry.
+  function clearance(area,x,y,tile){
+    if(!fieldDeps||!(tile>0)||!Number.isFinite(x)||!Number.isFinite(y))return null;
+    const grid=fieldDeps.getGrid(area);
+    if(!grid)return null;
+    if(grid!==fieldGrid||area!==fieldArea){chunks.clear();fieldGrid=grid;fieldArea=area;nextFieldBuild=-Infinity;}
+    const px=x/tile,py=y/tile,col=Math.floor(px),row=Math.floor(py);
+    const cx=Math.floor(col/CHUNK),cy=Math.floor(row/CHUNK),key=cx+','+cy,now=nowMs();
+    let chunk=chunks.get(key);
+    if(!chunk||now-chunk.at>FIELD_MAX_AGE_MS){
+      if(now<nextFieldBuild)return null; // At most one cold build in a game frame.
+      nextFieldBuild=now+35;
+      const ox=cx*CHUNK-HALO,oy=cy*CHUNK-HALO,cells=new Uint8Array(WIDTH*WIDTH);
+      for(let j=0;j<WIDTH;j++)for(let i=0;i<WIDTH;i++){
+        const c=ox+i,r=oy+j,t=grid[r]?.[c];
+        cells[j*WIDTH+i]=!t||fieldDeps.isBlocked(t,area,c,r)?0:HALO+1;
+      }
+      for(let j=0;j<WIDTH;j++)for(let i=0;i<WIDTH;i++){
+        const k=j*WIDTH+i;let d=cells[k];
+        if(i)d=Math.min(d,cells[k-1]+1);
+        if(j){d=Math.min(d,cells[k-WIDTH]+1);if(i)d=Math.min(d,cells[k-WIDTH-1]+1);if(i+1<WIDTH)d=Math.min(d,cells[k-WIDTH+1]+1);}
+        cells[k]=d;
+      }
+      for(let j=WIDTH-1;j>=0;j--)for(let i=WIDTH-1;i>=0;i--){
+        const k=j*WIDTH+i;let d=cells[k];
+        if(i+1<WIDTH)d=Math.min(d,cells[k+1]+1);
+        if(j+1<WIDTH){d=Math.min(d,cells[k+WIDTH]+1);if(i)d=Math.min(d,cells[k+WIDTH-1]+1);if(i+1<WIDTH)d=Math.min(d,cells[k+WIDTH+1]+1);}
+        cells[k]=d;
+      }
+      chunk={x:ox,y:oy,cells,at:now};
+      if(chunks.size>=FIELD_LIMIT&&!chunks.has(key))chunks.delete(chunks.keys().next().value);
+      chunks.set(key,chunk);stats.fieldBuilds++;
+    }else stats.fieldHits++;
+    const k=(row-chunk.y)*WIDTH+col-chunk.x,a=chunk.cells;
+    return {distance:Math.max(0,a[k]-.5-Math.max(Math.abs(px-col-.5),Math.abs(py-row-.5))),gx:(a[k+1]-a[k-1])*.5,gy:(a[k+WIDTH]-a[k-WIDTH])*.5};
+  }
 
   function makeState() {
     return {
       area: null, lastX: NaN, lastY: NaN, dirX: 0, dirY: 0, planDirX: 0, planDirY: 0,
       scanAge: Infinity, routeAge: Infinity, blocked: false, clearScans: 0,
       path: null, index: 0, footSide: 0, footStepTiles: 0, footStallS: 0,
+      stallS: 0, bestWaypointDist: Infinity, forceScan: false, targetX: NaN, targetY: NaN, retryAt: -Infinity,
       probes: 0, plans: 0, contactTiles: 0, status: 'idle', // Recent physical travel and stalling close the low-FPS collision gap.
       output: { x: 0, y: 0, engaged: true, turnRad: 0 },
     };
@@ -31,6 +83,7 @@
     const st = states[mode];
     st.path = null;
     st.index = 0;
+    st.stallS=0;st.bestWaypointDist=Infinity;st.forceScan=false;
     st.footSide = 0;
     if (mode === 'foot') {
       st.lastX = st.lastY = NaN; // Forget stale walking position after teleport or input release.
@@ -51,46 +104,120 @@
     const steps = Math.max(1, Math.ceil(distance / (tile * 0.32))); // Fractional-footprint samples between tile centers.
     for (let i = 1; i <= steps; i++) {
       const progress = distance * i / steps;
+      stats.nativeRaySamples++;
       if (!canOccupy(x + vx * progress, y + vy * progress)) return false;
     }
     return true;
   }
 
-  function findRoute(st, profile, x, y, dx, dy, tile, canOccupy) {
-    const finder = window.TilePathfinding;
-    if (!finder?.findPath || !finder?.boxAround) return null;
-    const startCol = Math.floor(x / tile), startRow = Math.floor(y / tile);
-    const sideX = -dy, sideY = dx; // Perpendicular to the requested travel direction.
-    const sideOrder = [0, 1, -1, 2, -2, 3, -3]; // Nearest-to-heading free goals win; no distant wandering.
-    const forwardOrder = [profile.goalTiles, profile.goalTiles - 1, profile.goalTiles + 1];
-    const walkable = (col, row) => canOccupy((col + 0.5) * tile, (row + 0.5) * tile);
-    for (const forward of forwardOrder) {
-      for (const side of sideOrder) {
-        if (Math.abs(side) > profile.maxSide) continue;
-        const goalX = x + (dx * forward + sideX * side) * tile;
-        const goalY = y + (dy * forward + sideY * side) * tile;
-        const col = Math.floor(goalX / tile), row = Math.floor(goalY / tile);
-        if (col === startCol && row === startRow || !walkable(col, row)) continue;
-        const bounds = finder.boxAround(startCol, startRow, col, row, profile.padding);
-        const path = finder.findPath(startCol, startRow, col, row, walkable, {
-          bounds, maxNodes: profile.maxNodes,
-        });
-        if (!path?.length) continue;
-        // The actor begins at its real fractional position, not necessarily
-        // at the center of the A* starting tile. Reject initial hops that
-        // would scrape a real furniture footprint from that position.
-        const next = path[0];
-        const wx = (next.col + 0.5) * tile, wy = (next.row + 0.5) * tile;
-        const dist = Math.hypot(wx - x, wy - y);
-        if (dist > 0.001 && !rayIsClear(x, y, (wx - x) / dist, (wy - y) / dist, dist, tile, canOccupy)) continue;
-        st.plans++;
-        return path;
+  function segmentClear(x,y,nx,ny,tile,canOccupy,traverse){
+    if(traverse)return traverse(x,y,nx,ny);
+    const d=Math.hypot(nx-x,ny-y);
+    return d<1e-8||rayIsClear(x,y,(nx-x)/d,(ny-y)/d,d,tile,canOccupy);
+  }
+  // One bounded multi-goal flood replaces up to 21 independent A* attempts.
+  // Numeric indices, one center result per cell and a fixed queue; first
+  // edges start at the real fractional position. Edges use native sweeps.
+  function findRoute(st,profile,area,x,y,dx,dy,tile,canOccupy,traverse,targetX,targetY){
+    const startCol=Math.floor(x/tile),startRow=Math.floor(y/tile),ox=startCol-SEARCH_RADIUS,oy=startRow-SEARCH_RADIUS;
+    const start=SEARCH_RADIUS*SEARCH_WIDTH+SEARCH_RADIUS;
+    const parents=new Int16Array(SEARCH_SIZE);parents.fill(-1);
+    const occupancy=new Uint8Array(SEARCH_SIZE),goals=new Uint8Array(SEARCH_SIZE),queue=new Int16Array(SEARCH_SIZE);
+    const targetDist=Number.isFinite(targetX)?Math.hypot(targetX-x,targetY-y)/tile:Infinity;
+    const exactGoal=targetDist<=profile.goalTiles+1&&targetDist>.65;
+    const indexOf=(c,r)=>c>=ox&&c<ox+SEARCH_WIDTH&&r>=oy&&r<oy+SEARCH_WIDTH?(r-oy)*SEARCH_WIDTH+c-ox:-1;
+    const centerX=i=>(ox+i%SEARCH_WIDTH+.5)*tile,centerY=i=>(oy+Math.floor(i/SEARCH_WIDTH)+.5)*tile;
+    const clear=i=>{if(i<0)return false;if(!occupancy[i])occupancy[i]=canOccupy(centerX(i),centerY(i))?1:2;return occupancy[i]===1;};
+    if(exactGoal){
+      const i=indexOf(Math.floor(targetX/tile),Math.floor(targetY/tile));
+      if(i>=0&&i!==start)goals[i]=1;
+    }else for(const forward of [profile.goalTiles,profile.goalTiles-1,profile.goalTiles+1]){
+      for(let side=-profile.maxSide;side<=profile.maxSide;side++){
+        const i=indexOf(Math.floor(x/tile+dx*forward-dy*side),Math.floor(y/tile+dy*forward+dx*side));
+        if(i>=0&&i!==start)goals[i]=1;
       }
     }
-    st.plans++;
+    st.plans++;stats.searches++;
+    const hint=clearance(area,x+dx*tile,y+dy*tile,tile);
+    const lateral=hint?-dy*hint.gx+dx*hint.gy:0,side=lateral<0?-1:1; // Favor increasing clearance.
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]].sort((a,b)=>
+      (b[0]*dx+b[1]*dy+.2*side*(-dy*b[0]+dx*b[1]))-(a[0]*dx+a[1]*dy+.2*side*(-dy*a[0]+dx*a[1])));
+    // First try normalize(heading + k * lateral clearance gradient).
+    // A lane is accepted only if both the detour and its forward exit clear.
+    if(!exactGoal&&hint&&Math.abs(lateral)>.15){
+      const vx=dx-dy*side*.85,vy=dy+dx*side*.85,len=Math.hypot(vx,vy);
+      const i=indexOf(Math.floor(x/tile+vx/len*2.4),Math.floor(y/tile+vy/len*2.4));
+      if(i>=0&&i!==start&&clear(i)&&segmentClear(x,y,centerX(i),centerY(i),tile,canOccupy,traverse)
+          &&segmentClear(centerX(i),centerY(i),centerX(i)+dx*profile.lookTiles*tile,centerY(i)+dy*profile.lookTiles*tile,tile,canOccupy,traverse)){
+        stats.gradientRoutes++;return [{col:ox+i%SEARCH_WIDTH,row:oy+Math.floor(i/SEARCH_WIDTH)}];
+      }
+    }
+    let head=0,tail=1;queue[0]=start;parents[start]=start;
+    let expanded=0;
+    while(head<tail&&expanded<profile.maxNodes){
+      const cur=queue[head++];expanded++;stats.nodes++;
+      const wx=cur===start?x:centerX(cur),wy=cur===start?y:centerY(cur);
+      if(goals[cur]&&(exactGoal?segmentClear(wx,wy,targetX,targetY,tile,canOccupy,traverse)
+          :segmentClear(wx,wy,wx+dx*tile*1.15,wy+dy*tile*1.15,tile,canOccupy,traverse))){
+        const path=[];for(let i=cur;i!==start;i=parents[i])path.push({col:ox+i%SEARCH_WIDTH,row:oy+Math.floor(i/SEARCH_WIDTH)});
+        path.reverse();
+        // Collapse consecutive collinear cells; no new collision queries or
+        // diagonal corner cuts, and fewer stop/turn decisions at tile centers.
+        for(let i=path.length-2;i>0;i--){
+          const a=path[i-1],b=path[i],c=path[i+1];
+          if((b.col-a.col)*(c.row-b.row)===(b.row-a.row)*(c.col-b.col))path.splice(i,1);
+        }
+        return path;
+      }
+      const c=ox+cur%SEARCH_WIDTH,r=oy+Math.floor(cur/SEARCH_WIDTH);
+      for(const [dc,dr] of dirs){
+        const next=indexOf(c+dc,r+dr);
+        if(next<0||parents[next]!==-1||!clear(next))continue;
+        if(!segmentClear(wx,wy,centerX(next),centerY(next),tile,canOccupy,traverse))continue;
+        parents[next]=cur;queue[tail++]=next;
+      }
+    }
     return null;
   }
-
+  function followRoute(st,x,y,dx,dy,tile,dt,maxTurn=Math.PI){
+    while(st.index<st.path.length){
+      const wp=st.path[st.index];
+      if(Math.hypot((wp.col+.5)*tile-x,(wp.row+.5)*tile-y)>tile*.16)break;
+      st.index++;st.bestWaypointDist=Infinity;st.stallS=0;
+    }
+    if(st.index>=st.path.length){st.path=null;st.status='arrived';st.scanAge=Infinity;return null;}
+    const wp=st.path[st.index],wx=(wp.col+.5)*tile,wy=(wp.row+.5)*tile,d=Math.hypot(wx-x,wy-y);
+    if(d<st.bestWaypointDist-tile*.035){st.bestWaypointDist=d;st.stallS=0;}else st.stallS+=Math.max(0,dt||0);
+    if(st.stallS>1.0){st.path=null;st.status='no-route';st.routeAge=0;st.retryAt=nowMs()+REPLAN_INTERVAL_S*1000;st.scanAge=Infinity;return null;}
+    const desired=Math.atan2(wy-y,wx-x),requested=Math.atan2(dy,dx);
+    const delta=Math.atan2(Math.sin(desired-requested),Math.cos(desired-requested));
+    const turn=Math.max(-maxTurn,Math.min(maxTurn,delta)),result=st.output;
+    result.x=Math.cos(requested+turn);result.y=Math.sin(requested+turn);result.turnRad=turn;result.waypointDistance=d;
+    st.status='detouring';return result;
+  }
+  function hasNpcRoute(actor){return !!npcStates.get(actor)?.path;}
+  function resetNpc(actor){npcStates.delete(actor);}
+  // Called only on a collision or while a cached detour is active.
+  function steerNpc(actor,area,x,y,tx,ty,tile,canOccupy,dt,blocked,traverse){
+    if(!actor||!Number.isFinite(tx)||!Number.isFinite(ty)||!(tile>0))return null;
+    const dx=tx-x,dy=ty-y,dist=Math.hypot(dx,dy);
+    if(dist<tile*.65){resetNpc(actor);return null;}
+    let st=npcStates.get(actor);
+    if(st&&(st.area!==area||Math.hypot(tx-st.targetX,ty-st.targetY)>tile*.9||Math.hypot(x-st.lastX,y-st.lastY)>tile*1.8)){resetNpc(actor);st=null;}
+    if(!st&&!blocked)return null;
+    if(!st){st=makeState();st.targetX=tx;st.targetY=ty;npcStates.set(actor,st);}
+    st.area=area;st.lastX=x;st.lastY=y;
+    if(st.path){const result=followRoute(st,x,y,dx/dist,dy/dist,tile,dt);if(result)return result;}
+    if(!blocked)return null;
+    const now=nowMs();
+    if(now<st.retryAt)return null;
+    if(now<nextNpcSearch){stats.npcBudgetSkips++;return null;}
+    nextNpcSearch=now+90;st.retryAt=now+700;stats.npcSearches++;st.targetX=tx;st.targetY=ty;
+    st.path=findRoute(st,PROFILES.mounted,area,x,y,dx/dist,dy/dist,tile,canOccupy,traverse,tx,ty);
+    st.index=0;st.bestWaypointDist=Infinity;st.stallS=0;
+    return st.path?followRoute(st,x,y,dx/dist,dy/dist,tile,dt):null;
+  }
+  function noteMountCollision(){const st=states.mounted;if(!st.blocked){st.forceScan=true;st.blocked=true;}}
 
   // The same facing-based action targets used by the game take precedence
   // over foot steering. Query these only after a genuine near-contact probe.
@@ -193,56 +320,31 @@
       return steerFoot(st, profile, area, x, y, dx, dy, tile, canOccupy, dt); // Walking never enters A*.
     }
 
-    if (st.scanAge >= SCAN_INTERVAL_S) {
+    // Commit to a valid escape, especially when it temporarily goes
+    // backward out of a U-shaped nook. No forward scans during this detour.
+    if(st.path){
+      const result=followRoute(st,x,y,dx,dy,tile,dt,profile.maxTurn);
+      if(result)return result;
+    }
+    if(st.scanAge>=SCAN_INTERVAL_S||st.forceScan){
       st.probes++;
-      st.blocked = !rayIsClear(x, y, dx, dy, profile.lookTiles * tile, tile, canOccupy);
-      st.clearScans = st.blocked ? 0 : st.clearScans + 1;
-      st.scanAge = 0;
+      const forced=st.forceScan;st.forceScan=false;
+      const hint=clearance(area,x,y,tile);
+      if(hint&&hint.distance>profile.lookTiles+.5&&!forced){
+        const mid=profile.lookTiles*tile*.5,end=profile.lookTiles*tile;
+        st.blocked=!canOccupy(x+dx*mid,y+dy*mid)||!canOccupy(x+dx*end,y+dy*end);
+        stats.rayProbesSaved+=Math.max(0,Math.ceil(profile.lookTiles/.32)-2);
+      }else st.blocked=forced||!rayIsClear(x,y,dx,dy,profile.lookTiles*tile,tile,canOccupy);
+      st.clearScans=st.blocked?0:st.clearScans+1;st.scanAge=0;
     }
-    // Two clean scans prevent rapid left/right flickering as the actor
-    // crosses the outer edge of a tree or rock.
-    if (st.clearScans >= 2 || (!st.blocked && !st.path)) {
-      st.path = null;
-      st.status = 'clear';
-      return null;
+    if(!st.blocked){st.status='clear';return null;}
+    if(!st.path&&(st.routeAge>=REPLAN_INTERVAL_S||st.status!=='no-route')){
+      st.planDirX=dx;st.planDirY=dy;
+      st.path=findRoute(st,profile,area,x,y,dx,dy,tile,canOccupy);
+      st.index=0;st.routeAge=0;st.bestWaypointDist=Infinity;st.stallS=0;
     }
-
-    // Failed searches are cached too: a solid fence must not trigger up to
-    // 21 bounded A* searches on every frame while the stick is held.
-    // A new blockage (previously 'clear') still plans immediately.
-    if (st.routeAge >= REPLAN_INTERVAL_S || (!st.path && st.status !== 'no-route')) {
-      st.planDirX = dx; st.planDirY = dy; // Slow stick turns must not follow a stale route from an old bearing.
-      st.path = findRoute(st, profile, x, y, dx, dy, tile, canOccupy);
-      st.index = 0;
-      st.routeAge = 0;
-    }
-    if (!st.path) {
-      st.status = 'no-route';
-      return null; // Never force a path into impassable terrain.
-    }
-
-    // Follow tile-center waypoints, not a far-off goal through the obstacle.
-    while (st.index < st.path.length) {
-      const next = st.path[st.index];
-      if (Math.hypot((next.col + 0.5) * tile - x, (next.row + 0.5) * tile - y) > tile * 0.26) break;
-      st.index++;
-    }
-    if (st.index >= st.path.length) {
-      st.path = null;
-      st.status = 'arrived';
-      return null;
-    }
-    const waypoint = st.path[st.index];
-    const targetAngle = Math.atan2((waypoint.row + 0.5) * tile - y, (waypoint.col + 0.5) * tile - x);
-    const requestedAngle = Math.atan2(dy, dx);
-    const delta = Math.atan2(Math.sin(targetAngle - requestedAngle), Math.cos(targetAngle - requestedAngle));
-    const turn = Math.max(-profile.maxTurn, Math.min(profile.maxTurn, delta));
-    const result = st.output; // Reused response object avoids allocations each frame.
-    result.x = Math.cos(requestedAngle + turn);
-    result.y = Math.sin(requestedAngle + turn);
-    result.turnRad = turn;
-    st.status = 'detouring';
-    return result;
+    if(!st.path){st.status='no-route';return null;}
+    return followRoute(st,x,y,dx,dy,tile,dt,profile.maxTurn);
   }
 
   // Mobile-friendly diagnostics: inspect through the game's existing debug
@@ -257,8 +359,9 @@
         contactTiles: mode === 'foot' ? st.contactTiles : null,
       };
     }
+    out.shared={...stats,cachedChunks:chunks.size,fieldScope:'terrain only; native collision retained',latestChange:'Shared cached terrain clearance; one bounded multi-goal escape; rendered NPC detours on obstruction.'};
     return out;
   }
 
-  window.GroundObstacleAvoidance = Object.freeze({ steer, reset, debugSnapshot });
+  window.GroundObstacleAvoidance = Object.freeze({init,invalidate,clearance,steer,reset,noteMountCollision,hasNpcRoute,resetNpc,steerNpc,debugSnapshot});
 })();
