@@ -15683,8 +15683,9 @@
           try {
             await paintGenerationLabel();
             ensureCurrentBuildingLoad();
-            mapData = window.CavernGenerator.synthesizeBuildingCavernMapData(mapData);
-            window.__farmLog?.(`[cavern] ${mapId}: authored footprint ${mapData.floor.length} tiles, seed=${mapData.cavernSeed}`);
+            mapData = await window.CavernGenerator.synthesizeBuildingCavernMapDataAsync(mapData);
+            ensureCurrentBuildingLoad(); // An obsolete worker result must not publish a discarded room.
+            window.__farmLog?.(`[cavern] ${mapId}: authored footprint ${mapData.floor.length} tiles, seed=${mapData.cavernSeed}, rock blockers=${mapData.authoredCavernRockBlockers?.length || 0}`);
           } finally { setGenerationLabel(false); }
         }
 
