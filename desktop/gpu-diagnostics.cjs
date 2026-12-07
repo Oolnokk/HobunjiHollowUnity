@@ -3,9 +3,9 @@
 // Explicit, on-demand diagnostics: never mutate Chromium GPU flags or sample a frame.
 const WEBGL_STATUS_SCRIPT = `(() => {
   const renderer = window.__hobunjiGameRenderer; // Inspect the live gameplay instance, not a preview renderer.
-  const canvas = renderer?.domElement || document.querySelector('#threeContainer canvas'); // The live game drawing surface.
-  if (!canvas) return { state: 'not-ready', error: 'Main game canvas has not been created.' };
   const requested = window.__hobunjiRendererChoice || 'webgl'; // Requested startup mode, distinct from actual fallback.
+  const canvas = renderer?.domElement; // Only the live game instance can safely expose its existing context.
+  if (!canvas) return { state: 'not-ready', requested, error: 'Main game renderer has not been created.' };
   try {
     const nodeRenderer = renderer?.isWebGPURenderer === true; // Never acquire WebGL on a WebGPU canvas.
     if (nodeRenderer && renderer.backend?.isWebGPUBackend && renderer.backend.device) {
@@ -17,7 +17,7 @@ const WEBGL_STATUS_SCRIPT = `(() => {
     }
     if (nodeRenderer && !renderer.backend?.gl) return { state: 'not-ready', requested, error: 'WebGPU renderer is initializing or unavailable.' };
     const backend = nodeRenderer ? 'webgpu-webgl2' : 'webgl'; // Distinguish Three.js fallback from classic WebGL.
-    const gl = nodeRenderer ? renderer.backend.gl : renderer?.getContext?.() || canvas.getContext('webgl2') || canvas.getContext('webgl');
+    const gl = nodeRenderer ? renderer.backend.gl : renderer.getContext?.(); // Never acquire a new canvas context during diagnostics.
     if (!gl) return { state: 'unavailable', requested, backend, error: 'The main game canvas has no accessible WebGL context.' };
     const extension = gl.getExtension('WEBGL_debug_renderer_info'); // Chromium can hide the precise adapter; never infer it from an absent extension.
     const detail = parameter => {
@@ -86,7 +86,8 @@ function describeGraphicsStatus({ accelerationEnabled = null, highPerformanceReq
   const rendererName = String(webgl?.unmaskedRenderer || webgl?.renderer || ''); // Distinguishes software drivers from a normal physical GPU.
   const softwareRenderer = /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver|warp/i.test(rendererName);
   const chromiumSoftware = gpuInfo?.auxAttributes?.softwareRendering === true;
-  const webglStatus = String(features?.webgl || '');
+  const webglStatus = String((webgl?.backend === 'webgpu-webgl2' || /WebGL 2/i.test(webgl?.version || ''))
+    ? (features?.webgl2 ?? features?.webgl ?? '') : (features?.webgl ?? '')); // Assess the GL version that is actually active.
   const activeStatus = actualWebGPU ? String(features?.webgpu || '') : webglStatus; // Assess the API actually drawing.
   lines.push('', 'ASSESSMENT');
   if (softwareRenderer || chromiumSoftware || /software/i.test(activeStatus)) {

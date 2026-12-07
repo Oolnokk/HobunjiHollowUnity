@@ -2,7 +2,7 @@
 // game draws with. index.html picks the bundle from ?renderer= (or
 // localStorage hobunjiRenderer) and records the choice in
 // window.__hobunjiRendererChoice:
-//   'webgl'        -> THREE.WebGLRenderer (default; the r128-compatible path)
+//   'webgl'        -> THREE.WebGLRenderer (classic compatibility path)
 //   'webgpu'       -> THREE.WebGPURenderer (WebGPU, or its own WebGL2 backend
 //                     on browsers without WebGPU)
 //   'webgpu-webgl' -> THREE.WebGPURenderer forced onto its WebGL2 backend
@@ -89,10 +89,13 @@
     return readyByRenderer.get(renderer) || Promise.resolve(renderer);
   }
 
-  // Which backend actually draws: 'webgl', 'webgpu' or 'webgpu-webgl2' (WebGPURenderer on its fallback).
+  // Actual initialized backend; distinguish pending initialization and missing renderer.
   function backendOf(renderer) {
+    if (!renderer) return 'unavailable';
     if (!isWebGPU(renderer)) return 'webgl';
-    return renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgpu-webgl2';
+    if (renderer.backend?.isWebGPUBackend && renderer.backend.device) return 'webgpu';
+    if (renderer.backend?.gl) return 'webgpu-webgl2';
+    return 'pending';
   }
 
   // True when the game renderer runs node materials only (any WebGPURenderer
@@ -189,17 +192,20 @@
 
   // Human-readable GPU/context line for debug reports.
   function describeContext(renderer) {
-    if (isWebGPU(renderer)) {
+    const backend = backendOf(renderer); // Shared backend identity for on-demand diagnostics.
+    if (backend === 'webgpu') {
       const info = renderer.backend?.device?.adapterInfo || renderer.backend?.adapter?.info;
       const gpu = info ? [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ') : '';
       return { gpu: gpu || '(adapter info unavailable)', context: `WebGPURenderer (${backendOf(renderer)} backend)` };
     }
-    const gl = renderer?.getContext?.();
+    if (backend === 'pending') return { gpu: '(adapter not ready)', context: 'WebGPURenderer (pending)' };
+    const fallback = backend === 'webgpu-webgl2'; // Inspect the existing fallback context, not a new canvas.
+    const gl = fallback ? renderer.backend.gl : renderer?.getContext?.();
     if (!gl) return null;
     const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
     return {
       gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '(unavailable — extension not exposed)',
-      context: `${typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl.getParameter(gl.DEPTH_BITS)}  STENCIL_BITS=${gl.getParameter(gl.STENCIL_BITS)}`,
+      context: `${fallback ? 'WebGPURenderer (webgpu-webgl2 backend) ' : ''}${fallback || (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) ? 'WebGL2' : 'WebGL1'}  DEPTH_BITS=${gl.getParameter(gl.DEPTH_BITS)}  STENCIL_BITS=${gl.getParameter(gl.STENCIL_BITS)}`,
     };
   }
 

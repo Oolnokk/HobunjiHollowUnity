@@ -165,9 +165,10 @@ async function checkGraphicsStatus() {
     isContextLost: () => false,
   }; // Already-created Three.js WebGL context exposed by the game canvas.
   let contextCalls = 0; // Confirms only the game's canvas is used; no expensive frame readbacks or additional renderers.
-  const webglCanvas = { width: 1200, height: 700, getContext: () => { contextCalls++; return fakeGl; } };
+  const webglCanvas = { width: 1200, height: 700, getContext: () => { throw Error('diagnostics must not acquire a canvas context'); } };
   const page = { document: { querySelector: selector => selector === '#threeContainer canvas' ? webglCanvas : null },
-    window: { devicePixelRatio: 1.25 } };
+    window: { devicePixelRatio: 1.25, __hobunjiGameRenderer: { domElement: webglCanvas,
+      getContext: () => { contextCalls++; return fakeGl; } } } };
   const diagnostics = vm.runInNewContext(WEBGL_STATUS_SCRIPT, page);
   assert.equal(diagnostics.state, 'ready', 'Renderer diagnostics read a live WebGL context');
   assert.equal(diagnostics.unmaskedRenderer, 'ANGLE (NVIDIA GeForce GTX)');
@@ -190,6 +191,9 @@ async function checkGraphicsStatus() {
   const fallback = vm.runInNewContext(WEBGL_STATUS_SCRIPT, gpuPage);
   assert.equal(fallback.backend, 'webgpu-webgl2');
   assert.equal(fallback.unmaskedRenderer, 'ANGLE (NVIDIA GeForce GTX)');
+  assert.match(describeGraphicsStatus({ webgl: fallback, features: { webgl: 'enabled', webgl2: 'unavailable_software' } }), /Software rendering is indicated/);
+  assert.equal(vm.runInNewContext(WEBGL_STATUS_SCRIPT, { document: page.document, window: { __hobunjiRendererChoice: 'webgpu' } }).state, 'not-ready',
+    'Diagnostics never acquire a canvas context before the live renderer exists');
   gpuPage.window.__hobunjiGameRenderer.backend = { isWebGPUBackend: true };
   assert.equal(vm.runInNewContext(WEBGL_STATUS_SCRIPT, gpuPage).state, 'not-ready');
   assert.equal(contextCalls, 1, 'Fallback and initializing diagnostics reuse existing backend state');
