@@ -81,6 +81,54 @@ rs.addAffliction(dotActor, 'bleedingHealth', 30);
 rs.tick(dotActor, 1);
 approx(30 - rs.getAffliction(dotActor, 'bleedingHealth'), rs.config().bleedTickPerSec, .11);
 
+
+// Damage-over-time must consume and damage identical tenths at every FPS.
+for (const [id, rate] of [
+  ['bleedingHealth', rs.config().bleedTickPerSec],
+  ['burningHealth', rs.config().burnTickPerSec],
+  ['poisonedHealth', rs.config().poisonTickPerSec],
+  ['kindlingHealth', .75],
+]) {
+  for (const fps of [15, 30, 60, 120, 144, 240]) {
+    const target = actor();
+    rs.addAffliction(target, id, 40);
+    for (let frame = 0; frame < fps * 2; frame++) rs.tick(target, 1 / fps, { healthRegenPerSec: 0 });
+    approx(40 - rs.getAffliction(target, id), rate * 2, .00001);
+    approx(100 - target.health, rate * 2, .00001);
+  }
+  const tiny = actor();
+  rs.addAffliction(tiny, id, .1);
+  for (let frame = 0; frame < 240; frame++) rs.tick(tiny, 1 / 240, { healthRegenPerSec: 0 });
+  assert.equal(rs.getAffliction(tiny, id), 0, id + ' fully depletes');
+  approx(tiny.health, 99.9, .00001);
+}
+
+// A cleanse or reinitialization cannot transfer old sub-tenth progress to a fresh affliction.
+for (const reset of [
+  target => { rs.removeAffliction(target, 'poisonedHealth', 99); rs.addAffliction(target, 'poisonedHealth', 1); },
+  target => rs.initEntity(target),
+]) {
+  const target = actor();
+  rs.addAffliction(target, 'poisonedHealth', 1);
+  rs.tick(target, .05, { healthRegenPerSec: 0 });
+  assert.equal(target.health, 100);
+  reset(target);
+  rs.tick(target, .01, { healthRegenPerSec: 0 });
+  assert.equal(target.health, 100);
+  assert.equal(rs.getAffliction(target, 'poisonedHealth'), 1);
+}
+
+// Rested bleeding still heals instead of harming; blocked recovery still damages.
+for (const blocked of [false, true]) {
+  const target = actor();
+  target.health = 80;
+  target.lastAttackAttemptAt = target.lastAttackReceivedAt = -10000;
+  rs.addAffliction(target, 'bleedingHealth', 10);
+  for (let frame = 0; frame < 120; frame++) rs.tick(target, 1 / 120, { healthRegenPerSec: 0, healthRecoveryBlocked: blocked });
+  approx(target.health, blocked ? 75 : 85, .00001);
+  approx(rs.getAffliction(target, 'bleedingHealth'), 5, .00001);
+}
+
 // Non-standard alcohol/blackout extensions share the same rate mechanism.
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8');
 const bridge = fs.readFileSync('docs/js/alcohol-gameplay-bridge.js', 'utf8');
