@@ -107,7 +107,10 @@
     const coats = valid.length ? valid : NATURAL_FALLBACK; // Read the canonical weighted palette once per seeded genotype, not per frame.
     const pick = (pool, seed) => {
       const total = pool.reduce((sum,entry)=>sum+(entry.weight||1),0);
-      let roll = (hash(seed)/4294967296)*total;
+      let bits = hash(seed); // Avalanche the FNV seed so sequential mine IDs do not cluster in adjacent color buckets.
+      bits = Math.imul(bits ^ (bits >>> 16), 0x85ebca6b);
+      bits = Math.imul(bits ^ (bits >>> 13), 0xc2b2ae35);
+      let roll = (((bits ^ (bits >>> 16)) >>> 0)/4294967296)*total;
       for (const entry of pool) { roll -= entry.weight||1; if (roll<0) return entry; }
       return pool[pool.length-1];
     };

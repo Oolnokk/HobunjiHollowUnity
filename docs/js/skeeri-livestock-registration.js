@@ -31,7 +31,7 @@
     if(livestock.resources) delete livestock.resources[KIND]; // Live-bearing Skeeri never produce farm eggs.
     const genetics = game.creatureGenetics || (game.creatureGenetics = {});
     const palettes = genetics.palettes || (genetics.palettes = {});
-    palettes[KIND] = palettes.default; // Natural Skeeri share the mammalian palette by reference, including its rarity weights.
+    if (Array.isArray(palettes.default) && palettes.default.length) palettes[KIND] = palettes.default; // Reuse canonical mammalian colors; partial editor/test config must not install an undefined palette.
     palettes['skeeri-planebent'] ||= PLANEBENT_COLORS.map(([id,hex]) => ({id,name:id,hex,weight:1})); // Preserve legacy planar breeding colors.
     return true;
   }
@@ -128,13 +128,12 @@
   }
   function inheritAppearance(child,parentA,parentB) {
     if (!child || typeof child !== 'object') return child;
-    const sources = [parentA,parentB].filter(parent=>parent && (
-      validTheme(parent.skeeriTradition) || validHex(parent.skeeriPattern) || validHex(parent.skeeriEyes)));
+    const sources = [parentA,parentB].filter(parent=>parent && typeof parent === 'object');
     if (!sources.length) return child;
-    const donor = sources[Math.floor(Math.random()*sources.length)]; // Inherits one parent's complete visual tradition, never a random unrelated clan.
-    if (validTheme(donor.skeeriTradition)) child.skeeriTradition = donor.skeeriTradition;
-    if (child.secondary?.color) child.skeeriPattern = child.secondary.color; // Compatibility mirror, not an independent inherited marking.
-    if (validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes;
+    const donor = sources[Math.floor(Math.random()*sources.length)]; // Choose a parent once, including untyped legacy parents.
+    child.skeeriTradition = validTheme(donor.skeeriTradition) ? donor.skeeriTradition : 'hronal'; // Same fallback as paletteForGenotype and native cards.
+    if (child.secondary?.color) child.skeeriPattern = child.secondary.color; // Compatibility mirror for external callers.
+    if (child.skeeriTradition !== 'natural' && validHex(donor.skeeriEyes)) child.skeeriEyes = donor.skeeriEyes; // Natural eyes ignore any legacy dye.
     return child;
   }
   function collectNestBaby({seed,roomId,count,theme,palette:broodPalette,expectedRemaining,areaId} = {}) {

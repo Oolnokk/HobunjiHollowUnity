@@ -176,6 +176,19 @@ for(let i=0;i<40;i++){
   const allowed=mixed.skeeriTradition==='natural'?colors:planarColors;
   assert(allowed.has(mixed.base.color)&&allowed.has(mixed.secondary.color),'mixed offspring and mutations use the inherited tradition palette');
 }
+// Old saves may lack a tradition; they still render and breed as planebent.
+const legacyParent={base:{color:'#854e48'},secondary:{color:'#967d55'},sizeClass:'small',skeeriEyes:'#ff8027'};
+const legacyChild=genetic.crossOffspring(legacyParent,legacyParent,'skeeri',0);
+assert.equal(legacyChild.skeeriTradition,'hronal');
+assert.equal(legacyChild.skeeriEyes,legacyParent.skeeriEyes);
+assert(planarColors.has(legacyChild.base.color)&&planarColors.has(legacyChild.secondary.color));
+const naturalWithOldDye={...genetic.makeDefaultGenotype('skeeri'),skeeriEyes:'#ff8027'};
+const naturalChild=genetic.crossOffspring(naturalWithOldDye,naturalWithOldDye,'skeeri',0);
+assert.equal(naturalChild.skeeriTradition,'natural');
+assert.equal(naturalChild.skeeriEyes,undefined,'natural offspring never inherit stale glowing eye dye');
+const partialHost={SCRATCHBONES_CONFIG:{game:{creatureGenetics:{},livestock:{}}}};
+vm.runInNewContext(read('docs/js/skeeri-livestock-registration.js'),{window:partialHost,console});
+assert(!Object.hasOwn(partialHost.SCRATCHBONES_CONFIG.game.creatureGenetics.palettes,'skeeri'),'partial editor config must not register undefined colors');
 const geneticsSource=read('docs/js/creature-genetics.js');
 assert(geneticsSource.includes('skeeri: []'),'normal livestock genotype inheritance is required');
 assert(geneticsSource.includes("kind === 'skeeri'") && geneticsSource.includes("entry?.kind==='skeeri'"),
