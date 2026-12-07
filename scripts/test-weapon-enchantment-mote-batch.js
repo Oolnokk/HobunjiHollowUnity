@@ -108,3 +108,20 @@ disposeEmitter(emitter);
 assert.strictEqual(emitter.batches.size, 0, 'disposing the emitter frees its batches');
 assert.strictEqual(batch.mesh.parent, null);
 console.log('weapon enchantment mote batch: one draw per emitter texture, quads match sprites, A/B switch, dispose');
+
+// Gameplay calls faceEmittersTowardCamera() with no arguments: the default EMITTERS.values() iterator must
+// still reach the batch writer (it was consumed by the face-flip loop, so live play drew nothing).
+{
+  context.Combat.deps.camera = camera;
+  const plane2 = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 1.2), new THREE.MeshBasicMaterial());
+  weapon.add(plane2); scene.updateMatrixWorld(true);
+  const em2 = makeEmitter(plane2);
+  for (let frame = 0; frame < 20; frame++) updateEmitters(0.05, snapshot, [em2]);
+  // Exercise the default-iterator path through a generator, which is consumed exactly like Map#values().
+  faceEmittersTowardCamera((function* () { yield em2; })(), camera);
+  const drawn2 = [...em2.batches.values()].filter(b => b.mesh.visible);
+  assert.strictEqual(drawn2.length, 1, 'a one-shot iterator of emitters still gets its batch written');
+  assert.strictEqual(drawn2[0].count, em2.particles.filter(p => p.sprite.visible).length);
+  disposeEmitter(em2);
+  console.log('weapon enchantment mote batch: default iterator path writes batches');
+}

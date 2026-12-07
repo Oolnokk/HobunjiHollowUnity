@@ -962,7 +962,9 @@
   // attack poses show the camera either face, and from behind, the opaque blade
   // depth-hid every particle, so each emitter is mirrored onto the visible face.
   let faceScratch = null; // Lazily created { normal, toCamera, planePos, cameraPos }; this runs every frame.
-  function faceEmittersTowardCamera(emitters = EMITTERS.values(), cameraOverride = null) {
+  function faceEmittersTowardCamera(emitterList = EMITTERS.values(), cameraOverride = null) {
+    // Walked twice (face flip, then batch write): a one-shot iterator such as EMITTERS.values() must be materialised.
+    const emitters = Array.isArray(emitterList) ? emitterList : Array.from(emitterList || []);
     const camera = cameraOverride || window.Combat?.deps?.camera; // A menu preview supplies its own camera; gameplay keeps using the live combat camera. // Live game camera handed to Combat.init.
     if (!camera?.matrixWorld || typeof THREE === 'undefined') return;
     if (!faceScratch) faceScratch = { normal: new THREE.Vector3(), toCamera: new THREE.Vector3(), planePos: new THREE.Vector3(), cameraPos: new THREE.Vector3() };
