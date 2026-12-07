@@ -140,11 +140,11 @@ assert(ranged.includes('updateBanditAimLabel'), 'aiming updates the bandit ident
   const start=ranged.indexOf('  function updateBanditAimLabel()');
   const end=ranged.indexOf('  function update(dt)',start);
   assert(start>=0&&end>start,'aim label implementation is available');
-  let label='',candidate=null,aiming=true;
+  let label='',candidate=null,aiming=true,now=0; // Advance past the production 80 ms decision throttle between cases.
   const world={BanditCombat:{RANK_LABEL:{grunt:'Bandit',lieutenant:'Bandit Lieutenant',captain:'Bandit Captain'}},
     WorldPopupText:{setAimLabel(_group,text){label=text;},clearAimLabel(){label='';}}};
   const update=vm.runInNewContext(ranged.slice(start,end)+'\nupdateBanditAimLabel;',{
-    deps:{isWeaponAiming:()=>aiming},focusedHostile:()=>({candidate:{data:candidate}}),window:world});
+    deps:{isWeaponAiming:()=>aiming},focusedHostile:()=>({candidate:{data:candidate}}),window:world,performance:{now:()=>now+=100}});
   function check(actor,expected){
     candidate={isBandit:true,avatarRef:{group:{}},...actor};
     update();assert.equal(label,expected);
