@@ -155,7 +155,7 @@
     c.y = climb.startY + (climb.endY - climb.startY) * overall;
     climb.surfaceY = climb.surfaceStartY + (climb.surfaceEndY - climb.surfaceStartY) * overall
       + (active ? Math.sin(localT * Math.PI) * HOP_BOUNCE_UNITS : 0);
-    c.facing = Math.atan2(climb.endY - climb.startY, climb.endX - climb.startX);
+    c.facing = climb.footholdPose?.heading ?? Math.atan2(climb.endY - climb.startY, climb.endX - climb.startX);
     if (climb.t >= total) land(c, false);
   }
 
@@ -272,6 +272,46 @@
       tileY: tile => deps.tileSurfaceYInArea(tile, deps.getCurrentArea()),
     });
   }
+  // Mounted and ordinary creatures share the authored foothold graph.
+  function startFootholds(c, route, entry) {
+    if (!deps || !c || c.health <= 0 || c.prone || c.knockbackT > 0 ||
+        c._cliffClimb || c._cliffRouteTravel || c.areaId !== deps.getCurrentArea() ||
+        !deps.isZoneArea(c.areaId) || !route || (entry !== 0 && entry !== route.upperNode)) return false;
+    const node = route.nodes?.[entry], exit = entry === 0 ? route.upperNode : 0;
+    const next = route.nodes?.[entry + Math.sign(exit - entry)];
+    if (!node || !next || !node.links?.includes(next.id) ||
+        Math.hypot(c.x / deps.TILE - node.x, c.y / deps.TILE - node.z) > 1) return false;
+    c._cliffRouteTravel = { route, entry, node: entry, exit };
+    c._cliffEntryPath = null; c._cliffEntryFailure = null;
+    c._cliffClimbCooldownT = 0; c.vx = 0; c.vy = 0;
+    entryDebug.approaches++;
+    return true;
+  }
+
+  const footholdPoses = new WeakMap(); // Directed segment transforms shared for each generated route's lifetime.
+  // Project onto the cliff's fall line: lateral foothold wiggles must not flatten a vertical face.
+  function footholdPose(from, to, route) {
+    const cacheable = route?.nodes?.[from.id] === from && route?.nodes?.[to.id] === to;
+    let poses, key;
+    if (cacheable) {
+      poses = footholdPoses.get(route);
+      if (!poses) { poses = new Map(); footholdPoses.set(route, poses); }
+      key = from.id * route.nodes.length + to.id;
+      const cached = poses.get(key);
+      if (cached) return cached;
+    }
+    const dx = to.x - from.x, dz = to.z - from.z, rise = to.y - from.y;
+    const nx = Number(route?.normal?.x) || 0, nz = Number(route?.normal?.z) || 0;
+    const normalLength = Math.hypot(nx, nz), direction = rise < 0 ? 1 : -1;
+    const faceAligned = normalLength > 1e-6 && Math.abs(rise) > 1e-6;
+    const run = faceAligned ? Math.max(0, (dx * nx + dz * nz) * direction / normalLength) : Math.hypot(dx, dz);
+    const heading = faceAligned ? Math.atan2(nz * direction, nx * direction) : Math.atan2(dz, dx);
+    const pitch = Math.atan2(rise, run), sin = Math.sin(pitch);
+    const pose = { heading, pitch, upX: -sin * Math.cos(heading), upY: Math.cos(pitch), upZ: -sin * Math.sin(heading) };
+    if (cacheable) poses.set(key, pose);
+    return pose;
+  }
+
   function beginRouteHop(c, start, end, travel) {
     const startY = Number(start.y), endY = Number(end.y);
     c._cliffClimb = {
@@ -286,7 +326,8 @@
       originSurfaceY: travel.route.nodes[travel.entry].y,
       descending: endY < startY,
     };
-    c.facing = Math.atan2(c._cliffClimb.endY - c.y, c._cliffClimb.endX - c.x);
+    c._cliffClimb.footholdPose = travel.pose = footholdPose(start, end, travel.route);
+    c.facing = c._cliffClimb.footholdPose.heading;
     travel.node = end.id; // Only the scripted hop owns c.x/y until it finishes.
     c.vx = 0; c.vy = 0;
     entryDebug.hops++;
@@ -297,13 +338,7 @@
     const targetX = node.x * deps.TILE, targetY = node.z * deps.TILE;
     const distance = Math.hypot(c.x - targetX, c.y - targetY);
     if (distance < deps.TILE * 0.36) {
-      c._cliffRouteTravel = { route, entry, node: entry, exit: entry === 0 ? route.upperNode : 0 };
-      c._cliffEntryPath = null;
-      c._cliffEntryFailure = null;
-      c._cliffClimbCooldownT = 0;
-      c.vx = 0; c.vy = 0; // Route handoff has not moved the actor yet.
-      entryDebug.approaches++;
-      return true;
+      return startFootholds(c, route, entry);
     }
     const entryKey = route.id + '|' + entry;
     if (c._cliffEntryKey !== entryKey || !c._cliffEntryPath?.length) {
@@ -438,6 +473,7 @@
     init,
     update,
     navigate,
+    startFootholds, footholdPose,
     knockOff,
     isClimbing: c => !!c?._cliffClimb,
     tryCompanionLedgeDrop, // Exposed for deterministic regression tests and mobile diagnostics.

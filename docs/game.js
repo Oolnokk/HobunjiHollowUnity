@@ -6805,6 +6805,33 @@
         }
         const baseSpeed = chasePace * devGlobalSpeedMul * heavyMoveMul * stickySpeedMul; // One world pace for both ordinary and cliff-route travel.
         if (!movementOptions?.tentExit && !c._familyBabyFollower && window.CreatureCliffClimb?.navigate?.(c, tx, ty, baseSpeed, dt)) return true; // Crawling babies use ground routes and the same unseen recovery rather than cliff leaps.
+        // Detailed mounted movement owns one collision-tested forward vector;
+        // ordinary/unrendered actors retain their existing inexpensive mover.
+        if (c._npcMountedKind && !movementOptions?.tentExit && window.Mounts?.npcRideDetailed?.(c)
+            && !c._cliffClimb && !c._cliffRouteTravel && !isCreatureSwimming(c)) {
+          const mounts = window.Mounts;
+          const rs = window.ResourceSystem;
+          const top = mounts.npcMountedTopSpeed(MOVE_SPEED * devGlobalSpeedMul * (rs?.movementMultiplier?.(c, 'walk') ?? heavyMoveMul) * stickySpeedMul * armorPaceMul);
+          const reverse = window.RangedWeapons?.movementDirectionMultiplier?.(c) || 1;
+          const steer = rs?.movementIntent?.(c, (tx - c.x) * reverse, (ty - c.y) * reverse) || { x: (tx - c.x) * reverse, y: (ty - c.y) * reverse };
+          const ride = mounts.npcGroundStep(c, steer.x, steer.y, ordinaryPursuit ? top : baseSpeed, top, dt, ordinaryPursuit);
+          if (ride) {
+            const px = c.x, py = c.y;
+            const wind = !!rs?.hasWindblown?.(c) && !rs?.windMovementHandled?.(c);
+            const motion = wind ? rs.composeMovement?.(c, ride.dx, ride.dy, { mode: 'walk', scalarApplied: true, alreadyRotated: true, reference: top * dt, dt, voluntary: Math.abs(ride.dx) + Math.abs(ride.dy) > 0, wind: true }) : null;
+            const dx = motion?.x ?? ride.dx, dy = motion?.y ?? ride.dy;
+            if (dx || dy) {
+              if (creatureCanEnterTile(c.def, px + dx, py + dy, px, py, c)) { c.x += dx; c.y += dy; }
+            }
+            const moved = Math.hypot(c.x - px, c.y - py);
+            c.vx = (c.x - px) / dt; c.vy = (c.y - py) / dt;
+            mounts.acceptNpcGroundStep(c, moved, dt);
+            if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(dx, dy), moved);
+            if (moved > 0) { window.DevRandomRuin?.syncShaftCreatureFloor?.(c); tickCreatureFootsteps(c, moved); }
+            return moved > 0;
+          }
+        }
+
         const dx = tx - c.x, dy = ty - c.y;
         const dist = Math.hypot(dx, dy);
         const windActive = !!window.ResourceSystem?.hasWindblown?.(c) && !window.ResourceSystem?.windMovementHandled?.(c); // Idle targets still receive additive wind.
@@ -7083,6 +7110,7 @@
       function updateCreatureMesh(c, dt, aimAngle) {
         const isPerched = c.stableRole === 'shoulderPet'; // Keeps attachment rendering but bypasses ground-creature combat presentation.
         if (c._wildlifeVisualsReleased) return; // Coarse logical wildlife has no presentation to update.
+        if (c._npcMountedKind) window.Mounts?.clearNpcCliffPose?.(c);
         const g = c.areaGrid || grid;
         const col = window.FormatUtils.clamp(Math.floor(c.x / TILE), window.GridTileAccessors.getActiveMinCol(c.areaId), (c.areaId === 'farm' ? farmExpansion.bounds.cols : c.areaCols || COLS) - 1);
         const row = window.FormatUtils.clamp(Math.floor(c.y / TILE), 0, (c.areaId === 'farm' ? farmExpansion.bounds.rows : c.areaRows || ROWS) - 1);
@@ -7299,6 +7327,7 @@
             if (child.material) child.material.color.setHex(desiredTint);
           });
         }
+        if (c._npcMountedKind && (c._cliffClimb || c._cliffRouteTravel) && rigInView) window.Mounts?.syncCliffCreaturePose?.(c);
       }
 
       // Ground covered per run-cycle frame advance — picked so a typical
@@ -7867,6 +7896,7 @@
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
           const visuallyLodSleeping = updateWildlifeVisualLod(c, distToPlayer / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
           if (!tickCreatureResources(c, entityDt, visuallyLodSleeping)) continue;
+          if (c._npcMountedKind) window.Mounts?.beginNpcRideFrame?.(c, entityDt, _areaScopeDepth === 0 && !visuallyLodSleeping && !c._wildlifeVisualLodHidden && !!c.avatarRef?.group?.visible && (initialDistanceTiles <= 3 || !c._rigOffscreenAsleep || window.OffscreenRigLod?.enabled === false) && !c.prone && !(c.knockbackT > 0)); // Reuse the hostile's already-computed simulation/visual LOD.
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
           // 'fleeing-low-health' below and applyWildlifeSkirmishDamage).
@@ -14050,6 +14080,7 @@
 
         const walker = {
           root, rec, profile, avatarGroup, avatarHeight, alcoholPoseGroup, groundShadow,
+          _npcMountedKind: window.Mounts?.npcMountKind?.(appearance.speciesId, rec?.mountSpecies) || null, // Civilian Omgurku use the same riding rules as their combat counterparts.
           avatarFrontCanvas: frontCanvas, avatarBackCanvas: backCanvas, area: spawnArea,
           animalKind: namedAnimalKind, animalDef: namedAnimalDef, animalGenotype: namedAnimalGenotype, animalSizeScale: namedAnimalSizeScale, animalScaleMultiplier: namedAnimalScaleMultiplier,
           animalAvatarRef: namedAnimalAvatarRef, animalFrames: namedAnimalFrames, animalRunFrame: 0, animalRunFrameDistPx: 0, animalFrameKey: 'idle', animalPngRot: Math.PI / 2,
@@ -14304,6 +14335,18 @@
             const speed = (this.animalDef ? speciesSpeedTiles : (cfg.speedTilesPerSecond ?? 1.25)) * this.catchup * sobrietySpeedMul * runMultiplier;
             const dx = tx - root.position.x, dz = tz - root.position.z;
             const d = Math.hypot(dx, dz);
+            if (this._npcMountedKind && window.Mounts?.npcRideDetailed?.(this)) {
+              const mounts = window.Mounts;
+              const top = mounts.npcMountedTopSpeed(MOVE_SPEED * devGlobalSpeedMul * sobrietySpeedMul);
+              const ride = mounts.npcGroundStep(this, dx * TILE, dz * TILE, this._npcRunning ? top : speed * TILE, top, dt, this._npcRunning);
+              if (ride) {
+                const stepX = ride.dx / TILE, stepZ = ride.dy / TILE;
+                root.position.x += stepX; root.position.z += stepZ;
+                this._tickFootsteps(Math.hypot(stepX, stepZ));
+                this.applyFacingDeadzone(-ride.heading + Math.PI / 2, 0.15);
+                return Math.hypot(tx - root.position.x, tz - root.position.z) < 0.001;
+              }
+            }
             if (d <= Math.max(0.001, speed * dt)) {
               this._tickFootsteps(d);
               root.position.x = tx; root.position.z = tz; return true;
@@ -14909,6 +14952,7 @@
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
             try {
               if (window.OffAreaNpcTick.logicalStep(w)) {
+                if (w._npcMountedKind) window.Mounts?.beginNpcRideFrame?.(w, dt, false);
                 if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
               }
@@ -14916,7 +14960,13 @@
               if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
+              if (w._npcMountedKind) {
+                window.Mounts?.clearNpcCliffPose?.(w);
+                window.Mounts?.beginNpcRideFrame?.(w, walkerDt, w.area === currentArea && !!w.root?.visible && !w._npcLodFar && !window.NpcViewFrustumCull?.wasOffscreen?.(w));
+              }
               w.update(walkerDt);
+              if (w._npcMountedKind) window.Mounts?.syncWalkerCliffPose?.(w);
+              if (w._npcMountedKind && oldHeadArea === w.area) window.Mounts?.acceptNpcGroundStep?.(w, Math.hypot(w.root.position.x - oldHeadX, w.root.position.z - oldHeadZ) * TILE, walkerDt);
               if (npcWalkers[i] === w) {
                 if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 if (!w._familyBabyFollowing) window.BedLiePose?.syncNpc?.(w, w.currentScheduleTarget, walkerDt, w._bedLieSurface); // Humanoid NPCs use real schedule-driven lie/stand poses.
@@ -28869,8 +28919,8 @@
             // interaction list uses), so it reads as a mark on the rock.
             const rideState = window.Mounts?.rideState ?? 'none';
             const mounted = rideState === 'mounted';
-            const manualCliff = climbTarget.type === 'cliffRoute'; // Show the new controlled-hop route only while dismounted.
-            const wallAllowed = manualCliff ? rideState === 'none' : rideState === 'none' || mounted;
+            const manualCliff = climbTarget.type === 'cliffRoute';
+            const wallAllowed = rideState === 'none' || (mounted && manualCliff);
             const dir = climbTarget.dir || { x: 0, y: 0 };
             const startCol = Math.floor(player.x / TILE), startRow = Math.floor(player.y / TILE);
             const faceX = dir.x ? (startCol + (dir.x > 0 ? 1 : 0)) * TILE - dir.x * TILE * 0.12 : player.x;
@@ -28879,7 +28929,7 @@
             const cameraY = camera?.position?.y;
             const promptY = Math.max(floorY + 0.9, Math.min(floorY + 2.4, Number.isFinite(cameraY) ? cameraY : floorY + 1.5));
             _climbPromptAnchor.position.set(faceX / TILE, promptY, faceY / TILE);
-            const wallLabel = manualCliff ? 'Climb Handholds'
+            const wallLabel = manualCliff ? (mounted ? 'Ride Footholds' : 'Climb Handholds')
               : climbTarget.descending ? (mounted ? 'Leap Down' : 'Jump Down')
               : (mounted ? 'Leap Up' : 'Climb');
             btns.push({

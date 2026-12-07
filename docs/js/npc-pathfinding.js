@@ -627,6 +627,10 @@
       if (!from || !to || !from.links.includes(to.id)) { walker._npcCliffClimb = null; return false; }
       climb.start = { x: root.position.x, z: root.position.z, y: Number.isFinite(walker._cliffNpcY) ? walker._cliffNpcY : from.y };
       climb.end = to;
+      if (walker._npcMountedKind) {
+        climb.mountPose = window.CreatureCliffClimb?.footholdPose?.(from, to, climb.route);
+        if (climb.mountPose) walker.applyFacingDeadzone?.(-climb.mountPose.heading + Math.PI / 2, 1);
+      }
       climb.elapsed = 0;
     }
     const cycle = 0.46, active = 0.32; // Matches the player's short hop and deliberate between-hop pause.

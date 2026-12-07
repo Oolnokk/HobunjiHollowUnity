@@ -215,10 +215,10 @@
   }
 
   function accelerateMount() {
-    if (mountRideState !== 'mounted' || !mountRideEntity || wheatRemaining <= 0) return false;
-    wheatRemaining--;
-    wheatRecoveryS = 0;
-    mountBoostS = Math.max(mountBoostS, BOOST_DURATION_S);
+    if (mountRideState !== 'mounted' || !mountRideEntity || wheatRemaining <= 0 || mountRideEntity._cliffClimb || mountRideEntity._cliffRouteTravel) return false;
+    playerWheatClock.boostS = mountBoostS; playerWheatClock.wheat = wheatRemaining; playerWheatClock.recoveryS = wheatRecoveryS;
+    spendMountWheat(playerWheatClock);
+    mountBoostS = playerWheatClock.boostS; wheatRemaining = playerWheatClock.wheat; wheatRecoveryS = playerWheatClock.recoveryS;
     mountCruiseEnabled = true; // Wheat urges even a deliberately stopped animal back into sustained travel.
     ridingDebug.boosts++;
     whistleMount('sfx_whistle1.mp3');
@@ -245,10 +245,10 @@
       * (deps?.getDevGlobalSpeedMul?.() ?? 1);
   }
 
-  function mountedTopSpeedPxS() {
-    const training = Number(mountedTrainingModifiers().baseSpeed); // Fleet Stride applies once outside the animal's shared species definition.
-    const carrierMobility = window.ResourceSystem?.movementMultiplier?.(mountRideEntity, 'walk') ?? 1; // Rider mobility already lives in playerRunningSpeed; the animal has its own independent resources.
-    return currentPlayerRunningSpeedPxS() * MOUNT_PLAYER_RUN_RATIO * carrierMobility * (Number.isFinite(training) && training > 0 ? training : 1);
+  function mountedTopSpeedPxS(riderRunSpeed, carrier, modifiers) {
+    const training = Number((modifiers || mountedTrainingModifiers()).baseSpeed); // Fleet Stride applies once outside the animal's shared species definition.
+    const carrierMobility = carrier === null ? 1 : (window.ResourceSystem?.movementMultiplier?.(carrier ?? mountRideEntity, 'walk') ?? 1); // A fused NPC actor has only one resource pool.
+    return (riderRunSpeed ?? currentPlayerRunningSpeedPxS()) * MOUNT_PLAYER_RUN_RATIO * carrierMobility * (Number.isFinite(training) && training > 0 ? training : 1);
   }
 
   function mountedWheatPeakSpeedPxS(topSpeed = mountedTopSpeedPxS()) {
@@ -265,7 +265,7 @@
     const currentSpeed = mountRideEntity._mountVaultMotionFrame ? Math.min(measuredSpeed, mountCurrentSpeedPxS) : measuredSpeed; // Scripted burst velocity cannot manufacture gallop damage; brakes and collisions still lower the bonus.
     const baseSpeed = mountedTopSpeedPxS(); // Damage uses the same unboosted mount cap as actual riding.
     const ratio = currentSpeed / Math.max(1, baseSpeed); // Preserves extra damage from genuinely high boosted velocity, and zero bonus against collisions.
-    return (1 + Math.min(1.8, Math.max(0, ratio) * 0.65)) * (Number(mountedTrainingModifiers().meleeDamage) || 1);
+    return mountMomentumDamage(ratio, mountedTrainingModifiers());
   }
 
   function setMountedCombatWindupBoost(owner, peakMultiplier, spentFraction) {
@@ -302,16 +302,11 @@
   }
 
   function updateWheatAndBreathing(m, dt, traveledPx) {
-    mountBoostS = Math.max(0, mountBoostS - dt);
+    playerWheatClock.boostS = mountBoostS; playerWheatClock.wheat = wheatRemaining; playerWheatClock.recoveryS = wheatRecoveryS;
+    tickMountWheat(playerWheatClock, dt);
+    mountBoostS = playerWheatClock.boostS; wheatRemaining = playerWheatClock.wheat; wheatRecoveryS = playerWheatClock.recoveryS;
     mountedCombatBoostS = Math.max(0, mountedCombatBoostS - dt);
     if (mountedCombatBoostS <= 0) mountedCombatBoostMultiplier = 1;
-    if (mountBoostS <= 0 && wheatRemaining < WHEAT_MAX) {
-      wheatRecoveryS += dt;
-      if (wheatRecoveryS >= WHEAT_RECOVER_S) {
-        wheatRecoveryS -= WHEAT_RECOVER_S;
-        wheatRemaining++;
-      }
-    }
     const spent = WHEAT_MAX - wheatRemaining;
     if (spent > 0 && traveledPx > 0.2) {
       mountBreathClockS += dt;
@@ -614,6 +609,7 @@
   }
 
   function beginDismissMount() {
+    if (mountRideEntity?._cliffRouteTravel || mountRideEntity?._cliffClimb) return;
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
     mountActionsClaimed = false;
@@ -637,6 +633,7 @@
   // carrier. Release in place instead of lerping a ragdoll through a wall.
   function releaseProneMountedPair(m) {
     if (!m || !['mounted', 'mountingUp'].includes(mountRideState) || !(m.prone || deps.player.prone)) return false;
+    clearMountedFootholds(m, true);
     clearMountHop(m, true);
     window.GroundObstacleAvoidance?.reset('mounted');
     window.WorldActionInputClaims?.clearClaims?.('mount-riding');
@@ -661,7 +658,7 @@
     if (mountRideState === 'none') return;
     const m = mountRideEntity;
     if (!m || m.health <= 0) {
-      if (m) { clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
+      if (m) { clearMountedFootholds(m, m.areaId === deps.getCurrentArea()); clearMountHop(m, m.areaId === deps.getCurrentArea()); if (!m._deathTransitionStarted) deps.despawnCreature(m); deps.companionObjects.delete(m); } // The resource/death owner retains its corpse and presentation.
       mountRideState = 'none'; mountRideEntity = null;
       return;
     }
@@ -860,9 +857,8 @@
     m._mountVaultMotionFrame = false; // No stale combat momentum cap after cancelling a vault.
   }
 
-  function applyMountVaultTilt(m) {
-    const pitch = m._mountVaultPitch || 0; // Signed tangent to actual flight; zero means no render work.
-    const group = m.avatarRef?.group;
+  function applyMountVaultTilt(m, group = m.avatarRef?.group) {
+    const pitch = m._mountVaultPitch || 0; // Signed tangent to flight or cliff surface.
     if (!pitch || !group?.quaternion?.clone || !group.position?.clone) return;
     const compositor = window.ActorRigCompositor;
     let pose = m._mountVaultRender; // Cached quaternion/axis scratch; no per-frame allocation.
@@ -909,6 +905,86 @@
     m._mountVaultPitch = Math.abs(pitch) < 0.003 && target === 0 ? 0 : pitch;
   }
 
+  function startMountedFootholds(target) {
+    const m = mountRideEntity;
+    if (mountRideState !== 'mounted' || !m || m._mountHop || target?.type !== 'cliffRoute') return false;
+    if (!window.CreatureCliffClimb?.startFootholds?.(m, target.route, target.entry)) return false;
+    mountCurrentSpeedPxS = 0; mountCruiseEnabled = false; mountBoostS = 0;
+    m._mountVaultLandingY = null;
+    window.GroundObstacleAvoidance?.reset('mounted');
+    return true;
+  }
+
+  function clearMountedFootholds(m, settle) {
+    const route = m._cliffRouteTravel, climb = m._cliffClimb;
+    if (!route && !climb) return;
+    if (settle) {
+      const node = route?.route.nodes[route.entry];
+      const safeX = node ? node.x * deps.TILE : climb?.phase === 'fall' ? climb.endX : climb?.originX;
+      const safeY = node ? node.z * deps.TILE : climb?.phase === 'fall' ? climb.endY : climb?.originY;
+      const support = node?.y ?? (climb?.phase === 'fall' ? climb.surfaceEndY : climb?.originSurfaceY);
+      if (Number.isFinite(safeX) && Number.isFinite(safeY)) {
+        m.x = deps.player.x = safeX; m.y = deps.player.y = safeY;
+      }
+      if (Number.isFinite(support)) deps.player.physicalFeetY = support;
+    }
+    m._cliffRouteTravel = null; m._cliffClimb = null;
+    resetMountVaultPose(m);
+  }
+
+  function updateMountedFootholds(m, dt) {
+    if (!m._cliffRouteTravel && !m._cliffClimb) return false;
+    const route = m._cliffRouteTravel, oldClimb = m._cliffClimb;
+    const active = window.CreatureCliffClimb?.update?.(m, dt, null);
+    const climb = m._cliffClimb, node = route?.route.nodes[route.node];
+    const surface = climb?.surfaceY ?? (oldClimb?.phase === 'fall' ? oldClimb.surfaceEndY : node?.y ?? oldClimb?.surfaceEndY);
+    deps.player.x = m.x; deps.player.y = m.y;
+    deps.player.vx = deps.player.vy = m.vx = m.vy = 0;
+    if (Number.isFinite(surface)) deps.player.physicalFeetY = surface;
+    const pose = climb?.phase === 'fall' || oldClimb?.phase === 'fall' ? null : climb?.footholdPose || route?.pose;
+    if (active && pose) {
+      mountAngle = mountCruiseHeading = m.facing = pose.heading;
+      m._mountVaultHeading = pose.heading; m._mountVaultPitch = pose.pitch;
+    } else {
+      m._mountVaultPitch = 0;
+      m._mountVaultLandingY = Number.isFinite(surface) ? surface : null;
+    }
+    updateWheatAndBreathing(m, dt, 0);
+    return true;
+  }
+
+  function syncCliffCreaturePose(actor) {
+    const climb = actor._cliffClimb, route = actor._cliffRouteTravel;
+    const pose = climb?.phase === 'fall' ? null : climb?.footholdPose || route?.pose;
+    const surface = climb?.surfaceY ?? route?.route.nodes[route.node]?.y;
+    if (!pose || !Number.isFinite(surface)) return false;
+    const group = actor.avatarRef?.group;
+    if (!group?.position) return false;
+    actor._mountVaultHeading = pose.heading; actor._mountVaultPitch = pose.pitch;
+    const lift = (actor.groundLift ?? actor.halfHeight ?? 0) * (actor.scaleY ?? 1);
+    // Cached local-up vector keeps the mount's feet on the surface without frame-rate trigonometry.
+    const x = actor.x / deps.TILE + lift * pose.upX;
+    const y = surface + lift * pose.upY;
+    const z = actor.y / deps.TILE + lift * pose.upZ;
+    if (window.ActorRigCompositor) window.ActorRigCompositor.setSolvedVector(group, 'position', x, y, z);
+    else group.position.set(x, y, z);
+    applyMountVaultTilt(actor);
+    return true;
+  }
+
+  function clearNpcCliffPose(actor) {
+    if (!actor._mountVaultRender?.applied && !actor._mountVaultPitch) return;
+    removeMountVaultTilt(actor);
+    actor._mountVaultPitch = 0;
+  }
+
+  function syncWalkerCliffPose(walker) {
+    const pose = walker._npcCliffClimb?.mountPose;
+    if (!pose || !npcRideDetailed(walker)) return;
+    walker._mountVaultPitch = pose.pitch; walker._mountVaultHeading = pose.heading;
+    applyMountVaultTilt(walker, walker.root); // The walker root is already floor-anchored.
+  }
+
   function updateMountedCreatureMesh(mount, dt, angle) {
     if (mount._mountVaultRender?.applied) removeMountVaultTilt(mount); // Never accumulate tilt or feed it into the native renderer.
     const manual = mount._mountHop?.manual ? mount._mountHop : null;
@@ -925,6 +1001,7 @@
       }
     }
     deps.updateCreatureMesh(mount, dt, angle); // Native rig, HUD and normal locomotion remain authoritative.
+    if (syncCliffCreaturePose(mount)) return;
     const position = mount.avatarRef?.group?.position;
     if (position && exactVault) {
       const x = mount.x / deps.TILE, z = mount.y / deps.TILE;
@@ -982,7 +1059,7 @@
     // *after* this pin. Mirror that single visual delta on the rider there;
     // in town the carrier already stands on the absolute deck top instead.
     const laterAnimalLift = m._mountedTownSurfaceActive ? 0
-      : m._mountHop?.manual ? 0 // A manual vault already carries absolute terrain height; the late animal renderer skips it too.
+      : m._mountHop?.manual || m._cliffRouteTravel || m._cliffClimb ? 0 // Absolute cliff/flight support must not be lifted twice.
       : Number(window.HobunjiAnimalSubtleElevation?.totalLiftAt?.(carrierPosition.x, carrierPosition.z, m.areaId));
     const visualLiftY = Number.isFinite(laterAnimalLift) ? laterAnimalLift : 0; // Preserve alignment when crossing farm hills without double-lifting the town bridge.
     const pitch = m._mountVaultRender?.applied ? m._mountVaultPitch : 0; // Follow the tilted seat without rotating the rider's independent attack/look pose.
@@ -994,7 +1071,10 @@
       targetZ += seatShift * Math.sin(m._mountVaultHeading || 0);
       targetY = carrierPosition.y + riderSeatOffsetY * Math.cos(pitch) + visualLiftY;
     }
-    if (m._mountHop?.manual) {
+    if (m._cliffClimb || m._cliffRouteTravel) {
+      const y = m._cliffClimb?.surfaceY ?? m._cliffRouteTravel?.route.nodes[m._cliffRouteTravel.node]?.y;
+      if (Number.isFinite(y)) deps.player.physicalFeetY = y;
+    } else if (m._mountHop?.manual) {
       deps.player.physicalFeetY = m._mountHop.feetY; // Rider interactions follow the actual airborne carrier, not the old terrain surface.
     } else if (Number.isFinite(m._mountVaultLandingY)) {
       deps.player.physicalFeetY = m._mountVaultLandingY; // Native player mesh may resample another floor before saddle pin.
@@ -1030,7 +1110,8 @@
     m.areaRows = deps.getActiveRows();
     m.areaId = deps.getCurrentArea();
     m.x = deps.player.x; m.y = deps.player.y;
-    const interruptedVault = !!m._mountHop?.manual; // Reset old absolute air height only when crossing areas mid-vault.
+    const interruptedVault = !!m._mountHop?.manual || !!m._cliffRouteTravel || !!m._cliffClimb;
+    clearMountedFootholds(m, false);
     resetMountVaultPose(m);
     m._mountHop = null; m._banditLungeHopCurrent = 0; // Relocation owns the new area's coordinates; do not settle back into the old map.
     mountRockScanS = 0;
@@ -1256,7 +1337,7 @@
 
   function jumpMount() {
     const m = mountRideEntity;
-    if (mountRideState !== 'mounted' || !m || m._mountHop) return false;
+    if (mountRideState !== 'mounted' || !m || m._mountHop || m._cliffClimb || m._cliffRouteTravel) return false;
     const plan = planManualVault(m);
     if (!plan) return false;
     m._mountHop = plan;
@@ -1461,6 +1542,7 @@
     }
     if (m.areaId !== currentArea) relocateMountForAreaChange(m);
     if (releaseProneMountedPair(m)) return;
+    if (updateMountedFootholds(m, dt)) return;
 
     const rs = window.ResourceSystem; // The carrier collision owner consumes a single composed rider+mount vector.
     const keyboardVector = deps.getKeyboardVector();
@@ -1516,7 +1598,7 @@
     const throttle = !braking && mountCruiseEnabled; // Released reins maintain ordinary cruise; no constant stick input required.
     // A brake tap stays latched through both ground movement and committed flights.
     // Drain stored ground momentum exactly once per tick, even after release.
-    if (!throttle) mountCurrentSpeedPxS = Math.max(0, mountCurrentSpeedPxS - deps.DECEL * dt * 1.3);
+    if (!throttle) mountCurrentSpeedPxS = mountBrakeSpeed(mountCurrentSpeedPxS, dt);
     const desiredSpeed = throttle ? Math.max(boosting ? mountedWheatPeakSpeedPxS(topSpeed) : topSpeed,
       topSpeed * (mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0),
       topSpeed * mountedWindupMultiplier) : 0; // Wheat/combat bonuses decay gently to cruise, never to an unwanted stop.
@@ -1538,23 +1620,9 @@
         mountCruiseHeading = mountAngle;
       }
     } else {
-      if (mountCurrentSpeedPxS < desiredSpeed) {
-        const combatTarget = topSpeed * Math.max(1, mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0, mountedWindupMultiplier);
-        const fastTarget = Math.min(desiredSpeed, combatTarget); // Ordinary cruise/combat keeps its original acceleration; only wheat surplus ramps slowly.
-        const fastGain = Math.min(Math.max(0, fastTarget - mountCurrentSpeedPxS), deps.ACCEL * dt);
-        mountCurrentSpeedPxS += fastGain;
-        const remainingDt = Math.max(0, dt - fastGain / Math.max(1e-6, deps.ACCEL));
-        if (boosting && mountCurrentSpeedPxS < desiredSpeed && remainingDt > 0) {
-          const wheatAccel = Math.min(deps.ACCEL, topSpeed * (BOOST_SPEED_RATIO - 1) / WHEAT_RAMP_S * (Number(mountedTrainingModifiers().acceleration) || 1));
-          mountCurrentSpeedPxS = Math.min(desiredSpeed, mountCurrentSpeedPxS + wheatAccel * remainingDt);
-        }
-      }
-      else if (mountCurrentSpeedPxS > desiredSpeed) {
-        const excessSpeed = mountCurrentSpeedPxS - desiredSpeed; // Existing momentum above the powered speed target.
-        const softBandPxS = Math.max(1, topSpeed * MOUNT_COAST_SOFT_BAND_RATIO);
-        const coastEase = 0.3 + 0.7 * deps.clamp(excessSpeed / softBandPxS, 0, 1);
-        mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
-      }
+      mountCurrentSpeedPxS = mountGroundSpeed(mountCurrentSpeedPxS, desiredSpeed, topSpeed, boosting,
+        topSpeed * Math.max(1, mountedCombatBoostS > 0 ? mountedCombatBoostMultiplier : 0, mountedWindupMultiplier), dt,
+        boosting ? (Number(mountedTrainingModifiers().acceleration) || 1) : 1);
       mountRockScanS -= dt;
       const scanRocks = !m._mountHop && mountRockScanS <= 0 && mountCurrentSpeedPxS > Math.max(5, topSpeed * 0.2); // No idle scans or unsolicited hops from rest.
       if (scanRocks) mountRockScanS = MOUNT_ROCK_SCAN_INTERVAL_S;
@@ -1563,8 +1631,7 @@
       const orbit = !m._mountHop?.overRock && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
-      const speedRatio = topSpeed > 0 ? deps.clamp(mountCurrentSpeedPxS / topSpeed, 0, 1) : 0;
-      const turnRate = MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * speedRatio; // The faster it already runs, the more sluggishly it turns.
+      const turnRate = mountTurnRate(mountCurrentSpeedPxS, topSpeed);
       if (!m._mountHop?.overRock) {
         if (alignForward) {
           const cameraBearing = deps.cameraFacingAngleRad?.(); // Existing horizontal camera bearing, sampled only for deliberate forward steering.
@@ -1587,8 +1654,7 @@
         // The existing planner throttles scans/replans; feed it the requested bearing, not its own detour output.
         const assisted = autoHopped ? null : window.GroundObstacleAvoidance?.steer('mounted', currentArea, m.x, m.y, steerX, steerY, deps.TILE, deps.canPlayerOccupy, dt);
         const desiredAngle = Math.atan2(assisted?.y ?? steerY, assisted?.x ?? steerX);
-        const diff = deps.angleDiff(desiredAngle, mountAngle);
-        mountAngle += deps.clamp(diff, -turnRate * dt, turnRate * dt);
+        mountAngle = mountTurnHeading(mountAngle, desiredAngle, turnRate, dt);
       }
     }
 
@@ -1607,7 +1673,7 @@
       const minX = (window.GridTileAccessors?.getActiveMinCol?.() ?? 0) * deps.TILE + deps.PLAYER_RADIUS, maxX = deps.getActiveCols() * deps.TILE - deps.PLAYER_RADIUS;
       const minY = deps.PLAYER_RADIUS, maxY = deps.getActiveRows() * deps.TILE - deps.PLAYER_RADIUS;
       const nextX = deps.clamp(desiredX, minX, maxX), nextY = deps.clamp(desiredY, minY, maxY);
-      const collisionBleedRate = Math.exp(-55 * dt); // Fixed per-second collision drag instead of framerate-sensitive *=0.4.
+      const collisionBleedRate = mountCollisionDrag(dt);
       if (!windy) {
         // Ordinary reins cannot slide along a wall on just one axis. Accept a
         // single forward displacement, proportionally shortened at map bounds.
@@ -1671,6 +1737,147 @@
     deps.player.angle = facingAngle;
   }
 
+  // Ground riding laws. Player input and NPC intent are adapters to these same
+  // functions; never maintain a second copy of the mounted tuning.
+  const playerWheatClock = { wheat: WHEAT_MAX, recoveryS: 0, boostS: 0 }; // Scratch record for the player HUD's existing scalar state.
+  const npcRideStates = new WeakMap(); // Only mounted actors allocate state, and despawned actors cannot be retained.
+  const npcRideDebug = { detailedSteps: 0, coarseFrames: 0, boosts: 0, blocked: 0, lastId: null, lastSpeed: 0 }; // Pixel Probe counters, no per-frame logging.
+  const NO_MOUNT_TRAINING = Object.freeze({}); // NPCs do not inherit the local player's stable perks.
+
+  function mountBrakeSpeed(speed, dt) {
+    return Math.max(0, speed - deps.DECEL * dt * 1.3);
+  }
+
+  function mountGroundSpeed(speed, desired, top, boosting, combatTarget, dt, acceleration = 1) {
+    if (speed < desired) {
+      const fastTarget = Math.min(desired, combatTarget);
+      const fastGain = Math.min(Math.max(0, fastTarget - speed), deps.ACCEL * dt);
+      speed += fastGain;
+      const remainingDt = Math.max(0, dt - fastGain / Math.max(1e-6, deps.ACCEL));
+      if (boosting && speed < desired && remainingDt > 0) {
+        const wheatAccel = Math.min(deps.ACCEL, top * (BOOST_SPEED_RATIO - 1) / WHEAT_RAMP_S * acceleration);
+        speed = Math.min(desired, speed + wheatAccel * remainingDt);
+      }
+    } else if (speed > desired) {
+      const excess = speed - desired;
+      const softBand = Math.max(1, top * MOUNT_COAST_SOFT_BAND_RATIO);
+      const coastEase = 0.3 + 0.7 * deps.clamp(excess / softBand, 0, 1);
+      speed = Math.max(desired, speed - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
+    }
+    return speed;
+  }
+
+  function mountTurnRate(speed, top) {
+    const ratio = top > 0 ? deps.clamp(speed / top, 0, 1) : 0;
+    return MOUNT_TURN_RATE_MAX - (MOUNT_TURN_RATE_MAX - MOUNT_TURN_RATE_MIN) * ratio;
+  }
+
+  function mountTurnHeading(heading, desired, turnRate, dt) {
+    return deps.angleDiff(heading + deps.clamp(deps.angleDiff(desired, heading), -turnRate * dt, turnRate * dt), 0);
+  }
+
+  function mountCollisionDrag(dt) { return Math.exp(-55 * dt); }
+
+  function mountMomentumDamage(speedRatio, modifiers) {
+    return (1 + Math.min(1.8, Math.max(0, speedRatio) * 0.65)) * (Number(modifiers?.meleeDamage) || 1);
+  }
+
+  function spendMountWheat(clock) {
+    if (clock.wheat <= 0) return false;
+    clock.wheat--; clock.recoveryS = 0;
+    clock.boostS = Math.max(clock.boostS, BOOST_DURATION_S);
+    return true;
+  }
+
+  function tickMountWheat(clock, dt) {
+    clock.boostS = Math.max(0, clock.boostS - dt);
+    if (clock.boostS <= 0 && clock.wheat < WHEAT_MAX) {
+      clock.recoveryS += dt;
+      if (clock.recoveryS >= WHEAT_RECOVER_S) {
+        clock.recoveryS -= WHEAT_RECOVER_S;
+        clock.wheat++;
+      }
+    }
+  }
+
+  function npcMountKind(species, mountSpecies) {
+    return mountSpecies || (String(species || '').toLowerCase() === 'omgurku' ? 'omgurku' : null);
+  }
+
+  // Called by the existing hostile/walker tick, not a second per-frame loop.
+  // A hidden actor keeps its coarse native travel; it never runs steering,
+  // obstacle lookahead, or boost decisions. Reset transient momentum at LOD
+  // boundaries, but retain the actor's independent spent wheat.
+  function beginNpcRideFrame(actor, dt, detailed) {
+    if (!actor?._npcMountedKind) return;
+    let s = npcRideStates.get(actor);
+    if (!detailed && !s) return; // Never allocate a riding controller for a never-observed actor.
+    if (!s) {
+      s = { detailed: false, heading: NaN, speed: 0, wheat: WHEAT_MAX, recoveryS: 0, boostS: 0, moved: false, area: null, dx: 0, dy: 0, top: 0 };
+      npcRideStates.set(actor, s);
+    }
+    const area = actor.areaId ?? actor.area;
+    if (!s.moved || s.detailed !== detailed || s.area !== area) {
+      s.speed = 0; s.heading = NaN;
+    }
+    if (!detailed || s.area !== area || actor.prone || actor.knockbackT > 0) s.boostS = 0;
+    s.area = area; s.detailed = detailed; s.moved = false; s.dx = 0; s.dy = 0;
+    tickMountWheat(s, Math.max(0, dt));
+    if (!detailed) npcRideDebug.coarseFrames++;
+  }
+
+  function npcRideDetailed(actor) { return npcRideStates.get(actor)?.detailed === true; }
+
+  function npcMountedTopSpeed(riderRunSpeed) {
+    return mountedTopSpeedPxS(Math.max(0, riderRunSpeed), null, NO_MOUNT_TRAINING);
+  }
+
+  // World-space AI intent is converted into the same ground momentum as reins.
+  // The calling native mover remains the sole position/collision authority.
+  // NPCs choose when to brake and spend wheat; the laws above decide how it feels.
+  function npcGroundStep(actor, dx, dy, requested, top, dt, mayBoost = false) {
+    const s = npcRideStates.get(actor);
+    if (!s?.detailed || !Number.isFinite(dt) || dt <= 0) return null;
+    const dist = Math.hypot(dx, dy);
+    if (!Number.isFinite(dist) || !Number.isFinite(requested) || !Number.isFinite(top)) return null;
+    s.top = top;
+    const goal = dist > 0.001 ? Math.atan2(dy, dx) : s.heading;
+    if (!Number.isFinite(s.heading)) s.heading = Number.isFinite(goal) ? goal : 0;
+    const turn = Math.abs(deps.angleDiff(goal || 0, s.heading));
+    const braking = dist <= 0.001 || requested <= 0 || top <= 0 || turn > Math.PI / 2;
+    const sprint = mayBoost && requested >= top * 0.95 && top > 0;
+    if (!braking && sprint && dist > top * BOOST_DURATION_S * 0.65 && turn < Math.PI / 6 && s.boostS <= 0 && spendMountWheat(s)) npcRideDebug.boosts++;
+    if (braking || !sprint) s.boostS = 0;
+    const boosting = s.boostS > 0;
+    const cruise = Math.min(Math.max(0, requested), top);
+    const desired = boosting ? mountedWheatPeakSpeedPxS(cruise) : cruise;
+    s.speed = braking ? mountBrakeSpeed(s.speed, dt) : mountGroundSpeed(s.speed, desired, top, boosting, cruise, dt);
+    s.heading = mountTurnHeading(s.heading, Number.isFinite(goal) ? goal : s.heading, mountTurnRate(s.speed, top), dt);
+    // Waypoints are stopping targets, unlike a player's latched reins. Clamp
+    // the accepted travel to the remaining distance and stop while pivoting
+    // backwards so tight schedule paths cannot oscillate around a tile.
+    const step = braking ? 0 : Math.min(dist, s.speed * dt);
+    s.dx = Math.cos(s.heading) * step; s.dy = Math.sin(s.heading) * step;
+    if (step >= dist && Math.abs(deps.angleDiff(goal, s.heading)) < 0.025) { s.dx = dx; s.dy = dy; }
+    s.moved = true; // A deliberate pivot also needs its heading next tick.
+    npcRideDebug.detailedSteps++; npcRideDebug.lastId = actor.id || actor.rec?.id || actor._npcMountedKind;
+    return s;
+  }
+
+  function acceptNpcGroundStep(actor, actual, dt) {
+    const s = npcRideStates.get(actor);
+    if (!s?.detailed || !s.moved) return;
+    const requested = Math.hypot(s.dx, s.dy);
+    if (actual + 0.001 < requested) { s.speed *= mountCollisionDrag(dt); npcRideDebug.blocked++; }
+    npcRideDebug.lastSpeed = dt > 0 ? actual / dt : 0;
+  }
+
+  function npcMountedDamageMultiplier(actor) {
+    const s = npcRideStates.get(actor);
+    if (!s?.detailed) return 1;
+    return mountMomentumDamage(Math.hypot(Number(actor.vx) || 0, Number(actor.vy) || 0) / Math.max(1, s.top), NO_MOUNT_TRAINING);
+  }
+
   // Publish pure timing helpers at script load, before any farm or NPC tick.
   window.CreatureGait = {
     DEFAULT_CYCLES_PER_SECOND: DEFAULT_ANIMAL_GAIT_CYCLES_PER_SECOND,
@@ -1684,6 +1891,9 @@
 
   window.Mounts = {
     init,
+    npcMountKind, beginNpcRideFrame, npcRideDetailed, npcMountedTopSpeed, npcGroundStep, acceptNpcGroundStep, npcMountedDamageMultiplier,
+    startMountedFootholds, clearNpcCliffPose, syncCliffCreaturePose, syncWalkerCliffPose,
+    get npcRideDebug() { return { ...npcRideDebug }; },
     toggleMount,
     updateMountRide,
     updateMountedMovement,

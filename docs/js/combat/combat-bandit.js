@@ -3768,6 +3768,7 @@
       // a gang doesn't all sway in unison.
       _banditStrafePhase: deps.rnd() * Math.PI * 2,
       rosterRecord: roster,
+      _npcMountedKind: window.Mounts?.npcMountKind?.(roster.appearance?.speciesId, roster.mountSpecies) || null, // Every mounted roster and fused Omgurku enters the shared riding adapter.
       enemyLoadoutKind: loadoutKind,
       ...opts.extra,
     };
