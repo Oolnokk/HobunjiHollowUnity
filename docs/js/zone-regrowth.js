@@ -17,7 +17,10 @@
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return false;
     const removedFoliage = deps.removeZoneVegetationVisual(mapId, col, row);
-    if (removedFoliage) window.NearbyVolumeCollision?.invalidate?.(); // A felled tree must stop supporting jumps immediately, without rebuilding its entire forest.
+    if (removedFoliage) {
+      window.NearbyVolumeCollision?.invalidate?.(); // Retire the felled tree's semantic cover.
+      window.GroundObstacleAvoidance?.invalidate?.(mapId,col,row); // Only chunks whose halo contains the edited tile.
+    }
     if (previousType !== deps.TileType.WEEDS) return removedFoliage;
 
     // WEEDS are part of the zone's merged material buckets rather than
@@ -57,6 +60,7 @@
   // standing in the zone (unlike a full zone rebuild — see
   // _dirtyZoneScenes' comments on why that's deferred to zone re-entry).
   function refreshZoneGroundVisuals(mapId, col = null, row = null) {
+    window.GroundObstacleAvoidance?.invalidate?.(mapId,col,row); // Also handles a full-zone regeneration.
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return;
     window.EnvironmentSurfaceMicroPlateau?.notifyTileChanged?.(mapId, col, row); // The same edited grid drives wilderness dirt and seasonal cover.
@@ -88,7 +92,7 @@
       // owning chunk plus only the neighbors within the conservative seam
       // margin; unloaded chunks read the updated grid when streamed.
       const rebuiltChunks = window.WildernessChunks.rebuildZone(mapId, col, row); // Reported below to diagnose future mobile-only refresh failures.
-      if (rebuiltChunks) window.NearbyVolumeCollision?.invalidate?.(); // A changed chunk can reuse the same Three.js Scene; drop its stale root-spine cache.
+      if (rebuiltChunks) window.NearbyVolumeCollision?.invalidate?.(); // A changed chunk can reuse the same Three.js Scene; retire stale semantic cover.
       window.WildTreasure.syncZoneInteractivity(mapId);
       deps.debugLog(`[terrain-refresh] ${mapId} c${col},r${row}: routeApron=${routeApronUpdated ? 'updated' : 'outside'} chunks=${rebuiltChunks} cliffRoutes=refreshed`);
       return;
@@ -100,7 +104,7 @@
     if (oldGrass) { zi.scene.remove(oldGrass); oldGrass.geometry?.dispose(); }
     deps._zoneFloorMeshGroups.set(mapId, deps._buildZoneFloorMeshes(zi.scene, zi.grid, zi.cols, zi.rows, mapId));
     deps._zoneGrassMeshes.set(mapId, window.ZoneGrassBillboards.buildZoneGrassBillboards(zi.scene, zi.grid, zi.cols, zi.rows));
-    window.NearbyVolumeCollision?.invalidate?.(); // Regrown and replaced forest meshes need fresh physical roots even when the Scene identity stays fixed.
+    window.NearbyVolumeCollision?.invalidate?.(); // Regrown or replaced vegetation needs fresh semantic cover even when the Scene identity stays fixed.
     // Re-derive canopy clamp zones and cullables (see buildZoneScene) — a
     // felled tree's mesh is gone after this rebuild, and leaving its stale
     // entries around would keep hard-limiting zoom / culling nothing over

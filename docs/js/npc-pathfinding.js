@@ -504,6 +504,7 @@
     const wandering = walker.state === 'station-wander' && walker._wanderTarget; // Recovery must preserve the active wander destination, not return to its station.
     const target = walker._exitSpot ? { ...walker._exitSpot, routeId: 'exit:' + walker._exitToArea } : wandering || walker.currentScheduleTarget; // Exit coordinates belong to the current map.
     if (!target || !Number.isFinite(target.c) || !Number.isFinite(target.r) || typeof walker._tryStartGridPath !== 'function') return false;
+    window.GroundObstacleAvoidance?.resetNpc?.(walker); // A fresh global route invalidates its local detour.
     walker._npcPathFailKey = null; // The cached failure was for the world before this blocker mattered.
     walker.routePath = null; walker._routePathTargetKey = null;
     walker.routeNode = null; walker.routeTarget = null; walker._gridPath = null;
@@ -654,7 +655,7 @@
     const originalMoveToward = walker.moveToward;
     walker.moveToward = function collisionAwareNpcMoveToward(tx, tz, dt) {
       if (!deps || !this.root?.position) return originalMoveToward.call(this, tx, tz, dt);
-      if (this._npcCliffClimb) return false; // The NPC update loop owns each successive hop.
+      if (this._npcCliffClimb) { window.GroundObstacleAvoidance?.resetNpc?.(this); return false; } // Cliff traversal has its own movement owner.
       const goal = this._npcCliffGoal || { c: Math.floor(tx), r: Math.floor(tz) };
       const directDrop = planNpcDrop(this, goal.c, goal.r); // Only a lower reachable shelf triggers a deliberate leap.
       if (directDrop) { beginNpcDrop(this, directDrop); return false; }
@@ -709,7 +710,26 @@
         return false;
       }
 
-      if (_npcStepIsClear(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile })) { _noteWalkerProgress(this, dt, false); return arrived; }
+      const directClear = _npcStepIsClear(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile });
+      const avoidance = window.GroundObstacleAvoidance, activeRoute = avoidance?.hasNpcRoute?.(this); // A single weak lookup in ordinary movement.
+      if ((!directClear || activeRoute) && avoidance) {
+        const rendered = !seatOverlap && !crossing && this.area === deps.getCurrentArea?.() && this.root.parent && this.root.visible !== false && !this._npcLodFar && !window.NpcViewFrustumCull?.wasOffscreen?.(this);
+        if (rendered) {
+          const travel = Math.hypot(desiredX - startX, desiredZ - startZ);
+          const route = avoidance.steerNpc(this, this.area, startX, startZ, tx, tz, 1,
+            (x,z) => isNpcPositionWalkable(this.area,x,z), dt, !directClear,
+            (ax,az,bx,bz) => canNpcTraverse(this.area,ax,az,bx,bz));
+          if (route && travel > 1e-6) {
+            const step = Math.min(travel, route.waypointDistance), x = startX + route.x * step, z = startZ + route.y * step;
+            if (_npcStepIsClear(this, startX, startZ, x, z)) {
+              this.root.position.x = x; this.root.position.z = z;
+              this.applyFacingDeadzone?.(-Math.atan2(route.y,route.x)+Math.PI/2,.15);
+              _noteWalkerProgress(this,dt,false); return false; // The original schedule target alone determines arrival.
+            }
+          }
+        } else if (activeRoute) avoidance.resetNpc(this);
+      }
+      if (directClear) { _noteWalkerProgress(this,dt,false); return arrived; }
 
       const resolved = _resolveBlockedStep(this, startX, startZ, desiredX, desiredZ, { ignoreFurnitureTile: seatFurnitureTile });
       this.root.position.x = resolved.x;

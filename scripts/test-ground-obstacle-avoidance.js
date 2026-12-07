@@ -235,4 +235,76 @@ jumpGrid[6][6] = { type: 'grass' };
 assert.equal(jumpWindow.PlayerJump.hasJumpableSupportAhead(footX, footY, 1, 0), false,
   'empty ground is not a jumpable obstacle');
 
+
+{
+  let clock=0,calls=0; // Deterministic retry clock and native collision count.
+  const grid=Array.from({length:40},()=>Array.from({length:40},()=>({type:0})));
+  steering.init({getGrid:()=>grid,isBlocked:t=>t.type===1,now:()=>clock});
+  const occ=(x,y)=>{calls++;return [-.18,.18].every(dx=>[-.18,.18].every(dy=>grid[Math.floor(y+dy)]?.[Math.floor(x+dx)]?.type===0));};
+  steering.reset('mounted');
+  assert.equal(steering.steer('mounted','clearance',15.5,15.5,1,0,1,occ,.12),null);
+  assert.equal(calls,2,'open terrain uses two live lookahead samples instead of twelve');
+  assert(steering.debugSnapshot().shared.rayProbesSaved>=10);
+  grid[15][16].type=1;steering.invalidate('clearance',16,15);clock+=40;
+  assert(steering.clearance('clearance',15.5,15.5,1).distance<=.5,'edited neighbor invalidates clearance');
+  grid[15][16].type=0;
+  for(let y=12;y<=18;y++)grid[y][17].type=1;
+  steering.invalidate('clearance');clock+=50;
+  const actor={};let x=16.5,y=15.5,saw=false;const tx=20.5,ty=15.5;
+  for(let i=0;i<900;i++){
+    clock+=16.7;const dx=tx-x,dy=ty-y,d=Math.hypot(dx,dy);if(d<.2)break;
+    const step=.045,direct=occ(x+dx/d*step,y+dy/d*step);
+    const route=(!direct||steering.hasNpcRoute(actor))?steering.steerNpc(actor,'clearance',x,y,tx,ty,1,occ,1/60,!direct):null;
+    if(route)saw=true;
+    const travel=route?Math.min(step,route.waypointDistance):step,nx=x+(route?.x??dx/d)*travel,ny=y+(route?.y??dy/d)*travel;
+    if(occ(nx,ny)){x=nx;y=ny;}
+  }
+  assert(saw&&x>20&&Math.abs(y-ty)<.5,'NPC detours around a seven-tile wall and reaches its actual goal: '+x+','+y);
+  assert(steering.debugSnapshot().shared.nodes<=225*steering.debugSnapshot().shared.searches,'bounded single flood per search');
+  steering.resetNpc(actor);assert.equal(steering.hasNpcRoute(actor),false,'offscreen/reset drops route');
+  for(const row of grid)for(const t of row)t.type=0;
+  for(let row=13;row<=17;row++)grid[row][18].type=1;
+  for(let col=14;col<=18;col++){grid[13][col].type=1;grid[17][col].type=1;}
+  steering.invalidate('clearance');clock+=50;steering.reset('mounted');
+  x=16.5;y=15.5;let backward=false;
+  for(let i=0;i<1200;i++){
+    clock+=16.7;const route=steering.steer('mounted','clearance',x,y,1,0,1,occ,1/60);
+    if(route?.x<-.1)backward=true;
+    const travel=route?Math.min(.04,route.waypointDistance):.04,nx=x+(route?.x??1)*travel,ny=y+(route?.y??0)*travel;
+    if(occ(nx,ny)){x=nx;y=ny;}else steering.noteMountCollision();
+    if(x>20)break;
+  }
+  assert(backward&&x>20,'held heading exits a U-pocket via the reachable backward opening: '+x+','+y);
+}
+
+// A sub-tile obstacle can block the center of the exact target's tile.
+{
+  let clock=0;
+  const grid=Array.from({length:40},()=>Array.from({length:40},()=>({type:0})));
+  steering.init({getGrid:()=>grid,isBlocked:()=>false,now:()=>clock});
+  const occ=(x,y)=>!(x>15.33&&x<15.67&&y>14.5&&y<15.85);
+  const traverse=(ax,ay,bx,by)=>{
+    const n=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay)/.03));
+    for(let i=1;i<=n;i++)if(!occ(ax+(bx-ax)*i/n,ay+(by-ay)*i/n))return false;
+    return true;
+  };
+  const actor={};let x=15.08,y=15.1;const tx=15.92,ty=15.1;
+  assert(steering.steerNpc(actor,'fractional',x,y,tx,ty,1,occ,1/60,true,traverse),
+    'reachable fractional goal in the same tile must not require its blocked center');
+  for(let i=0;i<300;i++){
+    clock+=16.7;const d=Math.hypot(tx-x,ty-y);if(d<.03)break;
+    const step=Math.min(.04,d),dx=(tx-x)/d,dy=(ty-y)/d;
+    const direct=traverse(x,y,x+dx*step,y+dy*step);
+    const route=(!direct||steering.hasNpcRoute(actor))?steering.steerNpc(actor,'fractional',x,y,tx,ty,1,occ,1/60,!direct,traverse):null;
+    const travel=route?Math.min(step,route.waypointDistance):step;
+    const nx=x+(route?.x??dx)*travel,ny=y+(route?.y??dy)*travel;
+    if(traverse(x,y,nx,ny)){x=nx;y=ny;}
+    assert(occ(x,y),'fractional detour remains outside the obstacle');
+  }
+  assert(Math.hypot(tx-x,ty-y)<.03,'fractional target is actually reached');
+  const stats=steering.debugSnapshot().shared;
+  assert.equal(stats.fieldCellsScanned,stats.fieldBuilds*24*24,'diagnostics include cold-cache work');
+  assert(stats.nativeSegmentChecks>0,'native edge sweeps are counted');
+}
+
 console.log('ground obstacle avoidance checks passed');

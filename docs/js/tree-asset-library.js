@@ -315,13 +315,32 @@
     for (const child of remove) child.parent?.remove?.(child);
   }
 
-  function cloneLevelRoot(template, keepBranchedVisual) {
+  // Measured local base-ring centroids of the shipped legacy GLBs. Use the
+  // same anchor for both LODs and both branch families; never shift the tile
+  // owner or calculate a misleading canopy bounding-box center.
+  const LEGACY_TRUNK_BASES = Object.freeze({
+    'crowned_pine:1': Object.freeze([.0004459, -.0000026, -.0016278]),
+    'crowned_pine:2': Object.freeze([-.0017222, .0000101, -.0007658]),
+    'crowned_pine:3': Object.freeze([.0004459, -.0000026, -.0016278]),
+    'shadewood:1': Object.freeze([-1.6041261, 1.0251553, .7912789]),
+    'shadewood:2': Object.freeze([-1.6041261, 1.0251553, .7912789]),
+    'shadewood:3': Object.freeze([.5206275, -.1524325, -1.8178425]),
+  });
+  const ZERO_TRUNK_BASE = Object.freeze([0, 0, 0]); // Fallback for future unknown families.
+  function trunkBaseFor(entry, template) {
+    const authored = template?.userData?.trunkBaseLocal; // New exports include the actual local anchor.
+    return Array.isArray(authored) && authored.length === 3 && authored.every(Number.isFinite)
+      ? authored : LEGACY_TRUNK_BASES[keyFor(entry)] || ZERO_TRUNK_BASE;
+  }
+
+  function cloneLevelRoot(template, keepBranchedVisual, entry) {
     if (!template) return null;
     const clone = template.clone(true);
     // Exported GLBs include the exporter source instance's yaw/scale. Runtime
     // transform comes from the per-tile procedural oracle, so normalize the
     // baked local root before applying that outer transform.
-    clone.position?.set?.(0, 0, 0);
+    const anchor = trunkBaseFor(entry, template); // Visual-only correction shared by near/far LODs.
+    clone.position?.set?.(-anchor[0], -anchor[1], -anchor[2]);
     clone.quaternion?.identity?.();
     clone.scale?.set?.(1, 1, 1);
     clone.matrixAutoUpdate = true;
@@ -375,11 +394,19 @@
       lodSwitchDistance: LOD_SWITCH_DISTANCE,
     };
 
-    const canopyLocal = nearTemplate?.userData?.canopyLocal || farTemplate?.userData?.canopyLocal || procedural?.userData?.canopyLocal;
-    if (canopyLocal) outer.userData.canopyLocal = cloneJson(canopyLocal);
+    const canopyTemplate = nearTemplate?.userData?.canopyLocal ? nearTemplate : farTemplate?.userData?.canopyLocal ? farTemplate : null; // Source of the visual canopy bounds.
+    const canopyLocal = canopyTemplate?.userData?.canopyLocal || procedural?.userData?.canopyLocal;
+    if (canopyLocal) {
+      outer.userData.canopyLocal = cloneJson(canopyLocal);
+      if (canopyTemplate) {
+        const anchor = trunkBaseFor(entry, canopyTemplate); // Conservative bound after translation.
+        outer.userData.canopyLocal.radius += Math.hypot(anchor[0], anchor[2]);
+        outer.userData.canopyLocal.undersideY -= anchor[1];
+      }
+    }
 
-    const near = cloneLevelRoot(nearTemplate || farTemplate, wantsClimbBranch);
-    const far = farTemplate ? cloneLevelRoot(farTemplate, wantsClimbBranch) : null;
+    const near = cloneLevelRoot(nearTemplate || farTemplate, wantsClimbBranch, entry);
+    const far = farTemplate ? cloneLevelRoot(farTemplate, wantsClimbBranch, entry) : null;
     if (T.LOD && near) {
       const lod = new T.LOD();
       lod.name = 'treeVisualLOD';
@@ -548,6 +575,7 @@
     entriesFor,
     entryFor,
     entryForCoordinates,
+    trunkBaseFor, // Exposed for regression verification and asset diagnostics.
     urlFor,
     lodUrlFor,
     branchedUrlFor,

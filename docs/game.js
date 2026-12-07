@@ -6781,6 +6781,32 @@
         return moveCreatureToward(c, c.x, c.y, Number(c.def?.moveSpeed) || MOVE_SPEED, dt);
       }
 
+      function creatureLocalSegmentClear(c, ax, ay, bx, by) {
+        const count = Math.max(1, Math.ceil(Math.hypot(bx-ax,by-ay)/(TILE*.28))); // Native entry authority at each swept substep.
+        let px=ax,py=ay;
+        for(let i=1;i<=count;i++){
+          const x=ax+(bx-ax)*i/count,y=ay+(by-ay)*i/count;
+          if(!creatureCanEnterTile(c.def,x,y,px,py,c))return false;
+          px=x;py=y;
+        }
+        return true;
+      }
+      function steerRenderedCreature(c, tx, ty, step, dist, dt, options, motion, directionMul, blocked) {
+        const avoidance = window.GroundObstacleAvoidance;
+        if (!avoidance) return null;
+        const group = c.avatarRef?.group; // Existing rendered creature proxy, not a new scene or actor scan.
+        if (_areaScopeDepth > 0 || options?.tentExit || c._familyBabyFollower || c.def?.isFlyingSpecies || c._cliffClimb ||
+            c._wildlifeVisualLodHidden || c._wildlifeVisualsReleased || !group?.parent || group.visible === false ||
+            motion || directionMul !== 1 || !(step > 0) || dist < TILE*.65 ||
+            window.OffscreenRigLod?.inView?.(c.x/TILE,group.position.y+1,c.y/TILE) === false) {
+          if (avoidance.hasNpcRoute(c)) avoidance.resetNpc(c);
+          return null; // No search or closures for unseen, airborne, forced, or short movements.
+        }
+        return avoidance.steerNpc(c,currentArea,c.x,c.y,tx,ty,TILE,
+          (x,y)=>creatureCanEnterTile(c.def,x,y,NaN,NaN,c),dt,blocked,
+          (ax,ay,bx,by)=>creatureLocalSegmentClear(c,ax,ay,bx,by));
+      }
+
       function moveCreatureToward(c, tx, ty, speed, dt, movementOptions = null) {
         // A NaN/undefined target (e.g. a momentarily-gone companion master,
         // a stale reference) must never reach the position math below — dist
@@ -6819,18 +6845,29 @@
         // gets one short lateral/backoff escape attempt below.
         const prevX = c.x, prevY = c.y;
         const motion = (windActive || window.FeyIllusions?.movementRotationRad?.(c)) ? window.ResourceSystem?.composeMovement?.(c, nx * step, ny * step, { mode: 'walk', scalarApplied: true, reference: effectiveSpeed * dt, dt, voluntary: dist >= 1, wind: windActive }) : null; // AI steering and wind share the existing ground collision request.
-        const desiredX = c.x + (motion?.x ?? nx * step), desiredY = c.y + (motion?.y ?? ny * step);
-        const canMoveX = creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c); // Used both to apply the normal X slide and to identify the blocking axis for escape diagnostics.
+        const avoidance = window.GroundObstacleAvoidance;
+        let localRoute = avoidance?.hasNpcRoute?.(c) ? steerRenderedCreature(c,tx,ty,step,dist,dt,movementOptions,motion,directionMul,false) : null; // Ordinary movement only pays one weak lookup.
+        const localStep = localRoute ? Math.min(step,localRoute.waypointDistance) : step;
+        const desiredX = c.x + (motion?.x ?? (localRoute?.x ?? nx) * localStep), desiredY = c.y + (motion?.y ?? (localRoute?.y ?? ny) * localStep);
+        const routeClear = localRoute ? creatureLocalSegmentClear(c,prevX,prevY,desiredX,desiredY) : false; // Swept diagonal detours cannot cut through a wall corner.
+        const canMoveX = localRoute ? routeClear : creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c); // Preserve native axis slide for ordinary travel.
         if (canMoveX) c.x = desiredX;
-        const canMoveY = creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c); // Used after X resolution so the ordinary axis-separated slide keeps its existing behavior.
+        const canMoveY = localRoute ? routeClear : creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c); // A detour is committed only as a complete swept segment.
         if (canMoveY) c.y = desiredY;
         const blockedX = Math.abs(desiredX - prevX) > 0.001 && !canMoveX; // Used below to detect a real collision rather than a zero-length axis request.
         const blockedY = Math.abs(desiredY - prevY) > 0.001 && !canMoveY; // Used with blockedX to distinguish collision stalls from ordinary target arrival.
         let moved = Math.hypot(c.x - prevX, c.y - prevY); // Used as the movement already achieved before deciding whether a collision escape is necessary.
-        let motionNX = motion && step > 0 ? motion.x / step : nx, motionNY = motion && step > 0 ? motion.y / step : ny; // Used for the reported velocity; replaced by the escape vector only when repositioning actually succeeds.
+        let motionNX = motion && step > 0 ? motion.x / step : localRoute?.x ?? nx, motionNY = motion && step > 0 ? motion.y / step : localRoute?.y ?? ny; // Used for the reported velocity; replaced by the escape vector only when repositioning actually succeeds.
         if (!motion?.wind && (blockedX || blockedY) && moved < step * window.EnemyCollisionReposition.MIN_MOVE_FRAC) {
           const remainingStep = Math.max(0, step - moved); // Used to keep axis-slide plus escape movement within the original per-frame travel budget.
-          const reposition = window.EnemyCollisionReposition.tryReposition(c, motionNX, motionNY, remainingStep, blockedX, blockedY); // Used only for active combat chases; companions/passive travel keep their existing movement behavior.
+          if (!localRoute && avoidance) {
+            localRoute = steerRenderedCreature(c,tx,ty,step,dist,dt,movementOptions,motion,directionMul,true);
+            if (localRoute && remainingStep > 0) {
+              const travel = Math.min(remainingStep,localRoute.waypointDistance),x=c.x+localRoute.x*travel,y=c.y+localRoute.y*travel;
+              if (creatureLocalSegmentClear(c,c.x,c.y,x,y)) { c.x=x;c.y=y;moved=Math.hypot(c.x-prevX,c.y-prevY);motionNX=localRoute.x;motionNY=localRoute.y; }
+            }
+          }
+          const reposition = moved < step * window.EnemyCollisionReposition.MIN_MOVE_FRAC ? window.EnemyCollisionReposition.tryReposition(c,motionNX,motionNY,Math.max(0,step-moved),blockedX,blockedY) : null; // Used only for active combat chases; companions/passive travel keep their existing movement behavior.
           if (reposition) {
             moved = Math.hypot(c.x - prevX, c.y - prevY);
             motionNX = reposition.nx;
@@ -6840,7 +6877,7 @@
           c._collisionRepositionDebug.active = false;
         }
         // A blocked axis must not advertise a phantom movement direction to the shared animation rig.
-        const resolvedVelocity = dt > 0 && (motion?.wind || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
+        const resolvedVelocity = dt > 0 && (motion?.wind || localRoute || blockedX || blockedY || step < effectiveSpeed * dt); // Arrival and collision steps must not exaggerate movement speed.
         c.vx = resolvedVelocity ? (c.x - prevX) / dt : motionNX * effectiveSpeed; c.vy = resolvedVelocity ? (c.y - prevY) / dt : motionNY * effectiveSpeed;
         if (motion?.wind) commitComposedMovement(c, motion, Math.hypot(motion.x, motion.y), moved);
         if (moved > 0) {
@@ -11625,6 +11662,10 @@
         getTownBuildingGroups: () => _townBuildingGroups,
         getTownBuildingDefs: () => _townBuildingDefs,
       });
+      window.GroundObstacleAvoidance?.init({
+        getGrid: area => area === currentArea ? window.GridTileAccessors.getActiveGrid() : null, // No remote-area scene warming.
+        isBlocked: (tile, area, col, row) => isSolid(tile.type) || !!tile.incline || !!tile.mapBoundary || !!tile._banditTentCollisionId || (area === 'farm' && worldObjects.has(col + ',' + row)), // Cheap shared terrain mask; exact geometry remains native.
+      });
       // mapId → [THREE.Object3D, ...] (meshes + point lights) — decor/processing
       // furniture props spawned for a zone map; see _spawnZoneDecorFurniture.
       const _zoneDecorFurnitureGroups = new Map();
@@ -12038,7 +12079,7 @@
               // tree" for one or both of them.
               if (isDeadBush || isBush || !isNativeBuild) vegGroup.userData.skipOcclusionFade = true;
               const groundY = tileSurfaceY(TileType.GRASS) + tierY;
-              vegGroup.position.set(cx, groundY, cz);
+              vegGroup.position.set(c + .5, groundY, r + .5); // Ground anchor is the native solid tile center, never the roots/canopy bounds.
               if (isShadewood) {
                 // Shadewood only: this is the species the "canopy influence
                 // radius"/"underside height" numbers were actually specified
@@ -13780,6 +13821,7 @@
         npcSurfaceY, // Cliff route graph uses the same tier surface as scheduled NPCs.
         tileSurfaceYInArea, // Injected so graph builds never depend on tile coordinate metadata.
         npcMovementConfig,
+        getCurrentArea: () => currentArea, // Only rendered, same-area NPCs use detailed local avoidance.
         npcTransitionPool,
         npcExteriorAreas: () => ['town', 'farm', ...Object.keys(EXTERIOR_ZONES)], // Finds a building's actual exterior entrance before selecting its exit destination.
         npcZoneEntryPoint: area => {

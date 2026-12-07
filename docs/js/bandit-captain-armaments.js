@@ -348,16 +348,19 @@
     const before = deps.inventory[boundKey];
     deps.inventory[boundKey] = 1; // No equippable weapon or learned magic exists yet.
     if (options.deferSave === true) return label; // Rootledoot caller snapshots this key in the atomic reward transaction.
+    const questStarted = record.origin === 'Fey' && window.FeyArmamentQuest?.maybeStart?.({ deferSave: true, silent: true }); // Save direct corpse loot and first quest discovery together, like ordinary Fey relics.
     let saved = true; // A thrown storage failure must leave the loot retryable just like an explicit rejection.
-    if (before !== 1) {
+    if (before !== 1 || questStarted) {
       try { saved = typeof deps.saveMemberWorldData === 'function' && deps.saveMemberWorldData() !== false; }
       catch (error) { saved = false; window.__farmLog?.('[captain-armaments] Bound weapon save failed: ' + String(error), 'warn'); }
     }
     if (!saved) {
       if (before === undefined) delete deps.inventory[boundKey]; else deps.inventory[boundKey] = before;
+      if (questStarted) window.FeyArmamentQuest?.rollbackDeferredStart?.();
       deps.showToast?.('Could not save the bound weapon. Search the body again.', false);
       return null;
     }
+    if (questStarted) window.FeyArmamentQuest?.notifyStarted?.();
     entity._captainWeaponLooted = true; // Repeated corpse reads cannot mint another copy.
     unlooted.delete(record.key);
     entity._captainEnchantmentFx?.dispose?.(); entity._captainEnchantmentFx = null;
