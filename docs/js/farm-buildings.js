@@ -412,7 +412,11 @@
   function _disposeMesh(mesh) {
     if (!mesh) return;
     deps.scene.remove(mesh);
-    mesh.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    mesh.traverse(o => {
+      o.geometry?.dispose?.();
+      if (Array.isArray(o.material)) o.material.forEach(material => material?.dispose?.());
+      else o.material?.dispose?.();
+    }); // Rotated authored structures can contain multi-material meshes.
   }
 
   function _buildStructureMesh(entry) {

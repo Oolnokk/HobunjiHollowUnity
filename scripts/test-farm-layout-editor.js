@@ -92,7 +92,7 @@ console.log('farm layout editor ok');
   const rooms = [roomA, roomB]; // Adjacent rooms with different dimensions.
   const tiles = new Map(), grid = Array.from({length: 30}, () => Array.from({length: 30}, () => ({type:'grass'})));
   let addition = {id:'inc',barnId:'a',col:5,row:4,w:3,h:1}, permitted = true, writes = 0, invalidations = 0;
-  const ctx = { console, window:null }; ctx.window = ctx;
+  const ctx = { console, window:null, LivestockNursery: {} }; ctx.window = ctx; // Skip the browser-only parser bootstrap.
   ctx.BarnIncubator = { rotationParts: () => [addition], applyRotatedParts: plans => { addition = {...plans[0]}; } };
   vm.createContext(ctx);
   for (const file of ['docs/js/farm-buildings.js','docs/js/farm-troughs.js']) vm.runInContext(fs.readFileSync(file,'utf8'),ctx,{filename:file});
@@ -105,6 +105,12 @@ console.log('farm layout editor ok');
   ctx.FarmTroughs.init({getFarmBuildings:()=>rooms,getBarnTiers:()=>({small:{slots:4},medium:{slots:6}})});
   const before = rooms.map(({id,col,row,w,h,rot})=>({id,col,row,w,h,rot}));
   const originalAddition = {...addition};
+  const additionTarget = api.rotateRect(addition,{col:5,row:4,w:8,h:6}); // Block only the turned incubator footprint.
+  grid[additionTarget.row][additionTarget.col].crop = 'crop';
+  assert.equal(api.rotateGroup('a').ok,false);
+  assert.equal(writes,0);
+  assert.deepEqual(rooms.map(({id,col,row,w,h,rot})=>({id,col,row,w,h,rot})),before);
+  delete grid[additionTarget.row][additionTarget.col].crop;
   grid[4][8].type = 'trench'; // Rotated room A would occupy this tile.
   assert.equal(api.rotateGroup('a').ok,false);
   assert.equal(writes,0);
@@ -114,6 +120,8 @@ console.log('farm layout editor ok');
   assert.deepEqual([addition.w,addition.h],[1,3]);
   assert.equal(api.connectedBarnRooms('a').length,2);
   assert.equal(tiles.get(roomA.col+','+roomA.row).id,'a');
+  assert.equal(tiles.get('5,5'),undefined,'old footprint tiles are released');
+  assert.equal(tiles.size,32,'exact occupied room area is retained');
   const join = api.localJoin(roomA,api.sharedEdge(roomA,roomB));
   assert.equal(join.side,'east'); assert.equal(join.start,0); assert.equal(join.end,3);
   const map = ctx.FarmTroughs.synthesizeBarnInteriorMapData('map_i_barn_a');
@@ -121,11 +129,18 @@ console.log('farm layout editor ok');
   assert.equal(map.exits[0].direction,'east');
   assert.ok(map.exits[0].tiles.every(([col])=>col===0));
   assert.equal(map.furniture.find(item=>item.troughIndex===0).rotY,0);
+  const trough = map.furniture.find(item=>item.troughIndex===0);
+  assert.deepEqual([trough.col,trough.row],[4,1],'canonical trough index remains tied to its rotated position');
   for(let i=0;i<3;i++) assert.equal(api.rotateGroup('a').ok,true);
   assert.deepEqual(rooms.map(({id,col,row,w,h,rot})=>({id,col,row,w,h,rot})),before,'four turns return all rooms to their original tiles');
   assert.deepEqual(addition,originalAddition,'four turns return attached incubator to its original tiles');
   assert.equal(invalidations,4);
   permitted=false;assert.equal(api.rotateGroup('a').ok,false);
+  permitted=true;
+  api.init({ TileType:types, COLS:30, ROWS:30, getFarmBuildings:()=>rooms,getHousePieceRects:()=>[],getGrid:()=>grid,worldObjects:tiles,
+    hasFarmPermission:()=>permitted, canRotateBarn:()=>false, debugLog(){},markTileDirty(){},recomputeWater(){},saveFarmLayout(){writes++;},saveMemberWorldData(){} });
+  assert.equal(api.rotateGroup('a').ok,false,'cannot rotate from inside a barn');
+  assert.equal(writes,4);
   const restored={id:'saved',kind:'barn',tier:'small',col:20,row:20,rot:3,stage:'built'};
   rooms.push(restored);api.spawnEntry(restored);
   assert.deepEqual([restored.w,restored.h,restored.rot],[3,4,3]);

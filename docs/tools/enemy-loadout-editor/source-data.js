@@ -16,9 +16,9 @@
       const name=theme[0].toUpperCase()+theme.slice(1);
       return [['harlyao-skeleton:'+theme,name+' Skeleton','Ruin Skeletons'],['harlyao-skeleton:'+theme+':coffin',name+' Coffin Guard','Ruin Skeletons']];
     }),
-    ['rootledoot:grunt','Rootledoot (Small)','Rootledoots'],
-    ['rootledoot:lieutenant','Rootledoot (Medium)','Rootledoots'],
-    ['rootledoot:captain','Big Rootledoot','Rootledoots'],
+    ['rootledoot:grunt','Rootledoot','Rootledoots'],
+    ['rootledoot:lieutenant','Mighty Rootledoot','Rootledoots'],
+    ['rootledoot:captain','Grand Rootledoot','Rootledoots'],
     ['harlyao-demolitionist', 'Harlyao Demolitionist', 'Undead'], // Ruin-only bomb carrier; future challenge encounters opt in through MinionCombat.makeDemolitionist.
     ['ghoul', 'Ghoul', 'Undead'],
     ['ghoul:shadowknight', 'Ghoul Shadowknight', 'Special Ghouls'], // Mine variants share the ghoul wardrobe/species; each can carry its own rule on top of the base Ghoul's.
@@ -345,7 +345,7 @@
     }
     if(kind.startsWith('rootledoot:')){
       const rank=kind.split(':')[1],entity=await window.Rootledoots.makeCombatant(data.gang,rank,tier,0,0,shared);
-      if(entity&&rank==='captain'&&!entity._banditCaptainArmament){window.BanditCombat.discardEntity?.(entity);throw Error('Big Rootledoot did not receive its required Fey weapon');}
+      if(entity&&rank==='captain'&&!entity._banditCaptainArmament){window.BanditCombat.discardEntity?.(entity);throw Error('Grand Rootledoot did not receive its required Fey weapon');}
       return entity;
     }
     if (kind.startsWith('maskbound:'))

@@ -83,3 +83,12 @@ assert.ok(status.assets.every(asset => asset.lodUrl?.endsWith('_lod-decimate-90.
 assert.ok(status.assets.filter(asset => asset.species === 'shadewood').every(asset => asset.branchedLodUrl?.includes('shadewood-branched_')));
 
 console.log(`PASS tree assets: ${Trees.ASSETS.length} base pairs + 3 branched shadewood pairs, 3-unit LOD switch, builder adapter, and procedural branch authority.`);
+
+// The near/far and branch families share the measured source trunk anchor.
+for (const entry of Trees.ASSETS) {
+  const anchor = Trees.trunkBaseFor(entry, {});
+  assert.ok(anchor.length === 3 && anchor.every(Number.isFinite));
+  assert.deepStrictEqual(Trees.trunkBaseFor(entry, {userData:{trunkBaseLocal:[0,0,0]}}), [0,0,0], 'centered new exports must never be corrected twice');
+}
+assert.deepStrictEqual(Trees.trunkBaseFor(Trees.entryFor('shadewood',0),{}),[-1.6041261,1.0251553,.7912789]);
+assert.deepStrictEqual(Trees.trunkBaseFor(Trees.entryFor('shadewood',2),{}),[.5206275,-.1524325,-1.8178425]);

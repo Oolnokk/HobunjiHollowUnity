@@ -170,11 +170,12 @@
       eligible:(c,r)=>tileEligible(c,r)&&(Number(tileAt(c,r)?.elevTier)||0)===elevation});
   }
   function makeCombatant(cfg,rank,tier,x,y,opts={}) {
-    const big=rank==='captain',name=big?'Big Rootledoot':'Rootledoot'; // Shared by live waves and the Workshop.
+    const big=rank==='captain',name=big?'Grand Rootledoot':rank==='lieutenant'?'Mighty Rootledoot':'Rootledoot'; // Canonical rank names for live waves and Workshop replays.
     const roster={...opts.rosterOverride,name,appearance:{...opts.rosterOverride?.appearance,speciesId:'mao-ao',gender:'male',cosmetics:{},bodyColors:Object.fromEntries(['A','B','C'].map(k=>[k,{hex:ROOT_COLOR}]))},equippedCosmetics:[],cosmeticSlots:{},appliedDyes:{},rootledoot:true}; // Restore the original Mao-ao humanoid anatomy with the Heftroot sprite and matching extremity colors.
+    delete roster.nameForge; // Old Workshop history may contain a generated bandit identity.
     const scale=big?1.35:rank==='lieutenant'?.82:.65;
     return window.BanditCombat.makeEntity({...cfg,_rootledootWeaponPool:true},rank,tier,x,y,{...opts,enemyClass:'rootledoot',rosterOverride:roster,preserveRoster:true,
-      avatarRigScale:opts.avatarRigScale||{x:scale,y:scale,head:1,offsetY:0},defOverride:{label:name,...opts.defOverride,rangedWeaponKey:null},
+      avatarRigScale:opts.avatarRigScale||{x:scale,y:scale,head:1,offsetY:0},defOverride:{...opts.defOverride,label:name,rangedWeaponKey:null},
       extra:{...opts.extra,rootledoot:true,rootledootBig:big,homeX:x,homeY:y,state:'chase'}});
   }
   async function spawnWave(rec) {

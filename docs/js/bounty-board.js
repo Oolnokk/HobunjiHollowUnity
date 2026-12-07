@@ -177,6 +177,9 @@ window.BanditNameForge={sourceVersion:'khymeryyan-all-culture-name-forge-v7',gen
     const originalRandomName = combat.randomName; // Preserved for compatibility callers without species/gender context.
 
     combat.makeEntity = async function(cfg, rank, tier, x, y, opts = {}) {
+      // Rootledoots have fixed rank names, not cultural or wanted-poster identities.
+      if (opts.extra?.rootledoot || opts.rosterOverride?.rootledoot || opts.enemyClass === 'rootledoot')
+        return originalMakeEntity.call(combat, cfg, rank, tier, x, y, opts);
       const candidatePin = rank === 'captain' && opts.nameOverride
         ? window.BountyBoard?.activeBountyForZone?.(opts.extra?.banditCampZoneId || opts.zoneId) : null;
       const bountyPin = candidatePin?.captainName === opts.nameOverride ? candidatePin : opts.captainIdentity || null; // Used below to force the already-posted captain's appearance as well as their name.

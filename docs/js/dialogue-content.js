@@ -560,7 +560,7 @@
     const provider = _dialogueTreeProviders.get(String(rec?.id || '')); // Used to let a stateful feature choose one ordinary authored tree for this interaction.
     if (provider) {
       try {
-        const provided = provider(rec); // Used as the already-routed tree; the provider owns its quest/state eligibility.
+        const provided = provider(rec, options); // Used as the already-routed tree; the provider owns its quest/state eligibility.
         if (provided) {
           if (_traceActive()) _dlgTraceSelection = { mode: 'provider', source: `tree provider registered for "${rec?.id}" (feature module), tree ${provided.id}`, reason: 'A feature-owned tree provider routed this interaction (quest/state logic), bypassing condition matching', world: _dlgWorldState(rec), candidates: [] };
           return provided;
@@ -587,7 +587,7 @@
     }
     for (const [id, context] of _contextProviders) {
       try {
-        const provided = context.treeFor?.(rec, { world, defaultTree: picked }); // Authored choice, before optional personality supplementation.
+        const provided = context.treeFor?.(rec, { world, defaultTree: picked, options }); // Authored choice, before optional personality supplementation.
         if (!provided) continue;
         if (_traceActive()) _dlgTraceSelection = { mode: 'context', source: id, reason: 'Contextual content replaced the normal fallback', world, candidates: [] };
         return provided;
@@ -667,7 +667,7 @@
     optEls.forEach(el => {
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) { label.textContent = ''; label.style.fontSize = ''; }
+      if (label) { label.textContent = ''; label.style.fontSize = ''; label.style.fontStyle = ''; }
       el.classList.remove('dlg-opt-visible');
       el.onclick = null;
       el.disabled = false;
@@ -676,7 +676,10 @@
       const el = optEls[i];
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) label.textContent = _resolveTokens(c.label || '', _dlgNpcRec);
+      if (label) {
+        label.textContent = _resolveTokens(c.label || '', _dlgNpcRec);
+        label.style.fontStyle = c.italic === true ? 'italic' : ''; // Action descriptions can be italic without inserting literal asterisks.
+      }
       el.classList.add('dlg-opt-visible');
       el.disabled = !!c.disabled;
       el.onclick = () => {
@@ -717,7 +720,7 @@
             deps.closeNpcDialogue(); deps.openMenu('metalCraftShop');
             skipNav = true;
           } else if (act.type === 'startChat') {
-            _beginNpcConversation(_dlgNpcRec, { chatOnly: true });
+            _beginNpcConversation(_dlgNpcRec, { chatOnly: true, skipOptionalQuest: act.skipOptionalQuest });
             skipNav = true;
           } else if (act.type === 'acceptFavor') {
             deps.setQuestStatus(act.taskId, 'available', {});
@@ -773,7 +776,7 @@
       const el = document.getElementById(`dlgOpt${i}`);
       if (!el) return;
       const label = el.querySelector('.dlg-opt-label');
-      if (label) { label.textContent = ''; label.style.fontSize = ''; }
+      if (label) { label.textContent = ''; label.style.fontSize = ''; label.style.fontStyle = ''; }
       el.classList.remove('dlg-opt-visible'); el.onclick = null;
     });
     const continueBtn = document.getElementById('npcDialogueContinue');

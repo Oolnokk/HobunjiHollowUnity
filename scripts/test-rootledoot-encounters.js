@@ -59,8 +59,9 @@ async function main() {
   w.BanditCaptainArmaments={discard(){},boundKeyFor:()=>boundWeaponKey,grantCorpseWeapon:(_c,opts)=>{assert.equal(opts.deferSave,true);bag[boundWeaponKey]=1;return 'Bound Fey weapon';}};
   w.BanditCombat={loadGangConfig:async()=>({}),makeEntity:async(cfg,rank,tier,x,y,o)=>{
     spawnCount++;if(block&&spawnCount===block.index)await block.promise;
-    return {...o.extra,x,y,health:100,areaId:zone,avatarRef:{group:{parent:scene},modelHeight:1.35},_banditCaptainArmament:rank==='captain'?{key:'captain-test-fey',origin:'Fey',enchantments:{base:['test'],flourishes:{}}}:null};
+    return {...o.extra,x,y,health:100,areaId:zone,name:o.rosterOverride?.name,rosterRecord:o.rosterOverride,def:o.defOverride,banditRank:rank,isBandit:true,avatarRef:{group:{parent:scene},modelHeight:1.35},_banditCaptainArmament:rank==='captain'?{key:'captain-test-fey',origin:'Fey',enchantments:{base:['test'],flourishes:{}}}:null};
   }};
+  load('bounty-board.js',w,doc); // Exercise the production cultural-name adapter over the mocked humanoid factory.
   load('gear-member-transaction.js',w,doc);
   w.CharacterMetaSave={update(fn){if(!allowSave)return false;fn({},{});return true;}};
   w.GearMemberTransaction.init({inventory:bag,getGearInventory:()=>gear,captureMemberWorldData:()=>({}),showToast(){}});
@@ -83,6 +84,18 @@ async function main() {
   w.HobunjiHandModelProfiles={mutate(){rigChanges++;}};
   const probe=await root.makeCombatant({},'grunt',0,0,0);
   assert.equal(rigChanges,0);assert.equal(probe.rootledoot,true);
+  assert.equal(w.BanditCombat.__captainNameForgeAdapterInstalled,true);
+  for(const [rank,name] of [['grunt','Rootledoot'],['lieutenant','Mighty Rootledoot'],['captain','Grand Rootledoot']]){
+    const actor=await root.makeCombatant({},rank,0,0,0,{rosterOverride:{name:'Old generated name',nameForge:{display:'Old generated name'}},defOverride:{label:'Old label'}});
+    assert.equal(actor.name,name);
+    assert.equal(actor.rosterRecord.name,name);
+    assert.equal(actor.def.label,name);
+    assert.equal(actor.rosterRecord.nameForge,undefined);
+    assert.equal(actor.banditNameIdentity,undefined);
+    assert.equal(actor.banditCaptainIdentity,undefined);
+    assert.equal(actor.isBandit,true); // AI ownership stays unchanged.
+    assert.equal(actor.banditRank,rank);
+  }
   spawnCount=0; // Probe must not alter the wave-count fixture.
   root.init({player,TILE:64,rnd:rand,hostiles,worldId:()=>'test',cycle:()=>1,day:()=>day,getArea:()=>zone,getGrid:()=>grid,walkable:(c,r)=>!!grid[r]?.[c]&&!grid[r][c].blocked,isBareGround:()=>true,getNpcWalkers:()=>walkers,isInCombat:()=>inCombat,canActivate:()=>canActivate,surfaceY:()=>0,getScene:()=>activeScene,despawn:c=>c.avatarRef.group.parent=null,canReceiveRoot:()=>true,giveRoot:()=>bag.feyHeftroot=(bag.feyHeftroot||0)+1});
   // Every suitable chunk owns one 3x3 footprint, and a wall separates even same-tier spawn tiles.

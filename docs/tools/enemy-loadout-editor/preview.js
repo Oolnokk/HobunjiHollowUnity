@@ -70,7 +70,7 @@ const files = [
   'js/combat/combat-quickattacks.js?v=20261205cooldownCue1',
   'js/combat/combat-charged-breaker.js?v=20261130livingGustAudit1',
   'js/combat/combat-counter-shield.js?v=20261205h408feb6',
-  'js/combat/ranged-weapons.js?v=20261204interactionAuthority3',
+  'js/combat/ranged-weapons.js?v=20261207rootNames1',
   'js/alchemy-system.js?v=20261128sharedCredit3',
   'js/combat/enemy-loadout-rules.js?v=20261127ruinViewer1',
   'js/creature-presentation-disposal.js?v=20261203step2Disposal1',
@@ -97,9 +97,9 @@ const files = [
   'js/bandit-captain-armaments.js?v=20261207custodyRecovery2',
   'js/wilderness-placement-rules.js?v=20261203consolidationPlacement2',
   'js/wilderness-encounter-runtime.js?v=20261201placement3',
-  'js/rootledoot-encounter.js?v=20261206loneWildlife1',
+  'js/rootledoot-encounter.js?v=20261207rootNames1',
   'js/combat/ranged-weapon-archetypes.js?v=20261202inputAudit5',
-  'tools/enemy-loadout-editor/source-data.js?v=20261129captainHideoutConfig1',
+  'tools/enemy-loadout-editor/source-data.js?v=20261207rootNames1',
 ];
 // Fetch scripts concurrently without changing their dependency-sensitive execution order.
 function createScriptPreloader(doc) {

@@ -135,7 +135,31 @@ assert(ranged.includes('ACTOR_HITBOX_CACHE_MS = 16'), 'actor hitbox work is shar
 assert(ranged.includes('WOULD_HIT_CACHE_MS = 50'), 'HUD hit prediction is throttled to 20 Hz');
 assert(ranged.includes('coverHit.t <= nearest.interval.enter'), 'semantic cover wins only when it is in front of the nearest actor');
 assert(ranged.includes('updateBanditAimLabel'), 'aiming updates the bandit identity label');
-assert(/setAimLabel\?\.\([^\n]*\(bandit\.name \|\| 'Bandit'\)[^\n]*\+ rank\)/.test(ranged), 'bandit labels include name and rank');
+// Execute the shipping aim-label function for ordinary, tribal, Fey and tutorial targets.
+{
+  const start=ranged.indexOf('  function updateBanditAimLabel()');
+  const end=ranged.indexOf('  function update(dt)',start);
+  assert(start>=0&&end>start,'aim label implementation is available');
+  let label='',candidate=null,aiming=true,now=0; // Advance past the production 80 ms decision throttle between cases.
+  const world={BanditCombat:{RANK_LABEL:{grunt:'Bandit',lieutenant:'Bandit Lieutenant',captain:'Bandit Captain'}},
+    WorldPopupText:{setAimLabel(_group,text){label=text;},clearAimLabel(){label='';}}};
+  const update=vm.runInNewContext(ranged.slice(start,end)+'\nupdateBanditAimLabel;',{
+    deps:{isWeaponAiming:()=>aiming},focusedHostile:()=>({candidate:{data:candidate}}),window:world,performance:{now:()=>now+=100}});
+  function check(actor,expected){
+    candidate={isBandit:true,avatarRef:{group:{}},...actor};
+    update();assert.equal(label,expected);
+  }
+  check({name:'Named Bandit',banditRank:'captain'},'Named Bandit · Bandit Captain');
+  check({name:'Oddclaw',combatRoleLabel:'Sparring Partner'},'Oddclaw - Sparring Partner');
+  for(const [rank,name] of [['grunt','Rootledoot'],['lieutenant','Mighty Rootledoot'],['captain','Grand Rootledoot']]){
+    check({name,def:{label:name},rootledoot:true,banditRank:rank},name);
+  }
+  check({name:'Porakaneki Hunter',banditRank:'grunt',isTribeHunter:true},'Porakaneki Hunter');
+  check({name:'Omgurku Avenger',banditRank:'grunt',isTribeHunter:true},'Omgurku Avenger');
+  check({name:'Legacy Hunter',banditRank:'grunt',isPorakanekiHunter:true},'Legacy Hunter');
+  check({name:'Barbarian',banditRank:'grunt',isBarbarian:true},'Barbarian');
+  aiming=false;update();assert.equal(label,'');
+}
 
 assert(bandits.includes('_applyBanditTentGridCollision'), 'standing tents stamp a cheap runtime collision footprint');
 assert(bandits.includes('tile._banditTentCollisionId = obj.id'), 'tent collision stamps non-rendering tile metadata');

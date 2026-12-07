@@ -110,5 +110,37 @@ assert(api?.installed, 'module installs against the fake THREE');
   assert.equal(api.performanceCounters().classificationFullScans,scans+1);
   api.setSlowClassificationFallbackEnabled(false);api.scanScene(pilotScene);
   assert.equal(api.performanceCounters().classificationFullScans,scans+2,'toggle restores immediate conservative scan');
+  const auxiliary = new Scene(), camera = new Camera(), previewRenderer = new WebGLRenderer();
+  const auxiliaryMesh = makeMesh({ renderOrder: api.LEGACY_HELD_RENDER_ORDER });
+  auxiliary.add(auxiliaryMesh);
+  await Promise.resolve(); // Separate ordinary add classification from render-time repair.
+  let traversals = 0;
+  auxiliary.traverse = function (visit) {
+    traversals++;
+    Scene.prototype.traverse.call(this, visit);
+  };
+  const world = { renderer, scene: pilotScene }; // The same frame runs one world plus multiple offscreen passes.
+  window.RenderHooks = { currentWorldFrame: () => world };
+  const beforeAux = api.performanceCounters();
+  const beforeWorldRenders = api.snapshot().baseWorldRenders;
+  const beforeNative = renderCalls;
+  renderer.render(auxiliary, camera);
+  renderer.render(auxiliary, camera);
+  assert.equal(renderCalls, beforeNative + 2, 'each private scene still renders once');
+  assert.equal(traversals, 0, 'private draws never walk the scene for held classification');
+  let afterAux = api.performanceCounters();
+  assert.equal(afterAux.classificationFullScans, beforeAux.classificationFullScans);
+  assert.equal(api.snapshot().baseWorldRenders, beforeWorldRenders, 'private draws skip world replay preparation');
+  assert.equal(afterAux.auxiliarySceneBypassRenders, beforeAux.auxiliarySceneBypassRenders + 2);
+  time = 4000;
+  renderer.render(pilotScene, camera);
+  afterAux = api.performanceCounters();
+  assert(afterAux.classificationFullScans > beforeAux.classificationFullScans, 'world presentation still classifies the active scene');
+  previewRenderer.render(auxiliary, camera);
+  assert.equal(traversals, 1, 'a separate renderer inside the bracket retains standalone behavior');
+  window.RenderHooks = null;
+  time = 5000;
+  renderer.render(auxiliary, camera);
+  assert.equal(traversals, 2, 'the same renderer outside the bracket still handles standalone previews');
   console.log('held classification batching, cadence pilot and scene retirement: ok');
 })().catch((error) => { console.error(error); process.exit(1); });

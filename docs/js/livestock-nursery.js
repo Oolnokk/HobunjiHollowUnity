@@ -220,8 +220,9 @@
       nursery.tier = NURSERY_TIER;
       nursery.nursery = true;
       nursery.protected = true;
-      nursery.w = NURSERY_PIECE_DEF.w;
-      nursery.h = NURSERY_PIECE_DEF.h;
+      const turned = (nursery.rot || 0) % 2; // Preserve the already registered rotated footprint on every menu refresh.
+      nursery.w = turned ? NURSERY_PIECE_DEF.h : NURSERY_PIECE_DEF.w;
+      nursery.h = turned ? NURSERY_PIECE_DEF.w : NURSERY_PIECE_DEF.h;
       patchNurseryWorldObject(nursery);
       return nursery;
     }
@@ -754,18 +755,28 @@
   function nurseryInteriorMap() {
     const nursery = ensureNurseryBuilding();
     if (!nursery) return null;
-    const cols = Math.max(6, nursery.w * 2);
-    const rows = Math.max(5, nursery.h * 2);
+    const rot = nursery.rot || 0; // Quarter-turns share the barn's grid coordinate transform.
+    const canonicalCols = Math.max(6, NURSERY_PIECE_DEF.w * 2);
+    const canonicalRows = Math.max(5, NURSERY_PIECE_DEF.h * 2);
+    const cols = rot % 2 ? canonicalRows : canonicalCols, rows = rot % 2 ? canonicalCols : canonicalRows;
     const floor = [];
     for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) floor.push([col, row]);
-    const center = Math.floor(cols / 2);
-    const doorCols = [center - 1, center, center + 1].filter(col => col > 0 && col < cols - 1);
+    const center = Math.floor(canonicalCols / 2);
+    const doorCols = [center - 1, center, center + 1].filter(col => col > 0 && col < canonicalCols - 1);
+    const doorTiles = doorCols.map(col => {
+      let rect = { col, row: canonicalRows - 1, w: 1, h: 1 }, w = canonicalCols, h = canonicalRows;
+      for (let i = 0; i < rot; i++) {
+        rect = window.FarmBuildings.rotateRect(rect, { col: 0, row: 0, w, h });
+        [w, h] = [h, w];
+      }
+      return [rect.col, rect.row];
+    }); // Entrance follows the actual exterior, including odd-sized Nursery footprint.
     return {
       schema: 'hobunji_building_interior.v1',
       id: NURSERY_MAP_ID,
       name: 'Nursery Interior',
       cols, rows,
-      exits: [{ id: 'exit_nursery_front', label: 'Nursery Door', tiles: doorCols.map(col => [col, rows - 1]), targetMap: '', spawnCol: 0, spawnRow: 0 }],
+      exits: [{ id: 'exit_nursery_front', label: 'Nursery Door', tiles: doorTiles, direction: rot ? window.FarmBuildings.rotateSide('north', rot) : 'north', targetMap: '', spawnCol: 0, spawnRow: 0 }],
       colliders: [], vendorZones: [], floor, furniture: [], npcStations: [],
     };
   }
