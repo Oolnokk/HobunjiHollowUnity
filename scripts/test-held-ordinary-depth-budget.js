@@ -80,6 +80,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     restoreMaterialStates(states) { for (const [material, state] of states) material.depthWrite = state.depthWrite; },
     prepareGroundDepthMaterials: () => new Map(),
     prepareSubmergedOverlayStencilMaterials: () => new Map(), prepareOverlayCoverTintMaterials: () => new Map(), prepareTintCoverDepthMaterials: () => new Map(),
+    slushSinglePassEnabled: false, // The separate production WebGL fixture exercises the opt-in GPU path.
     waterReplayCount: 0, WATER_REPLAY_MASK: 8, HELD_OVERLAY_MASK: 2, GROUND_REPLAY_MASK: 4, PORTRAIT_WATER_MASK: 16,
     waterOnlyBranchPruneEnabled: prune, waterOnlyPrunedFrames:0, waterOnlyPrunedBranches:0, waterOnlyPruneFallbacks:0,
     mixedWaterBranchPruneEnabled:mixedPrune,mixedWaterPrunedFrames:0,mixedWaterPrunedBranches:0,mixedWaterPruneFallbacks:0,mixedWaterVisited:0,

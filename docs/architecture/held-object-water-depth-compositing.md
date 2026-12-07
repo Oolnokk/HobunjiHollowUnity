@@ -9,6 +9,8 @@
 
 > **Slush tint restored (4 Dec 2026).** The earlier protected-cap-only optimization saved three native renders but erased submerged replayed feet in wilderness and allowed feet/portraits to cover slush on the farm. Slush again uses the shared depth-tested translucent tint path, with the original world-space opacity mask. Opaque snow remains non-tintable. The existing static slush footprints and scissor bounds limit replay candidates.
 
+> **Flat slush render experiment.** The opt-in **Combine flat slush tint and depth** setting writes cover depth in the existing stencil-tested blend. It saves one native cover submission when the replay sees a single horizontal sheet. Terrain generation supplies the tile height bounds and the held compositor checks only the active replay rectangle, with a 96-tile limit. Mixed water, slopes within that rectangle, transforms and unbounded views keep both cover draws. The portrait stencil and held-depth passes stay in the existing order.
+
 > **Regression warning (farm flood, October 19, 2026):** Do not move the
 > **colorless opaque-grass/path depth restore** after the water/slush tint
 > pass. Doing so reintroduces irregular teal floodwater patches over raised
