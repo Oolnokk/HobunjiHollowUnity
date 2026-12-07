@@ -988,15 +988,17 @@
       }
       if (!useFrozen) continue;
       mesh.geometry = pose.geometry;
+      entry.hadOwnSkinFlag = Object.prototype.hasOwnProperty.call(mesh, 'isSkinnedMesh'); // r187 owns the flag per mesh; r128 inherits it.
       mesh.isSkinnedMesh = false;
       frozenDraws.push(entry);
     }
   }
 
   function endFrozenDraw() {
-    for (const { mesh, source, materials } of frozenDraws) {
+    for (const { mesh, source, materials, hadOwnSkinFlag } of frozenDraws) {
       mesh.geometry = source;
-      delete mesh.isSkinnedMesh;
+      if (hadOwnSkinFlag) mesh.isSkinnedMesh = true;
+      else delete mesh.isSkinnedMesh; // Restore the inherited r128 flag without creating an own property.
       for (const material of materials) material.skinning = true;
     }
     frozenDraws.length = 0;
