@@ -365,7 +365,7 @@
       updateBabyElbowGuides();
     }
     hidePreviewGuidesOutsideCarry();
-    status(carrierLabel()+' · '+(typeof previewSource==='string'?previewSource+' · ':'')+(previewActor?.userData?.carrierRigScale?'rig '+Object.values(previewActor.userData.carrierRigScale).map(v=>v.toFixed(2)).join('/')+' · ':'')+(editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at posterior + offset · scale '+scale.toFixed(2));
+    status(carrierLabel()+' · '+previewSource+' · '+(previewActor?.userData?.carrierRigScale?'rig '+Object.values(previewActor.userData.carrierRigScale).map(v=>v.toFixed(2)).join('/')+' · ':'')+(editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at posterior + offset · scale '+scale.toFixed(2));
   }
   function frameHoldingPreview(){
     const bounds=new THREE.Box3().setFromObject(editingBaby?babyReference:root);
@@ -467,7 +467,7 @@
     }
     refreshCarrierPosterior(model); // Read after the hand attach hook has finalized canonical parent scaling.
     disableReferencePicking(previewRig);
-    previewSource=placeholder?'placeholder':(previewLegs&&model.userData?.neckRig?.available?'runtime-rig':'runtime-portrait'); // Mobile debug distinguishes instant feedback from completed loading.
+    previewSource=placeholder?'placeholder':(previewLegs&&previewHands&&model.userData?.neckRig?.available&&previewRig.userData.hobunjiCharacterRigScaleState?'runtime-rig':'partial runtime rig'); // Mobile debug distinguishes instant feedback from completed loading.
     if(editingBaby)setBabyBones(!!el('carryBabyBones').checked); // Reconnect paper bones after async GLB arrival.
     syncHoldingPreview();
     if(avatarGroup)avatarGroup.visible=!!state.avatar.visible&&!heldPreview.visible; // Respect the independent Avatar-tab visibility preference.
@@ -487,6 +487,7 @@
     try{
       const portrait=await renderSeatPortrait(species,gender);
       if(ticket!==previewTicket)return;
+      if(!portrait.profile?.fighter)throw new Error('Repository portrait profile unavailable for '+carrierLabel());
       const head=document.createElement('canvas'); // Match the NPC walker's separate base-head scan for neck placement.
       head.width=portrait.front.width;head.height=portrait.front.height;
       let headReady=false; // A missing isolated-head render may fall back to the full portrait scan, not discard a good body.
@@ -494,7 +495,7 @@
       catch(error){log('Carrier head scan unavailable: '+(error?.message||error),'warn');}
       if(ticket!==previewTicket)return;
       installPreviewPortrait({...portrait,head:headReady?head:undefined});
-      if(!previewHands)status(carrierLabel()+' shown; hand assets unavailable, grip guides remain.');
+      if(previewSource!=='runtime-rig')log(carrierLabel()+' preview is incomplete: '+previewSource+' (check rig/limb availability).','warn');
     }catch(error){
       if(ticket!==previewTicket)return;
       if(previewActor){
@@ -525,7 +526,7 @@
   document.getElementById('carryFrameHoldingPose').addEventListener('click',frameHoldingPreview);
   const speciesSelect=el('carryPreviewSpecies'),genderSelect=el('carryPreviewGender'); // Reuse the seating editor's authoritative species catalog.
   const configuredSpecies=window.SCRATCHBONES_CONFIG?.game?.appearanceEditor?.species||{};
-  const speciesOptions=[...new Set([...availableSeatSpecies(),...Object.keys(configuredSpecies).filter(key=>configuredSpecies[key]?.genders?.length)])].sort();
+  const speciesOptions=[...new Set([...availableSeatSpecies(),...Object.keys(configuredSpecies).filter(key=>configuredSpecies[key]?.genders?.length)])].filter(key=>key!=='omgurku').sort(); // This humanoid carrier rig does not implement the Omgurku quadruped chassis.
   for(const species of speciesOptions)speciesSelect.add(new Option(humanize(species),species));
   if(!speciesOptions.includes(previewSpecies))previewSpecies=speciesOptions[0]||'mao-ao';
   speciesSelect.value=previewSpecies;
@@ -1242,6 +1243,7 @@
   window.HobunjiCarryableFurnitureAuthor={
     normalize:normalized,
     furnitureCarryable:()=>editingBaby?savedFurnitureCarry:state.carryable, // Database export must never serialize isolated baby grips.
+    refreshCarrier:replaceCarrierPreview, // Portrait fog mask and species changes invalidate the same cached visual instance.
     resetFurniturePose:()=>{furniturePreviewPose=null;}, // Database replacement shares the same preview reset as JSON import.
     snapshot:()=>({carryable:cloneJson(state.carryable),editingBaby,randomBabyCount:babyPreviewRolls,randomBabyStatus:babyPreviewStatus,storedFurnitureUnchanged:!!savedFurnitureCarry,babyProfile:window.FamilyBabyCarryPose?.snapshot?.()||null,selected:state.selectedType==='carry'?state.selectedId:null,backPreview:babyPoseIsBack(),preview:{visible:heldPreview.visible,keepVisible:keepCarrierVisible,species:previewSpecies,gender:previewGender,ready:!!previewActor,hands:!!previewHands,legs:!!previewLegs,rigScale:previewActor?.userData?.carrierRigScale||null,source:previewSource,babyPoseView,babyPortraitWidth,babyPortraitHeight,babyGripAnchors,babyBoneView:!!el('carryBabyBones')?.checked,babyElbows:cloneJson(state.carryable?.elbows||{}),babyPortraitUV:false,infantWorldPosition:editingBaby?babyPoseFrame.getWorldPosition(new THREE.Vector3()).toArray():null,infantWorldQuaternion:editingBaby?babyPoseFrame.quaternion.toArray():null,adultStationary:editingBaby}})
   };
