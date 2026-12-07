@@ -106,6 +106,21 @@ assert(Number.isFinite(built.floorSurfaceY), 'cavern synthesis must expose a fin
 assert.strictEqual(built.floor.length, Object.keys(banubu.tiles).length);
 assert.strictEqual(carveCall.floor.length, built.floor.length, 'the exact painted locale footprint must be handed to the cavern sculptor');
 assert.deepStrictEqual(carveCall.options.entrance, { col: 6, row: 10, side: 'south' });
+const basement = require('../docs/config/maps/map_i_watchhouse_arena.json');
+const basementBuilt = context.CavernGenerator.synthesizeBuildingCavernMapData(basement); // Same locale synthesis call, with the actual authored building map.
+assert.strictEqual(basementBuilt.id, basement.id);
+assert.strictEqual(basementBuilt.wallStyle, basement.wallStyle, 'keep the original underground room classification');
+assert.strictEqual(basementBuilt.floor, basement.floor, 'arena walkable tiles are unchanged');
+assert.strictEqual(basementBuilt.furniture, basement.furniture, 'fight club board and benches retain all authored placement settings');
+assert.strictEqual(basementBuilt.exits, basement.exits, 'stairs retain the exact original destination and door settings');
+assert.strictEqual(basementBuilt.colliders, basement.colliders);
+assert.strictEqual(basementBuilt.mesh.surfaceMaterial, banubu.cavern.surfaceMaterial);
+assert.strictEqual(basementBuilt.cavernSeed, basement.authoredCavern.seed);
+assert.strictEqual(Object.keys(basementBuilt.floorSurfaceByTile).length, basement.floor.length);
+assert.deepStrictEqual(carveCall.options.entrance, { col: 10, row: 18, side: 'south' });
+assert.strictEqual(carveCall.floor.length, basement.floor.length);
+assert(!basement.mesh, 'authored input must remain serializable and unmodified');
+assert.strictEqual(context.CavernGenerator.synthesizeBuildingCavernMapData(basementBuilt), basementBuilt, 'already-generated rooms do not carve twice');
 const builtColorPools = context.CavernGenerator.synthesizeLocaleCavernMapData(colorPools); // Run only after Banubu carve-call assertions so the second synthesis cannot overwrite that fixture.
 assert.strictEqual(builtColorPools.mesh.surfaceMaterial, 'farm-cliff', 'Color Pools synthesized shell carries Banubu-compatible farm-cliff metadata into the shared renderer');
 assert.strictEqual(built.keyGatedDoors[0].requiresKeyItem, 'color_pools_key');
