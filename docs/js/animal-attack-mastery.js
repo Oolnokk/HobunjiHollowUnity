@@ -169,7 +169,7 @@
       for(let rank=1;rank<=5;rank++){
         const select=document.createElement('select'); // Stable ID also permits the generic controller stepper to restore focus after external rerenders.
         select.className='settings-select';
-        select.id='companionMastery_'+encodeURIComponent(String(entry.id??entry.kind))+'_'+ability.id+'_'+rank;
+        select.id=(panel.id||'stableMastery')+'_companionMastery_'+encodeURIComponent(String(entry.id??entry.kind))+'_'+ability.id+'_'+rank;
         select.style.cssText='min-width:0;width:100%;min-height:44px';
         select.setAttribute('aria-label',ability.label+' mastery rank '+rank);
         const placeholder=document.createElement('option');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
