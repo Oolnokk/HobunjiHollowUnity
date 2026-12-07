@@ -308,7 +308,8 @@ assert.equal(scene.children.size, 6, 'cooling enemy uses one face while the read
 deps.hostileObjects = [near];
 scheduledFrame({ timestamp: 1096 });
 const timerFace = [...scene.children].find(sprite => sprite.name === 'quick_attack_bonus_reticle');
-const startingSize = timerFace.scale.x;
+const startingSize = timerFace.scale.x; // Fixed cooling size used to verify there is no recovery interpolation.
+assert.ok(Math.abs(startingSize - 1.38 * 0.15) < 1e-9, 'cooldown starts at exactly 15% of full size');
 assert.equal(timerFace.material.color.hex, 0x888888);
 assert.equal(scene.children.size, 1, 'cooldown hides and detaches all glow layers');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets[0].progress, 0.0012);
@@ -319,15 +320,19 @@ context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: tru
 near.x = 81; // Beyond white threshold of 80px, within full reach.
 scheduledFrame({ timestamp: 3590 });
 assert.equal(timerFace.material.color.hex, 0x444444, 'cooldown and distance warnings combine');
-assert.ok(Math.abs(timerFace.scale.x - 1.38 * 0.575) < 1e-9, 'halfway through cooldown uses exactly 57.5% of unpulsed full size');
-assert.ok(timerFace.scale.x > startingSize);
+assert.equal(timerFace.scale.x, startingSize, 'halfway through cooldown the face remains at its initial small size');
 assert.equal(scene.children.size, 1, 'timer remains without glow even when its condition changes');
 near.x = 32;
 scheduledFrame({ timestamp: 4590 });
 assert.equal(timerFace.material.color.hex, 0x888888, 'returning to close range removes only the distance penalty');
 near.x = 81;
 context.Combat.getQuickAttackConditions = () => ({ behind: true, exhausted: true });
+scheduledFrame({ timestamp: 6089 });
+assert.equal(timerFace.scale.x, startingSize, 'the face remains small even one millisecond before expiry');
+assert.equal(timerFace.material.color.hex, 0x444444, 'both darkness penalties persist until expiry');
+assert.equal(scene.children.size, 1, 'glow stays detached until expiry');
 scheduledFrame({ timestamp: 6090 });
+assert.ok(Math.abs(timerFace.scale.x / 1.38 - 1) <= 0.05 + 1e-9, 'expiry snaps immediately to full size, including the ordinary ready-state pulse');
 assert.equal(timerFace.material.color.hex, 0x888888, 'expiry removes only cooldown darkness while still far');
 assert.equal(scene.children.size, 5, 'all glow layers return on expiry');
 assert.equal(context.QuickAttackBonusIndicator.snapshot().coolingTargets.length, 0);
