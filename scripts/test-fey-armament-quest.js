@@ -24,6 +24,7 @@ class Element {
     if (this.tagName === 'select' && child.selected) this.value = child.value;
     return child;
   }
+  append(...children) { for (const child of children) this.appendChild(child); }
   setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
   addEventListener(event, fn) { (this.listeners[event] ||= []).push(fn); }
   dispatch(event) { for (const fn of this.listeners[event] || []) fn(); }
@@ -45,6 +46,8 @@ let saves = 0; // Verifies new weapon and quest persist together on first acquis
 let failSave = false; // Simulates a canonical member-save rejection during grant and dialogue completion.
 let gearSaves = 0; // Verifies enchanting uses the existing gear-save adapter.
 const messages = [];
+let custodyStory = { delversGuild: {} }; // Real checkpoint reads/writes this character's isolated world ledger.
+let licensed = true; // Allows the regression to exercise both the Guild referral and legal reclaim.
 const enchantments = {
   BASE_LIMIT: 2,
   DEFINITIONS: {
@@ -87,7 +90,8 @@ const window = {
     registerContextProvider(id, handler) { registered.contexts[id] = handler; },
     registerNodeEnterHandler(id, handler) { registered.nodes[id] = handler; },
   },
-  DelversGuild: { isMember: () => true, canEnchant: () => true, dialogueTree: () => null },
+  OpeningStoryCutscene: { getStory: () => custodyStory, updateStory(_p, patch) { custodyStory = { ...custodyStory, ...patch }; return true; } },
+  DelversGuild: { isMember: () => licensed, canEnchant: () => true, dialogueTree: () => null },
   WorldMetaStore: { loadArtifactCollection: () => ({ donated: [], pendingUnlocks: [] }), saveArtifactCollection: () => true },
   TasksPanel: { render() {} },
   CharacterMetaSave: { update(mutate) {
@@ -98,7 +102,7 @@ const window = {
   setTimeout(fn) { fn(); },
 };
 const context = vm.createContext({ window, document, console, Date, Math, performance: { now: () => 0 } });
-for (const path of ['docs/js/gear-member-transaction.js', 'docs/js/fey-armament-quest.js', 'docs/js/harlyao-relics.js', 'docs/js/artifact-collection.js']) {
+for (const path of ['docs/js/gear-member-transaction.js', 'docs/js/fey-armament-quest.js', 'docs/js/harlyao-relics.js', 'docs/js/town-magic-checkpoint.js', 'docs/js/artifact-collection.js']) {
   vm.runInContext(fs.readFileSync(path, 'utf8'), context, { filename: path });
 }
 const deps = {
@@ -107,6 +111,7 @@ const deps = {
   inventoryItems: [],
   TOOL_ITEM_DEFS: { sword: { label: 'Sword', slots: ['weapon'] } },
   getGearInventory: () => gear,
+  getPackClothing: () => [],
   getQuestProgress: () => profile.questProgress,
   saveMemberWorldData() { saves++; return !failSave; },
   saveGearInventory() { gearSaves++; },
@@ -182,6 +187,51 @@ assert.equal(finish('jubmir', jubmir), false, 'cannot advance without a weapon')
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1);
 assert.equal(quest.dialogueTreeFor('jubmir'), null);
 inventory[key] = 1;
+// Reproduce the mixed pack with a captain key whose catalog/decoder is not yet loaded.
+const captainKey = 'captainBound_' + encodeURIComponent(JSON.stringify(['banditModular:dagger:dagger:nativeCopper:test', 5, 'Captain', { base: ['hroFlame'], flourishes: {} }, null]));
+inventory[captainKey] = 1;
+const checkpoint = window.TownMagicCheckpoint;
+licensed = false;
+assert.equal(checkpoint.pending().length, 2, 'both bound weapons are detected even without a captain catalog');
+assert.equal(checkpoint.confiscate().count, 2);
+assert.equal(inventory[key], undefined);
+assert.equal(inventory[captainKey], undefined);
+assert.equal(quest.menuStatus().ready, false, 'escrow does not count as carried gear');
+assert.match(quest.menuStatus().objective, /joining the Delver/);
+assert.match(quest.menuStatus().statusText, /custody/);
+assert.equal(quest.dialogueTreeFor('garanki_gabu'), null, 'unlicensed player must retain the normal Guild introduction');
+const savedQuest = profile.questProgress[quest.QUEST_ID]; // Simulate a legacy save with the weapon in escrow but no quest record.
+delete profile.questProgress[quest.QUEST_ID];
+profile.characterId = 'other';
+assert.equal(quest.syncFromInventory(), false, 'another character cannot discover a Fey weapon from this character’s custody');
+delete profile.characterId;
+failSave = true;
+assert.equal(quest.syncFromInventory(), false, 'failed recovery save leaves no phantom quest');
+assert.equal(profile.questProgress[quest.QUEST_ID], undefined);
+failSave = false;
+assert.equal(quest.syncFromInventory(), true, 'existing custody recovers a missing quest record on load');
+assert.equal(profile.questProgress[quest.QUEST_ID].stage, 0);
+assert.equal(quest.syncFromInventory(), false, 'repeated loads do not reset an existing quest');
+profile.questProgress[quest.QUEST_ID] = savedQuest; // Resume the original stage-one recovery case.
+
+assert.equal(checkpoint.registerAndReturn('inventory:' + key).reason, 'license');
+licensed = true;
+const recovery = treeForGaranki();
+assert.equal(recovery.id, 'fey_knot_custody_reclaim');
+assert.equal(recovery.nodes[0].choices[0].actions[0].pool, 'garankiEnchanting');
+assert.equal(quest.dialogueTreeFor('jubmir'), null, 'cannot show Jubmir an item in escrow');
+assert.equal(checkpoint.registerAndReturn('inventory:' + captainKey).ok, true);
+assert.equal(quest.menuStatus().ready, false, 'ordinary captain weapons do not satisfy the Fey quest');
+failSave = true;
+assert.equal(checkpoint.registerAndReturn('inventory:' + key).ok, false, 'rejected reclaim leaves the original weapon in escrow');
+assert.equal(inventory[key], undefined);
+assert.match(quest.menuStatus().statusText, /custody/);
+assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1);
+failSave = false;
+assert.equal(checkpoint.registerAndReturn('inventory:' + key).ok, true);
+assert.equal(inventory[key], 1, 'the exact original Fey weapon is returned, still bound');
+assert.equal(checkpoint.pending().length, 0, 'neither legally reclaimed weapon triggers another stop');
+assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1, 'reclaim preserves existing quest stage');
 assert.equal(quest.menuStatus().ready, true, 'Quest Log readiness recovers as soon as another Fey weapon is owned');
 assert.equal(finish('jubmir', jubmir), true);
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 2);

@@ -18,7 +18,7 @@
   const CHUNK=12, HALO=6, WIDTH=CHUNK+2*HALO, FIELD_MAX_AGE_MS=1500, FIELD_LIMIT=24; // Lazy shared terrain cache.
   const SEARCH_RADIUS=7, SEARCH_WIDTH=2*SEARCH_RADIUS+1, SEARCH_SIZE=SEARCH_WIDTH*SEARCH_WIDTH; // Single local search budget.
   const npcStates=new WeakMap(); // Allocated only for actual NPC obstruction.
-  const stats={fieldBuilds:0,fieldHits:0,rayProbesSaved:0,nativeRaySamples:0,searches:0,nodes:0,npcSearches:0,npcBudgetSkips:0,gradientRoutes:0}; // Pixel Probe counters.
+  const stats={fieldBuilds:0,fieldCellsScanned:0,fieldHits:0,rayProbesSaved:0,nativeRaySamples:0,nativeSegmentChecks:0,searches:0,nodes:0,npcSearches:0,npcBudgetSkips:0,gradientRoutes:0}; // Pixel Probe counters.
   const chunks=new Map(); // Active grid identity and bounded chunk residency.
   let fieldDeps=null,fieldGrid=null,fieldArea=null,nextFieldBuild=-Infinity,nextNpcSearch=-Infinity; // Build/search throttles.
   const nowMs=()=>fieldDeps?.now?.()??(typeof performance!=='undefined'?performance.now():Date.now());
@@ -61,7 +61,7 @@
       }
       chunk={x:ox,y:oy,cells,at:now};
       if(chunks.size>=FIELD_LIMIT&&!chunks.has(key))chunks.delete(chunks.keys().next().value);
-      chunks.set(key,chunk);stats.fieldBuilds++;
+      chunks.set(key,chunk);stats.fieldBuilds++;stats.fieldCellsScanned+=WIDTH*WIDTH; // Expose the real cache-build work, not just saved rays.
     }else stats.fieldHits++;
     const k=(row-chunk.y)*WIDTH+col-chunk.x,a=chunk.cells;
     return {distance:Math.max(0,a[k]-.5-Math.max(Math.abs(px-col-.5),Math.abs(py-row-.5))),gx:(a[k+1]-a[k-1])*.5,gy:(a[k+WIDTH]-a[k-WIDTH])*.5};
@@ -111,6 +111,7 @@
   }
 
   function segmentClear(x,y,nx,ny,tile,canOccupy,traverse){
+    stats.nativeSegmentChecks++; // Includes actor-specific native sweeps outside rayIsClear.
     if(traverse)return traverse(x,y,nx,ny);
     const d=Math.hypot(nx-x,ny-y);
     return d<1e-8||rayIsClear(x,y,(nx-x)/d,(ny-y)/d,d,tile,canOccupy);
@@ -129,8 +130,13 @@
     const centerX=i=>(ox+i%SEARCH_WIDTH+.5)*tile,centerY=i=>(oy+Math.floor(i/SEARCH_WIDTH)+.5)*tile;
     const clear=i=>{if(i<0)return false;if(!occupancy[i])occupancy[i]=canOccupy(centerX(i),centerY(i))?1:2;return occupancy[i]===1;};
     if(exactGoal){
-      const i=indexOf(Math.floor(targetX/tile),Math.floor(targetY/tile));
-      if(i>=0&&i!==start)goals[i]=1;
+      // An exact target can be walkable even when its tile center is not.
+      // Neighboring centers are accepted only after verifying the final segment.
+      const targetCol=Math.floor(targetX/tile),targetRow=Math.floor(targetY/tile);
+      for(let row=targetRow-1;row<=targetRow+1;row++)for(let col=targetCol-1;col<=targetCol+1;col++){
+        const i=indexOf(col,row);
+        if(i>=0&&i!==start)goals[i]=1;
+      }
     }else for(const forward of [profile.goalTiles,profile.goalTiles-1,profile.goalTiles+1]){
       for(let side=-profile.maxSide;side<=profile.maxSide;side++){
         const i=indexOf(Math.floor(x/tile+dx*forward-dy*side),Math.floor(y/tile+dy*forward+dx*side));
@@ -369,7 +375,7 @@
         contactTiles: mode === 'foot' ? st.contactTiles : null,
       };
     }
-    out.shared={...stats,cachedChunks:chunks.size,fieldScope:'terrain only; native collision retained',latestChange:'Shared cached terrain clearance; one bounded multi-goal escape; rendered NPC detours on obstruction.'};
+    out.shared={...stats,cachedChunks:chunks.size,fieldScope:'terrain only; native collision retained',latestChange:'Shared terrain clearance; exact-target approaches verified; cache and sweep work counted.'};
     return out;
   }
 

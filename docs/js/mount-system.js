@@ -1623,8 +1623,9 @@
         const fractionY = nextY === desiredY || !dy ? 1 : deps.clamp((nextY - m.y) / dy, 0, 1);
         const fraction = Math.min(fractionX, fractionY);
         const travelX = m.x + dx * fraction, travelY = m.y + dy * fraction;
-        const distance = Math.hypot(travelX-m.x,travelY-m.y); // Ordinary frames retain one native check; long detour steps sweep the actual path.
-        const samples = assistedGroundTravel ? Math.max(1,Math.ceil(distance / Math.max(1,deps.PLAYER_RADIUS*.72))) : 1;
+        const distance = travel * fraction; // Already-known forward distance; no extra hypot in the normal movement hot path.
+        const needsSweep = assistedGroundTravel || distance > deps.TILE * .5; // Sparse lookahead cannot certify unusually long unassisted steps.
+        const samples = needsSweep ? Math.max(1,Math.ceil(distance / Math.max(1,deps.PLAYER_RADIUS*.72))) : 1;
         let accepted = true;
         for(let i=1;i<=samples;i++)if(!deps.canPlayerOccupy(m.x+(travelX-m.x)*i/samples,m.y+(travelY-m.y)*i/samples)){accepted=false;break;}
         if (accepted) { m.x = travelX; m.y = travelY; }

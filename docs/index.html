@@ -70,7 +70,7 @@
   <script src="js/building-door.js?v=20261114fullentry2"></script>
   <script src="js/tile-pathfinding.js?v=20261122h80205e4"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
-  <script src="js/ground-obstacle-avoidance.js?v=20261207clearance4"></script>
+  <script src="js/ground-obstacle-avoidance.js?v=20261207clearanceAudit5"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
        extracted out of game.js; must load before game.js and before every
        other module whose init(deps) is handed window.FormatUtils.clamp/esc. -->
@@ -323,7 +323,7 @@
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="wilderness-generation"></script>
   <script src="js/foliage-furniture-renderer.js?v=20261206h005b9f4"></script>
-  <script src="js/foliage-furniture-runtime.js?v=20261207trunkAnchor1"></script>
+  <script src="js/foliage-furniture-runtime.js?v=20261207trunkAnchorAudit2"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
        reserving one before generation; used by bandit camps. -->
@@ -538,7 +538,7 @@
   <script src="js/quest-progress-store.js?v=20261116decouple1"></script> <!-- Per-member active quest state; canonical game save still serializes. -->
   <script src="js/gear-member-transaction.js?v=20261116decouple1"></script> <!-- Atomic Garanki gear/inventory write via CharacterMetaSave. -->
   <script src="js/harlyao-relics.js?v=20261130delverCredit3"></script>
-  <script src="js/fey-armament-quest.js?v=20261127captainRegistration1"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
+  <script src="js/fey-armament-quest.js?v=20261207custodyRecovery2"></script> <!-- Garanki/Jubmir Fey-knot investigation; member-scoped story quest. -->
   <!-- Smithy / General Store / Carpenter shop-counter buttons (window.NpcShopButtons),
        initialized by game.js. -->
   <script src="js/npc-shop-buttons.js?v=20261022h0605f09"></script>
@@ -707,7 +707,7 @@
   <script src="config/modular-weapons.js?v=20261127spikedSweep1"></script>
   <script src="js/modular-weapon-bridge-fill.js?v=20261109boreflex1"></script>
   <script src="js/modular-weapons.js?v=20261130flailRestAngle1"></script>
-  <script src="js/bandit-captain-armaments.js?v=20261130delverCredit3"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
+  <script src="js/bandit-captain-armaments.js?v=20261207custodyRecovery2"></script> <!-- Cultural donor pool + Foundry legal pair selection; registers unique loot before game startup. -->
   <script src="js/town-proposals.js?v=20261206fightClub1"></script>
   <script src="js/mail-delivery.js?v=20261205mail2"></script> <!-- Character mail uses the shared key items, parchment reader and flying rig. -->
   <script src="js/foundry-shop.js?v=20261202h2dacc22"></script>

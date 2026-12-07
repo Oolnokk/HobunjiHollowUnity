@@ -400,7 +400,7 @@
       outer.userData.canopyLocal = cloneJson(canopyLocal);
       if (canopyTemplate) {
         const anchor = trunkBaseFor(entry, canopyTemplate); // Conservative bound after translation.
-        outer.userData.canopyLocal.radius += Math.max(Math.abs(anchor[0]), Math.abs(anchor[2]));
+        outer.userData.canopyLocal.radius += Math.hypot(anchor[0], anchor[2]);
         outer.userData.canopyLocal.undersideY -= anchor[1];
       }
     }

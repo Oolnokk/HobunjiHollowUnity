@@ -277,4 +277,34 @@ assert.equal(jumpWindow.PlayerJump.hasJumpableSupportAhead(footX, footY, 1, 0), 
   assert(backward&&x>20,'held heading exits a U-pocket via the reachable backward opening: '+x+','+y);
 }
 
+// A sub-tile obstacle can block the center of the exact target's tile.
+{
+  let clock=0;
+  const grid=Array.from({length:40},()=>Array.from({length:40},()=>({type:0})));
+  steering.init({getGrid:()=>grid,isBlocked:()=>false,now:()=>clock});
+  const occ=(x,y)=>!(x>15.33&&x<15.67&&y>14.5&&y<15.85);
+  const traverse=(ax,ay,bx,by)=>{
+    const n=Math.max(1,Math.ceil(Math.hypot(bx-ax,by-ay)/.03));
+    for(let i=1;i<=n;i++)if(!occ(ax+(bx-ax)*i/n,ay+(by-ay)*i/n))return false;
+    return true;
+  };
+  const actor={};let x=15.08,y=15.1;const tx=15.92,ty=15.1;
+  assert(steering.steerNpc(actor,'fractional',x,y,tx,ty,1,occ,1/60,true,traverse),
+    'reachable fractional goal in the same tile must not require its blocked center');
+  for(let i=0;i<300;i++){
+    clock+=16.7;const d=Math.hypot(tx-x,ty-y);if(d<.03)break;
+    const step=Math.min(.04,d),dx=(tx-x)/d,dy=(ty-y)/d;
+    const direct=traverse(x,y,x+dx*step,y+dy*step);
+    const route=(!direct||steering.hasNpcRoute(actor))?steering.steerNpc(actor,'fractional',x,y,tx,ty,1,occ,1/60,!direct,traverse):null;
+    const travel=route?Math.min(step,route.waypointDistance):step;
+    const nx=x+(route?.x??dx)*travel,ny=y+(route?.y??dy)*travel;
+    if(traverse(x,y,nx,ny)){x=nx;y=ny;}
+    assert(occ(x,y),'fractional detour remains outside the obstacle');
+  }
+  assert(Math.hypot(tx-x,ty-y)<.03,'fractional target is actually reached');
+  const stats=steering.debugSnapshot().shared;
+  assert.equal(stats.fieldCellsScanned,stats.fieldBuilds*24*24,'diagnostics include cold-cache work');
+  assert(stats.nativeSegmentChecks>0,'native edge sweeps are counted');
+}
+
 console.log('ground obstacle avoidance checks passed');

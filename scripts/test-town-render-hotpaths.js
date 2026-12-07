@@ -309,7 +309,7 @@ assert.match(heldRender, /if \(waterReplayClipStates\) endWaterReplayClip\(water
   'water uniforms are restored on exceptional replay exits');
 assert.match(heldRender, /if \(distantTintHidden\) restoreVisibility\(distantTintHidden\)/,
   'water visibility is restored on exceptional replay exits');
-assert.match(heldRender, /prepareOverlayCoverTintMaterials\(nearbyTintCovers\)/,
+assert.match(heldRender, /prepareOverlayCoverTintMaterials\(nearbyTintCovers, combineSlush\)/,
   'only nearby covers may be selected for the translucent tint pass');
 
 const tintGroupStart = heldRender.indexOf('  function splitXrayGroupsForTint(');
@@ -693,7 +693,7 @@ const depthClearAt = heldRender.indexOf('renderer.clearDepth();', selectiveRepla
 const depthDrawAt = heldRender.indexOf('rawRender.call(renderer, scene, camera)', depthClearAt);
 const stencilAt = heldRender.indexOf('prepareSubmergedOverlayStencilMaterials(group.meshes, group.tintStencilRef, portraitGearIds)', depthDrawAt);
 const heldDrawAt = heldRender.indexOf("window.PerfProfiler?.begin('held-overlay: elevation overlay render')");
-const tintAt = heldRender.indexOf('const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers);');
+const tintAt = heldRender.indexOf('const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);');
 const coverDepthAt = heldRender.indexOf('const coverDepthStates = prepareTintCoverDepthMaterials(nearbyTintCovers);');
 const groundDepthRestoreAt = heldRender.indexOf('const groundMaterialStates =', heldDrawAt);
 assert.ok(depthClearAt >= 0 && depthClearAt < depthDrawAt && depthDrawAt < stencilAt && stencilAt < heldDrawAt && heldDrawAt < groundDepthRestoreAt && groundDepthRestoreAt < tintAt && tintAt < coverDepthAt,

@@ -53,16 +53,19 @@
     if (!item.uid) item.uid = 'checkpoint-legacy-' + Date.now().toString(36) + '-' + (++generatedUid) + '-' + index; // Normalizes old cursed garment records before custody.
     return 'clothing:' + String(item.uid);
   }
+  // The reserved pack namespace is the custody identity even before modular/enchantment catalogs finish restoring.
+  // Full decoding remains mandatory for equipping or transferring a captain weapon's magical binding.
+  function captainBoundKey(key) { return typeof key === 'string' && key.startsWith('captainBound_'); }
   function magicKey(key) {
     const def = deps?.ITEM_DEFS?.[key];
-    return window.HarlyaoRelics?.isBoundKey?.(key) === true || !!window.BanditCaptainArmaments?.decodeBoundKey?.(key) ||
+    return window.HarlyaoRelics?.isBoundKey?.(key) === true || captainBoundKey(key) ||
       def?.harlyaoBoundRelic === true || def?.magicalStatus === 'bound' || def?.magicalStatus === 'cursed' ||
       def?.bound === true || def?.cursed === true ||
       (Array.isArray(def?.tags) && def.tags.some(tag => /^(bound|cursed)$/i.test(tag))); // Accept future magical items with explicit catalog metadata.
   }
   function uniqueKey(key) {
     const def = deps?.ITEM_DEFS?.[key]; // Future systems can opt in when their key encodes a stable item-instance identity.
-    return window.HarlyaoRelics?.isBoundKey?.(key) === true || !!window.BanditCaptainArmaments?.decodeBoundKey?.(key) || def?.uniqueInventoryKey === true;
+    return window.HarlyaoRelics?.isBoundKey?.(key) === true || captainBoundKey(key) || def?.uniqueInventoryKey === true;
   }
   function pending() {
     if (!deps?.inventory || !Array.isArray(pack())) return [];
@@ -244,6 +247,8 @@
     }
     lastChange = entry.label + ' registered and returned to its licensed owner.';
     deps.showToast?.('Registered and reclaimed ' + entry.label + '.', true);
+    window.FeyArmamentQuest?.syncFromInventory?.(); // Reclaimed Fey weapons can resume an existing quest or recover a missing initial discovery.
+    window.TasksPanel?.render?.();
     window.HarlyaoRelics?.render?.();
     return { ok: true, entry };
   }
@@ -256,7 +261,7 @@
       const withheld = disposition(entry);
       const licensed = guild()?.isMember?.() === true;
       const label = entry.label + (entry.count > 1 ? ' ×' + entry.count : '');
-      const captain = entry.kind === 'inventory' && !!window.BanditCaptainArmaments?.decodeBoundKey?.(entry.key); // Reclaim permits legal transport, not yet magical use.
+      const captain = entry.kind === 'inventory' && captainBoundKey(entry.key); // Reclaim permits legal transport, not yet magical use.
       const button = ui.button(withheld ? 'Requires priest' : licensed ? (captain ? 'Reclaim bound weapon' : 'Register & reclaim') : 'Guild license required', () => registerAndReturn(entry.id), !!withheld || !licensed);
       list.appendChild(ui.row(entry.kind === 'inventory' ? '🗡️' : '👑', ui.esc ? ui.esc(label) : escapeHtml(label),
         ui.esc ? ui.esc(withheld || (captain ? 'Reclaim, then re-register below to wield and learn its magic.' : 'Awaiting legal registration')) : escapeHtml(withheld || (captain ? 'Reclaim, then re-register below to wield and learn its magic.' : 'Awaiting legal registration')), [button]));
@@ -422,6 +427,7 @@
     window.setTimeout(tryScene, 750); // Let the town transition finish fading and establish the normal camera before the gate conversation.
     return true;
   }
+  function heldInventoryKeys() { return read().entries.filter(entry => entry.kind === 'inventory' && entry.count > 0).map(entry => entry.key); } // Read-only, character-scoped custody lookup for quest recovery.
   function hasCustody() { return read().entries.length > 0; } // Allows Garanki's private Guild conversation after a lawful confiscation.
   function bindInventoryDeps(injected) { deps = injected; } // Only called by ArtifactCollection.init after the game has canonical inventory data.
   function debugSnapshot() {
@@ -433,7 +439,7 @@
       registeredCount: ledger.registered.length, pending: deps ? pending().map(entry => ({ id: entry.id, label: entry.label })) : [],
     };
   }
-  window.TownMagicCheckpoint = Object.freeze({ bindInventoryDeps, hasCustody, pending, confiscate, registerAndReturn, renderCustody, scene, play, onTownEntered, reconcileCustody, debugSnapshot });
+  window.TownMagicCheckpoint = Object.freeze({ bindInventoryDeps, hasCustody, heldInventoryKeys, pending, confiscate, registerAndReturn, renderCustody, scene, play, onTownEntered, reconcileCustody, debugSnapshot });
   document.addEventListener('hobunjiPlayerReady', () => { reconcileCustody(); });
   window.DevCompanion?.registerStateProvider?.('townMagicCheckpoint', debugSnapshot);
 })();
