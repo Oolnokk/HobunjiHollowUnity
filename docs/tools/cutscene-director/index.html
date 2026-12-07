@@ -1848,6 +1848,9 @@
     const meta = state.mapMeta;
     const wallStyle = meta.raw?.wallStyle;
 
+    const rockFloor = InteriorSceneBuilder.buildFlatRockFloorMesh(THREE, Array.from(meta.floorSet, key=>key.split(',').map(Number)), wallStyle, ASSET_BASE + "assets/", meta.raw?.floorStyle); // Default underground preview shares the live game's rock geometry.
+    if (rockFloor) three.terrainGroup.add(rockFloor);
+    else {
     const floorMat = InteriorSceneBuilder.buildFloorMaterial(THREE, wallStyle, ASSET_BASE + "assets/");
     const fPos=[], fUv=[], fIdx=[];
     meta.floorSet.forEach(key => {
@@ -1861,6 +1864,7 @@
       const fGeo = _terrainGeometryFromArrays(fPos,fIdx);
       fGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(fUv), 2));
       three.terrainGroup.add(new THREE.Mesh(fGeo, floorMat));
+    }
     }
 
     const exitTileKeys = new Set();
