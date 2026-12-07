@@ -6,7 +6,7 @@
   // whose pieces are whole farm structures: the assembled house, each
   // connected barn (its rooms plus attached incubators), every production
   // building and the shipping box. Pieces drag-move in the live top-down
-  // view; production buildings also turn in quarter steps. Every change goes
+  // view; barns and production buildings also turn in quarter steps. Every change goes
   // through the structure's own authority (HousePieces.moveHouse,
   // FarmBuildings.moveGroup, FarmProduction.move/rotate,
   // FarmCrates.moveShippingBox), so saves, meshes and occupancy stay coherent.
@@ -43,7 +43,7 @@
       const parts = window.BarnIncubator?.createBarnLayoutAdapter?.(barn.id)?.getPieces?.() || rooms; // Rooms plus attached incubators, in farm coordinates.
       const rects = parts.map(part => ({ id: part.id, col: part.col, row: part.row, w: part.w, h: part.h }));
       out.push({ id: 'farm_barn_' + barn.id, kind: 'barn', anchorId: barn.id, roomIds: rooms.map(room => room.id), rects, ...boundsOf(rects),
-        rooms: rooms.length, foundation: rooms.some(room => room.stage === 'foundation') });
+        rooms: rooms.length, rot: barn.rot || 0, foundation: rooms.some(room => room.stage === 'foundation') });
     }
     return out;
   }
@@ -106,6 +106,13 @@
     return window.FarmCrates.moveShippingBox(col, row);
   }
 
+  function rotate(piece) {
+    if (!canAlter()) return { ok: false, message: 'Building permission required.' };
+    if (piece.kind === 'barn') return window.FarmBuildings.rotateGroup(piece.anchorId);
+    if (piece.kind === 'production') return window.FarmProduction.rotate(piece.id);
+    return { ok: false, message: 'This structure cannot be rotated here.' };
+  }
+
   function createAdapter(selectedId = null) {
     let cached = null;
     const pieces = () => cached || (cached = [housePiece(), ...barnPieces(), ...productionPieces(), shippingPiece()].filter(Boolean));
@@ -122,7 +129,7 @@
       label, icon,
       canDrag: () => canAlter(),
       resolveMove: (piece, col, row) => ({ col, row, w: piece.w, h: piece.h }),
-      canMove, move,
+      canMove, move, rotate,
       place(world, mode) {
         const piece = mode?.type === 'moveStructure' ? find(mode.id) : null; // Tap-to-move fallback for controller and keyboard users.
         if (!piece) return { ok: false, message: 'Structure not found.' };
@@ -130,7 +137,7 @@
         return { ...result, addition: result.ok ? piece : null }; // Keeps the moved structure selected.
       },
       getHint: mode => mode?.type === 'moveStructure' ? `Tap where the ${label(find(mode.id) || {})} should go.`
-        : 'Drag a structure to move it. Tap one to select it; production buildings can also be rotated.',
+        : 'Drag a structure to move it. Tap one to select it; barns and production buildings can also be rotated.',
       debugSnapshot: () => ({ pieces: pieces().map(({ rects, ...piece }) => ({ ...piece, parts: rects?.length || 1 })) }),
       renderSidebar(ui) {
         ui.actions.innerHTML = ''; ui.architecture.innerHTML = ''; ui.deeds.innerHTML = '';
@@ -144,14 +151,14 @@
         const report = result => { deps.showToast(result.message, result.ok); ui.refresh(); window.FarmPanel?.render?.(); };
         const moving = ui.mode?.type === 'moveStructure' && ui.mode.id === piece.id;
         button(moving ? 'Cancel Move' : 'Move (tap)', () => ui.arm(moving ? null : { type: 'moveStructure', id: piece.id }), !canAlter());
-        if (piece.kind === 'production') button('Rotate 90°', () => report(window.FarmProduction.rotate(piece.id)), !canAlter());
+        if (piece.kind === 'production' || piece.kind === 'barn') button('Rotate 90°', () => report(rotate(piece)), !canAlter());
         if (piece.kind === 'house') button('Edit Rooms', () => window.FarmPanel.openLayoutEditor());
         if (piece.kind === 'barn' && !piece.foundation) button('Edit Barn', () => window.BarnIncubator?.openBarnEditor?.(piece.anchorId));
         if (piece.kind === 'house' || piece.kind === 'barn') {
           const note = document.createElement('div');
           note.className = 'farm-note';
           note.textContent = piece.kind === 'house' ? 'The house moves as one structure. Rotate individual rooms from Edit Rooms.'
-            : 'The barn moves as one structure, carrying its connected rooms and incubators.';
+            : 'The barn moves and rotates as one structure, carrying its connected rooms and incubators.';
           ui.architecture.appendChild(note);
         }
       },

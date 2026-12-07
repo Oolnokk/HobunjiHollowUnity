@@ -29800,7 +29800,7 @@
             });
             (_rl.buildings || []).forEach(saved => {
               if (saved.kind !== 'barn' || !BARN_TIERS[saved.tier]) return;
-              const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
+              const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', rot: saved.rot || 0, ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
               farmBuildings.push(entry);
               window.FarmBuildings.spawnEntry(entry);
             });
@@ -34838,6 +34838,10 @@
         getFarmBuildings: () => farmBuildings,
         setFarmBuildings: (v) => { farmBuildings = v; },
         setFarmLivestockFocusBarnId: (v) => { _farmLivestockFocusBarnId = v; },
+        canRotateBarn: () => !String(currentArea).startsWith('map_i_barn_'), // Never discard an interior containing the player.
+        invalidateBarnInteriors: () => {
+          for (const mapId of [..._buildingScenes.keys()]) if (mapId.startsWith('map_i_barn_')) discardBuildingScene(mapId);
+        }, // Any connected barn's cached floor, doors and fixtures can change on rotation.
         UUMKAOII_DEW_COOLDOWN_DAYS,
       });
 

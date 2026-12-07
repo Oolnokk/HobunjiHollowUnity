@@ -367,26 +367,6 @@
     return piecePromise;
   }
 
-  function rotatedVerticalPiece(source) {
-    const piece = deepClone(source); // Rotated clone keeps the canonical repo piece editable as 3×1.
-    const floor = piece.base?.faces?.find(face => face.tag === 'floor'); // Used to find the authored piece center for quarter-turning every vertex.
-    const points = floor?.v || []; // Floor corners bound the whole canonical rectangle.
-    const cx = points.reduce((sum, point) => sum + point[0], 0) / Math.max(1, points.length); // Rotation pivot X.
-    const cz = points.reduce((sum, point) => sum + point[2], 0) / Math.max(1, points.length); // Rotation pivot Z.
-    for (const face of piece.base?.faces || []) {
-      face.v = face.v.map(([x, y, z]) => [cx + (z - cz), y, cz - (x - cx)]);
-    }
-    const cells = piece.footprint?.cells || []; // Used only so buildGroupFromPiece resolves the rotated 1×3 authored footprint.
-    if (cells.length) {
-      const minX = Math.min(...cells.map(cell => cell.x)); // Canonical grid origin X.
-      const minY = Math.min(...cells.map(cell => cell.y)); // Canonical grid origin Y.
-      const width = Math.max(...cells.map(cell => cell.x)) - minX + 1; // Canonical long dimension.
-      piece.footprint.cells = cells.map(cell => ({ x: minX + (cell.y - minY), y: minY + (width - 1 - (cell.x - minX)) }));
-    }
-    for (const section of piece.roof?.crossGableSections || []) section.axis = section.axis === 'x' ? 'z' : 'x';
-    return piece;
-  }
-
   function registerAdditionObject(barn, addition) {
     if (!buildingDeps?.worldObjects) return;
     const rect = absoluteRect(barn, addition); // Farm-grid tiles reserved by the addition.
@@ -433,13 +413,15 @@
     disposeExteriorMesh(addition.id);
     registerAdditionObject(barn, addition);
     if (typeof THREE === 'undefined' || !window.HousePieceGen || !buildingDeps?.scene) return;
+    const registration = exteriorObjects.get(addition.id); // A newer rebuild owns the mesh if this async asset request finishes late.
     const source = addition.tier === 'medium' ? await loadPiece() : await fetch('config/pieces/barn-incubator-' + addition.tier + '.json').then(response => response.ok ? response.json() : null); // Repo-authored 3×1 Highland room with the lowered ridge.
-    if (!source || !additionById(addition.id)) return;
-    const piece = addition.w < addition.h ? rotatedVerticalPiece(source) : source; // East/west attachments use the same authored piece quarter-turned.
+    if (!source || !additionById(addition.id) || exteriorObjects.get(addition.id) !== registration) return;
+    const piece = source; // The shared piece generator rotates all authored geometry and retains the proper grid origin.
     const rect = absoluteRect(barn, addition); // World top-left consumed by HousePieceGen.
     try {
       const mesh = window.HousePieceGen.buildGroupFromPiece(THREE, piece, rect.col, rect.row, {
         wallBuilder: buildingDeps.houseWallBuilder || null,
+        rotationDeg: { north: 0, west: 90, south: 180, east: 270 }[addition.side] || 0, // Align exterior with the same orientation as the interior nest.
         farmNaturalColors: window.FarmWorldSettings?.current(),
         wbUsePlaceholder: true,
         wbOpts: { unitMult: 0.4375, rockScale: 1.5, preScale: [1, 1, 0.6], brickJitter: { rotYDeg: 8, shiftU: 0.04, shiftV: 0.03 } },
@@ -451,6 +433,26 @@
     } catch (error) {
       console.warn('[BarnIncubator] exterior build failed:', error);
     }
+  }
+
+  function rotationParts(ids) {
+    return ids.flatMap(id => {
+      const barn = barnById(id); // Each addition remains owned by its original barn and keeps its maturation slots.
+      return barn ? additionsForBarn(id).map(addition => ({ id: addition.id, barnId: id, ...absoluteRect(barn, addition) })) : [];
+    });
+  }
+
+  function applyRotatedParts(plans) {
+    if (!plans.length) return;
+    for (const plan of plans) {
+      const barn = barnById(plan.barnId), addition = additionById(plan.id); // Domain already validated the group's destination rectangles.
+      if (!barn || !addition) continue;
+      const side = window.FarmBuildings.rotateSide(addition.side);
+      Object.assign(addition, { localCol: plan.col - barn.col, localRow: plan.row - barn.row, w: plan.w, h: plan.h,
+        side, rotY: { north: 0, west: 90, south: 180, east: 270 }[side] });
+    }
+    rebuildExteriorAll();
+    saveState('Rotated attached barn incubators.', false);
   }
 
   function rebuildExteriorAll() {
@@ -1508,7 +1510,7 @@
     cancelMaturation,
     advanceMaturationDay,
     extendBarnInterior,
-    rebuildExteriorAll,
+    rebuildExteriorAll, rotationParts, applyRotatedParts,
     syncSleepingBabies,
     debugSnapshot,
     setInteriorRoomOffsets: (mapId, offsets) => { interiorRoomMapId = mapId; interiorRoomOffsets = offsets || {}; },

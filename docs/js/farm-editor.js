@@ -323,7 +323,7 @@
     if (fixtureInventory.length) layout.architecturalInventory = fixtureInventory;
     const farmBuildings = deps.getFarmBuildings();
     if (farmBuildings.length) {
-      layout.buildings = farmBuildings.map(b => ({ id: b.id, kind: b.kind, tier: b.tier, col: b.col, row: b.row, w: b.w, h: b.h, stage: b.stage, ...(b.troughs ? { troughs: b.troughs } : {}) }));
+      layout.buildings = farmBuildings.map(b => ({ id: b.id, kind: b.kind, tier: b.tier, col: b.col, row: b.row, w: b.w, h: b.h, stage: b.stage, ...(b.rot ? { rot: b.rot } : {}), ...(b.troughs ? { troughs: b.troughs } : {}) }));
     }
     // Preserve map-editor-authored travel data through in-game saves
     const worldRoutes = deps.getWorldRoutes(), worldNpcPaths = deps.getWorldNpcPaths(), worldTransitions = deps.getWorldTransitions();
@@ -621,7 +621,7 @@
         try {
           if (saved.kind !== 'barn' || !barnTiers[saved.tier]) return;
           if (farmBuildings.some(b => b.id === saved.id)) return;
-          const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
+          const entry = { id: saved.id, kind: 'barn', tier: saved.tier, col: saved.col, row: saved.row, w: saved.w || window.FarmBuildings.FOOTPRINT_W, h: saved.h || window.FarmBuildings.FOOTPRINT_D, stage: saved.stage || 'foundation', rot: saved.rot || 0, ...(Array.isArray(saved.troughs) ? { troughs: saved.troughs } : {}) };
           farmBuildings.push(entry);
           window.FarmBuildings.spawnEntry(entry);
         } catch (err) {
