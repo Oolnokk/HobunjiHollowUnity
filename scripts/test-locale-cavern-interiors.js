@@ -113,7 +113,8 @@ assert.strictEqual(basementBuilt.wallStyle, basement.wallStyle, 'keep the origin
 assert.strictEqual(basementBuilt.floor, basement.floor, 'arena walkable tiles are unchanged');
 assert.strictEqual(basementBuilt.furniture, basement.furniture, 'fight club board and benches retain all authored placement settings');
 assert.strictEqual(basementBuilt.exits, basement.exits, 'stairs retain the exact original destination and door settings');
-assert.strictEqual(basementBuilt.colliders, basement.colliders);
+assert.strictEqual(basementBuilt.colliders, basement.colliders, 'unobstructed fixture preserves original colliders');
+assert.deepStrictEqual(Array.from(basementBuilt.authoredCavernRockBlockers), [], 'empty test shell introduces no blockers');
 assert.strictEqual(basementBuilt.mesh.surfaceMaterial, banubu.cavern.surfaceMaterial);
 assert.strictEqual(basementBuilt.cavernSeed, basement.authoredCavern.seed);
 assert.strictEqual(Object.keys(basementBuilt.floorSurfaceByTile).length, basement.floor.length);
