@@ -140,4 +140,46 @@ twoSided.userData.hobunjiTwoPassTransparent = true;
 assert.equal(twoSided.forceSinglePass, false, 'explicit opt-in to the two-pass order');
 assert.equal(compat.singlePassTransparent, true);
 
+// Frozen NPC portraits must restore the real skinning discriminator after every draw.
+{
+  const drawContext = {
+    frozenCandidates: [], frozenDraws: [], frozenMaterials: new Map(),
+    frozenMaterialsMatch: () => true, frozenInputsMatch: () => true,
+    isPortraitHeadForward: () => true, hasLivePortraitHelper: () => false,
+    samePortraitPose: () => true, savePortraitPose() {},
+    sharedPortraitMaterials: new WeakSet(),
+  }; // Runs the actual production draw/rollback functions, not a copied implementation.
+  vm.createContext(drawContext);
+  const start = avatarSource.indexOf('  function beginFrozenDraw(');
+  const end = avatarSource.indexOf('  window.RenderHooks?.register({', start);
+  assert.ok(start >= 0 && end > start, 'frozen draw functions are present');
+  vm.runInContext(avatarSource.slice(start, end), drawContext);
+  const material = new THREE.MeshBasicMaterial();
+  material.skinning = true;
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  const baked = new THREE.PlaneGeometry(1, 1);
+  const mesh = new THREE.SkinnedMesh(geometry, material);
+  const legacy = Object.create({ isSkinnedMesh: true });
+  Object.assign(legacy, { geometry, material, visible: true, layers: mesh.layers });
+  for (const target of [mesh, legacy]) {
+    const ownsFlag = Object.prototype.hasOwnProperty.call(target, 'isSkinnedMesh');
+    const entry = { mesh: target, cache: {}, animal: false, pose: { geometry: baked }, materials: [material], source: geometry };
+    drawContext.frozenCandidates = [entry];
+    const ctx = { scene: {}, camera: { layers: mesh.layers } };
+    for (let frame = 0; frame < 2; frame++) {
+      drawContext.beginFrozenDraw(ctx);
+      assert.equal(target.isSkinnedMesh, false, 'rigid draw temporarily disables skinning');
+      assert.equal(target.geometry, baked);
+      drawContext.endFrozenDraw();
+      assert.equal(target.isSkinnedMesh, true, 'live neck deformation remains enabled');
+      assert.equal(Object.prototype.hasOwnProperty.call(target, 'isSkinnedMesh'), ownsFlag, 'restore own versus inherited flag');
+      assert.equal(target.geometry, geometry);
+      assert.equal(material.skinning, true);
+    }
+  }
+  geometry.dispose();
+  baked.dispose();
+  material.dispose();
+}
+
 console.log('three vendor compat: ok (r' + THREE.REVISION + ')');
