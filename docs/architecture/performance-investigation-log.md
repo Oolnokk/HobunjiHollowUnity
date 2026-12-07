@@ -1,5 +1,11 @@
 # Performance investigation log
 
+## 7 Dec 2026: held-object preparation stays on the active world scene
+
+During a world frame the held-object wrapper also received the renderer's fullscreen and private scenery draws. Their cameras could carry the world layer, so the wrapper repeatedly tried classification and actor/replay preparation for scenes that only drew fog, composite surfaces, or other auxiliary geometry. The wrapper now uses the renderer and active scene already published by RenderHooks, then forwards auxiliary draws directly to the existing render chain. Standalone previews and a different renderer keep their existing behavior.
+
+The production-wrapper fixture verifies the auxiliary draws still reach the renderer and skip both the full classification scan and world replay preparation. It also verifies the active scene and standalone renderers still classify. Pixel Probe reports the new bypass counter. In a same-session Southern Cloud Forest A/B on the shipped Three.js WebGL backend, both paths submitted 15 native renders, 154 draw calls and 665,486 triangles per frame. The new path bypassed held-object preparation on seven submissions per frame in both four-frame samples. Software rendering and short samples limit timing comparisons. GTX 1060 and native WebGPU frame times remain unmeasured.
+
 ## 6 Dec 2026: Tzatzul captive attachment reuse
 
 The production flight routine was run against the same simulated captive and support for 60 updates. Native attachment rebuilds went from 60 to zero. A new flight leg still attaches once, and landings still use the prey's actual carried height. This measures branch-adapter churn in the flight test fixture. Device frame time remains unmeasured.

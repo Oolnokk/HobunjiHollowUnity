@@ -64,6 +64,7 @@
   const CLASSIFICATION_PILOT_INTERVAL_MS = 3000; // Retain periodic repair for unregistered late writers.
   let slowClassificationFallbackEnabled = false; // Independent opt-in, until late semantic writers are audited.
   let classificationFullScans = 0, classificationForcedScans = 0, classificationExplicitInvalidations = 0; // Window deltas distinguish the discovery paths.
+  let auxiliarySceneBypassRenders = 0; // Pixel Probe counts auxiliary world-frame submissions diverted before held-object bookkeeping.
 
   // Registered meshes bucketed by the scene they were last found in. Ground
   // registries accumulate every floor mesh of every cached zone/interior
@@ -4179,6 +4180,13 @@
     if (internalReplay || !scene?.isScene || !camera?.isCamera || retiredScenes.has(scene)) {
       return originalRender.call(this, scene, camera);
     }
+    const worldFrame = window.RenderHooks?.currentWorldFrame?.(); // Explicit scene and renderer for the gameplay frame.
+    if (worldFrame?.renderer === this && worldFrame.scene && worldFrame.scene !== scene) {
+      // Fullscreen composites, fog redraws and other private scenes need their native draw only.
+      // Standalone tools and an independent preview renderer keep their existing presentation.
+      auxiliarySceneBypassRenders++;
+      return originalRender.call(this, scene, camera);
+    }
     const baseWorldPass = isBaseWorldPass(scene, camera); // Shared by actor selection and the ordinary world draw.
     const pipelinePass = baseWorldPass && shoulderPetPresentation?.pairedDepth
       ? window.WorldRenderPipeline?.currentPass?.() : null; // Fullscreen composite also uses the default camera layer.
@@ -4329,7 +4337,7 @@
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
-      slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
+      slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
       mode: 'ordinary-depth-replay',
       legacyHeldRenderOrder: LEGACY_HELD_RENDER_ORDER,
       heldOverlayLayer: HELD_OVERLAY_LAYER,
@@ -4476,7 +4484,7 @@
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
-      slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations,
+      slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
       baseWorldRenderCount, selectiveOverlayCount, nonGroundDepthReplayCount, groundDepthRestoreCount,
       waterReplayCount,
       ordinaryDepthSceneWalksAvoided, emptyOrdinaryDepthPassesAvoided, emptyHeldReplayTransactionsAvoided,
