@@ -250,7 +250,7 @@
     const offer = offers.get(context?.tree); // Only the current eligible quest conversation can authorize its handoff.
     const current = state();
     const key = action?.weaponKey;
-    if (!offer || context?.npc?.id !== offer.npcId || current?.status !== 'active' || current.stage !== offer.stage || !offer.keys.has(key) || !ownedFeyWeaponKeys().includes(key)) {
+    if (!offer || context?.npc?.id !== offer.npcId || current?.status !== 'active' || current.stage !== offer.stage || !offer.keys.has(key) || !context.tree.nodes.includes(context.node) || !context.node.choices?.includes(context.choice) || !context.choice.actions?.includes(action) || !ownedFeyWeaponKeys().includes(key)) {
       if (offer) offer.selected = null;
       return { ok: false, skipNav: true, message: 'That weapon is no longer available to show.' };
     }
@@ -258,14 +258,36 @@
     return { ok: true };
   }
 
+  function stageForNpc(npcId, current) {
+    if (current?.status !== 'active') return null;
+    if (npcId === 'garanki_gabu' && (current.stage === 0 || current.stage === 2)) return current.stage;
+    if (npcId === 'jubmir' && current.stage === 1) return 1;
+    return null;
+  }
+
+  function canRecoverCustody(npcId) {
+    return npcId === 'garanki_gabu' && window.DelversGuild?.isMember?.() === true && heldFeyWeaponKeys().length > 0;
+  }
+
+  function canOffer(npcId) {
+    if (npcId !== 'garanki_gabu' && npcId !== 'jubmir') return false; // Avoid inventory scans for unrelated villagers.
+    const current = state();
+    if (current?.status !== 'active') return false;
+    const stage = stageForNpc(npcId, current);
+    if (stage === null && npcId !== 'garanki_gabu') return false;
+    return hasWeapon() ? stage !== null : canRecoverCustody(npcId);
+  }
+
   function dialogueTreeFor(npcId, options = {}) {
-    if (options.skipOptionalQuest === QUEST_ID) return null;
+    if (options?.skipOptionalQuest === QUEST_ID || (npcId !== 'garanki_gabu' && npcId !== 'jubmir')) return null;
     const current = state();
     if (current?.status !== 'active') return null;
+    const stage = stageForNpc(npcId, current);
+    if (stage === null && npcId !== 'garanki_gabu') return null;
     const keys = ownedFeyWeaponKeys(); // Snapshot once on dialogue entry; selection and completion revalidate ownership.
     if (!keys.length) {
       // Keep the ordinary Guild introduction available to unlicensed characters; licensed characters get a direct route to escrow.
-      if (npcId !== 'garanki_gabu' || window.DelversGuild?.isMember?.() !== true || !heldFeyWeaponKeys().length) return null;
+      if (!canRecoverCustody(npcId)) return null;
       return { id: 'fey_knot_custody_reclaim', trigger: 'interact', priority: 130, entryNode: 'fey_knot_custody_choice', nodes: [
         { id: 'fey_knot_custody_choice', type: 'choice', text: 'Your confiscated weapon is here with the other belongings Spearhead sent me. Your license permits you to reclaim it.', choices: [
           { label: 'Review confiscated belongings.', actions: [{ type: 'openShop', pool: 'garankiEnchanting' }] },
@@ -274,13 +296,15 @@
         ] },
       ] };
     }
-    if (npcId === 'garanki_gabu' && current.stage === 0) return offerTree(garankiFirstTree(), npcId, 0, keys);
-    if (npcId === 'jubmir' && current.stage === 1) return offerTree(jubmirTree(), npcId, 1, keys);
-    if (npcId === 'garanki_gabu' && current.stage === 2) return offerTree(garankiReturnTree(), npcId, 2, keys);
+    if (stage === 0) return offerTree(garankiFirstTree(), npcId, stage, keys);
+    if (stage === 1) return offerTree(jubmirTree(), npcId, stage, keys);
+    if (stage === 2) return offerTree(garankiReturnTree(), npcId, stage, keys);
     return null;
   }
   function onDialogueNode(node, context) {
-    if (node?.type !== 'end' || !context?.tree) return false;
+    if (!context?.tree) return false;
+    if (context.ended) { offers.delete(context.tree); return false; } // Closing or abandoning a conversation invalidates its selection and callbacks.
+    if (node?.type !== 'end') return false;
     const offer = offers.get(context.tree); // Reaching an endpoint without choosing a real weapon must never advance the quest.
     if (!offer?.selected || context.npc?.id !== offer.npcId) return false;
     const id = context.tree.id;
@@ -293,7 +317,7 @@
     if (dialogueInstalled || !window.DialogueContent?.registerContextProvider || !window.DialogueContent?.registerNodeEnterHandler || !window.DialogueContent?.registerActionHandler) return false;
     dialogueInstalled = true;
     window.DialogueContent.registerActionHandler(SHOW_ACTION, selectWeapon);
-    window.NpcDialogueEntryRouter?.registerPriorityProvider?.(QUEST_ID, rec => !!dialogueTreeFor(rec?.id)); // Urgent Fey handoffs precede Jubmir's Wares/Chat shortcut and ordinary procedural offers.
+    window.NpcDialogueEntryRouter?.registerPriorityProvider?.(QUEST_ID, rec => canOffer(rec?.id)); // Cheap eligibility only; construct the tree once when dialogue actually begins.
     window.DialogueContent.registerContextProvider(QUEST_ID, {
       treeFor(rec, context) { return rec?.id === 'jubmir' ? dialogueTreeFor('jubmir', context?.options) : null; },
     }); // Context routing preserves Jubmir's normal trading/dialogue without replacing an existing tree provider.

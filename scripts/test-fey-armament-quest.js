@@ -180,6 +180,11 @@ assert.equal(first.nodes[0].choices[0].label, `Show Garanki Gabu the ${deps.ITEM
 assert.equal(first.nodes[0].choices[0].italic, true);
 assert.notEqual(treeForGaranki({ skipOptionalQuest: quest.QUEST_ID })?.id, first.id, 'ordinary chat bypasses the optional quest');
 assert.equal(finish('garanki_gabu', first), false, 'an endpoint alone cannot progress an unselected offer');
+const abandoned = treeForGaranki();
+assert.equal(showWeapon('garanki_gabu', abandoned).ok, true);
+registered.nodes.garanki_gabu(null, { npc: { id: 'garanki_gabu' }, tree: abandoned, ended: true });
+assert.equal(finish('garanki_gabu', abandoned), false, 'closing dialogue invalidates the selected weapon');
+assert.equal(showWeapon('garanki_gabu', abandoned).ok, false, 'closed offers cannot be reused');
 assert.equal(showWeapon('garanki_gabu', first).ok, true);
 failSave = true;
 assert.equal(finish('garanki_gabu', first), false, 'a rejected quest save cannot advance the first conversation');
@@ -253,8 +258,9 @@ assert.equal(inventory[key], 1, 'the exact original Fey weapon is returned, stil
 assert.equal(checkpoint.pending().length, 0, 'neither legally reclaimed weapon triggers another stop');
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 1, 'reclaim preserves existing quest stage');
 assert.equal(quest.menuStatus().ready, true, 'Quest Log readiness recovers as soon as another Fey weapon is owned');
-assert.equal(showWeapon('jubmir', jubmir).ok, true);
-assert.equal(finish('jubmir', jubmir), true);
+const reclaimedConversation = registered.contexts[quest.QUEST_ID].treeFor({ id: 'jubmir' });
+assert.equal(showWeapon('jubmir', reclaimedConversation).ok, true);
+assert.equal(finish('jubmir', reclaimedConversation), true);
 assert.equal(profile.questProgress[quest.QUEST_ID].stage, 2);
 
 const returning = treeForGaranki();
@@ -327,3 +333,77 @@ assert.equal(gearSaves, 0, 'enchanting does not trigger separate gear saves');
 assert(txSaves >= 6, 'all Garanki enchant changes were saved as combined transactions');
 assert.equal(quest.debugSnapshot().stage, 3, 'mobile diagnostics show the completed quest');
 console.log('Fey Knotworked Armament: acquisition, dialogue, persistence, menu and fees passed.');
+
+// Exercise real dialogue rendering, actions, navigation, bypass and close lifecycle together.
+{
+  const buttons = Array.from({length: 6}, () => {
+    const label = {style: {}, textContent: '', scrollHeight: 0, clientHeight: 0};
+    const classes = new Set();
+    return {label, classList: {add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c)}, querySelector: () => label};
+  });
+  const dom = {addEventListener() {}, createElement: () => ({style: {}}), getElementById(id) {
+    if (id === 'npcDialogueText') return speech;
+    if (/^dlgOpt[1-6]$/.test(id)) return buttons[Number(id.slice(-1)) - 1];
+    return null;
+  }};
+  const speech = {ownerDocument: dom, textContent: '', replaceChildren() { this.textContent = ''; }, appendChild(span) { this.textContent += span.textContent; }};
+  const player = {worldId: 'dialogue-integration', questProgress: {}};
+  const liveGear = {tools: {}, weaponEnchantments: {}};
+  const toolDefs = {};
+  for (let i = 1; i <= 7; i++) {
+    const id = 'weapon' + i;
+    liveGear.tools[id] = true;
+    liveGear.weaponEnchantments[id] = {base: ['feyMist'], flourishes: {}};
+    toolDefs[id] = {label: 'Test Weapon ' + i, slots: ['weapon']};
+  }
+  const menus = [];
+  const notices = [];
+  const priority = new Map();
+  let open = true;
+  const w = {__hobunjiPlayerProfile: player, EnchantmentSystem: enchantments,
+    SCRATCHBONES_CONFIG: {game: {npcDialogue: {text: {typewriter: {enabled: false}}}}},
+    NpcDialogueEntryRouter: {registerPriorityProvider(id, fn) { priority.set(id, fn); }}};
+  const vmContext = vm.createContext({window: w, console, performance: {now: () => 0}, clearTimeout() {}, setTimeout() { return 0; }});
+  vm.runInContext(fs.readFileSync('docs/js/condition-registry.js','utf8'), vmContext);
+  vmContext.document = dom;
+  for (const path of ['docs/js/dialogue-rich-text.js','docs/js/dialogue-content.js','docs/js/fey-armament-quest.js']) vm.runInContext(fs.readFileSync(path,'utf8'),vmContext,{filename:path});
+  const dc = w.DialogueContent, fq = w.FeyArmamentQuest;
+  dc.init({getDialogueOpen: () => open, getDialogueWalker: () => null, getPlayerData: () => player,
+    currentWeekdayName: () => 'Anan', currentSeason: () => ({name: 'Stormtide'}), calendar: {weather:'sunny'},
+    fishingTimeOfDay: () => 'evening', getCurrentArea: () => 'town', canAccessContent: () => true,
+    getCutscenePreviewActive: () => false, getWaresPools: () => ({jubmirWares:{menuId:'trader'}}),
+    closeNpcDialogue() { open = false; dc.resetDialogueState(); dc.hideChoiceButtons(); },
+    openMenu: id => menus.push(id), showToast: msg => notices.push(msg)});
+  fq.bindInventoryDeps({inventory: {}, TOOL_ITEM_DEFS: toolDefs, getGearInventory: () => liveGear, saveMemberWorldData: () => true});
+  dc.registerTreeProvider('garanki_gabu', (_rec, options) => fq.dialogueTreeFor('garanki_gabu',options));
+  dc.registerNodeEnterHandler('garanki_gabu', fq.onDialogueNode);
+  const npc = id => ({id, name: id, dialogueTrees:[{id: 'ordinary_' + id, entryNode:'hello', nodes:[{id:'hello',type:'text',text:'Ordinary conversation.'}]}]});
+  const garanki = npc('garanki_gabu'), jubmir = npc('jubmir');
+  const begin = rec => { open = true; dc.beginNpcConversation(rec); };
+  const click = label => { const button = buttons.find(b => b.label.textContent === label && b.onclick); assert(button, label); button.onclick(); };
+  const stage = () => player.questProgress[fq.QUEST_ID].stage;
+  const close = () => { open = false; dc.resetDialogueState(); dc.hideChoiceButtons(); };
+  const advance = () => dc.advanceNpcDialogue();
+  assert(fq.maybeStart());
+  assert.equal(priority.get(fq.QUEST_ID)({id:'unrelated'}),false);
+  assert.equal(priority.get(fq.QUEST_ID)(garanki),true);
+  begin(garanki);
+  assert.equal(buttons[0].label.style.fontStyle,'italic');
+  assert.equal(buttons.find(b=>b.label.textContent==='Chat').label.style.fontStyle,'');
+  click('Chat'); assert.equal(speech.textContent,'Ordinary conversation.'); assert.equal(stage(),0);
+  assert(buttons.every(b=>b.label.style.fontStyle==='')); close();
+  begin(garanki); click('More weapons'); click('More weapons'); click('More weapons');
+  click('Show Garanki Gabu the Test Weapon 7'); close(); assert.equal(stage(),0);
+  begin(garanki); click('Show Garanki Gabu the Test Weapon 1');
+  for(let i=0;i<5;i++) advance(); assert.equal(stage(),1); assert.equal(open,false);
+  begin(jubmir); click('See Wares'); assert.deepEqual(menus,['trader']); assert.equal(stage(),1);
+  begin(jubmir); click('Chat'); assert.equal(speech.textContent,'Ordinary conversation.'); assert.equal(stage(),1); close();
+  begin(jubmir); click('Show Jubmir the Test Weapon 1'); advance(); click('Fey-blessed?');
+  for(let i=0;i<4;i++) advance(); click("I showed him, and he told me it wasn't magical.");
+  for(let i=0;i<3;i++) advance(); assert.equal(stage(),2);
+  begin(garanki); click('Show Garanki Gabu the Test Weapon 1'); advance();
+  click('He says it is enchanted with Fey magic, but you would need to unbind it.');
+  for(let i=0;i<4;i++) advance(); assert.equal(stage(),3); assert(fq.completed());
+  begin(garanki); assert.equal(speech.textContent,'Ordinary conversation.'); close();
+  console.log('Fey Armament: real dialogue choice rendering, paging, bypass, shop and all three handoffs passed.');
+}
