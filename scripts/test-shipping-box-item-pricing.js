@@ -55,4 +55,88 @@ assert.equal(inventory.gold, 140);
 assert.equal(savedSales, 1);
 assert.equal(panel.sellInventoryAtStore('questReward', 1).moved, 0, 'protected quest items cannot be sold');
 assert.equal(inventory.questReward, 1);
+
+  // Large catalog, repeated sales: no unrelated rarity quotes or hidden Pack rebuild.
+  const priceCalls = [];
+  const bigDefs = {
+    a: { label: 'A', sellPrice: 7 }, b: { label: 'B', sellPrice: 9 },
+    ...Object.fromEntries(Array.from({ length: 20000 }, (_, i) => ['unowned' + i, { sellPrice: 10 }])),
+  };
+  const bigPack = { a: 3, b: 5, gold: 0 };
+  let packBuilds = 0, hudRefreshes = 0, saves = 0;
+  window.ItemAcquisitionRarity = { sellPrice(key, price) { priceCalls.push(key); return price; } };
+  panel.init({ ITEM_DEFS: bigDefs, BASE_PRICES: {}, inventory: bigPack,
+    clampInventoryStack() {}, buildInventoryGrid() { packBuilds++; },
+    refreshItemScroll() { hudRefreshes++; }, saveMemberWorldData() { saves++; return true; } });
+  assert.equal(panel.getSellableInventory().length, 2);
+  assert.equal(priceCalls.join(','), 'a,b', 'never evaluate scarcity for unowned items');
+  priceCalls.length = 0;
+
+  class SaleElement {
+    constructor() { this.children = []; this.nodes = new Map(); this.classList = { toggle() {} }; this.dataset = {}; }
+    set innerHTML(value) { this.html = value; this.children = []; this.nodes.clear(); }
+    get innerHTML() { return this.html; }
+    get childElementCount() { return this.children.length; }
+    appendChild(child) { this.children.push(child); child.parent = this; return child; }
+    remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
+    querySelector(selector) {
+      if (!this.nodes.has(selector)) this.nodes.set(selector, new SaleElement());
+      return this.nodes.get(selector);
+    }
+    addEventListener(type, handler) { this[type] = handler; }
+  }
+  const list = new SaleElement(), wallet = new SaleElement(), sellTab = new SaleElement();
+  sellTab.dataset.generalStoreCat = 'sell';
+  Object.assign(context.document, {
+    getElementById(id) {
+      return ({ generalStoreList: list, gsGoldDisplay: wallet, generalStoreSellStyles: {} })[id] || null;
+    },
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === '.general-store-tab' ? [sellTab] : []; },
+    createElement() { return new SaleElement(); },
+  });
+  window.__shippingBoxWorldInstalled = true; // World bootstrap is outside this DOM fixture.
+  vm.runInContext(fs.readFileSync('docs/js/general-store.js', 'utf8'), context, { filename: 'general-store.js' });
+  window.GeneralStore.init({ inventory: bigPack, lootShopWorldState: () => ({}),
+    getGeneralStoreCatalog: () => [], esc: String, showToast() {} });
+  window.GeneralStore.render();
+  sellTab.onclick();
+  assert.equal(list.children.length, 2);
+  assert.equal(priceCalls.join(','), 'a,b');
+  const [rowA, rowB] = list.children;
+  priceCalls.length = 0;
+  rowA.querySelector('.gs-sell-one').click();
+  assert.equal(bigPack.a, 2);
+  assert.equal(bigPack.gold, 7);
+  assert.equal(list.children[0], rowA, 'partial sales retain the sold row and its controls');
+  assert.equal(list.children[1], rowB, 'unrelated rows retain identity');
+  assert.ok(rowA.querySelector('.sh-price').textContent.includes('2 '));
+  assert.ok(wallet.innerHTML.startsWith('7<'));
+  assert.equal(priceCalls.join(','), 'a,a', 'one transaction quote and one remaining-stack quote');
+  assert.equal(packBuilds, 0);
+  assert.equal(hudRefreshes, 1);
+  assert.equal(saves, 1);
+  priceCalls.length = 0;
+  rowA.querySelector('.gs-sell-stack').click();
+  assert.equal(bigPack.a, 0);
+  assert.equal(bigPack.gold, 21);
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0], rowB, 'stack sale removes only its own row');
+  assert.equal(priceCalls.join(','), 'a', 'depleted row needs no remaining price quote');
+  rowB.querySelector('.gs-sell-stack').click();
+  assert.equal(bigPack.b, 0);
+  assert.equal(bigPack.gold, 66);
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0].className, 'gs-sell-empty');
+  assert.ok(wallet.innerHTML.startsWith('66<'));
+  assert.equal(packBuilds, 0);
+  assert.equal(hudRefreshes, 3);
+  assert.equal(saves, 3);
+  assert.equal(window.GeneralStore.debugSnapshot().lastSale.moved, 5);
+  // Shared API retains normal Pack refresh for other callers.
+  bigPack.a = 1;
+  assert.equal(panel.sellInventoryAtStore('a', 1).earned, 7);
+  assert.equal(packBuilds, 1);
+  assert.equal(saves, 4);
+
 console.log('shipping box item pricing ok');
