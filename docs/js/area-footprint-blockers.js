@@ -45,6 +45,15 @@
     surfaceProviders.set(key, provider);
     return () => { if (surfaceProviders.get(key) === provider) surfaceProviders.delete(key); };
   }
+  // Continuous floor overrides cannot be represented by one height per tile.
+  function hasSurfaceProvider(area) {
+    for (const provider of surfaceProviders.values()) {
+      if (provider.area != null && provider.area !== area) continue;
+      if (!provider.enabled || provider.enabled()) return true;
+    }
+    return false;
+  }
+
   function surfaceYAt(area, x, z) {
     for (const provider of surfaceProviders.values()) {
       if (provider.area != null && provider.area !== area) continue;
@@ -90,6 +99,7 @@
     remove,
     registerSurface,
     surfaceYAt,
+    hasSurfaceProvider,
     supportAt,
     blocksBox,
     blocksPoint:(area, x, z) => blocksBox(area, x, z, 0),

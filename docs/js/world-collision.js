@@ -11,7 +11,7 @@
   const CELL=4; // Static broad-phase bucket width in world units.
   const roles=new Set(['solid','support','trigger','visual']); // Explicit intent; visual and trigger records do not block movement.
   let segmentSerial=0; // One visit stamp per swept query; no candidate Set in projectile/sight hot paths.
-  const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0,gridSegments:0,gridCells:0,bodySweeps:0,segmentBuckets:0,segmentCandidates:0}; // Mobile diagnostics, not a separate update loop.
+  const stats={queries:0,staticQueries:0,staticCandidates:0,registrations:0,gridSegments:0,gridCells:0,bodySweeps:0,segmentBuckets:0,segmentCandidates:0,groundRays:0,groundFallbacks:0,groundCells:0}; // Mobile diagnostics, not a separate update loop.
   const key=(x,z)=>x+','+z;
   function validBox(x,z,half){return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(half)&&half>=0;}
   function areaIndex(area){
@@ -143,6 +143,29 @@
     const first=Math.max(enter,Math.min(a,b)); // First overlap in this cell.
     return first<=Math.min(exit,Math.max(a,b))?first:null;
   }
+  // Exact ground contact for the explicitly opted-in combat tile adapter.
+  // undefined = retain native sampling; null = certified clear.
+  function gridGroundSegmentHit(start,end,radius,groundAt,tile,area){
+    if(!start||!end||![start.x,start.y,start.z,end.x,end.y,end.z,radius,tile].every(Number.isFinite)
+      ||radius<0||tile<=0||typeof groundAt!=='function'
+      ||typeof root.AreaFootprintBlockers?.hasSurfaceProvider!=='function'
+      ||root.AreaFootprintBlockers.hasSurfaceProvider(area)
+      ||![start.x,start.z,end.x,end.z].every(v=>Number.isSafeInteger(Math.floor(v)))){
+      stats.groundFallbacks++;return undefined;
+    }
+    const dy=end.y-start.y; // Ray vertical displacement.
+    let unsupported=false; // Nonfinite height cannot certify a clear tile.
+    stats.groundRays++;
+    const t=gridSegmentFirst(start.x,start.z,end.x,end.z,(c,r,enter,exit)=>{
+      stats.groundCells++;
+      const ground=groundAt((c+.5)*tile,(r+.5)*tile); // Exactly one ground query per crossed tile.
+      if(!Number.isFinite(ground)){unsupported=true;return enter;}
+      return heightBandEntry(start.y,dy,-Infinity,ground+radius+.08,enter,exit);
+    });
+    if(unsupported){stats.groundFallbacks++;return undefined;}
+    return t;
+  }
+
   // Exact segment/AABB intersection over the same static buckets as walking.
   // Owners are optional; passing a group preserves existing interaction sight
   // exclusions for a ray aimed at the collider's own interactable object.
@@ -308,7 +331,7 @@
     const snapshot=debugSnapshot(area),counts=snapshot.stats; // Copy only when requested.
     const average=counts.staticQueries?(counts.staticCandidates/counts.staticQueries).toFixed(2):'n/a';
     const lines=[`World collision: queries=${counts.queries} staticQueries=${counts.staticQueries} staticCandidates=${counts.staticCandidates} candidates/staticQuery=${average} declared=${snapshot.records.length} providers=${snapshot.nativeProviders.join(',')||'none'}`];
-    lines.push(`Analytical collision: grid rays=${counts.gridSegments} cells=${counts.gridCells} body sweeps=${counts.bodySweeps} segment buckets=${counts.segmentBuckets} unique candidates=${counts.segmentCandidates}`); // Existing mobile report, no separate loop.
+    lines.push(`Analytical collision: grid rays=${counts.gridSegments} cells=${counts.gridCells} body sweeps=${counts.bodySweeps} segment buckets=${counts.segmentBuckets} unique candidates=${counts.segmentCandidates} ground rays=${counts.groundRays} ground cells=${counts.groundCells} ground fallbacks=${counts.groundFallbacks}`); // Existing mobile report, no separate loop.
     if(staticWindow){
       const timing=staticWindow.staticQueryTiming; // This timing is sampled only during the armed Pixel Probe capture.
       const timingText=timing?.calls?`${timing.totalMs} ms total / ${timing.maxMs} ms worst`:'no timed queries'; // Distinguishes unsampled from a measured zero.
@@ -326,7 +349,7 @@
       for(const record of index.records.values())records.push({id:record.id,area:id,role:record.role,bounds:record.bounds?{...record.bounds}:null,standable:record.standable});
     }
     return {records,stats:{...stats},nativeProviders:root.AreaFootprintBlockers?.providerIds?.()||[],
-      latestChange:'WorldCollision: exact camera grid traversal and declared-volume flight sweeps; native collision retained.'};
+      latestChange:'WorldCollision: exact camera/shot ground traversal and declared-volume flight sweeps; native collision retained.'};
   }
-  return Object.freeze({gridSegmentFirst,heightBandEntry,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
+  return Object.freeze({gridSegmentFirst,heightBandEntry,gridGroundSegmentHit,registerCollider,registerPhysicalProp,markManagedCover,performanceCounters,startStaticQueryTiming,debugReportLines,clearArea,blocksBox,playerBlocksBox,declaredBodyBlocks,segmentHit,supportAt,sampleSupport,groundSurfaceAt,doorBlocks,shaftSegmentHit,flightClear,dynamicBlockerAt,explain,debugSnapshot});
 });
