@@ -910,6 +910,7 @@
     if (mountRideState !== 'mounted' || !m || m._mountHop || target?.type !== 'cliffRoute') return false;
     if (!window.CreatureCliffClimb?.startFootholds?.(m, target.route, target.entry)) return false;
     mountCurrentSpeedPxS = 0; mountCruiseEnabled = false; mountBoostS = 0;
+    m._mountVaultLandingY = null;
     window.GroundObstacleAvoidance?.reset('mounted');
     return true;
   }
@@ -917,11 +918,15 @@
   function clearMountedFootholds(m, settle) {
     const route = m._cliffRouteTravel, climb = m._cliffClimb;
     if (!route && !climb) return;
-    if (settle && route) {
-      const node = route.route.nodes[route.entry];
-      m.x = deps.player.x = node.x * deps.TILE;
-      m.y = deps.player.y = node.z * deps.TILE;
-      deps.player.physicalFeetY = node.y;
+    if (settle) {
+      const node = route?.route.nodes[route.entry];
+      const safeX = node ? node.x * deps.TILE : climb?.phase === 'fall' ? climb.endX : climb?.originX;
+      const safeY = node ? node.z * deps.TILE : climb?.phase === 'fall' ? climb.endY : climb?.originY;
+      const support = node?.y ?? (climb?.phase === 'fall' ? climb.surfaceEndY : climb?.originSurfaceY);
+      if (Number.isFinite(safeX) && Number.isFinite(safeY)) {
+        m.x = deps.player.x = safeX; m.y = deps.player.y = safeY;
+      }
+      if (Number.isFinite(support)) deps.player.physicalFeetY = support;
     }
     m._cliffRouteTravel = null; m._cliffClimb = null;
     resetMountVaultPose(m);
@@ -957,10 +962,10 @@
     if (!group?.position) return false;
     actor._mountVaultHeading = pose.heading; actor._mountVaultPitch = pose.pitch;
     const lift = (actor.groundLift ?? actor.halfHeight ?? 0) * (actor.scaleY ?? 1);
-    const offset = -lift * Math.sin(pose.pitch); // Preserve contact: tilt around the feet, not the sprite centre.
-    const x = actor.x / deps.TILE + offset * Math.cos(pose.heading);
-    const y = surface + lift * Math.cos(pose.pitch);
-    const z = actor.y / deps.TILE + offset * Math.sin(pose.heading);
+    // Cached local-up vector keeps the mount's feet on the surface without frame-rate trigonometry.
+    const x = actor.x / deps.TILE + lift * pose.upX;
+    const y = surface + lift * pose.upY;
+    const z = actor.y / deps.TILE + lift * pose.upZ;
     if (window.ActorRigCompositor) window.ActorRigCompositor.setSolvedVector(group, 'position', x, y, z);
     else group.position.set(x, y, z);
     applyMountVaultTilt(actor);

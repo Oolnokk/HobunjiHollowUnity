@@ -1361,7 +1361,8 @@
   };
 
   system.getClimbTarget = () => {
-    if ((deps?.getMountRideState?.() || window.Mounts?.rideState || 'none') !== 'none') return null;
+    const ride = deps?.getMountRideState?.() || window.Mounts?.rideState || 'none';
+    if (ride !== 'none') return ride === 'mounted' ? originalGetClimbTarget?.() : null; // Preserve mounted footholds, not branch climbing.
     const player = deps?.player;
     if (player?.onBranch && !player.onBranch.felled) {
       const angle = Number(player.angle) || 0;

@@ -7327,7 +7327,7 @@
             if (child.material) child.material.color.setHex(desiredTint);
           });
         }
-        if (c._npcMountedKind && (c._cliffClimb || c._cliffRouteTravel) && !c._rigOffscreenAsleep) window.Mounts?.syncCliffCreaturePose?.(c);
+        if (c._npcMountedKind && (c._cliffClimb || c._cliffRouteTravel) && rigInView) window.Mounts?.syncCliffCreaturePose?.(c);
       }
 
       // Ground covered per run-cycle frame advance — picked so a typical

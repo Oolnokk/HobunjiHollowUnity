@@ -288,14 +288,28 @@
     return true;
   }
 
-  // Actual surface tangent: cosmetic hop bounce must not change the pitch.
+  const footholdPoses = new WeakMap(); // Directed segment transforms shared for each generated route's lifetime.
+  // Project onto the cliff's fall line: lateral foothold wiggles must not flatten a vertical face.
   function footholdPose(from, to, route) {
+    const cacheable = route?.nodes?.[from.id] === from && route?.nodes?.[to.id] === to;
+    let poses, key;
+    if (cacheable) {
+      poses = footholdPoses.get(route);
+      if (!poses) { poses = new Map(); footholdPoses.set(route, poses); }
+      key = from.id * route.nodes.length + to.id;
+      const cached = poses.get(key);
+      if (cached) return cached;
+    }
     const dx = to.x - from.x, dz = to.z - from.z, rise = to.y - from.y;
-    const horizontal = Math.hypot(dx, dz), sign = rise < 0 ? 1 : -1;
-    return {
-      heading: horizontal > 1e-6 ? Math.atan2(dz, dx) : Math.atan2((route?.normal?.z || 0) * sign, (route?.normal?.x || 0) * sign),
-      pitch: Math.atan2(rise, horizontal),
-    };
+    const nx = Number(route?.normal?.x) || 0, nz = Number(route?.normal?.z) || 0;
+    const normalLength = Math.hypot(nx, nz), direction = rise < 0 ? 1 : -1;
+    const faceAligned = normalLength > 1e-6 && Math.abs(rise) > 1e-6;
+    const run = faceAligned ? Math.max(0, (dx * nx + dz * nz) * direction / normalLength) : Math.hypot(dx, dz);
+    const heading = faceAligned ? Math.atan2(nz * direction, nx * direction) : Math.atan2(dz, dx);
+    const pitch = Math.atan2(rise, run), sin = Math.sin(pitch);
+    const pose = { heading, pitch, upX: -sin * Math.cos(heading), upY: Math.cos(pitch), upZ: -sin * Math.sin(heading) };
+    if (cacheable) poses.set(key, pose);
+    return pose;
   }
 
   function beginRouteHop(c, start, end, travel) {
