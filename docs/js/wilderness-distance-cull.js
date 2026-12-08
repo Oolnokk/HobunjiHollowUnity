@@ -271,22 +271,23 @@
     }
     if (!state) {
       state = { scene, camera, candidates, owner, epoch, residency, revision, px, pz, cx, cz,
-        playerTravel: 0, cameraTravel: 0, fallback: [], groups: [] };
-      // Membership is rebuilt only on invalidation, not each frame. Owned
-      // candidates are independent leaves under a non-mesh holder: changing
-      // their evaluation order cannot hide any other candidate.
-      let group = null;
+        playerTravel: 0, cameraTravel: 0, fallbackCount: 0, steps: [] };
+      // Build contiguous runs in the ORIGINAL scan order. Even independent
+      // leaves cannot be reordered across a throwing fallback: the legacy
+      // evaluator writes hysteresis history before each possible exception.
+      // No candidate-by-candidate expiry scan is done in a stable frame.
+      let step = null;
       for (const candidate of candidates) {
         const mesh = candidate.mesh;
-        if (candidate.kind !== 'batch' || mesh.parent !== owner.holder || !owner.predictiveMembers.has(mesh)
-          || mesh.isInstancedMesh || mesh.children?.length) {
-          state.fallback.push(candidate); continue;
+        const fallback = candidate.kind !== 'batch' || mesh.parent !== owner.holder || !owner.predictiveMembers.has(mesh)
+          || mesh.isInstancedMesh || mesh.children?.length;
+        if (fallback) state.fallbackCount++;
+        if (!step || step.fallback !== fallback || (!fallback && step.members.length >= GROUP_SIZE)) {
+          step = fallback ? { fallback: true, members: [] }
+            : { fallback: false, members: [], hidden: [], playerExpiry: -Infinity, cameraExpiry: -Infinity };
+          state.steps.push(step);
         }
-        if (!group || group.members.length >= GROUP_SIZE) {
-          group = { members: [], hidden: [], playerExpiry: -Infinity, cameraExpiry: -Infinity };
-          state.groups.push(group);
-        }
-        group.members.push(candidate);
+        step.members.push(candidate);
       }
       prediction = state;
     }
@@ -433,14 +434,18 @@
         catch (error) { measured.predictivePlanErrors++; faultPrediction('ownership/scheduler: ' + String(error)); }
       }
       if (scheduleStart !== null) measured.predictiveScheduleMs += performance.now() - scheduleStart;
-      const fallback = plan ? plan.fallback : candidates;
       if (predictive) {
-        stats.predictiveFallback = fallback.length;
-        if (profile) measured.predictiveFallbackCandidates += fallback.length;
+        stats.predictiveFallback = plan ? plan.fallbackCount : candidates.length;
+        if (profile) measured.predictiveFallbackCandidates += stats.predictiveFallback;
       }
-      for (const candidate of fallback) evaluate(candidate, null, null, false);
       const mismatchesBefore = measured.predictiveMismatches;
-      if (plan) for (const group of plan.groups) {
+      if (!plan) {
+        for (const candidate of candidates) evaluate(candidate, null, null, false);
+      } else for (const group of plan.steps) {
+        if (group.fallback) {
+          for (const candidate of group.members) evaluate(candidate, null, null, false);
+          continue;
+        }
         const scheduleStart = profile ? performance.now() : 0;
         const valid = plan.playerTravel < group.playerExpiry && plan.cameraTravel < group.cameraExpiry;
         stats.predictiveGroups++;

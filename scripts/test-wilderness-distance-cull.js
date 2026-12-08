@@ -439,4 +439,23 @@ brokenProvider.host.ZonePropRenderBatches.predictiveCohort = () => { throw Error
 assert.equal(step(brokenProvider,200),true,'optional proof failure falls back to legacy instead of dropping culling');
 assert.equal(brokenProvider.api.measurementCounters().predictivePlanErrors,1);
 assert.equal(brokenProvider.api.predictiveEnabled(),false);
+
+// A throwing unowned bounds provider must not reorder legacy's partial
+// history updates. The scene scan is reverse-sibling depth-first.
+for (const opt of [false,true]) for (const ownedFirst of [false,true]) {
+  const fixture = predictiveFixture(opt,1);
+  fixture.camera.matrixWorld = matrixAt(400);
+  assert.equal(step(fixture,0),false);
+  const faulty = mesh('faulty_rock', 200);
+  faulty.geometry.computeBoundingBox = () => { throw Error('injected late bounds failure'); };
+  faulty.parent = fixture.s;
+  if (ownedFirst) fixture.s.children.unshift(faulty); else fixture.s.children.push(faulty);
+  fixture.s.userData.hobunjiZonePropBatchRevision = 1;
+  fixture.change();
+  fixture.time.now += 16;
+  const restoreFault = fixture.api.suspendForRender(fixture.s,fixture.camera,{x:200,z:0},{isZone:true});
+  assert.equal(restoreFault,null,'bounds failure still fails open');
+  assert.equal(fixture.members[0].visible,true,'partial visibility is released');
+  assert.equal(fixture.api.historyFor(fixture.members[0]),ownedFirst,'partial history follows original scan order');
+}
 console.log('PASS wilderness distance cull: pre-split terrain sources, terrain hooks/bucket bounds, geographic owner names, explicit opt-outs, batches, chunks, instances, exclusions, streaming, hysteresis, camera, mobile A/B, restore and fail-open');

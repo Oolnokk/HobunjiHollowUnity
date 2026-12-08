@@ -651,9 +651,12 @@
     // iteration would otherwise revisit the replacement in the same frame.
     const dirty = [];
     const observer = window.OutlineRenderPerformance; // Reuse add/remove/clear revision, no extra prototype hook.
-    let proofReady = window.WildernessDistanceCull?.predictiveActive?.() === true
-      && observer?.staticWallTopologyNotifications === true && typeof observer.sceneStructureEpoch === 'function';
-    const measureProof = proofReady && (window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.());
+    let proofReady = false, measureProof = false; // Optional diagnostics cannot interrupt the real batching scope.
+    try {
+      proofReady = window.WildernessDistanceCull?.predictiveActive?.() === true
+        && observer?.staticWallTopologyNotifications === true && typeof observer.sceneStructureEpoch === 'function';
+      measureProof = proofReady && (window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.());
+    } catch (_) { proofReady = false; }
     for (const [key, batch] of record.batches) {
       let valid = !!batch.mesh && batch.members.length >= 2;
       if (valid) for (const member of batch.members) {
@@ -663,7 +666,9 @@
       else {
         if (proofReady) {
           const start = measureProof ? performance.now() : 0;
-          const matches = predictiveProxyMatches(batch, record.holder);
+          let matches = false;
+          try { matches = predictiveProxyMatches(batch, record.holder); }
+          catch (_) { /* optional proof failure leaves the real batch unchanged */ }
           if (measureProof) {
             stats.predictiveGuards++;
             stats.predictiveGuardMs += performance.now() - start;
@@ -682,10 +687,16 @@
     if (repaired) stats.partialRepairFrames++;
     else stats.fastReuseFrames++;
     if (!hidden.length) return null;
+    // Sample proof before mutating visibility; an observer failure must
+    // never strand original props hidden without a restore callback.
+    let epoch = null;
+    if (proofReady && !dirty.length) {
+      try { epoch = observer.sceneStructureEpoch(scene); } catch (_) {}
+    }
+    record.predictiveReady = Number.isFinite(epoch);
+    record.predictiveEpoch = record.predictiveReady ? epoch : null;
     for (const member of hidden) member.visible = false;
     record.holder.visible = true;
-    record.predictiveReady = proofReady && !dirty.length;
-    record.predictiveEpoch = record.predictiveReady ? observer.sceneStructureEpoch(scene) : null;
     stats.sources = hidden.length; stats.batches = record.batches.size;
     stats.drawsSaved = hidden.length - record.batches.size;
     return function restoreStableBatches() {
