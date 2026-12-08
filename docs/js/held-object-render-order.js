@@ -717,7 +717,7 @@
     const avatarRoot=state.pet?.avatarRef?.group;
     const validPair=avatarRoot && visibleInPairedScene(avatarRoot,scene) &&
       (visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene));
-    const pet = (pairedOnly || (replayMode === 'full' && actorXrayEnabled.animals)) && validPair ? state.pet : null;
+    const pet = (pairedOnly || actorXrayEnabled.animals) && validPair ? state.pet : null;
     if (previouslyPresentedPet && previouslyPresentedPet !== pet)releaseShoulderColorState(state);
     if (!pet) {
       releaseShoulderColorState(state);
@@ -3310,7 +3310,6 @@
       // Restore even hands outside the current scene/visibility set before the next draw.
       updateFrontPlaneHands([...maskedHands], null, null, 'off');
     }
-    if (shoulderPetPresentation && !shoulderPetPresentation.pairedDepth) syncShoulderPetLayering();
     return replayMode;
   }
   // Non-player weapon x-ray budget. An armed character whose gear can reach
