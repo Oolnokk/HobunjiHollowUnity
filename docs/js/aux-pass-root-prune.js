@@ -56,9 +56,22 @@
   const eventStats = { enrolled: 0, retired: 0, topologyInvalidations: 0, layerInvalidations: 0,
     eventCacheHits: 0, eventRevalidations: 0, eventRevalidatedNodes: 0, legacyRevalidatedNodes: 0,
     auditChecks: 0, auditViolations: 0, auditNodes: 0, auditMs: 0, eventWatchMs: 0, eventWatchNodes: 0,
-    legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0 };
+    legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0, framePollOverheadMs: 0 };
   let lastAuditViolation = null; // Mobile probe exports the last mismatch, without retaining a scene graph.
   const watchStack = []; // Reused only when installing instance-local layer observers.
+  const watchedStates = new Set(); // Weak references: rollback must not retain evicted scenes.
+  function releaseWatches(state) {
+    let ok = true;
+    for (const cleanup of state.cleanups) {
+      try { cleanup(); } catch (_) { ok = false; }
+    }
+    state.cleanups.length = 0;
+    if (state.watchRef) watchedStates.delete(state.watchRef);
+    state.watchRef = null;
+    state.watched = false;
+    state.valid = false;
+    return ok;
+  }
 
   function owningState(node) {
     for (let n = node; n && !n.isScene; n = n.parent) {
@@ -78,7 +91,8 @@
     if (!state || state.retired) return;
     state.valid = false;
     state.retired = true;
-    failOpen(state);
+    if (eventDrivenEnabled) failOpen(state);
+    releaseWatches(state);
     state.object = null; // A detached leaf's observer must not retain its old root/scene.
     eventStats.retired++;
   }
@@ -102,20 +116,24 @@
     if (profile) eventStats.topologyInvalidationMs += performance.now() - start;
   }
 
+  function hasTopologyObserver(node) {
+    return node.add?.__hobunjiStructureEpochWrapped === true
+      && node.remove?.__hobunjiStructureEpochWrapped === true
+      && (typeof node.clear !== 'function' || node.clear.__hobunjiStructureEpochWrapped === true)
+      && (typeof node.attach !== 'function' || node.attach.__hobunjiStructureEpochWrapped === true);
+  }
+
   function enrollStaticRoot(object) {
     // Only BorderTerrain's dense wall producer calls this. Category/name alone
     // is NOT proof of ownership. Require the existing observer and an attached root.
     if (!object?.isGroup || !object.parent?.isScene || object.parent.parent
       || object.userData?.denseForestWall !== true || object.userData?.backgroundScenery !== true
       || root.OutlineRenderPerformance?.staticWallTopologyNotifications !== true
-      || !root.THREE?.Layers) return false;
-    const proto = root.THREE.Object3D?.prototype;
-    for (const method of ['clear', 'attach']) {
-      if (typeof proto?.[method] === 'function' && proto[method].__hobunjiStructureEpochWrapped !== true) return false;
-    }
+      || !root.THREE?.Layers || typeof WeakRef !== 'function'
+      || !hasTopologyObserver(object) || !hasTopologyObserver(object.parent)) return false;
     if (owners.has(object)) return !owners.get(object).retired;
     owners.set(object, { object, mask: 0, nodes: 0, topologyRevision: 0, layerRevision: 0,
-      valid: false, watched: false, retired: false });
+      valid: false, watched: false, retired: false, cleanups: [], watchRef: null });
     eventStats.enrolled++;
     return true;
   }
@@ -134,6 +152,7 @@
   function watchNode(node, state) {
     // Native Layers methods and direct |=, &=, assignment all write the same
     // own mask property. Watch ONLY enrolled instances; no Layers prototype patch.
+    if (!node.isObject3D || !hasTopologyObserver(node)) return false;
     const layers = Object.getOwnPropertyDescriptor(node, 'layers');
     const mask = layers?.value && Object.getOwnPropertyDescriptor(layers.value, 'mask');
     if (!layers?.configurable || !layers.writable || !mask?.configurable || !mask.writable
@@ -141,14 +160,25 @@
       || !Number.isInteger(mask.value)) return false;
     let layerValue = layers.value; // Preserve identity and assignment semantics.
     let maskValue = mask.value;
-    Object.defineProperty(layerValue, 'mask', {
+    const originalLayers = layerValue;
+    const getMask = () => maskValue;
+    const getLayers = () => layerValue;
+    // Rollback restores ordinary writable properties, not stale saved values.
+    // Never overwrite a descriptor installed by an unrelated producer.
+    state.cleanups.push(() => {
+      if (Object.getOwnPropertyDescriptor(originalLayers, 'mask')?.get === getMask)
+        Object.defineProperty(originalLayers, 'mask', { ...mask, value: maskValue });
+      if (Object.getOwnPropertyDescriptor(node, 'layers')?.get === getLayers)
+        Object.defineProperty(node, 'layers', { ...layers, value: layerValue });
+    });
+    Object.defineProperty(originalLayers, 'mask', {
       enumerable: mask.enumerable, configurable: true,
-      get() { return maskValue; },
+      get: getMask,
       set(value) { if (value !== maskValue) { maskValue = value; dirtyLayer(state); } }
     });
     Object.defineProperty(node, 'layers', {
       enumerable: layers.enumerable, configurable: true,
-      get() { return layerValue; },
+      get: getLayers,
       set(value) { if (value !== layerValue) { layerValue = value; retire(state); } }
     });
     return true;
@@ -171,6 +201,12 @@
     if (profile) eventStats.eventWatchMs += performance.now() - started;
     if (!ok) { retire(state); return false; }
     state.watched = true;
+    // Compact dead weak entries on occasional enrollment, never in a pass hit.
+    if ((eventStats.eventWatchNodes & 127) < visited) {
+      for (const ref of watchedStates) if (!ref.deref()) watchedStates.delete(ref);
+    }
+    state.watchRef = new WeakRef(state);
+    watchedStates.add(state.watchRef);
     return true;
   }
 
@@ -217,6 +253,8 @@
     if (!children?.length) return;
     const profile = measuring();
     if (profile) measured.profiledFrames++;
+    const pollStarted = profile ? performance.now() : 0;
+    const unionBefore = measured.unionMs;
     let index = cursors.get(scene) || 0, spent = 0, visited = 0;
     while (spent < budget && visited < children.length) {
       if (index >= children.length) index = 0;
@@ -234,6 +272,7 @@
     stats.revalidatedNodes += spent;
     eventStats.legacyRevalidatedNodes += spent;
     eventStats.legacyRootsVisited += visited;
+    if (profile) eventStats.framePollOverheadMs += Math.max(0, performance.now() - pollStarted - (measured.unionMs - unionBefore));
   }
 
   // Call once per world frame, before the passes. Cheap when disabled.
@@ -333,6 +372,13 @@
       const next = value === true;
       if (next !== eventDrivenEnabled) {
         restore();
+        if (!next) {
+          for (const ref of watchedStates) {
+            const state = ref.deref();
+            if (state && !releaseWatches(state)) retire(state);
+          }
+          watchedStates.clear();
+        }
         unions = new WeakMap(); // Never resurrect a legacy union skipped while the experiment was active.
         eventDrivenEnabled = next;
       }
