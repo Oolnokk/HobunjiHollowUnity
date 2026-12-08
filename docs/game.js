@@ -28005,8 +28005,12 @@
           const inputPerf = window.PerfProfiler?.begin('movement+input'); // Isolates controller polling/camera-look and player movement from everything else below.
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
             const controllerPerf=inputPerf?window.PerfProfiler.begin('input: controller poll and camera look'):null;
+            const pollPerf=controllerPerf?window.PerfProfiler.begin('controller: gameplay polling'):null;
             pollControllerInput();
+            if(pollPerf)window.PerfProfiler.end(pollPerf);
+            const lookPerf=controllerPerf?window.PerfProfiler.begin('controller: camera look'):null;
             applyControllerCameraLook(dt);
+            if(lookPerf)window.PerfProfiler.end(lookPerf);
             if(controllerPerf)window.PerfProfiler.end(controllerPerf);
             const movementPerf = window.PerfProfiler?.begin('player movement and collision'); // Nested inside movement+input.
             updateMovement(dt);
@@ -28255,8 +28259,10 @@
 
         // ── Three.js updates ─────────────────────────────────────
         const meshUpdatePerf = window.PerfProfiler?.begin('mesh+visual updates'); // Everything below through the rain/cloud-forest fog update, ahead of the actual render() call.
+        const playerVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: player mesh and lunge trails'):null;
         updatePlayerMesh(dt);
         updateLungeTrailStamps(dt);
+        window.PerfProfiler?.end(playerVisualPerf);
         if (!paused) {
           const npcPerf = window.PerfProfiler?.begin('npc walkers'); // Measures cross-area schedule updates plus current-area portrait-life scheduling.
           updateNpcWalkers(dt);
@@ -28266,6 +28272,7 @@
         // Run after NPC routing/facing so an active ambient greeting can hold
         // its speaker toward the intended target for the rendered frame.
         if (currentArea === 'town' && gameStarted && !paused && !dialogueOpen && !cutscenePreviewActive && sceneTransDir === 0) void window.OpeningStoryCutscene?.updateFarmGuide?.(now); // NPC positions and player mesh are current; travel/input decisions have already finished.
+        const waterVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: ambient dialogue and water'):null;
         ambientDialogueRuntime?.update(now);
         if (currentArea === 'town') {
           window.WaterSystem.updateTownWaterMeshes();
@@ -28274,6 +28281,8 @@
         if (_isZoneArea(currentArea)) {
           window.WaterSystem.updateZoneWaterMeshes(currentArea);
         }
+        window.PerfProfiler?.end(waterVisualPerf);
+        const toolsVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: tool mesh and held input'):null;
         // Tools and held bag items render and animate in every playable map.
         // Ordinary interiors still omit combat/reticle updates below; this
         // visual pass does not enable farm or combat actions there.
@@ -28284,6 +28293,8 @@
         }
         updateToolMesh(dt);
         window.HeldItemActionInput?.update();
+        window.PerfProfiler?.end(toolsVisualPerf);
+        const reticleVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: combat and reticle'):null;
         // Combat and targeting remain limited to exterior maps and den caverns.
         if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
           updateCombatConeTrail();
@@ -28294,10 +28305,14 @@
           updateReticleMesh();
         }
         window.RangedWeapons?.update(dt);
+        window.PerfProfiler?.end(reticleVisualPerf);
+        const poseVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: head portrait and shoulder pose'):null;
         updatePlayerHeadAim(); // Must follow updateToolMesh's final bodyYaw.
         if (dialogueOpen && !paused) faceNpcDialogueParticipants(); // Dialogue publishes its gaze after ordinary aiming has yielded.
         _tickPlayerPortraitLife(dt);
         updateShoulderPetMeshPin();
+        window.PerfProfiler?.end(poseVisualPerf);
+        const environmentVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: vegetation lighting and weather'):null;
         if (currentArea === 'farm') {
           window.WaterSystem.updateWaterMeshes();
           window.VegetationCropRendering.updateCropMeshes();
@@ -28370,6 +28385,7 @@
         // Constant-cost world rain: three UV/yaw updates regardless of density.
         window.RainPlanes?.update(dt);
         if (s_cloudForestFog) window.CloudForestFog?.update(dt);
+        window.PerfProfiler?.end(environmentVisualPerf);
         window.PerfProfiler?.end(meshUpdatePerf);
 
         // Simulation/state mutation for this frame is finished; anything that
@@ -28417,11 +28433,18 @@
 
         // ── 2D overlays (combat/debug/lightning, plus lighting) ──
         const overlayPerf = window.PerfProfiler?.begin('overlays+hud');
+        const actionOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: action canvas'):null;
         drawOverlays();
+        window.PerfProfiler?.end(actionOverlayPerf);
+        const lightOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: lighting canvas'):null;
         window.WeatherFX.drawLightingOverlay();
-
+        window.PerfProfiler?.end(lightOverlayPerf);
+        const dialogueOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: dialogue portrait'):null;
         window.DialogueContent?.updateNpcDialoguePortrait(now);
+        window.PerfProfiler?.end(dialogueOverlayPerf);
+        const statusHudPerf=overlayPerf?window.PerfProfiler.begin('hud: status and actions'):null;
         window.HudUpdate.updateHud();
+        window.PerfProfiler?.end(statusHudPerf);
         if (!preworldBackdropReleased) {
           preworldBackdropReleased = !window.HobunjiTitleScreen?.releaseBackdrop
             || window.HobunjiTitleScreen.releaseBackdrop('first-world-frame') === true;
@@ -31322,7 +31345,10 @@
           && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
         if (horizontalTargetIntent) {
           const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) cycleAutoTarget(direction);
+          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) {
+            const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
+            try { cycleAutoTarget(direction); } finally { window.PerfProfiler?.end(cyclePerf); }
+          }
           if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
         } else if (Math.abs(rx) < 0.25) {
@@ -31347,11 +31373,15 @@
         for (const button of down) {
           if (gamepadState.previous.has(button) || button === heldShift?.button || (heldControllerArch && button.startsWith('RightStick'))) continue;
           lastInputDevice = 'controller';
-          routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift);
+          const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: press '+button):null;
+          try { routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift); }
+          finally { window.PerfProfiler?.end(edgePerf); }
         }
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
-          routeGameplayInput(null, 'release', 'controller:' + button);
+          const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: release '+button):null;
+          try { routeGameplayInput(null, 'release', 'controller:' + button); }
+          finally { window.PerfProfiler?.end(edgePerf); }
         }
         gamepadState.previous = down;
         gamepadState.activeShift = heldShift || null;
