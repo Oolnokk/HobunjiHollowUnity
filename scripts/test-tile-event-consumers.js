@@ -36,9 +36,30 @@ assert.equal(worldLookups, afterFirst, 'standing still does no lookups between e
 player.x = 6; for (const l of listeners) l({});
 ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > afterFirst, 'a tile event triggers a reveal pass');
-const afterEvent = worldLookups;
+const workAfterEvent = ctx.WildernessMap.getDebug().fogWork;
+assert.equal(workAfterEvent.localeMetadataReads, 0, 'no save metadata read when no local discovery candidates exist');
+assert.equal(workAfterEvent.frontier, 1, 'one ordinary movement reuses previous disk');
+const expected = Buffer.from(JSON.parse(store.get('hobunji_zone_fog_v1_w_zone')).bits, 'base64'); // Legacy reference seeded with the already revealed ground.
+const readBits = () => Buffer.from(JSON.parse(store.get('hobunji_zone_fog_v1_w_zone')).bits, 'base64');
+function referenceReveal(c, r) {
+  for (let dr = -7; dr <= 7; dr++) for (let dc = -7; dc <= 7; dc++) {
+    if (dc*dc + dr*dr > 49 || c+dc < 0 || c+dc >= 40 || r+dr < 0 || r+dr >= 40) continue;
+    const i = (r+dr)*40+c+dc;
+    expected[i >> 3] |= 1 << (i & 7);
+  }
+}
+for (const [c,r] of [[15,15],[16,15],[17,16],[15,14],[15,14],[3,3],[-2,2],[39,39],[40,40],[20,20],[20,19]]) {
+  const prior = ctx.WildernessMap.getDebug().fogWork.tileChecks;
+  player.x=c; player.y=r;
+  for (const l of listeners) l({});
+  ctx.WildernessMap.updateFogAroundPlayer();
+  referenceReveal(c,r);
+  assert.deepEqual(readBits(), expected, 'legacy fog parity at '+c+','+r);
+  if (c===16 && r===15) assert.equal(ctx.WildernessMap.getDebug().fogWork.tileChecks-prior,15,'cardinal step visits only new frontier');
+}
+const beforeIdleLookups = worldLookups;
 now += 1500; ctx.WildernessMap.updateFogAroundPlayer();
-assert(worldLookups > afterEvent, 'idle recheck still catches world/year changes without an event');
+assert(worldLookups > beforeIdleLookups, 'idle recheck still catches world/year changes without an event');
 ctx.WildernessMap.init({ ...{}, _zoneLayouts: new Map(), tothalWorldId: () => 'w', currentTothalYear: () => 1, _isZoneArea: () => false, getCurrentArea: () => 'x', showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {} });
 assert.equal(listeners.size, 1, 're-init replaces rather than stacks the subscription');
 
