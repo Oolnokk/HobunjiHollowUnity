@@ -674,18 +674,26 @@
         || (enabled ? combined + rejected !== wet : combined + rejected !== 0)) return null;
     return { wet, combined, rejected, eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons };
   }
-  const mixedKeys = ['mixedWaterVisited', 'mixedWaterPrunedFrames', 'mixedWaterPrunedBranches', 'mixedWaterPruneFallbacks', 'mixedWaterBudgetFallbacks', 'mixedWaterPrepMs'];
+  const mixedKeys = ['mixedWaterVisited', 'mixedWaterPrunedFrames', 'mixedWaterPrunedBranches', 'mixedWaterPruneFallbacks', 'mixedWaterBudgetFallbacks', 'mixedWaterCooldownFallbacks', 'mixedWaterAttempts', 'mixedWaterPrepMs', 'waterReplayCount'];
   function mixedWindowDelta(before, after) {
     if (!before || !after || !mixedKeys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
-    return Object.fromEntries(mixedKeys.map(k => [k, after[k] - before[k]]));
+    const delta = Object.fromEntries(mixedKeys.map(k => [k, after[k] - before[k]]));
+    if (delta.mixedWaterBudgetFallbacks + delta.mixedWaterCooldownFallbacks > delta.mixedWaterPruneFallbacks
+        || delta.mixedWaterPrunedFrames + delta.mixedWaterPruneFallbacks > delta.mixedWaterAttempts) return null;
+    return delta;
   }
   function mixedReport(row) {
     const samples = row.windows.map(w => w.on.mixed);
-    if (samples.some(s => !s)) return 'Mixed water detail: counters unavailable.';
+    const offSamples = row.windows.map(w => w.off.mixed);
+    if ([...samples, ...offSamples].some(s => !s)) return 'Mixed water detail: counters unavailable.';
     const sums = Object.fromEntries(mixedKeys.map(k => [k, samples.reduce((n, s) => n + s[k], 0)]));
-    return 'Mixed water detail (ON measured windows): visited=' + sums.mixedWaterVisited + ', pruned transactions=' + sums.mixedWaterPrunedFrames
+    const offWet = offSamples.reduce((n, s) => n + s.waterReplayCount, 0);
+    return 'Mixed water detail (measured windows): OFF wet=' + offWet + ', ON wet=' + sums.waterReplayCount
+      + ', attempts=' + sums.mixedWaterAttempts + ', visited=' + sums.mixedWaterVisited + ', pruned transactions=' + sums.mixedWaterPrunedFrames
       + ', hidden branches=' + sums.mixedWaterPrunedBranches + ', fallbacks=' + sums.mixedWaterPruneFallbacks
-      + ', budget fallbacks=' + sums.mixedWaterBudgetFallbacks + ', prep CPU total=' + round2(sums.mixedWaterPrepMs) + ' ms.';
+      + ', budget fallbacks=' + sums.mixedWaterBudgetFallbacks + ', cooldown fallbacks=' + sums.mixedWaterCooldownFallbacks
+      + ', prep CPU total=' + round2(sums.mixedWaterPrepMs) + ' ms; per attempt='
+      + (sums.mixedWaterAttempts ? (sums.mixedWaterPrepMs / sums.mixedWaterAttempts).toFixed(4) + ' ms' : 'n/a') + '.';
   }
   function slushReport(row) {
     const samples = row.windows.map(w => w.on.slush);
@@ -875,7 +883,7 @@
               requireSameScene();
               restoreToggle(t, on);
               const captureSlush = t.id === 'slushSinglePass'; // Uses its own post-warmup snapshots.
-              const captureMixed = t.id === 'mixedWaterPrune' && on; // Only ON traverses the mixed tree.
+              const captureMixed = t.id === 'mixedWaterPrune'; // Match wet workload on both halves.
               const before = on && !captureSlush && !captureMixed ? activity?.() : null;
               const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, captureSlush, on, captureMixed));
               requireSameScene();
@@ -891,9 +899,11 @@
             windows.push({ order: n % 2 ? 'BA' : 'AB', ...pair, delta: summarizePair(pair.off, pair.on) });
           }
           rows.push({ id: t.id, name: t.name, original, note, activity: !activity
-            || (t.id === 'slushSinglePass' && windows.some(w => !w.on.slush || !w.off.slush)) ? 'not verified'
+            || (t.id === 'slushSinglePass' && windows.some(w => !w.on.slush || !w.off.slush))
+            || (t.id === 'mixedWaterPrune' && windows.some(w => !w.on.mixed || !w.off.mixed)) ? 'not verified'
             : windows.some(w => w.on.activity > 0) ? 'observed'
             : t.id === 'slushSinglePass' && windows.some(w => w.on.slush?.rejected > 0) ? 'wet replay rejected'
+            : t.id === 'mixedWaterPrune' && windows.some(w => w.on.mixed?.mixedWaterAttempts > 0) ? 'prune attempted without savings'
             : windows.every(w => w.on.activity == null) ? 'not verified' : 'not exercised', windows });
         } finally { restoreToggle(t, original); }
       }
@@ -917,6 +927,7 @@
         : aborted ? 'incomplete'
         : row.id === 'slushSinglePass' && (row.activity !== 'observed'
           || !row.windows.every(w => w.on.slush?.combined > 0 && w.off.slush?.wet > 0)) ? 'inconclusive'
+        : row.id === 'mixedWaterPrune' && (!row.windows.every(w => w.on.mixed?.mixedWaterAttempts > 0 && w.off.mixed?.waterReplayCount > 0)) ? 'inconclusive'
         : row.windows.every(w => w.delta.medianMs < -noise.medianMs) ? 'median faster in each pair'
         : row.windows.every(w => w.delta.medianMs > noise.medianMs) ? 'median slower in each pair'
         : 'inconclusive';

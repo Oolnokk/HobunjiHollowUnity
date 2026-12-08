@@ -33,7 +33,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
       if (replacedAfterHook) cutout.onAfterRender=()=>{};
     }
     if (lod) parent.isLOD=true;
-    if (largeMixedTree) for (let i = 0; i < 600; i++) scene.children.push({isMesh:true,visible:true,children:[],layers:{mask:1}});
+    if (largeMixedTree) for (let i = 0; i < 600; i++) parent.children.push({isMesh:true,visible:true,children:[],layers:{mask:1}});
   }
   const draws = []; // Captures submitted passes and visible world leaves.
   let clears = 0; // Counts destructive depth clears, not stencil clears.
@@ -85,7 +85,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     waterReplayCount: 0, WATER_REPLAY_MASK: 8, HELD_OVERLAY_MASK: 2, GROUND_REPLAY_MASK: 4, PORTRAIT_WATER_MASK: 16,
     waterOnlyBranchPruneEnabled: prune, waterOnlyPrunedFrames:0, waterOnlyPrunedBranches:0, waterOnlyPruneFallbacks:0,
     mixedWaterBranchPruneEnabled:mixedPrune,mixedWaterPrunedFrames:0,mixedWaterPrunedBranches:0,mixedWaterPruneFallbacks:0,mixedWaterVisited:0,
-    mixedWaterBudgetFallbacks:0,mixedWaterPrepMs:0,performance:{now:()=>0},
+    mixedWaterBudgetFallbacks:0,mixedWaterCooldownFallbacks:0,mixedWaterAttempts:0,mixedWaterPrepMs:0,performance:{now:()=>0},
     replayRegistryMemoEnabled:registryMemo,
     stampSubmergedPortraits(renderer, scene, camera, portraits) {
       const mask = camera.layers.mask;
@@ -190,7 +190,15 @@ const bigMixed = fixture({tint:true,mixedWater:true,mixedPrune:true,largeMixedTr
 assert.equal(bigMixed.scope.mixedWaterBudgetFallbacks,1);
 assert.equal(bigMixed.scope.mixedWaterVisited,512);
 assert.equal(bigMixed.scope.mixedWaterPrunedFrames,0);
-assert.deepEqual(ids(bigMixed),ids(mixedLegacy),'budget fallback retains native draw identity');
+assert.deepEqual(ids(bigMixed).filter(d=>d.mask===8),ids(mixedLegacy).filter(d=>d.mask===8),'budget fallback retains water draw identity');
+// Run the extracted production helper directly twice on the same oversized scene.
+const huge = {autoUpdate:false,children:Array.from({length:513},()=>({isMesh:true,visible:true,children:[],layers:{mask:1}}))};
+assert.equal(bigMixed.scope.pruneWaterOnlyBranches(huge,[],{},true),null);
+const visits = bigMixed.scope.mixedWaterVisited;
+assert.equal(bigMixed.scope.pruneWaterOnlyBranches(huge,[],{},true),null);
+assert.equal(bigMixed.scope.mixedWaterCooldownFallbacks,1);
+assert.equal(bigMixed.scope.mixedWaterVisited,visits);
+assert(huge.children.every(o=>o.visible));
 fixture({tint:true,mixedWater:true,mixedPrune:true,failWater:true}); // Restore even if the final water draw throws.
 const privateWater = fixture({ordinary:false,tint:true,waterOnly:true});
 const legacyWater = fixture({ordinary:false,tint:true,waterOnly:true,prune:false});

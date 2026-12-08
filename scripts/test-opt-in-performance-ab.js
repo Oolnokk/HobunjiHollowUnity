@@ -44,7 +44,7 @@ function fixture() {
       performanceCounters: () => missingCounters ? undefined : ({ waterReplayCount: wet, slushSinglePassDraws: slushDraws,
         slushSinglePassFallbacks: rejected, slushEligibilityMs: proofMs, slushRejectionCounts: { 'uneven slush': rejected },
         mixedWaterVisited: mixedFrames * 12, mixedWaterPrunedFrames: mixedFrames, mixedWaterPrunedBranches: mixedFrames * 3,
-        mixedWaterPruneFallbacks: 0, mixedWaterBudgetFallbacks: 0, mixedWaterPrepMs: mixedFrames * 0.25 }),
+        mixedWaterPruneFallbacks: 0, mixedWaterBudgetFallbacks: 0, mixedWaterCooldownFallbacks: 0, mixedWaterAttempts: mixedFrames, mixedWaterPrepMs: mixedFrames * 0.25 }),
     },
     WorldRenderPipeline: pipeline,
     RuntimeFrameScheduler: {
@@ -186,7 +186,7 @@ function fixture() {
   const large = cover([0, 0, 12, 10], true, 1);
   const small = cover([12, 0, 14, 10], false, 1);
   const proof = covers => proofContext.slushSinglePassRejection(covers, {}, {});
-  assert.equal(proofContext.slushSinglePassRejection([large, small], {}, null, 100, 100, 'disabled'), 'unbounded stencil region: disabled');
+  assert.equal(proofContext.slushSinglePassRejection([large, small], {}, null, 100, 100), null); // Full-frustum proof can also certify coverage.
   assert.equal(proof([large, small]), null); // 120 flat tiles bypass the 96-tile scan budget.
   assert.equal(proof([large, cover([12, 0, 14, 10], false, 2)]), 'uneven slush');
   assert.equal(proof([small, large]), null); // Independent of chunk order.
@@ -199,6 +199,35 @@ function fixture() {
   assert.equal(proof([large, water]), 'non-slush cover');
   small.userData.hobunjiWaterTileFootprint.slushTileMinHeights[0] = 0;
   assert.equal(proof([large, small]), 'uneven slush');
+
+  // Exercise the production finite-frustum clipper using exact synthetic
+  // orthographic and perspective projections, including the horizon.
+  const boundsSource = heldSource.slice(heldSource.indexOf('  function slushReplayTileBounds('),
+    heldSource.indexOf('  function prepareOverlayCoverTintMaterials('));
+  class V {
+    set(x,y,z) { Object.assign(this,{x,y,z}); return this; }
+    copy(p) { return this.set(p.x,p.y,p.z); }
+    lerp(p,t) { return this.set(this.x+(p.x-this.x)*t,this.y+(p.y-this.y)*t,this.z+(p.z-this.z)*t); }
+    unproject(camera) { return this.copy(camera.project(this)); }
+  }
+  const box = {min:new V(),max:new V(),makeEmpty(){this.min.set(Infinity,Infinity,Infinity);this.max.set(-Infinity,-Infinity,-Infinity);},
+    expandByPoint(p){for(const k of ['x','y','z']){this.min[k]=Math.min(this.min[k],p[k]);this.max[k]=Math.max(this.max[k],p[k]);}},
+    isEmpty(){return this.max.x<this.min.x || this.max.y<this.min.y || this.max.z<this.min.z;}};
+  const boundsContext = vm.createContext({THREE:{WebGLCoordinateSystem:1,WebGPUCoordinateSystem:2},slushReplayBounds:box,
+    slushFrustumCorners:Array.from({length:8},()=>new V()),slushRayPoint:new V()});
+  vm.runInContext(boundsSource,boundsContext);
+  const boundsFor = boundsContext.slushReplayTileBounds;
+  for(const gpu of [false,true]){
+    const cam={isPerspectiveCamera:true,coordinateSystem:gpu?2:1,
+      project(p){const depth=1/(1-(gpu?p.z:(p.z+1)/2)*0.9);return {x:p.x*depth,y:p.y*depth,z:-depth};}};
+    const r=boundsFor(cam,null,-0.5,0.5);
+    assert(r && r.min.x<=-10 && r.max.x>=10 && r.min.z<=-10 && r.max.z>=-1,'horizon-crossing finite frustum stays conservative');
+    assert.equal(boundsFor(cam,null,20,21),null);
+  }
+  const ortho={isOrthographicCamera:true,coordinateSystem:1,project:p=>({x:p.x*4,y:p.z*4,z:p.y*4})};
+  const orthoBounds=boundsFor(ortho,{x:40,y:40,z:20,w:20},-1,1,100,100);
+  assert(orthoBounds && orthoBounds.min.x<=-1 && orthoBounds.max.x>=1 && orthoBounds.max.x<4);
+  assert.equal(boundsFor(ortho,{x:0,y:0,z:0,w:1},-1,1,100,100),null);
 
   const cancelled = fixture();
   const cr = await cancelled.pump(cancelled.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }), () => {
