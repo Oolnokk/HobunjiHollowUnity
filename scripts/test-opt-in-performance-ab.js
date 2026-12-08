@@ -8,7 +8,7 @@ const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name =
 function fixture() {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = false, slushDraws = 0, visual = false;
-  let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false; // Synthetic wet transactions and eligibility counters.
+  let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
   const document = {
@@ -18,6 +18,7 @@ function fixture() {
   };
   const pipeline = {
     getGeneratedOutlineMode: () => outline, renderFrame() {
+      if (dry) return;
       wet++;
       if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
     },
@@ -37,7 +38,7 @@ function fixture() {
     HeldObjectRenderOrder: {
       snapshot: () => ({ slushSinglePassEnabled: slush }),
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
-      performanceCounters: () => ({ waterReplayCount: wet, slushSinglePassDraws: slushDraws,
+      performanceCounters: () => missingCounters ? undefined : ({ waterReplayCount: wet, slushSinglePassDraws: slushDraws,
         slushSinglePassFallbacks: rejected, slushEligibilityMs: proofMs, slushRejectionCounts: { 'uneven slush': rejected } }),
     },
     WorldRenderPipeline: pipeline,
@@ -80,7 +81,8 @@ function fixture() {
     assert.deepEqual(storageWrites, []);
   }
   return { window, pump, changes, assertRestored,
-    setArea(next) { area = next; }, setOutline(next) { outline = next; }, rejectSlush() { rejectSlush = true; } };
+    setArea(next) { area = next; }, setOutline(next) { outline = next; }, rejectSlush() { rejectSlush = true; },
+    dry() { dry = true; }, missingCounters() { missingCounters = true; } };
 }
 
 (async () => {
@@ -129,6 +131,17 @@ function fixture() {
   assert.match(rejected.window.RenderABBenchmark.lastText(), /optimized=0%.*uneven slush=/);
   rejected.assertRestored();
 
+  for (const mode of ['dry', 'missingCounters']) {
+    const empty = fixture();
+    empty[mode]();
+    const er = await empty.pump(empty.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }));
+    assert.equal(er.aborted, null);
+    assert.equal(er.rows[0].activity, mode === 'dry' ? 'not exercised' : 'not verified');
+    assert.equal(er.rows[0].screening, mode === 'dry' ? 'not exercised' : 'inconclusive');
+    assert.match(empty.window.RenderABBenchmark.lastText(), mode === 'dry' ? /ON wet=0.*optimized=n\/a/ : /counters unavailable/);
+    empty.assertRestored();
+  }
+
   // Exercise the production proof with one large certified chunk and one
   // smaller scanned chunk, without constructing a renderer.
   const heldSource = fs.readFileSync('docs/js/held-object-render-order.js', 'utf8');
@@ -160,6 +173,12 @@ function fixture() {
   assert.equal(proof([large, cover([12, 0, 14, 10], false, 2)]), 'uneven slush');
   assert.equal(proof([small, large]), null); // Independent of chunk order.
   assert.equal(proof([cover([0, 0, 12, 10], true, 1, false), small]), 'tile budget');
+  const malformed = cover([12, 0, 14, 10], false, 1);
+  malformed.userData.hobunjiWaterTileFootprint.slushTileHeights = new Float32Array(0);
+  assert.equal(proof([large, malformed]), 'missing tile bounds');
+  const water = cover([12, 0, 14, 10], false, 1);
+  water.material.userData.environmentSurfaceMicroPlateauMaterial = 'water';
+  assert.equal(proof([large, water]), 'non-slush cover');
   small.userData.hobunjiWaterTileFootprint.slushTileMinHeights[0] = 0;
   assert.equal(proof([large, small]), 'uneven slush');
 

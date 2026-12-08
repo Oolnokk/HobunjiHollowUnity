@@ -652,21 +652,27 @@
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
   // Read cumulative counters only at window boundaries, not every frame.
-  const slushCounters = () => window.HeldObjectRenderOrder?.performanceCounters?.();
-  function slushWindowDelta(before, after) {
+  const slushCounters = () => {
+    try { return window.HeldObjectRenderOrder?.performanceCounters?.(); }
+    catch (_) { return null; } // A broken diagnostic must not strand the timing observer or settings.
+  };
+  function slushWindowDelta(before, after, enabled) {
     const keys = ['waterReplayCount', 'slushSinglePassDraws', 'slushSinglePassFallbacks', 'slushEligibilityMs'];
     if (!before || !after || !keys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
+    if (!before.slushRejectionCounts || !after.slushRejectionCounts) return null;
     const reasons = {};
-    for (const [reason, count] of Object.entries(after.slushRejectionCounts || {})) {
-      const delta = count - (before.slushRejectionCounts?.[reason] || 0);
+    for (const reason of new Set([...Object.keys(before.slushRejectionCounts), ...Object.keys(after.slushRejectionCounts)])) {
+      const delta = (after.slushRejectionCounts[reason] || 0) - (before.slushRejectionCounts[reason] || 0);
+      if (!Number.isSafeInteger(delta) || delta < 0) return null;
       if (delta > 0) reasons[reason] = delta;
     }
-    return {
-      wet: after.waterReplayCount - before.waterReplayCount,
-      combined: after.slushSinglePassDraws - before.slushSinglePassDraws,
-      rejected: after.slushSinglePassFallbacks - before.slushSinglePassFallbacks,
-      eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons,
-    };
+    const wet = after.waterReplayCount - before.waterReplayCount;
+    const combined = after.slushSinglePassDraws - before.slushSinglePassDraws;
+    const rejected = after.slushSinglePassFallbacks - before.slushSinglePassFallbacks;
+    if (![wet, combined, rejected].every(Number.isSafeInteger)
+        || Object.values(reasons).reduce((sum, count) => sum + count, 0) !== rejected
+        || (enabled ? combined + rejected !== wet : combined + rejected !== 0)) return null;
+    return { wet, combined, rejected, eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons };
   }
   function slushReport(row) {
     const samples = row.windows.map(w => w.on.slush);
@@ -792,7 +798,7 @@
     running = true;
     optInsCancelled = false;
 
-    const sample = (minimumMs = 0, captureSlush = false) => {
+    const sample = (minimumMs = 0, captureSlush = false, slushEnabled = false) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
         const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush };
@@ -803,7 +809,7 @@
           stopOptInWindow = null;
           if (error) reject(error);
           else {
-            if (data.captureSlush) data.slush = slushWindowDelta(data.slushBefore, slushCounters());
+            if (data.captureSlush) data.slush = slushWindowDelta(data.slushBefore, slushCounters(), slushEnabled);
             resolve(data);
           }
         };
@@ -853,20 +859,22 @@
             for (const on of n % 2 ? [true, false] : [false, true]) {
               requireSameScene();
               restoreToggle(t, on);
-              const before = on ? activity?.() : null;
-              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, t.id === 'slushSinglePass'));
+              const captureSlush = t.id === 'slushSinglePass'; // Uses its own post-warmup snapshots.
+              const before = on && !captureSlush ? activity?.() : null;
+              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, captureSlush, on));
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
-                const after = activity();
-                data.activity = t.id === 'slushSinglePass' ? (data.slush?.combined ?? null)
+                const after = captureSlush ? null : activity();
+                data.activity = captureSlush ? (data.slush?.combined ?? null)
                   : Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
               }
               pair[on ? 'on' : 'off'] = data;
             }
             windows.push({ order: n % 2 ? 'BA' : 'AB', ...pair, delta: summarizePair(pair.off, pair.on) });
           }
-          rows.push({ id: t.id, name: t.name, original, note, activity: !activity ? 'not verified'
+          rows.push({ id: t.id, name: t.name, original, note, activity: !activity
+            || (t.id === 'slushSinglePass' && windows.some(w => !w.on.slush || !w.off.slush)) ? 'not verified'
             : windows.some(w => w.on.activity > 0) ? 'observed'
             : t.id === 'slushSinglePass' && windows.some(w => w.on.slush?.rejected > 0) ? 'wet replay rejected'
             : windows.every(w => w.on.activity == null) ? 'not verified' : 'not exercised', windows });
@@ -890,6 +898,8 @@
       row.delta = Object.fromEntries(Object.keys(noise).map(key => [key, pilotMedian(row.windows.map(w => w.delta[key]))]));
       row.screening = row.activity === 'not exercised' || row.activity === 'wet replay rejected' ? 'not exercised'
         : aborted ? 'incomplete'
+        : row.id === 'slushSinglePass' && (row.activity !== 'observed'
+          || !row.windows.every(w => w.on.slush?.combined > 0 && w.off.slush?.wet > 0)) ? 'inconclusive'
         : row.windows.every(w => w.delta.medianMs < -noise.medianMs) ? 'median faster in each pair'
         : row.windows.every(w => w.delta.medianMs > noise.medianMs) ? 'median slower in each pair'
         : 'inconclusive';

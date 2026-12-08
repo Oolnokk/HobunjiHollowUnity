@@ -2140,12 +2140,12 @@
     for (const cover of covers) {
       const material = cover.material;
       const box = cover.geometry?.boundingBox;
+      if (material?.userData?.environmentSurfaceMicroPlateauMaterial !== 'slush') return 'non-slush cover';
       if (cover.parent !== first.parent || cover.userData?.environmentSurfaceRuntime !== true
           || cover.userData?.hobunjiWaterTileFootprint?.staticSlush !== true
           || !cover.matrixWorld?.equals(slushWorldGridMatrix) || !box
           || material?.isMeshBasicMaterial !== true
-          || material.userData?.environmentSurfaceMicroPlateauMaterial !== 'slush'
-          || getSurfaceOcclusionDepthOnly(material) !== undefined) return 'mixed or transformed covers';
+          || getSurfaceOcclusionDepthOnly(material) !== undefined) return 'unsupported slush cover';
       low = Math.min(low, box.min.y);
       high = Math.max(high, box.max.y);
       allFlat &&= cover.geometry.userData.hobunjiFlatSlushCap === true
@@ -2155,13 +2155,16 @@
     // A cap can have cliffs away from the scissor. Prove a single plane only
     // where these fragments could actually draw, with a fixed CPU work limit.
     const bounds = slushReplayTileBounds(camera, rect, low, high);
-    if (!bounds) return 'unbounded camera or scissor';
+    if (!bounds || ![bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z].every(Number.isFinite)) return 'unbounded camera or scissor';
     let remaining = 96; // Maximum tile checks before falling back to the existing passes.
     let height;
     for (const cover of covers) {
       const footprint = cover.userData.hobunjiWaterTileFootprint;
       if (!footprint.bounds || !footprint.slushTileMinHeights || !footprint.slushTileHeights) return 'missing tile bounds';
       const [left, top, right, bottom] = footprint.bounds;
+      const size = (right - left) * (bottom - top); // Reject malformed or incomplete tile certificates.
+      if (![left, top, right, bottom].every(Number.isSafeInteger) || right <= left || bottom <= top
+          || footprint.slushTileHeights.length !== size || footprint.slushTileMinHeights.length !== size) return 'missing tile bounds';
       const minX = Math.max(left, bounds.min.x), maxX = Math.min(right, bounds.max.x);
       const minZ = Math.max(top, bounds.min.z), maxZ = Math.min(bottom, bounds.max.z);
       if (maxX <= minX || maxZ <= minZ) continue;
@@ -4140,10 +4143,7 @@
           const combineSlush = slushRejection === null; // Scoped to the exact active cover set.
           if (slushSinglePassEnabled) {
             slushSinglePassLastResult = slushRejection ?? 'combined';
-            if (!combineSlush) {
-              slushSinglePassFallbacks++;
-              slushRejectionCounts[slushRejection] = (slushRejectionCounts[slushRejection] || 0) + 1;
-            }
+            // Count completed tint submissions below, consistently for both outcomes.
           }
           const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);
           try {
@@ -4154,6 +4154,10 @@
             window.PerfProfiler?.end(tintPerf);
             waterReplayCount++;
             if (combineSlush) slushSinglePassDraws++;
+            else if (slushSinglePassEnabled) {
+              slushSinglePassFallbacks++;
+              slushRejectionCounts[slushRejection] = (slushRejectionCounts[slushRejection] || 0) + 1;
+            }
           } finally {
             restoreMaterialStates(tintStates);
           }
