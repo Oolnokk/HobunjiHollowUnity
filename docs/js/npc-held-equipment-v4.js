@@ -796,6 +796,7 @@
   window.NpcHeldEquipment = {
     version: VERSION,
     liveWalkers,
+    getWorldHolder: walker => stateByWalker.get(walker)?.holder || null, // Swim presentation follows the live scene-sibling watchman weapon.
     async attachCutsceneWalker(walker) { cinematicWalkers.add(walker); const state = wrapWalker(walker); const loadout = watchmanLoadoutFor(walker); if (state && loadout) await buildWatchman(state, loadout); },
     updateCutsceneWalker(walker) { const state = stateByWalker.get(walker); if (state) updateState(state); },
     detachCutsceneWalker(walker) { cinematicWalkers.delete(walker); const state = stateByWalker.get(walker); if (state) { disposeState(state); stateByWalker.delete(walker); } },

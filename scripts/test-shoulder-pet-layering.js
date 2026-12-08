@@ -615,11 +615,11 @@ assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
 let baseDraws=0,otherDraws=0,scans=0,fail=false;
 let pipelinePass = 'main'; // Fullscreen compositing uses the same default layer as the base draw.
 let pairingCalls = 0; // Verify auxiliary draws never enter the pairing transaction.
-const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','scanScene',
+const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','opaqueWaterNoReplays','scanScene',
   'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
   render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
   { WorldRenderPipeline: { currentPass: () => pipelinePass } },
-  false,new Set(),(_scene,camera)=>camera.base,true,()=>{scans++;},
+  false,new Set(),(_scene,camera)=>camera.base,true,false,()=>{scans++;},
   (camera,scene)=>{
     pairingCalls++;
     api.syncShoulderPetLayering(camera,scene===testScene?null:scene);

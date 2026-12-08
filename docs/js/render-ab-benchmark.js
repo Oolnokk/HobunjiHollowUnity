@@ -640,6 +640,7 @@
   // Deliberately scoped to one live scene. Both halves use the same scheduler
   // observer and same frame count; do not time one-shot pass dumps in just one half.
   const pilotNotes = {
+    opaqueWaterNoReplays: ['Visual change: opaque water/slush and ordinary-depth actor gear. Swimming height is unchanged by this switch.', () => window.HeldObjectRenderOrder?.performanceCounters?.().opaqueNoReplayFrames],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],
@@ -881,7 +882,7 @@
     name.textContent = 'Opt-in performance A/B';
     const desc = document.createElement('div');
     desc.className = 'settings-desc';
-    desc.textContent = 'Tests default-off switches one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
+    desc.textContent = 'Tests default-off switches and selected default-on performance modes one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
     label.append(name, desc);
     const button = document.createElement('button');
     button.type = 'button';
