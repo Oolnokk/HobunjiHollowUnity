@@ -518,13 +518,16 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   for (let d = day + 1; d < day + 100 && !quietWindow; d++) {
     for (const h of [6, 10, 14, 18]) {
       const plan = pora.__test.zoneExpedition(returnZone, d, h, 1);
-      if (plan.omgurku) activeWindow = { day: d, hour: h };
-      else if (plan.porakaneki) continue; // Require an actual Omgurku quarry in the preceding expedition.
+      if (plan.omgurku && !plan.porakaneki) activeWindow = { day: d, hour: h };
+      else if (plan.porakaneki || plan.omgurku) continue; // Avoid losing the fixture quarry to concurrent Porakaneki sorties.
       else if (activeWindow) { quietWindow = { day: d, hour: h }; break; }
     }
   }
   assert(activeWindow && quietWindow, 'fixture finds successive active and quiet windows');
   day = activeWindow.day; hour = activeWindow.hour;
+  zoneLayouts.set(returnZone, makeLayout()); // Fresh cohorts; prior casualty tests deliberately killed some of the old roster.
+  pora.ensureZoneState(returnZone);
+  omg.ensureZoneState(returnZone);
   for (let i = 0; i < 35; i++) tick(4.1);
   const beforeRecall = [pora, omg].map(runtime => runtime.debugSnapshot().zones[returnZone].camps);
   assert(beforeRecall.some(camps => camps.some(camp => camp.huntingParties.length > 0)), 'an actual party is out before recall');
