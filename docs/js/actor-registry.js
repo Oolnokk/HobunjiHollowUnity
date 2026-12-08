@@ -186,6 +186,13 @@
   const areaIndexableWildlife = new WeakSet(); // Factory provenance, not a second population.
   let hostileRoster = null, hostileAreaControl = null; // Single shared roster and its transient control.
   function markHostileAreaIndexable(actor) { areaIndexableWildlife.add(actor); }
+  // Single runtime write owner for physical/parked actor area changes. Ordinary
+  // data properties stay ordinary: all hot-path reads use the native field.
+  function setActorArea(actor, areaId) {
+    actor.areaId = areaId;
+    hostileAreaControl?.areaChanged(actor);
+    return actor; // Also allows isolated producer harnesses to use their legacy assignment fallback.
+  }
   function createHostileRoster() {
     if (hostileRoster) return hostileRoster;
     let enabled = false; // Default off until matched native A/B.
@@ -213,7 +220,7 @@
       }
     }
     function enroll(actor) {
-      const record = { actor, order: ++nextOrder, area: null, get: null, set: null, active: false }; // Global order survives transfers.
+      const record = { actor, order: ++nextOrder, area: null, active: false }; // Global order survives transfers.
       records.set(actor, record);
       const owned = actor && areaIndexableWildlife.has(actor) && !actor.isBandit && !actor.maskboundTroop &&
         !actor.isMaskboundGuardian && !actor.isTribeHunter && !actor.isPorakanekiHunter && !actor.isHarlyaoArmyMember;
@@ -224,45 +231,36 @@
         return;
       }
       record.area = desc.value;
-      record.get = function () { return record.area; };
-      record.set = function (next) {
-        // Preserve normal inherited assignment for prototype clones.
-        if (this !== actor) {
-          Object.defineProperty(this, 'areaId', { value: next, writable: true, configurable: true, enumerable: true });
-          return;
-        }
-        if (Object.is(record.area, next)) return;
-        if (!record.active) { record.area = next; return; }
-        const previous = record.area; // Only the old/new buckets can change the cached candidate membership.
-        take(record);
-        record.area = next;
-        put(record);
-        stats.areaTransfers++;
-        invalidate(previous);
-        if (next !== previous) invalidate(next);
-      };
-      try {
-        Object.defineProperty(actor, 'areaId', { configurable: true, enumerable: true, get: record.get, set: record.set });
-        record.active = true;
-        put(record);
-      } catch (_) { uncertain.add(record); }
-      invalidate(record.area, !record.active);
+      record.active = true;
+      put(record);
+      invalidate(record.area);
     }
-    function release(record) {
-      if (!record.active) return;
-      record.active = false;
-      const desc = Object.getOwnPropertyDescriptor(record.actor, 'areaId');
-      // Never overwrite another owner's replacement descriptor.
-      if (desc?.get === record.get && desc?.set === record.set && desc.configurable) {
-        Object.defineProperty(record.actor, 'areaId', { value: record.area, writable: true, configurable: true, enumerable: true });
+    function areaChanged(actor) {
+      if (!enabled) return;
+      const record = records.get(actor); // Only an enrolled ordinary actor can move a bucket.
+      if (!record?.active) return;
+      const next = actor.areaId;
+      if (Object.is(record.area, next)) return;
+      const previous = record.area; // Only old/new buckets can change the candidate cache.
+      take(record);
+      record.area = next;
+      stats.areaTransfers++;
+      invalidate(previous);
+      if (typeof next !== 'string') {
+        // Uncertain ownership becomes permanently conservative until the next enable.
+        record.active = false;
+        uncertain.add(record);
+        invalidate(null, true);
+      } else {
+        put(record);
+        invalidate(next);
       }
     }
     function remove(actor) {
       const record = records.get(actor);
       if (!record) return;
-      const tracked = record.active; // Release restores the property, so retain classification for invalidation.
+      const tracked = record.active; // Preserve classification for cache invalidation.
       if (tracked) take(record); else uncertain.delete(record);
-      release(record);
       records.delete(actor);
       invalidate(record.area, !tracked);
     }
@@ -275,7 +273,6 @@
         enabled = true;
         for (const actor of hostileRoster) enroll(actor);
       } else {
-        for (const record of records.values()) release(record);
         records = areas = uncertain = null;
         enabled = false;
       }
@@ -342,7 +339,6 @@
       }
       clear() {
         if (enabled) {
-          for (const record of records.values()) release(record);
           records.clear(); areas.clear(); uncertain.clear(); invalidate(null, true);
           // Don't reset order while a live iterator may still be advancing.
         }
@@ -361,7 +357,7 @@
     }
     hostileRoster = new HostileRoster();
     hostileAreaControl = {
-      isEnabled: () => enabled, setEnabled,
+      isEnabled: () => enabled, setEnabled, areaChanged,
       snapshot: () => ({
         enabled, total: hostileRoster.size,
         tracked: enabled ? records.size - uncertain.size : 0,
@@ -369,8 +365,8 @@
         areas: enabled ? areas.size : 0,
         ...stats,
       }),
-      // On-demand diagnostic: catch unsupported descriptor replacement/deletion
-      // and Set.prototype bypasses without paying for a per-frame census.
+      // On-demand diagnostic: catch transfer-authority bypasses and native Set
+      // bypasses without paying for a per-frame census.
       audit: () => {
         if (!enabled) return { ok: true, enabled: false };
         let invalid = 0;
@@ -379,7 +375,7 @@
           if (!record) { invalid++; continue; }
           if (record.active) {
             const desc = Object.getOwnPropertyDescriptor(actor, 'areaId');
-            if (desc?.get !== record.get || desc?.set !== record.set ||
+            if (!desc || !('value' in desc) || desc.value !== record.area || !desc.writable || !desc.configurable || !desc.enumerable ||
                 !areas.get(record.area)?.has(record) || actor.maskboundTroop === 'headtaker') invalid++;
           } else if (!uncertain.has(record)) invalid++;
         }
@@ -412,6 +408,6 @@
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,
     setLocalAreaResolver, areaOf, isElsewhere, playersInArea, isAnyPlayerInArea, occupiedAreas, nearestPlayer, distanceToNearestPlayer,
-    ownerOf, ownerPlayerOf, getDebug, createHostileRoster, markHostileAreaIndexable, hostileAreaIndex,
+    ownerOf, ownerPlayerOf, getDebug, createHostileRoster, markHostileAreaIndexable, setActorArea, hostileAreaIndex,
   };
 })();

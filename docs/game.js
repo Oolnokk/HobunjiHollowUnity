@@ -5479,7 +5479,7 @@
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, ...restOpts } = opts;
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, areaIndexOwned, ...restOpts } = opts; // Area index provenance is a factory option, not saved actor data.
         const targetScene = optScene || window.GridTileAccessors.getActiveScene();
         const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
         const gridCols = optCols || window.GridTileAccessors.getActiveCols();
@@ -5549,7 +5549,7 @@
         window.AnimalAttackMastery?.configureWild(creature, rnd); // Spawn-local attack builds, never player weapon unlocks.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
-        if (opts.streamVisuals === true && !creature.isBandit && !creature.maskboundTroop) window.ActorRegistry.markHostileAreaIndexable(creature); // Only the data-wildlife factory grants index ownership.
+        if (areaIndexOwned === true && opts.streamVisuals === true && !creature.isBandit && !creature.maskboundTroop) window.ActorRegistry.markHostileAreaIndexable(creature); // Only explicitly audited wildlife producers grant index ownership.
         return creature;
       }
 

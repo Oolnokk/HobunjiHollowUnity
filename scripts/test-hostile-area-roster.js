@@ -26,22 +26,23 @@ function fixture(on = true) {
   const y = f.actor('y','a');
   assert.deepEqual(f.collect(), ['x','head','y']);
   const initial = f.control.snapshot();
+  assert.deepEqual(Object.getOwnPropertyDescriptor(x,'areaId'),{value:'a',writable:true,enumerable:true,configurable:true},'ordinary property while index enabled');
   assert.equal(initial.tracked,82);assert.equal(initial.uncertain,1);assert.equal(initial.initialExcluded,80);
   f.collect();assert.equal(f.control.snapshot().rebuilds, initial.rebuilds, 'stable frames reuse candidates');
   const unrelated=f.actor('unrelated','b');
-  unrelated.areaId='c';f.roster.delete(unrelated);
+  f.registry.setActorArea(unrelated,'c');f.roster.delete(unrelated);
   assert.deepEqual(f.collect(), ['x','head','y']);
   assert.equal(f.control.snapshot().rebuilds,initial.rebuilds,'unrelated bucket churn does not rebuild selected cache');
   assert.equal(f.control.snapshot().stableExcluded,240,'completed stable passes count omitted candidates');
   assert.equal(JSON.parse(JSON.stringify(x)).areaId,'a');
   assert.equal(f.roster.size,83);assert.equal([...f.roster].length,83,'full native iteration remains unchanged');
   assert.equal(f.roster.add(x),f.roster);assert.equal(f.roster.size,83);
-  x.areaId='b';assert.deepEqual(f.collect(), ['head','y']);
-  x.areaId='a';assert.deepEqual(f.collect(), ['x','head','y'], 'transfer retains global order');
-  Object.assign(x,{areaId:'b'});assert.deepEqual(f.collect(), ['head','y']);
+  f.registry.setActorArea(x,'b');assert.deepEqual(f.collect(), ['head','y']);
+  f.registry.setActorArea(x,'a');assert.deepEqual(f.collect(), ['x','head','y'], 'transfer retains global order');
+  f.registry.setActorArea(x,'b');assert.deepEqual(f.collect(), ['head','y']);
   const clone=Object.create(x);clone.areaId='a';assert.equal(x.areaId,'b');assert.equal(clone.areaId,'a');
   f.roster.delete(x);assert.equal(Object.getOwnPropertyDescriptor(x,'areaId').value,'b');
-  f.roster.add(x);x.areaId='a';assert.deepEqual(f.collect(), ['head','y','x'], 're-add goes to end');
+  f.roster.add(x);f.registry.setActorArea(x,'a');assert.deepEqual(f.collect(), ['head','y','x'], 're-add goes to end');
   assert.equal(f.control.audit().ok,true);
   f.control.setEnabled(false);assert.equal(Object.getOwnPropertyDescriptor(x,'areaId').value,'a');
   assert.equal(f.roster.candidatesForArea(f.getArea), f.roster);
@@ -53,8 +54,8 @@ function fixture(on = true) {
   for(const x of f.roster.candidatesForArea(f.getArea)){
     seen.push(x.id);
     if(x===first){
-      f.roster.delete(removed);far.areaId='a'; // Earlier global insertion position already passed.
-      tail.areaId='b';f.actor('new','a');f.roster.add(removed);
+      f.roster.delete(removed);f.registry.setActorArea(far,'a'); // Earlier global insertion position already passed.
+      f.registry.setActorArea(tail,'b');f.actor('new','a');f.roster.add(removed);
     }
   }
   assert.deepEqual(seen,['first','new','removed']);
@@ -100,9 +101,9 @@ function fixture(on = true) {
   Object.defineProperty(weird,'areaId',{value:'b',enumerable:true,writable:false});
   f.registry.markHostileAreaIndexable(weird);f.roster.add(weird);
   assert.deepEqual(f.collect(),['x','readonly']); // Unknown descriptor never omitted.
-  Object.defineProperty(x,'areaId',{value:'b',enumerable:true,writable:true,configurable:true});
+  x.areaId='b'; // Deliberate authority bypass must be detected by explicit audit.
   assert.equal(f.control.audit().ok,false);assert.equal(f.control.isEnabled(),false);
-  assert.equal(x.areaId,'b','external descriptor is not overwritten');
+  assert.equal(x.areaId,'b','audit does not overwrite an external write');
 }
 {
   const f=fixture();f.setArea('b');
@@ -117,7 +118,7 @@ function fixture(on = true) {
     if(actor===x){
       // A nested indexed request in a different area must not overwrite the outer cache.
       assert.equal([...f.roster.candidatesForArea(()=> 'c')].length,f.roster.size);
-      tail.areaId='b';f.actor('later','a');
+      f.registry.setActorArea(tail,'b');f.actor('later','a');
     }
   }
   assert.deepEqual(seen,['first','later']);
@@ -151,7 +152,7 @@ for(const remote of [false,true])for(const march of [false,true])
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;};
   for(let n=0;n<400;n++){
     const actor=actors[random()%actors.length], action=random()%5;
-    if(action===0)actor.areaId='a';else if(action===1)actor.areaId='b';else if(action===2)actor.areaId='c';
+    if(action===0)f.registry.setActorArea(actor,'a');else if(action===1)f.registry.setActorArea(actor,'b');else if(action===2)f.registry.setActorArea(actor,'c');
     else if(action===3)f.roster.delete(actor);else f.roster.add(actor);
     const expected=[...f.roster].filter(x=>x.areaId==='a').map(x=>x.id);
     const actual=[...f.roster.candidatesForArea(f.getArea)].filter(x=>x.areaId==='a').map(x=>x.id);
