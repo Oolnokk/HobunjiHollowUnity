@@ -188,6 +188,7 @@
         heldOverlay: window.HeldObjectRenderOrder?.snapshot?.() || null,
         outlineRender: window.OutlineRenderPerformance?.snapshot?.() || null,
         wildernessLod: window.WildernessSimulationLOD?.snapshot?.() || null,
+        hostileAreaIndex: window.ActorRegistry?.hostileAreaIndex?.snapshot?.() || null,
         wildlifeFoodWeb: window.WildlifeFoodWeb?.getDebug?.() || null,
         mobileRendering: window.MobileRenderBudget?.snapshot?.() || null,
         localStorageBytes,

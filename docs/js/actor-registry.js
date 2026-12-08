@@ -181,6 +181,210 @@
   // The owning *player* only (null for NPC-owned things).
   const ownerPlayerOf = entity => { const o = ownerOf(entity); return o && playerMeta.has(o) ? o : null; };
 
+  // The native hostile Set owns lifetime. This optional derived index only
+  // omits off-area, factory-owned ordinary wildlife from updateHostiles.
+  const areaIndexableWildlife = new WeakSet(); // Factory provenance, not a second population.
+  let hostileRoster = null, hostileAreaControl = null; // Single shared roster and its transient control.
+  function markHostileAreaIndexable(actor) { areaIndexableWildlife.add(actor); }
+  function createHostileRoster() {
+    if (hostileRoster) return hostileRoster;
+    let enabled = false; // Default off until matched native A/B.
+    let records = null, areas = null, uncertain = null; // Only allocated while enabled.
+    let nextOrder = 0, revision = 0; // Native insertion order and synchronous invalidation.
+    let cachedArea, cachedEntries = null; // Reused candidate list, invalidated by mutation.
+    let iterators = 0, pendingMode = null; // Defer mode changes while an indexed iterator is live.
+    const stats = { indexedPasses: 0, legacyPasses: 0, initialExcluded: 0, rebuilds: 0, areaTransfers: 0 }; // Monotonic workload counters.
+    const invalidate = () => { revision++; cachedEntries = null; };
+    function put(record) {
+      let bucket = areas.get(record.area);
+      if (!bucket) areas.set(record.area, bucket = new Set());
+      bucket.add(record);
+    }
+    function take(record) {
+      const bucket = areas.get(record.area);
+      if (bucket) {
+        bucket.delete(record);
+        if (!bucket.size) areas.delete(record.area);
+      }
+    }
+    function enroll(actor) {
+      const record = { actor, order: ++nextOrder, area: null, get: null, set: null, active: false }; // Global order survives transfers.
+      records.set(actor, record);
+      const owned = actor && areaIndexableWildlife.has(actor) && !actor.isBandit && !actor.maskboundTroop &&
+        !actor.isMaskboundGuardian && !actor.isTribeHunter && !actor.isPorakanekiHunter && !actor.isHarlyaoArmyMember;
+      const desc = owned ? Object.getOwnPropertyDescriptor(actor, 'areaId') : null;
+      if (!desc || !desc.configurable || !desc.writable || !desc.enumerable || typeof desc.value !== 'string') {
+        uncertain.add(record); // Headtakers and other uncertain actors retain cross-area cleanup.
+        invalidate();
+        return;
+      }
+      record.area = desc.value;
+      record.get = function () { return record.area; };
+      record.set = function (next) {
+        // Preserve normal inherited assignment for prototype clones.
+        if (this !== actor) {
+          Object.defineProperty(this, 'areaId', { value: next, writable: true, configurable: true, enumerable: true });
+          return;
+        }
+        if (Object.is(record.area, next)) return;
+        if (!record.active) { record.area = next; return; }
+        take(record);
+        record.area = next;
+        put(record);
+        stats.areaTransfers++;
+        invalidate();
+      };
+      try {
+        Object.defineProperty(actor, 'areaId', { configurable: true, enumerable: true, get: record.get, set: record.set });
+        record.active = true;
+        put(record);
+      } catch (_) { uncertain.add(record); }
+      invalidate();
+    }
+    function release(record) {
+      if (!record.active) return;
+      record.active = false;
+      const desc = Object.getOwnPropertyDescriptor(record.actor, 'areaId');
+      // Never overwrite another owner's replacement descriptor.
+      if (desc?.get === record.get && desc?.set === record.set && desc.configurable) {
+        Object.defineProperty(record.actor, 'areaId', { value: record.area, writable: true, configurable: true, enumerable: true });
+      }
+    }
+    function remove(actor) {
+      const record = records.get(actor);
+      if (!record) return;
+      if (record.active) take(record); else uncertain.delete(record);
+      release(record);
+      records.delete(actor);
+      invalidate();
+    }
+    function setEnabled(on) {
+      on = on === true;
+      if (iterators) { pendingMode = on; return enabled; }
+      if (enabled === on) return enabled;
+      if (on) {
+        records = new Map(); areas = new Map(); uncertain = new Set(); nextOrder = 0;
+        enabled = true;
+        for (const actor of hostileRoster) enroll(actor);
+      } else {
+        for (const record of records.values()) release(record);
+        records = areas = uncertain = null;
+        enabled = false;
+      }
+      invalidate();
+      return enabled;
+    }
+    function entriesFor(area) {
+      if (cachedEntries && cachedArea === area) return cachedEntries;
+      const entries = Array.from(areas.get(area) || []); // Rebuild only after mutation or area entry.
+      for (const record of uncertain) entries.push(record);
+      entries.sort((left, right) => left.order - right.order);
+      cachedArea = area; cachedEntries = entries;
+      stats.rebuilds++;
+      return entries;
+    }
+    function afterOrder(entries, order) {
+      let lo = 0, hi = entries.length; // Resume at the next global insertion position.
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (entries[mid].order <= order) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+    function* iterateArea(getArea) {
+      iterators++;
+      let lastOrder = 0, seenRevision = -1, area, entries, i = 0; // Handles death repair, synchronous lifecycle mutations and area changes.
+      try {
+        while (true) {
+          const nextArea = getArea();
+          if (seenRevision !== revision || area !== nextArea) {
+            area = nextArea;
+            entries = entriesFor(area);
+            seenRevision = revision;
+            i = afterOrder(entries, lastOrder);
+          }
+          if (i >= entries.length) return;
+          const record = entries[i++];
+          lastOrder = record.order;
+          yield record.actor;
+        }
+      } finally {
+        iterators--;
+        if (!iterators && pendingMode !== null) {
+          const on = pendingMode; pendingMode = null; setEnabled(on);
+        }
+      }
+    }
+    class HostileRoster extends Set {
+      add(actor) {
+        if (!enabled) return super.add(actor);
+        if (!super.has(actor)) { super.add(actor); enroll(actor); }
+        return this;
+      }
+      delete(actor) {
+        const deleted = super.delete(actor);
+        if (enabled && deleted) remove(actor);
+        return deleted;
+      }
+      clear() {
+        if (enabled) {
+          for (const record of records.values()) release(record);
+          records.clear(); areas.clear(); uncertain.clear(); invalidate();
+          // Don't reset order while a live iterator may still be advancing.
+        }
+        super.clear();
+      }
+      candidatesForArea(getArea) {
+        if (!enabled) return this;
+        const candidateCount = (areas.get(getArea())?.size || 0) + uncertain.size;
+        const excluded = this.size - candidateCount;
+        // Conservative screening heuristic; no measured FPS threshold yet.
+        if (excluded < 16 || excluded <= candidateCount) { stats.legacyPasses++; return this; }
+        stats.indexedPasses++;
+        stats.initialExcluded += excluded;
+        return iterateArea(getArea);
+      }
+    }
+    hostileRoster = new HostileRoster();
+    hostileAreaControl = {
+      isEnabled: () => enabled, setEnabled,
+      snapshot: () => ({
+        enabled, total: hostileRoster.size,
+        tracked: enabled ? records.size - uncertain.size : 0,
+        uncertain: enabled ? uncertain.size : 0,
+        areas: enabled ? areas.size : 0,
+        ...stats,
+      }),
+      // On-demand diagnostic: catch unsupported descriptor replacement/deletion
+      // and Set.prototype bypasses without paying for a per-frame census.
+      audit: () => {
+        if (!enabled) return { ok: true, enabled: false };
+        let invalid = 0;
+        for (const actor of hostileRoster) {
+          const record = records.get(actor);
+          if (!record) { invalid++; continue; }
+          if (record.active) {
+            const desc = Object.getOwnPropertyDescriptor(actor, 'areaId');
+            if (desc?.get !== record.get || desc?.set !== record.set ||
+                !areas.get(record.area)?.has(record) || actor.maskboundTroop === 'headtaker') invalid++;
+          } else if (!uncertain.has(record)) invalid++;
+        }
+        for (const record of records.values()) if (!hostileRoster.has(record.actor)) invalid++;
+        if (invalid) setEnabled(false);
+        return { ok: invalid === 0, invalid, enabled };
+      },
+    };
+    try { if (new URLSearchParams(window.location?.search || '').get('hostileAreaIndex') === '1') setEnabled(true); } catch (_) {}
+    return hostileRoster;
+  }
+  const hostileAreaIndex = Object.freeze({
+    available: () => !!hostileAreaControl,
+    isEnabled: () => hostileAreaControl?.isEnabled() === true,
+    setEnabled: on => hostileAreaControl?.setEnabled(on) ?? false,
+    snapshot: () => hostileAreaControl?.snapshot() ?? null,
+    audit: () => hostileAreaControl?.audit() ?? { ok: true, enabled: false },
+  });
+
   function getDebug() {
     return {
       max: MAX_PLAYERS,
@@ -194,6 +398,6 @@
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,
     setLocalAreaResolver, areaOf, isElsewhere, playersInArea, isAnyPlayerInArea, occupiedAreas, nearestPlayer, distanceToNearestPlayer,
-    ownerOf, ownerPlayerOf, getDebug,
+    ownerOf, ownerPlayerOf, getDebug, createHostileRoster, markHostileAreaIndexable, hostileAreaIndex,
   };
 })();
