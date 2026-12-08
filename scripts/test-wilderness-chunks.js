@@ -220,4 +220,51 @@ assert.ok(disposedChunks > 0, 'unloading must execute owned-resource cleanup');
 context.WildernessChunks.destroyZone('map_northern_cliffs');
 assert.strictEqual(context.WildernessChunks.snapshot().zones.length, 0);
 
+// Reproduce repeated lunge-scale center changes without a cooldown tick:
+// stale requests must not retain their old distance-zero priority.
+{
+  const rapid = context.WildernessChunks.createZone({
+    mapId: 'rapid', scene: new Group(), cols: 200, rows: 200,
+    buildChunk: () => ({}),
+    buildChunkStages: function* () { yield; yield; return {}; },
+  });
+  rapid.setCenter(3*16+8, 3*16+8);
+  rapid.setCenter(4*16+8, 4*16+8);
+  assert.strictEqual(rapid.queue.get('3,3').distance, 1);
+  assert.strictEqual(rapid.queue.get('4,4').distance, 0);
+  rapid.updateActive(4*16+8, 4*16+8, .2);
+  assert.strictEqual(rapid.staged?.key || [...rapid.loaded.keys()][0], '4,4', 'current destination outranks stale requests');
+  const before = rapid.snapshot();
+  rapid.beginStaged(4, 5);
+  rapid.stepStaged(0);
+  const staged = rapid.staged;
+  assert.strictEqual(rapid.rebuild(8*16+8, 8*16+8), 0);
+  assert.strictEqual(rapid.staged, staged, 'unrelated edits must not discard a valid partial build');
+  rapid.rebuild(4*16+8, 5*16+8);
+  assert.strictEqual(rapid.staged, null, 'overlapping edits invalidate partial terrain');
+  assert.strictEqual(rapid.queue.has('4,5'), true);
+  rapid.setCenter(10*16+8, 10*16+8);
+  assert.ok([...rapid.queue.values()].every(q => Math.max(Math.abs(q.cx-10),Math.abs(q.cz-10))<=1));
+  assert.ok(rapid.snapshot().queueDrops > before.queueDrops);
+  assert.strictEqual(rapid.snapshot().rebuilds, 0, 'travel and edits to unloaded chunks do not increment resident rebuilds');
+  context.WildernessChunks.destroyZone('rapid');
+}
+
+// Old/new den footprints can overlap the same seam; rebuild each resident
+// owner once and expose why the rebuild took place.
+{
+  const batched = context.WildernessChunks.createZone({
+    mapId: 'batch', scene: new Group(), cols: 200, rows: 200, buildChunk: () => ({}),
+  });
+  batched.prime(8*16+8,8*16+8);
+  for(let i=0;i<8;i++)batched.updateActive(8*16+8,8*16+8,.2);
+  const edits=[{col:8*16+15,row:8*16+8},{col:9*16,row:8*16+8},{col:8*16+15,row:8*16+8}];
+  assert.strictEqual(context.WildernessChunks.rebuildZoneTiles('batch', edits, 'den-relocation'),2);
+  assert.strictEqual(batched.snapshot().rebuildBatches,1);
+  assert.strictEqual(batched.snapshot().lastRebuild.reason,'den-relocation');
+  assert.strictEqual(batched.snapshot().lastRebuild.chunks,2);
+  assert.strictEqual(context.WildernessChunks.rebuildZoneTiles('batch',null),0,'malformed batch cannot cause full invalidation');
+  context.WildernessChunks.destroyZone('batch');
+}
+
 console.log('Wilderness low-memory chunk lifecycle tests passed.');
