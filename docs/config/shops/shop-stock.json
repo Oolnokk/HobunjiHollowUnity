@@ -452,6 +452,10 @@
           "desc": "A practical manual that permanently teaches Crushing Corner.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
         },
         {
+          "key": "combatManualReversalStrike", "abilityId": "reversalStrike", "icon": "📕", "name": "Reversal Strike Combat Manual",
+          "desc": "A practical manual that permanently teaches Reversal Strike.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
+        },
+        {
           "key": "combatManualBloodiedResolve", "abilityId": "bloodiedResolve", "icon": "📕", "name": "Bloodied Resolve Combat Manual",
           "desc": "A practical manual that permanently teaches Bloodied Resolve.", "price": 90, "restockDays": 1, "maxPerRestock": 1, "conditions": {}
         },

@@ -121,7 +121,7 @@
   // Spatial broadphase only: scanning the area's hostile list is unavoidable
   // without a shared spatial index, but remote/rear enemies never need their
   // hierarchy, terrain, condition, cooldown graphics, or matrix evaluated.
-  function nearbyCandidates(deps, reachPx) {
+  function nearbyCandidates(deps, reachPx, rearOnly = false) {
     if (!(reachPx > 0) || !Number.isFinite(reachPx)) return [];
     const area = deps.getCurrentArea?.(); // Current loaded area limits the scan.
     const px = Number(deps.player?.x) || 0, py = Number(deps.player?.y) || 0; // Actor position in gameplay pixels.
@@ -138,7 +138,7 @@
       if (target.isCompanion || target._denHidden || target._grehlrBurrowProtected) continue;
       const dx = (Number(target.x) || 0) - px, dy = (Number(target.y) || 0) - py; // Horizontal separation in gameplay pixels.
       const distanceSq = dx * dx + dy * dy; // Shared radius/order metric, never a square root.
-      if (distanceSq > reachSq || dx * facingX + dy * facingY < 0) continue;
+      if (distanceSq > reachSq || (!rearOnly && dx * facingX + dy * facingY < 0)) continue;
       out.push({ target, distanceSq }); // Do not resolve a single avatar or terrain sample in this stage.
     }
     out.sort((a, b) => a.distanceSq - b.distanceSq); // Prioritize the nearest eligible cues when crowded.
@@ -178,7 +178,11 @@
     const secondaryKey = window.CombatProgression?.getSecondaryCondition?.(deps.currentWeaponKey?.(), equipped.attackId) || null; // One lookup per readiness pass, not per enemy.
     const scaleFor = window.Combat.quickAttackData?.conditionalEffectScale; // Same rule as actual impact, using the same freshly sampled conditions.
     state.secondaryCondition = secondaryKey;
-    const candidates = nearbyCandidates(deps, state.reachPx);
+    const rearPrimary = equipped.attackId === 'reversalStrike'; // Only the base move searches the rear hemisphere for cues.
+    const qa = window.Combat.quickAttackData; // Shared activation geometry for readiness and donor display.
+    const rearReach = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearLungeReach?.(deps, equipped.attackId) || 0 : 0;
+    const rear = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearOpportunity?.(deps, rearReach) : null;
+    const candidates = nearbyCandidates(deps, rearPrimary ? rearReach : state.reachPx, rearPrimary);
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
     let firstInspected = null; // Nearest inspected hostile provides fallback debug information when no bonus is ready.
@@ -200,6 +204,8 @@
         const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck;
         if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
       }
+      if (conditions && rearPrimary) conditions.rearEnemy = !!rear?.targets.has(target); // Pre-turn range and facing, not the camera's forward half-moon.
+      else if (conditions && secondaryKey === 'rearEnemy') conditions.rearEnemy = !!rear?.nearest;
       const conditionReady = !!conditions?.[condKey];
       const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
       const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,

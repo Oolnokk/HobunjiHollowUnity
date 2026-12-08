@@ -6640,6 +6640,23 @@
         return true;
       }
 
+      function snapRearQuickAttackAim(yaw, target) {
+        // A one-shot ability-owned camera/body snap, independent of lock-on settings.
+        const center = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same origin as melee collision.
+        const origin = new THREE.Vector3(player.x / TILE, center?.y ?? playerMesh.position.y + 0.55, player.y / TILE);
+        const point = target ? resolveAutoTargetAimPoint(target, new THREE.Vector3())
+          : new THREE.Vector3(origin.x + Math.cos(yaw) * 24, origin.y, origin.z + Math.sin(yaw) * 24); // No-target lunge is horizontal and exactly opposite the starting body.
+        setPlayerFacingInstant(yaw);
+        commitMeleeAttackFacing(yaw);
+        cameraAzimuthOffsetDeg = wrapAzimuthDeg(270 - yaw * 180 / Math.PI - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0) - (window.FeyIllusions?.cameraYawDeg?.(player) || 0));
+        cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(-Math.atan2(point.y - origin.y, Math.hypot(point.x - origin.x, point.z - origin.z)) * 180 / Math.PI - (cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73));
+        updateCameraPosition(); // Reposition the boom before aligning the actual screen-center ray.
+        camera.lookAt(point.x, point.y, point.z);
+        camera.updateMatrixWorld?.();
+        _cachedPerspectiveTargetAt = -1;
+        return { point: { x: point.x, y: point.y, z: point.z }, source: 'reversal-strike', targetId: target?.id ?? null, rayDistance: 0 };
+      }
+
       function requestMeleeAttackAlignment(runAttack) {
         // Attacks start with the current reticle. Never wait for or snap to the target.
         const manualArchFacing = mobileArchCombatAim ? currentMeleeAimAngle() : null; // Release uses the camera bearing reached by the shared right-stick path.
@@ -11144,7 +11161,10 @@
         player.lungeOriginX = player.x; // Immutable record of where this attack's lunge began (lungeStartX/Y are re-seated when a flight freezes); read by hanging ropes to turn lunge distance into swing force.
         player.lungeOriginY = player.y;
         player.lungeOriginMs = nowMs;
-        const aimDirection = currentPlayerMeleeAimDirection(); // Used to pitch this lunge and its 3D hit cone from the centered reticle.
+        const explicitPoint = hitTest?.explicitReticleTarget?.point; // Ability-specific frozen point, never a live auto-target.
+        const explicitCenter = explicitPoint && window.RangedWeapons?.actorHitbox?.(player)?.center;
+        const explicitDirection = explicitPoint ? new THREE.Vector3(explicitPoint.x - (explicitCenter?.x ?? player.x / TILE), explicitPoint.y - (explicitCenter?.y ?? playerMesh.position.y + 0.55), explicitPoint.z - (explicitCenter?.z ?? player.y / TILE)).normalize() : null;
+        const aimDirection = explicitDirection || currentPlayerMeleeAimDirection(); // Same point drives native travel and its 3D hit cone.
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
         const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
@@ -32340,6 +32360,8 @@
         getCombatReticleNDC: currentCombatReticleNDC,
         findMeleeAttackCandidate: meleeAttackTargetCandidate,
         requestMeleeAttackAlignment,
+        snapRearQuickAttackAim,
+        canTargetRearQuickAttack: (target, reach) => autoTargetCandidateValid(target, reach) && autoTargetVisible(target), // Reuse existing hostility, duel and obstruction checks.
         inCone,
         damageCreature,
         damagePlayer,

@@ -65,10 +65,46 @@
     return radial > 0 && radial * radial >= minimumSpeed * minimumSpeed * distanceSq;
   }
 
+  // Rear geometry is sampled before changing facing or starting movement.
+  function rearEnemyInRange(attacker, target, lungePx, facing = attacker?.angle ?? attacker?.facing) {
+    if (!attacker || !target || target === attacker || !(target.health > 0) || !(lungePx > 0)
+      || target.isCompanion || target._denHidden || target._grehlrBurrowProtected
+      || !Number.isFinite(facing)) return false;
+    const dx = target.x - attacker.x, dy = target.y - attacker.y; // Gameplay-plane displacement.
+    const distanceSq = dx * dx + dy * dy; // Strict rear hemisphere and inclusive lunge radius.
+    return distanceSq > 0 && distanceSq <= lungePx * lungePx
+      && dx * Math.cos(facing) + dy * Math.sin(facing) < -1e-9;
+  }
+
+  function rearOpportunity(deps, lungePx, facing = deps?.player?.angle) {
+    const targets = new Set(); // Activation snapshot: no facing or range recheck after the flip.
+    let nearest = null, bestSq = Infinity; // Nearest qualifying opponent wins automatic aim.
+    const area = deps?.getCurrentArea?.(); // The loaded combat area owns eligible enemies.
+    for (const target of deps?.hostileObjects || []) {
+      if ((area != null && target?.areaId !== area) || !rearEnemyInRange(deps?.player, target, lungePx, facing)) continue;
+      if (deps.canTargetRearQuickAttack?.(target, lungePx) === false) continue;
+      targets.add(target);
+      const dx = target.x - deps.player.x, dy = target.y - deps.player.y; // Selection only, no per-frame sorting.
+      const distanceSq = dx * dx + dy * dy;
+      if (distanceSq < bestSq) { nearest = target; bestSq = distanceSq; }
+    }
+    return { targets, nearest };
+  }
+
+  function rearLungeReach(deps, attackId, profile = null) {
+    const reach = profile || getReachProfile(deps, attackId, null, null, null, { aimPitch: 0 }); // Reversal uses its level, enchantment-adjusted budget.
+    const mobility = window.ResourceSystem?.movementMultiplier?.(deps?.player, 'lunge') ?? 1; // Same modifier as the camera lunge authority.
+    return Math.max(0, (Number(reach?.horizontalLungePx) || 0) * mobility);
+  }
+
   function additionalConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
     if (!target || !attacker) return {};
     const rs = window.ResourceSystem;
     const result = {}; // Only equipped condition(s) are evaluated in the cue/AI path; callers without a filter retain full diagnostics.
+    if (!primary || primary === 'rearEnemy' || secondary === 'rearEnemy') {
+      const equipped = window.Combat.loadout?.getSlot?.('tap2') || 'reversalStrike'; // Read-only fallback for callers outside a staged attack.
+      result.rearEnemy = attacker === deps.player && rearEnemyInRange(attacker, target, rearLungeReach(deps, equipped));
+    }
     if (!primary || primary === 'opportunistJab' || secondary === 'opportunistJab') result.opportunistJab = !!rs?.hasRecentAttackMiss?.(target, 1500);
     if (!primary || primary === 'balanceBreaker' || secondary === 'balanceBreaker') result.balanceBreaker = !target.prone && target.maxFooting > 0 && Number(target.footing) <= target.maxFooting * .25;
     if (!primary || primary === 'crossStrike' || secondary === 'crossStrike') result.crossStrike = !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000);
@@ -133,6 +169,7 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
+    reversalStrike: {"label":"Reversal Strike","condKey":"rearEnemy","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: an enemy was behind the attacker within lunge distance at activation"},
     opportunistJab: { label: 'Opportunist Jab', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
     balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
     crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
@@ -327,6 +364,7 @@
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Shared equipped-weapon modifiers for jab cadence and hit geometry.
       // Footing/impact stagger lockout — see combat-combo.js's matching guard.
       if (window.Combat.isStaggered(deps.player)) return;
+      if (id === 'reversalStrike' && deps.player.lunging) return; // Never rotate an already-owned lunge.
 
       // Every affliction this jab can inflict, and every stat bonus on top
       // of the base numbers below, comes from the player's own chosen
@@ -336,6 +374,8 @@
       const effects = window.CombatProgression?.getEffects(weaponKey, id) || { afflictions: {}, stats: {} };
       const secondaryKey = window.CombatProgression?.getSecondaryCondition?.(weaponKey, id) || null; // Snapshot this attack's configured donor, as with its other mastery choices.
       const mounted = window.Mounts?.rideState === 'mounted'; // Mounted jabs retain ordinary quick-attack mastery, but exchange their forward lunge for a carrier burst.
+      const originalFacing = Number(deps.player.angle) || 0; // Capture before any reticle or body rotation.
+      const isReversal = id === 'reversalStrike'; // Only the base ability owns the automatic turn, never a donor.
       const requestedCost = (COST_COMMIT * (1 + (effects.stats.staminaCostMul || 0)) / shapeStats.efficiency)
         * (mounted ? (window.Mounts?.mountedMeleeStaminaMultiplier?.() || 1) : 1); // Pre-ResourceSystem cost; perks/alchemy may reduce the real spend below this.
 
@@ -365,6 +405,14 @@
         metadata: { attackAngle: deps.player.angle, mounted },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const lungePx = mounted ? 0 : baseLungePx * (attackContext.modifiers?.lunge || 1);
+      const rearReach = mounted ? 0 : lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1); // Actual prepared lunge budget, including enchantments and mobility.
+      const rear = isReversal || secondaryKey === 'rearEnemy' ? rearOpportunity(deps, rearReach, originalFacing) : null; // One scan only for attacks using this condition.
+      const reversalYaw = rear?.nearest ? Math.atan2(rear.nearest.y - deps.player.y, rear.nearest.x - deps.player.x) : originalFacing + Math.PI; // Empty rear sector still turns exactly 180 degrees.
+      const reversalAim = isReversal ? deps.snapRearQuickAttackAim?.(reversalYaw, rear?.nearest || null) : null; // Camera and explicit lunge endpoint share one synchronous commitment.
+      if (isReversal) {
+        deps.player.angle = reversalYaw; // Isolated combat harnesses may omit the camera hook.
+        window.Combat.quickAttackData.lastReversal = { facingBefore: originalFacing, facingAfter: reversalYaw, targetId: rear?.nearest?.id || null, qualifyingEnemies: rear?.targets.size || 0, reachPx: rearReach }; // Mobile-readable activation evidence.
+      }
       let attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
         || effects.afflictions;
 
@@ -385,7 +433,7 @@
       const burstScale = Math.max(0, (1 + (Number(effects.stats.lungeMul) || 0)) * (attackContext.modifiers?.lunge ?? 1)); // Preserve unlocked lunge mastery/enchantments as mount acceleration.
       const mountedPeakMultiplier = 1.95 * burstScale; // Target speed grows progressively through the paid-upfront jab windup.
       if (mounted) window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, 0);
-      else deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx, halfConeRad });
+      else deps.beginCombatLunge(lungePx, windupS + strikeS, 0, { rangePx, halfConeRad, ...(reversalAim ? { explicitReticleTarget: reversalAim } : {}) });
 
       busyAction = window.Combat.beginStagedAction({
         windupS,
@@ -434,6 +482,8 @@
             // target's pre-impact health and every other condition reads the
             // exact state/facing at contact.
             const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
+            if (isReversal) hitConditions.rearEnemy = !!rear?.targets.has(c); // Only a pre-flip qualifying enemy actually hit earns the primary bonus.
+            else if (secondaryKey === 'rearEnemy') hitConditions.rearEnemy = !!rear?.nearest; // A rear threat enables the donor without changing this attack's aim.
             const hitTech = buildTechnique(def, hitConditions, isBonusEffectReady(c, strikeAtMs)); // Readiness is this enemy's own cooldown.
             const conditionScale = conditionalEffectScale(def.condKey, secondaryKey, hitConditions); // Evaluate at contact, once per target.
             const bonusScale = hitTech.bonusActive ? conditionScale : 0; // The shared per-enemy cooldown still gates the entire bonus.
@@ -575,6 +625,7 @@
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
     RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
     bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
+    rearEnemyInRange, rearOpportunity, rearLungeReach,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,
   };
