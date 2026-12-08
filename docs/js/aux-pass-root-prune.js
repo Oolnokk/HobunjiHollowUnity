@@ -53,10 +53,12 @@
   let unions = new WeakMap(); // Legacy root -> { mask, childCount, refs }.
   let eventDrivenEnabled = false, shadowAuditEnabled = false; // Independent default-off experiment and expensive diagnostic.
   const owners = new WeakMap(); // Explicitly enrolled root -> revision state; no global scene registry.
+  const memberOwners = new WeakMap(); // Producer-owned descendants -> state; O(1) unrelated topology notifications.
   const eventStats = { enrolled: 0, retired: 0, topologyInvalidations: 0, layerInvalidations: 0,
     eventCacheHits: 0, eventRevalidations: 0, eventRevalidatedNodes: 0, legacyRevalidatedNodes: 0,
     auditChecks: 0, auditViolations: 0, auditNodes: 0, auditMs: 0, eventWatchMs: 0, eventWatchNodes: 0,
-    legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0, framePollOverheadMs: 0 };
+    legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0, framePollOverheadMs: 0,
+    enrollmentNodes: 0, enrollmentMs: 0 };
   let lastAuditViolation = null; // Mobile probe exports the last mismatch, without retaining a scene graph.
   const watchStack = []; // Reused only when installing instance-local layer observers.
   const watchedStates = new Set(); // Weak references: rollback must not retain evicted scenes.
@@ -74,11 +76,7 @@
   }
 
   function owningState(node) {
-    for (let n = node; n && !n.isScene; n = n.parent) {
-      const state = owners.get(n);
-      if (state) return state;
-    }
-    return null;
+    return node ? memberOwners.get(node) || null : null;
   }
 
   function failOpen(state) {
@@ -132,9 +130,27 @@
       || !root.THREE?.Layers || typeof WeakRef !== 'function'
       || !hasTopologyObserver(object) || !hasTopologyObserver(object.parent)) return false;
     if (owners.has(object)) return !owners.get(object).retired;
-    owners.set(object, { object, mask: 0, nodes: 0, topologyRevision: 0, layerRevision: 0,
-      valid: false, watched: false, retired: false, cleanups: [], watchRef: null });
+    const profile = measuring();
+    const started = profile ? performance.now() : 0;
+    const state = { object, mask: 0, nodes: 0, topologyRevision: 0, layerRevision: 0,
+      valid: false, watched: false, retired: false, cleanups: [], watchRef: null }; // Weakly indexed at construction only.
+    const pending = [object]; // One producer-local enrollment walk, including grandchildren.
+    const members = [];
+    while (pending.length) {
+      const node = pending.pop();
+      const prior = memberOwners.get(node);
+      if (!node?.isObject3D || (prior && !prior.retired)) return false;
+      members.push(node);
+      for (const child of node.children) {
+        if (child.parent !== node) return false;
+        pending.push(child);
+      }
+    }
+    owners.set(object, state);
+    for (const node of members) memberOwners.set(node, state);
     eventStats.enrolled++;
+    eventStats.enrollmentNodes += members.length;
+    if (profile) eventStats.enrollmentMs += performance.now() - started;
     return true;
   }
 
@@ -212,6 +228,7 @@
 
   function eventUnion(object, state, passMask, profile) {
     if (state.retired || !object.parent?.isScene || object.parent.parent) return null;
+    if (!hasTopologyObserver(object) || !hasTopologyObserver(object.parent)) { retire(state); return null; }
     if (!state.watched && !installWatches(object, state, profile)) return null;
     if (!state.valid) {
       const start = profile ? performance.now() : 0;
@@ -296,7 +313,15 @@
   }
   function restore() {
     restoreHidden();
-    while (depth) scopes[--depth].scene = null;
+    while (depth) { const scope = scopes[--depth]; scope.scene = null; scope.closed = true; }
+    scopes.length = 0; // A delayed cleanup after forced rollback cannot close a new scope.
+  }
+  function releaseAllWatches() {
+    for (const ref of watchedStates) {
+      const state = ref.deref();
+      if (state && !releaseWatches(state)) retire(state);
+    }
+    watchedStates.clear();
   }
   function applyPass(scene, mask, countPass) {
     if (!enabled || !scene?.children) return;
@@ -339,12 +364,14 @@
     restoreHidden();
     let scope = scopes[depth];
     if (!scope) {
-      scope = { scene: null, mask: 0, end: null }; // Allocated only at a new nesting depth.
+      scope = { scene: null, mask: 0, end: null, closed: true }; // Allocated only at a new nesting depth.
       scope.end = () => {
-        if (!depth || scopes[depth - 1] !== scope) return;
+        if (scope.closed || !depth) return;
+        scope.closed = true;
+        if (scopes[depth - 1] !== scope) return; // Out-of-order close: unwind when the inner scope ends.
         restoreHidden();
-        scope.scene = null;
-        depth--;
+        do { scopes[--depth].scene = null; }
+        while (depth && scopes[depth - 1].closed);
         if (depth) {
           const outer = scopes[depth - 1];
           try { applyPass(outer.scene, outer.mask, false); }
@@ -353,6 +380,7 @@
       };
       scopes.push(scope);
     }
+    scope.closed = false;
     scope.scene = scene;
     scope.mask = passMask >>> 0;
     depth++;
@@ -372,13 +400,7 @@
       const next = value === true;
       if (next !== eventDrivenEnabled) {
         restore();
-        if (!next) {
-          for (const ref of watchedStates) {
-            const state = ref.deref();
-            if (state && !releaseWatches(state)) retire(state);
-          }
-          watchedStates.clear();
-        }
+        if (!next) releaseAllWatches();
         unions = new WeakMap(); // Never resurrect a legacy union skipped while the experiment was active.
         eventDrivenEnabled = next;
       }
@@ -390,7 +412,11 @@
     beginFrame,
     beginPass,
     restore,
-    setEnabled(value) { enabled = value !== false; if (!enabled) restore(); return enabled; },
+    setEnabled(value) {
+      enabled = value !== false;
+      if (!enabled) { restore(); releaseAllWatches(); }
+      return enabled;
+    },
     isEnabled: () => enabled,
     passActive: () => hidden.length > 0, // Existing replay callers avoid nesting when an outer mask pruned roots.
     snapshot: () => ({ enabled, eventDrivenEnabled, shadowAuditEnabled, ...stats, ...eventStats, lastAuditViolation, lastPassPrunedRoots: lastPrunedRoots, nodeBudget: REVALIDATE_NODE_BUDGET }),
