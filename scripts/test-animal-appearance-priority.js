@@ -83,7 +83,20 @@ async function checkOptionalPrefetchFailure() {
   assert.equal(h.api.snapshot().pending, 0);
   assert.equal(h.api.snapshot().failures, 0, 'only actual pixel-compose failures count as failures');
 }
+async function checkDistanceAndInitialAppearance() {
+  const h = harness();
+  const req = (frame, options) => h.api.composeFrame('wolf', frame, {sig:frame}, false, options);
+  const jobs = [req('far', {distanceSquared:10000}), req('farm', {priority:'farm',distanceSquared:64}),
+    req('near', {distanceSquared:4}), req('pet-animation','pet'),
+    req('companion',{priority:'pet-initial',distanceSquared:1}), req('shoulder',{priority:'pet-initial',distanceSquared:0}),
+    req('shared',{distanceSquared:1000})];
+  assert.equal(h.api.promoteFrame('wolf','shared','shared',false,{distanceSquared:2}),true);
+  await Promise.all(jobs);
+  assert.equal(h.calls.join(','),'shoulder,companion,pet-animation,shared,near,farm,far');
+  assert.equal(h.api.snapshot().pending,0);
+}
 (async () => {
+  await checkDistanceAndInitialAppearance();
   await checkPriorities();
   await checkFairness();
   await checkPromotionAndRetry();
