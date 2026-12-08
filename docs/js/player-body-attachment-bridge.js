@@ -314,7 +314,7 @@
         if (!mask) throw new Error(warp?.debugSnapshot?.()?.lastMaskError || 'No opaque head pixels in the idle frame');
       }
       let composed = null;
-      try { composed = await renderer?.composeFrame?.(kind, frameName, companion.genotype, false, { priority: 'pet' }); }
+      try { composed = await renderer?.composeFrame?.(kind, frameName, companion.genotype, false, { priority: 'pet-initial', distanceSquared: 0 }); }
       catch (error) {
         if (renderer?.SPECIES?.[kind]) throw error; // A supported species must retry its own eyes/coat, never cache a plain fallback.
         smallPetHeadDebug.lastError = 'Unsupported genotype, using raw sprite: ' + String(error?.message || error);
@@ -365,8 +365,8 @@
 
     if (kind && typeof renderer?.composeFrame === 'function') {
       try {
-        idleSource = await renderer.composeFrame(kind, 'idle', companion.genotype, false, { priority: 'pet' });
-        rightSource = rightUsesIdle ? idleSource : await renderer.composeFrame(kind, 'run1', companion.genotype, false, { priority: 'pet' });
+        idleSource = await renderer.composeFrame(kind, 'idle', companion.genotype, false, { priority: 'pet-initial', distanceSquared: 0 });
+        rightSource = rightUsesIdle ? idleSource : await renderer.composeFrame(kind, 'run1', companion.genotype, false, { priority: 'pet-initial', distanceSquared: 0 });
       } catch (error) {
         if (renderer?.SPECIES?.[kind]) throw error; // Preserve painted split layers; retry temporary compositor failures.
         idleSource = null;
