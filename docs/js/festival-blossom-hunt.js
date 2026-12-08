@@ -283,8 +283,10 @@
     window.FestivalBlossomPetals?.setContext?.(window.PlayerTileEvents?.current?.(),mapDeps?.getCurrentArea?.()); // Existing 200-ms festival cadence does the distance check.
   }
   function nearbyTree(tile = window.PlayerTileEvents?.current?.()) {
-    if (!active() || !tile || state()?.status !== 'active') return null;
-    const found = Array.isArray(state()?.progress?.found) ? state().progress.found : []; // A visible tree is not necessarily still pickable this year.
+    if (!tile || !BLOSSOMS.some(blossom => blossom.zoneId === tile.area) || !active()) return null;
+    const live = state(); // One quest snapshot, not three; unrelated areas never read saved progress.
+    if (live?.status !== 'active') return null;
+    const found = Array.isArray(live.progress?.found) ? live.progress.found : []; // A visible tree is not necessarily still pickable this year.
     let best = null, distance = Infinity;
     for (const blossom of BLOSSOMS) {
       if (blossom.zoneId !== tile.area || found.includes(blossom.id)) continue;
@@ -326,11 +328,15 @@
     }]); // One native arch slot on touch, keyboard and controller; no separate positioned DOM button.
   }
   function syncStartCue() {
+    if (!active()) {
+      window.FestivalBlossomStartCue?.update?.({ active: false }); // Stop stale audio/visuals without loading the inactive quest or resolving its layout.
+      return;
+    }
     const live = state(); // Only a saved active quest may reveal its currently displayed route start.
     const found = Array.isArray(live?.progress?.found) ? live.progress.found : [];
     const target = targetFor(found); // Opportunistic pickups advance the hint without reusing old landmark evidence.
     window.FestivalBlossomStartCue?.update?.({
-      active: active() && live?.status === 'active' && !!target &&
+      active: live?.status === 'active' && !!target &&
         cueGeneratedFor === target.id && cueGeneratedLayout === zoneLayout(target.zoneId) && lastGenerated?.ok === true,
       blossom: target, anchor: lastGenerated?.evidence?.uniqueStart || null,
       tile: window.PlayerTileEvents?.current?.(), scene: window.GridTileAccessors?.getActiveScene?.(),
