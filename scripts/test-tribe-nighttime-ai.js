@@ -25,6 +25,7 @@ const tickContext = vm.createContext({
   campProvoked: () => hostile, makeHostile: actor => { provoked++; actor.state = 'chase'; },
   travelSpeedTiles: () => 1.05, // The real makeNeutral converts this authored tile speed into the shared hostile movement speed.
   validChunkCombatTarget: () => fighting,
+  expeditionsEnabled: () => false, // Legacy fixture exercises the shared live sleep/return handoff.
   chooseHunterActivity(hunter) { activityDecisions++; hunter.activity = 'wander'; hunter.target = { col: 8, row: 9 }; },
   rand: () => 0.5, cfg: { behavior: {}, reputation: {} },
   num: (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback,
@@ -35,7 +36,8 @@ const tickContext = vm.createContext({
   placeEntity() {}, // The extracted production placement helper calls this when its synthetic rig is first observed.
 });
 vm.runInContext(
-  sourceBetween(runtime, '  function makeNeutral(', '  function makeHostile(')
+  sourceBetween(runtime, '  function syncCampDuty(', '  function updateDetailedHunter(')
+    + '\n' + sourceBetween(runtime, '  function makeNeutral(', '  function makeHostile(')
     + '\n' + sourceBetween(runtime, '  function updateDetailedHunter(', '  // Off-screen losses are replaced')
     + '\nthis.updateHunterTick = updateCampHunterTick;', tickContext,
 );
