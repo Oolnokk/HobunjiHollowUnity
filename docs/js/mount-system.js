@@ -1028,7 +1028,7 @@
     m.areaGrid = deps.getActiveGrid();
     m.areaCols = deps.getActiveCols();
     m.areaRows = deps.getActiveRows();
-    m.areaId = deps.getCurrentArea();
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(m, deps.getCurrentArea()) : (m.areaId = deps.getCurrentArea())); // Actor transfer owner also handles mounts formerly enrolled as hostiles.
     m.x = deps.player.x; m.y = deps.player.y;
     const interruptedVault = !!m._mountHop?.manual; // Reset old absolute air height only when crossing areas mid-vault.
     resetMountVaultPose(m);

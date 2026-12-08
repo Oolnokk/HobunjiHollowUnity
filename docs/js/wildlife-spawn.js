@@ -1394,6 +1394,7 @@
         homeY: anchor.y + Math.sin(formationAngle) * homeOffset,
         state: 'idle',
         streamVisuals: true, // Logical herd adults are promoted by distance instead of allocating every rig at zone entry.
+        areaIndexOwned: true, // Ordinary roaming herd lifecycle uses the actor transfer authority.
         wildlifeRole: 'prey', // Used by chunk-local faction ecology; roaming herds are valid Porakaneki hunting targets.
         herdKey,
         herdHomeX: anchor.x,
@@ -1683,6 +1684,7 @@
         memberHomeY = homeY + Math.sin(spreadAngle) * spreadDist;
       }
       const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator' }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
+      opts.areaIndexOwned = true; // Ordinary exterior den packs use the audited transfer paths.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
       const creature = deps.makeCreatureEntity(speciesKey, x, y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }

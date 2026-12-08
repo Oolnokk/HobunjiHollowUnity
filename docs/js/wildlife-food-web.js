@@ -27,7 +27,7 @@
   const materials = new Map(); // One material per snow/dirt subtype, shared by every burst.
   let geometry = null; // Shared tetrahedron geometry for every lightweight dig particle.
   // Opt-in until native device A/B demonstrates a win. No observer/roster work on the legacy path.
-  let ambientHuntGateEnabled = false; // Read once at startup; the game passes this mode into its existing hostile batch.
+  let ambientHuntGateEnabled = false; // URL default plus transient A/B override; no persistent setting writes.
   try { ambientHuntGateEnabled = new URLSearchParams(window.location?.search || '').get('activityGatedWildlife') === '1'; } catch (_) {}
   const ambientGateStats = { food: 0, grazing: 0, veteran: 0 }; // Counts actual selected ambient encounter starts deferred, not empty scans or kills.
   function isOrdinaryAmbientActor(c) {
@@ -447,7 +447,9 @@
 
   window.WildlifeFoodWeb = Object.freeze({
     PROFILES, profile, kindOf, updateThreats, tickForage, applyPose,
-    ambientHuntGateEnabled, canStartAmbientHunt,
+    get ambientHuntGateEnabled() { return ambientHuntGateEnabled; },
+    setAmbientHuntGateEnabled: on => { ambientHuntGateEnabled = on === true; }, // Existing A/B controller restores the previous value.
+    canStartAmbientHunt,
     onSkirmishHit, isDefending, cancelForage, abandon, tickParticles,
     npcWalkerStrike, emitDig, getDebug: () => ({ ...debug, ambientHuntGate: { enabled: ambientHuntGateEnabled, ...ambientGateStats } }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
   });

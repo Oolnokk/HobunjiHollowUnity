@@ -272,7 +272,7 @@
     const sleepingArea=SLEEP_AREA+mapId;
     function wake(record){
       if(!record.sleeping)return;
-      record.enemy.areaId=record.originalArea;
+      (root.ActorRegistry?.setActorArea ? root.ActorRegistry.setActorArea(record.enemy, record.originalArea) : (record.enemy.areaId = record.originalArea));
       record.sleeping=false;visual(record,true);
     }
     function sleep(record){
@@ -280,7 +280,7 @@
       const enemy=record.enemy;
       if((Number(enemy.health)||0)<=0)return;
       resetHostile(enemy,record.home);
-      enemy.areaId=sleepingArea;record.sleeping=true;visual(record,false);resets++;
+      (root.ActorRegistry?.setActorArea ? root.ActorRegistry.setActorArea(enemy, sleepingArea) : (enemy.areaId = sleepingArea));record.sleeping=true;visual(record,false);resets++;
     }
     function scanHostiles(){
       const hostiles=getHostiles?.()||root.Combat?.deps?.hostileObjects;

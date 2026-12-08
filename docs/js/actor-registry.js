@@ -181,6 +181,234 @@
   // The owning *player* only (null for NPC-owned things).
   const ownerPlayerOf = entity => { const o = ownerOf(entity); return o && playerMeta.has(o) ? o : null; };
 
+  // The native hostile Set owns lifetime. This optional derived index only
+  // omits off-area, factory-owned ordinary wildlife from updateHostiles.
+  const areaIndexableWildlife = new WeakSet(); // Factory provenance, not a second population.
+  let hostileRoster = null, hostileAreaControl = null; // Single shared roster and its transient control.
+  function markHostileAreaIndexable(actor) { areaIndexableWildlife.add(actor); }
+  function ownsHostileArea(actor) {
+    // Shared provenance/eligibility check for enrollment, transfer and audit.
+    return !!actor && areaIndexableWildlife.has(actor) && !actor.isBandit && !actor.maskboundTroop &&
+      !actor.isMaskboundGuardian && !actor.isTribeHunter && !actor.isPorakanekiHunter && !actor.isHarlyaoArmyMember &&
+      !actor.isCompanion && !actor.banditCompanion && !actor.combatTutorialTarget && !actor.combatTutorialPreview;
+  }
+  // Single runtime write owner for physical/parked actor area changes. Ordinary
+  // data properties stay ordinary: all hot-path reads use the native field.
+  function setActorArea(actor, areaId) {
+    actor.areaId = areaId;
+    hostileAreaControl?.areaChanged(actor);
+    return actor; // Also allows isolated producer harnesses to use their legacy assignment fallback.
+  }
+  function createHostileRoster() {
+    if (hostileRoster) return hostileRoster;
+    let enabled = false, auditBlocked = false; // Default off; a detected ownership violation locks this experiment off until reload.
+    let records = null, areas = null, uncertain = null; // Only allocated while enabled.
+    let nextOrder = 0, revision = 0, modeEpoch = 0; // Native order, relevant cache invalidation and lazy iterator mode identity.
+    let cachedArea, cachedEntries = null; // Reused candidate list, invalidated by mutation.
+    let iterators = 0, pendingMode = null; // Defer mode changes while an indexed iterator is live.
+    const stats = { indexedPasses: 0, legacyPasses: 0, initialExcluded: 0, stableExcluded: 0, mutationFallbacks: 0, rebuilds: 0, areaTransfers: 0, audits: 0, auditFailures: 0 }; // Monotonic workload/integrity counters.
+    function invalidate(area, all = false) {
+      // An unrelated bucket cannot change the selected-area membership or its
+      // order. Avoid discarding the warm cache for remote wildlife churn.
+      if (!all && cachedArea !== area) return;
+      revision++; cachedEntries = null;
+    }
+    function put(record) {
+      let bucket = areas.get(record.area);
+      if (!bucket) areas.set(record.area, bucket = new Set());
+      bucket.add(record);
+    }
+    function take(record) {
+      const bucket = areas.get(record.area);
+      if (bucket) {
+        bucket.delete(record);
+        if (!bucket.size) areas.delete(record.area);
+      }
+    }
+    function enroll(actor) {
+      const record = { actor, order: ++nextOrder, area: null, active: false }; // Global order survives transfers.
+      records.set(actor, record);
+      const desc = ownsHostileArea(actor) ? Object.getOwnPropertyDescriptor(actor, 'areaId') : null;
+      if (!desc || !desc.configurable || !desc.writable || !desc.enumerable || typeof desc.value !== 'string') {
+        uncertain.add(record); // Headtakers and other uncertain actors retain cross-area cleanup.
+        invalidate(null, true);
+        return;
+      }
+      record.area = desc.value;
+      record.active = true;
+      put(record);
+      invalidate(record.area);
+    }
+    function areaChanged(actor) {
+      if (!enabled) return;
+      const record = records.get(actor); // Only an enrolled ordinary actor can move a bucket.
+      if (!record?.active) return;
+      const next = actor.areaId;
+      const owned = ownsHostileArea(actor) && typeof next === 'string'; // Revoke eligibility on a transfer that changes actor ownership, even if the map is unchanged.
+      if (owned && Object.is(record.area, next)) return;
+      const previous = record.area; // Only old/new buckets can change the candidate cache.
+      take(record);
+      record.area = next;
+      stats.areaTransfers++;
+      invalidate(previous);
+      if (!owned) {
+        // Uncertain ownership becomes permanently conservative until the next enable.
+        record.active = false;
+        uncertain.add(record);
+        invalidate(null, true);
+      } else {
+        put(record);
+        invalidate(next);
+      }
+    }
+    function remove(actor) {
+      const record = records.get(actor);
+      if (!record) return;
+      const tracked = record.active; // Preserve classification for cache invalidation.
+      if (tracked) take(record); else uncertain.delete(record);
+      records.delete(actor);
+      invalidate(record.area, !tracked);
+    }
+    function setEnabled(on) {
+      on = on === true && !auditBlocked;
+      if (iterators) { pendingMode = on; return enabled; }
+      if (enabled === on) return enabled;
+      if (on) {
+        records = new Map(); areas = new Map(); uncertain = new Set(); nextOrder = 0;
+        enabled = true;
+        for (const actor of hostileRoster) enroll(actor);
+      } else {
+        records = areas = uncertain = null;
+        enabled = false;
+      }
+      modeEpoch++;
+      invalidate(null, true);
+      return enabled;
+    }
+    function entriesFor(area) {
+      if (cachedEntries && cachedArea === area) return cachedEntries;
+      const entries = Array.from(areas.get(area) || []); // Rebuild only after mutation or area entry.
+      for (const record of uncertain) entries.push(record);
+      entries.sort((left, right) => left.order - right.order);
+      cachedArea = area; cachedEntries = entries;
+      stats.rebuilds++;
+      return entries;
+    }
+    function* iterateArea(getArea, epoch) {
+      // A caller may hold a lazy iterable across a toggle before first next().
+      // Revert to the authoritative Set rather than accessing cleared maps.
+      if (!enabled || auditBlocked || epoch !== modeEpoch || iterators) { yield* hostileRoster; return; } // Nested consumers cannot evict the outer pass's single cached area.
+      iterators++;
+      try {
+        const area = getArea(); // Actual scope at first consumption.
+        const entries = entriesFor(area); // Stable ordered array for this pass.
+        const version = revision; // Relevant membership changes invalidate only this cache.
+        const excluded = hostileRoster.size - entries.length; // Work estimate for a completed stable pass.
+        let lastOrder = 0; // Last global insertion ordinal actually visited.
+        for (const record of entries) {
+          if (version !== revision || area !== getArea()) break;
+          lastOrder = record.order;
+          yield record.actor;
+        }
+        if (version === revision && area === getArea()) {
+          stats.stableExcluded += excluded;
+          return;
+        }
+        // A synchronous callback may kill/remove/add/transfer a future actor,
+        // or change the area. Resume once in native Set order. Never sort and
+        // rebuild the cache for every death in a crowded mutation-heavy frame.
+        stats.mutationFallbacks++;
+        for (const actor of hostileRoster) {
+          const record = records.get(actor); // Global insertion position survives area moves.
+          if (record && record.order <= lastOrder) continue;
+          // Following a failed audit the index itself is untrusted. Let the native loop decide area membership.
+          if (!auditBlocked && record?.active && record.area !== getArea()) continue;
+          yield actor;
+        }
+      } finally {
+        iterators--;
+        if (!iterators && pendingMode !== null) {
+          const on = pendingMode; pendingMode = null; setEnabled(on);
+        }
+      }
+    }
+    class HostileRoster extends Set {
+      add(actor) {
+        if (!enabled) return super.add(actor);
+        if (!super.has(actor)) { super.add(actor); enroll(actor); }
+        return this;
+      }
+      delete(actor) {
+        const deleted = super.delete(actor);
+        if (enabled && deleted) remove(actor);
+        return deleted;
+      }
+      clear() {
+        if (enabled) {
+          records.clear(); areas.clear(); uncertain.clear(); invalidate(null, true);
+          // Don't reset order while a live iterator may still be advancing.
+        }
+        super.clear();
+      }
+      candidatesForArea(getArea) {
+        if (!enabled || auditBlocked) return this;
+        const candidateCount = (areas.get(getArea())?.size || 0) + uncertain.size;
+        const excluded = this.size - candidateCount;
+        // The synthetic screen regressed at 60/160 excluded; be deliberately
+        // conservative. This is not a measured whole-game crossover point.
+        if (excluded < 256 || excluded < candidateCount * 4) { stats.legacyPasses++; return this; }
+        stats.indexedPasses++;
+        stats.initialExcluded += excluded;
+        return iterateArea(getArea, modeEpoch);
+      }
+    }
+    hostileRoster = new HostileRoster();
+    hostileAreaControl = {
+      isEnabled: () => enabled, setEnabled, areaChanged,
+      snapshot: () => ({
+        enabled, auditBlocked, total: hostileRoster.size,
+        tracked: enabled ? records.size - uncertain.size : 0,
+        uncertain: enabled ? uncertain.size : 0,
+        areas: enabled ? areas.size : 0,
+        ...stats,
+      }),
+      // Boundary/on-demand diagnostic: catch transfer-authority and native Set
+      // bypasses without paying for a per-frame census.
+      audit: () => {
+        if (!enabled) return { ok: !auditBlocked, enabled: false, auditBlocked };
+        stats.audits++;
+        // One native census is enough: equal cardinality plus membership for
+        // every native actor proves there are no orphan records.
+        let invalid = Math.abs(records.size - hostileRoster.size);
+        for (const actor of hostileRoster) {
+          const record = records.get(actor);
+          if (!record || record.actor !== actor) { invalid++; continue; }
+          if (record.active) {
+            const desc = Object.getOwnPropertyDescriptor(actor, 'areaId');
+            if (!desc || !('value' in desc) || desc.value !== record.area || !desc.writable || !desc.configurable || !desc.enumerable ||
+                !areas.get(record.area)?.has(record) || !ownsHostileArea(actor)) invalid++;
+          } else if (!uncertain.has(record)) invalid++;
+        }
+        if (invalid) {
+          stats.auditFailures++;
+          auditBlocked = true;
+          invalidate(null, true); // A suspended indexed iterator must stop trusting its cached candidates immediately.
+          setEnabled(false);
+        }
+        return { ok: invalid === 0 && !auditBlocked, invalid, enabled, auditBlocked };
+      },
+    };
+    try { if (new URLSearchParams(window.location?.search || '').get('hostileAreaIndex') === '1') setEnabled(true); } catch (_) {}
+    return hostileRoster;
+  }
+  const hostileAreaIndex = Object.freeze({
+    available: () => !!hostileAreaControl,
+    isEnabled: () => hostileAreaControl?.isEnabled() === true,
+    setEnabled: on => hostileAreaControl?.setEnabled(on) ?? false,
+    snapshot: () => hostileAreaControl?.snapshot() ?? null,
+    audit: () => hostileAreaControl?.audit() ?? { ok: true, enabled: false },
+  });
+
   function getDebug() {
     return {
       max: MAX_PLAYERS,
@@ -194,6 +422,6 @@
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,
     setLocalAreaResolver, areaOf, isElsewhere, playersInArea, isAnyPlayerInArea, occupiedAreas, nearestPlayer, distanceToNearestPlayer,
-    ownerOf, ownerPlayerOf, getDebug,
+    ownerOf, ownerPlayerOf, getDebug, createHostileRoster, markHostileAreaIndexable, setActorArea, hostileAreaIndex,
   };
 })();

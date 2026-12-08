@@ -2955,7 +2955,7 @@
       // Mount ride state/logic (toggleMount, updateMountRide,
       // updateMountedMovement, etc.) lives in js/mount-system.js
       // (window.Mounts) — see window.Mounts.init(...) below for the wiring.
-      const hostileObjects = new Set();   // Ambient-spawned hostile creatures (Gar-wolf / Gar-wolf Alpha).
+      const hostileObjects = window.ActorRegistry.createHostileRoster(); // Native Set lifetime authority; optional derived current-area roster.
       const corpseObjects = new Set();    // Creatures mid-death-lerp ('dying') or settled and lootable ('corpse').
 
       // Live entity/object counts, not really "caches" in the evict-when-
@@ -5479,7 +5479,7 @@
         if (!def) return null;
         const speciesDisplayName = typeof def.label === 'string' && def.label.trim() && def.label.trim().toLowerCase() !== 'undefined'
           ? def.label.trim() : String(creatureKey); // Canonical fallback for damaged runtime creature definitions and missing Den-Mother labels.
-        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, ...restOpts } = opts;
+        const { scene: optScene, grid: optGrid, cols: optCols, rows: optRows, areaIndexOwned, ...restOpts } = opts; // Area index provenance is a factory option, not saved actor data.
         const targetScene = optScene || window.GridTileAccessors.getActiveScene();
         const targetGrid  = optGrid  || window.GridTileAccessors.getActiveGrid();
         const gridCols = optCols || window.GridTileAccessors.getActiveCols();
@@ -5549,6 +5549,7 @@
         window.AnimalAttackMastery?.configureWild(creature, rnd); // Spawn-local attack builds, never player weapon unlocks.
         if (creature.stableRole !== 'shoulderPet') window.ResourceSystem?.initEntity(creature); // Perched pets need no resource pools or runtime combat clocks.
         if (!opts.streamVisuals) createCreatureVisuals(creature); // Companions, cinematic actors, and ordinary callers keep immediate construction.
+        if (areaIndexOwned === true && opts.streamVisuals === true && !creature.isBandit && !creature.maskboundTroop) window.ActorRegistry.markHostileAreaIndexable(creature); // Only explicitly audited wildlife producers grant index ownership.
         return creature;
       }
 
@@ -7618,6 +7619,7 @@
       const PREDATOR_SIGHT_INTERVAL_S = 0.25; // Used to stagger predator prey-acquisition decisions instead of repeating them every frame.
       const ENEMY_COMBAT_TURN_RATE_RAD_S = THREE.MathUtils.degToRad(300); // Prevents chase facing from teleporting to the player every frame.
       const currentHostilesFrame = []; // Reused rather than allocated for every updateHostiles frame.
+      const hostileRosterArea = () => currentArea; // Stable live-area accessor for optional indexed traversal.
       const grazingPreyByPatchFrame = new Map(); // Reuses per-patch prey buckets while the player remains in one area.
       const EMPTY_GRAZING_PREY = Object.freeze([]); // Avoids allocating an empty fallback list for predators without a matching herbivore patch.
       let grazingPreyIndexArea = null; // Clears retained patch buckets when the active area changes.
@@ -7667,6 +7669,8 @@
         _lastInactiveCreatureTextureArea = currentArea;
         noteZoneVisited(currentArea); // Fires once per area change; the inactive zone cache trims shortly after the arrival settles.
         scheduleZoneCacheTrim();
+        // An actual local area transition is a safe integrity boundary, not a per-frame scan.
+        if (window.ActorRegistry.hostileAreaIndex.isEnabled()) window.ActorRegistry.hostileAreaIndex.audit();
         for (const c of hostileObjects) if (c.areaId !== currentArea) {
           releaseInactiveCreatureTextures(c);
           releaseCreatureVisuals(c); // An inactive zone keeps creature data, not full animal rigs.
@@ -7744,7 +7748,8 @@
         } else {
           for (const patchPrey of grazingPreyByPatchFrame.values()) patchPrey.length = 0;
         }
-        for (const c of hostileObjects) {
+        const roster = _areaScopeDepth === 0 ? hostileObjects.candidatesForArea(hostileRosterArea) : hostileObjects; // Remote co-op ticks retain legacy traversal.
+        for (const c of roster) {
           if (c?.maskboundTroop === 'headtaker' && c.areaId && c.areaId !== currentArea &&
               window.MaskboundHeadtaker?.isActive?.(c)) window.MaskboundHeadtaker.cancel(c, 'area-changed'); // Cancel cross-area grips during the existing roster pass.
           if (c.areaId !== currentArea) continue;

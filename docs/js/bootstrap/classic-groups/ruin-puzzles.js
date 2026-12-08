@@ -9,7 +9,7 @@
     "js/ruin-layer-challenges.js?v=20261205h23d8dfb",
     "js/ruin-placement-clearance.js?v=20261204fixtureClearanceAudit4",
     "js/ruin-hidden-secrets.js?v=20261204fixtureClearanceAudit3",
-    "js/ruin-room-system.js?v=20261128kanthicOrientation1",
+    "js/ruin-room-system.js?v=20261208areaTransfer3",
     "js/ruin-layer-playable.js?v=20261202h2b6daec",
     "js/ruin-v50-native-mechanisms.js?v=20261128ruinDoorAudit2",
     "js/ruin-v50-native-floors.js?v=20261206stoneBenchAudit2",

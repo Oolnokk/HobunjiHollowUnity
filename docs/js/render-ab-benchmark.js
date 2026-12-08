@@ -652,6 +652,13 @@
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
   const pilotExtras = [
+    { id: 'hostileAreaIndex', name: 'Indexed hostile area roster',
+      available: () => window.ActorRegistry?.hostileAreaIndex?.available?.() === true,
+      read: () => window.ActorRegistry.hostileAreaIndex.isEnabled(),
+      write: on => window.ActorRegistry.hostileAreaIndex.setEnabled(on),
+      validate: () => window.ActorRegistry.hostileAreaIndex.audit().ok, // Untimed integrity census at the measurement boundary.
+      notes: ['Requires many cached off-area ordinary wildlife; small/local-heavy rosters retain native traversal.',
+        () => window.ActorRegistry?.hostileAreaIndex?.snapshot?.().stableExcluded] },
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
       read: () => window.GeometryAutoLOD.isEnabled(),
@@ -664,6 +671,12 @@
       write: on => window.OffAreaNpcTick.setEnabled(on),
       notes: ['Changes simulation cadence and replaces the normally active logical scheduler for eligible walkers.',
         () => window.OffAreaNpcTick?.getDebug?.().skippedUpdates] },
+    { id: 'activityGatedWildlife', name: 'Activity-gated wildlife hunting',
+      available: () => typeof window.WildlifeFoodWeb?.setAmbientHuntGateEnabled === 'function',
+      read: () => window.WildlifeFoodWeb.ambientHuntGateEnabled,
+      write: on => window.WildlifeFoodWeb.setAmbientHuntGateEnabled(on),
+      notes: ['Runs last because it can change future ecology. Use paired fixed-world launches for confirmation; the final A/A drift can include ecology changes.',
+        () => { const s = window.WildlifeFoodWeb?.getDebug?.().ambientHuntGate; return s ? s.food + s.grazing + s.veteran : 0; }] },
   ];
   let stopOptInWindow = null;
   let optInsCancelled = false;
@@ -674,7 +687,7 @@
     return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
   };
   // Short high-FPS samples can miss a cadence-based experiment entirely.
-  const pilotMinimumMs = { slowClassificationFallback: 6500, offAreaNpcTick: 2000, geometryAutoLOD: 2000 };
+  const pilotMinimumMs = { slowClassificationFallback: 6500, offAreaNpcTick: 2000, geometryAutoLOD: 2000, activityGatedWildlife: 4000 };
   const pilotOutlineModes = new Set(['depthOutlineDistanceTaper', 'depthOutlineWobble']);
   const pilotExcluded = [
     ['renderContext=lean', 'Startup-only; compare separate matching launches.'],
@@ -702,6 +715,7 @@
     const governorBefore = governor?.isEnabled?.();
     const rows = [], skipped = [];
     const basis = (settings.list?.() || []).map(t => [t.id, t.value]);
+    for (const t of pilotExtras) if (t.available() && !basis.some(([id]) => id === t.id)) basis.push([t.id, t.read()]); // Include transient simulation modes in the starting conditions.
     const backend = window.HobunjiRenderer?.backendOf?.(renderer) || 'unknown';
     const originalRender = pipeline.renderFrame;
     const controls = [...settings.benchmarkOptIns(), ...pilotExtras];
@@ -812,6 +826,7 @@
               const before = on ? activity?.() : null;
               const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
               requireSameScene();
+              if (on && t.validate && !t.validate()) throw new Error(t.name + ' failed its ownership audit; optimization disabled.');
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
                 const after = activity();
