@@ -40,7 +40,13 @@
       const meta = JSON.parse(localStorage.getItem(META_KEY) || 'null');
       if (!meta?.characters?.some(character => pending.has(character.id) || pendingMutations.has(character.id))) return;
       commitWithPending(meta, value => value); // One atomic write for all queued characters; failures retain every receipt.
-    } catch { /* Existing retry/pagehide path retains pending changes. */ }
+    } catch {
+      // Exceptional fallback preserves the original independent-character
+      // behavior if one malformed queued mutation prevents an atomic batch.
+      // Successful saves still use exactly one full metadata write.
+      if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
+      for (const characterId of new Set([...pending.keys(), ...pendingMutations.keys()])) write(characterId);
+    }
   }
 
   function capturePending(meta) {

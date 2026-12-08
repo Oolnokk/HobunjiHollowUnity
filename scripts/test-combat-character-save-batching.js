@@ -75,3 +75,19 @@ listeners.get('visibilitychange')();
 listeners.get('pagehide')();
 assert.equal(writes, 3, 'the old tab cannot write queued rewards over the restored save');
 assert.equal(JSON.parse(saved).characters[0].skillExperience.combat, 3);
+
+// A broken character mutation must not starve another character's valid rewards.
+delete window.HobunjiSessionPersistenceStartupGuard;
+saved = JSON.stringify({characters:[{id:'a'},{id:'b'}],worlds:[{id:'farm'}]});
+window.__hobunjiPlayerProfile={characterId:'a'};
+saves.stageMutation('bad',()=>{throw Error('malformed mutation');});
+window.__hobunjiPlayerProfile={characterId:'b'};
+saves.schedule({skillExperience:{combat:99}});
+const beforeExceptional=writes;
+saves.flush();
+assert.equal(writes,beforeExceptional+1,'exceptional fallback persists the healthy character');
+assert.equal(JSON.parse(saved).characters[1].skillExperience.combat,99);
+window.__hobunjiPlayerProfile={characterId:'a'};
+saves.stageMutation('bad',c=>{c.repaired=true;});
+saves.flush();
+assert.equal(JSON.parse(saved).characters[0].repaired,true,'failed mutation was retained for retry');
