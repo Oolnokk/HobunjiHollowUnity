@@ -847,7 +847,7 @@
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
     }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
-    const timing = profiler?.isEnabled?.() ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
+    const timing = (profiler?.isTimingEnabled?.() ?? profiler?.isEnabled?.()) ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
       if (action.onStrike) {
