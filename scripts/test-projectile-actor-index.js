@@ -51,3 +51,35 @@ assert.equal(context.index,null,'an invalidated snapshot cannot revive');
 const custom=actor('custom',0,1,0);custom.__targetableHitbox=()=>custom.hitbox;
 assert.equal(api.buildProjectileActorIndex([custom],'arena'),null);
 console.log('Projectile actor index: 4003 deterministic parity cases, stable ties, large/invalid fallback and roster invalidation passed; rejected '+counts.actorIndexRejects+' candidates.');
+
+ // Run the real outer update loop with callback boundaries, not just frozen boxes.
+function lifecycle(boundary) {
+  const seen=[];const active=[];
+  const make=(id,extra={})=>({id,areaId:'arena',team:'bandit',itemKey:'bow',x:0,y:0,worldY:2,vx:1,vy:0,vyWorld:0,projectileGravityWorldS2:0,distancePx:0,flightDistancePx:0,maxDistancePx:1000,mesh:{position:{set(){}}},...extra});
+  active.push(make('first'),make('second'),make('boundary',boundary),make('after'),make('last'));
+  const scope={
+    window:{ProjectilePerformance:{enabled:()=>true,count(){}}},
+    deps:{TILE:64,getCurrentArea:()=> 'arena',hostileObjects:new Set(roster)},
+    projectiles:active,AIM_EPSILON:1e-6,
+    THREE:{MathUtils:{clamp:(x,a,b)=>Math.max(a,Math.min(b,x)),lerp:(a,b,t)=>a+(b-a)*t}},
+    disposeProjectile:p=>{p.dead=true;},updateProjectileVisual(){},updateProjectileTrails(){},
+    terrainImpactForStep:p=>p.terrain||null,projectileHit:(p,_limit,ctx)=>{seen.push({id:p.id,context:ctx,armed:ctx?.armed});return p.hit||null;},
+    settleProjectileAttack(){},embedProjectile:()=>false,playProjectileImpactSfx(){},
+    startProjectileFade(){},setProjectileVisualOpacity(){},
+  };
+  const run=new Function(...Object.keys(scope),'let lastTerrainImpact=null;\n'+extract('createProjectileActorIndexContext')+extract('updateProjectiles')+'\nreturn updateProjectiles;')(...Object.values(scope));
+  run(.016);
+  const first=seen.find(s=>s.id==='first'),second=seen.find(s=>s.id==='second'),after=seen.find(s=>s.id==='after');
+  assert(first.context);assert.equal(first.armed,false);assert.equal(second.context,first.context);assert.equal(second.armed,true);
+  assert.equal(after.context,null,'a side-effect boundary invalidates the remaining update');
+  seen.length=0;run(.016);
+  const next=seen.find(s=>s.id==='first');assert(next.context);assert.notEqual(next.context,first.context,'never retain a cross-update actor index');
+}
+lifecycle({hit:{kind:'actor'}});
+lifecycle({hit:{kind:'cover',t:.2}});
+lifecycle({terrain:{kind:'ground',t:.3}});
+lifecycle({dungeonFire:true});
+lifecycle({maxDistancePx:0});
+lifecycle({areaId:'other'});
+lifecycle({embedded:true,embeddedAgeS:.5,projectileFadeS:.1,projectilePersistS:1,fading:true,fadeElapsedS:.1,fadeDurationS:.1});
+console.log('Projectile actor index lifecycle: actual update loop invalidates on actor/cover/terrain hits, fire, range, area, embedded retirement, and every new update.');
