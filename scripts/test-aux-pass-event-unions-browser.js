@@ -69,5 +69,42 @@ const {chromium}=require('playwright');
     assert.deepEqual(errors,[]);assert.ok(result.nonempty);assert.ok(result.exceptionRestored);assert.equal(result.glError,0);
     for(const p of [...result.parity,result.temporary,result.restored,result.topology])assert.deepEqual(p,{bytes:0,calls:0});
     console.log('PASS real WebGL auxiliary fixture: exact RGBA bytes, draw calls, and state '+JSON.stringify(result));
+    // The gameplay bundles use newer Three.js, including the WebGPU build.
+    // Run the full existing observer installer against both actual shipped
+    // Object3D/Layers implementations. This does not claim native GPU parity.
+    for(const bundle of ['three.global.min.js','three.webgpu.global.min.js']){
+      const graphPage=await browser.newPage();
+      const graphErrors=[];graphPage.on('pageerror',e=>graphErrors.push(String(e)));
+      try{
+        await graphPage.setContent('<html><body></body></html>');
+        await graphPage.addScriptTag({path:path.resolve('docs/vendor/three',bundle)});
+        for(const file of ['render-layers.js','render-hooks.js','outline-render-performance.js','aux-pass-root-prune.js'])
+          await graphPage.addScriptTag({path:path.resolve('docs/js',file)});
+        const graph=await graphPage.evaluate(()=>{
+          const T=window.THREE,P=window.AuxPassRootPrune,scene=new T.Scene(),mask=1<<4;
+          const create=()=>{
+            const g=new T.Group(),mid=new T.Group(),leaf=new T.Object3D();
+            Object.assign(g.userData,{denseForestWall:true,backgroundScenery:true});
+            mid.add(leaf);g.add(mid);scene.add(g);
+            if(!P.enrollStaticRoot(g))throw Error('actual game bundle cannot enroll');
+            return {g,mid,leaf};
+          };
+          if(!window.OutlineRenderPerformance?.staticWallTopologyNotifications)throw Error('production topology observer missing');
+          const a=create(),b=create();
+          P.setEventDrivenEnabled(true);
+          function visible(g,expect){const done=P.beginPass(scene,mask);try{if(g.visible!==expect)throw Error('wrong visibility');}finally{done();}}
+          visible(a.g,false);
+          a.leaf.layers.enable(4);visible(a.g,true);
+          a.leaf.layers.mask=1;visible(a.g,false);
+          b.mid.attach(a.leaf);visible(a.g,true);visible(b.g,true);
+          const c=create();visible(c.g,false);
+          P.setEventDrivenEnabled(false);
+          if(Object.getOwnPropertyDescriptor(c.leaf.layers,'mask').value!==1)throw Error('descriptor not restored');
+          return {revision:T.REVISION,watched:P.snapshot().eventWatchNodes,retired:P.snapshot().retired,backendClass:typeof T.WebGPURenderer};
+        });
+        assert.deepEqual(graphErrors,[]);assert.ok(graph.watched>0);assert.ok(graph.retired>=2);
+        console.log('PASS shipped graph observer '+bundle+' '+JSON.stringify(graph));
+      }finally{await graphPage.close();}
+    }
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
