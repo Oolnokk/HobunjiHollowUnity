@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/autosave-scheduler.js', 'utf8');
 const workerSource = fs.readFileSync('docs/js/autosave-hash-worker.js', 'utf8');
 
-function harness({ hidden = false, workerFails = false, idleAvailable = true } = {}) {
+function harness({ hidden = false, workerFails = false, idleAvailable = true, workerStalls = false, workerBadDigest = false } = {}) {
   let now = 0, next = 0; // Deterministic event clock and callback IDs.
   const timers = new Map(), frames = new Map(), idles = new Map();
   const document = { hidden, currentScript: { src: 'https://example.test/js/autosave-scheduler.js' } };
@@ -17,6 +17,8 @@ function harness({ hidden = false, workerFails = false, idleAvailable = true } =
     Worker: class {
       postMessage(data) {
         if (workerFails) return this.onerror();
+        if (workerStalls) return; // Simulates a blocked worker without completing the request.
+        if (workerBadDigest) return this.onmessage({ data: { id: data.id, digest: data.raw.length + ':bad' } });
         const self = { postMessage: result => this.onmessage({ data: result }) };
         vm.runInNewContext(workerSource, { self });
         self.onmessage({ data });
@@ -69,6 +71,21 @@ async function main() {
   assert.equal(await fallback, 1, 'non-idle browsers use conservative frame-aware scheduling');
   assert.equal(h.pending(), 0);
 
+  h = harness();
+  const cancelled = new AbortController(); // Urgent writer cancels the pending idle wait.
+  const pending = h.api.wait(2000, cancelled.signal);
+  cancelled.abort();
+  assert.equal(await pending, 1);
+  assert.equal(h.api.getStatus().cancelledWaits, 1);
+  assert.equal(h.pending(), 0);
+
+  h = harness();
+  const staleFrame = h.api.wait(250);
+  h.frame(16); h.frame(32); h.advance(100); h.idle(10);
+  assert.equal(h.api.getStatus().deferred, 1, 'old frame samples are not evidence of headroom');
+  h.advance(250);
+  assert.equal(await staleFrame, 1);
+
   const raw = 'ASCII𐀀é\u0000'.repeat(150000); // UTF-16 and large payload parity.
   const core = fs.readFileSync('docs/js/local-save-folder-core.js', 'utf8');
   const start = core.indexOf('  function contentFingerprint(raw)');
@@ -80,6 +97,24 @@ async function main() {
   assert.equal(await h.api.hash(raw), null, 'worker failure requests legacy fallback');
   assert.equal(await h.api.hash(raw), null, 'broken worker stays disabled');
   assert.equal(h.api.getStatus().workerFallbacks, 1);
+  assert.equal(h.pending(), 0);
+  h = harness({ workerBadDigest: true });
+  assert.equal(await h.api.hash(raw), null, 'malformed worker digest cannot authorize a no-op');
+  assert.equal(h.pending(), 0);
+  h = harness({ workerStalls: true });
+  const active = h.api.hash(raw, { timeout: 100 });
+  assert.equal(await h.api.hash(raw), null, 'overlap must not steal the active worker handlers');
+  assert.equal(h.api.getStatus().workerBusySkips, 1);
+  h.advance(100);
+  assert.equal(await active, null, 'worker timeout completes the original request');
+  assert.equal(h.pending(), 0);
+  h = harness({ workerStalls: true });
+  const abortHash = new AbortController();
+  const activeHash = h.api.hash(raw, { signal: abortHash.signal });
+  abortHash.abort();
+  assert.equal(await activeHash, null);
+  assert.equal(h.api.getStatus().cancelledHashes, 1);
+  assert.equal(h.api.getStatus().workerFallbacks, 0, 'intentional cancellation is not a permanent worker failure');
   assert.equal(h.pending(), 0);
   console.log('autosave scheduler: ok');
 }
