@@ -1357,7 +1357,7 @@
       getPlayerTile:deps.getPlayerTile, canStandAt:deps.canStandAt, toast:deps.toast, save:deps.save,
       isFestivalDay:()=>festival()?.id==='hachutukara', suspended:deps.isFestivalSuspended,
       open:()=>festival()?.id==='hachutukara'&&hachutukaraOpen(),
-      blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(), weekday:()=>window.CalendarSystem.currentWeekdayName(),
+      blocked:deps.isBlocked, day, hour:()=>window.CalendarSystem.getHour(), weekday:()=>window.CalendarSystem.currentWeekdayName(), representedHour:()=>window.CalendarSystem.getRepresentedHour(),
     });
     window.FestivalBlossomCeremony?.init?.({getLayout:layout,getWalkers:deps.getWalkers,getArea:deps.getArea}); // Reuses the authored movable festival stage and real NPC walkers.
     window.FestivalPotluckContest?.registerRewardVisit?.(deps,()=>{

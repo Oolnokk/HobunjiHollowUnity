@@ -145,31 +145,57 @@
     applyAccepted(target,{attacker:actor,animalMasteryId:id,animalMasteryEffects:e},power);
   }
   function appendUI(panel,entry,abilities,progression,def){
-    const box=document.createElement('div');box.style.cssText='display:grid;gap:6px;padding:6px;border:1px solid #777;border-radius:5px';
+    const box=document.createElement('div'); // Shared Stable and Loadout editor; no frame callbacks.
+    box.className='companion-attack-masteries';
+    box.style.cssText='display:grid;gap:6px;padding:6px;border:1px solid #777;border-radius:5px';
     const title=document.createElement('strong');title.textContent='Attack masteries · '+rankFor(entry)+'/5 ranks (one per six levels)';box.append(title);
     for(const ability of abilities){
+      if(ability.id==='basic')continue; // Ordinary fallback attacks do not have mastery ranks.
       const type=typeFor(entry.kind,ability.id,def),head=document.createElement('b');head.textContent=ability.label+' · '+type;box.append(head);
-      const saved = savedBuild(entry, ability.id); // Display the same validated build the attack uses.
-      let previousRankValid = true; // Prevent editing ranks after a missing or newly incompatible choice.
-      for(let rank=1;rank<=5;rank++){
-        const select=document.createElement('select');select.style.cssText='min-width:0;width:100%';
-        const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Rank '+rank+' — '+(rank>rankFor(entry)?'Level '+rank*6+' required':'Choose mastery');select.append(placeholder);
-        const choices=available(type,ability.id,rank);
-        for(const option of choices){const el=document.createElement('option');el.value=option.effectId;el.textContent=option.label;select.append(el);}
-        select.value=saved?.[rank]||'';
-        select.disabled=rank>rankFor(entry)||!previousRankValid;
-        previousRankValid=previousRankValid&&choices.some(option=>option.effectId===select.value);
-        select.addEventListener('change',()=>{
-          if(select.disabled||!choices.some(o=>o.effectId===select.value))return;
-          const builds=entry.companionMasteries||{},old=saved||{};
-          entry.companionMasteries={...builds,[ability.id]:{...old,[rank]:select.value}};progression.saveStable?.();
-          // Re-render the local panel to expose the next rank without closing the expanded Stable card.
-          const parent=box.parentNode;box.remove();if(parent)appendUI(parent,entry,abilities,progression,def);
-        });
-        box.append(select);
+      const controls=[]; // Refresh only this attack's existing controls so controller arrows retain focus.
+      function refresh(){
+        const saved=savedBuild(entry,ability.id),cap=rankFor(entry);
+        let previousRankValid=true;
+        for(const {rank,select,choices,description,placeholder} of controls){
+          const selected=choices.find(o=>o.effectId===saved?.[rank]);
+          select.disabled=entry.lifeStage==='baby'||rank>cap||!previousRankValid||!choices.length;
+          placeholder.textContent='Rank '+rank+' — '+(rank>cap?'Level '+rank*6+' required':!previousRankValid?'Choose previous rank first':'Choose mastery');
+          select.value=selected?.effectId||'';
+          const detail=selected?.desc||'';
+          if(description.textContent!==detail)description.textContent=detail;
+          previousRankValid=previousRankValid&&!!selected;
+        }
       }
+      for(let rank=1;rank<=5;rank++){
+        const select=document.createElement('select'); // Stable ID also permits the generic controller stepper to restore focus after external rerenders.
+        select.className='settings-select';
+        select.id=(panel.id||'stableMastery')+'_companionMastery_'+encodeURIComponent(String(entry.id??entry.kind))+'_'+ability.id+'_'+rank;
+        select.style.cssText='min-width:0;width:100%;min-height:44px';
+        select.setAttribute('aria-label',ability.label+' mastery rank '+rank);
+        const placeholder=document.createElement('option');placeholder.value='';placeholder.disabled=true;select.append(placeholder);
+        const choices=available(type,ability.id,rank);
+        for(const option of choices){
+          const el=document.createElement('option');el.value=option.effectId;el.textContent='Rank '+rank+' · '+option.label;select.append(el);
+        }
+        const description=document.createElement('div'); // Selected effect description remains visible on touch/controller without opening a dropdown.
+        description.style.cssText='font-size:11px;opacity:.85;overflow-wrap:anywhere';
+        controls.push({rank,select,choices,description,placeholder});
+        select.addEventListener('change',()=>{
+          const saved=savedBuild(entry,ability.id)||{};
+          const choice=available(type,ability.id,rank).find(o=>o.effectId===select.value);
+          const previousValid=Array.from({length:rank-1},(_,i)=>i+1).every(n=>available(type,ability.id,n).some(o=>o.effectId===saved[n]));
+          if(!select.disabled&&entry.lifeStage!=='baby'&&rank<=rankFor(entry)&&previousValid&&choice&&saved[rank]!==choice.effectId){
+            entry.companionMasteries={...entry.companionMasteries,[ability.id]:{...saved,[rank]:choice.effectId}};
+            progression.saveStable?.();
+          }
+          refresh(); // Invalid/no-op changes restore the saved value without writing or replacing a focused control.
+        });
+        box.append(select,description);
+      }
+      refresh();
     }
     panel.append(box);
+    return box;
   }
   window.AnimalAttackMastery={typeFor,row,validLesson,registerItems,discoverLessonEffects,rankFor,configureWild,rollLoot,effects,stat,modifyHit,applyAccepted,applyDirect,appendUI};
 })();

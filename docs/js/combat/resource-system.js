@@ -646,7 +646,9 @@
     shamblingFooting: .8, // Immutable; it cannot naturally recover.
   });
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
-  const recoveryRemainders = new WeakMap();
+  const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
+  const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
+  const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function recoverAfflictionNaturally(entity, id, amount) {
     if (!(amount > 0) || !entity || !(getAffliction(entity, id) > 0)) return 0;
     let balances = recoveryRemainders.get(entity);
@@ -719,6 +721,8 @@
   function initEntity(entity) {
     if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
+    recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
+    dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
@@ -755,7 +759,7 @@
     return entity?.maxStamina || 0; // Existing non-Health afflictions default to Stamina.
   }
 
-  function setAffliction(entity, id, amount) {
+  function setAffliction(entity, id, amount, precise = false) {
     if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id];
     if (!def) return;
@@ -766,7 +770,13 @@
       return;
     }
     const previousAmount = entity.afflictions[id] || 0; // Only a genuine increase can discover a status.
-    entity.afflictions[id] = round1(clamp(amount, 0, maxAfflictionAmount(entity, def)));
+    const cap = maxAfflictionAmount(entity, def); // Shared authored cap for rounded and exact shield transactions.
+    if (ENHANCED_RESOURCE_DEFS[id]?.resource === 'health') {
+      // Preserve an existing fractional shield balance across ordinary grants/cleanses; only exact payment opts into finer decrements.
+      const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
+      entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
+    } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
+    if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina" && entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // Direct clears, cleansing and expenditure all reset the same runtime state.
   }
@@ -833,13 +843,13 @@
     return added;
   }
 
-  function removeAffliction(entity, id, amount) {
+  function removeAffliction(entity, id, amount, precise = false) {
     if (!(amount > 0)) return 0;
     if (id === 'rentHealth' && !window.HobunjiSacredGround?.contains?.(entity)) return 0; // Generic cleanses and passive recovery cannot remove a sacred-only wound.
     const before = getAffliction(entity, id);
-    setAffliction(entity, id, before - amount);
+    setAffliction(entity, id, before - amount, precise);
     const remaining = getAffliction(entity, id);
-    return round1(before - remaining);
+    return precise ? preciseHealthShield(before - remaining) : round1(before - remaining);
   }
 
   function bleedOut(entity, amount, options = {}) {
@@ -990,19 +1000,30 @@
     return round1(entity.health - before);
   }
 
-  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction') {
+  function applyHealthAfflictionDamage(entity, amount, cause = 'affliction', periodic = false) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // No bleed/poison can hurt a newborn hidden under its physical carry proxy.
     if (!(amount > 0) || !(entity?.health > 0)) return 0;
     const enhanced = resolveEnhancedResourceTransaction(entity, "health", amount * statModifier(entity, 'incomingHealthDamage'), { kind: "damage", source: "afflictionTick" }); // Glass Fang / False Courage change actual DoT Health loss without creating extra affliction buildup. // Enhanced Health absorbs DoT through the same transaction path as direct damage.
-    const remaining = enhanced.ordinaryRemaining;
+    let remaining = enhanced.ordinaryRemaining; // Actual unshielded, equipment-adjusted loss before display rounding.
     if (!(remaining > 0)) return 0;
+    if (periodic) {
+      const total = remaining + (dotDamageRemainders.get(entity) || 0); // Preserve fractional damage already incurred, even across different active DoTs.
+      remaining = Math.max(0, round1(total + 1e-9));
+      const remainder = total - remaining; // Signed residual corrects both rounding up and rounding down on the next tick.
+      if (Math.abs(remainder) > 1e-8) dotDamageRemainders.set(entity, remainder);
+      else dotDamageRemainders.delete(entity);
+      if (!(remaining > 0)) return 0;
+    }
     const before = Number(entity.health) || 0; // Used to report actual Health lost when an already-applied DoT buildup ticks.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used only as the current upper cap; DoT damage itself remains fully lethal down to zero.
     entity.health = round1(clamp(before - remaining, 0, effectiveMax));
     // Only the transaction that actually exhausted ordinary Health owns the death visual.
     // A second DoT later in the same tick must not overwrite the first lethal cause.
-    if (before > 0 && entity.health <= 0) entity._lethalDamageCause = cause;
+    if (before > 0 && entity.health <= 0) {
+      entity._lethalDamageCause = cause;
+      dotDamageRemainders.delete(entity);
+    }
     return round1(before - entity.health);
   }
 
@@ -1151,9 +1172,10 @@
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);
-      const rawConsumed = round1(effectivePaid / rate);
+      const exactHealthPayment = resourceKey === 'health' && (transaction.source === 'afflictionTick' || Math.abs(entry.amount - round1(entry.amount)) > 1e-8); // DoTs and direct hits against a partially spent Health shield must not bypass or overpay tiny shield debits.
+      const rawConsumed = exactHealthPayment ? preciseHealthShield(effectivePaid / rate) : round1(effectivePaid / rate);
       if (!(rawConsumed > 0)) continue;
-      const removed = removeAffliction(entity, entry.id, rawConsumed);
+      const removed = removeAffliction(entity, entry.id, rawConsumed, exactHealthPayment);
       const actualEffectivePaid = Math.min(remaining, removed * rate);
       if (!(actualEffectivePaid > 0)) continue;
       const tempo = entry.benefitsTransaction && entry.def.tempoMultiplier ? tempoSnapshot : 1;
@@ -1184,7 +1206,7 @@
       resourceKey,
       requested: round1(requested),
       enhancedPaid,
-      ordinaryRemaining: round1(remaining),
+      ordinaryRemaining: resourceKey === 'health' && transaction.source === 'afflictionTick' ? remaining : round1(remaining),
       consumed,
       tempoMultiplier,
     };
@@ -1576,35 +1598,35 @@
   function resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const bleed = getAffliction(entity, "bleedingHealth");
     if (bleed <= 0) return;
-    const amount = Math.min(bleed, cfg.bleedTickPerSec * dt);
-    removeAffliction(entity, "bleedingHealth", amount);
+    const amount = recoverAfflictionNaturally(entity, "bleedingHealth", cfg.bleedTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
     if (rest.rested && !healthRecoveryBlocked) applyHealthRecovery(entity, amount);
-    else applyHealthAfflictionDamage(entity, amount, 'bleedingHealth');
+    else applyHealthAfflictionDamage(entity, amount, 'bleedingHealth', true);
   }
 
   function resolveBurningTick(entity, dt, cfg) {
     const burning = getAffliction(entity, "burningHealth");
     if (burning <= 0) return;
-    const amount = Math.min(burning, cfg.burnTickPerSec * dt);
-    removeAffliction(entity, "burningHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'burningHealth');
+    const amount = recoverAfflictionNaturally(entity, "burningHealth", cfg.burnTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
+    applyHealthAfflictionDamage(entity, amount, 'burningHealth', true);
   }
 
   function resolveKindlingTick(entity, dt) {
     const kindling = getAffliction(entity, "kindlingHealth");
     if (kindling <= 0) return;
     const rate = Math.max(0, Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_TICK_PER_SEC) || 0.75); // Living Flame owns the balance constant; ResourceSystem owns the actual Health-loss transaction.
-    const amount = Math.min(kindling, rate * Math.max(0, Number(dt) || 0));
-    removeAffliction(entity, "kindlingHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'kindlingHealth');
+    const amount = recoverAfflictionNaturally(entity, "kindlingHealth", rate * Math.max(0, Number(dt) || 0)); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
+    applyHealthAfflictionDamage(entity, amount, 'kindlingHealth', true);
   }
 
   function resolvePoisonTick(entity, dt, cfg) {
     const poison = getAffliction(entity, "poisonedHealth");
     if (poison <= 0) return;
-    const amount = Math.min(poison, cfg.poisonTickPerSec * dt);
-    removeAffliction(entity, "poisonedHealth", amount);
-    applyHealthAfflictionDamage(entity, amount, 'poisonedHealth');
+    const amount = recoverAfflictionNaturally(entity, "poisonedHealth", cfg.poisonTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    if (!(amount > 0)) return;
+    applyHealthAfflictionDamage(entity, amount, 'poisonedHealth', true);
   }
 
   function resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {

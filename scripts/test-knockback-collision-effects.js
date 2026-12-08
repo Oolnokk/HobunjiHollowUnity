@@ -100,7 +100,7 @@ assert(indexSource.indexOf('js/combat/burning-affliction-vfx.js') > indexSource.
 
 assert.match(resourceSource, /burningHealth:\s*\{[\s\S]{0,300}resource:\s*"health"[\s\S]{0,300}tags:\s*\["fire", "physical"\]/,
   'Burning Health is a first-class Health affliction tagged as fire damage');
-assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}removeAffliction\(entity, "burningHealth", amount\)[\s\S]{0,220}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"]\)/,
+assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}recoverAfflictionNaturally\(entity, "burningHealth", cfg\.burnTickPerSec \* dt\)[\s\S]{0,260}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"], true\)/,
   'Burning consumes its buildup through the lethal Health-affliction path while tagging its fatal cause');
 assert.match(playerVitalsSource, /isPlayerInWater\?\.\(\)[\s\S]{0,120}extinguishInWater/,
   'player vitals clears Burning immediately when the player enters water');

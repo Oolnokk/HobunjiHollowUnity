@@ -617,12 +617,33 @@
     const meshById = group.userData.meshById;
     const parent = (emitter.attachedPartId && meshById && meshById.get(emitter.attachedPartId)) || group;
     const cap = maxParticles || 40;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
-    const mat = new THREE.PointsMaterial({ size: Math.max(0.01, emitter.size || 0.05), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true });
-    const points = new THREE.Points(geo, mat);
+    const useInstanced = !!(window.HobunjiRenderer?.nodeMaterials && THREE.PointsNodeMaterial && THREE.TSL?.instancedBufferAttribute);
+    const Attribute = useInstanced ? THREE.InstancedBufferAttribute : THREE.BufferAttribute; // Both backends consume the same particle positions and colors.
+    const posAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const colorAttr = new Attribute(new Float32Array(cap * 3), 3);
+    const settings = { size: Math.max(0.01, emitter.size || 0.05), transparent: true, opacity: 0.85, depthWrite: false, sizeAttenuation: true };
+    let mat, points, geo; // One drawable per emitter on either backend.
+    if (useInstanced) {
+      // Native WebGPU point primitives are one pixel. Three's instanced sprite
+      // path preserves PointsMaterial's perspective-size formula and one draw.
+      const { instancedBufferAttribute } = THREE.TSL;
+      mat = new THREE.PointsNodeMaterial({ ...settings, alphaToCoverage: false,
+        positionNode: instancedBufferAttribute(posAttr), colorNode: instancedBufferAttribute(colorAttr) });
+      points = new THREE.Sprite(mat);
+      geo = points.geometry.clone(); // Own the instance attributes; never dispose Three's shared sprite quad.
+      geo.setAttribute('emitterPosition', posAttr);
+      geo.setAttribute('emitterColor', colorAttr);
+      points.geometry = geo;
+      points.count = 0;
+    } else {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('color', colorAttr);
+      mat = new THREE.PointsMaterial({ ...settings, vertexColors: true });
+      points = new THREE.Points(geo, mat);
+    }
     points.name = `authored_furniture_emitter_${emitter.name || emitter.id || 'unnamed'}`;
+    points.userData.hobunjiEmitterBackend = useInstanced ? 'instanced-sprite' : 'points'; // Mobile probe can distinguish the backend.
     points.userData.authoredEmitterId = emitter.id || null; // Used by Pixel Probe/runtime diagnostics to distinguish VFX from furniture geometry.
     points.position.set((emitter.position && emitter.position.x) || 0, (emitter.position && emitter.position.y) || 0, (emitter.position && emitter.position.z) || 0);
     points.frustumCulled = false;
@@ -673,8 +694,9 @@
         p.vy -= (live.gravity || 0) * dt;
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       }
-      const posAttr = geo.attributes.position, colorAttr = geo.attributes.color;
-      for (let i = 0; i < cap; i++) {
+      const drawCount = particles.length; // The node renderer draws only live instances; classic Points retains its original buffer contract.
+      if (useInstanced) points.count = drawCount;
+      for (let i = 0; i < (useInstanced ? drawCount : cap); i++) {
         if (i < particles.length) {
           const p = particles[i];
           posAttr.setXYZ(i, p.x, p.y, p.z);

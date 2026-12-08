@@ -75,10 +75,11 @@
       // These have dedicated recovery paths; applying the fallback would
       // double-pay their natural recovery.
       if (id === 'drunkenFooting' || id === 'drunkenHealth'
-        || id === 'congealedHealth' || id === 'scentMarkedHealth' || id === 'rentHealth') continue; // Rent Health is sacred-only, not part of the slow passive fallback.
+        || id === 'congealedHealth' || id === 'scentMarkedHealth' || id === 'rentHealth'
+        || id === 'bleedingHealth' || id === 'burningHealth' || id === 'poisonedHealth' || id === 'kindlingHealth') continue; // Dedicated DoTs convert buildup into damage; Rent Health is sacred-only.
       const scale = RS.getAfflictionNaturalRecoveryScale?.(id) ?? 1;
       if (scale < 1) RS.recoverAfflictionNaturally(entity, id, amount * scale);
-      else RS.removeAffliction(entity, id, amount); // DoTs unchanged.
+      else RS.removeAffliction(entity, id, amount); // Keep other persistent-affliction fallback behavior unchanged.
     }
     RS.enforceCaps?.(entity);
   }

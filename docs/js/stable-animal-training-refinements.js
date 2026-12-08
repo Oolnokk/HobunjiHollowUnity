@@ -318,6 +318,15 @@
     return entryForActor(actor) ? actor._companionTacticEffect || EFFECTS.balanced : EFFECTS.balanced;
   }
 
+  function appendAttackMasteries(panel, entry) {
+    if (!entry || progression.roleForEntry?.(entry) !== 'companion') return false;
+    const mastery = window.AnimalAttackMastery; // Shared editor and combat authority for the Stable and Loadout menus.
+    if (!mastery?.appendUI) return false;
+    const def = currentDeps()?.CREATURE_DB?.[entry.kind] || window.CREATURE_DB?.[entry.kind] || {}; // Same species data as tactical attack selection.
+    mastery.appendUI(panel, entry, abilityDefs(entry), progression, def);
+    return true;
+  }
+
   function appendTacticalLoadout(panel, entry) {
     if (progression.roleForEntry?.(entry) !== 'companion') return;
     const section = document.createElement('div'); // Native Stable tree owns the loadout alongside its existing perk controls.
@@ -417,7 +426,7 @@
     const genericDefs = (progression.trees?.[role] || []).filter(def => !String(def.id).startsWith('species_'));
     if (role === 'companion') {
       appendTacticalLoadout(panel, entry);
-      window.AnimalAttackMastery?.appendUI(panel,entry,abilityDefs(entry),progression,currentDeps()?.CREATURE_DB?.[entry.kind] || window.CREATURE_DB?.[entry.kind] || {});
+      appendAttackMasteries(panel, entry);
     }
     appendPerkSection(panel, role === 'mount' ? 'Mount Training' : role === 'shoulderPet' ? 'Shoulder Pet Training' : 'General Companion Training', entry, genericDefs);
     if (role === 'companion') appendPerkSection(panel, `${speciesLabel(entry)} Combat`, entry, speciesCombatPerksForEntry(entry));
@@ -594,6 +603,7 @@
     combatTempo,
     hitModifiers,
     appendTacticalLoadout,
+    appendAttackMasteries,
     speciesCombatPerks: SPECIES_COMBAT_PERKS,
     speciesCombatPerksForEntry,
     companionCombatModifiers,

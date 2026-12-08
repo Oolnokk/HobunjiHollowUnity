@@ -314,8 +314,9 @@
   function usesOverlayOnlyLighting(mapId, sceneRecord = null) {
     const id = String(mapId || '').trim();
     if (IS_INTERIOR_EDITOR || !isOrdinaryBuildingArea(id)) return false; // The editor keeps its lighting preview controls.
-    if (sceneRecord?.wallStyle === 'cavern' || sceneRecord?.wallStyle === 'mine') return false; // Dens/mines keep their own dim cave lighting (_isBuildingArea is every map_i_* id).
-    return !/^map_i_(?:den_|town_mine_)/i.test(id); // Every ordinary authored building uses the shared fake-light compositor at runtime.
+    if (/^map_i_(?:den_|town_mine_)/i.test(id)) return false;
+    if (sceneRecord?.interiorLightingMode === 'overlay') return true; // Match the flat-lighting owner even when the environment hook runs first.
+    return sceneRecord?.wallStyle !== 'cavern' && sceneRecord?.wallStyle !== 'mine'; // Dens/mines keep their existing underground lighting by default.
   }
 
   function loadEnvironmentForMap(mapId) {

@@ -2516,6 +2516,8 @@
       flex: 1 1 100%; width: 100%; /* Instrument patterns need a single readable column, not a weapon viewport. */
     }
     #mpLoadout.instrument-subtab #combatLoadoutPreview { display: none !important; }
+    #mpLoadout.companion-subtab #combatLoadoutPane { flex: 1 1 100%; width: 100%; }
+    #mpLoadout.companion-subtab #combatLoadoutPreview { display: none !important; }
     #mpLoadout #combatLoadoutPane {
       box-sizing: border-box;
       flex: 0 0 50%; width: 50%; max-width: none; min-width: 0; min-height: 0;
