@@ -141,7 +141,10 @@
       }
     } finally {
       runningFrameDriver = false;
-      if (observer) observe(observer, 'driver', Math.max(0, performance.now()-startedAt), completed);
+      if (observer) {
+        const endedAt = performance.now(); // Reuse the existing end clock read; expose the actual driver boundaries.
+        observe(observer, 'driver', Math.max(0, endedAt-startedAt), completed, startedAt, endedAt);
+      }
     }
   }
 
