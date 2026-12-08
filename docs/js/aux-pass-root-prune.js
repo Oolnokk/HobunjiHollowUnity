@@ -423,7 +423,21 @@
     beginFrame,
     beginPass,
     restore,
-    finishFrame() { if (depth) restore(); }, // Defensive only: normal scopes have already ended; no steady allocation.
+    scopeDepth: () => depth, // Capture the caller's nesting depth at world-frame entry.
+    finishFrame(priorDepth = 0) {
+      if (depth <= priorDepth) return;
+      restoreHidden();
+      while (depth > priorDepth) {
+        const scope = scopes[--depth];
+        scope.scene = null; scope.closed = true;
+      }
+      scopes.length = depth; // Discard only abandoned records; do not close a caller's enclosing scope.
+      if (depth) {
+        const outer = scopes[depth - 1];
+        try { applyPass(outer.scene, outer.mask, false); }
+        catch (error) { restore(); throw error; }
+      }
+    },
     setEnabled(value) {
       const next = value !== false;
       if (next !== enabled) {
