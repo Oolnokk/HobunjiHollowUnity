@@ -1,0 +1,178 @@
+// Isolated single-humanoid attack captures. No scheduler or scene polling while idle.
+(() => {
+  'use strict';
+  const AREA='map_dev_arena';
+  const START={c:7.5,r:12.5}, TARGET={c:10.5,r:12.5}; // Fixed dry arena lane south of the pond.
+  const FX={stampedRings:'Stamped lunge rings',attackTrails:'Melee attack trails / ribbons',projectileTrails:'Projectile trails',afterimages:'Motion blur / afterimages',hitSparks:'Impact sparks',hitFlash:'Hit flash',telegraphTint:'Windup / strike tint',resourceRings:'Resource rings (health, stamina, footing, afflictions)'};
+  const preferences=Object.fromEntries(Object.keys(FX).map(k=>[k,true])); // Read only between runs; never persisted.
+  let deps, run=null, last=null, status, startButton, stopButton, select, repeats, inputs=[]; // UI and one encounter owner.
+  const active=()=>!!run;
+  const inArena=()=>deps?.isDevMode?.() && deps.getCurrentArea()===AREA;
+  const ownsActor=c=>!!run && (c===run.attacker || c===run.dummy);
+  const owns=(c,target)=>!!run && c===run.attacker && target===run.dummy && inArena();
+  const vfxOff=key=>!!run && inArena() && run.fx[key]===false;
+  function catalog(){
+    const list=[]; // Live authored catalogs, not a duplicated list of technique names.
+    for(const id of ['swingCombo','pokeCombo']) {
+      const steps=window.Combat?.comboData?.[id]||[];
+      steps.forEach((_,step)=>list.push({family:'combo',id,step,label:id+' '+(step+1)}));
+    }
+    for(const id of Object.keys(window.Combat?.quickAttackData?.TECHNIQUES||{}))list.push({family:'quick',id,label:id});
+    if(window.Combat?.chargedBreakerData)list.push({family:'charged',id:'chargedBreaker',label:'Charged Breaker (native sampled charge)'});
+    if(window.Combat?.counterShieldData)list.push({family:'counter',id:'counterShield',label:'Counter Shield (riposte only)'});
+    const tools=deps?.devTestLookDeps?.toolDefs||{};
+    for(const [id,def] of Object.entries(window.RangedWeapons?.config||{}))
+      if(id!=='torch' && tools[id] && Number(def?.fireDurationS)>0 && Number(def?.rangeTiles)>0)
+        list.push({family:'ranged',id,label:'Ranged: '+id});
+    return list;
+  }
+  function say(s){if(status)status.textContent=s;}
+  function busy(on){if(startButton)startButton.disabled=on;if(stopButton)stopButton.disabled=!on;for(const el of [...inputs,select,repeats])if(el)el.disabled=on;}
+  function assertRun(s){
+    if(run!==s || s.cancelled || !inArena() || document.hidden || deps.getActiveScene()!==s.scene)throw Error('Run stopped: arena, focus or scene changed.');
+    if(Math.hypot(deps.player.x-s.playerX,deps.player.y-s.playerY)>deps.TILE*.15)throw Error('Player moved; stand still during the benchmark.');
+    const cam=deps.getActiveCamera?.(); if(cam&&s.camera&&Math.hypot(cam.position.x-s.camera.x,cam.position.y-s.camera.y,cam.position.z-s.camera.z)>.15)throw Error('Camera moved; keep the view fixed.');
+    for(const c of deps.hostileObjects)if(c.areaId===AREA && c.health>0 && c!==s.attacker && c!==s.dummy)throw Error('Another live creature entered the test lane.');
+    for(const c of deps.companionObjects||[])if(c.areaId===AREA && c.health>0)throw Error('Remove companions before benchmarking.');
+  }
+  async function wait(s,ms,minFrames=0,until=null,timeout=ms+15000){
+    const start=performance.now();let frames=0; // Bounded wait outside the gameplay driver, only while the runner is active.
+    const first=window.WorldRenderPipeline?.frameCount?.()??0;
+    while(true){
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      assertRun(s);
+      frames=(window.WorldRenderPipeline?.frameCount?.()??first)-first;
+      const elapsed=performance.now()-start;
+      if(elapsed>=ms && frames>=minFrames && (!until||until()))return;
+      if(elapsed>=timeout)throw Error('Capture timed out (world rendering or attack did not settle).');
+    }
+  }
+  function retire(c){
+    if(!c)return;
+    window.Combat?.cancelStagedForAttacker?.(c);
+    window.RangedWeapons?.cancelBanditAction?.(c);
+    window.RangedWeapons?.retireOwnerProjectiles?.(c);
+    window.BanditCombat?.cancelLunge?.(c);
+    deps.hostileObjects.delete(c);
+    if(!c._banditDisposed)deps.despawnCreature(c);
+  }
+  function clean(s){const a=s.attacker,d=s.dummy;s.attacker=s.dummy=null;try{retire(a);}finally{retire(d);}}
+  async function spawn(s,spec,role){
+    const pos=role==='attacker'?START:TARGET;
+    const tools=deps.devTestLookDeps.toolDefs, weaponKey='fishingspear';
+    if(!tools[weaponKey])throw Error('Benchmark weapon unavailable: '+weaponKey);
+    const cfg={...s.cfg,_namedNpcCombat:{weaponKey,weaponMastery:0,attackTag:tools[weaponKey].dmgType||'sharp'},rangedWeaponChanceByRank:{},trinketLoadout:null,combatPursuit:null,quickAttackTuning:null};
+    const loadout={tap1:'pokeCombo',tap2:null,hold1:null,hold2:null}; // Only the chosen action is forced below.
+    const rangedKey=role==='attacker'&&spec.family==='ranged'?spec.id:null;
+    const c=await window.BanditCombat.makeEntity(cfg,'grunt',0,pos.c*deps.TILE,pos.r*deps.TILE,{
+      zoneId:AREA,enemyLoadoutKind:'dev-arena-benchmark',rosterOverride:structuredClone(s.roster),preserveRoster:true,disableCombatClass:true,
+      defOverride:{rangedWeaponKey:rangedKey,banditAbilityLoadout:loadout,lootPool:null,maxHealth:10000},
+      extra:{_devArenaAttackFixture:true,combatTutorialTarget:true,combatTutorialHostile:false,name:role==='attacker'?'Benchmark attacker':'Benchmark dummy'}
+    });
+    if(!c)throw Error('Could not build '+role);
+    try {
+      assertRun(s);
+      if(rangedKey && (c.def.rangedWeaponKey!==rangedKey||!c._banditRangedToolHolder))throw Error('Ranged loadout could not be equipped: '+rangedKey);
+      c.facing=role==='attacker'?0:Math.PI; c.state='idle';
+      s[role]=c;deps.hostileObjects.add(c);
+    } catch(e){retire(c);throw e;}
+  }
+  function advanceActor(c,dt){
+    const s=run;
+    if(!s || c!==s.attacker || !s.dummy || !inArena())return false;
+    if(s.pending){
+      const spec=s.pending;s.pending=null;
+      try{s.started=window.BanditCombat.startBenchmarkAttack(c,s.dummy,spec);}
+      catch(e){s.attackError=String(e?.message||e);}
+    }
+    return window.BanditCombat.advanceBenchmarkAttack(c,dt,s.dummy);
+  }
+  function startCapture(s){
+    if(window.ProbePerformanceCapture?.active || window.RenderABBenchmark?.isRunning?.() || window.PixelProbe?.armed || window.PixelProbe?.recording)throw Error('Another performance capture is active.');
+    window.ProbePerformanceCapture.start(AREA);s.capture=true;
+  }
+  function endCapture(s){s.capture=false;return window.ProbePerformanceCapture.finish('arena attack benchmark');}
+  function summary(report){return {frames:report.completeFrames,driver:report.gameLoop,interval:report.frameIntervals,subsystems:report.subsystems,nativePasses:report.nativePasses,counters:report.counterDeltas,outsideFrameSubsystems:report.outsideFrameSubsystems};}
+  async function trial(s,spec,rep){
+    try {
+      await spawn(s,spec,'dummy');await spawn(s,spec,'attacker');
+      // Fresh transient actors, same appearance, positions, equipment, HP and stamina on every repetition.
+      if(spec.family==='ranged'){s.attacker._rangedMode=true;window.RangedWeapons.setLoaded(spec.id,true,s.attacker);}
+      await wait(s,1200,20);
+      startCapture(s);await wait(s,1500,30);
+      const idle=endCapture(s);
+      s.started=false;s.attackError=null;s.pending=spec;
+      const before=s.dummy.health;
+      startCapture(s); // Attack is launched inside updateHostiles on the next real driver frame.
+      await wait(s,100,1,()=>s.started||!!s.attackError||!s.pending);
+      if(!s.started||s.attackError)throw Error(s.attackError||'Attack executor rejected selection');
+      await wait(s,300,2,()=>!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
+      await wait(s,1500,20); // Includes a fixed residual VFX window; long-lived effects must be disclosed separately.
+      const attack=endCapture(s);
+      return {attack:spec.label,family:spec.family,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,verifiedFrames:idle.completeFrames>=30&&attack.completeFrames>0,idle:summary(idle),active:summary(attack)};
+    } finally {
+      if(s.capture){window.ProbePerformanceCapture.cancel();s.capture=false;}
+      clean(s);
+    }
+  }
+  async function start(){
+    if(run||!inArena())return;
+    if(!window.ProbePerformanceCapture||!window.BanditCombat?.startBenchmarkAttack){say('Required combat/probe modules unavailable.');return;}
+    if(window.ProbePerformanceCapture.active||window.RenderABBenchmark?.isRunning?.()||window.PixelProbe?.armed||window.PixelProbe?.recording){say('Stop the other performance capture first.');return;}
+    const list=catalog(), choice=select?.value||'all', selected=choice==='all'?list:list.filter((_,i)=>String(i)===choice);
+    if(!selected.length){say('No supported attacks loaded.');return;}
+    const count=Math.max(1,Math.min(5,Math.floor(Number(repeats?.value)||1)));
+    const cam=deps.getActiveCamera?.();
+    const s=run={fx:{...preferences},scene:deps.getActiveScene(),playerX:deps.player.x,playerY:deps.player.y,camera:cam?{x:cam.position.x,y:cam.position.y,z:cam.position.z}:null,cancelled:false,results:[],capture:false};
+    last={area:AREA,latestChange:'Isolated humanoid attack benchmark and independent visual controls',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors only; animal, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
+    const governor=window.RenderQualityGovernor, dodge=window.HobunjiDodgeFeedback;
+    const oldQuality=governor?.isEnabled?.(),oldBlur=dodge?.afterimagesEnabled?.();
+    busy(true);
+    try {
+      assertRun(s);
+      if(Math.abs(s.playerY-TARGET.r*deps.TILE)<deps.TILE*1.25 && s.playerX>=START.c*deps.TILE-deps.TILE && s.playerX<=TARGET.c*deps.TILE+deps.TILE)throw Error('Stand outside the attack lane (south half of arena, row 12.5).');
+      governor?.setEnabled(false);dodge?.setAfterimagesEnabled(s.fx.afterimages,false);
+      s.cfg=await window.BanditCombat.loadGangConfig();if(!s.cfg)throw Error('Bandit config unavailable');
+      s.roster=await window.BanditCombat.rollRoster(s.cfg,'grunt','Benchmark NPC');
+      assertRun(s);
+      for(const spec of selected)for(let rep=1;rep<=count;rep++){
+        say('Testing '+spec.label+' ('+rep+'/'+count+') — '+s.results.length+'/'+selected.length*count);
+        try{s.results.push(await trial(s,spec,rep));}
+        catch(e){assertRun(s);s.results.push({attack:spec.label,repetition:rep,error:String(e?.message||e)});}
+        await wait(s,1500,10); // Prior trails/sparks age out before building the next fixture.
+      }
+      last.status='complete';say('Finished '+s.results.length+' trials. Copy report.');
+    }catch(e){last.status='stopped';last.error=String(e?.message||e);say(last.error);}
+    finally {
+      try{if(s.capture)window.ProbePerformanceCapture.cancel();clean(s);}
+      finally{if(oldQuality!=null)governor?.setEnabled(oldQuality);if(oldBlur!=null)dodge?.setAfterimagesEnabled(oldBlur,false);run=null;busy(false);}
+    }
+  }
+  function refreshCatalog(){
+    if(!select||run)return;
+    const prior=select.value;select.replaceChildren(new Option('All supported humanoid attacks','all'));
+    catalog().forEach((spec,i)=>select.add(new Option(spec.label,String(i))));
+    if([...select.options].some(o=>o.value===prior))select.value=prior;
+  }
+  function init(injected){
+    deps=injected;
+    const panel=document.getElementById('devSpawnPanel');if(!panel||document.getElementById('devArenaAttackBenchmark'))return;
+    const box=document.createElement('details');box.id='devArenaAttackBenchmark';box.style.cssText='padding:8px;border-top:1px solid #888';
+    const heading=document.createElement('summary');heading.textContent='Single-NPC attack benchmark';box.append(heading);
+    const intro=document.createElement('p');intro.textContent='Clear other creatures and companions. Stand near the arena entry, look toward the dry south lane, then keep still. Each trial rebuilds the same NPC and dummy. VFX toggles apply only during the test.';box.append(intro);
+    select=document.createElement('select');box.append(select);box.addEventListener('toggle',()=>{if(box.open)refreshCatalog();});
+    repeats=document.createElement('input');repeats.type='number';repeats.min='1';repeats.max='5';repeats.value='1';repeats.style.width='4em';
+    const label=document.createElement('label');label.textContent=' Repetitions ';label.append(repeats);box.append(label);
+    preferences.afterimages=window.HobunjiDodgeFeedback?.afterimagesEnabled?.()??false;
+    for(const [key,name] of Object.entries(FX)){
+      const row=document.createElement('label');row.style.display='block';const input=document.createElement('input');input.type='checkbox';input.checked=preferences[key];input.addEventListener('change',()=>{preferences[key]=input.checked;});inputs.push(input);row.append(input,' '+name);box.append(row);
+    }
+    const button=(name,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.addEventListener('click',fn);box.append(b);return b;};
+    startButton=button('Run attacks',()=>{void start();});stopButton=button('Stop',()=>{if(run)run.cancelled=true;});stopButton.disabled=true;
+    status=document.createElement('p');status.setAttribute('role','status');status.textContent='Ready. No measurements yet.';
+    button('Copy report',async()=>{try{if(!last)throw Error('No report yet');await navigator.clipboard.writeText(JSON.stringify(last,null,2));say('Report copied.');}catch(e){say(String(e.message));}});box.append(status);
+    const output=document.createElement('textarea');output.readOnly=true;output.rows=4;output.style.width='100%';button('Show report text',()=>{output.value=last?JSON.stringify(last,null,2):'No report yet';output.select();});box.append(output);
+    panel.append(box);refreshCatalog();
+  }
+  window.DevArenaAttackBenchmark=Object.freeze({init,active,owns,ownsActor,vfxOff,advanceActor,catalog,snapshot:()=>last});
+})();

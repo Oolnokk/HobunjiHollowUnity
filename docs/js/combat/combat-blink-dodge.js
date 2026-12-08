@@ -707,11 +707,11 @@
     pruneAfterimagePool();
   }
 
-  function setAfterimagesEnabled(enabled) {
+  function setAfterimagesEnabled(enabled, persist = true) {
     const next = !!enabled; // Explicit setting choice persisted for later game launches.
     if (next === afterimagesEnabled) return afterimagesEnabled;
     afterimagesEnabled = next;
-    try { localStorage.setItem(AFTERIMAGE_SETTING_KEY, next ? '1' : '0'); } catch (_) { /* Storage can be blocked. */ }
+    if (persist) try { localStorage.setItem(AFTERIMAGE_SETTING_KEY, next ? '1' : '0'); } catch (_) { /* Storage can be blocked. */ }
     if (!next) {
       // Off must release real resources immediately, not merely make existing ghosts invisible.
       while (blinkAfterimages.length) disposeAfterimage(blinkAfterimages.pop());

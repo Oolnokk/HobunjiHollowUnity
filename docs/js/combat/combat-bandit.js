@@ -3828,7 +3828,41 @@
     }
   }
 
+  // Arena-only forced selection; the real gameplay strike, swept lunge and damage owners still run.
+  function startBenchmarkAttack(c, target, spec) {
+    if (!window.DevArenaAttackBenchmark?.owns(c, target)) return false;
+    const def = c.def, loadout = def.banditAbilityLoadout; // Per-trial loadout; no shared catalog mutations.
+    c.facing = Math.atan2(target.y-c.y,target.x-c.x);
+    if (spec.family === 'combo') {
+      loadout.tap1 = spec.id;
+      c._banditComboIndex = spec.step;
+      return fireBanditComboStep(c,def,loadout,target);
+    }
+    if (spec.family === 'quick') {
+      loadout.tap2 = spec.id;
+      return fireBanditQuickAttack(c,def,loadout,target);
+    }
+    if (spec.family === 'charged') return fireBanditChargedBreaker(c,def,target);
+    if (spec.family === 'counter') {
+      fireBanditCounterRiposte(c,def,target);
+      return true; // The runner reports a miss/no damage separately.
+    }
+    if (spec.family === 'ranged' && def.rangedWeaponKey === spec.id) {
+      window.RangedWeapons.setLoaded(spec.id,true,c);
+      window.RangedWeapons.beginBanditAction(c,'fire',target,false);
+      return !!c._rangedAction;
+    }
+    return false;
+  }
+
+  function advanceBenchmarkAttack(c,dt,target) {
+    if (!window.DevArenaAttackBenchmark?.owns(c,target)) return false;
+    if (c._rangedAction) window.RangedWeapons.updateBanditAI(c,dt,target,Math.hypot(target.x-c.x,target.y-c.y));
+    return updateBanditLunge(c,dt,target); // Never let ordinary AI choose a second attack.
+  }
+
   window.BanditCombat = {
+    startBenchmarkAttack, advanceBenchmarkAttack,
     init,
     applyBanditConfig,
     loadGangConfig: loadBanditGangConfig,

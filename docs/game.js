@@ -7198,7 +7198,9 @@
         // its squash/height) so the shadow doesn't lead a fast-moving
         // creature or float with it during a pounce crouch.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
-        if (!isPerched && c !== player && window.ResourceRings) {
+        if (c._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('resourceRings')) {
+          if (c._ringHud) window.ResourceRings?.disposeRingHud(c); // Skip targeting lookup, geometry, pulses and draw, not just visibility.
+        } else if (!isPerched && c !== player && window.ResourceRings) {
           const ringRadius = window.FormatUtils.clamp((c.visualModelWidth || c.def.modelWidth || 2) * .34, .2, 2.6);
           const ringScene = c.scene || scene;
           // Only hostiles are ever a weapon auto-target (see findAutoTarget) —
@@ -7322,9 +7324,11 @@
         // gar-wolf-den-mother) happens to have, so skip it for those and
         // fall back to white. Combat feedback (hit flash / telegraph) still
         // applies to every creature regardless of genotype.
-        const desiredTint = c.hitFlashT > 0 ? 0xff5050
-          : c.telegraphState === 'strike' ? 0xffffff
-          : c.telegraphState === 'windup' ? 0xffc23d
+        const showFlash = !c._devArenaAttackFixture || !window.DevArenaAttackBenchmark?.vfxOff('hitFlash'); // Presentation only.
+        const showTell = !c._devArenaAttackFixture || !window.DevArenaAttackBenchmark?.vfxOff('telegraphTint');
+        const desiredTint = showFlash && c.hitFlashT > 0 ? 0xff5050
+          : showTell && c.telegraphState === 'strike' ? 0xffffff
+          : showTell && c.telegraphState === 'windup' ? 0xffc23d
           : (c.genotype ? 0xffffff : (c.def.tint || 0xffffff));
         if (c._tintHex !== desiredTint) {
           c._tintHex = desiredTint;
@@ -7763,6 +7767,13 @@
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
         for (const c of currentHostilesFrame) {
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
+          if (c._devArenaAttackFixture && window.DevArenaAttackBenchmark?.ownsActor(c)) {
+            const moving = window.DevArenaAttackBenchmark.advanceActor(c,dt); // Opt-in scripted choice, native render/rig and attack execution.
+            updateCreatureMesh(c,dt,c.facing);
+            window.BanditCombat.updateToolMesh(c);
+            if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c,dt,moving);
+            continue;
+          }
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
@@ -21313,6 +21324,7 @@
       // creature's own red hitFlashT tint and the shield's blue block burst.
       const CREATURE_HIT_SPARK_COLOR = '#fff35c';
       function spawnCreatureHitSpark(c) {
+        if (c?._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('hitSparks')) return;
         const fx = {
           isCone: true,
           x: c.x / TILE,
@@ -21693,6 +21705,7 @@
       // instead of the player's chosen upgrades. Exposed to combat-*.js via
       // window.Combat.deps.tickCreatureLungeTrail.
       function tickCreatureLungeTrail(c, distPx, afflictionBonuses) {
+        if (c?._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('stampedRings')) return;
         if (!afflictionBonuses) return;
         tickLungeTrailForEntity(c, distPx, Object.keys(afflictionBonuses), afflictionBonuses, c.areaId, c.areaGrid, c.scene || scene);
       }

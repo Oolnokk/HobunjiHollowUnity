@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const window={Combat:{comboData:{swingCombo:[{},{}],pokeCombo:[{}]},quickAttackData:{TECHNIQUES:{test:{}}},chargedBreakerData:{},counterShieldData:{}},RangedWeapons:{config:{}}};
+vm.runInNewContext(fs.readFileSync('docs/js/dev-arena-attack-benchmark.js','utf8'),{window});
+const B=window.DevArenaAttackBenchmark;
+assert.equal(B.active(),false);
+assert.equal(B.ownsActor({}),false);
+assert.equal(B.owns({},{}),false);
+assert.equal(B.vfxOff('resourceRings'),false);
+assert.equal(B.catalog().length,6);
+assert.equal(B.snapshot(),null);
+console.log('Arena benchmark catalog and idle gates passed');

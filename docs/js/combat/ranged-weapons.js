@@ -919,6 +919,7 @@
   }
 
   function updateProjectileTrails(p) {
+    if (p.owner?._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('projectileTrails')) return;
     const point = { x: p.x / deps.TILE, y: p.mesh.position.y - 0.01, z: p.y / deps.TILE };
     const prior = p.trailPoints[p.trailPoints.length - 1];
     if (!prior || Math.hypot(point.x - prior.x, point.z - prior.z) > 0.01) p.trailPoints.push(point);
@@ -1245,7 +1246,7 @@
       damageScale: Number.isFinite(Number(shotOptions?.damageScale)) ? Math.max(0, Math.min(1, Number(shotOptions.damageScale))) : 1,
       stagedTarget: shotOptions?.stagedTarget || null, // NPC-vs-NPC staged duel: only this actor (and the player) can be struck.
       trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
-      trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
+      trailMeshes: owner?._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('projectileTrails') ? [] : createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
     };
     projectiles.push(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
@@ -2584,6 +2585,7 @@
     isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,
     beginBanditAction, // Shared timing/charge setup for isolated loadout animation previews.
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
+    benchmarkFlightCount: owner => { let n=0; for(const p of projectiles) if(p.owner===owner&&!p.dead&&!p.embedded)n++; return n; }, // Read only during the arena capture.
     cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
     isPlayerAttacking: () => playerAction?.kind === 'fire', // Lets shared body-facing logic distinguish firing from the visually similar reload action.
     debugProjectileColliders: () => projectiles.filter(p => !p.dead && !p.embedded && p.areaId === deps?.getCurrentArea()).map(p => ({
