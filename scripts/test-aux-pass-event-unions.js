@@ -81,6 +81,8 @@ const g=make();visible(PNG,false,g.g);g.mid.clear();visible(PNG,true,g.g);
 const h=make();visible(PNG,false,h.g);h.leaf.layers=new Layers();h.leaf.layers.enable(4);visible(PNG,true,h.g);
 const bad=make();bad.leaf.add=function(){};visible(PNG,true,bad.g);
 const frozen=make();Object.freeze(frozen.leaf.layers);visible(PNG,true,frozen.g);
+const coercion=make();visible(PNG,false,coercion.g);coercion.leaf.layers.mask={valueOf:()=>PNG};visible(PNG,true,coercion.g);
+assert.equal(P.enrollStaticRoot(coercion.g),false,'non-numeric mask permanently retires owner');
 // Deliberately bypass the supported observer to verify shadow retirement.
 const audited=make();visible(PNG,false,audited.g);P.setShadowAuditEnabled(true);
 const sneaky=new Object3D();sneaky.layers.mask=PNG;audited.mid.children.push(sneaky);sneaky.parent=audited.mid;
