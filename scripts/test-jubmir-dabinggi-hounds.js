@@ -180,6 +180,10 @@ assert(editor.includes('ProceduralFurniture.createRoundedSphereGeometry(part)'))
 assert(source.includes("const BAG_KEY = 'traderSack'"));
 assert(editor.includes('normalize(entry.carryable)') && editor.includes('furnitureCarryable?.()'), 'database save must preserve furniture carry profile, not isolated baby draft');
 const carryEditor = fs.readFileSync('docs/tools/furniture-avatar-author/carryable-objects.js','utf8');
+const normalizeStart=carryEditor.indexOf('  function normalized('),normalizeEnd=carryEditor.indexOf('\n  state.carryable=normalized',normalizeStart);
+const normalizeCarry=new Function(carryEditor.slice(normalizeStart,normalizeEnd)+'\nreturn normalized;')();
+assert.deepEqual(normalizeCarry(sack.carryable).backCarry,sack.carryable.backCarry,'editor import/export must retain portrait-local coordinate mode and exact anchor');
+assert(!normalizeCarry({backCarry:{}}).backCarry.coordinateSpace,'legacy carryables remain posterior-relative');
 assert(carryEditor.includes("state.carryable.npcOnly?'back':'anchor'"));
 for(const marker of ['carryKeepAvatar','carryPreviewSpecies','carryPreviewGender','ticket!==previewTicket','node.raycast=()=>{}','previewHands?.dispose?.()'])assert(carryEditor.includes(marker),marker);
 
@@ -214,7 +218,8 @@ if (THREE) {
     const body = new THREE.Group(), portrait = new THREE.Group();
     body.add(portrait);
     portrait.position.y=.45;
-    portrait.userData = { speciesId: species, gender: 'male', portraitModelHeight: .9 };
+    portrait.userData = { speciesId: species, gender: 'male', portraitModelHeight: .9,
+      visualCentroidLocalX: .02, visualCentroidLocalY: .405, visualCentroidLocalZ: .01 };
     trader._npcCharacterRigRoot = body; trader.avatarGroup = portrait;
     window._npcWalkers.push(trader);
     api.sync();
@@ -226,10 +231,10 @@ if (THREE) {
     const anchor = sack.carryable.backCarry;
     body.updateMatrixWorld(true);
     const liveAnchor = bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z));
-    assert(liveAnchor.distanceTo(portrait.localToWorld(new THREE.Vector3(0,0,-.09))) < 1e-6, 'authored anchor must meet the portrait-local offset');
+    assert(liveAnchor.distanceTo(portrait.localToWorld(new THREE.Vector3(.02,.405,.01-.09))) < 1e-6, 'authored anchor must meet the portrait-local offset');
     const size = new THREE.Box3().setFromObject(bag).getSize(new THREE.Vector3());
     assert(size.y > .5 && size.x > .5 && size.z > .4, 'revised sack remains substantial relative to portrait');
-    assert(bag.position.distanceTo(new THREE.Vector3(.0489*.9,-.3007*.9,-.09-.1511*.9))<1e-6,'live mount uses revised anchor in all three axes');
+    assert(bag.position.distanceTo(new THREE.Vector3(.02+.0489*.9,.405-.3007*.9,.01-.09-.1511*.9))<1e-6,'live mount uses revised anchor in all three axes');
     for (const [i,part] of bag.children.entries()) {
       assert.equal(part.material.color.getHexString(),sack.parts[i].color.slice(1),'restore authored tint after texture application');
       assert(part.layers.mask & 2);
@@ -243,13 +248,25 @@ if (THREE) {
     portrait.position.y=.72;
     body.updateMatrixWorld(true);
     assert.equal(bag.parent, portrait);
-    assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(portrait.localToWorld(new THREE.Vector3(0,0,-.09)))<1e-6,'mount follows portrait yaw and lift');
+    assert(bag.localToWorld(new THREE.Vector3(anchor.position.x,anchor.position.y,anchor.position.z)).distanceTo(portrait.localToWorld(new THREE.Vector3(.02,.405,.01-.09)))<1e-6,'mount follows portrait yaw and lift');
     portrait.userData.portraitModelHeight=1.35;
+    portrait.userData.visualCentroidLocalY=.61;
     api.sync();
     assert(Math.abs(bag.scale.x-1.35)<1e-6,'height-relative scale updates');
+    assert(bag.position.distanceTo(new THREE.Vector3(.02+.0489*1.35,.61-.3007*1.35,.01-.09*1.5-.1511*1.35))<1e-6,'new portrait centroid and scaled clearance update together');
+    portrait.userData.visualCentroidLocalY=.58;
+    api.sync();assert(Math.abs(bag.position.y-(.58-.3007*1.35))<1e-6,'centroid-only edits invalidate cached mount');
     assert.equal(builds,before,'size update does not rebuild geometry');
+    const png=fs.readFileSync('docs/js/png-plane-avatar.js','utf8');
+    const disposeStart=png.indexOf('  function disposeAvatarModel('),disposeEnd=png.indexOf('\n  async function loadThreeModules',disposeStart);
+    const disposeAvatar=new Function('portraitGlowModels','unregisterSkinnedPortrait',png.slice(disposeStart,disposeEnd)+'\nreturn disposeAvatarModel;')(new Set(),()=>{});
+    const beforeAvatarDispose=disposals;
+    disposeAvatar(portrait);
+    assert.equal(bag.parent,null,'avatar disposal detaches externally owned bag');
+    assert.equal(disposals,beforeAvatarDispose,'avatar disposal must not destroy sack resources');
+    api.sync();assert.equal(bag.parent,null,'disposed avatar cannot reclaim the bag');
     const replacement=new THREE.Group();
-    replacement.userData={...portrait.userData};body.add(replacement);trader.avatarGroup=replacement;
+    replacement.userData={...portrait.userData,portraitDisposed:false};body.add(replacement);trader.avatarGroup=replacement;
     api.sync();assert.equal(bag.parent,replacement,'avatar replacement reuses the same bag');
     assert.equal(builds,before);
     const disposedBefore = disposals;

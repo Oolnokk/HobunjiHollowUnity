@@ -14,7 +14,7 @@
     activeHounds: 0,
     geneticsOverrideInstalled: false,
     lastError: null,
-    latestChange: 'Authored sack colors and back mounts retained; each materialized trader starts with two escorts, fallen escorts do not instantly respawn.',
+    latestChange: 'Imported trader sack follows the actual portrait centroid and height; NPC-only luggage survives portrait replacement.',
   };
 
   let timer = null; // Stores the lightweight scheduler poll started by install().
@@ -222,13 +222,18 @@
       return;
     }
     const ud = portrait?.userData || {};
-    const height = Math.max(.3, Number(ud.portraitModelHeight) || .9);
+    const modelHeight = Number(ud.portraitModelHeight); // Authored model dimensions already include the portrait size multiplier.
+    const height = Number.isFinite(modelHeight) && modelHeight > 0 ? Math.max(.3, modelHeight) : .9;
+    const cx = portraitRelative ? Number(ud.visualCentroidLocalX) || 0 : 0; // Actual painted plane center, not avatar root zero.
+    const cy = portraitRelative ? Number(ud.visualCentroidLocalY) || 0 : 0;
+    const cz = portraitRelative ? Number(ud.visualCentroidLocalZ) || 0 : 0;
     const liveY = portraitRelative ? null : Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
     const old = entry.mount;
     if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.liveY === liveY &&
-        old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY) return;
+        old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY &&
+        old.cx === cx && old.cy === cy && old.cz === cz) return;
     posterior ||= new THREE.Vector3();
-    if (portraitRelative) posterior.set(0, 0, 0); // Avatar origin is the portrait center, already lifted and posed by the live rig.
+    if (portraitRelative) posterior.set(cx, cy, cz); // Root-local visible plane center includes the authored portrait placement offset.
     else {
       if (!api.carrierPosteriorLocal) return;
       api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
@@ -242,7 +247,7 @@
     api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
       size: (Number(back.size)||1)/ratio, posteriorOffset: portraitRelative ? {} : scaledOffset(back.posteriorOffset),
       portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
-    entry.mount = { parent, height, liveY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
+    entry.mount = { parent, height, liveY, cx, cy, cz, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {
@@ -310,7 +315,7 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height } : null, area: entry.master.areaId })),
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height, centroid: [entry.mount.cx, entry.mount.cy, entry.mount.cz] } : null, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,

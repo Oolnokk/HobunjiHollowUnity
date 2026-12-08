@@ -299,13 +299,17 @@
     const isBack=babyPoseIsBack();
     const a=isBack?state.carryable.backCarry:state.carryable.billboardAnchor,p=a.position,r=a.rotation;
     const reference=Number(state.carryable.referenceCarrierHeight); // Same proportional mount calibration as NPC trader luggage.
-    const ratio=isBack&&reference>0?modelH/reference:1;
-    const scale=Math.max(.1,(Number(a.size)||1)/ratio);
-    const portraitRelative=!editingBaby&&isBack&&a.coordinateSpace==='portrait-relative'; // Trader luggage uses the live portrait origin, not the leg rig.
+    const portraitRelative=!editingBaby&&isBack&&a.coordinateSpace==='portrait-relative';
+    const ratio=isBack&&reference>0?(portraitRelative?Math.max(.3,modelH):modelH)/reference:1;
+    const scale=Math.max(.1,(Number(a.size)||1)/ratio); // Trader luggage uses the live portrait origin, not the leg rig.
     const offset=portraitRelative?{}:a.posteriorOffset||{};
     const fine=isBack?a.portraitAnchor||{}:{};
     const bodyScale=previewActor?.userData?.carrierRigScale||{x:1,y:1,z:1};
-    const mountPoint=portraitRelative&&previewPortraitModel?portraitMountScratch.set(previewPortraitModel.position.x*bodyScale.x,previewPortraitModel.position.y*bodyScale.y,previewPortraitModel.position.z*bodyScale.z):previewPosterior; // Mount offsets use the same scaled coordinate frame as the posterior.
+    const portraitData=previewPortraitModel?.userData||{}; // Same painted-plane origin used by the trader runtime.
+    const mountPoint=portraitRelative&&previewPortraitModel?portraitMountScratch.set(
+      Number(portraitData.visualCentroidLocalX)||0,Number(portraitData.visualCentroidLocalY)||0,Number(portraitData.visualCentroidLocalZ)||0)
+      .multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).add(previewPortraitModel.position)
+      .multiply(previewRig.scale):previewPosterior;
     const attachmentOffset=tempOffset.set(
       ((Number(offset.x)||0)+(Number(fine.x)||0))*bodyScale.x,
       ((Number(offset.y)||0)+(Number(fine.y)||0))*bodyScale.y,

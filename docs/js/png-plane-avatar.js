@@ -2225,7 +2225,7 @@
     if (!root) return;
     if (root.userData) root.userData.portraitDisposed = true; // A pending hat-overflow bake must not attach to a disposed avatar.
     // Trader entourage owns its luggage geometry; detach it before recursive avatar disposal.
-    for (let i = root.children.length - 1; i >= 0; i--) {
+    for (let i = (root.children?.length || 0) - 1; i >= 0; i--) {
       const child = root.children[i]; // Only directly mounted NPC luggage is externally owned.
       if (child.userData?.npcOnlyBurden) root.remove(child);
     }
