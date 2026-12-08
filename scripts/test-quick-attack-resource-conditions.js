@@ -201,3 +201,17 @@ const thrown=()=>({definition:{id:'harmful',application:'affliction'},payload:{p
 const airborneFlask=thrown();assert(!evaluate().opportunistJab);context.testFlaskDispose(airborneFlask);assert(!evaluate().opportunistJab,'off-map disposal is not a miss');
 context.testFlaskImpact(thrown());assert(evaluate().opportunistJab,'empty initial splash resolves a miss');
 splashTargets=[attackerNew];context.testFlaskImpact(thrown());assert(!evaluate().opportunistJab,'initial splash that actually applies a harmful effect resolves contact');
+
+// Grounding must follow the physical movement owner, not absolute height or a stale wing pose.
+const airborneCase=makeTarget();airborneCase.def={isFlyingSpecies:true};airborneCase.skeeriFlightPose='flap';
+const grounding=()=>Combat.getQuickAttackConditions(testDeps,airborneCase,attackerNew,'groundingStrike').groundingStrike;
+airborneCase.onPerch={dimension:0,worldY:12};assert(!grounding(),'a high point perch is not airborne');
+airborneCase.onPerch={dimension:1,sourceBranch:{}};assert(!grounding(),'a branch is a solid support');
+airborneCase.onPerch={dimension:1};assert(grounding(),'a native airborne flight leg borrows a line support');
+airborneCase.onPerch=null;airborneCase.skeeriFlightPose='perched';airborneCase._companionBirdMotion={mode:'flight',lift:.4};assert(grounding(),'physical companion flight qualifies');
+airborneCase._companionBirdMotion={mode:'hop',lift:.1};assert(!grounding(),'render-only hopping is not physical flight');
+airborneCase._companionBirdMotion=null;airborneCase._banditLunging=true;airborneCase._banditLungeAirborne=true;airborneCase._banditLungeHopCurrent=0;assert(grounding(),'direct aerial lunge need not use a sinusoidal hop');
+airborneCase._banditLunging=false;airborneCase._banditLungeAirborne=false;airborneCase.isHarlyaoLich=true;airborneCase._lichHoverOffsetWorld=.5;assert(grounding(),'actual lich hover qualifies');
+airborneCase.prone=true;assert(!grounding(),'grounded knocked-down lich cannot qualify from stale hover');
+airborneCase.prone=false;airborneCase._lichHoverOffsetWorld=0;assert(!grounding());
+airborneCase._freeJump={phase:'air'};assert(grounding());airborneCase._freeJump={phase:'supported'};assert(!grounding());

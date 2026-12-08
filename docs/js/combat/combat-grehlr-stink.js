@@ -232,6 +232,7 @@
     const multiplier = window.CompanionOffense?.getModifiers?.(creature, target)?.affliction ?? 1; // Direct status moves share training, Whistle, Sicced and tactical buildup scaling.
     const echoScale = window.FeyHypedAttacks?.creatureEffectRatio?.(creature) ?? 1; // Direct Grehlr spray sensations bypass damageCreature, so apply the 2%-per-Hyped-point rule here.
     const amount = resourceSystem.addAffliction?.(target, 'windedStamina', tuning.CHOKED_STAMINA_AMOUNT * multiplier * echoScale) || 0;
+    resourceSystem.recordCombatImpact?.(target, { attacker: creature, damageSource: 'grehlrStink' }, amount); // Initial spray affliction has its own source, without changing its magnitude.
     window.AnimalAttackMastery?.applyDirect(creature,target,'grehlrStink',tuning.CHOKED_STAMINA_AMOUNT*echoScale); // Spray bypasses the Health damage path.
     resourceSystem.enforceCaps?.(target);
     return amount;
@@ -345,6 +346,7 @@
       if (!state.sprayResolved) {
         state.sprayResolved = true;
         resolveSpray(creature, state, deps);
+        attacks.finishAnimalStrike?.(creature); // Open the opportunity when the spray resolves, not when the last particle fades.
       }
       state.particleCarry += tuning.PARTICLES_PER_S * dt;
       while (state.particleCarry >= 1) {
@@ -468,6 +470,7 @@
   }
 
   attacks.register('grehlrStink', {
+    trackAttackOutcome: true,
     label: 'Stink Spray',
     ownsApproach: true, // The stink move begins with its own collision-aware charge before the backward spray.
     start: stinkStart,

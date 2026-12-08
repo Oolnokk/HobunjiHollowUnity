@@ -168,7 +168,7 @@
     const phase = beginSpecialPhase(c, def, ctx, deps);
     const hype = ctx?.furiousSpecial ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c);
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
-      outcome: (id === 'pounce' || id === 'guardCharge') ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // These specials resolve contact synchronously in their update.
+      outcome: def.trackAttackOutcome ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // Opt-in only when the registered special owns a terminal hit/miss seam.
       hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
     if (hype) {
       c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };
@@ -204,9 +204,14 @@
     return false;
   }
 
+  function finishAnimalStrike(c, cancelled = false) {
+    const aa = c?._animalAttack; // The same token spans the complete Hyped double-special, not each visual pulse.
+    if (aa?.outcome && (cancelled || aa.hyped?.phase !== 0)) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, cancelled);
+  }
+
   function endAttackPresentation(c, status = 'finished') {
     const aa = c?._animalAttack;
-    if (aa?.outcome) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, status !== 'finished'); // A cancelled windup must never become a miss.
+    if (aa?.outcome) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, status !== 'finished' || aa.state?.cancelled === true || aa.state?.phase === 'failed'); // A cancelled windup must never become a miss.
     if (aa?.hyped) {
       const hype = aa.hyped;
       window.FeyHypedAttacks?.noteCreatureEcho?.(c, status, aa.id, hype, hype.hits);
@@ -380,7 +385,7 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, update, isBusy, isStriking, isWindingUp, cancel,
+    register, start, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
     hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),
@@ -589,6 +594,7 @@
 
   register('pounce', {
     label: 'Pounce',
+    trackAttackOutcome: true,
     ownsApproach: true, // Its existing crouch-to-leap sequence already commits to a single attack lunge.
     start: pounceStart,
     update: pounceUpdate,
@@ -657,7 +663,7 @@
     return false;
   }
 
-  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true }); // This move already performs its own 0.12-second collision-aware charge.
+  register('guardCharge', { start: guardChargeStart, update: guardChargeUpdate, ownsApproach: true, trackAttackOutcome: true }); // This move already performs its own 0.12-second collision-aware charge.
 
   window.Combat.animalAttacks.applyConfig = function (cfg) {
     if (!cfg) return;

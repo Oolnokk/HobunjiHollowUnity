@@ -30,10 +30,16 @@
     if (target._freeJump?.phase === 'air' || target._freeJump?.phase === 'rope' || target._mountHop) return true;
     if (target.lungeLandingPending && Number.isFinite(target.lungeFlightWorldY)) return true;
     if (target.lunging && (target.lungeHopCurrent > 0.01 || target.lungeDirectFlightStrength > 0.01)) return true;
-    if (target._banditLunging && target._banditLungeAirborne && target._banditLungeHopCurrent > 0.01) return true;
+    if (target._banditLunging && target._banditLungeAirborne) return true; // Direct aerial lunges need not have a positive sinusoidal hop component.
     if (target._animalAttack?.state?.airborne && target._animalAttack.state.stage === 'leap') return true;
+    if (target.prone || target._downed || target._denHidden) return false; // Interrupted or hidden flyers have no active flight state.
+    if (target.isHarlyaoLich && Number(target._lichHoverOffsetWorld) > 0.01) return true; // Shared hover owner grounds Nanahi during kneeling and all liches when knocked down.
+    if (!target.def?.isFlyingSpecies) return false;
+    const motion = target._companionBirdMotion; // The actual companion flight lift is physical; ordinary visual hops are not.
+    if (motion?.mode === 'flight' && motion.lift > 0.01 && !target.onBranch && !target._cliffClimb && !target._cliffRouteTravel && !(target.knockbackT > 0)) return true;
+    if (target.onPerch?.dimension === 0 || target.onPerch?.sourceBranch || target.onBranch?.nativeBranch) return false; // A genuine perch is supported, even high above the ground.
     const pose = target.tzatzulFlightPose || target.skeeriFlightPose || target.pingdortFlightPose; // Flight owners expose distinct airborne versus perched poses.
-    return !!(target.def?.isFlyingSpecies && !target.prone && (pose === 'flap' || pose === 'glide' || pose === 'dive' || pose === 'hover' || pose === 'grip' || pose === 'carry' || pose === 'carrying' || target._companionBirdMotion?.mode === 'flight' || target._companionBirdMotion?.mode === 'hop'));
+    return pose === 'flap' || pose === 'glide' || pose === 'dive' || pose === 'hover' || pose === 'grip' || pose === 'carry' || pose === 'carrying';
   }
 
   function rapidlyApproaching(deps, target, attacker) {
@@ -80,9 +86,9 @@
   // passed here is the exact creature being inspected: UI may pass the current
   // auto-target, while strike resolution passes each creature actually hit.
   function getConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
-    if (!target) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
-    const toPlayerX = deps.player.x - target.x;
-    const toPlayerY = deps.player.y - target.y;
+    if (!target || !attacker) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
+    const toPlayerX = attacker.x - target.x;
+    const toPlayerY = attacker.y - target.y;
     const dist = Math.max(0.001, Math.hypot(toPlayerX, toPlayerY));
     const forwardX = Math.cos(target.facing || 0);
     const forwardY = Math.sin(target.facing || 0);

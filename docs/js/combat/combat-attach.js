@@ -267,12 +267,14 @@
     state.reactAcc = 0;
     state.valid = hostAlive(host) && host !== c && attachedHostCount(host) < (cfg.maxPerHost ?? 3) && !host._attachment?.host; // Hosts can't be riders themselves, and aren't buried under riders.
     if (!state.valid) return;
+    state.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(c); // Commit a valid approach; resolve at the latch or its interruption.
     c.facing = Math.atan2(host.y - c.y, host.x - c.x);
     c._attachment = { id: state.id, cfg, host, stage: 'approach' };
     (host._attachedBy || (host._attachedBy = new Set())).add(c);
   }
 
   function detach(c, state, reason) {
+    window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome, reason !== 'host-dodged'); // A paid host dodge is a miss; unrelated loss/teardown is cancellation.
     const d = deps();
     const att = c._attachment;
     const host = state.host;
@@ -378,6 +380,8 @@
         c._attachment.stage = 'attached';
         syncAttachedPosition(c, host, cfg); // Overlap from the first attached frame.
         window.Combat.telegraph?.cancel?.(c);
+        if (state.attackOutcome) state.attackOutcome.contact = true; // A successful latch lands even before its first damage tick.
+        window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome);
         cfg.onAttach?.(c, host);
         return true;
       }
@@ -443,6 +447,8 @@
       state.stage = 'attached'; state.t = 0;
       attacker._attachment.stage = 'attached';
       syncAttachedPosition(attacker, host, cfg);
+      if (state.attackOutcome) state.attackOutcome.contact = true;
+      window.ResourceSystem?.finishAttackOutcome?.(state.attackOutcome);
       cfg.onAttach?.(attacker, host);
     }
     return state;
