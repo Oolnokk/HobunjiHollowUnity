@@ -60,7 +60,7 @@
   }
   function setBanditHeldVisible(c, visible) {
     if (c._banditToolHolder) c._banditToolHolder.visible = visible;
-    if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = visible && !!c._rangedMode;
+    if (c._banditRangedToolHolder) c._banditRangedToolHolder.visible = visible && (window.RangedWeapons?.banditHeldVisible?.(c) ?? !!c._rangedMode);
     if (!visible && c._banditTrailMesh) c._banditTrailMesh.visible = false;
   }
   // Conditions that always keep a live actor's rig, at any distance.
