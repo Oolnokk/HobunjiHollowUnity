@@ -254,7 +254,7 @@ previewPortraitModel.scale.set(1.1,.95,1.2);
 previewPortraitModel.quaternion.setFromEuler(new Euler(0,.2,0));
 make.syncHoldingPreview();
 const portraitContact=new Vector3(.02,.31,.01).add(new Vector3(.03,-.015,.04).multiplyScalar(.9/1.2));
-closeVec(previewPortraitModel.localToWorld(portraitContact),new Vector3(back.position.x,back.position.y,back.position.z),
+closeVec(previewPortraitModel.localToWorld(new Vector3().copy(portraitContact)),new Vector3(back.position.x,back.position.y,back.position.z),
   'portrait-relative clearance and shifted centroid meet the authored furniture anchor');
 closeVec(make.attachmentMarker.position,portraitContact.multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).add(previewPortraitModel.position).multiply(previewRig.scale),
   'cyan guide uses the same portrait-space contact');
