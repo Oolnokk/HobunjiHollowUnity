@@ -13,3 +13,7 @@ The tool reads default-off switches from the live Render Optimization Settings c
 - The tool uses longer windows for held-object repair-scan cadence, coarse movement, and live geometry preparation. Treat the default sweep as screening; repeat promising rows and compare against unchanged drift.
 
 Separate comparisons are needed for pre-baked GLB choices at asset load, startup renderer context flags, and controlled cooperative simulation. Live Optimized Geometry only measures the runtime swap/cache path; it does not remove already loaded prebaked assets. Do not infer benefit from skipped or unexercised rows, or turn anything on by default from this report alone.
+
+### Slush coverage diagnostics
+
+The slush row includes OFF and ON wet replay transaction totals, successful combined submissions, rejection counts by reason, optimized percentage, and eligibility-proof CPU time. Counters are sampled after warmup and at the end of each window; they describe replay transactions, not unique frames or GPU draws. `wet replay rejected` means the wet path ran but the single-pass proof rejected it. Zero wet transactions means this renderer path was absent. Certified fully covered planar chunks can now bypass individual tile checks inside the local proof; uneven, mixed, unbounded and uncertain covers still use the original passes. No default changes.

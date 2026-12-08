@@ -8,6 +8,7 @@ const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name =
 function fixture() {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = false, slushDraws = 0, visual = false;
+  let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false; // Synthetic wet transactions and eligibility counters.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
   const document = {
@@ -16,7 +17,10 @@ function fixture() {
     removeEventListener(name, cb) { if (listeners.get(name) === cb) listeners.delete(name); },
   };
   const pipeline = {
-    getGeneratedOutlineMode: () => outline, renderFrame() { if (slush) slushDraws++; },
+    getGeneratedOutlineMode: () => outline, renderFrame() {
+      wet++;
+      if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
+    },
     getDepthOutlineDistanceTaper: () => visual, setDepthOutlineDistanceTaper(v) { visual = v; },
   };
   const initialRender = pipeline.renderFrame;
@@ -33,7 +37,8 @@ function fixture() {
     HeldObjectRenderOrder: {
       snapshot: () => ({ slushSinglePassEnabled: slush }),
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
-      performanceCounters: () => ({ slushSinglePassDraws: slushDraws }),
+      performanceCounters: () => ({ waterReplayCount: wet, slushSinglePassDraws: slushDraws,
+        slushSinglePassFallbacks: rejected, slushEligibilityMs: proofMs, slushRejectionCounts: { 'uneven slush': rejected } }),
     },
     WorldRenderPipeline: pipeline,
     RuntimeFrameScheduler: {
@@ -75,7 +80,7 @@ function fixture() {
     assert.deepEqual(storageWrites, []);
   }
   return { window, pump, changes, assertRestored,
-    setArea(next) { area = next; }, setOutline(next) { outline = next; } };
+    setArea(next) { area = next; }, setOutline(next) { outline = next; }, rejectSlush() { rejectSlush = true; } };
 }
 
 (async () => {
@@ -93,6 +98,14 @@ function fixture() {
   assert.equal(r.noise.medianMs, 0);
   const wet = r.rows.find(x => x.id === 'slushSinglePass'), trees = r.rows.find(x => x.id === 'treeInstancing');
   assert.equal(wet.activity, 'observed');
+  for (const w of wet.windows) {
+    assert.equal(w.on.slush.combined, w.on.slush.wet);
+    assert.equal(w.on.slush.rejected, 0);
+    assert.equal(w.on.slush.eligibilityMs, w.on.slush.combined * 0.125);
+    assert.equal(w.off.slush.combined, 0);
+    assert(w.on.slush.combined >= w.on.frames); // Non-rendering gaps can exclude intervals but not wet transactions.
+  }
+  assert.match(f.window.RenderABBenchmark.lastText(), /optimized=100%/);
   assert.equal(wet.delta.medianMs, -5);
   assert.equal(wet.delta.p95Ms, -5);
   assert.equal(wet.delta.driverMs, -2);
@@ -102,6 +115,53 @@ function fixture() {
   assert(r.skipped.some(x => x.id === 'missing'));
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');
   f.assertRestored();
+
+  const rejected = fixture();
+  rejected.rejectSlush();
+  const rr = await rejected.pump(rejected.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }));
+  assert.equal(rr.rows[0].activity, 'wet replay rejected');
+  assert.equal(rr.rows[0].screening, 'not exercised');
+  for (const w of rr.rows[0].windows) {
+    assert.equal(w.on.slush.combined, 0);
+    assert.equal(w.on.slush.rejected, w.on.slush.wet);
+    assert.equal(w.on.slush.reasons['uneven slush'], w.on.slush.rejected);
+  }
+  assert.match(rejected.window.RenderABBenchmark.lastText(), /optimized=0%.*uneven slush=/);
+  rejected.assertRestored();
+
+  // Exercise the production proof with one large certified chunk and one
+  // smaller scanned chunk, without constructing a renderer.
+  const heldSource = fs.readFileSync('docs/js/held-object-render-order.js', 'utf8');
+  const proofSource = heldSource.slice(heldSource.indexOf('  function slushSinglePassRejection('),
+    heldSource.indexOf('  function slushReplayTileBounds('));
+  assert(proofSource.includes('function slushSinglePassRejection'));
+  const proofContext = vm.createContext({
+    slushWorldGridMatrix: {}, getSurfaceOcclusionDepthOnly: () => undefined,
+    slushReplayTileBounds: () => ({ min: { x: 0, z: 0 }, max: { x: 20, z: 10 } }),
+  });
+  vm.runInContext(proofSource, proofContext);
+  const parent = {};
+  const cover = (bounds, flat, y, full = true) => {
+    const size = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]);
+    const heights = new Float32Array(size).fill(y);
+    return { parent, matrixWorld: { equals: () => true },
+      material: { isMeshBasicMaterial: true, userData: { environmentSurfaceMicroPlateauMaterial: 'slush' } },
+      geometry: { boundingBox: { min: { y }, max: { y } }, userData: { hobunjiFlatSlushCap: flat },
+        attributes: { position: { getY: () => y } } },
+      userData: { environmentSurfaceRuntime: true, hobunjiWaterTileFootprint: {
+        staticSlush: true, slushFull: full, bounds, slushTileHeights: heights, slushTileMinHeights: heights.slice(),
+      } },
+    };
+  };
+  const large = cover([0, 0, 12, 10], true, 1);
+  const small = cover([12, 0, 14, 10], false, 1);
+  const proof = covers => proofContext.slushSinglePassRejection(covers, {}, {});
+  assert.equal(proof([large, small]), null); // 120 flat tiles bypass the 96-tile scan budget.
+  assert.equal(proof([large, cover([12, 0, 14, 10], false, 2)]), 'uneven slush');
+  assert.equal(proof([small, large]), null); // Independent of chunk order.
+  assert.equal(proof([cover([0, 0, 12, 10], true, 1, false), small]), 'tile budget');
+  small.userData.hobunjiWaterTileFootprint.slushTileMinHeights[0] = 0;
+  assert.equal(proof([large, small]), 'uneven slush');
 
   const cancelled = fixture();
   const cr = await cancelled.pump(cancelled.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }), () => {

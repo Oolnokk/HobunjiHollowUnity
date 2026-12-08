@@ -159,6 +159,8 @@
   let slushSinglePassEnabled = false; // Opt-in render A/B until its coverage and device timing are measured.
   let slushSinglePassDraws = 0, slushSinglePassFallbacks = 0; // Pixel Probe counts submitted combined draws and rejected wet transactions.
   let slushSinglePassLastResult = 'idle'; // Diagnose why a sampled wet replay kept both draws.
+  let slushEligibilityMs = 0; // Cumulative CPU time of the opt-in eligibility proof.
+  const slushRejectionCounts = Object.create(null); // Cumulative reasons, copied only by diagnostic snapshots.
   let mixedWaterPrunedFrames = 0, mixedWaterPrunedBranches = 0, mixedWaterPruneFallbacks = 0, mixedWaterVisited = 0; // Device work counters.
   let replayRegistryMemoEnabled = false; // Independent A/B for synchronous visibility/classification reuse.
   let registryAncestorReads = 0, registryAncestorHits = 0, frontRegistryReuses = 0; // Shared ancestor checks and avoided front-list collections.
@@ -2163,6 +2165,15 @@
       const minX = Math.max(left, bounds.min.x), maxX = Math.min(right, bounds.max.x);
       const minZ = Math.max(top, bounds.min.z), maxZ = Math.min(bottom, bounds.max.z);
       if (maxX <= minX || maxZ <= minZ) continue;
+      // A fully covered, certified planar chunk needs no per-tile inspection.
+      // Its current vertex height follows uniform depth updates. Keep the common
+      // plane constraint across all intersecting chunks, including scanned ones.
+      if (footprint.slushFull === true && cover.geometry.userData.hobunjiFlatSlushCap === true) {
+        const y = cover.geometry.attributes.position.getY(0);
+        if (!Number.isFinite(y) || (height !== undefined && y !== height)) return 'uneven slush';
+        height = y;
+        continue;
+      }
       remaining -= (maxX - minX) * (maxZ - minZ);
       if (remaining < 0) return 'tile budget';
       for (let row = minZ; row < maxZ; row++) for (let col = minX; col < maxX; col++) {
@@ -4120,12 +4131,19 @@
           }
           // Distant meshes remain hidden from ALL replay stages, and the merged
           // shader rejects distant fragments of any nearby mesh as well.
-          const slushRejection = slushSinglePassEnabled
-            ? slushSinglePassRejection(nearbyTintCovers, camera, scissored ? scissorRect : null) : 'disabled';
+          let slushRejection = 'disabled'; // No timing or proof overhead on the default path.
+          if (slushSinglePassEnabled) {
+            const started = performance.now();
+            slushRejection = slushSinglePassRejection(nearbyTintCovers, camera, scissored ? scissorRect : null);
+            slushEligibilityMs += performance.now() - started;
+          }
           const combineSlush = slushRejection === null; // Scoped to the exact active cover set.
           if (slushSinglePassEnabled) {
             slushSinglePassLastResult = slushRejection ?? 'combined';
-            if (!combineSlush) slushSinglePassFallbacks++;
+            if (!combineSlush) {
+              slushSinglePassFallbacks++;
+              slushRejectionCounts[slushRejection] = (slushRejectionCounts[slushRejection] || 0) + 1;
+            }
           }
           const tintStates = prepareOverlayCoverTintMaterials(nearbyTintCovers, combineSlush);
           try {
@@ -4429,6 +4447,7 @@
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
       slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
+      slushEligibilityMs, slushRejectionCounts: { ...slushRejectionCounts },
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
@@ -4577,6 +4596,7 @@
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
       mixedWaterBranchPruneEnabled, mixedWaterPrunedFrames, mixedWaterPrunedBranches, mixedWaterPruneFallbacks, mixedWaterVisited,
       slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
+      slushEligibilityMs, slushRejectionCounts: { ...slushRejectionCounts },
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,

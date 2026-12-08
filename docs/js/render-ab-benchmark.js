@@ -651,6 +651,41 @@
     realTimeShadows: ['Visual cost comparison; requires a scene with shadow casters.'],
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
+  // Read cumulative counters only at window boundaries, not every frame.
+  const slushCounters = () => window.HeldObjectRenderOrder?.performanceCounters?.();
+  function slushWindowDelta(before, after) {
+    const keys = ['waterReplayCount', 'slushSinglePassDraws', 'slushSinglePassFallbacks', 'slushEligibilityMs'];
+    if (!before || !after || !keys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
+    const reasons = {};
+    for (const [reason, count] of Object.entries(after.slushRejectionCounts || {})) {
+      const delta = count - (before.slushRejectionCounts?.[reason] || 0);
+      if (delta > 0) reasons[reason] = delta;
+    }
+    return {
+      wet: after.waterReplayCount - before.waterReplayCount,
+      combined: after.slushSinglePassDraws - before.slushSinglePassDraws,
+      rejected: after.slushSinglePassFallbacks - before.slushSinglePassFallbacks,
+      eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons,
+    };
+  }
+  function slushReport(row) {
+    const samples = row.windows.map(w => w.on.slush);
+    const offSamples = row.windows.map(w => w.off.slush);
+    if ([...samples, ...offSamples].some(s => !s)) return 'Slush detail: counters unavailable.';
+    const totals = { wet: 0, combined: 0, rejected: 0, eligibilityMs: 0, reasons: {} };
+    for (const s of samples) {
+      for (const k of ['wet', 'combined', 'rejected', 'eligibilityMs']) totals[k] += s[k];
+      for (const [reason, count] of Object.entries(s.reasons)) totals.reasons[reason] = (totals.reasons[reason] || 0) + count;
+    }
+    const attempts = totals.combined + totals.rejected;
+    const offWet = offSamples.reduce((sum, s) => sum + s.wet, 0);
+    const pct = totals.wet ? round2(100 * totals.combined / totals.wet) + '%' : 'n/a';
+    const reasons = Object.entries(totals.reasons).sort((a, b) => b[1] - a[1]).map(([reason, n]) => reason + '=' + n).join(', ') || 'none';
+    return 'Slush detail (sampled windows, wet replay transactions): OFF wet=' + offWet + ', ON wet=' + totals.wet
+      + ', eligible/combined=' + totals.combined + ', rejected=' + totals.rejected + ', optimized=' + pct
+      + '; proof CPU total=' + round2(totals.eligibilityMs) + ' ms, per attempt='
+      + (attempts ? (totals.eligibilityMs / attempts).toFixed(4) + ' ms' : 'n/a') + '; reasons: ' + reasons + '.';
+  }
   const pilotExtras = [
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
@@ -739,7 +774,11 @@
           return;
         }
         if (driverMs == null || !drew) { last = null; return; }
-        if (remaining > 0) { remaining--; last = stamp; return; }
+        if (remaining > 0) {
+          remaining--; last = stamp;
+          if (remaining === 0 && sink.captureSlush) sink.slushBefore = slushCounters();
+          return;
+        }
         if (last != null) {
           sink.sampleMs += stamp - last;
           sink.intervals.push(stamp - last);
@@ -753,16 +792,20 @@
     running = true;
     optInsCancelled = false;
 
-    const sample = (minimumMs = 0) => {
+    const sample = (minimumMs = 0, captureSlush = false) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
           sink = null;
           stopOptInWindow = null;
-          if (error) reject(error); else resolve(data);
+          if (error) reject(error);
+          else {
+            if (data.captureSlush) data.slush = slushWindowDelta(data.slushBefore, slushCounters());
+            resolve(data);
+          }
         };
         sink = data;
         remaining = warmup;
@@ -772,6 +815,7 @@
     const summarizePilot = data => ({
       medianMs: pilotMedian(data.intervals), p95Ms: percentile(data.intervals, 0.95),
       driverMs: mean(data.driver), frames: data.intervals.length, sampleMs: data.sampleMs,
+      ...(data.captureSlush ? { slush: data.slush } : {}),
     });
     const summarizePair = (a, b) => ({
       medianMs: b.medianMs - a.medianMs, p95Ms: b.p95Ms - a.p95Ms, driverMs: b.driverMs - a.driverMs,
@@ -810,19 +854,22 @@
               requireSameScene();
               restoreToggle(t, on);
               const before = on ? activity?.() : null;
-              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
+              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, t.id === 'slushSinglePass'));
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
                 const after = activity();
-                data.activity = Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
+                data.activity = t.id === 'slushSinglePass' ? (data.slush?.combined ?? null)
+                  : Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
               }
               pair[on ? 'on' : 'off'] = data;
             }
             windows.push({ order: n % 2 ? 'BA' : 'AB', ...pair, delta: summarizePair(pair.off, pair.on) });
           }
           rows.push({ id: t.id, name: t.name, original, note, activity: !activity ? 'not verified'
-            : windows.some(w => w.on.activity > 0) ? 'observed' : 'not exercised', windows });
+            : windows.some(w => w.on.activity > 0) ? 'observed'
+            : t.id === 'slushSinglePass' && windows.some(w => w.on.slush?.rejected > 0) ? 'wet replay rejected'
+            : windows.every(w => w.on.activity == null) ? 'not verified' : 'not exercised', windows });
         } finally { restoreToggle(t, original); }
       }
       for (let n = 0; n < Math.floor(pairs / 2); n++) await sampleControl();
@@ -841,7 +888,7 @@
       [key, Math.max(0, ...controlNoise.map(sample => Math.abs(sample[key])))]));
     for (const row of rows) {
       row.delta = Object.fromEntries(Object.keys(noise).map(key => [key, pilotMedian(row.windows.map(w => w.delta[key]))]));
-      row.screening = row.activity === 'not exercised' ? 'not exercised'
+      row.screening = row.activity === 'not exercised' || row.activity === 'wet replay rejected' ? 'not exercised'
         : aborted ? 'incomplete'
         : row.windows.every(w => w.delta.medianMs < -noise.medianMs) ? 'median faster in each pair'
         : row.windows.every(w => w.delta.medianMs > noise.medianMs) ? 'median slower in each pair'
@@ -854,6 +901,7 @@
       'Starting settings: ' + basis.map(([id, value]) => id + '=' + (value ? 'on' : 'off')).join(', ') + '.',
       'Unchanged A/A control drift (max absolute): median ' + round2(noise.medianMs) + ' ms, p95 ' + round2(noise.p95Ms) + ' ms, driver ' + round2(noise.driverMs) + ' ms.',
       ...rows.map(r => `${r.name} [${r.id}]: median ${round2(r.delta.medianMs)} ms, p95 ${round2(r.delta.p95Ms)} ms, driver ${round2(r.delta.driverMs)} ms; workload ${r.activity}; ${r.screening}. ${r.note}`),
+      ...rows.filter(r => r.id === 'slushSinglePass').map(slushReport),
       ...skipped.map(r => 'Skipped ' + r.id + ': ' + r.reason),
       ...pilotExcluded.map(([id, reason]) => 'Separate test: ' + id + ': ' + reason),
       ...(aborted ? ['Stopped: ' + aborted] : []),
