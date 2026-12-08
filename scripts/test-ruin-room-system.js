@@ -89,7 +89,19 @@ const player={x:14,z:14,y:0};
 const enemy={areaId:ruin,health:10,x:34*TILE,y:14*TILE,homeX:35*TILE,homeY:14*TILE,
   vx:20,vy:-10,state:'chase',targetPlayer:player,
   avatarRef:{group:{visible:true,position:{x:34,y:0,z:14}}}};
-const hostiles=new Set([enemy]);
+// Use the real transfer owner and index so the production room scheduler cannot
+// silently park an enrolled animal outside its indexed area.
+const areaWindow={};
+require('node:vm').runInNewContext(require('node:fs').readFileSync('docs/js/actor-registry.js','utf8'),{window:areaWindow,console});
+const priorAreaRegistry=global.ActorRegistry; // Restore the CommonJS module's runtime root after this fixture.
+global.ActorRegistry=areaWindow.ActorRegistry;
+const hostiles=areaWindow.ActorRegistry.createHostileRoster();
+areaWindow.ActorRegistry.markHostileAreaIndexable(enemy);
+hostiles.add(enemy);
+for(let i=0;i<320;i++){const far={areaId:'other-map',health:10};areaWindow.ActorRegistry.markHostileAreaIndexable(far);hostiles.add(far);}
+const areaIndex=areaWindow.ActorRegistry.hostileAreaIndex;
+areaIndex.setEnabled(true);
+const ruinCandidates=()=>[...hostiles.candidatesForArea(()=>ruin)];
 const walker={area:ruin,root:{visible:true,position:{x:34,y:0,z:14}}};
 const walkers=[walker]; // A civilian NPC's update loop follows the same area guard as hostiles.
 const hronalLayout={...layout,rooms:layout.rooms.map(room=>({...room,theme:'hronal'}))}; // Every tradition now keeps isolated light ownership without a projected hull.
@@ -100,6 +112,8 @@ session.tick(.31);
 assert.equal(session.snapshot().totalRooms,3);
 assert.equal(session.activeRoomId,room1.id);
 assert.equal(enemy.areaId,'__ruin_room_sleep__:'+ruin);
+assert.equal(areaIndex.audit().ok,true);
+assert.equal(ruinCandidates().includes(enemy),false,'parked enemy is absent from the real area index');
 assert.equal(enemy.x,35*TILE,'enemy resets to its recorded home on exit/not-current');
 assert.equal(enemy.state,'idle');
 assert.equal(enemy.avatarRef.group.visible,false);
@@ -111,6 +125,8 @@ player.x=34;player.z=14;
 session.tick(.31);
 assert.equal(session.activeRoomId,room2.id);
 assert.equal(enemy.areaId,ruin,'reentering a room wakes its enemies');
+assert.equal(areaIndex.audit().ok,true);
+assert.equal(ruinCandidates().includes(enemy),true,'waking returns enemy to the real area index');
 assert.equal(enemy.avatarRef.group.visible,true);
 assert.equal(walker.area,ruin);
 assert.equal(walker.root.visible,true,'civilian NPC walker wakes with its room');
@@ -197,6 +213,9 @@ assert.equal(enemy.areaId,'__ruin_room_sleep__:'+ruin,'leaving the room immediat
 assert.equal(walker.area,'__ruin_room_sleep__:'+ruin,'civilian NPCs also stop when the player leaves');
 session.dispose();
 assert.equal(enemy.areaId,ruin,'disposing a dungeon never leaves stale sleeping actors');
+assert.equal(areaIndex.audit().ok,true);
+assert.equal(ruinCandidates().includes(enemy),true);
+areaIndex.setEnabled(false);global.ActorRegistry=priorAreaRegistry;
 assert.equal(walker.area,ruin,'no NPC remains assigned to a sleeping synthetic area after cleanup');
 const tothalSession=Rooms.mount({layout,getPlayerPosition:()=>player,getPlayerY:()=>player.y,
   getHostiles:()=>new Set(),getWalkers:()=>[],mapId:ruin,tile:TILE});

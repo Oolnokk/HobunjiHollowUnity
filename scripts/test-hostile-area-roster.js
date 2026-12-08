@@ -140,6 +140,33 @@ function fixture(on = true) {
   f.actor('local','a');
   assert.equal(f.roster.candidatesForArea(f.getArea),f.roster,'low omitted count stays on native traversal');
 }
+{
+  const f=fixture(), actor=f.actor('converted','b');
+  actor.isCompanion=true;
+  f.registry.setActorArea(actor,'b'); // Conversion must demote even on a same-area transfer.
+  assert(f.collect().includes('converted'),'converted companion stays on conservative traversal');
+  assert.equal(f.control.audit().ok,true);
+}
+{
+  const f=fixture(), actor=f.actor('converted','b');
+  actor.combatTutorialTarget=true;
+  assert.equal(f.control.audit().ok,false,'audit detects all ownership changes, not only headtakers');
+  assert.equal(f.control.snapshot().auditFailures,1);
+}
+{
+  const f=fixture(), local=f.actor('local','a'), later=f.actor('later','b');
+  const seen=[];
+  for(const actor of f.roster.candidatesForArea(f.getArea)){
+    if(actor.areaId==='a')seen.push(actor.id);
+    if(actor===local){
+      later.areaId='a'; // Deliberately violate the contract within an active iteration.
+      assert.equal(f.control.audit().ok,false);
+      assert.equal(f.roster.candidatesForArea(f.getArea),f.roster,'new requests immediately fail open');
+    }
+  }
+  assert.deepEqual(seen,['local','later'],'failed audit cannot filter remaining records using stale area data');
+  assert.equal(f.control.isEnabled(),false);
+}
 // Execute actual production roster pass with death repair, cross-area cleanup and grazing order.
 function runProduction(on, remote=false, march=false){
   const f=fixture(on);

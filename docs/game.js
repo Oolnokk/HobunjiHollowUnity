@@ -7669,6 +7669,8 @@
         _lastInactiveCreatureTextureArea = currentArea;
         noteZoneVisited(currentArea); // Fires once per area change; the inactive zone cache trims shortly after the arrival settles.
         scheduleZoneCacheTrim();
+        // An actual local area transition is a safe integrity boundary, not a per-frame scan.
+        if (window.ActorRegistry.hostileAreaIndex.isEnabled()) window.ActorRegistry.hostileAreaIndex.audit();
         for (const c of hostileObjects) if (c.areaId !== currentArea) {
           releaseInactiveCreatureTextures(c);
           releaseCreatureVisuals(c); // An inactive zone keeps creature data, not full animal rigs.
