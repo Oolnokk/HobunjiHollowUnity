@@ -82,7 +82,9 @@ assert.equal(begin(b.api,'npc'),null);
 const scene = {};
 const root = (x,visible=true,parent=scene)=>({position:{x,y:1,z:0},visible,parent});
 const attackMote=root(-20), trailRoot=root(-20), deathRoot=root(-20);
+const weapon=root(-20), holstered=root(-20,false), flask=root(-20), npcWeapon=root(-20), afterimage=root(-20), heavy=root(-20), chargeGhost=root(-20);
 const enemy=actor(-20,{avatarRef:{group:root(-20)},groundShadow:root(-20),_ringHud:root(-20),
+  _banditToolHolder:weapon,_banditRangedToolHolder:holstered,_banditFlaskToolHolder:flask,
   _animalAttack:{state:{},def:{visitParticleRoots(_state,visit){visit(attackMote);}}}});
 const near=actor(-5,{avatarRef:{group:root(-5)}});
 const visible=actor(20,{avatarRef:{group:root(20)}});
@@ -99,6 +101,10 @@ assert.equal(enemy.avatarRef.group.visible,true,'simulation never changes visual
 // Mock the existing detached-effect owners, not a scene-wide traversal.
 b.window.Combat={visitUnobservedMeleeTrailRoots(gate,visit){if(gate(enemy))visit(trailRoot);}};
 b.window.CreatureDeath={visitUnobservedSprayRoots(gate,visit){if(gate(enemy))visit(deathRoot);}};
+b.window.NpcHeldEquipment={visitOwnedRenderRoots(w,visit){if(w===npc)visit(npcWeapon);}};
+b.window.HobunjiDodgeFeedback={visitUnobservedAfterimageRoots(gate,visit){if(gate(enemy))visit(afterimage);}};
+b.window.Combat.heavyTelegraphVisuals={visitUnobservedRoots(gate,visit){if(gate(enemy))visit(heavy);}};
+b.window.Combat.counterShieldAuthoredVisuals={visitUnobservedTrailRoots(gate,visit){if(gate(enemy))visit(chargeGhost);}};
 const restore=b.api.suspendVisualExperiment(scene,[enemy,near,visible,hidden,foreign],[npc]);
 assert.equal(enemy.avatarRef.group.visible,false);
 assert.equal(enemy.groundShadow.visible,false);
@@ -108,11 +114,15 @@ assert.equal(near.avatarRef.group.visible,true);
 assert.equal(visible.avatarRef.group.visible,true);
 assert.equal(foreign.avatarRef.group.visible,true);
 assert.equal(b.api.visibilitySnapshot().lastVisualActorsHidden,2);
-assert.equal(b.api.visibilitySnapshot().visualRootsHidden,7);
+assert.equal(b.api.visibilitySnapshot().visualRootsHidden,13);
+for (const node of [weapon,flask,npcWeapon,afterimage,heavy,chargeGhost]) assert.equal(node.visible,false);
+assert.equal(holstered.visible,false);
 assert.equal(attackMote.visible,false);
 assert.equal(trailRoot.visible,false);
 assert.equal(deathRoot.visible,false);
 restore();
+for (const node of [weapon,flask,npcWeapon,afterimage,heavy,chargeGhost]) assert.equal(node.visible,true);
+assert.equal(holstered.visible,false);
 assert.equal(attackMote.visible,true);
 assert.equal(trailRoot.visible,true);
 assert.equal(deathRoot.visible,true);
@@ -129,6 +139,8 @@ assert.equal(failed,true);
 assert.equal(enemy.avatarRef.group.visible,true);
 assert.equal(attackMote.visible,true);
 assert.equal(npc.root.visible,true);
+assert.equal(weapon.visible,true);
+assert.equal(npcWeapon.visible,true);
 delete b.window.Combat;
 camera.projectionMatrix.side=-1;
 b.api.prepareVisualExperiment(camera,player,'forest',32,()=>1);

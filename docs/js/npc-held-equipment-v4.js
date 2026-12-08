@@ -799,6 +799,14 @@
     async attachCutsceneWalker(walker) { cinematicWalkers.add(walker); const state = wrapWalker(walker); const loadout = watchmanLoadoutFor(walker); if (state && loadout) await buildWatchman(state, loadout); },
     updateCutsceneWalker(walker) { const state = stateByWalker.get(walker); if (state) updateState(state); },
     detachCutsceneWalker(walker) { cinematicWalkers.delete(walker); const state = stateByWalker.get(walker); if (state) { disposeState(state); stateByWalker.delete(walker); } },
+    visitOwnedRenderRoots(walker, visit) {
+      const state = stateByWalker.get(walker); // Reuse equipment ownership, no traversal.
+      if (state?.holder) visit(state.holder);
+      const station = walker?.stationToolMesh;
+      if (station?.userData?.hobunjiHeldPortraitOwner === walker.root) visit(station);
+      const instrument = state?.kurrayaHolder; // Do not hide a stationary world instrument without an owner tag.
+      if (instrument?.userData?.hobunjiHeldPortraitOwner === walker.root) visit(instrument);
+    },
     debugSnapshot: snapshot,
     rescan() { scan(); return snapshot(); },
   };

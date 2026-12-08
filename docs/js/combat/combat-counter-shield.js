@@ -337,6 +337,7 @@
     ghost.mesh.visible = false;
     ghost.mesh.geometry = null; // Don't retain old actors' weapon geometries across zone unloads.
     ghost.holder = null; // Drop the producer identity when the reusable ghost returns to the pool.
+    ghost.visualOwner = null;
     if (ghost.mesh.material.uniforms?.map) ghost.mesh.material.uniforms.map.value = null;
     if (trailGhostPool.length < MAX_MOTION_TRAILS) trailGhostPool.push(ghost);
     else ghost.mesh.material?.dispose?.();
@@ -350,7 +351,7 @@
     for (let i = trailGhosts.length - 1; i >= 0; i--) {
       const ghost = trailGhosts[i];
       const age = Math.max(0, timeS - ghost.bornAt);
-      if (age >= TRAIL_LIFETIME_S) {
+      if (age >= TRAIL_LIFETIME_S || (ghost.visualOwner && window.DevTestingSwitchbox?.skipUnobservedVfx?.(ghost.visualOwner))) {
         recycleTrailGhost(ghost);
         trailGhosts.splice(i, 1);
         continue;
@@ -417,6 +418,7 @@
     mesh.visible = true;
     scene.add(mesh);
     ghost.holder = holder; // Disposal retires active borrowers before releasing the held weapon.
+    ghost.visualOwner = style.visualOwner || null; // Only enemy-generated ghost records carry this identity.
     ghost.bornAt = timeS;
     ghost.baseOpacity = 0.20 + clamp01(style.intensity) * 0.16;
     trailGhosts.push(ghost);
@@ -551,6 +553,7 @@
               expansion: liveCharge,
               color: OFFENSIVE_CHARGE_COLOR,
               label: 'Charged Breaker',
+              visualOwner: visual.actor,
               flowStrength: 1,
               flowSpeed: 8.5,
               overlayMode: 'stepped',
@@ -638,6 +641,10 @@
   window.Combat.counterShieldAuthoredVisuals = {
     update: syncAuthoredCounterShieldVisuals,
     releaseHolder,
+    visitUnobservedTrailRoots(isUnobserved, visit) {
+      if (!isUnobserved) return;
+      for (const ghost of trailGhosts) if (ghost.visualOwner && isUnobserved(ghost.visualOwner)) visit(ghost.mesh);
+    },
     snapshot: authoredVisualSnapshot,
   };
   window.Combat.weaponChargeGlow = {

@@ -493,7 +493,7 @@
     }
   }
 
-  function spawnAfterimageForRoot(root, reason, worldOffsetX = 0, worldOffsetZ = 0, opacityScale = 1) {
+  function spawnAfterimageForRoot(root, reason, worldOffsetX = 0, worldOffsetZ = 0, opacityScale = 1, visualOwner = null) {
     if (!afterimagesEnabled) return false; // Disabled means no portrait scans, skinning, geometry, canvas work, or GPU allocations.
     if (!(opacityScale > 0) || !Number.isFinite(opacityScale)) return false; // Stationary or fully blocked actions produce no visible blur.
     const THREE = window.THREE;
@@ -570,7 +570,7 @@
     if (!entries.length) return false;
 
     for (const entry of entries) scene.add(entry.mesh);
-    blinkAfterimages.push({ entries, ageS: 0, reason, root });
+    blinkAfterimages.push({ entries, ageS: 0, reason, root, visualOwner });
     afterimageRuntimeDebug.active = blinkAfterimages.length;
     afterimageRuntimeDebug.spawned += 1;
     if (String(reason).startsWith('enemy-')) afterimageRuntimeDebug.enemySnapshots += 1;
@@ -652,6 +652,11 @@
       }
       if (entity.isBandit) window.BanditCombat?.setCombatExpression?.(entity, inCombat); // Bandit/Minion/Lich humanoids share this synchronous frown/resting portrait swap.
       if (!afterimagesEnabled || entity.health <= 0 || !entity.avatarRef?.group) continue; // Frown processing remains active even with ghosts off.
+      if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(entity)) {
+        enemyAfterimageMotion.delete(entity);
+        afterimageTravelByActor.delete(entity); // No accumulated hidden motion on wake.
+        continue;
+      }
       const dodging = !!(entity.dodging || entity._enemyDodge); // Animals only need trail sampling while actually dodging.
       if (!entity.isBandit && !dodging) {
         if (enemyAfterimageMotion.has(entity)) {
@@ -669,7 +674,7 @@
       const travel = updateAfterimageTravel(entity, dodging, !!entity._banditLunging); // Enemy trails use the same actual-distance scale as the player.
       if (dodging && (!motion.dodgeActive || t - motion.lastDodgeAtS >= AFTERIMAGE_FORCED_MOVE_INTERVAL_S)) {
         motion.lastDodgeAtS = t;
-        spawnAfterimageForRoot(entity.avatarRef.group, 'enemy-dodge', 0, 0, distanceAfterimageIntensity(travel.dodgeTiles));
+        spawnAfterimageForRoot(entity.avatarRef.group, 'enemy-dodge', 0, 0, distanceAfterimageIntensity(travel.dodgeTiles), entity);
       }
       if (!dodging) motion.lastDodgeAtS = -Infinity;
       motion.dodgeActive = dodging;
@@ -677,7 +682,7 @@
       const lunging = !!entity._banditLunging;
       if (lunging && (!motion.lungeActive || t - motion.lastLungeAtS >= AFTERIMAGE_FORCED_MOVE_INTERVAL_S)) {
         motion.lastLungeAtS = t;
-        spawnAfterimageForRoot(entity.avatarRef.group, 'enemy-lunge', 0, 0, distanceAfterimageIntensity(travel.lungeTiles));
+        spawnAfterimageForRoot(entity.avatarRef.group, 'enemy-lunge', 0, 0, distanceAfterimageIntensity(travel.lungeTiles), entity);
       }
       if (!lunging) motion.lastLungeAtS = -Infinity;
       motion.lungeActive = lunging;
@@ -693,7 +698,7 @@
     for (let i = blinkAfterimages.length - 1; i >= 0; i -= 1) {
       const record = blinkAfterimages[i];
       record.ageS += safeDt;
-      if (record.ageS >= AFTERIMAGE_LIFETIME_S) {
+      if (record.ageS >= AFTERIMAGE_LIFETIME_S || (record.visualOwner && window.DevTestingSwitchbox?.skipUnobservedVfx?.(record.visualOwner))) {
         blinkAfterimages.splice(i, 1);
         recycleAfterimage(record);
         continue;
@@ -1043,6 +1048,13 @@
   }
 
   window.HobunjiDodgeFeedback = Object.freeze({
+    visitUnobservedAfterimageRoots(isUnobserved, visit) {
+      if (!isUnobserved || !afterimagesEnabled) return;
+      for (const record of blinkAfterimages) {
+        if (!record.visualOwner || !isUnobserved(record.visualOwner)) continue;
+        for (const entry of record.entries) visit(entry.mesh);
+      }
+    },
     afterimagesEnabled: () => afterimagesEnabled, // Used by Settings and manual mobile performance comparisons.
     setAfterimagesEnabled, // Toggle without a reload; disabling actively disposes all previous ghosts.
     getDebug() {

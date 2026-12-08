@@ -665,9 +665,9 @@
     let completed = false; // Mark a failed native submission as an incomplete capture.
     let screenInkBeforeAtmosphere = false; // Last-frame diagnostic for the pre-lighting ink path.
     let finishWorldText = null; // Owned by this frame; released even if a native draw throws.
-    suspendScopes(scopeCtx, scopeRestores, captureTimings);
-    window.AuxPassRootPrune?.beginFrame?.(activeScene); // Round-robin layer-union revalidation for the depth/outline pass prune.
     try {
+      suspendScopes(scopeCtx, scopeRestores, captureTimings);
+      window.AuxPassRootPrune?.beginFrame?.(activeScene); // Round-robin layer-union revalidation for the depth/outline pass prune.
       worldFrame = hooks?.beginWorldFrame?.({ renderer, scene: activeScene, camera }) || null;
       // Frame-scoped whole-actor suppression; simulation still runs before and
       // after this render. Existing frustum culling handles camera-offscreen
@@ -688,15 +688,25 @@
       finishWorldText?.(true); // The final color writer, after painterly and Perception Mode.
       completed = true;
     } finally {
-      finishWorldText?.(false); // Idempotent; release reservations if any earlier pass failed.
-      pass('cleanup');
-      window.CloudForestFog?.endKanthicGlyphFrame?.(); // Restore authored visibility before resuming gameplay.
-      window.ActorRenderOcclusion?.endFrame?.(); // Release all render-only hostile/NPC suppressions before resuming game systems.
       const nativeRenders = worldFrame?.renders ?? null;
-      hooks?.endWorldFrame?.(); // Undo 'frame' presentation hooks (composed body, crop/NPC sway) before gameplay resumes.
-      restoreScopes(scopeRestores); // Batches, culls and hidden walkers are back to their real state.
+      pass('cleanup');
+      // A failed cleanup must not prevent other owners from restoring visibility.
+      try {
+        try { finishWorldText?.(false); }
+        finally {
+          try { window.CloudForestFog?.endKanthicGlyphFrame?.(); }
+          finally {
+            try { window.ActorRenderOcclusion?.endFrame?.(); }
+            finally { hooks?.endWorldFrame?.(); }
+          }
+        }
+      } finally {
+        restoreScopes(scopeRestores);
+        if (info) info.autoReset = infoAutoReset;
+        pass('idle');
+        if (captureHookOff) captureHookOff();
+      }
       if (captureHookOff) {
-        captureHookOff();
         capture = { at: now, area, outlines, completed, passes: captureRecords, scopeTimings: captureTimings,
           mainMatrixCensus: captureMainCensus, mainMatrixCensusError: captureMainCensusError,
           mainStaticWallAudit: captureStaticWallAudit };

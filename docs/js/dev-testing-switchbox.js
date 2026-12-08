@@ -266,7 +266,10 @@
   let visualHostileGate = null, visualNpcGate = null; // Shared by cosmetic emitters and the world render scope.
   function prepareVisualExperiment(camera, player, area, tile, surfaceAt, protectedView = false) {
     visualHostileGate = visualNpcGate = null;
-    if (!flags.renderOnlyOffscreenActors || protectedView) return;
+    if (!flags.renderOnlyOffscreenActors || protectedView) {
+      visibilityStats.lastVisualActorsHidden = 0;
+      return;
+    }
     visualHostileGate = beginVisibilityExperiment('hostile', camera, player, area, tile, surfaceAt, true);
     visualNpcGate = beginVisibilityExperiment('npc', camera, player, area, tile, surfaceAt, true);
   }
@@ -302,21 +305,32 @@
       const body = hide(c.avatarRef?.group);
       const shadow = hide(c.groundShadow);
       const rings = hide(c._ringHud);
+      const melee = hide(c._banditToolHolder); // Detached scene-owned weapons are not children of the body.
+      const ranged = hide(c._banditRangedToolHolder);
+      const flask = hide(c._banditFlaskToolHolder);
+      const legacyTrail = hide(c._banditTrailMesh);
       const attack = c._animalAttack; // Named attacks own their detached emitter meshes.
       attack?.def?.visitParticleRoots?.(attack.state, hide);
-      if (body || shadow || rings) actorsHidden++;
+      if (body || shadow || rings || melee || ranged || flask || legacyTrail) actorsHidden++;
     }
     try {
       for (const c of hostiles || []) hideCreature(c);
       for (const c of corpses || []) hideCreature(c);
       for (const w of walkers || []) {
         if (!visualNpcGate?.(w)) continue;
-        if (hide(w.root)) actorsHidden++;
+        const before = changed.length; // Earlier NPC culling may already have hidden the body.
+        hide(w.root);
+        hide(w.groundShadow);
+        window.NpcHeldEquipment?.visitOwnedRenderRoots?.(w, hide);
+        if (changed.length !== before) actorsHidden++;
       }
       // Existing detached particles/ribbons can outlive their spawning frame.
       // The owning modules enumerate only their live effect registries.
       window.Combat?.visitUnobservedMeleeTrailRoots?.(visualHostileGate, hide);
       window.CreatureDeath?.visitUnobservedSprayRoots?.(visualHostileGate, hide);
+      window.HobunjiDodgeFeedback?.visitUnobservedAfterimageRoots?.(visualHostileGate, hide);
+      window.Combat?.heavyTelegraphVisuals?.visitUnobservedRoots?.(visualHostileGate, hide);
+      window.Combat?.counterShieldAuthoredVisuals?.visitUnobservedTrailRoots?.(visualHostileGate, hide);
       visibilityStats.visualFrames++;
       visibilityStats.lastVisualActorsHidden = actorsHidden;
       visibilityStats.visualActorsHidden += actorsHidden;

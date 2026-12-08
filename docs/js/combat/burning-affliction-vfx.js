@@ -106,6 +106,10 @@
       record = null;
     }
     if (record) {
+      if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(entity)) {
+        disposeRecord(record, 'unobserved-experiment'); // Cosmetic emitter only.
+        return false;
+      }
       record.detachedAt = 0;
       return true;
     }

@@ -504,6 +504,7 @@
 
     for (const c of deps.hostileObjects) {
       if (!c?.isBandit || c.health <= 0 || c.areaId !== currentArea) continue;
+      if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(c)) continue; // Only this presentation registry is affected.
       liveActors.add(c);
       const offensive = isBanditOffensiveHeavy(c); // True across both the Charged Breaker windup and strike stages.
       const defensive = isBanditCounterShieldHeld(c, nowMs); // True for the exact Counter Shield guard window.
@@ -546,6 +547,15 @@
     // existing entries, which updateHeavyAttackPresentation (spliced earlier
     // in the same Combat.update chain) has already refreshed for this frame.
     activeVisuals: () => actorVisuals.values(),
+    visitUnobservedRoots(isUnobserved, visit) {
+      if (!isUnobserved) return;
+      for (const visual of actorVisuals.values()) {
+        if (!isUnobserved(visual.actor)) continue;
+        visit(visual.fieldGroup);
+        visit(visual.weaponGlowGroup);
+        visit(visual.fireGroup);
+      }
+    },
   }; // Exposes a narrow read-only/debug seam without exposing mutable effect internals.
 
   const previousCombatUpdate = window.Combat.update; // Piggybacks the existing combat frame hook instead of starting a second animation loop.
