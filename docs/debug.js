@@ -138,8 +138,7 @@
   // growing forever because nothing ever evicted it) can be spotted
   // empirically — by snapshotting every registered cache's current size —
   // instead of only by reading through every module by hand looking for
-  // the next one. js/performance-debug.js's low-FPS watcher uses this to
-  // auto-capture a snapshot the moment the game gets close to unplayable.
+  // the next one. The performance diagnostics UI calls this only on manual request.
   const _cacheRegistry = new Map(); // name -> () => number
   window.HobunjiCacheAudit = {
     register(name, sizeFn) {
@@ -404,7 +403,7 @@
       return;
     }
     const script = document.createElement('script');
-    script.src = 'js/performance-debug.js?v=20261206h5935974';
+    script.src = 'js/performance-debug.js?v=20261208relativeHitch2';
     script.async = true;
     script.dataset.hobunjiPerformanceDebug = '1';
     script.onload = _installCloudForestDevModeGate;
