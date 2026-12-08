@@ -26,7 +26,7 @@
     const {x,y,lungeStartX,lungeStartY,lungeDirX,lungeDirY,lungeDistancePx,lungeT}=actor;
     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(lungeStartX)||!Number.isFinite(lungeStartY)||
        !Number.isFinite(lungeDirX)||!Number.isFinite(lungeDirY)||!Number.isFinite(lungeDistancePx)||
-       !(lungeDistancePx>0)||(Number.isFinite(lungeT)&&lungeT<=0))return false;
+       !(lungeDistancePx>0)||!Number.isFinite(lungeT)||!(lungeT>0))return false;
     const endX=lungeStartX+lungeDirX*lungeDistancePx,endZ=lungeStartY+lungeDirY*lungeDistancePx; // Effective committed horizontal endpoint.
     if(!Number.isFinite(endX)||!Number.isFinite(endZ)||!((endX-x)*lungeDirX+(endZ-y)*lungeDirY>0))return false;
     out.x=x/tileSize;out.z=y/tileSize;out.endX=endX/tileSize;out.endZ=endZ/tileSize;

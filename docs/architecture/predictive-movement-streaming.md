@@ -1,6 +1,6 @@
 # Committed movement hints and static slush certificates
 
-First increment, based on main 35e4573c8dfb6e16eac396025a570772ba053280. Retains #2533 streaming pacing, #2551 tile consumers, #2553 tracking.
+First increment, branched from main 35e4573c8dfb6e16eac396025a570772ba053280 and reconciled with opaque-water main 59ebb743cc22711942e4b9c429337ebb35d6f21e. Retains #2533 streaming pacing, #2551 tile consumers, #2553 tracking.
 
 - PlayerAirMotionConfig.remainingLungePath(actor,tileSize,out) reads this actor's committed mobility/pitch-adjusted horizontal distance and direction. Endpoint is relative to native start, actual position is the segment start. No walking-speed assumption. Ended/invalid movement falls back. Hint only, never collision authority.
 - WildernessChunks intersects the finite segment with already queued chunk slabs. Current chunk wins, then earliest route entry, then legacy nearest/tie ordering. No extra residency, queue creation, staged cancellation or builds per update. Default on, device-local toggle; long lunges beyond residency do not force new loads.
@@ -8,3 +8,5 @@ First increment, based on main 35e4573c8dfb6e16eac396025a570772ba053280. Retains
 - No changes to collision, actor movement, water/snow, layers or art. General wilderness, vegetation corridor/fade, collision, perception and audio prediction remain separate work; their topology, rotations and moving actors need separate proofs.
 
 Verification: isolated execution of actual chunk and slush regression fixtures with minimal Node adapters; individualized short/long/reversed paths, no extra requests, disabled ordering, exact dual-center decisions/restores, producer mutation, setting changes, independent camera movement and discontinuous travel. Full Node CI, cache checker and native WebGPU pixel/performance capture remain required. No FPS claim.
+
+Review: discard scene certificates on invalid/inactive scopes, establish rollback before writes, preserve stale-release protection and require a valid positive native lunge timer. Both features participate in existing A/B settings; lunge measurements need actual matched routes with queued work. Added exception and scene-return tests. No device-level speedup claimed.

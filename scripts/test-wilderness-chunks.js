@@ -310,6 +310,11 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   assert.strictEqual(motion.remainingLungePath(actor,TILE,path),false);
   actor.lungeDistancePx=20*TILE;actor.lunging=false;
   assert.strictEqual(motion.remainingLungePath(actor,TILE,path),false);
+  const other={...actor,lunging:true,lungeDirX:1,lungeDistancePx:2*TILE};
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),true);
+  assert.strictEqual(path.endX,57,'independent actor uses its own shorter distance');
+  other.lungeT=NaN;
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'unknown active timer fails back to normal ordering');
 
   const route=context.WildernessChunks.createZone({mapId:'lunge-route',scene:new Group(),cols:200,rows:200,
     focusCol:55,focusRow:56,buildChunk:()=>({})});

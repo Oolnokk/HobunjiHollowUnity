@@ -153,7 +153,7 @@
       desc: 'Reuse a proven distance decision until actual player or camera movement expires it. Static slush only; unknown roots fall back.',
       available: () => typeof window.SlushDistanceLimit?.setPredictiveEnabled === 'function',
       read: () => window.SlushDistanceLimit.snapshot().predictiveEnabled, write: on => window.SlushDistanceLimit.setPredictiveEnabled(on) },
-    { group: 'Culling (skip what cannot be seen)', id: 'lungeChunkPriority', name: 'Prioritize chunks along attack movement', on: true,
+    { group: 'Culling (skip what cannot be seen)', id: 'lungeChunkPriority', name: 'Prioritize chunks along attack movement', on: true, benchmarkDefaultOn: true,
       desc: 'Reorder already queued terrain work using the current character\'s actual remaining lunge. No extra chunks or build budget.',
       available: () => typeof window.WildernessChunks?.setLungePriorityEnabled === 'function',
       read: () => window.WildernessChunks.isLungePriorityEnabled(), write: on => window.WildernessChunks.setLungePriorityEnabled(on) },

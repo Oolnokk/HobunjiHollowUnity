@@ -124,3 +124,34 @@ console.log('slush distance limit: ok');
   live?.();
   assert(b.r.children.every(m=>m.visible));
 }
+
+
+// Leaving the forest drops the proof even if the same scene later returns.
+// Exceptions after earlier visibility writes must roll back immediately.
+{
+  const w={};
+  vm.runInNewContext(source,{window:w,performance:{now:()=>0}});
+  const a=w.SlushDistanceLimit;
+  const s={isScene:true,children:[]};
+  const r={name:'hobunji_environment_surface_micro_plateau_slush',visible:true,parent:s,
+    userData:{environmentSurfaceMode:'slush'},children:[chunk(96,96),chunk(128,128)]};
+  r.children.forEach(m=>m.userData={environmentSurfaceMicroPlateau:true});
+  s.children.push(r);
+  w.EnvironmentSurfaceMicroPlateau={slushXZRevision:()=>1};
+  a.setPredictiveEnabled(true);
+  a.suspendForRender(s,camera,player,CF)?.();
+  a.suspendForRender(s,camera,player,CF)?.();
+  const before=a.snapshot();
+  assert(before.predictiveReuses>0);
+  a.suspendForRender(s,camera,player,'farm');
+  a.suspendForRender(s,camera,player,CF)?.();
+  assert.equal(a.snapshot().predictiveScans,before.predictiveScans+1);
+  // A getter failure while reusing a proven hidden list, after one prior write.
+  Object.defineProperty(r.children[1].geometry,'attributes',{get(){throw Error('fixture failure');},configurable:true});
+  assert.throws(()=>a.suspendForRender(s,camera,player,CF),/fixture failure/);
+  assert(r.children.every(m=>m.visible),'failed scope restores previous writes');
+  assert.equal(a.snapshot().scopeFailures,1);
+  Object.defineProperty(r.children[1].geometry,'attributes',{value:{position:{count:300}},configurable:true});
+  a.suspendForRender(s,camera,player,CF)?.();
+  assert(r.children.every(m=>m.visible));
+}
