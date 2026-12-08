@@ -210,8 +210,22 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
           const state=held.snapshot();
           actor.position.y=1.5;draw();const jump=pixel(.5,.75);
           actor.position.y=.5;indicator.visible=true;draw();const hud=pixel(.5,.75);
+          indicator.visible=false;
+          // Existing mist helper follows a depth-free color card without
+          // requiring any change to the authored color/depth settings.
+          actor.material.depthWrite=false;
+          const seal=new T.Mesh(actor.geometry,new T.MeshBasicMaterial({
+            colorWrite:false,depthWrite:true,depthTest:true,transparent:true,alphaTest:.5,side:T.DoubleSide
+          }));
+          seal.renderOrder=889;seal.userData.cloudForestAvatarDepthOccluder=true;
+          actor.add(seal);draw();
+          const sealedWet=pixel(.5,.75),sealedDry=pixel(.5,.25);
+          actor.position.y=1.5;draw();const sealedJump=pixel(.5,.75);
+          actor.position.y=.5;
+          const preservedColorDepth=actor.material.depthWrite===false;
+          actor.remove(seal);seal.material.dispose();actor.material.depthWrite=true;
           indicator.visible=false;held.setReplayMode('none');draw();const restored=pixel(.5,.75);
-          result[kind]={ordinary,wet,dry,jump,hud,restored,covers:state.depthWetCovers,
+          result[kind]={ordinary,wet,dry,jump,hud,restored,sealedWet,sealedDry,sealedJump,preservedColorDepth,covers:state.depthWetCovers,
             actorDepth:actor.material.depthWrite,coverDepth:cover.material.depthWrite};
           held.forgetScene(scene);
           for(const mesh of [actor,cover,indicator]){mesh.geometry.dispose();mesh.material.uniforms?.uWaterTexture?.value?.dispose();mesh.material.dispose();}
@@ -224,6 +238,9 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       assert(p.wet[0]>70&&p.wet[0]<220&&p.wet[2]>60,kind+' late water blends only nearer wet pixels '+JSON.stringify(p));
       for(const dry of [p.dry,p.jump,p.restored])assert(dry[0]>240&&dry[2]<10,kind+' dry/jump/round trip '+JSON.stringify(p));
       assert(p.hud[1]>240&&p.hud[0]<10&&p.hud[2]<10,kind+' overlay stays above water '+JSON.stringify(p));
+      assert(p.sealedWet[0]>70&&p.sealedWet[0]<220&&p.sealedWet[2]>60,kind+' existing depth helper preserves wet tint '+JSON.stringify(p));
+      for(const dry of [p.sealedDry,p.sealedJump])assert(dry[0]>240&&dry[2]<10,kind+' depth-free dry/jumping portrait protected by existing silhouette '+JSON.stringify(p));
+      assert(p.preservedColorDepth,kind+' original depth-free portrait color retained');
       assert.equal(p.covers,1,kind+' actual cover selected');
       assert(p.actorDepth&&!p.coverDepth,kind+' authored depth untouched');
     }

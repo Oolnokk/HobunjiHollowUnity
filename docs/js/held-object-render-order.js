@@ -1004,6 +1004,7 @@
           const object = item.object, order = Number(item.renderOrder) || 0;
           const wetPhase = order > -10000 && order < 900 ? smoothCover(item) : false; // Early atlas or late physical-depth cover.
           phaseCache.set(item, order <= -10000 ? -2
+            : wetPhase === 'depth-seal' ? 0.5 // Reuse an already scheduled colorless silhouette before late water.
             : object?.userData?.cloudForestAvatarDepthOccluder === true ? 2
             : object?.parent?.name === 'cloud_forest_mist_cylinders' && order >= 890 && order < 900 ? 3
             : order >= 900 ? 4 : wetPhase === 'overlay' ? 1.5 : wetPhase === 'late' ? 1 : wetPhase ? -1 : 0);
@@ -4293,6 +4294,12 @@
   // and effects depth-free. Do not promote them: shared materials and the coverage
   // cutoff make that unsafe, and the solid gear/pants already write ordinary depth.
   function lateWetSortPhase(item, covers) {
+    // Existing mist silhouettes follow the skinned portraits. Advance their
+    // depth-only draws, not the portrait color or its material.
+    if (item.object?.userData?.cloudForestAvatarDepthOccluder === true) {
+      return item.material?.colorWrite === false && item.material.depthWrite === true &&
+        item.material.depthTest === true ? 'depth-seal' : false;
+    }
     if (covers.has(item.object) && item.material?.transparent === true &&
         item.material.depthWrite === false && item.material.depthTest === true) return 'late';
     // Ground-projected indicators are explicitly authored above seasonal caps.
@@ -4340,7 +4347,8 @@
           isDepthWetCover(mesh) && (!mesh.layers || (mesh.layers.mask & camera.layers.mask) !== 0)) : [];
     const depthCoverSet = depthCovers.length ? new Set(depthCovers) : null; // Membership is constant for this synchronous draw.
     renderWithoutActorXray.depthWetCoverCount = depthCovers.length;
-    // No lower-body registry walk, material changes, or extra shader variants.
+    // No lower-body registry walk, material changes, extra shader variants or
+    // added silhouette draws. Existing mist cutouts are advanced by the sort.
     const lateCover = depthCoverSet ? item => lateWetSortPhase(item, depthCoverSet) : null;
     const renderBase = () => {
       try {

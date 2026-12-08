@@ -417,13 +417,25 @@ const label=item(10,-60,0,9);label.material={depthTest:false};
 for (const i of [water,slush]) i.material={transparent:true,depthWrite:false,depthTest:true};
 const covers=new Set([water.object,slush.object]);
 const all=[...mixed,indicator,label];
+// Actual depth helper order in game is 889; advance only a real depth stamp.
+mistDepth.renderOrder=889;
+mistDepth.material={colorWrite:false,depthWrite:true,depthTest:true,transparent:true};
+assert.equal(phase(mistDepth,covers),'depth-seal');
+assert.equal(phase({...mistDepth,material:{...mistDepth.material,colorWrite:true}},covers),false);
+assert.equal(phase({...mistDepth,material:{...mistDepth.material,depthWrite:false}},covers),false);
+assert.equal(phase({...mistDepth,material:{...mistDepth.material,depthTest:false}},covers),false);
 smoothSort(renderer,null,()=>{
   const order=all.slice().sort(installed).map(i=>i.id);
-  assert.deepEqual(order,[8,2,1,3,4,10,9,5,6,7]);
+  assert.deepEqual(order,[8,2,1,5,3,4,10,9,6,7]);
   for(const a of all)for(const b of all)for(const c of all)
     if(installed(a,b)<=0&&installed(b,c)<=0)assert(installed(a,c)<=0,'overlay-aware sort is transitive');
 },i=>phase(i,covers));
 assert.equal(installed,null);
 assert.throws(()=>smoothSort(renderer,null,()=>{throw Error('late wet draw error');},i=>phase(i,covers)),/late wet draw error/);
 assert.equal(installed,null,'native sort restored after late wet error');
-console.log('late wet depth ordering, indicator protection and exception restoration passed');
+// Material mode retains the previous mist depth phase.
+smoothSort(renderer,null,()=>{
+  assert.deepEqual(all.slice().sort(installed).map(i=>i.id),[8,3,4,10,9,2,1,5,6,7]);
+},isCover);
+assert.equal(installed,null);
+console.log('late wet depth ordering, existing silhouette reuse, indicator protection and exception restoration passed');
