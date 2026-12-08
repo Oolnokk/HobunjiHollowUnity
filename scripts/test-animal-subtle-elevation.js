@@ -238,6 +238,17 @@ debug = context.window.HobunjiAnimalSubtleElevation.getDebug();
 assert.equal(debug.waterActors, 0, 'water diagnostics confirm no actor received a water Y correction');
 assert.equal(debug.lastWaterSurfaceY, null, 'no water-surface Y correction is recorded when render shifting is disabled');
 
+// Opaque mode uses the actual rendered surface and restores movement positions.
+context.window.HeldObjectRenderOrder = { createOpaqueWaterSampler: () => (x,z) =>
+  x === 4.5 && z === 7.5 ? 0.75 : null };
+renderer.render();
+assert.ok(Math.abs(observed.player - (0.75 - 1 - 0.35)) < 1e-9, 'player centroid accounts for the later composer lift');
+assert.equal(observed.companion,1.35,'above-water animal does not snap down to water');
+assert.equal(observed.npc,1.5,'above-water NPC does not snap down to water');
+assert.equal(playerRoot.position.y,0,'player movement position restores');
+assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
+delete context.window.HeldObjectRenderOrder;
+
 // Prone-water regression: ResourceSystem.tick stays authoritative for normal
 // maintenance, then the shared bridge adds environmental Health damage and
 // Winded Stamina to a prone actor in a river/stream.
