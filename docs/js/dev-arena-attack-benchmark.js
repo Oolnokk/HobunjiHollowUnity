@@ -31,7 +31,7 @@
   function assertRun(s){
     if(run!==s || s.cancelled || !inArena() || document.hidden || deps.getActiveScene()!==s.scene)throw Error('Run stopped: arena, focus or scene changed.');
     if(Math.hypot(deps.player.x-s.playerX,deps.player.y-s.playerY)>deps.TILE*.15)throw Error('Player moved; stand still during the benchmark.');
-    const cam=deps.getActiveCamera?.(); if(cam&&s.camera&&Math.hypot(cam.position.x-s.camera.x,cam.position.y-s.camera.y,cam.position.z-s.camera.z)>.15)throw Error('Camera moved; keep the view fixed.');
+    const cam=deps.getActiveCamera?.(); if(cam&&s.camera&&(Math.hypot(cam.position.x-s.camera.x,cam.position.y-s.camera.y,cam.position.z-s.camera.z)>.15 || (cam.quaternion&&s.camera.q&&Math.abs(cam.quaternion.x*s.camera.q.x+cam.quaternion.y*s.camera.q.y+cam.quaternion.z*s.camera.q.z+cam.quaternion.w*s.camera.q.w)<.9999)))throw Error('Camera moved; keep the view fixed.');
     for(const c of deps.hostileObjects)if(c.areaId===AREA && c.health>0 && c!==s.attacker && c!==s.dummy)throw Error('Another live creature entered the test lane.');
     for(const c of deps.companionObjects||[])if(c.areaId===AREA && c.health>0)throw Error('Remove companions before benchmarking.');
   }
@@ -54,7 +54,7 @@
     window.RangedWeapons?.retireOwnerProjectiles?.(c);
     window.BanditCombat?.cancelLunge?.(c);
     deps.hostileObjects.delete(c);
-    if(!c._banditDisposed)deps.despawnCreature(c);
+    if(!c._banditDisposed){c._banditDisposed=true;deps.despawnCreature(c);}
   }
   function clean(s){const a=s.attacker,d=s.dummy;s.attacker=s.dummy=null;try{retire(a);}finally{retire(d);}}
   async function spawn(s,spec,role){
@@ -89,9 +89,9 @@
   }
   function startCapture(s){
     if(window.ProbePerformanceCapture?.active || window.RenderABBenchmark?.isRunning?.() || window.PixelProbe?.armed || window.PixelProbe?.recording)throw Error('Another performance capture is active.');
-    window.ProbePerformanceCapture.start(AREA);s.capture=true;
+    s.capture=true;window.ProbePerformanceCapture.start(AREA);
   }
-  function endCapture(s){s.capture=false;return window.ProbePerformanceCapture.finish('arena attack benchmark');}
+  function endCapture(s){const report=window.ProbePerformanceCapture.finish('arena attack benchmark');s.capture=false;return report;}
   function summary(report){return {frames:report.completeFrames,driver:report.gameLoop,interval:report.frameIntervals,subsystems:report.subsystems,nativePasses:report.nativePasses,counters:report.counterDeltas,outsideFrameSubsystems:report.outsideFrameSubsystems};}
   async function trial(s,spec,rep){
     try {
@@ -101,15 +101,22 @@
       await wait(s,1200,20);
       startCapture(s);await wait(s,1500,30);
       const idle=endCapture(s);
-      s.started=false;s.attackError=null;s.pending=spec;
+      s.started=false;s.attackError=null;
       const before=s.dummy.health;
-      startCapture(s); // Attack is launched inside updateHostiles on the next real driver frame.
+      startCapture(s);
+      await wait(s,0,2); // Probe drops its first completed frame; arm BEFORE the attack-start frame.
+      s.pending=spec; // Attack is launched inside updateHostiles on the next real driver frame.
       await wait(s,100,1,()=>s.started||!!s.attackError||!s.pending);
       if(!s.started||s.attackError)throw Error(s.attackError||'Attack executor rejected selection');
       await wait(s,300,2,()=>!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
       await wait(s,1500,20); // Includes a fixed residual VFX window; long-lived effects must be disclosed separately.
       const attack=endCapture(s);
-      return {attack:spec.label,family:spec.family,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,verifiedFrames:idle.completeFrames>=30&&attack.completeFrames>0,idle:summary(idle),active:summary(attack)};
+      return {attack:spec.label,family:spec.family,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,
+        verifiedFrames:idle.schedulerBoundaryAvailable&&attack.schedulerBoundaryAvailable&&idle.completeFrames>=30&&attack.completeFrames>0&&!idle.interruptedFrames&&!attack.interruptedFrames,
+        idle:summary(idle),active:summary(attack),
+        // Mean-based estimate only; does not assert causality or remove scheduling noise.
+        estimatedExtraDriverMs: Number.isFinite(idle.gameLoop?.meanMs)&&Number.isFinite(attack.gameLoop?.meanMs)
+          ? (attack.gameLoop.meanMs-idle.gameLoop.meanMs)*attack.completeFrames:null};
     } finally {
       if(s.capture){window.ProbePerformanceCapture.cancel();s.capture=false;}
       clean(s);
@@ -123,7 +130,7 @@
     if(!selected.length){say('No supported attacks loaded.');return;}
     const count=Math.max(1,Math.min(5,Math.floor(Number(repeats?.value)||1)));
     const cam=deps.getActiveCamera?.();
-    const s=run={fx:{...preferences},scene:deps.getActiveScene(),playerX:deps.player.x,playerY:deps.player.y,camera:cam?{x:cam.position.x,y:cam.position.y,z:cam.position.z}:null,cancelled:false,results:[],capture:false};
+    const s=run={fx:{...preferences},scene:deps.getActiveScene(),playerX:deps.player.x,playerY:deps.player.y,camera:cam?{x:cam.position.x,y:cam.position.y,z:cam.position.z,q:cam.quaternion?.clone?.()}:null,cancelled:false,results:[],capture:false};
     last={area:AREA,latestChange:'Isolated humanoid attack benchmark and independent visual controls',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors only; animal, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
     const governor=window.RenderQualityGovernor, dodge=window.HobunjiDodgeFeedback;
     const oldQuality=governor?.isEnabled?.(),oldBlur=dodge?.afterimagesEnabled?.();
@@ -131,6 +138,7 @@
     try {
       assertRun(s);
       if(Math.abs(s.playerY-TARGET.r*deps.TILE)<deps.TILE*1.25 && s.playerX>=START.c*deps.TILE-deps.TILE && s.playerX<=TARGET.c*deps.TILE+deps.TILE)throw Error('Stand outside the attack lane (south half of arena, row 12.5).');
+      if(Math.hypot(s.playerX-TARGET.c*deps.TILE,s.playerY-TARGET.r*deps.TILE)>deps.TILE*5 || Math.hypot(s.playerX-START.c*deps.TILE,s.playerY-START.r*deps.TILE)>deps.TILE*5)throw Error('Stand within five tiles of both actors to avoid offscreen duel staging.');
       governor?.setEnabled(false);dodge?.setAfterimagesEnabled(s.fx.afterimages,false);
       s.cfg=await window.BanditCombat.loadGangConfig();if(!s.cfg)throw Error('Bandit config unavailable');
       s.roster=await window.BanditCombat.rollRoster(s.cfg,'grunt','Benchmark NPC');
