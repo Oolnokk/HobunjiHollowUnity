@@ -10,7 +10,7 @@
   "targeting": {
     "attackAlignmentHalfConeDeg": 45,
     "attackAlignmentToleranceDeg": 2,
-    "enemyAlignmentTurnRateDegS": 520,
+    "enemyAlignmentTurnRateDegS": 1200,
     "playerAlignmentMinS": 0.11,
     "playerAlignmentMaxS": 0.22,
     "alignmentEasing": "smoothstep",
