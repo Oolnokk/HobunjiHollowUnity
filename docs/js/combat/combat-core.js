@@ -1195,7 +1195,8 @@
     (Number(entity?.maxHealth) || 0) - RS.getAffliction(entity, "bleedingHealth"));
 
   RS.applyDamage = function drunkenAwareApplyDamage(entity, amount, opts = {}) {
-    if (entity?.stableRole === 'shoulderPet' || !(amount > 0) || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
+    if (entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
+    if (!(amount > 0)) return original.applyDamage(entity, amount, opts); // Preserve the base zero-Health contact/Guard Charge handling.
     entity.lastAttackReceivedAt = performance.now();
     RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;

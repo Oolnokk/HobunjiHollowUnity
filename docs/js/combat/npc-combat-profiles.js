@@ -1,7 +1,7 @@
 /* Encounter-owned named NPC combat. No polling or changes to civilian schedules. */
 (() => {
   'use strict';
-  const slots = { tap1: ['swingCombo','pokeCombo'], tap2: ['exhaustCutter','backstabFlick','mercySpike','balanceBreaker','crossStrike','groundingStrike','momentumBreaker','retaliator','reelingStrike','crushingCorner','bloodiedResolve'], hold1: ['chargedBreaker'], hold2: ['counterShield'] }; // AI-supported player technique IDs.
+  const slots = { tap1: ['swingCombo','pokeCombo'], tap2: ['exhaustCutter','backstabFlick','mercySpike','opportunistJab','balanceBreaker','crossStrike','groundingStrike','momentumBreaker','retaliator','reelingStrike','crushingCorner','bloodiedResolve'], hold1: ['chargedBreaker'], hold2: ['counterShield'] }; // AI-supported player technique IDs.
   const defaults = {
     oddclaw_unumanuk: { enabled:true, weaponKey:'hatchet', weaponMastery:3, loadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:'chargedBreaker'}, masteries:{swingCombo:[0,1,0],backstabFlick:[0,1,0],chargedBreaker:[0,0,0]} },
     spearhead_unumanuk: { enabled:true, weaponKey:'fishingspear', weaponMastery:5, loadout:{tap1:'pokeCombo',tap2:'exhaustCutter',hold1:'chargedBreaker',hold2:'counterShield'}, masteries:{pokeCombo:[0,1,0,0,2],exhaustCutter:[0,1,0],chargedBreaker:[0,1,0]} }

@@ -1469,8 +1469,14 @@
   const recentCombatImpacts = new WeakMap(); // Two distinct sources are enough for Cross Strike even after a self-authored follow-up.
   const impactTimesBySource = new WeakMap(); // Retaliator queries any recent source without scanning combatants.
   const directImpactSources = new WeakMap(); // Physical carrier-hit triggers use the source of this exact impact, not older affliction history.
+  function periodicImpact(opts = {}) {
+    return opts.source === 'afflictionTick' || opts.attachTick === true || opts.environmentalImpact === true;
+  }
   function responsibleActor(opts = {}) {
-    return Object.hasOwn(opts, 'responsibleActor') ? opts.responsibleActor : opts.attacker || null;
+    if (Object.hasOwn(opts, 'responsibleActor')) return opts.responsibleActor;
+    if (Object.hasOwn(opts, 'attacker')) return opts.attacker;
+    if (opts.killCreditLegacyAttack === true) return window.Combat?.deps?.player || null;
+    return !opts.environmental && !periodicImpact(opts) ? activeStrike?.actor || null : null;
   }
   function sameCombatActor(a, b) {
     return a === b || !!(a && b && a.id != null && b.id != null && a.id === b.id);
@@ -1480,24 +1486,33 @@
   function noteStrikeContact(actor = null) {
     if (activeStrike && (!actor || sameCombatActor(actor, activeStrike.actor))) activeStrike.contact = true;
   }
-  function resolveTrackedStrike(actor, callback) {
-    if (!actor) return callback();
-    const previous = activeStrike; // Restore an enclosing strike after a nested counterattack.
-    const strike = { actor, contact: false }; // Accumulates contact over every target in this strike.
-    activeStrike = strike;
-    try {
-      const result = callback();
-      lastAttackOutcome.set(actor, { missed: !strike.contact, at: nowMs() });
-      return result;
-    } finally {
-      activeStrike = previous;
-    }
+  function createAttackOutcome(actor) {
+    return actor && typeof actor === 'object' ? { actor, contact: false, finished: false } : null; // One record per committed attack or volley.
   }
-  function hasRecentAttackMiss(actor, windowMs = 1500, at = nowMs()) {
+  function withAttackOutcome(strike, callback) {
+    if (!strike || strike.finished) return callback();
+    const previous = activeStrike; // Nested counterattacks restore the enclosing attack context.
+    activeStrike = strike;
+    try { return callback(); }
+    finally { activeStrike = previous; }
+  }
+  function finishAttackOutcome(strike, cancelled = false) {
+    if (!strike || strike.finished) return;
+    strike.finished = true;
+    if (!cancelled) lastAttackOutcome.set(strike.actor, { missed: !strike.contact, at: performance.now() }); // Local-only clocks never jump on co-op resync.
+  }
+  function resolveTrackedStrike(actor, callback) {
+    const strike = createAttackOutcome(actor);
+    const result = withAttackOutcome(strike, callback);
+    finishAttackOutcome(strike);
+    return result;
+  }
+  function hasRecentAttackMiss(actor, windowMs = 1500, at = performance.now()) {
     const outcome = actor && lastAttackOutcome.get(actor);
     return !!outcome?.missed && outcome.at <= at && at - outcome.at <= windowMs;
   }
-  function recordCombatImpact(entity, opts = {}, amount = 0, at = nowMs()) {
+  function recordCombatImpact(entity, opts = {}, amount = 0, at = performance.now()) {
+    if (periodicImpact(opts)) return; // Initial application only, not attachment ticks or environmental rebounds.
     const actor = responsibleActor(opts); // Environmental reward ownership is intentionally not a fallback.
     if (!(amount > 0) || !entity || !actor || sameCombatActor(actor, entity) || !Number.isFinite(at)) return;
     noteStrikeContact(actor);
@@ -1511,7 +1526,7 @@
   }
   function recordDirectImpactSource(entity, opts = {}) {
     const actor = responsibleActor(opts); // Unknown direct hits must erase a previous hit's source.
-    if (!opts.environmentalImpact && !opts.noStagger) noteStrikeContact(actor);
+    if (actor && !sameCombatActor(actor, entity) && !periodicImpact(opts)) noteStrikeContact(actor);
     if (actor) directImpactSources.set(entity, { actor, at: entity.lastAttackReceivedAt });
     else directImpactSources.delete(entity);
   }
@@ -1519,11 +1534,11 @@
     const entry = entity && directImpactSources.get(entity);
     return entry && entry.at === entity.lastAttackReceivedAt ? entry.actor : null;
   }
-  function hasRecentOtherCombatImpact(entity, attacker, windowMs = 1000, at = nowMs()) {
+  function hasRecentOtherCombatImpact(entity, attacker, windowMs = 1000, at = performance.now()) {
     return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
       hit.at <= at && at - hit.at <= windowMs && !sameCombatActor(hit.actor, attacker));
   }
-  function hasRecentCombatImpactFrom(entity, attacker, windowMs = 2000, at = nowMs()) {
+  function hasRecentCombatImpactFrom(entity, attacker, windowMs = 2000, at = performance.now()) {
     if (!attacker) return false;
     const hitAt = impactTimesBySource.get(entity)?.get(attacker); // Exact actor lookup; two-source history is a stable-ID fallback.
     return Number.isFinite(hitAt) && hitAt <= at && at - hitAt <= windowMs || !!recentCombatImpacts.get(entity)?.some(hit =>
@@ -1536,7 +1551,7 @@
   function applyDamage(entity, amount, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if ((window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0; // Preserve the saved family member through every shared NPC damage path.
-    if (!(amount > 0)) { window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
+    if (!(amount > 0)) { const actor = responsibleActor(opts); if (actor && !sameCombatActor(actor, entity) && !periodicImpact(opts)) noteStrikeContact(actor); window.AnimalAttackMastery?.applyAccepted(entity, opts, 0); return 0; } // Guard Charge can land without direct Health damage.
     entity.lastAttackReceivedAt = nowMs();
     recordDirectImpactSource(entity, opts); // Retain the actual source before a carrier-hit explosion can run.
 
@@ -1825,7 +1840,7 @@
     spendStamina,
     spendFooting,
     applyDamage,
-    resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
+    createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
     recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.

@@ -2464,7 +2464,7 @@
       return typeof handler==='function'?handler(cask,cause,attacker)!==false:false; // Future physical Burdens own their impact; they are never mistaken for explosive pottery.
     }
     if(cask.kind==='soursap')return detonateFruit(cask,cause);
-    const incomingRoot=attacker&&typeof attacker==='object'&&attacker.rootId?attacker:null; // A chain carries the root snapshot unchanged.
+    const incomingRoot=attacker&&typeof attacker==='object'&&attacker.rootId&&Number.isFinite(attacker.power)&&Number.isFinite(attacker.radius)?attacker:null; // A chain carries the root snapshot unchanged.
     const throwRoot=String(cause).startsWith('throw-')?cask._flaskmasterSource:null; // Ground, cover and area-exit impacts share launch ownership.
     const attribution=incomingRoot||throwRoot||(attacker?{rootId:cask.id,origin:cause,responsibleActor:attacker,
       power:window.TrinketSystem?.statMultiplier?.(attacker,'shatterPower')||1,
@@ -2495,7 +2495,7 @@
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
-    const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId?deps()?.player:attacker||null; // Legacy player snapshots remain compatible.
+    const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
     const killCreditAttacker=responsibleActor; // Reward authority determines eligibility; no enemy is converted into the local player.
     applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,

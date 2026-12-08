@@ -168,6 +168,7 @@
     const phase = beginSpecialPhase(c, def, ctx, deps);
     const hype = ctx?.furiousSpecial ? null : window.FeyHypedAttacks?.claimCreatureSpecial?.(c);
     c._animalAttack = { id, def, state: phase.state, approach: phase.approach, ctx,
+      outcome: (id === 'pounce' || id === 'guardCharge') ? window.ResourceSystem?.createAttackOutcome?.(c) : null, // These specials resolve contact synchronously in their update.
       hyped: hype ? { ...hype, phase: 0, hits: 0, area: c.areaId, deps: null } : null };
     if (hype) {
       c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };
@@ -194,7 +195,9 @@
       aa.def.start(c, aa.state, aa.ctx, deps);
       return true;
     }
-    const busy = aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps));
+    const busy = aa.outcome && window.ResourceSystem?.withAttackOutcome
+      ? window.ResourceSystem.withAttackOutcome(aa.outcome, () => aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)))
+      : aa.def.update(c, aa.state, elapsed, specialDeps(c, aa, deps)); // Retain contact until the whole special resolves.
     if (busy) return true;
     if (aa.hyped?.phase === 0 && replaySpecial(c, aa, deps)) return true;
     endAttackPresentation(c);
@@ -203,6 +206,7 @@
 
   function endAttackPresentation(c, status = 'finished') {
     const aa = c?._animalAttack;
+    if (aa?.outcome) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, status !== 'finished'); // A cancelled windup must never become a miss.
     if (aa?.hyped) {
       const hype = aa.hyped;
       window.FeyHypedAttacks?.noteCreatureEcho?.(c, status, aa.id, hype, hype.hits);

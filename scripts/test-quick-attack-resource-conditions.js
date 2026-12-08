@@ -130,3 +130,23 @@ ResourceSystem.resolveTrackedStrike(targetNew, () => { ResourceSystem.noteStrike
 assert(!evaluate().opportunistJab);
 ResourceSystem.resolveTrackedStrike(targetNew, () => {});
 assert(!ResourceSystem.hasRecentAttackMiss(targetNew, 1500, context.performance.now()+1501));
+
+// Local-only history remains valid when the co-op gameplay clock is offset.
+context.SimClock={now:()=>context.performance.now()+50000};
+ResourceSystem.recordCombatImpact(targetNew,{attacker:other},1);
+assert(evaluate().crossStrike,'clock offsets must not hide the initial hit');
+const pending=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.withAttackOutcome(pending,()=>{});
+assert(ResourceSystem.hasRecentAttackMiss(targetNew));
+ResourceSystem.withAttackOutcome(pending,()=>ResourceSystem.noteStrikeContact(targetNew));
+ResourceSystem.finishAttackOutcome(pending);
+assert(!evaluate().opportunistJab,'any successful contact clears the completed attack miss');
+const cancelled=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.finishAttackOutcome(cancelled,true);
+assert(!evaluate().opportunistJab,'cancelled attacks are not missed attacks');
+const originalDepletion=ResourceSystem.getDepletionEquivalentCurrent;
+let extraHealthChecks=0;
+ResourceSystem.getDepletionEquivalentCurrent=(entity,key)=>{if(entity===attackerNew&&key==='health')extraHealthChecks++;return originalDepletion(entity,key);};
+const selected=Combat.getQuickAttackConditions(testDeps,targetNew,attackerNew,'crossStrike');
+assert(selected.crossStrike);assert.equal(extraHealthChecks,0,'unselected Bloodied Resolve must not scan attacker afflictions');
+ResourceSystem.getDepletionEquivalentCurrent=originalDepletion;

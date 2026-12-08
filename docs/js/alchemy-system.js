@@ -735,7 +735,7 @@
     else if (definition.application === 'affliction' || definition.application === 'groundFire') {
       const id = definition.application === 'groundFire' ? 'burningHealth' : definition.afflictionId; // Instant splash; ground fire also persists in the world.
       const resource = window.ResourceSystem;
-      const impactOpts = { environmental: true, responsibleActor: options.responsibleActor ?? options.killCreditAttacker ?? null, killCreditAttacker: options.killCreditAttacker, damageSource: 'flask' }; // Keep combat responsibility independent of rewards.
+      const impactOpts = { environmental: true, responsibleActor: Object.hasOwn(options,'responsibleActor') ? options.responsibleActor : options.killCreditAttacker ?? null, killCreditAttacker: options.killCreditAttacker, damageSource: 'flask' }; // Keep combat responsibility independent of rewards.
       if (!options.skipEmpower && options.killCreditAttacker && resource?.addAttackAffliction) resource.addAttackAffliction(entity, id, amount, impactOpts); // Retain the existing player splash path.
       else {
         const added = resource?.addAffliction?.(entity, id, amount); // Preserve the NPC splash's existing magnitude rules.

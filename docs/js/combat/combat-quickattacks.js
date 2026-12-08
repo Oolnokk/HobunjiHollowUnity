@@ -57,31 +57,29 @@
     return radial > 0 && radial * radial >= minimumSpeed * minimumSpeed * distanceSq;
   }
 
-  function additionalConditions(deps, target, attacker = deps?.player) {
+  function additionalConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
     if (!target || !attacker) return {};
     const rs = window.ResourceSystem;
-    const at = performance.now(); // One clock read for the event-based openings.
-    const maxFooting = Number(target.maxFooting) || 0;
-    const maxHealth = Number(attacker.maxHealth) || 0;
-    const footing = Number(target.footing); // The depletion-equivalent helper supports Health/Stamina only.
-    const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health;
-    return {
-      opportunistJab: !!rs?.hasRecentAttackMiss?.(target, 1500, at),
-      balanceBreaker: !target.prone && maxFooting > 0 && Number(footing) <= maxFooting * .25,
-      crossStrike: !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000, at),
-      groundingStrike: ungroundedTarget(deps, target),
-      momentumBreaker: rapidlyApproaching(deps, target, attacker),
-      retaliator: !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 2000, at),
-      reelingStrike: !target.prone && (!!window.Combat?.isStaggered?.(target) || Number(target.knockbackT) > 0),
-      crushingCorner: !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 1500, at),
-      bloodiedResolve: maxHealth > 0 && Number(attacker.health) > 0 && Number(health) <= maxHealth * .25,
-    };
+    const result = {}; // Only equipped condition(s) are evaluated in the cue/AI path; callers without a filter retain full diagnostics.
+    if (!primary || primary === 'opportunistJab' || secondary === 'opportunistJab') result.opportunistJab = !!rs?.hasRecentAttackMiss?.(target, 1500);
+    if (!primary || primary === 'balanceBreaker' || secondary === 'balanceBreaker') result.balanceBreaker = !target.prone && target.maxFooting > 0 && Number(target.footing) <= target.maxFooting * .25;
+    if (!primary || primary === 'crossStrike' || secondary === 'crossStrike') result.crossStrike = !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000);
+    if (!primary || primary === 'groundingStrike' || secondary === 'groundingStrike') result.groundingStrike = ungroundedTarget(deps, target);
+    if (!primary || primary === 'momentumBreaker' || secondary === 'momentumBreaker') result.momentumBreaker = rapidlyApproaching(deps, target, attacker);
+    if (!primary || primary === 'retaliator' || secondary === 'retaliator') result.retaliator = !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 2000);
+    if (!primary || primary === 'reelingStrike' || secondary === 'reelingStrike') result.reelingStrike = !target.prone && (!!window.Combat?.isStaggered?.(target) || Number(target.knockbackT) > 0);
+    if (!primary || primary === 'crushingCorner' || secondary === 'crushingCorner') result.crushingCorner = !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 1500);
+    if (!primary || primary === 'bloodiedResolve' || secondary === 'bloodiedResolve') {
+      const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health; // The extra affliction scan occurs only for this specific equipped condition.
+      result.bloodiedResolve = attacker.maxHealth > 0 && attacker.health > 0 && Number(health) <= attacker.maxHealth * .25;
+    }
+    return result;
   }
 
   // Shared source of truth for attack execution and readiness cues. The target
   // passed here is the exact creature being inspected: UI may pass the current
   // auto-target, while strike resolution passes each creature actually hit.
-  function getConditions(deps, target) {
+  function getConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
     if (!target) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
     const toPlayerX = deps.player.x - target.x;
     const toPlayerY = deps.player.y - target.y;
@@ -101,7 +99,7 @@
       exhausted: !!target.exhaustion?.active || staminaForCondition <= target.maxStamina * 0.20,
       behind: behindDot < -0.35,
       lowHealth: target.health > 0 && healthForCondition <= target.maxHealth * 0.30,
-      ...additionalConditions(deps, target),
+      ...additionalConditions(deps, target, attacker, primary, secondary),
     };
     if (window.Combat?.quickAttackData) {
       window.Combat.quickAttackData.lastConditionCheck = { // Mobile-readable diagnostics for resource-gated Quick Attack readiness.
@@ -427,7 +425,7 @@
             // This is deliberately before damage so Mercy Spike reads the
             // target's pre-impact health and every other condition reads the
             // exact state/facing at contact.
-            const hitConditions = window.Combat.getQuickAttackConditions(deps, c);
+            const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
             const hitTech = buildTechnique(def, hitConditions, isBonusEffectReady(c, strikeAtMs)); // Readiness is this enemy's own cooldown.
             const conditionScale = conditionalEffectScale(def.condKey, secondaryKey, hitConditions); // Evaluate at contact, once per target.
             const bonusScale = hitTech.bonusActive ? conditionScale : 0; // The shared per-enemy cooldown still gates the entire bonus.

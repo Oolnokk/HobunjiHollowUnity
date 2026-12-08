@@ -148,3 +148,9 @@ function chain(mode,{visualFailure=false}={}){
 chain('wearer');chain('enemy');chain('environment');
 chain('wearer',{visualFailure:true}); // A failed GPU rebuild must never suppress persistence or strand the batch.
 console.log('specialized combat trinket regressions passed');
+
+const periodicVictim={id:'periodic-victim',health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100};rs.initEntity(periodicVictim);
+rs.applyDamage(periodicVictim,2,{attacker:sourceA,attachTick:true,noStagger:true});
+assert(!rs.hasRecentCombatImpactFrom(periodicVictim,sourceA),'attachment ticks cannot create an opening');
+rs.applyDamage(periodicVictim,2,{attacker:sourceA,source:'afflictionTick'});
+assert(!rs.hasRecentCombatImpactFrom(periodicVictim,sourceA),'periodic damage cannot create an opening');
