@@ -61,6 +61,7 @@
     hideTimer: null,
     hideWaiters: [],
     visibleSince: 0,
+    minimumVisibleMs: MIN_VISIBLE_MS, // Per generation; short placement screens do not inherit the lore loader's five-second hold.
     progress: 0,
     progressSource: 'idle',
     requestStarted: 0,
@@ -293,7 +294,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
       `requests=${state.requestCompleted}/${state.requestStarted}`,
       `tankanFont=${state.tankanFontSettled ? 'settled' : 'waiting'}`,
-      `visibleFor=${Math.round(state.visible ? nowMs() - state.visibleSince : 0)}ms min=${MIN_VISIBLE_MS}ms`,
+      `visibleFor=${Math.round(state.visible ? nowMs() - state.visibleSince : 0)}ms min=${state.minimumVisibleMs}ms`,
       `tipRotation=${TIP_ROTATE_MS}ms active=${!!state.tipTimer}`,
       `transitionHook=${state.transitionHookInstalled} dependencyInitHooks=${state.dependencyInitHooks}`,
       `afflictionPalette=${Object.keys(window.ResourceSystem?.AFFLICTIONS || {}).filter(id => window.ResourceRings?.AFFLICTION_COLORS?.[id] != null || window.HOBUNJI_CONFIG?.resourceRings?.afflictionColors?.[id] != null).length}/${Object.keys(window.ResourceSystem?.AFFLICTIONS || {}).length}`,
@@ -654,6 +655,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     state.finalHiddenGeneration = 0;
     state.visible = true;
     state.visibleSince = nowMs();
+    state.minimumVisibleMs = reason === 'npc-area-placement' ? 350 : MIN_VISIBLE_MS;
     state.requestStarted = 0;
     state.requestCompleted = 0;
     state.reason = reason;
@@ -764,7 +766,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     }
     state.reason = reason;
     setProgress(100, 'map-ready');
-    const wait = Math.max(0, MIN_VISIBLE_MS - (nowMs() - state.visibleSince));
+    const wait = Math.max(0, state.minimumVisibleMs - (nowMs() - state.visibleSince));
     if (wait <= 0 || typeof setTimeout !== 'function') {
       finalizeHide(generation);
       return Promise.resolve();
@@ -1134,7 +1136,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       activeTip: state.activeTip,
       tipRotationMs: TIP_ROTATE_MS,
       tipRotationActive: !!state.tipTimer,
-      minimumVisibleMs: MIN_VISIBLE_MS,
+      minimumVisibleMs: state.minimumVisibleMs,
       transitionHookInstalled: state.transitionHookInstalled,
       dependencyInitHooks: state.dependencyInitHooks,
       suppressedByOnboarding: state.suppressedByOnboarding,

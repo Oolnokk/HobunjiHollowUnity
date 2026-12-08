@@ -13885,14 +13885,15 @@
           w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
           if (w.area !== area) w.transferToArea(area, landing, options);
           if (w.area !== area) return false;
-          const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
+          const unseen = options.deferLoad && area !== currentArea;
+          const tile = unseen ? landing : window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
           if (w._bedLieActive) {
             window.BedLiePose?.releaseNpc?.(w); // The bed owner clears only its own compositor contribution.
           }
           w._bedLieSurface = null;
           w._seatedStationKey = null;
-          w.root.position.set(tile.c + .5, npcSurfaceY(area,tile.c,tile.r), tile.r + .5);
+          w.root.position.set(tile.c + .5, unseen ? 0 : npcSurfaceY(area,tile.c,tile.r), tile.r + .5);
           w._legsPrevX = w.root.position.x; w._legsPrevZ = w.root.position.z; w._moveSpeedTiles = 0;
           w.currentScheduleTarget = target;
           window.FurnitureTableSystem?.setSeatTarget(w.rec.id,target);
@@ -14203,8 +14204,9 @@
             } else { scene.add(root); root._npcScene = scene; }
             this.area = area;
             this.resetRouteState();
-            const arrival = window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r); // Never arrive off the destination map's walkable floor (js/npc-pathfinding.js).
-            root.position.set(arrival.c + 0.5, npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
+            const unseen = deferLoad && area !== currentArea; // Unoccupied tiles are logical until the destination is actually entered.
+            const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
+            root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
           },
           // Surface/interior-aware placeholder footstep hook — shared by every
           // NPC movement path since they all funnel through moveToward().
@@ -16409,7 +16411,7 @@
               if (arrivalAngle !== null) setPlayerFacingInstant(arrivalAngle, { clearLook: true, syncCamera: true });
               window.__farmLog?.(`[door arrival] ${mapId} facing=${arrivalAngle ?? 'default'}`, 'info');
             }
-            reconcileNpcAreaSchedules(true); // Authored station tiles now exist; settle residents before revealing the interior.
+            reconcileNpcAreaSchedules(sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true); // Authored station tiles now exist; settle before reveal.
             window.LoadingScreenRuntime?.hide();
           }
           debugLog('loadBuildingScene: ' + mapId + ' (' + cols + 'x' + rows + ') [v1]');
@@ -16476,7 +16478,7 @@
         if (_currentBuildingMapId === mapId && _isBuildingArea(currentArea)) {
           bScene.add(playerMesh); bScene.add(playerGroundShadow);
           bScene.add(toolHolder);
-          reconcileNpcAreaSchedules(true);
+          reconcileNpcAreaSchedules(sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true);
           window.LoadingScreenRuntime?.hide();
         }
         debugLog('loadBuildingScene: ' + mapId + ' (' + cols + 'x' + rows + ')');
@@ -17961,7 +17963,8 @@
                 // Delivers completed exits even when timer polling misses the interior; isolated so a visitor failure never skips the NPC catch-up below.
                 try { window.DoorstepVisits?.onAreaTransition?.(fromArea, currentArea); }
                 catch (e) { debugLog('doorstep area transition error: ' + (e?.stack || e), 'error'); }
-                if (!reconcileNpcAreaSchedules(true)) catchNpcsOnPlayerAreaTransition(fromArea, currentArea);
+                reconcileNpcAreaSchedules(true);
+                catchNpcsOnPlayerAreaTransition(fromArea, currentArea); // Special/native movers not already reconciled retain the existing doorway behavior.
               }
             } catch(e) { debugLog('scene transition error: ' + (e?.stack || e), 'error'); }
           }

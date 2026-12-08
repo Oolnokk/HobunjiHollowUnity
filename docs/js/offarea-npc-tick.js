@@ -138,7 +138,7 @@
     return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
   }
   function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
-    if (!batchActive() || !Array.isArray(walkers)) {
+    if (!batchActive() || !Array.isArray(walkers) || window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
       if (batchArea !== null) { dormant = new WeakSet(); batchArea = null; batchCount = -1; }
       return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
     }
@@ -156,11 +156,11 @@
     const nextDormant = new WeakSet();
     batchStats.batches++;
     for (const w of walkers) {
-      if (!ordinary(w) || typeof w.area !== 'string' || !w.area) continue;
+      if (typeof w?.area !== 'string' || !w.area) continue;
       const wasDormant = oldDormant.has(w);
       const unseen = w.area !== area;
       const coveredEntry = covered && (entering || newlyReady) && (unseen || wasDormant || batchArea !== null);
-      if (!unseen && !coveredEntry) continue;
+      if ((!unseen && !coveredEntry) || !ordinary(w)) continue;
       // Only ordinary unseen records are evaluated here; active walkers own their own decisions.
       const target = deps.resolveLogicalTarget?.(w.rec);
       batchStats.decisions++;
@@ -201,8 +201,9 @@
   }
   function skipDormant(w) {
     // Recheck only cheap explicit ownership flags between shared boundaries.
-    if (!dormant.has(w) || w.area === deps.getCurrentArea?.() || w._doorstepVisitor || w.pause === Infinity
-        || w._familyBabyFollowing || w._npcCliffClimb || deps.isDialogueOrCutsceneWalker?.(w)) return false;
+    if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.()) || w._doorstepVisitor || w.pause === Infinity
+        || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
+        || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now()) || deps.isDialogueOrCutsceneWalker?.(w)) return false;
     batchStats.skippedTicks++;
     return true;
   }

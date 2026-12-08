@@ -1,0 +1,47 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('docs/js/offarea-npc-tick.js','utf8');
+let area='town', minute=600, day=1, revision=0, players=1, decisions=0;
+const targets=new Map(), moves=[];
+const window={
+  CalendarSystem:{getHour:()=>minute/60,getRawDay:()=>day},
+  ActorRegistry:{playerCount:()=>players,isAnyPlayerInArea:()=>false},
+  NpcScheduling:{getTargetRevision:()=>revision,hasPresenceSchedule:r=>!!r.visitorPresence},
+  NpcPathfinding:{findNpcAreaLink:(from,to)=>({toArea:to,spawn:{c:1,r:2}})},
+};
+vm.runInNewContext(source,{window,performance:{now:()=>0},URLSearchParams});
+const T=window.OffAreaNpcTick;
+T.init({getCurrentArea:()=>area,resolveLogicalTarget:r=>{decisions++;return targets.get(r.id)},relocateLogical:(w,t,p,options)=>{
+  assert.equal(options.deferLoad,true);
+  w.area=t.area; w.currentScheduleTarget=t; moves.push([w.rec.id,p.c,p.r]);return true;
+}});
+const actor=(id,area,extra={})=>({area,rec:{id,agenda:[{}]},...extra});
+const goal=(area,c=8,r=9)=>({area,c,r});
+const a=actor('a','inn'), b=actor('b','farm'), c=actor('c','town'), special=actor('special','inn',{animalDef:{}});
+const walkers=[a,b,c,special];
+targets.set('a',goal('inn'));targets.set('b',goal('farm'));targets.set('c',goal('town'));
+assert.equal(T.reconcileBatch(walkers),true);
+assert.equal(decisions,2);assert.equal(T.skipDormant(a),true);assert.equal(T.skipDormant(b),true);
+assert.equal(T.skipDormant(c),false);assert.equal(T.skipDormant(special),false);
+for(let i=0;i<120;i++){T.reconcileBatch(walkers);assert.equal(T.skipDormant(a),true);}
+assert.equal(decisions,2,'no repeated schedule decisions in the same clock minute');
+minute++;targets.set('b',goal('town'));
+T.reconcileBatch(walkers);
+assert.equal(T.skipDormant(b),false);assert.equal(b.area,'town');
+assert.deepEqual(moves.at(-1),['b',1,2],'live arrivals walk from doorway rather than materializing at the station');
+area='inn';T.reconcileBatch(walkers,{covered:true,ready:false});
+assert.equal(T.skipDormant(a),true,'dormant actor waits for the destination grid');
+T.reconcileBatch(walkers,{covered:true,ready:true});
+assert.equal(T.skipDormant(a),false);
+assert.deepEqual(moves.at(-1),['a',8,9],'covered entry resolves directly to the schedule tile');
+assert.equal(T.skipDormant(c),true);
+const prior=decisions;revision++;
+T.reconcileBatch(walkers);assert.ok(decisions>prior,'schedule revisions invalidate the shared boundary');
+const priorDay=decisions;day++;T.reconcileBatch(walkers);assert.ok(decisions>priorDay);
+players=2;assert.equal(T.reconcileBatch(walkers),false);assert.equal(T.skipDormant(c),false);
+players=1;T.setEnabled(true);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
+window.DevTestingSwitchbox={flags:{noNpcBehavior:true}};
+assert.equal(T.reconcileBatch(walkers),false);
+console.log('Lazy NPC schedule boundaries passed');
