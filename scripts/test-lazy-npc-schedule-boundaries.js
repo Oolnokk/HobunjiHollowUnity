@@ -55,8 +55,30 @@ routeAvailable=false;targets.set('departure',goal('inn'));minute++;
 T.reconcileBatch(walkers);assert.equal(departure.area,'town');assert.equal(T.skipDormant(departure),true);
 routeAvailable=true;minute++;T.reconcileBatch(walkers);assert.equal(departure.area,'inn');assert.equal(T.skipDormant(departure),false);
 brokenId='c';minute++;T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),true,'one bad logical schedule is isolated');
-players=2;assert.equal(T.reconcileBatch(walkers),false);assert.equal(T.skipDormant(c),false);
-players=1;T.setEnabled(true);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
+// Separate emergency boundaries cannot alias when one emergency is already active.
+let flood=true, storm=0;
+window.WaterSystem={isTownFloodEmergency:()=>flood};
+window.TothalBlizzard={currentState:()=>({storm})};
+T.reconcileBatch(walkers);let before=decisions;storm=1;
+T.reconcileBatch(walkers);assert.ok(decisions>before,'blizzard onset during flood invalidates schedules');
+before=decisions;flood=false;T.reconcileBatch(walkers);assert.ok(decisions>before,'flood ending during blizzard invalidates schedules');
+// A same-area readiness cycle must not snap actively observed walkers to their schedule tiles.
+const observedMoves=moves.length;
+T.reconcileBatch(walkers,{covered:true,ready:false});T.reconcileBatch(walkers,{covered:true,ready:true});
+assert.equal(moves.length,observedMoves,'same-area readiness does not teleport live residents');
+// Ownership can change without a schedule revision.
+const owned=actor('owned','farm');walkers.push(owned);targets.set('owned',goal('farm'));
+T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+owned.currentScheduleTarget={...goal('farm'),overrideOwner:'quest'};
+assert.equal(T.skipDormant(owned),false,'quest owner immediately wakes a previously dormant NPC');
+assert.equal(T.canPark(owned),false);
+owned.currentScheduleTarget=goal('farm');T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+let blackout=false;window.HobunjiDrunkGameplayBridge={isNpcBlackedOut:id=>blackout&&id==='owned'};
+blackout=true;assert.equal(T.skipDormant(owned),false,'blackout owner wakes the NPC immediately');
+blackout=false;T.reconcileBatch(walkers);assert.equal(T.skipDormant(owned),true);
+owned.currentScheduleTarget={...goal('farm'),floodShelter:true};assert.equal(T.canPark(owned),false,'emergency movement cannot defer destination loading');
+players=2;assert.equal(T.canParkRecord(owned.rec),false,'co-op startup cannot use dormant placement');assert.equal(T.reconcileBatch(walkers),false);assert.equal(T.skipDormant(c),false);
+players=1;T.setEnabled(true);assert.equal(T.canParkRecord(owned.rec),false);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
 window.DevTestingSwitchbox={flags:{noNpcBehavior:true}};
 assert.equal(T.reconcileBatch(walkers),false);
 console.log('Lazy NPC schedule boundaries passed');

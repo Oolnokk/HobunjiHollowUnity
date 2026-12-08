@@ -124,7 +124,7 @@
     dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
   }
   function canParkRecord(rec) {
-    return !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
+    return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
       && !rec.scheduleHooks?.__porakanekiCampRuntime && !rec.visitorPresence
       && !window.NamedAnimalNpc?.creatureKindForProfile?.(null, { npcRecord: rec })
       && !window.NpcScheduling?.hasPresenceSchedule?.(rec)
@@ -147,7 +147,9 @@
   function batchActive() {
     return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
   }
-  function canPark(w) { return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && ordinary(w); }
+  function canPark(w) {
+    return ordinary(w) && (!w.currentScheduleTarget || supportedTarget(w.currentScheduleTarget));
+  }
   function noteDeparture(w) {
     if (!canPark(w) || w.area === deps.getCurrentArea?.()) return;
     dormant.add(w); batchDirty = true;
@@ -160,7 +162,8 @@
     const area = deps.getCurrentArea?.();
     const minute = Math.round((window.CalendarSystem?.getHour?.() || 0) * 60);
     const day = window.CalendarSystem?.getRawDay?.();
-    const emergency = !!window.WaterSystem?.isTownFloodEmergency?.() || (window.TothalBlizzard?.currentState?.()?.storm || 0) > .01;
+    const emergency = (window.WaterSystem?.isTownFloodEmergency?.() ? 1 : 0)
+      | ((window.TothalBlizzard?.currentState?.()?.storm || 0) > .01 ? 2 : 0); // Independent shelter invalidation even when both emergencies overlap.
     const revision = window.NpcScheduling?.getTargetRevision?.();
     const lockRevision = window.CharacterActionLocks?.getRevision?.();
     const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
@@ -176,10 +179,12 @@
       if (typeof w?.area !== 'string' || !w.area) continue;
       const wasDormant = oldDormant.has(w);
       const unseen = w.area !== area;
-      const coveredEntry = covered && (entering || newlyReady) && (unseen || wasDormant || batchArea !== null);
-      if ((!unseen && !coveredEntry) || !ordinary(w)) continue;
-      // Only ordinary unseen records are evaluated here; active walkers own their own decisions.
+      const coveredEntry = covered && ((entering && (unseen || wasDormant || batchArea !== null))
+        || (newlyReady && (unseen || wasDormant)));
+      if (!unseen && !coveredEntry) continue;
+      // Ownership checks and target resolution share the per-actor error boundary.
       try {
+      if (!ordinary(w)) continue;
       const target = deps.resolveLogicalTarget?.(w.rec);
       batchStats.decisions++;
       if (!target) {
@@ -224,9 +229,15 @@
   }
   function skipDormant(w) {
     // Recheck only cheap explicit ownership flags between shared boundaries.
-    if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.()) || w._doorstepVisitor || w.pause === Infinity
+    if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.())) return false;
+    if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
         || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
-        || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)) return false;
+        || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
+        || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)
+        || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) {
+      dormant.delete(w); batchDirty = true; // Re-evaluate after a transient owner wakes this walker.
+      return false;
+    }
     batchStats.skippedTicks++;
     return true;
   }
