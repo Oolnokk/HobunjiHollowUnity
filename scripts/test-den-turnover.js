@@ -89,7 +89,8 @@ const windowStub = {
     },
   },
   WildernessChunks:{
-    rebuildZone(mapId,col,row){ rebuiltChunks.push({mapId,col,row}); },
+    rebuildZoneTiles(mapId,tiles,reason){ rebuiltChunks.push({mapId,tiles,reason}); },
+    rebuildZone(){ throw new Error('legacy rebuild must not be used when batched API exists'); },
   },
   BanditCamps:{
     ensureCurrentZoneCamps(){},
@@ -257,7 +258,9 @@ assert.equal(zoneSceneInfo.transitions.filter(t=>t.targetMapId===cavernMapId && 
 assert.equal(denRing.visible,true,'relocated den shows its entrance ring again');
 assert.equal(denRing.position.x,den.mouthAnchor.x+0.5,'entrance ring moves to the relocated mouth');
 assert(visualSync.some(call=>!call.collapsed && call.x===den.x && call.y===den.y),'relocation restores full-height cave visual at the new site');
-assert(rebuiltChunks.length>=2,'old and new streamed terrain regions are rebuilt after relocation');
+assert.equal(rebuiltChunks.length,1,'relocation batches old and new streamed terrain regions');
+assert.equal(rebuiltChunks[0].reason,'den-relocation');
+assert(rebuiltChunks[0].tiles.length>=2,'batch includes old and new footprint tiles');
 
 const firstGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.equal(genotypeRoll,2,'newly relocated population rolls exactly one fresh family genotype');
