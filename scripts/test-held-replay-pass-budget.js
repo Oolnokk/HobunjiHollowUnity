@@ -178,6 +178,7 @@ const disabled = new Function('assert', [
     const FALLBACK_SCAN_INTERVAL_MS=750, CLASSIFICATION_PILOT_INTERVAL_MS=3000, retiredScenes=new WeakSet(), internalReplay=false;
     let slowClassificationFallbackEnabled=false, classificationFullScans=0, classificationForcedScans=0;
     const actorXrayEnabled={animals:false,enemies:false,player:false}, actorXrayRoots=new Map();
+    let replayMode='full'; // Standalone fixture supplies the master mode state.
     let actorXrayScene=null, allActorXrayDisabled=true, hasDisabledActorXray=true;
     let actorXrayBypassFrames=0,actorXrayWaterOnlyFrames=0;
     const performance={now:()=>time}, maskedHands=new Set();
@@ -225,7 +226,8 @@ const disabled = new Function('assert', [
       draw:()=>wrappedRender(scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
-      scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled,
+      scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled, setReplayMode,
+      preferences:()=>({...actorXrayEnabled}),
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
       cleanupEvents,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
@@ -270,7 +272,27 @@ disabled.advance();disabled.scan();
 assert.equal(disabled.counts.scans,5,'enabled fallback discovery remains intact');
 disabled.setActorXrayEnabled('player',false);disabled.advance();disabled.scan();
 assert.equal(disabled.counts.scans,5,'disabling again stops periodic discovery');
-console.log('all actor x-ray disabled: dry, wet, shell, registration and re-enable paths passed');
+assert.equal(disabled.setActorXrayEnabled('player',true),true);
+const prefs=disabled.preferences();
+assert.equal(disabled.setReplayMode('water'),'water');
+const beforeWater=disabled.counts.water;
+disabled.water(true,true); disabled.draw();
+assert.equal(disabled.counts.water,beforeWater+1,'water-only mode keeps wet gear/portraits even with player X-ray preference on');
+assert.equal(disabled.setReplayMode('none'),'none');
+const beforeNone=disabled.collections.length;
+const beforeNoneDraws=disabled.counts.renders;
+disabled.draw();
+assert.equal(disabled.counts.water,beforeWater+1,'no replay submits no wet corrective draws');
+assert.equal(disabled.counts.renders,beforeNoneDraws+1,'no replay still draws the base world');
+assert.deepEqual(disabled.collections.slice(beforeNone),[disabled.heldRegistry,disabled.waterPortraitRegistry],'no replay does not read the water or ground registry');
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-none');
+assert.equal(disabled.setReplayMode('invalid'),null);
+assert.deepEqual(disabled.preferences(),prefs,'master mode does not change actor preferences');
+assert.equal(disabled.setReplayMode('full'),'full');
+const beforeFullScan=disabled.counts.scans;
+disabled.scan();assert.equal(disabled.counts.scans,beforeFullScan+1,'full replay restores discovery');
+assert.deepEqual(disabled.preferences(),prefs);
+console.log('all actor x-ray disabled and live replay modes: dry, wet, shell, registration and re-enable paths passed');
 
 
  // The actual ordinary supplement helper may reuse the union's survivor list,

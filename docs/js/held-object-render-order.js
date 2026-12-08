@@ -717,7 +717,7 @@
     const avatarRoot=state.pet?.avatarRef?.group;
     const validPair=avatarRoot && visibleInPairedScene(avatarRoot,scene) &&
       (visibleInPairedScene(state.frontMesh,scene)||visibleInPairedScene(state.backMesh,scene));
-    const pet = (pairedOnly || actorXrayEnabled.animals) && validPair ? state.pet : null;
+    const pet = (pairedOnly || (replayMode === 'full' && actorXrayEnabled.animals)) && validPair ? state.pet : null;
     if (previouslyPresentedPet && previouslyPresentedPet !== pet)releaseShoulderColorState(state);
     if (!pet) {
       releaseShoulderColorState(state);
@@ -3250,6 +3250,7 @@
     };
   }
   const actorXrayDefaults = Object.freeze({ animals: true, enemies: false, player: true }); // Shared with Performance settings and reset.
+  let replayMode = 'full'; // Live master quality setting; individual actor preferences remain intact.
   const actorXrayEnabled = { ...actorXrayDefaults }; // Settings gates shared by the main and shell passes.
   let hasDisabledActorXray = Object.values(actorXrayEnabled).includes(false); // All-on keeps the existing replay selection fast path.
   let allActorXrayDisabled = !Object.values(actorXrayEnabled).some(Boolean); // Master fast path shared by world, shell and participant selection.
@@ -3291,12 +3292,26 @@
     const wasAllDisabled = allActorXrayDisabled;
     actorXrayEnabled[group] = value !== false;
     hasDisabledActorXray = Object.values(actorXrayEnabled).includes(false);
-    allActorXrayDisabled = !Object.values(actorXrayEnabled).some(Boolean);
+    allActorXrayDisabled = replayMode !== 'full' || !Object.values(actorXrayEnabled).some(Boolean);
     if (wasAllDisabled && !allActorXrayDisabled) lastSceneScan = new WeakMap(); // Re-enable discovery before the next actor replay.
     actorXrayRoots.clear();
     actorXrayScene = null;
     if (group === 'animals' && !shoulderPetPresentation?.pairedDepth) syncShoulderPetLayering();
     return actorXrayEnabled[group];
+  }
+
+  function setReplayMode(mode) {
+    if (!['full', 'water', 'none'].includes(mode)) return null;
+    if (mode === replayMode) return replayMode;
+    replayMode = mode;
+    // Recompute effective selection without changing any saved category preference.
+    setActorXrayEnabled('player', actorXrayEnabled.player);
+    if (mode !== 'full' && maskedHands.size) {
+      // Restore even hands outside the current scene/visibility set before the next draw.
+      updateFrontPlaneHands([...maskedHands], null, null, 'off');
+    }
+    if (shoulderPetPresentation && !shoulderPetPresentation.pairedDepth) syncShoulderPetLayering();
+    return replayMode;
   }
   // Non-player weapon x-ray budget. An armed character whose gear can reach
   // the floor gets its own x-ray group whenever its screen rectangle overlaps
@@ -4221,22 +4236,22 @@
 
   // Ordinary presentation is independent of actor ground x-ray. A dry frame with all categories
   // disabled never enumerates actor roots, ground/foot replay registries, or replay occluders.
-  function renderWithoutActorXray(scene, camera) {
+  function renderWithoutActorXray(scene, camera, allowWater = true) {
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = 'all-actor-xray-disabled';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : 'held-replay-none';
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
-    lastFrontPortraitMaskReason = 'all-actor-xray-disabled';
+    lastFrontPortraitMaskReason = lastHeldFullscreenReason;
     // Retain ordinary weapon/material invariants without the ownership walk. Clear old hand
     // masking so a previous replay cannot hide a wing or shell after switching the feature off.
     const held = collectVisible(heldRegistry, scene);
     for (const mesh of held) enforceHeldMesh(mesh);
     if (maskedHands.size) updateFrontPlaneHands(held, scene, camera, 'off');
     const player = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
-    const covers = lastBaseStencilBits >= 1 && tintCoverRegistry.all.size ? collectVisible(tintCoverRegistry, scene) : [];
+    const covers = allowWater && lastBaseStencilBits >= 1 && tintCoverRegistry.all.size ? collectVisible(tintCoverRegistry, scene) : [];
     const tintPossible = covers.length > 0 && xrayRule('portrait.waterTint') !== 'off'
       && (waterPortraitRegistry.all.size > 0 || !!previouslyPresentedPet?.avatarRef);
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
@@ -4289,7 +4304,7 @@
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
       if (shoulderColorPass) syncShoulderPetLayering(camera,scene);
-      return renderWithoutActorXray.call(this, scene, camera);
+      return renderWithoutActorXray.call(this, scene, camera, replayMode !== 'none');
     }
     replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null; // Feet x-ray distance rule.
     if (baseWorldPass) {
@@ -4424,6 +4439,7 @@
     return {
       installed: true,
       enabled,
+      replayMode, // Selected master mode, independent of per-category preferences.
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
@@ -4514,7 +4530,7 @@
     const signature = JSON.stringify(state);
     if (signature !== lastDebugSignature) {
       lastDebugSignature = signature;
-      const message = `[held-depth] enabled=${state.enabled} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} lastReplay=${state.lastReplayDecision} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
+      const message = `[held-depth] enabled=${state.enabled} mode=${state.replayMode} animals=${state.actorXrayEnabled.animals} enemies=${state.actorXrayEnabled.enemies} player=${state.actorXrayEnabled.player} held=${state.heldMeshes} ground=${state.groundMeshes} (grass=${state.grassMeshes} road=${state.roadMeshes} terrain=${state.terrainMeshes} interior=${state.interiorFloorMeshes} farmhouse=${state.farmhouseFloorMeshes}) footWater=${state.waterOccludedMeshes}/${state.waterReplayMeshes}/${state.waterReplays} stencil=${state.stencilBits} stencilSkips=${state.missingStencilFootReplaySkips} base=${state.baseWorldRenders} overlay=${state.selectiveOverlays} depth=${state.nonGroundDepthReplays}/${state.groundDepthRestores} portraitMask=${state.frontPortraitMasks}/${state.frontPortraitMaskPasses} repairs=${state.invariantRepairs} scissor=${state.scissoredReplays}/${state.fullscreenReplays} lastReplay=${state.lastReplayDecision} reason=${state.lastHeldFullscreenReason} coverage=${state.lastReplayScissorCoverage} offscreen=${state.baseOffscreenFiltered}/${state.baseReplayCandidates} groupScissors=${state.groupScissors}`;
       if (typeof window.__farmLog === 'function') window.__farmLog(message, 'render');
       else console.debug(message);
     }
@@ -4592,6 +4608,8 @@
     setColorOnlyDepthSkipEnabled: value => { colorOnlyDepthSkipEnabled = value !== false; return colorOnlyDepthSkipEnabled; },
     setSkinnedScissorEnabled: value => { skinnedScissorEnabled = value !== false; return skinnedScissorEnabled; },
     actorXrayDefaults,
+    getReplayMode: () => replayMode,
+    setReplayMode,
     getActorXrayEnabled: group => Object.hasOwn(actorXrayEnabled, group) ? actorXrayEnabled[group] : null,
     setActorXrayEnabled,
     setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
