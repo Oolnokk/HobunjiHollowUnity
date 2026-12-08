@@ -1201,6 +1201,7 @@
       _lastBrowserMirrorWarning = '';
       if (!automatic) startAutoSync();
       try {
+        await yieldSlice(); // Wait BEFORE reading the live browser baseline; no async gap between comparison and mirror write.
         const browserChangedWhileWriting = Array.isArray(saveSnapshot.browserBaselineParts)
           ? !browserFingerprintMatches(window.HobunjiSaveSnapshot.browserCacheParts?.(), saveSnapshot.browserBaselineParts)
           : saveSnapshot.browserBaselineFingerprint !== undefined
@@ -1209,7 +1210,6 @@
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
         } else {
-          await yieldSlice();
           window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); // Refresh only the canonical browser cache after the durable disk commit.
         }
       } catch (mirrorError) {
