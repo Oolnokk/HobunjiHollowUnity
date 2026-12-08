@@ -60,12 +60,12 @@
     return Math.hypot(x - obstacle.x, z - obstacle.z) <= obstacle.radius + radius;
   }
 
-  function coverCandidates(x, z) {
+  function coverCandidates(x, z, radius = CONFIG.radius) {
     // Reuse the renderer-derived semantic metadata rather than calculating a
     // second independent furniture height or hardcoding individual item types.
-    const cover=window.NearbyVolumeCollision?.movementCoverNear?.(x, z, CONFIG.radius) || [];
+    const cover=window.NearbyVolumeCollision?.movementCoverNear?.(x, z, radius) || [];
     // Refined registered furniture supplies its own collision and support. Unregistered/native geometry stays unchanged.
-    return window.FurnitureTableSystem?.hasPreciseRoot?cover.filter(obstacle=>!window.FurnitureTableSystem.hasPreciseRoot(obstacle.node,x,z,CONFIG.radius)):cover;
+    return window.FurnitureTableSystem?.hasPreciseRoot?cover.filter(obstacle=>!window.FurnitureTableSystem.hasPreciseRoot(obstacle.node,x,z,radius)):cover;
   }
 
   function highestSupport(x, z, maxY) {
@@ -99,10 +99,10 @@
     return best;
   }
 
-  function terrainTopAt(x, z) {
+  function terrainTopAt(x, z, radius = CONFIG.radius) {
     if (!window.ZonePlateauMesa?.hasTerrain?.(deps.getCurrentArea())) return null;
     let top = null; // Highest rendered terrain touched by the physical foot radius.
-    for (const [dx, dz] of [[0, 0], [-CONFIG.radius, 0], [CONFIG.radius, 0], [0, -CONFIG.radius], [0, CONFIG.radius]]) {
+    for (const [dx, dz] of [[0, 0], [-radius, 0], [radius, 0], [0, -radius], [0, radius]]) {
       const y = window.ZonePlateauMesa.surfaceYAt(deps.getCurrentArea(), x + dx, z + dz); // Same probes for horizontal and downward contact.
       if (Number.isFinite(y) && (top == null || y > top)) top = y;
     }
@@ -113,11 +113,14 @@
     return deps?.player?._freeJump?.phase === 'supported'; // Only grounded elevated movement needs full-body railing contact.
   }
 
-  function blockingReason(x, z, feetY) {
+  function blockingReason(x, z, feetY, actor = null) {
+    // NPC callers supply a conservative compound-body footprint. Local-player
+    // jump behavior retains exactly the original constants and state checks.
+    const radius = actor?.radius ?? CONFIG.radius, actorHeight = actor?.height ?? 1.25;
     const grid = deps.getActiveGrid?.();
     if (!grid?.length) return 'no terrain';
-    const c0 = Math.floor(x - CONFIG.radius), c1 = Math.floor(x + CONFIG.radius);
-    const r0 = Math.floor(z - CONFIG.radius), r1 = Math.floor(z + CONFIG.radius);
+    const c0 = Math.floor(x - radius), c1 = Math.floor(x + radius);
+    const r0 = Math.floor(z - radius), r1 = Math.floor(z + radius);
     for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
       const tile = grid[row]?.[col];
       if (!tile) return 'map boundary';
@@ -128,29 +131,29 @@
         if (floor != null && floor > feetY + CONFIG.maxStepUp) return 'raised floor';
       }
     }
-    const terrainTop = terrainTopAt(x, z); // Finite visible plateau/minicliff shell at the actual body footprint.
+    const terrainTop = terrainTopAt(x, z, radius); // Finite visible plateau/minicliff shell at the actual body footprint.
     if (Number.isFinite(terrainTop) && terrainTop > feetY + CONFIG.landingTolerance) return 'terrain geometry';
-    const near = coverCandidates(x, z);
+    const near = coverCandidates(x, z, radius);
     for (const obstacle of near) {
-      if (!touchesCover(obstacle, x, z) || obstacle.bottomY > feetY + 1.25 || obstacle.topY <= feetY + CONFIG.landingTolerance) continue;
+      if (!touchesCover(obstacle, x, z, radius) || obstacle.bottomY > feetY + actorHeight || obstacle.topY <= feetY + CONFIG.landingTolerance) continue;
       return obstacle.kind || 'furniture';
     }
     const area = deps.getCurrentArea();
     const access = window.GridTileAccessors; // Game's existing house, farm-building, and town-building tile collision authority.
-    if (stateIsSupported() && window.HobunjiWalkableElevation?.railBlocksBox?.(x, z, CONFIG.radius, feetY, 1.25))
+    if ((actor || stateIsSupported()) && window.HobunjiWalkableElevation?.railBlocksBox?.(x, z, radius, feetY, actorHeight))
       return 'railing'; // Raised-support walking checks the whole body against railings; airborne feet can clear their tops.
-    if (window.WorldCollision ? window.WorldCollision.doorBlocks(area,x,z,CONFIG.radius) : window.InteriorDoorTiles?.blocksBox?.(area, x, z, CONFIG.radius)) return 'closed interior door';
+    if (window.WorldCollision ? window.WorldCollision.doorBlocks(area,x,z,radius) : window.InteriorDoorTiles?.blocksBox?.(area, x, z, radius)) return 'closed interior door';
     for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
       if (area === 'farm' && (access?.isHouseFootprint?.(col, row) || access?.isFarmBuildingCollisionTile?.(col, row))) return 'farm building';
       if ((area === 'town' || deps._isZoneArea?.(area)) && access?.isTownBuildingCollisionTile?.(col, row, area, feetY)) return 'town building';
     }
     // Clearing one low piece of cover does not exempt any other blocker.
-    const footprintCenterY = feetY + CONFIG.radius + 0.055; // Raised-platform walking uses a body volume ABOVE the floor, never a sphere straddling its own slab.
-    if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,CONFIG.radius,feetY,1.25)) return 'declared body obstruction';
-    if (window.WorldCollision?.playerBlocksBox ? window.WorldCollision.playerBlocksBox(area,x,z,CONFIG.radius,feetY,footprintCenterY) : window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, CONFIG.radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, CONFIG.radius, footprintCenterY))
+    const footprintCenterY = feetY + radius + 0.055; // Raised-platform walking uses a body volume ABOVE the floor, never a sphere straddling its own slab.
+    if (window.WorldCollision?.declaredBodyBlocks?.(area,x,z,radius,feetY,actorHeight)) return 'declared body obstruction';
+    if (window.WorldCollision?.playerBlocksBox ? window.WorldCollision.playerBlocksBox(area,x,z,radius,feetY,footprintCenterY) : window.WorldCollision ? window.WorldCollision.blocksBox(area, x, z, radius, footprintCenterY) : window.AreaFootprintBlockers?.blocksBox?.(area, x, z, radius, footprintCenterY))
       return 'solid footprint';
-    if (window.WorldCollision ? window.WorldCollision.dynamicBlockerAt(area, x, z, CONFIG.radius, feetY, 1.25) : window.DynamicSurfaces?.blockerAt?.(x, z, {
-      worldY: feetY, radius: CONFIG.radius, actorHeight: 1.25,
+    if (window.WorldCollision ? window.WorldCollision.dynamicBlockerAt(area, x, z, radius, feetY, actorHeight) : window.DynamicSurfaces?.blockerAt?.(x, z, {
+      worldY: feetY, radius: radius, actorHeight: actorHeight,
     })) return 'dynamic blocker';
     if (deps.canPlayerOccupyAtHeight) {
       const aboveBalcony=window.HobunjiWalkableElevation?.isAboveBalconyAt?.(x,z,feetY,area); // Airborne roof movement may ignore its building shell.
@@ -160,7 +163,7 @@
         // bypasses only the building's coarse shell, not any independent obstacle atop it.
         if(window.WorldCollision?.playerBlocksBox){
           if(deps.playerFurnitureOnlyBlocksMovementAt?.(area,x,z,feetY+.05))return 'furniture';
-        }else if (window.FurnitureTableSystem?.blocksBox?.(area, x, z, CONFIG.radius, feetY + 0.05)
+        }else if (window.FurnitureTableSystem?.blocksBox?.(area, x, z, radius, feetY + 0.05)
             || deps.furnitureBlocksMovementAt?.(area, x, z, feetY + 0.05)) return 'furniture';
       }
     } else {
@@ -680,6 +683,11 @@
     start, tick, beginFlight, beginRopeRide, setRopeRidePoint, airControl, receiveKnockback, knockProne,
     enterRoofSupport, // Only the explicit interior exit action may put a grounded actor on a high rooftop.
     canOccupyAir: (x, z, feetY) => blockingReason(x, z, feetY) === null,
+    // Independent of the local player's grounded/airborne state; always
+    // honor railings for the compound NPC footprint. The native player-sized
+    // final collision probe remains a conservative additional check.
+    canOccupyNpcAir: (x, z, feetY, radius, height) => Number.isFinite(radius) && radius >= CONFIG.radius
+      && Number.isFinite(height) && height >= 1.25 && blockingReason(x, z, feetY, { radius, height }) === null,
     groundSupportYAt: (x, z, maxY = Infinity) => groundAt(x, z, maxY), // Mounted vaults reuse real continuous ground; rock/prop tops are not mount landing pads.
     canTraverseAirWithoutSupport: (x, z) => {
       const tile = tileAt(x, z); // Inclines and finite cover are traversable in air, never landing pads.

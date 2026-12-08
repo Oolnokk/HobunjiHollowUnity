@@ -193,7 +193,7 @@
       return false;
     }
     if ((area === 'town' && actor === window.Mounts?.rideEntity && actor._mountedTownSurfaceActive === true)
-        || (actor === window.Mounts?.rideEntity && actor._mountHop?.manual === true)) {
+        || (actor === window.Mounts?.rideEntity && (actor._mountHop?.manual === true || actor._mountHop?.obstacleHop === true))) {
       // The town support sampler and manual vaults already provide absolute feet Y.
       // A late terrain/support offset would raise both above the actual collision path
       // and potentially detach the rider when passing over another surface.

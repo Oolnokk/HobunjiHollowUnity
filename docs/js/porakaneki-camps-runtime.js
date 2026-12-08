@@ -88,6 +88,27 @@
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
   }
+  // One cached, shared schedule per zone: both tribes agree on the quiet/overlap window.
+  const expeditionSchedules = new Map();
+  function zoneExpedition(zoneId, day = gameDay(), hour = gameHour(), year = generationYear()) {
+    const slot = Math.floor((hour - 6) / 4); // Four daylight windows: 06–10, 10–14, 14–18, 18–22.
+    const cached = expeditionSchedules.get(zoneId);
+    if (cached && cached.day === day && cached.year === year && cached.slot === slot) return cached;
+    const rng = seededRng(`tribal-expedition:v1:${year}:${zoneId}:${day}:${slot}`);
+    const roll = rng(); // 50% neither, 20% Porakaneki, 20% Omgurku, 10% both.
+    const daylight = slot >= 0 && slot < 4;
+    const plan = {
+      day, year, slot,
+      porakaneki: daylight && ((roll >= 0.5 && roll < 0.7) || roll >= 0.9),
+      omgurku: daylight && roll >= 0.7,
+      chiefRoll: rng(), // Occasionally let the chief camp supply the zone's single party.
+      porakanekiCohort: rng(), omgurkuCohort: rng(), // Select one existing resident cohort.
+      avengerRoll: rng(), // Mounted sorties occur during half of the Porakaneki windows.
+    };
+    expeditionSchedules.set(zoneId, plan);
+    return plan;
+  }
+
   function integerRoll(rng, min, max) {
     const lo = Math.floor(Math.min(min, max)), hi = Math.floor(Math.max(min, max));
     return lo + Math.floor(rng() * (hi - lo + 1));
@@ -182,8 +203,9 @@
     if (role === 'bandit' || role === 'predator') return true;
     return role === 'tribe' && !!tribeOf(entity) && tribeOf(other) !== tribeOf(entity);
   }
-  function nearestEcologyTarget(source, candidates) {
-    let best = null, bestD = Infinity;
+  function nearestEcologyTarget(source, candidates, maxDistance = Infinity) {
+    if (!(maxDistance > 0)) return null; // A resting hunter does not scan prey for a new target.
+    let best = null, bestD = maxDistance;
     for (const target of candidates) {
       if (!target || target === source || target.health <= 0) continue;
       const d = Math.hypot(target.x - source.x, target.y - source.y);
@@ -197,12 +219,12 @@
       && entity.areaId === currentArea() && target.areaId === currentArea()
       && entityInPlayerEcologyRange(entity) && entityInPlayerEcologyRange(target);
   }
-  function committedEcologyTarget(entity, candidates, targetKey = '_chunkCombatTarget') {
+  function committedEcologyTarget(entity, candidates, targetKey = '_chunkCombatTarget', maxDistance = Infinity) {
     // A fight owns its target until that opponent dies, leaves the active area,
     // or stops being a valid enemy. Distance changes alone never restart the fight.
     const committed = entity?.[targetKey];
     if (candidates.includes(committed) && validChunkCombatTarget(entity, committed)) return committed;
-    return nearestEcologyTarget(entity, candidates);
+    return nearestEcologyTarget(entity, candidates, maxDistance);
   }
   // The player outranks the ecology. An actor that is already fighting the
   // player, just got hit by the player or their companion, or has the player
@@ -369,8 +391,13 @@
         threats = [...groups.bandit, ...groups.predator, ...groups.tribe.filter(other => tribeOf(other) !== tribeId)];
         rivalsByTribe.set(tribeId, threats);
       }
-      const threat = committedEcologyTarget(hunter, threats);
-      const prey = threat ? null : committedEcologyTarget(hunter, groups.prey); // Genuine threats can still interrupt a hunt, but not another fight of equal priority.
+      // Off-duty camp residents may defend themselves against nearby threats,
+      // but should not pursue every animal or rival visible around the player.
+      // An already committed encounter keeps the normal combat precedence.
+      const defensiveRange = hunter._tribalCampDuty === true ? 6 * combatDeps.TILE : Infinity;
+      const threat = committedEcologyTarget(hunter, threats, '_chunkCombatTarget', defensiveRange);
+      const prey = threat ? null : committedEcologyTarget(hunter, groups.prey, '_chunkCombatTarget',
+        hunter._tribalCampDuty === true ? 0 : Infinity);
       const target = threat || prey;
       setHumanoidEcologyTarget(hunter, target);
       if (target) humanoidTargets++;
@@ -1509,10 +1536,26 @@
       for (const rider of riders) { rider.activity = 'withdraw'; rider.target ||= { ...band.patrolTarget }; } // Riders replaced mid-retreat join the ride home.
       return;
     }
+    if (!avengerExpeditionAllowed(camp)) {
+      // End abstract pursuit, not a live combat action. Detailed combat and
+      // outnumbered withdrawals retain their existing precedence.
+      band.quarry = null;
+      band.patrolTarget = null;
+      for (const rider of riders) {
+        if (rider.activity !== 'camp' || !rider.target) rider.target = randomCampPoint(camp);
+        rider.activity = 'camp';
+      }
+      return;
+    }
     if (band.killDay !== gameDay()) { band.killDay = gameDay(); band.killsToday = 0; }
     const dailyCap = Math.floor(num(av.killsPerDay, 0)); // 0 = no limit.
     const sated = dailyCap > 0 && band.killsToday >= dailyCap;
-    if (band.quarry && (sated || !quarryAlive(band.quarry, camp.zoneId))) band.quarry = null;
+    if (band.quarry && (sated || !quarryAlive(band.quarry, camp.zoneId)
+        || (expeditionsEnabled() && !quarryRuntime()?.isTravellingHunter?.(band.quarry, num(av.travellerMinDistanceTiles, 8))))) {
+      // A recalled quarry must not lure the abstract band into its home camp.
+      // This does not clear a live actor's ecology combat target.
+      band.quarry = null;
+    }
     if (!band.quarry && !sated) {
       const lead = riders[0];
       let quarry = null, best = num(av.seekRadiusTiles, 64);
@@ -1678,11 +1721,36 @@
     state.lastReason = `den-hunt-route:${camp.zoneId}:${camp.id}:${party.denId}`;
     return true;
   }
+  function expeditionsEnabled() { return cfg?.behavior?.intermittentExpeditions === true; }
+  function scheduledCohortIndex(camp) {
+    if (!expeditionsEnabled()) return null; // Legacy configs and independent tactical tests.
+    const plan = zoneExpedition(camp.zoneId);
+    if (isSleepingHour() || !plan[KEY]) return -1;
+    const selectedCamp = camp.zoneState.chiefCamp && plan.chiefRoll < 0.25
+      ? camp.zoneState.chiefCamp : camp.zoneState.smallCamps[0];
+    if (selectedCamp !== camp) return -1;
+    const roll = KEY === 'porakaneki' ? plan.porakanekiCohort : plan.omgurkuCohort;
+    return Math.floor(roll * camp.cohortSizes.length);
+  }
+  function avengerExpeditionAllowed(camp) {
+    if (!expeditionsEnabled()) return true;
+    const plan = zoneExpedition(camp.zoneId);
+    return !isSleepingHour() && plan.porakaneki && plan.avengerRoll < 0.5;
+  }
   function ensureHuntingParties(camp) {
-    if (!camp || isSleepingHour() || campDens(camp).length === 0) return camp?.huntingParties || [];
+    if (!camp || isSleepingHour()) return camp?.huntingParties || [];
+    const selected = scheduledCohortIndex(camp); // Null = unrestricted; -1 = no party leaves this camp.
+    if (selected !== null) {
+      for (let i = camp.huntingParties.length - 1; i >= 0; i--) {
+        const party = camp.huntingParties[i];
+        if (party.cohortIndex !== selected) clearHuntingParty(camp, party);
+      }
+      if (selected < 0) return camp.huntingParties;
+    }
+    if (campDens(camp).length === 0) return camp.huntingParties;
     const configuredMin = Math.max(2, Math.floor(num(cfg?.behavior?.denHuntGroupMin, 2)));
     const configuredMax = Math.max(configuredMin, Math.floor(num(cfg?.behavior?.denHuntGroupMax, 3)));
-    for (let cohortIndex = 0; cohortIndex < camp.cohortSizes.length; cohortIndex++) {
+    for (let cohortIndex = selected ?? 0; cohortIndex < camp.cohortSizes.length && (selected === null || cohortIndex === selected); cohortIndex++) {
       if (camp.huntingParties.some(party => party.cohortIndex === cohortIndex)) continue;
       const cohortSize = camp.cohortSizes[cohortIndex]; // One old camp's headcount; no hunting party may recruit from another cohort.
       const minSize = Math.min(configuredMin, cohortSize); // Old Omgurku two-resident cohorts remain viable as two-person patrols.
@@ -1749,10 +1817,23 @@
     if (party.dwellT <= 0 && !chooseNextPartyDen(camp, party)) clearHuntingParty(camp, party);
   }
 
+  function updateCampDutyWaypoint(hunter, chooseNew) {
+    const progress = hunter.campDutyProgress; // Sample displacement on the existing decision timer.
+    const stuck = progress && progress.goal === hunter.target
+      && Math.hypot(hunter.x - progress.x, hunter.y - progress.y) < 0.25
+      && !hunter.entity?._cliffClimb && !hunter.entity?._cliffRouteTravel && !hunter.entity?._travelPath?.length;
+    if (chooseNew || stuck) hunter.target = randomCampPoint(hunter.camp);
+    hunter.campDutyProgress = { goal: hunter.target, x: hunter.x, y: hunter.y };
+  }
   function chooseHunterActivity(hunter) {
     const camp = hunter.camp;
     if (isAvenger(hunter)) { // updateAvengerBand owns every rider destination; only cover a band that has not planned yet.
-      if (!hunter.target) hunter.target = randomCampPoint(camp);
+      if (expeditionsEnabled() && hunter.activity === 'camp') {
+        // Riders rest on arrival, but retry an obstructed destination.
+        if (!hunter.target || Math.hypot(hunter.x - hunter.target.col, hunter.y - hunter.target.row) > 0.8) {
+          updateCampDutyWaypoint(hunter, !hunter.target);
+        }
+      } else if (!hunter.target) hunter.target = randomCampPoint(camp);
       return;
     }
     const party = huntingPartyFor(hunter);
@@ -1768,6 +1849,14 @@
         hunter.target = nearestOpenPoint(camp.zoneState, party.target.col + Math.cos(angle) * radius, party.target.row + Math.sin(angle) * radius);
         hunter.huntRouteStep = party.routeStep;
       }
+      return;
+    }
+    if (expeditionsEnabled()) {
+      // Off-duty residents remain around camp, retaining their return destination
+      // until reached. No teleport or combat override.
+      const atTarget = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.8;
+      updateCampDutyWaypoint(hunter, !hunter.target || hunter.activity !== 'camp' || atTarget);
+      hunter.activity = 'camp';
       return;
     }
     const stimulusRadius = num(cfg?.behavior?.stimulusInterestRadiusTiles, 12);
@@ -1948,12 +2037,12 @@
   }
   // Feed a bounded, cached NPC grid route into the existing hostile return locomotion.
   // The planner never moves live rigs itself. Clear approaches need no A* search.
-  function nightMovementTarget(hunter,goal){
+  function nightMovementTarget(hunter,goal,routeKey='nightRoute'){ // Daytime recall reuses the same throttled navigation with a separate cache.
     const nav=window.NpcPathfinding;
     if(!nav?.canNpcTraverse||!nav?.findNpcPath||!goal)return goal;
     const zone=hunter.camp.zoneId, now=nowMs();
-    let route=hunter.nightRoute;
-    if(!route||route.goal!==goal){route=hunter.nightRoute={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
+    let route=hunter[routeKey];
+    if(!route||route.goal!==goal){route=hunter[routeKey]={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
     if(Math.hypot(hunter.x-route.lastX,hunter.y-route.lastY)>.3){route.lastX=hunter.x;route.lastY=hunter.y;route.progressAt=now;}
     if(route.points&&now-route.progressAt>2500){route.points=null;route.retry=0;route.progressAt=now;}
     if(route.points){
@@ -2024,7 +2113,7 @@
     }
     hunter.decisionT -= dt;
     const reached = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.8;
-    if (!hunter.target || hunter.decisionT <= 0 || reached) {
+    if (!hunter.target || hunter.decisionT <= 0 || (reached && !(hunter.activity === 'camp' && cfg?.behavior?.intermittentExpeditions === true))) {
       chooseHunterActivity(hunter);
       const min = num(cfg?.behavior?.decisionMinSeconds, 4), max = Math.max(min, num(cfg?.behavior?.decisionMaxSeconds, 11));
       hunter.decisionT = min + rand() * (max - min);
@@ -2041,6 +2130,7 @@
     const entity = hunter?.entity;
     if (!entity) return;
     const wasDetailed = entity.areaId === hunter.camp.zoneId && !!entity.avatarRef?.group?.visible;
+    window.CreatureCliffClimb?.settleObstacleHop?.(entity); // Never persist an in-flight solid-rock coordinate to the abstract roster.
     if (wasDetailed) { hunter.x = entity.x / combatDeps.TILE; hunter.y = entity.y / combatDeps.TILE; }
     entity.areaId = `${DORMANT_AREA_PREFIX}${hunter.camp.zoneId}`;
     if (entity.avatarRef?.group) entity.avatarRef.group.visible = false;
@@ -2191,8 +2281,11 @@
     // that renderer/locomotion path without letting its fallback wander AI fight
     // the Porakaneki planner.
     entity._porakanekiPlannerControlled = true;
+    syncCampDuty(hunter); // Also covers newly materialized and reused actors.
     entity._porakanekiActivity = hunter.activity;
     if (hunter.target) {
+      // Native travelCreatureToward already has throttled detours. Give it the
+      // actual goal so it can try the new straight obstacle hop before A*.
       entity.homeX = hunter.target.col * combatDeps.TILE;
       entity.homeY = hunter.target.row * combatDeps.TILE;
     } else {
@@ -2260,6 +2353,12 @@
       state.greetings += 1;
     }
   }
+  function syncCampDuty(hunter) {
+    if (!hunter.entity) return;
+    // Derive from the planner, not _porakanekiActivity (combat overwrites that).
+    hunter.entity._tribalCampDuty = expeditionsEnabled()
+      && (isAvenger(hunter) ? !avengerExpeditionAllowed(hunter.camp) : !huntingPartyFor(hunter));
+  }
   function updateDetailedHunter(hunter, dt, sleeping = false) {
     const entity = hunter.entity;
     if (!entity || entity.health <= 0) return;
@@ -2291,7 +2390,7 @@
 
     hunter.decisionT -= dt;
     const reached = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.75;
-    if (!hunter.target || hunter.decisionT <= 0 || reached) {
+    if (!hunter.target || hunter.decisionT <= 0 || (reached && !(hunter.activity === 'camp' && cfg?.behavior?.intermittentExpeditions === true))) {
       chooseHunterActivity(hunter);
       const min = num(cfg?.behavior?.decisionMinSeconds, 4), max = Math.max(min, num(cfg?.behavior?.decisionMaxSeconds, 11));
       hunter.decisionT = min + rand() * (max - min);
@@ -2321,6 +2420,9 @@
       return;
     }
     hunter.dormantSinceMs = null;
+    // The shared creature hop owns position until its next grounded landing.
+    // In particular, bedtime must not stamp or enter tents from a rock top.
+    if (hunter.entity?._cliffClimb?.obstacleHop) { syncCampDuty(hunter); return; }
     if (sleeping) {
       const sleep = sleepPointFor(hunter); // An observed resident goes to a tent instead of disappearing and remains able to respond.
       hunter.activity = 'sleep';
@@ -2328,7 +2430,7 @@
       hunter.decisionT = 0;
     }
     if (!hunter.entity && !hunter.building) materializeHunter(hunter, generation).catch(error => window.__farmLog?.(`[${KEY}] materialize failed: ${error.message}`, 'warn'));
-    if (hunter.entity) { placeEntityIfDormant(hunter); updateDetailedHunter(hunter, dt, sleeping); }
+    if (hunter.entity) { placeEntityIfDormant(hunter); syncCampDuty(hunter); updateDetailedHunter(hunter, dt, sleeping); }
   }
   // Off-screen losses are replaced by newcomers after a few days, so a rival
   // band can thin a camp but never empty the wilderness of a tribe.
@@ -2364,6 +2466,15 @@
   // (den-hunting parties, wanderers, investigators) at least minDistanceTiles
   // from their own camp. Returns live planner records; callers only read
   // id/x/y/activity/entity and leave every change to slayHunter.
+  function isTravellingHunter(hunter, minDistanceTiles = 8) {
+    // Consult the owning tribe schedule even before its remote planner runs.
+    // Porakaneki ticks before Omgurku at a slot boundary.
+    if (isSleepingHour()) return false;
+    if (expeditionsEnabled() && (hunter.activity !== 'hunt-den'
+        || !huntingPartyFor(hunter) || scheduledCohortIndex(hunter.camp) !== hunter.cohortIndex)) return false;
+    return (hunter.activity === 'hunt-den' || hunter.activity === 'wander' || hunter.activity === 'investigate')
+      && Math.hypot(hunter.x - hunter.camp.center.col, hunter.y - hunter.camp.center.row) >= minDistanceTiles;
+  }
   function travellingHunters(zoneId, minDistanceTiles = 8) {
     const zoneState = state.zones.get(zoneId);
     if (!zoneState || isSleepingHour()) return [];
@@ -2371,8 +2482,7 @@
     for (const camp of activeCamps(zoneState)) {
       for (const hunter of camp.hunters) {
         if (hunter.slain || hunter.killCounted || (hunter.entity && hunter.entity.health <= 0)) continue;
-        if (hunter.activity !== 'hunt-den' && hunter.activity !== 'wander' && hunter.activity !== 'investigate') continue;
-        if (Math.hypot(hunter.x - camp.center.col, hunter.y - camp.center.row) >= minDistanceTiles) travellers.push(hunter);
+        if (isTravellingHunter(hunter, minDistanceTiles)) travellers.push(hunter);
       }
     }
     return travellers;
@@ -2413,6 +2523,7 @@
     const activeZone = currentArea(); // Cached wilderness zones normally run at the coarse cadence.
     const sleeping = isSleepingHour(); // A night/day transition must disband/reform remote patrols immediately, even between coarse ticks.
     const currentDay = gameDay(); // Remote deaths must be replaced when a calendar day changes, without waiting for a coarse movement tick.
+    const expeditionSlot = expeditionsEnabled() ? Math.floor((gameHour() - 6) / 4) : null; // Reconcile remote schedules immediately without moving them.
     for (const zoneState of state.zones.values()) {
       if (window.HarlyaoNightMarch?.suppressesExterior?.(zoneState.zoneId)) {
         for (const camp of activeCamps(zoneState)) for (const hunter of camp.hunters) hideEntity(hunter); // Preserve actual hunter identities without advancing patrols.
@@ -2423,7 +2534,7 @@
         // Immediately seed fresh remote camps and honor bedtime/wake-up transitions,
         // but avoid rebuilding patrols or advancing abstract movement every 0.2 s.
         for (const camp of activeCamps(zoneState)) {
-          if (camp.hunters.length && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay) {
+          if (camp.hunters.length && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay && camp._lastDistantExpeditionSlot === expeditionSlot) {
             // Avenger tactical choices still need the authored 5 Hz cadence:
             // quarry selection, escape reprieves and outnumbered withdrawals are
             // independent of coarse positional movement or resident LOD.
@@ -2434,6 +2545,7 @@
             updateCampHunters(camp, 0, 0);
             camp._lastDistantSleeping = sleeping; // Only initial/sleep-wake/calendar transitions need a fast remote tick.
             camp._lastDistantDay = currentDay; // Used by the remote coarse-throttle gate above to keep fallen Avenger replacement on schedule.
+            camp._lastDistantExpeditionSlot = expeditionSlot;
           } catch (error) { window.__farmLog?.(`[${KEY}] camp schedule tick failed (${camp.id}): ${error?.message || error}`, 'warn'); }
         }
         continue;
@@ -2444,6 +2556,7 @@
           if (distant) {
             camp._lastDistantSleeping = sleeping; // Keep the coarse and transition clocks in agreement.
             camp._lastDistantDay = currentDay; // Day change is observed on this coarse tick too.
+            camp._lastDistantExpeditionSlot = expeditionSlot;
           }
         } catch (error) { window.__farmLog?.(`[${KEY}] camp tick failed (${camp.id}): ${error?.message || error}`, 'warn'); }
       }
@@ -2549,6 +2662,13 @@
         quarryId: camp.avengerBand.quarry?.id || null,
         quarry: camp.avengerBand.quarry ? { col: Number(camp.avengerBand.quarry.x.toFixed(1)), row: Number(camp.avengerBand.quarry.y.toFixed(1)) } : null,
       } : null,
+      expedition: expeditionsEnabled() ? {
+        slot: zoneExpedition(camp.zoneId).slot,
+        porakaneki: zoneExpedition(camp.zoneId).porakaneki,
+        omgurku: zoneExpedition(camp.zoneId).omgurku,
+        scheduledCohort: scheduledCohortIndex(camp),
+        avengersAllowed: !!camp.avengerBand && avengerExpeditionAllowed(camp),
+      } : null, // Mobile diagnostics: scheduled window, not a guarantee all hunters have returned yet.
       cohortSizes: [...camp.cohortSizes], // Copyable debug proof of exactly how many residents each former camp contributed.
       huntingParties: camp.huntingParties.map(party => ({
         id: party.id, cohortIndex: party.cohortIndex, denId: party.denId,
@@ -2696,6 +2816,7 @@
     reservedSites,
     hasSharedEnemyNearby,
     travellingHunters,
+    isTravellingHunter, // Rival bands revalidate quarry using the owning tribe's calendar.
     huntersNear,
     slayHunter,
     attackOnSight: () => attackOnSight(),
@@ -2706,7 +2827,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
+    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
   });
 
   tribeRuntimes.push(api);
@@ -2782,7 +2903,7 @@
   watchNamespace('NpcScheduling', installScheduling);
   window.PorakanekiCamps = createTribeCamps({
     id: 'porakaneki', label: 'Porakaneki', speciesId: 'porakaneki', chiefNpcId: 'porakaneki_chief',
-    configUrl: 'config/porakaneki-camp.json?v=20261107nearbySocial2',
+    configUrl: 'config/porakaneki-camp.json?v=20261208expeditions1',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json',
     chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
@@ -2791,7 +2912,7 @@
   });
   window.OmgurkuCamps = createTribeCamps({
     id: 'omgurku', label: 'Omgurku', speciesId: 'omgurku', chiefNpcId: 'omgurku_chief',
-    configUrl: 'config/omgurku-camp.json',
+    configUrl: 'config/omgurku-camp.json?v=20261208expeditions1',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json', // Same camp footprints; the tents differ in height.
     chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',

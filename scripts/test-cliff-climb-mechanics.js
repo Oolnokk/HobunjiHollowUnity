@@ -203,6 +203,204 @@ for (let i = 0; i < 200 && (hunter._cliffClimb || hunter.x < TILE * 3); i++) Cre
 assert.equal(hunter.x, TILE * 3.5, 'after the cooldown it climbs again and reaches the plateau');
 assert.equal(CreatureCliffClimb.update({ ...hunter, x: TILE * 4.8, state: 'chase', _cliffClimbCooldownT: 0 }, 1 / 60, { x: TILE * 6.5, y: 32, health: 10 }), false, 'hostiles never climb boundary escarpments');
 
+// --- Tribal low-obstacle traversal uses the real player jump sampler -------
+// A separate context keeps the ordinary cliff mechanics above unchanged.
+let hopClock = 1000;
+const hopWindow = {};
+const hopContext = vm.createContext({ window: hopWindow, self: hopWindow, performance: { now: () => hopClock } });
+for (const name of ['player-air-motion-config','player-jump','projectile-tile-cover','creature-cliff-climb']) {
+  vm.runInContext(fs.readFileSync('docs/js/' + name + '.js','utf8'),hopContext);
+}
+const hopGrid = Array.from({length:3},()=>Array.from({length:8},()=>({type:'grass',surfaceY:0})));
+const hopTile = (x,z) => hopGrid[Math.floor(z)]?.[Math.floor(x)];
+const solid = type => type === 'rock' || type === 'fence';
+let blockedVolume = false, hopBudget = true;
+const jumpPlayer = {physicalFeetY:0}; // NPC hops must not mutate the real player's jump state.
+hopWindow.ProjectileTileCover.init({TileType:{ROCK:'rock',SHRUB:'shrub'},NORMAL_TOP:0,PLATEAU_UNIT:2,ROCK_H:.4,
+  getCurrentArea:()=> 'zone',isCavernBuildingArea:()=>false,isChoppableTreeTile:()=>false});
+hopWindow.PlayerJump.init({TILE,player:jumpPlayer,getCurrentArea:()=> 'zone',getActiveGrid:()=>hopGrid,_isZoneArea:()=>true,
+  isSolid:solid,tileSurfaceYInArea:t=>t.surfaceY,worldSurfaceY:(x,z)=>hopTile(x/TILE,z/TILE)?.surfaceY,
+  canPlayerOccupyAtHeight:(x,z)=>!blockedVolume || x/TILE<2 || x/TILE>3});
+const hopApi=hopWindow.CreatureCliffClimb;
+hopApi.init({TILE,isSolid:solid,tileSurfaceYInArea:t=>t.surfaceY,isZoneArea:()=>true,getCurrentArea:()=> 'zone',
+  getActiveGrid:()=>hopGrid,takeGroupCreatureSearchSlot:()=>hopBudget,
+  creatureCanEnterTile:(_def,x,z,fx,fz)=>hopTile(x/TILE,z/TILE)?.type==='grass'
+    && (!Number.isFinite(fx)||Math.abs(hopTile(x/TILE,z/TILE).surfaceY-hopTile(fx/TILE,fz/TILE).surfaceY)<=.55)});
+function hopHunter(extra={}) {
+  hopClock+=1000;
+  return {isTribeHunter:true,health:10,areaId:'zone',state:'return',x:1.72*TILE,y:1.5*TILE,def:{},...extra};
+}
+function hopRock(height,extra={}) { hopGrid[1][2]={type:'rock',surfaceY:0,projectileCoverHeightTiles:height,...extra}; }
+function startHop(actor) {return hopApi.navigate(actor,5*TILE,1.5*TILE,100,1/60);}
+function finishHop(actor,dt=1/60) {for(let i=0;i<250&&actor._cliffClimb;i++)hopApi.update(actor,dt,null);}
+hopRock(.25);
+let jumper=hopHunter();
+assert.equal(startHop(jumper),true,'ordinary tribal travel hops directly over low rock');
+assert.equal(jumper._cliffClimb.legs.length,1);
+finishHop(jumper);
+assert(jumper.x>3*TILE&&jumper._cliffClimb===null,'single hop lands on ordinary ground');
+hopRock(.65);
+jumper=hopHunter({mountSpecies:'nazgraku'});
+assert.equal(startHop(jumper),true,'a reachable rock can serve as an intermediate support');
+assert.equal(jumper._cliffClimb.legs.length,2);
+const rockLandingsBefore=hopApi.debug.obstacleHops.rockLandings;
+finishHop(jumper,1/40);
+assert.equal(hopApi.debug.obstacleHops.rockLandings,rockLandingsBefore+1);
+assert(jumper.x>3*TILE&&!jumper._cliffClimb,'two-hop crossing ends on ground at another timestep');
+assert.equal(jumpPlayer._freeJump,undefined,'NPC never takes ownership of player jump');
+for(const height of [.9,2]) {hopRock(height);assert.equal(startHop(hopHunter()),false,'tall cover must be routed around');}
+hopRock(.25,{mapBoundary:true});assert.equal(startHop(hopHunter()),false,'boundary is never a shortcut');
+hopGrid[1][2]={type:'fence',surfaceY:0};assert.equal(startHop(hopHunter()),false,'structural tiles do not qualify');
+hopRock(.25);
+assert.equal(startHop(hopHunter({isTribeHunter:false})),false,'ordinary wildlife retains its original behavior');
+assert.equal(startHop(hopHunter({prone:true})),false,'prone hunters cannot hop');
+assert.equal(startHop(hopHunter({_banditLunging:true})),false,'staged lunges keep movement ownership');
+hopBudget=false;assert.equal(startHop(hopHunter()),false,'hop search respects shared search budget');hopBudget=true;
+blockedVolume=true;assert.equal(startHop(hopHunter()),false,'independent volume obstruction is never bypassed');blockedVolume=false;
+jumper=hopHunter();assert(startHop(jumper));hopApi.update(jumper,.3,null);
+assert(hopApi.settleObstacleHop(jumper),'dormancy settles the in-flight record');
+assert.equal(jumper.x,1.72*TILE,'abstract roster gets a verified ground coordinate');
+assert.equal(jumper._cliffClimb,null);
+jumper=hopHunter();assert(startHop(jumper));blockedVolume=true;finishHop(jumper);blockedVolume=false;
+assert.equal(jumper.x,1.72*TILE,'changed collider aborts the committed hop to takeoff ground');
+assert.equal(jumper._cliffClimb,null);
+// Audit: a real mounted composite contributes lower-body dimensions and
+// must not borrow the local player's raised-support state.
+let largestRadius=0, largestHeight=0, railing=false;
+hopWindow.HobunjiWalkableElevation={railBlocksBox(_x,_z,r,_y,h){largestRadius=Math.max(largestRadius,r);largestHeight=Math.max(largestHeight,h);return railing;}};
+hopRock(.65);
+const mounted=hopHunter({x:1.5*TILE,avatarRef:{modelWidth:.7,modelHeight:1.05,riderMount:{root:{userData:{omgurkuComposite:{builtLowerWidth:1.21,builtLowerHeight:.51}}}}}});
+assert(startHop(mounted),'authored mounted width still permits a correctly approached natural hop');
+assert(largestRadius>=1.21*.25&&largestHeight>=1.56,'mounted clearance includes lower rig rather than only rider');
+finishHop(mounted,1/30);
+assert(mounted.x>3*TILE&&!mounted._cliffClimb,'mounted body finishes on ordinary ground');
+railing=true;
+assert.equal(startHop(hopHunter()),false,'NPC respects a railing even while the local player is not supported');
+railing=false;
+hopRock(.25);
+jumper=hopHunter();assert(startHop(jumper));hopApi.update(jumper,.25,null);
+assert(hopApi.knockOff(jumper,'test projectile'));
+assert.equal(jumper._cliffClimb,null,'interrupted short hop never runs a cliff-face fall through the rock');
+assert.equal(jumper.x,1.72*TILE);
+jumper=hopHunter();assert(startHop(jumper));jumper.prone=true;hopApi.update(jumper,.02,null);
+assert.equal(jumper._cliffClimb,null,'prone cancels active hop ownership');
+jumper=hopHunter();assert(startHop(jumper));jumper.tzatzulCapturedBy={};jumper.x=4*TILE;hopApi.update(jumper,.02,null);
+assert.equal(jumper.x,4*TILE,'capture does not pull the carried creature to the takeoff');
+assert.equal(jumper._cliffClimb,null);
+hopRock(.65);jumper=hopHunter();assert(startHop(jumper));
+hopGrid[1][2]={type:'grass',surfaceY:0};finishHop(jumper);
+assert.equal(jumper.x,1.72*TILE,'removed intermediate rock cannot become a floating second takeoff');
+hopRock(.25);jumper=hopHunter();assert(startHop(jumper));
+hopGrid[1][1]={type:'fence',surfaceY:0};hopApi.settleObstacleHop(jumper);
+assert(jumper.x>3*TILE,'blocked original takeoff recovers to the independently verified final landing');
+hopGrid[1][1]={type:'grass',surfaceY:0};
+const probesBefore=hopApi.debug.obstacleHops.planningProbes;
+hopGrid[1][2]={type:'grass',surfaceY:0};
+assert.equal(startHop(hopHunter()),false);
+assert.equal(hopApi.debug.obstacleHops.planningProbes,probesBefore,'unobstructed travel spends zero trajectory probes');
+hopRock(.25);
+const budgetStart=hopApi.debug.obstacleHops.planningProbes;
+jumper=hopHunter();assert(startHop(jumper));
+assert(hopApi.debug.obstacleHops.planningProbes-budgetStart<=256,'a planned hop has a hard probe ceiling');
+const afterPlan=hopApi.debug.obstacleHops.attempts;
+const other={...jumper,_cliffClimb:null,_obstacleHopRetry:null};
+assert.equal(startHop(other),false,'group obstacle-plan lease prevents simultaneous expensive plans');
+assert.equal(hopApi.debug.obstacleHops.attempts,afterPlan);
+// All three actor classes use one continuous low-rock surface, not one
+// unrelated leap per rock. Ordinary wildlife keeps its prior navigation.
+for(let col=2;col<=4;col++)hopGrid[1][col]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.75};
+hopWindow.Mounts={canOccupyRockGround:(x,z)=>hopTile(x/TILE,z/TILE)?.type==='grass'};
+for(const flags of [{isTribeHunter:true},{isTribeHunter:false,isBarbarian:true},{isTribeHunter:false,stableRole:'mount'}]){
+  const actor=hopHunter(flags);
+  const plan=hopApi.planObstacleHop(actor,7*TILE,1.5*TILE,240);
+  assert(plan,'tribe, barbarian and mount all receive the shared crossing');
+  assert.equal(plan.legs.length,3,'rise, continuous support, exit');
+  assert.equal(plan.legs[1].surface,true);
+  assert.equal(plan.legs[1].from.y,.75);
+  assert.equal(plan.legs[1].to.y,.75);
+  let state='moving',topTicks=0;
+  for(let i=0;i<240&&state==='moving';i++){
+    state=hopApi.advanceObstacleRecord(actor,plan,1/40);
+    if(state==='moving'&&plan.legs[plan.legIndex]?.surface){
+      assert(Math.abs(plan.feetY-.75)<1e-9,'no repeated vertical hops on the top');
+      topTicks++;
+    }
+  }
+  assert.equal(state,'landed');
+  assert(topTicks>5&&actor.x>5*TILE);
+  assert.equal(plan.feetY,0);
+}
+const barbarian=hopHunter({isTribeHunter:false,isBarbarian:true});
+assert(hopApi.navigate(barbarian,7*TILE,1.5*TILE,240,1/60),'barbarian uses shared navigation entry');
+assert(barbarian._cliffClimb.legs.some(leg=>leg.surface));
+finishHop(barbarian);
+assert(barbarian.x>5*TILE);
+hopGrid[1][3].projectileCoverHeightTiles=1.8;
+assert(!hopApi.planObstacleHop(hopHunter(),7*TILE,1.5*TILE,240),'tall rock in patch blocks the full crossing');
+hopGrid[1][3].projectileCoverHeightTiles=.75;
+const changed=hopHunter();
+const changedPlan=hopApi.planObstacleHop(changed,7*TILE,1.5*TILE,240);
+assert(changedPlan);
+while(!changedPlan.legs[changedPlan.legIndex].surface)assert.equal(hopApi.advanceObstacleRecord(changed,changedPlan,1/60),'moving');
+hopGrid[1][3]={type:'grass',surfaceY:0};
+let changedState='moving';
+for(let i=0;i<200&&changedState==='moving';i++)changedState=hopApi.advanceObstacleRecord(changed,changedPlan,1/60);
+assert.equal(changedState,'blocked','a removed rock cannot leave a floating continuous surface');
+assert.equal(changed.x,1.72*TILE,'support loss recovers on verified ground');
+hopGrid[1][3]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.55};
+hopGrid[1][2].projectileCoverHeightTiles=.65;
+hopGrid[1][4].projectileCoverHeightTiles=.75;
+const uneven=hopHunter({isTribeHunter:false,isBarbarian:true});
+const unevenPlan=hopApi.planObstacleHop(uneven,7*TILE,1.5*TILE,240);
+assert(unevenPlan,'modest uneven rock heights form a supported walking surface');
+assert(Math.min(...unevenPlan.legs[1].heights)<Math.max(...unevenPlan.legs[1].heights));
+let unevenState='moving';
+for(let i=0;i<300&&unevenState==='moving';i++)unevenState=hopApi.advanceObstacleRecord(uneven,unevenPlan,1/40);
+assert.equal(unevenState,'landed');
+// A low-FPS frame may span several phase boundaries. It must consume the
+// entire duration instead of losing the leftover time at each rock edge.
+for(let col=2;col<=4;col++)hopGrid[1][col]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.75};
+const timingActor=hopHunter();
+const timingPlan=hopApi.planObstacleHop(timingActor,7*TILE,1.5*TILE,240);
+assert(timingPlan);
+const initialX=timingActor.x, initialTime=timingPlan.t;
+assert.equal(hopApi.advanceObstacleRecord(timingActor,timingPlan,NaN),'moving');
+assert.equal(timingActor.x,initialX,'invalid dt does not poison coordinates');
+assert.equal(timingPlan.t,initialTime);
+const totalTime=timingPlan.legs.reduce((sum,leg)=>sum+leg.duration,0);
+assert.equal(hopApi.advanceObstacleRecord(timingActor,timingPlan,totalTime+.001),'landed','stalled frame consumes every phase, preserving swept collision');
+assert(timingActor.x>5*TILE);
+assert.equal(timingPlan.feetY,0);
+// A busy NPC group cannot indefinitely deny the player's automatic hop.
+const busy=hopHunter(), npcPlan=hopApi.planObstacleHop(busy,7*TILE,1.5*TILE,240);
+assert(npcPlan);
+const rider={...busy,isTribeHunter:false,stableRole:'mount',_obstacleHopRetry:null};
+const riderPlan=hopApi.planObstacleHop(rider,7*TILE,1.5*TILE,240);
+assert(riderPlan,'player mount retains a bounded reservation while NPCs are planning');
+const secondRider={...rider,_obstacleHopRetry:null};
+assert(!hopApi.planObstacleHop(secondRider,7*TILE,1.5*TILE,240),'reserved lane is still globally rate limited');
+const unrelated=hopHunter();
+assert(!hopApi.planObstacleHop(unrelated,NaN,1.5*TILE,240),'nonfinite target cannot start a crossing');
+assert(!hopApi.planObstacleHop(unrelated,7*TILE,1.5*TILE,Infinity),'nonfinite speed cannot start a crossing');
+// Surface sampling should follow live support at each accepted position.
+hopGrid[1][2].projectileCoverHeightTiles=.65;
+hopGrid[1][3].projectileCoverHeightTiles=.55;
+hopGrid[1][4].projectileCoverHeightTiles=.75;
+const live=hopHunter(), livePlan=hopApi.planObstacleHop(live,7*TILE,1.5*TILE,240);
+assert(livePlan);
+for(let i=0;i<240;i++){
+  const result=hopApi.advanceObstacleRecord(live,livePlan,1/60);
+  if(result!=='moving'){assert.equal(result,'landed');break;}
+  if(livePlan.legs[livePlan.legIndex]?.surface){
+    const x=live.x/TILE,z=live.y/TILE,r=livePlan.body.radius;
+    let support=-Infinity;
+    for(let row=Math.floor(z-r);row<=Math.floor(z+r);row++)for(let col=Math.floor(x-r);col<=Math.floor(x+r);col++){
+      const tile=hopGrid[row]?.[col];
+      if(tile?.type==='rock')support=Math.max(support,tile.projectileCoverHeightTiles);
+    }
+    assert.equal(livePlan.feetY,support,'continuous travel samples real support, not a floating preview envelope');
+  }
+}
 // --- Wiring ----------------------------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const html = fs.readFileSync('docs/index.html', 'utf8');

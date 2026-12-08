@@ -14,7 +14,7 @@
     "huntingPartiesMaxPerZone": 4,
     "minResidents": 2,
     "maxResidents": 4,
-    "notes": "Each wilderness map contains exactly one persistent Omgurku hunting camp, placed near the opposite end from the Porakaneki camp without sharing a stream chunk. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count and routes."
+    "notes": "Each wilderness map contains exactly one persistent Omgurku hunting camp, placed near the opposite end from the Porakaneki camp without sharing a stream chunk. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count; only the scheduled cohort goes on expedition."
   },
   "chiefCamp": {
     "localeId": "locale_porakaneki_camp_chief",
@@ -40,6 +40,7 @@
     "weaponMetalKey": "nativeCopper"
   },
   "behavior": {
+    "intermittentExpeditions": true,
     "fullSimulationChunkTiles": 10,
     "fullSimulationRadiusTiles": 18,
     "fullSimulationReleaseRadiusTiles": 24,
