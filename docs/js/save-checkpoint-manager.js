@@ -675,6 +675,7 @@
   let autoSaveGeneration = 0;
 
   function waitForIdle(timeout = 2000) {
+    if (window.HobunjiAutosaveScheduler) return window.HobunjiAutosaveScheduler.wait(timeout); // Same frame-aware policy as folder autosave.
     return new Promise((resolve) => {
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout });
       else setTimeout(resolve, 50);
@@ -1377,6 +1378,7 @@
       browserMirrorsSkipped,
       browserCheckpointParses,
       checkpointStatsBuilds,
+      autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null,
       committedRecoveryMirrors,
       cachedBrowserCheckpoints: browserRecordCache.size,
       lastBrowserMirrorWarning: lastBrowserMirrorWarning || null,
