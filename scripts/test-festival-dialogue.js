@@ -173,10 +173,18 @@ assert.deepEqual(Array.from(scheduling.listInstrumentPerformers(),p=>p.npcId),['
 assert.equal(festival.musicPlaying(),false,'recital overrides stale music presentation');
 scheduling.replaceMapNpcStations(stageLayout.npcStations,'town');
 assert(!scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey,'fallback gathering does not assign an instrument during the recital');
-hour=19.5;
-const waitingBand = scheduling.resolveNpcScheduleTarget(staleKaboku.rec);
-assert.equal(waitingBand?.activity,'waiting for the Hachutukara recital to finish');
-assert(!waitingBand.toolKey && Math.hypot(waitingBand.c-storytellerTarget.c,waitingBand.r-storytellerTarget.r)>=1,'next musician waits at a separate uninstrumented slot');
+// At the new 60-second hour, the same recital finishes before Kaboku's ordinary shift.
+const recitalSeconds = festival.STORY.reduce((total, line) => total + Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25), 0); // Authored pacing contract.
+const recitalEnd = 15 + recitalSeconds / 60; // Expected civil-time handoff at 1×.
+hour = recitalEnd - .001;
+assert.equal(festival.storyPhase()?.index, festival.STORY.length - 1, 'last verse lasts until the authored real-time duration');
+assert.equal(festival.musicPlaying(), false, 'band remains muted until the last verse ends');
+hour = recitalEnd + .001;
+assert.equal(festival.storyPhase(), null, 'handoff follows the 60-second hour');
+assert.equal(festival.storyTarget(), null, 'stage is released immediately after the recital');
+assert.equal(scheduling.resolveNpcScheduleTarget(staleForoji.rec)?.toolKey, 'kurraya', 'opening musician takes the stage after the earlier handoff');
+hour = 19.5;
+assert.equal(scheduling.resolveNpcScheduleTarget(staleKaboku.rec)?.toolKey, 'kurraya', 'Kaboku retains the ordinary 19:30 music call');
 hour=15;
 const storyteller = {rec:hunundi,area:'town',currentScheduleTarget:storytellerTarget,root:{position:{x:storytellerTarget.c+.5,z:storytellerTarget.r+.5}}};
 const nearby = {x:storyteller.root.position.x+2,z:storyteller.root.position.z};
