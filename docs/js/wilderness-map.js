@@ -20,6 +20,7 @@
     _unsubscribeFogTile = window.PlayerTileEvents?.subscribe?.(() => { _fogDirty = true; }) || null; // Tile/area change is the only time fog reveal and locale discovery can gain anything.
     _fogDirty = true;
     _discoveredLocalesCache.revision = undefined; // A new save binding forces a fresh metadata read.
+    window.DevCompanion?.registerStateProvider?.('wildernessFogEncoding', () => ({ ..._fogEncodingWork })); // Copyable diagnostics without save reads.
   }
 
   // ── Fixed locale landmarks (docs/tools/locale-editor/, docs/config/locales/) ──
@@ -48,10 +49,30 @@
 
   function _fogStorageKey(worldId, zoneId) { return `hobunji_zone_fog_v1_${worldId}_${zoneId}`; }
 
+  const FOG_ENCODING_BLOCK = 192; // Multiple of three: concatenated base64 blocks match a single encoding exactly.
+  const _fogEncodingWork = { saves: 0, blocksEncoded: 0, blocksReused: 0, bytesEncoded: 0 }; // Mobile operation counts, not wall time.
   function _bitsToBase64(bytes) {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin);
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    return btoa(String.fromCharCode.apply(null, bytes)); // Bounded to one small block; no per-byte string concatenation.
+  }
+  function _encodedFogBits(entry) {
+    const bytes = entry.bits;
+    let cache = entry.fogEncoding; // Belongs to this world/year/dimension-scoped bitset only.
+    if (!cache || cache.bytes !== bytes) {
+      const count = Math.ceil(bytes.length / FOG_ENCODING_BLOCK);
+      cache = entry.fogEncoding = { bytes, blocks: new Array(count), dirty: new Uint8Array(count).fill(1) };
+    }
+    _fogEncodingWork.saves++;
+    for (let i = 0; i < cache.blocks.length; i++) {
+      if (!cache.dirty[i]) { _fogEncodingWork.blocksReused++; continue; }
+      const start = i * FOG_ENCODING_BLOCK;
+      const block = bytes.subarray(start, start + FOG_ENCODING_BLOCK);
+      cache.blocks[i] = _bitsToBase64(block);
+      cache.dirty[i] = 0;
+      _fogEncodingWork.blocksEncoded++;
+      _fogEncodingWork.bytesEncoded += block.length;
+    }
+    return cache.blocks.join('');
   }
   function _base64ToBits(b64, minBytes) {
     const bin = atob(b64);
@@ -88,7 +109,7 @@
     const worldId = deps.tothalWorldId() || 'default';
     if (entry.worldId !== worldId) return; // A stale cache entry must never be written under another world's storage key.
     try {
-      localStorage.setItem(_fogStorageKey(worldId, zoneId), JSON.stringify({ year: entry.year, cols: entry.cols, rows: entry.rows, bits: _bitsToBase64(entry.bits) }));
+      localStorage.setItem(_fogStorageKey(worldId, zoneId), JSON.stringify({ year: entry.year, cols: entry.cols, rows: entry.rows, bits: _encodedFogBits(entry) }));
     } catch {}
   }
 
@@ -103,6 +124,7 @@
     const byte = idx >> 3, bit = 1 << (idx & 7);
     if (entry.bits[byte] & bit) return false;
     entry.bits[byte] |= bit;
+    if (entry.fogEncoding) entry.fogEncoding.dirty[Math.floor(byte / FOG_ENCODING_BLOCK)] = 1; // Only actual changes invalidate encoded blocks.
     return true;
   }
 
