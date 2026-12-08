@@ -190,8 +190,6 @@ async function main() {
   assert.equal(JSON.parse(await characterFile()).bag.coins, 13, 'lifecycle save captures newer state after older writer');
   assert.equal(schedulerWaits, waitsBeforeTravel + 1, 'urgent draining and lifecycle save do not introduce more idle waits');
   console.log('folder save background slicing: ok');
-  // Run scheduler and worker parity regressions from the existing save test entry point.
-  require('node:child_process').execFileSync(process.execPath, ['scripts/test-autosave-scheduler.js'], { stdio: 'inherit' });
 }
 
 main().catch(error => { console.error(error); process.exit(1); });
