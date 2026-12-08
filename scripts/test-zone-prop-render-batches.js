@@ -118,6 +118,7 @@ assert.strictEqual(holder().visible, false);
 // A prop that moves leaves its batch until it has been still for the still period, then rejoins.
 // The real producer publishes proof only during a valid settled render scope.
 win.WildernessDistanceCull = { predictiveActive: () => true };
+win.ProbePerformanceCapture = { active: true }; // Verify that the extra producer work is counted.
 let topologyEpoch = 1;
 win.OutlineRenderPerformance = { staticWallTopologyNotifications: true, sceneStructureEpoch: () => topologyEpoch };
 let proofRestore = frame();
@@ -159,6 +160,9 @@ proofRestore = proofFrame();
 assert.strictEqual(Batches.predictiveCohort(scene), null, 'same-identity position version change fails the owner proof');
 proofRestore();
 clock = savedClock;
+assert(Batches.snapshot().predictiveGuards > 0,'producer guard work is reported');
+assert(Batches.snapshot().predictiveGuardFailures >= 3,'visibility, transform and attribute-version failures are counted');
+delete win.ProbePerformanceCapture;
 delete win.WildernessDistanceCull;
 delete win.OutlineRenderPerformance;
 const rebuildsBefore = Batches.snapshot().rebuilds;

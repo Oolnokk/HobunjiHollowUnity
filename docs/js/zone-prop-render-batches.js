@@ -461,8 +461,15 @@
     batch.builtAt = t;
     // Only the producer can vouch for its freshly baked, immutable proxy bounds.
     const position = geometry.attributes.position, box = geometry.boundingBox;
-    batch.predictiveBounds = { geometry, position, array: position.array, version: position.version,
-      box, minX: box.min.x, minY: box.min.y, minZ: box.min.z, maxX: box.max.x, maxY: box.max.y, maxZ: box.max.z };
+    // Finiteness and nonempty ordering are immutable facts of these exact
+    // coordinates. Validate once at construction; equality below checks
+    // every coordinate on reuse, including Y for general Box3 validity.
+    batch.predictiveBounds = box && Number.isFinite(box.min.x) && Number.isFinite(box.min.y) && Number.isFinite(box.min.z)
+      && Number.isFinite(box.max.x) && Number.isFinite(box.max.y) && Number.isFinite(box.max.z)
+      && box.min.x <= box.max.x && box.min.y <= box.max.y && box.min.z <= box.max.z
+      ? { geometry, position, array: position.array, version: position.version,
+        box, minX: box.min.x, minY: box.min.y, minZ: box.min.z, maxX: box.max.x, maxY: box.max.y, maxZ: box.max.z }
+      : null;
     record.predictiveMembers.add(mesh);
     markBatchMembershipChanged(record.holder.parent); // New/rebuilt mesh must enter distance culling immediately.
     stats.rebuilds++;
@@ -600,9 +607,13 @@
   // A tag alone is not proof: these are the producer's actual leaf proxies.
   function identityMatrix(matrix) {
     const e = matrix?.elements;
-    if (!e || e.length !== 16) return false;
-    for (let i = 0; i < 16; i++) if (e[i] !== (i % 5 === 0 ? 1 : 0)) return false;
-    return true;
+    // Exact same comparison as the dense-wall static matrix owner, with
+    // no modulo or loop in the per-proxy guard.
+    return !!e && e.length === 16
+      && e[0] === 1 && e[1] === 0 && e[2] === 0 && e[3] === 0
+      && e[4] === 0 && e[5] === 1 && e[6] === 0 && e[7] === 0
+      && e[8] === 0 && e[9] === 0 && e[10] === 1 && e[11] === 0
+      && e[12] === 0 && e[13] === 0 && e[14] === 0 && e[15] === 1;
   }
 
   function predictiveProxyMatches(batch, holder) {
@@ -615,11 +626,8 @@
       && identityMatrix(mesh.matrix) && identityMatrix(mesh.matrixWorld)
       && geometry === proof.geometry && position === proof.position && position.array === proof.array
       && position.version === proof.version && box === proof.box
-      && Number.isFinite(box.min.x) && Number.isFinite(box.min.y) && Number.isFinite(box.min.z)
-      && Number.isFinite(box.max.x) && Number.isFinite(box.max.y) && Number.isFinite(box.max.z)
       && box.min.x === proof.minX && box.min.y === proof.minY && box.min.z === proof.minZ
-      && box.max.x === proof.maxX && box.max.y === proof.maxY && box.max.z === proof.maxZ
-      && box.min.x <= box.max.x && box.min.y <= box.max.y && box.min.z <= box.max.z;
+      && box.max.x === proof.maxX && box.max.y === proof.maxY && box.max.z === proof.maxZ;
   }
 
   // Published only during the synchronous settled render scope. Intervening
