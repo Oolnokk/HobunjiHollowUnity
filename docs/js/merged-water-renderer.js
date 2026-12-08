@@ -381,7 +381,7 @@
   }
 
   // Retain only live surface materials; disposed chunks release their entry.
-  const liveCoverageMaterials = new Set(); // Updated on mode switches, never scanned per frame.
+  const liveCoverageMaterials = new Set(); // Weak references when supported; only mode switches/debug snapshots visit these.
   let materialCoverageEnabled = typeof window !== 'undefined' && window.HeldObjectRenderOrder?.getReplayMode?.() === 'material';
   function applyMaterialCoverage(material) {
     material.uniforms.uHobunjiMaterialCoverage.value = materialCoverageEnabled ? 1 : 0;
@@ -393,8 +393,22 @@
     enabled = enabled === true;
     if (materialCoverageEnabled === enabled) return enabled;
     materialCoverageEnabled = enabled;
-    for (const material of liveCoverageMaterials) applyMaterialCoverage(material);
+    for (const entry of liveCoverageMaterials) {
+      const material = entry.deref();
+      if (material) applyMaterialCoverage(material);
+      else liveCoverageMaterials.delete(entry);
+    }
     return enabled;
+  }
+  function materialCoverageSnapshot() {
+    let live = 0, active = 0;
+    for (const entry of liveCoverageMaterials) {
+      const material = entry.deref();
+      if (!material) { liveCoverageMaterials.delete(entry); continue; }
+      live++;
+      if (material.depthWrite && !material.transparent && material.uniforms.uHobunjiMaterialCoverage.value === 1) active++;
+    }
+    return { enabled: materialCoverageEnabled, live, active };
   }
   function createMaterial(THREE, options = {}) {
     const fallbackPixel = new Uint8Array([172, 190, 184, 255]);
@@ -505,8 +519,9 @@
       side: THREE.FrontSide,
     });
 
-    liveCoverageMaterials.add(material);
-    material.addEventListener?.('dispose', () => liveCoverageMaterials.delete(material));
+    const coverageRef = typeof WeakRef === 'function' ? new WeakRef(material) : { deref: () => material }; // Do not retain evicted water materials on current browsers.
+    liveCoverageMaterials.add(coverageRef);
+    material.addEventListener?.('dispose', () => liveCoverageMaterials.delete(coverageRef));
     if (materialCoverageEnabled) applyMaterialCoverage(material);
     if (options.textureUrl) {
       new THREE.TextureLoader().load(options.textureUrl, texture => {
@@ -695,6 +710,7 @@
     collectBaselineRectangles,
     createMaterial,
     setMaterialCoverageEnabled,
+    materialCoverageSnapshot,
     createMesh,
     clearStats,
     stats,

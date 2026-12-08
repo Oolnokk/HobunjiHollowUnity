@@ -141,7 +141,7 @@ assert.equal(water.transparent, true);
 assert.equal(water.depthWrite, false);
 for (const name of ['uTime', 'uWaterTexture', 'uDeepColor', 'uShallowColor', 'uOpacity', 'uHobunjiSurfaceOcclusionDepthOnly',
   'uHobunjiSurfaceOcclusionDepthAlphaThreshold', 'uHobunjiWaterReplayClipScopeCount', 'uHobunjiWaterReplayClipRadius',
-  'uHobunjiWaterReplayClipScopes']) assert.ok(water.uniforms[name], `water uniform ${name}`);
+  'uHobunjiWaterReplayClipScopes', 'uHobunjiMaterialCoverage']) assert.ok(water.uniforms[name], `water uniform ${name}`);
 assert.equal(Object.prototype.toString.call(water.uniforms.uHobunjiWaterReplayClipScopes.value), '[object Float32Array]', 'clip scopes stay a packed Float32Array');
 assert.equal(water.uniforms.uHobunjiWaterReplayClipScopes.value.length, 24);
 water.uniforms.uHobunjiWaterReplayClipScopes.value[0] = 5;
@@ -150,6 +150,69 @@ water.uniforms.uTime.value = 3;
 const waterTexture = new THREE.Texture();
 water.uniforms.uWaterTexture.value = waterTexture; // The texture loader swaps the fallback pixel for the PNG.
 assert.equal(water.uniforms.uWaterTexture.value, waterTexture);
+
+// Compile the actual shipped water and slush material paths into WGSL, not
+// just mock uniforms. No GPUDevice is available in this Node test; bind-group
+// caching and feature detection are the same narrow stand-ins as the emitter
+// shader check below. This tests generated code, NOT native pixels.
+{
+  const canvas={width:64,height:64,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}};
+  const renderer=new THREE.WebGPURenderer({canvas});
+  renderer._bindings={getSharedBindGroup:group=>group};
+  renderer.hasFeature=()=>false;
+  const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(50,1,.1,100);
+  const wetMaterial=MergedWaterRenderer.createMaterial(THREE);
+  const mesh=MergedWaterRenderer.createMesh(THREE,wetMaterial,[{col:0,row:0,surfaceY:.2,depth:.8}]);
+  scene.add(mesh);
+  function compile(mesh) {
+    const builder=new THREE.WGSLNodeBuilder(mesh,renderer);
+    builder.camera=camera; builder.scene=scene; builder.build();
+    assert.match(builder.vertexShader,/@vertex/);
+    assert.match(builder.fragmentShader,/@fragment/);
+    return builder.fragmentShader;
+  }
+  const slushSource=fs.readFileSync(path.join(root,'docs/js/environment-surface-micro-plateau.js'),'utf8');
+  const first=slushSource.indexOf('  function compileSlushCoverage(');
+  const last=slushSource.indexOf('  function ensureSlushTexture()',first);
+  assert(first>=0&&last>first);
+  const texture=new THREE.DataTexture(new Uint8Array([128,128,128,255]),1,1,THREE.RGBAFormat);
+  texture.minFilter=texture.magFilter=THREE.LinearFilter;
+  const slush=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,opacity:.5});
+  const slushApi=new Function('window','materials','slushTexture','slushAlphaMask','SLUSH_MASK_TILES',
+    'let materialCoverageEnabled=false;\n'+slushSource.slice(first,last)+'\nreturn {setMaterialCoverageEnabled,applySlushTexture};')(
+      context,{slush},texture,texture,48);
+  slushApi.applySlushTexture(slush);
+  const geometry=new THREE.PlaneGeometry(1,1);
+  try {
+    for(const enabled of [false,true,false]){
+      MergedWaterRenderer.setMaterialCoverageEnabled(enabled);
+      slushApi.setMaterialCoverageEnabled(enabled);
+      assert.equal(wetMaterial.depthWrite,enabled);
+      assert.equal(wetMaterial.transparent,!enabled);
+      assert.equal(wetMaterial.uniforms.uHobunjiMaterialCoverage.value,enabled?1:0);
+      const waterShader=compile(mesh);
+      assert.match(waterShader,/floor\( fragCoord\.xy \)/,'screen-pixel threshold is generated');
+      assert.match(waterShader,/52\.9829189/);
+      assert.match(waterShader,/discard;/);
+      const nativeSlush=renderer.library.fromMaterial(slush);
+      assert.equal(nativeSlush.alphaHash,enabled,'native conversion preserves coverage state');
+      assert.equal(nativeSlush.depthWrite,enabled);
+      assert.equal(nativeSlush.transparent,!enabled);
+      const part=new THREE.Mesh(geometry,nativeSlush);
+      scene.add(part);
+      const shader=compile(part);
+      assert.match(shader,/48\.0/,'existing world-grid mask remains in the shader');
+      assert.equal(/discard;/.test(shader),enabled,'only material mode adds slush coverage rejection');
+      scene.remove(part);
+      nativeSlush.dispose();
+    }
+  } finally {
+    MergedWaterRenderer.setMaterialCoverageEnabled(false);
+    slushApi.setMaterialCoverageEnabled(false);
+    mesh.geometry.dispose();wetMaterial.dispose();slush.dispose();geometry.dispose();texture.dispose();
+  }
+  console.log('Water and slush coverage: real r187 WGSL generation and live mode round trip passed.');
+}
 
 // Reagent plants and wind slabs (game.js, vegetation-crop-rendering.js).
 const reagent = GrassBillboardNodeMaterials.reagentPlant(THREE, { texture: atlas, color: 0xaa33cc });
