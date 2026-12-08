@@ -64,6 +64,9 @@
   const CLASSIFICATION_PILOT_INTERVAL_MS = 3000; // Retain periodic repair for unregistered late writers.
   let slowClassificationFallbackEnabled = false; // Independent opt-in, until late semantic writers are audited.
   let classificationFullScans = 0, classificationForcedScans = 0, classificationExplicitInvalidations = 0; // Window deltas distinguish the discovery paths.
+  let opaqueWaterNoReplays = false; // User-owned ordinary-depth performance mode.
+  let opaqueNoReplayFrames = 0; // Base world draws that bypass all held/wet replays.
+  const opaqueSurfaceMaterialStates = new Map(); // One saved state per changed material, not per mesh or frame.
   let auxiliarySceneBypassRenders = 0; // Pixel Probe counts auxiliary world-frame submissions diverted before held-object bookkeeping.
 
   // Registered meshes bucketed by the scene they were last found in. Ground
@@ -1326,6 +1329,62 @@
     if (material) fn(material);
   }
 
+  // Change material state once on entry/discovery, never per replay/pass.
+  function restoreOpaqueSurfaceMaterial(material) {
+    const state = opaqueSurfaceMaterialStates.get(material);
+    if (!state) return;
+    opaqueSurfaceMaterialStates.delete(material);
+    material.removeEventListener?.('dispose', state.onDispose);
+    material.transparent = state.transparent;
+    material.depthWrite = state.depthWrite;
+    material.depthTest = state.depthTest;
+    // The slush texture loader may have installed its mask while opaque.
+    material.opacity = state.slush && material.alphaMap ? 1 : state.opacity;
+    if (state.uniform) state.uniform.value = state.uniformValue;
+    material.needsUpdate = true;
+  }
+
+  function applyOpaqueSurfaceMaterial(material, slush) {
+    if (!material || opaqueSurfaceMaterialStates.has(material)) return;
+    const uniform = material.uniforms?.uHobunjiOpaqueSurface
+      || (material.name === 'persistent_textured_waterfall_material' ? material.uniforms?.uOpacity : null);
+    const state = { transparent: material.transparent, depthWrite: material.depthWrite,
+      depthTest: material.depthTest, opacity: material.opacity, slush, uniform,
+      uniformValue: uniform?.value, onDispose: () => restoreOpaqueSurfaceMaterial(material) };
+    opaqueSurfaceMaterialStates.set(material, state);
+    material.addEventListener?.('dispose', state.onDispose);
+    material.transparent = false;
+    material.depthWrite = true;
+    material.depthTest = true;
+    material.opacity = 1;
+    if (uniform) uniform.value = 1;
+    material.needsUpdate = true;
+  }
+
+  function applyOpaqueSurface(mesh) {
+    const water = isWaterSurface(mesh); // Never turn unrelated materials in mixed slush meshes opaque.
+    const slush = isSlushSurface(mesh);
+    if (!water && !slush) return;
+    forEachMaterial(mesh.material, material => {
+      if (water || material.userData?.environmentSurfaceMicroPlateauMaterial === 'slush')
+        applyOpaqueSurfaceMaterial(material, !water && slush);
+    });
+  }
+
+  function setOpaqueWaterNoReplays(value) {
+    const next = value === true;
+    if (next === opaqueWaterNoReplays) return next;
+    opaqueWaterNoReplays = next;
+    lastSceneScan = new WeakMap(); // Rediscover replacements and late tags at either transition.
+    if (next) {
+      if (classificationScheduled) flushClassification();
+      for (const mesh of tintCoverRegistry.all) applyOpaqueSurface(mesh);
+    } else {
+      for (const material of opaqueSurfaceMaterialStates.keys()) restoreOpaqueSurfaceMaterial(material);
+    }
+    return next;
+  }
+
   function prepareLight(light) {
     if (!light?.isLight || preparedLights.has(light)) return;
     // Held and replayed-water passes use private camera layers. Keep lights on
@@ -1484,6 +1543,7 @@
     if (isProtectedCover(object, surfaceKind)) protectedCoverRegistry.add(object, knownScene);
     if (isTintCover(object, surfaceKind)) {
       tintCoverRegistry.add(object, knownScene);
+      if (opaqueWaterNoReplays) applyOpaqueSurface(object);
       if (!hasLayer(object, WATER_REPLAY_LAYER)) object.layers.enable(WATER_REPLAY_LAYER);
     }
     if (isWaterSurface(object)) {
@@ -1622,7 +1682,7 @@
     if (classificationScheduled) flushClassification(); // Registries must reflect every add() made before this scan/render.
     const job = scanJobs.get(scene);
     if (job) {
-      if (!force) {
+      if (!force && !opaqueWaterNoReplays) {
         if (spread) advanceScanJob(scene, job);
         return; // Auxiliary passes leave the pending job for the next base-world draw.
       }
@@ -1633,7 +1693,7 @@
     // With every actor category off, seed an existing scene once and rely on the add hooks
     // and explicit registrations instead of repeatedly walking static terrain for x-ray casters.
     const interval = slowClassificationFallbackEnabled ? CLASSIFICATION_PILOT_INTERVAL_MS : FALLBACK_SCAN_INTERVAL_MS;
-    if (!force && previous !== undefined && (allActorXrayDisabled || now - previous < interval)) return;
+    if (!force && previous !== undefined && (opaqueWaterNoReplays || allActorXrayDisabled || now - previous < interval)) return;
     lastSceneScan.set(scene, now);
     classificationFullScans++;
     if (force) classificationForcedScans++;
@@ -4269,6 +4329,69 @@
     return result;
   }
 
+  // Built once per world frame, only in opaque mode. Sample the indexed
+  // horizontal water triangles instead of raycasting or using screen overlap.
+  function createOpaqueWaterSampler(scene) {
+    if (!opaqueWaterNoReplays || !scene?.isScene || retiredScenes.has(scene)) return null;
+    scanScene(scene);
+    const surfaces = []; // Visible, physically indexed water; excludes slush and waterfall curtains.
+    for (const cover of collectVisible(tintCoverRegistry, scene)) {
+      if (!isWaterSurface(cover)) continue;
+      applyOpaqueSurface(cover);
+      const footprint = cover.userData?.hobunjiWaterTileFootprint;
+      if (!footprint?.bounds) continue;
+      cover.updateWorldMatrix?.(true, false);
+      const m = cover.matrixWorld?.elements;
+      // Merged water is built in world-grid X/Z coordinates. Skip transformed previews.
+      if (!m || m[0] !== 1 || m[2] !== 0 || m[4] !== 0 || m[6] !== 0 ||
+          m[8] !== 0 || m[10] !== 1 || m[12] !== 0 || m[14] !== 0 ||
+          m[1] !== 0 || m[9] !== 0 || !(m[5] > 0)) continue;
+      surfaces.push({ footprint, scaleY: m[5], offsetY: m[13] });
+    }
+    if (!surfaces.length) return null;
+    return (x, z) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+      const col = Math.floor(x), row = Math.floor(z), key = col + ',' + row;
+      let top = -Infinity;
+      for (const { footprint: f, scaleY, offsetY } of surfaces) {
+        const [left, north, right, south] = f.bounds;
+        if (col < left || col >= right || row < north || row >= south) continue;
+        if (f.tiles && !f.tiles.has(key)) continue;
+        if (!f.tiles && f.rectangles && !f.rectangles.some(r =>
+          col >= r.col && col < r.col + r.width && row >= r.row && row < r.row + r.height)) continue;
+        let y = f.tileMaxY?.get(key) ?? f.baselineMaxY;
+        const slope = f.tileSlopeY?.get(key);
+        if (slope) {
+          const [a, b, c, d] = slope, u = x - col, v = z - row;
+          // Same diagonal as appendCellQuad/appendGridCellQuad.
+          y = v >= u ? a + (d - c) * u + (c - a) * v
+            : a + (b - a) * u + (d - b) * v;
+        }
+        if (Number.isFinite(y)) top = Math.max(top, y * scaleY + offsetY);
+      }
+      return Number.isFinite(top) ? top : null;
+    };
+  }
+
+  function renderOpaqueWithoutReplays(scene, camera) {
+    opaqueNoReplayFrames++;
+    baseWorldRenderCount++;
+    resetBaseReplayDiagnostics();
+    lastHeldFullscreenReason = 'opaque-water-no-replays';
+    lastFrontPortraitMaskReason = 'opaque-water-no-replays';
+    lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
+    lastReplayScissorCoverage = 0;
+    lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
+    // Discover fresh surfaces before the native draw, without collecting replay participants.
+    for (const cover of collectVisible(tintCoverRegistry, scene)) applyOpaqueSurface(cover);
+    if (maskedHands.size) updateFrontPlaneHands(collectVisible(heldRegistry, scene), scene, camera, 'off');
+    const portraits = window.PlayerBodyTransformComposer?.getPlayerMesh?.()
+      ? collectVisible(waterPortraitRegistry, scene) : [];
+    const order = nearbyPortraitOrder(scene, camera, portraits);
+    lastRankedPortraitActors = order?.count || 0;
+    return withPortraitDrawOrder(this, order, () => originalRender.call(this, scene, camera), true);
+  }
+
   function wrappedRender(scene, camera) {
     if (internalReplay || !scene?.isScene || !camera?.isCamera || retiredScenes.has(scene)) {
       return originalRender.call(this, scene, camera);
@@ -4285,6 +4408,12 @@
       ? window.WorldRenderPipeline?.currentPass?.() : null; // Fullscreen composite also uses the default camera layer.
     const shoulderColorPass = baseWorldPass && (!pipelinePass || pipelinePass === 'main' || pipelinePass === 'idle');
     try {
+    if (opaqueWaterNoReplays) {
+      if (!baseWorldPass) return originalRender.call(this, scene, camera);
+      scanScene(scene);
+      if (shoulderColorPass) syncShoulderPetLayering(camera, scene);
+      return renderOpaqueWithoutReplays.call(this, scene, camera);
+    }
     if (allActorXrayDisabled) {
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
@@ -4424,6 +4553,7 @@
     return {
       installed: true,
       enabled,
+      opaqueWaterNoReplays, opaqueNoReplayFrames, opaqueSurfaceMaterials: opaqueSurfaceMaterialStates.size,
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
@@ -4582,6 +4712,7 @@
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
       baseWorldRenderCount, selectiveOverlayCount, nonGroundDepthReplayCount, groundDepthRestoreCount,
       waterReplayCount,
+      opaqueWaterNoReplays, opaqueNoReplayFrames,
       ordinaryDepthSceneWalksAvoided, emptyOrdinaryDepthPassesAvoided, emptyHeldReplayTransactionsAvoided,
     }),
     debugLogSnapshot,
@@ -4594,6 +4725,9 @@
     actorXrayDefaults,
     getActorXrayEnabled: group => Object.hasOwn(actorXrayEnabled, group) ? actorXrayEnabled[group] : null,
     setActorXrayEnabled,
+    setOpaqueWaterNoReplays,
+    isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
+    createOpaqueWaterSampler,
     setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
