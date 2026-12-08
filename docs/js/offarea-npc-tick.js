@@ -113,11 +113,105 @@
     return true;
   }
 
+  // Single-player: one shared schedule boundary, not a timer/lease per dormant walker.
+  // Keep the existing roster for quest/social owners; never run its dormant locomotion.
+  let dormant = new WeakSet(); // Rebuilt only at a schedule boundary or roster/area change.
+  let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
+  let batchEmergency = null, batchRevision = null, batchReady = false;
+  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  function ordinary(w) {
+    if (!w?.rec?.id || w.rec.dead || w.rec.deceased || (!w.rec.scheduleHooks && !w.rec.agenda?.length)
+        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._npcCliffClimb
+        || w.pause === Infinity || w.combatTutorialSuspended || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())
+        || deps.isDialogueOrCutsceneWalker?.(w) || window.NpcScheduling?.hasPresenceSchedule?.(w.rec)
+        || window.RomanceSystem?.getSpouse?.()?.npcId === w.rec.id
+        || window.CharacterActionLocks?.isLocked?.('npc:'+w.rec.id,'movement')
+        || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) return false;
+    return !w.currentScheduleTarget?.overrideOwner || w.currentScheduleTarget.overrideOwner === 'weekend-cliques';
+  }
+  function supportedTarget(target) {
+    return target && (!target.overrideOwner || target.overrideOwner === 'weekend-cliques')
+      && !target.visitorArrival && !target.visitorDeparture && !target.floodShelter && !target.tothalBlizzardShelter
+      && typeof target.area === 'string' && !!target.area && Number.isFinite(target.c) && Number.isFinite(target.r);
+  }
+  function batchActive() {
+    return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
+  }
+  function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
+    if (!batchActive() || !Array.isArray(walkers)) {
+      if (batchArea !== null) { dormant = new WeakSet(); batchArea = null; batchCount = -1; }
+      return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
+    }
+    const area = deps.getCurrentArea?.();
+    const minute = Math.round((window.CalendarSystem?.getHour?.() || 0) * 60);
+    const day = window.CalendarSystem?.getRawDay?.();
+    const emergency = !!window.WaterSystem?.isTownFloodEmergency?.() || (window.TothalBlizzard?.currentState?.()?.storm || 0) > .01;
+    const revision = window.NpcScheduling?.getTargetRevision?.();
+    const entering = batchArea !== area;
+    const newlyReady = ready && !batchReady;
+    if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
+    if (!entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
+        && batchEmergency === emergency && batchRevision === revision) return true;
+    const oldDormant = dormant;
+    const nextDormant = new WeakSet();
+    batchStats.batches++;
+    for (const w of walkers) {
+      if (!ordinary(w) || typeof w.area !== 'string' || !w.area) continue;
+      const wasDormant = oldDormant.has(w);
+      const unseen = w.area !== area;
+      const coveredEntry = covered && (entering || newlyReady) && (unseen || wasDormant || batchArea !== null);
+      if (!unseen && !coveredEntry) continue;
+      // Only ordinary unseen records are evaluated here; active walkers own their own decisions.
+      const target = deps.resolveLogicalTarget?.(w.rec);
+      batchStats.decisions++;
+      if (!target) {
+        if (unseen) { nextDormant.add(w); w.currentScheduleTarget = null; window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null); }
+        continue;
+      }
+      if (!supportedTarget(target)) { batchStats.fallbacks++; continue; }
+      const destination = deps.normalizeArea?.(target.area) || target.area;
+      const prior = w.currentScheduleTarget;
+      if (destination === area) {
+        if (coveredEntry) {
+          if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
+          else batchStats.fallbacks++;
+        } else if (unseen) {
+          const landing = arrivalDoor(w.area, destination);
+          if (Number.isFinite(landing?.c) && Number.isFinite(landing?.r)
+              && deps.relocateLogical?.(w,target,landing,{deferLoad:true})) batchStats.arrivals++;
+          else batchStats.fallbacks++; // A missing link is a native routing exception, never a visible teleport.
+        }
+        continue;
+      }
+      if (!unseen && !coveredEntry) continue;
+      // A logical record may move between areas without loading either scene or walking a route.
+      const changed = w.area !== destination || !prior || prior.c !== target.c || prior.r !== target.r
+        || prior.pose !== target.pose || prior.stationId !== target.stationId || prior.activity !== target.activity;
+      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; continue; }
+      w.currentScheduleTarget = target;
+      w._offAreaCoarseDt = 0;
+      w._offAreaLogicalLease = null;
+      nextDormant.add(w);
+      batchStats.parked++;
+    }
+    dormant = nextDormant;
+    batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
+    batchEmergency = emergency; batchRevision = revision; batchReady = true;
+    return true;
+  }
+  function skipDormant(w) {
+    // Recheck only cheap explicit ownership flags between shared boundaries.
+    if (!dormant.has(w) || w.area === deps.getCurrentArea?.() || w._doorstepVisitor || w.pause === Infinity
+        || w._familyBabyFollowing || w._npcCliffClimb || deps.isDialogueOrCutsceneWalker?.(w)) return false;
+    batchStats.skippedTicks++;
+    return true;
+  }
+
   window.OffAreaNpcTick = {
-    init, step, eligible, logicalStep,
+    init, step, eligible, logicalStep, reconcileBatch, skipDormant,
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
     setEnabled(on) { enabled = !!on; return enabled; },
     isEnabled: () => enabled,
-    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats }),
+    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute } }),
   };
 })();

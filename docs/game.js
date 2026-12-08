@@ -13878,11 +13878,12 @@
         getCurrentArea: () => currentArea,
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
-        relocateLogical: (w, target, landing) => {
+        normalizeArea: normalizeNpcArea,
+        relocateLogical: (w, target, landing, options = {}) => {
           const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
           if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
           w._exitSpot = null; w._entrySpot = null; w._exitToArea = null;
-          if (w.area !== area) w.transferToArea(area, landing);
+          if (w.area !== area) w.transferToArea(area, landing, options);
           if (w.area !== area) return false;
           const tile = window.NpcPathfinding.nearestWalkableTile(area, landing.c, landing.r);
           w.resetRouteState?.();
@@ -14184,7 +14185,7 @@
           // `spawnPos` is where the NPC reappears in `nextArea` — normally the
           // Spot they're entering through, never the final schedule target,
           // so they always walk the last leg into view instead of popping in.
-          transferToArea(nextArea, spawnPos) {
+          transferToArea(nextArea, spawnPos, { deferLoad = false } = {}) {
             const area = nextArea; // caller passes pre-normalized area
             if (area === this.area) return;
             if (root._npcScene) root._npcScene.remove(root);
@@ -14196,7 +14197,7 @@
             else if (area === 'town') { root._npcScene = null; root._pendingTownAdd = true; }
             else if (_isBuildingArea(area)) {
               root._npcScene = null; root._pendingBuildingAdd = area;
-              if (!_buildingScenes.has(area) && !window.NpcScheduling?.shouldDeferCavernLoad?.(area)) loadBuildingScene(area); // Offscreen cavern transfers queue the rig instead of generating unseen geometry.
+              if (!deferLoad && !_buildingScenes.has(area) && !window.NpcScheduling?.shouldDeferCavernLoad?.(area)) loadBuildingScene(area); // Offscreen cavern transfers queue the rig instead of generating unseen geometry.
             } else if (_isZoneArea(area)) {
               root._npcScene = null; root._pendingZoneAdd = area;
             } else { scene.add(root); root._npcScene = scene; }
@@ -14929,6 +14930,11 @@
       const _tickNpcPortraitLife = window.WorldPortraitLife.tickNpc;
       const _tickPlayerPortraitLife = window.WorldPortraitLife.tickPlayer;
 
+      function reconcileNpcAreaSchedules(covered = false) {
+        const ready = !!sceneForNpcArea(currentArea) && !!npcGridForArea(currentArea); // Do not place against an unfinished destination grid.
+        return window.OffAreaNpcTick.reconcileBatch(npcWalkers, { covered, ready });
+      }
+
       function updateNpcWalkers(dt) {
         const previousNearbyNpcWalker = nearbyNpcWalker;
         // Dev Testing Switchbox "NPC & Creature AI" switch: skip schedule/
@@ -14937,6 +14943,7 @@
         if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
           updateNpcVisitorArrivals(dt);
           window.NohuknukWilderness?.update?.(dt); // Attach the single roaming NPC to the normal walker tick; no parallel NPC simulation.
+          const lazyNpcBatch = reconcileNpcAreaSchedules(sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true); // Shared clock boundary instead of per-walker off-area leases.
           const npcUpdateNowMs = performance.now(); // Bounds retries for one broken NPC without stalling the rest of the simulation.
           // Backwards indexed loop (not `for...of [...npcWalkers]`) so a walker
           // that despawns itself mid-update (npcWalkers.splice in
@@ -14944,6 +14951,7 @@
           // array or doing an O(n) `.includes()` check every iteration.
           for (let i = npcWalkers.length - 1; i >= 0; i--) {
             const w = npcWalkers[i];
+            if (lazyNpcBatch && window.OffAreaNpcTick.skipDormant(w)) continue;
             const marchHidesWalker = w.rec?.scheduleHooks?.__porakanekiCampRuntime && window.HarlyaoNightMarch?.suppressesExterior?.(w.area || w.rec.scheduleHooks.defaultMapId); // Tribal chiefs use the civilian walker, not the hunter runtime.
             if (marchHidesWalker) { if (w._marchPriorVisible === undefined) w._marchPriorVisible = w.root.visible; w.root.visible = false; continue; }
             if (w._marchPriorVisible !== undefined) { w.root.visible = w._marchPriorVisible; delete w._marchPriorVisible; }
@@ -14951,7 +14959,7 @@
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
             try {
-              if (window.OffAreaNpcTick.logicalStep(w)) {
+              if (!lazyNpcBatch && window.OffAreaNpcTick.logicalStep(w)) {
                 if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
               }
@@ -16401,6 +16409,7 @@
               if (arrivalAngle !== null) setPlayerFacingInstant(arrivalAngle, { clearLook: true, syncCamera: true });
               window.__farmLog?.(`[door arrival] ${mapId} facing=${arrivalAngle ?? 'default'}`, 'info');
             }
+            reconcileNpcAreaSchedules(true); // Authored station tiles now exist; settle residents before revealing the interior.
             window.LoadingScreenRuntime?.hide();
           }
           debugLog('loadBuildingScene: ' + mapId + ' (' + cols + 'x' + rows + ') [v1]');
@@ -16467,6 +16476,7 @@
         if (_currentBuildingMapId === mapId && _isBuildingArea(currentArea)) {
           bScene.add(playerMesh); bScene.add(playerGroundShadow);
           bScene.add(toolHolder);
+          reconcileNpcAreaSchedules(true);
           window.LoadingScreenRuntime?.hide();
         }
         debugLog('loadBuildingScene: ' + mapId + ' (' + cols + 'x' + rows + ')');
@@ -16838,6 +16848,7 @@
         // ensureCurrentZoneBanditCamps is allowed to release and re-stamp.
         window.BanditCamps?.markZoneEntered(mapId);
         window.WildernessCampfire?.onZoneEntered(mapId);
+        reconcileNpcAreaSchedules(needsBuild || sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true);
         if (needsBuild) window.LoadingScreenRuntime?.hide();
       }
 
@@ -17922,6 +17933,13 @@
       function startSceneTransition(callback) {
         window.BandageSystem?.cancel?.('scene-transition'); // Direct scene transitions may bypass contextual action routing.
         window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
+        // Reuse the authored loader for cached doors and map changes as well.
+        // The existing fade provides a second opaque boundary for synchronous placement.
+        const loader = window.LoadingScreenRuntime;
+        if (!loader?.coversWorld?.() && loader?.show) {
+          void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
+          npcAreaLoaderGeneration = loader.getDebug?.().generation ?? null;
+        }
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
         sceneTransCb    = callback;
@@ -17943,7 +17961,7 @@
                 // Delivers completed exits even when timer polling misses the interior; isolated so a visitor failure never skips the NPC catch-up below.
                 try { window.DoorstepVisits?.onAreaTransition?.(fromArea, currentArea); }
                 catch (e) { debugLog('doorstep area transition error: ' + (e?.stack || e), 'error'); }
-                catchNpcsOnPlayerAreaTransition(fromArea, currentArea);
+                if (!reconcileNpcAreaSchedules(true)) catchNpcsOnPlayerAreaTransition(fromArea, currentArea);
               }
             } catch(e) { debugLog('scene transition error: ' + (e?.stack || e), 'error'); }
           }
@@ -17953,9 +17971,15 @@
           if (_isBuildingArea(currentArea) && _buildingScenes.has(currentArea) && !_buildingScenes.get(currentArea)) {
             return;
           }
+          // Reconcile once more if a deferred destination has just become ready.
+          if (sceneTransAlpha >= 1 && sceneTransFromArea !== currentArea) reconcileNpcAreaSchedules(true);
           sceneTransAlpha = Math.max(0, sceneTransAlpha - dt * 2.5);
           if (sceneTransAlpha <= 0) {
             sceneTransDir = 0;
+            const loader = window.LoadingScreenRuntime;
+            if (npcAreaLoaderGeneration !== null && loader?.getDebug?.().generation === npcAreaLoaderGeneration)
+              loader.hide('npc-area-ready');
+            npcAreaLoaderGeneration = null;
             window.HobunjiSaveCheckpoints?.saveMapChange?.({ fromArea: sceneTransFromArea, toArea: currentArea }); // Capture only after destination loading and transition work finish.
           }
         }
@@ -19812,6 +19836,7 @@
       let sceneTransDir   = 0;        // 0=idle  1=darkening  -1=brightening
       let sceneTransCb    = null;     // fired once at peak darkness
       let sceneTransFromArea = null;  // area the player was in when the fade started
+      let npcAreaLoaderGeneration = null; // Release only the loader generation owned by this transition.
 
       // Active-area grid/scene/dimension accessors (getActiveCols/Rows/
       // Grid/Scene/TileAt) and building/den footprint collision checks

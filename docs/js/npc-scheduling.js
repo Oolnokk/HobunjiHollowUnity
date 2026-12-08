@@ -897,6 +897,7 @@
     hasPresenceSchedule,
     resolveNpcScheduleTarget,
     resolveNpcScheduleTargetCached,
+    getTargetRevision: () => targetRevision, // Shared dormant-roster schedule invalidation.
     invalidateTargetDecisions: () => { targetRevision++; }, // External story/agenda owners can invalidate immediately.
     registerTargetOverride,
     applyTownFloodShelter,
