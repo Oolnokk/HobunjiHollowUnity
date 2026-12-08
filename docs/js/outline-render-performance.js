@@ -433,19 +433,21 @@
   function installStructureEpoch() {
     for (const proto of [THREE.Object3D?.prototype, THREE.Scene?.prototype]) {
       if (!proto) continue;
-      for (const method of ['add', 'remove', 'clear']) {
+      for (const method of ['add', 'remove', 'clear', 'attach']) {
         const previous = proto[method];
         if (typeof previous !== 'function' || previous.__hobunjiStructureEpochWrapped) continue;
         const wrapped = function structureEpochWrapped(...args) {
           const scene = owningScene(this); // Read before remove()/clear() detach children.
+          // Aux-pass ownership must be retired before native events can trigger a draw.
+          window.AuxPassRootPrune?.noteTopologyChange?.(this, method, args);
           const result = previous.apply(this, args);
           if (scene) {
             sceneStructureEpochs.set(scene, sceneStructureEpoch(scene) + 1);
             // The static wall owner retires an enrolled root/leaf on structural edits.
             window.DenseForestWallBatches?.noteStaticTopologyChange?.(this);
             // Share the existing topology notification with instanced bounds; no second Object3D.add wrapper.
-            if (method === 'add' && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
-            if (method === 'add' && worldTextCandidates.has(scene)) {
+            if ((method === 'add' || method === 'attach') && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
+            if ((method === 'add' || method === 'attach') && worldTextCandidates.has(scene)) {
               let pending = pendingWorldTextRoots.get(scene);
               if (!pending) {
                 pending = new Set(); // Coalesces repeated reparentings inside one frame.
