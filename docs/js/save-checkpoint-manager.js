@@ -435,7 +435,7 @@
     let record = createRecord('autosave', snapshot, reason, savedAt, writeFolder ? null : browserStats);
     if (writeFolder) record = await persistFolderRecord('auto', record);
     else writeSlot('auto', record);
-    lastAutosaveFingerprint = fingerprint ?? (snapshotApi()?.fingerprint?.(snapshot) || ''); // Browser fallback already computed this fingerprint before its unchanged-save check.
+    lastAutosaveFingerprint = writeFolder ? null : (fingerprint ?? (snapshotApi()?.fingerprint?.(snapshot) || '')); // Folder delta digests already detect changes; defer the full browser-only fingerprint until fallback needs it.
     autosavesWritten++;
     lastIntegrityWarning = '';
     lastError = '';
@@ -486,7 +486,7 @@
     if (!worlds.some(entry => String(entry?.id || '') === ids.worldId)) return false;
     const record = createRecord('autosave', primary.snapshot, 'folder-baseline', primary.savedAt || Date.now());
     await persistFolderRecord('auto', record);
-    lastAutosaveFingerprint = snapshotApi()?.fingerprint?.(primary.snapshot) || '';
+    lastAutosaveFingerprint = null; // Folder-owned baseline does not need a second full snapshot serialization.
     autosavesWritten++;
     folderBaselineSeeds++;
     lastAction = 'folder-baseline-seeded';
@@ -543,7 +543,7 @@
           warnings.push(`baseline: ${String(error?.message || error)}`); // A stuck/invalid canonical world must not prevent already-readable checkpoints from being shown.
         }
         const latest = readSlot('auto');
-        lastAutosaveFingerprint = latest?.snapshot ? (snapshotApi()?.fingerprint?.(latest.snapshot) || '') : '';
+        lastAutosaveFingerprint = latest?.snapshot ? null : ''; // Rebuild lazily if browser fallback becomes active.
         lastAction = warnings.length ? 'folder-recovery-mirrored-with-warnings' : 'folder-recovery-mirrored';
         lastError = warnings.length ? warnings.join('; ') : '';
         return true;
@@ -743,6 +743,10 @@
       const snapshot = captureLiveSnapshot(`auto-checkpoint:${reason}`, useFolder);
       if (!snapshot) throw new Error('Save snapshot system is unavailable.');
       const fingerprint = !useFolder && !mapChange ? api.fingerprint(snapshot) : null;
+      if (!mapChange && !useFolder && lastAutosaveFingerprint === null) {
+        const previous = readSlot('auto'); // Reconcile against the committed checkpoint, not a potentially mutated live capture.
+        lastAutosaveFingerprint = previous?.snapshot ? api.fingerprint(previous.snapshot) : '';
+      }
       if (!mapChange && !useFolder && fingerprint === lastAutosaveFingerprint) {
         autosavesSkipped++;
         lastAction = 'autosave-skipped-unchanged';
@@ -1378,6 +1382,7 @@
       browserMirrorsSkipped,
       browserCheckpointParses,
       checkpointStatsBuilds,
+      browserFingerprintDeferred: lastAutosaveFingerprint === null, // True while folder-owned recovery avoids browser-only serialization.
       autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null,
       committedRecoveryMirrors,
       cachedBrowserCheckpoints: browserRecordCache.size,
