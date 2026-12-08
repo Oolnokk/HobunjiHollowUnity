@@ -1509,7 +1509,7 @@
   const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
   const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Live only during opt-in recording.
   let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
-  let hitchBrowserSupported = {}; // Availability for this recording session.
+  let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
   const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
   let hitchPreAt = null, hitchPreviousWork = null; // Previous frame's pre-to-post wall time.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
@@ -1615,6 +1615,8 @@
   }
 
   function startHitchBrowser() {
+    if (hitchBrowserStarted) return;
+    hitchBrowserStarted = true;
     hitchBrowserSupported = {};
     const Observer = root.PerformanceObserver;
     for (const type of HITCH_BROWSER_TYPES) {
@@ -1644,6 +1646,7 @@
       try { observer.disconnect(); } catch (_) {}
     }
     hitchBrowserObservers.clear();
+    hitchBrowserStarted = false;
   }
 
   function hitchBrowserReport(start) {
@@ -1748,7 +1751,7 @@
     const report = {
       intervalStartMs: ts - dt, intervalEndMs: ts,
       browser: hitchBrowserReport(ts - dt),
-      previousPreToPostMs: hitchPreviousWork && Math.abs(hitchPreviousWork.startMs - (ts - dt)) < 0.01 ? hitchPreviousWork.durationMs : null,
+      previousPreToPostMs: hitchPreviousWork && Math.abs(hitchPreviousWork.startMs - (ts - dt)) < 0.01 ? hitchPreviousWork.durationMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
       activity: hitchActivityContext(area),
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
@@ -1773,10 +1776,19 @@
 
   function lagWatchLoop(frameContext) {
     if (!hitchEnabled) return;
-    if (hitchSuspended()) { if (hitch.last !== null) resetHitchBaseline(); return; }
+    if (hitchSuspended()) {
+      if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
+      if (hitch.last !== null) resetHitchBaseline();
+      return;
+    }
     const ts = performance.now(); // Actual callback entry, not a possibly delayed RAF timestamp; matches the Pixel Probe timing convention.
     const deps = root.Combat?.deps, area = deps?.getCurrentArea?.();
-    if (!deps?.player || !area || !Number.isFinite(ts)) { if (hitch.last !== null) resetHitchBaseline(); return; }
+    if (!deps?.player || !area || !Number.isFinite(ts)) {
+      if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
+      if (hitch.last !== null) resetHitchBaseline();
+      return;
+    }
+    startHitchBrowser();
     if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
       resetHitchBaseline(); hitch.area = area; hitch.last = ts;
       hitchBrowserFloor = ts; hitchPreAt = ts;
@@ -1818,7 +1830,6 @@
     hitchEnabled = enabled;
     hitchMenu = enabled ? document.getElementById('menuPanel') : null;
     resetHitchBaseline();
-    if (hitchEnabled) startHitchBrowser();
     if (hitchEnabled && !hitchRegistered) {
       root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop, {
         phase: 'pre-game', owner: 'PerformanceDebug',
@@ -1842,7 +1853,10 @@
     isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
     history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
   });
-  document.addEventListener('visibilitychange', () => { if (hitchEnabled) resetHitchBaseline(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!hitchEnabled) return;
+    drainHitchBrowser(); stopHitchBrowser(); resetHitchBaseline();
+  });
 
   function install() {
     installRafProfiler(); // Before anything else below schedules its own requestAnimationFrame loop, so those get timed consistently too.
