@@ -33,7 +33,7 @@
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
     "js/render-quality-governor.js?v=20261207freeControls1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
-    "js/render-optimization-settings.js?v=20261208h067303e" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
+    "js/render-optimization-settings.js?v=20261208projectiles2" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.
