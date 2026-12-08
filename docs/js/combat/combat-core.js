@@ -796,6 +796,10 @@
     const playerOwned = !action.data?.isBandit && (!action.data?.attacker || action.data.attacker === deps?.player); // Lock applies to immediate strikes as well as timed windups.
     if (playerOwned) window.BandageSystem?.cancel?.('attack');
     if (playerOwned && (window.CharacterActionLocks?.isLocked?.('player', 'actions') || window.CharacterActionLocks?.isLocked?.('player', 'tools'))) { action.cancel(); return action; }
+    // Opt-in hitch history preserves attacks that complete before the next browser frame.
+    if (window.GameplayHitchRecorder?.isEnabled?.()) {
+      window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (playerOwned ? deps?.player : null), 'start');
+    }
     if (action.totalS <= 0) {
       fireStagedStrike(action);
       finishStagedAction(action);
@@ -839,6 +843,9 @@
   function fireStagedStrike(action) {
     if (action.strikeFired) return;
     action.strikeFired = true;
+    if (window.GameplayHitchRecorder?.isEnabled?.()) {
+      window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
+    }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
     const timing = profiler?.isEnabled?.() ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
     try {
