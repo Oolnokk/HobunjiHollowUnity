@@ -106,7 +106,7 @@
   const STORY_SECONDS_PER_HOUR = (window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS || 1440) / 24; // Read the normal calendar duration, never the variable dev speed.
   let storySeconds = 0; // Build the cumulative beat boundaries once, not in the NPC or rendering loop.
   const STORY_BEAT_ENDS = Object.freeze(STORY.map(line => storySeconds += Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25)));
-  const STORY_END = STORY_START + storySeconds / STORY_SECONDS_PER_HOUR; // Handoff to the band at approximately 20:35.
+  const STORY_END = STORY_START + storySeconds / STORY_SECONDS_PER_HOUR; // Handoff to the band at approximately 18:54 with the normal 60-second hour.
   const SHARED_FEAST_IDS = new Set(['gorkunash','five_blossoms']); // Both feasts share serving, social rewards and dance behavior.
   function sharedFeast() { return SHARED_FEAST_IDS.has(festival()?.id); }
   function socialGathering() { return sharedFeast() || festival()?.id === 'hachutukara'; } // Shared music/dance only; meals remain exclusive to the two feasts.
