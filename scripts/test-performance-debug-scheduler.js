@@ -280,10 +280,17 @@ function buildFixture() {
   const tick=t=>{setClock(t);pre.fn({timestamp:t});setClock(t+12);post.fn();};
   for(let t=1000;t<=13000;t+=100)tick(t);
   const task=observers.get('longtask'),loaf=observers.get('long-animation-frame');
+  let scriptReads=0;
+  // Steady low FPS must not decode script attribution.
+  setClock(13030);
+  loaf.deliver([{startTime:12920,duration:80,get scripts(){scriptReads++;return [];}}]);
+  assert.equal(scriptReads,0);
+
   setClock(13240);
   task.deliver([{startTime:12900,duration:100},{startTime:13020,duration:80}]);
   task.pending.push({startTime:13120,duration:60});
-  windowObject.__rangedDebug={snapshot:()=>({activeProjectiles:5,embeddedProjectiles:2,activeTrailMeshes:1})};
+  windowObject.RangedWeapons={hitchContext:area=>{assert.equal(area,'test');return {trackedProjectiles:5,embeddedProjectiles:2,trailMeshes:1};}};
+  windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
   windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
   windowObject.WildernessChunks={snapshot:()=>({zones:[{mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7}]})};
   tick(13250);
@@ -338,6 +345,22 @@ function buildFixture() {
   assert.equal(h.browser.longtask.count,64);
   assert.equal(h.browser.longtask.entries.length,8);
   assert.equal(h.browser.recentBufferMayHaveEvictedMatches,true);
+}
+
+
+// Projectile capture must be bounded, local and not mutate the owning array.
+{
+  const ranged=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+  const start=ranged.indexOf('    hitchContext(area) {'),end=ranged.indexOf('    debugProjectileColliders:',start);
+  assert(start>=0&&end>start);
+  const projectiles=Array.from({length:150},(_,i)=>Object.freeze({itemKey:'spear',team:'enemy',areaId:i===0?'other':'test',embedded:i===1,dead:i===2,x:i,y:0,vx:1,vy:0,trailMeshes:[]}));
+  Object.freeze(projectiles);
+  const api=new Function('projectiles','return ({'+ranged.slice(start,end)+'})')(projectiles);
+  const h=api.hitchContext('test');
+  assert.equal(h.trackedProjectiles,150);assert.equal(h.inspected,128);
+  assert.equal(h.truncated,true);assert.equal(h.inArea,126);
+  assert.equal(h.embeddedProjectiles,1);assert.equal(h.flyingProjectiles,125);
+  assert.equal(h.rows.length,24);assert.equal(h.rows[0].x,3);
 }
 
 console.log('performance debug scheduler migration passed');
