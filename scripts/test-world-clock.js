@@ -23,6 +23,16 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
   assert.ok('value' in desc && !desc.get && !desc.set, 'calendar.time01 is plain data: no accessor guesses whether a write was a frame tick');
 }
 
+// ── Exact one-second/one-minute and one-minute/one-hour contract ──────────────────────────────────────
+{
+  const f = fixture({ time01: 0 });
+  f.clock.tickNatural(1);
+  close(f.calendar.time01 * 1440, 1, 'one simulated real second is one calendar minute');
+  f.clock.tickNatural(59);
+  close(f.calendar.time01, H(7), '60 simulated seconds reach the next hour');
+  assert.deepEqual(f.events, ['H7'], 'hour boundary is processed exactly once');
+}
+
 // ── Natural tick: 1440 s is one represented day; every hour once, the morning rollover once, in order ────────
 {
   const f = fixture({ time01: 0, day: 3 });
