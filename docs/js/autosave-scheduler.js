@@ -6,19 +6,21 @@
   const MIN_IDLE_MS = 3; // Minimum browser-advertised headroom before ordinary save work.
   const MAX_SLICE_MS = 6; // Upper limit for interruptible main-thread work.
   const SLOW_FRAME_MS = 25; // Avoid opportunistic work during frames slower than ~40 fps.
-  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0 }; // Save Diagnostics counters.
+  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
   const scriptUrl = document.currentScript?.src; // Resolve worker relative to the loader, including hosted builds.
-  let worker = null, workerDisabled = false, jobId = 0; // Lazy, single reusable hashing worker.
-  function wait(timeout = 2000) {
+  let worker = null, workerDisabled = false, workerBusy = false, jobId = 0; // Lazy, single reusable hashing worker.
+  function wait(timeout = 2000, signal) {
     diagnostics.requests++;
     return new Promise(resolve => {
       const end = clock() + timeout; // Absolute deadline; retries cannot extend it.
       let done = false, idleId = null, rafId = null, retryId = null, watchdog = null;
       let priorFrame = null, frameMs = null; // Sample actual delivered gameplay frames only while this request is pending.
       const canSample = typeof root.requestAnimationFrame === 'function' && root.__hobunjiGameStarted === true && !document.hidden;
+      const onAbort = () => { diagnostics.cancelledWaits++; finish(1, false); }; // Wake a draining save without waiting for an idle slot.
       const finish = (budget, forced) => {
         if (done) return;
         done = true;
+        signal?.removeEventListener('abort', onAbort);
         if (idleId !== null) root.cancelIdleCallback?.(idleId);
         if (rafId !== null) root.cancelAnimationFrame?.(rafId);
         if (retryId !== null) clearTimeout(retryId);
@@ -45,7 +47,7 @@
         if (done) return;
         const remaining = Math.max(0, Number(deadline?.timeRemaining?.()) || 0);
         if (deadline?.didTimeout || clock() >= end) return finish(1, true);
-        const frameReady = !canSample || document.hidden || (frameMs !== null && frameMs <= SLOW_FRAME_MS);
+        const frameReady = !canSample || document.hidden || (frameMs !== null && frameMs > 0 && frameMs <= SLOW_FRAME_MS && clock() - priorFrame <= SLOW_FRAME_MS);
         if (frameReady && remaining >= MIN_IDLE_MS) return finish(Math.min(MAX_SLICE_MS, remaining), false);
         retry();
       };
@@ -56,28 +58,37 @@
           idleId = root.requestIdleCallback(consider, { timeout: Math.max(1, Math.ceil(end - clock())) });
         } else {
           // Without IdleDeadline, use measured frame spacing and a conservative 1ms slice.
-          if (!canSample || document.hidden || (frameMs !== null && frameMs <= SLOW_FRAME_MS)) finish(1, false);
+          if (!canSample || document.hidden || (frameMs !== null && frameMs > 0 && frameMs <= SLOW_FRAME_MS && clock() - priorFrame <= SLOW_FRAME_MS)) finish(1, false);
           else retry();
         }
       };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
       watchdog = setTimeout(() => finish(1, true), timeout);
       if (canSample) rafId = root.requestAnimationFrame(sample);
       schedule();
     });
   }
-  function hash(raw) {
-    if (workerDisabled || !scriptUrl || typeof root.Worker !== 'function') return Promise.resolve(null);
+  function hash(raw, { signal, timeout = 2000 } = {}) {
+    if (workerDisabled || !scriptUrl || typeof root.Worker !== 'function' || signal?.aborted || timeout <= 0) return Promise.resolve(null);
+    if (workerBusy) { diagnostics.workerBusySkips++; return Promise.resolve(null); } // Never replace another job's handlers.
+    workerBusy = true;
     return new Promise(resolve => {
       let timer = null, settled = false;
       const id = ++jobId; // Reject stale responses from a prior job.
-      const finish = (digest, failed = false) => {
+      const started = clock(); // Round-trip includes main-thread string cloning and worker startup.
+      const onAbort = () => finish(null, false, true);
+      const finish = (digest, failed = false, cancelled = false) => {
         if (settled) return;
         settled = true;
+        workerBusy = false;
+        signal?.removeEventListener('abort', onAbort);
+        diagnostics.lastWorkerRoundTripMs = clock() - started;
         if (timer !== null) clearTimeout(timer);
         if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; }
-        if (failed) {
-          diagnostics.workerFallbacks++;
-          workerDisabled = true;
+        if (failed || cancelled) {
+          if (failed) { diagnostics.workerFallbacks++; workerDisabled = true; }
+          else diagnostics.cancelledHashes++;
           worker?.terminate();
           worker = null;
         } else diagnostics.workerHashes++;
@@ -87,13 +98,16 @@
         if (!worker) worker = new root.Worker(new URL('autosave-hash-worker.js?v=1', scriptUrl));
         worker.onmessage = ({ data }) => {
           if (data?.id !== id) return;
-          if (typeof data.digest !== 'string' || !data.digest.startsWith(raw.length + ':')) finish(null, true);
+          if (typeof data.digest !== 'string' || !data.digest.startsWith(raw.length + ':') || !/^\d+:[0-9a-z]+:[0-9a-z]+$/.test(data.digest)) finish(null, true);
           else finish(data.digest);
         };
         worker.onerror = () => finish(null, true);
         worker.onmessageerror = () => finish(null, true);
-        timer = setTimeout(() => finish(null, true), 2000); // A broken worker never prevents the legacy sliced hash.
+        signal?.addEventListener('abort', onAbort, { once: true });
+        timer = setTimeout(() => finish(null, true), timeout); // A broken worker never prevents the legacy sliced hash.
+        const postStarted = clock(); // Measure synchronous transfer cost rather than assuming the worker is free.
         worker.postMessage({ id, raw });
+        diagnostics.lastWorkerPostMs = clock() - postStarted;
       } catch { finish(null, true); }
     });
   }
