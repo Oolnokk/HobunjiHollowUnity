@@ -2602,11 +2602,15 @@
   }
   async function buildPatternMaskAsync(width,height,rawPatternDef,motifImg,pixelWork) {
     const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
-    let step=steps.next();
+    await pixelWork?.maybeYield?.();
+    const advance=value=>pixelWork?.measureMainStep
+      ?pixelWork.measureMainStep('weaving mask raster step',()=>steps.next(value)):steps.next(value);
+    let step=advance();
     while(!step.done){
       const request=step.value;
+      const prepared=request?await prepareWeavingMotifAsync(request.mask,request.args,pixelWork):undefined;
       await pixelWork?.maybeYield?.();
-      step=steps.next(request?await prepareWeavingMotifAsync(request.mask,request.args,pixelWork):undefined);
+      step=advance(prepared);
     }
     return step.value;
   }
@@ -2619,7 +2623,8 @@
       ctx.drawImage(motifImg, 0, 0, width, height); // Authoring normally produces a same-size PNG; nearest-neighbor scaling is only a resilience fallback if an asset is later resized.
       const pixels = ctx.getImageData(0, 0, width, height).data;
       const directMask = new Uint8Array(width * height); // Used only to derive the same disconnected-island separator ordinary motifs receive before outline growth.
-      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) if (pixels[i] > 16) directMask[p] = 1;
+      yield null; // Separate potentially blocking readback from the alpha scan.
+      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) { if (pixels[i] > 16) directMask[p] = 1; if((p&65535)===65535)yield null; }
       const {separator}=yield {mask:directMask,args:{width,height,direct:true}};
       canvas.__motifClusterSeparatorCanvas = separator ? maskCanvas(separator, width, height) : null;
       return canvas;
@@ -2651,13 +2656,16 @@
     srcCtx.rotate(motifRad);
     srcCtx.drawImage(motifImg, -naturalW / 2, -naturalH / 2, naturalW, naturalH);
     const srcData = srcCtx.getImageData(0, 0, srcSize, srcSize).data, srcMask = new Uint8Array(srcSize * srcSize);
-    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) if (srcData[i + 3] > 16) srcMask[p] = 1;
+    yield null;
+    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) { if (srcData[i + 3] > 16) srcMask[p] = 1; if((p&65535)===65535)yield null; }
     const sourceSignedThickness = (patternDef?.invert ? -1 : 1) * (Number(patternDef?.motifThinPx) || 0); // Inversion reverses the source-space contour operation.
     const {bbox,adjusted:adjustedSrcMask,separator:sourceClusterSeparatorMask}=yield {mask:srcMask,args:{
       width:srcSize,height:srcSize,invert:!!patternDef?.invert,
       fixed:patternDef?.garmentFixed===true&&patternDef?.tiling===false,thickness:sourceSignedThickness}};
     const adjustedSrc = maskCanvas(adjustedSrcMask, srcSize, srcSize);
+    yield null;
     const clusterSeparatorSrc = maskCanvas(sourceClusterSeparatorMask, srcSize, srcSize);
+    yield null;
 
     ctx.save();
     ctx.translate(width / 2 + offsetX, height / 2 + offsetY);
@@ -2749,7 +2757,7 @@
         for (let j=-maxJ;j<=maxJ;j++) for (let i=-maxI;i<=maxI;i++) {
           const ox = i*basisU.x+j*basisV.x, oy = i*basisU.y+j*basisV.y;
           if (Math.hypot(ox,oy) <= reach) stamp(ox,oy);
-          if(++stamps%128===0)yield null;
+          if(++stamps%32===0)yield null;
         }
       } else {
         stampCell(ctx, adjustedSrc, -cellW / 2, -cellH / 2);
@@ -2758,7 +2766,7 @@
     }
     ctx.restore();
     if (clusterSeparatorSrc) clusterSeparatorCtx.restore();
-    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;for(let i=0;i<data.length;i+=4)data[i+3]=255-data[i+3];ctx.putImageData(image,0,0);}
+    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;yield null;for(let i=0;i<data.length;i+=4){data[i+3]=255-data[i+3];if((i&262143)===262140)yield null;}ctx.putImageData(image,0,0);}
     canvas.__motifClusterSeparatorCanvas = clusterSeparatorSrc ? clusterSeparatorCanvas : null; // Consumed only by the later thickness/outline passes; ordinary callers still receive a Canvas.
     return canvas;
   }
@@ -3136,14 +3144,15 @@
     const out = Object.assign(document.createElement('canvas'), { width, height });
     const ctx = out.getContext('2d', { willReadFrequently: true }); // Read back here and again by callers (furniture engraving carve).
     ctx.drawImage(imageOrCanvas, 0, 0, width, height);
-    const base = ctx.getImageData(0, 0, width, height);
+    const measurePixelStep=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn(); // Preserve synchronous source snapshot before yielding.
+    const base = measurePixelStep('weaving base readback',()=>ctx.getImageData(0, 0, width, height));
     let shadeSourceData = base.data; // Defaults to the visible base for callers that do not have the pre-tint raster.
     if (shadingSource) {
       try {
         const shadeCanvas = Object.assign(document.createElement('canvas'), { width, height });
         const shadeCtx = shadeCanvas.getContext('2d');
         shadeCtx.drawImage(shadingSource, 0, 0, width, height);
-        shadeSourceData = shadeCtx.getImageData(0, 0, width, height).data;
+        shadeSourceData = measurePixelStep('weaving shade readback',()=>shadeCtx.getImageData(0, 0, width, height)).data;
       } catch (_) {
         shadeSourceData = base.data;
       }
@@ -3203,7 +3212,8 @@
     } else {
       await composeWeavingPixels(base.data,recipe,readMask,yieldPixelWork);
     }
-    ctx.putImageData(base, 0, 0);
+    await yieldPixelWork?.();
+    measurePixelStep('weaving composite upload',()=>ctx.putImageData(base, 0, 0));
     if (options.cache !== false) rememberPatternedCanvas(key, out, bakeEpoch);
     return out;
   }
@@ -3211,7 +3221,9 @@
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
   let weavingRasterTail=Promise.resolve(); // Serializes only worker-sized weaving raster preparations.
   async function readWeavingAlpha(canvas,width,height,yieldPixelWork) {
-    const rgba=canvas.getContext('2d').getImageData(0,0,width,height).data;
+    await yieldPixelWork?.();
+    const read=()=>canvas.getContext('2d').getImageData(0,0,width,height).data;
+    const rgba=window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep('weaving mask readback',read):read();
     const flags=new Uint8Array(width*height); // Only alpha eligibility is needed; omit RGB from handoff.
     const chunk=65536; // Limit the main-thread alpha extraction loop per budget check.
     for(let from=0;from<flags.length;from+=chunk){
