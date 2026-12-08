@@ -135,11 +135,12 @@
     const state = { object, mask: 0, nodes: 0, topologyRevision: 0, layerRevision: 0,
       valid: false, watched: false, retired: false, cleanups: [], watchRef: null }; // Weakly indexed at construction only.
     const pending = [object]; // One producer-local enrollment walk, including grandchildren.
-    const members = [];
+    const members = [], seen = new Set(); // Reject malformed repeated/cyclic producer membership at cold enrollment.
     while (pending.length) {
       const node = pending.pop();
       const prior = memberOwners.get(node);
-      if (!node?.isObject3D || (prior && !prior.retired)) return false;
+      if (!node?.isObject3D || seen.has(node) || (prior && !prior.retired)) return false;
+      seen.add(node);
       members.push(node);
       for (const child of node.children) {
         if (child.parent !== node) return false;
@@ -191,7 +192,12 @@
     Object.defineProperty(originalLayers, 'mask', {
       enumerable: mask.enumerable, configurable: true,
       get: getMask,
-      set(value) { if (value !== maskValue) { maskValue = value; dirtyLayer(state); } }
+      set(value) {
+        if (value === maskValue) return;
+        maskValue = value;
+        if (!Number.isInteger(value)) retire(state); // Dynamic coercion/foreign layer values are outside the numeric contract.
+        else dirtyLayer(state);
+      }
     });
     Object.defineProperty(node, 'layers', {
       enumerable: layers.enumerable, configurable: true,
@@ -425,6 +431,7 @@
     restore,
     scopeDepth: () => depth, // Capture the caller's nesting depth at world-frame entry.
     finishFrame(priorDepth = 0) {
+      if (!Number.isInteger(priorDepth) || priorDepth < 0) priorDepth = 0;
       if (depth <= priorDepth) return;
       restoreHidden();
       while (depth > priorDepth) {
