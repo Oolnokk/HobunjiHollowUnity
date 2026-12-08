@@ -250,6 +250,22 @@ assert.ok(corpses.has(invalidClock.actor));
 assert.equal(windowStub.CreatureDeath.getDebug().activeDying, 0);
 
 
+// The death owner releases a tribal obstacle hop before it captures the
+// corpse start or rest point. The hop planner tests the actual safe recovery.
+const killedHopper=makeActor('sharp').actor;
+killedHopper._cliffClimb={obstacleHop:true};
+windowStub.CreatureCliffClimb={settleObstacleHop(actor){
+  if(!actor._cliffClimb?.obstacleHop)return false;
+  actor.x=64;actor.y=96;actor._cliffClimb=null;return true;
+}};
+assert.equal(windowStub.CreatureDeath.begin(killedHopper),true);
+assert.equal(killedHopper.deathStartX,64,'death captures the recovered ground position');
+assert.equal(killedHopper._cliffClimb,null,'dead actor retains no movement owner');
+for(let i=0;i<100;i++)windowStub.CreatureDeath.updateCorpses(.016);
+assert.equal(killedHopper.state,'corpse');
+assert(corpses.has(killedHopper));
+delete windowStub.CreatureCliffClimb;
+
 // High flying deaths preserve the actual airborne starting point and settle
 // with the same recorded tail and loot registry, not a ground teleport.
 const airborne = makeActor('sharp').actor;
