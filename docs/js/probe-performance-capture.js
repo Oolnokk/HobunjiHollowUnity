@@ -134,6 +134,7 @@
     // Explicit start/end only. Never flush classification or perform a scene scan.
     const result = {};
     for (const [name, read] of [
+      ['projectiles', () => window.ProjectilePerformance?.counters?.()], // Projectile work deltas, no extra simulation.
       ['worldCollision', () => window.WorldCollision?.performanceCounters?.()], // Bounded capture counter deltas.
       ['sceneLoad', () => window.SceneLoadSummary?.summary?.()], // Hostiles by state/distance at window start and end, so recordings are comparable.
       ['npcPathing', () => window.NpcPathfinding?.debugSnapshot?.()], // Searches and expanded nodes inside the window attribute NPC-walker spikes.
