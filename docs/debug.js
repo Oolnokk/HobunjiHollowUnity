@@ -403,7 +403,7 @@
       return;
     }
     const script = document.createElement('script');
-    script.src = 'js/performance-debug.js?v=20261208hitchBrowser2';
+    script.src = 'js/performance-debug.js?v=20261208coldmuckHitch1';
     script.async = true;
     script.dataset.hobunjiPerformanceDebug = '1';
     script.onload = _installCloudForestDevModeGate;

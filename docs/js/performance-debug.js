@@ -1676,9 +1676,9 @@
     hitchPreAt = null;
   }
 
-  function hitchActivityContext(area) {
+  function hitchActivityContext(area, intervalStart, intervalEnd) {
     // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
-    const context = { ranged: null, autosave: null, chunks: null };
+    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null };
     try {
       context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
     } catch (_) {}
@@ -1692,6 +1692,20 @@
         builds: numeric(chunk.builds), rebuilds: numeric(chunk.rebuilds), lastBuildMs: numeric(chunk.lastBuildMs),
         staged: chunk.stagedBuild ? { key: scalar(chunk.stagedBuild.key), steps: numeric(chunk.stagedBuild.steps),
           workMs: numeric(chunk.stagedBuild.workMs) } : null };
+    } catch (_) {}
+    try {
+      const surface = root.EnvironmentSurfaceMicroPlateau?.hitchContext?.();
+      if (surface) {
+        // Last-known operation intervals, not additive browser CPU attribution.
+        const overlap = (kind) => surface[kind+'Area'] === area &&
+          Number.isFinite(surface[kind+'StartMs']) && Number.isFinite(surface[kind+'EndMs'])
+          ? Math.max(0,Math.min(intervalEnd,surface[kind+'EndMs'])-Math.max(intervalStart,surface[kind+'StartMs'])) : 0;
+        context.seasonalSurface = { ...surface, depthOverlapMs: overlap('depth'),
+          buildOverlapMs: overlap('build'), grassOverlapMs: overlap('grass') };
+      }
+    } catch (_) {}
+    try {
+      context.precipitation = root.RainPlanes?.hitchContext?.() || null;
     } catch (_) {}
     return context;
   }
@@ -1763,7 +1777,7 @@
       browser: hitchBrowserReport(ts - dt),
       previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
       observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
-      activity: hitchActivityContext(area),
+      activity: hitchActivityContext(area, ts - dt, ts),
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),

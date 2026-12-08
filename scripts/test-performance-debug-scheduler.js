@@ -300,6 +300,12 @@ function buildFixture() {
   windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
   windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
   windowObject.WildernessChunks={snapshot:()=>({zones:[{mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7}]})};
+  windowObject.EnvironmentSurfaceMicroPlateau={hitchContext:()=>({area:'test',mode:'slush',depth:.12,depthUpdates:4,
+    depthArea:'test',depthStartMs:13015,depthEndMs:13045,depthVertices:12000,depthFootprintCells:2400,
+    buildArea:'test',buildStartMs:12950,buildEndMs:13010,grassArea:'other',grassStartMs:13100,grassEndMs:13120}),
+    debugSnapshot:()=>{throw Error('do not invoke expensive surface debug');}};
+  windowObject.RainPlanes={hitchContext:()=>({area:'test',raining:true,content:'sleet'}),
+    getDebugState:()=>{throw Error('do not traverse scene for weather capture');}};
   tick(13250);
   let h=recorder.history()[0];
   assert.equal(h.intervalStartMs,13000);assert.equal(h.intervalEndMs,13250);
@@ -310,6 +316,11 @@ function buildFixture() {
   assert.equal(h.activity.ranged.trackedProjectiles,5);
   assert.equal(h.activity.autosave.forced,1);
   assert.equal(h.activity.chunks.loaded,9);
+  assert.equal(h.activity.seasonalSurface.depthOverlapMs,30);
+  assert.equal(h.activity.seasonalSurface.buildOverlapMs,10);
+  assert.equal(h.activity.seasonalSurface.grassOverlapMs,0);
+  assert.equal(h.activity.seasonalSurface.depthFootprintCells,2400);
+  assert.equal(h.activity.precipitation.content,'sleet');
   setClock(13300);
   loaf.pending.push({startTime:13200,duration:80,renderStart:13230,blockingDuration:30,
     scripts:Array.from({length:9},(_,i)=>({sourceURL:'https://example.test/docs/js/attack.js?secret=1#fragment',sourceFunctionName:'attack'+i,duration:i+1}))});
