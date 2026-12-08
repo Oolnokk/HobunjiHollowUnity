@@ -666,9 +666,11 @@
     let screenInkBeforeAtmosphere = false; // Last-frame diagnostic for the pre-lighting ink path.
     let finishWorldText = null; // Owned by this frame; released even if a native draw throws.
     suspendScopes(scopeCtx, scopeRestores, captureTimings);
-    window.AuxPassRootPrune?.beginFrame?.(activeScene); // Round-robin layer-union revalidation for the depth/outline pass prune.
+    const auxFramePerf = renderPassPerf ? PerfProfiler.begin('render: auxiliary prune revalidation') : null;
+    try { window.AuxPassRootPrune?.beginFrame?.(activeScene); } // Existing round-robin layer-union revalidation.
+    finally { PerfProfiler?.end(auxFramePerf); }
     try {
-      worldFrame = hooks?.beginWorldFrame?.({ renderer, scene: activeScene, camera }) || null;
+      worldFrame = hooks?.beginWorldFrame?.({ renderer, scene: activeScene, camera, captureNative: window.GameplayHitchRecorder?.isCapturingFrame?.() === true }) || null;
       // Frame-scoped whole-actor suppression; simulation still runs before and
       // after this render. Existing frustum culling handles camera-offscreen
       // walkers; this adds covered NPCs and hostile humanoids.
@@ -694,7 +696,9 @@
       window.ActorRenderOcclusion?.endFrame?.(); // Release all render-only hostile/NPC suppressions before resuming game systems.
       const nativeRenders = worldFrame?.renders ?? null;
       hooks?.endWorldFrame?.(); // Undo 'frame' presentation hooks (composed body, crop/NPC sway) before gameplay resumes.
-      restoreScopes(scopeRestores); // Batches, culls and hidden walkers are back to their real state.
+      const restorePerf = renderPassPerf ? PerfProfiler.begin('render: scope restoration') : null;
+      try { restoreScopes(scopeRestores); } // Batches, culls and hidden walkers are back to their real state.
+      finally { PerfProfiler?.end(restorePerf); }
       if (captureHookOff) {
         captureHookOff();
         capture = { at: now, area, outlines, completed, passes: captureRecords, scopeTimings: captureTimings,
@@ -711,7 +715,7 @@
         stats.frameDraws = { draws: Number(r.drawCalls ?? r.calls) || 0, triangles: Math.round(Number(r.triangles) || 0), renderCalls: Number(r.frameCalls ?? nativeRenders) || 0 };
         info.autoReset = infoAutoReset;
       }
-      window.GameplayHitchRecorder?.noteRender?.(camera,area,info?.render ? stats.frameDraws : null,completed);
+      window.GameplayHitchRecorder?.noteRender?.(camera,area,info?.render ? stats.frameDraws : null,completed,worldFrame?.nativeDiagnostics || null,info?.memory);
       stats.frames++;
       stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
         depthOutlineDistanceTaper: completed && outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,
@@ -882,10 +886,17 @@
     renderer.autoClearDepth = false;
     pass('pngDepth');
     const rpPngOccluderPerf = PerfProfiler?.begin('render: png occluder depth');
-    const endPngPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << PNG_OCCLUDER_LAYER); // Static scenery holds no PNG avatars: skip its subtrees.
-    try { window.PngPlaneOutlineOccluder.renderDepth(activeScene); }
-    finally { endPngPrune?.(); }
-    PerfProfiler?.end(rpPngOccluderPerf);
+    let endPngPrune;
+    try {
+      const prunePerf = rpPngOccluderPerf ? PerfProfiler.begin('png depth: prune roots') : null;
+      try { endPngPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << PNG_OCCLUDER_LAYER); }
+      finally { PerfProfiler?.end(prunePerf); }
+      window.PngPlaneOutlineOccluder.renderDepth(activeScene);
+    } finally {
+      const restorePerf = rpPngOccluderPerf ? PerfProfiler.begin('png depth: restore roots') : null;
+      try { endPngPrune?.(); }
+      finally { PerfProfiler?.end(restorePerf); PerfProfiler?.end(rpPngOccluderPerf); }
+    }
     pass('actorProbes');
     const actorProbePerf = PerfProfiler?.begin('render: actor occlusion probes');
     window.ActorRenderOcclusion?.probeAfterBase?.(); // Use existing world + PNG depth; no extra world redraw.
