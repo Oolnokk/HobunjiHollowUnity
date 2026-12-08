@@ -280,7 +280,7 @@
       for (const candidate of candidates) {
         const mesh = candidate.mesh;
         const fallback = candidate.kind !== 'batch' || mesh.parent !== owner.holder || !owner.predictiveMembers.has(mesh)
-          || mesh.isInstancedMesh || mesh.children?.length;
+          || mesh.isInstancedMesh === true || (mesh.children?.length || 0) > 0;
         if (fallback) state.fallbackCount++;
         if (!step || step.fallback !== fallback || (!fallback && step.members.length >= GROUP_SIZE)) {
           step = fallback ? { fallback: true, members: [] }

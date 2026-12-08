@@ -336,6 +336,10 @@ function predictiveFixture(opt, count = 96) {
     ready(v) { ready = v; }, host };
 }
 const legacy = predictiveFixture(false), predictive = predictiveFixture(true);
+const groupCountFixture = predictiveFixture(true);
+const groupCountRestore = groupCountFixture.api.suspendForRender(groupCountFixture.s,groupCountFixture.camera,{x:0,z:0},{isZone:true});
+assert.equal(groupCountFixture.api.snapshot().predictiveGroups,6,'96 contiguous proxies require six budget checks, not 96');
+groupCountRestore?.();
 let seed = 2511;
 function random() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }
 let px = 0, pz = 0, cx = 0, cz = 0;
