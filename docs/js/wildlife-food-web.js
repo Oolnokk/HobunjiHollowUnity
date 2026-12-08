@@ -26,6 +26,66 @@
   const particles = []; // Tracks world-space snow/dirt clods independently of any creature's streamed avatar lifetime.
   const materials = new Map(); // One material per snow/dirt subtype, shared by every burst.
   let geometry = null; // Shared tetrahedron geometry for every lightweight dig particle.
+  // Opt-in until native device A/B demonstrates a win. No observer/roster work on the legacy path.
+  let ambientHuntGateEnabled = false; // Read once at startup; the game passes this mode into its existing hostile batch.
+  try { ambientHuntGateEnabled = new URLSearchParams(window.location?.search || '').get('activityGatedWildlife') === '1'; } catch (_) {}
+  const ambientGateStats = { food: 0, grazing: 0, veteran: 0 }; // Counts actual selected ambient encounter starts deferred, not empty scans or kills.
+  function isOrdinaryAmbientActor(c) {
+    return !!c && c.streamVisuals === true && !c.isBandit && !c.isTribeHunter && !c.isPorakanekiHunter &&
+      !c.isCompanion && !c.banditCompanion && !c.isHarlyaoArmyMember && !c.combatTutorialTarget &&
+      !c.combatTutorialPreview && !c._festivalDuel && !c._inCutscene && !c.isRuinSkeeri && !c.hiveKey &&
+      !c.isDenMother && !c.isHerdMother && !c.isNestMother && !c._deathTransitionStarted && c.health > 0 &&
+      !c.def?.isFlyingSpecies && !c._tzFlight && !c.tzatzulCapturedBy && !c.tzatzulCarrying && !c.onBranch;
+  }
+  function isUncommittedDataWildlife(c) {
+    return isOrdinaryAmbientActor(c) && c._wildlifeVisualsReleased === true && c._wildlifeVisualLodHidden === true &&
+      !c.targetPlayer && !c.targetCreature && !c._nestDefense && !c._foodWeb?.guardTarget &&
+      !c._chunkCombatTarget && !c._chunkFactionEcologyTarget && !c._voorgRearKickThreat &&
+      !c.prone && !(c.knockbackT > 0) && !c._attachment && !c._enemyDodge && !c._enemyDodgePending &&
+      !c._knockbackLedgeFall && !c._knockbackLedgeAir && !c._cliffClimb && !c._cliffRouteTravel &&
+      !c._climbLeap && !c._denHidden && !c._downed && !c._animalSleeping && !combatBusy(c);
+  }
+  // Evaluate only after the native search selects a real target. Never replace a
+  // chosen target with a different opponent, skip special targets, or pay the
+  // observation test for an empty scan. Both actors must be uncommitted data-only
+  // wildlife. The search radius pads the player's combat presentation boundary.
+  function canStartAmbientHunt(c, target, players, ctx, searchTiles, kind) {
+    if (!ambientHuntGateEnabled || !ctx?.ambientHuntGate || !isUncommittedDataWildlife(c) ||
+        !isUncommittedDataWildlife(target) || c === target || target.areaId !== c.areaId ||
+        (c.state !== 'idle' && c.state !== 'patrolling' && c.state !== 'wander' && c.state !== 'at-station-grazing')) return true;
+    const radius = window.WildlifeVisualLod?.combatReleaseRadius?.(); // Reuse the live settings and hysteresis owner's larger radius.
+    if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(searchTiles) || searchTiles < 0 ||
+        !Number.isFinite(ctx.tile) || ctx.tile <= 0 || !ctx.zoneId || c.areaId !== ctx.zoneId ||
+        !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(target.x) || !Number.isFinite(target.y) || !players?.length ||
+        !ctx.companions || !window.ActorRegistry?.areaOf) return true;
+    const limit = (radius + searchTiles) * ctx.tile; // Triangle-inequality padding protects targets at the edge of the observation radius.
+    const limit2 = limit * limit; // Avoid square roots; boundary equality remains active.
+    if (!Number.isFinite(limit2)) return true;
+    const tx = target.x - c.x, ty = target.y - c.y; // Verify the native target actually lies in the certified search circle.
+    if (tx * tx + ty * ty > (searchTiles * ctx.tile) ** 2) return true;
+    let sameAreaPlayer = false; // Unknown/no same-area player is not proof of safe deferral.
+    for (const p of players) {
+      if (!p) return true;
+      const area = window.ActorRegistry.areaOf(p); // Authoritative local and co-op area, not a guessed actor field.
+      if (!area) return true;
+      if (area !== c.areaId) continue;
+      sameAreaPlayer = true;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return true;
+      const dx = p.x - c.x, dy = p.y - c.y;
+      if (dx * dx + dy * dy <= limit2) return true;
+    }
+    if (!sameAreaPlayer) return true;
+    for (const pet of ctx.companions) {
+      if (!pet?.areaId) return true;
+      if (pet.areaId !== c.areaId) continue;
+      if (!Number.isFinite(pet.x) || !Number.isFinite(pet.y)) return true;
+      const dx = pet.x - c.x, dy = pet.y - c.y;
+      if (dx * dx + dy * dy <= limit2) return true;
+    }
+    if (Object.prototype.hasOwnProperty.call(ambientGateStats, kind)) ambientGateStats[kind]++;
+    return false;
+  }
+
   const npcProxies = new WeakMap(); // Keeps ordinary walker targets stable when they are close to a guarded site.
 
   function rng() { return window.GameRandom?.random?.() ?? Math.random(); }
@@ -186,6 +246,7 @@
     state.nextHuntScanS = HUNT_TICK_SECONDS;
     const prey = scanPrey(c, actors, ctx.tile);
     if (prey) {
+      if (ctx.ambientHuntGate && !canStartAmbientHunt(c, prey, players, ctx, food.huntRadiusTiles, 'food')) return;
       c.state = 'patrol-chase';
       c.targetCreature = prey;
       state.phase = 'rest';
@@ -386,7 +447,8 @@
 
   window.WildlifeFoodWeb = Object.freeze({
     PROFILES, profile, kindOf, updateThreats, tickForage, applyPose,
+    ambientHuntGateEnabled, canStartAmbientHunt,
     onSkirmishHit, isDefending, cancelForage, abandon, tickParticles,
-    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
+    npcWalkerStrike, emitDig, getDebug: () => ({ ...debug, ambientHuntGate: { enabled: ambientHuntGateEnabled, ...ambientGateStats } }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
   });
 })();

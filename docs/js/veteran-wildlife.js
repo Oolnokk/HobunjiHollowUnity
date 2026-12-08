@@ -68,6 +68,8 @@
     for(const target of actors||[])consider(target);for(const target of players||[])consider(target);
     for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile));
     if(best){
+      // Preserve native selection; only defer a selected ordinary wildlife encounter, never retarget to a farther faction/NPC.
+      if(ctx.ambientHuntGate && window.WildlifeFoodWeb?.canStartAmbientHunt?.(actor,best,players,ctx,10,'veteran')===false)return true;
       if((players||[]).includes(best)||best.isPlayer||best.isCompanion){actor.state='chase';actor.targetPlayer=best;actor.targetCreature=null;}
       else{actor.state='patrol-chase';actor.targetCreature=best;actor.targetPlayer=null;}
     }
