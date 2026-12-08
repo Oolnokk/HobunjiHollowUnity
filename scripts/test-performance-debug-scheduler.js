@@ -384,6 +384,13 @@ function buildFixture() {
   const observer=timingObserver();
   assert(observer);
   const pre=registered.get('performance-debug-lag-watch'),post=registered.get('performance-debug-lag-watch-post');
+  let loafObserver;
+  // This observer was not installed until the first eligible pre-game callback.
+  windowObject.PerformanceObserver=class {
+    static supportedEntryTypes=['long-animation-frame'];
+    constructor(callback){this.callback=callback;loafObserver=this;}
+    observe(){} takeRecords(){return [];} disconnect(){}
+  };
   let id=0, staleToken=null;
   const tick=(t,slow=false)=>{
     setClock(t-2);
@@ -414,8 +421,21 @@ function buildFixture() {
   windowObject.CreatureDeath={getCorpseObjects:()=>new Set([corpse])};
   for(let t=1000;t<13000;t+=100)tick(t);
   tick(13000,true);
+  setClock(13240);
+  loafObserver.callback({getEntries:()=>[{startTime:12990,duration:245,scripts:[
+    {sourceURL:'https://example.test/docs/js/runtime-frame-scheduler.js',duration:200,startTime:12998},
+    {sourceURL:'https://example.test/docs/js/deferred.js',duration:30,startTime:13200},
+    {sourceURL:'https://example.test/docs/js/before.js',duration:8,startTime:12990},
+  ]}]});
   tick(13250);
   const h=recorder.history()[0], timing=h.previousFrameTiming;
+  const scripts=h.browser['long-animation-frame'].entries[0].scripts;
+  assert.equal(scripts[0].overlapMs,198);
+  assert.equal(scripts[0].previousSchedulerOverlapMs,151);
+  assert.equal(scripts[1].overlapMs,30);
+  assert.equal(scripts[1].previousSchedulerOverlapMs,0);
+  assert.equal(scripts[2].overlapMs,0);
+
   assert(timing);
   assert.equal(timing.preGameSampleMs,13000);
   assert.equal(timing.schedulerStartMs,12998);
@@ -426,6 +446,7 @@ function buildFixture() {
   assert.equal(timing.schedulerOverlapMs,151);
   assert.equal(timing.driverOverlapMs,150);
   assert.equal(timing.intervalOutsidePreviousSchedulerMs,99);
+  assert.equal(timing.omittedSubscriberLabels,0);
   assert.equal(timing.omittedSubsystemLabels,144);
   assert.equal(timing.driverCompleted,true);
   assert.equal(timing.subsystems.find(x=>x.name==='hostiles').ms,70);
