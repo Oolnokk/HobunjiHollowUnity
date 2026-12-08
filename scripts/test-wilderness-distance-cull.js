@@ -266,4 +266,17 @@ assert.equal(attributes['aria-pressed'], 'true', 'accessible state follows the l
     && at('restore', 'zone-prop-batches') > at('restore', 'wilderness-distance-cull'),
     'distance cull is restored after the last pass, before wall/prop restore');
 }
+assert.equal(api.measurementCounters().hideWrites, 0);
+window.ProbePerformanceCapture = { active: true };
+const measuredScene = Object.assign(group('measured'), { isScene: true });
+const measuredMesh = attach(measuredScene, mesh('rock', 164, { terrainRenderChunk: true }, { matrixAutoUpdate: false }));
+api.setDistanceTiles(112);
+const releaseMeasured = api.suspendForRender(measuredScene, { isCamera: true, position: { x: 0, z: 0 } }, { x: 0, z: 0 }, { isZone: true });
+assert.equal(measuredMesh.visible, false);
+releaseMeasured();
+assert.equal(measuredMesh.visible, true);
+const counters = api.measurementCounters();
+assert.equal(counters.groupTravelBudgetTiles, 63);
+assert.equal(counters.staticCandidates, 1);
+assert.equal(counters.hideWrites, counters.restoreWrites);
 console.log('PASS wilderness distance cull: pre-split terrain sources, terrain hooks/bucket bounds, geographic owner names, explicit opt-outs, batches, chunks, instances, exclusions, streaming, hysteresis, camera, mobile A/B, restore and fail-open');

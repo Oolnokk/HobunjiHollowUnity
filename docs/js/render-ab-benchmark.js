@@ -547,6 +547,8 @@
       return {
         frames: data.intervals.length,
         avgFrameMs: round2(avg),
+        medianFrameMs: round2(percentile(data.intervals, 0.5)),
+        p95FrameMs: round2(percentile(data.intervals, 0.95)),
         p90FrameMs: round2(percentile(data.intervals, 0.9)),
         fps: Number((1000 / Math.max(0.001, avg)).toFixed(1)),
         renderCpuMs: round2(mean(data.cpu)),
@@ -619,7 +621,7 @@
     };
     lastText = [
       `Render A/B benchmark — ${lastReport.at} — area ${area}`,
-      ...Object.entries(lastReport.variants).map(([id, v]) => `${id.padEnd(14)}: ${v.fps} fps (avg ${v.avgFrameMs} ms, p90 ${v.p90FrameMs} ms), render CPU ${v.renderCpuMs} ms${v.renderGpuMs != null ? `, GPU ${v.renderGpuMs} ms` : ''}${v.trianglesPerFrame != null ? `, ${Math.round(v.trianglesPerFrame / 1000)}k tris` : ''}`),
+      ...Object.entries(lastReport.variants).map(([id, v]) => `${id.padEnd(14)}: ${v.fps} fps (avg ${v.avgFrameMs} ms, median ${v.medianFrameMs}, p90 ${v.p90FrameMs}, p95 ${v.p95FrameMs} ms), render CPU ${v.renderCpuMs} ms${v.renderGpuMs != null ? `, GPU ${v.renderGpuMs} ms` : ''}${v.trianglesPerFrame != null ? `, ${Math.round(v.trianglesPerFrame / 1000)}k tris` : ''}`),
       `default render by pass (CPU ms${gpuTimer ? ' | GPU ms' : ''} / draws / k triangles per frame): ${passes.map(p => `${p.pass} ${p.msPerFrame}${p.gpuMsPerFrame != null ? `|${p.gpuMsPerFrame}` : ''}ms/${p.drawsPerFrame}d/${(p.trianglesPerFrame / 1000).toFixed(1)}kt`).join('; ')}; between draws (scopes, hooks, replay bookkeeping) ${lastReport.betweenDrawsMsPerFrame}ms`,
       ...(syncedRows ? [`default render by pass, synced CPU+GPU ms per frame (own window, total ${lastReport.syncedTotalMsPerFrame} ms, sync overhead ${lastReport.syncOverheadMs} ms removed): ${syncedRows.map(p => `${p.pass} ${p.msPerFrame}ms`).join('; ')}`] : []),
       `weather: rain planes ${lastReport.weather.raining ? 'on' : 'off'}, mist ${lastReport.weather.mist ? 'on' : 'off'}; painterly ${lastReport.painterly?.mode ?? 'n/a'}${lastReport.painterly?.internalSize ? ` @ ${lastReport.painterly.internalSize}` : ''}${lastReport.painterly?.outlineFirst == null ? '' : `; order=${lastReport.painterly.outlineFirst ? 'outline-first' : 'paint-first'}, outlined frames=${lastReport.painterly.outlinedFrames ?? 0}`}`,

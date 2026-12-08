@@ -29,8 +29,8 @@
     }
   }
 
-  function installPixelProbeArmGuard() {
-    const button = document.getElementById('debugProbeArmBtn');
+  function installPixelProbeArmGuard(id = 'debugProbeArmBtn') {
+    const button = document.getElementById(id);
     if (!button || button.dataset.manualArmGuard === '1') return;
     button.dataset.manualArmGuard = '1';
 
@@ -151,6 +151,7 @@
     // parser-serialized startup path and prevents helpers from running against
     // half-initialized game closures if an earlier boot dependency fails.
     installPixelProbeArmGuard();
+    installPixelProbeArmGuard('debugProbeRecordBtn');
     ensureRuntimeHelpers();
     installProgressionResetControls();
   }

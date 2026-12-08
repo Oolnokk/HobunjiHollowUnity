@@ -189,7 +189,7 @@
   function standDown() {
     if (root.document?.hidden) return true;
     if (root.LoadingScreenRuntime?.coversWorld?.() === true) return true;
-    if (root.PixelProbe?.armed || root.RenderABBenchmark?.isRunning?.()) return true;
+    if (root.PixelProbe?.armed || root.PixelProbe?.recording || root.RenderABBenchmark?.isRunning?.()) return true;
     return false;
   }
   function tick(frame) {

@@ -25,6 +25,10 @@ class WebGLRenderer {
 const window={PerformanceObserver:Observer,THREE:{WebGLRenderer},localStorage:{getItem(){reads++;return null;},setItem(){writes++;}},
   HeldObjectRenderOrder:{replayingDepth:false}, DenseForestWallBatches:{staticMatrixSnapshot:()=>({enabled:true,skippedLeaves:wallSkips})}};
 let wallSkips=0;
+// Simulated lifetime owner counters: capture must subtract the pre-existing values.
+let cullFrames=40, auxPasses=80;
+window.WildernessDistanceCull={measurementCounters:()=>({profiledFrames:cullFrames, hideWrites:cullFrames*2})};
+window.AuxPassRootPrune={measurementCounters:()=>({profiledPasses:auxPasses, representedDescendants:auxPasses*5})};
 // Simulate a diagnostic reader that queries collision while snapshots are taken.
 window.SceneLoadSummary={summary(){window.WorldCollision?.blocksBox('forest',0,0);return {};}};
 const context=vm.createContext({window,console:{log:console.log,warn:(...a)=>errors.push(a),error:(...a)=>errors.push(a)},
@@ -59,6 +63,7 @@ S.setFrameDriver(()=>{
   F.record('custom direct counter',.25);
   S.checkpoint('pre-render');
   if(!noWorld){
+    if(P.active){cullFrames++;auxPasses+=2;} // One cull and two auxiliary passes in each attempted world frame.
     P.markArea('forest'); H.beginWorldFrame({renderer,scene,camera});
     try {
       renderer.render(scene,camera);
@@ -97,6 +102,13 @@ assert(!window.WorldCollision.debugReportLines('forest').some(line => line.start
   'an unarmed report has no sample window');
 
 assert.equal(report.rafTimestampIntervals.meanMs,100);
+assert.equal(report.rafTimestampIntervals.p95Ms,100,'p95 survives the mobile capture export');
+assert.equal(report.countersAtStart.wildernessCull.profiledFrames,40);
+assert.equal(report.counterDeltas.wildernessCull.profiledFrames,6,'includes warmup and interrupted world frames');
+assert.equal(report.counterDeltas.wildernessCull.hideWrites,12);
+assert.equal(report.countersAtStart.auxPrune.profiledPasses,80);
+assert.equal(report.counterDeltas.auxPrune.profiledPasses,12);
+assert.equal(report.counterDeltas.auxPrune.representedDescendants,60);
 assert.equal(report.browser.longtask.count,1);
 assert.equal(report.browser.longtask.totalMs,60);
 assert.equal(report.browser['long-animation-frame'].worst[0].scripts[0].source,'js/animals.js');
@@ -143,6 +155,8 @@ assert.equal(window.WorldCollision.performanceCounters().staticQueries,cancelled
 P.start('forest');tick(800);extraMs=60;tick(900);extraMs=0;tick(20900);
 const limited=P.finish();assert.equal(limited.reason,'limit');assert.equal(limited.completeFrames,1);
 assert.equal(limited.slowSchedulerFrames[0].schedulerMs,80);
+assert.equal(limited.counterDeltas.wildernessCull.profiledFrames,2,'new capture excludes previous/cancelled sessions');
+assert.equal(limited.counterDeltas.auxPrune.profiledPasses,4);
 assert.equal(limited.terminalFrameGap.rafIntervalMs,20000);
 assert.equal(limited.terminalFrameGap.sinceLastSchedulerEndMs,19920);
 assert(observers.every(o=>o.disconnected));
@@ -153,3 +167,69 @@ const off=S.registerTimingObserver({beginFrame(){throw Error('diagnostic error')
 assert.equal(typeof off,'function');tick(21100);off();
 assert.equal(errors.length,2,'driver and observer errors isolated');
 console.log('Pixel Probe performance window: actual scheduler/RenderHooks/PerfProfiler, native matrix/pass attribution, interval statistics, bounds and cleanup passed');
+
+
+// The ordinary pixel probe still owns its sampling pointer, but free recording
+// must leave mouse, touch, and controller-driven gameplay entirely alone.
+{
+  const controls = new Map(); // Fake HUD elements use the real module's event wiring.
+  function element(id) {
+    const listeners = new Map();
+    const el = { id, style: {}, textContent: '', listeners,
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+      cloneNode() { return element(''); },
+      before(other) { controls.set(other.id, other); },
+      querySelector() { return label; },
+      getBoundingClientRect() { return { left: 10, top: 20, width: 100, height: 50 }; }
+    };
+    if (id) controls.set(id, el);
+    return el;
+  }
+  const label = element('label'), hint = element('pixelProbeHint');
+  const arm = element('debugProbeArmBtn'), direct = element('debugProbeRecordBtn'), cancel = element('pixelProbeCancelBtn'), canvas = element('canvas');
+  let starts = 0, cancels = 0, finishes = 0; // Capture lifecycle is observable without a GPU.
+  const probeWindow = {
+    PerfProfiler: {},
+    ProbePerformanceCapture: { start() { starts++; }, cancel() { cancels++; }, finish() { finishes++; } },
+    HobunjiRenderer: { afterNextFrame: () => new Promise(() => {}) }
+  };
+  const probeContext = vm.createContext({
+    window: probeWindow, THREE: { Raycaster: class {} },
+    document: { getElementById: id => controls.get(id) || null },
+    setTimeout: fn => fn(), console
+  });
+  vm.runInContext(fs.readFileSync('docs/js/pixel-probe.js', 'utf8'), probeContext);
+  probeWindow.PixelProbe.init({ renderer: { domElement: canvas, isWebGPURenderer: true },
+    closeMenu() {}, getCurrentArea: () => 'forest' });
+  const record = controls.get('pixelProbeRecordBtn'), click = { stopPropagation() {} };
+  arm.listeners.get('click')();
+  assert.equal(probeWindow.PixelProbe.armed, true);
+  assert(canvas.listeners.has('pointerdown'));
+  record.listeners.get('click')(click);
+  assert.equal(probeWindow.PixelProbe.armed, false);
+  assert.equal(probeWindow.PixelProbe.recording, true);
+  assert(!canvas.listeners.has('pointerdown'), 'camera drag starts are not consumed in free recording');
+  assert.equal(starts, 2, 'mode switch restarts the bounded recording');
+  assert.equal(record.textContent, 'Finish recording');
+  cancel.listeners.get('click')(click);
+  assert.equal(probeWindow.PixelProbe.recording, false);
+  assert.equal(cancels, 1);
+  assert.equal(hint.style.display, 'none');
+  direct.listeners.get('click')();
+  assert.equal(probeWindow.PixelProbe.recording, true, 'Debug menu can start free recording without arming a pixel');
+  assert.equal(direct.textContent, '⏱ Finish recording');
+  assert(!canvas.listeners.has('pointerdown'));
+  direct.listeners.get('click')();
+  assert.equal(finishes, 1, 'explicit finish stops timing before pixel readback');
+  assert.equal(probeWindow.PixelProbe.recording, false);
+  assert.equal(record.style.display, 'none');
+  assert(!canvas.listeners.has('pointerdown'));
+}
+
+// The HUD must be outside the menu's hidden ancestor, not just position:fixed.
+{
+  const html=fs.readFileSync('docs/index.html','utf8');
+  assert(html.indexOf('id="pixelProbeHint"') > html.indexOf('<!-- /menuPanel -->'));
+  assert(html.includes('id="debugProbeRecordBtn"'));
+}

@@ -14,15 +14,15 @@
     "js/outline-node-materials.js?v=20261205outlineTsl1", // TSL shell/target/material-ID outline overrides under WebGPURenderer (world-render-pipeline.js, outline-render-performance.js).
     "js/character-visuals.js?v=20261204slushActorBlend1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
-    "js/aux-pass-root-prune.js?v=20261204h75b2805", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261205nodeParity2", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
-    "js/render-ab-benchmark.js?v=20261206h2eaaf5f", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
-    "js/base-cost-ab.js?v=20261207backendReport1", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
+    "js/aux-pass-root-prune.js?v=20261207h1a609c6", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
+    "js/world-render-pipeline.js?v=20261207freeControls1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/render-ab-benchmark.js?v=20261207h373f258", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
+    "js/base-cost-ab.js?v=20261207h13344e0", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261206h9a3f698",
     "js/crop-billboard-batches.js?v=20261206cropBatch1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
     "js/zone-prop-render-batches.js?v=20261205hd16c1ac",
-    "js/wilderness-distance-cull.js?v=20261119h89ca824", // Loaded before game.js; scope begins after static prop batching.
+    "js/wilderness-distance-cull.js?v=20261207h630f9b6", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261204slushLimit1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).
     "js/zone-tree-fade.js?v=20261120h87c4a16",
     "js/zone-vegetation-cull.js?v=20261120he8225fb", // Wilderness vegetation corridor cull; game.js calls init() and tick(dt).
@@ -32,7 +32,7 @@
     "js/shoulder-pet-attachment-runtime.js?v=20261202rigBodyDraw1", // Shared pin solver, before game.js starts.
     "js/stowed-torch-fire.js?v=20261128jugAudit2", // Shared layer-effects adapter owns stowed PNG, tint, wick and particles.
     "js/adventuring-torch-belt.js?v=20261129jarBeltParity2", // Stowed belt sprite and 30-second live torch timeout before game.js starts.
-    "js/render-quality-governor.js?v=20261129protectOutline1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
+    "js/render-quality-governor.js?v=20261207freeControls1", // Lowers/restores eligible X-ray replays from the measured frame interval; never changes outlines; after the pipeline and held-replay owners it drives.
     "js/render-optimization-settings.js?v=20261207hf520888" // Settings → Render optimizations: a persisted toggle per render switch; last, after every owner.
 ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

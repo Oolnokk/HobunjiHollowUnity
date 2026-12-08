@@ -11,7 +11,7 @@ const { expandClassicScriptGroups } = require('./classic-script-group-index.js')
 
 const source = fs.readFileSync(path.join(__dirname, '../docs/js/aux-pass-root-prune.js'), 'utf8');
 const win = {};
-vm.runInNewContext(source, { window: win }, { filename: 'aux-pass-root-prune.js' });
+vm.runInNewContext(source, { window: win, performance }, { filename: 'aux-pass-root-prune.js' });
 const P = win.AuxPassRootPrune;
 
 const PNG = 1 << 4, SHELL = 1 << 1, WORLD = 1;
@@ -32,11 +32,16 @@ let end = P.beginPass(scene, PNG);
 assert.equal(scene.children.every(c => c === hiddenChunk || c.visible), true, 'roots without a cached union are drawn');
 end();
 
+assert.equal(P.measurementCounters().rootsTested, 0);
+win.ProbePerformanceCapture = { active: true };
 P.beginFrame(scene); // Revalidates every root (well under the node budget).
 end = P.beginPass(scene, PNG);
 assert.equal(plainChunk.visible, false, 'a static root with no PNG avatar is skipped for the PNG-depth pass');
 assert.equal(treeChunk.visible, false, 'a shell-only tree does not keep its chunk in the PNG pass');
 assert.equal(batch.visible, false);
+assert.equal(P.measurementCounters().representedDescendants, 6);
+assert.equal(P.measurementCounters().rootsTested, 3);
+assert.equal(P.measurementCounters().rootsHidden, 3);
 assert.equal(actor.visible, true, 'actor roots are never pruned, whatever their layers');
 end();
 assert.equal([plainChunk, treeChunk, batch, actor].every(c => c.visible), true, 'restore puts every pruned root back');

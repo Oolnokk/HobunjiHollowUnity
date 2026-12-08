@@ -19,6 +19,8 @@
   function init(injectedDeps) { deps = injectedDeps; }
 
   let _pixelProbeArmed = false;
+  let _pixelProbeRecording = false; // Free-control mode: gameplay owns all canvas pointers.
+  let _pixelProbeReading = false; // Prevent overlapping asynchronous pixel reports.
   let _pixelProbePreviousRenderCapture = null; // Reject old captures on a tap before the next frame.
   const _pixelProbeRaycaster = new THREE.Raycaster();
 
@@ -787,46 +789,88 @@
     if (filterTabs) filterTabs.style.display = isLog ? '' : 'none';
   }
 
+  // Keep the existing hint controls alive across recordings and reports.
+  function setProbeHint(text, controls = true) {
+    const hint = document.getElementById('pixelProbeHint');
+    if (!hint) return;
+    const label = hint.querySelector('span');
+    if (label) label.textContent = text;
+    const action = document.getElementById('pixelProbeRecordBtn');
+    if (action) {
+      action.textContent = _pixelProbeRecording ? 'Finish recording' : 'Free controls';
+      action.style.display = controls ? '' : 'none';
+    }
+    const cancel = document.getElementById('pixelProbeCancelBtn');
+    if (cancel) cancel.style.display = controls ? '' : 'none';
+    hint.style.display = 'flex';
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = _pixelProbeRecording ? '⏱ Finish recording' : '⏱ Record performance';
+  }
+
+  function toggleFreeRecording() {
+    if (_pixelProbeRecording) {
+      _pixelProbeRecording = false;
+      deps.closeMenu(); // Also supports finishing through the Debug menu if reopened.
+      void _pixelProbeHandler(null).catch(() => {}); // Explicit finish samples the center of the canvas, not the HUD button.
+      return;
+    }
+    if (!deps || _pixelProbeReading) return;
+    deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
+    _pixelProbeArmed = false; // The normal gameplay pointer guard must no longer suppress camera drags or combat.
+    _pixelProbeRecording = true;
+    deps.closeMenu();
+    _pixelProbePreviousRenderCapture = window.WorldRenderPipeline?.lastCapture?.() || null;
+    window.WorldRenderPipeline?.captureFrame?.();
+    window.ProbePerformanceCapture?.start?.(deps.getCurrentArea()); // Fresh full capture window after the mode switch.
+    setProbeHint('Recording performance: play normally for 15 seconds, then Finish recording.');
+  }
+
   function disarmPixelProbe() {
     _pixelProbeArmed = false;
+    _pixelProbeRecording = false;
     _pixelProbePreviousRenderCapture = null;
     window.ProbePerformanceCapture?.cancel?.();
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = '⏱ Record performance';
     const hint = document.getElementById('pixelProbeHint');
     if (hint) hint.style.display = 'none';
     deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
   }
 
   function armPixelProbe() {
-    if (_pixelProbeArmed) { disarmPixelProbe(); return; }
+    if (_pixelProbeReading) return;
+    if (_pixelProbeArmed || _pixelProbeRecording) { disarmPixelProbe(); return; }
     _pixelProbeArmed = true;
     _pixelProbePreviousRenderCapture = window.WorldRenderPipeline?.lastCapture?.() || null;
     window.WorldRenderPipeline?.captureFrame?.(); // One draw-state census; separate from the timing window.
     deps.closeMenu();
     if (window.PerfProfiler) window.ProbePerformanceCapture?.start?.(deps.getCurrentArea());
-    const hint = document.getElementById('pixelProbeHint');
-    if (hint) {
-      hint.style.display = 'flex';
-      hint.textContent = 'Pixel Probe: play for 10–20 seconds to record performance, then tap a pixel (or tap now for a visual-only report).';
-    }
+    setProbeHint('Pixel Probe: tap a world pixel, or select Free controls to record normal gameplay.');
     deps.renderer.domElement.addEventListener('pointerdown', _pixelProbeHandler, { capture: true, once: true });
   }
 
   // A throwing optional diagnostic used to leave the hint on "Reading pixel..." forever with no clue why; surface the error instead.
   async function _pixelProbeHandler(ev) {
+    if (_pixelProbeReading) return;
+    _pixelProbeReading = true;
     try { return await _pixelProbeHandlerInner(ev); }
     catch (error) {
       console.error('[PixelProbe] report failed', error);
       const hint = document.getElementById('pixelProbeHint');
-      if (hint) { hint.style.display = 'flex'; hint.textContent = 'Pixel Probe failed: ' + String(error?.message || error).slice(0, 200) + ' (details in the console)'; }
+      if (hint) {
+        setProbeHint('Pixel Probe failed: ' + String(error?.message || error).slice(0, 200) + ' (details in the console)', false);
+        const cancel = document.getElementById('pixelProbeCancelBtn');
+        if (cancel) cancel.style.display = '';
+      }
       throw error;
-    }
+    } finally { _pixelProbeReading = false; }
   }
 
   async function _pixelProbeHandlerInner(ev) {
-    ev.preventDefault(); ev.stopImmediatePropagation?.(); ev.stopPropagation();
+    if (ev) { ev.preventDefault(); ev.stopImmediatePropagation?.(); ev.stopPropagation(); }
     setTimeout(() => { _pixelProbeArmed = false; }, 0); // Keep the armed input guard alive through this event so the parent gameplay pointer handler cannot attack.
     const hint = document.getElementById('pixelProbeHint');
-    if (hint) hint.innerHTML = '<span>🎯 Reading pixel...</span>';
+    setProbeHint('🎯 Reading pixel...', false);
 
     const renderer = deps.renderer, camera = deps.camera, playerMesh = deps.playerMesh;
     const currentArea = deps.getCurrentArea();
@@ -843,8 +887,8 @@
 
     const canvas = renderer.domElement;
     const rect = canvas.getBoundingClientRect();
-    const clientX = ev.clientX ?? ev.touches?.[0]?.clientX ?? rect.left;
-    const clientY = ev.clientY ?? ev.touches?.[0]?.clientY ?? rect.top;
+    const clientX = ev?.clientX ?? ev?.touches?.[0]?.clientX ?? (rect.left + rect.width / 2);
+    const clientY = ev?.clientY ?? ev?.touches?.[0]?.clientY ?? (rect.top + rect.height / 2);
     const cssX = clientX - rect.left, cssY = clientY - rect.top;
     const ndcX = (cssX / rect.width) * 2 - 1;
     const ndcY = -(cssY / rect.height) * 2 + 1;
@@ -1853,6 +1897,7 @@
   }
 
   document.getElementById('debugProbeArmBtn')?.addEventListener('click', () => armPixelProbe());
+  document.getElementById('debugProbeRecordBtn')?.addEventListener('click', () => toggleFreeRecording());
   document.getElementById('debugRigTransformDumpBtn')?.addEventListener('click', () => dumpRuntimeRigTransforms());
   // Full root-relative rig dump (js/rig-transform-dump.js): text for reading plus a JSON block the Attack Animation Editor's diff box accepts.
   document.getElementById('debugFullRigDumpBtn')?.addEventListener('click', async () => {
@@ -1868,7 +1913,24 @@
     _setDebugView('probe');
     deps.showToast?.(`Full rig dumped for ${dumps.length} character(s) — Copy exports it.`, true);
   });
-  document.getElementById('pixelProbeCancelBtn')?.addEventListener('click', () => disarmPixelProbe());
+  const probeCancel = document.getElementById('pixelProbeCancelBtn'); // Reuse the existing HUD button styling and placement.
+  if (probeCancel) {
+    const recordButton = probeCancel.cloneNode(false);
+    recordButton.id = 'pixelProbeRecordBtn';
+    recordButton.type = 'button';
+    recordButton.textContent = 'Free controls';
+    recordButton.style.color = '#a3e635';
+    recordButton.style.background = 'rgba(163,230,53,.15)';
+    recordButton.style.borderColor = 'rgba(163,230,53,.4)';
+    probeCancel.before(recordButton);
+    for (const button of [recordButton, probeCancel]) {
+      for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend']) {
+        button.addEventListener(type, event => event.stopPropagation());
+      }
+    }
+    recordButton.addEventListener('click', event => { event.stopPropagation(); toggleFreeRecording(); });
+    probeCancel.addEventListener('click', event => { event.stopPropagation(); disarmPixelProbe(); });
+  }
   document.getElementById('debugViewLogBtn')?.addEventListener('click', () => _setDebugView('log'));
   document.getElementById('debugViewProbeBtn')?.addEventListener('click', () => _setDebugView('probe'));
 
@@ -1877,5 +1939,6 @@
     copyPixelProbeResult,
     dumpRuntimeRigTransforms,
     get armed() { return _pixelProbeArmed; },
+    get recording() { return _pixelProbeRecording; }, // Quality governors stand down without blocking gameplay input.
   };
 })();

@@ -34,7 +34,7 @@
     const sorted = values.slice().sort((a,b) => a-b); // Only at finish, never during recording.
     return { count: sorted.length, meanMs: round(values.reduce((s,n) => s+n,0)/values.length),
       p50Ms: round(sorted[Math.ceil(sorted.length*.5)-1]), p90Ms: round(sorted[Math.ceil(sorted.length*.9)-1]),
-      p99Ms: round(sorted[Math.ceil(sorted.length*.99)-1]), maxMs: round(sorted[sorted.length-1]) };
+      p95Ms: round(sorted[Math.ceil(sorted.length*.95)-1]), p99Ms: round(sorted[Math.ceil(sorted.length*.99)-1]), maxMs: round(sorted[sorted.length-1]) };
   }
   function rows(map, frames, native = false) {
     return [...map].sort((a,b) => b[1].totalMs-a[1].totalMs).map(([name,x]) => ({
@@ -139,6 +139,8 @@
       ['npcPathing', () => window.NpcPathfinding?.debugSnapshot?.()], // Searches and expanded nodes inside the window attribute NPC-walker spikes.
       ['pixelJobs', () => window.PixelWorkYield?.getDebug?.()],
       ['fishProfiles', () => window.FishCatalog?.getPixelDebug?.()],
+      ['wildernessCull', () => window.WildernessDistanceCull?.measurementCounters?.()],
+      ['auxPrune', () => window.AuxPassRootPrune?.measurementCounters?.()],
       ['heldReplay', () => window.HeldObjectRenderOrder?.performanceCounters?.()],
       ['staticWall', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.()],
       ['staticTree', () => window.FoliageGenerator?.identityTreeMatrixStats?.()],
