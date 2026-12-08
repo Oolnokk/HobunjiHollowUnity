@@ -122,10 +122,12 @@
   let _autoTimer = null;
   let _changePollTimer = null;
   let _changeSyncTimer = null; // Delayed change-triggered sync; cleared when a regular autosave covers the changes.
+  let _backgroundWaitController = null; // Cancels queued idle waits on folder rearming/disconnection.
   let _backgroundSyncQueued = false; // Coalesces idle callbacks so multiple automatic triggers share one live capture.
   let _autoSyncEpoch = 0; // Invalidates queued callbacks when the folder is disconnected or autosync rearmed.
   let _lastObservedFingerprint = null; // Array of browser-cache strings compared without assembling an enormous joined string.
   let _syncPromise = null; // Used to serialize filesystem writes so two save operations cannot overlap.
+  let _urgentAutoPromise = null; // Coalesce visibility/pagehide/unload notifications into one fresh save behind an older writer.
   let _lastKnownFolderMeta = null; // Last meta.json content known to actually be on disk; the data-loss guard's baseline.
   let _lastKnownFolderProvenance = null; // Last committed manifest writer, used for cross-device Resume diagnostics.
   let _lastKnownFarmLayoutFingerprint = null; // Tracks last loaded/written layout files, guarding external restorations from autosync.
@@ -160,6 +162,7 @@
       changeSyncPending: _changeSyncTimer !== null,
       backgroundSyncQueued: _backgroundSyncQueued,
       backgroundSaveYields: _sliceYields, // Idle yields taken by sliced background autosaves.
+      autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null, // Frame budget and off-thread hashing diagnostics.
       dataLossRisk: _lastDataLossRisk,
       patternMirror: _lastPatternMirror,
       saveFileWork: { ..._lastSaveWork },
@@ -249,6 +252,8 @@
   function stopAutoSync() {
     _autoSyncArmed = false;
     _autoSyncEpoch++; // Any pending idle callback belongs to the old folder/arming session.
+    _backgroundWaitController?.abort();
+    _backgroundWaitController = null;
     _backgroundSyncQueued = false;
     if (_autoTimer) { clearInterval(_autoTimer); _autoTimer = null; }
     if (_changePollTimer) { clearInterval(_changePollTimer); _changePollTimer = null; }
@@ -259,17 +264,22 @@
     if (_backgroundSyncQueued || !_autoSyncArmed || _state !== 'ready') return;
     _backgroundSyncQueued = true;
     const epoch = _autoSyncEpoch; // A delayed callback may not save through a later folder connection.
-    const run = () => {
+    const run = (budget = SLICE_BUDGET_MS) => {
       if (epoch !== _autoSyncEpoch) return;
+      _backgroundWaitController = null;
       _backgroundSyncQueued = false;
       if (_state !== 'ready' || !_autoSyncArmed) return;
-      syncNow({ automatic: true, reason }).catch(error => {
+      syncNow({ automatic: true, reason, idleBudget: budget }).catch(error => {
         _lastError = String(error?.message || error);
         _lastAction = 'autosync-error';
         notify();
       });
     };
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 2000 });
+    if (window.HobunjiAutosaveScheduler) {
+      _backgroundWaitController = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+      window.HobunjiAutosaveScheduler.wait(2000, _backgroundWaitController?.signal).then(run);
+    }
+    else if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => run(), { timeout: 2000 });
     else setTimeout(run, 50);
   }
 
@@ -289,7 +299,7 @@
     _lastObservedFingerprint = observeBrowserFingerprint(_folderSupportsFarmLayouts);
     _autoTimer = setInterval(() => {
       if (_changeSyncTimer !== null) { clearTimeout(_changeSyncTimer); _changeSyncTimer = null; }
-      requestBackgroundSync('folder-timer'); // The regular 30-second save remains the fallback for changes not reflected in browser storage.
+      requestBackgroundSync('folder-timer'); // The regular 90-second save remains the fallback for changes not reflected in browser storage.
     }, AUTO_SYNC_MS);
     _changePollTimer = setInterval(() => {
       if (_state !== 'ready' || !_autoSyncArmed) return;
@@ -413,20 +423,27 @@
   }
 
   // Background autosaves hash and serialize multi-MB entities (embedded clothing art). In one task that held the main
-  // thread for 16-84 ms on a desktop and showed up as a hitch. While an automatic sync runs, the same work is split
-  // into slices of about SLICE_BUDGET_MS that yield to an idle callback in between; the fingerprint is computed by the
-  // identical algorithm, so digests and every integrity guard are unchanged. Manual, quit, restore and unload saves
+  // thread for 16-84 ms on a desktop and showed up as a hitch. Automatic timer/change syncs yield between
+  // indivisible JSON operations and hash chunks, using measured idle headroom. Large immutable strings may
+  // be hashed by a worker with the identical algorithm; digests and every integrity guard are unchanged. Manual, quit, restore and unload saves
   // keep running straight through. The snapshot is detached (folder-save-runtime-flush.js captureSnapshot), and
   // writeTrackedFile still re-verifies each file's bytes against its delta digest before writing.
   const SLICE_BUDGET_MS = 6;
   const HASH_SLICE_CHARS = 1 << 18; // ~0.5-1 ms of hashing on a desktop.
   let _sliceYielding = false;
+  let _sliceController = null; // Urgent lifecycle and explicit saves can drain an older autosave without extra idle/worker waits.
   let _sliceStartedAt = 0;
+  let _sliceDeadline = 0; // Bound the total extra headroom wait for each save.
+  let _sliceBudgetMs = SLICE_BUDGET_MS; // Current idle deadline budget, refreshed at each yield.
   let _sliceYields = 0; // Diagnostics: idle yields taken by background saves.
   function sliceNow() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   async function yieldSlice() {
-    if (!_sliceYielding || sliceNow() - _sliceStartedAt <= SLICE_BUDGET_MS) return;
-    await new Promise(resolve => {
+    if (!_sliceYielding || sliceNow() - _sliceStartedAt <= _sliceBudgetMs) return;
+    if (window.HobunjiAutosaveScheduler) {
+      const remaining = _sliceDeadline - sliceNow();
+      if (remaining > 0) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(Math.min(250, remaining), _sliceController?.signal);
+      else { await new Promise(resolve => setTimeout(resolve, 0)); _sliceBudgetMs = 1; } // Keep yielding without repeatedly deferring completion.
+    } else await new Promise(resolve => {
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 250 });
       else setTimeout(resolve, 0);
     });
@@ -434,16 +451,25 @@
     _sliceYields++;
   }
   async function contentFingerprintSliced(raw) {
-    if (!_sliceYielding || raw.length <= HASH_SLICE_CHARS) return contentFingerprint(raw);
+    if (!_sliceYielding) return contentFingerprint(raw);
+    const remaining = _sliceDeadline - sliceNow(); // Worker waits share the cumulative headroom deadline.
+    if (raw.length >= 1_000_000 && remaining > 0 && window.HobunjiAutosaveScheduler) {
+      const digest = await window.HobunjiAutosaveScheduler.hash(raw, { signal: _sliceController?.signal, timeout: remaining }); // Immutable JSON text; no live objects cross the worker boundary.
+      if (digest !== null) return digest;
+      if (!_sliceYielding) return contentFingerprint(raw); // An urgent writer is draining this save.
+      await yieldSlice(); // Worker round trip may have exhausted the previous frame budget.
+    }
     let a = 2166136261, b = 0x9e3779b9; // Same state and steps as contentFingerprint().
-    for (let start = 0; start < raw.length; start += HASH_SLICE_CHARS) {
-      const end = Math.min(raw.length, start + HASH_SLICE_CHARS);
+    for (let start = 0; start < raw.length;) {
+      const chunk = Math.max(16384, Math.floor(HASH_SLICE_CHARS * _sliceBudgetMs / SLICE_BUDGET_MS)); // Smaller chunks when the browser has little headroom.
+      const end = Math.min(raw.length, start + chunk);
       for (let i = start; i < end; i++) {
         const ch = raw.charCodeAt(i);
         a = Math.imul(a ^ ch, 16777619);
         b = Math.imul(b ^ ch, 2246822519);
       }
-      await yieldSlice();
+      start = end;
+      if (start < raw.length) await yieldSlice();
     }
     return raw.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
   }
@@ -1175,6 +1201,7 @@
       _lastBrowserMirrorWarning = '';
       if (!automatic) startAutoSync();
       try {
+        await yieldSlice(); // Wait BEFORE reading the live browser baseline; no async gap between comparison and mirror write.
         const browserChangedWhileWriting = Array.isArray(saveSnapshot.browserBaselineParts)
           ? !browserFingerprintMatches(window.HobunjiSaveSnapshot.browserCacheParts?.(), saveSnapshot.browserBaselineParts)
           : saveSnapshot.browserBaselineFingerprint !== undefined
@@ -1183,7 +1210,6 @@
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
         } else {
-          await yieldSlice();
           window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); // Refresh only the canonical browser cache after the durable disk commit.
         }
       } catch (mirrorError) {
@@ -1224,18 +1250,42 @@
     return getStatus();
   }
 
+  function isBackgroundSave(options) {
+    return options.automatic === true && options.recoveryKind !== 'mapChange'
+      && (!options.reason || options.reason === 'folder-timer' || options.reason === 'folder-change')
+      && !(typeof document !== 'undefined' && document.hidden);
+  }
+
   async function syncNow(options = {}) {
-    if (_syncPromise && options.automatic === true && !options.snapshot) return _syncPromise;
-    while (_syncPromise) await _syncPromise; // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
+    const background = isBackgroundSave(options); // Lifecycle saves supersede the extra scheduling delays, not the disk transaction.
+    if (!background) {
+      _sliceYielding = false;
+      _sliceController?.abort();
+    }
+    if (options.automatic === true && !options.snapshot) {
+      if (background) return _urgentAutoPromise || _syncPromise || startSync(options);
+      if (_urgentAutoPromise) return _urgentAutoPromise;
+      _urgentAutoPromise = startSync(options, _autoSyncEpoch).finally(() => { _urgentAutoPromise = null; });
+      return _urgentAutoPromise;
+    }
+    return startSync(options);
+  }
+
+  async function startSync(options, expectedEpoch = null) {
+    while (_syncPromise) await _syncPromise;
+    if (expectedEpoch !== null && expectedEpoch !== _autoSyncEpoch) return getStatus(); // A lifecycle request must not migrate to a new folder/arming session. // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
     _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
   }
 
   async function _syncNowImplSliced(options) {
-    _sliceYielding = options.automatic === true && options.reason !== 'folder-unload'; // Only timer/change autosaves yield.
+    _sliceYielding = isBackgroundSave(options); // Travel, hidden-page, quit and explicit saves never wait for frame headroom.
+    _sliceController = _sliceYielding && typeof window.AbortController === 'function' ? new window.AbortController() : null;
+    _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
+    _sliceDeadline = _sliceStartedAt + 2000;
     try { return await _syncNowImpl(options); }
-    finally { _sliceYielding = false; }
+    finally { _sliceYielding = false; _sliceController = null; }
   }
 
   async function syncSnapshot(snapshot, options = {}) {

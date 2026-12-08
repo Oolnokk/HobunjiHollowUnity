@@ -718,12 +718,12 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
     const status = localSave.getStatus(); // Current state checked before a best-effort background flush.
-    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true }).catch(() => {});
+    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true, reason: 'visibility-hidden' }).catch(() => {});
   });
 
   window.addEventListener('pagehide', () => {
     const status = localSave.getStatus(); // Final best-effort flush complements the core's beforeunload handler on mobile tab switches.
-    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true }).catch(() => {});
+    if (status.state === 'ready' && status.autoSyncArmed) localSave.syncNow({ automatic: true, reason: 'pagehide' }).catch(() => {});
   });
 
   window.FolderSavePrimary = {
