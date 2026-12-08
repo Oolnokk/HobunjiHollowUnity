@@ -466,6 +466,7 @@
     // A low obstacle hop may be over an otherwise solid rock. Release its
     // travel owner before corpse support/loot coordinates are captured.
     window.CreatureCliffClimb?.settleObstacleHop?.(c);
+    window.Mounts?.settleRockHopOnDeath?.(c);
     if(c?._ruinWallCoffinKey!=null)window.RuinWallCoffins?.recordDefeat?.(c); // Persist before a player can exit or loot.
     deathDebug.lastBegin = { at: Date.now(), creature: c?.id || c?.def?.label || 'creature', areaId: c?.areaId || '', cause: _deathCause(c), recording: false };
     c.deathSurfaceY=undefined; // A resurrected actor captures a fresh floor on its next death.
