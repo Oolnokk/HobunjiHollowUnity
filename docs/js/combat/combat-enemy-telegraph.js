@@ -16,6 +16,7 @@
   function start(c, { windupS, strikeS, onStrike }) {
     c._telegraph = { t: 0, windupS, strikeS, onStrike, struck: false };
     c.telegraphState = 'windup';
+    if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-start', 'basic telegraph');
     window.Combat.deps?.requestThreatGrowl?.(c, 'attack-telegraph');
   }
 
@@ -26,6 +27,7 @@
     if (!tg.struck && tg.t >= tg.windupS) {
       tg.struck = true;
       c.telegraphState = 'strike';
+      if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'telegraph-strike', 'basic telegraph');
       if (window.ResourceSystem?.resolveTrackedStrike) window.ResourceSystem.resolveTrackedStrike(c, () => tg.onStrike());
       else tg.onStrike();
     }

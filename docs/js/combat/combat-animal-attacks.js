@@ -174,6 +174,7 @@
       c._lastHypedCreatureAttack = { id, used: hype.used, ratio: hype.ratio, stage: 'first' };
       window.__farmLog?.('[fey-hyped-creature] ' + (c.id || c.creatureKey || 'creature') + ' ' + id + ' two attacks at x2, second effect x' + hype.ratio.toFixed(2), 'combat');
     }
+    if (window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, 'animal-start', id); // Preserve named specials that finish between frame samples.
     deps?.requestThreatGrowl?.(c, 'attack:' + id);
     return true;
   }
@@ -211,6 +212,7 @@
 
   function endAttackPresentation(c, status = 'finished') {
     const aa = c?._animalAttack;
+    if (aa && window.GameplayHitchRecorder?.isEnabled?.()) window.GameplayHitchRecorder.noteAttack(null, c, status === 'finished' ? 'animal-finish' : 'animal-cancel', aa.id);
     if (aa?.outcome) window.ResourceSystem?.finishAttackOutcome?.(aa.outcome, status !== 'finished' || aa.state?.cancelled === true || aa.state?.phase === 'failed'); // A cancelled windup must never become a miss.
     if (aa?.hyped) {
       const hype = aa.hyped;

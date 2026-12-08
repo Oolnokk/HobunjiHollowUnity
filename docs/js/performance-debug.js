@@ -1256,7 +1256,7 @@
     const cacheBtnLabel = document.createElement('span');
     cacheBtnLabel.textContent = 'Performance snapshot';
     cacheBtnLabel.style.fontSize = '12px';
-    cacheBtnLabel.title = 'Copies one JSON snapshot containing area/time/day-night phase, Harlyao state and render complexity, live GPU counts, profiler timings (when enabled), render adapters, wilderness LOD, caches, and storage. Auto-captures also trigger at sustained FPS at or below 15.';
+    cacheBtnLabel.title = 'Copies one JSON snapshot containing area/time/day-night phase, Harlyao state and render complexity, live GPU counts, profiler timings (when enabled), render adapters, wilderness LOD, caches, and storage. Manual only; automatic cache scans are disabled.';
     const cacheBtn = document.createElement('button');
     cacheBtn.type = 'button';
     cacheBtn.textContent = 'Copy current';
@@ -1315,21 +1315,24 @@
     clearTimedBtnRow.append(clearTimedBtnLabel, clearTimedBtn);
     box.appendChild(clearTimedBtnRow);
 
+    const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled,
+      'Opt-in, session-only. Learns normal frame time and captures gameplay context on unusual hitches, never cache or storage scans.');
+    hitchToggle.input.addEventListener('change', () => setHitchEnabled(hitchToggle.input.checked));
+    box.appendChild(hitchToggle.row);
     const lagBtnRow = document.createElement('div');
     lagBtnRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0';
     const lagBtnLabel = document.createElement('span');
-    lagBtnLabel.textContent = 'Copy last auto-snapshot';
+    lagBtnLabel.textContent = 'Copy gameplay hitch history';
     lagBtnLabel.style.fontSize = '12px';
-    lagBtnLabel.title = 'Copies the most recent automatic low-FPS cache snapshot to the clipboard as JSON, ready to paste elsewhere.';
+    lagBtnLabel.title = 'Copies bounded gameplay hitch history with baseline, enemy and attack context.';
     const lagBtn = document.createElement('button');
     lagBtn.type = 'button';
     lagBtn.textContent = 'Copy';
     lagBtn.style.cssText = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
     lagBtn.addEventListener('click', async () => {
-      const last = root.__hobunjiLagSnapshots[root.__hobunjiLagSnapshots.length - 1];
-      if (!last) { flashButtonLabel(lagBtn, 'None yet'); return; }
+      if (!hitchHistory.length) { flashButtonLabel(lagBtn, 'None yet'); return; }
       try {
-        await navigator.clipboard.writeText(JSON.stringify(last, null, 2));
+        await navigator.clipboard.writeText(JSON.stringify(hitchHistory, null, 2));
         flashButtonLabel(lagBtn, 'Copied!');
       } catch (_) {
         flashButtonLabel(lagBtn, 'Copy failed');
@@ -1489,69 +1492,179 @@
     }
   });
 
-  // ── Low-FPS auto cache-snapshot ──────────────────────────────────────
-  // Runs unconditionally from boot (not gated behind the FPS counter or
-  // Performance Profiler opt-ins above) so a near-freeze gets captured
-  // automatically instead of only when a developer happened to have
-  // diagnostics already turned on. Deliberately its own tiny scheduler
-  // registration rather than reusing frameLoop, which only runs while
-  // fpsEnabled or profilerEnabled is true.
-  const LAG_SNAPSHOT_FPS_THRESHOLD = 15; // 8-15 FPS is already severe gameplay lag; capture it before a near-freeze reaches the old 3 FPS threshold.
-  const LAG_SNAPSHOT_COOLDOWN_MS = 20000; // Keeps a sustained lag spell from spamming a snapshot every sample window.
-  const LAG_SNAPSHOT_SAMPLE_MS = 500;
-  const lagWatch = { registered: false, sampleStart: 0, sampleFrames: 0, lastSnapshotAt: -Infinity };
-  root.__hobunjiLagSnapshots = root.__hobunjiLagSnapshots || []; // Ring buffer of recent auto-captures, newest last.
-  const LAG_SNAPSHOT_HISTORY_LIMIT = 10;
+  // ── Opt-in relative gameplay hitch recorder ───────────────────────
+  const HITCH_ID = 'performance-debug-lag-watch'; // Existing scheduler ownership, disabled until requested.
+  const HITCH_LIMIT = 10; // Bounded copied reports.
+  const HITCH_EVENT_LIMIT = 64; // Bounded attack journal, even during crowded combat.
+  const HITCH_ACTOR_LIMIT = 48; // Maximum detailed rows per actor category.
+  const HITCH_WARMUP_MS = 10000; // Establish a local frame-time baseline before detecting outliers.
+  const HITCH_COOLDOWN_MS = 5000; // Never capture a burst of consecutive slow frames.
+  let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
+  let hitchRegistered = false;
+  let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
+  const hitchHistory = [], hitchEvents = []; // Primitive-only records; no actor or scene references retained.
+  const hitch = { area: null, last: null, mean: 0, warm: 0, samples: 0, lastCapture: -Infinity, skip: 0, armed: true, x: null, y: null }; // Baseline and prior observed position, no actor reference.
+
+  function resetHitchBaseline() {
+    hitch.area = null; hitch.last = null; hitch.mean = 0; hitch.warm = 0;
+    hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
+    hitch.x = null; hitch.y = null; hitchEvents.length = 0;
+  }
 
   function updateLagSnapshotStatusUI() {
     const el = document.getElementById('lagSnapshotStatus');
     if (!el) return;
-    const last = root.__hobunjiLagSnapshots[root.__hobunjiLagSnapshots.length - 1];
-    const context = last?.context; // Compact phase/march label lets the player identify the captured condition without opening DevTools.
-    const condition = context
-      ? `${context.phase || 'unknown'} · ${context.area || 'unknown area'} · Harlyao ${context.harlyaoVisible ? 'visible' : (context.harlyaoScheduled ? 'scheduled' : 'inactive')}`
-      : null;
-    el.textContent = last
-      ? `Last auto-snapshot: ${new Date(last.takenAt).toLocaleTimeString()} at ${last.triggerFps.toFixed(1)} FPS${condition ? ` · ${condition}` : ''}.`
-      : `No automatic snapshot yet — captured whenever FPS stays at or below ${LAG_SNAPSHOT_FPS_THRESHOLD}.`;
+    const last = hitchHistory[hitchHistory.length - 1];
+    el.textContent = !hitchEnabled ? 'Recorder off · manual cache snapshots still available.'
+      : last ? 'Last hitch: ' + last.triggerFps.toFixed(1) + ' FPS (baseline ' + last.baselineFps.toFixed(1) + ') · ' + last.area + ' · ' + hitchHistory.length + ' retained.'
+      : hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20 ? 'Armed · waiting for an exceptional drop.' : 'Learning local frame-time baseline; waiting for an exceptional drop.';
   }
 
-  function captureLagSnapshot(fps) {
-    // print() logs a console.table (devtools only) — deliberately NOT routed
-    // through __farmLog/log() here, so a lag spell doesn't spam the regular
-    // in-game diagnostic log; the "Copy last auto-snapshot" button below
-    // reads root.__hobunjiLagSnapshots directly instead.
-    const snap = root.HobunjiCacheAudit?.snapshot?.(); // Never add console.table/formatting work to a frame that is already below the lag threshold.
-    if (!snap) return;
-    snap.triggerFps = fps;
-    root.__hobunjiLagSnapshots.push(snap);
-    if (root.__hobunjiLagSnapshots.length > LAG_SNAPSHOT_HISTORY_LIMIT) root.__hobunjiLagSnapshots.shift();
+  function numeric(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
+  function scalar(value) { return typeof value === 'string' ? value.slice(0, 120) : numeric(value); }
+  function attackName(data) { // Prefer authored name; fall back only to verified primitive identifiers.
+    return scalar(data?.meleeThreat?.source || data?.abilityId || data?.comboId || data?.wyrmWitch || data?.lichCast);
+  }
+  function actorContext(c, player) {
+    const action = c._banditAction, animal = c._animalAttack; // Read live action owners, not ability loadouts.
+    return {
+      id: scalar(c.id), name: scalar(c.name), species: scalar(c.creatureKey || c.rosterRecord?.appearance?.speciesId),
+      state: scalar(c.state), telegraph: scalar(c.telegraphState), health: numeric(c.health),
+      x: numeric(c.x), y: numeric(c.y), vx: numeric(c.vx), vy: numeric(c.vy),
+      speed: Number.isFinite(c.vx) && Number.isFinite(c.vy) ? Math.hypot(c.vx, c.vy) : null,
+      distancePx: Number.isFinite(c.x) && Number.isFinite(c.y) ? Math.hypot(c.x - player.x, c.y - player.y) : null,
+      attack: scalar(animal?.id) || attackName(action?.data) || (c._telegraph ? 'basic telegraph' : null),
+      actionPhase: scalar(animal?.approach ? 'approach' : animal?.state?.phase || c.telegraphState || action?.phase),
+      heightAboveGround: numeric(c.heightAboveGround), airbornePhase: scalar(c._freeJump?.phase),
+      airborneVelocity: c._freeJump ? { x: numeric(c._freeJump.vx), y: numeric(c._freeJump.vy), z: numeric(c._freeJump.vz) } : null,
+      dodging: !!c.dodging, visible: typeof c.avatarRef?.group?.visible === 'boolean' ? c.avatarRef.group.visible : null,
+    };
+  }
+
+  function hitchSuspended() { // Keep opt-in diagnostic work out of other benchmark captures and paused menus.
+    return document.hidden || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
+      root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.();
+  }
+
+  function noteHitchAttack(action, actor, phase, explicitName) {
+    if (!hitchEnabled || !actor) return;
+    try { // Diagnostics must never interrupt an attack.
+      if (hitchSuspended()) return;
+      const data = action?.data, deps = root.Combat?.deps;
+      const area = actor.areaId || deps?.getCurrentArea?.();
+      hitchEvents.push({ at: performance.now(), area: scalar(area), phase: scalar(phase),
+        actor: scalar(actor.id || actor.name) || (actor === deps?.player ? 'player' : null),
+        species: scalar(actor.creatureKey || actor.rosterRecord?.appearance?.speciesId),
+        attack: scalar(explicitName) || attackName(data), comboStep: numeric(data?.comboStep), actionId: numeric(action?.id) });
+      if (hitchEvents.length > HITCH_EVENT_LIMIT) hitchEvents.shift();
+    } catch (_) { /* Never let a debug event affect combat. */ }
+  }
+
+  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval) {
+    const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
+    const player = deps.player;
+    function collect(collection) {
+      let count = 0, activeCount = 0, nearbyCount = 0;
+      const activeRows = [], nearbyRows = []; // Prioritize attacks over idle actors, independently of Set insertion order.
+      const radius = 40 * (deps.TILE || 1), radiusSq = radius * radius;
+      for (const c of collection || []) {
+        if (!c || !(c.health > 0) || (c.areaId && c.areaId !== area)) continue;
+        count++;
+        const active = !!(c._animalAttack || c._banditAction || c._telegraph || c.telegraphState === 'windup' || c.telegraphState === 'strike');
+        const dx = c.x - player.x, dy = c.y - player.y;
+        const close = Number.isFinite(dx) && Number.isFinite(dy) && dx*dx + dy*dy <= radiusSq;
+        if (active) { activeCount++; if (activeRows.length < HITCH_ACTOR_LIMIT) activeRows.push(actorContext(c, player)); }
+        else if (close && nearbyRows.length < HITCH_ACTOR_LIMIT) nearbyRows.push(actorContext(c, player));
+        if (close) nearbyCount++;
+      }
+      const rows = activeRows.concat(nearbyRows.slice(0, HITCH_ACTOR_LIMIT - activeRows.length));
+      return { count, activeCount, nearbyCount, rows, omittedActive: Math.max(0, activeCount - activeRows.length) };
+    }
+    const enemies = collect(deps.hostileObjects), companions = collect(deps.companionObjects);
+    const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
+    const report = {
+      takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
+      triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
+      hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
+      playerMeleeThreat: scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source),
+      observedPlayerDisplacementPxPerSecond: observedSpeed, // Wall-clock displacement between sampled positions; may include teleports.
+      enemiesInArea: enemies.count, companionsInArea: companions.count,
+      enemyCounts: { active: enemies.activeCount, nearby: enemies.nearbyCount, omittedActive: enemies.omittedActive },
+      companionCounts: { active: companions.activeCount, nearby: companions.nearbyCount, omittedActive: companions.omittedActive },
+      enemies: enemies.rows, companions: companions.rows,
+      recentAttacks: hitchEvents.filter(e => e.area === area && e.at <= ts && ts - e.at <= 2500),
+      render: draws ? { calls: numeric(draws.draws), triangles: numeric(draws.triangles), renderCalls: numeric(draws.renderCalls), profilerEnabled } : null,
+      note: 'Measured between pre-game callback entries; actor state is sampled after input but before the next game driver update. Recent attacks may include current-frame input and are correlations, not proof of cause. Displacement may include teleports; a very long interval may include browser or OS suspension.',
+      captureCpuMs: 0,
+    };
+    hitchHistory.push(report);
+    if (hitchHistory.length > HITCH_LIMIT) hitchHistory.shift();
     updateLagSnapshotStatusUI();
+    report.captureCpuMs = performance.now() - start;
   }
 
   function lagWatchLoop(frameContext) {
-    const ts = Number(frameContext?.timestamp) || performance.now();
-    if (!lagWatch.sampleStart) lagWatch.sampleStart = ts;
-    lagWatch.sampleFrames += 1;
-    const elapsed = ts - lagWatch.sampleStart;
-    if (elapsed < LAG_SNAPSHOT_SAMPLE_MS) return;
-    const fps = lagWatch.sampleFrames * 1000 / Math.max(1, elapsed);
-    lagWatch.sampleFrames = 0;
-    lagWatch.sampleStart = ts;
-    if (fps <= LAG_SNAPSHOT_FPS_THRESHOLD && (ts - lagWatch.lastSnapshotAt) >= LAG_SNAPSHOT_COOLDOWN_MS) {
-      lagWatch.lastSnapshotAt = ts;
-      captureLagSnapshot(fps);
+    if (!hitchEnabled) return;
+    if (hitchSuspended()) { if (hitch.last !== null) resetHitchBaseline(); return; }
+    const ts = performance.now(); // Actual callback entry, not a possibly delayed RAF timestamp; matches the Pixel Probe timing convention.
+    const deps = root.Combat?.deps, area = deps?.getCurrentArea?.();
+    if (!deps?.player || !area || !Number.isFinite(ts)) { if (hitch.last !== null) resetHitchBaseline(); return; }
+    if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
+      resetHitchBaseline(); hitch.area = area; hitch.last = ts;
+      hitch.x = numeric(deps.player.x); hitch.y = numeric(deps.player.y); return;
     }
+    const dt = ts - hitch.last;
+    if (dt <= 0) return;
+    hitch.last = ts;
+    const x = numeric(deps.player.x), y = numeric(deps.player.y);
+    const previousX = hitch.x, previousY = hitch.y;
+    hitch.x = x; hitch.y = y;
+    if (hitch.skip) { hitch.skip--; return; } // Ignore the interval containing capture/UI overhead itself.
+    if (!hitch.mean) hitch.mean = dt;
+    const baseline = hitch.mean;
+    const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
+    if (!ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitch.x = x; hitch.y = y; return; }
+    if (dt <= baseline * 1.4) hitch.armed = true; // Require recovery before reporting another sustained slowdown.
+    if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
+      hitch.lastCapture = ts; hitch.armed = false;
+      hitch.skip = 1;
+      const observedSpeed = x !== null && y !== null && previousX !== null && previousY !== null
+        ? Math.hypot(x - previousX, y - previousY) * 1000 / dt : null;
+      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, numeric(frameContext?.deltaMs)); }
+      catch (_) { /* Optional diagnostics must not abort a game frame. */ }
+    }
+    // Warmup uses a bounded running mean; a slow first frame cannot anchor it for ten seconds.
+    // After warmup, a clipped time-weighted EMA adapts to a changed normal without swallowing isolated spikes.
+    if (!ready) hitch.mean += (dt - baseline) / (hitch.samples + 1);
+    else hitch.mean += (Math.min(dt, baseline * 1.5) - baseline) * Math.min(1, dt / HITCH_WARMUP_MS);
+    hitch.samples++; hitch.warm += dt;
+    if (!ready && hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20) updateLagSnapshotStatusUI();
   }
 
-  function startLagWatch() {
-    if (lagWatch.registered) return;
-    lagWatch.registered = true;
-    root.RuntimeFrameScheduler.register('performance-debug-lag-watch', lagWatchLoop, {
-      owner: 'PerformanceDebug',
-      description: 'Samples a rolling FPS figure and auto-captures a cache-audit snapshot on sustained lag.',
-    });
+  function setHitchEnabled(enabled) {
+    enabled = !!enabled;
+    if (enabled === hitchEnabled) return;
+    hitchEnabled = enabled;
+    hitchMenu = enabled ? document.getElementById('menuPanel') : null;
+    resetHitchBaseline();
+    if (hitchEnabled && !hitchRegistered) {
+      root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop, {
+        phase: 'pre-game', owner: 'PerformanceDebug',
+        description: 'Opt-in relative frame hitch recorder, captures before the next gameplay update.',
+      });
+      hitchRegistered = true;
+    }
+    if (hitchRegistered) root.RuntimeFrameScheduler.setEnabled(HITCH_ID, hitchEnabled);
+    const input = document.getElementById('settingGameplayHitchRecorder');
+    if (input) input.checked = hitchEnabled;
+    updateLagSnapshotStatusUI();
   }
+
+  root.GameplayHitchRecorder = Object.freeze({
+    isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
+    history: () => JSON.parse(JSON.stringify(hitchHistory)),
+  });
+  document.addEventListener('visibilitychange', () => { if (hitchEnabled) resetHitchBaseline(); });
 
   function install() {
     installRafProfiler(); // Before anything else below schedules its own requestAnimationFrame loop, so those get timed consistently too.
@@ -1565,7 +1678,6 @@
     setBackdropBlurDisabled(backdropBlurDisabled);
     setForceHiddenPanelsEnabled(forceHiddenPanelsEnabled);
     setGpuSyncDiagnosticEnabled(gpuSyncDiagnosticEnabled);
-    startLagWatch();
     setTimeout(checkBakedTreeHealth, 4000);
   }
 
