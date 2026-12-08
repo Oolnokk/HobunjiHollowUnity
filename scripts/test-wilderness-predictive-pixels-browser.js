@@ -13,13 +13,16 @@ const { chromium } = require('playwright');
     page.on('pageerror', e => errors.push(String(e)));
     await page.setContent('<html><body></body></html>');
     await page.addScriptTag({ path: require.resolve('three/build/three.min.js') });
+    await page.addScriptTag({ path: path.resolve('docs/js/render-hooks.js') });
+    await page.addScriptTag({ path: path.resolve('docs/js/outline-render-performance.js') });
     await page.addScriptTag({ path: path.resolve('docs/js/zone-prop-render-batches.js') });
     await page.addScriptTag({ path: path.resolve('docs/js/wilderness-distance-cull.js') });
     const result = await page.evaluate(() => {
       const T = window.THREE, cull = window.WildernessDistanceCull, batches = window.ZonePropRenderBatches;
-      let clock = 0, epoch = 1, residency = 1; // Identical deterministic time and owner revisions per variant.
+      let clock = 0, residency = 1; // Identical deterministic time and owner revisions per variant.
       Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
-      window.OutlineRenderPerformance = { staticWallTopologyNotifications: true, sceneStructureEpoch: () => epoch };
+      const observer = window.OutlineRenderPerformance;
+      if (!observer?.staticWallTopologyNotifications || typeof observer.sceneStructureEpoch !== 'function') throw Error('real topology observer missing');
       window.WildernessChunks = { residencyVersion: () => residency };
       window.ProbePerformanceCapture = { active: true };
       const renderer = new T.WebGLRenderer({ antialias: false });
@@ -56,7 +59,7 @@ const { chromium } = require('playwright');
         } finally { scene.overrideMaterial = original; renderer.setRenderTarget(null); }
       }
       function variant(predictive) {
-        clock = 0; epoch = 1; residency = 1;
+        clock = 0; residency = 1;
         cull.setEnabled(false); cull.setEnabled(true); cull.setPredictiveEnabled(predictive);
         const before = cull.measurementCounters();
         const {scene,props} = sceneForVariant();
@@ -73,7 +76,12 @@ const { chromium } = require('playwright');
           clock += 16;
           const cx = i<50 ? i*2 : 100-(i-50)*3;
           const px = i<50 ? 0 : (i-50)*2;
-          if (i===65) { props[10].position.x += 1; residency++; epoch++; }
+          if (i===65) { props[10].position.x += 1; residency++; }
+          if (i===70) {
+            const epoch = observer.sceneStructureEpoch(scene);
+            const temporary = new T.Group(); scene.add(temporary); temporary.add(new T.Group()); scene.remove(temporary);
+            if (observer.sceneStructureEpoch(scene) <= epoch) throw Error('real nested topology revision did not advance');
+          }
           camera.position.set(cx,80,0); camera.lookAt(cx,0,0); camera.updateMatrixWorld(true);
           scene.updateMatrixWorld(true);
           const restoreBatch = batches.suspendForRender(scene,{isZone:true});

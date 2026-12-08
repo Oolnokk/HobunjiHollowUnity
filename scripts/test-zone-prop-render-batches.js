@@ -117,7 +117,7 @@ assert.strictEqual(holder().visible, false);
 
 // A prop that moves leaves its batch until it has been still for the still period, then rejoins.
 // The real producer publishes proof only during a valid settled render scope.
-win.WildernessDistanceCull = { predictiveEnabled: () => true };
+win.WildernessDistanceCull = { predictiveActive: () => true };
 let topologyEpoch = 1;
 win.OutlineRenderPerformance = { staticWallTopologyNotifications: true, sceneStructureEpoch: () => topologyEpoch };
 let proofRestore = frame();
@@ -128,10 +128,29 @@ assert.strictEqual(Batches.predictiveCohort(scene), null, 'intervening topology 
 proofRestore();
 assert.strictEqual(Batches.predictiveCohort(scene), null, 'restored scope cannot publish proof');
 const mutatedProxy = batchMeshes[0];
+// Keep the collection clock fixed so these failures are actually due to
+// the tested mutation, rather than a timed full collect.
+function proofFrame() { scene.updateMatrixWorld(true); return Batches.suspendForRender(scene,{isZone:true}); }
+const savedClock = clock; clock -= 100;
+proofRestore = proofFrame();
+assert(Batches.predictiveCohort(scene),'positive control before mutations');
+proofRestore();
+mutatedProxy.visible = false;
+proofRestore = proofFrame();
+assert.strictEqual(Batches.predictiveCohort(scene),null,'pre-hidden proxy cannot be certified');
+proofRestore(); mutatedProxy.visible = true;
+mutatedProxy.matrix.elements[12] = 5; mutatedProxy.matrixWorldNeedsUpdate = true;
+proofRestore = proofFrame();
+assert.strictEqual(Batches.predictiveCohort(scene),null,'manual matrix writer cannot be certified');
+proofRestore(); mutatedProxy.matrix.identity(); mutatedProxy.matrixWorldNeedsUpdate = true;
+proofRestore = proofFrame();
+assert(Batches.predictiveCohort(scene),'proof may resume only after all guarded facts are again identical');
+proofRestore();
 mutatedProxy.geometry.attributes.position.needsUpdate = true;
-proofRestore = frame();
+proofRestore = proofFrame();
 assert.strictEqual(Batches.predictiveCohort(scene), null, 'same-identity position version change fails the owner proof');
 proofRestore();
+clock = savedClock;
 delete win.WildernessDistanceCull;
 delete win.OutlineRenderPerformance;
 const rebuildsBefore = Batches.snapshot().rebuilds;

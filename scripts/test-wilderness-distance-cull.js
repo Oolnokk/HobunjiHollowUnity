@@ -151,7 +151,13 @@ release?.();
 camera.matrixWorld = matrixAt(0);
 release = render();
 assert.equal(farRock.visible, false, 'ordinary view continues to cull at a distance');
+const interruptedRestore = release;
+release = render();
+interruptedRestore();
+assert.equal(farRock.visible, false, 'late cleanup cannot restore a newer scope');
 release();
+release();
+assert.equal(farRock.visible, true, 'scope cleanup is idempotent');
 farRock.matrixWorld = matrixAt(105);
 release = render();
 assert.equal(farRock.visible, false, 'previously hidden geometry remains hidden in the 12-tile hysteresis band');
@@ -234,8 +240,16 @@ const cullButton = {
   setAttribute(key, value) { attributes[key] = value; },
   click() { events.click?.(); },
 };
+function debugToggle(textContent) {
+  const attrs = {}, handlers = {}; // Separate state and listener for each actual mobile control.
+  return { dataset: {}, textContent, addEventListener(type,cb) { handlers[type]=cb; },
+    getAttribute(key) { return attrs[key] ?? null; }, setAttribute(key,val) { attrs[key]=val; }, click() { handlers.click?.(); } };
+}
+const predictiveButton = debugToggle('Predictive Distance: OFF'), shadowButton = debugToggle('Predictive Shadow: OFF');
 const debugElements = {
   wildernessDistanceCullBtn: cullButton,
+  wildernessPredictiveCullBtn: predictiveButton,
+  wildernessPredictiveShadowBtn: shadowButton,
   wildernessChunkStatus: { textContent: '' },
 };
 vm.runInNewContext(chunks, {
@@ -252,6 +266,20 @@ assert.equal(attributes['aria-pressed'], 'false', 'accessible control state trac
 cullButton.click();
 assert.equal(api.snapshot().enabled, true, 'second tap re-enables the runtime culler');
 assert.equal(attributes['aria-pressed'], 'true', 'accessible state follows the live culler');
+assert.equal(predictiveButton.textContent,'Predictive Distance: OFF');
+predictiveButton.click();
+assert.equal(api.predictiveEnabled(),true);
+assert.equal(predictiveButton.getAttribute('aria-pressed'),'true');
+shadowButton.click();
+assert.equal(api.snapshot().predictiveShadow,true);
+assert.equal(shadowButton.getAttribute('aria-pressed'),'true');
+predictiveButton.click();
+assert.equal(api.predictiveEnabled(),false);
+assert.equal(api.snapshot().predictiveShadow,false);
+shadowButton.click();
+assert.equal(api.predictiveEnabled(),true,'shadow can be started on mobile without console');
+assert.equal(api.snapshot().predictiveShadow,true);
+predictiveButton.click();
 { // Executes the shipped world render pipeline (js/world-render-pipeline.js).
   const { createWorldRenderPipelineHarness } = require('./lib/world-render-pipeline-harness.js');
   const h = createWorldRenderPipelineHarness().init();
@@ -281,14 +309,14 @@ assert.equal(counters.staticCandidates, 1);
 assert.equal(counters.hideWrites, counters.restoreWrites);
 // Exact paired per-frame oracle over independent production module instances.
 // The real producer boundary is exercised separately in test-zone-prop-render-batches.js.
-function predictiveFixture(opt) {
+function predictiveFixture(opt, count = 96) {
   const time = { now: 0 };
   const s = Object.assign(group('oracle'), { isScene: true, userData: {} });
   const holder = attach(s, group('zone_prop_render_batches', { hobunjiZonePropBatchHolder: true }));
   const owned = new WeakSet();
   const members = [];
-  for (let i = 0; i < 96; i++) {
-    const m = attach(holder, mesh('zone_prop_render_batch', i * 5 - 240,
+  for (let i = 0; i < count; i++) {
+    const m = attach(holder, mesh('zone_prop_render_batch', count === 1 ? 0 : i * 5 - 240,
       { hobunjiZonePropBatch: true, hobunjiZonePropKind: 'furniture' }, { matrixAutoUpdate: false }));
     owned.add(m); members.push(m);
   }
@@ -305,7 +333,7 @@ function predictiveFixture(opt) {
   api.setPredictiveEnabled(opt);
   const camera = { isCamera: true, matrixWorld: matrixAt(0), updateMatrixWorld() {} };
   return { api, s, holder, members, fallback, unknown, camera, time, change() { residency++; proof.predictiveEpoch++; },
-    ready(v) { ready = v; } };
+    ready(v) { ready = v; }, host };
 }
 const legacy = predictiveFixture(false), predictive = predictiveFixture(true);
 let seed = 2511;
@@ -367,4 +395,48 @@ assert.equal(predicted.predictiveMismatches, 0);
 assert.equal(predicted.hideWrites, ordinary.hideWrites, 'hide writes are independent of decision savings');
 assert.equal(predicted.restoreWrites, ordinary.restoreWrites, 'restore writes are independent of decision savings');
 console.log('Predictive oracle: ' + predicted.predictiveSkipped + ' distance decisions avoided; ' + predicted.hideWrites + ' hide/restore writes remain');
+
+// Independent precise boundary/witness tests with a single owned AABB.
+const exact = predictiveFixture(true, 1);
+exact.camera.matrixWorld = matrixAt(400);
+function step(f, x, z = 0) {
+  f.time.now += 16;
+  const done = f.api.suspendForRender(f.s, f.camera, { x, z }, { isZone: true });
+  const hide = !f.members[0].visible;
+  done?.();
+  assert.equal(f.members[0].visible, true, 'restore of single proxy');
+  return hide;
+}
+for (const [x, hide] of [[112.999999, false], [113, false], [113.000001, true], [112, true], [101.000001, true], [101, false], [101.000001, false]]) {
+  assert.equal(step(exact,x),hide,'exact hide/wake boundary and history at '+x);
+}
+const shadowLifetime = predictiveFixture(true,1);
+shadowLifetime.camera.matrixWorld = matrixAt(400);
+shadowLifetime.api.setPredictiveShadowEnabled(true);
+assert.equal(step(shadowLifetime,0),false);
+for (let x=1;x<=113;x++) assert.equal(step(shadowLifetime,x),false);
+assert.equal(step(shadowLifetime,114),true);
+const shadowStats = shadowLifetime.api.measurementCounters();
+assert.equal(shadowStats.predictiveMismatches,0);
+assert.equal(shadowStats.predictiveShadowExpiredGroups,3,'shadow must preserve the original expiry until boundary, not renew per hit');
+assert(shadowStats.predictiveShadowChecks>100);
+
+// A deliberately broken producer contract must be detected in shadow mode,
+// use the real answer for this frame, and disable further prediction.
+const brokenProof = predictiveFixture(true,1);
+brokenProof.camera.matrixWorld = matrixAt(400);
+brokenProof.api.setPredictiveShadowEnabled(true);
+assert.equal(step(brokenProof,0),false);
+brokenProof.members[0].matrixWorld = matrixAt(200); // no revision: intentionally violates producer proof
+assert.equal(step(brokenProof,0),true,'shadow still renders the legacy decision');
+assert.equal(brokenProof.api.measurementCounters().predictiveMismatches,1);
+assert.equal(brokenProof.api.predictiveEnabled(),false);
+assert.equal(brokenProof.api.snapshot().predictiveShadow,false);
+assert(brokenProof.api.snapshot().predictiveFault.includes('shadow'));
+const brokenProvider = predictiveFixture(true,1);
+brokenProvider.camera.matrixWorld = matrixAt(400);
+brokenProvider.host.ZonePropRenderBatches.predictiveCohort = () => { throw Error('injected proof failure'); };
+assert.equal(step(brokenProvider,200),true,'optional proof failure falls back to legacy instead of dropping culling');
+assert.equal(brokenProvider.api.measurementCounters().predictivePlanErrors,1);
+assert.equal(brokenProvider.api.predictiveEnabled(),false);
 console.log('PASS wilderness distance cull: pre-split terrain sources, terrain hooks/bucket bounds, geographic owner names, explicit opt-outs, batches, chunks, instances, exclusions, streaming, hysteresis, camera, mobile A/B, restore and fail-open');

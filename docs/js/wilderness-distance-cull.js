@@ -24,6 +24,7 @@
   let distanceTiles = DEFAULT_DISTANCE_TILES; // Editable threshold via setDistanceTiles for device-specific comparisons.
   let predictive = false, shadow = false; // Independent session-only opt-in; legacy remains the default.
   let prediction = null; // Only the active scene/camera owns certificates and travel counters.
+  let predictiveFault = null; // Sticky diagnostic for a failed shadow/owner proof; explicit re-enable clears it.
   const GROUP_SIZE = 16, MAX_TRAVEL = 1e6; // Bounded revalidation groups and numerical rebase.
   let activeRestore = null; // Recovery if the previous render scope was interrupted.
   const stats = {
@@ -42,6 +43,7 @@
     predictiveGroupChecks: 0, predictiveGroupHits: 0, predictiveExpiredGroups: 0,
     predictiveSkipped: 0, predictiveFallbackCandidates: 0, predictiveInvalidations: 0,
     predictiveShadowChecks: 0, predictiveMismatches: 0, predictiveScheduleMs: 0, predictiveCertificateMs: 0,
+    predictivePlanErrors: 0, predictiveShadowExpiredGroups: 0,
   };
   let measureRestore = false;
 
@@ -213,7 +215,7 @@
       measureRestore = false;
     }
     frameChanged.length = 0;
-    if (activeRestore === release) activeRestore = null;
+    activeRestore = null;
   } // Restores exactly the render-only changes in the caller's finally.
 
   function restore() {
@@ -224,6 +226,13 @@
   function invalidatePrediction() {
     if (prediction) measured.predictiveInvalidations++;
     prediction = null;
+  }
+
+  function faultPrediction(reason) {
+    invalidatePrediction();
+    predictive = shadow = false;
+    predictiveFault = reason;
+    try { window.__farmLog?.('Predictive distance disabled: ' + reason, 'warn', 'performance'); } catch (_) {}
   }
 
   // Actual cumulative XZ travel, rounded outward. No speed, direction or
@@ -307,6 +316,7 @@
   }
 
   function suspendForRender(scene, camera, playerPosition, { isZone = false } = {}) {
+    if (activeRestore) invalidatePrediction(); // Interrupted or overlapping scopes must never reuse proof.
     restore(); // A renderer exception cannot leave visual objects hidden for gameplay.
     stats.hidden = stats.hiddenChunk = stats.hiddenBatch = stats.hiddenScenery = stats.hiddenInstanced = 0;
     stats.tested = stats.skippedUnknownBounds = 0;
@@ -355,6 +365,7 @@
     function evaluate(candidate, group, plan, compare) {
         const { mesh, kind } = candidate;
         const expected = compare ? hiddenHistory.get(mesh) : undefined;
+        if (compare) measured.predictiveShadowChecks++;
         let start = profile ? performance.now() : 0;
         const visible = actuallyVisibleInScene(mesh, scene);
         if (profile) measured.ancestorMs += performance.now() - start;
@@ -384,7 +395,6 @@
         const hide = playerDistance > limit && cameraDistance > limit;
         hiddenHistory.set(mesh, hide);
         if (compare) {
-          measured.predictiveShadowChecks++;
           if (expected !== hide) measured.predictiveMismatches++;
         }
         if (profile) {
@@ -416,15 +426,20 @@
         if (hide) applyHidden(candidate);
     }
     try {
-      const scheduleStart = profile && predictive ? performance.now() : 0;
-      const plan = predictive ? predictivePlan(scene, camera, candidates, playerPosition.x, playerPosition.z, cameraX, cameraZ) : null;
-      if (profile && predictive) measured.predictiveScheduleMs += performance.now() - scheduleStart;
+      const scheduleStart = profile && predictive ? performance.now() : null;
+      let plan = null; // A broken optional proof must not suppress the real legacy evaluator.
+      if (predictive) {
+        try { plan = predictivePlan(scene, camera, candidates, playerPosition.x, playerPosition.z, cameraX, cameraZ); }
+        catch (error) { measured.predictivePlanErrors++; faultPrediction('ownership/scheduler: ' + String(error)); }
+      }
+      if (scheduleStart !== null) measured.predictiveScheduleMs += performance.now() - scheduleStart;
       const fallback = plan ? plan.fallback : candidates;
       if (predictive) {
         stats.predictiveFallback = fallback.length;
         if (profile) measured.predictiveFallbackCandidates += fallback.length;
       }
       for (const candidate of fallback) evaluate(candidate, null, null, false);
+      const mismatchesBefore = measured.predictiveMismatches;
       if (plan) for (const group of plan.groups) {
         const scheduleStart = profile ? performance.now() : 0;
         const valid = plan.playerTravel < group.playerExpiry && plan.cameraTravel < group.cameraExpiry;
@@ -441,10 +456,18 @@
           for (const candidate of group.hidden) applyHidden(candidate);
           continue;
         }
+        if (valid && shadow) {
+          // Check the original certificate for its ENTIRE lifetime. Renewing
+          // it here would mask accumulated travel/expiry defects in shadow mode.
+          for (const candidate of group.members) evaluate(candidate, null, null, true);
+          continue;
+        }
+        if (shadow) measured.predictiveShadowExpiredGroups++;
         group.playerExpiry = group.cameraExpiry = Infinity;
         group.hidden.length = 0;
-        for (const candidate of group.members) evaluate(candidate, group, plan, valid && shadow);
+        for (const candidate of group.members) evaluate(candidate, group, plan, false);
       }
+      if (measured.predictiveMismatches !== mismatchesBefore) faultPrediction('shadow decision/history mismatch');
     } catch (error) {
       invalidatePrediction();
       release();
@@ -459,8 +482,11 @@
       if (Number.isFinite(group.camera)) { measured.cameraBudgetSamples++; measured.cameraBudgetTiles += group.camera; }
     }
     if (!changed.length) { measureRestore = false; return null; }
-    activeRestore = release;
-    return release;
+    // One callback owns one suspension. A delayed finally from an interrupted
+    // or reentrant scope cannot accidentally restore the next scope's meshes.
+    const restoreScope = () => { if (activeRestore === restoreScope) release(); };
+    activeRestore = restoreScope;
+    return restoreScope;
   }
 
   function setEnabled(value) {
@@ -487,11 +513,12 @@
     suspendForRender, setEnabled, setDistanceTiles,
     reset() { restore(); invalidatePrediction(); },
     predictiveEnabled: () => predictive,
-    setPredictiveEnabled(value) { restore(); invalidatePrediction(); predictive = value === true; return predictive; },
+    predictiveActive: () => enabled && predictive, // Producer does no guard work if master culling is off.
+    setPredictiveEnabled(value) { restore(); invalidatePrediction(); predictive = value === true; if (predictive) predictiveFault = null; return predictive; },
     setPredictiveShadowEnabled(value) { restore(); invalidatePrediction(); shadow = value === true; return shadow; },
     historyFor: mesh => hiddenHistory.get(mesh), // Read-only oracle for regression diagnostics.
     snapshot: () => ({ ...stats, enabled, distanceTiles, predictiveEnabled: predictive, predictiveShadow: shadow,
-      predictiveMismatches: measured.predictiveMismatches, hysteresisTiles: HYSTERESIS_TILES,
+      predictiveMismatches: measured.predictiveMismatches, predictiveFault, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.

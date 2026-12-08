@@ -583,6 +583,7 @@
       owner ||= candidateOwner;
       members.push(member);
     }
+    record.predictiveMembers.delete(batch.mesh); // Retire exact membership, not just its tag.
     record.holder.remove(batch.mesh);
     disposeBatch(batch);
     record.batches.delete(key);
@@ -608,6 +609,7 @@
     const mesh = batch.mesh, proof = batch.predictiveBounds;
     const geometry = mesh?.geometry, position = geometry?.attributes?.position, box = geometry?.boundingBox;
     return !!proof && mesh.parent === holder && mesh.visible === true && !mesh.children.length
+      && mesh.frustumCulled === true && mesh.userData?.hobunjiZonePropBatch === true
       && mesh.isMesh && !mesh.isInstancedMesh && !mesh.isSkinnedMesh && mesh.matrixAutoUpdate === false
       && mesh.onBeforeRender === defaultBeforeRender && mesh.onAfterRender === defaultAfterRender
       && identityMatrix(mesh.matrix) && identityMatrix(mesh.matrixWorld)
@@ -625,11 +627,13 @@
   // these proxies. The existing topology epoch rejects intervening edits.
   function predictiveCohort(scene) {
     const record = records.get(scene), observer = window.OutlineRenderPerformance;
-    if (!record?.predictiveReady || !observer?.staticWallTopologyNotifications
+    if (!enabled || !record?.predictiveReady || !observer?.staticWallTopologyNotifications
       || record.predictiveEpoch !== observer.sceneStructureEpoch?.(scene)
-      || record.holder.parent !== scene || scene.parent || scene.visible !== true
+      || record.holder.parent !== scene || !record.holder.isGroup || record.holder.isMesh
+      || record.holder.matrixAutoUpdate !== false || scene.parent || scene.visible !== true
       || record.holder.visible !== true || record.holder.children.length !== record.batches.size
-      || !identityMatrix(scene.matrixWorld) || !identityMatrix(record.holder.matrixWorld)) return null;
+      || !identityMatrix(scene.matrixWorld) || !identityMatrix(record.holder.matrix)
+      || !identityMatrix(record.holder.matrixWorld)) return null;
     return record;
   }
 
@@ -647,7 +651,7 @@
     // iteration would otherwise revisit the replacement in the same frame.
     const dirty = [];
     const observer = window.OutlineRenderPerformance; // Reuse add/remove/clear revision, no extra prototype hook.
-    let proofReady = window.WildernessDistanceCull?.predictiveEnabled?.() === true
+    let proofReady = window.WildernessDistanceCull?.predictiveActive?.() === true
       && observer?.staticWallTopologyNotifications === true && typeof observer.sceneStructureEpoch === 'function';
     const measureProof = proofReady && (window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.());
     for (const [key, batch] of record.batches) {
@@ -717,13 +721,14 @@
     const groups = new Map();
     if (!collect(scene, record, t, groups)) {
       if (record.batches.size) markBatchMembershipChanged(scene); // Deleted candidate meshes must leave the culler list too.
-      for (const batch of record.batches.values()) { record.holder.remove(batch.mesh); disposeBatch(batch); }
+      for (const batch of record.batches.values()) { record.predictiveMembers.delete(batch.mesh); record.holder.remove(batch.mesh); disposeBatch(batch); }
       record.batches.clear();
       return null;
     }
     const THREE = window.THREE;
     for (const [key, batch] of record.batches) {
       if ((groups.get(key)?.members.length || 0) >= 2) continue;
+      record.predictiveMembers.delete(batch.mesh);
       record.holder.remove(batch.mesh);
       disposeBatch(batch); // Never dispose a source material or its shared texture.
       record.batches.delete(key);
