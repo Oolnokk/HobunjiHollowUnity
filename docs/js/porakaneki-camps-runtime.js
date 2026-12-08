@@ -1819,10 +1819,9 @@
 
   function updateCampDutyWaypoint(hunter, chooseNew) {
     const progress = hunter.campDutyProgress; // Sample displacement on the existing decision timer.
-    const route = hunter.campReturnRoute;
     const stuck = progress && progress.goal === hunter.target
       && Math.hypot(hunter.x - progress.x, hunter.y - progress.y) < 0.25
-      && (!route?.points || route.index >= route.points.length);
+      && !hunter.entity?._cliffClimb && !hunter.entity?._cliffRouteTravel && !hunter.entity?._travelPath?.length;
     if (chooseNew || stuck) hunter.target = randomCampPoint(hunter.camp);
     hunter.campDutyProgress = { goal: hunter.target, x: hunter.x, y: hunter.y };
   }
@@ -2131,6 +2130,7 @@
     const entity = hunter?.entity;
     if (!entity) return;
     const wasDetailed = entity.areaId === hunter.camp.zoneId && !!entity.avatarRef?.group?.visible;
+    window.CreatureCliffClimb?.settleObstacleHop?.(entity); // Never persist an in-flight solid-rock coordinate to the abstract roster.
     if (wasDetailed) { hunter.x = entity.x / combatDeps.TILE; hunter.y = entity.y / combatDeps.TILE; }
     entity.areaId = `${DORMANT_AREA_PREFIX}${hunter.camp.zoneId}`;
     if (entity.avatarRef?.group) entity.avatarRef.group.visible = false;
@@ -2284,14 +2284,10 @@
     syncCampDuty(hunter); // Also covers newly materialized and reused actors.
     entity._porakanekiActivity = hunter.activity;
     if (hunter.target) {
-      // Reuse globally throttled NPC routing for long camp returns. Keep the
-      // real camp goal intact rather than replacing it with a route waypoint.
-      const needsCampRoute = entity._tribalCampDuty === true && hunter.activity === 'camp'
-        && (hunter.campReturnRoute?.goal === hunter.target || Math.hypot(hunter.x - hunter.camp.center.col, hunter.y - hunter.camp.center.row) > num(cfg?.behavior?.campSocialRadiusTiles, 8) + 4);
-      const target = needsCampRoute ? nightMovementTarget(hunter, hunter.target, 'campReturnRoute') : hunter.target;
-      if (!needsCampRoute) hunter.campReturnRoute = null;
-      entity.homeX = target.col * combatDeps.TILE;
-      entity.homeY = target.row * combatDeps.TILE;
+      // Native travelCreatureToward already has throttled detours. Give it the
+      // actual goal so it can try the new straight obstacle hop before A*.
+      entity.homeX = hunter.target.col * combatDeps.TILE;
+      entity.homeY = hunter.target.row * combatDeps.TILE;
     } else {
       entity.homeX = entity.x;
       entity.homeY = entity.y;
@@ -2362,7 +2358,6 @@
     // Derive from the planner, not _porakanekiActivity (combat overwrites that).
     hunter.entity._tribalCampDuty = expeditionsEnabled()
       && (isAvenger(hunter) ? !avengerExpeditionAllowed(hunter.camp) : !huntingPartyFor(hunter));
-    if (!hunter.entity._tribalCampDuty || hunter.activity !== 'camp') hunter.campReturnRoute = null;
   }
   function updateDetailedHunter(hunter, dt, sleeping = false) {
     const entity = hunter.entity;
