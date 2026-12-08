@@ -716,6 +716,9 @@
       + ' hidden=' + distance.hidden + ' (chunk ' + distance.hiddenChunk + ', batch ' + distance.hiddenBatch
       + ', scenery ' + distance.hiddenScenery + ', instanced ' + distance.hiddenInstanced
       + ') candidates=' + distance.candidates + ' scan=' + distance.scanMs.toFixed(1) + 'ms');
+    if (distance) lines.push('predictive distance: ' + (distance.predictiveEnabled ? 'ON' : 'OFF')
+      + ' groups=' + (distance.predictiveGroups || 0) + ' avoided=' + (distance.predictiveSkipped || 0)
+      + ' fallback=' + (distance.predictiveFallback || 0) + ' mismatches=' + (distance.predictiveMismatches || 0));
     const persisted = window.__wildernessChunkPersistenceDebug?.(); // Adds save-state coverage to the mobile status panel.
     if (persisted) {
       lines.push('saved year=' + persisted.year + ' chunks=' + persisted.chunks + ' editedTiles=' + persisted.editedTiles);
@@ -751,6 +754,13 @@
       if (cullButton.getAttribute('aria-pressed') !== String(cullState.enabled)) {
         cullButton.setAttribute('aria-pressed', String(cullState.enabled));
       }
+    }
+    const predictiveButton = document.getElementById('wildernessPredictiveCullBtn');
+    if (predictiveButton && cullState) {
+      const title = 'Predictive Distance: ' + (cullState.predictiveEnabled ? 'ON' : 'OFF');
+      if (predictiveButton.textContent !== title) predictiveButton.textContent = title;
+      if (predictiveButton.getAttribute('aria-pressed') !== String(cullState.predictiveEnabled))
+        predictiveButton.setAttribute('aria-pressed', String(cullState.predictiveEnabled));
     }
     // Compare first: an unchanged textContent write still replaces the text node
     // and wakes every body-wide MutationObserver on this periodic refresh.
@@ -792,6 +802,16 @@
         if (!culler?.setEnabled || !culler.snapshot) return;
         const enabled = culler.setEnabled(culler.snapshot().enabled === false);
         window.__farmLog?.('Non-vegetation distance culling ' + (enabled ? 'enabled' : 'disabled'), 'info', 'performance');
+        refreshDebugText(true);
+      });
+    }
+    const predictiveButton = document.getElementById('wildernessPredictiveCullBtn');
+    if (predictiveButton && !predictiveButton.dataset.wildernessPredictiveBound) {
+      predictiveButton.dataset.wildernessPredictiveBound = 'true';
+      predictiveButton.addEventListener('click', () => {
+        const culler = window.WildernessDistanceCull;
+        if (!culler?.setPredictiveEnabled || !culler.predictiveEnabled) return;
+        culler.setPredictiveEnabled(!culler.predictiveEnabled());
         refreshDebugText(true);
       });
     }

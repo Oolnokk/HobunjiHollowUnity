@@ -116,6 +116,24 @@ for (const t of tents) for (const m of t.children) assert.strictEqual(m.visible,
 assert.strictEqual(holder().visible, false);
 
 // A prop that moves leaves its batch until it has been still for the still period, then rejoins.
+// The real producer publishes proof only during a valid settled render scope.
+win.WildernessDistanceCull = { predictiveEnabled: () => true };
+let topologyEpoch = 1;
+win.OutlineRenderPerformance = { staticWallTopologyNotifications: true, sceneStructureEpoch: () => topologyEpoch };
+let proofRestore = frame();
+const proof = Batches.predictiveCohort(scene);
+assert(proof && batchMeshes.every(m => proof.predictiveMembers.has(m)), 'actual owner publishes proof for its own leaves');
+topologyEpoch++;
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'intervening topology change retires proof');
+proofRestore();
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'restored scope cannot publish proof');
+const mutatedProxy = batchMeshes[0];
+mutatedProxy.geometry.attributes.position.needsUpdate = true;
+proofRestore = frame();
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'same-identity position version change fails the owner proof');
+proofRestore();
+delete win.WildernessDistanceCull;
+delete win.OutlineRenderPerformance;
 const rebuildsBefore = Batches.snapshot().rebuilds;
 const fullCollectsBefore = Batches.snapshot().fullCollects;
 frame()();

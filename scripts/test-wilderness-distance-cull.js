@@ -279,4 +279,92 @@ const counters = api.measurementCounters();
 assert.equal(counters.groupTravelBudgetTiles, 63);
 assert.equal(counters.staticCandidates, 1);
 assert.equal(counters.hideWrites, counters.restoreWrites);
+// Exact paired per-frame oracle over independent production module instances.
+// The real producer boundary is exercised separately in test-zone-prop-render-batches.js.
+function predictiveFixture(opt) {
+  const time = { now: 0 };
+  const s = Object.assign(group('oracle'), { isScene: true, userData: {} });
+  const holder = attach(s, group('zone_prop_render_batches', { hobunjiZonePropBatchHolder: true }));
+  const owned = new WeakSet();
+  const members = [];
+  for (let i = 0; i < 96; i++) {
+    const m = attach(holder, mesh('zone_prop_render_batch', i * 5 - 240,
+      { hobunjiZonePropBatch: true, hobunjiZonePropKind: 'furniture' }, { matrixAutoUpdate: false }));
+    owned.add(m); members.push(m);
+  }
+  const fallback = attach(s, mesh('unowned_rock', 160));
+  const unknown = attach(s, mesh('unknown_rock', 180)); unknown.geometry.boundingBox = null;
+  const proof = { holder, predictiveMembers: owned, predictiveEpoch: 1 };
+  let residency = 1, ready = true;
+  const host = { THREE: window.THREE, InstancedMeshBounds: window.InstancedMeshBounds,
+    ProbePerformanceCapture: { active: true }, WildernessChunks: { residencyVersion: () => residency },
+    ZonePropRenderBatches: { predictiveCohort: () => ready && holder.visible && s.visible ? proof : null } };
+  vm.runInNewContext(source, { window: host, performance: { now: () => time.now } });
+  const api = host.WildernessDistanceCull;
+  assert.equal(api.predictiveEnabled(), false, 'new module defaults to legacy');
+  api.setPredictiveEnabled(opt);
+  const camera = { isCamera: true, matrixWorld: matrixAt(0), updateMatrixWorld() {} };
+  return { api, s, holder, members, fallback, unknown, camera, time, change() { residency++; proof.predictiveEpoch++; },
+    ready(v) { ready = v; } };
+}
+const legacy = predictiveFixture(false), predictive = predictiveFixture(true);
+let seed = 2511;
+function random() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }
+let px = 0, pz = 0, cx = 0, cz = 0;
+for (let frame = 0; frame < 4000; frame++) {
+  if (frame < 400) { px = 0; cx = frame * .25 - 50; }
+  else if (frame < 800) { px = frame * .25 - 150; cx = 0; }
+  else if (frame % 307 === 0) { px = (random() - .5) * 400; cx = (random() - .5) * 400; }
+  else if (frame % 7 === 0) { px += random() - .5; pz += random() - .5; cx += random() - .5; cz += random() - .5; }
+  if (frame === 50) { px = 112; cx = 112; }
+  if (frame === 51) { px = 100; cx = 100; }
+  for (const f of [legacy, predictive]) {
+    f.time.now += 16;
+    f.camera.matrixWorld = matrixAt(cx, cz);
+    if (frame % 139 === 0) { f.change(); f.fallback.matrixWorld = matrixAt(frame % 270); }
+    if (frame === 1000 || frame === 1001) {
+      f.ready(frame === 1001);
+      f.members[2].visible = frame === 1001;
+      f.members[3].geometry.attributes.position.version++;
+      f.members[3].matrixWorld = matrixAt(145);
+      f.change();
+    }
+    if (frame === 1250 || frame === 1251) { f.holder.visible = frame === 1251; f.change(); }
+    if (frame === 1500) { f.api.setDistanceTiles(128); f.change(); }
+    if (frame === 1600) { f.api.setDistanceTiles(112); f.change(); }
+    if (frame === 2000) f.camera.matrixWorld = matrixAt(NaN);
+    if (frame === 2100) f.ready(false);
+    if (frame === 2101) f.ready(true);
+    if (frame === 2200) { f.api.setEnabled(false); f.change(); }
+    if (frame === 2201) f.api.setEnabled(true);
+    if (frame === 2300) f.api.setPredictiveEnabled(false);
+    if (frame === 2301 && f === predictive) f.api.setPredictiveEnabled(true);
+    if (frame === 2400 && f === predictive) f.api.setPredictiveShadowEnabled(true);
+    if (frame === 2600 && f === predictive) f.api.setPredictiveShadowEnabled(false);
+    if (frame === 2700) {
+      const removed = f.members.pop(); f.holder.children.splice(f.holder.children.indexOf(removed), 1); removed.parent = null;
+      const replacement = attach(f.holder, mesh('zone_prop_render_batch', 211,
+        { hobunjiZonePropBatch: true, hobunjiZonePropKind: 'furniture' }, { matrixAutoUpdate: false }));
+      f.members.push(replacement); // An unproven replacement stays legacy.
+      f.s.userData.hobunjiZonePropBatchRevision = 1; f.change();
+    }
+  }
+  const position = { x: frame === 2001 ? NaN : px, z: pz };
+  const l = legacy.api.suspendForRender(legacy.s, legacy.camera, position, { isZone: true });
+  const p = predictive.api.suspendForRender(predictive.s, predictive.camera, position, { isZone: true });
+  const a = [...legacy.members, legacy.fallback, legacy.unknown], b = [...predictive.members, predictive.fallback, predictive.unknown];
+  for (let i = 0; i < a.length; i++) {
+    assert.equal(b[i].visible, a[i].visible, 'decision parity frame ' + frame + ' candidate ' + i);
+    assert.equal(predictive.api.historyFor(b[i]), legacy.api.historyFor(a[i]), 'history parity frame ' + frame + ' candidate ' + i);
+  }
+  try { if (frame === 3100) throw Error('render failed'); } catch (_) {} finally { p?.(); l?.(); }
+  for (let i = 0; i < a.length; i++) assert.equal(b[i].visible, a[i].visible, 'restore parity');
+}
+const predicted = predictive.api.measurementCounters(), ordinary = legacy.api.measurementCounters();
+assert(predicted.predictiveSkipped > 0, 'stable producer groups skip exact evaluations');
+assert(predicted.predictiveShadowChecks > 0, 'shadow mode checks predictions against the real legacy evaluator');
+assert.equal(predicted.predictiveMismatches, 0);
+assert.equal(predicted.hideWrites, ordinary.hideWrites, 'hide writes are independent of decision savings');
+assert.equal(predicted.restoreWrites, ordinary.restoreWrites, 'restore writes are independent of decision savings');
+console.log('Predictive oracle: ' + predicted.predictiveSkipped + ' distance decisions avoided; ' + predicted.hideWrites + ' hide/restore writes remain');
 console.log('PASS wilderness distance cull: pre-split terrain sources, terrain hooks/bucket bounds, geographic owner names, explicit opt-outs, batches, chunks, instances, exclusions, streaming, hysteresis, camera, mobile A/B, restore and fail-open');
