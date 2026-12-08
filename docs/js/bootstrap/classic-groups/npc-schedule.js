@@ -6,7 +6,7 @@
     "js/npc-activities.js?v=20261208lazyNpc2",
     "js/npc-social-stimuli.js?v=20260902a",
     "js/npc-activity-planner.js?v=20261208lazyNpc2",
-    "js/npc-scheduling.js?v=20261208lazyNpc2",
+    "js/npc-scheduling.js?v=20261208lazyNpc3",
     "js/weekend-npc-cliques.js?v=20261130weekend3",
     "js/npc-farm-plots.js?v=20261206h8da9e42",
     "config/npcs/social-relations.js?v=20261130weekend1",

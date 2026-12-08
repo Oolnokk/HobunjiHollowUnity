@@ -126,6 +126,7 @@
   function canParkRecord(rec) {
     return !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
       && !rec.scheduleHooks?.__porakanekiCampRuntime && !rec.visitorPresence
+      && !window.NamedAnimalNpc?.creatureKindForProfile?.(null, { npcRecord: rec })
       && !window.NpcScheduling?.hasPresenceSchedule?.(rec)
       && window.RomanceSystem?.getSpouse?.()?.npcId !== rec.id;
   }
@@ -146,7 +147,7 @@
   function batchActive() {
     return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
   }
-  function canPark(w) { return batchActive() && ordinary(w); }
+  function canPark(w) { return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && ordinary(w); }
   function noteDeparture(w) {
     if (!canPark(w) || w.area === deps.getCurrentArea?.()) return;
     dormant.add(w); batchDirty = true;
@@ -178,14 +179,8 @@
       const coveredEntry = covered && (entering || newlyReady) && (unseen || wasDormant || batchArea !== null);
       if ((!unseen && !coveredEntry) || !ordinary(w)) continue;
       // Only ordinary unseen records are evaluated here; active walkers own their own decisions.
-      let target;
-      try { target = deps.resolveLogicalTarget?.(w.rec); }
-      catch (error) {
-        batchStats.fallbacks++;
-        if (unseen) nextDormant.add(w);
-        deps.reportError?.(w,error); // One broken schedule must not abort an entire map transition.
-        continue;
-      }
+      try {
+      const target = deps.resolveLogicalTarget?.(w.rec);
       batchStats.decisions++;
       if (!target) {
         if (unseen) { nextDormant.add(w); w.currentScheduleTarget = null; window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null); }
@@ -210,12 +205,17 @@
       // A logical record may move between areas without loading either scene or walking a route.
       const changed = w.area !== destination || !prior || prior.c !== target.c || prior.r !== target.r
         || prior.pose !== target.pose || prior.stationId !== target.stationId || prior.activity !== target.activity;
-      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; continue; }
+      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (w.area !== area) nextDormant.add(w); continue; }
       w.currentScheduleTarget = target;
       w._offAreaCoarseDt = 0;
       w._offAreaLogicalLease = null;
       nextDormant.add(w);
       batchStats.parked++;
+      } catch (error) {
+        batchStats.fallbacks++;
+        if (w.area !== area) nextDormant.add(w);
+        deps.reportError?.(w,error); // One broken schedule, route or placement must not abort an entire transition.
+      }
     }
     dormant = nextDormant;
     batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;

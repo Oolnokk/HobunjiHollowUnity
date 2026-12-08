@@ -264,11 +264,11 @@
   // registered resolves to the chair on that tile, under its real id, so
   // occupancy and seating see one seat.
   const TILE_CHAIR_ID = /^furniture_chair_(.+)_(\d+)_(\d+)$/;
-  function chairOnTile(stationId) {
+  function chairOnTile(stationId, stations = npcStationsById) {
     const match = TILE_CHAIR_ID.exec(String(stationId || ''));
     if (!match) return null;
     const area = match[1], c = Number(match[2]), r = Number(match[3]);
-    for (const station of npcStationsById.values()) {
+    for (const station of stations.values()) {
       if (station.area === area && station.c === c && station.r === r && station.pose === 'sit'
         && String(station.id).startsWith('furniture_chair_')) return station;
     }
@@ -289,7 +289,7 @@
     return !!area && area !== deps.getCurrentArea?.() && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
   }
   function resolveNpcStationTarget(stationId, { deferUnoccupied = false } = {}) {
-    const candidate = deferUnoccupied ? logicalStationsById.get(stationId) : null;
+    const candidate = deferUnoccupied ? logicalStationsById.get(stationId) || chairOnTile(stationId,logicalStationsById) : null;
     const station = npcStationsById.get(stationId) || chairOnTile(stationId)
       || (logicalStationAvailable(candidate) ? candidate : null);
     return station ? { ...station, stationId: station.id } : null;
@@ -585,11 +585,12 @@
         // warm it up so the lookup succeeds on a later tick, and throttle the
         // warning instead of spamming it every tick until that load completes.
         const missingArea = deps.normalizeNpcArea(rule.area ?? rule.mapId ?? hooks.defaultMapId ?? 'town');
-        const deferredCavern = shouldDeferCavernLoad(missingArea) || (options.deferUnoccupied && shouldDeferUnoccupiedLoad(missingArea)); // Used to prevent remote den carving and to report why the station is still unregistered.
-        if (deps.isBuildingArea(missingArea) && !deferredCavern && !deps.buildingScenes.has(missingArea)) deps.loadBuildingScene(missingArea);
+        const deferredCavern = shouldDeferCavernLoad(missingArea);
+        const deferScene = deferredCavern || (options.deferUnoccupied && shouldDeferUnoccupiedLoad(missingArea)); // Used to prevent remote den carving and to report why the station is still unregistered.
+        if (deps.isBuildingArea(missingArea) && !deferScene && !deps.buildingScenes.has(missingArea)) deps.loadBuildingScene(missingArea);
         const warnKey = `${rec?.id || 'npc'}|${rule.stationId}`;
         if (logScheduleKeyOnce(warnKey)) {
-          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${rule.stationId}" not found (${deferredCavern ? 'cave scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
+          window.__farmLog?.(`[schedule] ${rec?.id || 'npc'}: stationId "${rule.stationId}" not found (${deferredCavern ? 'cave scene deferred until player entry' : deferScene ? 'unoccupied scene deferred until player entry' : `warming up ${missingArea}`})`, 'warn');
         }
       }
       const c = rule.c ?? rule.position?.c;
@@ -777,7 +778,7 @@
         return applyTothalWildernessShelter(rec, applyTownFloodShelter(rec, arrivalTarget));
       }
     }
-    const resolveOptions = { deferUnoccupied: !!(options.logical || options.deferUnoccupied) };
+    const resolveOptions = { deferUnoccupied: !!(options.logical || options.deferUnoccupied) && (window.ActorRegistry?.playerCount?.() || 1) <= 1 };
     const legacyResolve = record => resolveLegacyNpcScheduleTarget(record, resolveOptions);
     const normalTarget = !window.NpcActivityPlanner
       ? legacyResolve(rec)

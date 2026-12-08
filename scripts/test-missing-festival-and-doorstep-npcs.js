@@ -294,7 +294,7 @@ function testUnloadedWildernessTravel() {
   assert(start >= 0 && end > start, 'unloaded zone transfers are handled before ordinary tile pathfinding');
   const code = game.slice(start, end); // Evaluates the production branch using a minimal real walker interface.
   const advance = new Function(
-    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target',
+    'targetArea', '_isZoneArea', 'npcGridForArea', 'findNpcAreaLink', 'target', 'window',
     code + '\nreturn false;'
   );
   const hops = []; // Captures offscreen walker transfers.
@@ -304,11 +304,11 @@ function testUnloadedWildernessTravel() {
   };
   const zone = area => area === 'map_eastern_mire';
   const nextHop = () => ({toArea: 'town', spawn: {c: 58, r: 25}});
-  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11});
+  advance.call(walker, 'map_i_inn', zone, () => null, nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
   assert.deepEqual(hops, [{area: 'town', spawn: {c: 58, r: 25}}], 'an unloaded Mire scene advances its NPC toward the town gate');
   assert.equal(walker._exitSpot, null, 'old local paths are discarded after the virtual offscreen hop');
   walker.area = 'map_eastern_mire';
-  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11});
+  advance.call(walker, 'map_i_inn', zone, () => [[{type: 'grass'}]], nextHop, {area: 'map_i_inn', c: 3, r: 11}, {});
   assert.equal(hops.length, 1, 'loaded wilderness keeps normal physical walking rather than using a virtual hop');
 }
 

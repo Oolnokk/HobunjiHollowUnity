@@ -11605,6 +11605,8 @@
       let _pendingArrivalFromArea = null; // Source area retained until an asynchronously loaded interior can resolve its inward door direction.
       let _pendingEntrySpotId = ''; // Named locale-cavern connector requested before its destination scene finished generating.
       let _workspaceMaps = null;       // all maps from town-workspace-v1.json, cached for building interiors
+      const npcInteriorMapMetadata = new Map(); // Indexed standalone interior definitions, loaded as JSON only.
+      const npcInteriorMetadataFetches = new Map(); // Deduplicates metadata reads across workspace refreshes.
       const _rawExteriorMaps = new Map(); // Keeps base arrays intact when live calendar layouts are reapplied.
       let _workspaceDefinition = null; // Resolved full workspace used to merge one live-preview map without leaking unrelated editor edits.
       const _livePreviewMapIds = new Set(); // Map ids whose in-memory editor snapshot must outrank standalone config files until reload.
@@ -13440,13 +13442,14 @@
         // Unique instance ids preserve several independent chairs within the same navigation tile.
         return furnitureId ? `furniture_chair_${area}_${furnitureId}` : `furniture_chair_${area}_${col}_${row}`;
       }
-      function registerChairNpcStation(furnitureKey, col, row, rotYDeg, area, extraRoles, lookAt, furnitureId = null, stationId = null) {
+      // One chair definition serves both the rendered scene and data-only schedule index.
+      function chairNpcStationData(furnitureKey, col, row, rotYDeg, area, extraRoles, lookAt, furnitureId = null, stationId = null) {
         const def = DECORATIVE_FURNITURE_DEFS[furnitureKey];
         if (!def?.sit) return null;
         const id = stationId || furnitureNpcStationId(area, col, row, furnitureId);
         // NPC pathfinding indexes whole grid tiles; the furniture mesh may have a fractional center.
         const tileCol = Math.floor(col), tileRow = Math.floor(row);
-        registerNpcStations([{
+        return {
           id, label: def.name, furnitureId: furnitureId || null,
           area, c: tileCol, r: tileRow, rotY: rotYDeg || 0, pose: 'sit', furnitureKey, seatIndex: 0,
           // Every sittable piece of furniture is automatically a 'sit'
@@ -13463,8 +13466,13 @@
           // the temple's spirit_communion campfire) carries straight through
           // to this auto-registered seat, same as `roles` above.
           ...(lookAt ? { lookAt } : {}),
-        }], area);
-        return id;
+        };
+      }
+      function registerChairNpcStation(...args) {
+        const station = chairNpcStationData(...args);
+        if (!station) return null;
+        registerNpcStations([station], station.area);
+        return station.id;
       }
       function unregisterChairNpcStation(furnitureKey, col, row, area, stationId = null) {
         if (!DECORATIVE_FURNITURE_DEFS[furnitureKey]?.sit) return;
@@ -13532,7 +13540,7 @@
           const built = _buildingScenes.get(area);
           if (built) return built.transitions || [];
           // Already downloaded authored map metadata is enough to route an unseen resident.
-          const ws = _workspaceMaps?.find(m => m.id === area);
+          const ws = _workspaceMaps?.find(m => m.id === area) || npcInteriorMapMetadata.get(area);
           if (!ws) return [];
           if (ws.schema !== 'hobunji_building_interior.v1' && Array.isArray(ws.transitions)) {
             return ws.transitions.filter(t => Number.isFinite(t.col) && Number.isFinite(t.row)).map(t => ({
@@ -14867,7 +14875,7 @@
       // leaving instead of teleporting in front of them.
       function catchNpcsOnPlayerAreaTransition(fromArea, toArea) {
         for (const w of npcWalkers) {
-          if (w.area !== fromArea || window.OffAreaNpcTick?.skipDormant?.(w)) continue;
+          if (w.area !== fromArea || window.OffAreaNpcTick?.canPark?.(w)) continue; // Ordinary residents are already owned by the covered reconciliation.
           const target = resolveNpcScheduleTarget(w.rec);
           if (!target) continue;
           if (normalizeNpcArea(target.area) !== toArea) continue;
@@ -15029,6 +15037,49 @@
       // ── Town zone ──────────────────────────────────────────────────
       // Loads the town layout from the workspace JSON file.
       // Mirrors the map editor's buildTownLayout() conversion.
+      function refreshNpcInteriorStationMetadata(maps = _workspaceMaps || []) {
+        const combined = new Map(npcInteriorMapMetadata); // Workspace/live editor definitions win.
+        for (const m of maps) if (_isBuildingArea(m.id)) combined.set(m.id,m);
+        const snapshot = window.MapLayoutSystem.currentSnapshot();
+        const entries = [];
+        for (const [area,m] of combined) {
+          const base = m.buildingInteriorBase || m;
+          const effective = window.MapLayoutSystem.getEffectiveMapData(base,snapshot);
+          const stations = [...((m !== base && m.npcStations?.length ? m.npcStations : effective?.npcStations) || [])];
+          const furniture = window.DevMapFurniture?.mergeBuildingFurniture?.(area,effective?.furniture) || effective?.furniture || [];
+          for (const f of furniture) {
+            if (!Number.isFinite(f.col) || !Number.isFinite(f.row)) continue;
+            const key = getDecorativeFurnitureKeyByItemKey(f.itemKey);
+            const chair = chairNpcStationData(key,f.col,f.row,f.rotY || 0,area,f.roles,f.lookAt,f.id);
+            if (chair) stations.push(chair);
+          }
+          entries.push({area,stations});
+        }
+        window.NpcScheduling?.replaceLogicalMapStations?.(entries);
+      }
+      async function loadNpcInteriorMetadata(index, maps) {
+        const present = new Set(maps.map(m=>m.id));
+        const remaining = Object.entries(index).filter(([area])=>_isBuildingArea(area) && !present.has(area));
+        let cursor=0; // Bounded concurrency; these reads do not create geometry, portraits or scene roots.
+        async function worker() {
+          while (cursor<remaining.length) {
+            const [area,file]=remaining[cursor++];
+            if (npcInteriorMapMetadata.has(area)) continue;
+            let pending=npcInteriorMetadataFetches.get(area);
+            if (!pending) {
+              pending=fetch(file).then(r=>r.ok?r.json():null).then(data=>{
+                if(data) npcInteriorMapMetadata.set(area,data);
+              }).catch(error=>window.__farmLog?.('[schedule] metadata '+area+': '+String(error?.message || error),'warn'))
+                .finally(()=>npcInteriorMetadataFetches.delete(area));
+              npcInteriorMetadataFetches.set(area,pending);
+            }
+            await pending;
+          }
+        }
+        await Promise.all(Array.from({length:Math.min(6,remaining.length)},worker));
+        refreshNpcInteriorStationMetadata(maps);
+      }
+
       async function _loadTownFromWorkspace(workspaceOverride = null, options = {}) {
         try {
           // One-shot override: docs/tools/index.html's "Open Game" button stashes the
@@ -15105,13 +15156,10 @@
             } catch(_) { return resolveExterior(m); }
           }));
           _workspaceMaps = resolvedMaps;
-          // The workspace loader already downloaded these map definitions. Register only their
-          // lightweight schedule metadata; do not instantiate a scene to discover a station.
-          window.NpcScheduling?.replaceLogicalMapStations?.(resolvedMaps.filter(m => _isBuildingArea(m.id)).map(m => {
-            const base = m.buildingInteriorBase || m;
-            const effective = window.MapLayoutSystem.getEffectiveMapData(base, window.MapLayoutSystem.currentSnapshot());
-            return { area:m.id, stations: (m !== base && m.npcStations?.length ? m.npcStations : effective?.npcStations) || [] };
-          }));
+          // The map index also lists standalone interiors absent from the workspace.
+          // Fetch their small JSON definitions, never build their 3D scenes, and reuse
+          // those definitions across calendar layout changes and live workspace refreshes.
+          await loadNpcInteriorMetadata(mapFileIndex, resolvedMaps);
 
           // Plateau sub-maps are purely an authoring convenience in the Map Editor —
           // in-game every tier of a plateau stack is merged into its root zone's
@@ -16846,9 +16894,16 @@
         // rAFs) before buildZoneScene's synchronous, potentially multi-second
         // rebuild blocks the main thread -- see LoadingScreenRuntime.show()'s
         // own doc comment.
-        if (needsBuild) await window.LoadingScreenRuntime?.show();
-        const zi = buildZoneScene(mapId, col, row);
-        if (!zi) { if (needsBuild) window.LoadingScreenRuntime?.hide(); return; }
+        const loader = window.LoadingScreenRuntime;
+        let ownLoader = null; // A direct cached-zone entry also needs cover; a cold build gets the full loader.
+        try {
+          if ((needsBuild || (!loader?.coversWorld?.() && sceneTransAlpha < 1 && currentArea !== mapId)) && loader?.show) {
+            const shown = loader.show({reason:needsBuild?'map-change':'npc-area-placement'});
+            ownLoader = loader.getDebug?.().generation ?? null;
+            await shown;
+          }
+          const zi = buildZoneScene(mapId, col, row);
+          if (!zi) return;
         // Optional zone features: one that throws (a failed script download, a
         // missing calendar input) is logged and skipped. Uncaught here it left
         // currentArea unchanged and the loading screen up while the old map ran.
@@ -16884,8 +16939,10 @@
         // ensureCurrentZoneBanditCamps is allowed to release and re-stamp.
         window.BanditCamps?.markZoneEntered(mapId);
         window.WildernessCampfire?.onZoneEntered(mapId);
-        reconcileNpcAreaSchedules(needsBuild || sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true);
-        if (needsBuild) window.LoadingScreenRuntime?.hide();
+          reconcileNpcAreaSchedules(ownLoader !== null || sceneTransAlpha >= 1 || loader?.coversWorld?.() === true);
+        } finally {
+          if (ownLoader !== null && loader?.getDebug?.().generation === ownLoader) loader.hide('npc-area-ready');
+        }
       }
 
       // Town/zone building mesh spawning (detectTownBuildings/
@@ -17972,12 +18029,14 @@
         // Reuse the authored loader for cached doors and map changes as well.
         // The existing fade provides a second opaque boundary for synchronous placement.
         const loader = window.LoadingScreenRuntime;
-        if (!loader?.coversWorld?.() && loader?.show) {
+        const previousLoader = loader?.getDebug?.();
+        if (loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
           void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
           npcAreaLoaderGeneration = loader.getDebug?.().generation ?? null;
         }
         sceneTransEpoch++;
         sceneTransPending = false;
+        sceneTransCatchupDone = false;
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
         sceneTransCb    = callback;
@@ -18001,8 +18060,7 @@
                 // Delivers completed exits even when timer polling misses the interior; isolated so a visitor failure never skips the NPC catch-up below.
                 try { window.DoorstepVisits?.onAreaTransition?.(fromArea, currentArea); }
                 catch (e) { debugLog('doorstep area transition error: ' + (e?.stack || e), 'error'); }
-                reconcileNpcAreaSchedules(true);
-                catchNpcsOnPlayerAreaTransition(fromArea, currentArea); // Special/native movers not already reconciled retain the existing doorway behavior.
+                // Actual destination placement waits for the ready grid in the reveal phase.
               }
             };
             const fail = e => { if (epoch === sceneTransEpoch) sceneTransPending = false; debugLog('scene transition error: ' + (e?.stack || e), 'error'); };
@@ -18022,7 +18080,11 @@
             return;
           }
           // Reconcile once more if a deferred destination has just become ready.
-          if (sceneTransAlpha >= 1 && sceneTransFromArea !== currentArea) reconcileNpcAreaSchedules(true);
+          if (sceneTransAlpha >= 1 && sceneTransFromArea !== currentArea && !sceneTransCatchupDone) {
+            reconcileNpcAreaSchedules(true);
+            catchNpcsOnPlayerAreaTransition(sceneTransFromArea,currentArea);
+            sceneTransCatchupDone = true;
+          }
           sceneTransAlpha = Math.max(0, sceneTransAlpha - dt * 2.5);
           if (sceneTransAlpha <= 0) {
             sceneTransDir = 0;
@@ -19887,7 +19949,7 @@
       let sceneTransCb    = null;     // fired once at peak darkness
       let sceneTransFromArea = null;  // area the player was in when the fade started
       let npcAreaLoaderGeneration = null; // Release only the loader generation owned by this transition.
-      let sceneTransEpoch = 0, sceneTransPending = false; // Async travel and nested fade ownership.
+      let sceneTransEpoch = 0, sceneTransPending = false, sceneTransCatchupDone = false; // Async travel and nested fade ownership.
 
       // Active-area grid/scene/dimension accessors (getActiveCols/Rows/
       // Grid/Scene/TileAt) and building/den footprint collision checks
