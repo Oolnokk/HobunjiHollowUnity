@@ -10276,6 +10276,7 @@
         return meta;
       }
 
+      captureMemberWorldData.activeWorldOnly = true; // This serializer only mutates the selected world, so the bridge can detach just that record.
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.

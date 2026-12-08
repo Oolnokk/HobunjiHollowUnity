@@ -32,9 +32,15 @@
     }
   }
 
+  function hasPending() { return pending.size > 0 || pendingMutations.size > 0; } // Runtime detachment and idle-flush early exit.
+
   function flush() {
-    if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
-    for (const characterId of new Set([...pending.keys(), ...pendingMutations.keys()])) write(characterId);
+    if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() || !hasPending()) return;
+    try {
+      const meta = JSON.parse(localStorage.getItem(META_KEY) || 'null');
+      if (!meta?.characters?.some(character => pending.has(character.id) || pendingMutations.has(character.id))) return;
+      commitWithPending(meta, value => value); // One atomic write for all queued characters; failures retain every receipt.
+    } catch { /* Existing retry/pagehide path retains pending changes. */ }
   }
 
   function capturePending(meta) {
@@ -111,5 +117,5 @@
     return !!characterId && typeof mutator === 'function' && write(characterId, mutator);
   }
 
-  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending });
+  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending, hasPending });
 })();
