@@ -249,7 +249,7 @@
     if (!target || target.health <= 0) return false;
     // Route graph is authoritative for exterior climbs, including enemies
     // approaching a distant branch in the wall instead of their nearest face.
-    if (navigate(c, target.x, target.y, c.def?.chaseSpeed || c.def?.moveSpeed || deps.TILE * 2, dt)) return true;
+    if (navigate(c, target.x, target.y, c.def?.chaseSpeed || c.def?.moveSpeed || deps.TILE * 2, dt, false)) return true; // New obstacle hops wait for the actual locomotion target, not the pre-combat player probe.
     const network = networkForCurrentArea();
     if (network) return false; // Never fall back to an unrestricted legacy wall scan in wilderness.
     if (Math.hypot(target.x - c.x, target.y - c.y) > deps.TILE * MAX_TARGET_DIST_TILES) return false;
@@ -609,7 +609,7 @@
     return true;
   }
 
-  function navigate(c, goalX, goalY, speed, dt) {
+  function navigate(c, goalX, goalY, speed, dt, allowObstacleHop = true) {
     if (!deps || !c || ![goalX, goalY, c.x, c.y].every(Number.isFinite)) return false;
     if (!deps.isZoneArea(deps.getCurrentArea()) || c.areaId !== deps.getCurrentArea()) return false;
     if (c._cliffClimb || c._cliffRouteTravel) {
@@ -620,7 +620,7 @@
       return true;
     }
     if (c.health <= 0 || c.prone || c.knockbackT > 0 || c.onBranch) return false;
-    if (tryObstacleHop(c, goalX, goalY, speed)) return true; // Low obstacles precede costly cliff/ground detours.
+    if (allowObstacleHop && tryObstacleHop(c, goalX, goalY, speed)) return true; // Low obstacles precede costly cliff/ground detours.
     const net = networkForCurrentArea();
     if (!net) return false;
     if (tryCompanionLedgeDrop(c, goalX, goalY, net)) return true; // Mirrored falls outrank the longer return-to-climb route.
