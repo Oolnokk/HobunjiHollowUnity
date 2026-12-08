@@ -1,14 +1,14 @@
 {
   "schema": "hobunji_furniture_surface_author.v58",
   "id": "traderSack",
-  "notes": "Oversized brown canvas trader luggage adapted from the authored basic-bed pillow. Floor-relative geometry centered on a 1×1 tile; NPC-only back mount follows the Shattercask carryable schema. Reference carrier height .9 preserves proportional sack size.",
+  "notes": "Oversized brown canvas trader luggage adapted from the authored basic-bed pillow. Floor-relative geometry centered on a 1×1 tile; NPC-only back mount follows the Shattercask carryable schema. Reference carrier height .9 preserves proportional sack size. Back mount uses the live portrait center and portrait-local clearance; held pose retains its posterior-relative values.",
   "portraitFogMaskHidden": false,
   "bladedHazard": false,
   "stoneStalagmiteAutoBlade": false,
   "fireHazard": false,
-  "createdAt": "2026-12-06T12:22:57.441Z",
+  "createdAt": "2026-12-08T05:25:07.093Z",
   "surfaceRecognition": {
-    "splitAngleDeg": 24,
+    "splitAngleDeg": 70,
     "colorCode": false,
     "selectSurfaces": true,
     "multiSelect": true
@@ -143,14 +143,14 @@
       "name": "Stuffed canvas trader sack",
       "transform": {
         "x": 0,
-        "y": 0.5509,
-        "z": -0.1064,
+        "y": 0.2423,
+        "z": -0.0116,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.8173,
-        "sy": 0.6305,
-        "sz": 0.715
+        "sx": 0.6415,
+        "sy": 0.6049,
+        "sz": 0.4788
       },
       "color": "#98704a",
       "segments": 16,
@@ -191,14 +191,14 @@
       "name": "Folded canvas mouth",
       "transform": {
         "x": 0,
-        "y": 0.8452,
-        "z": -0.135,
+        "y": 0.5969,
+        "z": -0.0122,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.6129,
-        "sy": 0.1321,
-        "sz": 0.5434
+        "sx": 0.5295,
+        "sy": 0.1193,
+        "sz": 0.4578
       },
       "color": "#87603d",
       "segments": 16,
@@ -239,14 +239,14 @@
       "name": "Dark sack binding",
       "transform": {
         "x": 0,
-        "y": 0.7912,
-        "z": -0.135,
+        "y": 0.5331,
+        "z": -0.0075,
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 0.6222,
-        "sy": 0.045,
-        "sz": 0.5577
+        "sx": 0.5106,
+        "sy": 0.0858,
+        "sz": 0.3993
       },
       "color": "#533b26",
       "segments": 16,
@@ -912,6 +912,278 @@
         "tileSize": 1,
         "transparent": true
       }
+    },
+    "part_mxbsu21t_taot1:surface:116": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:124": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:132": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:148": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:156": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:164": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:140": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:172": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:118": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:122": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:134": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:138": {
+      "label": "Upward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:150": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:154": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:166": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
+    },
+    "part_mxbsu21t_taot1:surface:170": {
+      "label": "Downward Slope",
+      "role": "none",
+      "texture": {
+        "paddingX": 0,
+        "paddingY": 0,
+        "opacity": 1,
+        "source": "../../assets/textures/canvas.png",
+        "name": "canvas.png",
+        "fillEnabled": false,
+        "fillColor": "#533b26",
+        "mapping": "stretch",
+        "rotationDeg": 0,
+        "tileSize": 1,
+        "transparent": true
+      }
     }
   },
   "recognizedSurfaces": [
@@ -1000,6 +1272,10 @@
         77,
         78,
         79,
+        80,
+        81,
+        82,
+        83,
         84,
         85,
         86,
@@ -1008,6 +1284,14 @@
         89,
         90,
         91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        99,
         100,
         101,
         102,
@@ -1016,6 +1300,14 @@
         105,
         106,
         107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
         116,
         117,
         118,
@@ -1024,6 +1316,14 @@
         121,
         122,
         123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
         132,
         133,
         134,
@@ -1032,6 +1332,14 @@
         137,
         138,
         139,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
         148,
         149,
         150,
@@ -1040,6 +1348,14 @@
         153,
         154,
         155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
         164,
         165,
         166,
@@ -1048,6 +1364,14 @@
         169,
         170,
         171,
+        172,
+        173,
+        174,
+        175,
+        176,
+        177,
+        178,
+        179,
         180,
         181,
         182,
@@ -1056,6 +1380,14 @@
         185,
         186,
         187,
+        188,
+        189,
+        190,
+        191,
+        192,
+        193,
+        194,
+        195,
         196,
         197,
         198,
@@ -1064,6 +1396,10 @@
         201,
         202,
         203,
+        204,
+        205,
+        206,
+        207,
         208,
         209,
         210,
@@ -1145,7 +1481,7 @@
         286,
         287
       ],
-      "area": 1.433474589007517,
+      "area": 1.2537159391300725,
       "localCentroid": [
         0,
         0,
@@ -1167,172 +1503,10 @@
         0
       ],
       "bounds": {
-        "minU": -0.35749998688697815,
-        "maxU": 0.35749998688697815,
-        "minV": -0.35380396246910095,
-        "maxV": 0.35380396246910095
-      },
-      "label": "Upward Top",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#98704a",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_b5erc:surface:80",
-      "partId": "part_mxbsu21t_b5erc",
-      "recognizedType": "vertical side",
-      "faceIndices": [
-        80,
-        81,
-        82,
-        83,
-        108,
-        109,
-        110,
-        111,
-        112,
-        113,
-        114,
-        115,
-        140,
-        141,
-        142,
-        143,
-        144,
-        145,
-        146,
-        147,
-        172,
-        173,
-        174,
-        175,
-        176,
-        177,
-        178,
-        179,
-        204,
-        205,
-        206,
-        207
-      ],
-      "area": 0.267978961314284,
-      "localCentroid": [
-        -0.365886,
-        0,
-        0
-      ],
-      "localNormal": [
-        -1,
-        0,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        0,
-        1,
-        0
-      ],
-      "bounds": {
-        "minU": -0.2824397683143616,
-        "maxU": 0.2824397683143616,
-        "minV": -0.21964624524116516,
-        "maxV": 0.21964624524116516
-      },
-      "label": "Upward Top",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#98704a",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_b5erc:surface:92",
-      "partId": "part_mxbsu21t_b5erc",
-      "recognizedType": "vertical side",
-      "faceIndices": [
-        92,
-        93,
-        94,
-        95,
-        96,
-        97,
-        98,
-        99,
-        124,
-        125,
-        126,
-        127,
-        128,
-        129,
-        130,
-        131,
-        156,
-        157,
-        158,
-        159,
-        160,
-        161,
-        162,
-        163,
-        188,
-        189,
-        190,
-        191,
-        192,
-        193,
-        194,
-        195
-      ],
-      "area": 0.26797896131806986,
-      "localCentroid": [
-        0.365886,
-        0,
-        0
-      ],
-      "localNormal": [
-        1,
-        0,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        -1
-      ],
-      "basisV": [
-        0,
-        1,
-        0
-      ],
-      "bounds": {
-        "minU": -0.2824397683143616,
-        "maxU": 0.2824397683143616,
-        "minV": -0.21964624524116516,
-        "maxV": 0.21964624524116516
+        "minU": -0.2393999993801117,
+        "maxU": 0.2393999993801117,
+        "minV": -0.32074999809265137,
+        "maxV": 0.32074999809265137
       },
       "label": "Upward Top",
       "role": "none",
@@ -1466,160 +1640,11 @@
         108,
         109,
         110,
-        111
-      ],
-      "area": 0.2764908578578203,
-      "localCentroid": [
-        0,
-        0.053788,
-        0
-      ],
-      "localNormal": [
-        0,
-        1,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        1,
-        0,
-        0
-      ],
-      "bounds": {
-        "minU": -0.26258501410484314,
-        "maxU": 0.26258501410484314,
-        "minV": -0.29616922140123514,
-        "maxV": 0.29616922140119406
-      },
-      "label": "Upward Top",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:112",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        111,
         112,
         113,
-        142,
-        143
-      ],
-      "area": 0.008794184501844608,
-      "localCentroid": [
-        -0.293442,
-        0.014776,
-        0
-      ],
-      "localNormal": [
-        -0.945057,
-        0.326906,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        0.326906,
-        0.945057,
-        0
-      ],
-      "bounds": {
-        "minU": -0.1413906216621399,
-        "maxU": 0.1413906216621399,
-        "minV": -0.10018049371669943,
-        "maxV": -0.06365702364317788
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:114",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
         114,
-        115
-      ],
-      "area": 0.002726393465136959,
-      "localCentroid": [
-        -0.261807,
-        0.014776,
-        0.175053
-      ],
-      "localNormal": [
-        -0.785261,
-        0.339981,
-        0.517473
-      ],
-      "basisU": [
-        0.55025,
-        0,
-        0.835
-      ],
-      "basisV": [
-        0.283884,
-        0.940432,
-        -0.187075
-      ],
-      "bounds": {
-        "minU": -0.04172471204279214,
-        "maxU": 0.046016158607986773,
-        "minV": -0.10888693965950388,
-        "maxV": -0.07728357343246914
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:116",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        115,
         116,
         117,
         118,
@@ -1627,211 +1652,15 @@
         120,
         121,
         122,
-        123
-      ],
-      "area": 0.015530591985346637,
-      "localCentroid": [
-        0,
-        0.014776,
-        0.249789
-      ],
-      "localNormal": [
-        0,
-        0.315965,
-        0.948771
-      ],
-      "basisU": [
-        1,
-        0,
-        0
-      ],
-      "basisV": [
-        0,
-        0.948771,
-        -0.315965
-      ],
-      "bounds": {
-        "minU": -0.24210815131664276,
-        "maxU": 0.24210815131664276,
-        "minV": -0.08584773206050703,
-        "maxV": -0.03734967410518254
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:124",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        123,
         124,
-        125
-      ],
-      "area": 0.002726393465136958,
-      "localCentroid": [
-        0.261807,
-        0.014776,
-        0.175053
-      ],
-      "localNormal": [
-        0.785261,
-        0.339981,
-        0.517473
-      ],
-      "basisU": [
-        0.55025,
-        0,
-        -0.835
-      ],
-      "basisV": [
-        -0.283884,
-        0.940432,
-        -0.187075
-      ],
-      "bounds": {
-        "minU": -0.046016158607986746,
-        "maxU": 0.041724712042792156,
-        "minV": -0.10888693965950386,
-        "maxV": -0.07728357343246911
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:126",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        125,
         126,
         127,
         128,
-        129
-      ],
-      "area": 0.008794184502045964,
-      "localCentroid": [
-        0.293442,
-        0.014776,
-        0
-      ],
-      "localNormal": [
-        0.945057,
-        0.326906,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        -1
-      ],
-      "basisV": [
-        -0.326906,
-        0.945057,
-        0
-      ],
-      "bounds": {
-        "minU": -0.14139062166213986,
-        "maxU": 0.14139062166213986,
-        "minV": -0.1001804937165902,
-        "maxV": -0.06365702364307418
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:130",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        129,
         130,
-        131
-      ],
-      "area": 0.002726393465136959,
-      "localCentroid": [
-        0.261807,
-        0.014776,
-        -0.175053
-      ],
-      "localNormal": [
-        0.785261,
-        0.339981,
-        -0.517473
-      ],
-      "basisU": [
-        -0.55025,
-        0,
-        -0.835
-      ],
-      "basisV": [
-        -0.283884,
-        0.940432,
-        0.187075
-      ],
-      "bounds": {
-        "minU": -0.04172471204279214,
-        "maxU": 0.046016158607986773,
-        "minV": -0.10888693965950388,
-        "maxV": -0.07728357343246914
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:132",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        131,
         132,
         133,
         134,
@@ -1839,211 +1668,15 @@
         136,
         137,
         138,
-        139
-      ],
-      "area": 0.015530591985346637,
-      "localCentroid": [
-        0,
-        0.014776,
-        -0.249789
-      ],
-      "localNormal": [
-        0,
-        0.315965,
-        -0.948771
-      ],
-      "basisU": [
-        -1,
-        0,
-        0
-      ],
-      "basisV": [
-        0,
-        0.948771,
-        0.315965
-      ],
-      "bounds": {
-        "minU": -0.24210815131664276,
-        "maxU": 0.24210815131664276,
-        "minV": -0.08584773206050703,
-        "maxV": -0.03734967410518254
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:140",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "upward slope",
-      "faceIndices": [
+        139,
         140,
-        141
-      ],
-      "area": 0.002726393465136958,
-      "localCentroid": [
-        -0.261807,
-        0.014776,
-        -0.175053
-      ],
-      "localNormal": [
-        -0.785261,
-        0.339981,
-        -0.517473
-      ],
-      "basisU": [
-        -0.55025,
-        0,
-        0.835
-      ],
-      "basisV": [
-        0.283884,
-        0.940432,
-        0.187075
-      ],
-      "bounds": {
-        "minU": -0.046016158607986746,
-        "maxU": 0.041724712042792156,
-        "minV": -0.10888693965950386,
-        "maxV": -0.07728357343246911
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:144",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        141,
+        142,
+        143,
         144,
         145,
-        174,
-        175
-      ],
-      "area": 0.008794184502174745,
-      "localCentroid": [
-        -0.293442,
-        -0.014776,
-        0
-      ],
-      "localNormal": [
-        -0.945057,
-        -0.326906,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        -0.326906,
-        0.945057,
-        0
-      ],
-      "bounds": {
-        "minU": -0.1413906216621399,
-        "maxU": 0.1413906216621399,
-        "minV": 0.06365702363961244,
-        "maxV": 0.10018049371412271
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:146",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
         146,
-        147
-      ],
-      "area": 0.0027263934652381706,
-      "localCentroid": [
-        -0.261807,
-        -0.014776,
-        0.175053
-      ],
-      "localNormal": [
-        -0.785261,
-        -0.339981,
-        0.517473
-      ],
-      "basisU": [
-        0.55025,
-        0,
-        0.835
-      ],
-      "basisV": [
-        -0.283884,
-        0.940432,
-        0.187075
-      ],
-      "bounds": {
-        "minU": -0.0417247120427922,
-        "maxU": 0.046016158607986746,
-        "minV": 0.07728357342842689,
-        "maxV": 0.10888693965663486
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:148",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        147,
         148,
         149,
         150,
@@ -2051,211 +1684,15 @@
         152,
         153,
         154,
-        155
-      ],
-      "area": 0.015530591985938378,
-      "localCentroid": [
-        0,
-        -0.014776,
-        0.249789
-      ],
-      "localNormal": [
-        0,
-        -0.315965,
-        0.948771
-      ],
-      "basisU": [
-        1,
-        0,
-        0
-      ],
-      "basisV": [
-        0,
-        0.948771,
-        0.315965
-      ],
-      "bounds": {
-        "minU": -0.24210815131664276,
-        "maxU": 0.24210815131664276,
-        "minV": 0.03734967410258769,
-        "maxV": 0.08584773205844692
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:156",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        155,
         156,
-        157
-      ],
-      "area": 0.0027263934652381715,
-      "localCentroid": [
-        0.261807,
-        -0.014776,
-        0.175053
-      ],
-      "localNormal": [
-        0.785261,
-        -0.339981,
-        0.517473
-      ],
-      "basisU": [
-        0.55025,
-        0,
-        -0.835
-      ],
-      "basisV": [
-        0.283884,
-        0.940432,
-        0.187075
-      ],
-      "bounds": {
-        "minU": -0.046016158607986746,
-        "maxU": 0.0417247120427922,
-        "minV": 0.07728357342842689,
-        "maxV": 0.10888693965663486
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:158",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        157,
         158,
         159,
         160,
-        161
-      ],
-      "area": 0.0087941845023761,
-      "localCentroid": [
-        0.293442,
-        -0.014776,
-        0
-      ],
-      "localNormal": [
-        0.945057,
-        -0.326906,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        -1
-      ],
-      "basisV": [
-        0.326906,
-        0.945057,
-        0
-      ],
-      "bounds": {
-        "minU": -0.14139062166213986,
-        "maxU": 0.14139062166213986,
-        "minV": 0.06365702363950876,
-        "maxV": 0.1001804937140135
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:162",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        161,
         162,
-        163
-      ],
-      "area": 0.0027263934652381706,
-      "localCentroid": [
-        0.261807,
-        -0.014776,
-        -0.175053
-      ],
-      "localNormal": [
-        0.785261,
-        -0.339981,
-        -0.517473
-      ],
-      "basisU": [
-        -0.55025,
-        0,
-        -0.835
-      ],
-      "basisV": [
-        0.283884,
-        0.940432,
-        -0.187075
-      ],
-      "bounds": {
-        "minU": -0.0417247120427922,
-        "maxU": 0.046016158607986746,
-        "minV": 0.07728357342842689,
-        "maxV": 0.10888693965663486
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:164",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        163,
         164,
         165,
         166,
@@ -2263,107 +1700,11 @@
         168,
         169,
         170,
-        171
-      ],
-      "area": 0.015530591985938378,
-      "localCentroid": [
-        0,
-        -0.014776,
-        -0.249789
-      ],
-      "localNormal": [
-        0,
-        -0.315965,
-        -0.948771
-      ],
-      "basisU": [
-        -1,
-        0,
-        0
-      ],
-      "basisV": [
-        0,
-        0.948771,
-        -0.315965
-      ],
-      "bounds": {
-        "minU": -0.24210815131664276,
-        "maxU": 0.24210815131664276,
-        "minV": 0.03734967410258769,
-        "maxV": 0.08584773205844692
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:172",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "downward slope",
-      "faceIndices": [
+        171,
         172,
-        173
-      ],
-      "area": 0.0027263934652381715,
-      "localCentroid": [
-        -0.261807,
-        -0.014776,
-        -0.175053
-      ],
-      "localNormal": [
-        -0.785261,
-        -0.339981,
-        -0.517473
-      ],
-      "basisU": [
-        -0.55025,
-        0,
-        0.835
-      ],
-      "basisV": [
-        -0.283884,
-        0.940432,
-        -0.187075
-      ],
-      "bounds": {
-        "minU": -0.046016158607986746,
-        "maxU": 0.0417247120427922,
-        "minV": 0.07728357342842689,
-        "maxV": 0.10888693965663486
-      },
-      "label": "Vertical Side",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": false,
-        "fillColor": "#87603d",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_7abz1:surface:176",
-      "partId": "part_mxbsu21t_7abz1",
-      "recognizedType": "underside",
-      "faceIndices": [
+        173,
+        174,
+        175,
         176,
         177,
         178,
@@ -2477,21 +1818,21 @@
         286,
         287
       ],
-      "area": 0.27649085785587524,
+      "area": 0.49548639303625774,
       "localCentroid": [
         0,
-        -0.053788,
+        0,
         0
       ],
       "localNormal": [
         0,
-        -1,
+        1,
         0
       ],
       "basisU": [
         0,
         0,
-        -1
+        1
       ],
       "basisV": [
         1,
@@ -2499,12 +1840,12 @@
         0
       ],
       "bounds": {
-        "minU": -0.26258501410484314,
-        "maxU": 0.26258501410484314,
-        "minV": -0.29616922140123514,
-        "maxV": 0.29616922140119406
+        "minU": -0.2289000004529953,
+        "maxU": 0.2289000004529953,
+        "minV": -0.26475000381469727,
+        "maxV": 0.26475000381469727
       },
-      "label": "Underside",
+      "label": "Upward Top",
       "role": "none",
       "texture": {
         "paddingX": 0,
@@ -2636,56 +1977,7 @@
         108,
         109,
         110,
-        111
-      ],
-      "area": 0.27922166892583133,
-      "localCentroid": [
-        0,
-        0.018459,
-        0
-      ],
-      "localNormal": [
-        0,
-        1,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        1,
-        0,
-        0
-      ],
-      "bounds": {
-        "minU": -0.2694951593875885,
-        "maxU": 0.2694951593875885,
-        "minV": -0.30066323280334706,
-        "maxV": 0.3006632328033424
-      },
-      "label": "Upward Top",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": true,
-        "fillColor": "#533b26",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_taot1:surface:112",
-      "partId": "part_mxbsu21t_taot1",
-      "recognizedType": "upward top",
-      "faceIndices": [
+        111,
         112,
         113,
         114,
@@ -2717,56 +2009,7 @@
         140,
         141,
         142,
-        143
-      ],
-      "area": 0.027780822081222473,
-      "localCentroid": [
-        0,
-        0.005033,
-        0
-      ],
-      "localNormal": [
-        0,
-        1,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        1
-      ],
-      "basisV": [
-        1,
-        0,
-        0
-      ],
-      "bounds": {
-        "minU": -0.2788499891757965,
-        "maxU": 0.2788499891757965,
-        "minV": -0.3111000061035156,
-        "maxV": 0.3111000061035156
-      },
-      "label": "Upward Slope",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": true,
-        "fillColor": "#533b26",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_taot1:surface:144",
-      "partId": "part_mxbsu21t_taot1",
-      "recognizedType": "underside",
-      "faceIndices": [
+        143,
         144,
         145,
         146,
@@ -2798,56 +2041,7 @@
         172,
         173,
         174,
-        175
-      ],
-      "area": 0.027780822081805306,
-      "localCentroid": [
-        0,
-        -0.005033,
-        0
-      ],
-      "localNormal": [
-        0,
-        -1,
-        0
-      ],
-      "basisU": [
-        0,
-        0,
-        -1
-      ],
-      "basisV": [
-        1,
-        0,
-        0
-      ],
-      "bounds": {
-        "minU": -0.2788499891757965,
-        "maxU": 0.2788499891757965,
-        "minV": -0.3111000061035156,
-        "maxV": 0.3111000061035156
-      },
-      "label": "Downward Slope",
-      "role": "none",
-      "texture": {
-        "paddingX": 0,
-        "paddingY": 0,
-        "opacity": 1,
-        "source": "../../assets/textures/canvas.png",
-        "name": "canvas.png",
-        "fillEnabled": true,
-        "fillColor": "#533b26",
-        "mapping": "stretch",
-        "rotationDeg": 0,
-        "tileSize": 1,
-        "transparent": true
-      }
-    },
-    {
-      "id": "part_mxbsu21t_taot1:surface:176",
-      "partId": "part_mxbsu21t_taot1",
-      "recognizedType": "underside",
-      "faceIndices": [
+        175,
         176,
         177,
         178,
@@ -2961,21 +2155,21 @@
         286,
         287
       ],
-      "area": 0.2792216689238047,
+      "area": 0.39747620799050803,
       "localCentroid": [
         0,
-        -0.018459,
+        0,
         0
       ],
       "localNormal": [
         0,
-        -1,
+        1,
         0
       ],
       "basisU": [
         0,
         0,
-        -1
+        1
       ],
       "basisV": [
         1,
@@ -2983,12 +2177,12 @@
         0
       ],
       "bounds": {
-        "minU": -0.2694951593875885,
-        "maxU": 0.2694951593875885,
-        "minV": -0.30066323280334706,
-        "maxV": 0.3006632328033424
+        "minU": -0.19965000450611115,
+        "maxU": 0.19965000450611115,
+        "minV": -0.25529998540878296,
+        "maxV": 0.25529998540878296
       },
-      "label": "Underside",
+      "label": "Upward Top",
       "role": "none",
       "texture": {
         "paddingX": 0,
@@ -3011,11 +2205,11 @@
     "version": 1,
     "mode": "auto",
     "measured": {
-      "sizeX": 0.817,
-      "sizeY": 0.676,
-      "sizeZ": 0.715,
-      "minY": 0.236,
-      "maxY": 0.911,
+      "sizeX": 0.641,
+      "sizeY": 0.717,
+      "sizeZ": 0.479,
+      "minY": -0.06,
+      "maxY": 0.657,
       "cellsW": 1,
       "cellsD": 1,
       "cellsH": 1
@@ -3048,8 +2242,8 @@
     "backCarry": {
       "position": {
         "x": -0.0489,
-        "y": 0.3426,
-        "z": 0.1565
+        "y": 0.3007,
+        "z": 0.1511
       },
       "rotation": {
         "x": 0,
@@ -3065,8 +2259,9 @@
       "portraitAnchor": {
         "x": 0,
         "y": 0,
-        "z": 0
-      }
+        "z": -0.09
+      },
+      "coordinateSpace": "portrait-relative"
     },
     "hitbox": {
       "enabled": false,

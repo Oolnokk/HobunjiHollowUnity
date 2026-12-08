@@ -208,7 +208,8 @@ assert(author.includes('posteriorAnchorForModel(model') &&
   author.includes('carry_reference_attachment') &&
   author.includes('carryPosteriorZ') &&
   author.includes('babyMountWorld.copy(mountPoint).add(attachmentOffset)') &&
-  author.includes('const mountPoint=previewPosterior') &&
+  author.includes('let mountPoint=previewPosterior') &&
+  author.includes("const portraitRelative=!editingBaby&&isBack&&a.coordinateSpace==='portrait-relative'") &&
   author.includes('carryPortraitAnchorRow') &&
   author.includes("el('carryPosterior'+axis).disabled=id==='baby'"),
   'editor preserves independent held/back offsets in the same species-adjusted posterior frame');

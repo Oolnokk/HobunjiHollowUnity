@@ -89,6 +89,10 @@ const pose=()=>({
   localToWorld(point){point.multiply(this.scale).applyQuaternion(this.quaternion).add(this.position);return this.parent?this.parent.localToWorld(point):point;},
 });
 const previewActor=pose(),babyPoseFrame=pose(),babyRotateProxy=pose();
+const previewRig=pose(),previewPortraitModel=pose(); // Real preview hierarchy for the opt-in luggage fixture.
+previewPortraitModel.parent=previewRig;previewRig.parent=previewActor;
+previewPortraitModel.userData={visualCentroidLocalX:.02,visualCentroidLocalY:.31,visualCentroidLocalZ:.01};
+previewPortraitModel.position.set(0,.45,0);
 babyPoseFrame.parent=pose(); // Model the real scaled carrier parent, not just a translation-only mock.
 const previewPosterior=new Vector3(.07,.43,-.04);
 const state={selectedType:'carry',selectedId:'baby',carryable:{
@@ -110,9 +114,10 @@ const root=pose();
 const window={ProceduralHandAttachments:{modelCalibrationForSpecies:()=>null}};
 const flags={editingBaby:true,previewEnabled:true,activeEditorMode:'carry',transformDragging:false};
 const make=new Function('THREE','ctx',`
-  const {state,previewActor,babyPoseFrame,babyRotateProxy,previewPosterior,previewHands,root,window,flags,logged}=ctx;
+  const {state,previewActor,babyPoseFrame,babyRotateProxy,previewPosterior,previewHands,root,window,flags,logged,previewRig,previewPortraitModel}=ctx;
   const DEG=Math.PI/180;
   const tempRotation=new THREE.Quaternion(),tempOffset=new THREE.Vector3();
+  const portraitMountScratch=new THREE.Vector3(); // Mirrors the production editor scratch vector.
   const babyMountWorld=new THREE.Vector3(),babyAnchorWorld=new THREE.Vector3();
   const babyEulerScratch=new THREE.Euler(0,0,0,'XYZ'),babyRotationScratch=new THREE.Quaternion();
   const handLocalEuler=new THREE.Euler(),handLocalQuat=new THREE.Quaternion();
@@ -133,7 +138,7 @@ const make=new Function('THREE','ctx',`
     previewActive,posteriorMarker,attachmentMarker,attachmentLine,elbowGuideRoot,
     setMode(mode){activeEditorMode=mode;},setKeep(value){keepCarrierVisible=value;},setEnabled(value){previewEnabled=value;},setFurniturePose(value){furniturePreviewPose=value;},
     setEdit(value){editingBaby=value;},setView(value){babyPoseView=value;},setDragging(value){transformDragging=value;}};
-`)(T,{state,previewActor,babyPoseFrame,babyRotateProxy,previewPosterior,previewHands,root,window,flags,logged});
+`)(T,{state,previewActor,babyPoseFrame,babyRotateProxy,previewPosterior,previewHands,root,window,flags,logged,previewRig,previewPortraitModel});
 
 function closeVec(actual,expected,label){
   for(const axis of ['x','y','z'])assert(near(actual[axis],expected[axis],1e-4),label+' '+axis+': '+actual[axis]+' vs '+expected[axis]);
@@ -239,6 +244,23 @@ closeVec(previewActor.localToWorld(new Vector3(scaledMount.x,scaledMount.y,scale
 closeVec(make.attachmentMarker.position,scaledMount,'marker displays the actual scaled posterior offset');
 assert(near(previewActor.scale.x,held.size),'anatomy scale must not overwrite the independent inverse mount size');
 delete previewActor.userData;
+// Portrait-relative luggage uses the painted centroid plus its own clearance, not the hip.
+make.setFurniturePose('back');
+back.coordinateSpace='portrait-relative';
+state.carryable.referenceCarrierHeight=1.2;
+previewRig.scale.set(.8,.75,.9);
+previewActor.userData={carrierRigScale:{x:.8,y:.75,z:.9}};
+previewPortraitModel.scale.set(1.1,.95,1.2);
+previewPortraitModel.quaternion.setFromEuler(new Euler(0,.2,0));
+make.syncHoldingPreview();
+const portraitContact=new Vector3(.02,.31,.01).add(new Vector3(.03,-.015,.04).multiplyScalar(.9/1.2));
+closeVec(previewPortraitModel.localToWorld(new Vector3().copy(portraitContact)),new Vector3(back.position.x,back.position.y,back.position.z),
+  'portrait-relative clearance and shifted centroid meet the authored furniture anchor');
+closeVec(make.attachmentMarker.position,portraitContact.multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).add(previewPortraitModel.position).multiply(previewRig.scale),
+  'cyan guide uses the same portrait-space contact');
+assert(near(previewActor.scale.x,back.size/(.9/1.2)),'portrait luggage preserves height-relative mount size');
+delete back.coordinateSpace;delete state.carryable.referenceCarrierHeight;delete previewActor.userData;
+previewRig.scale.setScalar(1);previewPortraitModel.scale.setScalar(1);previewPortraitModel.quaternion.identity();
 // Retained reference: leaving Carryable preserves the authored pose, not its gizmos.
 make.setFurniturePose('back');make.syncHoldingPreview();
 const retainedPosition=previewActor.position.toArray(),retainedRotation=previewActor.quaternion.toArray();
