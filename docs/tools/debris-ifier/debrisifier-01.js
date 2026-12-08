@@ -12,6 +12,7 @@
   const params = new URLSearchParams(location.search);
   const embeddedRuntime = params.get('devRuntime') === '1' || params.get('embedded') === 'devRandomRuin';
   const debug = document.getElementById('debug');
+  const asyncOutdoorRuntime = embeddedRuntime && params.get('runtimeAsync') === '1'; // Outdoor generation must not block the main thread on synchronous network I/O.
 
   const fail = message => {
     if (debug) debug.textContent = `Debris-ifier bootstrap: FAILED — ${message}`;
@@ -19,6 +20,19 @@
   };
 
   function loadApi() {
+    if (asyncOutdoorRuntime) {
+      // External async script preserves the shared V50 lexical realm; readiness
+      // is still signaled only when DebrisifierV50 has been published.
+      const api = document.createElement('script');
+      api.src = 'debrisifier-v50-api.js?v=20261201ancientVaultDebris1';
+      api.onerror = () => fail('V50 outdoor API did not load.');
+      api.onload = () => {
+        if (!window.DebrisifierV50) fail('V50 outdoor API did not export DebrisifierV50.');
+        else if (debug) debug.textContent = 'Debris-ifier embedded runtime ready.';
+      };
+      document.head.appendChild(api);
+      return;
+    }
     if (embeddedRuntime) {
       try {
         const request = new XMLHttpRequest(); // Used only by the hidden dev generator so the API bytes cannot be starved behind the live game's startup asset queue.
@@ -221,6 +235,18 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
     return patched;
   }
 
+  if (asyncOutdoorRuntime) {
+    // Keep the guarded exact-source patching, but don't synchronously wait
+    // for network bytes in an iframe sharing the game's main thread.
+    fetch('debrisifier-v50-source.js').then(response => {
+      if (!response.ok) throw new Error('readable V50 source HTTP ' + response.status);
+      return response.text();
+    }).then(source => {
+      if (debug) debug.textContent = 'Debris-ifier embedded runtime: source loaded; applying verified patches…';
+      injectSource(patchEmbeddedRuntime(source));
+    }).catch(error => fail(error?.message || String(error)));
+    return;
+  }
   if (embeddedRuntime) {
     try {
       const request = new XMLHttpRequest(); // Used only by the hidden dev generator so the protected V50 source is parser-blocking/high-priority instead of an async fetch starved behind the live game's startup asset queue.
