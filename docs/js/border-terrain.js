@@ -810,6 +810,8 @@
       // any leaf TRS/manual-matrix/update-hook writer, invalidate its branch.
       // Density, layer, fade, visibility and instance-buffer edits do not move it.
       window.DenseForestWallBatches?.enrollStaticMatrixBranch?.(group);
+      // The auxiliary union owner observes layer writes; topology edits retire this producer-owned root.
+      window.AuxPassRootPrune?.enrollStaticRoot?.(group);
       if (Array.isArray(scene.items) && !scene.items.includes(group)) scene.items.push(group);
       chunkCount++;
     }
