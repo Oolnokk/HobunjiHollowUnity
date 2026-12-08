@@ -6267,8 +6267,12 @@
       let autoTargetSightFrame = -1; // Keeps obstacle collection to one lookup per frame.
       let autoTargetSightObstacles = []; // Cached active-area geometry for all candidate checks in the same frame.
 
+      function rangedAutoTargetBlocked() {
+        return heldMode === 'tool' && activeTool === 'ranged' && !window.Mounts?.isMountedActor?.(player);
+      }
+
       function mobileAutoTargetEnabled() {
-        return desktopLockOnActive || (!isDesktop && !!window.Combat?.input?.isAutoTargetEnabled?.());
+        return !rangedAutoTargetBlocked() && (desktopLockOnActive || (!isDesktop && !!window.Combat?.input?.isAutoTargetEnabled?.()));
       }
       // Desktop/controller Lock-On (Z-targeting): the same persistent target,
       // red lock ring and camera tracking the mobile auto-target uses, toggled
@@ -6290,7 +6294,7 @@
       }
       function toggleLockOn() {
         if (releaseLockOn()) return false;
-        const rangedOut = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged;
+        if (rangedAutoTargetBlocked()) return false; // On-foot ranged aim is manual. = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged;
         if (!meleeWeaponOut() && !rangedOut) {
           if (!equipmentSlots.weapon) return false;
           heldMode = 'tool';
@@ -6357,13 +6361,14 @@
         const yawError = Math.atan2(mobileAutoTargetView.x, -mobileAutoTargetView.z); // Camera looks along local -Z; a target to screen-right needs a negative orbit azimuth change.
         const pitchError = Math.atan2(mobileAutoTargetView.y, horizontal); // Positive screen-up error needs a smaller downward camera pitch.
         const distanceTiles = Math.hypot(target.x - player.x, target.y - player.y) / TILE; // Close sidesteps should take longer to track than distant motion.
-        mobileAutoCameraResponseS = 0.2 + 0.8 / (1 + Math.max(0, distanceTiles));
-        const blend = 1 - Math.exp(-Math.min(0.05, Math.max(0, Number(dt) || 0)) / mobileAutoCameraResponseS); // No instantaneous target snap or catch-up jump after a stalled frame.
+        const combat = window.Combat; // Shared angular response owned by Combat.
+        mobileAutoCameraResponseS = combat.alignmentResponseSeconds(distanceTiles);
+        const turnMultiplier = combat.postAttackTurnMultiplier?.(player) ?? 1; // Automatic aim honors recovery slowdown.
         const orbitGain = Math.max(1, Math.hypot(horizontal, mobileAutoTargetView.y) / Math.max(0.5, distanceTiles)); // Compensates a long camera boom: orbiting the player moves a close target less than rotating a camera in place.
         const yawCorrection = Math.max(-Math.PI, Math.min(Math.PI, yawError * orbitGain)); // Keeps compensation bounded so a nearby crossing cannot cause an instantaneous flip.
         const pitchCorrection = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitchError * orbitGain)); // Same bounded correction for a close target's vertical movement.
-        cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - yawCorrection * 180 / Math.PI * blend);
-        cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(cameraAngleOffsetDeg - pitchCorrection * 180 / Math.PI * blend);
+        cameraAzimuthOffsetDeg = wrapAzimuthDeg(cameraAzimuthOffsetDeg - combat.alignmentTurnStep(yawCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
+        cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(cameraAngleOffsetDeg - combat.alignmentTurnStep(pitchCorrection, dt, distanceTiles, turnMultiplier) * 180 / Math.PI);
         mobileAutoCameraActive = true;
         _cachedPerspectiveTargetAt = -1;
       }
@@ -6459,6 +6464,10 @@
       }
 
       function computeAutoTarget(preview = false) {
+        if (rangedAutoTargetBlocked()) {
+          if (!preview) manualAutoTarget = null;
+          return null;
+        }
         const rangedActive = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged; // Only equipped mobile combat tools acquire targets.
         if (!autoTargetPlatformAllowed() || (!preview && !mobileAutoTargetEnabled()) || (!meleeWeaponOut() && !rangedActive)) {
           if (!preview) manualAutoTarget = null;
@@ -6500,6 +6509,15 @@
       }
 
       function findAutoTarget() {
+        if (rangedAutoTargetBlocked()) {
+          if (desktopLockOnActive) releaseLockOn();
+          manualAutoTarget = null;
+          if (autoTargetCacheValue || availableAutoTargetCacheValue) {
+            autoTargetCacheValue = availableAutoTargetCacheValue = null;
+            invalidateAutoTargetCache();
+          }
+          return null; // Same-frame dismount or weapon swap cannot reuse an earlier lock.
+        }
         if (autoTargetCacheFrame === gameFrameSerial && autoTargetCacheValue?.health <= 0) invalidateAutoTargetCache(); // A death this frame must not return the old target.
         if (autoTargetCacheFrame === gameFrameSerial) return autoTargetCacheValue;
         autoTargetCacheValue = computeAutoTarget();
@@ -6508,6 +6526,7 @@
       }
 
       function findAvailableAutoTarget() {
+        if (rangedAutoTargetBlocked()) return null;
         if (!desktopLockOnActive && (isDesktop || window.Combat?.input?.autoTargetAvailable !== true)) return null; // Disabled mobile assist never previews targets; explicit lock-on remains supported.
         if (mobileAutoTargetEnabled()) return findAutoTarget();
         if (availableAutoTargetCacheFrame !== gameFrameSerial) {
@@ -8037,6 +8056,7 @@
           const windStartX = c.x, windStartY = c.y; // Idle fallback is eligible only if no other motion owner moved this actor.
           window.ResourceSystem?.beginMovementFrame?.(c);
           const jugEscape=window.AdventuringJug?.escapeTarget?.(c); // Null for dry ground or living creatures.
+          const facingBeforeAi = c.facing; // Detect a turn already applied by an attack/behavior owner this tick.
           let moving = false, aimAngle = c.facing || 0, forageResult = null; // Shared foraging return feeds ordinary movement + sprite animation.
           // Humanoids retain their ordinary chase wrapper; all other ground actors and staggered humanoids share this early dodge seam.
           const dodgeInFlight = !!(c._enemyDodge || c._enemyDodgePending); // Committed reactions are advanced even if the actor leaves chase.
@@ -8495,8 +8515,18 @@
           const attackBusyNow = enemyAttackBusy(c); // Compared with the prior frame to start the shared turn-recovery ramp for every enemy attack system.
           if (c._enemyAttackBusyLastFrame && !attackBusyNow) window.Combat?.noteAttackFinished?.(c);
           c._enemyAttackBusyLastFrame = attackBusyNow;
-          if (c.state !== 'searching' && (c.state === 'chase' || def.hostile !== false)) {
-            const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(c) ?? 1; // Enemy turns slow to near-zero after attacking, then smoothly recover.
+          if (c.state === 'chase') {
+            // Attack alignment and active attacks may already own facing.
+            // Never apply a second turn or rotate a committed strike toward a new bearing.
+            if (!attackBusyNow && c.facing === facingBeforeAi) {
+              const delta = angleDiff(aimAngle, c.facing || 0); // Shortest correction to the AI heading.
+              const distanceTiles = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / TILE; // Same separation scaling as lock-on.
+              const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(c) ?? 1;
+              c.facing = (c.facing || 0) + window.Combat.alignmentTurnStep(delta, entityDt, distanceTiles, turnMultiplier);
+            }
+            aimAngle = c.facing || 0; // Sprite and logical attack heading agree.
+          } else if (c.state !== 'searching' && def.hostile !== false) {
+            const turnMultiplier = window.Combat?.postAttackTurnMultiplier?.(c) ?? 1;
             const maxTurn = ENEMY_COMBAT_TURN_RATE_RAD_S * turnMultiplier * entityDt;
             c.facing = (c.facing || 0) + window.FormatUtils.clamp(angleDiff(aimAngle, c.facing || 0), -maxTurn, maxTurn);
           } else {
@@ -31818,7 +31848,9 @@
           const target = manualAutoTarget;
           const availableTarget = findAvailableAutoTarget(); // Reports a candidate only for available mobile assist or deliberate lock-on.
           return {
-            latestChange: 'Mobile autotarget is unavailable: its Settings row, target button, encounter checks and candidate previews are disabled. Deliberate lock-on remains available.',
+            latestChange: 'Shared angle-scaled combat tracking; ranged lock-on is mounted-only.',
+            rangedAutoTargetBlocked: rangedAutoTargetBlocked(),
+            peakTurnDegS: window.Combat?.targetingConfig?.enemyAlignmentTurnRateDegS,
             area: currentArea,
             inputSlots: [1, 2].map(slot => window.Combat?.input?.getState?.(slot)),
             swing: { remainingS: toolSwingT, held: combatSwingHeld },
@@ -31862,6 +31894,8 @@
               ? { x: Math.round(c._enemySearchLastKnownX / TILE), y: Math.round(c._enemySearchLastKnownY / TILE) } : null,
             searchTimeRemainingS: Number.isFinite(c._enemySearchT) ? Math.max(0, c._enemySearchT) : null,
             attackBusy: enemyAttackBusy(c),
+            rangedAimDeg: Number.isFinite(c._rangedAimAngle) ? c._rangedAimAngle * 180 / Math.PI : null,
+            rangedMounted: !!(c.rosterRecord?.mountSpecies || c.avatarRef?.riderMount),
             turnRecoveryMultiplier: window.Combat?.postAttackTurnMultiplier?.(c) ?? 1,
           })),
         currentAreaOcclusionMeshCount: () => currentAreaOcclusionMeshes().length,

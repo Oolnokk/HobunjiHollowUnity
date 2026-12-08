@@ -27,11 +27,13 @@ const targetContext = { isDesktop:false,enabled:true,window:{Combat:{input:{auto
 { const cycle = {}; vm.runInNewContext(fs.readFileSync('docs/js/auto-target-cycle.js', 'utf8'), { window: cycle }); targetContext.window.AutoTargetCycle = cycle.AutoTargetCycle; } // The real ordering helper game.js loads first.
 vm.createContext(targetContext);
 function load(start,end) { vm.runInContext(game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))),targetContext); }
-load('      function mobileAutoTargetEnabled()', '      const mobileAutoTargetView');
+load('      function rangedAutoTargetBlocked()', '      const mobileAutoTargetView');
 load('      function autoTargetCandidateValid(', '      function autoTargetVisible(');
 load('      function meleeWeaponOut()', '      function commitMeleeAttackFacing(');
 load('      function meleeAttackTargetCandidate(', '      function computeAutoTarget(');
 load('      function computeAutoTarget(', '      function invalidateAutoTargetCache(');
+targetContext.window.Mounts = { isMountedActor: () => targetContext.mounted === true }; // Exercise the mounted gate.
+targetContext.mounted = true;
 targetContext.activeCameraAzimuthRad = () => Math.PI / 2;
 load('      function targetStickWorldAngle(', '      function swapAutoTarget(');
 assert(Math.abs(targetContext.targetStickWorldAngle(1,0) + Math.PI/2)<1e-8,'target stick follows rotated camera right');
@@ -43,6 +45,13 @@ const east = {id:'east',health:10,x:30,y:3,areaId:'farm'}; // Slightly farther d
 const south = {id:'south',health:10,x:0,y:25,areaId:'farm'}; // Stick's south candidate.
 targetContext.hostileObjects=[near,east,south];
 assert.equal(targetContext.computeAutoTarget(),near);
+targetContext.mounted=false;
+assert.equal(targetContext.computeAutoTarget(),null,'on-foot ranged lock is cleared');
+assert.equal(targetContext.computeAutoTarget(true),null,'on-foot ranged preview is blocked');
+assert.equal(targetContext.swapAutoTarget(0),false,'on-foot ranged cannot swap locks');
+assert.equal(targetContext.toggleLockOn(),false,'on-foot ranged cannot explicitly acquire a lock');
+targetContext.mounted=true;
+assert.equal(targetContext.computeAutoTarget(),near,'mounted ranged can acquire again');
 east.x=10;
 assert.equal(targetContext.computeAutoTarget(),near,'closer entrant does not steal valid lock');
 near.x=200;

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict'); // Executes production camera trac
 const fs = require('node:fs'); // Reads the existing camera/attack owners.
 const vm = require('node:vm'); // Supplies deterministic camera-local target coordinates and frame fixtures.
 const game = fs.readFileSync('docs/game.js','utf8');
+const core = fs.readFileSync('docs/js/combat/combat-core.js','utf8'); // Actual shared tracker.
 class Vector {
   set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
   applyMatrix4(matrix){return this.set(...matrix.localTarget(this));}
@@ -10,7 +11,10 @@ class Vector {
 function tracker(distance=5) {
   const context={THREE:{Vector3:Vector},TILE:10,player:{x:0,y:0},mobileArchCombatAim:null,meleeAttackFacingCommit:null,meleeAttackCurrentlyActive:()=>false,_screenCenterNDC:{x:0,y:0},findAutoTarget:()=>context.target,autoTargetVisible:()=>!context.target.blocked,isDesktop:false,desktopLockOnActive:false,releaseLockOn:()=>false,autoTargetPlatformAllowed:()=>!context.isDesktop||context.desktopLockOnActive,menuOpen:false,dialogueOpen:false,sitInteraction:null,farmEditMode:false,characterViewMode:{enabled:false},cameraAzimuthOffsetDeg:0,cameraAngleOffsetDeg:0,desiredYaw:0.6,desiredPitch:0.2,camera:{updateMatrixWorld(){}},wrapAzimuthDeg:value=>((value+540)%360)-180,clampCameraPitchOffsetDeg:value=>Math.max(-80,Math.min(80,value)),window:{},activeSurfaceYAtWorld:()=>0,_cachedPerspectiveTargetAt:1,target:{x:distance*10,y:0}}; // Deterministic geometry isolates the tracker from camera collision/layout.
   context.camera.matrixWorldInverse={localTarget(){const yaw=context.desiredYaw+context.cameraAzimuthOffsetDeg*Math.PI/180,pitch=context.desiredPitch+context.cameraAngleOffsetDeg*Math.PI/180;return [Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch)];}};
+  context.THREE.MathUtils={degToRad:d=>d*Math.PI/180,clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),lerp:(a,b,t)=>a+(b-a)*t};
+  context.performance={now:()=>0};
   vm.createContext(context);
+  vm.runInContext(core,context);
   const start=game.indexOf('      const mobileAutoTargetView');
   vm.runInContext(game.slice(start,game.indexOf('      function autoTargetCandidateValid(',start)),context);
   return context;
@@ -40,7 +44,7 @@ sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetD
 sixty.window.__mapEditorOrbitActive=false;sixty.target=null;
 sixty.updateMobileAutoTargetCamera(1/60);assert.equal(sixty.cameraAzimuthOffsetDeg,blocked,'no target leaves the camera unchanged');
 const behind=tracker();behind.desiredYaw=2.5;behind.updateMobileAutoTargetCamera(1/60);
-assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<10,'behind-camera lock turns gradually without flipping');
+assert(behind.cameraAzimuthOffsetDeg<0&&Math.abs(behind.cameraAzimuthOffsetDeg)<=20.000001,'behind-camera lock turns gradually without flipping');
 
 const orbit=tracker(5); // Model the existing player-centered camera boom rather than an in-place camera rotation.
 orbit.camera.matrixWorldInverse.localTarget=(point)=>{
