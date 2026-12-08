@@ -993,19 +993,19 @@
       && window.XrayHierarchy?.get?.('baby.carrierForeground') !== 'off'; // Shared with both rank paths; stowed/dropped babies and opt-outs retain normal depth.
     if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef && !smoothCover) return draw();
     if (!renderer.setTransparentSort) return draw();
-    // Keep the original alpha-blended shaders. Uniform phase keys keep the
-    // comparator transitive and put surfaces after character color but before
-    // late atmosphere/overlays. Paired portrait depth rules remain untouched.
+    // In the fragment experiment slush draws BEFORE actor color, then the
+    // actor shader blends its physically submerged pixels. Keep the regular
+    // transparent comparator inside each phase; no second scene submission.
     const installTransparentSort = compare => {
       if (!smoothCover) { renderer.setTransparentSort(compare); return; }
       const phaseCache = new Map(); // Once per transparent render item, not per comparison.
       const phase = item => {
         if (!phaseCache.has(item)) {
           const object = item.object, order = Number(item.renderOrder) || 0;
-          phaseCache.set(item, order <= -10000 ? -1
+          phaseCache.set(item, order <= -10000 ? -2
             : object?.userData?.cloudForestAvatarDepthOccluder === true ? 2
             : object?.parent?.name === 'cloud_forest_mist_cylinders' && order >= 890 && order < 900 ? 3
-            : order >= 900 ? 4 : smoothCover(item) ? 1 : 0);
+            : order >= 900 ? 4 : smoothCover(item) ? -1 : 0);
         }
         return phaseCache.get(item);
       };
@@ -3342,7 +3342,8 @@
     if (!['full', 'water', 'none', 'material'].includes(mode)) return null;
     if (mode === replayMode) return replayMode;
     replayMode = mode;
-    // 'material' is retained as a persisted setting key for the smooth replacement experiment.
+    // Preserve the stored experimental setting key across the shader replacement.
+    window.SlushFragmentTint?.setEnabled?.(mode === 'material');
     // Recompute effective selection without changing any saved category preference.
     setActorXrayEnabled('player', actorXrayEnabled.player);
     if (mode !== 'full' && maskedHands.size) {
@@ -4279,7 +4280,7 @@
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-smooth-surface' : 'held-replay-none';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-fragment-slush' : 'held-replay-none';
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4296,18 +4297,17 @@
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    // Feet, pants and ordinary portraits already author depthTest/depthWrite.
-    // Place only registered depth-tested translucent horizontal covers after
-    // their color. No registry visibility walk or additional scene draw.
-    const smoothCover = replayMode === 'material'
-      && (tintCoverRegistry.byScene.get(scene)?.size || tintCoverRegistry.pending.size)
-      ? item => {
-        const data = item.object?.userData;
-        return tintCoverRegistry.has(item.object)
-          && !data?.waterfallSurfaceHeightMode && !data?.waterfallTexture
-          && item.material?.transparent === true && item.material.depthTest !== false && item.material.depthWrite !== true;
-      } : null; // No extra comparator on scenes without registered covers.
-    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true, smoothCover);
+    // Only the opt-in slush pilot collects lower-body meshes. No extra scan
+    // or atlas work in dry zones or the other replay modes.
+    const fragmentScope = replayMode === 'material'
+      ? window.SlushFragmentTint?.prepare?.(this, scene, player, portraits,
+          () => collectVisible(waterOccludedRegistry, scene)) : null;
+    const renderBase = () => {
+      try {
+        return withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera),
+          true, fragmentScope?.surfaceFirst || null);
+      } finally { fragmentScope?.end(); }
+    };
     if (covers.length) {
       replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null;
       const others = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])]; // Dry path never reads the lower-body registry.

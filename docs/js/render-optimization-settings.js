@@ -455,11 +455,11 @@
     if (held()?.setReplayMode) {
       const row = el('label', 'settings-row');
       const label = el('div', 'settings-label');
-      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth. Smooth water (experimental) blends the original slush/water materials after ordinary character color in the same world pass. No pixel dithering or corrective redraws; opaque terrain and special portrait depth rules remain.'));
+      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth. Fragment slush (experimental) samples the rendered slush height for each player body/foot pixel. No dithering or corrective redraws. Initial pilot: nearby slush only; horizontal water and unpatched actors retain ordinary depth.'));
       const select = el('select');
       select.id = 'settingRenderOpt_heldReplayMode';
       select.style.cssText = 'max-width:45%;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);color:var(--text);align-self:center';
-      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay'],['material','Smooth water (experimental)']]) {
+      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay'],['material','Fragment slush (experimental)']]) {
         const option = el('option', null, name); option.value = value; select.appendChild(option);
       }
       select.value = held().getReplayMode();

@@ -13,7 +13,9 @@
     const legacyText = legacy
       ? ` legacy=${legacy.mode || 'disabled'}/pending${legacy.pendingJobs ?? 0}/owners${legacy.ownerSurfaces ?? 0}`
       : ' legacy=absent';
-    return `${LINE_PREFIX}${microText}${legacyText} reason=${micro?.lastReason || legacy?.lastReason || '-'} latestChange=${micro?.latestChange || '-'}`;
+    const tint = window.SlushFragmentTint?.snapshot?.(); // Read only on diagnostic capture.
+    const tintText = tint ? ` fragmentSlush=${tint.enabled?'on':'off'}/uploads${tint.uploads}/frames${tint.frames}/materials${tint.lastMaterials}/wetTiles${tint.wetTiles}/origin${tint.origin.join(',')}/status=${tint.reason}` : '';
+    return `${LINE_PREFIX}${microText}${legacyText}${tintText} reason=${micro?.lastReason || legacy?.lastReason || '-'} latestChange=${micro?.latestChange || '-'}`;
   }
 
   window.EnvironmentSurfacePixelProbe = Object.freeze({ formatLine });

@@ -194,6 +194,7 @@ const disabled = new Function('assert', [
     hand.parent.children.push(alreadyHiddenWing);
     const smoothDraws=[]; // Observe the base draw's optional late-surface comparator predicate.
     const window={
+      SlushFragmentTint:{prepare:()=>({surfaceFirst:item=>item.object===cover&&item.material?.transparent===true&&item.material.depthTest!==false,end(){counts.fragmentEnds=(counts.fragmentEnds||0)+1;}})},
       PlayerBodyTransformComposer:{getPlayerMesh:()=>({})},
     };
     const isBaseWorldPass=s=>!s.overrideMaterial;
@@ -317,8 +318,9 @@ const beforeMaterial=disabled.collections.length, materialDraws=disabled.counts.
 disabled.draw(); disabled.draw();
 assert.equal(disabled.counts.water,beforeWater+1,'material-only mode never enters wet replay');
 assert.equal(disabled.counts.renders,materialDraws+2);
+assert.equal(disabled.counts.fragmentEnds,2,'fragment shader scope released after each world draw');
 assert.deepEqual(disabled.collections.slice(beforeMaterial),[disabled.heldRegistry,disabled.waterPortraitRegistry,disabled.heldRegistry,disabled.waterPortraitRegistry]);
-assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-smooth-surface');
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-fragment-slush');
 const smoothPredicate=disabled.smoothDraws.at(-1);
 assert.equal(typeof smoothPredicate,'function');
 assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:true,depthWrite:false}}),true);
@@ -375,7 +377,7 @@ const renderer={setTransparentSort(fn){installed=fn;}};
 const isCover=i=>i===slush||i===water;
 const mixed=[water,mist,overlay,foot,sentinel,slush,mistDepth,body];
 smoothSort(renderer,null,()=>{
-  assert.deepEqual(mixed.slice().sort(installed).map(i=>i.id),[8,2,1,3,4,5,6,7]);
+  assert.deepEqual(mixed.slice().sort(installed).map(i=>i.id),[8,3,4,2,1,5,6,7]);
   for(const a of mixed)for(const b of mixed)for(const c of mixed)
     if(installed(a,b)<=0&&installed(b,c)<=0)assert(installed(a,c)<=0,'smooth sort is transitive');
 },isCover);
@@ -383,4 +385,4 @@ assert.equal(installed,null);
 assert.throws(()=>smoothSort(renderer,null,()=>{throw Error('draw error');},isCover),/draw error/);
 assert.equal(installed,null,'native sort restored after render error');
 smoothSort(renderer,null,()=>assert.equal(installed,null),'');
-console.log('smooth surface alpha ordering, transitivity and cleanup passed');
+console.log('early slush ordering, transitivity and cleanup passed');
