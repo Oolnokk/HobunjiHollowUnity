@@ -127,6 +127,7 @@
   let _autoSyncEpoch = 0; // Invalidates queued callbacks when the folder is disconnected or autosync rearmed.
   let _lastObservedFingerprint = null; // Array of browser-cache strings compared without assembling an enormous joined string.
   let _syncPromise = null; // Used to serialize filesystem writes so two save operations cannot overlap.
+  let _urgentAutoPromise = null; // Coalesce visibility/pagehide/unload notifications into one fresh save behind an older writer.
   let _lastKnownFolderMeta = null; // Last meta.json content known to actually be on disk; the data-loss guard's baseline.
   let _lastKnownFolderProvenance = null; // Last committed manifest writer, used for cross-device Resume diagnostics.
   let _lastKnownFarmLayoutFingerprint = null; // Tracks last loaded/written layout files, guarding external restorations from autosync.
@@ -422,9 +423,9 @@
   }
 
   // Background autosaves hash and serialize multi-MB entities (embedded clothing art). In one task that held the main
-  // thread for 16-84 ms on a desktop and showed up as a hitch. While an automatic sync runs, the same work is split
-  // into slices of about SLICE_BUDGET_MS that yield to an idle callback in between; the fingerprint is computed by the
-  // identical algorithm, so digests and every integrity guard are unchanged. Manual, quit, restore and unload saves
+  // thread for 16-84 ms on a desktop and showed up as a hitch. Automatic timer/change syncs yield between
+  // indivisible JSON operations and hash chunks, using measured idle headroom. Large immutable strings may
+  // be hashed by a worker with the identical algorithm; digests and every integrity guard are unchanged. Manual, quit, restore and unload saves
   // keep running straight through. The snapshot is detached (folder-save-runtime-flush.js captureSnapshot), and
   // writeTrackedFile still re-verifies each file's bytes against its delta digest before writing.
   const SLICE_BUDGET_MS = 6;
@@ -1256,11 +1257,21 @@
   }
 
   async function syncNow(options = {}) {
-    if (_syncPromise && !isBackgroundSave(options)) {
-      _sliceYielding = false; // Preserve writer serialization; only remove artificial delays from the older writer.
+    const background = isBackgroundSave(options); // Lifecycle saves supersede the extra scheduling delays, not the disk transaction.
+    if (!background) {
+      _sliceYielding = false;
       _sliceController?.abort();
     }
-    if (_syncPromise && options.automatic === true && !options.snapshot && isBackgroundSave(options)) return _syncPromise;
+    if (options.automatic === true && !options.snapshot) {
+      if (background) return _urgentAutoPromise || _syncPromise || startSync(options);
+      if (_urgentAutoPromise) return _urgentAutoPromise;
+      _urgentAutoPromise = startSync(options).finally(() => { _urgentAutoPromise = null; });
+      return _urgentAutoPromise;
+    }
+    return startSync(options);
+  }
+
+  async function startSync(options) {
     while (_syncPromise) await _syncPromise; // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
     _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
