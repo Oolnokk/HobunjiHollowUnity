@@ -31,6 +31,7 @@ const TESTS = Object.freeze({
     omgurku_game: { file: 'scripts/test-omgurku-gameplay-browser.js', tags: ['omgurku'] },
     omgurku_tribe: { file: 'scripts/test-omgurku-tribe-browser.js', tags: ['omgurku'] },
     render_budget: { file: 'scripts/test-render-pass-budget-browser.js', tags: ['render'] },
+    predictive_distance: { file: 'scripts/test-wilderness-predictive-pixels-browser.js', tags: ['render'] },
   },
   ruin: {
     root_tear: { file: 'scripts/test-hachutu-root-tear-browser.js', tags: ['root'] },
