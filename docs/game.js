@@ -11883,7 +11883,13 @@
       // rebuilding the whole zone scene. Returns every mesh it added to
       // zScene, so the caller can track and later remove them.
       function _buildZoneFloorMeshes(zScene, zGrid, ZCOLS, ZROWS, mapId, options = {}) {
-        const meshes = [];
+        // Explicit builds retain synchronous semantics; streaming uses the same generator.
+        const stages = _buildZoneFloorMeshStages(zScene, zGrid, ZCOLS, ZROWS, mapId, options);
+        let step = stages.next(); while (!step.done) step = stages.next();
+        return step.value;
+      }
+      function* _buildZoneFloorMeshStages(zScene, zGrid, ZCOLS, ZROWS, mapId, options = {}) {
+        const meshes = options.meshes || []; // Partial ownership survives cancellation; no additional floor buckets or draws.
         const resetState = options.resetState !== false; // Controls one-time per-zone indexes versus additive chunk builds.
         const vegetationByTile = resetState ? new Map() : (_zoneVegetationMeshes.get(mapId) || new Map()); // Used for O(1) runtime foliage removal by tile.
         const mineableRocksByTile = resetState ? new Map() : (_zoneMineableRockMeshes.get(mapId) || new Map()); // Used for O(1) runtime ore-rock removal by tile.
@@ -11947,7 +11953,9 @@
           }).catch(err => debugLog(`Zone path brick surface (${mapId}) error: ` + err.message, 'warn'));
         }
 
+        let floorTilesProcessed=0; // Checkpoint even on branches that continue early.
         if (includeTiles) for (let r = bounds.rowStart; r < bounds.rowEnd; r++) for (let c = bounds.colStart; c < bounds.colEnd; c++) {
+          if (floorTilesProcessed++ && (floorTilesProcessed-1)%4===0) yield 'floor tiles';
           const tile = zGrid[r][c];
           const cx = c + 0.5, cz = r + 0.5;
           const tierY = (tile.elevTier || 0) * PLATEAU_UNIT;
@@ -12197,6 +12205,7 @@
         }
 
         if (statueDebrisTiles.length) {
+          yield 'floor debris';
           window.StatueRuinDebris.fill({
             group: zScene, mapId, tiles: statueDebrisTiles,
             groundLift: (x, z) => { // The zone's ground displacement at the footprint centre.
@@ -12222,6 +12231,7 @@
         }
 
         for (const [matKey, entries] of _floorBuckets) {
+          yield 'floor merge'; // Retain the original material bucket, UVs, normals and draw count.
           const merged = window.TerrainGeometry._mergeTileGeos(entries);
           displaceZoneGeometry(merged, mapId);
           merged.computeVertexNormals();
@@ -12525,12 +12535,13 @@
         function* buildRuntimeChunkStages(ctx) {
           const { group, bounds } = ctx;
           const payload = ctx.payload = { floorMeshes: [], featureMeshes: [], waterMeshes: [], grassGroups: [], chunkOcclusionMeshes: [], chunkCanopyZones: [], chunkCullables: [] };
-          payload.floorMeshes = _buildZoneFloorMeshes(group, zGrid, ZCOLS, ZROWS, mapId, {
+          yield* _buildZoneFloorMeshStages(group, zGrid, ZCOLS, ZROWS, mapId, {
             bounds,
             includeGlobalPath: false,
             resetState: false,
             pathNet: info.pathNet,
-          }) || []; // Chunk-owned ground, rocks and vegetation.
+            meshes: payload.floorMeshes,
+          }); // Same buckets and ownership as synchronous construction.
           yield;
           // Chunk-owned ramps, solved rock faces, and contiguous boulder shells.
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRampMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
@@ -12545,20 +12556,23 @@
           // NaturalSurfaceRuntimeFixes' Scene.add hook never sees them — plain
           // Lambert rock (e.g. undiggable boulder shells) stayed untextured.
           // Run the same inspection it would have, before the jigsaw bake.
-          for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) window.NaturalSurfaceRuntimeFixes?.inspectObject?.(object);
+          for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) {
+            window.NaturalSurfaceRuntimeFixes?.inspectObject?.(object);
+            yield 'natural surface inspection';
+          }
           const bakeTargets = [];
           for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) {
             object.traverse?.(mesh => { if (mesh.isMesh && mesh.userData?.wildernessChunkOwnsGeometry && !mesh.userData.facetedRock) bakeTargets.push(mesh); }); // Faceted rocks own their per-face PNG UVs (js/faceted-rocks.js).
+            yield 'jigsaw target collection';
           }
           for (const mesh of bakeTargets) {
             const baked = window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true });
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
             yield;
           }
-          payload.waterMeshes = [
-            ...(window.ZoneTerrainFeatures.buildWaterfallCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []),
-            ...(window.ZoneTerrainFeatures.buildZoneRiverWaterMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []),
-          ]; // Chunk-owned water surfaces and falls.
+          payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildWaterfallCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
+          yield 'waterfall curtains';
+          payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRiverWaterMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || [])); // Chunk-owned water surfaces and falls.
           yield;
           const grass = window.ZoneGrassBillboards.buildZoneGrassBillboards(group, zGrid, ZCOLS, ZROWS, 0, bounds);
           if (grass) payload.grassGroups.push(grass);
@@ -12593,10 +12607,8 @@
           removeRefs(info.cullables, payload.chunkCullables);
           for (const registry of [_zoneVegetationMeshes.get(mapId), _zoneMineableRockMeshes.get(mapId)]) {
             if (!registry) continue;
-            for (const key of [...registry.keys()]) {
-              const [col, row] = key.split(',').map(Number);
-              if (col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd) registry.delete(key);
-            }
+            // Keys are canonical integer tile coordinates; delete only this chunk's cells, never scan the zone registry.
+            for(let row=bounds.rowStart;row<bounds.rowEnd;row++) for(let col=bounds.colStart;col<bounds.colEnd;col++) registry.delete(`${col},${row}`);
           }
           window.ClimbSystem?.removeBranchesInBounds(mapId, bounds);
           group.traverse(window.ZoneTreeFade.forget);
