@@ -203,8 +203,8 @@
     if (role === 'bandit' || role === 'predator') return true;
     return role === 'tribe' && !!tribeOf(entity) && tribeOf(other) !== tribeOf(entity);
   }
-  function nearestEcologyTarget(source, candidates) {
-    let best = null, bestD = Infinity;
+  function nearestEcologyTarget(source, candidates, maxDistance = Infinity) {
+    let best = null, bestD = maxDistance;
     for (const target of candidates) {
       if (!target || target === source || target.health <= 0) continue;
       const d = Math.hypot(target.x - source.x, target.y - source.y);
@@ -218,12 +218,12 @@
       && entity.areaId === currentArea() && target.areaId === currentArea()
       && entityInPlayerEcologyRange(entity) && entityInPlayerEcologyRange(target);
   }
-  function committedEcologyTarget(entity, candidates, targetKey = '_chunkCombatTarget') {
+  function committedEcologyTarget(entity, candidates, targetKey = '_chunkCombatTarget', maxDistance = Infinity) {
     // A fight owns its target until that opponent dies, leaves the active area,
     // or stops being a valid enemy. Distance changes alone never restart the fight.
     const committed = entity?.[targetKey];
     if (candidates.includes(committed) && validChunkCombatTarget(entity, committed)) return committed;
-    return nearestEcologyTarget(entity, candidates);
+    return nearestEcologyTarget(entity, candidates, maxDistance);
   }
   // The player outranks the ecology. An actor that is already fighting the
   // player, just got hit by the player or their companion, or has the player
@@ -390,8 +390,13 @@
         threats = [...groups.bandit, ...groups.predator, ...groups.tribe.filter(other => tribeOf(other) !== tribeId)];
         rivalsByTribe.set(tribeId, threats);
       }
-      const threat = committedEcologyTarget(hunter, threats);
-      const prey = threat ? null : committedEcologyTarget(hunter, groups.prey); // Genuine threats can still interrupt a hunt, but not another fight of equal priority.
+      // Off-duty camp residents may defend themselves against nearby threats,
+      // but should not pursue every animal or rival visible around the player.
+      // An already committed encounter keeps the normal combat precedence.
+      const defensiveRange = hunter._tribalCampDuty === true ? 6 * combatDeps.TILE : Infinity;
+      const threat = committedEcologyTarget(hunter, threats, '_chunkCombatTarget', defensiveRange);
+      const prey = threat ? null : committedEcologyTarget(hunter, groups.prey, '_chunkCombatTarget',
+        hunter._tribalCampDuty === true ? 0 : Infinity);
       const target = threat || prey;
       setHumanoidEcologyTarget(hunter, target);
       if (target) humanoidTargets++;
@@ -1544,7 +1549,12 @@
     if (band.killDay !== gameDay()) { band.killDay = gameDay(); band.killsToday = 0; }
     const dailyCap = Math.floor(num(av.killsPerDay, 0)); // 0 = no limit.
     const sated = dailyCap > 0 && band.killsToday >= dailyCap;
-    if (band.quarry && (sated || !quarryAlive(band.quarry, camp.zoneId))) band.quarry = null;
+    if (band.quarry && (sated || !quarryAlive(band.quarry, camp.zoneId)
+        || (expeditionsEnabled() && !isTravellingHunter(band.quarry, num(av.travellerMinDistanceTiles, 8))))) {
+      // A recalled quarry must not lure the abstract band into its home camp.
+      // This does not clear a live actor's ecology combat target.
+      band.quarry = null;
+    }
     if (!band.quarry && !sated) {
       const lead = riders[0];
       let quarry = null, best = num(av.seekRadiusTiles, 64);
@@ -2256,6 +2266,7 @@
     // that renderer/locomotion path without letting its fallback wander AI fight
     // the Porakaneki planner.
     entity._porakanekiPlannerControlled = true;
+    syncCampDuty(hunter); // Also covers newly materialized and reused actors.
     entity._porakanekiActivity = hunter.activity;
     if (hunter.target) {
       entity.homeX = hunter.target.col * combatDeps.TILE;
@@ -2325,6 +2336,12 @@
       state.greetings += 1;
     }
   }
+  function syncCampDuty(hunter) {
+    if (!hunter.entity) return;
+    // Derive from the planner, not _porakanekiActivity (combat overwrites that).
+    hunter.entity._tribalCampDuty = expeditionsEnabled()
+      && (isAvenger(hunter) ? !avengerExpeditionAllowed(hunter.camp) : !huntingPartyFor(hunter));
+  }
   function updateDetailedHunter(hunter, dt, sleeping = false) {
     const entity = hunter.entity;
     if (!entity || entity.health <= 0) return;
@@ -2393,7 +2410,7 @@
       hunter.decisionT = 0;
     }
     if (!hunter.entity && !hunter.building) materializeHunter(hunter, generation).catch(error => window.__farmLog?.(`[${KEY}] materialize failed: ${error.message}`, 'warn'));
-    if (hunter.entity) { placeEntityIfDormant(hunter); updateDetailedHunter(hunter, dt, sleeping); }
+    if (hunter.entity) { placeEntityIfDormant(hunter); syncCampDuty(hunter); updateDetailedHunter(hunter, dt, sleeping); }
   }
   // Off-screen losses are replaced by newcomers after a few days, so a rival
   // band can thin a camp but never empty the wilderness of a tribe.
@@ -2429,6 +2446,10 @@
   // (den-hunting parties, wanderers, investigators) at least minDistanceTiles
   // from their own camp. Returns live planner records; callers only read
   // id/x/y/activity/entity and leave every change to slayHunter.
+  function isTravellingHunter(hunter, minDistanceTiles) {
+    return (hunter.activity === 'hunt-den' || hunter.activity === 'wander' || hunter.activity === 'investigate')
+      && Math.hypot(hunter.x - hunter.camp.center.col, hunter.y - hunter.camp.center.row) >= minDistanceTiles;
+  }
   function travellingHunters(zoneId, minDistanceTiles = 8) {
     const zoneState = state.zones.get(zoneId);
     if (!zoneState || isSleepingHour()) return [];
@@ -2436,8 +2457,7 @@
     for (const camp of activeCamps(zoneState)) {
       for (const hunter of camp.hunters) {
         if (hunter.slain || hunter.killCounted || (hunter.entity && hunter.entity.health <= 0)) continue;
-        if (hunter.activity !== 'hunt-den' && hunter.activity !== 'wander' && hunter.activity !== 'investigate') continue;
-        if (Math.hypot(hunter.x - camp.center.col, hunter.y - camp.center.row) >= minDistanceTiles) travellers.push(hunter);
+        if (isTravellingHunter(hunter, minDistanceTiles)) travellers.push(hunter);
       }
     }
     return travellers;
@@ -2778,7 +2798,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ zoneExpedition, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
+    __test: Object.freeze({ zoneExpedition, isTravellingHunter, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
   });
 
   tribeRuntimes.push(api);
