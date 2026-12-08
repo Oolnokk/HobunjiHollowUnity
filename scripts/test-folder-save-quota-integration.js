@@ -123,6 +123,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
       Object.assign(context, {
         inventory, packClothing: [], questProgress: {}, player: { x: 0, y: 0, angle: 0 }, currentArea: 'farm',
         _playerData: window.__hobunjiPlayerProfile, _tothalWorldId: () => window.__hobunjiPlayerProfile.worldId,
+        snapshotWorldCalendar: () => ({ day: 7, time01: 0.45, weather: 'rain' }), // Live calendar now belongs to the captured generation.
         defaultWorldMemberState: () => ({}), serializeWildernessChunkState: () => ({}),
         serializeZoneFelledTreeState: () => ({}), serializeZoneMinedRockState: () => ({}),
       });
@@ -171,7 +172,8 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   first.window.CharacterMetaSave.schedule({ gearInventory: { motesOfProwess: 1 }, skillExperience: { combat: 8 } });
   const beforeCapture = first.nativeAttempts.length; // Browser writes are forbidden during the replacement live capture path.
   const captured = first.window.HobunjiRuntimeSave.captureSnapshot(); // Simulates saving while the kill rewards still await the idle callback.
-  assert.equal(captured.ok, true);
+  assert.equal(captured.ok, true, captured.error);
+  assert.equal(captured.snapshot.meta.worlds[0].calendar.day, 7);
   assert.equal(captured.snapshot.meta.characters[0].gearInventory.motesOfProwess, 1);
   assert.equal(captured.snapshot.meta.characters[0].skillExperience.combat, 8);
   assert.equal(first.nativeAttempts.length, beforeCapture, 'direct live capture makes zero browser write attempts');
@@ -330,7 +332,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   first.window.CookingSystem.serialize = originalCookingSerialize;
 
   disk.failWrites = true;
-  assert.match((await second.window.LocalSaveFolder.syncNow()).lastError, /Disk write failed/, 'staging cannot hide a real folder write failure');
+  assert.match((await first.window.LocalSaveFolder.syncNow()).lastError, /Disk write failed/, 'staging cannot hide a real folder write failure');
   // Separate sandbox: the preceding disk-failure test deliberately leaves an
   // unreadable character file, which the production loader correctly refuses.
   const externalDisk = { failWrites: false }; // Clean disk for Google Drive version replacement.

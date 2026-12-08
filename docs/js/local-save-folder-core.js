@@ -127,6 +127,7 @@
   let _backgroundSyncQueued = false; // Coalesces idle callbacks so multiple automatic triggers share one live capture.
   let _autoSyncEpoch = 0; // Invalidates queued callbacks when the folder is disconnected or autosync rearmed.
   let _lastObservedFingerprint = null; // Array of browser-cache strings compared without assembling an enormous joined string.
+  let _restorePendingReload = false; // Blocks stale queued saves until the imported runtime reloads.
   let _reconcilePromise = null; // Blocks new writers while a folder import drains the previous save and reads disk.
   let _syncPromise = null; // Used to serialize filesystem writes so two save operations cannot overlap.
   let _urgentAutoPromise = null; // Coalesce visibility/pagehide/unload notifications into one fresh save behind an older writer.
@@ -137,6 +138,7 @@
   let _lastDataLossRisk = null; // Set when a push was skipped because it looked like it would destroy folder data.
   let _lastPatternMirror = null; // Most recent custom-motif portability result, surfaced through save diagnostics.
   let _committedFileState = null; // Per-file content fingerprints and timestamps used to skip unchanged canonical writes.
+  let _lastManifestDigest = null; // Detects same-size external manifest edits.
   let _lastManifestStamp = null; // The completed manifest must still be present before a no-op autosave is permitted.
   let _lastSaveWork = { written: 0, unchanged: 0 }; // File-level save counts exposed in mobile diagnostics.
   let _unchangedAutosavesSkipped = 0; // Automatic saves avoided because captured live data did not change.
@@ -161,6 +163,7 @@
       portableFarmLayouts: _folderSupportsFarmLayouts,
       needsFarmLayoutUpgrade: _state === 'ready' && !_folderSupportsFarmLayouts,
       autoSyncArmed: _autoSyncArmed,
+      restorePendingReload: _restorePendingReload,
       changeSyncPending: _changeSyncTimer !== null,
       backgroundSyncQueued: _backgroundSyncQueued,
       backgroundSaveYields: _sliceYields, // Idle yields taken by sliced background autosaves.
@@ -263,7 +266,7 @@
   }
 
   function requestBackgroundSync(reason) {
-    if (_backgroundSyncQueued || !_autoSyncArmed || _state !== 'ready') return;
+    if (_restorePendingReload || _backgroundSyncQueued || !_autoSyncArmed || _state !== 'ready') return;
     _backgroundSyncQueued = true;
     const epoch = _autoSyncEpoch; // A delayed callback may not save through a later folder connection.
     const run = (budget = SLICE_BUDGET_MS) => {
@@ -586,6 +589,11 @@
     work.written++;
   }
 
+  function isEntityJson(name) {
+    // Numbered copies and staged versions are not canonical save entities.
+    return /\.json$/i.test(name) && !name.startsWith('.hobunji-') && !/\s*\(\d+\)\.json$/i.test(name);
+  }
+
   // A fast metadata pass is sufficient only for known, untouched farm files.
   // Unexpected/edited files fall back to the full JSON integrity check.
   async function canonicalFilesUnmodified() {
@@ -611,7 +619,7 @@
         try { directory = await _handle.getDirectoryHandle(dirName); }
         catch (error) { if (error?.name === 'NotFoundError' && !expected.length) continue; throw error; }
         for await (const [name, entry] of directory.entries()) {
-          if (entry.kind === 'file' && name.toLowerCase().endsWith('.json') && !_committedFileState.has(fileKey(dirName, name))) return false;
+          if (entry.kind === 'file' && isEntityJson(name) && !_committedFileState.has(fileKey(dirName, name))) return false;
         }
       }
       return true;
@@ -622,12 +630,12 @@
   // still use the cheap stamp path; edits preserving timestamps are detected
   // before any canonical bytes can be replaced.
   async function nativeEntitiesUnmodified() {
+    const manifestRaw = await readManifestRaw(); // Missing manifests can be rebuilt only when canonical content still matches.
+    if (manifestRaw !== null && contentFingerprint(manifestRaw) !== _lastManifestDigest) return false;
     if (!_committedFileState) {
-      const chars = await readEntities(CHARACTERS_DIR);
-      const worlds = await readEntities(WORLDS_DIR);
-      if (chars.corruptFiles.length || worlds.corruptFiles.length) return false;
-      const disk = { version: _lastKnownFolderMeta?.version ?? 1, characters: chars.entities, worlds: worlds.entities };
-      return _lastKnownFolderMeta ? saveMetaMatches(_lastKnownFolderMeta, disk) : !chars.entities.length && !worlds.entities.length;
+      const disk = await readFolderSnapshot();
+      if (disk.corruptEntityFiles.length || disk.corruptFarmLayoutFiles.length || disk.missingCanonicalLayoutBackups.length) return false;
+      return _lastKnownFolderMeta ? saveMetaMatches(_lastKnownFolderMeta, disk.meta) : !disk.exists;
     }
     for (const dirName of [CHARACTERS_DIR, WORLDS_DIR]) {
       const expected = new Set([..._committedFileState.keys()].filter(key => key.startsWith(dirName + '/')));
@@ -635,7 +643,7 @@
       try { directory = await _handle.getDirectoryHandle(dirName); }
       catch (error) { if (error?.name === 'NotFoundError' && !expected.size) continue; throw error; }
       for await (const [name, entry] of directory.entries()) {
-        if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+        if (entry.kind !== 'file' || !isEntityJson(name)) continue;
         const key = fileKey(dirName, name);
         if (!expected.delete(key)) return false;
         await yieldSlice();
@@ -677,7 +685,7 @@
       await writeTrackedFile(dirHandle, dirName, filename, entity, delta, next, work);
     }
     for await (const [name, entry] of dirHandle.entries()) {
-      if (entry.kind === 'file' && name.toLowerCase().endsWith('.json') && !name.startsWith('.hobunji-') && !keep.has(name)) {
+      if (entry.kind === 'file' && isEntityJson(name) && !keep.has(name)) {
         // Drive backup versions and non-save files may also be visible through Windows/SAF.
         try { await dirHandle.removeEntry(name); } catch (error) {
           if (error?.name !== 'NotFoundError') throw error;
@@ -697,7 +705,7 @@
       throw new Error('Could not access ' + dirName + ' save directory: ' + String(error?.message || error)); // Never mistake denied/offline storage for an empty save.
     }
     for await (const [name, entry] of dirHandle.entries()) {
-      if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue; // OS metadata and user notes are not canonical save entities.
+      if (entry.kind !== 'file' || !isEntityJson(name)) continue; // Preserve independent version copies.
       try {
         const value = JSON.parse(await (await entry.getFile()).text());
         if (value && typeof value === 'object' && !Array.isArray(value) && typeof value.id === 'string' && value.id) {
@@ -810,6 +818,13 @@
     if (!snapshot.farmLayouts || typeof snapshot.farmLayouts !== 'object' || Array.isArray(snapshot.farmLayouts)) {
       throw new Error('Save snapshot farm layouts are invalid.');
     }
+    for (const [label, entities] of [['character', snapshot.meta.characters], ['world', snapshot.meta.worlds]]) {
+      const ids = new Set(); // Validate every canonical filename identity before creating a transaction marker.
+      for (const entity of entities) {
+        if (typeof entity?.id !== 'string' || !entity.id || /[<>:"/\\|?*\u0000-\u001f]/.test(entity.id) || ids.has(entity.id)) throw new Error('Save snapshot has an invalid or duplicate ' + label + ' id.');
+        ids.add(entity.id);
+      }
+    }
     return snapshot;
   }
 
@@ -847,7 +862,7 @@
           corruptFiles.push(name + ': duplicate canonical layout');
           continue;
         }
-        layouts[payload.worldId] = payload.layout;
+        if (!validWorldIds || validWorldIds.has(payload.worldId)) layouts[payload.worldId] = payload.layout; // Orphaned layouts are not part of this world's snapshot.
       } catch {
         corruptFiles.push(name);
       }
@@ -860,7 +875,7 @@
     return { layouts, corruptFiles, backupFiles, missingCanonicalBackups };
   }
 
-  async function writeFarmLayouts(meta, layouts, delta, next, work) {
+  async function writeFarmLayouts(meta, layouts, delta, next, work, exactRestore = false) {
     const dirHandle = await _handle.getDirectoryHandle(FARM_LAYOUTS_DIR, { create: true });
     const worldIds = new Set((meta?.worlds || []).map(world => String(world?.id || '')).filter(Boolean));
     const keep = new Set();
@@ -879,11 +894,26 @@
     // containing many large "world(1).json" backups otherwise rereads them all.
     const oldWorldIds = (_lastKnownFolderMeta?.worlds || []).map(world => world?.id).filter(Boolean); // Last accepted folder snapshot, not arbitrary filenames.
     for (const oldId of oldWorldIds) {
-      if (worldIds.has(String(oldId))) continue;
+      if (worldIds.has(String(oldId)) && !exactRestore) continue;
       const filename = farmLayoutFilename(oldId); // Known canonical name; versioned recovery copies are intentionally retained.
       if (keep.has(filename)) continue;
       try { await dirHandle.removeEntry(filename); } catch (error) {
         if (error?.name !== 'NotFoundError') throw error; // Unexpected disk errors still fail the canonical save.
+      }
+    }
+    if (exactRestore) {
+      // An interrupted save may have lost its old catalog. Remove recognizable canonical
+      // layouts absent from the recovery snapshot, never independent version copies.
+      for await (const [name, entry] of dirHandle.entries()) {
+        if (entry.kind !== 'file' || !isEntityJson(name) || keep.has(name)) continue;
+        let canonical = [...worldIds].some(id => farmLayoutFilename(id) === name);
+        if (!canonical) {
+          try {
+            const payload = JSON.parse(await (await entry.getFile()).text());
+            canonical = typeof payload?.worldId === 'string' && name === farmLayoutFilename(payload.worldId);
+          } catch {} // Unidentifiable files are not ours to delete.
+        }
+        if (canonical) await dirHandle.removeEntry(name);
       }
     }
     return written;
@@ -938,9 +968,16 @@
     else await _handle.removeEntry(NATIVE_COMMIT_MARKER);
   }
 
+  async function readManifestRaw() {
+    try { return await (await (await _handle.getFileHandle(MANIFEST_FILE_NAME)).getFile()).text(); }
+    catch (error) { if (error?.name === 'NotFoundError') return null; throw error; }
+  }
+
   async function readFolderSnapshot() {
+    const readHandle = _handle; // Reject a folder switch or completed publication during this read.
     await assertNoInterruptedDriveCommit();
     await assertNoInterruptedNativeCommit();
+    const manifestBefore = await readManifestRaw();
     const characterRead = await readEntities(CHARACTERS_DIR); // Keeps unreadable canonical files visible to the caller instead of silently dropping them.
     const worldRead = await readEntities(WORLDS_DIR); // Same corruption tracking for worlds; missing a world can otherwise erase save selection.
     const characters = characterRead.entities;
@@ -948,17 +985,9 @@
     const corruptEntityFiles = [...characterRead.corruptFiles, ...worldRead.corruptFiles]; // Used to block destructive folder-to-browser reconciliation.
     const farm = await readFolderFarmLayouts(new Set(worlds.map(world => world?.id).filter(Boolean)));
     let manifest = null;
-    let manifestExists = false;
-
-    try {
-      const manifestFile = await (await _handle.getFileHandle(MANIFEST_FILE_NAME)).getFile();
-      manifest = JSON.parse(await manifestFile.text());
-      manifestExists = true;
-    } catch (error) {
-      if (error?.name !== 'NotFoundError') {
-        throw new Error('Could not read manifest.json: ' + String(error?.message || error));
-      }
-    }
+    const manifestExists = manifestBefore !== null;
+    try { if (manifestExists) manifest = JSON.parse(manifestBefore); }
+    catch (error) { throw new Error('Could not read manifest.json: ' + String(error?.message || error)); }
 
     if (manifestExists) {
       const declaredCharacterCount = Number(manifest?.characterCount); // Manifest counts let interrupted/missing canonical files fail closed instead of looking like intentional deletions.
@@ -974,6 +1003,12 @@
     const portableVersion = Number(manifest?.portableSaveVersion) || 1;
     const declaredFarmCount = Number(manifest?.farmLayoutCount); // Canonical manifest count detects deleted/renamed farm files even without backup copies.
     const knownWorldIds = new Set(worlds.map(world => world?.id).filter(Boolean)); // Only layouts belonging to saved worlds count toward manifest integrity.
+    const declaredFarmIds = Array.isArray(manifest?.farmLayoutWorldIds) && manifest.farmLayoutWorldIds.every(id => typeof id === 'string' && knownWorldIds.has(id)) && new Set(manifest.farmLayoutWorldIds).size === manifest.farmLayoutWorldIds.length && manifest.farmLayoutWorldIds.length === declaredFarmCount ? new Set(manifest.farmLayoutWorldIds) : null; // Only trust a structurally consistent generation catalog.
+    if (declaredFarmIds) {
+      farm.missingCanonicalBackups = farm.missingCanonicalBackups.filter(message => declaredFarmIds.has(message.split(': restore one copy as ')[0]));
+      for (const id of declaredFarmIds) if (!Object.prototype.hasOwnProperty.call(farm.layouts, id)) farm.missingCanonicalBackups.push('manifest.json: missing canonical farm layout for ' + id);
+      for (const id of Object.keys(farm.layouts)) if (knownWorldIds.has(id) && !declaredFarmIds.has(id)) farm.corruptFiles.push('manifest.json: unexpected canonical farm layout for ' + id);
+    }
     const actualFarmCount = Object.keys(farm.layouts).filter(id => knownWorldIds.has(id)).length; // Compared to the last completed folder-save manifest.
     if (portableVersion >= PORTABLE_SAVE_VERSION && Number.isInteger(declaredFarmCount) && declaredFarmCount > actualFarmCount) {
       farm.missingCanonicalBackups.push('manifest.json: expected ' + declaredFarmCount + ' canonical farm layout(s), found ' + actualFarmCount);
@@ -984,7 +1019,11 @@
     }
     await assertNoInterruptedDriveCommit(); // A concurrent browser publication may have started during the read.
     await assertNoInterruptedNativeCommit();
+    const manifestAfter = await readManifestRaw();
+    if (_handle !== readHandle || manifestAfter !== manifestBefore) throw new Error('The primary folder changed during the read. Retry after other saves finish.');
     return {
+      manifestDigest: manifestBefore === null ? null : contentFingerprint(manifestBefore),
+      exactFarmLayouts: portableVersion >= PORTABLE_SAVE_VERSION,
       exists: manifestExists || characters.length > 0 || worlds.length > 0 || corruptEntityFiles.length > 0,
       savedAt: Number(manifest?.savedAt) || 0,
       writerProvenance: manifest?.writerProvenance?.lastWriterDeviceId
@@ -1016,6 +1055,7 @@
     if (!folder.exists) return null;
     const corruption = canonicalCorruptionMessage(folder); // Prevent recovery baselines from treating a silently-skipped world/character as legitimate deletion.
     if (corruption) throw new Error(corruption);
+    if (folder.corruptFarmLayoutFiles.length || folder.missingCanonicalLayoutBackups.length) throw new Error('Primary Save Folder contains incomplete or corrupt farm layouts: ' + [...folder.corruptFarmLayoutFiles, ...folder.missingCanonicalLayoutBackups].join('; '));
     return {
       savedAt: folder.savedAt || 0,
       snapshot: {
@@ -1034,6 +1074,7 @@
       if (!['InterruptedDriveCommit', 'InterruptedNativeCommit'].includes(error?.name)) throw error;
       _lastError = error.message; // Keep the folder connected for explicit checkpoint recovery, but never load mixed canonical files.
       _lastKnownFolderMeta = null;
+      _lastManifestDigest = null;
       _lastKnownFarmLayoutFingerprint = null;
       _folderSupportsFarmLayouts = false;
       return null;
@@ -1049,6 +1090,7 @@
       : folder.corruptFarmLayoutFiles.length
         ? `Skipped corrupt farm layout file(s): ${folder.corruptFarmLayoutFiles.join(', ')}.`
         : '');
+    _lastManifestDigest = folder.manifestDigest;
     _lastKnownFolderMeta = folder.exists && !canonicalCorruption ? folder.meta : null;
     _lastKnownFolderProvenance = folder.exists && !canonicalCorruption ? folder.writerProvenance : null;
     if (_lastKnownFarmLayoutFingerprint === null && !folder.corruptFarmLayoutFiles.length && !folder.missingCanonicalLayoutBackups?.length) {
@@ -1060,7 +1102,7 @@
   function farmLayoutFingerprint(layouts, fileState = null) {
     // Keep only compact, ordered fingerprints, not a second full-size JSON
     // mirror of every farm in memory between saves.
-    return JSON.stringify(Object.keys(layouts || {}).sort().map(id => {
+    return JSON.stringify(Object.keys(layouts || {}).filter(id => !fileState || fileState.has(fileKey(FARM_LAYOUTS_DIR, farmLayoutFilename(id)))).sort().map(id => {
       const entry = fileState?.get(fileKey(FARM_LAYOUTS_DIR, farmLayoutFilename(id)));
       const committedDigest = typeof entry === 'string' ? entry : entry?.digest; // Successful writer can reuse its already-calculated file digest.
       return [id, committedDigest || contentFingerprint(JSON.stringify({ worldId: id, layout: layouts[id] }))];
@@ -1109,12 +1151,28 @@
     return null;
   }
 
+  function requireReloadAfterImport() {
+    if (window.__hobunjiGameStarted === true && window.HobunjiRuntimeSave?.isReady?.()) {
+      _restorePendingReload = true;
+      window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('folder-restore');
+    }
+  }
+
   async function _syncNowImpl({ automatic = false, force = false, snapshot = null, recoveryKind = 'auto', reason = null } = {}) {
     if (_state !== 'ready' || !_handle) {
       if (_handle?.assertDriveUnchanged && !automatic) { _lastError = 'Google Drive is not connected. Reconnect before saving.'; _lastAction = 'save-error'; notify(); }
       return getStatus();
     }
-    if (automatic && !_autoSyncArmed) return getStatus();
+    if (_restorePendingReload && !(force && recoveryKind === 'restore')) {
+      _lastError = 'Reload the restored game before saving again.';
+      _lastAction = 'save-blocked-restore-reload';
+      notify({ refreshRecovery: false });
+      return getStatus();
+    }
+    if (automatic && !_autoSyncArmed) {
+      if (snapshot) { _lastError = 'The primary folder is not armed; the requested snapshot was not written.'; _lastAction = 'autosync-blocked-unarmed'; }
+      return getStatus();
+    }
     const festivalPhase = window.HobunjiQuickSave?.festivalStatus?.().phase; // All folder transports share the same disposable-preview isolation.
     if (festivalPhase && festivalPhase !== 'idle' && festivalPhase !== 'restored') {
       _lastError = 'Exit Festival Test before saving to the primary folder.';
@@ -1128,6 +1186,7 @@
     }
 
     const wasArmed = _autoSyncArmed; // The first save that arms a folder still imports its recovery history.
+    let publicationStarted = false; // Marker creation itself may fail after creating a disk entry.
     try {
       const runtime = window.HobunjiRuntimeSave; // All ordinary folder writes, including timers and Settings, capture current gameplay without first writing browser storage.
       if (!snapshot && window.__hobunjiGameStarted === true && runtime?.isReady?.() && typeof runtime.captureSnapshot === 'function') {
@@ -1149,6 +1208,7 @@
       if (!_handle.beginDriveCommit) await assertNoInterruptedDriveCommit(); // Native writers must respect a browser's visible transaction marker.
       if (_handle.beginDriveCommit || !(force && recoveryKind === 'restore')) await assertNoInterruptedNativeCommit();
       const driveVerified = _handle.assertDriveUnchanged ? await _handle.assertDriveUnchanged() : false; // Verify every Drive revision before any canonical write.
+      if (force) _committedFileState = null; // Forced recovery replaces bytes, never trusts stale incremental hashes.
       const delta = await prepareChangedFiles(meta, farmLayouts); // Compare the captured live snapshot, not only browser cache keys.
       if (automatic && !force && recoveryKind === 'auto' && !_recoveryNeedsRefresh && delta && !delta.changed && !_lastError
         && (driveVerified || (await canonicalFilesUnmodified() && await farmLayoutFilesUnmodified()))) {
@@ -1227,13 +1287,14 @@
       }
 
       _lastDataLossRisk = null;
+      publicationStarted = true;
       await beginCanonicalCommit(force && recoveryKind === 'restore'); // Both transports mark before changing canonical bytes.
 
       const nextFiles = new Map(); // The new per-file baseline is published only after the canonical commit succeeds.
       const work = { written: 0, unchanged: 0 }; // Last save's filesystem work, visible without developer tools.
       await writeEntities(CHARACTERS_DIR, meta.characters || [], 'nickname', delta, nextFiles, work);
       await writeEntities(WORLDS_DIR, meta.worlds || [], 'label', delta, nextFiles, work);
-      _farmLayoutCount = await writeFarmLayouts(meta, farmLayouts, delta, nextFiles, work);
+      const farmLayoutCount = await writeFarmLayouts(meta, farmLayouts, delta, nextFiles, work, force && recoveryKind === 'restore');
 
 
       // Custom pattern PNGs are stored outside character/world JSON. Mirror every
@@ -1247,9 +1308,9 @@
       }
 
       await _handle.assertDriveUnchanged?.(); // Verify untouched files before publishing the manifest.
-      const savedAt = Date.now();
+      const savedAt = Math.max(Date.now(), _lastSyncedAt + 1); // Distinct even for two publications within one millisecond.
       const committedWriter = writerProvenance(); // The manifest records farm-only saves without rewriting unrelated character/world JSON.
-      await writeJsonFile(_handle, MANIFEST_FILE_NAME, {
+      const manifest = {
         version: meta.version ?? 1,
         portableSaveVersion: PORTABLE_SAVE_VERSION,
         recoverySaveVersion: RECOVERY_SAVE_VERSION,
@@ -1258,10 +1319,15 @@
         writerProvenance: committedWriter,
         characterCount: (meta.characters || []).length,
         worldCount: (meta.worlds || []).length,
-        farmLayoutCount: _farmLayoutCount,
-      });
+        farmLayoutCount,
+        farmLayoutWorldIds: (meta.worlds || []).filter(world => world?.id && Object.prototype.hasOwnProperty.call(farmLayouts, world.id)).map(world => String(world.id)).sort(), // Distinguishes intentional omission from loss when backup copies survive.
+      };
+      await writeJsonFile(_handle, MANIFEST_FILE_NAME, manifest);
       if (!_handle.beginDriveCommit) { try { await _handle.removeEntry(LEGACY_SAVE_FILE_NAME); } catch {} } // Retain an older portable file when using Drive; it may contain independent recovery data.
       await finishCanonicalCommit(); // Remove the marker only after the entire canonical publication verifies.
+      publicationStarted = false;
+      _lastManifestDigest = contentFingerprint(JSON.stringify(manifest));
+      _farmLayoutCount = farmLayoutCount;
       _lastKnownFarmLayoutFingerprint = farmLayoutFingerprint(farmLayouts, nextFiles);
       _folderSupportsFarmLayouts = true;
 
@@ -1275,6 +1341,7 @@
       _lastAction = automatic ? 'autosaved-browser-to-folder' : 'saved-browser-to-folder';
       _lastError = '';
       _lastBrowserMirrorWarning = '';
+      if (recoveryKind === 'restore') requireReloadAfterImport();
       if (!automatic) startAutoSync();
       try {
         await yieldSlice(); // Wait BEFORE reading the live browser baseline; no async gap between comparison and mirror write.
@@ -1314,7 +1381,7 @@
       _lastManifestStamp = null;
       _lastError = String(error?.message || error);
       _lastAction = 'save-error';
-      if (error?.name === 'InterruptedNativeCommit') stopAutoSync();
+      if (publicationStarted || error?.name === 'InterruptedNativeCommit') stopAutoSync();
       if (_handle?.assertDriveUnchanged) {
         stopAutoSync(); // Never repeatedly retry remote conflicts or partial writes.
         _handle.invalidateIncompleteDriveCommit?.();
@@ -1374,12 +1441,13 @@
   // read and checked against its last committed fingerprint before patching;
   // unrelated character, world, and farm data are never replaced.
   function canSaveLockProgress(characterId) {
-    if (_state !== 'ready' || !_autoSyncArmed || !_handle || !_committedFileState || !_lastManifestStamp || !_lastKnownFolderMeta) return false;
+    if (_restorePendingReload || _state !== 'ready' || !_autoSyncArmed || !_handle || !_committedFileState || !_lastManifestStamp || !_lastKnownFolderMeta) return false;
     const current = _lastKnownFolderMeta.characters?.find(character => String(character?.id) === String(characterId)); // Authoritative filename and character identity for the fast write.
     return !!current && _committedFileState.has(fileKey(CHARACTERS_DIR, slugify(current.nickname) + '-' + current.id + '.json'));
   }
 
   async function _saveLockProgressImpl({ characterId, worldId, lockId, record }) {
+    let publicationStarted = false; // Any failed targeted publication leaves its journal for explicit recovery.
     try {
       if (!canSaveLockProgress(characterId)) throw new Error('Fast lock progress save has no verified folder baseline. Use the full save.');
       await _handle.assertDriveUnchanged?.();
@@ -1404,7 +1472,7 @@
       const key = fileKey(CHARACTERS_DIR, filename);
       const old = _committedFileState.get(key); // Prior successful canonical character write; required for external edit detection.
       const manifestHandle = await _handle.getFileHandle(MANIFEST_FILE_NAME);
-      if (!sameDiskStamp(_lastManifestStamp, diskStamp(await manifestHandle.getFile()))) {
+      if (!sameDiskStamp(_lastManifestStamp, diskStamp(await manifestHandle.getFile())) || contentFingerprint(await readManifestRaw()) !== _lastManifestDigest) {
         throw new Error('Primary save manifest changed outside this session. Load from Folder before saving lock progress.');
       }
       const dir = await _handle.getDirectoryHandle(CHARACTERS_DIR);
@@ -1427,6 +1495,7 @@
       character.chestLockProgress[worldId] ||= {};
       character.chestLockProgress[worldId][lockId] = safeRecord;
       const raw = JSON.stringify(character); // One character, not the farm, its backups or rolling recovery snapshots.
+      publicationStarted = true;
       await beginCanonicalCommit(); // The targeted character+manifest write is also a multi-file commit.
       const writable = await handle.createWritable();
       await writable.write(raw);
@@ -1439,8 +1508,10 @@
       }
       const savedAt = Math.max(Date.now(), _lastSyncedAt + 1); // Lock acknowledgements must advance even when two writes finish in the same millisecond.
       const committedWriter = writerProvenance() || manifest.writerProvenance || null; // Targeted lock commits also advance last-writer metadata.
-      await writeJsonFile(_handle, MANIFEST_FILE_NAME, { ...manifest, savedAt, writerProvenance: committedWriter });
+      const nextManifest = { ...manifest, savedAt, writerProvenance: committedWriter }; // Exact bytes used by subsequent external-change checks.
+      await writeJsonFile(_handle, MANIFEST_FILE_NAME, nextManifest);
       await finishCanonicalCommit();
+      publicationStarted = false;
       const manifestStamp = diskStamp(await (await _handle.getFileHandle(MANIFEST_FILE_NAME)).getFile());
       _committedFileState = new Map(_committedFileState); // Publish the new character fingerprint only after both canonical writes succeed.
       _committedFileState.set(key, { digest: contentFingerprint(raw), stamp });
@@ -1449,6 +1520,7 @@
         characters: _lastKnownFolderMeta.characters.map(entry => String(entry?.id) === String(characterId) ? character : entry),
       }; // Future ordinary saves compare against the actual patched on-disk character.
       _lastManifestStamp = manifestStamp;
+      _lastManifestDigest = contentFingerprint(JSON.stringify(nextManifest));
       _lastKnownFolderProvenance = committedWriter;
       _lastSyncedAt = savedAt;
       _lastSaveWork = { written: 1, unchanged: Math.max(0, _committedFileState.size - 1) };
@@ -1457,6 +1529,7 @@
       _lastError = '';
       _lastAction = 'autosaved-lock-progress';
     } catch (error) {
+      if (publicationStarted) stopAutoSync();
       _committedFileState = null; // Even a partial write cannot be treated as a verified incremental baseline.
       _lastManifestStamp = null;
       _lastError = String(error?.message || error);
@@ -1544,17 +1617,19 @@
       const browserMeta = readBrowserMeta();
       const browserLayouts = readBrowserFarmLayouts(browserMeta, false);
       const metaChanged = !browserMeta || !saveMetaMatches(browserMeta, folder.meta);
+      const oldWorldIds = (browserMeta?.worlds || []).map(world => String(world?.id || '')).filter(Boolean); // Include unreadable and staged-only layout entries.
       const layoutsChanged = folderFarmLayoutsDiffer(folder.meta, browserLayouts, folder.farmLayouts)
-        || (folder.hasPortableFarmLayouts && Object.keys(browserLayouts).some(id => !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id)));
+        || (folder.exactFarmLayouts && oldWorldIds.some(id => localStorage.getItem(farmLayoutKey(id)) !== null && !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id)));
       const changed = metaChanged || layoutsChanged;
 
       _lastKnownFolderMeta = folder.meta;
+      _lastManifestDigest = folder.manifestDigest;
       _lastKnownFolderProvenance = folder.writerProvenance;
       const validWorldIds = new Set((folder.meta.worlds || []).map(world => String(world?.id || '')).filter(Boolean));
       const importSnapshot = () => { // Disk-backed imports must remain loadable even when their browser mirror cannot fit.
         localStorage.setItem(SAVE_META_KEY, JSON.stringify(folder.meta));
-        for (const id of Object.keys(browserLayouts)) {
-          if (!validWorldIds.has(id) || (folder.hasPortableFarmLayouts && !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id))) localStorage.removeItem(farmLayoutKey(id));
+        for (const id of oldWorldIds) {
+          if (!validWorldIds.has(id) || (folder.exactFarmLayouts && !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id))) localStorage.removeItem(farmLayoutKey(id));
         }
         for (const [worldId, layout] of Object.entries(folder.farmLayouts || {})) {
           if (!validWorldIds.has(worldId)) continue;
@@ -1575,9 +1650,8 @@
         ? 'loaded-folder-to-browser'
         : (_folderSupportsFarmLayouts ? 'folder-already-current' : 'legacy-folder-missing-farm-layouts');
       _lastObservedFingerprint = browserFingerprint(_folderSupportsFarmLayouts);
-      if (changed && window.__hobunjiGameStarted === true) {
-        window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('folder-restore');
-      } else startAutoSync(); // Never re-arm the old live runtime over newly imported data.
+      requireReloadAfterImport(); // Even matching browser bytes can differ from the unsaved live runtime.
+      startAutoSync(); // Keep folder quota staging available; the reload gate blocks actual writes.
       notify();
 
       if (changed && reloadIfChanged) {
@@ -1661,6 +1735,7 @@
     _handle = handle; // No filesystem writer is active, and the handle is durably remembered.
     _committedFileState = null; // File fingerprints from the old directory cannot authorize no-op saves here.
     _lastManifestStamp = null; // The new directory must verify its own manifest.
+    _lastManifestDigest = null;
   }
 
   // Picking/changing a folder only establishes access. If the folder is empty,
@@ -1780,10 +1855,11 @@
   }
 
   async function prepareDriveRecovery() {
-    if (_state !== 'ready' || !_handle?.beginDriveLoad) return; // Existing native recovery behavior is unchanged.
+    if (_state !== 'ready' || !_handle) return;
     stopAutoSync();
-    while (_syncPromise) await _syncPromise;
+    while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise);
     stopAutoSync();
+    if (!_handle.beginDriveLoad) return; // Native recovery also drains any active writer before taking its rollback copy.
     await _handle.beginDriveLoad(true);
     await _handle.finishDriveLoad(); // Explicit recovery accepts a fresh baseline, never an automatic retry.
   }
@@ -1805,6 +1881,7 @@
     _lastKnownFarmLayoutFingerprint = null;
     _committedFileState = null;
     _lastManifestStamp = null;
+    _lastManifestDigest = null;
     _lastSaveWork = { written: 0, unchanged: 0 };
     _ignoredFarmLayoutBackupFiles = [];
     _lastDataLossRisk = null;

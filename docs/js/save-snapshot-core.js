@@ -100,7 +100,12 @@
       .map(world => String(world?.id || ''))
       .filter(Boolean));
 
+    let previousWorldIds = []; // Staged-only layouts may not appear in Storage.length/key.
+    try { previousWorldIds = (JSON.parse(localStorage.getItem(SAVE_META_KEY) || 'null')?.worlds || []).map(world => String(world?.id || '')).filter(Boolean); } catch {}
     localStorage.setItem(SAVE_META_KEY, JSON.stringify(snapshot.meta));
+    for (const worldId of previousWorldIds) {
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(farmLayoutKey(worldId));
+    }
 
     // Cloud snapshots are full snapshots, so remove obsolete farm-layout entries
     // before restoring the layouts belonging to the imported worlds.
@@ -108,7 +113,7 @@
       const key = localStorage.key(i);
       if (!key?.startsWith(FARM_LAYOUT_KEY_PREFIX)) continue;
       const worldId = key.slice(FARM_LAYOUT_KEY_PREFIX.length);
-      if (!validWorldIds.has(worldId)) localStorage.removeItem(key);
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(key);
     }
 
     for (const [worldId, layout] of Object.entries(snapshot.farmLayouts || {})) {
