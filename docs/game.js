@@ -12611,10 +12611,19 @@
             for(let row=bounds.rowStart;row<bounds.rowEnd;row++) for(let col=bounds.colStart;col<bounds.colEnd;col++) registry.delete(`${col},${row}`);
           }
           window.ClimbSystem?.removeBranchesInBounds(mapId, bounds);
-          group.traverse(window.ZoneTreeFade.forget);
+          group.traverse(object=>{
+            window.ZoneTreeFade.forget(object);
+            // Retire keyed water diagnostics before a new chunk can reuse the key.
+            if(object.userData?.mergedWaterStatKey)window.MergedWaterRenderer?.clearStats?.(object.userData.mergedWaterStatKey);
+          });
         };
-        const disposeRuntimeChunk = record => {
-          record.group.traverse(object => {
+        function* disposeRuntimeChunkStages(record) {
+          const stack=[record.group]; // Detached group only; no gameplay registry or visibility changes are delayed.
+          let objects=0;
+          while(stack.length){
+            const object=stack.pop();
+            const children=object.children||[];
+            for(let i=children.length-1;i>=0;i--)stack.push(children[i]);
             if (object.userData?.wildernessChunkOwnsGeometry) object.geometry?.dispose?.();
             if (object.userData?.wildernessChunkOwnsMaterial) {
               const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -12629,9 +12638,10 @@
                 material?.dispose?.();
               }
             }
-            if (object.userData?.mergedWaterStatKey) window.MergedWaterRenderer?.clearStats?.(object.userData.mergedWaterStatKey);
-          });
-        };
+            if(++objects%16===0)yield 'retire resources';
+          }
+        }
+        const disposeRuntimeChunk = record=>{const stages=disposeRuntimeChunkStages(record);while(!stages.next().done){}};
         const arrivalCol = Number.isFinite(focusCol) ? focusCol : (zdef?.entryCol ?? 0); // Centers the synchronous arrival chunk neighborhood.
         const arrivalRow = Number.isFinite(focusRow) ? focusRow : (zdef?.entryRow ?? 0); // Centers the synchronous arrival chunk neighborhood.
         if (window.WildernessChunks) {
@@ -12647,6 +12657,7 @@
             onChunkLoaded: record => integrateRuntimeChunk(record.payload),
             onChunkUnloaded: record => detachRuntimeChunk(record.payload, record.bounds, record.group),
             disposeChunk: disposeRuntimeChunk,
+            disposeChunkStages: disposeRuntimeChunkStages,
           });
         } else {
           // Defensive fallback for a stale/cached index that omitted the new
