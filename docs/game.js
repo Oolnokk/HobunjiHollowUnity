@@ -27948,7 +27948,9 @@
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
             pollControllerInput();
             applyControllerCameraLook(dt);
+            const movementPerf = window.PerfProfiler?.begin('player movement and collision'); // Nested inside movement+input.
             updateMovement(dt);
+            window.PerfProfiler?.end(movementPerf);
             window.MountedCameraFollow?.sync(dt); // After the mount has moved: the view turns with its intended heading, never its body or billboard deadzone.
           }
           if (window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.()) {
@@ -28142,7 +28144,11 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        if (!window.FestivalWheelDanceRuntime?.isActive?.()) updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose, avoiding a second camera-collision solve.
+        if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
+          const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
+          updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
+          window.PerfProfiler?.end(cameraPerf);
+        }
         // Refreshes the shared head/body/reticle aim point every frame
         // (rather than only on a mousemove/touch event) so it always
         // reflects the current camera — including a horizontal offset slide
@@ -28150,7 +28156,11 @@
         // the camera. Must run after updateCameraPosition() above, not
         // before, or the raycast would use last frame's stale camera
         // position/orientation.
-        if (activeCameraMode === SHOULDER_SURF_MODE) updateShoulderSurfReticleAim();
+        if (activeCameraMode === SHOULDER_SURF_MODE) {
+          const reticlePerf = window.PerfProfiler?.begin('shoulder reticle aim');
+          updateShoulderSurfReticleAim();
+          window.PerfProfiler?.end(reticlePerf);
+        }
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -28319,7 +28329,9 @@
         else if (menuThrottled) _lastMenuWorldRenderAt = now;
         if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
+          const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           renderWorldPasses(now);
+          window.PerfProfiler?.end(worldRenderPerf);
         }
         // Optional diagnostic hook (off by default, see performance-debug.js):
         // everything timed above only measures how long the CPU took to
