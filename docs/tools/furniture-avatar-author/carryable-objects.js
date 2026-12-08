@@ -31,6 +31,7 @@
         size:Math.max(.1,Number(anchor.size)||1)
       },
       backCarry:{...pivot(back),
+        ...(back.coordinateSpace==='portrait-relative'?{coordinateSpace:'portrait-relative'}:{}), // Keep the opt-in portrait frame through JSON import/export.
         position:vector(back.position,vector(pos,{x:0,y:.53,z:0})),
         rotation:vector(back.rotation,{x:Number(rot.x)||0,y:(Number(rot.y)||0)+180,z:Number(rot.z)||0}),
         posteriorOffset:vector(back.posteriorOffset,vector(anchor.posteriorOffset,{x:0,y:0,z:0})),
@@ -124,13 +125,13 @@
     '<label>Roll<input id="carryRZ" type="number" step="1"></label>',
     '</div><label id="carrySizeRow">Billboard size <input id="carrySize" type="number" min="0.1" max="10" step="0.05"></label>',
     '</div>',
-    '<p class="muted">Held and back-stowed poses use the SAME species/gender-adjusted posterior. From hip offsets work in either pose. Back fine offsets below are additional values.</p>',
+    '<p class="muted">Held and legacy back-stowed poses use the anatomical posterior. Portrait-relative luggage instead uses its portrait center and Back fine offsets; From hip is inactive in that mode.</p>',
     '<div class="g3">',
     '<label>From hip X<input id="carryPosteriorX" type="number" step="0.01"></label>',
     '<label>From hip Y<input id="carryPosteriorY" type="number" step="0.01"></label>',
     '<label>From hip Z<input id="carryPosteriorZ" type="number" step="0.01"></label>',
     '</div>',
-    '<div id="carryPortraitAnchorRow"><p class="muted">Additional back offset from the anatomical posterior (legacy portraitAnchor data, added to From hip). It no longer replaces the posterior with the portrait center.</p>',
+    '<div id="carryPortraitAnchorRow"><p class="muted">Back fine offsets are measured from the portrait center for portrait-relative luggage; otherwise they are added to From hip.</p>',
     '<div class="g3">',
     '<label>Back fine X<input id="carryPortraitX" type="number" step="0.01"></label>',
     '<label>Back fine Y<input id="carryPortraitY" type="number" step="0.01"></label>',
@@ -202,6 +203,7 @@
     left:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,Math.PI/2,0)),
     right:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,-Math.PI/2,0))};
   const tempRotation=new THREE.Quaternion(),tempOffset=new THREE.Vector3();
+  const portraitMountScratch=new THREE.Vector3(); // Preview portrait center in scaled carrier coordinates.
   const babyMountWorld=new THREE.Vector3(),babyAnchorWorld=new THREE.Vector3(); // Reused preview math: same posterior-based mount as Shattercasks.alignHeldVase.
   const babyEulerScratch=new THREE.Euler(0,0,0,'XYZ'),babyRotationScratch=new THREE.Quaternion(); // Shared inverse Euler/quaternion conversion for direct baby rotation.
   const status=message=>{const node=document.getElementById('carryAvatarStatus');if(node)node.textContent=message;};
@@ -299,10 +301,11 @@
     const reference=Number(state.carryable.referenceCarrierHeight); // Same proportional mount calibration as NPC trader luggage.
     const ratio=isBack&&reference>0?modelH/reference:1;
     const scale=Math.max(.1,(Number(a.size)||1)/ratio);
-    const offset=a.posteriorOffset||{};
-    const fine=isBack?a.portraitAnchor||{}:{}; // Back fine offset is added to the same posterior as gameplay.
-    const mountPoint=previewPosterior;
-    const bodyScale=previewActor?.userData?.carrierRigScale||{x:1,y:1,z:1}; // Mount offsets use the same scaled coordinate frame as the posterior.
+    const portraitRelative=!editingBaby&&isBack&&a.coordinateSpace==='portrait-relative'; // Trader luggage uses the live portrait origin, not the leg rig.
+    const offset=portraitRelative?{}:a.posteriorOffset||{};
+    const fine=isBack?a.portraitAnchor||{}:{};
+    const bodyScale=previewActor?.userData?.carrierRigScale||{x:1,y:1,z:1};
+    const mountPoint=portraitRelative&&previewPortraitModel?portraitMountScratch.set(previewPortraitModel.position.x*bodyScale.x,previewPortraitModel.position.y*bodyScale.y,previewPortraitModel.position.z*bodyScale.z):previewPosterior; // Mount offsets use the same scaled coordinate frame as the posterior.
     const attachmentOffset=tempOffset.set(
       ((Number(offset.x)||0)+(Number(fine.x)||0))*bodyScale.x,
       ((Number(offset.y)||0)+(Number(fine.y)||0))*bodyScale.y,
@@ -343,7 +346,7 @@
       babyMountWorld.copy(mountPoint).add(attachmentOffset).multiplyScalar(scale).applyQuaternion(tempRotation);
       previewActor.position.set(Number(p.x)||0,Number(p.y)||0,Number(p.z)||0).sub(babyMountWorld);
     }
-    if(posteriorMarker)posteriorMarker.position.copy(mountPoint);
+    if(posteriorMarker)posteriorMarker.position.copy(previewPosterior);
     if(attachmentMarker){
       attachmentMarker.position.copy(mountPoint).add(attachmentOffset);
       attachmentLine?.geometry?.setFromPoints?.([mountPoint,attachmentMarker.position]);
@@ -365,7 +368,7 @@
       updateBabyElbowGuides();
     }
     hidePreviewGuidesOutsideCarry();
-    status(carrierLabel()+' · '+previewSource+' · '+(previewActor?.userData?.carrierRigScale?'rig '+Object.values(previewActor.userData.carrierRigScale).map(v=>v.toFixed(2)).join('/')+' · ':'')+(editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at posterior + offset · scale '+scale.toFixed(2));
+    status(carrierLabel()+' · '+previewSource+' · '+(previewActor?.userData?.carrierRigScale?'rig '+Object.values(previewActor.userData.carrierRigScale).map(v=>v.toFixed(2)).join('/')+' · ':'')+(editingBaby?'Baby movable/rotatable; adult fixed · ':'')+(portraitRelative?'Back-mounted portrait-relative pose':isBack?'Back-mounted posterior pose':'Posterior-based held pose')+' · cyan socket at mount + offset · scale '+scale.toFixed(2));
   }
   function frameHoldingPreview(){
     const bounds=new THREE.Box3().setFromObject(editingBaby?babyReference:root);
@@ -607,7 +610,7 @@
     }
     el('carrySizeRow').hidden=id!=='anchor'&&id!=='back';
     el('carryPortraitAnchorRow').hidden=id!=='back';
-    for(const axis of ['X','Y','Z'])el('carryPosterior'+axis).disabled=id==='baby'; // Select an anchor to move the mount without turning the baby.
+    for(const axis of ['X','Y','Z'])el('carryPosterior'+axis).disabled=id==='baby'||(id==='back'&&c.backCarry.coordinateSpace==='portrait-relative'); // Select an anchor to move the mount without turning the baby.
     for(const axis of ['X','Y','Z']){
       const input=el('carryR'+axis);
       if(document.activeElement!==input)input.value=(id==='baby'?Number(r[axis.toLowerCase()]/DEG):Number(r[axis.toLowerCase()]||0)).toFixed(2);
@@ -868,7 +871,7 @@
     if(id==='anchor'||id==='back')(id==='back'?state.carryable.backCarry:state.carryable.billboardAnchor).size=Math.max(.1,Math.min(10,Number(el('carrySize').value)||1));
     for(const axis of ['X','Y','Z']){
       const n=Number(el('carryPosterior'+axis).value);
-      if(Number.isFinite(n))(id==='back'?state.carryable.backCarry:state.carryable.billboardAnchor).posteriorOffset[axis.toLowerCase()]=n;
+      if(Number.isFinite(n)&&!el('carryPosterior'+axis).disabled)(id==='back'?state.carryable.backCarry:state.carryable.billboardAnchor).posteriorOffset[axis.toLowerCase()]=n;
     }
     for(const axis of ['X','Y','Z']){
       const n=Number(el('carryPortrait'+axis).value);
