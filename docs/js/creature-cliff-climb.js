@@ -558,7 +558,7 @@
     const body = obstacleBody(c), budget = { remaining: MAX_HOP_PLAN_PROBES }; // Shared by every candidate for this attempt.
     try {
       const from = groundHopPoint(c, sx, sz);
-      if (!from) return false;
+      if (!from || !hopClear(from, from.y, c, body, budget)) return false;
       const maxDistance = Math.min(dist, OBSTACLE_MAX_TILES);
       // Find the nearest plausible ground landing once; don't run a full
       // trajectory search for every sampled destination along the bearing.
@@ -612,7 +612,8 @@
     const climb = c._cliffClimb;
     const leg = climb.legs[climb.legIndex];
     const end = Math.min(leg.duration, climb.t + Math.max(0, dt));
-    const steps = Math.max(1, Math.ceil((end - climb.t) * 60));
+    const horizontalSpeed = Math.hypot(leg.to.x - leg.from.x, leg.to.z - leg.from.z) / (leg.duration - leg.delay);
+    const steps = Math.max(1, Math.ceil((end - climb.t) * Math.max(60, horizontalSpeed / 0.05))); // Same spatial resolution as the planned sweep.
     for (let i = 1; i <= steps; i++) {
       const t = climb.t + (end - climb.t) * i / steps, point = hopPoint(leg, t), y = hopFeet(leg, t);
       if (!hopClear(point, y, c, climb.body)) {
@@ -646,6 +647,7 @@
   function settleObstacleHop(c) {
     const climb = c?._cliffClimb;
     if (!climb?.obstacleHop) return false;
+    if (c.tzatzulCapturedBy) { c._cliffClimb = null; c._cliffRouteTravel = null; return true; } // Carrier owns location.
     // Prefer the proven takeoff. If terrain changed, try the final landing,
     // then a bounded local ground recovery. Never inspect another area's grid.
     let x = climb.originX, y = climb.originY;
