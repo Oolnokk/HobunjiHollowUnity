@@ -11,12 +11,14 @@ let worldId = 'w', year = 1, activeArea = 'zone'; // Exercise scope changes even
 const layouts = new Map([['zone', { cols: 40, rows: 40, tiles: [], localeInstances: [] }],
   ['other', { cols: 40, rows: 40, tiles: [], localeInstances: [{ localeId:'other-landmark', name:'Other', category:'misc', x:5, y:5 }] }]]);
 const store = new Map();
+const providers = new Map(); // Real Dev Companion registration replaces providers by key.
 const player = { x: 5, y: 5 };
 const ctx = {
   console, Map, Set, Math, Number, Object, Array, Uint8Array, JSON,
   btoa: v => Buffer.from(v, 'binary').toString('base64'), atob: v => Buffer.from(v, 'base64').toString('binary'),
   localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
   document: { getElementById: () => null },
+  DevCompanion: { registerStateProvider: (key, provider) => providers.set(key, provider) },
   WildernessMapGenerator: { zoneMapIds: () => ['zone', 'other'] },
   performance: { now: () => now },
   BanditCamps: { perceivedThreats: new Map() }, BountyBoard: { markers: new Map() },
@@ -40,7 +42,8 @@ assert.equal(worldLookups, afterFirst, 'standing still does no lookups between e
 player.x = 6; for (const l of listeners) l({});
 ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > afterFirst, 'a tile event triggers a reveal pass');
-const workAfterEvent = ctx.WildernessMap.getDebug().fogWork;
+const workAfterEvent = providers.get('wildernessFogWork')();
+assert.deepEqual(workAfterEvent, ctx.WildernessMap.getDebug().fogWork, 'mobile counters match the map debug snapshot');
 assert.equal(workAfterEvent.localeMetadataReads, 0, 'no save metadata read when no local discovery candidates exist');
 assert.equal(workAfterEvent.frontier, 1, 'one ordinary movement reuses previous disk');
 const expected = Buffer.alloc(200); // Independent legacy reference from a blank 40x40 map, including the first two reveals.
@@ -67,7 +70,7 @@ const beforeIdleLookups = worldLookups;
 now += 1500; ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > beforeIdleLookups, 'idle recheck still catches world/year changes without an event');
 // Same-tile world, year, area and dimensions changes must not reuse the wrong bitset.
-const counters = () => ctx.WildernessMap.getDebug().fogWork;
+const counters = () => providers.get('wildernessFogWork')();
 function assertFreshScope(key, cols, rows, scopeYear, priorFull) {
   const entry = JSON.parse(store.get(key));
   const bits = Buffer.alloc(Math.ceil(cols * rows / 8));
@@ -97,6 +100,7 @@ full=counters().full; ctx.WildernessMap.updateFogAroundPlayer();
 assert.equal(counters().full,full+1,'reinitialization drops previous frontier proof');
 ctx.WildernessMap.init({ ...{}, _zoneLayouts: new Map(), tothalWorldId: () => 'w', currentTothalYear: () => 1, _isZoneArea: () => false, getCurrentArea: () => 'x', showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {} });
 assert.equal(listeners.size, 1, 're-init replaces rather than stacks the subscription');
+assert.equal(providers.size, 1, 're-init replaces the mobile fog work provider');
 
 // ---- Sense ore-rock sweep in game.js ------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');

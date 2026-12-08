@@ -21,6 +21,7 @@
     _fogDirty = true;
     _lastFogRevealTile = null; // A new runtime binding cannot inherit the previous reveal frontier.
     _discoveredLocalesCache.revision = undefined; // A new save binding forces a fresh metadata read.
+    window.DevCompanion?.registerStateProvider?.('wildernessFogWork', () => ({ ..._fogWork })); // Cheap copyable mobile counters, without map/waypoint storage reads.
   }
 
   // ── Fixed locale landmarks (docs/tools/locale-editor/, docs/config/locales/) ──
