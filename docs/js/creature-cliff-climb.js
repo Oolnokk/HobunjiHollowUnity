@@ -627,7 +627,7 @@
   function planObstacleHop(c, goalX, goalY, speed) {
     if (!deps || !c || !deps.isZoneArea(deps.getCurrentArea()) || c.areaId !== deps.getCurrentArea() || c._mountHop || c._cliffClimb || c._cliffRouteTravel || c.health <= 0 || !Number.isFinite(goalX) || !Number.isFinite(goalY) || !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(speed)) return null;
     if (!(c.isTribeHunter || c.isPorakanekiHunter || c.isOmgurkuHunter || c.isBarbarian || c.stableRole === 'mount') || c.prone || c.knockbackT > 0 || c.onBranch || c._branchDefense
-        || c._cliffClimbCooldownT > 0 || c._banditLunging || c._banditAction || c._rangedAction
+        || (c.stableRole !== 'mount' && c._cliffClimbCooldownT > 0) || c._banditLunging || c._banditAction || c._rangedAction
         || c.tzatzulCapturedBy || c._enemyDodge || c.dodging || c._attachment || c._downed || c._climbLeap
         || c._knockbackLedgeAir || c._knockbackLedgeFall || window.Combat?.animalAttacks?.isBusy?.(c) || !(speed > 0)) return false;
     const jump = window.PlayerJump;
@@ -666,7 +666,7 @@
     if (!mounted && deps.takeGroupCreatureSearchSlot?.(c,now)===false) return false;
     if (mounted) nextMountedObstaclePlanAt=now+250;
     else nextObstaclePlanAt=now+250;
-    c._obstacleHopRetry={area:c.areaId,until:now+OBSTACLE_RETRY_MS};
+    c._obstacleHopRetry={area:c.areaId,until:now+(mounted?250:OBSTACLE_RETRY_MS)}; // Recheck sooner while the player approaches; NPCs retain their cheap failure lease.
     obstacleDebug.attempts++;
     const perf = window.PerfProfiler?.begin('shared small-obstacle hop plan');
     const body = obstacleBody(c), budget = { remaining: MAX_HOP_PLAN_PROBES }; // Shared by every candidate for this attempt.
@@ -707,7 +707,7 @@
       const topDistances = [centerD, centerD + 0.12, centerD - 0.12, centerD + 0.24, centerD - 0.24];
       for (const d of topDistances) {
         if (budget.remaining <= 0) break;
-        if (d < probe - 0.15 || d > Math.min(maxDistance, 1.5)) continue;
+        if (d < hit.d - 0.30 || d > Math.min(maxDistance, 1.5)) continue;
         const top = rockHopPoint(c, sx + ux * d, sz + uz * d, from, body, budget);
         if (!top) continue;
         const up = planHopLeg(c, from, top, body, budget, true);
@@ -724,6 +724,7 @@
   }
   function obstacleRecord(c, legs, body) {
     const first = legs[0], last = legs[legs.length - 1];
+    obstacleDebug.started++; // Counts both NPC and player mount accepted plans.
     return {
       phase: 'climb', obstacleHop: true, legs, body, legIndex: 0, t: 0,
       startX: first.from.x * deps.TILE, startY: first.from.z * deps.TILE,
@@ -743,7 +744,6 @@
     c._travelPath = null; c._travelStuckT = 0;
     c._cliffEntryPath = null; c._cliffEntryFailure = null;
     c._travelPathFailure = null;
-    obstacleDebug.started++;
     return true;
   }
   function advanceObstacleRecord(c, climb, dt) {
