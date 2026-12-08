@@ -18,7 +18,7 @@
     runtimeWaitMs: 0,
     setupAttempts: 0,
     startupRetries: 0,
-    latestChange: 'Spearhead waits by the farm gate, offers an hourly sight-triggered reminder and releases his schedule on tour completion. New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
+    latestChange: 'Farm tour exterior shots now frame the full farmhouse from across the yard. Spearhead waits by the farm gate, offers an hourly sight-triggered reminder and releases his schedule on tour completion. New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
   };
 
   function stateKey(profile) {
@@ -626,13 +626,64 @@
     return inviteFarmGuide(profile, runtime, walker, hour);
   }
 
+  // Fixed exterior shots use the actual combined farmhouse footprint, not the door tile.
+  // Build them once per tour (also used by the Director), never in the render loop.
+  function farmTourCameras(points) {
+    const frame = points.cameraFrame; // Live farm dimensions, aspect and house-piece rectangles, or a Director fixture.
+    if (!frame) return { camera: points.camera, houseCamera: points.houseCamera }; // Older callers/test payloads retain their authored shots.
+    const cols = Math.max(1, Number(frame.cols) || 36), rows = Math.max(1, Number(frame.rows) || 26);
+    const aspect = Math.max(.3, Number(frame.aspect) || 1); // Fit horizontal and vertical extents on narrow mobile displays.
+    const rects = (frame.rects || []).filter(r => r && [r.col, r.row, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0);
+    if (!rects.length) rects.push({ col: points.porch.c - 3, row: points.porch.r - 3, w: 7, h: 3 }); // Conservative starter-house fallback if the piece registry is unavailable.
+    const minX = Math.min(...rects.map(r => r.col)), maxX = Math.max(...rects.map(r => r.col + r.w));
+    const minZ = Math.min(...rects.map(r => r.row)), maxZ = Math.max(...rects.map(r => r.row + r.h));
+    const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2; // Centers the entire house, including the annex.
+    const sides = [ // Prefer the longest unobstructed-by-house yard direction; south wins ties.
+      { axis: 'z', sign: 1, edge: rows - .5, face: maxZ },
+      { axis: 'x', sign: -1, edge: .5, face: minX },
+      { axis: 'x', sign: 1, edge: cols - .5, face: maxX },
+      { axis: 'z', sign: -1, edge: .5, face: minZ },
+    ];
+    const side = sides.reduce((best, candidate) => (candidate.edge - candidate.face) * candidate.sign > (best.edge - best.face) * best.sign ? candidate : best);
+    const alongZ = side.axis === 'z', centerAxis = alongZ ? centerZ : centerX; // Axis normal to the selected house facade.
+    const lateral = alongZ ? centerX : centerZ; // Camera stays centered across the full house width.
+    const cameraAxis = side.face + side.sign * Math.max(8, (side.edge - side.face) * side.sign);
+    const centerDistance = (cameraAxis - centerAxis) * side.sign; // Positive camera-to-house-center distance in tiles.
+    const cameraY = 1.7 + Math.max(4, Math.min(9, centerDistance * .24));
+    const targetAxis = side.face + side.sign * 1.25; // Outside the wall and roof overhang: the collision boom must not start inside the house.
+    const aimDistance = (cameraAxis - targetAxis) * side.sign;
+    const targetY = cameraY + (1.7 - cameraY) * aimDistance / centerDistance; // Same optical axis as aiming at the house center, with an exterior collision pivot.
+    const position = alongZ ? { x: lateral, y: cameraY, z: cameraAxis } : { x: cameraAxis, y: cameraY, z: lateral };
+    const target = alongZ ? { x: lateral, y: targetY, z: targetAxis } : { x: targetAxis, y: targetY, z: lateral };
+
+    // Fit the padded footprint/roof/chimney box in perspective, accounting for pitch.
+    const pitchLength = Math.hypot(centerDistance, 1.7 - cameraY);
+    const cosPitch = centerDistance / pitchLength, sinPitch = (1.7 - cameraY) / pitchLength;
+    let requiredTan = 0; // Maximum projected half-angle of any padded corner.
+    for (const x of [minX - .65, maxX + .65]) for (const z of [minZ - .65, maxZ + .65]) for (const y of [-.1, 3.8]) {
+      const forward = (cameraAxis - (alongZ ? z : x)) * side.sign;
+      const dy = y - cameraY;
+      const depth = forward * cosPitch + dy * sinPitch;
+      const up = dy * cosPitch - forward * sinPitch;
+      const across = (alongZ ? x : z) - lateral;
+      requiredTan = Math.max(requiredTan, Math.abs(up) / depth, Math.abs(across) / (depth * aspect));
+    }
+    const houseFov = Math.max(10, Math.min(110, 2 * Math.atan(requiredTan * 1.12) * 180 / Math.PI));
+    const shared = { position, target, blendSeconds: 1.25, trackSpeaker: false, stagePlayer: false }; // Only fixed tour shots; the two-character walk keeps its existing follow camera.
+    return {
+      camera: { ...shared, id: 'farm_introduction_south', label: 'Farm introduction far-edge overview', fovDeg: Math.max(60, houseFov) },
+      houseCamera: { ...shared, id: 'farm_introduction_house', label: 'Whole farmhouse from far edge', fovDeg: houseFov },
+    };
+  }
+
   function buildFarmTourScene(records, profile, points) {
     const entry = points.entry; // Current farm arrival tile; the real player remains parked here during the authored tour.
     const porch = points.porch; // Shared farmhouse door resolver supplies the final stop instead of a hardcoded house coordinate.
+    const { camera, houseCamera } = farmTourCameras(points); // The two exterior shots share a distant position and differ only in lens framing.
     return {
       version: 6, title: 'Nanjiri Farmstead', mapId: 'farm',
-      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line begins the south-side camera lerp.
-      cinematicCamera: points.camera, // Keeps the shared south-to-north wide shot through choices and the walk to the farmhouse.
+      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line begins the far-edge camera lerp.
+      cinematicCamera: camera, // Wide view from the far edge before the existing walking follow shot.
       actors: [
         { id: 'player', name: profile?.nickname || 'Farmer', isPlayer: true, worldC: entry.c, worldR: entry.r, pose: 'standing' },
         npcActor(records, { id: 'spearhead', name: 'Spearhead', npcId: 'spearhead_unumanuk', worldC: points.guide.c, worldR: points.guide.r, pose: 'standing' }),
@@ -642,7 +693,7 @@
         { id: 'farm_choice', type: 'choice', speakerId: 'player', text: 'What do you make of it?', options: [{ text: 'Where should I start?', next: '__next__' }, { text: 'It has possibilities.', next: '__next__' }] },
         { id: 'farm_walk_guide', type: 'move', cameraMode: 'follow', followActorIds: ['player', 'spearhead'], cameraOffset: { x: 0, y: 5, z: 8 }, fovDeg: 55, blendSeconds: 1.25, actorId: 'spearhead', targetWorld: { c: porch.c, r: porch.r }, speed: 'normal', navigate: true, waitForArrival: false, next: '__next__' },
         { id: 'farm_walk_player', type: 'move', actorId: 'player', targetWorld: { c: points.playerPorch.c, r: points.playerPorch.r }, speed: 'normal', navigate: true, next: '__next__' },
-        { id: 'farm_house', type: 'talk', cameraMode: 'authored', camera: points.houseCamera, waitForActors: ['player', 'spearhead'], speakerId: 'spearhead', text: "The house is a mess inside. Last time I checked, though, the bed was still intact. Get some rest before you try clearing everything out.", next: '__next__' },
+        { id: 'farm_house', type: 'talk', cameraMode: 'authored', camera: houseCamera, waitForActors: ['player', 'spearhead'], speakerId: 'spearhead', text: "The house is a mess inside. Last time I checked, though, the bed was still intact. Get some rest before you try clearing everything out.", next: '__next__' },
         { id: 'farm_reply', type: 'choice', speakerId: 'player', text: 'How do you answer?', options: [{ text: 'A bed sounds good.', next: '__next__' }, { text: 'Thank you for showing me.', next: '__next__' }] },
         { id: 'farm_tour_final', type: 'talk', speakerId: 'spearhead', text: "You've got a roof and room to start again. Take your time. I'll see you around the Hollow.", next: '__end__' },
       ],
@@ -817,7 +868,7 @@
     stateKey, readProgress,
     getStory: (profile = window.__hobunjiPlayerProfile) => storedStory(profile) || {}, // The Guild reads the same portable story record as Jubmir.
     updateStory: changeStory, // Reuses the single world-meta writer for additional story phases.
-    tourKey, needsTempleArrival, canEnterWilderness, onFarmEntered, buildFarmTourScene,
+    tourKey, needsTempleArrival, canEnterWilderness, onFarmEntered, buildFarmTourScene, farmTourCameras,
     farmGuideNeeded, updateFarmGuide, farmGuideExitMessage: FARM_GUIDE_EXIT_MESSAGE,
   });
   function storyVisitPanel() {
