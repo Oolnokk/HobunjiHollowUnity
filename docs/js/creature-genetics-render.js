@@ -438,7 +438,7 @@
       ctx.putImageData(data, 0, 0);
       return c;
     };
-    return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job) : job();
+    return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job, activeComposePriority) : job();
   }
   async function recoloredBase(url, color, mask, allowUnmasked = false, sourceReferenceHex = null, kind = '', sourceKey = null) {
     const key = `base|${url}|${color}|ref:${sourceReferenceHex || 'auto'}|full:${allowUnmasked}|key:${sourceKey?.hex || ''}`;
@@ -666,6 +666,7 @@
   // One native-resolution animal composite at a time, prioritizing pets without raising peak canvas memory.
   const composeQueue = []; // Pending whole-appearance jobs (fur, inherited patterns, Color Pools motifs and eyes).
   const COMPOSE_PET_BURST = 4; // One lower-priority job after four pet jobs prevents indefinite starvation.
+  let activeComposePriority = 0; // Forward the single active animal composition's priority to its serialized raster jobs.
   let composePending = 0, composeActive = 0; // Existing mobile cache counters include queued and active jobs.
   let composeFailures = 0, lastComposeFailure = null; // Incomplete frames reject and retry, never become cached plain sprites.
   let composeDrainScheduled = false, composePetStreak = 0; // At most one active queue drain.
@@ -730,6 +731,7 @@
       }
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
+      activeComposePriority = job.priority;
       if (job.priority >= 2) { composePetStreak++; composePetStarts++; }
       else composePetStreak = 0;
       try {
@@ -740,6 +742,7 @@
         lastComposeFailure = { kind: job.kind, frame: job.frame, message: String(error?.message || error), at: Date.now() }; // Mobile report shows real incomplete-art failures.
         job.reject(error); // Never publish a partially colored/patterned frame.
       } finally {
+        activeComposePriority = 0;
         composeActive--;
         composePending--;
         completed++;
