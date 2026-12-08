@@ -406,6 +406,81 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
               combinedSlushFallbacks: depth.slushSinglePassFallbacks - before.slushSinglePassFallbacks }),
             ...(water && { wetDepth: readWetDepth() }) });
         }
+        // Exact frame-facts A/B on the warmed scene, independent of all other switches.
+        const priorRules = window.XrayHierarchy;
+        const priorAutoReset = renderer.info.autoReset;
+        const passKeys = ['baseWorldRenderCount', 'selectiveOverlayCount', 'nonGroundDepthReplayCount', 'groundDepthRestoreCount', 'waterReplayCount'];
+        const captureFacts = (enabled, viewCamera) => {
+          held.setReplayFrameFactsEnabled(enabled);
+          renderer.info.autoReset = false;
+          renderer.info.reset();
+          const before = held.performanceCounters();
+          renderer.setRenderTarget(target);
+          window.RenderHooks.beginWorldFrame({ renderer, scene, camera: viewCamera });
+          try { renderer.render(scene, viewCamera); } finally { window.RenderHooks.endWorldFrame(); }
+          const after = held.performanceCounters();
+          const rgba = new Uint8Array(128 * 128 * 4);
+          renderer.readRenderTargetPixels(target, 0, 0, 128, 128, rgba);
+          const draws = renderer.info.render.calls;
+          let wetDepth = null;
+          if (water) {
+            readWetDepth();
+            wetDepth = new Uint8Array(rgba.length); // Whole thresholded depth target.
+            renderer.readRenderTargetPixels(probeTarget, 0, 0, 128, 128, wetDepth);
+          }
+          return { rgba, wetDepth, draws, passes: passKeys.map(k => after[k] - before[k]),
+            frustumReuses: after.participantFrustumReuses - before.participantFrustumReuses,
+            ownerReuses: after.portraitGearOwnerReuses - before.portraitGearOwnerReuses };
+        };
+        const compareFacts = viewCamera => {
+          const a = captureFacts(false, viewCamera), b = captureFacts(true, viewCamera);
+          return { matchingPixels: a.rgba.every((v,i) => v === b.rgba[i]),
+            matchingWetDepth: !a.wetDepth || a.wetDepth.every((v,i) => v === b.wetDepth[i]),
+            matchingDraws: a.draws === b.draws, matchingPassCounters: a.passes.every((v,i) => v === b.passes[i]),
+            frustumReuses: b.frustumReuses, ownerReuses: b.ownerReuses };
+        };
+        try {
+          window.XrayHierarchy = { get: key => key === 'weapon.frontPlaneMask' ? 'on' : priorRules?.get?.(key) };
+          if (mode === 'cold' || mode === 'water') {
+            // Dense live held-overlay sprites exercise the existing gear particle path.
+            const overlayLayer = held.snapshot().heldOverlayLayer;
+            for (let i = 0; i < 48; i++) {
+              const mote = new T.Sprite(new T.SpriteMaterial({ color: 0xffc040, opacity: 0.6, transparent: true, depthWrite: false }));
+              mote.userData.hobunjiHeldOverlayParticle = true;
+              mote.layers.enable(overlayLayer);
+              mote.position.set((i % 8 - 3.5) * 0.035, 0.12, (Math.floor(i / 8) - 2.5) * 0.035);
+              mote.scale.setScalar(0.045);
+              visibleWeapon.add(mote);
+            }
+          }
+          if (mode === 'cold') {
+            // Independent overlapping portraits also exercise the optional owner stencil.
+            const front = plane(0x992244, 0.1, 0.16, 0.42, player);
+            front.name = 'player_avatar_front_plane';
+            Object.assign(front.material, { transparent: true, alphaTest: 0.01 });
+            const neighbor = new T.Group();
+            neighbor.position.y = 1;
+            neighbor.userData.hobunjiXrayActorRoot = true;
+            scene.add(neighbor);
+            const otherFront = plane(0x449922, 0.22, 0.17, 0.42, neighbor);
+            otherFront.name = 'npc_avatar_front_plane';
+            Object.assign(otherFront.material, { transparent: true, alphaTest: 0.01 });
+          }
+          captureFacts(false, camera); // Warm added geometry and registry entries.
+          (output.frameFactsComparison ||= {})[mode] = compareFacts(camera);
+          if (mode === 'slush-scissored-sheet') {
+            const moved = new T.PerspectiveCamera(42, 1, 0.1, 20);
+            moved.position.set(2, 7, 4);
+            moved.lookAt(-0.7, 1, 0.35);
+            moved.updateMatrixWorld(true);
+            output.frameFactsComparison['perspective-slush'] = compareFacts(moved);
+          }
+        } finally {
+          held.setReplayFrameFactsEnabled(false);
+          renderer.info.autoReset = priorAutoReset;
+          if (priorRules === undefined) delete window.XrayHierarchy;
+          else window.XrayHierarchy = priorRules;
+        }
         if (mode === 'slush-scissored-sheet') {
           const angled = new T.PerspectiveCamera(42, 1, 0.1, 20);
           angled.position.set(2, 7, 4);
@@ -455,6 +530,14 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         assert.deepEqual(pixels, expected, mode + ' held world depth, frame ' + frame);
       }
     }
+    const frameFacts = heldPixels.frameFactsComparison;
+    for (const [mode, comparison] of Object.entries(frameFacts)) {
+      assert(comparison.matchingPixels && comparison.matchingWetDepth && comparison.matchingDraws && comparison.matchingPassCounters,
+        mode + ' held frame-facts exact A/B: ' + JSON.stringify(comparison));
+    }
+    assert(frameFacts.water.frustumReuses > 0, 'wet A/B must actually reuse camera preparation');
+    assert(frameFacts.cold.ownerReuses > 0, 'dry A/B must actually exercise owner reuse');
+    console.log('Held replay frame-facts exact WebGL A/B:', JSON.stringify(frameFacts));
     const perspective = heldPixels.perspectiveComparison;
     assert(perspective.matchingPixels && perspective.combined === 1 && perspective.afterDraws < perspective.beforeDraws,
       'perspective slush A/B must retire actual draw calls with identical color: ' + JSON.stringify(perspective));
