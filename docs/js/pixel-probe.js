@@ -803,18 +803,22 @@
     const cancel = document.getElementById('pixelProbeCancelBtn');
     if (cancel) cancel.style.display = controls ? '' : 'none';
     hint.style.display = 'flex';
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = _pixelProbeRecording ? '⏱ Finish recording' : '⏱ Record performance';
   }
 
   function toggleFreeRecording() {
     if (_pixelProbeRecording) {
       _pixelProbeRecording = false;
-      void _pixelProbeHandler(null); // Explicit finish samples the center of the canvas, not the HUD button.
+      deps.closeMenu(); // Also supports finishing through the Debug menu if reopened.
+      void _pixelProbeHandler(null).catch(() => {}); // Explicit finish samples the center of the canvas, not the HUD button.
       return;
     }
-    if (!_pixelProbeArmed || _pixelProbeReading) return;
+    if (!deps || _pixelProbeReading) return;
     deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
     _pixelProbeArmed = false; // The normal gameplay pointer guard must no longer suppress camera drags or combat.
     _pixelProbeRecording = true;
+    deps.closeMenu();
     _pixelProbePreviousRenderCapture = window.WorldRenderPipeline?.lastCapture?.() || null;
     window.WorldRenderPipeline?.captureFrame?.();
     window.ProbePerformanceCapture?.start?.(deps.getCurrentArea()); // Fresh full capture window after the mode switch.
@@ -826,6 +830,8 @@
     _pixelProbeRecording = false;
     _pixelProbePreviousRenderCapture = null;
     window.ProbePerformanceCapture?.cancel?.();
+    const menuButton = document.getElementById('debugProbeRecordBtn');
+    if (menuButton) menuButton.textContent = '⏱ Record performance';
     const hint = document.getElementById('pixelProbeHint');
     if (hint) hint.style.display = 'none';
     deps.renderer.domElement.removeEventListener('pointerdown', _pixelProbeHandler, { capture: true });
@@ -1891,6 +1897,7 @@
   }
 
   document.getElementById('debugProbeArmBtn')?.addEventListener('click', () => armPixelProbe());
+  document.getElementById('debugProbeRecordBtn')?.addEventListener('click', () => toggleFreeRecording());
   document.getElementById('debugRigTransformDumpBtn')?.addEventListener('click', () => dumpRuntimeRigTransforms());
   // Full root-relative rig dump (js/rig-transform-dump.js): text for reading plus a JSON block the Attack Animation Editor's diff box accepts.
   document.getElementById('debugFullRigDumpBtn')?.addEventListener('click', async () => {

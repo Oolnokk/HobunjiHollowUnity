@@ -187,7 +187,7 @@ console.log('Pixel Probe performance window: actual scheduler/RenderHooks/PerfPr
     return el;
   }
   const label = element('label'), hint = element('pixelProbeHint');
-  const arm = element('debugProbeArmBtn'), cancel = element('pixelProbeCancelBtn'), canvas = element('canvas');
+  const arm = element('debugProbeArmBtn'), direct = element('debugProbeRecordBtn'), cancel = element('pixelProbeCancelBtn'), canvas = element('canvas');
   let starts = 0, cancels = 0, finishes = 0; // Capture lifecycle is observable without a GPU.
   const probeWindow = {
     PerfProfiler: {},
@@ -216,12 +216,20 @@ console.log('Pixel Probe performance window: actual scheduler/RenderHooks/PerfPr
   assert.equal(probeWindow.PixelProbe.recording, false);
   assert.equal(cancels, 1);
   assert.equal(hint.style.display, 'none');
-  arm.listeners.get('click')();
-  assert(canvas.listeners.has('pointerdown'), 'ordinary one-shot probe remains available');
-  record.listeners.get('click')(click);
-  record.listeners.get('click')(click);
+  direct.listeners.get('click')();
+  assert.equal(probeWindow.PixelProbe.recording, true, 'Debug menu can start free recording without arming a pixel');
+  assert.equal(direct.textContent, '⏱ Finish recording');
+  assert(!canvas.listeners.has('pointerdown'));
+  direct.listeners.get('click')();
   assert.equal(finishes, 1, 'explicit finish stops timing before pixel readback');
   assert.equal(probeWindow.PixelProbe.recording, false);
   assert.equal(record.style.display, 'none');
   assert(!canvas.listeners.has('pointerdown'));
+}
+
+// The HUD must be outside the menu's hidden ancestor, not just position:fixed.
+{
+  const html=fs.readFileSync('docs/index.html','utf8');
+  assert(html.indexOf('id="pixelProbeHint"') > html.indexOf('<!-- /menuPanel -->'));
+  assert(html.includes('id="debugProbeRecordBtn"'));
 }
