@@ -8,35 +8,34 @@
   const SLOW_FRAME_MS = 25; // Avoid opportunistic work during frames slower than ~40 fps.
   const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
   const scriptUrl = document.currentScript?.src; // Resolve worker relative to the loader, including hosted builds.
+  let waitId = 0; // Unique temporary subscriptions on the shared frame owner.
   let worker = null, workerDisabled = false, workerBusy = false, jobId = 0; // Lazy, single reusable hashing worker.
   function wait(timeout = 2000, signal) {
     diagnostics.requests++;
     return new Promise(resolve => {
       const end = clock() + timeout; // Absolute deadline; retries cannot extend it.
-      let done = false, idleId = null, rafId = null, retryId = null, watchdog = null;
+      let done = false, idleId = null, stopSampling = null, retryId = null, watchdog = null;
       let priorFrame = null, frameMs = null; // Sample actual delivered gameplay frames only while this request is pending.
-      const canSample = typeof root.requestAnimationFrame === 'function' && root.__hobunjiGameStarted === true && !document.hidden;
+      const frameOwner = root.RuntimeFrameScheduler; // Reuse the canonical gameplay frame owner; never create a second RAF loop.
+      const canSample = typeof frameOwner?.register === 'function' && root.__hobunjiGameStarted === true && !document.hidden;
       const onAbort = () => { diagnostics.cancelledWaits++; finish(1, false); }; // Wake a draining save without waiting for an idle slot.
       const finish = (budget, forced) => {
         if (done) return;
         done = true;
         signal?.removeEventListener('abort', onAbort);
         if (idleId !== null) root.cancelIdleCallback?.(idleId);
-        if (rafId !== null) root.cancelAnimationFrame?.(rafId);
+        stopSampling?.();
         if (retryId !== null) clearTimeout(retryId);
         if (watchdog !== null) clearTimeout(watchdog);
         diagnostics.lastBudgetMs = budget;
         if (forced) diagnostics.forced++;
         resolve(budget);
       };
-      const sample = stamp => {
-        if (done) return;
-        if (priorFrame !== null) {
-          frameMs = stamp - priorFrame;
-          diagnostics.lastFrameMs = frameMs;
-        }
-        priorFrame = stamp;
-        rafId = root.requestAnimationFrame(sample);
+      const sample = ({ timestamp, deltaMs }) => {
+        if (done || !Number.isFinite(timestamp)) return;
+        frameMs = Number.isFinite(deltaMs) && deltaMs > 0 ? deltaMs : null;
+        diagnostics.lastFrameMs = frameMs;
+        priorFrame = timestamp;
       };
       const retry = () => {
         diagnostics.deferred++;
@@ -65,7 +64,9 @@
       if (signal?.aborted) return onAbort();
       signal?.addEventListener('abort', onAbort, { once: true });
       watchdog = setTimeout(() => finish(1, true), timeout);
-      if (canSample) rafId = root.requestAnimationFrame(sample);
+      if (canSample) stopSampling = frameOwner.register('autosave-idle-sample-' + (++waitId), sample, {
+        phase: 'post-game', owner: 'HobunjiAutosaveScheduler', description: 'Temporary frame-headroom sample while an autosave waits',
+      });
       schedule();
     });
   }
