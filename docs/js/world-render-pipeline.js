@@ -511,7 +511,7 @@
       if (!scope.enabled) continue;
       const startedAt = captureTimings ? performance.now() : 0; // Time scope preparation only on an explicitly captured frame.
       const profiler = window.PerfProfiler; // Reuse the existing opt-in timing owner.
-      const scopePerf = (window.ProbePerformanceCapture?.active || profiler?.isEnabled?.()) ? profiler?.begin('render scope: '+scope.id) : null;
+      const scopePerf = (profiler?.isTimingActive?.() || window.ProbePerformanceCapture?.active || profiler?.isEnabled?.()) ? profiler?.begin('render scope: '+scope.id) : null;
       let failed = false; // Distinguish a failed scope from a no-op.
       try {
         const restore = scope.suspend(ctx);

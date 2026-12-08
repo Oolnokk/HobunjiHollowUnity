@@ -1449,11 +1449,12 @@
   // enabled by arming a probe.
   function beginTiming(name) {
     const capture = root.ProbePerformanceCapture;
-    if (!profilerEnabled && !capture?.active) return null;
+    const hitchFrame = hitchTimingFrame; // Active only inside a leased scheduler frame.
+    if (!profilerEnabled && !capture?.active && !hitchFrame) return null;
     const key = String(name || 'unnamed');
     const probeFrame = capture?.beginTiming?.(key) || null;
-    if (!profilerEnabled && !probeFrame) return null;
-    return { name: key, t: performance.now(), probeFrame, profiler: profilerEnabled };
+    if (!profilerEnabled && !probeFrame && !hitchFrame) return null;
+    return { name: key, t: performance.now(), probeFrame, profiler: profilerEnabled, hitchFrame, hitchFrameId: hitchFrame?.id };
   }
 
   function endTiming(token) {
@@ -1461,12 +1462,14 @@
     const ms = performance.now() - token.t;
     if (token.probeFrame) root.ProbePerformanceCapture?.recordTiming?.(token.probeFrame, token.name, ms);
     if (token.profiler) recordSubsystem(token.name, ms);
+    if (token.hitchFrame && token.hitchFrame === hitchTimingFrame && token.hitchFrameId === hitchTimingFrame.id) addHitchTiming(hitchTimingFrame.subsystems, token.name, ms, hitchTimingFrame);
     return ms;
   }
 
   root.PerfProfiler = Object.freeze({
     get traceLivestockCallers() { return profilerEnabled && traceLivestockCallers; },
     isEnabled: () => profilerEnabled,
+    isTimingActive: () => profilerEnabled || !!root.ProbePerformanceCapture?.active || !!hitchTimingFrame,
     setEnabled: setProfilerEnabled,
     setFpsEnabled,
     getLiveGpuInfo,
@@ -1480,6 +1483,7 @@
     },
     record(name, elapsed) {
       root.ProbePerformanceCapture?.recordDirect?.(String(name || 'unnamed'), elapsed);
+      if (hitchTimingFrame) addHitchTiming(hitchTimingFrame.subsystems, String(name || 'unnamed'), elapsed, hitchTimingFrame);
       return recordSubsystem(name, elapsed);
     },
     snapshot() {
@@ -1517,6 +1521,10 @@
   let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
   const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
   let hitchPreAt = null, hitchPreviousStart = null, hitchPreviousMs = null; // Allocation-free previous frame checkpoint.
+  const HITCH_TIMING_LIMIT = 192; // Bound distinct names per frame.
+  let hitchTimingOff = null, hitchTimingFrame = null, hitchTimingPrevious = null; // Exclusive observer lease and two reusable slots.
+  const hitchTimingSlots = Array.from({length:2}, () => ({id:null,startMs:0,endMs:0,driverMs:null,completed:false,subsystems:new Map(),subscribers:new Map(),omitted:0}));
+  let hitchTimingSlot = 0; // Alternates; only copies on a captured outlier.
   let hitchObserverMs = 0; // Browser callback processing cost in the current interval.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
   let hitchRegistered = false;
@@ -1524,11 +1532,58 @@
   const hitchHistory = [], hitchEvents = []; // Primitive-only records; no actor or scene references retained.
   const hitch = { area: null, last: null, mean: 0, warm: 0, samples: 0, lastCapture: -Infinity, skip: 0, armed: true, x: null, y: null }; // Baseline and prior observed position, no actor reference.
 
+  function addHitchTiming(map, key, ms, frame) {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    if (!map.has(key) && map.size >= HITCH_TIMING_LIMIT) { frame.omitted++; return; }
+    map.set(key,(map.get(key) || 0)+ms);
+  }
+
+  function stopHitchTimings() {
+    hitchTimingOff?.(); hitchTimingOff = null;
+    hitchTimingFrame = hitchTimingPrevious = null;
+  }
+
+  function startHitchTimings() {
+    if (hitchTimingOff) return;
+    const observer = {
+      beginFrame(timestamp,id) {
+        if (hitchTimingOff !== release || !hitchEnabled) return;
+        const frame = hitchTimingSlots[hitchTimingSlot ^= 1];
+        frame.id=id; frame.startMs=performance.now(); frame.endMs=0; frame.driverMs=null; frame.completed=false; frame.omitted=0;
+        frame.subsystems.clear(); frame.subscribers.clear();
+        hitchTimingFrame=frame;
+      },
+      subscriber(id,phase,ms) {
+        if (hitchTimingFrame && hitchTimingOff === release) addHitchTiming(hitchTimingFrame.subscribers,phase+'/'+id,ms,hitchTimingFrame);
+      },
+      driver(ms,completed) {
+        if (hitchTimingFrame && hitchTimingOff === release) { hitchTimingFrame.driverMs=ms; hitchTimingFrame.completed=completed; }
+      },
+      endFrame() {
+        if (hitchTimingOff !== release || !hitchTimingFrame) return;
+        hitchTimingFrame.endMs=performance.now(); hitchTimingPrevious=hitchTimingFrame; hitchTimingFrame=null;
+      }
+    };
+    const release = root.RuntimeFrameScheduler?.registerTimingObserver?.(observer);
+    if (typeof release === 'function') hitchTimingOff=release;
+  }
+
+  function previousHitchTiming(frameId) {
+    const f=hitchTimingPrevious;
+    if (!f || !Number.isInteger(frameId) || f.id!==frameId-1) return null;
+    const sorted = map => Array.from(map,([name,ms])=>({name,ms:Math.round(ms*1000)/1000})).sort((a,b)=>b.ms-a.ms);
+    return { frameId:f.id, schedulerStartMs:f.startMs, schedulerEndMs:f.endMs,
+      schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
+      subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
+      note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
+  }
+
   function resetHitchBaseline() {
     hitch.area = null; hitch.last = null; hitch.mean = 0; hitch.warm = 0;
     hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
     hitch.x = null; hitch.y = null; hitchEvents.length = 0;
     hitchPreAt = null; hitchPreviousStart = null; hitchPreviousMs = null; hitchObserverMs = 0;
+    hitchTimingFrame = hitchTimingPrevious = null;
     hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
   }
 
@@ -1748,7 +1803,7 @@
     } catch (_) { /* Never let a debug event affect combat. */ }
   }
 
-  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval) {
+  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval, frameId) {
     const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
     const player = deps.player;
     function collect(collection) {
@@ -1778,6 +1833,7 @@
       previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
       observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
       activity: hitchActivityContext(area, ts - dt, ts),
+      previousSchedulerFrame: previousHitchTiming(frameId),
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
@@ -1814,6 +1870,7 @@
   function lagWatchLoop(frameContext) {
     if (!hitchEnabled) return;
     if (hitchSuspended()) {
+      stopHitchTimings();
       if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
       if (hitch.last !== null) resetHitchBaseline();
       return;
@@ -1821,11 +1878,13 @@
     const ts = performance.now(); // Actual callback entry, not a possibly delayed RAF timestamp; matches the Pixel Probe timing convention.
     const deps = root.Combat?.deps, area = deps?.getCurrentArea?.();
     if (!deps?.player || !area || !Number.isFinite(ts)) {
+      stopHitchTimings();
       if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
       if (hitch.last !== null) resetHitchBaseline();
       return;
     }
     startHitchBrowser();
+    startHitchTimings(); // Reacquire after a higher-priority diagnostic releases its observer.
     if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
       resetHitchBaseline(); hitch.area = area; hitch.last = ts;
       hitchBrowserFloor = ts; hitchPreAt = ts;
@@ -1848,7 +1907,7 @@
       hitch.skip = 1;
       const observedSpeed = x !== null && y !== null && previousX !== null && previousY !== null
         ? Math.hypot(x - previousX, y - previousY) * 1000 / dt : null;
-      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, numeric(frameContext?.deltaMs)); }
+      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, numeric(frameContext?.deltaMs), frameContext?.frameId); }
       catch (_) { /* Optional diagnostics must not abort a game frame. */ }
     }
     // Warmup uses a bounded running mean; a slow first frame cannot anchor it for ten seconds.
@@ -1863,7 +1922,7 @@
   function setHitchEnabled(enabled) {
     enabled = !!enabled;
     if (enabled === hitchEnabled) return;
-    if (!enabled) { drainHitchBrowser(); stopHitchBrowser(); }
+    if (!enabled) { drainHitchBrowser(); stopHitchBrowser(); stopHitchTimings(); }
     hitchEnabled = enabled;
     hitchMenu = enabled ? document.getElementById('menuPanel') : null;
     resetHitchBaseline();
@@ -1888,11 +1947,12 @@
 
   root.GameplayHitchRecorder = Object.freeze({
     isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
+    yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
   });
   document.addEventListener('visibilitychange', () => {
     if (!hitchEnabled) return;
-    drainHitchBrowser(); stopHitchBrowser(); resetHitchBaseline();
+    drainHitchBrowser(); stopHitchBrowser(); stopHitchTimings(); resetHitchBaseline();
   });
 
   function install() {

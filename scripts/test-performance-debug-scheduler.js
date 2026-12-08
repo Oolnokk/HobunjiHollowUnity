@@ -43,6 +43,7 @@ function buildFixture() {
     profilingEnabled: false,
     entries: [],
   };
+  let timingObserver = null; // Exclusive scheduler observer fixture.
   let clock = 1000;
   let cacheCalls = 0;
   let area = 'test';
@@ -61,6 +62,7 @@ function buildFixture() {
         entry.enabled = !!enabled;
         return true;
       },
+      registerTimingObserver(observer) { if(timingObserver)return null; timingObserver=observer; return ()=>{if(timingObserver===observer)timingObserver=null;}; },
       setProfilingEnabled(enabled) { schedulerDebug.profilingEnabled = !!enabled; },
       getDebug() { return schedulerDebug; },
     },
@@ -88,7 +90,7 @@ function buildFixture() {
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: 'performance-debug.js' });
-  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
+  return { windowObject, registered, schedulerDebug, getTimingObserver:()=>timingObserver, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
 }
 
 // --- Hitch recorder is off by default; steady low FPS must not trigger. ---
@@ -383,3 +385,51 @@ function buildFixture() {
 }
 
 console.log('performance debug scheduler migration passed');
+
+
+// Actual frame timing lease, previous-frame identity and diagnostic priority.
+{
+  const {windowObject:w,registered,api,setClock,getTimingObserver}=buildFixture();
+  const rec=w.GameplayHitchRecorder;
+  assert.equal(api.begin('normal'),null);
+  assert.equal(getTimingObserver(),null);
+  rec.setEnabled(true);
+  const pre=registered.get('performance-debug-lag-watch').fn;
+  let id=0;
+  const frame=(t,cost)=>{
+    setClock(t);
+    const o=getTimingObserver(), n=++id;
+    o?.beginFrame(t,n);
+    pre({timestamp:t,frameId:n,deltaMs:100});
+    const token=api.begin('movement+input');
+    setClock(t+cost);
+    api.end(token);
+    o?.subscriber('vegetation-fixture','pre-render',4);
+    o?.driver(cost+5,true);
+    o?.endFrame();
+  };
+  for(let t=1000;t<=13000;t+=100)frame(t,t===13000?71:5);
+  assert.equal(api.isEnabled(),false,'hitch timing does not enable heavyweight overlay');
+  frame(13250,9);
+  const snap=rec.history()[0].previousSchedulerFrame;
+  assert.equal(snap.frameId,id-1);
+  assert.equal(snap.driverMs,76);
+  assert.equal(snap.subsystems.find(x=>x.name==='movement+input').ms,71);
+  assert.equal(snap.subscribers.find(x=>x.name==='pre-render/vegetation-fixture').ms,4);
+  const stale=getTimingObserver();
+  rec.yieldTimingObserver();
+  assert.equal(getTimingObserver(),null);
+  stale.beginFrame(13300,id+1);stale.endFrame();
+  assert.equal(api.begin('outside'),null);
+  const release=w.RuntimeFrameScheduler.registerTimingObserver({});
+  assert(release);
+  w.ProbePerformanceCapture={active:true};
+  setClock(13400);pre({timestamp:13400,frameId:++id});
+  assert(getTimingObserver(),'hitch recorder must not steal benchmark lease');
+  release();w.ProbePerformanceCapture.active=false;
+  setClock(13500);pre({timestamp:13500,frameId:++id});
+  assert(getTimingObserver(),'hitch recorder reacquires after probe ends');
+  rec.setEnabled(false);
+  assert.equal(getTimingObserver(),null);
+  assert.equal(api.begin('off'),null);
+}

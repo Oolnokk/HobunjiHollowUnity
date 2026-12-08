@@ -791,6 +791,7 @@
       if (control.read() !== value) control.write(value);
       if (control.read() !== value) throw new Error('Could not set ' + control.name + ' to ' + (value ? 'On' : 'Off') + '.');
     };
+    window.GameplayHitchRecorder?.yieldTimingObserver?.(); // Explicit A/B has priority over passive hitch measurement.
     const off = scheduler.registerTimingObserver({
       beginFrame(timestamp) { stamp = timestamp; driverMs = null; drew = false; },
       driver(ms, completed) { if (completed) driverMs = ms; },
