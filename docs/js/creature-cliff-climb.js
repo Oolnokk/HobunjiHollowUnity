@@ -456,16 +456,18 @@
     for (const delay of [spare, spare * 0.5, 0]) {
       const plan = { from, to, launch, gravity, duration, delay };
       const steps = Math.max(1, Math.ceil(duration * 60), Math.ceil(distance / 0.05));
+      // A small interior clearance margin covers different render-frame
+      // sample times; exact endpoints retain their physical support height.
       // Reject obviously blocked trajectories cheaply before the fine sweep.
       let clear = true;
       for (let i = 1; i <= 8; i++) {
         const t = duration * i / 8;
-        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t), actor)) { clear = false; break; }
+        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t) - (t < duration ? 0.035 : 0), actor)) { clear = false; break; }
       }
       if (!clear) continue;
       for (let i = 1; i <= steps; i++) {
         const t = duration * i / steps;
-        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t), actor)) { clear = false; break; }
+        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t) - (t < duration ? 0.035 : 0), actor)) { clear = false; break; }
       }
       if (clear) return plan;
     }
