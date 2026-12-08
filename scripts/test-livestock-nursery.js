@@ -88,6 +88,7 @@ const context = {
     FarmBuildings,
     FarmTroughs,
     FarmPanel,
+    RuntimeFrameScheduler: { register() {}, unregister() {} },
     Music: { isNightTime() { return false; } },
     CreatureGenetics: { creatureSizeScale() { return { x: 1, y: 1 }; } },
     SCRATCHBONES_CONFIG: { game: { livestock: { animalWidths: { grehlr: 1.7 } } } },
