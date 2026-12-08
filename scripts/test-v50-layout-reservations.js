@@ -11,6 +11,12 @@ const original = fs.readFileSync('docs/tools/debris-ifier/debrisifier-v50-source
 const context = vm.createContext({window:{}, EMBEDDED_TREE:'unused', SOURCE_SHA256:'unused', EMBEDDED_FURNITURE_COUNT:11});
 vm.runInContext(bootstrap.slice(bootstrap.indexOf('  function patchEmbeddedRuntime('), bootstrap.indexOf('\n  if (asyncOutdoorRuntime)', bootstrap.indexOf('  function patchEmbeddedRuntime('))), context);
 const patched = context.patchEmbeddedRuntime(original); // Also fails if any patch no longer matches its source.
+const outdoorPatched = context.patchEmbeddedRuntime(original,true);
+assert.match(outdoorPatched,/const REPO_TREE_URL='https:\/\/api\.github\.com\//,'outdoor palette must keep original candidate library');
+assert.match(outdoorPatched,/function rawTextureUrl\(path\)\{return REPO_RAW_ROOT\+/,'outdoor transport stays compatible with original furniture paths');
+assert.match(outdoorPatched,/if\(!window\.__debrisEmbeddedRuntime\)renderPreview\(\);/);
+assert.equal(context.window.__debrisifierEmbeddedTransport.patchedBindings,3,'only preview suppression may alter legacy outdoor mode');
+
 const windowsSource = original.replace(/\n/g, '\r\n'); // Simulate a Windows checkout/package of the entire original generator.
 assert.equal(context.patchEmbeddedRuntime(windowsSource), patched, 'Windows CRLF must produce identical patched V50 code');
 const mixedSource = original.replace('  if(tallAsset){\n    for(const room of network.rooms){', '  if(tallAsset){\r\n    for(const room of network.rooms){'); // Simulate a partly converted source at the reported failure.
