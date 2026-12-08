@@ -16,8 +16,9 @@
   let workerSlotKind=null; // Includes transfer preparation and reply copying, not just worker execution.
   const stats={queued:0,active:0,completed:0,maxQueued:0,workerJobs:0,fallbackJobs:0,workerFailures:0,workerMs:0,fallbackMs:0,maxCanvasJobMs:0,lastKind:null,lastFailure:null,workerFish:null};
 
+  // Background tasks let input/rendering win instead of chaining prioritized scheduler.yield continuations.
   function yieldToMain() {
-    if (typeof scheduler !== 'undefined' && typeof scheduler.yield === 'function') return scheduler.yield();
+    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function') return scheduler.postTask(()=>{}, {priority:'background'});
     if (typeof MessageChannel === 'function') {
       return new Promise(resolve => {
         const channel = new MessageChannel();
@@ -30,6 +31,10 @@
   // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
   // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
   const waiters=[];
+  const mainSteps=[]; // Last 16 named atomic stages; no per-frame sampling or unbounded history.
+  let sliceOverruns=0,maxSliceMs=0;
+  function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxSliceMs=Math.max(maxSliceMs,ms);if(ms>sliceBudget())sliceOverruns++;}
+  function measureMainStep(label,fn){const start=now();try{return fn();}finally{const end=now();mainSteps.push({label,startMs:start,endMs:end,ms:end-start});if(mainSteps.length>16)mainSteps.shift();}}
   async function releaseWaiters() {
     if(yielding)return;
     yielding=true;
@@ -48,6 +53,7 @@
   function maybeYield() {
     if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
     if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
+    if(!yielding)recordSlice();
     return new Promise(resolve=>{waiters.push(resolve);releaseWaiters();});
   }
 
@@ -134,6 +140,7 @@
           try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
+        await maybeYield(); // Worker-message continuations also obey the cooperative task budget.
         await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;if(weave)weave.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
       finally{copying=false;workerSlotDone=null;workerSlotKind=null;releaseSlot();}
@@ -143,9 +150,9 @@
     try{await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {sliceOverruns,maxSliceMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
-    SLICE_MS,maybeYield,runCanvasJob,processPixels,
+    SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
     hitchContext,
     getDebug:()=>({sliceMs:SLICE_MS,yields,...stats,...hitchContext()}),
