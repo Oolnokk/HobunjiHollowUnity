@@ -416,13 +416,15 @@
   const OBSTACLE_RETRY_MS = 900; // Failed geometry probes are leased per actor.
   const OBSTACLE_PROBE_TILES = 0.62; // Only an imminent blocked tile warrants a jump search.
   const OBSTACLE_MAX_TILES = 3.6; // At most two ordinary jumps, not an arbitrary cliff crossing.
+  let nextObstaclePlanAt = 0; // One geometry sweep per 250 ms across all tribal actors.
 
   function naturalHopTile(tile) {
     if (!tile || tile.mapBoundary || isBoundary(tile) || tile.incline || tile._banditTentCollisionId) return false;
-    return !['void', 'pit', 'river', 'stream', 'trench'].includes(String(tile.type).toLowerCase());
+    const type = String(tile.type).toLowerCase();
+    return !['void', 'pit', 'river', 'stream', 'trench'].includes(type) && (!deps.isSolid(tile.type) || type === 'rock');
   }
   function hopFeet(plan, t) {
-    return plan.from.y + plan.launch * t - 0.5 * plan.gravity * t * t;
+    return t >= plan.duration ? plan.to.y : plan.from.y + plan.launch * t - 0.5 * plan.gravity * t * t;
   }
   function hopPoint(plan, t) {
     const p = Math.max(0, Math.min(1, (t - plan.delay) / (plan.duration - plan.delay)));
@@ -451,10 +453,16 @@
     if (spare < 0) return null;
     // Waiting briefly for vertical clearance is equivalent to the player
     // pressing jump before pushing forward. Sweep each candidate trajectory.
-    for (const delay of [0, spare * 0.5, spare]) {
+    for (const delay of [spare, spare * 0.5, 0]) {
       const plan = { from, to, launch, gravity, duration, delay };
       const steps = Math.max(1, Math.ceil(duration * 60), Math.ceil(distance / 0.05));
+      // Reject obviously blocked trajectories cheaply before the fine sweep.
       let clear = true;
+      for (let i = 1; i <= 8; i++) {
+        const t = duration * i / 8;
+        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t), actor)) { clear = false; break; }
+      }
+      if (!clear) continue;
       for (let i = 1; i <= steps; i++) {
         const t = duration * i / steps;
         if (!hopClear(hopPoint(plan, t), hopFeet(plan, t), actor)) { clear = false; break; }
@@ -503,10 +511,15 @@
     const isRock = String(tile.type).toLowerCase() === 'rock';
     if (!isRock && (tile === startTile || deps.isSolid(tile.type)
         || Math.abs(deps.tileSurfaceYInArea(tile, deps.getCurrentArea()) - startY) <= 0.55)) return false;
-    if (deps.creatureCanEnterTile(c.def, px * T, pz * T, c.x, c.y, c)) return false;
+    if (isRock) {
+      const coverY = window.ProjectileTileCover?.coverTop?.(tile, Math.floor(px), Math.floor(pz));
+      if (!Number.isFinite(coverY) || coverY > startY + jump.easyJumpRise) return false;
+    }
     const now = performance.now(), failure = c._obstacleHopRetry;
-    if (failure && failure.area === c.areaId && now < failure.until) return false;
+    if (now < nextObstaclePlanAt || (failure && failure.area === c.areaId && now < failure.until)) return false;
+    if (deps.creatureCanEnterTile(c.def, px * T, pz * T, c.x, c.y, c)) return false;
     if (deps.takeGroupCreatureSearchSlot?.(c, now) === false) return false;
+    nextObstaclePlanAt = now + 250;
     c._obstacleHopRetry = { area: c.areaId, until: now + OBSTACLE_RETRY_MS };
     obstacleDebug.attempts++;
     const perf = window.PerfProfiler?.begin('tribal obstacle hop plan');
@@ -514,25 +527,29 @@
       const from = groundHopPoint(c, sx, sz);
       if (!from) return false;
       const maxDistance = Math.min(dist, OBSTACLE_MAX_TILES);
-      // Prefer a single jump. If it cannot clear the rock, prove a two-hop
-      // route onto its top and off again before committing either leg.
-      let top = null, up = null;
-      if (isRock) {
-        for (let d = probe; d <= Math.min(maxDistance, 1.5); d += 0.18) {
-          const candidate = rockHopPoint(c, sx + ux * d, sz + uz * d, from);
-          if (!candidate) continue;
-          const leg = planHopLeg(c, from, candidate);
-          if (leg) { top = candidate; up = leg; break; }
-        }
-      }
+      // Find the nearest plausible ground landing once; don't run a full
+      // trajectory search for every sampled destination along the bearing.
+      let to = null;
       for (let d = Math.max(probe + 0.35, 1.0); d <= maxDistance + 0.001; d += 0.22) {
-        const to = groundHopPoint(c, sx + ux * d, sz + uz * d);
-        if (!to) continue;
-        if (Math.hypot(to.x - px, to.z - pz) < 0.25) continue;
-        const direct = planHopLeg(c, from, to);
-        if (direct) { startObstacleHop(c, [direct]); return true; }
-        const onward = up && top && planHopLeg(c, top, to);
+        const x = sx + ux * d, z = sz + uz * d;
+        if (Math.hypot(x - px, z - pz) < 0.25) continue;
+        const candidate = groundHopPoint(c, x, z);
+        if (!candidate || !hopClear(candidate, candidate.y, c)) continue;
+        to = candidate; break;
+      }
+      if (!to) return false;
+      // Prefer a single jump, then a proven rock-top intermediate.
+      const direct = planHopLeg(c, from, to);
+      if (direct) { startObstacleHop(c, [direct]); return true; }
+      if (!isRock) return false;
+      for (let d = probe; d <= Math.min(maxDistance, 1.5); d += 0.18) {
+        const top = rockHopPoint(c, sx + ux * d, sz + uz * d, from);
+        if (!top) continue;
+        const up = planHopLeg(c, from, top);
+        if (!up) continue;
+        const onward = planHopLeg(c, top, to);
         if (onward) { startObstacleHop(c, [up, onward]); return true; }
+        break; // One feasible intermediate per attempt; let the detour planner handle awkward geometry.
       }
       return false;
     } finally { window.PerfProfiler?.end(perf); }
@@ -550,6 +567,7 @@
     c.vx = 0; c.vy = 0;
     c.facing = Math.atan2(last.to.z - first.from.z, last.to.x - first.from.x);
     c._travelPath = null; c._travelStuckT = 0;
+    c._cliffEntryPath = null; c._cliffEntryFailure = null;
     c._travelPathFailure = null;
     obstacleDebug.started++;
   }
