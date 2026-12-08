@@ -21,7 +21,7 @@ function boot(stored = {}, dev = true) {
     ActorRegistry:{playerCount:()=>players},THREE:{Vector3,Sphere,Matrix4,Frustum}};
   const doc={readyState:'loading',body:null,addEventListener(){}};
   new Function('window','document','location',source)(w,doc,{reload(){reloads++;}});
-  return {api:w.DevTestingSwitchbox,setPlayers:n=>{players=n;},reloads:()=>reloads};
+  return {api:w.DevTestingSwitchbox,window:w,setPlayers:n=>{players=n;},reloads:()=>reloads};
 }
 const camera={projectionMatrix:{side:1},matrixWorldInverse:{},updateMatrixWorld(){}};
 const player={x:0,y:0};
@@ -81,7 +81,9 @@ assert.equal(begin(b.api),null);
 assert.equal(begin(b.api,'npc'),null);
 const scene = {};
 const root = (x,visible=true,parent=scene)=>({position:{x,y:1,z:0},visible,parent});
-const enemy=actor(-20,{avatarRef:{group:root(-20)},groundShadow:root(-20),_ringHud:root(-20)});
+const attackMote=root(-20), trailRoot=root(-20), deathRoot=root(-20);
+const enemy=actor(-20,{avatarRef:{group:root(-20)},groundShadow:root(-20),_ringHud:root(-20),
+  _animalAttack:{state:{},def:{visitParticleRoots(_state,visit){visit(attackMote);}}}});
 const near=actor(-5,{avatarRef:{group:root(-5)}});
 const visible=actor(20,{avatarRef:{group:root(20)}});
 const hidden=actor(-20,{avatarRef:{group:root(-20,false)}});
@@ -94,6 +96,9 @@ assert.equal(b.api.skipUnobservedVfx(near),false);
 assert.equal(b.api.skipUnobservedVfx(visible),false);
 assert.equal(b.api.skipUnobservedVfx(actor(-20,{isCompanion:true})),false);
 assert.equal(enemy.avatarRef.group.visible,true,'simulation never changes visual visibility');
+// Mock the existing detached-effect owners, not a scene-wide traversal.
+b.window.Combat={visitUnobservedMeleeTrailRoots(gate,visit){if(gate(enemy))visit(trailRoot);}};
+b.window.CreatureDeath={visitUnobservedSprayRoots(gate,visit){if(gate(enemy))visit(deathRoot);}};
 const restore=b.api.suspendVisualExperiment(scene,[enemy,near,visible,hidden,foreign],[npc]);
 assert.equal(enemy.avatarRef.group.visible,false);
 assert.equal(enemy.groundShadow.visible,false);
@@ -103,13 +108,28 @@ assert.equal(near.avatarRef.group.visible,true);
 assert.equal(visible.avatarRef.group.visible,true);
 assert.equal(foreign.avatarRef.group.visible,true);
 assert.equal(b.api.visibilitySnapshot().lastVisualActorsHidden,2);
-assert.equal(b.api.visibilitySnapshot().visualRootsHidden,4);
+assert.equal(b.api.visibilitySnapshot().visualRootsHidden,7);
+assert.equal(attackMote.visible,false);
+assert.equal(trailRoot.visible,false);
+assert.equal(deathRoot.visible,false);
 restore();
+assert.equal(attackMote.visible,true);
+assert.equal(trailRoot.visible,true);
+assert.equal(deathRoot.visible,true);
 assert.equal(enemy.avatarRef.group.visible,true);
 assert.equal(enemy.groundShadow.visible,true);
 assert.equal(enemy._ringHud.visible,true);
 assert.equal(npc.root.visible,true);
 assert.equal(hidden.avatarRef.group.visible,false,'authored visibility preserved');
+// A failed effect owner cannot leak a temporarily hidden root into simulation.
+b.window.Combat.visitUnobservedMeleeTrailRoots=()=>{throw Error('fixture render error');};
+let failed=false;
+try { b.api.suspendVisualExperiment(scene,[enemy],[npc]); } catch (_) { failed=true; }
+assert.equal(failed,true);
+assert.equal(enemy.avatarRef.group.visible,true);
+assert.equal(attackMote.visible,true);
+assert.equal(npc.root.visible,true);
+delete b.window.Combat;
 camera.projectionMatrix.side=-1;
 b.api.prepareVisualExperiment(camera,player,'forest',32,()=>1);
 assert.equal(b.api.isUnobservedVisualActor(enemy),false,'current camera wakes the actor');

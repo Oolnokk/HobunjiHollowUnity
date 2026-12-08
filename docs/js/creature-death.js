@@ -82,7 +82,12 @@
     points.position.copy(grp.position);
     points.position.y += (Number(c.halfHeight) || 0.3) * 0.25;
     grp.parent.add(points);
-    activeSprays.add({ points, positions, velocities, age: 0, duration: 0.65 });
+    activeSprays.add({ points, positions, velocities, age: 0, duration: 0.65, visualOwner: c }); // Short-lived source for render-only experiments.
+  }
+
+  function visitUnobservedSprayRoots(isUnobserved, visit) {
+    if (!isUnobserved) return;
+    for (const effect of activeSprays) if (isUnobserved(effect.visualOwner)) visit(effect.points);
   }
 
   function _updateSprays(dt) {
@@ -630,6 +635,7 @@
     settleAsCorpse,
     recover,
     updateCorpses,
+    visitUnobservedSprayRoots,
     getDebug: () => ({ lastBegin: deathDebug.lastBegin && { ...deathDebug.lastBegin }, lastRecovery: deathDebug.lastRecovery && { ...deathDebug.lastRecovery }, lastPitLoot: deathDebug.lastPitLoot, activeDying: activeDyingCorpses.size, activeSprays: activeSprays.size }),
     formatDebug: () => deathDebug.lastPitLoot?.rest ? 'Pit loot: '+deathDebug.lastPitLoot.creature+' → '+deathDebug.lastPitLoot.rest.col+','+deathDebug.lastPitLoot.rest.row+' floor '+deathDebug.lastPitLoot.rest.surfaceY : deathDebug.lastRecovery
       ? `Creature death recovery: ${deathDebug.lastRecovery.creature} at ${deathDebug.lastRecovery.areaId}:${deathDebug.lastRecovery.col},${deathDebug.lastRecovery.row} | ${deathDebug.lastRecovery.reason}`

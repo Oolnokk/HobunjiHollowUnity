@@ -582,7 +582,12 @@
     }
   }
 
-  attacks.register('grehlrBurrow', { start, update, cancel, ownsApproach: true, trackAttackOutcome: true }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
+  attacks.register('grehlrBurrow', {
+    start, update, cancel, ownsApproach: true, trackAttackOutcome: true,
+    visitParticleRoots(state, visit) {
+      for (const particle of state?.dirtParticles || []) visit(particle.mesh);
+    },
+  }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
 
   // Compatibility: Grehlr CREATURE_DB defaults still say pounce until the
   // asynchronous authored creature config arrives. Route only those two

@@ -7198,7 +7198,7 @@
         // its squash/height) so the shadow doesn't lead a fast-moving
         // creature or float with it during a pounce crouch.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
-        if (!isPerched && c !== player && window.ResourceRings && !window.DevTestingSwitchbox?.isUnobservedVisualActor?.(c)) {
+        if (!isPerched && c !== player && window.ResourceRings) {
           const ringRadius = window.FormatUtils.clamp((c.visualModelWidth || c.def.modelWidth || 2) * .34, .2, 2.6);
           const ringScene = c.scene || scene;
           // Only hostiles are ever a weapon auto-target (see findAutoTarget) —
@@ -21348,6 +21348,7 @@
           maxAge: COMBAT_TRAIL_MAX_AGE_S * 1.1,
           ok: true,
           color: CREATURE_HIT_SPARK_COLOR,
+          visualOwner: c, // Existing overlay particles also respect the current render-only actor gate.
         };
         fx.particles = weaponTrailParticleSeeds(fx);
         weaponTrailEffects.push(fx);
@@ -21414,6 +21415,7 @@
 
       function drawWeaponTrailEffects() {
         for (const fx of weaponTrailEffects) {
+          if (fx.visualOwner && window.DevTestingSwitchbox?.isUnobservedVisualActor?.(fx.visualOwner)) continue;
           const t = fx.age / fx.maxAge;
           const alpha = Math.max(0, 1 - t);
           const color = fx.color ?? (fx.ok ? '#ffdc60' : '#4488ff');
@@ -27740,8 +27742,9 @@
 
         updateSceneTransition(elapsedFrameDt); // A screen fade must settle even during slow renders or hit-stop.
         window.CinematicCameraRuntime?.update?.(dt); // Authored dialogue shots fade/restore pets without a second RAF loop.
-        window.DevTestingSwitchbox?.prepareVisualExperiment?.(camera, player, currentArea, TILE, devCreatureSurfaceForVisibility,
-          cutscenePreviewActive || dialogueOpen); // Simulation uses the last presented view; the render scope refreshes after camera movement.
+        if (window.DevTestingSwitchbox?.flags?.renderOnlyOffscreenActors)
+          window.DevTestingSwitchbox.prepareVisualExperiment(camera, player, currentArea, TILE, devCreatureSurfaceForVisibility,
+            cutscenePreviewActive || dialogueOpen); // Simulation uses the last presented view; the render scope refreshes after camera movement.
 
         if (window.Fishing?.state?.active) window.Fishing.update(dt);
         window.MusicMinigame?.tick(dt);

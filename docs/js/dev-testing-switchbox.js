@@ -232,7 +232,14 @@
       if (distanceOnly) return skipped();
       if (!frustum) return false;
       const pos = c.avatarRef?.group?.position;
-      const bound = Math.max(5.5, 2 + Math.abs(Number(c.halfHeight) || 0) * 3);
+      let bound = Math.max(5.5, 2 + Math.abs(Number(c.halfHeight) || 0) * 3);
+      if (visualOnly) {
+        const scale = c.avatarRef?.group?.scale; // Large actor rigs and extended silhouettes fail open at the view edge.
+        const extent = Math.max(Number(c.visualModelWidth) || 0, Number(c.visualModelHeight) || 0,
+          Number(c.def?.modelWidth) || 0, Number(c.def?.modelHeight) || 0);
+        const mult = Math.max(1, Math.abs(Number(scale?.x) || 1), Math.abs(Number(scale?.y) || 1), Math.abs(Number(scale?.z) || 1));
+        bound = Math.max(bound, (2 * extent + 3) * mult);
+      }
       // Do not estimate a missing airborne/branch pose using ground height.
       if (!pos && (c.onBranch || c._cliffClimb || c._climbLeap || c.def?.isFlyingSpecies)) return false;
       const y = pos?.y ?? surfaceAt?.(c);
@@ -295,6 +302,8 @@
       const body = hide(c.avatarRef?.group);
       const shadow = hide(c.groundShadow);
       const rings = hide(c._ringHud);
+      const attack = c._animalAttack; // Named attacks own their detached emitter meshes.
+      attack?.def?.visitParticleRoots?.(attack.state, hide);
       if (body || shadow || rings) actorsHidden++;
     }
     try {
@@ -304,6 +313,10 @@
         if (!visualNpcGate?.(w)) continue;
         if (hide(w.root)) actorsHidden++;
       }
+      // Existing detached particles/ribbons can outlive their spawning frame.
+      // The owning modules enumerate only their live effect registries.
+      window.Combat?.visitUnobservedMeleeTrailRoots?.(visualHostileGate, hide);
+      window.CreatureDeath?.visitUnobservedSprayRoots?.(visualHostileGate, hide);
       visibilityStats.visualFrames++;
       visibilityStats.lastVisualActorsHidden = actorsHidden;
       visibilityStats.visualActorsHidden += actorsHidden;

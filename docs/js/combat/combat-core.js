@@ -757,6 +757,11 @@
     return trail;
   }
 
+  function visitUnobservedMeleeTrailRoots(isUnobserved, visit) {
+    if (!isUnobserved) return;
+    for (const trail of activeMeleeTrails) if (isUnobserved(trail.visualOwner)) visit(trail.mesh);
+  }
+
   function updateMeleeTrails(dt) {
     for (let i = activeMeleeTrails.length - 1; i >= 0; i--) {
       const trail = activeMeleeTrails[i];
@@ -1001,7 +1006,7 @@
     windupPoseProgress,
     windupCurve,
     writeMeleeTrailRibbon,
-    spawnMeleeTrail, shouldPresentCombatVfx,
+    spawnMeleeTrail, shouldPresentCombatVfx, visitUnobservedMeleeTrailRoots,
     isStaggered,
     beginStagger,
     escapeStaggerByDodge,

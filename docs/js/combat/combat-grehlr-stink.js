@@ -483,6 +483,10 @@
     start: stinkStart,
     update: stinkUpdate,
     cancel: stinkCancel,
+    visitParticleRoots(state, visit) { // Render-only enumeration of this attack's existing visuals.
+      for (const mesh of state?.particleBatch?.meshes || []) visit(mesh);
+      for (const particle of state?.particles || []) if (particle.mesh) visit(particle.mesh);
+    },
     isStriking: state => state?.stage === 'lunge' || state?.stage === 'spray',
     isWindingUp: state => state?.stage === 'flip',
   });

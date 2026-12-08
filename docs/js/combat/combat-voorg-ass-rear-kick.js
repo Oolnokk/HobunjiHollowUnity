@@ -377,6 +377,10 @@
   window.Combat?.animalAttacks?.register?.(ATTACK_ID, {
     trackAttackOutcome: true,
     label: 'Rear Kick', start, update, cancel,
+    visitParticleRoots(state, visit) {
+      for (const mesh of state?.kickParticleBatch?.meshes || []) visit(mesh);
+      for (const mote of state?.kickParticles || []) if (mote.mesh) visit(mote.mesh);
+    },
     ownsApproach: true, // Begin its own near-instant charge directly; companions must not prepend a second 2.6-tile lunge.
     isStriking: state => state?.stage === 'lunge' || state?.stage === 'strike',
     isWindingUp: state => state?.stage === 'windup',
