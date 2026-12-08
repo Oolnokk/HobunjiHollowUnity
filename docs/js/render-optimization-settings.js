@@ -121,7 +121,7 @@
     { group: 'Batching (fewer draw calls)', id: 'treeInstancing', name: 'Instance wilderness trees', on: false, ownsPersistence: true,
       desc: 'Procedural trees and bushes instanced within 8×8-tile cells so camera and X-ray culling can skip distant batches. Experimental; off by default until device testing confirms a gain.',
       available: () => typeof window.WildernessTreeInstancer?.setEnabled === 'function',
-      read: () => window.WildernessTreeInstancer.enabled?.(), write: (on, { persist = true } = {}) => window.WildernessTreeInstancer.setEnabled(on, { persist }) },
+      read: () => window.WildernessTreeInstancer.enabled?.(), write: on => window.WildernessTreeInstancer.setEnabled(on, { persist: true }) },
 
     { group: 'Culling (skip what cannot be seen)', id: 'auxPassRootPrune', name: 'Skip static scenery in depth and outline passes', on: true,
       desc: 'The PNG-depth and outline passes skip terrain, wilderness chunks, the dense wall and batched scenery that hold nothing those passes draw, instead of walking them. Same pixels; fewer scene-graph visits.',
@@ -275,16 +275,6 @@
   }));
   const settingsToggles = [...TOGGLES, ...actorXrayToggles]; // Shared persistence, live updates and defaults.
   const byId = new Map(settingsToggles.map(t => [t.id, t]));
-
-  // Benchmark the same runtime owners as Settings, without writing preferences.
-  // A strict live read (not the stored fallback) catches rejected/no-op switches.
-  function benchmarkOptIns() {
-    return settingsToggles.filter(t => t.on === false).map(t => ({
-      id: t.id, name: t.name, available: t.available,
-      read() { heldMemo = null; return t.read(); },
-      write(on) { t.write(on, { persist: false }); heldMemo = null; },
-    }));
-  }
 
   function loadStored() {
     try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); return value && typeof value === 'object' ? value : {}; }
@@ -516,7 +506,6 @@
     list: () => settingsToggles.filter(t => t.available()).map(t => ({ id: t.id, group: t.group, name: t.name, default: t.on, value: get(t.id) })),
     get,
     set,
-    benchmarkOptIns,
     getSliderValue,
     setSliderValue,
     reset,

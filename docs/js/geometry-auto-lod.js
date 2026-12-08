@@ -34,7 +34,6 @@
   }; // Mobile-visible diagnostic counters, not per-frame logger output.
 
   let enabled = readEnabled(); // Persisted experimental graphics-quality preference.
-  let prebakedEnabled = enabled; // Live A/B must not change GLB choices made by concurrent loads.
   let ready = false; // Whether WASM and the shared Geometry Workshop reducer are ready.
   let loadingPromise = null; // Prevent duplicate optional CDN/WASM downloads.
   let optimizerFailed = false; // Avoid repeatedly loading a blocked CDN on every discovered mesh.
@@ -610,12 +609,9 @@
     if (bootRetries === 90) status('Waiting for the gameplay renderer; the optimizer will attach when the game opens.');
     root.setTimeout?.(attachWhenReady, delay);
   }
-  function setEnabled(value, { persist = true } = {}) {
+  function setEnabled(value) {
     enabled = !!value;
-    if (persist) {
-      prebakedEnabled = enabled;
-      try { root.localStorage?.setItem(STORAGE_KEY, String(enabled)); } catch (_) {}
-    }
+    try { root.localStorage?.setItem(STORAGE_KEY, String(enabled)); } catch (_) {}
     const control = root.document?.getElementById?.('settingGeometryAutoOptimize');
     if (control) control.checked = enabled;
     root.GeometryQuality?.refreshStatus?.(); // The Geometry Detail caption reflects pre-baked Low mode while this toggle is on.
@@ -650,5 +646,5 @@
     else bindSettings();
   }
   if (enabled) setEnabled(true);
-  root.GeometryAutoLOD = Object.freeze({ setEnabled, isEnabled: () => enabled, prefersPrebakedVariants: () => prebakedEnabled, snapshot, bindSettings, protectedMesh, geometryStamp, registerPrebaked });
+  root.GeometryAutoLOD = Object.freeze({ setEnabled, isEnabled: () => enabled, snapshot, bindSettings, protectedMesh, geometryStamp, registerPrebaked });
 })(typeof window !== 'undefined' ? window : null);

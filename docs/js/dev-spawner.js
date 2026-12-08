@@ -13,7 +13,7 @@
   // slot between the farm-editor pencil button and the dev-spawner paw
   // button and has to toggle both.
   let deps = null;
-  function init(injectedDeps) { deps = injectedDeps; window.DevArenaPondDummy?.init?.(injectedDeps); } // Pond + dummy NPC section now lives in js/dev-arena-pond-dummy.js.
+  function init(injectedDeps) { deps = injectedDeps; window.DevArenaPondDummy?.init?.(injectedDeps); window.DevArenaAttackBenchmark?.init(injectedDeps); } // Pond + dummy NPC section now lives in js/dev-arena-pond-dummy.js.
 
   const DEV_ARENA_ZONE_ID = 'map_dev_arena';
   // Remembers where the player was standing before warping into the arena

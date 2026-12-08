@@ -723,6 +723,7 @@
     const collider = meleeColliderVolume(actor, opts, solution); // Reused by Show Hitboxes so trail and damage volume share an origin.
     if (opts.debug !== false) rememberMeleeColliderDebug(collider);
     if (opts.debugOnly) return null; // A multi-colored enemy trail uses several visual lanes but one full-cone hitbox.
+    if (actor?._devArenaAttackFixture && window.DevArenaAttackBenchmark?.vfxOff('attackTrails')) return null; // Keep debug geometry and external gameplay consumers intact.
     const scene = opts.scene || actor?.scene || deps?.getActiveScene?.();
     if (!scene || !shouldPresentCombatVfx(actor, scene)) return null; // Distant NPC swipes need no GPU resources; debug hitboxes remain independent.
 
