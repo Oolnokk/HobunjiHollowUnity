@@ -2420,6 +2420,9 @@
       return;
     }
     hunter.dormantSinceMs = null;
+    // The shared creature hop owns position until its next grounded landing.
+    // In particular, bedtime must not stamp or enter tents from a rock top.
+    if (hunter.entity?._cliffClimb?.obstacleHop) { syncCampDuty(hunter); return; }
     if (sleeping) {
       const sleep = sleepPointFor(hunter); // An observed resident goes to a tent instead of disappearing and remains able to respond.
       hunter.activity = 'sleep';
