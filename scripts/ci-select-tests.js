@@ -15,6 +15,7 @@ const TESTS = Object.freeze({
     clothing: { file: 'scripts/test-clothing-fit-runtime-browser.js', tags: ['appearance'] },
     music: { file: 'scripts/music-lab-arpeggio-meter-browser.js', tags: ['music'] },
     camera: { file: 'scripts/test-camera-occlusion-bounded-rays.js', tags: ['camera'] },
+    aux_pass: { file: 'scripts/test-aux-pass-event-unions-browser.js', tags: ['render'] },
     depth_ink: { file: 'scripts/test-depth-outline-experiments-browser.js', tags: [] }, // Shared renderer changes and literal shader dependency select real WebGL coverage.
     interior: { file: 'scripts/test-interior-editor-exit-browser.js', tags: ['interior'] },
     foliage: { file: 'scripts/test-surface-foliage-styles-browser.js', tags: ['foliage'] },
@@ -150,7 +151,7 @@ function categories(file) {
   if (/^(?:substance-|surface-foliage-|surface-growth-|foliage-)/.test(name)) return ['substance', 'foliage', 'ruin'];
   if (/^(?:clothing-|cosmetic-|appearance-|species-rig-|rig-editor-)/.test(name)) return ['appearance'];
   if (/^(?:camera-)/.test(name)) return ['camera', 'ruin'];
-  if (/^(?:world-render-pipeline|held-object-render-order|render-hooks|render-layers|render-quality-governor|outline-render-performance|outline-composite-material|png-plane-outline-occluder|actor-render-occlusion|occlusion-queries|renderer-backend)\b/.test(name)) return ['render'];
+  if (/^(?:aux-pass-root-prune|world-render-pipeline|held-object-render-order|render-hooks|render-layers|render-quality-governor|outline-render-performance|outline-composite-material|png-plane-outline-occluder|actor-render-occlusion|occlusion-queries|renderer-backend)\b/.test(name)) return ['render'];
   if (/^(?:interior-editor-|interior-furniture-)/.test(name)) return ['interior'];
   if (/^(?:farmwork-|farm-editor-|crop-|harvest-)/.test(name)) return ['farm'];
   if (/^(?:omgurku-|barbarian-|porakaneki-)/.test(name)) return ['omgurku'];
