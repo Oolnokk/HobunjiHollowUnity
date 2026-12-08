@@ -55,7 +55,15 @@ for(let i=0;i<60;i++){
   for(const p of [old,fresh]){p.x=i<30?i*4:116;p.y=Math.floor(i/2)*.4;p.mesh.position.y=1+i*.01;}
   opts.trails=false;trails(old);opts.trails=true;trails(fresh);
   assert.deepEqual(fresh.trailPoints,old.trailPoints);
-  assert.deepEqual(fresh.trailMeshes,old.trailMeshes);
+  // Compare presentation data, not the independently allocated mock methods.
+  const snapshot = lanes => lanes.map(({mesh}) => ({
+    visible:mesh.visible, range:mesh.geometry.range,
+    position:mesh.geometry.attributes.position.data,
+    color:mesh.geometry.attributes.color.data,
+    positionDirty:mesh.geometry.attributes.position.needsUpdate,
+    colorDirty:mesh.geometry.attributes.color.needsUpdate,
+  }));
+  assert.deepEqual(snapshot(fresh.trailMeshes),snapshot(old.trailMeshes));
 }
 const empty=fixture(0);counts.trailSkips=0;opts.trails=true;trails(empty);assert.equal(counts.trailSkips,1);
 const holder=new Function('defFor',extract('banditHeldVisible')+';return banditHeldVisible;')(key=>({rangedType:key==='spear'?'thrown':'crossbow'}));
