@@ -6,13 +6,19 @@ const source = fs.readFileSync('docs/js/autosave-scheduler.js', 'utf8');
 const workerSource = fs.readFileSync('docs/js/autosave-hash-worker.js', 'utf8');
 
 function harness({ hidden = false, workerFails = false, idleAvailable = true, workerStalls = false, workerBadDigest = false } = {}) {
-  let now = 0, next = 0; // Deterministic event clock and callback IDs.
+  let now = 0, next = 0, previousFrame = null; // Deterministic event clock and callback IDs.
   const timers = new Map(), frames = new Map(), idles = new Map();
   const document = { hidden, currentScript: { src: 'https://example.test/js/autosave-scheduler.js' } };
   const root = {
     __hobunjiGameStarted: true,
-    requestAnimationFrame(fn) { frames.set(++next, fn); return next; },
-    cancelAnimationFrame(id) { frames.delete(id); },
+    RuntimeFrameScheduler: {
+      register(id, fn, options) {
+        assert.equal(options.phase, 'post-game');
+        assert.equal(frames.has(id), false, 'each pending wait owns a distinct subscription');
+        frames.set(id, fn);
+        return () => frames.delete(id);
+      },
+    },
     cancelIdleCallback(id) { idles.delete(id); },
     Worker: class {
       postMessage(data) {
@@ -36,7 +42,7 @@ function harness({ hidden = false, workerFails = false, idleAvailable = true, wo
     }
     now = to;
   }
-  function frame(stamp) { advance(stamp); const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => fn(stamp)); }
+  function frame(stamp) { advance(stamp); const deltaMs = previousFrame === null ? 0 : stamp - previousFrame; previousFrame = stamp; [...frames.values()].forEach(fn => fn({ timestamp: stamp, deltaMs })); }
   function idle(ms, didTimeout = false) { const pending = [...idles.values()]; idles.clear(); pending.forEach(fn => fn({ timeRemaining: () => ms, didTimeout })); }
   vm.runInNewContext(source, { window: root, document, performance: { now: () => now }, URL, setTimeout, clearTimeout: id => timers.delete(id) });
   return { api: root.HobunjiAutosaveScheduler, frame, idle, advance, pending: () => frames.size + idles.size + timers.size };
@@ -85,6 +91,13 @@ async function main() {
   assert.equal(h.api.getStatus().deferred, 1, 'old frame samples are not evidence of headroom');
   h.advance(250);
   assert.equal(await staleFrame, 1);
+
+  h = harness();
+  const simultaneousA = h.api.wait(250), simultaneousB = h.api.wait(250);
+  h.frame(16); h.frame(32); h.idle(5);
+  assert.equal(await simultaneousA, 5);
+  assert.equal(await simultaneousB, 5);
+  assert.equal(h.pending(), 0, 'all temporary shared-frame subscriptions are released');
 
   const raw = 'ASCII𐀀é\u0000'.repeat(150000); // UTF-16 and large payload parity.
   const core = fs.readFileSync('docs/js/local-save-folder-core.js', 'utf8');
