@@ -332,8 +332,8 @@
       // spec, only entries not yet visited could be affected, and unload()
       // only ever removes the key currently being visited), so this no
       // longer needs to spread either Map into a throwaway array first —
-      // this runs every frame the zone is active, not just on chunk-boundary
-      // crossings. That holds only while the onChunkUnloaded callback unload()
+      // this runs on chunk-boundary crossings. That holds only while the
+      // onChunkUnloaded callback unload()
       // invokes does not itself add to or remove from this.loaded; a consumer
       // that ever needs to must take a snapshot here instead.
       for (const [key, record] of this.loaded) {
@@ -414,7 +414,7 @@
         return;
       }
       if (!this.queue.size) return; // Steady state once the neighborhood is fully streamed in — skip the array copy/sort below entirely.
-      if (this.streamCooldownSeconds > 0) return; // Low-memory mode still unloads every frame above, but delays the next allocation-heavy build.
+      if (this.streamCooldownSeconds > 0) return; // Low-memory mode delays the next allocation-heavy build.
       // Only one build is allowed per update. Select nearest directly instead
       // of allocating and sorting a queue on every streaming frame.
       let next = null; // The best request at the CURRENT center, stable tie order.
@@ -479,7 +479,10 @@
         chebyshev(a.cx, a.cz, this.centerCx, this.centerCz) -
         chebyshev(b.cx, b.cz, this.centerCx, this.centerCz)
       );
-      if (LOW_MEMORY_STREAMING || this.buildChunkStages) {
+      // Keep explicit desktop edits atomic as before: removing every affected
+      // chunk then pacing replacements exposes holes and stale collision cover.
+      // Only the existing low-memory mode accepts that residency trade-off.
+      if (LOW_MEMORY_STREAMING) {
         const immediate = coords.shift(); // Used to restore the nearest edited chunk immediately while the seam halo returns through the paced queue.
         if (immediate) this.load(immediate.cx, immediate.cz);
         for (const coord of coords) {
