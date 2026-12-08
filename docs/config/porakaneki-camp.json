@@ -14,7 +14,7 @@
     "huntingPartiesMaxPerZone": 4,
     "minResidents": 2,
     "maxResidents": 4,
-    "notes": "Each wilderness map contains exactly one persistent Porakaneki hunting camp, positioned near the opposite end from the Omgurku camp. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count and routes."
+    "notes": "Each wilderness map contains exactly one persistent Porakaneki hunting camp, positioned near the opposite end from the Omgurku camp. Its procedural residents do not migrate with the chief. The single camp preserves the former 2–4 separate camp-population rolls as 2–4 independent den-hunting cohorts, keeping their combined original resident count; only the scheduled cohort goes on expedition."
   },
   "chiefCamp": {
     "localeId": "locale_porakaneki_camp_chief",
@@ -41,6 +41,7 @@
     "weaponMetalKey": "nativeCopper"
   },
   "behavior": {
+    "intermittentExpeditions": true,
     "fullSimulationChunkTiles": 10,
     "fullSimulationRadiusTiles": 18,
     "fullSimulationReleaseRadiusTiles": 24,
@@ -64,7 +65,7 @@
     "denHuntDwellMaxSeconds": 8
   },
   "avengers": {
-    "notes": "Porakaneki Avengers: the Porakaneki mean to wipe out the Omgurku, who normally escape trouble by outrunning it; the Avengers ride Nazgraku so they cannot. One band lives at the first hunting camp of every wilderness map. It patrols around home and rides down any Omgurku hunter travelling at least travellerMinDistanceTiles from its own camp within seekRadiusTiles, with no daily limit (killsPerDay > 0 sets one). A band only rides at a group no larger than itself (living Omgurku within groupRadiusTiles of the quarry); if the group outnumbers it, on screen or off, it breaks off and rides home to regroup for retreatHours, so Omgurku are safest travelling together and the Avengers prey on stragglers. Off-screen catches are a contest: riderLossChance the cornered quarry kills one rider and gets away, quarryEscapeChance it outruns the mounts anyway, otherwise it dies. An escaped quarry is left alone for escapeReprieveHours of game time. Tuned so the cycle is stable: two riders can't take on a full Omgurku hunting party (3-4, omgurku-camp.json behavior.denHuntGroup*), only stragglers and wanderers, which in simulation keeps roughly 55-65% of Omgurku alive by evening with about 1.5-2 kills per map per day and nearly as many withdrawals. Off-screen victims, Omgurku and riders alike, are replaced in their camp after behavior.slainReplacementDays (default 2). Near the player the riders fight it out through the shared rival-tribe ecology.",
+    "notes": "Porakaneki Avengers: the Porakaneki mean to wipe out the Omgurku, who normally escape trouble by outrunning it; the Avengers ride Nazgraku so they cannot. One band lives at the first hunting camp of every wilderness map. During its scheduled expedition windows it patrols around home and rides down any Omgurku hunter travelling at least travellerMinDistanceTiles from its own camp within seekRadiusTiles, with no daily limit (killsPerDay > 0 sets one). A band only rides at a group no larger than itself (living Omgurku within groupRadiusTiles of the quarry); if the group outnumbers it, on screen or off, it breaks off and rides home to regroup for retreatHours, so Omgurku are safest travelling together and the Avengers prey on stragglers. Off-screen catches are a contest: riderLossChance the cornered quarry kills one rider and gets away, quarryEscapeChance it outruns the mounts anyway, otherwise it dies. An escaped quarry is left alone for escapeReprieveHours of game time. Two riders cannot take on a full Omgurku hunting party of three or four; the historical daily casualty estimates were for continuous roaming and no longer apply. Off-screen victims, Omgurku and riders alike, are replaced in their camp after behavior.slainReplacementDays (default 2). Near the player the riders fight it out through the shared rival-tribe ecology.",
     "enabled": true,
     "riders": 2,
     "mountSpecies": "nazgraku",
