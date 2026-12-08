@@ -206,4 +206,22 @@ tint.setEnabled(false);
 assert.equal(mat.customProgramCacheKey(),cacheKey,'mode changes retain the compiled sampler bindings');
 assert.equal(u.hobunjiWetActive.value,0,'inactive shaders bypass atlas sampling');
 assert.equal(prepare(),null);
+// Native submission tracing is opt-in, preserves return/this/arguments and
+// restores the original draw function before the probe's isolation renders.
+let calls=0;
+const fake={isWebGPURenderer:true,_renderObjectDirect(object,material){assert.equal(this,fake);calls++;return 42;}};
+const native=fake._renderObjectDirect;
+const finish=tint.beginDrawTrace(fake);
+assert.equal(fake._renderObjectDirect(classic,waterMaterial),42);
+assert.equal(fake._renderObjectDirect(playerPortrait,playerPortrait.material[0]),42);
+const trace=finish();
+assert.equal(fake._renderObjectDirect,native);
+assert.equal(calls,2);
+assert.equal(trace.sequence,2);
+assert.equal(trace.records.get(playerPortrait.id).draws[0].wetShader,true);
+assert.equal(trace.waterPasses.unknown.count,1);
+assert.equal(finish(),null);
+const output=tint.formatTrace(trace,[{object:playerPortrait,point:new THREE.Vector3(0,1,0)}]);
+assert.equal(output.hits[0].native.draws[0].draw,2);
+assert.equal(output.hits[0].native.draws[0].wetShader,true);
 console.log('Slush topology, classic and compressed water, dry holes, atlas invalidation, real WGSL and mode round trip passed.');

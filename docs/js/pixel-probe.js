@@ -909,7 +909,13 @@
     };
     // WebGPU cannot read a frame after it is presented: sample the next frame
     // instead, from inside it. The screenshot below comes from that same frame.
-    if (renderer.isWebGPURenderer && backend?.afterNextFrame) await backend.afterNextFrame();
+    // Capture the normal next frame, before isolation renders can change
+    // visibility or the atlas. The wrapper is installed for this tap only.
+    const finishWetTrace=backend?.afterNextFrame ? window.WetSurfaceFragmentTint?.beginDrawTrace?.(renderer) : null;
+    let wetTrace=null;
+    try {
+      if ((renderer.isWebGPURenderer || finishWetTrace) && backend?.afterNextFrame) await backend.afterNextFrame();
+    } finally {wetTrace=finishWetTrace?.()||null;}
     const pxRead = readFramebufferPixel(fbX, fbY).catch(() => null);
     const screenshotSource = backend?.captureCanvas ? backend.captureCanvas(renderer).catch(() => canvas) : Promise.resolve(canvas);
     let pxBuf = await pxRead; // null: readback can fail on some GPUs/contexts — still report the raycast hits below
@@ -918,6 +924,7 @@
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
     const hits = _pixelProbeRaycaster.intersectObjects(activeScene.children, true);
+    const wetTraceAtClick=window.WetSurfaceFragmentTint?.formatTrace?.(wetTrace,hits); // Before isolation redraws replace the local atlas.
     const rigDiagnostics = window.HobunjiCharacterRigPixelProbe; // One owner for hit ownership and transform text.
     const rigOwner = rigDiagnostics?.selectOwnedHit(hits, deps)?.owner; // Select before probe-only renders or any asynchronous work.
     const finishDomainReports = window.PixelProbeReports?.begin({
@@ -1020,6 +1027,7 @@
 
     const lines = [];
     lines.push('Pixel Probe report');
+    if(wetTraceAtClick)lines.push('Wet native draw trace (normal frame): '+JSON.stringify(wetTraceAtClick));
     const liveLoadingState = window.HobunjiLiveLoadingStatus?.snapshot?.(); // Reports outstanding assets/requests without DevTools.
     if (liveLoadingState) lines.push('Background loading: ' + JSON.stringify(liveLoadingState));
     const caveOverlayState = window.PuzzleCaveEntrances?.debugSnapshot?.().areas?.find(zone => zone.area === currentArea); // One-shot mobile check for the active cliff-score glyph compositor, never a per-frame scan.

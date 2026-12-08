@@ -374,5 +374,95 @@
       end(){scopeOpen=false;setScopeActive(false);},
     };
   }
-  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot:()=>({enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,portraitTargets:lastPortraitTargets,portraitPatched:lastPortraitPatched,earlyCovers:lastEarlyCovers,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason})};
+  // Only called by Pixel Probe on a tap. No per-frame hook, allocation or
+  // readback during ordinary gameplay. Record actual submission order, rather
+  // than inferring it from renderOrder or registry membership.
+  function beginDrawTrace(renderer) {
+    const gpu=renderer?.isWebGPURenderer===true;
+    const key=gpu?'_renderObjectDirect':'renderBufferDirect';
+    const original=renderer?.[key];
+    if(typeof original!=='function') return null;
+    const records=new Map(), waterPasses=new Map(); // One captured frame; bounded metadata, no live mesh references.
+    let sequence=0,dropped=0,finished=false,error=null;
+    function trace(...args){
+      const object=args[gpu?0:4],material=args[gpu?1:3];
+      try{
+        const n=++sequence;
+        if(object&&material){
+          const pass=window.WorldRenderPipeline?.currentPass?.()||'unknown';
+          const data=object.userData||{};
+          const wet=!!(data.mergedWaterStatKey||data.waterSurfaceRole||data.waterfallSurfaceHeightMode||data.waterfallTexture||
+            material.userData?.environmentSurfaceMicroPlateauMaterial==='slush');
+          const color=material.colorWrite!==false;
+          const activeMaterial=patched.has(material)||String(material.customProgramCacheKey?.call(material)||'').includes('wet-surface-fragment-v');
+          const entry={draw:n,pass,scope:scopeOpen,wetShader:activeMaterial,tintActive:scopeActive,
+            material:material.name||material.type||'',transparent:material.transparent===true,
+            depthWrite:material.depthWrite!==false,depthTest:material.depthTest!==false,color,
+            order:object.renderOrder,skinned:object.isSkinnedMesh===true};
+          if(wet&&color){
+            let summary=waterPasses.get(pass);
+            if(!summary)waterPasses.set(pass,summary={count:0,first:n,last:n,examples:[]});
+            summary.count++;summary.last=n;
+            if(summary.examples.length<8)summary.examples.push({id:object.id,name:object.name,...entry});
+          }
+          let record=records.get(object.id);
+          if(!record&&records.size<12000){record={id:object.id,name:object.name||'',draws:[]};records.set(object.id,record);}
+          if(record&&record.draws.length<8)record.draws.push(entry);
+          else dropped++;
+        }
+      }catch(e){error=String(e?.message||e);}
+      return original.apply(this,args);
+    }
+    renderer[key]=trace;
+    return ()=>{
+      if(finished)return null;
+      finished=true;
+      if(renderer[key]===trace)renderer[key]=original;
+      const state=snapshot();
+      return {state,sequence,dropped,error,waterPasses:Object.fromEntries(waterPasses),records};
+    };
+  }
+
+  // Raycaster uses the world geometry at the probe position; this is a CPU
+  // comparison against the exact packed tile (not a claim about GPU varyings).
+  function inspectPoint(point){
+    if(!lastWetTiles||!point||![point.x,point.y,point.z].every(Number.isFinite))return {status:'no local wet tiles'};
+    const col=Math.floor(point.x),row=Math.floor(point.z),i=col-origin.x,j=row-origin.y;
+    if(i<0||j<0||i>=TILES||j>=TILES)return {status:'outside atlas',tile:[col,row]};
+    const header=((j*CELLS*WIDTH+i*STRIDE+CELLS)*4);
+    const n=heightData[header],water=heightData[header+1]>0.5;
+    if(n<3.5&&!water)return {status:'dry tile',tile:[col,row]};
+    const x=point.x-col,z=point.z-row;
+    const height=(k,a,b)=>heightData[k]*(1-Math.max(a,b))+heightData[k+3]*Math.min(a,b)+heightData[k+(b>=a?2:1)]*Math.abs(a-b);
+    let slushY=INVALID,waterY=INVALID;
+    if(n>3.5){
+      const axis=p=>p<.22?p/.22:n<4.5?(p<.78?1+(p-.22)/.56:2+(p-.78)/.22):
+        (p<.5?1+(p-.22)/.28:p<.78?2+(p-.5)/.28:3+(p-.78)/.22);
+      const u=axis(x),v=axis(z),a=Math.min(Math.floor(u),n-2),b=Math.min(Math.floor(v),n-2);
+      slushY=height(((j*CELLS+b)*WIDTH+i*STRIDE+a)*4,u-a,v-b);
+    }
+    if(water)waterY=height(header+WIDTH*4,x,z);
+    const surfaceY=Math.max(slushY,waterY);
+    return {status:point.y<surfaceY?'submerged':'above surface',tile:[col,row],worldY:point.y,surfaceY,
+      maxY:heightData[header+2],kind:waterY>=slushY?'water':'slush'};
+  }
+
+  function formatTrace(trace,hits){
+    if(!trace)return null;
+    const unique=new Set(), selected=[];
+    for(const hit of hits||[]){
+      const object=hit.object;
+      if(!object||unique.has(object.id))continue;
+      unique.add(object.id);
+      if(selected.length>=24)break;
+      const p=hit.point;
+      selected.push({id:object.id,name:object.name,point:p?[p.x,p.y,p.z]:null,
+        atlas:inspectPoint(p),native:trace.records.get(object.id)||null});
+    }
+    return {state:trace.state,sequence:trace.sequence,dropped:trace.dropped,error:trace.error,
+      waterPasses:trace.waterPasses,hits:selected};
+  }
+
+  function snapshot(){return {enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,portraitTargets:lastPortraitTargets,portraitPatched:lastPortraitPatched,earlyCovers:lastEarlyCovers,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason};}
+  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot,beginDrawTrace,formatTrace};
 })();

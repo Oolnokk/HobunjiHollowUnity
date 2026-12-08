@@ -19,5 +19,5 @@
   }
 
   window.EnvironmentSurfacePixelProbe = Object.freeze({ formatLine });
-  window.PixelProbeReports?.register('Environment surface', formatLine);
+  window.PixelProbeReports?.register('Environment surface', formatLine, {atClick:true}); // Isolation draws change the atlas and its counters.
 })();
