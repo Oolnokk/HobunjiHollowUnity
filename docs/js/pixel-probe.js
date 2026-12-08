@@ -1272,6 +1272,8 @@
     else lines.push('World frame capture: unavailable for this arm/area; allow a gameplay frame after arming Pixel Probe before tapping.');
     const propBatches = window.ZonePropRenderBatches?.snapshot?.(); // Inspect draw savings and alpha-proof backlog.
     if (projectilePool) lines.push(`Projectile pools: ${JSON.stringify(projectilePool)}`);
+    const projectilePerf = window.ProjectilePerformance; // Read only for explicit mobile captures.
+    if (projectilePerf) lines.push(`Projectile phase 1: ${JSON.stringify({options:projectilePerf.options(),counters:projectilePerf.counters(),hierarchy:window.__rangedDebug?.projectileHierarchy})}`);
     if (propBatches) lines.push(`Wilderness prop batches: ${JSON.stringify(propBatches)}`);
     const treeMatrices = window.FoliageGenerator?.identityTreeMatrixStats?.(); // Counts actual matrix shortcut executions, not just visible draws.
     if (treeMatrices) lines.push(`Static tree matrices: ${JSON.stringify(treeMatrices)}`);
