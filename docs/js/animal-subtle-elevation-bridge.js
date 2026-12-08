@@ -300,6 +300,7 @@
       rigBox ||= new THREE_NS.Box3();
       meshBox ||= new THREE_NS.Box3();
       rigBox.makeEmpty();
+      root.updateWorldMatrix?.(true, false); // An authored parent pose may have changed this frame.
       root.updateMatrixWorld(true);
 
       const visit = (object, excluded) => {
@@ -353,7 +354,14 @@
         if (m) return m[13] + m[1] * (d.visualCentroidLocalX || 0)
           + m[5] * d.visualCentroidLocalY + m[9] * (d.visualCentroidLocalZ || 0);
       }
-      if (portrait.isMesh) return rigCentroidWorldY(portrait);
+      if (portrait.isMesh && portrait.geometry) {
+        portrait.updateWorldMatrix?.(true, false);
+        if (!portrait.geometry.boundingBox) portrait.geometry.computeBoundingBox?.();
+        const b = portrait.geometry.boundingBox, m = portrait.matrixWorld?.elements;
+        // Front/back cards share this center even when the front is hidden by facing.
+        if (b && m) return m[13] + m[1] * (b.min.x + b.max.x) * .5
+          + m[5] * (b.min.y + b.max.y) * .5 + m[9] * (b.min.z + b.max.z) * .5;
+      }
     }
     return rigCentroidWorldY(root);
   }
@@ -361,7 +369,7 @@
   function moveWaterRoot(root, deltaY) {
     if (!root?.position || root.visible === false || waterOffsets.has(root) || Math.abs(deltaY) <= EPSILON) return false;
     const p = root.position;
-    if (!Number.isFinite(p.y)) return false;
+    if (!Number.isFinite(p.y) || !Number.isFinite(deltaY)) return false;
     const saved = [p.x, p.y, p.z]; // The late hook owns exactly this temporary transform.
     if (root.parent && !root.parent.isScene && root.parent.worldToLocal && root.getWorldPosition && window.THREE?.Vector3) {
       waterWorldPosition ||= new window.THREE.Vector3();
@@ -371,6 +379,7 @@
       p.copy(waterWorldPosition);
     } else p.y += deltaY;
     waterOffsets.set(root, saved);
+    root.updateMatrix?.(); // Frozen/explicit matrix writers must see this draw-only translation.
     return true;
   }
 
@@ -578,6 +587,7 @@
       if (!root?.position) continue;
       if (root.position.set) root.position.set(...p);
       else { root.position.x = p[0]; root.position.y = p[1]; root.position.z = p[2]; }
+      root.updateMatrix?.();
     }
     waterOffsets.clear();
     waterSeenRoots.clear();
