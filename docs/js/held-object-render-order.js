@@ -1006,7 +1006,7 @@
           phaseCache.set(item, order <= -10000 ? -2
             : object?.userData?.cloudForestAvatarDepthOccluder === true ? 2
             : object?.parent?.name === 'cloud_forest_mist_cylinders' && order >= 890 && order < 900 ? 3
-            : order >= 900 ? 4 : wetPhase === 'late' ? 1 : wetPhase ? -1 : 0);
+            : order >= 900 ? 4 : wetPhase === 'overlay' ? 1.5 : wetPhase === 'late' ? 1 : wetPhase ? -1 : 0);
         }
         return phaseCache.get(item);
       };
@@ -4289,34 +4289,17 @@
       material.transparent === true && material.depthWrite === false && material.depthTest !== false);
   }
 
-  // Give eligible depth-free gear/feet their existing alpha-tested depth during
-  // the one normal color draw. Keep true translucent effects and portrait-owned
-  // materials unchanged; portrait/shoulder painter order has its own contract.
-  function withWetDepthActors(held, feet, portraits, draw) {
-    const portraitMaterials = new Set(); // Do not override a material shared with a depth-free portrait.
-    const changed = new Set(); // Restore only depth states this experiment changes, even on exceptions.
-    const eachMaterial = (mesh, visit) => {
-      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        if (material) visit(material);
-      }
-    };
-    withWetDepthActors.lastChanged = 0;
-    try {
-      for (const mesh of portraits) eachMaterial(mesh, material => portraitMaterials.add(material));
-      for (const parts of [held, feet]) for (const mesh of parts) eachMaterial(mesh, material => {
-        if (portraitMaterials.has(material) || changed.has(material) ||
-            !material.isMeshBasicMaterial || material.transparent !== true || material.opacity !== 1 ||
-            !(material.alphaTest > 0) || material.depthTest !== true || material.depthWrite !== false ||
-            material.colorWrite === false || material.blending !== THREE.NormalBlending ||
-            material.stencilWrite === true || material.alphaHash === true || material.alphaToCoverage === true) return;
-        changed.add(material);
-        material.depthWrite = true;
-      });
-      withWetDepthActors.lastChanged = changed.size;
-      return draw();
-    } finally {
-      for (const material of changed) material.depthWrite = false;
-    }
+  // The sprite PNG factory intentionally keeps decorative weapon layers, soft fringes
+  // and effects depth-free. Do not promote them: shared materials and the coverage
+  // cutoff make that unsafe, and the solid gear/pants already write ordinary depth.
+  function lateWetSortPhase(item, covers) {
+    if (covers.has(item.object) && item.material?.transparent === true &&
+        item.material.depthWrite === false && item.material.depthTest === true) return 'late';
+    // Ground-projected indicators are explicitly authored above seasonal caps.
+    // Depth-test-free overlays likewise must not be washed out by late water.
+    if (item.object?.userData?.environmentGroundProjection === true ||
+        item.material?.depthTest === false) return 'overlay';
+    return false;
   }
 
   // Ordinary presentation is independent of actor ground x-ray. A dry frame with all categories
@@ -4328,7 +4311,6 @@
     lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-wet-surface-fragments'
       : replayMode === 'depth' ? 'held-replay-late-wet-depth' : 'held-replay-none';
     renderWithoutActorXray.depthWetCoverCount = 0; // Last base-world diagnostic, reset on dry frames and mode changes.
-    withWetDepthActors.lastChanged = 0;
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4353,17 +4335,15 @@
     // Alternative to atlas shading: keep the real animated cover color and sort
     // only visible horizontal wet covers after ordinary color, before fog/late HUD.
     const depthCovers = replayMode === 'depth' && this?.setTransparentSort && tintCoverRegistry.all.size
-      ? collectVisible(tintCoverRegistry, scene, null, null, isDepthWetCover) : [];
+      ? collectVisible(tintCoverRegistry, scene, null, null, mesh =>
+          isDepthWetCover(mesh) && (!mesh.layers || (mesh.layers.mask & camera.layers.mask) !== 0)) : [];
     const depthCoverSet = depthCovers.length ? new Set(depthCovers) : null; // Membership is constant for this synchronous draw.
     renderWithoutActorXray.depthWetCoverCount = depthCovers.length;
-    const depthFeet = depthCoverSet ? collectVisible(waterOccludedRegistry, scene) : null; // No extra registry read on dry frames.
-    const lateCover = depthCoverSet ? item => depthCoverSet.has(item.object) &&
-      item.material?.transparent === true && item.material.depthWrite === false && item.material.depthTest !== false ? 'late' : false : null;
+    // No lower-body registry walk, material changes, or extra shader variants.
+    const lateCover = depthCoverSet ? item => lateWetSortPhase(item, depthCoverSet) : null;
     const renderBase = () => {
       try {
-        const draw = () => originalRender.call(this, scene, camera);
-        return withPortraitDrawOrder(this, portraitOrder,
-          depthCoverSet ? () => withWetDepthActors(held, depthFeet, portraits, draw) : draw,
+        return withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera),
           true, fragmentScope?.surfaceFirst || lateCover);
       } finally { fragmentScope?.end(); }
     };
@@ -4550,7 +4530,6 @@
       enabled,
       replayMode, // Selected master mode, independent of per-category preferences.
       depthWetCovers: replayMode === 'depth' ? renderWithoutActorXray.depthWetCoverCount || 0 : 0,
-      depthWetForcedMaterials: replayMode === 'depth' ? withWetDepthActors.lastChanged || 0 : 0,
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,

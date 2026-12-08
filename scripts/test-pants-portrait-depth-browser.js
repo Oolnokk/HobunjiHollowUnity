@@ -163,6 +163,71 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       'surface-occlusion-composer', 'held-object-render-order']) {
       await page.addScriptTag({ path: path.join(root, 'docs/js', script + '.js') });
     }
+    // Exercise the new mode on the actual wrapped renderer, not a source-only sort mock.
+    // The oblique actor card crosses a horizontal water/slush plane. The top-down
+    // camera makes the expected nearer surface unambiguous at each sample.
+    await page.addScriptTag({ path: path.join(root, 'docs/js/merged-water-renderer.js') });
+    const lateWetPixels = await page.evaluate(() => {
+      const T=window.THREE, held=window.HeldObjectRenderOrder;
+      const renderer=new T.WebGLRenderer({antialias:false,stencil:true,preserveDrawingBuffer:true});
+      renderer.setSize(128,128,false);
+      const camera=new T.OrthographicCamera(-.5,.5,.5,-.5,.1,20);
+      camera.position.set(.5,6,.5);camera.up.set(0,0,-1);camera.lookAt(.5,0,.5);camera.updateMatrixWorld(true);
+      const result={};
+      const oldMode=held.getReplayMode();
+      try {
+        for(const kind of ['water','slush']){
+          const scene=new T.Scene();
+          const actor=new T.Mesh(new T.PlaneGeometry(.8,1.4),new T.MeshBasicMaterial({
+            color:0xff0000,transparent:true,depthTest:true,depthWrite:true,alphaTest:.35,side:T.DoubleSide
+          }));
+          actor.position.set(.5,.5,.5);actor.rotation.x=-Math.PI/4;actor.renderOrder=20;scene.add(actor);
+          let cover;
+          if(kind==='water'){
+            const material=window.MergedWaterRenderer.createMaterial(T,{shallowColor:0x0000ff,deepColor:0x0000ff,opacity:.5});
+            cover=window.MergedWaterRenderer.createMesh(T,material,[{col:0,row:0,surfaceY:.5,depth:1,coverage:1}],{yOffset:0});
+          }else{
+            cover=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({color:0x0000ff,transparent:true,opacity:.5,depthTest:true,depthWrite:false,side:T.DoubleSide}));
+            cover.position.set(.5,.5,.5);cover.rotation.x=-Math.PI/2;
+            cover.userData.environmentSurfaceMicroPlateau=true;cover.material.userData.environmentSurfaceMicroPlateauMaterial='slush';
+          }
+          cover.renderOrder=0;scene.add(cover);
+          // A deliberately depth-free indicator located below the water still
+          // draws above it, exactly as the ground-projection contract requires.
+          const indicator=new T.Mesh(new T.PlaneGeometry(.12,.12),new T.MeshBasicMaterial({color:0x00ff00,transparent:true,depthTest:false,depthWrite:false}));
+          indicator.position.set(.5,.3,.75);indicator.rotation.x=-Math.PI/2;indicator.renderOrder=23;
+          indicator.userData.environmentGroundProjection=true;indicator.visible=false;scene.add(indicator);
+          const pixel=(x,z)=>{
+            const v=new T.Vector3(x,0,z).project(camera);
+            const a=new Uint8Array(4);
+            renderer.getContext().readPixels(Math.floor((v.x*.5+.5)*128),Math.floor((v.y*.5+.5)*128),1,1,renderer.getContext().RGBA,renderer.getContext().UNSIGNED_BYTE,a);
+            return Array.from(a);
+          };
+          const draw=()=>renderer.render(scene,camera);
+          held.setReplayMode('none');draw();const ordinary=pixel(.5,.75);
+          held.setReplayMode('depth');draw();
+          const wet=pixel(.5,.75),dry=pixel(.5,.25);
+          const state=held.snapshot();
+          actor.position.y=1.5;draw();const jump=pixel(.5,.75);
+          actor.position.y=.5;indicator.visible=true;draw();const hud=pixel(.5,.75);
+          indicator.visible=false;held.setReplayMode('none');draw();const restored=pixel(.5,.75);
+          result[kind]={ordinary,wet,dry,jump,hud,restored,covers:state.depthWetCovers,
+            actorDepth:actor.material.depthWrite,coverDepth:cover.material.depthWrite};
+          held.forgetScene(scene);
+          for(const mesh of [actor,cover,indicator]){mesh.geometry.dispose();mesh.material.uniforms?.uWaterTexture?.value?.dispose();mesh.material.dispose();}
+        }
+        return result;
+      } finally {held.setReplayMode(oldMode);renderer.dispose();}
+    });
+    for(const [kind,p] of Object.entries(lateWetPixels)){
+      assert(p.ordinary[0]>240&&p.ordinary[2]<10,kind+' ordinary draw misses tint '+JSON.stringify(p));
+      assert(p.wet[0]>70&&p.wet[0]<220&&p.wet[2]>60,kind+' late water blends only nearer wet pixels '+JSON.stringify(p));
+      for(const dry of [p.dry,p.jump,p.restored])assert(dry[0]>240&&dry[2]<10,kind+' dry/jump/round trip '+JSON.stringify(p));
+      assert(p.hud[1]>240&&p.hud[0]<10&&p.hud[2]<10,kind+' overlay stays above water '+JSON.stringify(p));
+      assert.equal(p.covers,1,kind+' actual cover selected');
+      assert(p.actorDepth&&!p.coverDepth,kind+' authored depth untouched');
+    }
+    console.log('Late wet depth: real WebGL partial submersion, jumping, indicators and live round trip '+JSON.stringify(lateWetPixels));
     const heldPixels = await page.evaluate(() => {
       const T = window.THREE, held = window.HeldObjectRenderOrder; // Shipping replay and unmodified native WebGL renderer.
       const renderer = new T.WebGLRenderer({ antialias: false, stencil: true });
