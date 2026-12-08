@@ -195,7 +195,7 @@
   }
   function createHostileRoster() {
     if (hostileRoster) return hostileRoster;
-    let enabled = false; // Default off until matched native A/B.
+    let enabled = false, auditBlocked = false; // Default off; a detected ownership violation locks this experiment off until reload.
     let records = null, areas = null, uncertain = null; // Only allocated while enabled.
     let nextOrder = 0, revision = 0, modeEpoch = 0; // Native order, relevant cache invalidation and lazy iterator mode identity.
     let cachedArea, cachedEntries = null; // Reused candidate list, invalidated by mutation.
@@ -223,7 +223,8 @@
       const record = { actor, order: ++nextOrder, area: null, active: false }; // Global order survives transfers.
       records.set(actor, record);
       const owned = actor && areaIndexableWildlife.has(actor) && !actor.isBandit && !actor.maskboundTroop &&
-        !actor.isMaskboundGuardian && !actor.isTribeHunter && !actor.isPorakanekiHunter && !actor.isHarlyaoArmyMember;
+        !actor.isMaskboundGuardian && !actor.isTribeHunter && !actor.isPorakanekiHunter && !actor.isHarlyaoArmyMember &&
+        !actor.isCompanion && !actor.banditCompanion && !actor.combatTutorialTarget && !actor.combatTutorialPreview;
       const desc = owned ? Object.getOwnPropertyDescriptor(actor, 'areaId') : null;
       if (!desc || !desc.configurable || !desc.writable || !desc.enumerable || typeof desc.value !== 'string') {
         uncertain.add(record); // Headtakers and other uncertain actors retain cross-area cleanup.
@@ -265,7 +266,7 @@
       invalidate(record.area, !tracked);
     }
     function setEnabled(on) {
-      on = on === true;
+      on = on === true && !auditBlocked;
       if (iterators) { pendingMode = on; return enabled; }
       if (enabled === on) return enabled;
       if (on) {
@@ -348,8 +349,9 @@
         if (!enabled) return this;
         const candidateCount = (areas.get(getArea())?.size || 0) + uncertain.size;
         const excluded = this.size - candidateCount;
-        // Conservative screening heuristic; no measured FPS threshold yet.
-        if (excluded < 16 || excluded <= candidateCount) { stats.legacyPasses++; return this; }
+        // The synthetic screen regressed at 60/160 excluded; be deliberately
+        // conservative. This is not a measured whole-game crossover point.
+        if (excluded < 256 || excluded < candidateCount * 4) { stats.legacyPasses++; return this; }
         stats.indexedPasses++;
         stats.initialExcluded += excluded;
         return iterateArea(getArea, modeEpoch);
@@ -359,7 +361,7 @@
     hostileAreaControl = {
       isEnabled: () => enabled, setEnabled, areaChanged,
       snapshot: () => ({
-        enabled, total: hostileRoster.size,
+        enabled, auditBlocked, total: hostileRoster.size,
         tracked: enabled ? records.size - uncertain.size : 0,
         uncertain: enabled ? uncertain.size : 0,
         areas: enabled ? areas.size : 0,
@@ -368,7 +370,7 @@
       // On-demand diagnostic: catch transfer-authority bypasses and native Set
       // bypasses without paying for a per-frame census.
       audit: () => {
-        if (!enabled) return { ok: true, enabled: false };
+        if (!enabled) return { ok: !auditBlocked, enabled: false, auditBlocked };
         let invalid = 0;
         for (const actor of hostileRoster) {
           const record = records.get(actor);
@@ -380,7 +382,7 @@
           } else if (!uncertain.has(record)) invalid++;
         }
         for (const record of records.values()) if (!hostileRoster.has(record.actor)) invalid++;
-        if (invalid) setEnabled(false);
+        if (invalid) { auditBlocked = true; setEnabled(false); }
         return { ok: invalid === 0, invalid, enabled };
       },
     };

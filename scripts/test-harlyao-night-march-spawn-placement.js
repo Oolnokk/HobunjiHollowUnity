@@ -218,12 +218,22 @@ async function host(options = {}) {
   const bandit = {...outside,id:'bandit',isBandit:true,avatarRef:{group:{visible:true}}};
   const pet = {...outside,id:'pet',isCompanion:true,avatarRef:{group:{visible:true}}};
   const elsewhere = {...outside,id:'elsewhere',areaId:'map_eastern_mire',avatarRef:{group:{visible:true}}};
+  // Exercise the real transfer owner/index through exterior parking, interior relocation and dawn restoration.
+  vm.runInNewContext(fs.readFileSync('docs/js/actor-registry.js','utf8'),{window:shelter.window,console});
+  const areaRegistry=shelter.window.ActorRegistry;
+  const indexedRoster=areaRegistry.createHostileRoster();
+  for(const actor of shelter.deps.hostileObjects)indexedRoster.add(actor);
+  shelter.deps.hostileObjects=indexedRoster;
+  for(const actor of [outside,roamer,elsewhere])areaRegistry.markHostileAreaIndexable(actor);
   for (const actor of [outside,roamer,bandit,pet,elsewhere]) shelter.deps.hostileObjects.add(actor);
+  areaRegistry.hostileAreaIndex.setEnabled(true);
+  assert.equal(areaRegistry.hostileAreaIndex.snapshot().tracked,3);
   shelter.setHour(23.99); shelter.api.syncExteriorPopulation(); assert.equal(outside.areaId,zone);
   shelter.setHour(0); assert(shelter.api.suppressesExterior(zone)); assert(!shelter.api.suppressesExterior(elsewhere.areaId));
   shelter.api.syncExteriorPopulation();
   for (const actor of [outside,roamer,bandit]) {assert.notEqual(actor.areaId,zone);assert.equal(actor.avatarRef.group.visible,false);}
   assert.equal(pet.areaId,zone); assert.equal(elsewhere.areaId,'map_eastern_mire');
+  assert.equal(areaRegistry.hostileAreaIndex.audit().ok,true,'parking updates native property and index together');
   const caveScene=scene(), caveGrid=Array.from({length:9},()=>Array.from({length:9},()=>({surfaceY:0})));
   shelter.window.WildlifeSpawn={denKeyForCavern:a=>a===cave?den:null,marchShelterScene:a=>a===cave?{scene:caveScene,grid:caveGrid}:null};
   shelter.window.WildlifeVisualLod={releaseForAreaTransfer:c=>{c.avatarRef={group:{visible:false}};c._wildlifeVisualsReleased=true;return true;}};
@@ -231,6 +241,7 @@ async function host(options = {}) {
   shelter.deps.creatureCanEnterTile=(_def,x,y,_fx,_fy,c)=>c.areaGrid===caveGrid&&x<448&&y<448;
   shelter.setArea(cave); shelter.movePlayer(1,1); shelter.api.syncExteriorPopulation();
   assert.equal(outside.areaId,cave); assert.equal(roamer.areaId,cave); assert.equal(outside.scene,caveScene);
+  assert.equal(areaRegistry.hostileAreaIndex.audit().ok,true,'physical den transfer updates index');
   assert.equal(outside.health,31); assert.equal(roamer.genotype.color,'brown'); assert(shelter.api.hasShelteredNativePack(den));
   assert.notEqual(outside.x+','+outside.y,roamer.x+','+roamer.y,'distinct safe den positions');
   assert.notEqual(bandit.areaId,cave,'bandits cannot enter wildlife shelters');
@@ -238,5 +249,7 @@ async function host(options = {}) {
   assert.equal(outside.areaId,zone); assert.equal(outside.denKey,den); assert.equal(outside.scene,shelter.world); assert.equal(outside.x,384);
   assert.equal(roamer.denKey,null); assert.equal(roamer.areaId,zone); assert.equal(bandit.areaId,zone); assert.equal(bandit.avatarRef.group.visible,true);
   assert(!shelter.api.suppressesExterior(zone)); assert(!shelter.api.hasShelteredNativePack(den));
+  assert.equal(areaRegistry.hostileAreaIndex.audit().ok,true,'dawn restoration updates index');
+  assert(areaRegistry.hostileAreaIndex.snapshot().areaTransfers>=6);
   console.log('Commander simulation, native travel, regrouping, LOD, retirement, succession, regional shelter, den transfers and dawn races passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

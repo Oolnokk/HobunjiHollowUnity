@@ -38,7 +38,7 @@ function fixture() {
     },
     ActorRegistry: { playerCount: () => 1, hostileAreaIndex: {
       available: () => true, isEnabled: () => areaIndex,
-      setEnabled(v) { areaIndex = v; changes.push(['areaIndex', v]); }, snapshot: () => ({ stableExcluded: excluded }),
+      setEnabled(v) { areaIndex = v; changes.push(['areaIndex', v]); }, snapshot: () => ({ stableExcluded: excluded }), audit: () => ({ok:true}),
     } },
     WildlifeFoodWeb: {
       get ambientHuntGateEnabled() { return huntGate; },

@@ -13,7 +13,7 @@ function fixture(on = true) {
     roster.add(value);
     return value;
   }
-  for (let n = 0; n < 80; n++) actor('far'+n, 'b');
+  for (let n = 0; n < 320; n++) actor('far'+n, 'b');
   const collect = () => Array.from(roster.candidatesForArea(() => area), x => x.id);
   return { registry, roster, control, actor, collect, getArea: () => area, setArea: next => { area = next; } };
 }
@@ -27,16 +27,16 @@ function fixture(on = true) {
   assert.deepEqual(f.collect(), ['x','head','y']);
   const initial = f.control.snapshot();
   assert.deepEqual(Object.getOwnPropertyDescriptor(x,'areaId'),{value:'a',writable:true,enumerable:true,configurable:true},'ordinary property while index enabled');
-  assert.equal(initial.tracked,82);assert.equal(initial.uncertain,1);assert.equal(initial.initialExcluded,80);
+  assert.equal(initial.tracked,322);assert.equal(initial.uncertain,1);assert.equal(initial.initialExcluded,320);
   f.collect();assert.equal(f.control.snapshot().rebuilds, initial.rebuilds, 'stable frames reuse candidates');
   const unrelated=f.actor('unrelated','b');
   f.registry.setActorArea(unrelated,'c');f.roster.delete(unrelated);
   assert.deepEqual(f.collect(), ['x','head','y']);
   assert.equal(f.control.snapshot().rebuilds,initial.rebuilds,'unrelated bucket churn does not rebuild selected cache');
-  assert.equal(f.control.snapshot().stableExcluded,240,'completed stable passes count omitted candidates');
+  assert.equal(f.control.snapshot().stableExcluded,960,'completed stable passes count omitted candidates');
   assert.equal(JSON.parse(JSON.stringify(x)).areaId,'a');
-  assert.equal(f.roster.size,83);assert.equal([...f.roster].length,83,'full native iteration remains unchanged');
-  assert.equal(f.roster.add(x),f.roster);assert.equal(f.roster.size,83);
+  assert.equal(f.roster.size,323);assert.equal([...f.roster].length,323,'full native iteration remains unchanged');
+  assert.equal(f.roster.add(x),f.roster);assert.equal(f.roster.size,323);
   f.registry.setActorArea(x,'b');assert.deepEqual(f.collect(), ['head','y']);
   f.registry.setActorArea(x,'a');assert.deepEqual(f.collect(), ['x','head','y'], 'transfer retains global order');
   f.registry.setActorArea(x,'b');assert.deepEqual(f.collect(), ['head','y']);
@@ -104,6 +104,7 @@ function fixture(on = true) {
   x.areaId='b'; // Deliberate authority bypass must be detected by explicit audit.
   assert.equal(f.control.audit().ok,false);assert.equal(f.control.isEnabled(),false);
   assert.equal(x.areaId,'b','audit does not overwrite an external write');
+  assert.equal(f.control.setEnabled(true),false,'detected authority violation locks experimental mode off');
 }
 {
   const f=fixture();f.setArea('b');
@@ -123,6 +124,21 @@ function fixture(on = true) {
   }
   assert.deepEqual(seen,['first','later']);
   assert.equal(f.control.snapshot().mutationFallbacks,1);
+}
+{
+  const f=fixture(), x=f.actor('x','a');
+  const before=f.control.snapshot().areaTransfers;
+  f.registry.setActorArea(x,'a');assert.equal(f.control.snapshot().areaTransfers,before);
+  f.registry.setActorArea(x,undefined);assert(f.collect().includes('x'),'unknown area falls back to uncertain traversal');
+  f.registry.setActorArea(x,'b');assert(f.collect().includes('x'),'uncertain actor stays conservative until re-enable');
+  assert.equal(f.control.audit().ok,true);
+  f.control.setEnabled(false);f.registry.setActorArea(x,'a');f.control.setEnabled(true);
+  assert.deepEqual(f.collect(),['x'],'re-enable rebuilds from actual ordinary property');
+}
+{
+  const f=fixture();for(const c of [...f.roster].slice(160))f.roster.delete(c);
+  f.actor('local','a');
+  assert.equal(f.roster.candidatesForArea(f.getArea),f.roster,'low omitted count stays on native traversal');
 }
 // Execute actual production roster pass with death repair, cross-area cleanup and grazing order.
 function runProduction(on, remote=false, march=false){

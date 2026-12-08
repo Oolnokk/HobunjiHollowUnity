@@ -656,6 +656,7 @@
       available: () => window.ActorRegistry?.hostileAreaIndex?.available?.() === true,
       read: () => window.ActorRegistry.hostileAreaIndex.isEnabled(),
       write: on => window.ActorRegistry.hostileAreaIndex.setEnabled(on),
+      validate: () => window.ActorRegistry.hostileAreaIndex.audit().ok, // Untimed integrity census at the measurement boundary.
       notes: ['Requires many cached off-area ordinary wildlife; small/local-heavy rosters retain native traversal.',
         () => window.ActorRegistry?.hostileAreaIndex?.snapshot?.().stableExcluded] },
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
@@ -825,6 +826,7 @@
               const before = on ? activity?.() : null;
               const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
               requireSameScene();
+              if (on && t.validate && !t.validate()) throw new Error(t.name + ' failed its ownership audit; optimization disabled.');
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
                 const after = activity();
