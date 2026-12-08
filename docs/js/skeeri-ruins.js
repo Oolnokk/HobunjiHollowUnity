@@ -525,7 +525,8 @@
     const damage=Math.max(1,Math.round(state.spec.damage*(1+.12*state.tier)));
     const combat=window.Combat?.deps;
     if(typeof combat?.damagePlayer==='function'){
-      combat.damagePlayer(damage,state.actor.x,state.actor.y,75,{attacker:state.actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
+      const applyDiveContact=()=>combat.damagePlayer(damage,state.actor.x,state.actor.y,75,{attacker:state.actor,tag:'sharp',aerialSwoop:true,impactCollider:'body'});
+      if(window.FlyingAnimalFlight?.resolveAttackContact)window.FlyingAnimalFlight.resolveAttackContact(state.segment,applyDiveContact);else applyDiveContact();
       snapshot.hits++;
     }
   }
@@ -538,6 +539,8 @@
     if(!lineClear(session,old,next,state.spec)){
       const perch=window.PerchSupport?.point?.(state.id+':blocked:'+state.serial++,actor.x,actor.y,old.y);
       if(perch)window.PerchSupport.attach(actor,perch);
+      flight.finishAttack?.(leg); // The committed dive stopped at real cover.
+      flight.markHover?.(actor);
       state.segment=null;state.phase='orbit';state.orbitRetryS=.65;
       actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;snapshot.flightCollisions++;
       return false;
@@ -552,6 +555,7 @@
       touchPlayer(session,state,from,{x:next.x,y:next.y+.35,z:next.z}); // The same Tzatzul swept-body collider, never a scripted impact timer.
     }
     if(leg.elapsed<leg.duration)return false;
+    flight.finishAttack?.(leg);
     state.segment=null;return true;
   }
   function alive(session,state) {
@@ -587,6 +591,7 @@
       snapshot.failedSpawns++;
       return null;
     }
+    if(size!=='large')window.FlyingAnimalFlight?.markHover?.(actor); // Hatch exits are deliberately suspended, unlike the bomber's actual nest perch.
     const scaledHealth=Math.max(1,Math.round(spec.health*(1+.16*tier))); // Difficulty scales durability without changing authored species defaults.
     actor.maxHealth=scaledHealth;actor.health=scaledHealth;
     deps.hostileObjects.add(actor);
@@ -740,7 +745,13 @@
       const bomb=await bombs.spawn({mapId:session.mapId,scene:session.scene,variant:session.theme,
         x:bird.x,y:bird.y-.6,z:bird.z,fuseSeconds:14,hanging:false}); // The dropped sphere is an ordinary pickable/throwable witch-bomb of THIS ruin's tradition (frost in Tothal, plasm in Kanthic).
       if(!bomb)return;
-      if(!isActive(session)){window.Shattercasks.discardBurden?.(bomb);return;}
+      if(!isActive(session)||!(state.actor.health>0)){window.Shattercasks.discardBurden?.(bomb);return;}
+      bomb.combatAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(state.actor); // Fuse/impact owns the bombing result, not the return flight.
+      bomb.combatResponsibleActor=state.actor;
+      const previousPickup=bomb.onPickup,previousLost=bomb.onLost; // Pickup transfers responsibility; unrelated disposal cancels the attack.
+      const cancelBombAttack=()=>{window.ResourceSystem?.finishAttackOutcome?.(bomb.combatAttackOutcome,true);bomb.combatAttackOutcome=null;bomb.combatResponsibleActor=null;};
+      bomb.onPickup=record=>{try{previousPickup?.(record);}finally{cancelBombAttack();}};
+      bomb.onLost=(record,reason)=>{try{previousLost?.(record,reason);}finally{cancelBombAttack();}};
       if(window.Shattercasks.releaseBurdenDownward(bomb,'skeeri-bomber')){
         snapshot.bombsDropped++;
         window.__farmLog?.('[skeeri] bomber dropped pickable witch-bomb','combat');
@@ -971,6 +982,7 @@
       const actor=state.actor;
       if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
         if(state.segment||state.phase!=='orbit'){
+          window.FlyingAnimalFlight?.cancelActorAttack?.(actor);
           state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriDivePitchRad=0;snapshot.interruptedFlights++;
         }
         continue;
@@ -1025,6 +1037,8 @@
     else for(let i=0;i<8;i++){const mid=(lo+hi)*.5;if(lineClear(session,start,destination(mid),state.spec))lo=mid;else hi=mid;}
     const to=destination(lo),perch=window.PerchSupport?.point?.(state.id+':shove:'+state.serial++,to.x*unit,to.z*unit,to.y);
     if(perch)window.PerchSupport.attach(actor,perch);
+    window.FlyingAnimalFlight?.cancelActorAttack?.(actor);
+    window.FlyingAnimalFlight?.markHover?.(actor);
     state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriFlightPose='flap';actor.skeeriDivePitchRad=0;
     snapshot.interruptedFlights++;return true;
   }
@@ -1042,6 +1056,7 @@
       const actor=state.actor; // The existing combat fall/prone owner must finish before a new aerial leg is attached.
       if(actor._knockbackLedgeFall||actor.prone||actor.knockbackT>0||actor.proneThrowT>0||(state.segment&&!actor.onPerch)){
         if(state.segment||state.phase!=='orbit'){
+          window.FlyingAnimalFlight?.cancelActorAttack?.(actor);
           state.segment=null;state.phase='orbit';state.orbitRetryS=.65;actor.skeeriDivePitchRad=0;snapshot.interruptedFlights++;
         }
         continue;

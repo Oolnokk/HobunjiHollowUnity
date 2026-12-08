@@ -25,7 +25,7 @@
 
   // Only live motion owners qualify: standing on an elevated support is not airborne.
   function ungroundedTarget(deps, target) {
-    if (target === deps?.player && window.Mounts?.rideState === 'mounted') return true;
+    if (window.Mounts?.isMountedActor?.(target) || (!window.Mounts?.isMountedActor && target === deps?.player && window.Mounts?.rideState === 'mounted')) return true;
     if (target.tzatzulCapturedBy || target._knockbackLedgeAir || target._knockbackLedgeFall || target._climbFall || target._cliffClimb?.phase === 'fall') return true;
     if (target._freeJump?.phase === 'air' || target._freeJump?.phase === 'rope' || target._mountHop) return true;
     if (target.lungeLandingPending && Number.isFinite(target.lungeFlightWorldY)) return true;
@@ -35,6 +35,7 @@
     if (target.prone || target._downed || target._denHidden) return false; // Interrupted or hidden flyers have no active flight state.
     if (target.isHarlyaoLich && Number(target._lichHoverOffsetWorld) > 0.01) return true; // Shared hover owner grounds Nanahi during kneeling and all liches when knocked down.
     if (!target.def?.isFlyingSpecies) return false;
+    if (window.FlyingAnimalFlight?.isAirborne?.(target)) return true; // Native flight legs and explicitly suspended hover points, even when they borrow a point/line perch.
     const motion = target._companionBirdMotion; // The actual companion flight lift is physical; ordinary visual hops are not.
     if (motion?.mode === 'flight' && motion.lift > 0.01 && !target.onBranch && !target._cliffClimb && !target._cliffRouteTravel && !(target.knockbackT > 0)) return true;
     if (target.onPerch?.dimension === 0 || target.onPerch?.sourceBranch || target.onBranch?.nativeBranch) return false; // A genuine perch is supported, even high above the ground.

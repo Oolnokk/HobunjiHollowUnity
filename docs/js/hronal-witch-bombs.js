@@ -318,15 +318,22 @@
     const carrier=window.Shattercasks?.backCarrierPosition?.(bomb); // An expired back-carried fuse explodes exactly at the carrier, not the art offset.
     const x=carrier?.x??position.x,z=carrier?.z??position.z,y=carrier?.y??position.y,mapId=bomb.mapId;
     const scene=bomb.group.parent?.isScene?bomb.group.parent:currentScene();
-    window.Shattercasks?.applyBlast?.(mapId,x,z,{
-      y,sourceId:bomb.id,
+    const outcome=bomb.combatAttackOutcome, responsibleActor=bomb.combatResponsibleActor||null; // Optional authored bomber responsibility, not ambient bombs or dispenser traps.
+    const applyInitialBlast=()=>{window.Shattercasks?.applyBlast?.(mapId,x,z,{
+      y,sourceId:bomb.id,responsibleActor,
       radius:BLAST_RADIUS,damage:variant.damage,minimumDamage:variant.minimumDamage,
       knockbackPxS:variant.knockbackPxS,tag:variant.tag,
       reason:variant.displayName,burningHealth:variant.burningHealth||0,
       footingDamage:variant.footingDamage,footingDamageMultiplier:1.5,
       afflictionBonuses:variant.afflictionBonuses,
     });
-    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS)) window.ResourceSystem?.addAffliction?.(actor,'frostbittenStamina',variant.frostbittenStamina); // The existing Tothal frost affliction.
+    if (variant.frostbittenStamina) for (const actor of actorsWithin(mapId,x,z,BLAST_RADIUS)) {
+      const added=window.ResourceSystem?.addAffliction?.(actor,'frostbittenStamina',variant.frostbittenStamina); // Original Tothal frost amount.
+      if(responsibleActor)window.ResourceSystem?.recordCombatImpact?.(actor,{responsibleActor,damageSource:'skeeriBomb'},added);
+    }};
+    const rs=window.ResourceSystem;
+    if(outcome&&rs?.withAttackOutcome)rs.withAttackOutcome(outcome,applyInitialBlast);else applyInitialBlast();
+    rs?.finishAttackOutcome?.(outcome);
     if (variant.plasm) {
       dissolveNearbyExplosives(mapId,x,z,BLAST_RADIUS,bomb.id);
       window.DevRandomRuinLichThemes?.createPlasmPuddle?.(x,z,{radius:variant.plasm.radius,ttl:variant.plasm.ttl,y});

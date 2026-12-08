@@ -41,6 +41,7 @@
   function enterNest(bird) {
     const state = bird?._tzFlight; // A single exterior parent shelters in its existing authored cave.
     if (!state) return;
+    window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
     state.phase = 'in-nest'; state.segment = null; state.target = null; state.elapsed = 0;
     const now = clockHours(); // The deadline uses in-game time, not real seconds.
     state.nestUntil = now === null ? null : now + NEST_STAY_HOURS;
@@ -622,13 +623,17 @@
     const damage = Math.max(1, n(bird.def?.attackDamage, 24));
     const opts = { attacker: bird, tag: 'sharp', animalAttackId: 'flyingCompanionDive', aerialSwoop: true, impactCollider: 'body' };
     let applied = false;
+    const applyDiveContact = () => {
     if ((target === deps.player || window.ActorRegistry?.isPlayer(target)) && typeof combat?.damagePlayer === 'function') {
       if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); else combat.damagePlayer(damage, bird.x, bird.y, bird._tzNestMother ? 250 : 75, opts); applied = true; // Cave boss blasts the player across the arena; the existing wall knockback path owns any secondary collision.
     } else if (typeof combat?.damageCreature === 'function') {
       combat.damageCreature(target, damage, bird.x, bird.y, 75, opts); applied = true;
     } else if (target !== deps.player && window.WildlifeSpawn?.applyWildlifeSkirmishDamage) {
       window.WildlifeSpawn.applyWildlifeSkirmishDamage(bird, target, damage); applied = true;
+      if (state.segment.attackOutcome && target.health < beforeHealth) state.segment.attackOutcome.contact = true; // Ecology fallback has no ResourceSystem hit transaction.
     }
+    };
+    if (window.FlyingAnimalFlight?.resolveAttackContact) window.FlyingAnimalFlight.resolveAttackContact(state.segment, applyDiveContact); else applyDiveContact();
     stats.lastBodyContact = { at: Date.now(), id: state.identity.id,
       target: target === deps.player ? 'player' : target.creatureKey || 'creature',
       sweptFraction: +entry.toFixed(3), phase: state.phase, collider: 'body' };
@@ -671,6 +676,7 @@
       if (!state.struck && bird._tzNestMother
         && window.TzatzulNestEncounter?.resolveTerrainImpact?.(bird,previous,current,state.segment)) {
         state.struck = true; // Missed a player but hit a cave obstacle; never resolve another impact on this leg.
+        flight.finishAttack?.(leg);
         returnHome(bird); return; // Follow through to the opposite rock perch with genuine injury.
       }
     }
@@ -678,6 +684,7 @@
     if (state.phase === 'swoop' && !state.struck) {
       state.struck = true; stats.misses++; mark(bird, 'body missed committed dive');
     }
+    flight.finishAttack?.(leg, state.readyingReleaseArmed === true); // A committed empty dive is a miss, but a minigame-driven deflection is not.
     state.segment = null;
     if (state.wandering && state.phase === 'talon-ascent') {
       state.meal = state.captive; // Wait for the regular victim update to resolve the actual landing before deciding to eat.
@@ -829,9 +836,11 @@
       if (!deps.hostileObjects.has(bird) || !(bird.health > 0)) {
         if (bird._tzFlight?.captive) releaseCaptive(bird._tzFlight.captive,
           !(bird.health > 0) ? 'carrier died' : 'owner or prey unavailable');
+        window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
         actors.delete(bird); window.TzatzulLiveVisuals?.release?.(bird, 'dead or unloaded'); continue;
       }
       if (bird.areaId !== area) {
+        window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
         if (bird._tzFlight?.captive) releaseCaptive(bird._tzFlight.captive, 'area transition');
         continue; // No physics or path scanning on inactive maps.
       }
@@ -840,6 +849,7 @@
       if (reenteredArea) {
         if (state.fallbackFoe === deps.player) state.fallbackFoe = null;
         if (state.target === deps.player && !state.captive) {
+          window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
           state.target = null; state.segment = null; state.phase = 'await-roost';
           state.readyingReleaseArmed = false; state.readyingWarning = false; state.readyingActivity = null;
           if (bird.onPerch && !bird.prone && !(bird.knockbackT > 0)) returnHome(bird);
@@ -874,6 +884,7 @@
       }
       if (!bird.onPerch || bird.prone || (bird.knockbackT > 0 && !state.captive)) {
         if (state.captive) releaseCaptive(state.captive, 'carrier knocked from perch');
+        window.FlyingAnimalFlight?.cancelActorAttack?.(bird);
         state.phase = 'await-roost'; state.segment = null; bird.tzatzulDivePitchRad = 0; // A canceled segment cannot block the bounded orbit recovery.
         continue;
       }

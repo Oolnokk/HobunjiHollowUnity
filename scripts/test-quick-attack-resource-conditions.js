@@ -220,3 +220,18 @@ ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeConta
 ResourceSystem.resolveTrackedStrike(targetNew,()=>{},()=>true);assert(!evaluate().opportunistJab,'a strike callback that cancels itself is not a whiff');
 context.deps={player:attackerNew};context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew,deferredAttackOutcome:true},onStrike(){}});
 assert(!evaluate().opportunistJab,'deferred hostile spell release cannot manufacture a miss');
+
+// Actual flight support and missed/landed outcomes use the same real module as wildlife.
+context.PerchSupport={line:(id,from,to)=>({id,dimension:1,from,to}),attach:(actor,perch)=>{actor.onPerch=perch;return true;},constrain:()=>true};
+vm.runInContext(fs.readFileSync('docs/js/flying-animal-flight.js','utf8'),context);
+const flightAuthority=context.FlyingAnimalFlight;
+const bird=makeTarget();bird.def={isFlyingSpecies:true};bird.skeeriFlightPose='perched';
+const launch=()=>flightAuthority.start(bird,'test-dive',{x:0,y:0,worldY:2},{x:64,y:0,worldY:1},{unit:64,speed:5,minDuration:.2,poseKey:'skeeriFlightPose',pitchKey:'skeeriDivePitchRad',dive:true});
+let dive=launch();assert(dive.attackOutcome);assert(!ResourceSystem.hasRecentAttackMiss(bird));
+assert(flightAuthority.isAirborne(bird));flightAuthority.finishAttack(dive);assert(ResourceSystem.hasRecentAttackMiss(bird));
+dive=launch();flightAuthority.resolveAttackContact(dive,()=>ResourceSystem.noteStrikeContact(bird));assert(!ResourceSystem.hasRecentAttackMiss(bird));
+dive=launch();bird.onPerch=null;assert(!flightAuthority.move(bird,dive,.4));assert(!ResourceSystem.hasRecentAttackMiss(bird),'knockback replacing a support cancels the pending dive');
+bird.onPerch={dimension:0};bird.skeeriFlightPose='flap';assert(!flightAuthority.isAirborne(bird));flightAuthority.markHover(bird);assert(flightAuthority.isAirborne(bird));
+assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'synthetic hover support qualifies');
+bird.skeeriFlightPose='perched';assert(!flightAuthority.isAirborne(bird));assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike);
+context.Mounts={isMountedActor:actor=>actor===bird};assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'mounted actor is queried from the mount authority regardless of attacker identity');
