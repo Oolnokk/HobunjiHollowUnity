@@ -35,7 +35,7 @@
     if (storyKey === key && api?.isActive?.(storyEvent)) return;
     if (api?.hasSpeechFor?.(STORYTELLER)) return; // A paused/slow clock may outlive a bubble; re-present only the current beat.
     const hour = Number(window.CalendarSystem.getHour()); // Keep text visible until the next civil-time beat, including normal speed changes.
-    const rate = window.CalendarSystem.getNaturalGameHoursPerSecond?.() || 1/42; // Positive natural clock rate; paused passage is handled by the ambient pause gate.
+    const rate = window.CalendarSystem.getNaturalGameHoursPerSecond?.() || 1/60; // Positive natural clock rate; paused passage is handled by the ambient pause gate.
     const remainingMs = Math.max(200, (phase.endHour - hour) / rate * 1000);
     storyEvent = api?.show?.(walker.root, festival.STORY[phase.index], {
       speakerId: STORYTELLER, profile: walker.profile, mode:'overhead',
