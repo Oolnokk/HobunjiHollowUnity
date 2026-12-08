@@ -4358,11 +4358,24 @@
       surfaces.push({ footprint, scaleY: m[5], offsetY: m[13] });
     }
     if (!surfaces.length) return null;
+    // Reject dry tiles once even when several character parts/actors share the same tile.
+    const candidatesByTile = surfaces.length > 1 ? new Map() : null;
     return (x, z) => {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
       const col = Math.floor(x), row = Math.floor(z), key = col + ',' + row;
+      let candidates = surfaces;
+      if (candidatesByTile) {
+        candidates = candidatesByTile.get(key);
+        if (!candidates) {
+          candidates = surfaces.filter(({ footprint: f }) => {
+            const [left, north, right, south] = f.bounds;
+            return col >= left && col < right && row >= north && row < south && (!f.tiles || f.tiles.has(key));
+          });
+          candidatesByTile.set(key, candidates);
+        }
+      }
       let top = -Infinity;
-      for (const { footprint: f, scaleY, offsetY } of surfaces) {
+      for (const { footprint: f, scaleY, offsetY } of candidates) {
         const [left, north, right, south] = f.bounds;
         if (col < left || col >= right || row < north || row >= south) continue;
         if (f.tiles && !f.tiles.has(key)) continue;
@@ -4394,7 +4407,9 @@
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
     // Discover fresh surfaces before the native draw, without collecting replay participants.
     for (const cover of collectVisible(tintCoverRegistry, scene)) applyOpaqueSurface(cover);
-    if (maskedHands.size) updateFrontPlaneHands(collectVisible(heldRegistry, scene), scene, camera, 'off');
+    const held = collectVisible(heldRegistry, scene); // Ordinary depth remains correct when a held material is replaced in place.
+    for (const mesh of held) enforceHeldMesh(mesh);
+    if (maskedHands.size) updateFrontPlaneHands(held, scene, camera, 'off');
     const portraits = window.PlayerBodyTransformComposer?.getPlayerMesh?.()
       ? collectVisible(waterPortraitRegistry, scene) : [];
     const order = nearbyPortraitOrder(scene, camera, portraits);
