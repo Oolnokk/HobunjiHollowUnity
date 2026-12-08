@@ -440,7 +440,14 @@
     return !['void', 'pit', 'river', 'stream', 'trench'].includes(type) && (!deps.isSolid(tile.type) || type === 'rock');
   }
   function hopFeet(plan, t) {
-    if (plan.surface) return plan.from.y + (plan.to.y - plan.from.y) * Math.min(1, t / plan.duration);
+    if (plan.surface) {
+      if (t <= 0) return plan.from.y;
+      if (t >= plan.duration) return plan.to.y;
+      const index = t / plan.duration * (plan.heights.length - 1);
+      // Conservative short envelope across a step boundary; never interpolate
+      // below the adjacent support. Rendering smooths the small height change.
+      return Math.max(plan.heights[Math.floor(index)], plan.heights[Math.ceil(index)]);
+    }
     return t >= plan.duration ? plan.to.y : plan.from.y + plan.launch * t - 0.5 * plan.gravity * t * t;
   }
   function hopPoint(plan, t) {
@@ -531,10 +538,26 @@
     const limit = config?.launchSpeed ** 2 / (2 * config?.gravity) - 0.025;
     return Number.isFinite(top) && top > baseY && top - baseY <= limit ? top : null;
   }
+  function rockSurfaceAt(x, z, baseY, radius) {
+    const g = grid(), col = Math.floor(x), row = Math.floor(z);
+    let top = smallRockTop(g?.[row]?.[col], col, row, baseY);
+    if (top == null) return null; // The center must remain on real small-rock support.
+    for (let r = Math.floor(z-radius); r <= Math.floor(z+radius); r++) {
+      for (let q = Math.floor(x-radius); q <= Math.floor(x+radius); q++) {
+        const tile = g?.[r]?.[q];
+        if (!naturalHopTile(tile)) return null;
+        if (String(tile.type).toLowerCase() !== 'rock') continue;
+        const cover = smallRockTop(tile,q,r,baseY);
+        if (cover == null) return null;
+        top = Math.max(top,cover);
+      }
+    }
+    return top;
+  }
   function planRockPatch(c, from, ux, uz, probe, maxDistance, body, budget, speed) {
     // Use a bounded ray to identify one contiguous patch. No flood-fill or
     // per-rock path search; every point still uses the real collision authority.
-    let first = null, last = null, peak = -Infinity, low = Infinity, ground = null;
+    let first = null, last = null, ground = null;
     let sampledCol = null, sampledRow = null, top = null; // Reuse the same tile's cover height throughout the short ray scan.
     const g = grid();
     for (let d = 0.05; d <= maxDistance; d += 0.05) {
@@ -546,7 +569,7 @@
       if (top != null) {
         if (ground) break;
         if (!first) first = { d, col, row };
-        last = { d, col, row }; peak = Math.max(peak, top); low = Math.min(low, top);
+        last = { d, col, row };
       } else if (first) {
         if (!naturalHopTile(tile) || deps.isSolid(tile.type)) return false;
         ground = { d };
@@ -557,14 +580,17 @@
     if (first.col === last.col && first.row === last.row && ground) return null; // Isolated rock: existing short-hop solver.
     // False denotes a patch which cannot be proven continuous, distinct from
     // null (an isolated rock). Never fall back to jumping across a rejected patch.
-    if (!ground || peak - low > 0.12) return false;
+    if (!ground) return false;
     // The whole body must be over the patch before entering its continuous
     // top phase; and fully clear it before lowering to native ground.
     const inset = body.radius + 0.06;
     const aD = first.d + inset, bD = last.d - inset;
     if (bD <= aD) return false;
-    const a = { x: from.x + ux * aD, z: from.z + uz * aD, y: peak, kind:'rock' };
-    const b = { x: from.x + ux * bD, z: from.z + uz * bD, y: peak, kind:'rock' };
+    const a = { x: from.x + ux * aD, z: from.z + uz * aD, kind:'rock' };
+    const b = { x: from.x + ux * bD, z: from.z + uz * bD, kind:'rock' };
+    a.y = rockSurfaceAt(a.x,a.z,from.y,body.radius);
+    b.y = rockSurfaceAt(b.x,b.z,from.y,body.radius);
+    if (!Number.isFinite(a.y) || !Number.isFinite(b.y)) return false;
     // Similar-height rock tiles form a continuous surface. Do not allow a
     // gap, tall boulder or independently blocked body volume.
     const endD = ground.d + inset + 0.10;
@@ -573,12 +599,15 @@
     if (!to || !hopClear(to,to.y,c,body,budget)) return false;
     const up = planHopLeg(c, from, a, body, budget, true);
     if (!up) return false;
-    const surface = {from:a,to:b,delay:0,duration:(bD-aD)/Math.max(0.5,Math.min(4,speed/deps.TILE)),surface:true};
-    for (let i=0,n=Math.max(1,Math.ceil((bD-aD)/0.05));i<=n;i++) {
+    const surface = {from:a,to:b,delay:0,duration:(bD-aD)/Math.max(0.5,Math.min(4,speed/deps.TILE)),surface:true,heights:[]};
+    const n=Math.max(1,Math.ceil((bD-aD)/0.05));
+    for (let i=0;i<=n;i++) {
       const p=hopPoint(surface,surface.duration*i/n);
-      const tile=g?.[Math.floor(p.z)]?.[Math.floor(p.x)];
-      const top=smallRockTop(tile,Math.floor(p.x),Math.floor(p.z),from.y);
-      if (top==null || peak-top>0.12 || !hopClear(p,peak,c,body,budget)) return false;
+      const top=rockSurfaceAt(p.x,p.z,from.y,body.radius);
+      // Similar-height adjacent rocks are actual supported walking steps.
+      // Larger discontinuities retain the normal detour behavior.
+      if (top==null || (i>0 && Math.abs(top-surface.heights[i-1])>0.25) || !hopClear(p,top,c,body,budget)) return false;
+      surface.heights.push(top);
     }
     const down = planHopLeg(c, b, to, body, budget, true);
     return down ? [up,surface,down] : false;
@@ -700,9 +729,8 @@
     const steps = Math.max(1, Math.ceil((end - climb.t) * Math.max(60, horizontalSpeed / 0.05))); // Same spatial resolution as the planned sweep.
     for (let i = 1; i <= steps; i++) {
       const t = climb.t + (end - climb.t) * i / steps, point = hopPoint(leg, t), y = hopFeet(leg, t);
-      const tile = tileAtPx(grid(), point.x * deps.TILE, point.z * deps.TILE);
-      const surfaceTop = leg.surface ? smallRockTop(tile, Math.floor(point.x), Math.floor(point.z), climb.originSurfaceY) : null;
-      if ((leg.surface && (surfaceTop == null || Math.abs(surfaceTop-y)>0.12)) || !hopClear(point, y, c, climb.body)) {
+      const surfaceTop = leg.surface ? rockSurfaceAt(point.x,point.z,climb.originSurfaceY,climb.body.radius) : null;
+      if ((leg.surface && (surfaceTop == null || surfaceTop>y+0.045 || y-surfaceTop>0.25)) || !hopClear(point, y, c, climb.body)) {
         // A changed collider invalidates the prechecked flight. Use safe
         // grounded recovery, never the old cliff-fall interpolation.
         obstacleDebug.blocked++;
@@ -717,9 +745,9 @@
     // floating intermediate or a final landing on a changed solid tile.
     const p = leg.to, tile = tileAtPx(grid(), p.x * deps.TILE, p.z * deps.TILE);
     const supportY = p.kind === 'rock' && String(tile?.type).toLowerCase() === 'rock'
-      ? window.ProjectileTileCover?.coverTop?.(tile, Math.floor(p.x), Math.floor(p.z))
+      ? (climb.legs.some(l => l.surface) ? rockSurfaceAt(p.x,p.z,climb.originSurfaceY,climb.body.radius) : window.ProjectileTileCover?.coverTop?.(tile, Math.floor(p.x), Math.floor(p.z)))
       : p.kind === 'ground' ? groundHopPoint(c, p.x, p.z)?.y : null;
-    if (!Number.isFinite(supportY) || Math.abs(supportY - p.y) > (p.kind === 'rock' && climb.legs.some(l => l.surface) ? 0.12 : 0.045)) {
+    if (!Number.isFinite(supportY) || Math.abs(supportY - p.y) > 0.045) {
       obstacleDebug.blocked++; settleObstacleRecord(c, climb); return 'blocked';
     }
     if (climb.legIndex + 1 < climb.legs.length) {
