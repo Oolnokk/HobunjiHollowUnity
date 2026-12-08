@@ -608,19 +608,22 @@
       trail.mesh.scale.setScalar(1 + trail.age * 2.6);
       if (trail.age >= trail.maxAge) { disposeProjectileTrail(trail); projectileTrails.splice(index, 1); }
     }
+    const optimizeParticles = window.ProjectilePerformance?.enabled('flaskParticles') === true; // A/B legacy drag math without changing particle motion.
+    const sharedDrag = optimizeParticles && impactEffects.length ? Math.pow(0.055, dt) : 0;
     for (let index = impactEffects.length - 1; index >= 0; index--) {
       const effect = impactEffects[index]; // Dramatic impact presentation with bounded lifetime.
       effect.age += Math.max(0, dt);
       const t = Math.min(1, effect.age / effect.maxAge); // Normalized effect lifetime.
       effect.clouds.forEach((cloud, cloudIndex) => {
         const positions = cloud.geometry.attributes.position.array; // Mutated in place, avoiding per-frame objects.
+        window.ProjectilePerformance?.count('flaskParticleUpdates', positions.length / 3);
         for (let particleIndex = 0; particleIndex < positions.length / 3; particleIndex++) {
           positions[particleIndex * 3] += cloud.velocities[particleIndex * 3] * dt;
           positions[particleIndex * 3 + 1] += cloud.velocities[particleIndex * 3 + 1] * dt;
           positions[particleIndex * 3 + 2] += cloud.velocities[particleIndex * 3 + 2] * dt;
-          cloud.velocities[particleIndex * 3] *= Math.pow(0.055, dt);
+          cloud.velocities[particleIndex * 3] *= (optimizeParticles ? sharedDrag : Math.pow(0.055, dt));
           cloud.velocities[particleIndex * 3 + 1] -= (cloudIndex ? 1.3 : 5.8) * dt;
-          cloud.velocities[particleIndex * 3 + 2] *= Math.pow(0.055, dt);
+          cloud.velocities[particleIndex * 3 + 2] *= (optimizeParticles ? sharedDrag : Math.pow(0.055, dt));
         }
         cloud.geometry.attributes.position.needsUpdate = true;
         cloud.material.opacity = (cloudIndex ? 0.62 : 0.95) * Math.max(0, 1 - t);
