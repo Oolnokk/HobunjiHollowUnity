@@ -601,8 +601,9 @@
     if (!spawnPanelAvailable) window.WeatherFX?.clearDebugWeather?.('arena'); // Only the arena's own forced weather; a Dev Companion override stays.
     const farmBtn = document.getElementById('farmEditBtn');
     const spawnBtn = document.getElementById('devSpawnBtn');
-    if (farmBtn) farmBtn.style.display = showFarmEdit ? '' : 'none';
-    if (spawnBtn) spawnBtn.style.display = showDevSpawn ? '' : 'none';
+    const farmDisplay=showFarmEdit?'':'none', spawnDisplay=showDevSpawn?'':'none';
+    if (farmBtn && farmBtn.style.display!==farmDisplay) farmBtn.style.display=farmDisplay;
+    if (spawnBtn && spawnBtn.style.display!==spawnDisplay) spawnBtn.style.display=spawnDisplay;
     if (!showFarmEdit && deps.getFarmEditMode()) deps.toggleFarmEditMode();
     if (!spawnPanelAvailable) {
       const panel = document.getElementById('devSpawnPanel');
