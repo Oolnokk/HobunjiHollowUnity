@@ -347,6 +347,16 @@ let changedState='moving';
 for(let i=0;i<200&&changedState==='moving';i++)changedState=hopApi.advanceObstacleRecord(changed,changedPlan,1/60);
 assert.equal(changedState,'blocked','a removed rock cannot leave a floating continuous surface');
 assert.equal(changed.x,1.72*TILE,'support loss recovers on verified ground');
+hopGrid[1][3]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.55};
+hopGrid[1][2].projectileCoverHeightTiles=.65;
+hopGrid[1][4].projectileCoverHeightTiles=.75;
+const uneven=hopHunter({isTribeHunter:false,isBarbarian:true});
+const unevenPlan=hopApi.planObstacleHop(uneven,7*TILE,1.5*TILE,240);
+assert(unevenPlan,'modest uneven rock heights form a supported walking surface');
+assert(Math.min(...unevenPlan.legs[1].heights)<Math.max(...unevenPlan.legs[1].heights));
+let unevenState='moving';
+for(let i=0;i<300&&unevenState==='moving';i++)unevenState=hopApi.advanceObstacleRecord(uneven,unevenPlan,1/40);
+assert.equal(unevenState,'landed');
 // --- Wiring ----------------------------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const html = fs.readFileSync('docs/index.html', 'utf8');
