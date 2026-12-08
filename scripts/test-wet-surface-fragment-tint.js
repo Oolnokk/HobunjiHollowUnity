@@ -63,7 +63,7 @@ assert(companionFront.material.hobunjiNodePort&&companionBack.material.hobunjiNo
 assert(playerPortrait.material.every(m=>m.hobunjiNodePort),'live multi-material player portrait receives the shader even if absent from registry');
 assert.equal(tint.snapshot().wetTiles,2);
 assert.equal(unrelatedMat.hobunjiNodePort,undefined,'unrelated actors are not patched by the pilot');
-const shader={uniforms:{},vertexShader:'#include <common>\n#include <project_vertex>',fragmentShader:'#include <common>\n#include <alphatest_fragment>'};
+const shader={uniforms:{},vertexShader:'#include <common>\n#include <project_vertex>',fragmentShader:'#include <common>\n#include <alphatest_fragment>\n#include <specularmap_fragment>'};
 mat.onBeforeCompile(shader,renderer);
 assert.match(shader.vertexShader,/modelMatrix \* vec4\(transformed,1\.0\)/);
 assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
@@ -114,9 +114,8 @@ for(const col of [-1,1]){
 assert.equal(packedHeight(.5,.5),null,'dug hole is dry');
 assert.equal(packedHeight(99,.5),null,'outside atlas is dry');
 assert(packedHeight(-.5,.5)>.0,'actual wet tile has finite height');
-function compile(){
-  const native=renderer.library.fromMaterial(mat);
-  const part=new THREE.Mesh(mesh.geometry,native);scene.add(part);
+function compile(part=new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(mat))){
+  scene.add(part);
   const b=new THREE.WGSLNodeBuilder(part,renderer);b.camera=camera;b.scene=scene;b.build();
   scene.remove(part);
   assert.match(b.vertexShader,/@vertex/);
@@ -129,6 +128,34 @@ assert.match(wgsl,/smoothstep\( 0\.0, 0\.003/,'WebGPU includes the submerged ink
 assert.match(wgsl,/smoothstep\( 0\.012, 0\.02/,'WebGPU includes the submerged ink falloff');
 assert.equal((wgsl.match(/textureLoad\(/g)||[]).length,4,'topology, slush heights, water heights and water color lookups');
 assert.equal((wgsl.match(/textureSample\(/g)||[]).length,1,'one authored mask sample');
+// Original PNG coverage must precede new RGB-only wet ink. Exercise the
+// actual shipped basic shader and the portrait material's real callback.
+const portraitUtils=read('docs/js/portrait-utils.js');
+const inkStart=portraitUtils.indexOf('function installSpritePngInkCoverage(');
+const inkEnd=portraitUtils.indexOf('function makeSpritePngUnlitMaterial(',inkStart);
+assert(inkStart>=0&&inkEnd>inkStart);
+const installAuthoredInk=new Function('window',portraitUtils.slice(inkStart,inkEnd)+'\nreturn installSpritePngInkCoverage;')(context);
+const pngMap=new THREE.DataTexture(new Uint8Array([255,0,0,128]),1,1,THREE.RGBAFormat);
+pngMap.needsUpdate=true;
+const pngMat=new THREE.MeshBasicMaterial({transparent:true,depthWrite:true,alphaTest:.35,map:pngMap});
+installAuthoredInk(pngMat,.35);
+const pngMesh=new THREE.Mesh(mesh.geometry,pngMat);player.add(pngMesh);
+const pngBaseline=compile(new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(pngMat)));
+scope.end();scope=tint.prepare(renderer,scene,player,[pngMesh],()=>[],()=>water);assert(scope);
+const realShader={uniforms:{},vertexShader:THREE.ShaderLib.basic.vertexShader,fragmentShader:THREE.ShaderLib.basic.fragmentShader};
+pngMat.onBeforeCompile(realShader,renderer);
+const authoredAlpha=realShader.fragmentShader.indexOf('diffuseColor.a = 1.0;');
+const wetColor=realShader.fragmentShader.indexOf('diffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
+const outgoing=realShader.fragmentShader.indexOf('reflectedLight.indirectDiffuse *= diffuseColor.rgb;');
+assert(authoredAlpha>=0&&wetColor>authoredAlpha&&outgoing>wetColor,'original PNG coverage precedes wet RGB on the shipped WebGL shader');
+const pngWGSL=compile(new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(pngMat)));
+assert.match(pngWGSL,/smoothstep\( 0\.0, 0\.003/);
+assert.match(pngWGSL,/smoothstep\( 0\.012, 0\.02/);
+const countReads=(src,pattern)=>(src.match(pattern)||[]).length;
+assert.equal(countReads(pngWGSL,/textureLoad\(/g)-countReads(pngBaseline,/textureLoad\(/g),4,'only existing wet atlas reads');
+assert.equal(countReads(pngWGSL,/textureSample\(/g)-countReads(pngBaseline,/textureSample\(/g),1,'only existing wet mask sample');
+scope.end();player.remove(pngMesh);pngMat.dispose();pngMap.dispose();
+scope=prepare();assert(scope);
 const surface=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({transparent:true,depthWrite:false}));
 surface.userData.environmentSurfaceMicroPlateau=true;
 surface.material.userData.environmentSurfaceMicroPlateauMaterial='slush';

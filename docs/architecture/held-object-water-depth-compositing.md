@@ -735,3 +735,5 @@ The per-pixel material experiment uses a 1.75× gain on sampled water/slush opac
 ### Submersion ink
 
 The existing per-fragment surface-height difference also drives a black RGB-only ink band, with a 0.003-unit entry ramp, solid core to 0.012 units, and fade to zero by 0.020 units below the selected water/slush surface. Weak surface coverage attenuates the ink. Dry fragments and original sprite alpha are untouched. The shared GLSL/TSL constants avoid extra texture reads, geometry, submissions or derivative operations inside non-uniform branches. The initial world-space thickness varies in screen pixels with distance; tune visually before considering screen-space thickness.
+
+Audit: WebGL wet RGB insertion now occurs immediately before the basic shader's specular-map chunk, after authored PNG ink coverage and alpha rejection. This prevents the new black waterline from triggering the pre-existing black-art alpha promotion and matches the TSL port's base-first ordering. The authored-alpha regression uses the shipped Three.js shader and actual portrait material callback.

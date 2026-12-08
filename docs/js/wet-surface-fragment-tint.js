@@ -266,11 +266,11 @@
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 hobunjiWetWorld;')
         .replace('#include <project_vertex>','hobunjiWetWorld = (modelMatrix * vec4(transformed,1.0)).xyz;\n#include <project_vertex>');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
-        .replace('#include <alphatest_fragment>','#include <alphatest_fragment>\ndiffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
+        .replace('#include <specularmap_fragment>','diffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);\n#include <specularmap_fragment>'); // After authored ink/alpha policy, before outgoing RGB is calculated.
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v5',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v6',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v5';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v6';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;
