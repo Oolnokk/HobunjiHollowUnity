@@ -120,7 +120,7 @@
         if (!prey) continue;
         stored.set(index, prey);
         deps.hostileObjects.delete(prey); deps.companionObjects?.delete(prey);
-        prey.areaId = mapId; prey.areaGrid = building.grid; prey.areaCols = building.cols; prey.areaRows = building.rows;
+        (window.ActorRegistry ? window.ActorRegistry.setActorArea(prey, mapId) : (prey.areaId = mapId)); prey.areaGrid = building.grid; prey.areaCols = building.cols; prey.areaRows = building.rows;
         prey.scene = building.scene; prey.x = x; prey.y = y;
         prey.tzatzulNestVictim = mapId; prey.keepCorpseAfterLoot = true;
         prey.def = { ...prey.def, lootPool: 'mixedCrateTreasurePuzzle' };
@@ -203,7 +203,7 @@
       mother.maxHealth = Math.max(300, baseline * MOTHER_HEALTH_MULT);
       mother.health = mother.maxHealth;
       mother.def = { ...(mother.def || {}), attackDamage: Math.ceil(Math.max(24, finite(mother.def?.attackDamage, 24)) * MOTHER_DAMAGE_MULT) };
-      mother.areaId = mapId; mother.scene = placement.scene || mother.scene; // No outside-the-cave adult.
+      (window.ActorRegistry ? window.ActorRegistry.setActorArea(mother, mapId) : (mother.areaId = mapId)); mother.scene = placement.scene || mother.scene; // No outside-the-cave adult.
       mother.tzatzulIdentity = appearance;
       mother.tzatzulFlightPose = 'perched';
       mother._tzNestMother = true; // Gameplay knockback and enemy ground-path skipping use this single marker.
@@ -223,7 +223,7 @@
         tzatzulNestCave: mapId, wildlifeRole: 'predator',
       });
       if (!hatchling) continue;
-      hatchling.areaId = mapId; hatchling.scene = placement.scene || hatchling.scene; // The whole clutch is in the same cavern.
+      (window.ActorRegistry ? window.ActorRegistry.setActorArea(hatchling, mapId) : (hatchling.areaId = mapId)); hatchling.scene = placement.scene || hatchling.scene; // The whole clutch is in the same cavern.
       hatchling.tzatzulIdentity = window.TzatzulRegistration?.identityFor?.(plan.zoneId, plan.slot, appearance);
       hatchling.tzatzulMother = mother;
       hatchling.tzatzulClutchIndex = index; // Saved add deaths preserve the actual surviving clutch after reload.

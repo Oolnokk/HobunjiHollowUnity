@@ -1262,7 +1262,7 @@
       delete c._banditTentExit; // Never keep a permit when a different owner has relocated the actor.
       return;
     }
-    c.areaId = prior.areaId;
+    (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, prior.areaId) : (c.areaId = prior.areaId));
     const exit = c._banditTentExit; // Preserve the precise in-progress doorway location only for its still-live original tent.
     const tent = exit && camp?.instance?.id === exit.campId && camp.props?.find(p=>p.id===exit.tentId && !p.destroyed && !p.burning);
     if (tent) { c.x=prior.x; c.y=prior.y; }
@@ -1305,7 +1305,7 @@
             melee: c._banditToolHolder?.visible, ranged: c._banditRangedToolHolder?.visible,
           },
         }; // Each drawable keeps its own prior visibility; unequipped weapons stay hidden after the storm.
-        c.areaId = 'map_i_tothal_storm_tent_' + zoneId;
+        (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, 'map_i_tothal_storm_tent_' + zoneId) : (c.areaId = 'map_i_tothal_storm_tent_' + zoneId));
         c.x = camp.homeX; c.y = camp.homeY;
         c.state = 'idle'; c.targetCreature = null; c.targetPlayer = false; c._chunkCombatTarget = null;
         if (c.avatarRef?.group) c.avatarRef.group.visible = false;

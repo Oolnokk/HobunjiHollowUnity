@@ -2042,7 +2042,7 @@
     if (!entity) return;
     const wasDetailed = entity.areaId === hunter.camp.zoneId && !!entity.avatarRef?.group?.visible;
     if (wasDetailed) { hunter.x = entity.x / combatDeps.TILE; hunter.y = entity.y / combatDeps.TILE; }
-    entity.areaId = `${DORMANT_AREA_PREFIX}${hunter.camp.zoneId}`;
+    (window.ActorRegistry ? window.ActorRegistry.setActorArea(entity, `${DORMANT_AREA_PREFIX}${hunter.camp.zoneId}`) : (entity.areaId = `${DORMANT_AREA_PREFIX}${hunter.camp.zoneId}`));
     if (entity.avatarRef?.group) entity.avatarRef.group.visible = false;
     if (entity.groundShadow) entity.groundShadow.visible = false;
     if (entity._banditToolHolder) entity._banditToolHolder.visible = false;
@@ -2074,7 +2074,7 @@
     const tile = grid?.[r]?.[c];
     const surface = tile && combatDeps.tileSurfaceYInArea ? num(combatDeps.tileSurfaceYInArea(tile, camp.zoneId), 0) : 0;
     entity.x = open.col * combatDeps.TILE; entity.y = open.row * combatDeps.TILE;
-    entity.homeX = entity.x; entity.homeY = entity.y; entity.areaId = camp.zoneId; entity.areaGrid = grid; entity.areaCols = cols; entity.areaRows = rows;
+    entity.homeX = entity.x; entity.homeY = entity.y; (window.ActorRegistry ? window.ActorRegistry.setActorArea(entity, camp.zoneId) : (entity.areaId = camp.zoneId)); entity.areaGrid = grid; entity.areaCols = cols; entity.areaRows = rows;
     if (entity.avatarRef?.group) { entity.avatarRef.group.position.set(open.col, surface + (entity.halfHeight || 0.45), open.row); entity.avatarRef.group.visible = true; }
     if (entity.groundShadow) { entity.groundShadow.position.set(open.col, surface + (combatDeps.characterGroundShadowSurfaceOffset?.() || 0.01), open.row); entity.groundShadow.visible = true; }
     if (entity._banditToolHolder) entity._banditToolHolder.visible = true;
