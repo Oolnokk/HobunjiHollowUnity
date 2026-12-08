@@ -155,7 +155,7 @@
       read: () => window.ZoneVegetationCull.snapshot?.().hideFadedOut, write: on => window.ZoneVegetationCull.setHideFadedOut(on) },
 
     { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: false,
-      desc: 'Temporary performance mode: water and slush write opaque depth; no held-item, actor X-ray or wet tint replays. Swimming portraits sit at the water surface. Restores your other replay settings when off.',
+      desc: 'Temporary performance mode: water and slush write opaque depth; no held-item, actor X-ray or wet tint replays. Swimming height is independent of this switch. Restores your other replay settings when off.',
       available: () => typeof held()?.setOpaqueWaterNoReplays === 'function',
       read: () => held()?.isOpaqueWaterNoReplays(), write: on => held().setOpaqueWaterNoReplays(on) },
     { group: 'Held items and x-ray replays', id: 'waterOnlyBranchPrune', name: 'Skip unrelated branches in water-only replays', on: true,
