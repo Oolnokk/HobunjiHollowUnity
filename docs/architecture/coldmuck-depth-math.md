@@ -11,3 +11,7 @@ Retain actual CPU position updates: depth overrides, wet replay, camera/raycast 
 Relative hitch recorder includes constant-size seasonal surface and precipitation snapshots on outliers only, most recent build/depth/grass intervals and intersection durations, actual changed vertex/cell counts, precipitation family and row-reassignment counters. Last-operation intervals are correlations, not exclusive CPU attribution; multiple operations may be represented only by the last. No forced forecasts or scene traversal in the hitch context.
 
 Regression: randomized 16/25-sample mixed/rooted/raised, signed-coordinate and dry/invalid footprint parity across depth changes. Hitch fixture asserts exact overlaps and different-area exclusion. Full Node CI, browser and device measurements still required.
+
+### Deep hitch timeline
+
+The session-only hitch recorder retains 16 completed pre-trigger scheduler frames and six frames beginning with the trigger frame. Each row preserves inclusive named CPU timings, input-side and completed player state, actual render camera and draw counts, and constant-size farm-batch/surface/autosave counters. The existing timing observer owns the ring; no new scheduler callback or scene/storage census is added. Terrain/vegetation producer events and synchronous folder-save stages are timestamped and bounded; browser attribution remains interval-based. Recovery may terminate on scene transitions or another diagnostic taking the observer lease. No GPU execution time is inferred. The recorder itself has a cost while armed.

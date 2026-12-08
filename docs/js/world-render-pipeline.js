@@ -711,6 +711,7 @@
         stats.frameDraws = { draws: Number(r.drawCalls ?? r.calls) || 0, triangles: Math.round(Number(r.triangles) || 0), renderCalls: Number(r.frameCalls ?? nativeRenders) || 0 };
         info.autoReset = infoAutoReset;
       }
+      window.GameplayHitchRecorder?.noteRender?.(camera,area,info?.render ? stats.frameDraws : null,completed);
       stats.frames++;
       stats.lastFrame = { area, outlines, generatedOutlineMode: outlines ? generatedOutlineMode : 'master-off', screenInkBeforeAtmosphere,
         depthOutlineDistanceTaper: completed && outlines && _postMat.uniforms.uDepthOutlineDistanceTaper.value === 1,

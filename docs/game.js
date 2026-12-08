@@ -21290,6 +21290,7 @@
             cleared++;
           }
         }
+        if (cleared) window.GameplayHitchRecorder?.noteActivity?.('vegetation cut / mulch',currentArea,cleared,col,row);
         return { cleared, targets, zoneVisualsUpdated };
       }
 
@@ -21327,6 +21328,7 @@
           }
         }
         if (cleared > 0) {
+          window.GameplayHitchRecorder?.noteActivity?.('weapon cone vegetation cut / mulch',currentArea,cleared);
           scheduleLootMemberSave(farm);
           debugLog(`weapon cone cleared ${cleared} non-tree vegetation tile${cleared === 1 ? '' : 's'}`);
         }
@@ -28039,6 +28041,7 @@
             window.CaveSiteSystem?.tickPuzzleRuntime?.(dt);
 
           const miscGameplayPerf = window.PerfProfiler?.begin('misc gameplay'); // Dens/climbing/tent interactions and transition-spot checks below.
+          const miscInteractionsPerf=window.PerfProfiler?.begin('misc: nests, mines and interactions');
           window.ClimbSystem?.updateFallenNests?.(dt);
           window.MinePlanarEnvironment?.update?.(dt); // Planar mine hazards (icicles, lava burns) for the current floor only.
           if (!localPaused) { // The local player's own interactions stay held under their menu (the world above keeps running in co-op).
@@ -28050,24 +28053,33 @@
           // Farmhouse thresholds are advertised by the same Enter / Travel owner.
           // Transition spots (farm ↔ interior ↔ town ↔ building)
           if (!localPaused && sceneTransDir === 0) checkTransitionSpots(); // Never walk through a door because the player stands on it while a menu is open.
+          window.PerfProfiler?.end(miscInteractionsPerf);
 
+          const miscWeatherPerf=window.PerfProfiler?.begin('misc: weather particles and ripples');
           if (currentArea === 'farm' || currentArea === 'town') {
             window.WeatherFX.updateWaterParticles(dt);
             window.WeatherFX.updateRipples(dt);
             window.WeatherFX.updateLightningFlash(dt);
           }
+          window.PerfProfiler?.end(miscWeatherPerf);
+          const miscFurniturePerf=window.PerfProfiler?.begin('misc: dew vats and furniture effects');
           if (currentArea === 'farm') window.DewVats.updateMeshRotations(dt);
           if (currentArea === 'farm') updateProcessingFurnitureVfx(dt);
+          window.PerfProfiler?.end(miscFurniturePerf);
+          const miscParticlesPerf=window.PerfProfiler?.begin('misc: action, treasure and fishing effects');
           updateActionParticles(dt);
           window.WildTreasure.updateSparkles(dt);
           window.Fishing?.updateFx(dt);
+          window.PerfProfiler?.end(miscParticlesPerf);
           // Water sim cadence (1/8 game-hour ticks + the farm/town area gate)
           // now lives in js/water-system.js's tickSimulation.
+          const miscWaterPerf=window.PerfProfiler?.begin('misc: water simulation and farm tick');
           window.WaterSystem.tickSimulation(dt, currentArea, {
             gameHoursPerSecond: window.CalendarSystem.getNaturalGameHoursPerSecond(),
             onFarmTick: tickWorldObjects,
             onTick: () => window.WeatherFX.spawnRipples(),
           });
+          window.PerfProfiler?.end(miscWaterPerf);
           window.PerfProfiler?.end(miscGameplayPerf);
         }
 
@@ -28406,6 +28418,8 @@
       }
 
       function markTileDirty(col, row) {
+        window.GameplayHitchRecorder?.noteActivity?.('farm tile dirty','farm',1,col,row);
+        const tileDirtyPerf=window.PerfProfiler?.begin('farm: dirty tile and neighbor meshes');
         window.VegetationCropRendering.invalidateCropList();
         window.VegetationCropRendering.refreshTileMesh(col, row);
         // TRENCH/RAISED shape depends on which neighbors share their type, so any
@@ -28415,6 +28429,7 @@
           if (nt === TileType.TRENCH || nt === TileType.RAISED)
             window.VegetationCropRendering.refreshTileMesh(col + dc, row + dr);
         }
+        window.PerfProfiler?.end(tileDirtyPerf);
       }
 
       // The world clock now lives in js/calendar-system.js (CalendarSystem.tickNatural / advanceClock /

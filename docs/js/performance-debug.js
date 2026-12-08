@@ -1316,7 +1316,7 @@
     box.appendChild(clearTimedBtnRow);
 
     const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled,
-      'Opt-in, session-only. Learns normal frame time and captures gameplay context plus supported browser long tasks and script attribution on unusual hitches, never cache or storage scans.');
+      'Opt-in, session-only deep recorder. Captures up to 16 preceding scheduler frames and six recovery frames, movement, camera, render counters, terrain/save events and browser attribution. Profiling adds overhead only while enabled; no cache or storage scans.');
     hitchToggle.input.addEventListener('change', () => setHitchEnabled(hitchToggle.input.checked));
     box.appendChild(hitchToggle.row);
     const lagBtnRow = document.createElement('div');
@@ -1523,8 +1523,10 @@
   let hitchPreAt = null, hitchPreviousStart = null, hitchPreviousMs = null; // Allocation-free previous frame checkpoint.
   const HITCH_TIMING_LIMIT = 192; // Bound distinct names per frame.
   let hitchTimingOff = null, hitchTimingFrame = null, hitchTimingPrevious = null; // Exclusive observer lease and two reusable slots.
-  const hitchTimingSlots = Array.from({length:2}, () => ({id:null,startMs:0,endMs:0,driverMs:null,completed:false,subsystems:new Map(),subscribers:new Map(),omitted:0}));
-  let hitchTimingSlot = 0; // Alternates; only copies on a captured outlier.
+  const HITCH_PRE_FRAMES = 16, HITCH_POST_FRAMES = 6, HITCH_ACTIVITY_LIMIT = 128; // Fixed history and recovery budgets.
+  const hitchTimingSlots = Array.from({length:HITCH_PRE_FRAMES+1}, () => ({id:null,startMs:0,endMs:0,driverMs:null,completed:false,subsystems:new Map(),subscribers:new Map(),omitted:0}));
+  let hitchTimingSlot = 0, hitchRecovery = null; // Ring index and the report awaiting recovery frames.
+  const hitchActivities = []; // Primitive, bounded producer events; no retained save payloads.
   let hitchObserverMs = 0; // Browser callback processing cost in the current interval.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
   let hitchRegistered = false;
@@ -1540,7 +1542,62 @@
 
   function stopHitchTimings() {
     hitchTimingOff?.(); hitchTimingOff = null;
+    clearHitchTimeline('timing observer released');
+  }
+
+  function clearHitchTimeline(reason) {
+    if (hitchRecovery) hitchRecovery.timeline.recoveryEnded = reason;
+    hitchRecovery = null;
     hitchTimingFrame = hitchTimingPrevious = null;
+    for (const frame of hitchTimingSlots) { frame.id=null; frame.subsystems.clear(); frame.subscribers.clear(); frame.before=frame.after=frame.camera=frame.draws=frame.counters=null; }
+  }
+
+  function compactPlayer() {
+    const player=root.Combat?.deps?.player;
+    if (!player) return null;
+    const jump=player._freeJump;
+    return { x:numeric(player.x), y:numeric(player.y), vx:numeric(player.vx), vy:numeric(player.vy),
+      height:numeric(player.heightAboveGround), airborne:scalar(jump?.phase), airborneVx:numeric(jump?.vx),
+      airborneVy:numeric(jump?.vy), airborneVz:numeric(jump?.vz), dodging:!!player.dodging,
+      attack:scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source) || attackName(player._banditAction?.data),
+      actionPhase:scalar(player._banditAction?.phase) };
+  }
+
+  function noteHitchRender(camera, area, draws, completed) {
+    if (!hitchTimingFrame || !hitchEnabled) return;
+    const p=camera?.position, q=camera?.quaternion;
+    hitchTimingFrame.camera={area:scalar(area),x:numeric(p?.x),y:numeric(p?.y),z:numeric(p?.z),
+      qx:numeric(q?.x),qy:numeric(q?.y),qz:numeric(q?.z),qw:numeric(q?.w),completed:!!completed};
+    hitchTimingFrame.draws=draws ? {calls:numeric(draws.draws),triangles:numeric(draws.triangles),renderCalls:numeric(draws.renderCalls)} : null;
+  }
+
+  function appendHitchActivity(label, area, start, end, count, col, row) {
+    if (!hitchEnabled || hitchSuspended() || !Number.isFinite(start) || !Number.isFinite(end)) return;
+    const event={label:scalar(label),area:scalar(area || root.Combat?.deps?.getCurrentArea?.()),startMs:start,endMs:end,
+      durationMs:Math.max(0,end-start),count:numeric(count),col:numeric(col),row:numeric(row)};
+    if (event.area !== hitch.area) return;
+    hitchActivities.push(event);
+    if (hitchActivities.length>HITCH_ACTIVITY_LIMIT) hitchActivities.shift();
+    if (hitchRecovery && event.area===hitchRecovery.area && event.endMs>=hitchRecovery.intervalEndMs) {
+      const events=hitchRecovery.timeline.recoveryActivities;
+      if (events.length<HITCH_ACTIVITY_LIMIT) events.push(event);
+      else hitchRecovery.timeline.omittedRecoveryActivities++;
+    }
+  }
+
+  function beginHitchActivity(label) {
+    if (!hitchEnabled || hitchSuspended()) return null;
+    return {label,start:performance.now(),area:root.Combat?.deps?.getCurrentArea?.()};
+  }
+
+  function endHitchActivity(token,count=null) {
+    if (token) appendHitchActivity(token.label,token.area,token.start,performance.now(),count);
+  }
+
+  function noteHitchActivity(label,area,count=null,col=null,row=null) {
+    if (!hitchEnabled || hitchSuspended()) return;
+    const now=performance.now();
+    appendHitchActivity(label,area,now,now,count,col,row);
   }
 
   function startHitchTimings() {
@@ -1548,9 +1605,10 @@
     const observer = {
       beginFrame(timestamp,id) {
         if (hitchTimingOff !== release || !hitchEnabled) return;
-        const frame = hitchTimingSlots[hitchTimingSlot ^= 1];
+        const frame = hitchTimingSlots[hitchTimingSlot=(hitchTimingSlot+1)%hitchTimingSlots.length];
         frame.id=id; frame.startMs=performance.now(); frame.endMs=0; frame.driverMs=null; frame.completed=false; frame.omitted=0;
         frame.subsystems.clear(); frame.subscribers.clear();
+        frame.before=frame.after=frame.camera=frame.draws=frame.counters=null; frame.area=null; frame.preAt=null; frame.rafTimestamp=timestamp; frame.recorderEndSampleMs=null;
         hitchTimingFrame=frame;
       },
       subscriber(id,phase,ms) {
@@ -1561,7 +1619,19 @@
       },
       endFrame() {
         if (hitchTimingOff !== release || !hitchTimingFrame) return;
-        hitchTimingFrame.endMs=performance.now(); hitchTimingPrevious=hitchTimingFrame; hitchTimingFrame=null;
+        const f=hitchTimingFrame;
+        f.endMs=performance.now(); // Exclude recorder's own end-of-frame sampling from scheduler cost.
+        f.after=compactPlayer();
+        f.counters={ farmBatches:root.FarmTileRenderBatches?.hitchContext?.() || null,
+          surface:root.EnvironmentSurfaceMicroPlateau?.hitchContext?.() || null,
+          autosave:root.HobunjiAutosaveScheduler?.getStatus?.() || null };
+        f.recorderEndSampleMs=performance.now()-f.endMs;
+        hitchTimingPrevious=f; hitchTimingFrame=null;
+        if (hitchRecovery && f.area===hitchRecovery.area && f.id>=hitchRecovery.timeline.triggerFrameId) {
+          const rows=hitchRecovery.timeline.recoveryFrames;
+          if (rows.length<HITCH_POST_FRAMES) rows.push(serializeHitchFrame(f));
+          if (rows.length===HITCH_POST_FRAMES) { hitchRecovery.timeline.recoveryEnded='complete'; hitchRecovery=null; }
+        }
       }
     };
     const release = root.RuntimeFrameScheduler?.registerTimingObserver?.(observer);
@@ -1571,10 +1641,15 @@
   function previousHitchTiming(frameId) {
     const f=hitchTimingPrevious;
     if (!f || !Number.isInteger(frameId) || f.id!==frameId-1) return null;
+    return serializeHitchFrame(f);
+  }
+
+  function serializeHitchFrame(f) {
     const sorted = map => Array.from(map,([name,ms])=>({name,ms:Math.round(ms*1000)/1000})).sort((a,b)=>b.ms-a.ms);
     return { frameId:f.id, schedulerStartMs:f.startMs, schedulerEndMs:f.endMs,
       schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
-      subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
+      preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, counters:f.counters,
+      recorderEndSampleMs:numeric(f.recorderEndSampleMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
       note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
   }
 
@@ -1583,7 +1658,7 @@
     hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
     hitch.x = null; hitch.y = null; hitchEvents.length = 0;
     hitchPreAt = null; hitchPreviousStart = null; hitchPreviousMs = null; hitchObserverMs = 0;
-    hitchTimingFrame = hitchTimingPrevious = null;
+    clearHitchTimeline('baseline reset'); hitchActivities.length=0;
     hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
   }
 
@@ -1834,6 +1909,9 @@
       observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
       activity: hitchActivityContext(area, ts - dt, ts),
       previousSchedulerFrame: previousHitchTiming(frameId),
+      timeline: { triggerFrameId:numeric(frameId), preFrames:hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame),
+        recoveryFrames:[], recoveryEnded:'pending', activities:hitchActivities.filter(e=>e.area===area && e.endMs>=ts-dt-5000 && e.startMs<=ts), recoveryActivities:[], omittedRecoveryActivities:0,
+        note:'Bounded completed scheduler frames preceding the trigger and six following it; frame state and render counters are sampled, not causal proof. CPU labels are inclusive; no GPU timestamps. Producer events record only primitive metadata.' },
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
@@ -1855,6 +1933,8 @@
     }
     hitchHistory.push(report);
     if (hitchHistory.length > HITCH_LIMIT) hitchHistory.shift();
+    if (Number.isInteger(frameId) && hitchTimingFrame) { if(hitchRecovery) hitchRecovery.timeline.recoveryEnded='superseded'; hitchRecovery=report; }
+    else report.timeline.recoveryEnded='scheduler observer unavailable';
     updateLagSnapshotStatusUI();
     report.captureCpuMs = performance.now() - start;
   }
@@ -1892,6 +1972,7 @@
     }
     const dt = ts - hitch.last;
     if (dt <= 0) return;
+    if (hitchTimingFrame) { hitchTimingFrame.area=area; hitchTimingFrame.preAt=ts; hitchTimingFrame.before=compactPlayer(); }
     hitchPreAt = ts;
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
     const previousX = hitch.x, previousY = hitch.y;
@@ -1947,6 +2028,7 @@
 
   root.GameplayHitchRecorder = Object.freeze({
     isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
+    noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
   });

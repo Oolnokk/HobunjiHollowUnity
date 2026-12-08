@@ -314,14 +314,19 @@
   async function writeJsonFile(dirHandle, filename, data) {
     const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(data));
+    const writeToken=window.GameplayHitchRecorder?.beginActivity?.('save: JSON stringify file');
+    let raw;
+    try { raw=JSON.stringify(data); } finally { window.GameplayHitchRecorder?.endActivity?.(writeToken,raw?.length); }
+    await writable.write(raw);
     await writable.close();
   }
 
   async function readJsonFile(dirHandle, filename) {
     try {
       const file = await (await dirHandle.getFileHandle(filename)).getFile();
-      return JSON.parse(await file.text());
+      const raw=await file.text();
+      const readToken=window.GameplayHitchRecorder?.beginActivity?.('save: JSON parse file');
+      try { return JSON.parse(raw); } finally { window.GameplayHitchRecorder?.endActivity?.(readToken,raw.length); }
     } catch (error) {
       if (error?.name === 'NotFoundError') return null;
       throw error;
@@ -1064,11 +1069,17 @@
     try {
       const runtime = window.HobunjiRuntimeSave; // All ordinary folder writes, including timers and Settings, capture current gameplay without first writing browser storage.
       if (!snapshot && window.__hobunjiGameStarted === true && runtime?.isReady?.() && typeof runtime.captureSnapshot === 'function') {
-        const captured = runtime.captureSnapshot({ reason: reason || 'folder-sync' }); // Restore/import snapshots remain exact and bypass live capture.
+        const captureToken=window.GameplayHitchRecorder?.beginActivity?.('save: capture live runtime');
+        let captured;
+        try { captured=runtime.captureSnapshot({ reason: reason || 'folder-sync' }); }
+        finally { window.GameplayHitchRecorder?.endActivity?.(captureToken); } // Restore/import snapshots remain exact and bypass live capture.
         if (!captured?.ok || !captured.snapshot) throw new Error(captured?.error || 'Could not capture the live folder save.');
         snapshot = captured.snapshot;
       }
-      const saveSnapshot = normalizeSnapshot(snapshot || snapshotFromBrowser()); // Explicit manual/restore writes can pin the exact snapshot being committed.
+      const normalizeToken=window.GameplayHitchRecorder?.beginActivity?.('save: normalize snapshot');
+      let saveSnapshot;
+      try { saveSnapshot=normalizeSnapshot(snapshot || snapshotFromBrowser()); }
+      finally { window.GameplayHitchRecorder?.endActivity?.(normalizeToken); } // Explicit manual/restore writes can pin the exact snapshot being committed.
       const meta = saveSnapshot.meta;
       const farmLayouts = saveSnapshot.farmLayouts;
       const missingLock = !force && uncheckpointedLockRegression(meta); // A browser quota failure must not undo a lock penalty already written to the primary folder.
@@ -1210,7 +1221,9 @@
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
         } else {
-          window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); // Refresh only the canonical browser cache after the durable disk commit.
+          const mirrorToken=window.GameplayHitchRecorder?.beginActivity?.('save: apply browser mirror');
+          try { window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); }
+          finally { window.GameplayHitchRecorder?.endActivity?.(mirrorToken); } // Refresh only the canonical browser cache after the durable disk commit.
         }
       } catch (mirrorError) {
         _lastBrowserMirrorWarning = `Primary folder saved; browser cache could not be updated: ${String(mirrorError?.message || mirrorError)}`;
@@ -1284,8 +1297,9 @@
     _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
     _sliceDeadline = _sliceStartedAt + 2000;
+    window.GameplayHitchRecorder?.noteActivity?.('save: folder sync start');
     try { return await _syncNowImpl(options); }
-    finally { _sliceYielding = false; _sliceController = null; }
+    finally { _sliceYielding = false; _sliceController = null; window.GameplayHitchRecorder?.noteActivity?.('save: folder sync finish'); }
   }
 
   async function syncSnapshot(snapshot, options = {}) {
