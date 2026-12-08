@@ -40,6 +40,10 @@
       label: '🚶 NPC & Creature AI',
       hint: 'Freezes villager schedules/pathing and all wildlife/bandit AI, spawning, and corpse cleanup.',
     },
+    renderOnlyOffscreenActors: {
+      label: 'Off-camera actors: simulation only (skip renders & combat particles)',
+      hint: 'Beyond the shared radius AND outside the camera, hide ordinary hostile/villager visual roots from all world passes and suppress supported cosmetic combat emitters. AI, movement, resources and attacks keep ticking. Leave the Freeze switches off for a pure rendering comparison.',
+    },
     freezeOffscreenCombat: {
       label: 'Freeze active off-camera hostile combat beyond radius',
       hint: 'Skips hostile actor ticks only while an existing combat target, attack, or combat state is present. Independent projectiles and other owners still run.',
@@ -142,6 +146,8 @@
   const visibilityStats = {
     hostileBatches: 0, hostileSkipped: 0, lastHostileSkipped: 0,
     npcBatches: 0, npcSkipped: 0, lastNpcSkipped: 0, offAreaNpcSkipped: 0,
+    visualFrames: 0, visualActorsHidden: 0, lastVisualActorsHidden: 0,
+    visualRootsHidden: 0, visualVfxSkips: 0,
   };
 
   const visibilityMath = {}; // Reused diagnostic-only math; each actor batch runs synchronously.
@@ -165,12 +171,13 @@
 
   // A batch owns one current camera frustum. Unknown bounds fail open; the
   // distance-only switch intentionally ignores camera/bounds entirely.
-  function beginVisibilityExperiment(kind, camera, player, area, tile, surfaceAt) {
+  function beginVisibilityExperiment(kind, camera, player, area, tile, surfaceAt, visualOnly = false) {
     const hostile = kind === 'hostile';
-    const distanceOnly = hostile && flags.freezeDistantHostiles;
-    const combatOnly = hostile && flags.freezeOffscreenCombat && !flags.freezeOffscreenHostiles && !distanceOnly;
-    const screen = hostile ? flags.freezeOffscreenHostiles || flags.freezeOffscreenCombat : flags.freezeOffscreenNpcs;
-    const offArea = !hostile && flags.freezeOffAreaNpcs;
+    const distanceOnly = !visualOnly && hostile && flags.freezeDistantHostiles;
+    const combatOnly = !visualOnly && hostile && flags.freezeOffscreenCombat && !flags.freezeOffscreenHostiles && !distanceOnly;
+    const screen = visualOnly ? flags.renderOnlyOffscreenActors
+      : hostile ? flags.freezeOffscreenHostiles || flags.freezeOffscreenCombat : flags.freezeOffscreenNpcs;
+    const offArea = !visualOnly && !hostile && flags.freezeOffAreaNpcs;
     if (!distanceOnly && !screen && !offArea) return null;
     // Do not freeze authoritative actors for a guest or when dev mode is off.
     if (!devModeEnabled() || window.ActorRegistry?.playerCount?.() !== 1
@@ -182,15 +189,17 @@
     let frustum = null, sphere = null;
     if (screen && !distanceOnly && camera?.projectionMatrix && camera?.matrixWorldInverse && window.THREE) {
       try {
-        const math = getVisibilityMath(kind, camera);
+        const math = getVisibilityMath(visualOnly ? 'visual-' + kind : kind, camera);
         frustum = math.frustum; sphere = math.sphere;
       } catch (_) { frustum = null; }
     }
     const batchKey = hostile ? 'hostileBatches' : 'npcBatches';
     const totalKey = hostile ? 'hostileSkipped' : 'npcSkipped';
     const lastKey = hostile ? 'lastHostileSkipped' : 'lastNpcSkipped';
-    visibilityStats[batchKey]++;
-    visibilityStats[lastKey] = 0;
+    if (!visualOnly) {
+      visibilityStats[batchKey]++;
+      visibilityStats[lastKey] = 0;
+    }
 
     function outside(x, y, z, bound) {
       if (!frustum || !sphere || !Number.isFinite(x) || !Number.isFinite(y)
@@ -204,6 +213,7 @@
       return Number.isFinite(dx) && Number.isFinite(dz) && dx*dx+dz*dz > radiusSq;
     }
     function skipped(otherArea = false) {
+      if (visualOnly) return true; // Render counters count actual hidden roots, not predicate calls.
       visibilityStats[totalKey]++;
       visibilityStats[lastKey]++;
       if (otherArea) visibilityStats.offAreaNpcSkipped++;
@@ -244,11 +254,76 @@
     };
   }
 
+  // The simulation-phase view is refreshed once per game frame, and again
+  // just before rendering after camera motion. Never use visibility as a gameplay gate.
+  let visualHostileGate = null, visualNpcGate = null; // Shared by cosmetic emitters and the world render scope.
+  function prepareVisualExperiment(camera, player, area, tile, surfaceAt, protectedView = false) {
+    visualHostileGate = visualNpcGate = null;
+    if (!flags.renderOnlyOffscreenActors || protectedView) return;
+    visualHostileGate = beginVisibilityExperiment('hostile', camera, player, area, tile, surfaceAt, true);
+    visualNpcGate = beginVisibilityExperiment('npc', camera, player, area, tile, surfaceAt, true);
+  }
+
+  function isUnobservedVisualActor(actor, kind = 'hostile') {
+    if (!flags.renderOnlyOffscreenActors) return false;
+    return !!(kind === 'npc' ? visualNpcGate?.(actor) : visualHostileGate?.(actor));
+  }
+  function skipUnobservedVfx(actor) {
+    if (!isUnobservedVisualActor(actor)) return false;
+    visibilityStats.visualVfxSkips++;
+    return true;
+  }
+
+  // Only scene-owned visual nodes are touched. Scope restoration precedes
+  // gameplay, including failure paths; physical transforms stay authoritative.
+  function suspendVisualExperiment(scene, hostiles, walkers, corpses = null) {
+    if (!flags.renderOnlyOffscreenActors || (!visualHostileGate && !visualNpcGate) || !scene) return null;
+    const changed = []; // Exact set of roots whose visibility this scope owns.
+    function hide(root) {
+      if (!root || root.parent !== scene || root.visible !== true) return false;
+      changed.push(root);
+      root.visible = false;
+      return true;
+    }
+    function restore() {
+      for (let i = changed.length - 1; i >= 0; i--) changed[i].visible = true;
+      changed.length = 0;
+    }
+    let actorsHidden = 0; // Counts actors with at least one suppressed visual node.
+    function hideCreature(c) {
+      if (!visualHostileGate?.(c)) return;
+      const body = hide(c.avatarRef?.group);
+      const shadow = hide(c.groundShadow);
+      const rings = hide(c._ringHud);
+      if (body || shadow || rings) actorsHidden++;
+    }
+    try {
+      for (const c of hostiles || []) hideCreature(c);
+      for (const c of corpses || []) hideCreature(c);
+      for (const w of walkers || []) {
+        if (!visualNpcGate?.(w)) continue;
+        if (hide(w.root)) actorsHidden++;
+      }
+      visibilityStats.visualFrames++;
+      visibilityStats.lastVisualActorsHidden = actorsHidden;
+      visibilityStats.visualActorsHidden += actorsHidden;
+      visibilityStats.visualRootsHidden += changed.length;
+      return changed.length ? restore : null;
+    } catch (error) {
+      restore();
+      throw error;
+    }
+  }
+
   window.DevTestingSwitchbox = Object.freeze({
     flags, // Read directly (e.g. window.DevTestingSwitchbox.flags.noNpcBehavior) by the couple of per-frame checks in game.js that can't be patched from outside.
     SWITCHES,
     applyFlags,
     beginVisibilityExperiment,
+    prepareVisualExperiment,
+    isUnobservedVisualActor,
+    skipUnobservedVfx,
+    suspendVisualExperiment,
     visibilitySnapshot: () => ({ ...visibilityStats, radiusTiles: flags.freezeRadiusTiles,
       coopBlocked: (window.ActorRegistry?.playerCount?.() || 0) > 1 }),
   });
@@ -475,7 +550,7 @@
     const pending = { ...flags };
     const radiusRow = document.createElement('label');
     radiusRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;flex-wrap:wrap;';
-    radiusRow.textContent = 'Freeze radius (tiles from player)';
+    radiusRow.textContent = 'Visibility experiment radius (tiles from player)';
     const radiusInput = document.createElement('input');
     radiusInput.type = 'number';
     radiusInput.min = '0'; radiusInput.max = '256'; radiusInput.step = '1';
@@ -496,6 +571,7 @@
     report.addEventListener('click', () => {
       const d = window.DevTestingSwitchbox.visibilitySnapshot();
       reportText.textContent = 'Radius: ' + d.radiusTiles + ' tiles | Hostiles skipped: ' + d.lastHostileSkipped + ' last batch / ' + d.hostileSkipped + ' total | Villagers: ' + d.lastNpcSkipped + ' last batch / ' + d.npcSkipped + ' total (other area: ' + d.offAreaNpcSkipped + ')'
+        + ' | Render-only actors hidden: ' + d.lastVisualActorsHidden + ' last frame / ' + d.visualActorsHidden + ' total (' + d.visualRootsHidden + ' roots) | Cosmetic VFX skips: ' + d.visualVfxSkips
         + (d.coopBlocked ? ' | Disabled in co-op' : '');
     });
     list.appendChild(report); list.appendChild(reportText);

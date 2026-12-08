@@ -162,6 +162,7 @@
   }
 
   function spawnDirt(creature, state, deps, xPx, yPx, options = {}) {
+    if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(creature)) return; // Dirt is cosmetic; burrow timing and hit resolution stay native.
     const THREE = ensureDirtAssets(); // Used to create this low-poly clod only when Three.js exists.
     const parent = particleParent(creature); // Used to attach dirt to the creature's active world scene.
     if (!THREE || !parent || !deps.TILE) return;
@@ -491,7 +492,9 @@
   function update(creature, state, dt, deps) {
     state.t += dt;
     if (state.stage === 'telegraph') updateTelegraphVisualRadius(state);
-    updateDirt(state, dt);
+    if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(creature)) {
+      if (state.dirtParticles.length) clearDirt(state);
+    } else updateDirt(state, dt);
 
     if (state.stage === 'dive') {
       const progress = Math.min(1, state.t / tuning.DIVE_S); // Used to synchronize sinking, tilt, travel, and the entry dirt spray.

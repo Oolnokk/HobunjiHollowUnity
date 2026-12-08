@@ -7198,7 +7198,7 @@
         // its squash/height) so the shadow doesn't lead a fast-moving
         // creature or float with it during a pounce crouch.
         if (c.groundShadow) c.groundShadow.position.set(grp.position.x, ordinarySurfY + characterGroundShadowSurfaceOffset(), grp.position.z);
-        if (!isPerched && c !== player && window.ResourceRings) {
+        if (!isPerched && c !== player && window.ResourceRings && !window.DevTestingSwitchbox?.isUnobservedVisualActor?.(c)) {
           const ringRadius = window.FormatUtils.clamp((c.visualModelWidth || c.def.modelWidth || 2) * .34, .2, 2.6);
           const ringScene = c.scene || scene;
           // Only hostiles are ever a weapon auto-target (see findAutoTarget) —
@@ -21335,6 +21335,7 @@
       // creature's own red hitFlashT tint and the shield's blue block burst.
       const CREATURE_HIT_SPARK_COLOR = '#fff35c';
       function spawnCreatureHitSpark(c) {
+        if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(c)) return; // Cosmetic overlay only; damage and death have already resolved.
         const fx = {
           isCone: true,
           x: c.x / TILE,
@@ -27739,6 +27740,8 @@
 
         updateSceneTransition(elapsedFrameDt); // A screen fade must settle even during slow renders or hit-stop.
         window.CinematicCameraRuntime?.update?.(dt); // Authored dialogue shots fade/restore pets without a second RAF loop.
+        window.DevTestingSwitchbox?.prepareVisualExperiment?.(camera, player, currentArea, TILE, devCreatureSurfaceForVisibility,
+          cutscenePreviewActive || dialogueOpen); // Simulation uses the last presented view; the render scope refreshes after camera movement.
 
         if (window.Fishing?.state?.active) window.Fishing.update(dt);
         window.MusicMinigame?.tick(dt);
@@ -28165,6 +28168,16 @@
       // presentation bracket, the main/outline/mist/seam passes and the
       // composite — now lives in js/world-render-pipeline.js (renderFrame).
       function renderWorldPasses(now) { window.WorldRenderPipeline.renderFrame(now); }
+      window.WorldRenderPipeline.registerRenderScope({
+        id: 'dev-unobserved-visuals', owner: 'dev-testing-switchbox.js', order: 4400,
+        suspend: ctx => {
+          const experiment = window.DevTestingSwitchbox; // Use the existing scope/finally owner for all world passes.
+          if (!experiment?.flags?.renderOnlyOffscreenActors) return null;
+          experiment.prepareVisualExperiment(ctx.camera, player, currentArea, TILE, devCreatureSurfaceForVisibility,
+            cutscenePreviewActive || dialogueOpen);
+          return experiment.suspendVisualExperiment(ctx.scene, hostileObjects, npcWalkers, window.CreatureDeath?.getCorpseObjects?.());
+        },
+      });
       window.WorldRenderPipeline.registerRenderScope({
         id: 'bandage-held-props', owner: 'bandage-system.js', order: 4500,
         suspend: () => window.BandageSystem?.suspendHeldVisuals?.(toolHolder, heldItemHolder),

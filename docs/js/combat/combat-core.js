@@ -704,6 +704,7 @@
   function shouldPresentCombatVfx(actor, scene = null) {
     const player = deps?.player;
     if (!actor || !player || actor === player) return true;
+    if (typeof window !== 'undefined' && window.DevTestingSwitchbox?.skipUnobservedVfx?.(actor)) return false;
     const area = deps.getCurrentArea?.();
     if (area && actor.areaId && actor.areaId !== area) return false;
     const activeScene = deps.getActiveScene?.();
@@ -749,6 +750,7 @@
       holdS: Math.max(0, Number(opts.holdS) || 0.16),
       fadeS: Math.max(0.05, Number(opts.fadeS) || 0.18),
       actor: actor?.id || actor?.name || (actor === deps?.player ? 'player' : 'enemy'),
+      visualOwner: actor, // Retire an existing cosmetic ribbon when its owner leaves the experimental view.
       pitchDeg: THREE.MathUtils.radToDeg(solution.pitch),
     };
     activeMeleeTrails.push(trail);
@@ -758,6 +760,11 @@
   function updateMeleeTrails(dt) {
     for (let i = activeMeleeTrails.length - 1; i >= 0; i--) {
       const trail = activeMeleeTrails[i];
+      if (typeof window !== 'undefined' && window.DevTestingSwitchbox?.skipUnobservedVfx?.(trail.visualOwner)) {
+        releaseMeleeTrailMesh(trail.mesh);
+        activeMeleeTrails.splice(i, 1);
+        continue;
+      }
       trail.age += dt;
       if (trail.age <= trail.holdS) continue;
       const fade = 1 - (trail.age - trail.holdS) / trail.fadeS;

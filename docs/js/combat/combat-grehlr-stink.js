@@ -315,7 +315,12 @@
 
   function stinkUpdate(creature, state, dt, deps) {
     state.t += dt;
-    updateParticles(state, dt);
+    const suppressVfx = window.DevTestingSwitchbox?.skipUnobservedVfx?.(creature); // Cosmetic droplets, not the spray's status-hit cone.
+    if (suppressVfx) {
+      if (state.particles.length || state.particleBatch) clearParticles(state);
+      state.particleBatchAttempted = false;
+      state.particleCarry = 0;
+    } else updateParticles(state, dt);
 
     if (state.stage === 'lunge') {
       const stopReason = window.Combat.animalAttacks.advanceConeLunge(creature, state, dt, deps); // Always proceeds to flip/spray, even after a miss or obstruction.
@@ -348,10 +353,12 @@
         resolveSpray(creature, state, deps);
         attacks.finishAnimalStrike?.(creature); // Open the opportunity when the spray resolves, not when the last particle fades.
       }
-      state.particleCarry += tuning.PARTICLES_PER_S * dt;
-      while (state.particleCarry >= 1) {
-        state.particleCarry -= 1;
-        spawnParticle(creature, state, deps);
+      if (!suppressVfx) {
+        state.particleCarry += tuning.PARTICLES_PER_S * dt;
+        while (state.particleCarry >= 1) {
+          state.particleCarry -= 1;
+          spawnParticle(creature, state, deps);
+        }
       }
       syncSprayParticles(state); // First-frame emission must appear immediately, not after the next update.
       if (state.t >= tuning.SPRAY_S) {

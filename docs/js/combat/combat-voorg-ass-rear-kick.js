@@ -195,6 +195,7 @@
   }
 
   function emitKickParticles(creature, state, deps) {
+    if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(creature)) return; // Hoof hit and attack phase are independent of the dust burst.
     const THREE = window.THREE; // No WebGL needed in the attack logic or isolated headless fixtures.
     const parent = creature.avatarRef?.group?.parent;
     if (!parent || !THREE?.Mesh || !THREE?.TetrahedronGeometry || !THREE?.MeshBasicMaterial) return;
@@ -303,7 +304,9 @@
 
   function update(creature, state, dt, deps) {
     state.t += Math.max(0, dt);
-    tickKickParticles(state, Math.max(0, Number(dt) || 0)); // Cosmetic effects expire even during the locked one-second kick pose.
+    if (window.DevTestingSwitchbox?.skipUnobservedVfx?.(creature)) {
+      if (state.kickParticles?.length || state.kickParticleBatch) clearKickParticles(state);
+    } else tickKickParticles(state, Math.max(0, Number(dt) || 0)); // Cosmetic effects expire even during the locked one-second kick pose.
     if (state.stage === 'lunge') {
       state.lungeElapsedS += Math.max(0, Number(dt) || 0); // Single scalar keeps mobile diagnostics cheap without per-frame DOM/log updates.
       const stopReason = window.Combat.animalAttacks.advanceConeLunge(creature, state, dt, deps); // Contact, maximum travel, or terrain all commit to the kick.
