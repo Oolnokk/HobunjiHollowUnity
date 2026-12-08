@@ -8285,6 +8285,7 @@
                 if (startedModular) aimAngle = c.facing;
                 if (!startedModular) {
                   if (hadNamedAttack) window.__farmLog?.(`[wildlife] ${c.creatureKey} (${c.id}): named attack failed to start against opponent (fallback: plain bite telegraph).`, 'wildlife');
+                  const committedBiteDirection = window.Combat?.meleeAimSolution?.(c, targetPlayer, c.facing || 0, 0)?.direction; // Freeze the 3D bite bearing at windup.
                   window.Combat.telegraph.start(c, {
                     windupS: BITE_TELEGRAPH_WINDUP_S,
                     strikeS: BITE_TELEGRAPH_STRIKE_S,
@@ -8293,7 +8294,6 @@
                       // player through damagePlayer or a ground companion through
                       // damageCreature, preserving both actors' usual hit reactions.
                       const attackTag = def.attackTag || 'sharp'; // Used to tint the hostile's new 3D swipe and preserve its existing affliction type.
-                      const enemyAim = window.Combat?.meleeAimSolution?.(c, targetPlayer, c.facing || 0, 0);
                       const attackHalfConeRad = def.attackHalfConeRad || THREE.MathUtils.degToRad(38); // Shared by this hostile's trail and exact 3D hit test.
                       const trailColor = attackTag === 'blunt' ? 0xffaa55 : attackTag === 'toxin' || attackTag === 'poison' ? 0x78ff62 : 0xff6a6a;
                       window.Combat?.spawnMeleeTrail?.({
@@ -8307,7 +8307,7 @@
                           window.Combat?.meleeHit?.(c, targetPlayer, {
                         rangePx: def.attackRangePx,
                         halfConeRad: attackHalfConeRad,
-                        direction: enemyAim?.direction,
+                        direction: committedBiteDirection,
                       })) {
                         const biteDamageOptions = { tag: attackTag, afflictionBonuses: window.ResourceSystem?.afflictionBonusesForTag(attackTag), attacker: c, animalAttackId: 'basic' }; // Routes creature targets through their normal resilience/downed pipeline.
                         window.DamageAuthority.hit(targetPlayer, def.attackDamage, c.x, c.y, HOSTILE_BITE_KNOCKBACK_PX_S, biteDamageOptions); // Routes by who was actually bitten (local player, another player, or a companion).

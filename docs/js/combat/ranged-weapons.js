@@ -2315,8 +2315,19 @@
     const action = c._rangedAction;
     if (action) {
       action.t += dt;
-      c._rangedAimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-      c._rangedAimPitch = staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer);
+      if (action.kind !== 'fire' || ((c.rosterRecord?.mountSpecies || c.avatarRef?.riderMount) && !action.fired)) {
+        const yaw = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x); // Mounted shooters track until release; unmounted fire owns its initial aim.
+        const pitch = staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer); // Desired vertical aim.
+        const combat = window.Combat; // Shared tracking and recovery owner.
+        const distanceTiles = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / deps.TILE; // Tracking distance.
+        const recovery = combat?.postAttackTurnMultiplier?.(c) ?? 1; // Recovery speed.
+        const currentYaw = c._rangedAimAngle ?? c.facing ?? 0; // Previous aim.
+        const yawDelta = Math.atan2(Math.sin(yaw - currentYaw), Math.cos(yaw - currentYaw)); // Shortest yaw error.
+        const pitchDelta = pitch - (c._rangedAimPitch || 0); // Pitch error.
+        c._rangedAimAngle = currentYaw + (combat?.alignmentTurnStep?.(yawDelta, dt, distanceTiles, recovery) ?? yawDelta);
+        c._rangedAimPitch = (c._rangedAimPitch || 0) + (combat?.alignmentTurnStep?.(pitchDelta, dt, distanceTiles, recovery) ?? pitchDelta);
+      }
+      c.facing = c._rangedAimAngle ?? c.facing ?? 0; // Rendered aim and projectile yaw share one owner.
       if (action.kind === 'fire' && action.chargeDurationS > 0) {
         const chargePose = Math.max(0, Math.min(1, action.t / action.chargeDurationS)); // NPC thrown holds spend against the same pose-based cost curve as player Charged Breaker.
         const targetPaid = chargeStaminaCostForPose(chargePose);
@@ -2391,7 +2402,16 @@
       return { aimAngle: c._rangedAimAngle, moving, handled: true, seekingLos: true };
     }
     if (!staged) c._rangedLosDebug = { ...los, repositioning: false, at: performance.now() };
-    if (c._rangedCooldownT <= 0) beginBanditAction(c, 'fire', targetPlayer, staged);
+    if (c._rangedCooldownT <= 0) {
+      const delta = Math.atan2(Math.sin(aimAngle - (c.facing || 0)), Math.cos(aimAngle - (c.facing || 0))); // Align before starting a shot.
+      const step = window.Combat?.alignmentTurnStep?.(delta, dt, distToPlayer / deps.TILE, window.Combat?.postAttackTurnMultiplier?.(c) ?? 1) ?? delta; // Rate-limited yaw.
+      c.facing = (c.facing || 0) + step;
+      if (Math.abs(delta - step) <= Math.PI / 90) {
+        c.facing = aimAngle;
+        beginBanditAction(c, 'fire', targetPlayer, staged);
+      }
+      return { aimAngle: c.facing, moving: false, handled: true };
+    }
     return { aimAngle, moving: false, handled: true };
   }
 
