@@ -216,7 +216,7 @@
     const portraitRelative = back.coordinateSpace === 'portrait-relative'; // Opt-in; older authored luggage keeps its posterior mount.
     const portrait = walker.avatarGroup;
     const parent = portraitRelative ? portrait : body;
-    if (!parent?.add || (portraitRelative && !portrait.parent)) {
+    if (!parent?.add || (portraitRelative && (!portrait.parent || portrait.userData?.portraitDisposed))) {
       entry.bag.parent?.remove(entry.bag);
       entry.mount = null;
       return;
