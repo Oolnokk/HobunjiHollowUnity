@@ -135,6 +135,8 @@
   function runPhase(hook, phase, fn, ctx, state) {
     const probe = window.ProbePerformanceCapture; // Opt-in session, independent of the live RenderHooks timing toggle.
     const probeFrame = probe?.active ? probe.beginTiming('render hook') : null;
+    const hitchTimed=!!ctx.frame?.nativeDiagnostics; // Reuse the opt-in hitch frame, not a second profiling subscription.
+    const hitchToken=hitchTimed&&!probeFrame?window.PerfProfiler?.begin('render hook: '+hook.id+'/'+phase):null;
     const timed = timing || !!probeFrame;
     const start = timed ? performance.now() : 0;
     try {
@@ -148,6 +150,7 @@
         if (timing) hook.ms += elapsed;
         if (probeFrame) probe.recordTiming(probeFrame,'render hook: '+hook.id+'/'+phase,elapsed);
       }
+      if(hitchToken)window.PerfProfiler?.end(hitchToken);
     }
   }
 
