@@ -676,8 +676,9 @@
 
   function composePriority(options) {
     const value = typeof options === 'string' ? options : options?.priority; // Role passed by farm/game/shoulder render callers.
-    return value === 'pet-initial' ? 3 : value === 'pet' ? 2 : value === 'farm' ? 1 : 0;
+    return value === 'shoulder-initial' ? 4 : value === 'pet-initial' ? 3 : value === 'near-initial' ? 2.5 : value === 'pet' ? 2 : value === 'farm' ? 1 : 0;
   }
+  function rasterPriority(rank) { return rank >= 2.5 ? 3 : rank >= 2 ? 2 : 0; } // First nearby/owned appearance uses bounded user-visible slices.
   function composeDistance(options) {
     const d = options?.distanceSquared; // Enqueue-time world-pixel distance, no scene lookup during the drain.
     return Number.isFinite(d) && d >= 0 ? d : Infinity;
@@ -705,6 +706,7 @@
       job.priority = Math.max(job.priority, priority);
       job.distanceSquared = Math.min(job.distanceSquared, distanceSquared); // Shared texture serves its nearest known consumer.
       if (!wasPet && job.priority >= 2) safePrefetchPlayerPetFrameAssets(job.kind, job.frame, job.genotype, job.blinkShut);
+      if(job.priority>=2.5 && composeActive)activeComposePriority=3; // The running serial dependency must finish before this urgent job can start.
       composePromotions++;
       promoted = true;
     }
@@ -724,7 +726,7 @@
       for (let i = 1; i < composeQueue.length; i++) {
         if (precedesCompose(composeQueue[i], composeQueue[pick])) pick = i;
       }
-      if (composeQueue[pick].priority >= 2 && composePetStreak >= COMPOSE_PET_BURST) {
+      if (composeQueue[pick].priority < 3 && composeQueue[pick].priority >= 2 && composePetStreak >= COMPOSE_PET_BURST) {
         let lower = -1; // Preserve the existing bounded fairness turn.
         for (let i = 0; i < composeQueue.length; i++) {
           if (composeQueue[i].priority < 2 && (lower < 0 || precedesCompose(composeQueue[i], composeQueue[lower]))) lower = i;
@@ -733,7 +735,7 @@
       }
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
-      activeComposePriority = job.priority;
+      activeComposePriority = rasterPriority(job.priority);
       const startedAt = Date.now();
       activeComposeJob = {kind:job.kind,frame:job.frame,priority:job.priority,queuedMs:Math.max(0,startedAt-job.queuedAt),startedAt};
       let succeeded=false;
@@ -765,6 +767,7 @@
   function composeFrame(kind, frame, genotype, blinkShut = false, options = null) {
     const priority = composePriority(options); // Default preserves historical FIFO for preview and wildlife callers.
     const key = composeRequestKey(kind, frame, genotypeSignature(kind, genotype), blinkShut);
+    if (priority >= 2.5 && composeActive)activeComposePriority=3; // Avoid priority inversion behind a background-scheduled active animal.
     if (priority >= 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
     return new Promise((resolve, reject) => {
       composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), queuedAt: Date.now(), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
