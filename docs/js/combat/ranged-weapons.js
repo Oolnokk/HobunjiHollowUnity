@@ -25,6 +25,7 @@
       let stopped=false; // Independent idempotent leases for A/B and Pixel Probe.
       return () => { if (!stopped) { stopped=true; projectileMeasurementDepth--; } };
     },
+    get measuring() { return projectileMeasurementDepth > 0; }, // Avoid no-op counter calls in unarmed hot paths.
     counters: () => ({ ...projectilePerfCounts }),
   };
   const playerLoaded = new Map();
@@ -1018,7 +1019,9 @@
     while (p.trailPoints.length > PROJECTILE_TRAIL_MAX_POINTS) p.trailPoints.shift();
     const count = p.trailPoints.length;
     if (count < 2) return;
-    p._trailWrittenCount = count; // Only skip uploads after this exact history was presented.
+    // The color ramp and draw range depend on the immutable lane color and point count, not on positions.
+    const refreshColors = !optimized || p._trailWrittenCount !== count;
+    p._trailWrittenCount = count; // A new projectile always initializes its recycled buffers.
     window.ProjectilePerformance?.count('trailRewrites', p.trailMeshes.length);
     // All colored lanes use the same path tangent. Reuse exact double values
     // instead of normalizing the same neighboring samples for each lane.
@@ -1054,13 +1057,17 @@
         const vertex = i * 2;
         positionAttr.setXYZ(vertex, centerX - px * halfWidth, sample.y, centerZ - pz * halfWidth);
         positionAttr.setXYZ(vertex + 1, centerX + px * halfWidth, sample.y, centerZ + pz * halfWidth);
-        const intensity = 0.05 + 0.95 * u * u;
-        colorAttr.setXYZ(vertex, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
-        colorAttr.setXYZ(vertex + 1, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+        if (refreshColors) {
+          const intensity = 0.05 + 0.95 * u * u;
+          colorAttr.setXYZ(vertex, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+          colorAttr.setXYZ(vertex + 1, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+        }
       }
       positionAttr.needsUpdate = true;
-      colorAttr.needsUpdate = true;
-      lane.mesh.geometry.setDrawRange(0, (count - 1) * 6);
+      if (refreshColors) {
+        colorAttr.needsUpdate = true;
+        lane.mesh.geometry.setDrawRange(0, (count - 1) * 6);
+      }
       lane.mesh.visible = true;
     }
   }
@@ -1179,6 +1186,7 @@
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
     const perf = window.ProjectilePerformance; // Read once per sweep, not per occupancy sample.
+    const measure = perf?.measuring !== false && typeof perf?.count === 'function'; // Runtime false when no capture; isolated test owners may omit the getter.
     const bound = knownLimit < 1 && Number.isFinite(knownLimit) && perf?.enabled('terrainBound');
     const lastSample = bound ? Math.min(samples, Math.max(1, Math.floor(knownLimit * samples) + 2)) : samples; // One conservative extra sample covers rounding at a lattice boundary.
     const contact = t => {
@@ -1194,7 +1202,7 @@
       // Known ground contact bounds the remaining native cover search.
       const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
       if (!contact(limit)) {
-        if(groundT != null && groundT<=t) { perf?.count('terrainSamples', i); return {kind:'ground',t:groundT}; }
+        if(groundT != null && groundT<=t) { if (measure) perf.count('terrainSamples', i); return {kind:'ground',t:groundT}; }
         continue;
       }
       let lo = (i - 1) / samples, hi = limit;
@@ -1202,11 +1210,11 @@
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
-      if(groundT != null && groundT<=hi) { perf?.count('terrainSamples', i+8); return {kind:'ground',t:groundT}; }
-      perf?.count('terrainSamples', i+9); // i coarse contacts, eight refinements and final classification.
+      if(groundT != null && groundT<=hi) { if (measure) perf.count('terrainSamples', i+8); return {kind:'ground',t:groundT}; }
+      if (measure) perf.count('terrainSamples', i+9); // i coarse contacts, eight refinements and final classification.
       return { kind: contact(hi) || 'solid-tile', t: hi };
     }
-    perf?.count('terrainSamples', lastSample);
+    if (measure) perf.count('terrainSamples', lastSample);
     return null;
   }
 

@@ -60,10 +60,32 @@ for(let i=0;i<60;i++){
     visible:mesh.visible, range:mesh.geometry.range,
     position:mesh.geometry.attributes.position.data,
     color:mesh.geometry.attributes.color.data,
-    positionDirty:mesh.geometry.attributes.position.needsUpdate,
-    colorDirty:mesh.geometry.attributes.color.needsUpdate,
   }));
   assert.deepEqual(snapshot(fresh.trailMeshes),snapshot(old.trailMeshes));
+}
+// Verify real upload decisions after each simulated renderer submission.
+for(const lanes of [1,2,4]){
+  const p=fixture(lanes);opts.trails=true;
+  for(let i=1;i<=25;i++){
+    p.x=i*4;
+    for(const lane of p.trailMeshes){lane.mesh.geometry.attributes.color.needsUpdate=false;lane.mesh.geometry.attributes.position.needsUpdate=false;}
+    trails(p);
+    for(const lane of p.trailMeshes){
+      assert.equal(lane.mesh.geometry.attributes.position.needsUpdate,true);
+      assert.equal(lane.mesh.geometry.attributes.color.needsUpdate,i<=13);
+    }
+  }
+  const previous=p.trailMeshes.map(l=>l.mesh.geometry.attributes.color.data.slice());
+  p.x+=4;opts.trails=false;trails(p);opts.trails=true;
+  assert.deepEqual(p.trailMeshes.map(l=>l.mesh.geometry.attributes.color.data),previous);
+  // Recycled geometry contains arbitrary prior colors; a new projectile must rewrite them.
+  const recycled=fixture(lanes);
+  for(let i=0;i<lanes;i++){
+    recycled.trailMeshes[i].mesh.geometry=p.trailMeshes[i].mesh.geometry;
+    recycled.trailMeshes[i].color={r:.9,g:.1,b:.2};
+  }
+  recycled.x=4;trails(recycled);
+  for(const lane of recycled.trailMeshes)assert.deepEqual(lane.mesh.geometry.attributes.color.data[0],[.9*.05,.1*.05,.2*.05]);
 }
 const empty=fixture(0);counts.trailSkips=0;opts.trails=true;trails(empty);assert.equal(counts.trailSkips,1);
 const holder=new Function('defFor',extract('banditHeldVisible')+';return banditHeldVisible;')(key=>({rangedType:key==='spear'?'thrown':'crossbow'}));
