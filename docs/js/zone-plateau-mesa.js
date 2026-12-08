@@ -443,7 +443,7 @@
     // overlapping footprint tiles never overwrite the ground beneath them.
     const network = window.CliffRouteNetwork?.forGrid?.(zGrid, {
       area: mapId, rebuild: true, // Recompute after dug/changed tiles, not from a stale cached cliff graph.
-      blocked: t => !t || t.incline || deps.isSolid(t.type) || [deps.TileType.RIVER, deps.TileType.STREAM, deps.TileType.TRENCH].includes(t.type),
+      blocked: t => !t || t.incline || deps.isSolid(t.type) || t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM || t.type === deps.TileType.TRENCH,
       isBoundary: t => window.MapBoundaryGuard?.isBoundaryTile?.(t) || false,
       sampleFace: makeCliffFaceSampler(meshes), // Use the same final vertices as the visible cliff.
       obstacles: cliffObstacles(mapId),
@@ -896,6 +896,22 @@
     return true;
   }
 
+  function tryIsolatedGroundDig(mapId, col, row, previousType) {
+    if (previousType !== deps.TileType.GRASS || !Number.isInteger(col) || !Number.isInteger(row)) return false;
+    const zi = deps._zoneScenes.get(mapId), layout = deps._zoneLayouts.get(mapId);
+    if (!zi || !layout || !terrainSamplers.has(mapId) || zi.grid?.[row]?.[col]?.type !== deps.TileType.TRENCH) return false;
+    // Mesa geometry depends on its bounding-box seam and ramp neighbors, not only its painted mask.
+    if ((layout.mesas || []).some(m => col >= m.minC-16 && col <= m.maxC+16 && row >= m.minR-16 && row <= m.maxR+16)) return false;
+    const api = window.CliffRouteNetwork, network = api?.forArea?.(mapId);
+    if (!network || (network.balconies || []).some(s => Math.abs(s.x-col) <= 16 && Math.abs(s.z-row) <= 16)) return false;
+    return api.tryIsolatedDig?.(network, zi.grid, col, row, {
+      blocked: t => !t || t.incline || deps.isSolid(t.type) || t.type === deps.TileType.RIVER || t.type === deps.TileType.STREAM || t.type === deps.TileType.TRENCH,
+      isBoundary: t => window.MapBoundaryGuard?.isBoundaryTile?.(t) || false,
+      obstacles: cliffObstacles(mapId),
+      tileY: t => deps.tileSurfaceYInArea(t, mapId),
+    }) === true;
+  }
+
   function rebuildZoneMesaMeshes(mapId) {
     const zi = deps._zoneScenes.get(mapId);
     const zoneData = deps._zoneLayouts.get(mapId);
@@ -999,6 +1015,7 @@
     buildPlateauMesa,
     buildZoneMesaMeshes,
     rebuildZoneMesaMeshes,
+    tryIsolatedGroundDig,
     refreshCliffPuzzleRewards,
     mesaBatchSnapshot,
     setLargeMesaSplitEnabled: value => { largeMesaSplitEnabled = value !== false; return largeMesaSplitEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.

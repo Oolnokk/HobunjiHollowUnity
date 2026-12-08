@@ -22533,6 +22533,7 @@
         }
         const tile = window.GridTileAccessors.getActiveGrid()[row]?.[col];
         if (!tile) return; // The reticle can point at an unexcavated cliff.
+        const previousTileType = tile.type; // Single-tile dig provenance for terrain invalidation.
         let result;
         // place_campfire_kit is NOT handled here — it fires immediately from
         // useActiveAction() instead (see its own comment there): this
@@ -22578,7 +22579,7 @@
           // (not just this one tile) for the change to actually show up. See
           // refreshZoneGroundVisuals.
           recordWildernessChunkTileDelta(currentArea, col, row);
-          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row);
+          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row, { singleGrassDig: tool === 'shovel' && action === 'dig', previousType: previousTileType });
         }
         if (result.ok !== false) saveMemberWorldData();
         refreshActionBar();
@@ -25270,6 +25271,7 @@
           refreshActionBar();
           return;
         }
+        const previousTileType = window.GridTileAccessors.getActiveGrid()?.[row]?.[col]?.type; // Same provenance for charged tool completion.
         const result = applyAction(tool, action, col, row);
         lastActionMessage = result.message;
         showToast(result.message, result.ok !== false);
@@ -25286,7 +25288,7 @@
           // action completion path (a brand-new trench dig or a fill-in is a
           // multi-stage charge, not a single tap), and needs the same fix.
           recordWildernessChunkTileDelta(currentArea, col, row);
-          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row);
+          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row, { singleGrassDig: tool === 'shovel' && action === 'dig', previousType: previousTileType });
         }
         if (result.ok !== false) saveMemberWorldData();
         refreshActionBar();
