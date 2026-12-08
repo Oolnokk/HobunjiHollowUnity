@@ -1247,6 +1247,7 @@
     }
     m._mountHop = null;
     m._banditLungeHopCurrent = 0;
+    ridingDebug.autoRockSurface = false;
     resetMountVaultPose(m); // Interrupted flights cannot leak tilt into dismount, death or another area.
   }
 
