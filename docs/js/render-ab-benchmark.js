@@ -640,6 +640,7 @@
   // Deliberately scoped to one live scene. Both halves use the same scheduler
   // observer and same frame count; do not time one-shot pass dumps in just one half.
   const pilotNotes = {
+    opaqueWaterNoReplays: ['Visual change: opaque water/slush and ordinary-depth actor gear. Swimming height is unchanged by this switch.', () => window.HeldObjectRenderOrder?.performanceCounters?.().opaqueNoReplayFrames],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],
