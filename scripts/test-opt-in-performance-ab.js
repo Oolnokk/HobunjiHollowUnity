@@ -38,7 +38,7 @@ function fixture() {
     },
     ActorRegistry: { playerCount: () => 1, hostileAreaIndex: {
       available: () => true, isEnabled: () => areaIndex,
-      setEnabled(v) { areaIndex = v; changes.push(['areaIndex', v]); }, snapshot: () => ({ initialExcluded: excluded }),
+      setEnabled(v) { areaIndex = v; changes.push(['areaIndex', v]); }, snapshot: () => ({ stableExcluded: excluded }),
     } },
     WildlifeFoodWeb: {
       get ambientHuntGateEnabled() { return huntGate; },
@@ -121,6 +121,7 @@ function fixture() {
     assert.equal(sr.rows.find(x=>x.id===id).activity, 'observed');
     assert.equal(sr.basis.find(([key])=>key===id)[1], false);
   }
+  assert.equal(sr.rows[sr.rows.length-1].id,'activityGatedWildlife','ecology-changing experiment runs after parity-oriented controls');
   sim.assertRestored();
   const cancelledSim = fixture();
   const csr = await cancelledSim.pump(cancelledSim.window.RenderABBenchmark.runOptIns({ ids: ['hostileAreaIndex'], framesPerWindow: 12, warmupFrames: 4 }), () => {

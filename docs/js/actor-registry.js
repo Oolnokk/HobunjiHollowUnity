@@ -295,7 +295,7 @@
     function* iterateArea(getArea, epoch) {
       // A caller may hold a lazy iterable across a toggle before first next().
       // Revert to the authoritative Set rather than accessing cleared maps.
-      if (!enabled || epoch !== modeEpoch) { yield* hostileRoster; return; }
+      if (!enabled || epoch !== modeEpoch || iterators) { yield* hostileRoster; return; } // Nested consumers cannot evict the outer pass's single cached area.
       iterators++;
       try {
         const area = getArea(); // Actual scope at first consumption.

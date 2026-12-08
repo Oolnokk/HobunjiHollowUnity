@@ -657,13 +657,7 @@
       read: () => window.ActorRegistry.hostileAreaIndex.isEnabled(),
       write: on => window.ActorRegistry.hostileAreaIndex.setEnabled(on),
       notes: ['Requires many cached off-area ordinary wildlife; small/local-heavy rosters retain native traversal.',
-        () => window.ActorRegistry?.hostileAreaIndex?.snapshot?.().initialExcluded] },
-    { id: 'activityGatedWildlife', name: 'Activity-gated wildlife hunting',
-      available: () => typeof window.WildlifeFoodWeb?.setAmbientHuntGateEnabled === 'function',
-      read: () => window.WildlifeFoodWeb.ambientHuntGateEnabled,
-      write: on => window.WildlifeFoodWeb.setAmbientHuntGateEnabled(on),
-      notes: ['Changes new unobserved encounters; evolving ecology can diverge, so use paired fixed-world launches for confirmation.',
-        () => { const s = window.WildlifeFoodWeb?.getDebug?.().ambientHuntGate; return s ? s.food + s.grazing + s.veteran : 0; }] },
+        () => window.ActorRegistry?.hostileAreaIndex?.snapshot?.().stableExcluded] },
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
       read: () => window.GeometryAutoLOD.isEnabled(),
@@ -676,6 +670,12 @@
       write: on => window.OffAreaNpcTick.setEnabled(on),
       notes: ['Changes simulation cadence and replaces the normally active logical scheduler for eligible walkers.',
         () => window.OffAreaNpcTick?.getDebug?.().skippedUpdates] },
+    { id: 'activityGatedWildlife', name: 'Activity-gated wildlife hunting',
+      available: () => typeof window.WildlifeFoodWeb?.setAmbientHuntGateEnabled === 'function',
+      read: () => window.WildlifeFoodWeb.ambientHuntGateEnabled,
+      write: on => window.WildlifeFoodWeb.setAmbientHuntGateEnabled(on),
+      notes: ['Runs last because it can change future ecology. Use paired fixed-world launches for confirmation; the final A/A drift can include ecology changes.',
+        () => { const s = window.WildlifeFoodWeb?.getDebug?.().ambientHuntGate; return s ? s.food + s.grazing + s.veteran : 0; }] },
   ];
   let stopOptInWindow = null;
   let optInsCancelled = false;

@@ -16,7 +16,7 @@
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261207h1a609c6", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261207freeControls1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
-    "js/render-ab-benchmark.js?v=20261208hostileArea1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
+    "js/render-ab-benchmark.js?v=20261208hostileArea2", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261207h13344e0", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261206h9a3f698",

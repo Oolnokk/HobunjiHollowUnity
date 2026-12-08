@@ -108,6 +108,21 @@ function fixture(on = true) {
   const f=fixture();f.setArea('b');
   assert.equal(f.roster.candidatesForArea(f.getArea),f.roster,'local-heavy roster uses native iterator');
 }
+{
+  const f=fixture(), x=f.actor('first','a'), tail=f.actor('tail','a');
+  f.actor('other','c');
+  const seen=[];
+  for(const actor of f.roster.candidatesForArea(f.getArea)){
+    seen.push(actor.id);
+    if(actor===x){
+      // A nested indexed request in a different area must not overwrite the outer cache.
+      assert.equal([...f.roster.candidatesForArea(()=> 'c')].length,f.roster.size);
+      tail.areaId='b';f.actor('later','a');
+    }
+  }
+  assert.deepEqual(seen,['first','later']);
+  assert.equal(f.control.snapshot().mutationFallbacks,1);
+}
 // Execute actual production roster pass with death repair, cross-area cleanup and grazing order.
 function runProduction(on, remote=false, march=false){
   const f=fixture(on);
