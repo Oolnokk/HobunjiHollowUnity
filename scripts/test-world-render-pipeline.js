@@ -8,6 +8,7 @@
 // reticle target pass, render targets, tagging helpers and frame capture.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { createWorldRenderPipelineHarness } = require('./lib/world-render-pipeline-harness.js');
 
 const plain = value => JSON.parse(JSON.stringify(value)); // VM objects have another realm's prototypes.
@@ -205,6 +206,38 @@ const SCOPE_ORDER = ['farm-tile-batches', 'zone-prop-batches', 'npc-view-cull', 
   h.throwOn = null;
   h.frame();
   assert.equal(h.activeScene.overrideMaterial, null, 'a normal frame recovers');
+}
+
+// Both native draw failure and another owner's cleanup failure must release the
+// actual auxiliary visibility scope before resuming gameplay.
+for (const mode of ['shell','screen']) {
+  const h = createWorldRenderPipelineHarness().init();
+  const source = fs.readFileSync('docs/js/aux-pass-root-prune.js','utf8');
+  new Function('window','performance',source)(h.window,performance);
+  const P = h.window.AuxPassRootPrune;
+  const staticRoot = new h.THREE.Group();
+  staticRoot.userData.backgroundScenery = true;
+  staticRoot.visible = true;
+  const mesh = new h.THREE.Mesh(); mesh.visible = true;
+  staticRoot.add(mesh); h.activeScene.add(staticRoot);
+  h.pipeline.setGeneratedOutlineMode(mode);
+  h.pipeline.resize(640,360);
+  let seenHidden = false;
+  h.window.MinionCombat = { finishRuinFrontOcclusion() {
+    if (h.camera.layers.mask === (1 << 1)) {
+      seenHidden = !staticRoot.visible;
+      throw Error('interrupted owner cleanup');
+    }
+  }};
+  assert.throws(()=>h.frame(),/interrupted owner cleanup/);
+  assert.equal(seenHidden,true,'real prune scope was active during failed cleanup');
+  assert.equal(staticRoot.visible,true);
+  assert.equal(P.scopeDepth(),0);
+  assert.equal(h.activeScene.overrideMaterial,null);
+  assert.equal(h.camera.layers.mask >>> 0,0xffffffff);
+  assert.equal(h.hooks.isWorldFrameOpen(),false);
+  h.window.MinionCombat = null; h.frame();
+  assert.equal(staticRoot.visible,true,'normal frame recovers');
 }
 
 // ── A failing scope does not stop the others ───────────────────────────────
