@@ -184,6 +184,57 @@
   }
   renderHooksBaseRender.__hobunjiRenderHooksBase = true;
 
+  // Opt-in native boundary only: no scene census, GPU readback or per-object instrumentation.
+  function captureNativeDraw(ctx, native, rest) {
+    const { renderer, scene, camera } = ctx;
+    const diagnostics = ctx.frame.nativeDiagnostics;
+    if (diagnostics.rows.length >= 32) {
+      diagnostics.omitted++;
+      return rest.length ? native.call(renderer, scene, camera, ...rest) : native.call(renderer, scene, camera);
+    }
+    const info = renderer.info?.render;
+    const count = value => Number.isFinite(value) ? value : null;
+    const draws0 = count(info?.drawCalls ?? info?.calls), triangles0 = count(info?.triangles);
+    const pass = window.WorldRenderPipeline?.currentPass?.() || 'unknown';
+    const own = scene && Object.getOwnPropertyDescriptor(scene, 'updateMatrixWorld');
+    const original = scene?.updateMatrixWorld;
+    let matrixMs = 0, matrixCalls = 0, instrumented = false, completed = false;
+    // Time only the scene-root world walk. Other camera/object updates remain in native CPU time.
+    const measureMatrix = function (...args) {
+      const t = performance.now();
+      try { return original.apply(this, args); }
+      finally { matrixMs += performance.now() - t; matrixCalls++; }
+    };
+    if (ctx.worldScene && typeof original === 'function' && (!own || (own.configurable && 'value' in own))) {
+      try {
+        Object.defineProperty(scene, 'updateMatrixWorld', { configurable: true, writable: true, enumerable: own?.enumerable ?? false, value: measureMatrix });
+        instrumented = true;
+      } catch (_) {} // Non-extensible scene: report unavailable, never block the draw.
+    }
+    const requestedMatrixWalk = scene?.autoUpdate === true;
+    const start = performance.now();
+    try {
+      const result = rest.length ? native.call(renderer, scene, camera, ...rest) : native.call(renderer, scene, camera);
+      completed = true;
+      return result;
+    } finally {
+      const cpuMs = performance.now() - start;
+      if (instrumented) {
+        if (own) Object.defineProperty(scene, 'updateMatrixWorld', own);
+        else delete scene.updateMatrixWorld;
+      }
+      const end = renderer.info?.render;
+      const delta = (v, baseline) => {
+        v = count(v);
+        return v === null || baseline === null ? null : Math.max(0, v - baseline);
+      };
+      diagnostics.rows.push({ pass, depth: ctx.depth, worldScene: ctx.worldScene,
+        layerMask: camera?.layers?.mask ?? null, completed, requestedMatrixWalk,
+        cpuMs, matrixMs: instrumented ? matrixMs : null, matrixCalls: instrumented ? matrixCalls : null,
+        draws: delta(end?.drawCalls ?? end?.calls, draws0), triangles: delta(end?.triangles, triangles0) });
+    }
+  }
+
   function dispatch(renderer, native, scene, camera, rest) {
     stats.renders++;
     if (frame) frame.renders++;
@@ -214,7 +265,9 @@
         pending.states[pending.count] = state;
         pending.count++;
       }
-      const result = rest.length ? native.call(renderer, scene, camera, ...rest) : native.call(renderer, scene, camera);
+      const result = ctx.frame?.nativeDiagnostics && ctx.frame.renderer === renderer
+        ? captureNativeDraw(ctx, native, rest)
+        : rest.length ? native.call(renderer, scene, camera, ...rest) : native.call(renderer, scene, camera);
       if (frame) {
         for (const entry of frame.restores) {
           if (entry.hook.afterRender && !entry.rendered) { entry.rendered = true; runPhase(entry.hook, 'afterRender', entry.hook.afterRender, entry.ctx, entry.state); }
@@ -250,6 +303,7 @@
       applied: new Set(),
       restores: [],
       renders: 0, // Native renders inside this frame (all passes, replays included).
+      nativeDiagnostics: options.captureNative ? { rows: [], omitted: 0, note: 'Native CPU wall time includes traversal, visibility, submission and stalls; matrixMs is the scene-root updateMatrixWorld only. Nested draws may overlap; no GPU timing or forced sync.' } : null,
     };
     stats.worldFrames++;
     return frame;
