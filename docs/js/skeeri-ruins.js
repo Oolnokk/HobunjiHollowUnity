@@ -580,7 +580,7 @@
       ruinSkeeri:true,wildlifeRole:'predator',
     });
     if(!actor){snapshot.failedSpawns++;return null;}
-    actor.areaId=session.mapId;
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(actor, session.mapId) : (actor.areaId = session.mapId));
     actor.senseRangeTiles=Math.max(30,session.shaftRadius*2.5); // Sense mode reveals ruin Skeeri (the bomber roosts high in the dark) across the whole shaft.
     actor.isRuinSkeeri=true; // Ground-AI arbitration can distinguish this intentional aerial movement.
     actor.skeeriPalette=palette||session.palette; // Sizes remain distinct species; body, fur markings and eyes share the immutable dungeon palette.

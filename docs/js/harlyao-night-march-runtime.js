@@ -151,7 +151,7 @@
 
   function hide(c) {
     if (!c) return;
-    (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, `${DORMANT_AREA_PREFIX}${state.zoneId}`) : (c.areaId = `${DORMANT_AREA_PREFIX}${state.zoneId}`)); // Existing hostile area guard removes all offscreen AI/update cost.
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(c, `${DORMANT_AREA_PREFIX}${state.zoneId}`) : (c.areaId = `${DORMANT_AREA_PREFIX}${state.zoneId}`)); // Existing hostile area guard removes all offscreen AI/update cost.
     if (c.avatarRef?.group) c.avatarRef.group.visible = false;
     if (c.groundShadow) c.groundShadow.visible = false;
     if (c._banditToolHolder) c._banditToolHolder.visible = false;
@@ -193,7 +193,7 @@
     c.y = tile.row * deps.TILE;
     c.homeX = c.x;
     c.homeY = c.y;
-    (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, zoneId) : (c.areaId = zoneId));
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(c, zoneId) : (c.areaId = zoneId));
     c._travelPath = null;
     c._travelPathTarget = null;
     c._travelStuckT = 0; // A parked actor must not follow waypoints from its old physical location.
@@ -251,7 +251,7 @@
     if (!saved.denTransfer) return;
     window.WildlifeVisualLod?.releaseForAreaTransfer?.(actor);
     Object.assign(actor, saved.denTransfer);
-    (window.ActorRegistry ? window.ActorRegistry.setActorArea(actor, saved.parkedArea) : (actor.areaId = saved.parkedArea));
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(actor, saved.parkedArea) : (actor.areaId = saved.parkedArea));
     actor.vx = actor.vy = 0;
     saved.denTransfer = null;
   }
@@ -290,7 +290,7 @@
       saved.roots.length = 0; // Old rig was disposed; LOD owns visibility for the replacement.
       const p = tiles.splice(index,1)[0];
       saved.denTransfer = Object.fromEntries(transferFields.map(key=>[key,actor[key]])); // Save the original fields only once per physical visit.
-      (window.ActorRegistry ? window.ActorRegistry.setActorArea(actor, area) : (actor.areaId = area));
+      (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(actor, area) : (actor.areaId = area));
       Object.assign(actor, { scene, areaGrid:grid, areaCols:deps.getActiveCols?.() || grid[0].length, areaRows:grid.length,
         x:p.x,y:p.y,homeX:p.x,homeY:p.y,denKey:null,denEntranceX:null,denEntranceY:null,state:'idle',_denHidden:false,wanderTarget:null,wanderT:0,grazingPatchId:null });
       occupied.push(actor); // The original actor, with the same genotype, health and loot identity, now occupies the den.
@@ -308,7 +308,7 @@
       if (actor._wildlifeVisualsReleased) saved.roots.length = 0; // Do not retain released rig graphs through the shelter map.
       if (active && saved.zone === zone) continue;
       if (actor.areaId === saved.parkedArea) {
-        (window.ActorRegistry ? window.ActorRegistry.setActorArea(actor, saved.zone) : (actor.areaId = saved.zone));
+        (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(actor, saved.zone) : (actor.areaId = saved.zone));
         if (!actor._wildlifeVisualsReleased) for (const [root, visible] of saved.roots) root.visible = visible; // An inactive-area LOD release may have retired the old rig.
       }
       parkedExterior.delete(actor);
@@ -320,7 +320,7 @@
       const roots = [...memberVisualRoots(actor), actor._ringHud].filter(Boolean).map(root => [root, root.visible]); // Preserve individual hidden weapon/LOD flags.
       const parkedArea = '__harlyao_shelter__:' + zone; // Existing area guards omit these actors from simulation and targeting.
       parkedExterior.set(actor, { zone, parkedArea, roots, denKey: shelterDen(actor, zone), denTransfer: null });
-      (window.ActorRegistry ? window.ActorRegistry.setActorArea(actor, parkedArea) : (actor.areaId = parkedArea));
+      (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(actor, parkedArea) : (actor.areaId = parkedArea));
       actor.vx = actor.vy = 0;
       actor.targetCreature = null; actor.targetPlayer = false; actor._chunkCombatTarget = null;
       for (const [root] of roots) root.visible = false;

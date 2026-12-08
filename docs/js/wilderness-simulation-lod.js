@@ -94,7 +94,7 @@
     if (isSleeping(c)) return;
     c._wildernessLodAreaId = c.areaId;
     c._wildernessLodSleeping = true;
-    (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, SLEEP_AREA_PREFIX + c._wildernessLodAreaId) : (c.areaId = SLEEP_AREA_PREFIX + c._wildernessLodAreaId));
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(c, SLEEP_AREA_PREFIX + c._wildernessLodAreaId) : (c.areaId = SLEEP_AREA_PREFIX + c._wildernessLodAreaId));
     c.vx = 0;
     c.vy = 0;
     releaseBanditReservations(c);
@@ -104,7 +104,7 @@
 
   function wakeBandit(c) {
     if (!isSleeping(c)) return;
-    (window.ActorRegistry ? window.ActorRegistry.setActorArea(c, c._wildernessLodAreaId) : (c.areaId = c._wildernessLodAreaId));
+    (window.ActorRegistry?.setActorArea ? window.ActorRegistry.setActorArea(c, c._wildernessLodAreaId) : (c.areaId = c._wildernessLodAreaId));
     c._wildernessLodSleeping = false;
     c._wildlifeVisualLodHidden = false; // Shown here; js/wildlife-visual-lod.js re-applies its far-bandit hide on the next hostile tick.
     setBanditVisuals(c, true);
