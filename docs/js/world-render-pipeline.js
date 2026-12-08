@@ -718,7 +718,7 @@
         seamOutlines: seamOn, targetHighlights: targetMeshes.length, nativeRenders, scopes: scopes.filter(s => s.enabled).length };
     }
     PerfProfiler?.end(renderPassPerf);
-    window.MobileRenderBudget?.sample(now, !deps.isPaused() && !window.PixelProbe?.armed);
+    window.MobileRenderBudget?.sample(now, !deps.isPaused() && !window.PixelProbe?.armed && !window.PixelProbe?.recording);
   }
 
   function renderTargetPass(renderer, camera) {

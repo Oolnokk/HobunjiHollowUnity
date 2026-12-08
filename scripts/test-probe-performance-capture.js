@@ -167,3 +167,61 @@ const off=S.registerTimingObserver({beginFrame(){throw Error('diagnostic error')
 assert.equal(typeof off,'function');tick(21100);off();
 assert.equal(errors.length,2,'driver and observer errors isolated');
 console.log('Pixel Probe performance window: actual scheduler/RenderHooks/PerfProfiler, native matrix/pass attribution, interval statistics, bounds and cleanup passed');
+
+
+// The ordinary pixel probe still owns its sampling pointer, but free recording
+// must leave mouse, touch, and controller-driven gameplay entirely alone.
+{
+  const controls = new Map(); // Fake HUD elements use the real module's event wiring.
+  function element(id) {
+    const listeners = new Map();
+    const el = { id, style: {}, textContent: '', listeners,
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+      cloneNode() { return element(''); },
+      before(other) { controls.set(other.id, other); },
+      querySelector() { return label; },
+      getBoundingClientRect() { return { left: 10, top: 20, width: 100, height: 50 }; }
+    };
+    if (id) controls.set(id, el);
+    return el;
+  }
+  const label = element('label'), hint = element('pixelProbeHint');
+  const arm = element('debugProbeArmBtn'), cancel = element('pixelProbeCancelBtn'), canvas = element('canvas');
+  let starts = 0, cancels = 0, finishes = 0; // Capture lifecycle is observable without a GPU.
+  const probeWindow = {
+    PerfProfiler: {},
+    ProbePerformanceCapture: { start() { starts++; }, cancel() { cancels++; }, finish() { finishes++; } },
+    HobunjiRenderer: { afterNextFrame: () => new Promise(() => {}) }
+  };
+  const probeContext = vm.createContext({
+    window: probeWindow, THREE: { Raycaster: class {} },
+    document: { getElementById: id => controls.get(id) || null },
+    setTimeout: fn => fn(), console
+  });
+  vm.runInContext(fs.readFileSync('docs/js/pixel-probe.js', 'utf8'), probeContext);
+  probeWindow.PixelProbe.init({ renderer: { domElement: canvas, isWebGPURenderer: true },
+    closeMenu() {}, getCurrentArea: () => 'forest' });
+  const record = controls.get('pixelProbeRecordBtn'), click = { stopPropagation() {} };
+  arm.listeners.get('click')();
+  assert.equal(probeWindow.PixelProbe.armed, true);
+  assert(canvas.listeners.has('pointerdown'));
+  record.listeners.get('click')(click);
+  assert.equal(probeWindow.PixelProbe.armed, false);
+  assert.equal(probeWindow.PixelProbe.recording, true);
+  assert(!canvas.listeners.has('pointerdown'), 'camera drag starts are not consumed in free recording');
+  assert.equal(starts, 2, 'mode switch restarts the bounded recording');
+  assert.equal(record.textContent, 'Finish recording');
+  cancel.listeners.get('click')(click);
+  assert.equal(probeWindow.PixelProbe.recording, false);
+  assert.equal(cancels, 1);
+  assert.equal(hint.style.display, 'none');
+  arm.listeners.get('click')();
+  assert(canvas.listeners.has('pointerdown'), 'ordinary one-shot probe remains available');
+  record.listeners.get('click')(click);
+  record.listeners.get('click')(click);
+  assert.equal(finishes, 1, 'explicit finish stops timing before pixel readback');
+  assert.equal(probeWindow.PixelProbe.recording, false);
+  assert.equal(record.style.display, 'none');
+  assert(!canvas.listeners.has('pointerdown'));
+}
