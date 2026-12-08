@@ -15,3 +15,5 @@ assert.equal(B.captureReportValid(report,30),true);
 for(const bad of [{reason:'limit'},{schedulerBoundaryAvailable:false},{completeFrames:29},{interruptedFrames:1},{skippedNonWorldFrames:1},{areas:[]},{areas:['map_dev_arena','farm']},{areaAtArm:'farm'}]) assert.equal(B.captureReportValid({...report,...bad},30),false);
 assert.equal(B.captureReportValid(null,30),false);
 console.log('Arena benchmark rejects incomplete and mixed probe captures');
+
+assert.equal(B.animalTarget({}),null,'ordinary creatures have no benchmark target');

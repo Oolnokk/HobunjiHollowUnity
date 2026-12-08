@@ -3,3 +3,6 @@ Testing Arena > Creature Spawner > Single-NPC attack benchmark. Clear other crea
 
 ## Capture validation
 A probe that auto-stops, lacks scheduler boundaries, has skipped/interrupted frames, or contains a different area is rejected instead of being reported as valid. The report preserves renderer-build, collision, browser and slow-frame diagnostics. Technique selections use stable IDs; a run with failed trials is explicitly marked complete-with-errors. This is still a controlled CPU submission benchmark, not a GPU timer.
+
+## First ground-animal fixtures
+Gar-wolf and Dabinggi Hound Pounce are offered only when their live species definitions actually list the native move. The ordinary animal factory and native paid attack dispatcher are reused; the shared cone's candidate list is scoped to the owned dummy. Specialized animal wrappers and flying attacks are deliberately not routed through this adapter. The test still measures a stationary dummy rather than a full autonomous fight.

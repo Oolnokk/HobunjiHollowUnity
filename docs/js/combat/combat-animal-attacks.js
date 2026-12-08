@@ -432,6 +432,11 @@
   // companion; companions can accidentally clip any hostile (not just the
   // one they were chasing).
   function gatherTargets(c, deps) {
+    // Arena-only native fixture: no player, companion or other hostile may be contacted.
+    if(c._devArenaAttackFixture){
+      const dummy=window.DevArenaAttackBenchmark?.animalTarget(c);
+      return dummy ? [{isPlayer:false,ref:dummy}] : [];
+    }
     const out = [];
     if (c.isCompanion && !c.banditCompanion) {
       for (const h of deps.hostileObjects) {

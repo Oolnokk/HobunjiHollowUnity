@@ -7770,7 +7770,7 @@
           if (c._devArenaAttackFixture && window.DevArenaAttackBenchmark?.ownsActor(c)) {
             const moving = window.DevArenaAttackBenchmark.advanceActor(c,dt); // Opt-in scripted choice, native render/rig and attack execution.
             updateCreatureMesh(c,dt,c.facing);
-            window.BanditCombat.updateToolMesh(c);
+            if(c.isBandit)window.BanditCombat.updateToolMesh(c); // Animal fixtures own no humanoid weapon rig.
             if (!window.Combat?.animalAttacks?.isBusy(c)) updateCreatureAnimFrame(c,dt,moving);
             continue;
           }

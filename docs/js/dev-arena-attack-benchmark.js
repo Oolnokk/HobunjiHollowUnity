@@ -1,4 +1,4 @@
-// Isolated single-humanoid attack captures. No scheduler or scene polling while idle.
+// Isolated single-attacker combat captures. No scheduler or scene polling while idle.
 (() => {
   'use strict';
   const AREA='map_dev_arena';
@@ -11,6 +11,7 @@
   const inArena=()=>deps?.isDevMode?.() && deps.getCurrentArea()===AREA;
   const ownsActor=c=>!!run && (c===run.attacker || c===run.dummy);
   const owns=(c,target)=>!!run && c===run.attacker && target===run.dummy && inArena();
+  const animalTarget=c=>run?.attacker===c && run?.dummy && inArena() ? run.dummy : null; // Native pounce gets only its owned dummy, never a player or spectator.
   const vfxOff=key=>!!run && inArena() && run.fx[key]===false;
   function catalog(){
     const list=[]; // Live authored catalogs, not a duplicated list of technique names.
@@ -25,6 +26,12 @@
     for(const [id,def] of Object.entries(window.RangedWeapons?.config||{}))
       if(id!=='torch' && tools[id] && Number(def?.fireDurationS)>0 && Number(def?.rangeTiles)>0)
         list.push({family:'ranged',id,label:'Ranged: '+id});
+    // These species use the shared native pounce, not a species wrapper or flying encounter.
+    for(const species of ['gar-wolf','dabinggi-hound']){
+      const def=deps?.CREATURE_DB?.[species];
+      if(def?.attacks?.includes('pounce') && window.Combat?.animalAttacks?.start)
+        list.push({family:'animal',id:'pounce',species,label:(def.label||species)+': Pounce'});
+    }
     return list;
   }
   function say(s){if(status)status.textContent=s;}
@@ -51,16 +58,24 @@
   }
   function retire(c){
     if(!c)return;
+    window.Combat?.animalAttacks?.cancel?.(c);
     window.Combat?.cancelStagedForAttacker?.(c);
     window.RangedWeapons?.cancelBanditAction?.(c);
     window.RangedWeapons?.retireOwnerProjectiles?.(c);
     window.BanditCombat?.cancelLunge?.(c);
     deps.hostileObjects.delete(c);
+    deps.corpseObjects?.delete?.(c); // A failed/lethal trial must never leave a benchmark corpse in the scene.
     if(!c._banditDisposed){c._banditDisposed=true;deps.despawnCreature(c);}
   }
   function clean(s){const a=s.attacker,d=s.dummy;s.attacker=s.dummy=null;try{retire(a);}finally{retire(d);}}
   async function spawn(s,spec,role){
     const pos=role==='attacker'?START:TARGET;
+    if(role==='attacker' && spec.family==='animal'){
+      const c=deps.makeCreatureEntity(spec.species,pos.c*deps.TILE,pos.r*deps.TILE,{_devArenaAttackFixture:true,combatTutorialTarget:true,combatTutorialHostile:false});
+      if(!c)throw Error('Could not build animal fixture: '+spec.species);
+      try{assertRun(s);c.facing=0;s[role]=c;deps.hostileObjects.add(c);}catch(e){retire(c);throw e;}
+      return;
+    }
     const tools=deps.devTestLookDeps.toolDefs, weaponKey='fishingspear';
     if(!tools[weaponKey])throw Error('Benchmark weapon unavailable: '+weaponKey);
     const cfg={...s.cfg,_namedNpcCombat:{weaponKey,weaponMastery:0,attackTag:tools[weaponKey].dmgType||'sharp'},rangedWeaponChanceByRank:{},trinketLoadout:null,combatPursuit:null,quickAttackTuning:null};
@@ -84,9 +99,17 @@
     if(!s || c!==s.attacker || !s.dummy || !inArena())return false;
     if(s.pending){
       const spec=s.pending;s.pending=null;
-      try{s.started=window.BanditCombat.startBenchmarkAttack(c,s.dummy,spec);}
+      try{
+        if(spec.family==='animal'){
+          // Match the native hostile dispatcher's base payment; the named move owns its own additional cost and animation.
+          window.ResourceSystem?.spendStamina(c,c.def.attackStaminaCost,'creature attack',{actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial'});
+          c.attackCooldownT=c.def.attackCooldownS;
+          s.started=window.Combat.animalAttacks.start(c,spec.id,{target:s.dummy});
+        }else s.started=window.BanditCombat.startBenchmarkAttack(c,s.dummy,spec);
+      }
       catch(e){s.attackError=String(e?.message||e);}
     }
+    if(!c.isBandit)return window.Combat.animalAttacks.update(c,dt);
     return window.BanditCombat.advanceBenchmarkAttack(c,dt,s.dummy);
   }
   function startCapture(s){
@@ -107,7 +130,7 @@
       // Fresh transient actors, same appearance, positions, equipment, HP and stamina on every repetition.
       if(spec.family==='ranged'){s.attacker._rangedMode=true;window.RangedWeapons.setLoaded(spec.id,true,s.attacker);}
       await wait(s,1200,20);
-      startCapture(s);await wait(s,1500,30);
+      startCapture(s);await wait(s,1500,31);
       const idle=endCapture(s,30);
       s.started=false;s.attackError=null;
       const before=s.dummy.health;
@@ -116,10 +139,10 @@
       s.pending=spec; // Attack is launched inside updateHostiles on the next real driver frame.
       await wait(s,100,1,()=>s.started||!!s.attackError||!s.pending);
       if(!s.started||s.attackError)throw Error(s.attackError||'Attack executor rejected selection');
-      await wait(s,300,2,()=>!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
-      await wait(s,1500,20); // Includes a fixed residual VFX window; long-lived effects must be disclosed separately.
+      await wait(s,300,2,()=>!window.Combat?.animalAttacks?.isBusy(s.attacker)&&!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
+      await wait(s,1500,21); // Includes a fixed residual VFX window; long-lived effects must be disclosed separately.
       const attack=endCapture(s,20);
-      return {attack:spec.label,family:spec.family,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,
+      return {attack:spec.label,family:spec.family,species:spec.species||null,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,
         verifiedFrames:true,
         idle:summary(idle),active:summary(attack),
         // Mean-based estimate only; does not assert causality or remove scheduling noise.
@@ -139,7 +162,7 @@
     const count=Math.max(1,Math.min(5,Math.floor(Number(repeats?.value)||1)));
     const cam=deps.getActiveCamera?.();
     const s=run={fx:{...preferences},scene:deps.getActiveScene(),playerX:deps.player.x,playerY:deps.player.y,camera:cam?{x:cam.position.x,y:cam.position.y,z:cam.position.z,q:cam.quaternion?.clone?.()}:null,cancelled:false,results:[],capture:false};
-    last={area:AREA,latestChange:'Isolated humanoid attack benchmark and independent visual controls',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors only; animal, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
+    last={area:AREA,latestChange:'Isolated humanoid attack benchmark and independent visual controls',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors and selected ground-animal pounces only; other animal moves, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
     const governor=window.RenderQualityGovernor, dodge=window.HobunjiDodgeFeedback;
     const oldQuality=governor?.isEnabled?.(),oldBlur=dodge?.afterimagesEnabled?.();
     const stopOnHidden=()=>{if(document.hidden)s.cancelled=true;}; // RAF may be suspended in a background tab; stop immediately rather than waiting for another frame.
@@ -167,10 +190,10 @@
       finally{document.removeEventListener('visibilitychange',stopOnHidden);try{if(oldQuality!=null)governor?.setEnabled(oldQuality);}finally{try{if(oldBlur!=null)dodge?.setAfterimagesEnabled(oldBlur,false);}finally{run=null;busy(false);}}}
     }
   }
-  function specKey(spec){return [spec.family,spec.id,spec.step??''].join(':');} // Stable selection even if async catalogs insert new techniques.
+  function specKey(spec){return [spec.family,spec.id,spec.species??'',spec.step??''].join(':');} // Stable selection even if async catalogs insert new techniques.
   function refreshCatalog(){
     if(!select||run)return;
-    const prior=select.value;select.replaceChildren(new Option('All supported humanoid attacks','all'));
+    const prior=select.value;select.replaceChildren(new Option('All supported attacks','all'));
     catalog().forEach(spec=>select.add(new Option(spec.label,specKey(spec))));
     if([...select.options].some(o=>o.value===prior))select.value=prior;
   }
@@ -179,7 +202,7 @@
     const panel=document.getElementById('devSpawnPanel');if(!panel||document.getElementById('devArenaAttackBenchmark'))return;
     const box=document.createElement('details');box.id='devArenaAttackBenchmark';box.style.cssText='padding:8px;border-top:1px solid #888';
     const heading=document.createElement('summary');heading.textContent='Single-NPC attack benchmark';box.append(heading);
-    const intro=document.createElement('p');intro.textContent='Clear other creatures and companions. Stand near the arena entry, look toward the dry south lane, then keep still. Each trial rebuilds the same NPC and dummy. VFX toggles apply only during the test.';box.append(intro);
+    const intro=document.createElement('p');intro.textContent='Clear other creatures and companions. Stand near the arena entry, look toward the dry south lane, then keep still. Each trial rebuilds the selected attacker and the same dummy. VFX toggles apply only during the test.';box.append(intro);
     select=document.createElement('select');box.append(select);box.addEventListener('toggle',()=>{if(box.open)refreshCatalog();});
     repeats=document.createElement('input');repeats.type='number';repeats.min='1';repeats.max='5';repeats.value='1';repeats.style.width='4em';
     const label=document.createElement('label');label.textContent=' Repetitions ';label.append(repeats);box.append(label);
@@ -194,5 +217,5 @@
     const output=document.createElement('textarea');output.readOnly=true;output.rows=4;output.style.width='100%';button('Show report text',()=>{output.value=last?JSON.stringify(last,null,2):'No report yet';output.select();});box.append(output);
     panel.append(box);refreshCatalog();
   }
-  window.DevArenaAttackBenchmark=Object.freeze({init,active,owns,ownsActor,vfxOff,advanceActor,catalog,captureReportValid,snapshot:()=>last});
+  window.DevArenaAttackBenchmark=Object.freeze({init,active,owns,ownsActor,animalTarget,vfxOff,advanceActor,catalog,captureReportValid,snapshot:()=>last});
 })();
