@@ -189,6 +189,28 @@ async function main() {
   assert.equal(cancelled, 1, 'urgent save cancels older idle wait without discarding its transaction');
   assert.equal(JSON.parse(await characterFile()).bag.coins, 13, 'lifecycle save captures newer state after older writer');
   assert.equal(schedulerWaits, waitsBeforeTravel + 1, 'urgent draining and lifecycle save do not introduce more idle waits');
+  blockIdle = false;
+  await window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-timer' }); // Establish a no-op status before the changed save.
+  meta.characters[0].bag.coins = 14;
+  localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
+  let editDuringMirrorWait = false, mirrorWrites = 0;
+  window.HobunjiSaveSnapshot.apply = () => { mirrorWrites++; };
+  const ordinaryWait = window.HobunjiAutosaveScheduler.wait;
+  window.HobunjiAutosaveScheduler.wait = (timeout, signal) => {
+    if (!editDuringMirrorWait && window.LocalSaveFolder.getStatus().lastAction === 'autosaved-browser-to-folder') {
+      editDuringMirrorWait = true; // The canonical commit succeeded but the browser mirror has not yet been updated.
+      meta.characters[0].bag.coins = 15;
+      localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
+    }
+    return ordinaryWait(timeout, signal);
+  };
+  const race = await window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-timer' });
+  assert.ok(editDuringMirrorWait, 'fixture reached the post-commit idle wait');
+  assert.equal(race.lastError, null);
+  assert.equal(mirrorWrites, 0, 'never replace a browser edit made during the mirror idle wait');
+  assert.equal(JSON.parse(localStorage.getItem('hobunjiSaveMeta')).characters[0].bag.coins, 15);
+  assert.equal(JSON.parse(await characterFile()).bag.coins, 14, 'disk describes exactly the captured snapshot');
+  assert.equal(race.changeSyncPending, true, 'newer browser edit remains queued for the next save');
   console.log('folder save background slicing: ok');
 }
 
