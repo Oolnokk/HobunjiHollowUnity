@@ -122,6 +122,7 @@
   let _autoTimer = null;
   let _changePollTimer = null;
   let _changeSyncTimer = null; // Delayed change-triggered sync; cleared when a regular autosave covers the changes.
+  let _backgroundWaitController = null; // Cancels queued idle waits on folder rearming/disconnection.
   let _backgroundSyncQueued = false; // Coalesces idle callbacks so multiple automatic triggers share one live capture.
   let _autoSyncEpoch = 0; // Invalidates queued callbacks when the folder is disconnected or autosync rearmed.
   let _lastObservedFingerprint = null; // Array of browser-cache strings compared without assembling an enormous joined string.
@@ -250,6 +251,8 @@
   function stopAutoSync() {
     _autoSyncArmed = false;
     _autoSyncEpoch++; // Any pending idle callback belongs to the old folder/arming session.
+    _backgroundWaitController?.abort();
+    _backgroundWaitController = null;
     _backgroundSyncQueued = false;
     if (_autoTimer) { clearInterval(_autoTimer); _autoTimer = null; }
     if (_changePollTimer) { clearInterval(_changePollTimer); _changePollTimer = null; }
@@ -262,6 +265,7 @@
     const epoch = _autoSyncEpoch; // A delayed callback may not save through a later folder connection.
     const run = (budget = SLICE_BUDGET_MS) => {
       if (epoch !== _autoSyncEpoch) return;
+      _backgroundWaitController = null;
       _backgroundSyncQueued = false;
       if (_state !== 'ready' || !_autoSyncArmed) return;
       syncNow({ automatic: true, reason, idleBudget: budget }).catch(error => {
@@ -270,7 +274,10 @@
         notify();
       });
     };
-    if (window.HobunjiAutosaveScheduler) window.HobunjiAutosaveScheduler.wait(2000).then(run);
+    if (window.HobunjiAutosaveScheduler) {
+      _backgroundWaitController = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+      window.HobunjiAutosaveScheduler.wait(2000, _backgroundWaitController?.signal).then(run);
+    }
     else if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => run(), { timeout: 2000 });
     else setTimeout(run, 50);
   }
@@ -423,6 +430,7 @@
   const SLICE_BUDGET_MS = 6;
   const HASH_SLICE_CHARS = 1 << 18; // ~0.5-1 ms of hashing on a desktop.
   let _sliceYielding = false;
+  let _sliceController = null; // Urgent lifecycle and explicit saves can drain an older autosave without extra idle/worker waits.
   let _sliceStartedAt = 0;
   let _sliceDeadline = 0; // Bound the total extra headroom wait for each save.
   let _sliceBudgetMs = SLICE_BUDGET_MS; // Current idle deadline budget, refreshed at each yield.
@@ -432,7 +440,7 @@
     if (!_sliceYielding || sliceNow() - _sliceStartedAt <= _sliceBudgetMs) return;
     if (window.HobunjiAutosaveScheduler) {
       const remaining = _sliceDeadline - sliceNow();
-      if (remaining > 0) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(Math.min(250, remaining));
+      if (remaining > 0) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(Math.min(250, remaining), _sliceController?.signal);
       else { await new Promise(resolve => setTimeout(resolve, 0)); _sliceBudgetMs = 1; } // Keep yielding without repeatedly deferring completion.
     } else await new Promise(resolve => {
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 250 });
@@ -442,10 +450,13 @@
     _sliceYields++;
   }
   async function contentFingerprintSliced(raw) {
-    if (!_sliceYielding || raw.length <= HASH_SLICE_CHARS) return contentFingerprint(raw);
-    if (raw.length >= 1_000_000 && window.HobunjiAutosaveScheduler) {
-      const digest = await window.HobunjiAutosaveScheduler.hash(raw); // Immutable JSON text; no live objects cross the worker boundary.
+    if (!_sliceYielding) return contentFingerprint(raw);
+    const remaining = _sliceDeadline - sliceNow(); // Worker waits share the cumulative headroom deadline.
+    if (raw.length >= 1_000_000 && remaining > 0 && window.HobunjiAutosaveScheduler) {
+      const digest = await window.HobunjiAutosaveScheduler.hash(raw, { signal: _sliceController?.signal, timeout: remaining }); // Immutable JSON text; no live objects cross the worker boundary.
       if (digest !== null) return digest;
+      if (!_sliceYielding) return contentFingerprint(raw); // An urgent writer is draining this save.
+      await yieldSlice(); // Worker round trip may have exhausted the previous frame budget.
     }
     let a = 2166136261, b = 0x9e3779b9; // Same state and steps as contentFingerprint().
     for (let start = 0; start < raw.length;) {
@@ -457,7 +468,7 @@
         b = Math.imul(b ^ ch, 2246822519);
       }
       start = end;
-      await yieldSlice();
+      if (start < raw.length) await yieldSlice();
     }
     return raw.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
   }
@@ -1238,20 +1249,31 @@
     return getStatus();
   }
 
+  function isBackgroundSave(options) {
+    return options.automatic === true && options.recoveryKind !== 'mapChange'
+      && (!options.reason || options.reason === 'folder-timer' || options.reason === 'folder-change')
+      && !(typeof document !== 'undefined' && document.hidden);
+  }
+
   async function syncNow(options = {}) {
-    if (_syncPromise && options.automatic === true && !options.snapshot) return _syncPromise;
+    if (_syncPromise && !isBackgroundSave(options)) {
+      _sliceYielding = false; // Preserve writer serialization; only remove artificial delays from the older writer.
+      _sliceController?.abort();
+    }
+    if (_syncPromise && options.automatic === true && !options.snapshot && isBackgroundSave(options)) return _syncPromise;
     while (_syncPromise) await _syncPromise; // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
     _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
   }
 
   async function _syncNowImplSliced(options) {
-    _sliceYielding = options.automatic === true && options.reason !== 'folder-unload' && options.recoveryKind !== 'mapChange'; // Travel, quit and explicit saves never wait for frame headroom.
+    _sliceYielding = isBackgroundSave(options); // Travel, hidden-page, quit and explicit saves never wait for frame headroom.
+    _sliceController = _sliceYielding && typeof window.AbortController === 'function' ? new window.AbortController() : null;
     _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
     _sliceDeadline = _sliceStartedAt + 2000;
     try { return await _syncNowImpl(options); }
-    finally { _sliceYielding = false; }
+    finally { _sliceYielding = false; _sliceController = null; }
   }
 
   async function syncSnapshot(snapshot, options = {}) {
