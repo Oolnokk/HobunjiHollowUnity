@@ -67,16 +67,20 @@
       const count = Math.ceil(bytes.length / FOG_ENCODING_BLOCK);
       cache = entry.fogEncoding = { bytes, blocks: new Array(count), dirty: new Uint8Array(count).fill(1) };
     }
-    _fogEncodingWork.saves++;
+    let encoded = 0, encodedBytes = 0; // Batch diagnostic totals instead of updating shared counters per block.
     for (let i = 0; i < cache.blocks.length; i++) {
-      if (!cache.dirty[i]) { _fogEncodingWork.blocksReused++; continue; }
+      if (!cache.dirty[i]) continue;
       const start = i * FOG_ENCODING_BLOCK;
       const block = bytes.subarray(start, start + FOG_ENCODING_BLOCK);
       cache.blocks[i] = _bitsToBase64(block);
       cache.dirty[i] = 0;
-      _fogEncodingWork.blocksEncoded++;
-      _fogEncodingWork.bytesEncoded += block.length;
+      encoded++;
+      encodedBytes += block.length;
     }
+    _fogEncodingWork.saves++;
+    _fogEncodingWork.blocksEncoded += encoded;
+    _fogEncodingWork.blocksReused += cache.blocks.length - encoded;
+    _fogEncodingWork.bytesEncoded += encodedBytes;
     return cache.blocks.join('');
   }
   function _base64ToBits(b64, minBytes) {

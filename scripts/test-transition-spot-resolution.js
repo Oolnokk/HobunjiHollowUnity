@@ -88,7 +88,16 @@ for(const size of [3,50,105,106,200,1000]){
     orePlayer.x=x;orePlayer.y=y;oreNow+=17;oreEvent({});
     const expected=[];
     for(let r=y-14;r<=y+14;r++)for(let c=x-14;c<=x+14;c++){const v=index.get(c+','+r);if(v)expected.push(v.id);}
+    const before = { ...oreContext.work }; // Compare exact diagnostic deltas to actual strategy work.
+    const sparse = index.size * 8 <= 29 * 29;
     assert.deepEqual(Array.from(oreContext.query(),v=>v.id),expected,'ore query equals old square sweep');
+    assert.equal(oreContext.work.tileLookups-before.tileLookups,sparse?expected.length:841,'batched count matches real lookups');
+    assert.equal(oreContext.work.keysVisited-before.keysVisited,sparse?index.size:0);
+    assert.equal(oreContext.work.sparseScans-before.sparseScans,sparse?1:0);
+    assert.equal(oreContext.work.denseScans-before.denseScans,sparse?0:1);
+    const after = { ...oreContext.work }; // Cache hits perform no new diagnostic work.
+    oreContext.query();
+    assert.deepEqual({...oreContext.work},after);
   }
 }
 assert(oreContext.work.sparseScans>0&&oreContext.work.denseScans>0,'both ore scan strategies exercised');
@@ -101,10 +110,11 @@ const encodeEnd=mapSource.indexOf('function _base64ToBits',encodeStart);
 const revealStart=mapSource.indexOf('function _fogReveal(');
 const revealEnd=mapSource.indexOf('\n  }',revealStart)+4;
 assert(encodeStart>0&&encodeEnd>encodeStart&&revealStart>0&&revealEnd>revealStart);
-for(const native of [false,true]){
+for(const mode of ['fallback','shim','native']){
   const codec={btoa:s=>Buffer.from(s,'binary').toString('base64')};
   vm.createContext(codec);
-  vm.runInContext(native?"Uint8Array.prototype.toBase64=function(){return btoa(String.fromCharCode.apply(null,this));}":"Uint8Array.prototype.toBase64=undefined;",codec);
+  if(mode==='native'&&!vm.runInContext("typeof Uint8Array.prototype.toBase64 === 'function'",codec)) continue; // Use real native encoding whenever the runner supports it.
+  if(mode!=='native') vm.runInContext(mode==='shim'?"Uint8Array.prototype.toBase64=function(){return btoa(String.fromCharCode.apply(null,this));}":"Uint8Array.prototype.toBase64=undefined;",codec);
   vm.runInContext(mapSource.slice(encodeStart,encodeEnd)+mapSource.slice(revealStart,revealEnd)+
     '\nthis.encode=_encodedFogBits;this.reveal=_fogReveal;this.work=_fogEncodingWork;this.make=(cols,rows)=>({cols,rows,bits:new Uint8Array(Math.ceil(cols*rows/8))});',codec);
   for(const [cols,rows] of [[7,7],[32,48],[32,49],[64,64],[137,151]]){
@@ -114,8 +124,17 @@ for(const native of [false,true]){
       codec.reveal(entry,(i*13)%cols,(i*17)%rows);
       assert.equal(codec.encode(entry),Buffer.from(entry.bits).toString('base64'),'encoded dirty blocks match canonical full encoding');
     }
-    const before=codec.work.blocksEncoded;codec.encode(entry);
-    assert.equal(codec.work.blocksEncoded,before,'unchanged encoding reuses all blocks');
+    const before={...codec.work};codec.encode(entry);
+    assert.equal(codec.work.blocksEncoded,before.blocksEncoded,'unchanged encoding reuses all blocks');
+    assert.equal(codec.work.bytesEncoded,before.bytesEncoded);
+    assert.equal(codec.work.blocksReused-before.blocksReused,Math.ceil(entry.bits.length/192));
+    assert.equal(codec.work.saves-before.saves,1);
+    entry.bits=entry.bits.slice(); // Replacement buffer must rebuild the entire block cache.
+    entry.bits[0]^=1;
+    const old={...codec.work};
+    assert.equal(codec.encode(entry),Buffer.from(entry.bits).toString('base64'));
+    assert.equal(codec.work.bytesEncoded-old.bytesEncoded,entry.bits.length);
+    assert.equal(codec.work.blocksEncoded-old.blocksEncoded,Math.ceil(entry.bits.length/192));
   }
   assert(codec.work.blocksReused>0);
 }

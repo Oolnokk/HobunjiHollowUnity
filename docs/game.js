@@ -24360,16 +24360,20 @@
             matches.push({ key, col, row });
           }
           matches.sort((a,b) => a.row-b.row || a.col-b.col);
+          _senseOreWork.tileLookups += matches.length; // Count the whole sparse lookup batch once.
           for (const match of matches) {
-            _senseOreWork.tileLookups++;
             const group = indexed.get(match.key);
             if (group) rocks.push(group);
           }
         } else {
           _senseOreWork.denseScans++;
+          // The legacy square has a known number of visits; keep diagnostics out of its inner loop.
+          if (radius >= 0 && Number.isFinite(radius) && Number.isFinite(playerCol) && Number.isFinite(playerRow)) {
+            const span = Math.floor(width); // Number of unit-spaced samples along either axis.
+            _senseOreWork.tileLookups += span * span;
+          }
           for (let row = playerRow - radius; row <= playerRow + radius; row++) {
             for (let col = playerCol - radius; col <= playerCol + radius; col++) {
-              _senseOreWork.tileLookups++;
               const group = indexed.get(`${col},${row}`);
               if (group) rocks.push(group);
             }
