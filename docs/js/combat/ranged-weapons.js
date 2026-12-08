@@ -4,6 +4,30 @@
 
   let deps = null;
   const projectiles = [];
+  // Default-on independent switches and numeric capture deltas; no diagnostic frame loop.
+  const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true, actorIndex: false, genericTextures: false, flaskTrailPool: false };
+  const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0, actorIndexBuilds:0, actorIndexQueries:0, actorIndexRejects:0, actorIndexFallbacks:0, genericTextureLoads:0, genericTextureReuses:0, genericTextureDisposals:0, flaskTrailCreates:0, flaskTrailReuses:0, flaskTrailDisposals:0, trailTangentReuses:0 };
+  let projectileMeasurementDepth = 0; // Only explicit timing windows pay for work-counter writes.
+  window.ProjectilePerformance = {
+    enabled: key => projectilePerfOptions[key] === true,
+    setOption(key, value) {
+      if (!Object.prototype.hasOwnProperty.call(projectilePerfOptions,key)) return false;
+      projectilePerfOptions[key] = !!value;
+      // Disabling reuse drains retired resources immediately; live leases remain valid until disposal.
+      if (!value && key === 'genericTextures') clearGenericProjectileTextures();
+      if (!value && key === 'flaskTrailPool') window.AlchemyFlasks?.clearTrailPool?.();
+      return true;
+    },
+    options: () => ({ ...projectilePerfOptions }),
+    count(key, n = 1) { if (projectileMeasurementDepth && Object.prototype.hasOwnProperty.call(projectilePerfCounts,key)) projectilePerfCounts[key] += n; },
+    beginMeasurement() {
+      projectileMeasurementDepth++;
+      let stopped=false; // Independent idempotent leases for A/B and Pixel Probe.
+      return () => { if (!stopped) { stopped=true; projectileMeasurementDepth--; } };
+    },
+    get measuring() { return projectileMeasurementDepth > 0; }, // Avoid no-op counter calls in unarmed hot paths.
+    counters: () => ({ ...projectilePerfCounts }),
+  };
   const playerLoaded = new Map();
   let playerAction = null;
   let lastEvent = 'idle';
@@ -706,6 +730,69 @@
   const projectileTrailPool = []; // Retired trail buffer/material pairs; mesh wrappers are never reused across scenes.
   const PROJECTILE_POOL_LIMIT = 16;
   const projectilePoolStats = { materialReuses: 0, geometryReuses: 0, trailReuses: 0, overflowDisposals: 0 };
+  // Generic non-weapon sprites use identical immutable sampler state. Held
+  // textures and weapon sprites still follow the original independently owned
+  // path, including their asynchronous opaque-width/aspect computation.
+  const genericProjectileTextures = new Map(); // URL -> live/idle lease record.
+  const genericProjectileTextureOwners = new WeakMap(); // Texture -> lease, including retired live entries.
+
+  function disposeGenericProjectileTexture(entry) {
+    if (!entry || entry.disposed || entry.refs) return;
+    entry.disposed = true;
+    if (genericProjectileTextures.get(entry.path) === entry) genericProjectileTextures.delete(entry.path);
+    genericProjectileTextureOwners.delete(entry.texture);
+    entry.texture?.dispose?.();
+    window.ProjectilePerformance?.count('genericTextureDisposals');
+  }
+
+  function trimGenericProjectileTextures() {
+    if (genericProjectileTextures.size <= PROJECTILE_POOL_LIMIT) return;
+    for (const entry of genericProjectileTextures.values()) {
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+      if (genericProjectileTextures.size <= PROJECTILE_POOL_LIMIT) break;
+    }
+  }
+
+  function clearGenericProjectileTextures() {
+    for (const entry of genericProjectileTextures.values()) {
+      entry.retired = true; // A live entry is no longer eligible for a new lease.
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+    }
+    genericProjectileTextures.clear();
+  }
+
+  function acquireGenericProjectileTexture(path) {
+    let entry = genericProjectileTextures.get(path);
+    if (entry) {
+      entry.refs++;
+      genericProjectileTextures.delete(path);
+      genericProjectileTextures.set(path,entry); // LRU for retired entries.
+      window.ProjectilePerformance?.count('genericTextureReuses');
+      return entry.texture;
+    }
+    entry = { path, refs:1, retired:false, disposed:false, texture:null };
+    entry.texture = new THREE.TextureLoader().load(path, undefined, undefined, () => {
+      // A failed URL must not become a permanently cached blank texture.
+      entry.retired = true;
+      if (genericProjectileTextures.get(path) === entry) genericProjectileTextures.delete(path);
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+    });
+    genericProjectileTextureOwners.set(entry.texture,entry);
+    if (!entry.retired) genericProjectileTextures.set(path,entry);
+    window.ProjectilePerformance?.count('genericTextureLoads');
+    trimGenericProjectileTextures();
+    return entry.texture;
+  }
+
+  function releaseGenericProjectileTexture(texture) {
+    const entry = texture && genericProjectileTextureOwners.get(texture);
+    if (!entry) return false;
+    entry.refs--;
+    if (!entry.refs && entry.retired) disposeGenericProjectileTexture(entry);
+    else trimGenericProjectileTextures();
+    return true;
+  }
+
   function acquireProjectileMaterial(texture) {
     const material = projectileMaterialPool.pop();
     if (material) {
@@ -738,7 +825,8 @@
   }
   function releaseProjectileMaterial(material) {
     if (!material) return;
-    material.map?.dispose?.();
+    if (releaseGenericProjectileTexture(material.map)) material.map=null;
+    else material.map?.dispose?.();
     if (pooledProjectileMaterials.has(material) && projectileMaterialPool.length < PROJECTILE_POOL_LIMIT) {
       material.map = null; // Per-shot textures remain independently owned.
       projectileMaterialPool.push(material);
@@ -793,6 +881,8 @@
       texture = textureSource.clone();
       texture.needsUpdate = true;
       updateAspect(texture);
+    } else if (!weaponSprite && def.rangedType !== 'thrown' && window.ProjectilePerformance?.enabled('genericTextures')) {
+      texture = acquireGenericProjectileTexture(def.projectileSprite);
     } else {
       texture = new THREE.TextureLoader().load(def.projectileSprite, updateAspect);
     }
@@ -919,12 +1009,32 @@
   }
 
   function updateProjectileTrails(p) {
-    const point = { x: p.x / deps.TILE, y: p.mesh.position.y - 0.01, z: p.y / deps.TILE };
+    const optimized = window.ProjectilePerformance?.enabled('trails') === true; // Preserve the legacy path for capture comparisons.
+    if (optimized && !p.trailMeshes.length) { window.ProjectilePerformance.count('trailSkips'); return; }
     const prior = p.trailPoints[p.trailPoints.length - 1];
-    if (!prior || Math.hypot(point.x - prior.x, point.z - prior.z) > 0.01) p.trailPoints.push(point);
+    const x = p.x / deps.TILE, z = p.y / deps.TILE;
+    const changed = !prior || Math.hypot(x - prior.x, z - prior.z) > 0.01; // Legacy history ignores purely vertical motion.
+    if (changed) p.trailPoints.push({ x, y: p.mesh.position.y - 0.01, z });
+    if (optimized && !changed && p.trailPoints.length >= 2 && p._trailWrittenCount === p.trailPoints.length) { window.ProjectilePerformance.count('trailSkips'); return; }
     while (p.trailPoints.length > PROJECTILE_TRAIL_MAX_POINTS) p.trailPoints.shift();
     const count = p.trailPoints.length;
     if (count < 2) return;
+    // The color ramp and draw range depend on the immutable lane color and point count, not on positions.
+    const refreshColors = !optimized || p._trailWrittenCount !== count;
+    p._trailWrittenCount = count; // A new projectile always initializes its recycled buffers.
+    window.ProjectilePerformance?.count('trailRewrites', p.trailMeshes.length);
+    // All colored lanes use the same path tangent. Reuse exact double values
+    // instead of normalizing the same neighboring samples for each lane.
+    const tangents = optimized && p.trailMeshes.length > 1
+      ? (p._trailTangents ||= new Float64Array(PROJECTILE_TRAIL_MAX_POINTS * 2)) : null;
+    if (tangents) {
+      for (let i=0;i<count;i++) {
+        const before=p.trailPoints[Math.max(0,i-1)], after=p.trailPoints[Math.min(count-1,i+1)];
+        const dx=after.x-before.x, dz=after.z-before.z, length=Math.hypot(dx,dz)||1;
+        tangents[i*2]=-dz/length; tangents[i*2+1]=dx/length;
+      }
+      window.ProjectilePerformance?.count('trailTangentReuses',count*(p.trailMeshes.length-1));
+    }
 
     for (const lane of p.trailMeshes) {
       const positionAttr = lane.mesh.geometry.attributes.position;
@@ -932,24 +1042,32 @@
       const laneOffset = (lane.laneIndex - (lane.laneCount - 1) / 2) * lane.trailWidth * 1.45;
       for (let i = 0; i < count; i++) {
         const sample = p.trailPoints[i];
-        const before = p.trailPoints[Math.max(0, i - 1)];
-        const after = p.trailPoints[Math.min(count - 1, i + 1)];
-        const dx = after.x - before.x, dz = after.z - before.z;
-        const length = Math.hypot(dx, dz) || 1;
-        const px = -dz / length, pz = dx / length;
+        let px, pz;
+        if (tangents) { px=tangents[i*2]; pz=tangents[i*2+1]; }
+        else {
+          const before = p.trailPoints[Math.max(0, i - 1)];
+          const after = p.trailPoints[Math.min(count - 1, i + 1)];
+          const dx = after.x - before.x, dz = after.z - before.z;
+          const length = Math.hypot(dx, dz) || 1;
+          px = -dz / length; pz = dx / length;
+        }
         const u = i / Math.max(1, count - 1);
         const halfWidth = lane.trailWidth * (0.18 + u * 0.82);
         const centerX = sample.x + px * laneOffset, centerZ = sample.z + pz * laneOffset;
         const vertex = i * 2;
         positionAttr.setXYZ(vertex, centerX - px * halfWidth, sample.y, centerZ - pz * halfWidth);
         positionAttr.setXYZ(vertex + 1, centerX + px * halfWidth, sample.y, centerZ + pz * halfWidth);
-        const intensity = 0.05 + 0.95 * u * u;
-        colorAttr.setXYZ(vertex, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
-        colorAttr.setXYZ(vertex + 1, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+        if (refreshColors) {
+          const intensity = 0.05 + 0.95 * u * u;
+          colorAttr.setXYZ(vertex, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+          colorAttr.setXYZ(vertex + 1, lane.color.r * intensity, lane.color.g * intensity, lane.color.b * intensity);
+        }
       }
       positionAttr.needsUpdate = true;
-      colorAttr.needsUpdate = true;
-      lane.mesh.geometry.setDrawRange(0, (count - 1) * 6);
+      if (refreshColors) {
+        colorAttr.needsUpdate = true;
+        lane.mesh.geometry.setDrawRange(0, (count - 1) * 6);
+      }
       lane.mesh.visible = true;
     }
   }
@@ -1019,9 +1137,11 @@
   function enforceEmbeddedProjectileCap(p, reserveForIncomingShot = false) {
     if (!p?.embedOnTerrain) return;
     const cap = Math.max(1, Number(p.projectileMaxEmbedded) || DEFAULT_PROJECTILE_MAX_EMBEDDED);
+    window.ProjectilePerformance?.count('capScans', projectiles.length);
     const peers = projectiles
-      .filter(other => other !== p && !other.dead && other.embedded && !other.fading && other.itemKey === p.itemKey && sameProjectilePersistenceOwner(other, p))
-      .sort((a, b) => (a.launchSerial || 0) - (b.launchSerial || 0));
+      .filter(other => other !== p && !other.dead && other.embedded && !other.fading && other.itemKey === p.itemKey && sameProjectilePersistenceOwner(other, p));
+    // Launch appends in serial order and retirement preserves order; no sort needed on the normal path.
+    if (!window.ProjectilePerformance?.enabled('capOrder')) peers.sort((a, b) => (a.launchSerial || 0) - (b.launchSerial || 0));
     const consumesSlot = reserveForIncomingShot || p.embedded; // The newly fired/inserting projectile itself counts toward the cap even though it is excluded from the peer list.
     const allowedExisting = Math.max(0, cap - (consumesSlot ? 1 : 0));
     while (peers.length > allowedExisting) startProjectileFade(peers.shift(), 'capacity');
@@ -1056,7 +1176,7 @@
 
   // The same finite 3D terrain/door sweep is used by the live projectile and the
   // player's hit predictor. Both evaluate the actual shot altitude at every sample.
-  function steppedTerrainImpact(start, end, radiusWorld) {
+  function steppedTerrainImpact(start, end, radiusWorld, knownLimit = 1) {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.1)); // Conservative, sub-tile sweeps prevent tunnelling between frames.
     const projectileRadiusPx = radiusWorld * deps.TILE; // Converts the same shot radius for the original world-to-pixel occupancy interface.
@@ -1065,6 +1185,10 @@
     const groundT = deps.projectileGridGround === true
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
+    const perf = window.ProjectilePerformance; // Read once per sweep, not per occupancy sample.
+    const measure = perf?.measuring !== false && typeof perf?.count === 'function'; // Runtime false when no capture; isolated test owners may omit the getter.
+    const bound = knownLimit < 1 && Number.isFinite(knownLimit) && perf?.enabled('terrainBound');
+    const lastSample = bound ? Math.min(samples, Math.max(1, Math.floor(knownLimit * samples) + 2)) : samples; // One conservative extra sample covers rounding at a lattice boundary.
     const contact = t => {
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
@@ -1073,12 +1197,12 @@
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
       return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
     };
-    for (let i = 1; i <= samples; i++) {
+    for (let i = 1; i <= lastSample; i++) {
       const t = i / samples;
       // Known ground contact bounds the remaining native cover search.
       const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
       if (!contact(limit)) {
-        if(groundT != null && groundT<=t)return {kind:'ground',t:groundT};
+        if(groundT != null && groundT<=t) { if (measure) perf.count('terrainSamples', i); return {kind:'ground',t:groundT}; }
         continue;
       }
       let lo = (i - 1) / samples, hi = limit;
@@ -1086,9 +1210,11 @@
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
-      if(groundT != null && groundT<=hi)return {kind:'ground',t:groundT};
+      if(groundT != null && groundT<=hi) { if (measure) perf.count('terrainSamples', i+8); return {kind:'ground',t:groundT}; }
+      if (measure) perf.count('terrainSamples', i+9); // i coarse contacts, eight refinements and final classification.
       return { kind: contact(hi) || 'solid-tile', t: hi };
     }
+    if (measure) perf.count('terrainSamples', lastSample);
     return null;
   }
 
@@ -1111,7 +1237,7 @@
     if(!deps)return null;
     const radius=.015;
     const shaftT=shaftCoverT(start,end,radius),floorT=dynamicSupportHitT(start,end,radius);
-    let first=steppedTerrainImpact(start,end,radius);
+    let first=steppedTerrainImpact(start,end,radius,Math.min(shaftT??1,floorT??1));
     if(shaftT!==null&&(!first||shaftT<=first.t))first={kind:'solid-tile',t:shaftT};
     if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
     if(!first)return null;
@@ -1128,7 +1254,7 @@
     const radiusWorld = projectileCollisionRadiusWorld(p); // Terrain, floors, walls, and doors all sweep the visible opaque projectile width.
     const shaftT = shaftCoverT(start, end, radiusWorld); // True voxel wall collision across stories.
     const floorT = dynamicSupportHitT(start, end, radiusWorld); // Registered support slabs intercept shots across stories.
-    let first = steppedTerrainImpact(start, end, radiusWorld);
+    let first = steppedTerrainImpact(start, end, radiusWorld, Math.min(shaftT ?? 1, floorT ?? 1));
     if (shaftT !== null && (!first || shaftT <= first.t)) first = { kind: 'solid-tile', t: shaftT };
     if (floorT !== null && (!first || floorT < first.t)) first = { kind: 'floor', t: floorT };
     return first;
@@ -1707,18 +1833,105 @@
     return interval ? { creature: target, interval } : null;
   }
 
-  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
+  // One synchronous, read-only run of ordinary projectile misses can share exact
+  // portrait hitbox buckets. No cache survives the update, a hit, a retirement,
+  // burning projectile callbacks, or roster/area changes. Unknown custom hitboxes
+  // keep the entire run on the original path.
+  function createProjectileActorIndexContext() {
+    const roster = deps.hostileObjects; // Existing live owner, never a new global registry.
+    const size = roster?.size ?? roster?.length; // Array and Set are the supported native rosters.
+    if (!(size >= 24) || !roster?.[Symbol.iterator]) return null;
+    let flying = 0; // Avoid indexing for isolated shots or an embedded-only crowd.
+    for (const p of projectiles) {
+      if (!p.dead && !p.embedded && !p.dungeonFire && !p.stagedTarget && ++flying >= 3) break;
+    }
+    if (flying < 3) return null;
+    return { roster, size, area: deps.getCurrentArea(), armed:false, attempted:false, index:null };
+  }
+
+  function buildProjectileActorIndex(roster, areaId) {
+    const cells = new Map(); // Exact horizontal bounds in two-tile buckets, local to this read-only run.
+    const fallback = []; // Oversized, malformed or unavailable volumes retain exact legacy tests.
+    let count = 0, order = 0;
+    for (const actor of roster) {
+      const ordinal = order++; // Preserve the native roster's first-hit tie breaking.
+      if (actor.health <= 0 || (actor.areaId && actor.areaId !== areaId) || actor._denHidden) continue;
+      if (typeof actor.__targetableHitbox === 'function') return null; // Custom providers may have their own live invalidation.
+      const box = actorHitbox(actor)?.box;
+      const entry = { actor, ordinal, stamp:0 };
+      count++;
+      const x0 = Math.floor(box?.min?.x / 2), x1 = Math.floor(box?.max?.x / 2);
+      const z0 = Math.floor(box?.min?.z / 2), z1 = Math.floor(box?.max?.z / 2);
+      if (![x0,x1,z0,z1].every(Number.isSafeInteger) || x1 < x0 || z1 < z0 || (x1-x0+1)*(z1-z0+1) > 64) {
+        fallback.push(entry);
+        continue;
+      }
+      for (let x=x0;x<=x1;x++) for (let z=z0;z<=z1;z++) {
+        const key = x + ',' + z;
+        let bucket = cells.get(key);
+        if (!bucket) cells.set(key,bucket=[]);
+        bucket.push(entry);
+      }
+    }
+    return { cells, fallback, count, serial:0 };
+  }
+
+  function queryProjectileActorIndex(index, start, end, radius) {
+    if (!Number.isFinite(radius) || radius < 0) return null;
+    // One extra cell on each side is conservative at floating-point boundaries.
+    const x0=Math.floor((Math.min(start.x,end.x)-radius)/2)-1, x1=Math.floor((Math.max(start.x,end.x)+radius)/2)+1;
+    const z0=Math.floor((Math.min(start.z,end.z)-radius)/2)-1, z1=Math.floor((Math.max(start.z,end.z)+radius)/2)+1;
+    if (![x0,x1,z0,z1].every(Number.isSafeInteger) || (x1-x0+1)*(z1-z0+1)>128) return null;
+    const stamp=++index.serial; // Deduplicate multi-cell actors without a per-query Set.
+    const found=index.fallback.slice();
+    for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++) {
+      const bucket=index.cells.get(x+','+z);
+      if (!bucket) continue;
+      for(const entry of bucket) {
+        if(entry.stamp===stamp) continue;
+        entry.stamp=stamp;
+        found.push(entry);
+      }
+    }
+    found.sort((a,b)=>a.ordinal-b.ordinal); // Equal intersection times resolve identically to the full scan.
+    return found.map(entry=>entry.actor);
+  }
+
+  function projectileHostileCandidates(context,start,end,radius,areaId) {
+    const roster=deps.hostileObjects;
+    if (!context?.armed) return roster;
+    if (context.roster!==roster || context.area!==areaId || context.size!==(roster?.size??roster?.length)) {
+      context.index=null; context.attempted=true; // A changed roster or map may never revive the old snapshot.
+      return roster;
+    }
+    if (!context.attempted) {
+      context.attempted=true; // At most one build per update, and only after one confirmed miss.
+      context.index=buildProjectileActorIndex(roster,areaId);
+      if (context.index) window.ProjectilePerformance?.count('actorIndexBuilds');
+    }
+    const candidates=context.index && queryProjectileActorIndex(context.index,start,end,radius);
+    if (!candidates) { window.ProjectilePerformance?.count('actorIndexFallbacks'); return roster; }
+    window.ProjectilePerformance?.count('actorIndexQueries');
+    window.ProjectilePerformance?.count('actorIndexRejects',context.index.count-candidates.length);
+    return candidates;
+  }
+
+  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null, indexContext = null) {
+    let candidatesTested = 0; // Aggregate work once per sweep rather than calling the diagnostic for each actor.
     let nearest = null;
-    for (const c of deps.hostileObjects) {
+    for (const c of (indexContext ? projectileHostileCandidates(indexContext,start,end,projectileRadius,areaId) : deps.hostileObjects)) {
       if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
+      candidatesTested++;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
     }
+    window.ProjectilePerformance?.count('actorCandidates', candidatesTested);
     return nearest;
   }
 
   function nearestPlayerCompanionHit(start, end, projectileRadius, areaId) {
+    let candidatesTested = 0; // Aggregate work once per sweep rather than calling the diagnostic for each actor.
     let nearest = null; // Finds the first player-owned ground companion crossed by this enemy projectile.
     const combatDeps = window.Combat?.deps; // Shared combat state owns the player and his pets, even if ranged injection omitted them.
     const companions = deps.companionObjects || combatDeps?.companionObjects; // Reuse the live roster instead of allocating a projectile-specific list.
@@ -1728,10 +1941,12 @@
           (c.master && c.master !== player) ||
           c._downed || c._deathTransitionStarted || c.health <= 0 ||
           (c.areaId && c.areaId !== areaId)) continue; // Shoulder pets, mounts, NPC hounds, downed pets and enemy allies cannot intercept shots.
+      candidatesTested++;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
     }
+    window.ProjectilePerformance?.count('actorCandidates', candidatesTested);
     return nearest;
   }
 
@@ -1763,7 +1978,7 @@
     window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1); // Same arrow hit, twice the pitch for darts only.
   }
 
-  function projectileHit(p, maxSegmentT = 1) {
+  function projectileHit(p, maxSegmentT = 1, indexContext = null) {
     const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const projectileRadius = projectileCollisionRadiusWorld(p); // Same opaque-pixel hitbox used by terrain, actors and breakable cover.
@@ -1778,7 +1993,7 @@
       : Math.max(1, scaledDamage);
     const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff;
     if (p.team === 'player') {
-      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
+      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId, null, indexContext);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
       const fireLimit = Math.min(segmentLimit, coverHit?.t ?? segmentLimit, shatterHit?.t ?? segmentLimit, nearest?.interval.enter ?? segmentLimit);
       window.DungeonFire?.contactProjectile?.(p, start, end, fireLimit, projectileRadius); // Fire-reactive mechanisms obey the same swept, occlusion-capped projectile path.
@@ -1825,7 +2040,7 @@
     }
     let friendly = p.stagedTarget
       ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
-      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
+      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner, indexContext);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
     let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
     const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
@@ -1942,11 +2157,15 @@
   }
 
   function updateProjectiles(dt) {
+    if (!projectiles.length) return; // No scan, context or retirement work in the ordinary idle case.
+    let indexContext = window.ProjectilePerformance?.enabled('actorIndex') ? createProjectileActorIndexContext() : null; // Never survives this update.
     for (const p of projectiles) {
       if (p.dead) continue;
-      if (p.areaId !== deps.getCurrentArea()) { disposeProjectile(p); continue; }
+      if (p.areaId !== deps.getCurrentArea()) { indexContext=null; disposeProjectile(p); continue; }
+      if (p.dungeonFire || p._dungeonFire) indexContext=null; // Fire contact/emitters may invoke world callbacks.
 
       if (p.embedded) {
+        window.ProjectilePerformance?.count('embeddedSteps');
         window.DungeonFire?.updateProjectile?.(p, dt); // Embedded burning weapons retain a short-lived flame until their normal fade/disposal.
         p.embeddedAgeS += dt;
         const normalFadeDurationS = Math.min(p.projectileFadeS, p.projectilePersistS);
@@ -1956,11 +2175,12 @@
         if (p.fading) {
           p.fadeElapsedS += dt;
           setProjectileVisualOpacity(p, 1 - p.fadeElapsedS / Math.max(0.05, p.fadeDurationS));
-          if (p.fadeElapsedS >= p.fadeDurationS) disposeProjectile(p);
+          if (p.fadeElapsedS >= p.fadeDurationS) { indexContext=null; disposeProjectile(p); }
         }
         continue;
       }
 
+      window.ProjectilePerformance?.count('flightSteps');
       p.prevX = p.x; p.prevY = p.y; p.prevWorldY = p.worldY;
       const dx = p.vx * dt, dy = p.vy * dt;
       const horizontalStepPx = Math.hypot(dx, dy);
@@ -1983,8 +2203,9 @@
       window.DungeonFire?.updateProjectile?.(p, dt); // Keeps thrown metal-pixel embers and upright arrow flames attached to the live trajectory.
 
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
-      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
+      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1, indexContext); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
+        indexContext=null; // Damage can mutate any actor, pose or roster membership.
         if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
         settleProjectileAttack(p);
         disposeProjectile(p);
@@ -1992,6 +2213,8 @@
       }
       const terrainImpact = hit?.kind === 'cover' ? hit : sweptTerrainImpact;
       if (terrainImpact) {
+        indexContext=null; // Cover callbacks and embedding can mutate world state.
+        if (p.flightDistancePx <= deps.TILE * 0.5) window.ProjectilePerformance?.count('immediateTerrainImpacts');
         settleProjectileAttack(p);
         hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
@@ -2013,13 +2236,36 @@
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
+        indexContext=null; // Retirement may dispatch an attack-outcome event.
         settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }
       updateProjectileTrails(p);
+      if (indexContext) indexContext.armed=true; // Only consecutive nonterminal ordinary steps reuse the snapshot.
     }
-    for (let i = projectiles.length - 1; i >= 0; i--) if (projectiles[i].dead) projectiles.splice(i, 1);
+    if (window.ProjectilePerformance?.enabled('retirement')) {
+      // A no-death frame does exactly one read-only scan, like legacy.
+      // Native splice is cheaper for one retirement; compact only a genuine batch.
+      let firstDead=-1, deadCount=0;
+      for (let i=0;i<projectiles.length;i++) {
+        if (!projectiles[i].dead) continue;
+        if (firstDead<0) firstDead=i;
+        deadCount++;
+      }
+      if (deadCount===1) projectiles.splice(firstDead,1);
+      else if (deadCount>1) {
+        let write=firstDead; // Preserve the untouched prefix and the launch order.
+        for (let read=firstDead+1;read<projectiles.length;read++) {
+          const p=projectiles[read];
+          if (!p.dead) projectiles[write++]=p;
+        }
+        projectiles.length=write;
+      }
+      if (deadCount) window.ProjectilePerformance.count('retired',deadCount);
+    } else {
+      for (let i = projectiles.length - 1; i >= 0; i--) if (projectiles[i].dead) { projectiles.splice(i, 1); window.ProjectilePerformance?.count('retired'); }
+    }
   }
 
   // Real vertical aim for a bandit's shot — targetPlayer.x/y (horizontal)
@@ -2395,6 +2641,11 @@
     return { aimAngle, moving: false, handled: true };
   }
 
+  // A released thrown weapon must stay hidden even if a separate LOD owner restores its holder.
+  function banditHeldVisible(c) {
+    return !!c?._rangedMode && !(c._rangedAction?.kind === 'fire' && c._rangedAction.fired && defFor(c.def?.rangedWeaponKey)?.rangedType === 'thrown');
+  }
+
   function updateBanditVisual(c) {
     const holder = c._banditRangedToolHolder;
     if (!holder) return;
@@ -2581,7 +2832,7 @@
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
-    isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,
+    isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual, banditHeldVisible,
     beginBanditAction, // Shared timing/charge setup for isolated loadout animation previews.
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
     cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
@@ -2604,6 +2855,8 @@
     get config() { return CONFIG; },
   };
   window.__rangedDebug = {
+    // Explicit probe only: inspect unexpected projectile children without traversing live shots every frame.
+    get projectileHierarchy() { return projectiles.slice(0, 24).map(p => { const nodes = []; p.mesh?.traverse?.(node => nodes.push({name:node.name || '',type:node.type || '',hand: /hand|limb|portrait/i.test(node.name || '')})); return {itemKey:p.itemKey,owner:p.owner?.id ?? null,embedded:p.embedded,nodes}; }); },
     get projectilePool() { return { ...projectilePoolStats, materials: projectileMaterialPool.length, geometries: projectileGeometryPool.length, trails: projectileTrailPool.length }; }, // Read only when mobile diagnostics are opened.
     get hitboxWork() { return { builds: actorHitboxBuilds, reuses: actorHitboxReuses }; }, // Shared CPU-work evidence, available without browser devtools.
     get projectiles() { return projectiles.map(p => ({ itemKey: p.itemKey, team: p.team, ammoId: p.ammoId, x: p.x, y: p.y, vx: p.vx, vy: p.vy, worldY: p.worldY, vyWorld: p.vyWorld, distancePx: p.distancePx, flightDistancePx: p.flightDistancePx, projectileSpeedPxS: p.projectileSpeedPxS, projectileSpeedMultiplier: p.projectileSpeedMultiplier, projectileDropStartTiles: p.projectileDropStartTiles, projectileGravityWorldS2: p.projectileGravityWorldS2, lockLaunchAlignment: p.lockLaunchAlignment, embedded: p.embedded, embeddedAgeS: p.embeddedAgeS, impactKind: p.impactKind, fading: p.fading, fadeReason: p.fadeReason, launchTransformMode: p.launchTransformMode, facingSource: p.launchTransformMode === 'held-strike-plane' ? 'sampled-held-plane' : (p.fallbackEndFlip ? 'config-flip-fallback' : 'flight-frame'), spinAxis: p.spinRateRad ? 'png-local-z' : null, collisionRadiusWorld: projectileCollisionRadiusWorld(p), opaqueBounds: p.mesh?.userData?.projectilePlane?.userData?.opaqueBounds || null, trailAfflictionIds: [...p.trailAfflictionIds] })); },
@@ -2650,7 +2903,8 @@
     firePlayer: (itemKey) => startPlayerAction(itemKey),
     idlePose: itemKey => ({ ...idlePose(itemKey) }),
     snapshot: () => ({
-      latestChange: 'Fishing spears use the same tip-down flight frame as arrows; held spin, release position, texture and size are retained.',
+      latestChange: 'Projectile phase 1: default-on trail upload skips, stable retirement, bounded terrain samples and ordered embed caps.',
+      projectilePerformance: { options: window.ProjectilePerformance.options(), counters: window.ProjectilePerformance.counters() },
       staminaCosts: { loadFraction: DEFAULT_RANGED_LOAD_STAMINA_FRACTION, thrownChargeReady: chargeStaminaCostForPose(window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE), thrownChargeFull: chargeStaminaCostForPose(1), thrownChargeReadyPose: window.Combat?.chargedBreakerData?.MIN_READY_POSE ?? HELD_CHARGE_MIN_READY_POSE },
       lastEvent, lastAudioEvent, lastTerrainImpact: lastTerrainImpact ? { ...lastTerrainImpact } : null, lastTorchThrow, fireTriggerToProjectileMaxMs: MAX_FIRE_TRIGGER_TO_PROJECTILE_S * 1000, projectileDeadzoneDeg: PROJECTILE_PERP_DEAD_DEG, defaultProjectileSpeedMultiplier: DEFAULT_PROJECTILE_SPEED_MULTIPLIER,
       equippedRanged: deps?.getEquippedRangedKey?.() || null,

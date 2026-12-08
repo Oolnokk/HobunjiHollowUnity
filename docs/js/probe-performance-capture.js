@@ -134,6 +134,7 @@
     // Explicit start/end only. Never flush classification or perform a scene scan.
     const result = {};
     for (const [name, read] of [
+      ['projectiles', () => window.ProjectilePerformance?.counters?.()], // Projectile work deltas, no extra simulation.
       ['worldCollision', () => window.WorldCollision?.performanceCounters?.()], // Bounded capture counter deltas.
       ['sceneLoad', () => window.SceneLoadSummary?.summary?.()], // Hostiles by state/distance at window start and end, so recordings are comparable.
       ['npcPathing', () => window.NpcPathfinding?.debugSnapshot?.()], // Searches and expanded nodes inside the window attribute NPC-walker spikes.
@@ -203,6 +204,7 @@
     if (!s) return lastReport;
     s.stoppedAt=clock(); // Drain browser observations before any pixel-probe work.
     session = null;
+    s.stopProjectileMeasurement?.(); // Close the counter lease before report construction.
     const staticTiming=s.collisionTiming?.stop(); // End timing before any diagnostic cleanup/readout.
     const collisionEnd=window.WorldCollision?.performanceCounters?.(); // Boundary snapshot, not post-cleanup work.
     stopBrowser(s);
@@ -234,7 +236,7 @@
   }
   function cancel() {
     const s = session; session = null; lastReport = null;
-    if (s) { s.stoppedAt=clock(); s.collisionTiming?.stop(); stopBrowser(s); }
+    if (s) { s.stoppedAt=clock(); s.stopProjectileMeasurement?.(); s.collisionTiming?.stop(); stopBrowser(s); }
     s?.off?.();
     s?.schedulerOff?.();
   }
@@ -250,6 +252,7 @@
         'long-animation-frame':{supported:false,count:0,totalMs:0,worst:[]}},
       builds:{frames:0,renderObjects:0,nodeBuilds:0,nodeBuildMs:0,pipelines:0,pipelineMs:0,programs:0,byLabel:new Map()},
       off: null, schedulerOff: null, hookAvailable: false, matrixFailures: 0, nonWorld: 0, startCounters:counters() };
+    s.stopProjectileMeasurement=window.ProjectilePerformance?.beginMeasurement?.(); // Only armed captures collect projectile work.
     observeBrowser(s);
     const collisionStart=window.WorldCollision?.performanceCounters?.(); // Exclude baseline observers and other diagnostic readers.
     if(collisionStart)s.startCounters.worldCollision=collisionStart;

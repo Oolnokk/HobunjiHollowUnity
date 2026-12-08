@@ -123,7 +123,7 @@ assert(reposition.includes('c._collisionRepositionDebug = {'), 'collision escape
 assert(foliage.includes('amp * originBlend'), 'procedural trunk/spine bases stay centered on their authored tile origin');
 assert(!volume.includes('moveCreatureToward'), 'AI movement is not routed through cover collision');
 
-assert(ranged.includes('nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner)'), 'enemy projectiles test allied hostile bodies before reaching the player');
+assert(ranged.includes('nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner, indexContext)'), 'enemy projectiles test allied hostile bodies before reaching the player');
 assert(ranged.includes('friendlyFireHits++'), 'allied enemy impacts are counted as friendly fire');
 assert(ranged.includes('friendlyFire: true'), 'friendly-fire creature damage is explicitly tagged');
 assert(ranged.includes("lastEvent = `friendly-fire:"), 'mobile ranged diagnostics identify friendly-fire impacts');

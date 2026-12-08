@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'); // Reads the actual ranged runtime, not a rewritten fire handler.
 const source = fs.readFileSync('docs/js/combat/ranged-weapons.js', 'utf8');
-const from = source.indexOf('  function projectileHit(p, maxSegmentT = 1) {');
+const from = source.indexOf('  function projectileHit(p, maxSegmentT = 1, indexContext = null) {');
 const to = source.indexOf('\n  // Projectile orientation begins', from);
 assert(from >= 0 && to > from, 'shipped projectileHit function not found');
 const shipped = source.slice(from, to);

@@ -63,7 +63,23 @@
   const cloudHider = drawHider('clouds', 'hobunji_cloud_domes');
 
   // group, id, name, desc, default (on = the shipped optimisation), available(), read(), write(on), ownsPersistence.
+  // These simulation-side switches share the existing on-device A/B controls.
+  const projectileToggle = (key, name, desc, on = true) => ({
+    group: 'Projectile performance', id: 'projectile-' + key, name, desc,
+    on, benchmark: true,
+    available: () => typeof window.ProjectilePerformance?.setOption === 'function',
+    read: () => window.ProjectilePerformance.enabled(key),
+    write: on => window.ProjectilePerformance.setOption(key,on),
+  });
   const TOGGLES = [
+    projectileToggle('actorIndex', 'Index actor hitboxes during projectile volleys', 'Experimental: reuse exact nearby hitbox buckets only across consecutive ordinary misses in one projectile update; falls back after impact, burning or roster changes.', false),
+    projectileToggle('genericTextures', 'Reuse generic ranged sprite textures', 'Share immutable arrow, bolt and dart textures; held and weapon art stays independently owned.', false),
+    projectileToggle('flaskTrailPool', 'Pool retired flask trail resources', 'Reuse geometry and material only after the mote retires; reset recipe color and opacity. No shared live resources.', false),
+    projectileToggle('trails', 'Skip unchanged projectile trail uploads', 'No trail buffer work for unenchanted shots or unchanged trail history.'),
+    projectileToggle('retirement', 'Compact retired projectiles', 'Stable in-place cleanup of dead shots instead of repeated array splices.'),
+    projectileToggle('terrainBound', 'Bound projectile terrain sweeps', 'Stop legacy samples beyond a proven earlier collision, retaining the original sample lattice.'),
+    projectileToggle('capOrder', 'Reuse embedded projectile launch order', 'Avoid sorting already ordered embedded-weapon candidates.'),
+    projectileToggle('flaskParticles', 'Reuse flask particle drag factor', 'Compute the same drag coefficient once per frame instead of twice per particle.'),
     { group: 'Experimental depth outlines', id: 'depthOutlineDistanceTaper', name: 'Thinner distant depth outlines', on: false,
       desc: 'Screen-space depth mode only. Near ink retains its original width; distant ink becomes thinner. No extra render passes or depth samples.',
       available: () => typeof window.WorldRenderPipeline?.setDepthOutlineDistanceTaper === 'function',
@@ -279,7 +295,7 @@
   // Benchmark the same runtime owners as Settings, without writing preferences.
   // A strict live read (not the stored fallback) catches rejected/no-op switches.
   function benchmarkOptIns() {
-    return settingsToggles.filter(t => t.on === false).map(t => ({
+    return settingsToggles.filter(t => t.on === false || t.benchmark === true).map(t => ({
       id: t.id, name: t.name, available: t.available,
       read() { heldMemo = null; return t.read(); },
       write(on) { t.write(on, { persist: false }); heldMemo = null; },

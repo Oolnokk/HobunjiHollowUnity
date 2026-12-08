@@ -37,6 +37,8 @@
   const LANDING_SHADOW_FADE_IN_S = 0.12; // Ground cue appears almost immediately at release, independent of flight length.
   const impactEffects = []; // Bounded, module-owned Three.js splash presentations.
   const projectileTrails = []; // Short luminous motes shed by active flask projectiles.
+  const flaskTrailResourcePool = []; // Retired independent geometry/material pairs, never scene-owned meshes.
+  const FLASK_TRAIL_POOL_LIMIT = 16; // Bounded retained GPU resources, even after dense volleys.
   const SFX_CUES = Object.freeze({ // Semantic placeholders; audio assets are intentionally configured outside this module.
     aimStart: 'flask_aim_start',
     release: 'flask_throw_release',
@@ -551,21 +553,41 @@
     effect?.flashGeometry?.dispose?.(); effect?.flashMaterial?.dispose?.();
   }
 
+  function clearTrailPool() {
+    for (const pair of flaskTrailResourcePool) {
+      pair.geometry.dispose?.(); pair.material.dispose?.();
+      window.ProjectilePerformance?.count('flaskTrailDisposals');
+    }
+    flaskTrailResourcePool.length=0;
+  }
+
   function spawnProjectileTrail(projectile) {
     const THREE = deps.THREE; // Runtime Three namespace.
-    const geometry = new THREE.SphereGeometry(0.035, 5, 4); // Tiny low-poly trail mote.
     const color = projectile.definition.particleColors?.[1] || projectile.definition.particleColors?.[0] || '#c8ffd3'; // Secondary recipe color.
-    const material = new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.7, depthWrite:false, blending:THREE.AdditiveBlending }); // Luminous trail material.
-    const mesh = new THREE.Mesh(geometry, material);
+    const pair = window.ProjectilePerformance?.enabled('flaskTrailPool') ? flaskTrailResourcePool.pop() : null;
+    const geometry = pair?.geometry || new THREE.SphereGeometry(0.035, 5, 4);
+    const material = pair?.material || new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.7, depthWrite:false, blending:THREE.AdditiveBlending });
+    if (pair) {
+      material.color.set(color); material.opacity=0.7; // Never borrow a live or faded recipe's appearance.
+      window.ProjectilePerformance?.count('flaskTrailReuses');
+    } else window.ProjectilePerformance?.count('flaskTrailCreates');
+    const mesh = new THREE.Mesh(geometry, material); // New scene identity and unit scale.
     mesh.position.copy(projectile.mesh.position);
     deps.getActiveScene?.()?.add(mesh);
-    projectileTrails.push({ mesh, geometry, material, age:0, maxAge:0.32 });
+    projectileTrails.push({ mesh, geometry, material, area:projectile.area, age:0, maxAge:0.32 });
     while (projectileTrails.length > 36) disposeProjectileTrail(projectileTrails.shift());
   }
 
   function disposeProjectileTrail(trail) {
-    trail?.mesh?.parent?.remove?.(trail.mesh);
-    trail?.geometry?.dispose?.(); trail?.material?.dispose?.();
+    if (!trail || trail.disposed) return;
+    trail.disposed=true;
+    trail.mesh?.parent?.remove?.(trail.mesh);
+    if (window.ProjectilePerformance?.enabled('flaskTrailPool') && flaskTrailResourcePool.length < FLASK_TRAIL_POOL_LIMIT) {
+      flaskTrailResourcePool.push({geometry:trail.geometry,material:trail.material});
+    } else {
+      trail.geometry?.dispose?.(); trail.material?.dispose?.();
+      window.ProjectilePerformance?.count('flaskTrailDisposals');
+    }
   }
 
   function update(dt) {
@@ -601,26 +623,31 @@
       if (projectile.trailAccumulator >= 0.045 && ratio < 0.96) { projectile.trailAccumulator = 0; spawnProjectileTrail(projectile); }
       if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); }
     }
+    const trailArea = projectileTrails.length ? deps.getCurrentArea?.() : null; // One area read for the entire mote list.
     for (let index = projectileTrails.length - 1; index >= 0; index--) {
       const trail = projectileTrails[index]; // Short-lived projectile trail mote.
+      if (trail.area != null && trail.area !== trailArea) { disposeProjectileTrail(trail); projectileTrails.splice(index,1); continue; }
       trail.age += Math.max(0, dt);
       trail.mesh.material.opacity = 0.7 * Math.max(0, 1 - trail.age / trail.maxAge);
       trail.mesh.scale.setScalar(1 + trail.age * 2.6);
       if (trail.age >= trail.maxAge) { disposeProjectileTrail(trail); projectileTrails.splice(index, 1); }
     }
+    const optimizeParticles = window.ProjectilePerformance?.enabled('flaskParticles') === true; // A/B legacy drag math without changing particle motion.
+    const sharedDrag = optimizeParticles && impactEffects.length ? Math.pow(0.055, dt) : 0;
     for (let index = impactEffects.length - 1; index >= 0; index--) {
       const effect = impactEffects[index]; // Dramatic impact presentation with bounded lifetime.
       effect.age += Math.max(0, dt);
       const t = Math.min(1, effect.age / effect.maxAge); // Normalized effect lifetime.
       effect.clouds.forEach((cloud, cloudIndex) => {
         const positions = cloud.geometry.attributes.position.array; // Mutated in place, avoiding per-frame objects.
+        window.ProjectilePerformance?.count('flaskParticleUpdates', positions.length / 3);
         for (let particleIndex = 0; particleIndex < positions.length / 3; particleIndex++) {
           positions[particleIndex * 3] += cloud.velocities[particleIndex * 3] * dt;
           positions[particleIndex * 3 + 1] += cloud.velocities[particleIndex * 3 + 1] * dt;
           positions[particleIndex * 3 + 2] += cloud.velocities[particleIndex * 3 + 2] * dt;
-          cloud.velocities[particleIndex * 3] *= Math.pow(0.055, dt);
+          cloud.velocities[particleIndex * 3] *= (optimizeParticles ? sharedDrag : Math.pow(0.055, dt));
           cloud.velocities[particleIndex * 3 + 1] -= (cloudIndex ? 1.3 : 5.8) * dt;
-          cloud.velocities[particleIndex * 3 + 2] *= Math.pow(0.055, dt);
+          cloud.velocities[particleIndex * 3 + 2] *= (optimizeParticles ? sharedDrag : Math.pow(0.055, dt));
         }
         cloud.geometry.attributes.position.needsUpdate = true;
         cloud.material.opacity = (cloudIndex ? 0.62 : 0.95) * Math.max(0, 1 - t);
@@ -653,7 +680,7 @@
   addEventListener('blur', () => { if (!cancelQuickFlask('blur')) cancelAim(); }); // Losing input focus cancels without consuming a flask.
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelQuickFlask('hidden'); });
 
-  window.AlchemyFlasks = { flightDuration,flightPosition,init, selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
+  window.AlchemyFlasks = { flightDuration,flightPosition,init, selectQuickFlask, cancelQuickFlask, quickSelectionSnapshot, isQuickFlaskActive: () => !!quickFlask, beginAim, setTarget, setTargetFromVector, cancelAim, confirmThrow, throwFromEntity, primaryAction, heldActions, update, diagnostics, clearTrailPool, SFX_CUES, get aiming() { return !!aimState; }, MAX_THROW_RADIUS_TILES };
 })();
 
 // The shared selector presentation and contextual Potion Select adapter both

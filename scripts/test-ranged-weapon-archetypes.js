@@ -317,7 +317,7 @@ assert.match(rangedWeaponsSource, /DEFAULT_PROJECTILE_EMBED_PERSIST_S = 10/, 'Em
 assert.match(rangedWeaponsSource, /DEFAULT_PROJECTILE_MAX_EMBEDDED = 3/, 'Embedded projectile default cap must be three per owner and weapon.');
 assert.match(rangedWeaponsSource, /enforceEmbeddedProjectileCap\(p, true\)/, 'Firing a new persistent projectile must reserve a slot immediately so the oldest embedded copy starts fading at the cap.');
 assert.match(rangedWeaponsSource, /startProjectileFade\(peers\.shift\(\), 'capacity'\)/, 'The oldest persistent projectile must fade rather than pop when displaced.');
-assert.match(rangedWeaponsSource, /projectileHit\(p, sweptTerrainImpact\?\.t \?\? 1\)/, 'Arcing collision must stop actor sweeps at an earlier terrain impact so projectiles cannot hit through the ground.');
+assert.match(rangedWeaponsSource, /projectileHit\(p, sweptTerrainImpact\?\.t \?\? 1, indexContext\)/, 'Arcing collision must stop actor sweeps at an earlier terrain impact so projectiles cannot hit through the ground.');
 assert.match(rangedWeaponsSource, /setHeldRangedVisible\?\.\(action\.itemKey, false\)/, 'Held weapon must hide on the projectile-spawn frame.');
 assert.match(rangedWeaponsSource, /restoreHeldThrownWeapon\(action\)/, 'Held weapon must return only when the release action completes back at Neutral.');
 assert.match(rangedWeaponsSource, /p\.def\.damage \* falloff \* \(Number\.isFinite\(p\.damageScale\)/, 'Thrown projectile raw damage must multiply by released visible windup percentage.');
