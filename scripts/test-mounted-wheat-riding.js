@@ -225,6 +225,7 @@ assert(mount.x > 9.5 * T, 'three-rock patch does not permanently obstruct forwar
 assert.equal(win.Mounts.ridingDebug.autoRockJumps, 1, 'rock cluster is crossed with one shared plan');
 assert(topFrames>5,'mount spends time on the continuous top rather than hopping between rocks');
 assert.equal(player.physicalFeetY,0,'exit restores actual ordinary ground height');
+const automaticRockJump = win.PlayerJump; // Restore for the tall-rock rejection fixture below.
 delete win.PlayerJump; // Preserve the manual-vault fixture's pre-existing ground/air API setup.
 
 
@@ -362,6 +363,7 @@ grid[6][20] = { type: 'rock', rockKind: 'undiggableBoulder', boulderId: 'tall', 
 rockCells.add('20,6');
 mount.x = 18.5 * T; mount.y = 6.5 * T;
 input.x = 1; input.y = 0; // Collision must be exercised under real throttle, not obsolete automatic cruise.
+win.PlayerJump = automaticRockJump; // Non-vacuous tall-rock rejection with the shared planner enabled.
 const beforeTallRock = win.Mounts.ridingDebug.autoRockJumps;
 for (let i = 0; i < 180; i++) {
   now += 1000 / 60;
@@ -370,6 +372,7 @@ for (let i = 0; i < 180; i++) {
 }
 assert.equal(win.Mounts.ridingDebug.autoRockJumps, beforeTallRock, 'tall boulders are not eligible for automatic jumps');
 assert(mount.x < 20 * T, 'the horse stops at the boulder instead of passing through it');
+delete win.PlayerJump; // Original manual fixture remains separate.
 
 // A manual jump must not defeat the solid-boulder collision check.
 assert.equal(win.Mounts.jumpMount(), true, 'jump is available even while facing an impassable boulder');
