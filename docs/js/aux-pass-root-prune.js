@@ -55,7 +55,8 @@
   const owners = new WeakMap(); // Explicitly enrolled root -> revision state; no global scene registry.
   const eventStats = { enrolled: 0, retired: 0, topologyInvalidations: 0, layerInvalidations: 0,
     eventCacheHits: 0, eventRevalidations: 0, eventRevalidatedNodes: 0, legacyRevalidatedNodes: 0,
-    auditChecks: 0, auditViolations: 0, auditNodes: 0, auditMs: 0, eventWatchMs: 0, eventWatchNodes: 0 };
+    auditChecks: 0, auditViolations: 0, auditNodes: 0, auditMs: 0, eventWatchMs: 0, eventWatchNodes: 0,
+    legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0 };
   let lastAuditViolation = null; // Mobile probe exports the last mismatch, without retaining a scene graph.
   const watchStack = []; // Reused only when installing instance-local layer observers.
 
@@ -70,7 +71,7 @@
   function failOpen(state) {
     // A mutation during an active draw must not leave a newly eligible root hidden.
     const i = hidden.indexOf(state.object);
-    if (i >= 0) { hidden[i].visible = true; hidden.splice(i, 1); }
+    if (i >= 0) { hidden[i].visible = hiddenValues[i]; hidden.splice(i, 1); hiddenValues.splice(i, 1); }
   }
 
   function retire(state) {
@@ -86,15 +87,19 @@
     // Called BEFORE the existing shared Object3D structure wrapper mutates anything.
     // Native add/reparent invokes remove on the old parent, but inspect both ends
     // now as well, including direct root detachment and clear().
+    if (!eventStats.enrolled) return;
+    const profile = eventDrivenEnabled && measuring();
+    const start = profile ? performance.now() : 0;
     let state = owningState(parent);
     if (state && !state.retired) { state.topologyRevision++; eventStats.topologyInvalidations++; retire(state); }
     const affected = method === 'clear' ? parent.children : objects;
     for (let i = 0; i < affected.length; i++) {
       const object = affected[i];
-      if (!object?.isObject3D) continue;
+      if (!object?.isObject3D || !object.parent) continue;
       state = owningState(object);
       if (state && !state.retired) { state.topologyRevision++; eventStats.topologyInvalidations++; retire(state); }
     }
+    if (profile) eventStats.topologyInvalidationMs += performance.now() - start;
   }
 
   function enrollStaticRoot(object) {
@@ -104,6 +109,10 @@
       || object.userData?.denseForestWall !== true || object.userData?.backgroundScenery !== true
       || root.OutlineRenderPerformance?.staticWallTopologyNotifications !== true
       || !root.THREE?.Layers) return false;
+    const proto = root.THREE.Object3D?.prototype;
+    for (const method of ['clear', 'attach']) {
+      if (typeof proto?.[method] === 'function' && proto[method].__hobunjiStructureEpochWrapped !== true) return false;
+    }
     if (owners.has(object)) return !owners.get(object).retired;
     owners.set(object, { object, mask: 0, nodes: 0, topologyRevision: 0, layerRevision: 0,
       valid: false, watched: false, retired: false });
@@ -113,10 +122,13 @@
 
   function dirtyLayer(state) {
     if (state.retired) return;
+    const profile = eventDrivenEnabled && measuring();
+    const start = profile ? performance.now() : 0;
     state.layerRevision++;
     state.valid = false;
     eventStats.layerInvalidations++;
     if (eventDrivenEnabled) failOpen(state);
+    if (profile) eventStats.layerInvalidationMs += performance.now() - start;
   }
 
   function watchNode(node, state) {
@@ -163,7 +175,7 @@
   }
 
   function eventUnion(object, state, passMask, profile) {
-    if (state.retired) return null;
+    if (state.retired || !object.parent?.isScene || object.parent.parent) return null;
     if (!state.watched && !installWatches(object, state, profile)) return null;
     if (!state.valid) {
       const start = profile ? performance.now() : 0;
@@ -221,6 +233,7 @@
     cursors.set(scene, index);
     stats.revalidatedNodes += spent;
     eventStats.legacyRevalidatedNodes += spent;
+    eventStats.legacyRootsVisited += visited;
   }
 
   // Call once per world frame, before the passes. Cheap when disabled.
@@ -234,11 +247,13 @@
   // restore the outer mask's visibility; on return recompute the outer scope.
   // Existing held-replay callers still avoid initiating a nested prune.
   const hidden = []; // Only roots whose visible flag this module changed.
+  const hiddenValues = []; // Original values, restored exactly.
   const scopes = []; // Reused by depth; no per-pass allocation in steady state.
   let depth = 0;
   function restoreHidden() {
-    for (let i = 0; i < hidden.length; i++) hidden[i].visible = true;
+    for (let i = 0; i < hidden.length; i++) hidden[i].visible = hiddenValues[i];
     hidden.length = 0;
+    hiddenValues.length = 0;
   }
   function restore() {
     restoreHidden();
@@ -248,6 +263,7 @@
     if (!enabled || !scene?.children) return;
     const profile = measuring();
     const start = profile ? performance.now() : 0;
+    const nestedUnionBefore = measured.unionMs + eventStats.auditMs + eventStats.eventWatchMs; // Exclude separately timed work from rootCheckMs.
     if (countPass) stats.passes++;
     const children = scene.children;
     for (let i = 0; i < children.length; i++) {
@@ -265,13 +281,14 @@
         for (let k = 0; k < kids.length; k++) if (kids[k] !== union.refs[k]) { same = false; break; }
         if (!same) { stats.childIdentityFailOpen++; unions.delete(child); continue; }
       }
-      child.visible = false;
+      hiddenValues.push(child.visible);
       hidden.push(child);
+      child.visible = false;
       if (profile) measured.representedDescendants += union.nodes - 1;
     }
     if (profile) {
       if (countPass) measured.profiledPasses++;
-      measured.rootCheckMs += performance.now() - start;
+      measured.rootCheckMs += Math.max(0, performance.now() - start - (measured.unionMs + eventStats.auditMs + eventStats.eventWatchMs - nestedUnionBefore));
       measured.rootsHidden += hidden.length;
     }
     if (countPass) {
