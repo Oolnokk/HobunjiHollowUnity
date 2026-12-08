@@ -146,6 +146,49 @@ async function main() {
   const unload = await window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-unload' });
   assert.equal(unload.lastError, null);
   assert.equal(idleCalls, unloadBefore, 'the unload save never waits for an idle callback');
+  // Exercise the production integration with a controllable idle gate and actual worker hash.
+  let schedulerWaits = 0, workerCalls = 0, cancelled = 0, blockIdle = false, notifyWaiting;
+  const workerSource = fs.readFileSync('docs/js/autosave-hash-worker.js', 'utf8');
+  window.AbortController = AbortController;
+  window.HobunjiAutosaveScheduler = {
+    wait(timeout, signal) {
+      schedulerWaits++;
+      if (!blockIdle || signal?.aborted) return Promise.resolve(1);
+      return new Promise(resolve => {
+        signal.addEventListener('abort', () => { cancelled++; resolve(1); }, { once: true });
+        notifyWaiting?.();
+      });
+    },
+    async hash(raw) {
+      workerCalls++;
+      let digest;
+      const self = { postMessage(data) { digest = data.digest; } };
+      vm.runInNewContext(workerSource, { self });
+      self.onmessage({ data: { id: 1, raw } });
+      return digest;
+    },
+  };
+  const workerParity = await window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-timer' });
+  assert.equal(workerParity.lastAction, 'autosync-skipped-unchanged');
+  assert.ok(workerCalls > 0, 'production folder core uses worker for large immutable strings');
+  const waitsBeforeTravel = schedulerWaits, hashesBeforeTravel = workerCalls;
+  const travel = await window.LocalSaveFolder.syncNow({ automatic: true, recoveryKind: 'mapChange' });
+  assert.equal(travel.lastError, null);
+  assert.equal(schedulerWaits, waitsBeforeTravel, 'travel does not idle-wait');
+  assert.equal(workerCalls, hashesBeforeTravel, 'travel does not wait for a worker');
+
+  blockIdle = true;
+  const waiting = new Promise(resolve => { notifyWaiting = resolve; });
+  const background = window.LocalSaveFolder.syncNow({ automatic: true, reason: 'folder-timer' });
+  await waiting;
+  meta.characters[0].bag.coins = 13;
+  localStorage.setItem('hobunjiSaveMeta', JSON.stringify(meta));
+  const hidden = window.LocalSaveFolder.syncNow({ automatic: true, reason: 'visibility-hidden' });
+  const pagehide = window.LocalSaveFolder.syncNow({ automatic: true, reason: 'pagehide' });
+  await Promise.all([background, hidden, pagehide]);
+  assert.equal(cancelled, 1, 'urgent save cancels older idle wait without discarding its transaction');
+  assert.equal(JSON.parse(await characterFile()).bag.coins, 13, 'lifecycle save captures newer state after older writer');
+  assert.equal(schedulerWaits, waitsBeforeTravel + 1, 'urgent draining and lifecycle save do not introduce more idle waits');
   console.log('folder save background slicing: ok');
   // Run scheduler and worker parity regressions from the existing save test entry point.
   require('node:child_process').execFileSync(process.execPath, ['scripts/test-autosave-scheduler.js'], { stdio: 'inherit' });
