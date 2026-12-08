@@ -234,6 +234,7 @@ assert.strictEqual(context.WildernessChunks.snapshot().zones.length, 0);
   assert.strictEqual(rapid.queue.get('4,4').distance, 0);
   rapid.updateActive(4*16+8, 4*16+8, .2);
   assert.strictEqual(rapid.staged?.key || [...rapid.loaded.keys()][0], '4,4', 'current destination outranks stale requests');
+  if (rapid.staged) rapid.stepStaged(Infinity);
   const before = rapid.snapshot();
   rapid.beginStaged(4, 5);
   rapid.stepStaged(0);
