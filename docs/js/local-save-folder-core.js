@@ -1265,14 +1265,15 @@
     if (options.automatic === true && !options.snapshot) {
       if (background) return _urgentAutoPromise || _syncPromise || startSync(options);
       if (_urgentAutoPromise) return _urgentAutoPromise;
-      _urgentAutoPromise = startSync(options).finally(() => { _urgentAutoPromise = null; });
+      _urgentAutoPromise = startSync(options, _autoSyncEpoch).finally(() => { _urgentAutoPromise = null; });
       return _urgentAutoPromise;
     }
     return startSync(options);
   }
 
-  async function startSync(options) {
-    while (_syncPromise) await _syncPromise; // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
+  async function startSync(options, expectedEpoch = null) {
+    while (_syncPromise) await _syncPromise;
+    if (expectedEpoch !== null && expectedEpoch !== _autoSyncEpoch) return getStatus(); // A lifecycle request must not migrate to a new folder/arming session. // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
     _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
   }
