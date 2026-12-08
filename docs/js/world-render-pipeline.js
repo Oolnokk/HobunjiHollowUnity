@@ -666,8 +666,10 @@
     let screenInkBeforeAtmosphere = false; // Last-frame diagnostic for the pre-lighting ink path.
     let finishWorldText = null; // Owned by this frame; released even if a native draw throws.
     suspendScopes(scopeCtx, scopeRestores, captureTimings);
-    window.AuxPassRootPrune?.beginFrame?.(activeScene); // Round-robin layer-union revalidation for the depth/outline pass prune.
+    const auxPrune = window.AuxPassRootPrune; // Own only prune scopes opened during this frame.
+    const auxDepth = auxPrune?.scopeDepth?.() ?? 0;
     try {
+      auxPrune?.beginFrame?.(activeScene);
       worldFrame = hooks?.beginWorldFrame?.({ renderer, scene: activeScene, camera }) || null;
       // Frame-scoped whole-actor suppression; simulation still runs before and
       // after this render. Existing frustum culling handles camera-offscreen
@@ -688,6 +690,7 @@
       finishWorldText?.(true); // The final color writer, after painterly and Perception Mode.
       completed = true;
     } finally {
+      auxPrune?.finishFrame?.(auxDepth); // Recover leaked auxiliary visibility before other owners restore.
       finishWorldText?.(false); // Idempotent; release reservations if any earlier pass failed.
       pass('cleanup');
       window.CloudForestFog?.endKanthicGlyphFrame?.(); // Restore authored visibility before resuming gameplay.
@@ -767,14 +770,16 @@
       camera.layers.set(SHELL_LAYER);
       withMainPassMatrices(scene, () => renderer.render(scene, camera));
     } finally {
-      window.MinionCombat?.finishRuinFrontOcclusion?.(); // Recover an interrupted owner-mask draw before switching targets.
-      scene.overrideMaterial = oldMaterial;
-      scene.background = oldBackground;
-      camera.layers.mask = oldMask;
-      renderer.setRenderTarget(oldTarget);
-      renderer.autoClear = oldAutoClear;
-      renderer.autoClearColor = oldColorClear;
-      renderer.autoClearDepth = oldDepthClear;
+      try { window.MinionCombat?.finishRuinFrontOcclusion?.(); } // Recover an interrupted owner-mask draw before switching targets.
+      finally {
+        scene.overrideMaterial = oldMaterial;
+        scene.background = oldBackground;
+        camera.layers.mask = oldMask;
+        renderer.setRenderTarget(oldTarget);
+        renderer.autoClear = oldAutoClear;
+        renderer.autoClearColor = oldColorClear;
+        renderer.autoClearDepth = oldDepthClear;
+      }
     }
   }
 
@@ -894,11 +899,20 @@
       // Selective shell outline pass (SHELL_OUTLINE objects only).
       pass('shell');
       const rpShellPerf = PerfProfiler?.begin('render: shell outline');
-      activeScene.overrideMaterial = shellOutlineMat;
-      camera.layers.set(SHELL_LAYER);
-      const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
-      try { withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera)); }
-      finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); endShellPrune?.(); camera.layers.enableAll(); activeScene.overrideMaterial = null; PerfProfiler?.end(rpShellPerf); }
+      const oldMask = camera.layers.mask, oldMaterial = activeScene.overrideMaterial; // Exact pre-pass state.
+      let endShellPrune = null;
+      try {
+        activeScene.overrideMaterial = shellOutlineMat;
+        camera.layers.set(SHELL_LAYER);
+        endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER);
+        withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera));
+      } finally {
+        try { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
+        finally {
+          try { endShellPrune?.(); }
+          finally { camera.layers.mask = oldMask; activeScene.overrideMaterial = oldMaterial; PerfProfiler?.end(rpShellPerf); }
+        }
+      }
     } else if (generatedOutlineMode === 'screen') {
       pass('screenOutlineMask');
       const maskPerf = PerfProfiler?.begin('render: screen outline mask');
