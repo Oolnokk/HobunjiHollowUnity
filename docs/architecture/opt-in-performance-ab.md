@@ -10,6 +10,6 @@ The tool reads default-off switches from the live Render Optimization Settings c
 - Flat Coldmuck slush, and separately mixed water with held gear and nearby portraits: slush and replay experiments. Watch the report for **not exercised**; a toggle can turn on without actually changing a draw.
 - Busy town or camp: off-area NPC movement and NPC X-ray cost. Coarse movement replaces the currently active logical scheduling path for eligible residents; performance results do not establish gameplay parity.
 - Screen-space outlines and shadow casters are needed for the relevant visual switches. These timings are quality tradeoffs, not pixel-equivalent wins.
-- A longer window is needed for held-object repair-scan cadence. Treat the default short run as screening; repeat promising rows and compare against unchanged drift.
+- The tool uses longer windows for held-object repair-scan cadence, coarse movement, and live geometry preparation. Treat the default sweep as screening; repeat promising rows and compare against unchanged drift.
 
 Separate comparisons are needed for pre-baked GLB choices at asset load, startup renderer context flags, and controlled cooperative simulation. Live Optimized Geometry only measures the runtime swap/cache path; it does not remove already loaded prebaked assets. Do not infer benefit from skipped or unexercised rows, or turn anything on by default from this report alone.

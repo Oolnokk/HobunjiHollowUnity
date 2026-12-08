@@ -673,6 +673,8 @@
     const i = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
   };
+  // Short high-FPS samples can miss a cadence-based experiment entirely.
+  const pilotMinimumMs = { slowClassificationFallback: 6500, offAreaNpcTick: 2000, geometryAutoLOD: 2000 };
   const pilotOutlineModes = new Set(['depthOutlineDistanceTaper', 'depthOutlineWobble']);
   const pilotExcluded = [
     ['renderContext=lean', 'Startup-only; compare separate matching launches.'],
@@ -739,21 +741,22 @@
         if (driverMs == null || !drew) { last = null; return; }
         if (remaining > 0) { remaining--; last = stamp; return; }
         if (last != null) {
+          sink.sampleMs += stamp - last;
           sink.intervals.push(stamp - last);
           sink.driver.push(driverMs);
         }
         last = stamp;
-        if (sink.intervals.length === frames) stopOptInWindow?.();
+        if (sink.intervals.length >= frames && sink.sampleMs >= sink.minimumMs) stopOptInWindow?.();
       },
     });
     if (!off) throw new Error('Stop Pixel Probe or other active timing captures first.');
     running = true;
     optInsCancelled = false;
 
-    const sample = () => {
+    const sample = (minimumMs = 0) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [] };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
@@ -768,7 +771,7 @@
     };
     const summarizePilot = data => ({
       medianMs: pilotMedian(data.intervals), p95Ms: percentile(data.intervals, 0.95),
-      driverMs: mean(data.driver),
+      driverMs: mean(data.driver), frames: data.intervals.length, sampleMs: data.sampleMs,
     });
     const summarizePair = (a, b) => ({
       medianMs: b.medianMs - a.medianMs, p95Ms: b.p95Ms - a.p95Ms, driverMs: b.driverMs - a.driverMs,
@@ -807,7 +810,7 @@
               requireSameScene();
               restoreToggle(t, on);
               const before = on ? activity?.() : null;
-              const data = summarizePilot(await sample());
+              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
@@ -846,7 +849,7 @@
     }
     lastReport = { area, backend, pairs, frames, warmup, basis, rows, skipped, excluded: pilotExcluded, controlNoise, noise, aborted };
     lastText = [
-      'Opt-in performance A/B | ' + area + ' | ' + backend + ' | ' + pairs + ' pairs × ' + frames + ' frames',
+      'Opt-in performance A/B | ' + area + ' | ' + backend + ' | ' + pairs + ' pairs × at least ' + frames + ' frames',
       'ON minus OFF (negative is faster). Driver = gameplay CPU wall time, not GPU time. Other settings held at their starting values; adaptive quality suspended.',
       'Starting settings: ' + basis.map(([id, value]) => id + '=' + (value ? 'on' : 'off')).join(', ') + '.',
       'Unchanged A/A control drift (max absolute): median ' + round2(noise.medianMs) + ' ms, p95 ' + round2(noise.p95Ms) + ' ms, driver ' + round2(noise.driverMs) + ' ms.',
