@@ -357,6 +357,50 @@ assert(Math.min(...unevenPlan.legs[1].heights)<Math.max(...unevenPlan.legs[1].he
 let unevenState='moving';
 for(let i=0;i<300&&unevenState==='moving';i++)unevenState=hopApi.advanceObstacleRecord(uneven,unevenPlan,1/40);
 assert.equal(unevenState,'landed');
+// A low-FPS frame may span several phase boundaries. It must consume the
+// entire duration instead of losing the leftover time at each rock edge.
+for(let col=2;col<=4;col++)hopGrid[1][col]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.75};
+const timingActor=hopHunter();
+const timingPlan=hopApi.planObstacleHop(timingActor,7*TILE,1.5*TILE,240);
+assert(timingPlan);
+const initialX=timingActor.x, initialTime=timingPlan.t;
+assert.equal(hopApi.advanceObstacleRecord(timingActor,timingPlan,NaN),'moving');
+assert.equal(timingActor.x,initialX,'invalid dt does not poison coordinates');
+assert.equal(timingPlan.t,initialTime);
+const totalTime=timingPlan.legs.reduce((sum,leg)=>sum+leg.duration,0);
+assert.equal(hopApi.advanceObstacleRecord(timingActor,timingPlan,totalTime+.001),'landed','stalled frame consumes every phase, preserving swept collision');
+assert(timingActor.x>5*TILE);
+assert.equal(timingPlan.feetY,0);
+// A busy NPC group cannot indefinitely deny the player's automatic hop.
+const busy=hopHunter(), npcPlan=hopApi.planObstacleHop(busy,7*TILE,1.5*TILE,240);
+assert(npcPlan);
+const rider={...busy,isTribeHunter:false,stableRole:'mount',_obstacleHopRetry:null};
+const riderPlan=hopApi.planObstacleHop(rider,7*TILE,1.5*TILE,240);
+assert(riderPlan,'player mount retains a bounded reservation while NPCs are planning');
+const secondRider={...rider,_obstacleHopRetry:null};
+assert(!hopApi.planObstacleHop(secondRider,7*TILE,1.5*TILE,240),'reserved lane is still globally rate limited');
+const unrelated=hopHunter();
+assert(!hopApi.planObstacleHop(unrelated,NaN,1.5*TILE,240),'nonfinite target cannot start a crossing');
+assert(!hopApi.planObstacleHop(unrelated,7*TILE,1.5*TILE,Infinity),'nonfinite speed cannot start a crossing');
+// Surface sampling should follow live support at each accepted position.
+hopGrid[1][2].projectileCoverHeightTiles=.65;
+hopGrid[1][3].projectileCoverHeightTiles=.55;
+hopGrid[1][4].projectileCoverHeightTiles=.75;
+const live=hopHunter(), livePlan=hopApi.planObstacleHop(live,7*TILE,1.5*TILE,240);
+assert(livePlan);
+for(let i=0;i<240;i++){
+  const result=hopApi.advanceObstacleRecord(live,livePlan,1/60);
+  if(result!=='moving'){assert.equal(result,'landed');break;}
+  if(livePlan.legs[livePlan.legIndex]?.surface){
+    const x=live.x/TILE,z=live.y/TILE,r=livePlan.body.radius;
+    let support=-Infinity;
+    for(let row=Math.floor(z-r);row<=Math.floor(z+r);row++)for(let col=Math.floor(x-r);col<=Math.floor(x+r);col++){
+      const tile=hopGrid[row]?.[col];
+      if(tile?.type==='rock')support=Math.max(support,tile.projectileCoverHeightTiles);
+    }
+    assert.equal(livePlan.feetY,support,'continuous travel samples real support, not a floating preview envelope');
+  }
+}
 // --- Wiring ----------------------------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const html = fs.readFileSync('docs/index.html', 'utf8');
