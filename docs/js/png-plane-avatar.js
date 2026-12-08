@@ -384,7 +384,7 @@
 
   function actorCombatAimPoint(actor, out = null) {
     // Animal-only roots have no registered portrait anchor; both combat consumers retain their previous fallback.
-    const anchor = combatAimAnchors.get(actor?.avatarGroup) || combatAimAnchors.get(actor?.avatarRef?.group)
+    const anchor = combatAimAnchors.get(actor?.avatarRef?.group) || combatAimAnchors.get(actor?.avatarGroup)
       || combatAimAnchors.get(actor?.root) || combatAimAnchors.get(actor?.group) || combatAimAnchors.get(actor?.mesh);
     if (!anchor?.frame?.parent) return null;
     const point = out || anchor.frame.position.clone(); // Camera/sight reuse existing vectors; each cue owns its own point.
