@@ -246,8 +246,22 @@ async function main() {
   folder.folders.get('characters').files.delete('farmer-char.json');
   meta.worlds[0].day = 3; saveMeta();
   const missingFile = await window.LocalSaveFolder.syncNow({ automatic: true });
-  assert.equal(missingFile.lastError, null);
-  assert.equal(missingFile.saveFileWork.written, 2, 'missing unchanged character file is recreated on the next changed save');
+  assert.equal(missingFile.lastAction, 'autosync-blocked-external-entities', 'a missing character cannot silently authorize an overwrite');
+  assert.equal(folder.folders.get('characters').files.has('farmer-char.json'), false);
+  const repairedCharacter = await folder.folders.get('characters').getFileHandle('farmer-char.json', { create: true });
+  const repairedStream = await repairedCharacter.createWritable();
+  await repairedStream.write(characterBytes);
+  await repairedStream.close();
+  assert.equal((await window.LocalSaveFolder.syncNow({ automatic: true })).lastError, null);
+  const editedCharacter = characterBytes.replace('Farmer', 'Firmer');
+  assert.notEqual(editedCharacter, characterBytes);
+  repairedCharacter.replaceBytesPreservingMetadata(editedCharacter);
+  meta.worlds[0].day = 31; saveMeta();
+  const externalCharacter = await window.LocalSaveFolder.syncNow({ automatic: true });
+  assert.equal(externalCharacter.lastAction, 'autosync-blocked-external-entities');
+  assert.equal(await (await repairedCharacter.getFile()).text(), editedCharacter);
+  repairedCharacter.replaceBytesPreservingMetadata(characterBytes);
+  assert.equal((await window.LocalSaveFolder.syncNow({ automatic: true })).lastError, null);
 
   // Deliberately alter the real disk without touching the browser snapshot.
   const layoutHandle = folder.folders.get('farm-layouts').files.get('world.json');
@@ -282,8 +296,8 @@ async function main() {
   assert.equal(mutated.lastAction, 'save-error', 'mutated snapshot is rejected before publishing a stale delta fingerprint');
   assert.match(mutated.lastError, /snapshot changed/i);
   saveMeta();
-  const recoveredMutation = await window.LocalSaveFolder.syncNow({ automatic: false });
-  assert.equal(recoveredMutation.lastError, null, 'a stable retry can persist the newer world state safely');
+  const recoveredMutation = await window.LocalSaveFolder.syncNow({ force: true, automatic: false, recoveryKind: 'restore' });
+  assert.equal(recoveredMutation.lastError, null, 'explicit recovery can publish a stable snapshot after interrupted native writes');
 
   // A failed write must not publish a new delta baseline.
   meta.worlds[0].day = 5; saveMeta();
@@ -292,9 +306,14 @@ async function main() {
   assert.equal(failed.lastAction, 'save-error');
   assert.equal(lastChange?.refreshRecovery, true, 'failed writes still request a recovery refresh');
   counters.fail = false;
-  const retried = await window.LocalSaveFolder.syncNow({ automatic: true });
-  assert.equal(retried.lastError, null);
-  assert.equal(retried.saveFileWork.written, 3, 'retry after partial failure uses a complete, verified baseline');
+  assert.ok(recoveredFolder.files.has('hobunji-native-write-in-progress.json'), 'interrupted native save retains its journal');
+  assert.equal((await window.LocalSaveFolder.loadFromFolder()).ok, false, 'mixed canonical files cannot be loaded');
+  const retried = await window.LocalSaveFolder.syncNow({ automatic: false });
+  assert.match(retried.lastError, /interrupted or active native folder save/i);
+  const recovered = await window.LocalSaveFolder.syncNow({ force: true, automatic: false, recoveryKind: 'restore' });
+  assert.equal(recovered.lastError, null);
+  assert.equal(recovered.saveFileWork.written, 3, 'explicit recovery writes a complete generation');
+  assert.equal(recoveredFolder.files.has('hobunji-native-write-in-progress.json'), false);
 
   // Explicit world deletion must remove the old canonical layout without
   // destroying numbered user recovery copies kept beside it.
@@ -353,7 +372,7 @@ async function main() {
   assert.equal(quick.saveFileWork.written, 1, 'only the character canonical JSON is rewritten');
   assert.equal(quick.recoveryRefreshPending, true, 'full recovery refresh remains scheduled for the next ordinary autosave');
   assert.deepEqual(counters.writes.slice(quickWritesBefore),
-    ['characters/farmer-char.json', 'large-farm/manifest.json'],
+    ['large-farm/hobunji-native-write-in-progress.json', 'characters/farmer-char.json', 'large-farm/manifest.json'],
     'fast save does not write any world/farm/recovery files');
   assert.equal(counters.reads.slice(quickReadsBefore).some(name => name.startsWith('farm-layouts/')), false,
     'fast save never reads the large farm layout, even for integrity scanning');

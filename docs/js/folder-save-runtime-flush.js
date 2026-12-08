@@ -105,7 +105,7 @@
       // relationships, quest/world-member state, etc. The folder mirror must
       // never run first or it can faithfully copy an older localStorage image.
       if (window.CharacterMetaSave?.flush?.() === false) throw new Error('Character metadata flush rejected the write.');
-      if (typeof saveMemberWorldData === 'function' && saveMemberWorldData() === false) {
+      if (typeof saveMemberWorldData === 'function' && saveMemberWorldData(true) === false) {
         throw new Error('Member save serializer rejected the write; browser/folder sync was not completed.');
       }
       if (typeof saveFarmLayout === 'function' && saveFarmLayout() === false) {
@@ -137,7 +137,7 @@
       const browserBaseline = browserBaselineParts ? null : window.HobunjiSaveSnapshot.fingerprint(snapshot); // Compatibility with older test adapters that expose only fingerprint().
       const worldId = window.__hobunjiPlayerProfile?.worldId; // Only the active world's physical layout is replaced by live data.
       if (!worldId) throw new Error('The active world is unavailable for folder-save capture.');
-      snapshot.meta = captureMemberWorldData(snapshot.meta);
+      snapshot.meta = captureMemberWorldData(snapshot.meta, true); // Capture the live calendar in the same generation as the bag.
       window.CharacterMetaSave?.capturePending?.(snapshot.meta);
       snapshot.farmLayouts[worldId] = window.FarmEditor.captureFarmLayout();
       window.HobunjiSaveSnapshot.validate(snapshot);

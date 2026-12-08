@@ -34,7 +34,9 @@
 
   function flush() {
     if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
-    for (const characterId of new Set([...pending.keys(), ...pendingMutations.keys()])) write(characterId);
+    let ok = true; // Callers must not report a successful flush when any character write failed.
+    for (const characterId of new Set([...pending.keys(), ...pendingMutations.keys()])) if (!write(characterId)) ok = false;
+    return ok;
   }
 
   function capturePending(meta) {

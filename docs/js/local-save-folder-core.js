@@ -26,6 +26,7 @@
     preRestore: 'pre-restore.json',
   });
   const MANIFEST_FILE_NAME = 'manifest.json';
+  const NATIVE_COMMIT_MARKER = 'hobunji-native-write-in-progress.json'; // Fail-closed journal for native multi-file writes; only explicit recovery may replace it.
   const DRIVE_COMMIT_MARKER = 'hobunji-write-in-progress.json'; // Browser transaction marker, visible through native folder handles too.
   const LEGACY_SAVE_FILE_NAME = 'hobunji-save.json';
   const SAVE_META_KEY = 'hobunjiSaveMeta';
@@ -126,6 +127,7 @@
   let _backgroundSyncQueued = false; // Coalesces idle callbacks so multiple automatic triggers share one live capture.
   let _autoSyncEpoch = 0; // Invalidates queued callbacks when the folder is disconnected or autosync rearmed.
   let _lastObservedFingerprint = null; // Array of browser-cache strings compared without assembling an enormous joined string.
+  let _reconcilePromise = null; // Blocks new writers while a folder import drains the previous save and reads disk.
   let _syncPromise = null; // Used to serialize filesystem writes so two save operations cannot overlap.
   let _urgentAutoPromise = null; // Coalesce visibility/pagehide/unload notifications into one fresh save behind an older writer.
   let _lastKnownFolderMeta = null; // Last meta.json content known to actually be on disk; the data-loss guard's baseline.
@@ -208,7 +210,7 @@
     for (const oldChar of oldChars) {
       if (!oldChar?.id) continue;
       const newChar = newCharById.get(oldChar.id);
-      if (!newChar) continue;
+      if (!newChar) return `would remove character "${oldChar.nickname || oldChar.id}" that exists in the folder save`;
       const oldSize = jsonSize(oldChar);
       if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newChar) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldChar.nickname || oldChar.id}" would shrink drastically (looks like lost inventory or progress)`;
@@ -219,7 +221,7 @@
     for (const oldWorld of oldWorlds) {
       if (!oldWorld?.id) continue;
       const newWorld = newWorldById.get(oldWorld.id);
-      if (!newWorld) continue;
+      if (!newWorld) return `would remove world "${oldWorld.label || oldWorld.id}" that exists in the folder save`;
       const oldSize = jsonSize(oldWorld);
       if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newWorld) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldWorld.label || oldWorld.id}" would shrink drastically (looks like lost farm/world data)`;
@@ -602,8 +604,47 @@
         const handle = await directory.getFileHandle(key.slice(separator + 1));
         if (!sameDiskStamp(previous.stamp, diskStamp(await handle.getFile()))) return false;
       }
+      // An added JSON entity invalidates the fast path even if all known files still have their old stamps.
+      for (const dirName of [CHARACTERS_DIR, WORLDS_DIR]) {
+        const expected = [..._committedFileState.keys()].filter(key => key.startsWith(dirName + '/'));
+        let directory;
+        try { directory = await _handle.getDirectoryHandle(dirName); }
+        catch (error) { if (error?.name === 'NotFoundError' && !expected.length) continue; throw error; }
+        for await (const [name, entry] of directory.entries()) {
+          if (entry.kind === 'file' && name.toLowerCase().endsWith('.json') && !_committedFileState.has(fileKey(dirName, name))) return false;
+        }
+      }
       return true;
     } catch { return false; }
+  }
+
+  // Compare the complete native entity catalog before a write. Unchanged saves
+  // still use the cheap stamp path; edits preserving timestamps are detected
+  // before any canonical bytes can be replaced.
+  async function nativeEntitiesUnmodified() {
+    if (!_committedFileState) {
+      const chars = await readEntities(CHARACTERS_DIR);
+      const worlds = await readEntities(WORLDS_DIR);
+      if (chars.corruptFiles.length || worlds.corruptFiles.length) return false;
+      const disk = { version: _lastKnownFolderMeta?.version ?? 1, characters: chars.entities, worlds: worlds.entities };
+      return _lastKnownFolderMeta ? saveMetaMatches(_lastKnownFolderMeta, disk) : !chars.entities.length && !worlds.entities.length;
+    }
+    for (const dirName of [CHARACTERS_DIR, WORLDS_DIR]) {
+      const expected = new Set([..._committedFileState.keys()].filter(key => key.startsWith(dirName + '/')));
+      let directory;
+      try { directory = await _handle.getDirectoryHandle(dirName); }
+      catch (error) { if (error?.name === 'NotFoundError' && !expected.size) continue; throw error; }
+      for await (const [name, entry] of directory.entries()) {
+        if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+        const key = fileKey(dirName, name);
+        if (!expected.delete(key)) return false;
+        await yieldSlice();
+        const raw = await (await entry.getFile()).text();
+        if (await contentFingerprintSliced(raw) !== _committedFileState.get(key)?.digest) return false;
+      }
+      if (expected.size) return false;
+    }
+    return true;
   }
 
   async function farmLayoutFilesUnmodified() {
@@ -639,7 +680,7 @@
       if (entry.kind === 'file' && name.toLowerCase().endsWith('.json') && !name.startsWith('.hobunji-') && !keep.has(name)) {
         // Drive backup versions and non-save files may also be visible through Windows/SAF.
         try { await dirHandle.removeEntry(name); } catch (error) {
-          if (_handle.assertDriveUnchanged && error?.name !== 'NotFoundError') throw error;
+          if (error?.name !== 'NotFoundError') throw error;
         }
       }
     }
@@ -873,8 +914,33 @@
     }
   }
 
+  async function assertNoInterruptedNativeCommit() {
+    if (await folderEntryExists(_handle, NATIVE_COMMIT_MARKER)) {
+      const error = new Error('An interrupted or active native folder save was detected. Close other game sessions and use Save Recovery; canonical files may belong to different saves.');
+      error.name = 'InterruptedNativeCommit';
+      throw error;
+    }
+  }
+
+  async function beginCanonicalCommit(restore = false) {
+    if (_handle.beginDriveCommit) {
+      await assertNoInterruptedNativeCommit();
+      await _handle.beginDriveCommit(restore);
+    } else {
+      await assertNoInterruptedDriveCommit();
+      if (!restore) await assertNoInterruptedNativeCommit();
+      await writeJsonFile(_handle, NATIVE_COMMIT_MARKER, { version: 1, startedAt: Date.now() });
+    }
+  }
+
+  async function finishCanonicalCommit() {
+    if (_handle.finishDriveCommit) await _handle.finishDriveCommit();
+    else await _handle.removeEntry(NATIVE_COMMIT_MARKER);
+  }
+
   async function readFolderSnapshot() {
     await assertNoInterruptedDriveCommit();
+    await assertNoInterruptedNativeCommit();
     const characterRead = await readEntities(CHARACTERS_DIR); // Keeps unreadable canonical files visible to the caller instead of silently dropping them.
     const worldRead = await readEntities(WORLDS_DIR); // Same corruption tracking for worlds; missing a world can otherwise erase save selection.
     const characters = characterRead.entities;
@@ -917,6 +983,7 @@
       throw new Error('This Drive folder contains an older single-file save. Back it up and migrate it with the original game before initializing the current format.');
     }
     await assertNoInterruptedDriveCommit(); // A concurrent browser publication may have started during the read.
+    await assertNoInterruptedNativeCommit();
     return {
       exists: manifestExists || characters.length > 0 || worlds.length > 0 || corruptEntityFiles.length > 0,
       savedAt: Number(manifest?.savedAt) || 0,
@@ -964,7 +1031,7 @@
     let folder;
     try { folder = await readFolderSnapshot(); }
     catch (error) {
-      if (error?.name !== 'InterruptedDriveCommit') throw error;
+      if (!['InterruptedDriveCommit', 'InterruptedNativeCommit'].includes(error?.name)) throw error;
       _lastError = error.message; // Keep the folder connected for explicit checkpoint recovery, but never load mixed canonical files.
       _lastKnownFolderMeta = null;
       _lastKnownFarmLayoutFingerprint = null;
@@ -1080,6 +1147,7 @@
         return getStatus();
       }
       if (!_handle.beginDriveCommit) await assertNoInterruptedDriveCommit(); // Native writers must respect a browser's visible transaction marker.
+      if (_handle.beginDriveCommit || !(force && recoveryKind === 'restore')) await assertNoInterruptedNativeCommit();
       const driveVerified = _handle.assertDriveUnchanged ? await _handle.assertDriveUnchanged() : false; // Verify every Drive revision before any canonical write.
       const delta = await prepareChangedFiles(meta, farmLayouts); // Compare the captured live snapshot, not only browser cache keys.
       if (automatic && !force && recoveryKind === 'auto' && !_recoveryNeedsRefresh && delta && !delta.changed && !_lastError
@@ -1103,6 +1171,13 @@
       }
 
       if (!force) {
+        if (!_handle.assertDriveUnchanged && !await nativeEntitiesUnmodified()) {
+          _lastDataLossRisk = 'character or world files changed outside this game session';
+          _lastError = 'Skipped folder save: ' + _lastDataLossRisk + '. Use Load from Folder or Save Recovery before saving.';
+          _lastAction = automatic ? 'autosync-blocked-external-entities' : 'save-blocked-external-entities';
+          notify();
+          return getStatus();
+        }
         const risk = describeDataLossRisk(_lastKnownFolderMeta, meta);
         if (risk) {
           _lastDataLossRisk = risk;
@@ -1152,15 +1227,14 @@
       }
 
       _lastDataLossRisk = null;
-      await _handle.beginDriveCommit?.(force && recoveryKind === 'restore'); // Mark before the first canonical file changes.
+      await beginCanonicalCommit(force && recoveryKind === 'restore'); // Both transports mark before changing canonical bytes.
 
       const nextFiles = new Map(); // The new per-file baseline is published only after the canonical commit succeeds.
       const work = { written: 0, unchanged: 0 }; // Last save's filesystem work, visible without developer tools.
       await writeEntities(CHARACTERS_DIR, meta.characters || [], 'nickname', delta, nextFiles, work);
       await writeEntities(WORLDS_DIR, meta.worlds || [], 'label', delta, nextFiles, work);
       _farmLayoutCount = await writeFarmLayouts(meta, farmLayouts, delta, nextFiles, work);
-      _lastKnownFarmLayoutFingerprint = farmLayoutFingerprint(farmLayouts, nextFiles); // A successful write becomes the next external-edit baseline.
-      _folderSupportsFarmLayouts = true;
+
 
       // Custom pattern PNGs are stored outside character/world JSON. Mirror every
       // customMotifId referenced by the snapshot so connecting a folder after the
@@ -1187,7 +1261,9 @@
         farmLayoutCount: _farmLayoutCount,
       });
       if (!_handle.beginDriveCommit) { try { await _handle.removeEntry(LEGACY_SAVE_FILE_NAME); } catch {} } // Retain an older portable file when using Drive; it may contain independent recovery data.
-      await _handle.finishDriveCommit?.(); // Remove the marker only after the entire canonical publication verifies.
+      await finishCanonicalCommit(); // Remove the marker only after the entire canonical publication verifies.
+      _lastKnownFarmLayoutFingerprint = farmLayoutFingerprint(farmLayouts, nextFiles);
+      _folderSupportsFarmLayouts = true;
 
       _committedFileState = nextFiles;
       try { _lastManifestStamp = diskStamp(await (await _handle.getFileHandle(MANIFEST_FILE_NAME)).getFile()); }
@@ -1238,6 +1314,7 @@
       _lastManifestStamp = null;
       _lastError = String(error?.message || error);
       _lastAction = 'save-error';
+      if (error?.name === 'InterruptedNativeCommit') stopAutoSync();
       if (_handle?.assertDriveUnchanged) {
         stopAutoSync(); // Never repeatedly retry remote conflicts or partial writes.
         _handle.invalidateIncompleteDriveCommit?.();
@@ -1272,7 +1349,7 @@
   }
 
   async function startSync(options, expectedEpoch = null) {
-    while (_syncPromise) await _syncPromise;
+    while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise);
     if (expectedEpoch !== null && expectedEpoch !== _autoSyncEpoch) return getStatus(); // A lifecycle request must not migrate to a new folder/arming session. // Explicit saves and pinned travel/restore snapshots must each commit after every older writer, including another waiter.
     _syncPromise = _syncNowImplSliced(options).finally(() => { _syncPromise = null; });
     return _syncPromise;
@@ -1350,8 +1427,7 @@
       character.chestLockProgress[worldId] ||= {};
       character.chestLockProgress[worldId][lockId] = safeRecord;
       const raw = JSON.stringify(character); // One character, not the farm, its backups or rolling recovery snapshots.
-      await _handle.beginDriveCommit?.(); // The targeted character+manifest write is also a multi-file commit.
-      if (!_handle.beginDriveCommit) await assertNoInterruptedDriveCommit();
+      await beginCanonicalCommit(); // The targeted character+manifest write is also a multi-file commit.
       const writable = await handle.createWritable();
       await writable.write(raw);
       await writable.close();
@@ -1364,7 +1440,7 @@
       const savedAt = Math.max(Date.now(), _lastSyncedAt + 1); // Lock acknowledgements must advance even when two writes finish in the same millisecond.
       const committedWriter = writerProvenance() || manifest.writerProvenance || null; // Targeted lock commits also advance last-writer metadata.
       await writeJsonFile(_handle, MANIFEST_FILE_NAME, { ...manifest, savedAt, writerProvenance: committedWriter });
-      await _handle.finishDriveCommit?.();
+      await finishCanonicalCommit();
       const manifestStamp = diskStamp(await (await _handle.getFileHandle(MANIFEST_FILE_NAME)).getFile());
       _committedFileState = new Map(_committedFileState); // Publish the new character fingerprint only after both canonical writes succeed.
       _committedFileState.set(key, { digest: contentFingerprint(raw), stamp });
@@ -1385,6 +1461,7 @@
       _lastManifestStamp = null;
       _lastError = String(error?.message || error);
       _lastAction = 'save-error';
+      if (error?.name === 'InterruptedNativeCommit') stopAutoSync();
       if (_handle?.assertDriveUnchanged) {
         stopAutoSync(); // Never repeatedly retry remote conflicts or partial writes.
         _handle.invalidateIncompleteDriveCommit?.();
@@ -1396,7 +1473,7 @@
   }
 
   async function saveLockProgress(details) {
-    while (_syncPromise) await _syncPromise; // Serialize against ordinary autosaves; never change a character during another folder write.
+    while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Serialize against saves and imports.
     _syncPromise = _saveLockProgressImpl(details).finally(() => { _syncPromise = null; });
     return _syncPromise;
   }
@@ -1406,25 +1483,29 @@
     setTimeout(() => location.reload(), 0);
   }
 
-  async function reconcileConnectedFolder({ reloadIfChanged = true } = {}) {
+  function reconcileConnectedFolder(options = {}) {
+    if (_reconcilePromise) return _reconcilePromise;
+    _reconcilePromise = Promise.resolve().then(() => reconcileConnectedFolderImpl(options)).finally(() => { _reconcilePromise = null; });
+    return _reconcilePromise;
+  }
+
+  async function reconcileConnectedFolderImpl({ reloadIfChanged = true } = {}) {
     if (_state !== 'ready' || !_handle) {
       return { ok: false, action: 'not-ready', changed: false, message: 'No local save folder connected.' };
     }
 
     try {
-      _committedFileState = null; // Explicit folder loads invalidate previous browser->disk comparisons.
+      stopAutoSync();
+      while (_syncPromise) await _syncPromise;
+      stopAutoSync(); // An explicit writer may have rearmed autosync during the drain.
+      _committedFileState = null; // Invalidate only after the previous writer has finished.
       _lastManifestStamp = null;
-      if (_handle.beginDriveLoad) {
-        stopAutoSync();
-        while (_syncPromise) await _syncPromise;
-        stopAutoSync();
-        await _handle.beginDriveLoad(); // Capture a remote version baseline before the explicit import.
-      }
+      if (_handle.beginDriveLoad) await _handle.beginDriveLoad(); // Capture a remote version baseline before the explicit import.
       const folder = await readFolderSnapshot();
       if (!folder.exists) {
         await _handle.finishDriveLoad?.(); // Empty folder initialization is an explicit user choice.
         _lastAction = 'initialized-empty-folder';
-        const status = await syncNow({ automatic: false });
+        const status = await _syncNowImplSliced({ automatic: false }); // This reconciliation owns the exclusive operation; avoid waiting on itself.
         return {
           ok: !status.lastError,
           action: _lastAction,
@@ -1458,12 +1539,13 @@
       }
 
       _ignoredFarmLayoutBackupFiles = folder.ignoredFarmLayoutBackupFiles || []; // Show ignored copies in the mobile save diagnostics.
-      if (_handle.finishDriveLoad && folder.corruptFarmLayoutFiles.length) throw new Error('Google Drive farm files are corrupt. Recover them before writing.');
+      if (folder.corruptFarmLayoutFiles.length) throw new Error('Canonical farm files are corrupt. Recover them before writing.');
       await _handle.finishDriveLoad?.(); // Reject changes made during the folder read before importing or arming autosync.
       const browserMeta = readBrowserMeta();
       const browserLayouts = readBrowserFarmLayouts(browserMeta, false);
       const metaChanged = !browserMeta || !saveMetaMatches(browserMeta, folder.meta);
-      const layoutsChanged = folderFarmLayoutsDiffer(folder.meta, browserLayouts, folder.farmLayouts);
+      const layoutsChanged = folderFarmLayoutsDiffer(folder.meta, browserLayouts, folder.farmLayouts)
+        || (folder.hasPortableFarmLayouts && Object.keys(browserLayouts).some(id => !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id)));
       const changed = metaChanged || layoutsChanged;
 
       _lastKnownFolderMeta = folder.meta;
@@ -1471,6 +1553,9 @@
       const validWorldIds = new Set((folder.meta.worlds || []).map(world => String(world?.id || '')).filter(Boolean));
       const importSnapshot = () => { // Disk-backed imports must remain loadable even when their browser mirror cannot fit.
         localStorage.setItem(SAVE_META_KEY, JSON.stringify(folder.meta));
+        for (const id of Object.keys(browserLayouts)) {
+          if (!validWorldIds.has(id) || (folder.hasPortableFarmLayouts && !Object.prototype.hasOwnProperty.call(folder.farmLayouts, id))) localStorage.removeItem(farmLayoutKey(id));
+        }
         for (const [worldId, layout] of Object.entries(folder.farmLayouts || {})) {
           if (!validWorldIds.has(worldId)) continue;
           localStorage.setItem(farmLayoutKey(worldId), JSON.stringify(layout));
@@ -1490,7 +1575,9 @@
         ? 'loaded-folder-to-browser'
         : (_folderSupportsFarmLayouts ? 'folder-already-current' : 'legacy-folder-missing-farm-layouts');
       _lastObservedFingerprint = browserFingerprint(_folderSupportsFarmLayouts);
-      startAutoSync();
+      if (changed && window.__hobunjiGameStarted === true) {
+        window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('folder-restore');
+      } else startAutoSync(); // Never re-arm the old live runtime over newly imported data.
       notify();
 
       if (changed && reloadIfChanged) {
@@ -1564,7 +1651,7 @@
     const wasArmed = _autoSyncArmed; // Restores the original autosync if IndexedDB cannot remember the new handle.
     stopAutoSync();
     try {
-      while (_syncPromise) await _syncPromise; // Current folder writes finish on their original handle.
+      while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Finish imports and writes on the original handle.
       stopAutoSync(); // An explicit writer may have rearmed autosync while finishing.
       await idbSet(HANDLE_KEY, handle);
     } catch (error) {
@@ -1585,7 +1672,7 @@
     let switchCommitted = false; // Determines whether a failed inspection belongs to the newly remembered directory.
     stopAutoSync(); // Native Android Drive selection can commit the root before its picker Promise resolves.
     try {
-      while (_syncPromise) await _syncPromise; // Finish every older writer before opening the native root chooser.
+      while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Finish imports and writers before opening the chooser.
       stopAutoSync(); // A writer finishing during the drain must not re-arm the previous root.
       const handle = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' }));
       pickerCompleted = true;
@@ -1632,7 +1719,7 @@
     let pickerCompleted = false; // IndexedDB failures must not look like the user canceled the native picker.
     stopAutoSync();
     try {
-      while (_syncPromise) await _syncPromise; // Native Drive picker may replace the selected root before returning.
+      while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Native Drive picker may replace the selected root.
       stopAutoSync();
       const handle = await (window.HobunjiBrowserDrive?.isSupported?.() ? window.HobunjiBrowserDrive.pickFolder() : window.showDirectoryPicker({ mode: 'readwrite' })); // Same native picker invocation as normal selection.
       pickerCompleted = true;
@@ -1671,7 +1758,7 @@
   async function reconnect() {
     if (!_handle) return chooseFolder();
     try {
-      if (_handle.assertDriveUnchanged) { stopAutoSync(); while (_syncPromise) await _syncPromise; stopAutoSync(); }
+      stopAutoSync(); while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); stopAutoSync();
       const granted = await ensurePermission(_handle, true);
       _state = granted ? 'ready' : 'needs-permission';
       stopAutoSync();
@@ -1703,7 +1790,7 @@
 
   async function forget() {
     stopAutoSync();
-    while (_syncPromise) await _syncPromise; // Do not clear a handle while the canonical writer still uses it.
+    while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise); // Do not clear a handle while an import or writer uses it.
     stopAutoSync();
     _handle = null;
     _state = 'not-configured';
