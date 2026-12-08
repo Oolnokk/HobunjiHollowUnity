@@ -170,7 +170,8 @@ const disabled = new Function('assert', [
     const counts = { renders:0, scans:0, flushes:0, water:0, sorted:0, shoulder:0, repaired:0 };
     const collections = []; // Only ordinary held/portrait/water registries may be read.
     const scene = {isScene:true}, camera = {isCamera:true,layers:{mask:1}};
-    const held = {}, portrait = {}, cover = {};
+    const THREE = {NormalBlending:1}; // Only needed by the wet depth transaction.
+    const held = {}, portrait = {}, cover = {userData:{mergedWaterStatKey:'water',hobunjiWaterTileFootprint:{}},material:{transparent:true,depthWrite:false,depthTest:true}};
     const heldRegistry = {}, waterPortraitRegistry = {all:new Set([portrait])};
     const waterOccludedRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {};
     const tintCoverRegistry = {all:new Set(),byScene:new Map(),pending:new Set(),has:o=>tintCoverRegistry.all.has(o)};
@@ -205,11 +206,11 @@ const disabled = new Function('assert', [
     const releaseShoulderColorState=()=>cleanupEvents.push('shoulder');
     const syncShoulderPetLayering=()=>{counts.shoulder++;};
     const enforceHeldMesh=m=>{assert.equal(m,held);counts.repaired++;};
-    const collectVisible=(registry)=>{
+    const collectVisible=(registry,_scene,_others,_memo,filter)=>{
       collections.push(registry);
       if(registry===heldRegistry)return [held];
       if(registry===waterPortraitRegistry)return [portrait];
-      if(registry===tintCoverRegistry)return [...registry.all];
+      if(registry===tintCoverRegistry)return [...registry.all].filter(m=>!filter||filter(m));
       if(registry===waterOccludedRegistry||registry===groundRegistry||registry===topFaceGroundRegistry)return [];
       throw Error('all-off mode touched an actor x-ray registry');
     };
@@ -235,7 +236,7 @@ const disabled = new Function('assert', [
     let lastFrontPortraitMaskedGear,lastFrontPortraitMaskReason,lastRankedPortraitActors,lastHeldFullscreenReason;
     let ${diagnosticNames.map(name=>name+'=4').join(',')};
     return {counts,collections,scene,camera,heldRegistry,waterPortraitRegistry,tintCoverRegistry,
-      draw:()=>wrappedRender(scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
+      draw:()=>wrappedRender.call({setTransparentSort(){}},scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);tintCoverRegistry.byScene.set(scene,tintCoverRegistry.all);wet=submerged;wetParts=parts;},
       cover,smoothDraws,
@@ -326,6 +327,15 @@ assert.equal(typeof smoothPredicate,'function');
 assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:true,depthWrite:false}}),true);
 assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:false,depthWrite:false}}),false);
 assert.equal(smoothPredicate({object:{},material:{transparent:true,depthTest:true,depthWrite:false}}),false);
+assert.equal(disabled.setReplayMode('depth'),'depth');
+const beforeDepth=disabled.counts.renders;
+disabled.draw();
+assert.equal(disabled.counts.renders,beforeDepth+1,'late depth uses a single base draw');
+assert.equal(disabled.counts.water,beforeWater+1,'late depth does not run corrective replay');
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-late-wet-depth');
+const latePredicate=disabled.smoothDraws.at(-1);
+assert.equal(latePredicate({object:disabled.cover,material:disabled.cover.material}),'late');
+assert.equal(latePredicate({object:{},material:disabled.cover.material}),false);
 assert.equal(disabled.setReplayMode('none'),'none');
 disabled.draw(); assert.equal(disabled.smoothDraws.at(-1),null,'ordinary mode restores original sort');
 assert.equal(disabled.setReplayMode('invalid'),null);
@@ -386,3 +396,27 @@ assert.throws(()=>smoothSort(renderer,null,()=>{throw Error('draw error');},isCo
 assert.equal(installed,null,'native sort restored after render error');
 smoothSort(renderer,null,()=>assert.equal(installed,null),'');
 console.log('early slush ordering, transitivity and cleanup passed');
+
+// Native late surface order still protects pose sentinels, mist and late overlays.
+smoothSort(renderer,null,()=>{
+  assert.deepEqual(mixed.slice().sort(installed).map(i=>i.id),[8,2,1,3,4,5,6,7]);
+  for(const a of mixed)for(const b of mixed)for(const c of mixed)
+    if(installed(a,b)<=0&&installed(b,c)<=0)assert(installed(a,c)<=0,'late wet sort is transitive');
+},i=>isCover(i)?'late':false);
+assert.equal(installed,null);
+const wetDepth = new Function('THREE',block('  function withWetDepthActors(', '  // Ordinary presentation is independent')+'\nreturn withWetDepthActors;')({NormalBlending:1});
+const eligible=()=>({isMeshBasicMaterial:true,transparent:true,opacity:1,alphaTest:.1,depthTest:true,depthWrite:false,colorWrite:true,blending:1});
+const gearMat=eligible(), footMat=eligible(), shared=eligible(), faded={...eligible(),opacity:.5};
+const untested={...eligible(),alphaTest:0}, additive={...eligible(),blending:2}, already={...eligible(),depthWrite:true};
+const heldParts=[{material:[gearMat,shared,faded,untested,additive,already]}],feet=[{material:[gearMat,footMat]}],portraits=[{material:shared}];
+const verifyDepth=()=>{
+  assert.equal(gearMat.depthWrite,true);assert.equal(footMat.depthWrite,true);assert.equal(already.depthWrite,true);
+  for(const m of [shared,faded,untested,additive])assert.equal(m.depthWrite,false);
+  return 17;
+};
+assert.equal(wetDepth(heldParts,feet,portraits,verifyDepth),17);
+assert.equal(wetDepth.lastChanged,2,'shared gear material is changed only once');
+assert.equal(gearMat.depthWrite,false);assert.equal(footMat.depthWrite,false);
+assert.throws(()=>wetDepth(heldParts,feet,portraits,()=>{verifyDepth();throw Error('late depth draw');}),/late depth draw/);
+assert.equal(gearMat.depthWrite,false);assert.equal(footMat.depthWrite,false);assert.equal(already.depthWrite,true);
+console.log('late wet depth ordering, material eligibility and exception restoration passed');

@@ -75,7 +75,7 @@ const win = {
     setReplayScissorEnabled: v => log('scissor', v),
     actorXrayDefaults,
     getReplayMode: () => replayMode,
-    setReplayMode: value => ['full','water','none','material'].includes(value) ? (replayMode = value) : null,
+    setReplayMode: value => ['full','water','none','material','depth'].includes(value) ? (replayMode = value) : null,
     getActorXrayEnabled: group => actorXray[group],
     setActorXrayEnabled: (group, on) => { actorXray[group] = on; },
   },
@@ -125,6 +125,11 @@ assert.equal(replayMode,'material');
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'material');
 replayMode='full'; S.applyStored();
 assert.equal(replayMode,'material','experimental mode persists');
+replaySelect.value='depth'; replaySelect.dispatch('change');
+assert.equal(replayMode,'depth');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'depth');
+replayMode='full'; S.applyStored();
+assert.equal(replayMode,'depth','late depth mode persists');
 assert.equal(S.setHeldReplayMode('full'),'full');
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,undefined);
 replayMode='none'; S.applyStored();

@@ -106,6 +106,7 @@
       if (before === 'full') variants.push({ id: 'heldWaterOnly', apply: () => held.setReplayMode('water'), undo: restore });
       if (before !== 'none') variants.push({ id: 'heldReplayOff', apply: () => held.setReplayMode('none'), undo: restore });
       if (before !== 'material') variants.push({ id: 'heldWetSurfaceFragments', apply: () => held.setReplayMode('material'), undo: restore });
+      if (before !== 'depth') variants.push({ id: 'heldLateWetDepth', apply: () => held.setReplayMode('depth'), undo: restore });
       state.restore.push(restore);
     }
     const switchbox = window.DevTestingSwitchbox?.flags;

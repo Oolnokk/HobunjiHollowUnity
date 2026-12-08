@@ -26,6 +26,12 @@ The opt-in `material` replay mode uses a local 12×12-tile atlas populated from 
 
 Sampled covers draw before transparent actor color in the ordinary world draw. Compatible local-player portrait, lower-body and held materials compare each animated fragment's world height with the surface at the same X/Z. Slush uses its macro opacity mask and water uses authored depth colors and coverage. The tint approximates surface RGB and omits texture scrolling and sheen. Waterfall curtains and unpatched actors retain their ordinary materials. The experiment adds no redraw or depth clear. Pixel Probe reports separate water and slush tile counts, atlas uploads and the activation status.
 
+## Late wet depth experiment
+
+The opt-in `depth` replay mode explores the conventional depth-first approach used for masked geometry and transparent surfaces (see [Godot SpriteBase3D alpha cut modes](https://docs.godotengine.org/en/4.4/classes/class_spritebase3d.html) and [GPU Gems 3: Deferred Shading in Tabula Rasa](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-19-deferred-shading-tabula-rasa)). It draws existing horizontal water and slush after ordinary transparent color but before cloud-depth, mist and reserved late overlays. The real surface shader blends against the normal world depth; no height atlas, extra scene submission, stencil transaction, or depth clear. Eligible alpha-tested, fully opaque-color gear and feet which normally disable depth writes temporarily write their existing depth during the same draw. Portrait-shared materials, fading/untested/additive materials, and the existing paired portrait state are left alone. All temporary depth states are restored even on exceptions.
+
+This is intentionally not equivalent to the full compositor. A depth-free portrait or effect can be tinted incorrectly; overlapping sprites, partially transparent edges, and a foreground river viewed against a dry actor require visual checks. Physical camera-ray occlusion can differ from local world-height tint. No mode defaults change. The existing atlas mode remains selectable. Pixel Probe reports late wet covers and forced-depth material counts, and Base cost A/B includes `heldLateWetDepth`. Test both surfaces, jumping, bank edges, mounted and shoulder-pet poses, overlapping actors, weapons and foreground geometry before promoting this mode.
+
 ## Source of truth
 
 - **Shared surface policy:** `docs/js/surface-occlusion-composer.js` —

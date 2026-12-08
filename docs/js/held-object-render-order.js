@@ -993,19 +993,20 @@
       && window.XrayHierarchy?.get?.('baby.carrierForeground') !== 'off'; // Shared with both rank paths; stowed/dropped babies and opt-outs retain normal depth.
     if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef && !smoothCover) return draw();
     if (!renderer.setTransparentSort) return draw();
-    // In the fragment experiment the sampled wet covers draw before actor color, then the
-    // actor shader blends its physically submerged pixels. Keep the regular
-    // transparent comparator inside each phase; no second scene submission.
+    // Atlas mode draws wet covers before actor color; depth mode draws them after ordinary
+    // transparent color so their real shaders test against existing actor/terrain depth.
+    // Keep the regular comparator within each phase; no second scene submission.
     const installTransparentSort = compare => {
       if (!smoothCover) { renderer.setTransparentSort(compare); return; }
       const phaseCache = new Map(); // Once per transparent render item, not per comparison.
       const phase = item => {
         if (!phaseCache.has(item)) {
           const object = item.object, order = Number(item.renderOrder) || 0;
+          const wetPhase = order > -10000 && order < 900 ? smoothCover(item) : false; // Early atlas or late physical-depth cover.
           phaseCache.set(item, order <= -10000 ? -2
             : object?.userData?.cloudForestAvatarDepthOccluder === true ? 2
             : object?.parent?.name === 'cloud_forest_mist_cylinders' && order >= 890 && order < 900 ? 3
-            : order >= 900 ? 4 : smoothCover(item) ? -1 : 0);
+            : order >= 900 ? 4 : wetPhase === 'late' ? 1 : wetPhase ? -1 : 0);
         }
         return phaseCache.get(item);
       };
@@ -3339,7 +3340,7 @@
   }
 
   function setReplayMode(mode) {
-    if (!['full', 'water', 'none', 'material'].includes(mode)) return null;
+    if (!['full', 'water', 'none', 'material', 'depth'].includes(mode)) return null;
     if (mode === replayMode) return replayMode;
     replayMode = mode;
     // Preserve the stored experimental setting key across the shader replacement.
@@ -4281,13 +4282,53 @@
       mesh.material?.transparent === true && mesh.material.depthWrite === false && mesh.material.depthTest !== false;
   }
 
+  function isDepthWetCover(mesh) {
+    const material = mesh.material; // Only horizontal physical covers, not curtains, snow, or particle effects.
+    return isFragmentWaterCover(mesh) || (mesh.userData?.environmentSurfaceMicroPlateau === true &&
+      material?.userData?.environmentSurfaceMicroPlateauMaterial === 'slush' &&
+      material.transparent === true && material.depthWrite === false && material.depthTest !== false);
+  }
+
+  // Give eligible depth-free gear/feet their existing alpha-tested depth during
+  // the one normal color draw. Keep true translucent effects and portrait-owned
+  // materials unchanged; portrait/shoulder painter order has its own contract.
+  function withWetDepthActors(held, feet, portraits, draw) {
+    const portraitMaterials = new Set(); // Do not override a material shared with a depth-free portrait.
+    const changed = new Set(); // Restore only depth states this experiment changes, even on exceptions.
+    const eachMaterial = (mesh, visit) => {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (material) visit(material);
+      }
+    };
+    withWetDepthActors.lastChanged = 0;
+    try {
+      for (const mesh of portraits) eachMaterial(mesh, material => portraitMaterials.add(material));
+      for (const parts of [held, feet]) for (const mesh of parts) eachMaterial(mesh, material => {
+        if (portraitMaterials.has(material) || changed.has(material) ||
+            !material.isMeshBasicMaterial || material.transparent !== true || material.opacity !== 1 ||
+            !(material.alphaTest > 0) || material.depthTest !== true || material.depthWrite !== false ||
+            material.colorWrite === false || material.blending !== THREE.NormalBlending ||
+            material.stencilWrite === true || material.alphaHash === true || material.alphaToCoverage === true) return;
+        changed.add(material);
+        material.depthWrite = true;
+      });
+      withWetDepthActors.lastChanged = changed.size;
+      return draw();
+    } finally {
+      for (const material of changed) material.depthWrite = false;
+    }
+  }
+
   // Ordinary presentation is independent of actor ground x-ray. A dry frame with all categories
   // disabled never enumerates actor roots, ground/foot replay registries, or replay occluders.
   function renderWithoutActorXray(scene, camera, allowWater = true) {
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-wet-surface-fragments' : 'held-replay-none';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-wet-surface-fragments'
+      : replayMode === 'depth' ? 'held-replay-late-wet-depth' : 'held-replay-none';
+    renderWithoutActorXray.depthWetCoverCount = 0; // Last base-world diagnostic, reset on dry frames and mode changes.
+    withWetDepthActors.lastChanged = 0;
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4309,10 +4350,21 @@
       ? window.WetSurfaceFragmentTint?.prepare?.(this, scene, player, portraits,
           () => [collectVisible(waterOccludedRegistry, scene), held],
           () => collectVisible(tintCoverRegistry, scene, null, null, isFragmentWaterCover)) : null;
+    // Alternative to atlas shading: keep the real animated cover color and sort
+    // only visible horizontal wet covers after ordinary color, before fog/late HUD.
+    const depthCovers = replayMode === 'depth' && this?.setTransparentSort && tintCoverRegistry.all.size
+      ? collectVisible(tintCoverRegistry, scene, null, null, isDepthWetCover) : [];
+    const depthCoverSet = depthCovers.length ? new Set(depthCovers) : null; // Membership is constant for this synchronous draw.
+    renderWithoutActorXray.depthWetCoverCount = depthCovers.length;
+    const depthFeet = depthCoverSet ? collectVisible(waterOccludedRegistry, scene) : null; // No extra registry read on dry frames.
+    const lateCover = depthCoverSet ? item => depthCoverSet.has(item.object) &&
+      item.material?.transparent === true && item.material.depthWrite === false && item.material.depthTest !== false ? 'late' : false : null;
     const renderBase = () => {
       try {
-        return withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera),
-          true, fragmentScope?.surfaceFirst || null);
+        const draw = () => originalRender.call(this, scene, camera);
+        return withPortraitDrawOrder(this, portraitOrder,
+          depthCoverSet ? () => withWetDepthActors(held, depthFeet, portraits, draw) : draw,
+          true, fragmentScope?.surfaceFirst || lateCover);
       } finally { fragmentScope?.end(); }
     };
     if (covers.length) {
@@ -4497,6 +4549,8 @@
       installed: true,
       enabled,
       replayMode, // Selected master mode, independent of per-category preferences.
+      depthWetCovers: replayMode === 'depth' ? renderWithoutActorXray.depthWetCoverCount || 0 : 0,
+      depthWetForcedMaterials: replayMode === 'depth' ? withWetDepthActors.lastChanged || 0 : 0,
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,
