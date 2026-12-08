@@ -12,13 +12,13 @@ function block(src, start, end) {
 const makeFixture = new Function(
   block(held,'  function isWaterSurface(', '  function surfaceKindForObject(') +
   block(held,'  function forEachMaterial(', '  function prepareLight(') +
-  block(held,'  function createOpaqueWaterSampler(', '  function renderOpaqueWithoutReplays(') +
+  block(held,'  function createWaterSurfaceSampler(', '  function renderOpaqueWithoutReplays(') +
   `
   let opaqueWaterNoReplays=false, lastSceneScan=new WeakMap(), classificationScheduled=false;
   const opaqueSurfaceMaterialStates=new Map(), retiredScenes=new WeakSet(), scene={isScene:true};
-  const tintCoverRegistry={all:new Set()};
+  const tintCoverRegistry={all:new Set()}, horizontalWaterRegistry={all:new Set()};
   const scanScene=()=>{}, collectVisible=r=>[...r.all].filter(m=>m.visible!==false);
-  return {scene, registry:tintCoverRegistry.all, setOpaqueWaterNoReplays, createOpaqueWaterSampler, applyOpaqueSurface, states:opaqueSurfaceMaterialStates};
+  return {scene, registry:tintCoverRegistry.all, horizontal:horizontalWaterRegistry.all, setOpaqueWaterNoReplays, createWaterSurfaceSampler, applyOpaqueSurface, states:opaqueSurfaceMaterialStates};
   `);
 const f=makeFixture();
 const mat=(props={})=>({
@@ -34,21 +34,22 @@ const wet={isMesh:true,visible:true,matrixWorld,material:waterMat,userData:{wate
   hobunjiWaterTileFootprint:{bounds:[0,0,2,2],tiles:new Set(['0,0','1,1']),
   tileMaxY:new Map([['0,0',4],['1,1',2]]),tileSlopeY:new Map([['0,0',[0,2,1,4]]])}}};
 const snow={isMesh:true,material:[slushMat,unrelated],userData:{environmentSurfaceMicroPlateau:true}};
-f.registry.add(wet);f.registry.add(snow);
-assert.equal(f.createOpaqueWaterSampler(f.scene),null);
+f.registry.add(wet);f.registry.add(snow);f.horizontal.add(wet);
+assert.equal(f.createWaterSurfaceSampler(f.scene)(.25,.75),1.5,'global water height works before opaque mode is enabled');
+assert.equal(waterMat.transparent,true,'sampling alone does not change materials');
 assert.equal(f.setOpaqueWaterNoReplays(true),true);
 assert.equal(waterMat.transparent,false);assert.equal(waterMat.depthWrite,true);assert.equal(waterMat.uniforms.uHobunjiOpaqueSurface.value,1);
 assert.equal(slushMat.userData.hobunjiOpaqueSlush,true);assert.equal(unrelated.transparent,true);
 assert.equal(f.states.size,2);
-const sample=f.createOpaqueWaterSampler(f.scene);
+const sample=f.createWaterSurfaceSampler(f.scene);
 assert.equal(sample(.25,.75),1.5); // first triangle
 assert.equal(sample(.75,.25),2); // second triangle
 assert.equal(sample(1.5,1.5),2);assert.equal(sample(1.5,.5),null);
 assert.equal(sample(-.1,.5),null);
 const flood={isMesh:true,visible:true,matrixWorld,material:waterMat,userData:{waterSurfaceRole:'flood',
   hobunjiWaterTileFootprint:{bounds:[0,0,4,4],tiles:null,baselineMaxY:3,rectangles:[{col:2,row:2,width:1,height:1}]}}};
-f.registry.add(flood);
-const floodSample=f.createOpaqueWaterSampler(f.scene);
+f.registry.add(flood);f.horizontal.add(flood);
+const floodSample=f.createWaterSurfaceSampler(f.scene);
 assert.equal(floodSample(2.5,2.5),3);assert.equal(floodSample(3.5,3.5),null);
 slushMat.alphaMap={}; // Texture finished loading while the override was active.
 f.setOpaqueWaterNoReplays(false);
@@ -56,6 +57,7 @@ assert.equal(waterMat.transparent,true);assert.equal(waterMat.depthWrite,false);
 assert.equal(waterMat.uniforms.uHobunjiOpaqueSurface.value,0);
 assert.equal(slushMat.userData.hobunjiOpaqueSlush,undefined);assert.equal(slushMat.opacity,1);
 assert.equal(f.states.size,0);
+assert.equal(f.createWaterSurfaceSampler(f.scene)(2.5,2.5),3,'switching back to translucent keeps the same surface');
 f.setOpaqueWaterNoReplays(true);
 waterMat.disposeListener();assert.equal(waterMat.transparent,true);assert.equal(f.states.has(waterMat),false);
 f.setOpaqueWaterNoReplays(false);
