@@ -19,7 +19,7 @@
     "js/render-ab-benchmark.js?v=20261208hitchFrame1", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261208hitchFrame1", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
-    "js/farm-tile-render-batches.js?v=20261206h9a3f698",
+    "js/farm-tile-render-batches.js?v=20261208hitchDeep2",
     "js/crop-billboard-batches.js?v=20261206cropBatch1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
     "js/zone-prop-render-batches.js?v=20261205hd16c1ac",
     "js/wilderness-distance-cull.js?v=20261207h630f9b6", // Loaded before game.js; scope begins after static prop batching.
