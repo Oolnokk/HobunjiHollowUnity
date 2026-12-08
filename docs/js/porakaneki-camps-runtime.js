@@ -204,6 +204,7 @@
     return role === 'tribe' && !!tribeOf(entity) && tribeOf(other) !== tribeOf(entity);
   }
   function nearestEcologyTarget(source, candidates, maxDistance = Infinity) {
+    if (!(maxDistance > 0)) return null; // A resting hunter does not scan prey for a new target.
     let best = null, bestD = maxDistance;
     for (const target of candidates) {
       if (!target || target === source || target.health <= 0) continue;
@@ -2099,7 +2100,7 @@
     }
     hunter.decisionT -= dt;
     const reached = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.8;
-    if (!hunter.target || hunter.decisionT <= 0 || reached) {
+    if (!hunter.target || hunter.decisionT <= 0 || (reached && !(hunter.activity === 'camp' && cfg?.behavior?.intermittentExpeditions === true))) {
       chooseHunterActivity(hunter);
       const min = num(cfg?.behavior?.decisionMinSeconds, 4), max = Math.max(min, num(cfg?.behavior?.decisionMaxSeconds, 11));
       hunter.decisionT = min + rand() * (max - min);
@@ -2373,7 +2374,7 @@
 
     hunter.decisionT -= dt;
     const reached = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.75;
-    if (!hunter.target || hunter.decisionT <= 0 || reached) {
+    if (!hunter.target || hunter.decisionT <= 0 || (reached && !(hunter.activity === 'camp' && cfg?.behavior?.intermittentExpeditions === true))) {
       chooseHunterActivity(hunter);
       const min = num(cfg?.behavior?.decisionMinSeconds, 4), max = Math.max(min, num(cfg?.behavior?.decisionMaxSeconds, 11));
       hunter.decisionT = min + rand() * (max - min);
