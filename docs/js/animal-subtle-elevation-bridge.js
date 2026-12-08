@@ -448,7 +448,9 @@
 
   function eachActorWaterSink(setLike, area, sample) {
     if (!setLike || typeof setLike[Symbol.iterator] !== 'function') return;
-    for (const actor of setLike) applyActorWaterSink(actor, area, sample);
+    for (const actor of setLike) {
+      if (actor !== window.Mounts?.rideEntity) applyActorWaterSink(actor, area, sample); // Active mounts float only in the rider/carrier transaction.
+    }
   }
 
   function playerComposerElevationLift(root) {
