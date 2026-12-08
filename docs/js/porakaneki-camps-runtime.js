@@ -1551,7 +1551,7 @@
     const dailyCap = Math.floor(num(av.killsPerDay, 0)); // 0 = no limit.
     const sated = dailyCap > 0 && band.killsToday >= dailyCap;
     if (band.quarry && (sated || !quarryAlive(band.quarry, camp.zoneId)
-        || (expeditionsEnabled() && !isTravellingHunter(band.quarry, num(av.travellerMinDistanceTiles, 8))))) {
+        || (expeditionsEnabled() && !quarryRuntime()?.isTravellingHunter?.(band.quarry, num(av.travellerMinDistanceTiles, 8))))) {
       // A recalled quarry must not lure the abstract band into its home camp.
       // This does not clear a live actor's ecology combat target.
       band.quarry = null;
@@ -1817,10 +1817,24 @@
     if (party.dwellT <= 0 && !chooseNextPartyDen(camp, party)) clearHuntingParty(camp, party);
   }
 
+  function updateCampDutyWaypoint(hunter, chooseNew) {
+    const progress = hunter.campDutyProgress; // Sample displacement on the existing decision timer.
+    const route = hunter.campReturnRoute;
+    const stuck = progress && progress.goal === hunter.target
+      && Math.hypot(hunter.x - progress.x, hunter.y - progress.y) < 0.25
+      && (!route?.points || route.index >= route.points.length);
+    if (chooseNew || stuck) hunter.target = randomCampPoint(hunter.camp);
+    hunter.campDutyProgress = { goal: hunter.target, x: hunter.x, y: hunter.y };
+  }
   function chooseHunterActivity(hunter) {
     const camp = hunter.camp;
     if (isAvenger(hunter)) { // updateAvengerBand owns every rider destination; only cover a band that has not planned yet.
-      if (!hunter.target) hunter.target = randomCampPoint(camp);
+      if (expeditionsEnabled() && hunter.activity === 'camp') {
+        // Riders rest on arrival, but retry an obstructed destination.
+        if (!hunter.target || Math.hypot(hunter.x - hunter.target.col, hunter.y - hunter.target.row) > 0.8) {
+          updateCampDutyWaypoint(hunter, !hunter.target);
+        }
+      } else if (!hunter.target) hunter.target = randomCampPoint(camp);
       return;
     }
     const party = huntingPartyFor(hunter);
@@ -1842,7 +1856,7 @@
       // Off-duty residents remain around camp, retaining their return destination
       // until reached. No teleport or combat override.
       const atTarget = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.8;
-      if (hunter.activity !== 'camp' || !hunter.target || atTarget) hunter.target = randomCampPoint(camp);
+      updateCampDutyWaypoint(hunter, !hunter.target || hunter.activity !== 'camp' || atTarget);
       hunter.activity = 'camp';
       return;
     }
@@ -2024,12 +2038,12 @@
   }
   // Feed a bounded, cached NPC grid route into the existing hostile return locomotion.
   // The planner never moves live rigs itself. Clear approaches need no A* search.
-  function nightMovementTarget(hunter,goal){
+  function nightMovementTarget(hunter,goal,routeKey='nightRoute'){ // Daytime recall reuses the same throttled navigation with a separate cache.
     const nav=window.NpcPathfinding;
     if(!nav?.canNpcTraverse||!nav?.findNpcPath||!goal)return goal;
     const zone=hunter.camp.zoneId, now=nowMs();
-    let route=hunter.nightRoute;
-    if(!route||route.goal!==goal){route=hunter.nightRoute={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
+    let route=hunter[routeKey];
+    if(!route||route.goal!==goal){route=hunter[routeKey]={goal,points:null,index:0,retry:0,lastX:hunter.x,lastY:hunter.y,progressAt:now};}
     if(Math.hypot(hunter.x-route.lastX,hunter.y-route.lastY)>.3){route.lastX=hunter.x;route.lastY=hunter.y;route.progressAt=now;}
     if(route.points&&now-route.progressAt>2500){route.points=null;route.retry=0;route.progressAt=now;}
     if(route.points){
@@ -2270,8 +2284,14 @@
     syncCampDuty(hunter); // Also covers newly materialized and reused actors.
     entity._porakanekiActivity = hunter.activity;
     if (hunter.target) {
-      entity.homeX = hunter.target.col * combatDeps.TILE;
-      entity.homeY = hunter.target.row * combatDeps.TILE;
+      // Reuse globally throttled NPC routing for long camp returns. Keep the
+      // real camp goal intact rather than replacing it with a route waypoint.
+      const needsCampRoute = entity._tribalCampDuty === true && hunter.activity === 'camp'
+        && (hunter.campReturnRoute?.goal === hunter.target || Math.hypot(hunter.x - hunter.camp.center.col, hunter.y - hunter.camp.center.row) > num(cfg?.behavior?.campSocialRadiusTiles, 8) + 4);
+      const target = needsCampRoute ? nightMovementTarget(hunter, hunter.target, 'campReturnRoute') : hunter.target;
+      if (!needsCampRoute) hunter.campReturnRoute = null;
+      entity.homeX = target.col * combatDeps.TILE;
+      entity.homeY = target.row * combatDeps.TILE;
     } else {
       entity.homeX = entity.x;
       entity.homeY = entity.y;
@@ -2342,6 +2362,7 @@
     // Derive from the planner, not _porakanekiActivity (combat overwrites that).
     hunter.entity._tribalCampDuty = expeditionsEnabled()
       && (isAvenger(hunter) ? !avengerExpeditionAllowed(hunter.camp) : !huntingPartyFor(hunter));
+    if (!hunter.entity._tribalCampDuty || hunter.activity !== 'camp') hunter.campReturnRoute = null;
   }
   function updateDetailedHunter(hunter, dt, sleeping = false) {
     const entity = hunter.entity;
@@ -2447,7 +2468,12 @@
   // (den-hunting parties, wanderers, investigators) at least minDistanceTiles
   // from their own camp. Returns live planner records; callers only read
   // id/x/y/activity/entity and leave every change to slayHunter.
-  function isTravellingHunter(hunter, minDistanceTiles) {
+  function isTravellingHunter(hunter, minDistanceTiles = 8) {
+    // Consult the owning tribe schedule even before its remote planner runs.
+    // Porakaneki ticks before Omgurku at a slot boundary.
+    if (isSleepingHour()) return false;
+    if (expeditionsEnabled() && (hunter.activity !== 'hunt-den'
+        || !huntingPartyFor(hunter) || scheduledCohortIndex(hunter.camp) !== hunter.cohortIndex)) return false;
     return (hunter.activity === 'hunt-den' || hunter.activity === 'wander' || hunter.activity === 'investigate')
       && Math.hypot(hunter.x - hunter.camp.center.col, hunter.y - hunter.camp.center.row) >= minDistanceTiles;
   }
@@ -2499,6 +2525,7 @@
     const activeZone = currentArea(); // Cached wilderness zones normally run at the coarse cadence.
     const sleeping = isSleepingHour(); // A night/day transition must disband/reform remote patrols immediately, even between coarse ticks.
     const currentDay = gameDay(); // Remote deaths must be replaced when a calendar day changes, without waiting for a coarse movement tick.
+    const expeditionSlot = expeditionsEnabled() ? Math.floor((gameHour() - 6) / 4) : null; // Reconcile remote schedules immediately without moving them.
     for (const zoneState of state.zones.values()) {
       if (window.HarlyaoNightMarch?.suppressesExterior?.(zoneState.zoneId)) {
         for (const camp of activeCamps(zoneState)) for (const hunter of camp.hunters) hideEntity(hunter); // Preserve actual hunter identities without advancing patrols.
@@ -2509,7 +2536,7 @@
         // Immediately seed fresh remote camps and honor bedtime/wake-up transitions,
         // but avoid rebuilding patrols or advancing abstract movement every 0.2 s.
         for (const camp of activeCamps(zoneState)) {
-          if (camp.hunters.length && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay) {
+          if (camp.hunters.length && camp._lastDistantSleeping === sleeping && camp._lastDistantDay === currentDay && camp._lastDistantExpeditionSlot === expeditionSlot) {
             // Avenger tactical choices still need the authored 5 Hz cadence:
             // quarry selection, escape reprieves and outnumbered withdrawals are
             // independent of coarse positional movement or resident LOD.
@@ -2520,6 +2547,7 @@
             updateCampHunters(camp, 0, 0);
             camp._lastDistantSleeping = sleeping; // Only initial/sleep-wake/calendar transitions need a fast remote tick.
             camp._lastDistantDay = currentDay; // Used by the remote coarse-throttle gate above to keep fallen Avenger replacement on schedule.
+            camp._lastDistantExpeditionSlot = expeditionSlot;
           } catch (error) { window.__farmLog?.(`[${KEY}] camp schedule tick failed (${camp.id}): ${error?.message || error}`, 'warn'); }
         }
         continue;
@@ -2530,6 +2558,7 @@
           if (distant) {
             camp._lastDistantSleeping = sleeping; // Keep the coarse and transition clocks in agreement.
             camp._lastDistantDay = currentDay; // Day change is observed on this coarse tick too.
+            camp._lastDistantExpeditionSlot = expeditionSlot;
           }
         } catch (error) { window.__farmLog?.(`[${KEY}] camp tick failed (${camp.id}): ${error?.message || error}`, 'warn'); }
       }
@@ -2789,6 +2818,7 @@
     reservedSites,
     hasSharedEnemyNearby,
     travellingHunters,
+    isTravellingHunter, // Rival bands revalidate quarry using the owning tribe's calendar.
     huntersNear,
     slayHunter,
     attackOnSight: () => attackOnSight(),
