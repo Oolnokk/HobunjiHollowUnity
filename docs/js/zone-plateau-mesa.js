@@ -780,7 +780,9 @@
       const g = mesh?.geometry;
       if (!mesh?.isMesh || !g || mesh.parent !== zScene || mesh.userData?.cliffGenerated) continue; // Mini-cliff inverted silhouettes must retain their own mesh and raycast/occlusion tags.
       batchStats.sourceMeshes++;
-      sourceStates.set(mesh,{geometry:g,material:mesh.material});
+      mesh.updateMatrixWorld(true);
+      sourceStates.set(mesh,{geometry:g,material:mesh.material,key:batchKeyFor(mesh,true),matrix:mesh.matrixWorld.clone(),
+        attributes:Object.entries(g.attributes).map(([name,attribute])=>[name,attribute,attribute.version]),index:g.index,indexVersion:g.index?.version});
       if((batchStats.sourceMeshes&31)===0)yield;
       const verts = triangleVertexCount(g);
       if (verts === 0 && mesh.visible) {
@@ -833,7 +835,14 @@
     batchStats.splitParts += splitParts;
     batchStats.batches += batches.length - splitParts;
     // Revalidate the actual source objects; a zone edit/retirement cannot publish stale stand-ins.
-    if(hidden.some(source=>source.parent!==zScene||source.geometry!==sourceStates.get(source)?.geometry||source.material!==sourceStates.get(source)?.material||!source.visible)){
+    if(hidden.some(source=>{
+      const state=sourceStates.get(source);
+      if(!state||source.parent!==zScene||source.geometry!==state.geometry||source.material!==state.material||!source.visible)return true;
+      source.updateMatrixWorld(true);
+      return !source.matrixWorld.equals(state.matrix)||batchKeyFor(source,true)!==state.key||source.geometry.index!==state.index||source.geometry.index?.version!==state.indexVersion
+        ||Object.keys(source.geometry.attributes).length!==state.attributes.length
+        ||state.attributes.some(([name,attribute,version])=>source.geometry.attributes[name]!==attribute||attribute.version!==version);
+    })){
       for(const batch of batches)batch.geometry?.dispose?.();batches.length=0;return;
     }
     for(const source of hidden){source.visible=false;source.userData.plateauMesaRenderBatched=true;}
@@ -879,7 +888,10 @@
     const oldMeshes = deps._zoneMesaMeshGroups.get(mapId);
     disposeMesaBatches(mapId);
     if (oldMeshes) for (const mesh of oldMeshes) { zi.scene.remove(mesh); if (mesh.geometry) mesh.geometry.dispose(); }
-    deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid));
+    const activity=window.GameplayHitchRecorder?.beginActivity?.('terrain: physical mesa and cliff rebuild');
+    const perf=window.PerfProfiler?.begin('terrain: physical mesa and cliff rebuild');
+    try { deps._zoneMesaMeshGroups.set(mapId, buildZoneMesaMeshes(zi.scene, mapId, zoneData.mesas, zi.grid)); }
+    finally { window.PerfProfiler?.end(perf); window.GameplayHitchRecorder?.endActivity?.(activity); }
   }
 
   // Rounded boulder-mound bump field — the exact same BFS-grown-plateau
