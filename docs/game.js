@@ -6294,7 +6294,8 @@
       }
       function toggleLockOn() {
         if (releaseLockOn()) return false;
-        if (rangedAutoTargetBlocked()) return false; // On-foot ranged aim is manual. = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged;
+        if (rangedAutoTargetBlocked()) return false; // On-foot ranged aim is manual.
+        const rangedOut = heldMode === 'tool' && activeTool === 'ranged' && !!equipmentSlots.ranged; // Mounted ranged lock-on must not equip the melee slot.
         if (!meleeWeaponOut() && !rangedOut) {
           if (!equipmentSlots.weapon) return false;
           heldMode = 'tool';
@@ -6512,7 +6513,7 @@
         if (rangedAutoTargetBlocked()) {
           if (desktopLockOnActive) releaseLockOn();
           manualAutoTarget = null;
-          if (autoTargetCacheValue || availableAutoTargetCacheValue) {
+          if (autoTargetCacheFrame !== -1 || availableAutoTargetCacheFrame !== -1 || autoTargetCacheValue || availableAutoTargetCacheValue) {
             autoTargetCacheValue = availableAutoTargetCacheValue = null;
             invalidateAutoTargetCache();
           }

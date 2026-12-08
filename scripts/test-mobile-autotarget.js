@@ -52,6 +52,15 @@ assert.equal(targetContext.swapAutoTarget(0),false,'on-foot ranged cannot swap l
 assert.equal(targetContext.toggleLockOn(),false,'on-foot ranged cannot explicitly acquire a lock');
 targetContext.mounted=true;
 assert.equal(targetContext.computeAutoTarget(),near,'mounted ranged can acquire again');
+assert.equal(targetContext.toggleLockOn(),true,'mounted ranged explicit lock-on succeeds');
+assert.equal(targetContext.activeTool,'ranged','mounted lock-on does not switch to melee');
+assert.equal(targetContext.toggleLockOn(),false,'explicit lock can be released');
+assert.equal(targetContext.computeAutoTarget(),near,'mobile fixture reacquires after release');
+targetContext.activeTool='weapon';
+assert.equal(targetContext.toggleLockOn(),true,'explicit melee lock still succeeds');
+assert.equal(targetContext.toggleLockOn(),false,'melee lock can be released');
+targetContext.activeTool='ranged';
+assert.equal(targetContext.computeAutoTarget(),near);
 east.x=10;
 assert.equal(targetContext.computeAutoTarget(),near,'closer entrant does not steal valid lock');
 near.x=200;

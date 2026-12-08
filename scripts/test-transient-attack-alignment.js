@@ -111,7 +111,7 @@ const rangedSource = read('docs/js/combat/ranged-weapons.js'); // Shipping range
 const rangedStart = rangedSource.indexOf('  function updateBanditAI(');
 const rangedEnd = rangedSource.indexOf('  function updateBanditVisual(', rangedStart);
 assert(rangedStart >= 0 && rangedEnd > rangedStart);
-function rangedFixture(mounted) {
+function rangedFixture(mounted, finalDt = 0.15) {
   const shots = []; // Records the actual yaw and pitch passed to projectile creation.
   const actor = { x:0, y:0, facing:0, def:{rangedWeaponKey:'bow'}, _rangedAimAngle:0, _rangedAimPitch:0,
     _rangedAction:{kind:'fire',t:0,durationS:1,releaseAtS:0.2,chargeDurationS:0,fired:false},
@@ -122,7 +122,7 @@ function rangedFixture(mounted) {
   const update = vm.runInNewContext(rangedSource.slice(rangedStart,rangedEnd)+'\nupdateBanditAI;',sandbox);
   update(actor,0.05,target,100);
   const pre = actor._rangedAimAngle; // Pre-release tracking.
-  update(actor,0.15,target,100);
+  update(actor,finalDt,target,100);
   const fired = actor._rangedAimAngle; // Committed projectile direction.
   target.x=-100;
   update(actor,0.05,target,100);
@@ -136,6 +136,9 @@ assert.equal(onFoot.fired,0); assert.equal(onFoot.pitch,0);
 const mounted = rangedFixture(true); // Mounted archers retain finite tracking rather than instant aim.
 assert(mounted.pre>0 && mounted.fired>mounted.pre && mounted.fired<Math.PI/2);
 assert(mounted.pitch>0 && mounted.pitch<0.4);
+const lateFrame = rangedFixture(true, 0.35); // A frame crossing release cannot track into follow-through.
+assert(Math.abs(lateFrame.fired-mounted.fired)<1e-10);
+assert(Math.abs(lateFrame.pitch-mounted.pitch)<1e-10);
 assert.match(game,/actor: c, target: targetPlayer, direction: committedBiteDirection,/,'bite trail uses the committed damage bearing');
 const recoveringActor = {}; // Actor timestamp verifies authored post-attack duration, floor, and easing together.
 runtime.window.Combat.noteAttackFinished(recoveringActor, 1000);

@@ -2098,8 +2098,9 @@
       spendRangedLoadStamina(c, itemKey, def);
       setRangedLoadRegenBlocked(c, true);
     }
-    c._rangedAimAngle = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
-    c._rangedAimPitch = staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer);
+    // Reload starts at the current facing; the active action advances aim at the shared rate.
+    c._rangedAimAngle = kind === 'load' ? (c.facing || 0) : Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x);
+    c._rangedAimPitch = kind === 'load' ? (c._rangedAimPitch || 0) : (staged ? stagedAimPitch(c, targetPlayer) : banditAimPitch(c, targetPlayer));
     if (kind === 'load') playRangedActionSfx(itemKey, 'load', c);
     lastEvent = `${c.id}:${itemKey}:${kind}-start`;
   }
@@ -2314,6 +2315,7 @@
     const staged = !!staging?.engage?.(c, targetPlayer);
     const action = c._rangedAction;
     if (action) {
+      const previousActionT = action.t; // Prevent aim from advancing beyond the actual release instant.
       action.t += dt;
       if (action.kind !== 'fire' || ((c.rosterRecord?.mountSpecies || c.avatarRef?.riderMount) && !action.fired)) {
         const yaw = Math.atan2(targetPlayer.y - c.y, targetPlayer.x - c.x); // Mounted shooters track until release; unmounted fire owns its initial aim.
@@ -2321,11 +2323,12 @@
         const combat = window.Combat; // Shared tracking and recovery owner.
         const distanceTiles = Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / deps.TILE; // Tracking distance.
         const recovery = combat?.postAttackTurnMultiplier?.(c) ?? 1; // Recovery speed.
+        const trackingDt = action.kind === 'fire' ? Math.min(dt, Math.max(0, (action.releaseAtS ?? action.durationS * fireReleaseFrac(def)) - previousActionT)) : dt; // Only the pre-release portion may track.
         const currentYaw = c._rangedAimAngle ?? c.facing ?? 0; // Previous aim.
         const yawDelta = Math.atan2(Math.sin(yaw - currentYaw), Math.cos(yaw - currentYaw)); // Shortest yaw error.
         const pitchDelta = pitch - (c._rangedAimPitch || 0); // Pitch error.
-        c._rangedAimAngle = currentYaw + (combat?.alignmentTurnStep?.(yawDelta, dt, distanceTiles, recovery) ?? yawDelta);
-        c._rangedAimPitch = (c._rangedAimPitch || 0) + (combat?.alignmentTurnStep?.(pitchDelta, dt, distanceTiles, recovery) ?? pitchDelta);
+        c._rangedAimAngle = currentYaw + (combat?.alignmentTurnStep?.(yawDelta, trackingDt, distanceTiles, recovery) ?? yawDelta);
+        c._rangedAimPitch = (c._rangedAimPitch || 0) + (combat?.alignmentTurnStep?.(pitchDelta, trackingDt, distanceTiles, recovery) ?? pitchDelta);
       }
       c.facing = c._rangedAimAngle ?? c.facing ?? 0; // Rendered aim and projectile yaw share one owner.
       if (action.kind === 'fire' && action.chargeDurationS > 0) {
