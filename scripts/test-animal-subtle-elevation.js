@@ -21,6 +21,7 @@ const npcWalker = { rec: { id: 'test_npc' }, area: 'town', root: root(1.5) };
 
 let observed = null;
 let observedPlayerRoot = null;
+let observedFollowerRoot = null, renderFailure = false;
 const renderer = {
   render() {
     observed = {
@@ -37,7 +38,9 @@ const renderer = {
       farmShadow: farmAnimal.groundShadow.position.y,
       npc: npcWalker.root.position.y,
       player: observedPlayerRoot?.position?.y ?? null,
+      follower: observedFollowerRoot?.position?.y ?? null,
     };
+    if (renderFailure) throw Error('synthetic draw failure');
   },
 };
 
@@ -240,6 +243,7 @@ assert.equal(debug.lastWaterSurfaceY, null, 'no water-surface Y correction is re
 // Global swimming presentation is independent of material opacity.
 let opaqueMode = false;
 const follower = root(3); // A scene-sibling held tool receives the same render-only delta.
+observedFollowerRoot = follower;
 context.window.PlayerBodyTransformComposer.getVisualRoots = () => [playerRoot, follower];
 context.window.HeldObjectRenderOrder = { isOpaqueWaterNoReplays: () => opaqueMode, createWaterSurfaceSampler: () => (x,z) =>
   x === 4.5 && z === 7.5 ? 0.75 : null };
@@ -250,9 +254,22 @@ for (const opaque of [false,true,false]) {
   assert.equal(observed.companion,1.35,'above-water animal does not snap down to water');
   assert.equal(observed.npc,1.5,'above-water NPC does not snap down to water');
   assert.equal(playerRoot.position.y,0,'player movement position restores');
+  assert.ok(Math.abs(observed.follower - (3 + observed.player)) < 1e-9,'scene-sibling equipment moves by the same render delta');
   assert.equal(follower.position.y,3,'external equipment position restores');
   assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
 }
+// Use the actual painted centroid metadata in a transformed portrait, not the whole rig bounds.
+bodyMesh.userData={visualCentroidLocalX:.1,visualCentroidLocalY:.2,visualCentroidLocalZ:.3};
+bodyMesh.matrixWorld.elements=[1,2,0,0,0,2,0,0,0,3,1,0,0,.4,0,1];
+context.window.WorldPortraitLife={getPlayerAvatar:()=>({group:bodyMesh})};
+renderer.render();
+assert.ok(Math.abs(observed.player - (.75-1.9-.35))<1e-9,'painted centroid uses its transformed local point');
+renderFailure=true;
+assert.throws(()=>renderer.render(),/synthetic draw failure/);
+renderFailure=false;
+assert.equal(playerRoot.position.y,0,'draw failure restores player');
+assert.equal(follower.position.y,3,'draw failure restores equipment');
+delete context.window.WorldPortraitLife;delete bodyMesh.userData;delete bodyMesh.matrixWorld.elements;
 normalCompanion.halfHeight = 0.8;
 renderer.render();
 assert.equal(observed.companion,.75,'center-origin animal with submerged feet floats even if its root was above water');
