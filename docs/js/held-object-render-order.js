@@ -134,6 +134,7 @@
   const heldRegistry = new SceneRegistry();
   const groundRegistry = new SceneRegistry();
   const topFaceGroundRegistry = new SceneRegistry(); // Used for meshes whose upward faces are ground but whose walls/ceiling still occlude (carved cavern shells).
+  const horizontalWaterRegistry = new SceneRegistry(); // Only indexed horizontal water; swimming never walks slush chunks or the scene.
   const tintCoverRegistry = new SceneRegistry(); // Translucent water/slush to blend over submerged feet, hands and held gear (never opaque snow).
   const protectedCoverRegistry = new SceneRegistry(); // Snow/slush, water and billboard grass must write temporary depth in the held overlay.
   const waterOccludedRegistry = new SceneRegistry(); // Procedural foot meshes, drawn in the selective x-ray overlay with real water/snow/grass depth.
@@ -1553,6 +1554,7 @@
       if (!hasLayer(object, WATER_REPLAY_LAYER)) object.layers.enable(WATER_REPLAY_LAYER);
     }
     if (isWaterSurface(object)) {
+      if (object.userData?.hobunjiWaterTileFootprint?.bounds) horizontalWaterRegistry.add(object, knownScene);
       if (!waterMeshes.has(object)) {
         waterMeshes.add(object);
         waterMeshCount++;
@@ -4335,15 +4337,16 @@
     return result;
   }
 
-  // Built once per world frame, only in opaque mode. Sample the indexed
-  // horizontal water triangles instead of raycasting or using screen overlap.
-  function createOpaqueWaterSampler(scene) {
-    if (!opaqueWaterNoReplays || !scene?.isScene || retiredScenes.has(scene)) return null;
-    scanScene(scene);
+  // Independent of the replay mode. Read only the scene's indexed horizontal water.
+  // Normal rendering retains its existing sliced classification cadence.
+  function createWaterSurfaceSampler(scene) {
+    if (!scene?.isScene || retiredScenes.has(scene)) return null;
+    if (classificationScheduled) flushClassification();
+    if (!lastSceneScan.has(scene)) scanScene(scene);
+    if (!horizontalWaterRegistry.all.size) return null;
     const surfaces = []; // Visible, physically indexed water; excludes slush and waterfall curtains.
-    for (const cover of collectVisible(tintCoverRegistry, scene)) {
+    for (const cover of collectVisible(horizontalWaterRegistry, scene)) {
       if (!isWaterSurface(cover)) continue;
-      applyOpaqueSurface(cover);
       const footprint = cover.userData?.hobunjiWaterTileFootprint;
       if (!footprint?.bounds) continue;
       cover.updateWorldMatrix?.(true, false);
@@ -4363,9 +4366,10 @@
         const [left, north, right, south] = f.bounds;
         if (col < left || col >= right || row < north || row >= south) continue;
         if (f.tiles && !f.tiles.has(key)) continue;
-        if (!f.tiles && f.rectangles && !f.rectangles.some(r =>
-          col >= r.col && col < r.col + r.width && row >= r.row && row < r.row + r.height)) continue;
-        let y = f.tileMaxY?.get(key) ?? f.baselineMaxY;
+        const tileY = f.tileMaxY?.get(key); // Local exception geometry wins over the flat baseline.
+        if (!Number.isFinite(tileY) && f.rectangles && !f.rectangles.some(r =>
+          x >= r.col && x < r.col + r.width && z >= r.row && z < r.row + r.height)) continue;
+        let y = tileY ?? f.baselineMaxY;
         const slope = f.tileSlopeY?.get(key);
         if (slope) {
           const [a, b, c, d] = slope, u = x - col, v = z - row;
@@ -4669,7 +4673,7 @@
       actorXrayRoots.clear();
       actorXrayScene = null;
     }
-    const registries = [heldRegistry, groundRegistry, topFaceGroundRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry];
+    const registries = [heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry];
     let removed = 0;
     for (const registry of registries) {
       const bucket = registry.byScene.get(scene);
@@ -4733,7 +4737,7 @@
     setActorXrayEnabled,
     setOpaqueWaterNoReplays,
     isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
-    createOpaqueWaterSampler,
+    createWaterSurfaceSampler,
     setSlushSinglePassEnabled: value => { slushSinglePassEnabled = value === true; return slushSinglePassEnabled; },
     setWaterOnlyBranchPruneEnabled: value => { waterOnlyBranchPruneEnabled = value !== false; return waterOnlyBranchPruneEnabled; },
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
