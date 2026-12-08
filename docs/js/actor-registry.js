@@ -395,7 +395,7 @@
           invalidate(null, true); // A suspended indexed iterator must stop trusting its cached candidates immediately.
           setEnabled(false);
         }
-        return { ok: invalid === 0, invalid, enabled, auditBlocked };
+        return { ok: invalid === 0 && !auditBlocked, invalid, enabled, auditBlocked };
       },
     };
     try { if (new URLSearchParams(window.location?.search || '').get('hostileAreaIndex') === '1') setEnabled(true); } catch (_) {}

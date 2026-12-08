@@ -135,3 +135,7 @@ When a PNG-backed child fails but a canvas-text child works in the same group, i
 7. only then investigate scene ordering, camera, or animation
 
 This ordering avoids re-debugging transforms/materials when the real problem is a tainted or blank source canvas.
+
+## Live hostile area ownership
+
+Use `window.ActorRegistry.setActorArea(actor, areaId)` for every runtime change to a live hostile's literal area, including temporary sleep/park identities and physical transfers. Scene/grid/position changes remain with the producer. Never assign/delete/redefine an enrolled hostile's area field, bulk-copy it via Object.assign, or bypass the canonical hostile Set methods. Initial construction may use ordinary area data. Only audited producers may grant `areaIndexOwned` / `markHostileAreaIndexable` provenance. See [hostile-area-roster.md](docs/architecture/hostile-area-roster.md) and the source ownership regression; do not add per-frame polling or accessor properties to compensate for an unknown writer.
