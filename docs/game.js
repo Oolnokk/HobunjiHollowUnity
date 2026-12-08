@@ -6344,6 +6344,12 @@
         return _screenCenterNDC;
       }
 
+      function resolveAutoTargetAimPoint(target, out) {
+        if (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target, out)) return out;
+        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Preserve existing animal/unknown-avatar behavior.
+        return out.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
+      }
+
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
@@ -6353,8 +6359,7 @@
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
         if (suppressed || !autoTargetVisible(target)) return; // Temporary obstruction pauses camera tracking without selecting another target.
-        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Existing species-aware collider supplies the prey/enemy combat center.
-        mobileAutoTargetView.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
+        resolveAutoTargetAimPoint(target, mobileAutoTargetView);
         camera.updateMatrixWorld?.();
         mobileAutoTargetView.applyMatrix4(camera.matrixWorldInverse);
         const horizontal = Math.hypot(mobileAutoTargetView.x, mobileAutoTargetView.z); // Camera-local horizontal distance supplies continuous yaw, including targets behind the view.
@@ -6404,9 +6409,8 @@
         }
         if (!autoTargetSightObstacles.length) return true;
         const origin = window.RangedWeapons?.actorHitbox?.(player)?.center; // Existing collider supplies species-correct targeting height.
-        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Existing target collider avoids aiming through the floor at short creatures.
         autoTargetSightOrigin.set(player.x / TILE, origin?.y ?? activeSurfaceYAtWorld(player.x / TILE, player.y / TILE) + 0.55, player.y / TILE);
-        autoTargetSightDirection.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE).sub(autoTargetSightOrigin);
+        resolveAutoTargetAimPoint(target, autoTargetSightDirection).sub(autoTargetSightOrigin);
         const distance = autoTargetSightDirection.length(); // Limits occlusion to geometry between the player and target.
         if (distance < 0.05) return true;
         autoTargetSightRay.set(autoTargetSightOrigin, autoTargetSightDirection.normalize());
