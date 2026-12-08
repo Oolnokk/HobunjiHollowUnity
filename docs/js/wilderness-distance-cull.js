@@ -119,9 +119,14 @@
     return visited;
   }
 
-  function noteSceneTopology(scene,parent){
-    // The existing attachment observer already found the scene; no second add/remove wrapper.
-    if(!records.has(scene)||parent===scene)return;
+  function noteSceneTopology(scene,parent,method,args){
+    // Detached roots can be modified without a scene notification; discard their prior candidates on every attachment/removal.
+    if(!records.has(scene))return;
+    if(parent===scene){
+      if(method==='clear'){records.delete(scene);return;}
+      for(const root of args||[])if(root&&typeof root==='object')chunkCandidates.delete(root);
+      return;
+    }
     let root=parent;
     while(root?.parent&&root.parent!==scene)root=root.parent;
     if(root?.parent===scene&&root.userData?.wildernessChunk===true)chunkCandidates.delete(root);
@@ -152,7 +157,7 @@
     const proto=window.THREE?.Object3D?.prototype;
     const cacheAllowed=observer&&['add','remove','clear'].every(method=>proto?.[method]?.__hobunjiStructureEpochWrapped===true)
       &&scene.userData?.hobunjiNeverDistanceCull!==true&&scene.userData?.hobunjiDistanceCullNever!==true&&scene.userData?.wildernessChunk!==true;
-    const full=!cacheAllowed||!previous||now-previous.lastFullScanAt>=RESCAN_IDLE_MS;
+    const full=!cacheAllowed||!previous?.cachedTopology||now-previous.lastFullScanAt>=RESCAN_IDLE_MS;
     if(full)fullScans++;
     if(!cacheAllowed){
       collectCandidates(scene,scene,candidates);
@@ -178,7 +183,7 @@
     }
     stats.scans++;
     stats.scanMs=Math.max(0,(typeof performance!=='undefined'?performance.now():now)-now);
-    records.set(scene,{candidates,lastScanAt:now,lastFullScanAt:full?now:previous.lastFullScanAt,
+    records.set(scene,{candidates,cachedTopology:cacheAllowed,lastScanAt:now,lastFullScanAt:full?now:previous.lastFullScanAt,
       version:residencyVersion(scene),batchVersion:Number(scene.userData?.hobunjiZonePropBatchRevision||0)});
     return candidates;
   }
@@ -189,8 +194,9 @@
     const position = geometry?.attributes?.position;
     if (!matrix || matrix.length !== 16 || !position) return null;
     let record = worldBoxes.get(mesh);
-    const version = Number(position.version) || 0;
-    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.version !== version;
+    const version = Number(position.isInterleavedBufferAttribute?position.data?.version:position.version) || 0;
+    const positionStorage=position.isInterleavedBufferAttribute?position.data:position;
+    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.positionStorage!==positionStorage || record.version !== version;
     // TerrainRenderChunks deliberately assigns each draw-range a tight bucket
     // box. Their position attributes span the entire shared source buffer:
     // computeBoundingBox() reads ALL vertices and would inflate every bucket
@@ -203,8 +209,9 @@
       const spatialBucket=mesh.userData?.terrainRenderChunk===true;
       const previous=geometryBoxes.get(geometry);
       // Never reuse authored spatial-bucket bounds as ordinary full-geometry bounds.
-      if(!spatialBucket&&!geometry.morphAttributes?.position?.length&&previous?.position===position&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
-      else{geometry.computeBoundingBox();geometryBoxBuilds++;geometryBoxes.set(geometry,{position,version,box:geometry.boundingBox});}
+      const shareable=!spatialBucket&&!geometry.morphAttributes?.position?.length&&geometry.computeBoundingBox===window.THREE?.BufferGeometry?.prototype?.computeBoundingBox;
+      if(shareable&&previous?.position===position&&previous.positionStorage===positionStorage&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
+      else{geometry.computeBoundingBox();geometryBoxBuilds++;if(shareable)geometryBoxes.set(geometry,{position,positionStorage,version,box:geometry.boundingBox});else geometryBoxes.delete(geometry);}
     }
     if (!geometry.boundingBox || geometry.boundingBox.isEmpty?.()) return null;
     if (!record) {
@@ -220,6 +227,7 @@
       record.matrix.set(matrix);
       record.geometry = geometry;
       record.position = position;
+      record.positionStorage=positionStorage;
       record.localBox = geometry.boundingBox;
       record.version = version;
     }

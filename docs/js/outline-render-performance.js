@@ -443,7 +443,7 @@
             sceneStructureEpochs.set(scene, sceneStructureEpoch(scene) + 1);
             // The static wall owner retires an enrolled root/leaf on structural edits.
             window.DenseForestWallBatches?.noteStaticTopologyChange?.(this);
-            window.WildernessDistanceCull?.noteSceneTopology?.(scene,this); // Reuse this same topology observer for candidate-root invalidation.
+            window.WildernessDistanceCull?.noteSceneTopology?.(scene,this,method,args); // Reuse this same topology observer for candidate-root invalidation.
             // Share the existing topology notification with instanced bounds; no second Object3D.add wrapper.
             if (method === 'add' && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
             if (method === 'add' && worldTextCandidates.has(scene)) {
