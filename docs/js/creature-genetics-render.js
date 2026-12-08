@@ -673,7 +673,19 @@
 
   function composePriority(options) {
     const value = typeof options === 'string' ? options : options?.priority; // Role passed by farm/game/shoulder render callers.
-    return value === 'pet' ? 2 : value === 'farm' ? 1 : 0;
+    return value === 'pet-initial' ? 3 : value === 'pet' ? 2 : value === 'farm' ? 1 : 0;
+  }
+  function composeDistance(options) {
+    const d = options?.distanceSquared; // Enqueue-time world-pixel distance, no scene lookup during the drain.
+    return Number.isFinite(d) && d >= 0 ? d : Infinity;
+  }
+  function precedesCompose(a, b) {
+    if (!b) return true;
+    if (a.priority >= 2 || b.priority >= 2) {
+      if (a.priority !== b.priority) return a.priority > b.priority;
+    }
+    if (a.distanceSquared !== b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+    return a.priority > b.priority; // Equal or unavailable distances preserve legacy farm/FIFO preference.
   }
   function composeRequestKey(kind, frame, signature, blinkShut) {
     return kind + '|' + frame + '|' + signature + '|' + eyeStateKey(blinkShut); // Same texture identity across wild and companion consumers.
@@ -683,9 +695,13 @@
     const priority = composePriority(options);
     let promoted = false; // Whether queued work was reordered, for the shared texture owner and debug snapshot.
     for (const job of composeQueue) {
-      if (job.key !== key || job.priority >= priority) continue;
-      job.priority = priority;
-      if (priority === 2) safePrefetchPlayerPetFrameAssets(job.kind, job.frame, job.genotype, job.blinkShut); // A failed optional image prefetch must never cancel promotion.
+      if (job.key !== key) continue;
+      const distanceSquared = composeDistance(options);
+      if (job.priority >= priority && job.distanceSquared <= distanceSquared) continue;
+      const wasPet = job.priority >= 2;
+      job.priority = Math.max(job.priority, priority);
+      job.distanceSquared = Math.min(job.distanceSquared, distanceSquared); // Shared texture serves its nearest known consumer.
+      if (!wasPet && job.priority >= 2) safePrefetchPlayerPetFrameAssets(job.kind, job.frame, job.genotype, job.blinkShut);
       composePromotions++;
       promoted = true;
     }
@@ -701,20 +717,20 @@
     if (composeActive) return;
     let completed = 0; // Browser may present between completed native-resolution pixel jobs.
     while (composeQueue.length) {
-      let pick = 0, best = -1; // Highest priority first, FIFO within that priority.
-      for (let i = 0; i < composeQueue.length; i++) {
-        if (composeQueue[i].priority > best) { best = composeQueue[i].priority; pick = i; }
+      let pick = 0; // Initial pet appearance, other pet frames, then nearest world animal.
+      for (let i = 1; i < composeQueue.length; i++) {
+        if (precedesCompose(composeQueue[i], composeQueue[pick])) pick = i;
       }
-      if (best === 2 && composePetStreak >= COMPOSE_PET_BURST) {
-        let lower = -1; // Prefer farm animals to wildlife when giving the other queues a fairness turn.
+      if (composeQueue[pick].priority >= 2 && composePetStreak >= COMPOSE_PET_BURST) {
+        let lower = -1; // Preserve the existing bounded fairness turn.
         for (let i = 0; i < composeQueue.length; i++) {
-          if (composeQueue[i].priority < 2 && composeQueue[i].priority > lower) { lower = composeQueue[i].priority; pick = i; }
+          if (composeQueue[i].priority < 2 && (lower < 0 || precedesCompose(composeQueue[i], composeQueue[lower]))) lower = i;
         }
-        if (lower < 0) pick = 0; // No lower-priority work is waiting.
+        if (lower >= 0) pick = lower;
       }
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
-      if (job.priority === 2) { composePetStreak++; composePetStarts++; }
+      if (job.priority >= 2) { composePetStreak++; composePetStarts++; }
       else composePetStreak = 0;
       try {
         if (completed && typeof setTimeout === 'function') await new Promise(resolve => setTimeout(resolve, 0)); // Avoid a long unbroken main-thread burst.
@@ -733,9 +749,9 @@
   function composeFrame(kind, frame, genotype, blinkShut = false, options = null) {
     const priority = composePriority(options); // Default preserves historical FIFO for preview and wildlife callers.
     const key = composeRequestKey(kind, frame, genotypeSignature(kind, genotype), blinkShut);
-    if (priority === 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
+    if (priority >= 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
     return new Promise((resolve, reject) => {
-      composeQueue.push({ kind, frame, genotype, blinkShut, priority, key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
+      composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
       composePending++;
       scheduleComposeDrain();
     });
@@ -1002,7 +1018,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority === 2).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority === 3).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);
