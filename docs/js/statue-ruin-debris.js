@@ -48,6 +48,9 @@
   let frame = null, apiPromise = null, queue = Promise.resolve();
   let material = null;
   const pools = new Map(); // mapId -> Promise<[{ geometry, sizeX, sizeZ }]>
+  const demand = new Map(); // Pending live chunk groups per map; skip obsolete queued work before it starts.
+  const noDemand = Symbol('no live statue demand'); // Cancellation is not a generator failure.
+  let retryAfter = -Infinity; // Failed iframe starts are rate limited.
   const stats = { variants: 0, filled: 0, fallbacks: 0, failures: 0, lastError: null, generationMs: 0, surfaced: 0, unsurfaced: 0 };
   const STONE_TINT = '#7a746b';
   const SURFACE_KEYS = ['naturalSurface', 'naturalSurfaceUvOwner', 'facetedRock', 'facetedSurfaceTextureOutline', 'shellOutlineDisabledReason']; // Copied to every placement of a surfaced variant.
@@ -56,11 +59,12 @@
 
   function generatorApi() {
     if (apiPromise) return apiPromise;
+    if (performance.now() < retryAfter) return Promise.reject(new Error('Statue generator retry cooldown'));
     apiPromise = (async () => {
       frame = document.createElement('iframe');
       frame.id = 'statueRuinDebrisFrame'; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true');
       frame.style.cssText = 'position:fixed;left:-10000px;top:-10000px;width:16px;height:16px;opacity:0;pointer-events:none;border:0;z-index:-1';
-      frame.src = `tools/debris-ifier/index.html?devRuntime=1&t=${Date.now()}`; // Local repo transport, no preview renderer.
+      frame.src = `tools/debris-ifier/index.html?devRuntime=1&runtimeAsync=1&t=${Date.now()}`; // Local repo transport, no preview renderer.
       document.body.appendChild(frame);
       const started = performance.now();
       while (performance.now() - started < FRAME_TIMEOUT_MS) {
@@ -71,7 +75,7 @@
       }
       throw new Error('Debris-ifier V50 did not start: ' + (frame.contentDocument?.getElementById('debug')?.textContent || 'timeout').slice(-200));
     })();
-    apiPromise.catch(() => { apiPromise = null; frame?.remove(); frame = null; });
+    apiPromise.catch(() => { apiPromise = null; frame?.remove(); frame = null; retryAfter = performance.now() + 60000; });
     return apiPromise;
   }
 
@@ -144,6 +148,7 @@
     const pieces = roots.localeRoot.children.filter(child => !/substrate/i.test(child.name || ''));
     const heap = new THREE.Group();
     for (const piece of pieces) {
+      await wait(0); // A damage pass is indivisible; don't chain all pieces in one main-thread task.
       const holder = new THREE.Group();
       holder.add(piece);
       setControls(doc, { seed: `${seed}|${piece.name}`, ...SUPER_RUINED });
@@ -167,10 +172,12 @@
   function poolFor(mapId) {
     if (pools.has(mapId)) return pools.get(mapId);
     const promise = (queue = queue.then(async () => {
+      if (!enabled || !Array.from(demand.get(mapId)?.keys() || []).some(group => group.parent)) throw noDemand;
       const started = performance.now();
       const api = await generatorApi();
       const variants = [];
       for (let k = 0; k < VARIANTS_PER_ZONE; k++) {
+        await wait(0); // Preserve all seeded variants while giving other browser tasks a turn.
         try {
           const variant = await generateVariant(api, `${mapId}|statue-debris-${k}`);
           if (variant) { variants.push(variant); stats.variants++; }
@@ -182,7 +189,7 @@
     }));
     queue = promise.catch(() => {});
     pools.set(mapId, promise);
-    promise.catch(error => { stats.failures++; stats.lastError = String(error?.message || error); pools.delete(mapId); });
+    promise.catch(error => { if (error !== noDemand) { stats.failures++; stats.lastError = String(error?.message || error); } if (pools.get(mapId) === promise) pools.delete(mapId); });
     return promise;
   }
 
@@ -233,6 +240,9 @@
   function fill({ group, mapId, tiles, groundLift = null, fallback = null }) {
     if (!enabled || !tiles?.length || !group) return Promise.resolve(0);
     const footprints = footprintsOf(tiles);
+    let groups = demand.get(mapId); // Track multiple concurrent fill calls for the same group.
+    if (!groups) demand.set(mapId, groups = new Map());
+    groups.set(group, (groups.get(group) || 0) + 1);
     return poolFor(mapId).then(variants => {
       if (!group.parent) return 0; // Chunk unloaded while generating.
       const THREE = window.THREE;
@@ -253,11 +263,15 @@
       }
       return footprints.length;
     }, error => {
-      stats.lastError = String(error?.message || error);
-      if (typeof fallback === 'function' && group.parent !== undefined) {
+      if (error !== noDemand) stats.lastError = String(error?.message || error);
+      if (typeof fallback === 'function' && group.parent) {
         for (const tile of tiles) { fallback(group, tile); stats.fallbacks++; }
       }
       return 0;
+    }).finally(() => {
+      const count = groups.get(group) || 0;
+      if (count > 1) groups.set(group, count - 1); else groups.delete(group);
+      if (!groups.size && demand.get(mapId) === groups) demand.delete(mapId);
     });
   }
 
