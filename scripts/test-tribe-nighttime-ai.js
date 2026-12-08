@@ -77,9 +77,11 @@ const calls = [];
 let tacticalTicks = 0; // Tracks cheap off-screen Avenger decisions independently of whole-camp movement updates.
 let remoteSleeping = false; // Simulated calendar night/day transition for cached wilderness camps.
 let remoteDay = 1; // Synthetic world day to verify immediate distant slain-resident replacement and new daily patrols.
+let remoteHour = 6, intermittent = false; // Exercise new intra-day transitions independently of the legacy cadence.
 const zoneContext = vm.createContext({
   state: { zones: new Map([['current', { zoneId: 'current', hunters: [], huntingParties: [] }], ['cached', { zoneId: 'cached', hunters: [], huntingParties: [], avengerBand: {} }]]) },
   currentArea: () => 'current', isSleepingHour: () => remoteSleeping, gameDay: () => remoteDay,
+  expeditionsEnabled: () => intermittent, gameHour: () => remoteHour,
   activeCamps: zone => [zone], updateAvengerBand: () => { tacticalTicks++; },
   updateCampHunters: (camp, dt, coarseDt) => {
     calls.push([camp.zoneId, coarseDt]);
@@ -112,6 +114,14 @@ assert.equal(calls.filter(c => c[0] === 'cached').length, remoteUpdates, 'remote
 remoteDay += 2;
 zoneContext.updateAllHunters(.2, 0);
 assert.equal(calls.filter(c => c[0] === 'cached').length, remoteUpdates + 1, 'slain residents and daily patrols refresh immediately at a new game day');
+intermittent = true;
+zoneContext.updateAllHunters(.2, 0);
+const afterEnable = calls.filter(c => c[0] === 'cached').length;
+remoteHour = 10;
+zoneContext.updateAllHunters(.2, 0);
+assert.equal(calls.filter(c => c[0] === 'cached').length, afterEnable + 1, 'new expedition slot reconciles a remote camp without coarse movement');
+zoneContext.updateAllHunters(.2, 0);
+assert.equal(calls.filter(c => c[0] === 'cached').length, afterEnable + 1, 'unchanged slot remains on the cheap remote cadence');
 
 const lodContext = vm.createContext({ performance: { now: () => 10000 } });
 vm.runInContext(sourceBetween(lod, '  function canSleepBandit(', '  function setBanditVisuals(')
@@ -175,6 +185,10 @@ assert.equal(nightContext.route(walker,goal).col,2.5);
 walker.x=2.5;walker.y=1.5;
 assert.equal(nightContext.route(walker,goal).col,3.5,'advance waypoint without rebuilding route');
 assert.equal(routeSearches,1,'same route is cached between planner updates');
+const originalNightRoute = walker.nightRoute;
+nightContext.route(walker,goal,'campReturnRoute');
+assert.equal(walker.nightRoute,originalNightRoute,'daytime recall keeps the night-route cache separate');
+assert.equal(walker.campReturnRoute.goal,goal,'recall keeps the original destination rather than replacing it with a waypoint');
 const localeContext=vm.createContext({window:{WildernessPlacementRules:require('../docs/js/wilderness-placement-rules.js')},Date,Math});
 vm.runInContext(fs.readFileSync('docs/js/temporary-locales.js','utf8'),localeContext);
 const temporary=localeContext.window.TemporaryLocales;
