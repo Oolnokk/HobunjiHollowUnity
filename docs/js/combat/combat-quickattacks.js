@@ -405,7 +405,7 @@
         metadata: { attackAngle: deps.player.angle, mounted },
       }) || { modifiers: { damage: 1, footingDamage: 1, affliction: 1, knockback: 1, lunge: 1 }, afflictionBonuses: effects.afflictions };
       const lungePx = mounted ? 0 : baseLungePx * (attackContext.modifiers?.lunge || 1);
-      const rearReach = mounted ? 0 : lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1); // Actual prepared lunge budget, including enchantments and mobility.
+      const rearReach = mounted || (!isReversal && secondaryKey !== 'rearEnemy') ? 0 : lungePx * (window.ResourceSystem?.movementMultiplier?.(deps.player, 'lunge') ?? 1); // Actual prepared lunge budget, including enchantments and mobility.
       const rear = isReversal || secondaryKey === 'rearEnemy' ? rearOpportunity(deps, rearReach, originalFacing) : null; // One scan only for attacks using this condition.
       const reversalYaw = rear?.nearest ? Math.atan2(rear.nearest.y - deps.player.y, rear.nearest.x - deps.player.x) : originalFacing + Math.PI; // Empty rear sector still turns exactly 180 degrees.
       const reversalAim = isReversal ? deps.snapRearQuickAttackAim?.(reversalYaw, rear?.nearest || null) : null; // Camera and explicit lunge endpoint share one synchronous commitment.
