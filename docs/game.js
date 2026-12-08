@@ -7731,7 +7731,7 @@
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
-        const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward }; // Shared across the actor batch to avoid per-animal allocation.
+        const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward, companions: companionObjects, ambientHuntGate: window.WildlifeFoodWeb?.ambientHuntGateEnabled === true && _areaScopeDepth === 0 && !!EXTERIOR_ZONES[currentArea] && !window.Spyglass?.isAiming?.() }; // Shared across the actor batch to avoid per-animal allocation.
         if (_areaScopeDepth === 0) { // Per-frame bookkeeping for the LOCAL area only; a remote-area tick must not reset it or release this scene's textures.
           window.OffscreenRigLod.beginFrame(camera); // One frustum per frame for the behind-camera rig skip in updateCreatureMesh.
           window.WildlifeVisualLod.beginFrame(); // Caps calm character-rig promotions during an entry burst; combatants always wake immediately.
@@ -8013,6 +8013,7 @@
                 const preyDx = prey.x - c.x, preyDy = prey.y - c.y; // Feeds allocation-free box and squared-radius sight checks.
                 if (Math.abs(preyDx) > PATROL_SIGHT_RANGE_PX || Math.abs(preyDy) > PATROL_SIGHT_RANGE_PX) continue;
                 if (preyDx * preyDx + preyDy * preyDy > PATROL_SIGHT_RANGE_PX * PATROL_SIGHT_RANGE_PX) continue;
+                if (foodWebCtx.ambientHuntGate && !window.WildlifeFoodWeb.canStartAmbientHunt(c, prey, simPlayers, foodWebCtx, PATROL_SIGHT_RANGE_PX / TILE, 'grazing')) break; // Preserve first-match selection and cadence; never pick a different victim.
                 c.state = 'patrol-chase'; c.targetCreature = prey;
                 break;
               }
