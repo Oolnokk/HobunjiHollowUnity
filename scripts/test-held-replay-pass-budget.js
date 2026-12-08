@@ -208,8 +208,13 @@ const disabled = new Function('assert', [
     const selectWaterOnlyFeet=(_s,_covers,others,feet,gear)=>{if(wetParts)gear.push(others.shift());};
     let baseWorldRenderCount=0, emptyHeldReplayTransactionsAvoided=0, replayCameraPosition;
     const beginGearParticles=()=>null,endGearParticles=()=>cleanupEvents.push('particles'),suppressDraws=()=>new Map(),restoreDraws=()=>cleanupEvents.push('layers');
-    const replayFrameFactsEnabled=false, replayFrameFactsStats={}; // Legacy path in this pass-budget fixture.
-    const filterOffscreenReplayMeshes=(_c,parts)=>parts,gearParticlesOf=()=>[],releaseUnreplayedGearParticles=()=>{};
+    let replayFrameFactsEnabled=false;
+    const replayFrameFactsStats={}; // Fixture checks that preparation scratch is released on errors.
+    const activeIndexes=new Set();
+    const acquireReplayFrameIndex=()=>{const index={};activeIndexes.add(index);return index;};
+    const releaseReplayFrameIndex=index=>{assert(activeIndexes.delete(index));cleanupEvents.push('index');};
+    const filterOffscreenReplayMeshes=(_c,parts)=>{if(fault==='candidate')throw Error('candidate fault');return parts;};
+    const gearParticlesOf=()=>[],releaseUnreplayedGearParticles=()=>{};
     const enforceGroundMesh=()=>{};
     const replaySelectiveHeldOverlay=(_r,_s,_c,gear,feet,ground,top,covers,mask,body)=>{
       assert.deepEqual([gear,feet,ground,top],[wetParts?[held]:[],[],[],[]]);
@@ -228,7 +233,7 @@ const disabled = new Function('assert', [
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
       scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled,
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
-      cleanupEvents,
+      cleanupEvents, activeIndexes, enableFacts:()=>{replayFrameFactsEnabled=true;},
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
   `
 ].join('\n'))(assert);
@@ -255,12 +260,15 @@ assert.equal(disabled.read().lastHeldFullscreenReason,'all-actor-xray-disabled')
 disabled.water(false,true);assert.equal(disabled.draw(),42);
 assert.equal(disabled.counts.water,2,'wet gear is composited even without wet portraits or actor X-ray');
 assert.equal(disabled.read().actorXrayWaterOnlyFrames,2);
-for (const stage of ['base','replay']) {
+disabled.enableFacts();
+for (const stage of ['base','candidate','replay']) {
   disabled.fail(stage);
   assert.throws(()=>disabled.draw(),new RegExp(stage+' fault'));
   assert.deepEqual(disabled.cleanupEvents.slice(-2),['particles','shoulder'],
     stage+' failure must restore particle state before the outer shoulder color transaction');
   assert.ok(disabled.cleanupEvents.includes('layers'),stage+' failure restores draw masks');
+  assert.equal(disabled.activeIndexes.size,0,stage+' failure must not retain preparation scratch');
+  if(stage!=='base') assert.ok(disabled.cleanupEvents.includes('index'),stage+' failure releases scratch before outer cleanup');
 }
 disabled.fail(null);
 disabled.scan({isScene:true});assert.equal(disabled.counts.scans,2,'a newly entered scene still registers once');

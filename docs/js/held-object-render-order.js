@@ -163,7 +163,7 @@
   let replayRegistryMemoEnabled = false; // Independent A/B for synchronous visibility/classification reuse.
   let replayFrameFactsEnabled = false; // Separate experimental switch for post-base camera and portrait ownership facts.
   const replayFrameFactsStats = { participantFrustumBuilds: 0, participantFrustumReuses: 0, participantEmptyFilters: 0,
-    portraitGearEligibilityReads: 0, portraitGearOwnerReads: 0, portraitGearOwnerReuses: 0 }; // Lifetime work counters exported by Pixel Probe.
+    portraitGearEligibilityReads: 0, portraitGearOwnerReads: 0, portraitGearOwnerReuses: 0, portraitGearOwnerFallbacks: 0 }; // Lifetime work counters exported by Pixel Probe.
   let registryAncestorReads = 0, registryAncestorHits = 0, frontRegistryReuses = 0; // Shared ancestor checks and avoided front-list collections.
   let waterReplayCount = 0; // Counts depth-correct translucent water/slush tint passes over foot pixels.
   let lastNearbyTintCovers = 0; // Number of water/slush meshes eligible near any visible held/foot owner this frame.
@@ -903,7 +903,7 @@
     lastHandsBehindFrontPlane = maskedHands.size;
   }
 
-  function portraitStencilOwner(mesh, scene) {
+  function portraitStencilOwner(mesh, scene, ownerAudit = null) {
     // Scene-sibling NPC/hostile holders cannot be resolved by ancestry alone.
     // Their creation-time owner tag connects them to the genuine portrait root.
     for (let node = mesh; node && node !== scene; node = node.parent) {
@@ -921,7 +921,7 @@
     }
     // Resolve both portrait and equipment to the SAME actor, not whichever
     // nested hand/rig-scale pivot happens to hold this particular mesh.
-    const actor = actorRootForXrayMesh(mesh, scene);
+    const actor = actorRootForXrayMesh(mesh, scene, 0, ownerAudit);
     if (actor?.isPlayer) return actor.root;
     let rigOwner = actor?.root || null; // Fall back for named animals and unusual NPC rigs.
     for (let node = mesh; node && node !== scene; node = node.parent) {
@@ -1284,22 +1284,22 @@
     return { ...portraitOrder, extras };
   }
 
-  function assignPortraitStencilOwners(gearMeshes, portraits, scene, eligibleGear = null, stats = null) {
+  function assignPortraitStencilOwners(gearMeshes, portraits, scene, reuseOwners = false, stats = null) {
     const gearOwners = new Set(); // Only owners with a visible held weapon need a front-portrait stencil entry.
-    const candidates = eligibleGear || gearMeshes; // Already classified only in the same synchronous registry selection phase.
-    const resolvedOwners = eligibleGear ? new Map() : null; // Exact owner facts used to assign stencil IDs; never retained across a native draw.
-    if (stats && !eligibleGear) stats.portraitGearEligibilityReads += gearMeshes.length * 2;
-    for (const mesh of candidates) {
-      if (!eligibleGear && !isPortraitMaskedGear(mesh)) continue;
-      const root = portraitStencilOwner(mesh, scene);
+    const ownerAudit = reuseOwners ? { externalLookup: false } : null; // External composer providers are not certified pure.
+    const resolvedOwners = reuseOwners ? [] : null; // Alternating mesh/root pairs, valid only until an arbitrary provider runs.
+    if (stats) stats.portraitGearEligibilityReads += gearMeshes.length;
+    for (const mesh of gearMeshes) {
+      if (!isPortraitMaskedGear(mesh)) continue;
+      const root = portraitStencilOwner(mesh, scene, ownerAudit);
       if (stats) stats.portraitGearOwnerReads++;
-      if (resolvedOwners) resolvedOwners.set(mesh, root);
+      if (resolvedOwners && !ownerAudit.externalLookup) resolvedOwners.push(mesh, root);
       if (root) gearOwners.add(root);
     }
     const ownerIds = new Map(); // Actor root -> unique 1..63 ID packed into stencil bits 2..7, per world frame.
     const maskedPortraits = []; // Registered front planes whose owner has weapon art in this frame's overlay.
     for (const portrait of portraits) {
-      const owner = portraitStencilOwner(portrait, scene);
+      const owner = portraitStencilOwner(portrait, scene, ownerAudit);
       if (!owner || !gearOwners.has(owner)) continue;
       let id = ownerIds.get(owner);
       if (!id) {
@@ -1310,15 +1310,26 @@
       maskedPortraits.push(portrait);
     }
     const gearIds = new Map(); // Held mesh -> owning stencil ID, reused across all elevation/water groups.
-    for (const mesh of candidates) {
-      if (!eligibleGear && !isPortraitMaskedGear(mesh)) continue;
-      const root = resolvedOwners ? resolvedOwners.get(mesh) : portraitStencilOwner(mesh, scene);
-      if (stats) {
-        if (resolvedOwners) stats.portraitGearOwnerReuses++;
-        else stats.portraitGearOwnerReads++;
+    if (resolvedOwners && !ownerAudit.externalLookup) {
+      // No native draw, scene edit or external provider occurred between these reads.
+      for (let i = 0; i < resolvedOwners.length; i += 2) {
+        const id = ownerIds.get(resolvedOwners[i + 1]);
+        if (id) gearIds.set(resolvedOwners[i], id);
       }
-      const id = ownerIds.get(root);
-      if (id) gearIds.set(mesh, id);
+      if (stats) stats.portraitGearOwnerReuses += resolvedOwners.length / 2;
+    } else {
+      // A provider may have changed owner tags, ancestry, visibility or mask eligibility.
+      // Preserve the original live iteration (including its ordering and callback count).
+      if (stats) {
+        if (ownerAudit?.externalLookup) stats.portraitGearOwnerFallbacks++;
+        stats.portraitGearEligibilityReads += gearMeshes.length;
+      }
+      for (const mesh of gearMeshes) {
+        if (!isPortraitMaskedGear(mesh)) continue;
+        const id = ownerIds.get(portraitStencilOwner(mesh, scene));
+        if (stats) stats.portraitGearOwnerReads++;
+        if (id) gearIds.set(mesh, id);
+      }
     }
     return { portraits: maskedPortraits, ownerIds, gearIds };
   }
@@ -2805,33 +2816,46 @@
   }
 
   function filterOffscreenReplayMeshes(camera, meshes, frameIndex = null, stats = null) {
-    if (!camera?.projectionMatrix || !camera?.matrixWorldInverse) return meshes;
+    if (!camera?.projectionMatrix || !camera?.matrixWorldInverse) {
+      if (frameIndex) frameIndex.camera = null;
+      return meshes;
+    }
     if (frameIndex && !meshes.length) {
       if (stats) stats.participantEmptyFilters++;
       return [];
     }
-    // The frustum depends only on these two matrices, not the source list, visibility,
-    // layers, scissor or mesh pose. Those pass-specific predicates still run on live inputs.
-    // Each post-base preparation owns its own frustum, so nested work cannot overwrite it.
-    const projection = camera.projectionMatrix.elements;
-    const view = camera.matrixWorldInverse.elements;
-    const cacheable = frameIndex && projection?.length === 16 && view?.length === 16
-      && projection.every(Number.isFinite) && view.every(Number.isFinite);
-    const same = cacheable && frameIndex.camera === camera
-      && projection.every((value, i) => Object.is(value, frameIndex.projection[i]))
-      && view.every((value, i) => Object.is(value, frameIndex.view[i]));
-    const frustum = cacheable ? (frameIndex.frustum ||= new THREE.Frustum()) : participantFrustum;
-    if (same) {
-      if (stats) stats.participantFrustumReuses++;
+    let frustum = participantFrustum; // Legacy shared scratch remains unchanged with the switch off.
+    if (frameIndex) {
+      // Only the two matrices determine this frustum; every mesh predicate remains live.
+      // Scratch is owned by this preparation, not shared with nested calls.
+      frustum = frameIndex.frustum ||= new THREE.Frustum();
+      const projection = camera.projectionMatrix.elements, view = camera.matrixWorldInverse.elements;
+      const validShape = projection?.length === 16 && view?.length === 16;
+      const values = frameIndex.values ||= new Float64Array(32); // Reusable matrix snapshot, not scene or object state.
+      let same = validShape && frameIndex.camera === camera;
+      if (same) for (let i = 0; i < 16; i++) {
+        if (!Object.is(projection[i], values[i]) || !Object.is(view[i], values[i + 16])) { same = false; break; }
+      }
+      if (same) {
+        if (stats) stats.participantFrustumReuses++;
+      } else {
+        frameIndex.camera = null; // Invalidate before building, including exceptions and unknown inputs.
+        const matrix = frameIndex.matrix ||= new THREE.Matrix4();
+        matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(matrix);
+        if (stats) stats.participantFrustumBuilds++;
+        let finite = validShape;
+        if (finite) for (let i = 0; i < 16; i++) {
+          const p = projection[i], v = view[i];
+          if (!Number.isFinite(p) || !Number.isFinite(v)) { finite = false; break; }
+          values[i] = p; values[i + 16] = v;
+        }
+        if (finite) frameIndex.camera = camera;
+      }
     } else {
       participantProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      frustum.setFromProjectionMatrix(participantProjection);
+      participantFrustum.setFromProjectionMatrix(participantProjection);
       if (stats) stats.participantFrustumBuilds++;
-      if (cacheable) {
-        frameIndex.projection = Array.from(projection); // By value: in-place camera mutations invalidate the next read.
-        frameIndex.view = Array.from(view);
-        frameIndex.camera = camera;
-      } else if (frameIndex) frameIndex.camera = null; // Unknown camera input never certifies a subsequent hit.
     }
     return meshes.filter(mesh => {
       // Only rigid leaf bounds are trustworthy. Keep animated/instanced meshes,
@@ -2844,6 +2868,18 @@
           || Number(mesh.userData?.hobunjiDungeonFireVfxPadding) > 0) return true;
       return frustum.intersectsObject(mesh);
     });
+  }
+
+  // Retain at most one empty scratch record; no camera/scene identity survives release.
+  let idleReplayFrameIndex = null; // Recycled after post-base preparation, not a cross-frame cache.
+  function acquireReplayFrameIndex() {
+    const index = idleReplayFrameIndex || {};
+    idleReplayFrameIndex = null; // A nested preparation must get its own record.
+    return index;
+  }
+  function releaseReplayFrameIndex(index) {
+    index.camera = null;
+    idleReplayFrameIndex = index; // Replacing idle scratch does not affect any active preparation.
   }
 
   function applyElevationScissor(renderer, camera, meshes, glState, paddingNdc = 0) {
@@ -3214,12 +3250,13 @@
     return Number.isFinite(localY) ? localY : NaN;
   }
 
-  function actorRootForXrayMesh(mesh, scene, ownerDepth = 0) {
+  function actorRootForXrayMesh(mesh, scene, ownerDepth = 0, ownerAudit = null) {
     const composer = window.PlayerBodyTransformComposer;
     const playerMesh = composer?.getPlayerMesh?.();
     if (playerMesh && isDescendantOf(mesh, playerMesh)) return { root: playerMesh, isPlayer: true };
     // Some player hand/foot rigs are composer-owned external roots rather
     // than children of playerMesh. They still share the player's floor.
+    if (ownerAudit && composer?.getVisualRoots) ownerAudit.externalLookup = true; // Invokes arbitrary registered providers; they may mutate earlier facts.
     const playerVisualRoots = composer?.getVisualRoots?.() || [];
     if (playerMesh && playerVisualRoots.some(root => root && isDescendantOf(mesh, root))) return { root: playerMesh, isPlayer: true };
     const playerLegHandle = composer?.getPlayerLegHandle?.();
@@ -3241,7 +3278,7 @@
       const owner = data.hobunjiHeldPortraitOwner; // Player gear always needs its ground scope, even with the NPC weapon budget disabled.
       if (playerMesh && owner === playerMesh) return { root: playerMesh, isPlayer: true };
       if (heldOwnerLinkEnabled && owner?.isObject3D && owner !== node && ownerDepth < 2) {
-        return actorRootForXrayMesh(owner, scene, ownerDepth + 1) || { root: owner, isPlayer: false };
+        return actorRootForXrayMesh(owner, scene, ownerDepth + 1, ownerAudit) || { root: owner, isPlayer: false };
       }
       if (!namedAnimalRoot && data.namedAnimalNpc === true) namedAnimalRoot = node;
     }
@@ -3958,12 +3995,8 @@
       // Stamp front silhouette against base world depth before clearing any
       // same-level ground. Transparent portrait pixels do not protect weapons.
       lastFrontPortraitGearCandidates = 0;
-      const eligibleGear = replayFrameFactsEnabled ? [] : null; // Only the live gear eligibility in this synchronous selection interval.
       replayFrameFactsStats.portraitGearEligibilityReads += overlayMeshes.length;
-      for (const mesh of overlayMeshes) if (isPortraitMaskedGear(mesh)) {
-        lastFrontPortraitGearCandidates++;
-        if (eligibleGear) eligibleGear.push(mesh);
-      }
+      for (const mesh of overlayMeshes) if (isPortraitMaskedGear(mesh)) lastFrontPortraitGearCandidates++;
       const classifiedFronts = lastFrontPortraitGearCandidates ? collectVisible(frontPortraitRegistry, scene, null, replayMemo) : null;
       window.PerfProfiler?.end(indexTiming);
       replayMemo?.clear(); // No ancestor state survives the next native submission.
@@ -3971,7 +4004,7 @@
       let portraitMask = null; // Match the owner even if only physical depth is available.
       try {
         portraitMask = lastFrontPortraitGearCandidates
-          ? assignPortraitStencilOwners(overlayMeshes, classifiedFronts, scene, eligibleGear, replayFrameFactsStats)
+          ? assignPortraitStencilOwners(overlayMeshes, classifiedFronts, scene, replayFrameFactsEnabled, replayFrameFactsStats)
           : null;
       } finally {
         window.PerfProfiler?.end(ownerTiming);
@@ -4433,12 +4466,13 @@
       window.HobunjiHandOutlineParity?.refreshHeldMatrices?.(held); // Update procedural hand matrices BEFORE camera filtering and subsequent depth-scissor bounds.
       const candidateTiming = window.PerfProfiler?.begin('held-overlay: post-base candidate preparation');
       let visibleHeld, visibleFeet, bodyTint; // Distinct live participant sets; only the camera frustum can be shared.
+      const frameIndex = replayFrameFactsEnabled ? acquireReplayFrameIndex() : null; // Exclusive scratch for this post-base interval.
       try {
-        const frameIndex = replayFrameFactsEnabled ? {} : null; // Scoped to these adjacent reads, after matrix refresh and before any native draw.
         visibleHeld = filterOffscreenReplayMeshes(camera, held, frameIndex, replayFrameFactsStats);
         visibleFeet = filterOffscreenReplayMeshes(camera, feet, frameIndex, replayFrameFactsStats);
         bodyTint = canTintPortraits ? submergedPortraits(camera, tintCovers, portraits, scene, frameIndex, replayFrameFactsStats) : null;
       } finally {
+        if (frameIndex) releaseReplayFrameIndex(frameIndex);
         window.PerfProfiler?.end(candidateTiming);
       }
       lastWaterPortraits = bodyTint?.portraits.length || 0;
