@@ -228,6 +228,8 @@ const vm = require('node:vm');
   assert.equal(manualResult.ok, true);
   assert.equal(manualResult.folder, false);
   assert.equal(statsBuilds()-beforeStats,1,'browser manual record builds checkpoint stats exactly once');
+  assert.equal(manualResult.record.stats.bytes,JSON.stringify(manualResult.record.snapshot,(k,v)=>k==='_mesh'?undefined:v).length,'native size is identical to the original canonical replacer');
+  assert.ok(window.__hobunjiSaveCheckpointDebug.snapshot().checkpointNativeSizePasses>0);
   assert.equal(flushes, 1, 'manual save flushes runtime farm/member data before snapshotting');
   assert.ok(store.has('hobunjiSaveCheckpoint.manual.v1'));
   assert.equal(store.has('hobunjiSaveCheckpoint.auto.v1'), false, 'manual save does not overwrite rolling autosave');
@@ -282,6 +284,7 @@ const vm = require('node:vm');
   store.set('hobunjiSaveCheckpoint.auto.v1', JSON.stringify(legacyMeshRecord));
   const meshCleanupGuard = api.evaluateSnapshotForFolderWrite(structuredClone(originalSnapshot), { recoveryKind: 'auto' }); // Clean candidate is materially smaller only because runtime mesh junk disappeared.
   assert.equal(meshCleanupGuard.ok, true, 'legacy treasure mesh bloat does not trigger the 40% save-shrink corruption guard');
+  assert.ok(window.__hobunjiSaveCheckpointDebug.snapshot().checkpointLegacySizePasses>0,'legacy mesh exclusions still use compatibility sizing');
   assert.equal(window.__hobunjiSaveCheckpointDebug.snapshot().browserCheckpointParses, parsesBeforeRepeatedGuards + 1,
     'an external overwrite of browser recovery data invalidates its cached record');
   store.set('hobunjiSaveCheckpoint.auto.v1', firstAutoRaw);

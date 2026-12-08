@@ -135,6 +135,8 @@
   let _lastDataLossRisk = null; // Set when a push was skipped because it looked like it would destroy folder data.
   let _lastPatternMirror = null; // Most recent custom-motif portability result, surfaced through save diagnostics.
   let _committedFileState = null; // Per-file content fingerprints and timestamps used to skip unchanged canonical writes.
+  const _committedSizeBaselines = new WeakMap(); // Exact committed JSON lengths, keyed by the specific known disk metadata object.
+  let _integritySizeReuses = 0; // Save Diagnostics: large entity serializations avoided.
   let _lastManifestStamp = null; // The completed manifest must still be present before a no-op autosave is permitted.
   let _lastSaveWork = { written: 0, unchanged: 0 }; // File-level save counts exposed in mobile diagnostics.
   let _unchangedAutosavesSkipped = 0; // Automatic saves avoided because captured live data did not change.
@@ -167,6 +169,7 @@
       patternMirror: _lastPatternMirror,
       saveFileWork: { ..._lastSaveWork },
       unchangedAutosavesSkipped: _unchangedAutosavesSkipped,
+      integritySizeReuses: _integritySizeReuses,
       recoveryRefreshPending: _recoveryNeedsRefresh,
       browserMirrorWarning: _lastBrowserMirrorWarning || null,
       recoverySaveVersion: RECOVERY_SAVE_VERSION,
@@ -189,9 +192,21 @@
   const DATA_LOSS_SHRINK_RATIO = 0.4; // an existing entity shrinking below 40% of its prior size is suspicious
   const DATA_LOSS_MIN_OLD_SIZE = 200; // ignore trivially small entities to avoid false positives on brand-new characters
 
-  function describeDataLossRisk(oldMeta, newMeta) {
+  function entityIntegritySize(entity, dirName, nameField, sizes) {
+    const key = fileKey(dirName, slugify(entity[nameField]) + '-' + entity.id + '.json'); // Same filenames as the canonical writer.
+    const entry = sizes?.get(key);
+    const digest = typeof entry === 'string' ? entry : entry?.digest;
+    // Both worker and synchronous hashers include the exact JS string length in the digest.
+    const length = typeof digest === 'string' && /^\d+:[0-9a-z]+:[0-9a-z]+$/.test(digest) ? Number(digest.split(':', 1)[0]) : NaN;
+    if (Number.isSafeInteger(length) && length > 0) { _integritySizeReuses++; return length; }
+    return jsonSize(entity); // Imports, unknown baselines and external caller snapshots retain the original check.
+  }
+
+  function describeDataLossRisk(oldMeta, newMeta, privateDelta = null) {
     if (!oldMeta) return null; // no known baseline yet (e.g. first push into this folder) -- nothing to protect
 
+    const oldSizes = _committedSizeBaselines.get(oldMeta); // Only an exact successful disk baseline authorizes size reuse.
+    const newSizes = privateDelta?.digests; // Only the folder core's own detached, unexposed runtime capture is eligible.
     const oldChars = oldMeta.characters || [];
     const newChars = newMeta.characters || [];
     const oldWorlds = oldMeta.worlds || [];
@@ -209,8 +224,8 @@
       if (!oldChar?.id) continue;
       const newChar = newCharById.get(oldChar.id);
       if (!newChar) continue;
-      const oldSize = jsonSize(oldChar);
-      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newChar) < oldSize * DATA_LOSS_SHRINK_RATIO) {
+      const oldSize = entityIntegritySize(oldChar, CHARACTERS_DIR, 'nickname', oldSizes);
+      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && entityIntegritySize(newChar, CHARACTERS_DIR, 'nickname', newSizes) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldChar.nickname || oldChar.id}" would shrink drastically (looks like lost inventory or progress)`;
       }
     }
@@ -220,8 +235,8 @@
       if (!oldWorld?.id) continue;
       const newWorld = newWorldById.get(oldWorld.id);
       if (!newWorld) continue;
-      const oldSize = jsonSize(oldWorld);
-      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newWorld) < oldSize * DATA_LOSS_SHRINK_RATIO) {
+      const oldSize = entityIntegritySize(oldWorld, WORLDS_DIR, 'label', oldSizes);
+      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && entityIntegritySize(newWorld, WORLDS_DIR, 'label', newSizes) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldWorld.label || oldWorld.id}" would shrink drastically (looks like lost farm/world data)`;
       }
     }
@@ -1079,6 +1094,7 @@
 
     const wasArmed = _autoSyncArmed; // The first save that arms a folder still imports its recovery history.
     try {
+      let capturedHere = false; // Only locally captured, detached snapshots can reuse their delta lengths for the incoming integrity check.
       const runtime = window.HobunjiRuntimeSave; // All ordinary folder writes, including timers and Settings, capture current gameplay without first writing browser storage.
       if (!snapshot && window.__hobunjiGameStarted === true && runtime?.isReady?.() && typeof runtime.captureSnapshot === 'function') {
         const captureToken=window.GameplayHitchRecorder?.beginActivity?.('save: capture live runtime');
@@ -1087,6 +1103,7 @@
         finally { window.GameplayHitchRecorder?.endActivity?.(captureToken); } // Restore/import snapshots remain exact and bypass live capture.
         if (!captured?.ok || !captured.snapshot) throw new Error(captured?.error || 'Could not capture the live folder save.');
         snapshot = captured.snapshot;
+        capturedHere = true;
       }
       const normalizeToken=window.GameplayHitchRecorder?.beginActivity?.('save: normalize snapshot');
       let saveSnapshot;
@@ -1126,7 +1143,7 @@
       }
 
       if (!force) {
-        const risk = describeDataLossRisk(_lastKnownFolderMeta, meta);
+        const risk = describeDataLossRisk(_lastKnownFolderMeta, meta, capturedHere ? delta : null); // Caller-owned snapshots always remeasure their incoming entities.
         if (risk) {
           _lastDataLossRisk = risk;
           _lastError = `Skipped saving to the folder: this browser's save ${risk}. Save Now again to confirm the overwrite.`;
@@ -1217,6 +1234,7 @@
       catch { _lastManifestStamp = null; }
       _lastSaveWork = work;
       _lastKnownFolderMeta = meta;
+      _committedSizeBaselines.set(meta, nextFiles); // Publish sizes only after the canonical manifest commit succeeded.
       _lastKnownFolderProvenance = committedWriter;
       _lastSyncedAt = savedAt;
       _lastAction = automatic ? 'autosaved-browser-to-folder' : 'saved-browser-to-folder';

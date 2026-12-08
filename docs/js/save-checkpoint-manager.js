@@ -284,9 +284,16 @@
     return total;
   }
 
+  let checkpointNativeSizePasses = 0, checkpointLegacySizePasses = 0; // Counts fast native and compatibility size calculations.
   function checkpointPayloadBytes(snapshot) {
-    const serialized = JSON.stringify(snapshot || null, (key, value) => key === '_mesh' ? undefined : value); // Legacy treasure saves accidentally embedded runtime Three.js meshes; exclude that non-canonical bloat from integrity-size comparisons.
-    return serialized.length;
+    // Normal canonical saves have no runtime-only meshes. Avoid a JS replacer
+    // callback at every property of multi-MB snapshots on that common path.
+    try {
+      const raw = JSON.stringify(snapshot || null);
+      if (!raw.includes('"_mesh":')) { checkpointNativeSizePasses++; return raw.length; }
+    } catch { /* Legacy cyclic runtime meshes must still use the original exclusion. */ }
+    checkpointLegacySizePasses++;
+    return JSON.stringify(snapshot || null, (key, value) => key === '_mesh' ? undefined : value).length;
   }
 
   let checkpointStatsBuilds = 0; // Diagnostic: number of full checkpoint statistics serializations.
@@ -1381,7 +1388,7 @@
       folderRecoveryWrites,
       browserMirrorsSkipped,
       browserCheckpointParses,
-      checkpointStatsBuilds,
+      checkpointStatsBuilds, checkpointNativeSizePasses, checkpointLegacySizePasses,
       browserFingerprintDeferred: lastAutosaveFingerprint === null, // True while folder-owned recovery avoids browser-only serialization.
       autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null,
       committedRecoveryMirrors,
