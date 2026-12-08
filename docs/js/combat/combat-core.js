@@ -843,7 +843,12 @@
     const timing = profiler?.isEnabled?.() ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
-      if (action.onStrike) action.onStrike(action);
+      if (action.onStrike) {
+        const actor = action.data?.attacker || (!action.data?.isBandit ? deps?.player : null); // Actual owner of the committed melee strike.
+        const track = (action.data?.meleeThreat || (action.data?.isBandit && !action.data?.flasker && !action.data?.lichCast && !action.data?.deferredAttackOutcome)) && window.ResourceSystem?.resolveTrackedStrike; // A launch or summon is not an already-resolved melee strike.
+        if (track) track(actor, () => action.onStrike(action), () => action.cancelled); // A strike callback can itself reject an invalid/retired action.
+        else action.onStrike(action);
+      }
     } finally {
       if (timing) {
         const elapsedMs = profiler.end(timing); // Existing opt-in profiler owns the actual timing; no extra clock reads.
@@ -1190,8 +1195,10 @@
     (Number(entity?.maxHealth) || 0) - RS.getAffliction(entity, "bleedingHealth"));
 
   RS.applyDamage = function drunkenAwareApplyDamage(entity, amount, opts = {}) {
-    if (entity?.stableRole === 'shoulderPet' || !(amount > 0) || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
+    if (entity?.stableRole === 'shoulderPet' || (window.RomanceFamily?.isProtectedFamilyChild?.(entity?.rec?.id || entity?.id) ?? window.RomanceFamily?.isBasketBaby?.(entity?.rec?.id || entity?.id))) return 0;
+    if (!(amount > 0)) return original.applyDamage(entity, amount, opts); // Preserve the base zero-Health contact/Guard Charge handling.
     entity.lastAttackReceivedAt = performance.now();
+    RS.recordDirectImpactSource?.(entity, opts); // Live Drunken Health adapter must retain the same attribution as base damage.
     let finalDamage = Number(amount) || 0;
     if (opts.heavy) {
       const bonus = Math.min(RS.getAffliction(entity, "bruisedHealth"), finalDamage);
@@ -1206,6 +1213,7 @@
     if (convertible > 0) {
       removeDrunk(entity, DRUNK_HEALTH_ID, convertible);
       const added = original.addAffliction(entity, "bleedingHealth", convertible); // Actual converted Bleeding buildup.
+      RS.recordCombatImpact?.(entity, opts, added);
       window.PlayerDowned?.recordDamageContribution?.(entity, opts, added); // Drunken conversion is a real damaging contribution even when ordinary Health is unchanged.
       RS.showAttackEffect?.(entity, 'bleedingHealth', added, opts);
     }
@@ -1216,6 +1224,7 @@
     if (transaction.ordinaryRemaining > 0) entity.health = round1(clamp(before - transaction.ordinaryRemaining, 0, original.getEffectiveMax(entity, "health")));
     if (entity === window.Combat?.deps?.player && opts.attacker?.rootledoot && entity.health <= 0) window.Rootledoots?.noteDown?.(opts.attacker, Math.max(0, transaction.ordinaryRemaining - before)); // Actual excess after damage conversion/absorption, before Health clamp.
     const lost = round1(before - (Number(entity.health) || 0));
+    RS.recordCombatImpact?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid);
     window.PlayerDowned?.recordDamageContribution?.(entity, opts, Math.max(0, lost) + transaction.enhancedPaid); // Match the ordinary ResourceSystem transaction's credit.
     RS.settleSoulweight(entity, lost, transaction);
 

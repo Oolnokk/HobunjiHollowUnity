@@ -1703,6 +1703,7 @@
     pinMountedRiderMesh,
     get rideState() { return mountRideState; },
     get rideEntity() { return mountRideEntity; },
+    isMountedActor: actor => !!actor && actor === deps?.player && mountRideState === 'mounted' && !!mountRideEntity, // Combat reads the actual rider owner, not an unrelated attacker's deps.
     get heading() { return mountAngle; },
     get intendedHeading() { return mountCruiseHeading; }, // Where the mount is trying to go; the camera follows this, never the detouring body.
     consumeHeadingRebase() { const rebased = mountHeadingRebased; mountHeadingRebased = false; return rebased; }, // One-shot: true once after an intent snap the camera already matches.

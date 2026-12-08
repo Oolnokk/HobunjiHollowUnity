@@ -343,6 +343,7 @@
       applyKickSprite(creature, state, deps);
       if (state.t >= STRIKE_S * 0.48) {
         strike(creature, state, deps); // The kick has fired even if its target dodged or was already defeated.
+        window.Combat?.animalAttacks?.finishAnimalStrike?.(creature); // Do not wait through the held kick pose and recovery.
         state.stage = 'kickHold'; // Keep the visible kick pose fixed instead of immediately unwinding into recovery.
         state.t = 0;
       }
@@ -371,6 +372,7 @@
   }
 
   window.Combat?.animalAttacks?.register?.(ATTACK_ID, {
+    trackAttackOutcome: true,
     label: 'Rear Kick', start, update, cancel,
     ownsApproach: true, // Begin its own near-instant charge directly; companions must not prepend a second 2.6-tile lunge.
     isStriking: state => state?.stage === 'lunge' || state?.stage === 'strike',

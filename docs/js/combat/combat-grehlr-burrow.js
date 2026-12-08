@@ -543,6 +543,7 @@
       if (state.telegraphVisualRadiusPx <= 0) {
         state.telegraphVisualRadiusPx = 0;
         resolveBite(creature, state, deps);
+        attacks.finishAnimalStrike?.(creature, !state.lastTargetStatus?.valid); // A vanished target cancels; a valid target outside the circle is a whiff.
         setUnderground(creature, state, false);
         state.stage = 'emerge';
         state.t = 0;
@@ -578,7 +579,7 @@
     }
   }
 
-  attacks.register('grehlrBurrow', { start, update, cancel, ownsApproach: true }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
+  attacks.register('grehlrBurrow', { start, update, cancel, ownsApproach: true, trackAttackOutcome: true }); // The underground pursuit is this attack's approach; never prepend a visible lunge.
 
   // Compatibility: Grehlr CREATURE_DB defaults still say pounce until the
   // asynchronous authored creature config arrives. Route only those two

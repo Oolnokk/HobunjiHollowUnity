@@ -26,7 +26,8 @@
     if (!tg.struck && tg.t >= tg.windupS) {
       tg.struck = true;
       c.telegraphState = 'strike';
-      tg.onStrike();
+      if (window.ResourceSystem?.resolveTrackedStrike) window.ResourceSystem.resolveTrackedStrike(c, () => tg.onStrike());
+      else tg.onStrike();
     }
     if (tg.t >= tg.windupS + tg.strikeS) {
       c._telegraph = null;

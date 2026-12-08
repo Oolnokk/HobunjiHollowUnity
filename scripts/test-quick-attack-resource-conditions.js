@@ -100,3 +100,139 @@ for (const [stage, expected] of [['windup', true], ['leap', true], ['recover', f
 }
 Combat.animalAttacks.cancel(opportunistTarget);
 assert.equal(Combat.getQuickAttackConditions(deps, opportunistTarget).enemyStriking, false, 'cancelled attacks do not grant the bonus');
+
+// Conditions use the actual attacker/target pair, never a cached cue.
+const targetNew = makeTarget(); targetNew.id='new-target'; targetNew.footing=25;
+const attackerNew = makeTarget(); attackerNew.id='new-attacker'; attackerNew.x=0; attackerNew.health=25;
+const other={id:'friendly-fire-source'}, testDeps={player:attackerNew,TILE:64};
+const evaluate=()=>Combat.getQuickAttackConditions(testDeps,targetNew);
+assert(evaluate().balanceBreaker); targetNew.footing=26; assert(!evaluate().balanceBreaker); targetNew.footing=100; assert(!evaluate().balanceBreaker); targetNew.footing=25; targetNew.prone=true; assert(!evaluate().balanceBreaker); targetNew.prone=false;
+assert(evaluate().bloodiedResolve); attackerNew.health=26; assert(!evaluate().bloodiedResolve);
+ResourceSystem.recordCombatImpact(targetNew,{responsibleActor:other},1); assert(evaluate().crossStrike);
+ResourceSystem.recordCombatImpact(targetNew,{attacker:attackerNew},1); assert(evaluate().crossStrike);
+ResourceSystem.recordCombatImpact(attackerNew,{attacker:targetNew},1); assert(evaluate().retaliator);
+targetNew.vx=-160; assert(evaluate().momentumBreaker); targetNew.vx=160; assert(!evaluate().momentumBreaker);
+targetNew.knockbackT=.1; assert(evaluate().reelingStrike); targetNew.prone=true; assert(!evaluate().reelingStrike); targetNew.prone=false; targetNew.knockbackT=0;
+targetNew.physicalFeetY=8; assert(!evaluate().groundingStrike,'elevated support is not airborne');
+targetNew._freeJump={phase:'air'}; assert(evaluate().groundingStrike); targetNew._freeJump={phase:'supported'}; assert(!evaluate().groundingStrike);
+targetNew._animalAttack={state:{stage:'leap',airborne:true}}; assert(evaluate().groundingStrike); targetNew._animalAttack=null;
+targetNew.def={isFlyingSpecies:true}; targetNew.skeeriFlightPose='flap'; assert(evaluate().groundingStrike); targetNew.skeeriFlightPose='perched'; assert(!evaluate().groundingStrike);
+targetNew.tzatzulCapturedBy='bird'; assert(evaluate().groundingStrike); targetNew.tzatzulCapturedBy=null;
+for(const id of ["balanceBreaker","crossStrike","groundingStrike","momentumBreaker","retaliator","reelingStrike","crushingCorner","bloodiedResolve"]) assert.equal(Combat.quickAttackData.TECHNIQUES[id].condKey,id);
+console.log('expanded Quick Attack condition checks passed');
+
+// A resolved strike, unlike a windup, creates an opportunity only if all contacts miss.
+assert(!ResourceSystem.hasRecentAttackMiss(targetNew));
+ResourceSystem.resolveTrackedStrike(targetNew, () => {});
+assert(ResourceSystem.hasRecentAttackMiss(targetNew));
+assert(evaluate().opportunistJab);
+ResourceSystem.resolveTrackedStrike(targetNew, () => { ResourceSystem.noteStrikeContact(targetNew); });
+assert(!evaluate().opportunistJab);
+ResourceSystem.resolveTrackedStrike(targetNew, () => {});
+assert(!ResourceSystem.hasRecentAttackMiss(targetNew, 1500, context.performance.now()+1501));
+
+// Local-only history remains valid when the co-op gameplay clock is offset.
+context.SimClock={now:()=>context.performance.now()+50000};
+ResourceSystem.recordCombatImpact(targetNew,{attacker:other},1);
+assert(evaluate().crossStrike,'clock offsets must not hide the initial hit');
+const pending=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.withAttackOutcome(pending,()=>{});
+assert(ResourceSystem.hasRecentAttackMiss(targetNew));
+ResourceSystem.withAttackOutcome(pending,()=>ResourceSystem.noteStrikeContact(targetNew));
+ResourceSystem.finishAttackOutcome(pending);
+assert(!evaluate().opportunistJab,'any successful contact clears the completed attack miss');
+const cancelled=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.finishAttackOutcome(cancelled,true);
+assert(!evaluate().opportunistJab,'cancelled attacks are not missed attacks');
+const originalDepletion=ResourceSystem.getDepletionEquivalentCurrent;
+let extraHealthChecks=0;
+ResourceSystem.getDepletionEquivalentCurrent=(entity,key)=>{if(entity===attackerNew&&key==='health')extraHealthChecks++;return originalDepletion(entity,key);};
+const selected=Combat.getQuickAttackConditions(testDeps,targetNew,attackerNew,'crossStrike');
+assert(selected.crossStrike);assert.equal(extraHealthChecks,0,'unselected Bloodied Resolve must not scan attacker afflictions');
+ResourceSystem.getDepletionEquivalentCurrent=originalDepletion;
+
+const rangedSource=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+const groupStart=rangedSource.indexOf('  function settleProjectileAttack('),groupEnd=rangedSource.indexOf('  function disposeProjectile(',groupStart);
+assert(groupStart>=0&&groupEnd>groupStart);
+vm.runInContext(rangedSource.slice(groupStart,groupEnd)+'\nwindow.settleProjectileAttack=settleProjectileAttack;',context);
+const volley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:2,cancelled:false};
+const pellet1={attackOutcomeGroup:volley},pellet2={attackOutcomeGroup:volley};
+context.settleProjectileAttack(pellet1); assert(!evaluate().opportunistJab,'one missed pellet is not a missed attack');
+ResourceSystem.withAttackOutcome(volley.outcome,()=>ResourceSystem.noteStrikeContact(targetNew));
+context.settleProjectileAttack(pellet2); assert(!evaluate().opportunistJab,'another pellet landed');
+const missedVolley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:2,cancelled:false};
+const pellet3={attackOutcomeGroup:missedVolley},pellet4={attackOutcomeGroup:missedVolley};
+context.settleProjectileAttack(pellet3); context.settleProjectileAttack(pellet3); assert.equal(missedVolley.remaining,1,'settlement is idempotent');
+context.settleProjectileAttack(pellet4); assert(evaluate().opportunistJab,'all pellets missed');
+const retiredVolley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:1,cancelled:false};
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+context.settleProjectileAttack({attackOutcomeGroup:retiredVolley},true); assert(!evaluate().opportunistJab,'retiring a projectile does not invent a miss');
+
+const staleOutcome=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.recordCombatImpact(targetNew,{attacker:other},1);
+ResourceSystem.initEntity(targetNew);
+ResourceSystem.finishAttackOutcome(staleOutcome);
+assert(!evaluate().opportunistJab,'an old attack cannot resolve into a reused actor life');
+assert(!evaluate().crossStrike,'a reused actor cannot inherit prior-life hit history');
+
+// Flaskers and projectile/summon liches cannot produce an opening just by releasing a cast.
+const coreSource=fs.readFileSync('docs/js/combat/combat-core.js','utf8');
+const coreStart=coreSource.indexOf('  function fireStagedStrike('),coreEnd=coreSource.indexOf('  function finishStagedAction(',coreStart);
+assert(coreStart>=0&&coreEnd>coreStart);
+context.deps={player:attackerNew};
+vm.runInContext(coreSource.slice(coreStart,coreEnd)+'\nwindow.testFireStagedStrike=fireStagedStrike;',context);
+for(const data of [{isBandit:true,attacker:targetNew,flasker:true},{isBandit:true,attacker:targetNew,lichCast:true}]){
+  context.testFireStagedStrike({data,onStrike(){}});
+  assert(!evaluate().opportunistJab,'release-only staged action must not manufacture a melee miss');
+}
+context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew},onStrike(){}});
+assert(evaluate().opportunistJab,'actual resolved melee whiff qualifies');
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+const flaskSource=fs.readFileSync('docs/js/alchemy-flasks.js','utf8');
+const flaskStart=flaskSource.indexOf('  function impact(projectile)'),flaskEnd=flaskSource.indexOf('  function makePointCloud(',flaskStart);
+assert(flaskStart>=0&&flaskEnd>flaskStart);
+let splashTargets=[];
+context.deps={TILE:64,getSplashEntities:()=>splashTargets};
+context.splashRadius=()=>1.6;context.spawnImpactEffect=()=>{};context.emitSfx=()=>{};context.disposeLandingShadow=()=>{};
+context.AlchemySystem={potencyMultiplier:()=>1,applyRecipeToEntity(_id,_factor,victim,opts){ResourceSystem.recordCombatImpact(victim,opts,2);return {ok:true};}};
+context.lastImpact=null;
+vm.runInContext(flaskSource.slice(flaskStart,flaskEnd)+'\nwindow.testFlaskImpact=impact;window.testFlaskDispose=disposeProjectile;',context);
+const thrown=()=>({definition:{id:'harmful',application:'affliction'},payload:{potencyTier:0},target:{x:0,y:0,z:0},sourceEntity:targetNew,playerOwned:false,attackOutcome:ResourceSystem.createAttackOutcome(targetNew)});
+const airborneFlask=thrown();assert(!evaluate().opportunistJab);context.testFlaskDispose(airborneFlask);assert(!evaluate().opportunistJab,'off-map disposal is not a miss');
+context.testFlaskImpact(thrown());assert(evaluate().opportunistJab,'empty initial splash resolves a miss');
+splashTargets=[attackerNew];context.testFlaskImpact(thrown());assert(!evaluate().opportunistJab,'initial splash that actually applies a harmful effect resolves contact');
+
+// Grounding must follow the physical movement owner, not absolute height or a stale wing pose.
+const airborneCase=makeTarget();airborneCase.def={isFlyingSpecies:true};airborneCase.skeeriFlightPose='flap';
+const grounding=()=>Combat.getQuickAttackConditions(testDeps,airborneCase,attackerNew,'groundingStrike').groundingStrike;
+airborneCase.onPerch={dimension:0,worldY:12};assert(!grounding(),'a high point perch is not airborne');
+airborneCase.onPerch={dimension:1,sourceBranch:{}};assert(!grounding(),'a branch is a solid support');
+airborneCase.onPerch={dimension:1};assert(grounding(),'a native airborne flight leg borrows a line support');
+airborneCase.onPerch=null;airborneCase.skeeriFlightPose='perched';airborneCase._companionBirdMotion={mode:'flight',lift:.4};assert(grounding(),'physical companion flight qualifies');
+airborneCase._companionBirdMotion={mode:'hop',lift:.1};assert(!grounding(),'render-only hopping is not physical flight');
+airborneCase._companionBirdMotion=null;airborneCase._banditLunging=true;airborneCase._banditLungeAirborne=true;airborneCase._banditLungeHopCurrent=0;assert(grounding(),'direct aerial lunge need not use a sinusoidal hop');
+airborneCase._banditLunging=false;airborneCase._banditLungeAirborne=false;airborneCase.isHarlyaoLich=true;airborneCase._lichHoverOffsetWorld=.5;assert(grounding(),'actual lich hover qualifies');
+airborneCase.prone=true;assert(!grounding(),'grounded knocked-down lich cannot qualify from stale hover');
+airborneCase.prone=false;airborneCase._lichHoverOffsetWorld=0;assert(!grounding());
+airborneCase._freeJump={phase:'air'};assert(grounding());airborneCase._freeJump={phase:'supported'};assert(!grounding());
+
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+ResourceSystem.resolveTrackedStrike(targetNew,()=>{},()=>true);assert(!evaluate().opportunistJab,'a strike callback that cancels itself is not a whiff');
+context.deps={player:attackerNew};context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew,deferredAttackOutcome:true},onStrike(){}});
+assert(!evaluate().opportunistJab,'deferred hostile spell release cannot manufacture a miss');
+
+// Actual flight support and missed/landed outcomes use the same real module as wildlife.
+context.PerchSupport={line:(id,from,to)=>({id,dimension:1,from,to}),attach:(actor,perch)=>{actor.onPerch=perch;return true;},constrain:()=>true};
+vm.runInContext(fs.readFileSync('docs/js/flying-animal-flight.js','utf8'),context);
+const flightAuthority=context.FlyingAnimalFlight;
+const bird=makeTarget();bird.def={isFlyingSpecies:true};bird.skeeriFlightPose='perched';
+const launch=()=>flightAuthority.start(bird,'test-dive',{x:0,y:0,worldY:2},{x:64,y:0,worldY:1},{unit:64,speed:5,minDuration:.2,poseKey:'skeeriFlightPose',pitchKey:'skeeriDivePitchRad',dive:true});
+let dive=launch();assert(dive.attackOutcome);assert(!ResourceSystem.hasRecentAttackMiss(bird));
+assert(flightAuthority.isAirborne(bird));flightAuthority.finishAttack(dive);assert(ResourceSystem.hasRecentAttackMiss(bird));
+dive=launch();flightAuthority.resolveAttackContact(dive,()=>ResourceSystem.noteStrikeContact(bird));assert(!ResourceSystem.hasRecentAttackMiss(bird));
+dive=launch();bird.onPerch=null;assert(!flightAuthority.move(bird,dive,.4));assert(!ResourceSystem.hasRecentAttackMiss(bird),'knockback replacing a support cancels the pending dive');
+bird.skeeriFlightPose='flap';assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'stale flap pose without live flight support does not qualify');
+bird.onPerch={dimension:0};bird.skeeriFlightPose='flap';assert(!flightAuthority.isAirborne(bird));flightAuthority.markHover(bird);assert(flightAuthority.isAirborne(bird));
+assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'synthetic hover support qualifies');
+bird.skeeriFlightPose='perched';assert(!flightAuthority.isAirborne(bird));assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike);
+context.Mounts={isMountedActor:actor=>actor===bird};assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'mounted actor is queried from the mount authority regardless of attacker identity');

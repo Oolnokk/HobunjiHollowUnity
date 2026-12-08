@@ -1370,13 +1370,13 @@
     deps()?.showToast?.('Carrying '+burden.displayName+' — Action 1: throw; Action 2: drop.',false);
     return true;
   }
-  function impactBackOnCarrierHit(cause='carrier-hit'){
+  function impactBackOnCarrierHit(cause='carrier-hit',actor=null){
     const burden=backCarried;
     if(!burden||burden.exploded)return false;
     const explosive=burden.kind==='shattercask'||burden.kind==='flameShattercask'||burden.kind==='soursap'
       ||burden.explodeOnCarrierHit===true||burden.data?.carryable?.explodeOnHit===true;
     if(!explosive)return false; // A witch-bomb's fuse continues, but an ordinary hit does not trigger it.
-    return detonate(burden,cause);
+    return detonate(burden,cause,actor);
   }
   function trackCarrierDamage(){
     const player=deps()?.player||null,receivedAt=Number(player?.lastAttackReceivedAt);
@@ -1389,7 +1389,7 @@
     // when enhanced Health absorbs the impact. Affliction ticks never write it.
     if(Number.isFinite(receivedAt)&&Number.isFinite(observedAttackAt)&&receivedAt>observedAttackAt){
       observedAttackAt=receivedAt;
-      impactBackOnCarrierHit('carrier-direct-hit');
+      if(window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false) impactBackOnCarrierHit('carrier-direct-hit',window.ResourceSystem?.getLastDirectImpactActor?.(player));
     }else if(Number.isFinite(receivedAt))observedAttackAt=receivedAt;
   }
   function transferBackToArea(mapId,burden=backCarried){
@@ -1732,7 +1732,7 @@
     target=resolveShatterCover(target,origin,profile); // Live release socket and current cover own the final physical impact point.
     const active=records.get(c.mapId)?.scene||scene();
     if(!active)return false;
-    if(c.kind==='shattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw'}; // Capture launch-time bonus before the equipment can change in flight.
+    if(c.kind==='shattercask'||c.kind==='flameShattercask') c._flaskmasterSource = {power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:c.id,origin:'player-throw',responsibleActor:deps()?.player}; // Capture launch-time bonus before the equipment can change in flight.
     setHeldRearXray(null);
     active.add(c.group);c.group.position.copy(origin);
     c.group.quaternion.copy(quat);c.group.scale.copy(scale);
@@ -2337,14 +2337,17 @@
       const dist=Math.hypot(ax-x,az-z);
       if(dist>radius)continue;
       const damage=Math.max(minimumDamage,blastDamage*(1-.55*dist/radius));
-      const effects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
+      const baseEffects=options.afflictionBonuses||{bleedingHealth:.24,bruisedHealth:.18,woundedStamina:.22,shatteredStamina:.20};
+      const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
+      const effects=scale===1?baseEffects:Object.fromEntries(Object.entries(baseEffects).map(([id,value])=>[id,value*scale]));
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
+      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
       if(Number(options.burningHealth)>0){
         const added=window.ResourceSystem?.addAffliction?.(actor,'burningHealth',Number(options.burningHealth)); // Actual successful buildup, not requested fire strength.
+        window.ResourceSystem?.recordCombatImpact?.(actor,opts,added);
         window.PlayerDowned?.recordDamageContribution?.(actor,opts,added);
       }
       const footingLoss=options.footingDamage!==undefined
@@ -2461,7 +2464,11 @@
       return typeof handler==='function'?handler(cask,cause,attacker)!==false:false; // Future physical Burdens own their impact; they are never mistaken for explosive pottery.
     }
     if(cask.kind==='soursap')return detonateFruit(cask,cause);
-    const attribution=(attacker&&typeof attacker==='object'&&attacker.rootId?attacker:null)||(cause==='throw-impact'?cask._flaskmasterSource:null); // Actor references and environmental hits cannot claim player equipment.
+    const incomingRoot=attacker&&typeof attacker==='object'&&attacker.rootId&&Number.isFinite(attacker.power)&&Number.isFinite(attacker.radius)?attacker:null; // A chain carries the root snapshot unchanged.
+    const throwRoot=String(cause).startsWith('throw-')?cask._flaskmasterSource:null; // Ground, cover and area-exit impacts share launch ownership.
+    const attribution=incomingRoot||throwRoot||(attacker?{rootId:cask.id,origin:cause,responsibleActor:attacker,
+      power:window.TrinketSystem?.statMultiplier?.(attacker,'shatterPower')||1,
+      radius:window.TrinketSystem?.statMultiplier?.(attacker,'shatterRadius')||1}:null); // NPCs use only their own cached stats.
     const flaskmasterPower=Math.max(1,Number(attribution?.power)||1); // Composed once at the root and snapshotted for a blast chain.
     const flaskmasterRadius=Math.max(1,Number(attribution?.radius)||1); // A subsequent gear swap cannot boost or weaken a fired Shattercask.
     cask.exploded=true;
@@ -2488,14 +2495,15 @@
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
-    const killCreditAttacker=attribution?.rootId?deps()?.player:attacker?.isCompanion?attacker:null; // Reward ownership of direct blast, chain and fire; flaskmaster remains a separate player-only modifier.
+    const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
+    const killCreditAttacker=responsibleActor; // Reward authority determines eligibility; no enemy is converted into the local player.
     applyBlast(cask.mapId,x,z,{radius:RADIUS*flaskmasterRadius,damage:DAMAGE*flaskmasterPower,
       minimumDamage:8*flaskmasterPower,footingDamageScale:flaskmasterPower,
-      killCreditAttacker,
-      ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26}:{})});
+      killCreditAttacker,responsibleActor,sourceId:cask.id,afflictionScale:flaskmasterPower,
+      ...(isFlame?{tag:'fire',reason:'Flame Shattercask',burningHealth:26*flaskmasterPower}:{})});
     if(isFlame)window.PersistentGroundFire?.ignite?.({area:cask.mapId,x,z,y:baseHeight(Math.floor(x),Math.floor(z)),
       radius:2.3,seconds:12,source:'flameShattercask',killCreditAttacker});
-    lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
+    lastBlastAttribution={id:cask.id,cause,rootId:attribution?.rootId||null,origin:attribution?.origin||'unattributed',actorId:responsibleActor?.id||null,power:flaskmasterPower,radius:flaskmasterRadius}; // Exposes player-only chain origin in the game's mobile diagnostics.
     const cleared=destroyTerrain(cask.mapId,rec,x,z); // The environmental terrain-clearing radius remains at its unmodified setting.
     triggerBurdenBlastAt(cask.mapId,x,z,RADIUS*flaskmasterRadius,cask.id,attribution||killCreditAttacker); // A marked-exploded root cannot recursively detonate twice.
     lastEvent='blast '+cask.id+' via '+cause+', terrain='+cleared;
@@ -2555,7 +2563,7 @@
         try{handled=vase.strikeHandler(vase,{attacker:opts.actor,source:'melee'})===true;}catch(error){console.warn('[burden] strike handler failed',error);}
         if(handled){if(!opts.lungeContact)break;continue;} // One lunge AOE can swing more than one rope burden.
       }
-      const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee'}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
+      const source=opts.actor===deps()?.player?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:vase.id,origin:'player-melee',responsibleActor:opts.actor}:opts.actor; // Existing non-player strike ownership is passed through without equipment bonuses.
       detonate(vase,'melee',source);
       if(!opts.lungeContact)break; // Ordinary melee still strikes one burden; lunge contact is a multi-target AOE.
     }
@@ -2626,13 +2634,13 @@
     }
     return result;
   }
-  function hitProjectile(candidate,playerProjectile=false) { // RangedWeapons reports real projectile ownership after its own collision routing.
+  function hitProjectile(candidate,playerProjectile=false,sourceActor=null) { // RangedWeapons reports real projectile ownership after its own collision routing.
     if(!candidate?.vase||candidate.vase===backCarried||candidate.vase.invulnerable)return false; // An old raycast result must not independently hit a Burden after it is stowed.
     const burden=candidate.vase;
     if(burden.kind==='soursap'&&burden.hanging)return startFruitFall(burden,'projectile'); // Shot branch fruit falls before exploding at terrain contact.
     const handler=burden.impactHandler||BURDEN_IMPACT_HANDLERS.get(burden.kind)||burden.data?.carryable?.impactHandler;
     if(typeof handler==='function')return handler(burden,'projectile')!==false; // New Burden types keep their own throw-impact effect, regardless of the source mechanism.
-    const source=playerProjectile?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:burden.id,origin:'player-projectile'}:null; // Neutral for wild, enemy and environmental projectiles.
+    const source=playerProjectile?{power:flaskmasterFactor('shatterPower'),radius:flaskmasterFactor('shatterRadius'),rootId:burden.id,origin:'player-projectile',responsibleActor:sourceActor||deps()?.player}:sourceActor; // Neutral for wild, enemy and environmental projectiles.
     return detonate(burden,'projectile',source);
   }
   function updateBursts(dt) {
@@ -2733,7 +2741,11 @@
             if(Number.isFinite(before)&&Number.isFinite(after)&&after<before){
               observedCarrier=player;
               observedAttackAt=Number.isFinite(Number(player?.lastAttackReceivedAt))?Number(player.lastAttackReceivedAt):null;
-              impactBackOnCarrierHit('carrier-combat-hit');
+              const opts=args[4]||{}; // Direct hit options win over older timestamp-based attribution.
+              if(opts.source!=='afflictionTick'&&opts.attachTick!==true&&window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false){
+                const actor=opts.environmentalImpact?null:Object.hasOwn(opts,'responsibleActor')?opts.responsibleActor:Object.hasOwn(opts,'attacker')?opts.attacker:window.ResourceSystem?.getLastDirectImpactActor?.(player);
+                impactBackOnCarrierHit('carrier-combat-hit',actor);
+              }
             }
             return result;
           };

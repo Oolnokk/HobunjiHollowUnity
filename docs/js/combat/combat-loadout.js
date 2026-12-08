@@ -135,7 +135,6 @@
     if (mountedMode(mode) && slotId !== 'tap2') return false; // Fixed mount one-off / heavy charge and deliberately empty special are never replaceable.
     if (slotId === 'tap1') return false;
     if (!SLOT_IDS.includes(slotId)) return false;
-    if (abilityId === 'opportunistJab') return false; // Disabled technique cannot be assigned by stale callers.
     const def = abilities.get(abilityId);
     if (def && def.slotFamily !== SLOT_FAMILY[slotId]) return false;
     if (def && !SLOT_CATEGORIES[slotId].includes(def.category)) return false;
@@ -164,14 +163,14 @@
     const mountRecords = saved[MOUNTED_STORAGE_KEY]; // Legacy saves have no mounted section and remain valid.
     if (mountRecords && typeof mountRecords === 'object' && !Array.isArray(mountRecords)) {
       for (const [key, slots] of Object.entries(mountRecords)) {
-        if (typeof slots?.tap2 === 'string' && slots.tap2 && slots.tap2 !== 'opportunistJab') mountedLoadoutsByWeapon[key] = { tap2: slots.tap2 };
+        if (typeof slots?.tap2 === 'string' && slots.tap2) mountedLoadoutsByWeapon[key] = { tap2: slots.tap2 };
       }
     }
     for (const [key, slots] of Object.entries(saved)) {
       if (!slots || typeof slots !== 'object') continue;
       const clean = {};
       for (const slotId of ['tap2', 'hold1', 'hold2']) {
-        if (typeof slots[slotId] === 'string' && slots[slotId]) clean[slotId] = slots[slotId] === 'opportunistJab' ? 'exhaustCutter' : slots[slotId];
+        if (typeof slots[slotId] === 'string' && slots[slotId]) clean[slotId] = slots[slotId];
       }
       if (Object.keys(clean).length) loadoutsByWeapon[key] = clean;
     }

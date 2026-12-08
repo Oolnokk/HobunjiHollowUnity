@@ -377,9 +377,9 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261201discoveryDeepAudit2"></script>
-  <script src="js/combat/resource-system.js?v=20261207dotPrecision2"></script>
+  <script src="js/combat/resource-system.js?v=20261207quickFinish9"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261201rebound1"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20261207quickConditions2"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
@@ -450,7 +450,7 @@
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
   <script src="js/persistent-ground-fire.js?v=20261129caveTorchSource1"></script><!-- Area-scoped fire patches shared by flasks, Shattercasks and stone sconces. -->
   <script src="js/throw-cover-trajectory.js?v=20261202worldCollision2"></script> <!-- Shared height-aware throw cover and outlined ground previews; loads before both consumers. -->
-  <script src="js/alchemy-flasks.js?v=20261203startupLifecycle5"></script>
+  <script src="js/alchemy-flasks.js?v=20261207quickAudit7"></script>
   <!-- Dye catalog/ownership (window.DyeSystem) — character creation, the
        redye panel, General Store clothing stock, and treasure loot all
        draw from it. Self-contained aside from deps injected via init(), so
@@ -602,7 +602,7 @@
        other systems above doesn't matter; must load before game.js, which
        calls window.ClimbSystem.init(...) during its own setup. -->
   <script src="js/perch-support.js?v=20261105perchAudit7"></script>
-  <script src="js/flying-animal-flight.js?v=20261130sharedFlightAudit3"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
+  <script src="js/flying-animal-flight.js?v=20261207quickFinish10"></script> <!-- Shared Tzatzul-derived leg movement, heading and flight pose. -->
   <script src="js/attack-readiness.js?v=20261204hitLockAudit2"></script> <!-- Shared player-activity attack staging; other predator AIs may opt in without changing minigames. -->
   <script src="js/flying-combat-orbit.js?v=20261118circleFallback1"></script> <!-- Shared foe-centred aerial evasion geometry; flight owners still perform their own collision checks. --> <!-- Point/line perches and shared branch-fall release on prone, death, or knockback. -->
   <script src="js/cliff-route-network.js?v=20261129caveRenewalAudit1"></script> <!-- Shared graph for selected exterior handholds, balcony terrain and wildlife routes. -->
@@ -650,10 +650,10 @@
   <script src="js/animal-shoulder-spline.js?v=20261126hc84ce7c"></script> <!-- Required by the actual seven-point flying rig perch deformation. -->
   <script src="js/flying-animal-rig.js?v=20261206sharedImpact2"></script> <!-- Canonical authored two-bone bird wing/body assembly. -->
   <script src="js/tzatzul-registration.js?v=20261130h671df59"></script> <!-- Tzatzul dev species, hatchling peck, stable individual tint and flying-rig JSON. -->
-  <script src="js/skeeri-ruins.js?v=20261206skeeriMammal2"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
+  <script src="js/skeeri-ruins.js?v=20261207quickFinish10"></script> <!-- Three authored Skeeri sizes, concealed ruin hatches and shaft witch-bomb runs. -->
   <script src="js/tzatzul-live-visuals.js?v=20261206sharedImpact2"></script>
   <script src="js/tzatzul-cliff-sites.js?v=20261108tzflightnest2"></script> <!-- Separate rock-textured, non-climbable Tzatzul spires. -->
-  <script src="js/tzatzul-flight-runtime.js?v=20261206carryAudit1"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
+  <script src="js/tzatzul-flight-runtime.js?v=20261207quickFinish10"></script> <!-- Shared swept-body dive for exterior and nest mothers. -->
   <script src="js/tzatzul-nest-encounter.js?v=20261130tzatzulEggAtomic2"></script> <!-- Authoritative indoor mother and hatchling combat in the existing wildlife tick. -->
   <!-- Funji & Son's General Store (window.GeneralStore) — self-contained
        aside from deps injected via init(), and reads window.DyeSystem/
@@ -936,10 +936,10 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261206ha19e09c"></script>
+  <script src="js/shattercasks.js?v=20261207quickAudit7"></script>
   <script src="js/crate-piles.js?v=20261202consolidation1"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261130sharedFlightBomb2"></script>
-  <script src="js/pingdort-flocks.js?v=20261206mastery3"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
+  <script src="js/hronal-witch-bombs.js?v=20261207quickFinish10"></script>
+  <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/rope-core.js?v=20261127ropeRetry1"></script>
@@ -2923,7 +2923,7 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="dialogue"></script>
   <script src="js/combat/combat-tutorial-content.js?v=20261014ha823029"></script>
   <script src="js/combat/combat-tutorial-mastery.js?v=20261016h85f4532"></script>
-  <script src="js/combat/combat-tutorial-partner.js?v=20261014h03ab150"></script>
+  <script src="js/combat/combat-tutorial-partner.js?v=20261207quickAudit6"></script>
   <script src="js/combat/combat-tutorial.js?v=20261206fightClub1"></script>
   <!-- Festival scripts are maintained in their manifest. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="festival"></script>
@@ -2939,7 +2939,7 @@
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261207cooldownSnap1"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261207quickAudit6"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->

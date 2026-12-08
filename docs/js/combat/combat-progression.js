@@ -237,6 +237,14 @@
     exhaustCutter: { sharp: quickAttackTree(exhaustCutterSharpTree()), blunt: quickAttackTree(bluntTree(), true) },
     backstabFlick: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
     mercySpike: { sharp: quickAttackTree(mercySpikeSharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    balanceBreaker: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    crossStrike: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    groundingStrike: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    momentumBreaker: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    retaliator: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    reelingStrike: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    crushingCorner: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
+    bloodiedResolve: { sharp: quickAttackTree(sharpTree()), blunt: quickAttackTree(bluntTree(), true) },
     swingComboFinisher: { sharp: comboFinisherTree(sharpTree()), blunt: comboFinisherTree(bluntTree(), true) },
     pokeComboFinisher: { sharp: comboFinisherTree(sharpTree()), blunt: comboFinisherTree(bluntTree(), true) },
     chargedBreaker: { sharp: sharpTree(), blunt: bluntTree() },
@@ -589,8 +597,8 @@
         // then validate rank, donor unlock and distinct condition at use time.
         const donor = savedLevels.secondaryQuickAttack;
         if (typeof donor === 'string' && donor !== abilityId && Object.hasOwn(TREES, donor)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike'].includes(abilityId)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike'].includes(donor)) clean.secondaryQuickAttack = donor;
+          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(abilityId)
+          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(donor)) clean.secondaryQuickAttack = donor;
         if (Object.keys(clean).length) {
           if (!meta[toolKey]) meta[toolKey] = {};
           meta[toolKey][abilityId] = clean;

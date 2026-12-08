@@ -1271,6 +1271,8 @@
         textureSource, sourceTransform, visualScale: authoredScale, preserveSourceOrientation: false, dungeonFire: true,
       }); // The flight-frame quaternion makes the PNG point along the actual world trajectory; the sampled hand frame cannot steer it.
     if (projectile) {
+      const outcome = window.ResourceSystem?.createAttackOutcome?.(projectile.owner); // Single thrown torch uses the same terminal impact owner.
+      if (outcome) projectile.attackOutcomeGroup = { outcome, remaining: 1, cancelled: false };
       lastTorchThrow = {
         origin: { x: projectile.mesh.position.x, y: projectile.mesh.position.y, z: projectile.mesh.position.z },
         direction: { x: dir.x, y: dir.y, z: dir.z },
@@ -1297,6 +1299,12 @@
         ? { ...shotOptions, dungeonFire:false }
         : shotOptions; // A spread volley consumes one brazier charge, not one charge per arrow/dart.
       made.push(spawnProjectile(itemKey, x, y, angle + (u - 0.5) * spread, team, owner, ammoPayload, pitch, projectileOptions));
+    }
+    const outcome = window.ResourceSystem?.createAttackOutcome?.(owner); // A scatterbow volley is one attack, not one opportunity per pellet.
+    if (outcome) {
+      const active = made.filter(Boolean); // A failed spawn is not a committed attack.
+      const group = { outcome, remaining: active.length, cancelled: false };
+      for (const projectile of active) projectile.attackOutcomeGroup = group;
     }
     lastEvent = `${team}:${itemKey}:volley-${count}`;
     return made;
@@ -1785,7 +1793,7 @@
         return { kind: 'cover', t: coverHit.t, coverHit };
       }
       if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-        window.Shattercasks.hitProjectile(shatterHit, true); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
+        window.Shattercasks.hitProjectile(shatterHit, true, p.owner || deps.player); // The player projectile branch proves wearer ownership for Flaskmaster; enemy projectiles never pass true.
         playProjectileImpactSfx(p,shatterHit.t);
         return {kind:'actor',t:shatterHit.t,shattercask:true};
       }
@@ -1795,7 +1803,8 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       window.EnchantmentSystem?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0))); // Use the actual projectile source and resolved Health loss, even after a weapon swap.
       applySpecialAmmoDebuff(c, p.specialAmmoId);
       const killed = healthBefore > 0 && Math.max(0, Number(c?.health) || 0) <= 0; // Used to route mastery only on kills, matching mastery-policy's combat progression contract.
@@ -1834,7 +1843,7 @@
       return { kind: 'cover', t: coverHit.t, coverHit };
     }
     if (shatterHit && (!nearest || shatterHit.t <= nearest.interval.enter)) {
-      window.Shattercasks.hitProjectile(shatterHit);
+      window.Shattercasks.hitProjectile(shatterHit, false, p.owner);
       playProjectileImpactSfx(p,shatterHit.t);
       return {kind:'actor',t:shatterHit.t,shattercask:true};
     }
@@ -1843,19 +1852,20 @@
     if (nearest.kind === 'hostile' || nearest.kind === 'companion') {
       const friendlyFire = nearest.kind === 'hostile'; // A ground pet hit is hostile damage, not allied-projectile friendly fire.
       if (friendlyFire) friendlyFireHits++;
-      deps.damageCreature(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, {
+      const applyActorHit = () => deps.damageCreature(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, {
         tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId,
         friendlyFire, attacker: p.owner || undefined, afflictionBonuses: p.afflictionBonuses,
         attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier,
       });
+      if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit); else applyActorHit();
       applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
       if (friendlyFire) lastEvent = `friendly-fire:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'hostile'}`; // Preserve the established friendly-fire diagnostic format.
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
     }
     const playerHitOpts = { tag: 'sharp', ranged: true, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
-    if (window.DamageAuthority) window.DamageAuthority.hit(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts); // Hurts the player actually struck.
-    else deps.damagePlayer(damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts);
+    const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts) : deps.damagePlayer(damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts); // Actual victim's damage authority.
+    if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit); else applyRangedPlayerHit();
     applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
     return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
   }
@@ -1909,8 +1919,17 @@
     p.facePivot.rotation.y = p.faceTwistRad;
   }
 
+  function settleProjectileAttack(p, cancelled = false) {
+    const group = p.attackOutcomeGroup; // Cleared once at the real terminal impact/range/retirement boundary.
+    if (!group) return;
+    p.attackOutcomeGroup = null;
+    group.cancelled ||= cancelled;
+    if (--group.remaining === 0) window.ResourceSystem?.finishAttackOutcome?.(group.outcome, group.cancelled && !group.outcome.contact);
+  }
+
   function disposeProjectile(p) {
     if (!p || p.dead) return;
+    settleProjectileAttack(p, true); // Area transfers and owner retirement are not misses.
     window.DungeonFire?.disposeProjectile?.(p); // Remove attached embers and detached flame zones before projectile geometry is released.
     p.dead = true;
     p.mesh.userData.projectileRetired = true;
@@ -1966,11 +1985,14 @@
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
       const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
+        if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
+        settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }
       const terrainImpact = hit?.kind === 'cover' ? hit : sweptTerrainImpact;
       if (terrainImpact) {
+        settleProjectileAttack(p);
         hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
         const fraction = THREE.MathUtils.clamp(Number(terrainImpact.t) || 0, 0, 1); // Collision fraction identifies the last real terrain impact in world coordinates.
         lastTerrainImpact = {
@@ -1991,6 +2013,7 @@
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
+        settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }

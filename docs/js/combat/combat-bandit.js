@@ -913,8 +913,7 @@
   // it only ever scales damage, at this much per level.
   const BANDIT_MASTERY_DAMAGE_PER_LEVEL = 0.06;
   const BANDIT_RANK_LABEL = { grunt: 'Bandit', flasker: 'Bandit Flasker', lieutenant: 'Bandit Lieutenant', captain: 'Bandit Captain' };
-  // opportunistJab is excluded -- its bonus condition (target mid-strike-
-  // telegraph) has no equivalent on the player, who has no telegraphState.
+  // Preserve the ordinary randomly rolled class distribution; authored NPC loadouts may select the expanded techniques.
   const BANDIT_QUICK_ATTACK_IDS = ['exhaustCutter', 'backstabFlick', 'mercySpike'];
 
   function banditMasteryFor(cfg, rank, tier) {
@@ -1305,8 +1304,8 @@
   function banditQuickAttackChance(c, loadout, conditions) {
     const technique = loadout?.tap2; // Only the actual equipped Quick Attack can compete with the ordinary combo.
     if (technique === 'backstabFlick') return conditions?.behind ? 1 : 0; // A successful flank deserves its own positional payoff.
-    if (technique !== 'exhaustCutter' && technique !== 'mercySpike') return 0;
-    if (!(technique === 'exhaustCutter' ? conditions?.exhausted : conditions?.lowHealth)) return 0;
+    const key = technique === 'exhaustCutter' ? 'exhausted' : technique === 'mercySpike' ? 'lowHealth' : technique; // New technique IDs equal their condition keys.
+    if (!key || !conditions?.[key]) return 0;
     const chance = Number(c?.def?.quickAttackChance); // Materialized from danger tier on the enemy definition.
     return Number.isFinite(chance) ? Math.max(0, Math.min(1, chance)) : BANDIT_QUICK_ATTACK_CHANCE;
   }
@@ -1451,7 +1450,7 @@
     return (Math.cos(facing) * dx + Math.sin(facing) * dy) / distance < -0.35;
   }
 
-  function banditQuickAttackConditions(c, targetPlayer) {
+  function banditQuickAttackConditions(c, targetPlayer, conditionKey = null) {
     const staminaForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(targetPlayer, 'stamina') ?? targetPlayer.stamina; // Mirrors the player's Exhaust Cutter semantics for enemy ability AI.
     const healthForCondition = window.ResourceSystem?.getDepletionEquivalentCurrent?.(targetPlayer, 'health') ?? targetPlayer.health; // Mirrors the player's Mercy Spike semantics for enemy ability AI.
     return {
@@ -1459,6 +1458,7 @@
       exhausted: !!targetPlayer.exhaustion?.active || staminaForCondition <= targetPlayer.maxStamina * 0.20,
       behind: banditBehindTarget(c, targetPlayer),
       lowHealth: targetPlayer.health > 0 && healthForCondition <= targetPlayer.maxHealth * 0.30,
+      ...window.Combat?.quickAttackData?.additionalConditions?.(deps, targetPlayer, c, conditionKey),
     };
   }
 
@@ -1812,7 +1812,7 @@
     const techDef = qa?.TECHNIQUES?.[loadout.tap2];
     if (!techDef) return false;
     payBanditAttack(c, def, 'combatQuickAttack',loadout.tap2); // Quick attacks generate either tempo reserve but do not spend them.
-    const cond = banditQuickAttackConditions(c, targetPlayer);
+    const cond = banditQuickAttackConditions(c, targetPlayer, techDef.condKey);
     const tech = window.Combat.buildQuickAttack(techDef, cond);
     const shapeStats = def.weaponShapeStats || window.WeaponShapeStats?.DEFAULT || { power: 1, speed: 1, range: 1, efficiency: 1 }; // Quick-attack timing follows the equipped bandit shape.
     const base = banditAttackBaseline(def);
@@ -1844,7 +1844,7 @@
         // 'sharp' regardless of the equipped weapon either.
         if (window.Combat?.meleeHit?.(c, targetPlayer, { rangePx, halfConeRad, yaw: c.facing, pitch: c._banditAimPitch || 0 })) {
           techHit = true;
-          const impactTech = window.Combat.buildQuickAttack(techDef, banditQuickAttackConditions(c, targetPlayer), qa.isBonusEffectReady?.(targetPlayer) ?? true); // Target conditions and the shared per-victim bonus cooldown are resolved at actual contact.
+          const impactTech = window.Combat.buildQuickAttack(techDef, banditQuickAttackConditions(c, targetPlayer, techDef.condKey), qa.isBonusEffectReady?.(targetPlayer) ?? true); // Target conditions and the shared per-victim bonus cooldown are resolved at actual contact.
           const impactDamage = Math.max(1, Math.round(base.damage * impactTech.damageMul * namedMasteryScale(def,loadout.tap2,'damageMul')));
           const impactKnockback = base.knockbackPxS * impactTech.knockbackMul * shapeStats.power * namedMasteryScale(def,loadout.tap2,'knockbackMul');
           damageBanditCombatTarget(c, targetPlayer, impactDamage, c.x, c.y, impactKnockback, { tag: def.attackTag, enchantmentSlot: 'tap2', quickBonusEffectProc: impactTech.bonusActive, afflictionBonuses: namedMasteryAfflictions(def,loadout.tap2,impactTech.bonusActive) });
@@ -2075,8 +2075,7 @@
     const qa = window.Combat?.quickAttackData;
     const techDef = qa?.TECHNIQUES?.[loadout.tap2];
     if (techDef && targetPlayer) {
-      const cond = banditQuickAttackConditions(c, targetPlayer);
-      const tech = window.Combat.buildQuickAttack(techDef, cond);
+      const tech = techDef; // Range and cone are invariant across conditional bonuses; no resource checks in the repeated engagement reach gate.
       const qaRangePx = base.rangePx * tech.rangeMul * (qa.RANGE_SCALE ?? 1) * namedMasteryScale(def,loadout.tap2,'rangeMul');
       const qaLungePx = deps.TILE * (qa.LUNGE_TILE_MUL || 5.5) * (def.combatPerkModifiers?.lunge ?? 1) * namedMasteryScale(def,loadout.tap2,'lungeMul');
       reach = Math.min(reach, banditAbilitySafeReachPx(qaRangePx, qaLungePx, qa.WINDUP_S, qa.STRIKE_S));
@@ -2969,7 +2968,7 @@
       if (fired) attackChoice = 'charged-breaker';
     }
     if (!fired) {
-      const cond = banditQuickAttackConditions(c, targetPlayer);
+      const cond = banditQuickAttackConditions(c, targetPlayer, window.Combat?.quickAttackData?.TECHNIQUES?.[loadout.tap2]?.condKey || null);
       const chance = banditQuickAttackChance(c, loadout, cond); // Tier changes the decision only when THIS equipped technique's bonus can trigger.
       if (chance > 0 && deps.rnd() < chance) {
         fired = fireBanditQuickAttack(c, def, loadout, targetPlayer);

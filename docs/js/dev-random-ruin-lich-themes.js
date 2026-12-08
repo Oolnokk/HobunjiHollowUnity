@@ -288,7 +288,7 @@
     mesh.position.set(x,ceiling-.05,z);
     mesh.name = 'tothal_boss_falling_icicle';
     world.group.add(mesh);
-    world.icicles.push({x,z,ground,mesh,deepest:shape.deepest,phase:'falling',speed:1.1+emitter.sequence%3*.2,owner:boss,temporary:true}); // Released icicles keep their original impact location as the emitter moves on.
+    world.icicles.push({x,z,ground,mesh,deepest:shape.deepest,phase:'falling',speed:1.1+emitter.sequence%3*.2,owner:boss,temporary:true,attackOutcome:window.ResourceSystem?.createAttackOutcome?.(boss)}); // Released icicles keep their original impact location as the emitter moves on.
     emitter.sequence++;
     playRockPulse(.8,2);
     lastEvent = 'tothal:boss-targeted-icicle-'+emitter.sequence;
@@ -591,7 +591,7 @@
     group.scale.y=summoned?.001:1; // Group pivot stays at ground level so only the height rises visibly.
     world.group.add(group);
     const tag=summoned?'lich-theme-boss-'+id:'lich-theme-pillars'; // Separate tag allows single boss-pillar collision cleanup.
-    const pillar={x,z,y,height,width:.62,group,cracks,phase:summoned?'emerging':'idle',elapsed:0,pulses:0,riseElapsed:0,temporary:summoned,owner:boss,tag,arena:!!world.isTestingArena,external}; // Only generated ruins own DevRandomRuinTileOccupancy registration; shaft-platform pillars (external) are non-colliding and height-gated.
+    const pillar={x,z,y,height,width:.62,group,cracks,phase:summoned?'emerging':'idle',elapsed:0,pulses:0,riseElapsed:0,temporary:summoned,owner:boss,tag,arena:!!world.isTestingArena,external,attackOutcome:boss?window.ResourceSystem?.createAttackOutcome?.(boss):null}; // Only generated ruins own DevRandomRuinTileOccupancy registration; shaft-platform pillars (external) are non-colliding and height-gated.
     world.pillars.push(pillar);
     if(!pillar.arena&&!pillar.external)window.DevRandomRuinTileOccupancy?.addSolidBox?.(id,
       {cx:x,cz:z,halfX:.31,halfZ:.31},()=>pillar.phase!=='spent'&&pillar.phase!=='emerging',tag); // Fixed footprint; the arena instead uses a live AreaFootprintBlockers provider.
@@ -701,6 +701,7 @@
     return 0; // No pillar is created without a clear, real piece of ruin floor.
   }
   function releaseBossPillar(pillar) {
+    window.ResourceSystem?.finishAttackOutcome?.(pillar.attackOutcome,true); // Pending pillars disappear without inventing a miss on reset.
     pendingDecoyUpgrades.delete(pillar);
     if(!pillar.arena)window.DevRandomRuinTileOccupancy?.clearSolids?.(pillar.tag); // Arena summons never touch the generated-ruin collision registry.
     pillar.group.parent?.remove?.(pillar.group);
@@ -772,10 +773,16 @@
       emitShards(pillar.x, pillar.y + pillar.height * .5, pillar.z, 0xff6419, PILLAR_RADIUS * .85, 24);
       for (const actor of actors) {
         if (inBlast(kit, actor, pillar)) {
-          window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', 25);
-          window.ResourceSystem?.spendFooting?.(actor, 22, 'Hronal exploding pillar');
+          const rs=window.ResourceSystem; // Preserve original affliction/Footing amounts and separate caster responsibility from the hazard's reward rules.
+          const added=rs?.addAffliction?.(actor, 'burningHealth', 25);
+          const lost=rs?.spendFooting?.(actor, 22, 'Hronal exploding pillar');
+          if(pillar.owner && actor!==pillar.owner){
+            rs?.recordCombatImpact?.(actor,{responsibleActor:pillar.owner,damageSource:'azgarluPillar'},(Number(added)||0)+(Number(lost)||0));
+            if(pillar.attackOutcome)pillar.attackOutcome.contact=true;
+          }
         }
       }
+      window.ResourceSystem?.finishAttackOutcome?.(pillar.attackOutcome);
       lastEvent = 'hronal:pillar-burst';
     }
     for(let i=world.pillars.length-1;i>=0;i--) {
@@ -798,14 +805,17 @@
         playRockImpact();
         emitShards(spike.x, spike.ground + .1, spike.z, 0xaad9ff, 2, 28);
         for (const actor of actors) if (actor !== spike.owner && !(actor.isSpecialLich && actor.lichType === 'tothal') && distance(pointOf(actor, kit.deps.TILE), spike) < 2) { // Nanahi is immune to every icicle in her sanctum; her skeleton minions are not.
-          window.ResourceSystem?.addAffliction?.(actor, 'shatteredStamina', 13);
-          window.ResourceSystem?.spendFooting?.(actor, 10, 'falling icicle');
+          const rs=window.ResourceSystem; // Static icicles stay environmental; boss-launched ones retain their caster.
+          const added=rs?.addAffliction?.(actor, 'shatteredStamina', 13);
+          const lost=rs?.spendFooting?.(actor, 10, 'falling icicle');
+          if(spike.owner){rs?.recordCombatImpact?.(actor,{responsibleActor:spike.owner,damageSource:'nanahiIcicle'},(Number(added)||0)+(Number(lost)||0));if(spike.attackOutcome)spike.attackOutcome.contact=true;}
           const fromX=spike.x*kit.deps.TILE,fromZ=spike.z*kit.deps.TILE; // Impact center produces outward canonical knockback.
-          const options={footingDamageMultiplier:0,attacker:null}; // Unowned icicle hazard cannot be mistaken for a legacy player attack.
+          const options={footingDamageMultiplier:0,attacker:null,responsibleActor:spike.owner||null}; // Responsibility does not change existing environmental damage scaling or reward eligibility.
           const sourceX=actor.x===fromX&&actor.y===fromZ?fromX-1:fromX; // Exact-center hits still have a defined outward direction.
           if(actor===kit.deps.player)kit.deps.damagePlayer?.(18,sourceX,fromZ,220,options);
           else kit.deps.damageCreature?.(actor,18,sourceX,fromZ,220,options);
         }
+        window.ResourceSystem?.finishAttackOutcome?.(spike.attackOutcome);
         lastEvent = 'tothal:icicle-shatter';
       }
     }
@@ -1121,7 +1131,7 @@
     if (!world || !boss) return;
     if (world.bossIcicleEmitter?.boss === boss) world.bossIcicleEmitter = null;
     for (const icicle of world.icicles) {
-      if (icicle.temporary && icicle.owner === boss) icicle.mesh.parent?.remove?.(icicle.mesh); // Shared icicle geometry remains owned by the room, not this attack.
+      if (icicle.temporary && icicle.owner === boss) {window.ResourceSystem?.finishAttackOutcome?.(icicle.attackOutcome,true);icicle.mesh.parent?.remove?.(icicle.mesh);} // Shared icicle geometry remains owned by the room, not this attack.
     }
     world.icicles = world.icicles.filter(icicle => !(icicle.temporary && icicle.owner === boss));
     for (const pillar of world.pillars) if (pillar.temporary && pillar.owner === boss) releaseBossPillar(pillar);
@@ -1324,7 +1334,7 @@
   }
   function clear() {
     if (!world) return;
-    for(const spike of world.icicles)spike.mesh.parent?.remove(spike.mesh); // Each cluster is a shared-variant single-mesh draw.
+    for(const spike of world.icicles){window.ResourceSystem?.finishAttackOutcome?.(spike.attackOutcome,true);spike.mesh.parent?.remove(spike.mesh);} // Each cluster is a shared-variant single-mesh draw.
     for(const geometry of world.icicleGeometries||[])geometry.dispose();
     for(const shape of world.bossIcicleVariants||[])shape.geometry.dispose(); // Release the distinct single-icicle variants at ruin teardown.
     world.icicleMaterial?.dispose();

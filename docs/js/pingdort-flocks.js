@@ -91,8 +91,11 @@
     const amount=Math.max(2,Number(actor.def?.attackDamage)||6);
     const damage=window.Combat?.deps?.damageCreature;
     const diveId = 'flyingCompanionDive'; // Wild swoops use the same damage family as the trained dive.
-    if(typeof damage==='function')damage(target,amount,actor.x,actor.y,35,{attacker:actor,tag:'biological',animalAttackId:diveId,aerialSwoop:true,impactCollider:'body'});
-    else window.WildlifeSpawn?.applyWildlifeSkirmishDamage?.(actor,target,amount); // Existing ecology fallback for stripped-down sessions.
+    const applyDiveContact=()=>{const before=target.health;
+      if(typeof damage==='function')damage(target,amount,actor.x,actor.y,35,{attacker:actor,tag:'biological',animalAttackId:diveId,aerialSwoop:true,impactCollider:'body'});
+      else {window.WildlifeSpawn?.applyWildlifeSkirmishDamage?.(actor,target,amount);if(state.leg?.attackOutcome&&target.health<before)state.leg.attackOutcome.contact=true;}
+    };
+    if(window.FlyingAnimalFlight?.resolveAttackContact)window.FlyingAnimalFlight.resolveAttackContact(state.leg,applyDiveContact);else applyDiveContact(); // Existing ecology fallback for stripped-down sessions.
   }
   function advance(actor,state,dt,target=null){
     const leg=state.leg;
@@ -106,6 +109,7 @@
         {x:end.x,y:(Number(actor.branchSurfaceY)||0)+.3,z:end.z});
     }
     if(leg.elapsed<leg.duration)return false;
+    if(!actor.isCompanion)flight.finishAttack?.(leg); // Companions sweep their separate body collider after advance() returns.
     state.leg=null;return true;
   }
   function releasePresentation(actor) {
@@ -117,6 +121,7 @@
   }
   function retireBird(state){
     const a=state.actor;
+    window.FlyingAnimalFlight?.cancelActorAttack?.(a);
     window.TzatzulLiveVisuals?.release?.(a,'flock streamed out');
     window.PerchSupport?.forget?.(a);a.onBranch=null;
     deps?.hostileObjects?.delete?.(a);
@@ -462,6 +467,7 @@
     const isHypedReplay=pendingHypedRatio!=null&&Number.isFinite(Number(pendingHypedRatio));
     const feyScale=isHypedReplay?Math.max(0,Number(pendingHypedRatio)):1;
     const attacker=burden.pingdortBomber; // Attribute delayed blunt damage to the actual trained bird.
+    const outcome=burden.pingdortAttackOutcome; // Retain the committed drop independently of the animal's landing/recovery.
     delete burden.pendingFeyHypedImpactRatio;
     delete burden.pingdortBomber;
     window.Shattercasks?.discardBurden?.(burden); // Destroy on contact, not a timed fuse or a reusable landed prop.
@@ -469,14 +475,17 @@
     if(window.AudioSystem?.playObjectSfxKeyAt)window.AudioSystem.playObjectSfxKeyAt('breakRock',p.x,p.z,burden.mapId,p.y,{earshotTiles:14});
     else window.AudioSystem?.playObjectSfxKey?.('breakRock');
     const combat=window.Combat?.deps,t=Number(combat?.TILE)||64;
-    for(const enemy of combat?.hostileObjects||[]){
+    const applyBoulderImpact=()=>{for(const enemy of combat?.hostileObjects||[]){
       if(enemy.health<=0||enemy.areaId!==burden.mapId||enemy.isCompanion||enemy===attacker)continue;
       if(Math.hypot(enemy.x/t-p.x,enemy.y/t-p.z)>1.35)continue;
       const box=window.TzatzulFlightRuntime?.flightTargetBox?.(enemy); // Prevent blast damage through a different floor.
       if(box&&(p.y<box.min.y-1.35||p.y>box.max.y+1.35))continue;
       combat.damageCreature?.(enemy,18*feyScale,p.x*t,p.z*t,150*feyScale,{tag:'blunt',source:'pingdort-boulder',
         attacker,feyHypedReplay:isHypedReplay});
-    }
+    }};
+    const rs=window.ResourceSystem;
+    if(outcome&&rs?.withAttackOutcome)rs.withAttackOutcome(outcome,applyBoulderImpact);else applyBoulderImpact();
+    rs?.finishAttackOutcome?.(outcome);
     return true;
   }
   function ensureBoulderFactory(){
@@ -552,6 +561,7 @@
     return typeof sweep==='function'&&sweep(from,to,half,diveBox(target))!==null;
   }
   function restoreCompanion(actor,state){
+    window.FlyingAnimalFlight?.cancelActorAttack?.(actor);
     if(state.boulder && state.phase!=='dropped'){
       window.Shattercasks?.discardBurden?.(state.boulder);state.boulder=null;
     }
@@ -620,6 +630,7 @@
       return true;
     }
     if(state.phase==='dive'){
+      const leg=state.leg; // Keep the actual dive token across the final swept movement, which clears state.leg.
       const old=tilePos(actor),oldY=Number.isFinite(actor.branchSurfaceY)?actor.branchSurfaceY:state.home.y;
       const ended=companionAdvance(actor,state,step);
       const now=tilePos(actor),newY=Number.isFinite(actor.branchSurfaceY)?actor.branchSurfaceY:state.home.y;
@@ -629,10 +640,11 @@
         state.struck=true;debug.companionDiveHits++;
         const diveId = 'flyingCompanionDive'; // A failed boulder pickup lands a dive, with the dive's own mastery.
         const tag = window.AnimalAttackMastery?.typeFor(actor.creatureKey, diveId) || (actor.creatureKey === 'pingdort' ? 'biological' : 'sharp'); // Shared handler also serves other flying species.
-        combat?.damageCreature?.(state.target,actor.def?.attackDamage||6,actor.x,actor.y,40,
+        const applyDiveContact=()=>combat?.damageCreature?.(state.target,actor.def?.attackDamage||6,actor.x,actor.y,40,
           {tag,attacker:actor,animalAttackId:diveId,aerialSwoop:true,impactCollider:'body'});
+        if(window.FlyingAnimalFlight?.resolveAttackContact)window.FlyingAnimalFlight.resolveAttackContact(leg,applyDiveContact);else applyDiveContact();
       }
-      if(ended)companionFlight(actor,state,state.home,'land',7);
+      if(ended){window.FlyingAnimalFlight?.finishAttack?.(leg);companionFlight(actor,state,state.home,'land',7);}
       return true;
     }
     if(state.phase==='depart'){
@@ -660,8 +672,9 @@
         if(state.boulder){
           const echoScale = Number(state.feyHypedEchoRatio); // The second authored bombing run may land after the special itself finishes.
           if(Number.isFinite(echoScale) && echoScale>=0) state.boulder.pendingFeyHypedImpactRatio=echoScale;
+          state.boulder.pingdortAttackOutcome=window.ResourceSystem?.createAttackOutcome?.(actor); // Only the actual released rock owns an offensive outcome.
           if(window.Shattercasks?.releaseBurdenDownward?.(state.boulder,'pingdort-bomber'))debug.bouldersDropped++;
-          else window.Shattercasks?.discardBurden?.(state.boulder);
+          else {window.ResourceSystem?.finishAttackOutcome?.(state.boulder.pingdortAttackOutcome,true);window.Shattercasks?.discardBurden?.(state.boulder);}
           state.boulder=null;
         }
         debug.bombingRuns++;

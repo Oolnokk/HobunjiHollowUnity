@@ -68,9 +68,9 @@
     return definition ? { attackId, definition } : null;
   }
 
-  function getConditions(deps, target) {
+  function getConditions(deps, target, primary, secondary) {
     const evaluator = window.Combat.getQuickAttackConditions || window.Combat.quickAttackData?.getConditions; // Shared source used by the attack itself.
-    return evaluator?.(deps, target) || { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
+    return evaluator?.(deps, target, deps.player, primary, secondary) || { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
   }
 
   function targetRoot(target) {
@@ -194,7 +194,7 @@
       const cooldownRemainingS = cooldownRemaining?.(target, nowMs) || 0;
       const cooling = cooldownRemainingS > 0; // Show the clock even if the original condition has since ended.
       const inspectCondition = !cooling || !firstInspected || debugEnabled; // Avoid extra condition math for timers.
-      const conditions = inspectCondition ? getConditions(deps, target) : null;
+      const conditions = inspectCondition ? getConditions(deps, target, debugEnabled ? null : condKey, secondaryKey) : null;
       if (inspectCondition) {
         state.checkedConditions++;
         const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck;

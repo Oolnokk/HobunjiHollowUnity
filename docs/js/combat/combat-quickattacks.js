@@ -23,13 +23,74 @@
     return !!(window.Combat.animalAttacks?.isWindingUp?.(target) || window.Combat.animalAttacks?.isStriking?.(target));
   }
 
+  // Only live motion owners qualify: standing on an elevated support is not airborne.
+  function ungroundedTarget(deps, target) {
+    if (window.Mounts?.isMountedActor?.(target) || (!window.Mounts?.isMountedActor && target === deps?.player && window.Mounts?.rideState === 'mounted')) return true;
+    if (target.tzatzulCapturedBy || target._knockbackLedgeAir || target._knockbackLedgeFall || target._climbFall || target._cliffClimb?.phase === 'fall') return true;
+    if (target._freeJump?.phase === 'air' || target._freeJump?.phase === 'rope' || target._mountHop) return true;
+    if (target.lungeLandingPending && Number.isFinite(target.lungeFlightWorldY)) return true;
+    if (target.lunging && (target.lungeHopCurrent > 0.01 || target.lungeDirectFlightStrength > 0.01)) return true;
+    if (target._banditLunging && target._banditLungeAirborne) return true; // Direct aerial lunges need not have a positive sinusoidal hop component.
+    if (target._animalAttack?.state?.airborne && target._animalAttack.state.stage === 'leap') return true;
+    if (target.prone || target._downed || target._denHidden) return false; // Interrupted or hidden flyers have no active flight state.
+    if (target.isHarlyaoLich && Number(target._lichHoverOffsetWorld) > 0.01) return true; // Shared hover owner grounds Nanahi during kneeling and all liches when knocked down.
+    if (!target.def?.isFlyingSpecies) return false;
+    if (window.FlyingAnimalFlight?.isAirborne?.(target)) return true; // Native flight legs and explicitly suspended hover points, even when they borrow a point/line perch.
+    const motion = target._companionBirdMotion; // The actual companion flight lift is physical; ordinary visual hops are not.
+    if (motion?.mode === 'flight' && motion.lift > 0.01 && !target.onBranch && !target._cliffClimb && !target._cliffRouteTravel && !(target.knockbackT > 0)) return true;
+    if (typeof window.FlyingAnimalFlight?.isAirborne === 'function') return false; // Live support ownership outranks stale presentation poses; the legacy fallback below is for isolated contexts.
+    if (target.onPerch?.dimension === 0 || target.onPerch?.sourceBranch || target.onBranch?.nativeBranch) return false; // A genuine perch is supported, even high above the ground.
+    const pose = target.tzatzulFlightPose || target.skeeriFlightPose || target.pingdortFlightPose; // Flight owners expose distinct airborne versus perched poses.
+    return pose === 'flap' || pose === 'glide' || pose === 'dive' || pose === 'hover' || pose === 'grip' || pose === 'carry' || pose === 'carrying';
+  }
+
+  function rapidlyApproaching(deps, target, attacker) {
+    const dx = Number(attacker.x) - Number(target.x), dy = Number(attacker.y) - Number(target.y);
+    const distanceSq = dx * dx + dy * dy;
+    if (!(distanceSq > 0.0001)) return false;
+    let vx = Number(target.vx) || 0, vy = Number(target.vy) || 0; // Ordinary motion already uses gameplay pixels/sec.
+    const playerLunge = target.lunging, banditLunge = target._banditLunging; // Native attack lunges use cubic ease-out, not ordinary velocity.
+    if (playerLunge || banditLunge) {
+      const duration = Number(playerLunge ? target.lungeDur : target._banditLungeDur);
+      const remaining = Number(playerLunge ? target.lungeT : target._banditLungeT);
+      const distance = Number(playerLunge ? target.lungeDistancePx : target._banditLungeDistancePx);
+      if (duration > 0 && remaining > 0 && distance > 0) {
+        const speed = 3 * distance * remaining * remaining / (duration * duration * duration); // Exact derivative of the existing ease-out.
+        vx = speed * (Number(playerLunge ? target.lungeDirX : target._banditLungeDirX) || 0);
+        vy = speed * (Number(playerLunge ? target.lungeDirY : target._banditLungeDirY) || 0);
+      }
+    }
+    const radial = vx * dx + vy * dy;
+    const minimumSpeed = Math.max(1, Number(deps?.TILE) || 64) * 2.5; // Fast approach threshold, in tiles/sec; no angle or square-root query.
+    return radial > 0 && radial * radial >= minimumSpeed * minimumSpeed * distanceSq;
+  }
+
+  function additionalConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
+    if (!target || !attacker) return {};
+    const rs = window.ResourceSystem;
+    const result = {}; // Only equipped condition(s) are evaluated in the cue/AI path; callers without a filter retain full diagnostics.
+    if (!primary || primary === 'opportunistJab' || secondary === 'opportunistJab') result.opportunistJab = !!rs?.hasRecentAttackMiss?.(target, 1500);
+    if (!primary || primary === 'balanceBreaker' || secondary === 'balanceBreaker') result.balanceBreaker = !target.prone && target.maxFooting > 0 && Number(target.footing) <= target.maxFooting * .25;
+    if (!primary || primary === 'crossStrike' || secondary === 'crossStrike') result.crossStrike = !!rs?.hasRecentOtherCombatImpact?.(target, attacker, 1000);
+    if (!primary || primary === 'groundingStrike' || secondary === 'groundingStrike') result.groundingStrike = ungroundedTarget(deps, target);
+    if (!primary || primary === 'momentumBreaker' || secondary === 'momentumBreaker') result.momentumBreaker = rapidlyApproaching(deps, target, attacker);
+    if (!primary || primary === 'retaliator' || secondary === 'retaliator') result.retaliator = !!rs?.hasRecentCombatImpactFrom?.(attacker, target, 2000);
+    if (!primary || primary === 'reelingStrike' || secondary === 'reelingStrike') result.reelingStrike = !target.prone && (!!window.Combat?.isStaggered?.(target) || Number(target.knockbackT) > 0);
+    if (!primary || primary === 'crushingCorner' || secondary === 'crushingCorner') result.crushingCorner = !!window.KnockbackCollisionImpact?.hasRecentObstacleImpact?.(target, 1500);
+    if (!primary || primary === 'bloodiedResolve' || secondary === 'bloodiedResolve') {
+      const health = rs?.getDepletionEquivalentCurrent?.(attacker, 'health') ?? attacker.health; // The extra affliction scan occurs only for this specific equipped condition.
+      result.bloodiedResolve = attacker.maxHealth > 0 && attacker.health > 0 && Number(health) <= attacker.maxHealth * .25;
+    }
+    return result;
+  }
+
   // Shared source of truth for attack execution and readiness cues. The target
   // passed here is the exact creature being inspected: UI may pass the current
   // auto-target, while strike resolution passes each creature actually hit.
-  function getConditions(deps, target) {
-    if (!target) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
-    const toPlayerX = deps.player.x - target.x;
-    const toPlayerY = deps.player.y - target.y;
+  function getConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
+    if (!target || !attacker) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
+    const toPlayerX = attacker.x - target.x;
+    const toPlayerY = attacker.y - target.y;
     const dist = Math.max(0.001, Math.hypot(toPlayerX, toPlayerY));
     const forwardX = Math.cos(target.facing || 0);
     const forwardY = Math.sin(target.facing || 0);
@@ -46,6 +107,7 @@
       exhausted: !!target.exhaustion?.active || staminaForCondition <= target.maxStamina * 0.20,
       behind: behindDot < -0.35,
       lowHealth: target.health > 0 && healthForCondition <= target.maxHealth * 0.30,
+      ...additionalConditions(deps, target, attacker, primary, secondary),
     };
     if (window.Combat?.quickAttackData) {
       window.Combat.quickAttackData.lastConditionCheck = { // Mobile-readable diagnostics for resource-gated Quick Attack readiness.
@@ -59,7 +121,7 @@
         enemyStriking: conditions.enemyStriking,
         attackWindow: target.telegraphState || target._animalAttack?.state?.stage || 'idle', // Mobile diagnostics expose the qualifying windup/strike phase.
         exhausted: conditions.exhausted,
-        lowHealth: conditions.lowHealth,
+        ...conditions,
       };
     }
     return conditions;
@@ -71,6 +133,15 @@
   // fixed halfConeDeg/rangeMul) so docs/config/combat/attack-values.json's
   // `quickAttacks.techniques` section can override them wholesale.
   const TECHNIQUES = {
+    opportunistJab: { label: 'Opportunist Jab', condKey: 'opportunistJab', halfConeDeg: 16, rangeMul: 0.95, base: { damageMul: 0.5, knockbackMul: 0.9 }, bonus: { damageMul: 4, knockbackMul: 2.4 }, bonusText: 'bonus: target missed an attack within 1.5 seconds' },
+    balanceBreaker: {"label":"Balance Breaker","condKey":"balanceBreaker","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target has 25% footing or less and is not prone"},
+    crossStrike: {"label":"Cross Strike","condKey":"crossStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3,"knockbackMul":2},"bonusText":"bonus: target was struck by another combatant within 1 second"},
+    groundingStrike: {"label":"Grounding Strike","condKey":"groundingStrike","halfConeDeg":18,"rangeMul":1.15,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.4},"bonusText":"bonus: target is airborne or mounted"},
+    momentumBreaker: {"label":"Momentum Breaker","condKey":"momentumBreaker","halfConeDeg":20,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.5},"bonusText":"bonus: target is rapidly approaching"},
+    retaliator: {"label":"Retaliator","condKey":"retaliator","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target struck attacker within 2 seconds"},
+    reelingStrike: {"label":"Reeling Strike","condKey":"reelingStrike","halfConeDeg":24,"rangeMul":1.1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":3.5,"knockbackMul":2.3},"bonusText":"bonus: target is staggered or being knocked back, but not prone"},
+    crushingCorner: {"label":"Crushing Corner","condKey":"crushingCorner","halfConeDeg":18,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.5},"bonusText":"bonus: target collided with an obstacle during knockback within 1.5 seconds"},
+    bloodiedResolve: {"label":"Bloodied Resolve","condKey":"bloodiedResolve","halfConeDeg":22,"rangeMul":1,"base":{"damageMul":0.55,"knockbackMul":1},"bonus":{"damageMul":4,"knockbackMul":2.3},"bonusText":"bonus: attacker has 25% health or less"},
     exhaustCutter: { label: 'Exhaust Cutter', condKey: 'exhausted', halfConeDeg: 18, rangeMul: 1.0,
       base: { damageMul: 0.57, knockbackMul: 1.0 }, bonus: { damageMul: 3.9, knockbackMul: 2.5 }, bonusText: 'bonus: target stamina was empty' },
     backstabFlick: { label: 'Backstab Flick', condKey: 'behind', halfConeDeg: 39, rangeMul: 1.25,
@@ -329,8 +400,8 @@
           window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, Math.min(1, action.t / Math.max(1e-6, windupS)));
         },
         attackContext,
-        onStrike: () => {
-          if (mounted && window.Mounts?.rideState !== 'mounted') return; // A dismount mid-windup cannot turn the scheduled mounted jab into a foot strike.
+        onStrike: action => {
+          if (mounted && window.Mounts?.rideState !== 'mounted') { action.cancel(); return; } // A dismount interrupts the mounted jab rather than resolving a miss.
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
             attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
               || effects.afflictions;
@@ -362,7 +433,7 @@
             // This is deliberately before damage so Mercy Spike reads the
             // target's pre-impact health and every other condition reads the
             // exact state/facing at contact.
-            const hitConditions = window.Combat.getQuickAttackConditions(deps, c);
+            const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
             const hitTech = buildTechnique(def, hitConditions, isBonusEffectReady(c, strikeAtMs)); // Readiness is this enemy's own cooldown.
             const conditionScale = conditionalEffectScale(def.condKey, secondaryKey, hitConditions); // Evaluate at contact, once per target.
             const bonusScale = hitTech.bonusActive ? conditionScale : 0; // The shared per-enemy cooldown still gates the entire bonus.
@@ -502,7 +573,7 @@
   window.Combat.quickAttackData = {
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
-    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, refundStamina, quickAttackPose, getReachProfile,
+    RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
     bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,
@@ -535,7 +606,7 @@
     Object.assign(window.Combat.quickAttackData, {
       WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
       BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
-      RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, refundStamina, quickAttackPose, getReachProfile,
+      RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions: window.Combat.getQuickAttackConditions || getConditions, refundStamina, quickAttackPose, getReachProfile,
     });
   };
 })();

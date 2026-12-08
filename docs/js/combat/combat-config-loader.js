@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261130flurryGrowth4').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261207quickAudit6').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -100,7 +100,7 @@
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
     ['js/inventory-character-effects.js?v=20261201rebound1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
-    ['js/combat/technique-scrolls.js?v=20261207companionMastery3', () => !!window.TechniqueScrolls],
+    ['js/combat/technique-scrolls.js?v=20261207quickAudit6', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261123youngVoices1', () => Number(window.CombatVocalizations?.version) >= 6],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
@@ -136,12 +136,12 @@
     ['js/drunk-prone-composition-bridge.js?v=20261202rigHostile1', () => !!window.HobunjiDrunkProneCompositionBridge],
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
     ['js/footing-damage-recovery-bridge.js?v=20261126planarRebase1', () => !!window.HobunjiFootingDamageRecovery],
-    ['js/combat/combat-grehlr-burrow.js?v=20261206wildlifeAudit1', () => !!window.HobunjiGrehlrBurrow],
-    ['js/combat/combat-grehlr-stink.js?v=20261206mastery1', () => !!window.HobunjiGrehlrStink],
+    ['js/combat/combat-grehlr-burrow.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrBurrow],
+    ['js/combat/combat-grehlr-stink.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261207dotPrecision2', () => !!window.HobunjiCorrodedHealth],
     ['js/combat/enemy-combat-health-recovery.js?v=20260924combatheal2', () => Number(window.CombatHealthRecoveryPolicy?.version || window.EnemyCombatHealthRecoveryPolicy?.version) >= 2],
     ['js/combat/combat-death-mark.js?v=20261119h95d93c3', () => !!window.HobunjiDeathMark],
-    ['js/combat/combat-drenkirra-pellet.js?v=20261206mastery1', () => !!window.HobunjiDrenkirraPellet],
+    ['js/combat/combat-drenkirra-pellet.js?v=20261207quickFinish8', () => !!window.HobunjiDrenkirraPellet],
     ['js/combat/combat-grehlr-drenkirra-followup.js?v=20260826drenkirra1', () => !!window.HobunjiGrehlrDrenkirraFollowup],
     // Den locale runtime is an ordinary sibling module, not a script injected
     // from inside Puktuk registration. Keeping one parser-owned loader prevents

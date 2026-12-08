@@ -477,7 +477,9 @@
       }
       return {aimAngle:direction,moving:!!moved,handled:true};
     }
-    shockwave(actor,deps);stage.remaining--;
+    const rs=window.ResourceSystem; // Each distinct concussive stop is a committed attack; the trail itself is a persistent hazard.
+    if(rs?.resolveTrackedStrike)rs.resolveTrackedStrike(actor,()=>shockwave(actor,deps));else shockwave(actor,deps);
+    stage.remaining--;
     if(stage.remaining<=0){actor._specialStage=null;applyPlasmSkin(actor,false);actor._specialCooldown=setting(actor,'specialCooldownSeconds',CHARGE_INTERVAL);}
     else {stage.travel=0;stage.targetX=target.x;stage.targetY=target.y;actor._specialPlasmLastTile=null;}
     return {aimAngle:angle,moving:false,handled:true};

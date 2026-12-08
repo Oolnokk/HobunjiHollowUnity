@@ -539,6 +539,7 @@
 
     if (!state.fired && progress >= tuning.FIRE_STRIKE_FRAC) spawnProjectile(creature, state, deps);
     updateProjectiles(creature, state, dt, deps);
+    if (state.fired && state.projectiles.every(projectile => projectile.dead)) attacks.finishAnimalStrike?.(creature); // Terminal hit, cover stop, or range expiry; the fire pose can still be playing.
     updateDebug(creature, state, state.stage, progress);
 
     if (progress < 1) return true;
@@ -562,7 +563,7 @@
     }
   }
 
-  attacks.register('causticPellet', { start, update, cancel, ownsApproach: true }); // Ranged projectile attack aims and fires in place, never prepend a melee lunge.
+  attacks.register('causticPellet', { start, update, cancel, ownsApproach: true, trackAttackOutcome: true }); // Ranged projectile attack aims and fires in place, never prepend a melee lunge.
 
   // Compatibility: Drenkirra CREATURE_DB defaults still say pounce until the
   // asynchronous authored creature config arrives. Redirect stale pounce data

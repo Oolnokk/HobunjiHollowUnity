@@ -259,7 +259,7 @@
     return finite(target?.[resource]);
   }
 
-  function getQuickAttackConditions(deps, target, attacker = deps?.player) {
+  function getQuickAttackConditions(deps, target, attacker = deps?.player, primary = null, secondary = null) {
     if (!target || !attacker) return { enemyStriking: false, exhausted: false, behind: false, lowHealth: false };
     const dx = finite(attacker.x) - finite(target.x); // Target-to-attacker vector used to decide whether the attacker is behind the target.
     const dy = finite(attacker.y) - finite(target.y); // World Y here is the game's horizontal map axis, matching existing combat math.
@@ -276,6 +276,7 @@
       exhausted: !!target.exhaustion?.active || (maxStamina > 0 && staminaForCondition <= maxStamina * 0.20),
       behind: behindDot < -0.35,
       lowHealth: finite(target.health) > 0 && maxHealth > 0 && healthForCondition <= maxHealth * 0.30,
+      ...combat.quickAttackData?.additionalConditions?.(deps, target, attacker, primary, secondary),
     };
 
     if (combat.quickAttackData) {

@@ -105,6 +105,12 @@
     return { cue, x: entity.x, y: entity.y, areaId }; // Capture before lethal hooks can remove or move the target.
   }
 
+  const recentObstacleImpacts = new WeakMap(); // Timestamp written by the actual horizontal knockback collision resolver.
+  function hasRecentObstacleImpact(entity, windowMs = 1500, at = performance.now()) {
+    const hitAt = recentObstacleImpacts.get(entity);
+    return Number.isFinite(hitAt) && hitAt <= at && at - hitAt <= windowMs;
+  }
+
   function applyResolvedImpact(entity, descriptor, tilePx, hooks, strengthTiles, measure, meta = {}) {
     const strength = Math.max(0, finite(strengthTiles));
     const effects = effectsFor(descriptor, strength);
@@ -137,6 +143,7 @@
       resource?.enforceCaps?.(entity);
     }
 
+    if (meta.mode === 'horizontal' && strength > 0 && Object.keys(appliedEffects).length) recentObstacleImpacts.set(entity, performance.now()); // Exclude ordinary falls and self-inflicted aerial lunge collisions.
     let impactSfx = null; // Requested cue in mobile impact diagnostics; null means no sound was requested.
     if (soundSource && Object.keys(appliedEffects).length > 0 && window.AudioSystem?.playCollisionImpactSfx) {
       try {
@@ -246,6 +253,7 @@
   }
 
   window.KnockbackCollisionImpact = {
+    hasRecentObstacleImpact,
     begin,
     cancel,
     impactStrength,
