@@ -62,6 +62,11 @@ outer=P.beginPass(scene,PNG);inner=P.beginPass(scene,1);outer();inner();
 assert.equal(P.passActive(),false);assert.equal(a.g.visible,true);
 const stale=P.beginPass(scene,PNG);P.restore();
 const current=P.beginPass(scene,PNG);stale();assert.equal(a.g.visible,false,'old cleanup cannot release new scope after reset');current();
+// The frame boundary must unwind only the leaked inner scope.
+outer=P.beginPass(scene,PNG);const outerDepth=P.scopeDepth();
+const leaked=P.beginPass(scene,1);P.finishFrame(outerDepth);
+assert.equal(P.scopeDepth(),outerDepth);assert.equal(a.g.visible,false);
+const replacement=P.beginPass(scene,1);leaked();assert.equal(P.scopeDepth(),outerDepth+1);replacement();outer();
 const saved=state();assert.throws(()=>{const end=P.beginPass(scene,PNG);try{throw Error('render failed');}finally{end();}},/render failed/);
 assert.deepEqual(state(),saved);assert.equal(hidden.g.visible,false);
 outer=P.beginPass(scene,PNG);assert.equal(a.g.visible,false);a.leaf.layers.mask=PNG;assert.equal(a.g.visible,true);outer();
@@ -98,6 +103,24 @@ for(let i=0;i<100;i++)unrelated.add(new Object3D());
 assert.equal(P.snapshot().topologyInvalidations,invalidations,'unrelated edits do not invalidate owner');
 const unloaded=new Scene(),u=make(unloaded),stop=P.beginPass(unloaded,PNG);
 assert.equal(u.g.visible,false);unloaded.clear();assert.equal(u.g.visible,true);stop();
+// Mixed scene: cached node counts preserve the round-robin schedule for
+// legacy roots, without revalidating the owned half or increasing root scans.
+const mixed=new Scene();
+for(let i=0;i<40;i++){
+  const g=new Group();Object.assign(g.userData,{denseForestWall:true,backgroundScenery:true});
+  for(let k=0;k<79;k++)g.add(new Object3D());mixed.add(g);
+  if(i%2===0)assert.equal(P.enrollStaticRoot(g),true);
+}
+function sampleMixed(on){
+  P.setEventDrivenEnabled(on);const start=P.measurementCounters();
+  for(let i=0;i<40;i++)P.beginFrame(mixed);
+  const end=P.measurementCounters();
+  return ['revalidatedNodes','legacyRootsVisited','legacyBudgetChargedNodes'].map(k=>end[k]-start[k]);
+}
+const mixedOff=sampleMixed(false),mixedOn=sampleMixed(true);
+assert.equal(mixedOff[1],mixedOn[1],'same shallow scan cadence');
+assert.equal(mixedOff[2],mixedOn[2],'same charged budget');
+assert.equal(mixedOn[0],mixedOff[0]/2,'only unowned subtrees are polled');
 console.log('PASS auxiliary event unions: draw list/order, deep layers, topology, rollback, nesting, exceptions and audit');
 // Identical warm static fixture; counts are deterministic, elapsed times are not a GPU benchmark.
 const bench=new Scene();
@@ -110,7 +133,7 @@ function run(on){
   P.setEventDrivenEnabled(on);for(let i=0;i<10;i++)frame();
   const start=P.measurementCounters(),t=performance.now();for(let i=0;i<300;i++)frame();
   const elapsed=performance.now()-t,end=P.measurementCounters(),delta={};
-  for(const key of ['revalidatedNodes','legacyRevalidatedNodes','eventRevalidatedNodes','rootsTested','rootsHidden','unionMs','rootCheckMs','framePollOverheadMs','eventWatchMs','topologyInvalidationMs','layerInvalidationMs'])delta[key]=end[key]-start[key];
+  for(const key of ['revalidatedNodes','legacyRevalidatedNodes','eventRevalidatedNodes','rootsTested','rootsHidden','unionMs','rootCheckMs','framePollOverheadMs','eventWatchMs','topologyInvalidationMs','layerInvalidationMs','legacyRootsVisited','legacyBudgetChargedNodes'])delta[key]=end[key]-start[key];
   return {on,frames:300,elapsedMs:elapsed,...delta};
 }
 const pairs=[run(false),run(true),run(true),run(false)];
