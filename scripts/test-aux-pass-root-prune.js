@@ -119,7 +119,8 @@ const page = expandClassicScriptGroups();
 assert.ok(page.indexOf('js/aux-pass-root-prune.js') > 0 && page.indexOf('js/aux-pass-root-prune.js') < page.indexOf('js/world-render-pipeline.js'));
 const pipeline = fs.readFileSync(path.join(__dirname, '../docs/js/world-render-pipeline.js'), 'utf8');
 assert.equal((pipeline.match(/AuxPassRootPrune\?\.beginPass\?\./g) || []).length, 3, 'PNG depth, shell outline and screen outline mask');
-assert.match(pipeline, /AuxPassRootPrune\?\.beginFrame\?\.\(activeScene\)/);
+assert.match(pipeline, /auxPrune\?\.beginFrame\?\.\(activeScene\)/);
+assert.match(pipeline, /auxPrune\?\.finishFrame\?\.\(auxDepth\)/);
 
 // Held-gear-only and water-only replay draws reuse the prune: water (permanent WATER_REPLAY bit) keeps its root drawn,
 // held gear never lives under static scenery, and a replay inside another pruned pass never nests.
