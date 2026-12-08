@@ -9,6 +9,7 @@
   // heights and its color/opacity in rows 1 and 2 of each tile.
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
+  const SUBMERGED_OPACITY_GAIN = 1.5; // Strengthens actor tint in both shader backends, not the world surface or wetness boundary.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -180,7 +181,7 @@
           tint=texture2D(hobunjiWetHeights,(header+vec2(0.0,2.0))/size);
         }
       }
-      return mix(rgb,tint.rgb,tint.a*smoothstep(0.0,0.012,surfaceY-hobunjiWetWorld.y));
+      return mix(rgb,tint.rgb,clamp(tint.a*${SUBMERGED_OPACITY_GAIN},0.0,1.0)*smoothstep(0.0,0.012,surfaceY-hobunjiWetWorld.y));
     }
   `;
 
@@ -231,7 +232,7 @@
           tint.assign(n.atlas.sample(header.add(vec2(0,2)).div(size)));
         });
       });
-      const amount=smoothstep(0,0.012,surfaceY.sub(positionWorld.y)).mul(tint.a);
+      const amount=smoothstep(0,0.012,surfaceY.sub(positionWorld.y)).mul(min(max(tint.a.mul(SUBMERGED_OPACITY_GAIN),0),1));
       diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount));
       });
     });
@@ -254,9 +255,9 @@
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <alphatest_fragment>','#include <alphatest_fragment>\ndiffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v2',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v3',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v2';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v3';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;

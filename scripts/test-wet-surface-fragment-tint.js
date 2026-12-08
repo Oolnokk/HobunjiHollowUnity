@@ -68,6 +68,7 @@ mat.onBeforeCompile(shader,renderer);
 assert.match(shader.vertexShader,/modelMatrix \* vec4\(transformed,1\.0\)/);
 assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
 assert.match(shader.fragmentShader,/hobunjiWetWorld\.y >= kinds\.z/,'GLSL exits for dry upper pixels before detailed reads');
+assert.match(shader.fragmentShader,/clamp\(tint\.a\*1\.5,0\.0,1\.0\)\*smoothstep/,'strengthen bounded opacity before applying the unchanged wet boundary');
 assert.doesNotMatch(shader.fragmentShader,/discard|alphaHash/,'the new shader does not add stochastic rejection');
 const u=shader.uniforms;
 const data=u.hobunjiWetHeights.value.image.data;

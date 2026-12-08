@@ -727,3 +727,7 @@ The water/slush color replay is restricted to stencil bit 0 (visible eligible ac
 
 ### Slush base ordering and physical depth
 Water and slush are actual 3D meshes, not screen rectangles. The scissor is only an optimization; stencil bit 0 limits the extra tint to eligible visible actor fragments and the GPU depth test rejects cover behind those fragments. Coldmuck slush now draws at the same early transparent order as local water, before actor portraits, rather than at 22.1. This avoids a late unmasked tint (especially on portraits with depth writes temporarily disabled) and avoids tinting submerged portraits twice. The existing shared stencil/depth replay and outline-box fix remain intact. Slush has a world-space opacity mask (about 50% mean) with a cap height of one third of the 0.22-unit snow baseline; snow geometry is unchanged.
+
+### Submerged tint strength
+
+The per-pixel material experiment uses a 1.5× gain on sampled water/slush opacity, clamped to [0,1] before the existing 0.012-unit waterline transition. This affects submerged actor color only, not surface opacity, atlas contents, depth or draw ordering. Both GLSL and TSL share the same constant. Visual strength is an initial tuning choice, not a measured match to the full compositor.
