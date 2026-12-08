@@ -27693,6 +27693,7 @@
         // which calls it exactly once per browser frame and keeps calling it
         // even if a given frame throws.
         const gameLoopTotalPerf = window.PerfProfiler?.begin('gameLoop total');
+        const preludePerf = window.PerfProfiler?.begin('frame prelude'); // Measures festival/tutorial work before the other scopes.
         const elapsedFrameDt = Math.max(0, (now - lastTime) / 1000); // Real elapsed time is used only by the screen transition; simulation remains capped.
         const rawFrameDt = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.04, elapsedFrameDt); // Cap is js/game-feel.js's per-device lever (default 40 ms; slow motion below 25 fps).
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
@@ -27700,6 +27701,7 @@
         gameFrameSerial++;
         window.FestivalSystem?.update?.();
         window.CombatTutorial?.update?.(); // Simulation and scene cleanup share the existing gameLoop cadence.
+        window.PerfProfiler?.end(preludePerf);
 
         if (!gameStarted) {
           window.Music?.audioDebug('waiting for gameStarted before audio playback', 'audio-wait-game-started', 5000);
@@ -27736,10 +27738,12 @@
         // Single-player is unchanged: `paused` stops the whole world (see worldPaused above).
         const localPaused = paused;
         if (!worldPaused()) {
+          const calendarPerf = window.PerfProfiler?.begin('calendar+layout+weather'); // Includes synchronous day/hour callbacks and persistence.
           updateCalendar(dt);
           _layoutCheckAccumS += dt;
           if (_layoutCheckAccumS >= 2) { _layoutCheckAccumS = 0; checkMapLayoutChanges(); }
           window.WeatherFX._advanceSmoothedLighting(dt);
+          window.PerfProfiler?.end(calendarPerf);
           const inputPerf = window.PerfProfiler?.begin('movement+input'); // Isolates controller polling/camera-look and player movement from everything else below.
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
             pollControllerInput();
@@ -27806,8 +27810,10 @@
               const hostilePerf = window.PerfProfiler?.begin('hostiles'); // Measures the complete current-area hostile AI and visual synchronization pass.
               updateHostiles(dt);
               window.PerfProfiler?.end(hostilePerf);
+              const corpsePerf = window.PerfProfiler?.begin('corpses+remote simulation'); // Separate from live hostile updates.
               tickCorpses(dt);
               window.RemoteAreaTick?.update(dt); // Co-op only and opt-in: coarse tick of creatures in other occupied, already-built zones (js/remote-area-tick.js).
+              window.PerfProfiler?.end(corpsePerf);
             } else if (currentArea === 'interior' || _isBuildingArea(currentArea)) {
               window.TzatzulLiveVisuals?.tick?.(dt, currentArea); // Owned flying companions need the same renderer in ordinary rooms too, including the farmhouse.
               // Ordinary building interiors still have no wild spawns; this
@@ -27861,6 +27867,7 @@
           window.PerfProfiler?.end(miscGameplayPerf);
         }
 
+        const cameraPerf = window.PerfProfiler?.begin('bandaging+camera'); // Includes camera collision, aim raycasts and smoothing.
         window.BandageSystem?.update?.(dt, paused); // Heal after gameplay damage using the same clock/pause state as combat.
 
         // ── Camera smooth follow ─────────────────────────────────
@@ -27947,6 +27954,7 @@
         // before, or the raycast would use last frame's stale camera
         // position/orientation.
         if (activeCameraMode === SHOULDER_SURF_MODE) updateShoulderSurfReticleAim();
+        window.PerfProfiler?.end(cameraPerf);
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -28088,6 +28096,7 @@
         // needs fresh gameplay state but must run before Three.js traverses
         // the scene belongs at this checkpoint, not a separate RAF (see
         // docs/architecture/runtime-frame-scheduler.md).
+        const preRenderPerf = window.PerfProfiler?.begin('pre-render preparation'); // Includes the scheduler checkpoint, dance and popup updates.
         window.RuntimeFrameScheduler.checkpoint('pre-render');
         // A paired dance has exclusive control of both actors' live roots and IK.
         // Run it AFTER ordinary pre-render hand, neck and stance presentation,
@@ -28095,6 +28104,7 @@
         // frame's pose checkpoint. The two dancers are finalized together.
         window.FestivalWheelDanceRuntime?.update?.(dt,worldPaused(),currentArea); // NPC dance progress follows the world clock, not one player's menu.
         worldPopupRuntime?.update(now); // Billboards use the final camera and portrait poses for this frame, including during pause.
+        window.PerfProfiler?.end(preRenderPerf);
 
         // ── Render active scene ──────────────────────────────────
         // An opaque loading/introduction screen covers the whole canvas, so
@@ -28208,6 +28218,7 @@
 
       // Once per represented hour reached (info.hour is the new hour 0-23).
       function onClockHour(info) {
+        const hourPerf = window.PerfProfiler?.begin('calendar: hourly effects'); // Distinguish hourly persistence and breeding from ordinary calendar advancement.
         if (farmExpansion.active) farmExpansion.tick(window.CalendarSystem.getAbsoluteGameHour()); // Hour effects also run during Sleep/Wait, blackout and dev skips.
         window.WeatherFX.updateRainState();
         // Hour 6 is entered by the day rollover, which has already run onNewDay() -> tickCropDay()
@@ -28224,11 +28235,13 @@
         // a few minutes of in-game time instead of the whole session — see
         // _saveWorldCalendar.
         _saveWorldCalendar();
+        window.PerfProfiler?.end(hourPerf);
       }
 
       // Once per day rollover. The clock has ALREADY moved to the next day's morning (the pipeline
       // owns calendar.day/time01); this runs that morning's world effects.
       function onNewDay() {
+        const dayPerf = window.PerfProfiler?.begin('calendar: daily rollover'); // Nested inside calendar+layout+weather on natural advancement.
         window.WeatherFX.chooseWeatherForDay();
         tickCropDay();
         window.NpcFarmPlots?.onNewDay?.();
@@ -28250,6 +28263,7 @@
         window.ZoneRegrowth.tickFelledTreeRegrowth();
         window.ZoneRegrowth.tickMinedRockRegrowth();
         _saveWorldCalendar();
+        window.PerfProfiler?.end(dayPerf);
       }
 
       window.BedLiePose?.init?.({ THREE }); // NPC mattress presentation only; player sleep belongs to CalendarSystem.
