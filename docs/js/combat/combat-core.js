@@ -892,11 +892,16 @@
   }
 
   function update(dt) {
-    updateMeleeTrails(dt);
+    const profiler = window.PerfProfiler;
+    const trails = profiler?.begin?.('Combat: melee trail update'); // Separate trail maintenance from strike/pose work.
+    try { updateMeleeTrails(dt); }
+    finally { if (trails) profiler.end(trails); }
     // Expire strong actor keys even when Show Hitboxes is disabled or its snapshot is never read.
     if (activeMeleeColliderDebug.size) pruneMeleeColliderDebug();
     if (activeStaged.size === 0) return; // Common case (no attack in progress) skips the defensive copy below entirely.
-    for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);
+    const actions = profiler?.begin?.('Combat: staged actions');
+    try { for (const action of Array.from(activeStaged)) updateStagedAction(action, dt); }
+    finally { if (actions) profiler.end(actions); }
   }
 
   function hasPlayerStagedAction() {
