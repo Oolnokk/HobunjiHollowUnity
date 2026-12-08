@@ -13,3 +13,7 @@ The tool reads default-off switches from the live Render Optimization Settings c
 - The tool uses longer windows for held-object repair-scan cadence, coarse movement, and live geometry preparation. Treat the default sweep as screening; repeat promising rows and compare against unchanged drift.
 
 Separate comparisons are needed for pre-baked GLB choices at asset load, startup renderer context flags, and controlled cooperative simulation. Live Optimized Geometry only measures the runtime swap/cache path; it does not remove already loaded prebaked assets. Do not infer benefit from skipped or unexercised rows, or turn anything on by default from this report alone.
+
+## Simulation experiments
+
+`hostileAreaIndex` indexes factory-owned ordinary wildlife by its literal area while preserving the full hostile Set, update order, and existing combat rules. It falls back for small/local-heavy rosters, unknown producers, special actors, and remote-area simulation. For a meaningful sample, first visit several wilderness zones, then return to a zone with relatively few active wildlife while other zones remain cached. `hostileAreaIndex.initialExcluded` is an initial roster work count, not CPU milliseconds. `activityGatedWildlife` defers some new distant ambient hunts and intentionally changes future ecology; do not treat the live sweep as deterministic gameplay parity or undoing the encounters already deferred. Both controls are transient and default off. Separate matched saves/reloads are needed for a definitive ambient-hunt comparison.

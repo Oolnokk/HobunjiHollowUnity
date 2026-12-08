@@ -8,6 +8,7 @@ const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name =
 function fixture() {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = false, slushDraws = 0, visual = false;
+  let areaIndex = false, huntGate = false, excluded = 0, hunts = 0; // Transient simulation owners exercised by the paired sweep.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
   const document = {
@@ -35,6 +36,15 @@ function fixture() {
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
       performanceCounters: () => ({ slushSinglePassDraws: slushDraws }),
     },
+    ActorRegistry: { playerCount: () => 1, hostileAreaIndex: {
+      available: () => true, isEnabled: () => areaIndex,
+      setEnabled(v) { areaIndex = v; changes.push(['areaIndex', v]); }, snapshot: () => ({ initialExcluded: excluded }),
+    } },
+    WildlifeFoodWeb: {
+      get ambientHuntGateEnabled() { return huntGate; },
+      setAmbientHuntGateEnabled(v) { huntGate = v; changes.push(['huntGate', v]); },
+      getDebug: () => ({ ambientHuntGate: { food: hunts, grazing: 0, veteran: 0 } }),
+    },
     WorldRenderPipeline: pipeline,
     RuntimeFrameScheduler: {
       registerTimingObserver(o) { if (observer) return null; observer = o; return () => { observer = null; }; },
@@ -49,14 +59,14 @@ function fixture() {
     if (!observer) return;
     stamp += slush ? 15 : 20;
     observer.beginFrame(stamp);
-    if (render) pipeline.renderFrame();
+    if (render) { pipeline.renderFrame(); if (areaIndex) excluded += 80; if (huntGate) hunts++; }
     observer.driver(slush ? 4 : 6, true);
     observer.endFrame();
   };
   const pump = async (promise, onFrame) => {
     let complete = false;
     promise.then(() => { complete = true; }, () => { complete = true; });
-    for (let i = 0; i < 600 && !complete; i++) {
+    for (let i = 0; i < 1800 && !complete; i++) {
       onFrame?.(i);
       frame(i % 13 !== 0); // Non-rendering callbacks must not count toward measurements.
       await new Promise(resolve => setImmediate(resolve));
@@ -68,6 +78,7 @@ function fixture() {
     assert.equal(trees, true);
     assert.equal(slush, false);
     assert.equal(governor, true);
+    assert.equal(areaIndex, false); assert.equal(huntGate, false);
     assert.equal(window.WorldRenderPipeline.renderFrame, initialRender);
     assert.equal(observer, null);
     assert.equal(listeners.has('visibilitychange'), false);
@@ -102,6 +113,20 @@ function fixture() {
   assert(r.skipped.some(x => x.id === 'missing'));
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');
   f.assertRestored();
+
+  const sim = fixture();
+  const sr = await sim.pump(sim.window.RenderABBenchmark.runOptIns({ ids: ['hostileAreaIndex', 'activityGatedWildlife'], framesPerWindow: 12, warmupFrames: 4 }));
+  assert.equal(sr.aborted, null);
+  for(const id of ['hostileAreaIndex','activityGatedWildlife']) {
+    assert.equal(sr.rows.find(x=>x.id===id).activity, 'observed');
+    assert.equal(sr.basis.find(([key])=>key===id)[1], false);
+  }
+  sim.assertRestored();
+  const cancelledSim = fixture();
+  const csr = await cancelledSim.pump(cancelledSim.window.RenderABBenchmark.runOptIns({ ids: ['hostileAreaIndex'], framesPerWindow: 12, warmupFrames: 4 }), () => {
+    if (cancelledSim.changes.some(([key,on])=>key==='areaIndex'&&on)) cancelledSim.window.RenderABBenchmark.cancelOptIns();
+  });
+  assert.equal(csr.aborted,'Cancelled.');cancelledSim.assertRestored();
 
   const cancelled = fixture();
   const cr = await cancelled.pump(cancelled.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }), () => {

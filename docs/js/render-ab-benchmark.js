@@ -652,6 +652,18 @@
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
   const pilotExtras = [
+    { id: 'hostileAreaIndex', name: 'Indexed hostile area roster',
+      available: () => window.ActorRegistry?.hostileAreaIndex?.available?.() === true,
+      read: () => window.ActorRegistry.hostileAreaIndex.isEnabled(),
+      write: on => window.ActorRegistry.hostileAreaIndex.setEnabled(on),
+      notes: ['Requires many cached off-area ordinary wildlife; small/local-heavy rosters retain native traversal.',
+        () => window.ActorRegistry?.hostileAreaIndex?.snapshot?.().initialExcluded] },
+    { id: 'activityGatedWildlife', name: 'Activity-gated wildlife hunting',
+      available: () => typeof window.WildlifeFoodWeb?.setAmbientHuntGateEnabled === 'function',
+      read: () => window.WildlifeFoodWeb.ambientHuntGateEnabled,
+      write: on => window.WildlifeFoodWeb.setAmbientHuntGateEnabled(on),
+      notes: ['Changes new unobserved encounters; evolving ecology can diverge, so use paired fixed-world launches for confirmation.',
+        () => { const s = window.WildlifeFoodWeb?.getDebug?.().ambientHuntGate; return s ? s.food + s.grazing + s.veteran : 0; }] },
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
       read: () => window.GeometryAutoLOD.isEnabled(),
@@ -674,7 +686,7 @@
     return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
   };
   // Short high-FPS samples can miss a cadence-based experiment entirely.
-  const pilotMinimumMs = { slowClassificationFallback: 6500, offAreaNpcTick: 2000, geometryAutoLOD: 2000 };
+  const pilotMinimumMs = { slowClassificationFallback: 6500, offAreaNpcTick: 2000, geometryAutoLOD: 2000, activityGatedWildlife: 4000 };
   const pilotOutlineModes = new Set(['depthOutlineDistanceTaper', 'depthOutlineWobble']);
   const pilotExcluded = [
     ['renderContext=lean', 'Startup-only; compare separate matching launches.'],
@@ -702,6 +714,7 @@
     const governorBefore = governor?.isEnabled?.();
     const rows = [], skipped = [];
     const basis = (settings.list?.() || []).map(t => [t.id, t.value]);
+    for (const t of pilotExtras) if (t.available() && !basis.some(([id]) => id === t.id)) basis.push([t.id, t.read()]); // Include transient simulation modes in the starting conditions.
     const backend = window.HobunjiRenderer?.backendOf?.(renderer) || 'unknown';
     const originalRender = pipeline.renderFrame;
     const controls = [...settings.benchmarkOptIns(), ...pilotExtras];
