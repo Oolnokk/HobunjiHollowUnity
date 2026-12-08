@@ -324,3 +324,18 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   assert.equal(cleaned.filter(key=>key==='3,3').length,1,'owned resources retired exactly once');
   context.WildernessChunks.destroyZone('retire-b');
 }
+
+// Missing current chunk must not be held behind a paced disposal backlog or low-memory cooldown.
+{
+  const scene=new Group(),api=context.WildernessChunks;
+  const ctl=api.createZone({mapId:'retire-priority',scene,cols:200,rows:200,
+    buildChunk:()=>({}),buildChunkStages:function*(){yield 'floor';return {};},
+    disposeChunk:()=>{},disposeChunkStages:function*(){for(let i=0;i<20;i++){now+=2;yield;}}
+  });
+  ctl.prime(3*16+8,3*16+8);
+  const destination=9*16+8;
+  for(let i=0;i<30&&!ctl.loaded.has('9,9');i++)ctl.updateActive(destination,destination,.001);
+  assert.ok(ctl.loaded.has('9,9'),'current chunk finishes ahead of old retirement');
+  assert.ok(ctl.retiring.length>0,'retirement still pending when current terrain becomes available');
+  api.destroyZone('retire-priority');
+}

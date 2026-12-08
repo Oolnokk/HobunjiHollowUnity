@@ -337,10 +337,12 @@
         stats.tested++;
         const distance = isInstance ? nearestInstancedXZ : nearestXZ;
         if (profile) start = performance.now();
-        const playerDistance = distance(bounds, playerPosition.x, playerPosition.z);
-        const cameraDistance = distance(bounds, cameraX, cameraZ);
-        if (profile) { measured.distanceMs += performance.now() - start; start = performance.now(); }
         const limit = distanceTiles - (hiddenHistory.get(mesh) ? HYSTERESIS_TILES : 0);
+        const playerDistance = distance(bounds, playerPosition.x, playerPosition.z);
+        // A visible player-side candidate cannot be hidden by the camera distance.
+        // Retain both exact distances for the detailed measurement cohort.
+        const cameraDistance = profile || playerDistance > limit ? distance(bounds,cameraX,cameraZ) : 0;
+        if (profile) { measured.distanceMs += performance.now() - start; start = performance.now(); }
         const hide = playerDistance > limit && cameraDistance > limit;
         hiddenHistory.set(mesh, hide);
         if (profile) {

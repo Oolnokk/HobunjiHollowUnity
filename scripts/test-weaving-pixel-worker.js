@@ -68,7 +68,7 @@ async function run(){
   }
   const a=new Uint8ClampedArray(24+2*4),b=new Uint8ClampedArray(a);a[24]=1;b[25]=1;
   const args={width:2,height:2,direct:true};
-  await Promise.all([a,b].map(data=>api.processPixels('weaving-motif',data,args,()=>{throw Error('busy worker fallback')},{waitForWorker:true})));
+  await Promise.all([a,b].map((data,i)=>api.processPixels('weaving-motif',data,args,()=>{throw Error('busy worker fallback')},i?{}:{waitForWorker:true}))); // Ordinary callers now wait by default.
   assert.equal(maxActive,1,'shared worker slot remains serialized');
   assert.equal(api.hitchContext().weaving.compose.workerJobs,24);
   assert.equal(api.hitchContext().weaving.motif.workerJobs,26);
