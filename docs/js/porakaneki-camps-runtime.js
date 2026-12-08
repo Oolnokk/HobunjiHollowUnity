@@ -88,6 +88,27 @@
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
   }
+  // One cached, shared schedule per zone: both tribes agree on the quiet/overlap window.
+  const expeditionSchedules = new Map();
+  function zoneExpedition(zoneId, day = gameDay(), hour = gameHour(), year = generationYear()) {
+    const slot = Math.floor((hour - 6) / 4); // Four daylight windows: 06–10, 10–14, 14–18, 18–22.
+    const cached = expeditionSchedules.get(zoneId);
+    if (cached && cached.day === day && cached.year === year && cached.slot === slot) return cached;
+    const rng = seededRng(`tribal-expedition:v1:${year}:${zoneId}:${day}:${slot}`);
+    const roll = rng(); // 50% neither, 20% Porakaneki, 20% Omgurku, 10% both.
+    const daylight = slot >= 0 && slot < 4;
+    const plan = {
+      day, year, slot,
+      porakaneki: daylight && ((roll >= 0.5 && roll < 0.7) || roll >= 0.9),
+      omgurku: daylight && roll >= 0.7,
+      chiefRoll: rng(), // Occasionally let the chief camp supply the zone's single party.
+      porakanekiCohort: rng(), omgurkuCohort: rng(), // Select one existing resident cohort.
+      avengerRoll: rng(), // Mounted sorties occur during half of the Porakaneki windows.
+    };
+    expeditionSchedules.set(zoneId, plan);
+    return plan;
+  }
+
   function integerRoll(rng, min, max) {
     const lo = Math.floor(Math.min(min, max)), hi = Math.floor(Math.max(min, max));
     return lo + Math.floor(rng() * (hi - lo + 1));
@@ -1509,6 +1530,17 @@
       for (const rider of riders) { rider.activity = 'withdraw'; rider.target ||= { ...band.patrolTarget }; } // Riders replaced mid-retreat join the ride home.
       return;
     }
+    if (!avengerExpeditionAllowed(camp)) {
+      // End abstract pursuit, not a live combat action. Detailed combat and
+      // outnumbered withdrawals retain their existing precedence.
+      band.quarry = null;
+      band.patrolTarget = null;
+      for (const rider of riders) {
+        if (rider.activity !== 'camp' || !rider.target) rider.target = randomCampPoint(camp);
+        rider.activity = 'camp';
+      }
+      return;
+    }
     if (band.killDay !== gameDay()) { band.killDay = gameDay(); band.killsToday = 0; }
     const dailyCap = Math.floor(num(av.killsPerDay, 0)); // 0 = no limit.
     const sated = dailyCap > 0 && band.killsToday >= dailyCap;
@@ -1678,11 +1710,36 @@
     state.lastReason = `den-hunt-route:${camp.zoneId}:${camp.id}:${party.denId}`;
     return true;
   }
+  function expeditionsEnabled() { return cfg?.behavior?.intermittentExpeditions === true; }
+  function scheduledCohortIndex(camp) {
+    if (!expeditionsEnabled()) return null; // Legacy configs and independent tactical tests.
+    const plan = zoneExpedition(camp.zoneId);
+    if (isSleepingHour() || !plan[KEY]) return -1;
+    const selectedCamp = camp.zoneState.chiefCamp && plan.chiefRoll < 0.25
+      ? camp.zoneState.chiefCamp : camp.zoneState.smallCamps[0];
+    if (selectedCamp !== camp) return -1;
+    const roll = KEY === 'porakaneki' ? plan.porakanekiCohort : plan.omgurkuCohort;
+    return Math.floor(roll * camp.cohortSizes.length);
+  }
+  function avengerExpeditionAllowed(camp) {
+    if (!expeditionsEnabled()) return true;
+    const plan = zoneExpedition(camp.zoneId);
+    return !isSleepingHour() && plan.porakaneki && plan.avengerRoll < 0.5;
+  }
   function ensureHuntingParties(camp) {
-    if (!camp || isSleepingHour() || campDens(camp).length === 0) return camp?.huntingParties || [];
+    if (!camp || isSleepingHour()) return camp?.huntingParties || [];
+    const selected = scheduledCohortIndex(camp); // Null = unrestricted; -1 = no party leaves this camp.
+    if (selected !== null) {
+      for (let i = camp.huntingParties.length - 1; i >= 0; i--) {
+        const party = camp.huntingParties[i];
+        if (party.cohortIndex !== selected) clearHuntingParty(camp, party);
+      }
+      if (selected < 0) return camp.huntingParties;
+    }
+    if (campDens(camp).length === 0) return camp.huntingParties;
     const configuredMin = Math.max(2, Math.floor(num(cfg?.behavior?.denHuntGroupMin, 2)));
     const configuredMax = Math.max(configuredMin, Math.floor(num(cfg?.behavior?.denHuntGroupMax, 3)));
-    for (let cohortIndex = 0; cohortIndex < camp.cohortSizes.length; cohortIndex++) {
+    for (let cohortIndex = selected ?? 0; cohortIndex < camp.cohortSizes.length && (selected === null || cohortIndex === selected); cohortIndex++) {
       if (camp.huntingParties.some(party => party.cohortIndex === cohortIndex)) continue;
       const cohortSize = camp.cohortSizes[cohortIndex]; // One old camp's headcount; no hunting party may recruit from another cohort.
       const minSize = Math.min(configuredMin, cohortSize); // Old Omgurku two-resident cohorts remain viable as two-person patrols.
@@ -1768,6 +1825,14 @@
         hunter.target = nearestOpenPoint(camp.zoneState, party.target.col + Math.cos(angle) * radius, party.target.row + Math.sin(angle) * radius);
         hunter.huntRouteStep = party.routeStep;
       }
+      return;
+    }
+    if (expeditionsEnabled()) {
+      // Off-duty residents remain around camp, retaining their return destination
+      // until reached. No teleport or combat override.
+      const atTarget = hunter.target && Math.hypot(hunter.target.col - hunter.x, hunter.target.row - hunter.y) < 0.8;
+      if (hunter.activity !== 'camp' || !hunter.target || atTarget) hunter.target = randomCampPoint(camp);
+      hunter.activity = 'camp';
       return;
     }
     const stimulusRadius = num(cfg?.behavior?.stimulusInterestRadiusTiles, 12);
@@ -2549,6 +2614,13 @@
         quarryId: camp.avengerBand.quarry?.id || null,
         quarry: camp.avengerBand.quarry ? { col: Number(camp.avengerBand.quarry.x.toFixed(1)), row: Number(camp.avengerBand.quarry.y.toFixed(1)) } : null,
       } : null,
+      expedition: expeditionsEnabled() ? {
+        slot: zoneExpedition(camp.zoneId).slot,
+        porakaneki: zoneExpedition(camp.zoneId).porakaneki,
+        omgurku: zoneExpedition(camp.zoneId).omgurku,
+        scheduledCohort: scheduledCohortIndex(camp),
+        avengersAllowed: !!camp.avengerBand && avengerExpeditionAllowed(camp),
+      } : null, // Mobile diagnostics: scheduled window, not a guarantee all hunters have returned yet.
       cohortSizes: [...camp.cohortSizes], // Copyable debug proof of exactly how many residents each former camp contributed.
       huntingParties: camp.huntingParties.map(party => ({
         id: party.id, cohortIndex: party.cohortIndex, denId: party.denId,
@@ -2706,7 +2778,7 @@
       const zoneBits=Object.entries(d.zones).map(([zoneId,z])=>`${zoneId}:${z.smallCampCount}${z.chiefActive?'+CHIEF':''}+night=${z.nightCamps.length}(${z.nightCamps.reduce((n,c)=>n+c.sheltered,0)} sheltered)`).join(' ');
       return `${LABEL} camps: v8 ticks=${d.updateTicks} owner=${d.tickOwner} season=${d.season} chief=${d.chiefZoneId || '-'} area=${d.currentArea || '-'} small=${d.totalSmallCamps} active=${d.totalActiveCamps} residents=${d.totalGeneratedResidents} favor=${d.favor ?? '-'} rapport=${d.rapport} AOS=${d.attackOnSight} lod=${d.fullSimulationRadiusTiles}/${d.fullSimulationReleaseRadiusTiles} player=${d.playerTile ? `${d.playerTile.col},${d.playerTile.row}` : '-'} ecology=${d.ecology.chunk || '-'}:${d.ecology[KEY] ?? 0}/${d.ecology.bandits}/${d.ecology.predators}/${d.ecology.prey} targets=${d.ecology.humanoidTargets}/${d.ecology.predatorTargets} mats=${d.materializations}/${d.materializationAttempts} cancelled=${d.materializationCancelledBeforeBuild}/${d.materializationCancelledAfterBuild} failed=${d.materializationFailures} dormant(release/reuse)=${d.dormantEntityReleases}/${d.dormantEntityReuses} coarse=${d.coarseTicks} greet=${d.greetings} kills=${d.kills} avengers=${d.avengerKills}k/${d.avengerLosses}l/${d.avengerEscapes}e/${d.avengerWithdrawals}w zones=[${zoneBits}] reason=${d.lastReason}`;
     },
-    __test: Object.freeze({ updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
+    __test: Object.freeze({ zoneExpedition, updateAvengerBand, resolveAvengerCatch, MIN_HUNTING_CAMPS_PER_ZONE, speakerHunterFor, friendlyGreetingAllowed, maybeChiefGreeting, isSleepingHour, chunkOf, streamChunkSizeTiles, streamChunkKeysForSite, streamChunkOfTile, ecologyRole, nearestEcologyTarget, activePlayerChunkEcology, updateChunkEcology, fullSimulationRadiusTiles, fullSimulationReleaseRadiusTiles, simulationDistanceToPlayer, weaponRoll, currentSeasonName, desiredChiefZone, smallCampCountForZone, huntingCampPreferredPoint, smallResidentCount, historicalHuntingPartyCountForZone, historicalHuntingCohortsForZone, denExteriorPoint, chooseNextPartyDen, ensureHuntingParties, updateHuntingParty, speakOverheadFromHunter, speakOverheadFromWalker, markOutline, buildZoneView, tentWallsBlockBox }),
   });
 
   tribeRuntimes.push(api);
@@ -2782,7 +2854,7 @@
   watchNamespace('NpcScheduling', installScheduling);
   window.PorakanekiCamps = createTribeCamps({
     id: 'porakaneki', label: 'Porakaneki', speciesId: 'porakaneki', chiefNpcId: 'porakaneki_chief',
-    configUrl: 'config/porakaneki-camp.json?v=20261107nearbySocial2',
+    configUrl: 'config/porakaneki-camp.json?v=20261208expeditions1',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json',
     chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
@@ -2791,7 +2863,7 @@
   });
   window.OmgurkuCamps = createTribeCamps({
     id: 'omgurku', label: 'Omgurku', speciesId: 'omgurku', chiefNpcId: 'omgurku_chief',
-    configUrl: 'config/omgurku-camp.json',
+    configUrl: 'config/omgurku-camp.json?v=20261208expeditions1',
     smallLocaleUrl: 'config/locales/locale_porakaneki_camp_small.json', // Same camp footprints; the tents differ in height.
     chiefLocaleUrl: 'config/locales/locale_porakaneki_camp_chief.json?v=20261202greatCamp1',
     tentPieceUrl: 'config/pieces/porakaneki-hunting-tent.json',
