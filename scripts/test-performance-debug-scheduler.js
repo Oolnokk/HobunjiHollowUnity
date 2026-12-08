@@ -259,4 +259,116 @@ function buildFixture() {
   assert.equal(snap.measuredSubscribers, 4, 'disabled subscribers are excluded from measured scheduler totals');
 }
 
+
+// Browser attribution uses actual interval overlap, including deferred observer records.
+{
+  const {registered,windowObject,setClock,setMenu,cacheCalls}=buildFixture();
+  const observers=new Map();
+  windowObject.PerformanceObserver=class {
+    static supportedEntryTypes=['longtask','long-animation-frame'];
+    constructor(callback){this.callback=callback;this.pending=[];}
+    observe({type,buffered}){assert.equal(buffered,false);observers.set(type,this);}
+    takeRecords(){return this.pending.splice(0);}
+    disconnect(){this.disconnected=true;}
+    deliver(entries){this.callback({getEntries:()=>entries});}
+  };
+  const recorder=windowObject.GameplayHitchRecorder;
+  assert.equal(observers.size,0);
+  recorder.setEnabled(true);
+  const pre=registered.get('performance-debug-lag-watch'),post=registered.get('performance-debug-lag-watch-post');
+  assert.equal(post.options.phase,'post-game');
+  const tick=t=>{setClock(t);pre.fn({timestamp:t});setClock(t+12);post.fn();};
+  for(let t=1000;t<=12900;t+=100)tick(t);
+  const task=observers.get('longtask'),loaf=observers.get('long-animation-frame');
+  let scriptReads=0;
+  // A completed entry genuinely overlaps the unfinished interval, but normal
+  // 100 ms frame spacing must not cause its script list to be read.
+  setClock(12995);
+  loaf.deliver([{startTime:12910,duration:80,get scripts(){scriptReads++;return [];}}]);
+  assert.equal(scriptReads,0);
+  tick(13000);
+  assert.equal(recorder.history().length,0);
+  assert.equal(scriptReads,0);
+
+  setClock(13240);
+  task.deliver([{startTime:12900,duration:100},{startTime:13020,duration:80}]);
+  task.pending.push({startTime:13120,duration:60});
+  // A matching entry must be decoded once, only once the hitch is captured.
+  loaf.deliver([{startTime:13100,duration:60,get scripts(){scriptReads++;return [];}}]);
+  assert.equal(scriptReads,0);
+  windowObject.RangedWeapons={hitchContext:area=>{assert.equal(area,'test');return {trackedProjectiles:5,embeddedProjectiles:2,trailMeshes:1};}};
+  windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
+  windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
+  windowObject.WildernessChunks={snapshot:()=>({zones:[{mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7}]})};
+  tick(13250);
+  let h=recorder.history()[0];
+  assert.equal(h.intervalStartMs,13000);assert.equal(h.intervalEndMs,13250);
+  assert.equal(h.previousPreToPostMs,12);
+  assert.equal(h.browser.longtask.count,2);
+  assert.equal(scriptReads,1);
+  assert.equal(h.browser.longtask.entries[0].overlapMs,80);
+  assert.equal(h.activity.ranged.trackedProjectiles,5);
+  assert.equal(h.activity.autosave.forced,1);
+  assert.equal(h.activity.chunks.loaded,9);
+  setClock(13300);
+  loaf.pending.push({startTime:13200,duration:80,renderStart:13230,blockingDuration:30,
+    scripts:Array.from({length:9},(_,i)=>({sourceURL:'https://example.test/docs/js/attack.js?secret=1#fragment',sourceFunctionName:'attack'+i,duration:i+1}))});
+  h=recorder.history()[0];
+  const detail=h.browser['long-animation-frame'].entries.find(e=>e.startMs===13200);
+  assert.equal(detail.overlapMs,50);assert.equal(detail.preRenderMs,30);
+  assert.equal(detail.scripts.length,5);assert.equal(detail.scripts[0].functionName,'attack8');
+  assert.equal(detail.scripts[0].source,'js/attack.js');
+  assert.equal(recorder.history()[0].browser['long-animation-frame'].count,2);
+  task.deliver(Array.from({length:20},(_,i)=>({startTime:13001+i,duration:60})));
+  h=recorder.history()[0];
+  assert.equal(h.browser.longtask.count,22);assert.equal(h.browser.longtask.entries.length,8);
+  setMenu(true);tick(13400);assert(task.disconnected&&loaf.disconnected);
+  setMenu(false);tick(14000);
+  const newTask=observers.get('longtask');assert(newTask!==task);
+  task.deliver([{startTime:13010,duration:60}]);
+  assert.equal(recorder.history()[0].browser.longtask.count,22);
+  windowObject.ProbePerformanceCapture={active:true};tick(14100);assert(newTask.disconnected);
+  recorder.setEnabled(false);assert.equal(pre.enabled,false);assert.equal(post.enabled,false);
+  assert.equal(cacheCalls(),0);
+}
+
+// Partial API support and a full recent buffer cannot prevent hitch capture.
+{
+  const {registered,windowObject,setClock}=buildFixture();
+  let observer;
+  windowObject.PerformanceObserver=class {
+    static supportedEntryTypes=['longtask'];
+    constructor(callback){this.callback=callback;observer=this;}
+    observe(){} takeRecords(){return [];} disconnect(){}
+  };
+  const recorder=windowObject.GameplayHitchRecorder;recorder.setEnabled(true);
+  const tick=t=>{setClock(t);registered.get('performance-debug-lag-watch').fn({timestamp:t});};
+  for(let t=1000;t<=13000;t+=100)tick(t);
+  setClock(13240);
+  observer.callback({getEntries:()=>Array.from({length:90},(_,i)=>({startTime:13001+i,duration:60}))});
+  tick(13250);
+  const h=recorder.history()[0];
+  assert.equal(h.browser.longtask.supported,true);
+  assert.equal(h.browser['long-animation-frame'].supported,false);
+  assert.equal(h.browser.longtask.count,64);
+  assert.equal(h.browser.longtask.entries.length,8);
+  assert.equal(h.browser.recentBufferMayHaveEvictedMatches,true);
+}
+
+
+// Projectile capture must be bounded, local and not mutate the owning array.
+{
+  const ranged=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+  const start=ranged.indexOf('    hitchContext(area) {'),end=ranged.indexOf('    debugProjectileColliders:',start);
+  assert(start>=0&&end>start);
+  const projectiles=Array.from({length:150},(_,i)=>Object.freeze({itemKey:'spear',team:'enemy',areaId:i===0?'other':'test',embedded:i===1,dead:i===2,x:i,y:0,vx:1,vy:0,trailMeshes:[]}));
+  Object.freeze(projectiles);
+  const api=new Function('projectiles','return ({'+ranged.slice(start,end)+'})')(projectiles);
+  const h=api.hitchContext('test');
+  assert.equal(h.trackedProjectiles,150);assert.equal(h.inspected,128);
+  assert.equal(h.truncated,true);assert.equal(h.inArea,126);
+  assert.equal(h.embeddedProjectiles,1);assert.equal(h.flyingProjectiles,125);
+  assert.equal(h.rows.length,24);assert.equal(h.rows[0].x,3);
+}
+
 console.log('performance debug scheduler migration passed');
