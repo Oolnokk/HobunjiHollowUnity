@@ -1048,6 +1048,7 @@
 
   const api = {
     installed: true,
+    sceneStructureEpoch, // Read-only revision for producer-owned distance certificates.
     sceneAttachmentNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true, // Old editor hosts fall back to global instance membership.
     staticWallTopologyNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true
       && THREE.Object3D?.prototype?.remove?.__hobunjiStructureEpochWrapped === true,

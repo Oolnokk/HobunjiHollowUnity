@@ -69,7 +69,7 @@
   let enabled = true;
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const motion = new WeakMap(); // mesh -> last matrix, geometry/attribute references, versions and stillSince.
-  const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
+  const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0, predictiveGuards: 0, predictiveGuardFailures: 0, predictiveGuardMs: 0 };
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -459,6 +459,11 @@
     mesh.userData = carriedUserData(members, owner);
     batch.members = members.slice();
     batch.builtAt = t;
+    // Only the producer can vouch for its freshly baked, immutable proxy bounds.
+    const position = geometry.attributes.position, box = geometry.boundingBox;
+    batch.predictiveBounds = { geometry, position, array: position.array, version: position.version,
+      box, minX: box.min.x, minY: box.min.y, minZ: box.min.z, maxX: box.max.x, maxY: box.max.y, maxZ: box.max.z };
+    record.predictiveMembers.add(mesh);
     markBatchMembershipChanged(record.holder.parent); // New/rebuilt mesh must enter distance culling immediately.
     stats.rebuilds++;
   }
@@ -471,7 +476,8 @@
       holder.visible = false; // Shown only inside renderWorldPasses.
       holder.matrixAutoUpdate = false;
       holder.userData.hobunjiZonePropBatchHolder = true;
-      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity };
+      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity,
+        predictiveMembers: new WeakSet(), predictiveReady: false, predictiveEpoch: null };
       records.set(scene, record);
     }
     if (record.holder.parent !== scene) scene.add(record.holder);
@@ -589,6 +595,44 @@
     return replacement;
   }
 
+  // Piggyback these guards on the existing mandatory settled-batch loop.
+  // A tag alone is not proof: these are the producer's actual leaf proxies.
+  function identityMatrix(matrix) {
+    const e = matrix?.elements;
+    if (!e || e.length !== 16) return false;
+    for (let i = 0; i < 16; i++) if (e[i] !== (i % 5 === 0 ? 1 : 0)) return false;
+    return true;
+  }
+
+  function predictiveProxyMatches(batch, holder) {
+    const mesh = batch.mesh, proof = batch.predictiveBounds;
+    const geometry = mesh?.geometry, position = geometry?.attributes?.position, box = geometry?.boundingBox;
+    return !!proof && mesh.parent === holder && mesh.visible === true && !mesh.children.length
+      && mesh.isMesh && !mesh.isInstancedMesh && !mesh.isSkinnedMesh && mesh.matrixAutoUpdate === false
+      && mesh.onBeforeRender === defaultBeforeRender && mesh.onAfterRender === defaultAfterRender
+      && identityMatrix(mesh.matrix) && identityMatrix(mesh.matrixWorld)
+      && geometry === proof.geometry && position === proof.position && position.array === proof.array
+      && position.version === proof.version && box === proof.box
+      && Number.isFinite(box.min.x) && Number.isFinite(box.min.y) && Number.isFinite(box.min.z)
+      && Number.isFinite(box.max.x) && Number.isFinite(box.max.y) && Number.isFinite(box.max.z)
+      && box.min.x === proof.minX && box.min.y === proof.minY && box.min.z === proof.minZ
+      && box.max.x === proof.maxX && box.max.y === proof.maxY && box.max.z === proof.maxZ
+      && box.min.x <= box.max.x && box.min.y <= box.max.y && box.min.z <= box.max.z;
+  }
+
+  // Published only during the synchronous settled render scope. Intervening
+  // scopes own trees, instances, actors or explicit backdrop roots, not
+  // these proxies. The existing topology epoch rejects intervening edits.
+  function predictiveCohort(scene) {
+    const record = records.get(scene), observer = window.OutlineRenderPerformance;
+    if (!record?.predictiveReady || !observer?.staticWallTopologyNotifications
+      || record.predictiveEpoch !== observer.sceneStructureEpoch?.(scene)
+      || record.holder.parent !== scene || scene.parent || scene.visible !== true
+      || record.holder.visible !== true || record.holder.children.length !== record.batches.size
+      || !identityMatrix(scene.matrixWorld) || !identityMatrix(record.holder.matrixWorld)) return null;
+    return record;
+  }
+
   // undefined requests a full timed collection; null means no draw swap.
   // Empty collections also observe the discovery cadence, avoiding repeated
   // traversal in scenes that currently have no eligible settled groups.
@@ -602,13 +646,29 @@
     // Snapshot only the keys requiring repair: replacing a Map entry during
     // iteration would otherwise revisit the replacement in the same frame.
     const dirty = [];
+    const observer = window.OutlineRenderPerformance; // Reuse add/remove/clear revision, no extra prototype hook.
+    let proofReady = window.WildernessDistanceCull?.predictiveEnabled?.() === true
+      && observer?.staticWallTopologyNotifications === true && typeof observer.sceneStructureEpoch === 'function';
+    const measureProof = proofReady && (window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.());
     for (const [key, batch] of record.batches) {
       let valid = !!batch.mesh && batch.members.length >= 2;
       if (valid) for (const member of batch.members) {
         if (!settledMemberMatches(member, batch, scene, t)) { valid = false; break; }
       }
       if (!valid) dirty.push([key, batch]);
-      else for (const member of batch.members) hidden.push(member);
+      else {
+        if (proofReady) {
+          const start = measureProof ? performance.now() : 0;
+          const matches = predictiveProxyMatches(batch, record.holder);
+          if (measureProof) {
+            stats.predictiveGuards++;
+            stats.predictiveGuardMs += performance.now() - start;
+            if (!matches) stats.predictiveGuardFailures++;
+          }
+          if (!matches) proofReady = false;
+        }
+        for (const member of batch.members) hidden.push(member);
+      }
     }
     for (const [key, batch] of dirty) {
       repaired = true;
@@ -620,9 +680,12 @@
     if (!hidden.length) return null;
     for (const member of hidden) member.visible = false;
     record.holder.visible = true;
+    record.predictiveReady = proofReady && !dirty.length;
+    record.predictiveEpoch = record.predictiveReady ? observer.sceneStructureEpoch(scene) : null;
     stats.sources = hidden.length; stats.batches = record.batches.size;
     stats.drawsSaved = hidden.length - record.batches.size;
     return function restoreStableBatches() {
+      record.predictiveReady = false;
       for (const member of hidden) member.visible = true;
       record.holder.visible = false;
     };
@@ -644,6 +707,7 @@
     // World matrices are last render's (no extra scene-wide update): a prop that starts moving this frame is drawn one frame
     // at its previous pose, then its changed matrix drops it out of the batch until it settles again.
     const record = recordFor(scene);
+    record.predictiveReady = false; // Full collects and repairs never publish proof.
     record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
     const fastRestore = reuseSettledBatches(scene, record, t); // Skips per-frame owner scans and grouping when unchanged.
     if (fastRestore !== undefined) return fastRestore;
@@ -694,6 +758,7 @@
 
   window.ZonePropRenderBatches = {
     suspendForRender,
+    predictiveCohort,
     setEnabled,
     snapshot: () => ({ enabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
