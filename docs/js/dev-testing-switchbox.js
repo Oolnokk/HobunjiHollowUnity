@@ -40,6 +40,10 @@
       label: '🚶 NPC & Creature AI',
       hint: 'Freezes villager schedules/pathing and all wildlife/bandit AI, spawning, and corpse cleanup.',
     },
+    freezeOffscreenCombat: {
+      label: 'Freeze active off-camera hostile combat beyond radius',
+      hint: 'Skips hostile actor ticks only while an existing combat target, attack, or combat state is present. Independent projectiles and other owners still run.',
+    },
     freezeOffscreenHostiles: {
       label: 'Freeze off-camera hostiles beyond radius',
       hint: 'Skips ordinary hostile AI, attacks, movement, resource updates and pose ticks when beyond the radius AND outside the camera. External systems and in-flight projectiles still run.',
@@ -140,12 +144,32 @@
     npcBatches: 0, npcSkipped: 0, lastNpcSkipped: 0, offAreaNpcSkipped: 0,
   };
 
+  const visibilityMath = {}; // Reused diagnostic-only math; each actor batch runs synchronously.
+  function getVisibilityMath(kind, camera) {
+    const T = window.THREE;
+    let math = visibilityMath[kind];
+    if (!math) math = visibilityMath[kind] = {
+      frustum: new T.Frustum(), matrix: new T.Matrix4(), sphere: new T.Sphere(new T.Vector3(), 5.5),
+    };
+    camera.updateMatrixWorld?.(true);
+    math.frustum.setFromProjectionMatrix(
+      math.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+    return math;
+  }
+  function activeHostileCombat(c) {
+    return !!(c.targetPlayer || c.targetCreature || c._chunkCombatTarget || c._chunkFactionEcologyTarget
+      || c._banditAction || c._rangedAction || c.telegraphState || c._banditLunging || c._enemyDodge
+      || c.state === 'chase' || c.state === 'patrol-chase' || c.state === 'searching'
+      || window.Combat?.animalAttacks?.isBusy?.(c) || window.Combat?.telegraph?.isBusy?.(c));
+  }
+
   // A batch owns one current camera frustum. Unknown bounds fail open; the
   // distance-only switch intentionally ignores camera/bounds entirely.
   function beginVisibilityExperiment(kind, camera, player, area, tile, surfaceAt) {
     const hostile = kind === 'hostile';
     const distanceOnly = hostile && flags.freezeDistantHostiles;
-    const screen = hostile ? flags.freezeOffscreenHostiles : flags.freezeOffscreenNpcs;
+    const combatOnly = hostile && flags.freezeOffscreenCombat && !flags.freezeOffscreenHostiles && !distanceOnly;
+    const screen = hostile ? flags.freezeOffscreenHostiles || flags.freezeOffscreenCombat : flags.freezeOffscreenNpcs;
     const offArea = !hostile && flags.freezeOffAreaNpcs;
     if (!distanceOnly && !screen && !offArea) return null;
     // Do not freeze authoritative actors for a guest or when dev mode is off.
@@ -158,12 +182,8 @@
     let frustum = null, sphere = null;
     if (screen && !distanceOnly && camera?.projectionMatrix && camera?.matrixWorldInverse && window.THREE) {
       try {
-        camera.updateMatrixWorld?.(true);
-        const T = window.THREE;
-        frustum = new T.Frustum().setFromProjectionMatrix(
-          new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-          camera.coordinateSystem);
-        sphere = new T.Sphere(new T.Vector3(), 5.5); // Generous body/gear/pose bound.
+        const math = getVisibilityMath(kind, camera);
+        frustum = math.frustum; sphere = math.sphere;
       } catch (_) { frustum = null; }
     }
     const batchKey = hostile ? 'hostileBatches' : 'npcBatches';
@@ -173,7 +193,8 @@
     visibilityStats[lastKey] = 0;
 
     function outside(x, y, z, bound) {
-      if (!frustum || !sphere || ![x,y,z,bound].every(Number.isFinite)) return false;
+      if (!frustum || !sphere || !Number.isFinite(x) || !Number.isFinite(y)
+          || !Number.isFinite(z) || !Number.isFinite(bound)) return false;
       sphere.center.set(x,y,z);
       sphere.radius = bound;
       return !frustum.intersectsSphere(sphere);
@@ -190,16 +211,20 @@
     }
     return hostile ? function skipHostile(c) {
       // These actors have separate movement/attack owners or scripted obligations.
-      if (!c || c.areaId !== area || c.isCompanion || c.banditCompanion || c.combatTutorialTarget
+      if (!c || c.areaId !== area || !Number.isFinite(c.x) || !Number.isFinite(c.y)) return false;
+      const x = c.x / tile, z = c.y / tile;
+      if (!distant(x,z)) return false;
+      if (c.isCompanion || c.banditCompanion || c.combatTutorialTarget
           || c.combatTutorialHostile || c.combatTutorialPreview || c._festivalDuel || c.isHarlyaoArmyMember
           || c.isRuinSkeeri || c.hiveKey || c.tzatzulCapturedBy || c.tzatzulCarrying
           || c._attachment || window.TzatzulFlightRuntime?.owns?.(c)) return false;
-      const x = c.x / tile, z = c.y / tile;
-      if (!distant(x,z)) return false;
+      if (combatOnly && !activeHostileCombat(c)) return false;
       if (distanceOnly) return skipped();
       if (!frustum) return false;
       const pos = c.avatarRef?.group?.position;
       const bound = Math.max(5.5, 2 + Math.abs(Number(c.halfHeight) || 0) * 3);
+      // Do not estimate a missing airborne/branch pose using ground height.
+      if (!pos && (c.onBranch || c._cliffClimb || c._climbLeap || c.def?.isFlyingSpecies)) return false;
       const y = pos?.y ?? surfaceAt?.(c);
       if (!outside(x,y,z,bound)) return false;
       // A lagging rig may still be on screen even after its logical body left.
