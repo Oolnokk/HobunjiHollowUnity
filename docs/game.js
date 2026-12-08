@@ -12674,7 +12674,7 @@
         // Don't fire a spot the player happens to spawn on
         _transitionLatch = travelAreaKey(); _spotResolveDirty = true;
         window.TransitionMarkers.buildTransitionMarkers();
-        spawnScheduledNpcs().catch(e => console.warn('spawnScheduledNpcs failed:', e));
+        // The NPC startup queue begins after the authored station metadata is loaded.
       }
 
       function _travelAreaOf(area) {
@@ -12803,7 +12803,7 @@
           const r = window.FormatUtils.clamp(t.targetRow, 0, trows - 1);
           enterTown(c, r);
         } else if (t.target === 'zone') {
-          enterZone(t.targetMapId, t.targetCol, t.targetRow);
+          return enterZone(t.targetMapId, t.targetCol, t.targetRow).then(finishTravel);
         } else { // 'farm'
           _returnToFarmMeshes();
           const c = window.FormatUtils.clamp(t.targetCol, 0, COLS - 1);
@@ -12811,11 +12811,14 @@
           player.x = (c + 0.5) * TILE;
           player.y = (r + 0.5) * TILE;
         }
-        player.vx = 0;  player.vy = 0;
-        _snapCameraTarget();
-        _transitionLatch = travelAreaKey(); _spotResolveDirty = true;
-        if (t.target !== 'building' && t.target !== 'exit_building') logMapSwap('travel', currentArea, { target: t.target || 'farm' });
-        if (currentArea === 'farm') queueMicrotask(() => window.OpeningStoryCutscene?.onFarmEntered?.());
+        finishTravel();
+        function finishTravel() {
+          player.vx = 0; player.vy = 0;
+          _snapCameraTarget();
+          _transitionLatch = travelAreaKey(); _spotResolveDirty = true;
+          if (t.target !== 'building' && t.target !== 'exit_building') logMapSwap('travel', currentArea, { target: t.target || 'farm' });
+          if (currentArea === 'farm') queueMicrotask(() => window.OpeningStoryCutscene?.onFarmEntered?.());
+        }
       }
 
 
@@ -13525,7 +13528,25 @@
       // Pool of transition spots that live "in" the given area, in the same
       // shape checkTransitionSpots() uses for the player.
       function npcTransitionPool(area) {
-        if (_isBuildingArea(area)) return _buildingScenes.get(area)?.transitions || [];
+        if (_isBuildingArea(area)) {
+          const built = _buildingScenes.get(area);
+          if (built) return built.transitions || [];
+          // Already downloaded authored map metadata is enough to route an unseen resident.
+          const ws = _workspaceMaps?.find(m => m.id === area);
+          if (!ws) return [];
+          if (ws.schema !== 'hobunji_building_interior.v1' && Array.isArray(ws.transitions)) {
+            return ws.transitions.filter(t => Number.isFinite(t.col) && Number.isFinite(t.row)).map(t => ({
+              ...t, area, target: t.targetMapId ? 'building' : 'exit_building',
+              targetCol: t.spawnCol ?? t.targetCol ?? 0, targetRow: t.spawnRow ?? t.targetRow ?? 0,
+            }));
+          }
+          const data = ws.buildingInteriorBase || ws;
+          if (Array.isArray(data.exits)) return data.exits.flatMap(exit => (exit.tiles || []).map(([col,row]) => ({
+            area,col,row,target:exit.targetMap ? 'building' : 'exit_building',
+            targetMapId:exit.targetMap,targetCol:exit.spawnCol ?? 0,targetRow:exit.spawnRow ?? 0,
+          })));
+          return (data.transitions || []).filter(t => Number.isFinite(t.col) && Number.isFinite(t.row));
+        }
         if (area === 'town') return worldTownTransitions;
         if (_isZoneArea(area)) {
           const zone = _zoneLayouts.get(area); // Uses the active procedural/hand-authored wilderness transitions, including Leaf and Pahu's house.
@@ -13559,7 +13580,8 @@
       }
       function resolveScheduledNpcSpawnTarget(rec) {
         if (rec?.id === 'garanki_gabu' && !garankiCampReady()) return null;
-        return resolveNpcScheduleTarget(rec);
+        const deferUnoccupied = (window.ActorRegistry?.playerCount?.() || 1) <= 1 && window.OffAreaNpcTick?.canParkRecord?.(rec);
+        return resolveNpcScheduleTarget(rec, { deferUnoccupied });
       }
 
       async function spawnScheduledNpcs(extraRecords) {
@@ -13614,7 +13636,7 @@
             if (window.NpcScheduling.hasPresenceSchedule(rec)) visitorSpawnPending.add(rec.id);
             npcSpawnDiagnostics.set(rec.id, { stage: 'Building avatar', error: null });
             try {
-              const build = makeNpcWalker(rec, target); // Reused by event recovery while this startup worker owns the avatar build.
+              const build = makeNpcWalker(rec, target, { deferLoad: window.OffAreaNpcTick?.canParkRecord?.(rec) === true }); // Reused by event recovery while this startup worker owns the avatar build.
               npcSpawnPromises.set(rec.id, build);
               const w = await build; // Records null returns separately from asset/build exceptions.
               if (w) npcWalkers.push(w);
@@ -13664,7 +13686,7 @@
             if (window.NpcScheduling.hasPresenceSchedule(rec)) visitorSpawnPending.add(rec.id);
             npcSpawnDiagnostics.set(rec.id, { stage: 'Building avatar on retry', error: null });
             try {
-              const build = makeNpcWalker(rec, target); // Deferred bootstrap and event recovery share this in-flight promise.
+              const build = makeNpcWalker(rec, target, { deferLoad: window.OffAreaNpcTick?.canParkRecord?.(rec) === true }); // Deferred bootstrap and event recovery share this in-flight promise.
               npcSpawnPromises.set(rec.id, build);
               const w = await build; // Keeps retry outcomes visible alongside initial spawn results.
               if (w) { npcWalkers.push(w); console.log(`[NPC] ${rec.id} spawned on retry ${attempt + 1}`); }
@@ -13879,6 +13901,7 @@
         isDialogueOrCutsceneWalker: w => _dialogueWalker === w || npcDialogueStaging?.walker === w || cutscenePreviewActive,
         resolveLogicalTarget: rec => window.NpcScheduling.resolveNpcScheduleTarget(rec, { logical: true }),
         normalizeArea: normalizeNpcArea,
+        reportError: (w,error) => window.__farmLog?.('[schedule] dormant '+w.rec?.id+': '+String(error?.message || error),'warn'),
         relocateLogical: (w, target, landing, options = {}) => {
           const area = normalizeNpcArea(target.area); // Unseen source actors use logical targets; visible arrivals use the real entry tile.
           if (!w.root?.position || !Number.isFinite(landing?.c) || !Number.isFinite(landing?.r)) return false;
@@ -13947,7 +13970,7 @@
         return adjusted;
       }
 
-      async function makeNpcWalker(rec, initialTarget) {
+      async function makeNpcWalker(rec, initialTarget, { deferLoad = false } = {}) {
         window.PantsGarmentRenderer?.ensureNpcPants?.(rec); // Nearly every humanoid NPC wears the free default pants (js/pants-garment-renderer.js); animals and opted-out records are skipped.
         window.NpcWardrobe?.captureDefaultOutfitTraits?.(rec); // Covers direct/late walker construction paths that do not pass through the initial database loop.
         window.NpcWardrobe?.applyOutfitOverrideToRecord?.(rec); // Applies a restored manual outfit before profile construction, including deferred/visitor NPCs that had no walker when save restoration ran.
@@ -14059,7 +14082,8 @@
         else if (spawnArea === 'town') { root._npcScene = null; root._pendingTownAdd = true; root._pendingBuildingAdd = null; root._pendingZoneAdd = null; }
         else if (_isBuildingArea(spawnArea)) {
           root._npcScene = null; root._pendingTownAdd = false; root._pendingBuildingAdd = spawnArea; root._pendingZoneAdd = null;
-          if (!_buildingScenes.has(spawnArea) && !window.NpcScheduling?.shouldDeferCavernLoad?.(spawnArea)) loadBuildingScene(spawnArea); // Offscreen den residents keep _pendingBuildingAdd until their cave is actually entered.
+          const parkWithoutScene = deferLoad && !namedAnimalDef && !initialTarget?.overrideOwner && window.NpcScheduling?.shouldDeferUnoccupiedLoad?.(spawnArea);
+          if (!parkWithoutScene && !_buildingScenes.has(spawnArea) && !window.NpcScheduling?.shouldDeferCavernLoad?.(spawnArea)) loadBuildingScene(spawnArea); // Offscreen den residents keep _pendingBuildingAdd until their cave is actually entered.
         } else if (_isZoneArea(spawnArea)) {
           // Unlike buildings, zone scenes are expensive to build (full terrain
           // mesh generation) -- don't eagerly warm one up just to park an idle
@@ -14189,6 +14213,8 @@
           transferToArea(nextArea, spawnPos, { deferLoad = false } = {}) {
             const area = nextArea; // caller passes pre-normalized area
             if (area === this.area) return;
+            const parkOnDeparture = !deferLoad && area !== currentArea && window.OffAreaNpcTick?.canPark?.(this) === true;
+            deferLoad ||= parkOnDeparture;
             if (root._npcScene) root._npcScene.remove(root);
             else { scene.remove(root); interiorScene?.remove(root); townScene?.remove(root); }
             _buildingScenes.forEach(bi => bi?.scene?.remove(root));
@@ -14206,7 +14232,8 @@
             this.resetRouteState();
             const unseen = deferLoad && area !== currentArea; // Unoccupied tiles are logical until the destination is actually entered.
             const arrival = unseen ? spawnPos : window.NpcPathfinding.nearestWalkableTile(area, spawnPos.c, spawnPos.r);
-            root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
+            root.position.set(arrival.c + 0.5, unseen ? 0 : npcSurfaceY(area, arrival.c, arrival.r), arrival.r + 0.5);
+            if (parkOnDeparture) window.OffAreaNpcTick.noteDeparture(this); // Buildings/caverns can carry nonzero rendered floor surfaces; never force animal/person walkers to Y=0.
           },
           // Surface/interior-aware placeholder footstep hook — shared by every
           // NPC movement path since they all funnel through moveToward().
@@ -14519,7 +14546,7 @@
               // home and festivals; advance one logical area-graph hop instead
               // of leaving them forever unable to walk on an unloaded grid.
               if (_isZoneArea(this.area) && !npcGridForArea(this.area)) {
-                const hop = findNpcAreaLink(this.area, targetArea); // Reuses real exterior and building entrances, not a fabricated position.
+                const hop = findNpcAreaLink(this.area, targetArea, { warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) }); // Reuses real exterior and building entrances, not a fabricated position.
                 const nextArea = hop?.toArea || targetArea; // Retains the existing missing-link fallback for genuinely disconnected destinations.
                 const landing = hop?.spawn || target; // The next walkable destination is checked by transferToArea.
                 if (nextArea !== this.area) {
@@ -14534,7 +14561,7 @@
                 // whose destination (_exitToArea) can differ from the ultimate
                 // targetArea. Arriving there re-enters this branch and resolves
                 // the next leg, so a multi-hop trip is walked leg by leg.
-                const link = findNpcAreaLink(this.area, targetArea);
+                const link = findNpcAreaLink(this.area, targetArea, { warmBuildings: !window.OffAreaNpcTick?.canPark?.(this) });
                 if (link) { this._exitSpot = link.exit; this._entrySpot = link.spawn; this._exitToArea = link.toArea; }
               }
               if (this._exitSpot) {
@@ -14840,7 +14867,7 @@
       // leaving instead of teleporting in front of them.
       function catchNpcsOnPlayerAreaTransition(fromArea, toArea) {
         for (const w of npcWalkers) {
-          if (w.area !== fromArea) continue;
+          if (w.area !== fromArea || window.OffAreaNpcTick?.skipDormant?.(w)) continue;
           const target = resolveNpcScheduleTarget(w.rec);
           if (!target) continue;
           if (normalizeNpcArea(target.area) !== toArea) continue;
@@ -14953,7 +14980,6 @@
           // array or doing an O(n) `.includes()` check every iteration.
           for (let i = npcWalkers.length - 1; i >= 0; i--) {
             const w = npcWalkers[i];
-            if (lazyNpcBatch && window.OffAreaNpcTick.skipDormant(w)) continue;
             const marchHidesWalker = w.rec?.scheduleHooks?.__porakanekiCampRuntime && window.HarlyaoNightMarch?.suppressesExterior?.(w.area || w.rec.scheduleHooks.defaultMapId); // Tribal chiefs use the civilian walker, not the hunter runtime.
             if (marchHidesWalker) { if (w._marchPriorVisible === undefined) w._marchPriorVisible = w.root.visible; w.root.visible = false; continue; }
             if (w._marchPriorVisible !== undefined) { w.root.visible = w._marchPriorVisible; delete w._marchPriorVisible; }
@@ -14961,6 +14987,7 @@
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
             try {
+              if (lazyNpcBatch && window.OffAreaNpcTick.skipDormant(w)) continue;
               if (!lazyNpcBatch && window.OffAreaNpcTick.logicalStep(w)) {
                 if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
@@ -15078,6 +15105,13 @@
             } catch(_) { return resolveExterior(m); }
           }));
           _workspaceMaps = resolvedMaps;
+          // The workspace loader already downloaded these map definitions. Register only their
+          // lightweight schedule metadata; do not instantiate a scene to discover a station.
+          window.NpcScheduling?.replaceLogicalMapStations?.(resolvedMaps.filter(m => _isBuildingArea(m.id)).map(m => {
+            const base = m.buildingInteriorBase || m;
+            const effective = window.MapLayoutSystem.getEffectiveMapData(base, window.MapLayoutSystem.currentSnapshot());
+            return { area:m.id, stations: (m !== base && m.npcStations?.length ? m.npcStations : effective?.npcStations) || [] };
+          }));
 
           // Plateau sub-maps are purely an authoring convenience in the Map Editor —
           // in-game every tier of a plateau stack is merged into its root zone's
@@ -17942,6 +17976,8 @@
           void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
           npcAreaLoaderGeneration = loader.getDebug?.().generation ?? null;
         }
+        sceneTransEpoch++;
+        sceneTransPending = false;
         sceneTransAlpha = 0;
         sceneTransDir   = 1;
         sceneTransCb    = callback;
@@ -17957,8 +17993,10 @@
             sceneTransCb  = null;
             sceneTransDir = -1;
             const fromArea = sceneTransFromArea;
-            try {
-              _cb();
+            const epoch = sceneTransEpoch;
+            const complete = () => {
+              if (epoch !== sceneTransEpoch) return; // A nested/newer transition owns the screen now.
+              sceneTransPending = false;
               if (fromArea && fromArea !== currentArea) {
                 // Delivers completed exits even when timer polling misses the interior; isolated so a visitor failure never skips the NPC catch-up below.
                 try { window.DoorstepVisits?.onAreaTransition?.(fromArea, currentArea); }
@@ -17966,9 +18004,18 @@
                 reconcileNpcAreaSchedules(true);
                 catchNpcsOnPlayerAreaTransition(fromArea, currentArea); // Special/native movers not already reconciled retain the existing doorway behavior.
               }
-            } catch(e) { debugLog('scene transition error: ' + (e?.stack || e), 'error'); }
+            };
+            const fail = e => { if (epoch === sceneTransEpoch) sceneTransPending = false; debugLog('scene transition error: ' + (e?.stack || e), 'error'); };
+            try {
+              const result = _cb();
+              if (epoch === sceneTransEpoch && result && typeof result.then === 'function') {
+                sceneTransPending = true;
+                Promise.resolve(result).then(complete).catch(fail);
+              } else complete();
+            } catch(e) { fail(e); }
           }
         } else {
+          if (sceneTransPending) return;
           // Hold the black overlay until the building scene has finished loading
           // so the player never briefly sees the farm scene on entry.
           if (_isBuildingArea(currentArea) && _buildingScenes.has(currentArea) && !_buildingScenes.get(currentArea)) {
@@ -19840,6 +19887,7 @@
       let sceneTransCb    = null;     // fired once at peak darkness
       let sceneTransFromArea = null;  // area the player was in when the fade started
       let npcAreaLoaderGeneration = null; // Release only the loader generation owned by this transition.
+      let sceneTransEpoch = 0, sceneTransPending = false; // Async travel and nested fade ownership.
 
       // Active-area grid/scene/dimension accessors (getActiveCols/Rows/
       // Grid/Scene/TileAt) and building/den footprint collision checks
@@ -35159,7 +35207,7 @@
       }
       // Load town layout from workspace config (authoritative source)
       window.Music?.loadAudioCueIndexes().then(() => window.Music?.resetAmbientCueTimer()).catch(() => window.Music?.resetAmbientCueTimer());
-      _loadTownFromWorkspace().catch(() => {});
+      _loadTownFromWorkspace().catch(() => {}).then(() => spawnScheduledNpcs()).catch(e => console.warn('spawnScheduledNpcs failed:', e));
       debugLog('canvas resized, split wide-screen layout active, controls bound, animation loop requested');
 
       // ── Onboarding gate ────────────────────────────────────────────

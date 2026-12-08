@@ -992,14 +992,16 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       if (!useLoader) return original.call(this, callback, ...args);
 
       show({ reason: 'world-map-transition' });
+      const generation = state.generation; // The callback can start a newer cold-area loader.
+      const finish = reason => { if (generation === state.generation) return hide(reason); };
       const wrappedCallback = typeof callback === 'function'
         ? function (...callbackArgs) {
             let result;
             try { result = callback.apply(this, callbackArgs); }
-            catch (error) { hide('world-map-transition-error'); throw error; }
+            catch (error) { finish('world-map-transition-error'); throw error; }
             Promise.resolve(result).then(
-              () => hide('world-map-transition-ready'),
-              () => hide('world-map-transition-error'),
+              () => finish('world-map-transition-ready'),
+              () => finish('world-map-transition-error'),
             );
             return result;
           }

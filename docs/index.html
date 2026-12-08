@@ -230,10 +230,10 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261207h216fe31"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261208lazyNpc2"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
-  <script src="js/offarea-npc-tick.js?v=20261130weekend3"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
+  <script src="js/offarea-npc-tick.js?v=20261208lazyNpc2"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
   <!-- Accepted alcohol handoff + NPC playback; game.js supplies private-state adapters. -->
   <script src="js/npc-drink-interaction.js?v=20261119komaRigIdle5"></script>
   <script src="js/player-yawn-stretch-presentation.js?v=20261206h4aabe44"></script> <!-- Final-render player yawn stretch; temporarily hides held visuals without unequipping them. -->
@@ -2943,7 +2943,7 @@
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
-  <script src="js/loading-screen-runtime.js?v=20261206hf46c9f2"></script>
+  <script src="js/loading-screen-runtime.js?v=20261208lazyNpc2"></script>
   <!-- Background requests/assets: no panel or render-loop polling. -->
   <script src="js/live-loading-status.js?v=20261206h83f46c2"></script>
   <!-- Secondary proximity dialogue: NPC chathead greetings, companion
@@ -3073,7 +3073,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261208ambientHunt2"></script>
+  <script src="game.js?v=20261208lazyNpc2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261126farmGuide3"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

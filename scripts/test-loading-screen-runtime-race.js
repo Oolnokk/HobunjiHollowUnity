@@ -140,6 +140,15 @@ async function settle(promise) {
   capturedDeps.startSceneTransition(() => { if (false) enterZone('map_southern_cloud_forest'); });
   assert.ok(runtime.getDebug().generation > beforeBuilding, 'captured world-map transition starts the loader before its callback');
   assert.equal(callbackRuns, 2, 'transition wrapper preserves callback execution for both filtered and loaded transitions');
+  let finishOldTransition;
+  capturedDeps.startSceneTransition(() => { if (false) enterZone('old'); return new Promise(resolve => { finishOldTransition = resolve; }); });
+  const replacement = runtime.show({reason:'mine-floor-load'});
+  const replacementGeneration = runtime.getDebug().generation;
+  finishOldTransition();
+  await settle(replacement);
+  assert.equal(runtime.getDebug().generation,replacementGeneration);
+  assert.equal(runtime.getDebug().visible,true,'an earlier transition may not dismiss the newer loader');
+  await runtime.hide('test-ready');
 
   const first = runtime.show();
   for (let i = 0; i < 10; i++) await Promise.resolve();

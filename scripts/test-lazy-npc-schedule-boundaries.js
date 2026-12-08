@@ -4,16 +4,16 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('docs/js/offarea-npc-tick.js','utf8');
 let area='town', minute=600, day=1, revision=0, players=1, decisions=0;
-const targets=new Map(), moves=[];
+const targets=new Map(), moves=[]; let routeAvailable = true, brokenId = null;
 const window={
   CalendarSystem:{getHour:()=>minute/60,getRawDay:()=>day},
   ActorRegistry:{playerCount:()=>players,isAnyPlayerInArea:()=>false},
   NpcScheduling:{getTargetRevision:()=>revision,hasPresenceSchedule:r=>!!r.visitorPresence},
-  NpcPathfinding:{findNpcAreaLink:(from,to)=>({toArea:to,spawn:{c:1,r:2}})},
+  NpcPathfinding:{findNpcAreaLink:(from,to)=>routeAvailable ? ({toArea:to,spawn:{c:1,r:2}}) : null},
 };
 vm.runInNewContext(source,{window,performance:{now:()=>0},URLSearchParams});
 const T=window.OffAreaNpcTick;
-T.init({getCurrentArea:()=>area,resolveLogicalTarget:r=>{decisions++;return targets.get(r.id)},relocateLogical:(w,t,p,options)=>{
+T.init({getCurrentArea:()=>area,resolveLogicalTarget:r=>{decisions++;if(r.id===brokenId)throw Error('broken schedule');return targets.get(r.id)},relocateLogical:(w,t,p,options)=>{
   assert.equal(options.deferLoad,true);
   w.area=t.area; w.currentScheduleTarget=t; moves.push([w.rec.id,p.c,p.r]);return true;
 }});
@@ -45,6 +45,16 @@ T.reconcileBatch(walkers); locked=true;lockRevision++;
 T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),false,'new movement owner wakes a dormant NPC immediately');
 locked=false;lockRevision++;T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),true);
 const priorDay=decisions;day++;T.reconcileBatch(walkers);assert.ok(decisions>priorDay);
+// A walker leaving the visible map must park immediately, not keep updating for a full game minute.
+const departure=actor('departure','inn');walkers.push(departure);targets.set('departure',goal('town'));
+T.noteDeparture(departure);departure.area='town';T.noteDeparture(departure);
+assert.equal(T.skipDormant(departure),true);
+T.reconcileBatch(walkers);assert.equal(T.skipDormant(departure),true);
+// No authored route: never wake an unseen actor into full pathfinding or teleport it on screen.
+routeAvailable=false;targets.set('departure',goal('inn'));minute++;
+T.reconcileBatch(walkers);assert.equal(departure.area,'town');assert.equal(T.skipDormant(departure),true);
+routeAvailable=true;minute++;T.reconcileBatch(walkers);assert.equal(departure.area,'inn');assert.equal(T.skipDormant(departure),false);
+brokenId='c';minute++;T.reconcileBatch(walkers);assert.equal(T.skipDormant(c),true,'one bad logical schedule is isolated');
 players=2;assert.equal(T.reconcileBatch(walkers),false);assert.equal(T.skipDormant(c),false);
 players=1;T.setEnabled(true);assert.equal(T.reconcileBatch(walkers),false);T.setEnabled(false);
 window.DevTestingSwitchbox={flags:{noNpcBehavior:true}};

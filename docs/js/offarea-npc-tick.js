@@ -14,7 +14,7 @@
       || window.localStorage?.getItem('hobunjiOffAreaNpcTick') === '1';
   } catch (_) { enabled = false; }
 
-  function init(nextDeps) { deps = nextDeps || {}; }
+  function init(nextDeps) { deps = nextDeps || {}; resetBatch(); }
 
   // True only for walkers nobody can see AND that need no per-frame control from another system.
   function eligible(w) {
@@ -118,14 +118,22 @@
   let dormant = new WeakSet(); // Rebuilt only at a schedule boundary or roster/area change.
   let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
   let batchEmergency = null, batchRevision = null, batchReady = false;
-  let batchLockRevision = null, batchSpouse = null; // Shared ownership invalidation, not one lock scan per dormant walker.
+  let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
   const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  function resetBatch() {
+    dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
+  }
+  function canParkRecord(rec) {
+    return !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
+      && !rec.scheduleHooks?.__porakanekiCampRuntime && !rec.visitorPresence
+      && !window.NpcScheduling?.hasPresenceSchedule?.(rec)
+      && window.RomanceSystem?.getSpouse?.()?.npcId !== rec.id;
+  }
   function ordinary(w) {
-    if (!w?.rec?.id || w.rec.dead || w.rec.deceased || (!w.rec.scheduleHooks && !w.rec.agenda?.length)
+    if (!canParkRecord(w?.rec)
         || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._npcCliffClimb
         || w.pause === Infinity || w.combatTutorialSuspended || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())
-        || deps.isDialogueOrCutsceneWalker?.(w) || window.NpcScheduling?.hasPresenceSchedule?.(w.rec)
-        || window.RomanceSystem?.getSpouse?.()?.npcId === w.rec.id
+        || deps.isDialogueOrCutsceneWalker?.(w)
         || window.CharacterActionLocks?.isLocked?.('npc:'+w.rec.id,'movement')
         || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) return false;
     return !w.currentScheduleTarget?.overrideOwner || w.currentScheduleTarget.overrideOwner === 'weekend-cliques';
@@ -138,9 +146,14 @@
   function batchActive() {
     return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
   }
+  function canPark(w) { return batchActive() && ordinary(w); }
+  function noteDeparture(w) {
+    if (!canPark(w) || w.area === deps.getCurrentArea?.()) return;
+    dormant.add(w); batchDirty = true;
+  }
   function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
     if (!batchActive() || !Array.isArray(walkers) || window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
-      if (batchArea !== null) { dormant = new WeakSet(); batchArea = null; batchCount = -1; }
+      if (batchArea !== null || batchReady) resetBatch();
       return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
     }
     const area = deps.getCurrentArea?.();
@@ -153,7 +166,7 @@
     const entering = batchArea !== area;
     const newlyReady = ready && !batchReady;
     if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
-    if (!entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
+    if (!batchDirty && !entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
         && batchEmergency === emergency && batchRevision === revision && batchLockRevision === lockRevision && batchSpouse === spouse) return true;
     const oldDormant = dormant;
     const nextDormant = new WeakSet();
@@ -165,7 +178,14 @@
       const coveredEntry = covered && (entering || newlyReady) && (unseen || wasDormant || batchArea !== null);
       if ((!unseen && !coveredEntry) || !ordinary(w)) continue;
       // Only ordinary unseen records are evaluated here; active walkers own their own decisions.
-      const target = deps.resolveLogicalTarget?.(w.rec);
+      let target;
+      try { target = deps.resolveLogicalTarget?.(w.rec); }
+      catch (error) {
+        batchStats.fallbacks++;
+        if (unseen) nextDormant.add(w);
+        deps.reportError?.(w,error); // One broken schedule must not abort an entire map transition.
+        continue;
+      }
       batchStats.decisions++;
       if (!target) {
         if (unseen) { nextDormant.add(w); w.currentScheduleTarget = null; window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null); }
@@ -182,7 +202,7 @@
           const landing = arrivalDoor(w.area, destination);
           if (Number.isFinite(landing?.c) && Number.isFinite(landing?.r)
               && deps.relocateLogical?.(w,target,landing,{deferLoad:true})) batchStats.arrivals++;
-          else batchStats.fallbacks++; // A missing link is a native routing exception, never a visible teleport.
+          else { nextDormant.add(w); batchStats.fallbacks++; } // No route: stay dormant instead of running unseen pathfinding or visibly teleporting.
         }
         continue;
       }
@@ -199,7 +219,7 @@
     }
     dormant = nextDormant;
     batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
-    batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true;
+    batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true; batchDirty = false;
     return true;
   }
   function skipDormant(w) {
@@ -212,7 +232,8 @@
   }
 
   window.OffAreaNpcTick = {
-    init, step, eligible, logicalStep, reconcileBatch, skipDormant,
+    init, step, eligible, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    invalidateBatch() { batchDirty = true; },
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
     setEnabled(on) { enabled = !!on; return enabled; },
     isEnabled: () => enabled,

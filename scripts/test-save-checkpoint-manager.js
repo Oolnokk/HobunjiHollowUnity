@@ -568,7 +568,7 @@ const vm = require('node:vm');
   const travelCalls = []; // Captures completed transitions without needing the WebGL game.
   const transitionContext = vm.createContext({ window: { HobunjiSaveCheckpoints: { saveMapChange: entry => travelCalls.push(entry) } }, travelCalls });
   vm.runInContext(`let sceneTransAlpha = 0, sceneTransDir = 0, sceneTransCb = null, sceneTransFromArea = null, currentArea = 'farm';
-    let npcAreaLoaderGeneration = null;
+    let npcAreaLoaderGeneration = null, sceneTransEpoch = 0, sceneTransPending = false;
     function reconcileNpcAreaSchedules() { return true; }
     const _buildingScenes = new Map();
     const _isBuildingArea = area => area.startsWith('map_i_');
