@@ -305,7 +305,7 @@
     await budget.processPixels('shade-fill', px, {
       targetRgb, mask, sourceKey: sourceKey ? { ...sourceKey } : null,
       shadeReference: authoredShadeReference(sourceReferenceHex), config, debugLabel,
-    }, fallback);
+    }, fallback, { priority: activeComposePriority });
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
@@ -362,7 +362,7 @@
     if (!masks) _sourceKeyPaintMasks.set(image, masks = new Map());
     const key = [sourceKey.hex, sourceKey.hueTolerance, sourceKey.minSaturationRatio, sourceKey.minValue].join('|'); // Distinguishes source-key rules for cached sprites.
     if (masks.has(key)) return masks.get(key);
-    await window.PixelWorkYield?.maybeYield();
+    await window.PixelWorkYield?.maybeYield(activeComposePriority);
     const width = image.naturalWidth, height = image.naturalHeight;
     const canvas = makeCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -377,7 +377,7 @@
   async function artworkAlphaMask(url) {
     const image = await loadImage(url);
     if (_artworkAlphaMasks.has(image)) return _artworkAlphaMasks.get(image);
-    await window.PixelWorkYield?.maybeYield();
+    await window.PixelWorkYield?.maybeYield(activeComposePriority);
     const width = image.naturalWidth, height = image.naturalHeight;
     const canvas = makeCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -432,9 +432,9 @@
       const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0);
       const data = ctx.getImageData(0, 0, c.width, c.height);
-      await window.PixelWorkYield?.maybeYield();
+      await window.PixelWorkYield?.maybeYield(activeComposePriority);
       await recolorPixelsAsync(data.data, targetRgb, options);
-      await window.PixelWorkYield?.maybeYield();
+      await window.PixelWorkYield?.maybeYield(activeComposePriority);
       ctx.putImageData(data, 0, 0);
       return c;
     };
@@ -445,7 +445,7 @@
     if (_recolorCache.has(key)) return cachedRecolor(key);
     const promise = (async () => {
       const img = await loadImage(url);
-      await window.PixelWorkYield?.maybeYield(); // Lets a frame present between queued recolor passes (see pixel-work-yield.js).
+      await window.PixelWorkYield?.maybeYield(activeComposePriority); // Lets a frame present between queued recolor passes (see pixel-work-yield.js).
       mask = fitMaskToImage(mask, img.naturalWidth, img.naturalHeight);
       const maskMatches = !!mask && mask.width === img.naturalWidth && mask.height === img.naturalHeight; // Used to choose authored-region recolor versus an explicitly allowed full-sprite recolor.
       if (!maskMatches && !allowUnmasked && !sourceKey) return img;
@@ -465,7 +465,7 @@
     if (_recolorCache.has(key)) return cachedRecolor(key);
     const promise = (async () => {
       const img = await loadImage(url);
-      await window.PixelWorkYield?.maybeYield();
+      await window.PixelWorkYield?.maybeYield(activeComposePriority);
       return paintRecolor(img, hexToRgb(color), sourceKey // Keyed: preserve non-coat detail present in Moot's overcoat PNG.
         ? { sourceKey, sourceReferenceHex, debugLabel: `animal-pattern:${url}` }
         : {});
@@ -626,9 +626,9 @@
         setPatternPaintDebug(regionId, { ...debugBase, status: 'failed', reason: 'weaving stack compositor unavailable', motifRefs });
         return null;
       }
-      if (regionMask) await window.PixelWorkYield?.maybeYield();
+      if (regionMask) await window.PixelWorkYield?.maybeYield(activeComposePriority);
       const clippedSource = regionMask ? maskedRegionCanvas(imageOrCanvas, regionMask) : imageOrCanvas;
-      const rendered = await compositor(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern', { ...(compositorOptions || {}), fusedPrimaryCount }); // Same-layer masks are unioned; a distinct overpass still retains its clearance and secondary ink.
+      const rendered = await compositor(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern', { ...(compositorOptions || {}), fusedPrimaryCount, pixelPriority: activeComposePriority }); // Same-layer masks are unioned; a distinct overpass still retains its clearance and secondary ink.
       const applied = !!rendered && rendered !== clippedSource;
       setPatternPaintDebug(regionId, {
         ...debugBase,
@@ -670,7 +670,9 @@
   let composePending = 0, composeActive = 0; // Existing mobile cache counters include queued and active jobs.
   let composeFailures = 0, lastComposeFailure = null; // Incomplete frames reject and retry, never become cached plain sprites.
   let composeDrainScheduled = false, composePetStreak = 0; // At most one active queue drain.
-  let composePetStarts = 0, composePromotions = 0; // Visible performance counters, no per-frame inspection.
+  let composePetStarts = 0, composePromotions = 0;
+  let activeComposeJob = null; // Primitive queue/service timings for the current animal artwork.
+  const recentPetComposes = []; // Only the last eight owned-pet compositions, not every wildlife frame. // Visible performance counters, no per-frame inspection.
 
   function composePriority(options) {
     const value = typeof options === 'string' ? options : options?.priority; // Role passed by farm/game/shoulder render callers.
@@ -732,16 +734,27 @@
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
       activeComposePriority = job.priority;
+      const startedAt = Date.now();
+      activeComposeJob = {kind:job.kind,frame:job.frame,priority:job.priority,queuedMs:Math.max(0,startedAt-job.queuedAt),startedAt};
+      let succeeded=false;
       if (job.priority >= 2) { composePetStreak++; composePetStarts++; }
       else composePetStreak = 0;
       try {
         if (completed && typeof setTimeout === 'function') await new Promise(resolve => setTimeout(resolve, 0)); // Avoid a long unbroken main-thread burst.
-        job.resolve(await composeFrameNow(job.kind, job.frame, job.genotype, job.blinkShut));
+        const canvas=await composeFrameNow(job.kind, job.frame, job.genotype, job.blinkShut);
+        succeeded=!!canvas;
+        job.resolve(canvas);
       } catch (error) {
         composeFailures++;
         lastComposeFailure = { kind: job.kind, frame: job.frame, message: String(error?.message || error), at: Date.now() }; // Mobile report shows real incomplete-art failures.
         job.reject(error); // Never publish a partially colored/patterned frame.
       } finally {
+        if(job.priority>=2){
+          const row={...activeComposeJob,serviceMs:Math.max(0,Date.now()-startedAt),succeeded};
+          recentPetComposes.push(row);if(recentPetComposes.length>8)recentPetComposes.shift();
+          window.__farmLog?.(`[pet art] ${row.kind}/${row.frame}: queue ${row.queuedMs}ms, compose ${row.serviceMs}ms, ${succeeded?'ready':'failed'}`, 'wildlife');
+        }
+        activeComposeJob=null;
         activeComposePriority = 0;
         composeActive--;
         composePending--;
@@ -754,7 +767,7 @@
     const key = composeRequestKey(kind, frame, genotypeSignature(kind, genotype), blinkShut);
     if (priority >= 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
     return new Promise((resolve, reject) => {
-      composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
+      composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), queuedAt: Date.now(), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
       composePending++;
       scheduleComposeDrain();
     });
@@ -1021,7 +1034,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority === 3).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority === 3).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt)} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);
