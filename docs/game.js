@@ -7423,6 +7423,19 @@
         // idle/run frame swap.
         if (!c.def.sprites) return;
         if (c.avatarRef?.swarm) return; // Honeyfuzzle swarm: no idle/run states; updateCreatureMesh drives its shared wing tick every frame.
+        // First owned appearance always requests one stable eyes-open idle frame. A moving or blinking
+        // pet otherwise queues several equally urgent full-resolution jobs before any one becomes visible.
+        if (ownedAppearance && genotypeKind && window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]
+            && !c._genotypeReadyFrames?.size && !asleep) {
+          const dx = c.x-player.x, dy = c.y-player.y;
+          const applied = setCreatureFrame(c.avatarRef,c.def.sprites.idle,genotypeKind,'idle',renderGenotype,false,
+            {priority:'pet-initial',distanceSquared:dx*dx+dy*dy});
+          c.currentFrameUrl=c.def.sprites.idle;
+          c._blinkAppliedShut=false;
+          c._animLastX=c.x; c._animLastY=c.y;
+          if(applied) (c._genotypeReadyFrames||(c._genotypeReadyFrames=new Set())).add('idle');
+          return; // Start normal animation only after the first complete color/pattern texture is bound.
+        }
         if (!moving) {
           const frameKey = 'idle';
           const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
