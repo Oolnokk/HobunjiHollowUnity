@@ -58,7 +58,7 @@
     eventCacheHits: 0, eventRevalidations: 0, eventRevalidatedNodes: 0, legacyRevalidatedNodes: 0,
     auditChecks: 0, auditViolations: 0, auditNodes: 0, auditMs: 0, eventWatchMs: 0, eventWatchNodes: 0,
     legacyRootsVisited: 0, topologyInvalidationMs: 0, layerInvalidationMs: 0, framePollOverheadMs: 0,
-    enrollmentNodes: 0, enrollmentMs: 0 };
+    enrollmentNodes: 0, enrollmentMs: 0, legacyBudgetChargedNodes: 0 };
   let lastAuditViolation = null; // Mobile probe exports the last mismatch, without retaining a scene graph.
   const watchStack = []; // Reused only when installing instance-local layer observers.
   const watchedStates = new Set(); // Weak references: rollback must not retain evicted scenes.
@@ -146,6 +146,7 @@
         pending.push(child);
       }
     }
+    state.enrolledNodes = members.length; // Exact node count until topology retirement; preserve the legacy polling cursor cadence.
     owners.set(object, state);
     for (const node of members) memberOwners.set(node, state);
     eventStats.enrolled++;
@@ -272,23 +273,33 @@
     if (profile) measured.profiledFrames++;
     const pollStarted = profile ? performance.now() : 0;
     const unionBefore = measured.unionMs;
-    let index = cursors.get(scene) || 0, spent = 0, visited = 0;
-    while (spent < budget && visited < children.length) {
+    let index = cursors.get(scene) || 0, spent = 0, charged = 0, visited = 0;
+    while (charged < budget && visited < children.length) {
       if (index >= children.length) index = 0;
       const child = children[index++];
       visited++;
-      if (!isStaticSceneryRoot(child) || (eventDrivenEnabled && owners.has(child))) continue;
+      if (!isStaticSceneryRoot(child)) continue;
+      const state = eventDrivenEnabled ? owners.get(child) : null;
+      if (state) {
+        // Account for the same legacy budget without scanning an owned subtree.
+        // After retirement its size is unknown; never delay remaining legacy
+        // roots by charging more than the single guaranteed root node.
+        charged += state.retired ? 1 : state.enrolledNodes;
+        continue;
+      }
       const start = profile ? performance.now() : 0;
       const union = layerUnion(child);
       if (profile) measured.unionMs += performance.now() - start;
       unions.set(child, { mask: union.mask, nodes: union.nodes, childCount: child.children.length, refs: child.children.slice() }); // refs: identity check before pruning on cached data.
       const nodes = union.nodes;
       spent += nodes;
+      charged += nodes;
     }
     cursors.set(scene, index);
     stats.revalidatedNodes += spent;
     eventStats.legacyRevalidatedNodes += spent;
     eventStats.legacyRootsVisited += visited;
+    eventStats.legacyBudgetChargedNodes += charged;
     if (profile) eventStats.framePollOverheadMs += Math.max(0, performance.now() - pollStarted - (measured.unionMs - unionBefore));
   }
 
@@ -412,9 +423,14 @@
     beginFrame,
     beginPass,
     restore,
+    finishFrame() { if (depth) restore(); }, // Defensive only: normal scopes have already ended; no steady allocation.
     setEnabled(value) {
-      enabled = value !== false;
-      if (!enabled) { restore(); releaseAllWatches(); }
+      const next = value !== false;
+      if (next !== enabled) {
+        enabled = next;
+        if (!enabled) { restore(); releaseAllWatches(); }
+        unions = new WeakMap(); // Do not resume a legacy cache after a disabled interval.
+      }
       return enabled;
     },
     isEnabled: () => enabled,
