@@ -146,5 +146,36 @@ function triangleSoup(meshes) {
   assert.strictEqual(api.mesaBatchSnapshot().zones[mapId], undefined, 'releaseZone drops the evicted zone from the batch registry');
   assert.ok(!scene.children.some(o => o.userData.plateauMesaRenderBatch), 'and removes its render batches');
 
+  // Force a slice boundary at every generator checkpoint, with deterministic timers.
+  let clock=0, timerSerial=0;
+  const queued=new Map();
+  context.performance={now:()=>{clock+=7;return clock;}};
+  context.setTimeout=fn=>{queued.set(++timerSerial,fn);return timerSerial;};
+  context.clearTimeout=id=>queued.delete(id);
+  const step=()=>{const [id,fn]=queued.entries().next().value;queued.delete(id);fn();};
+  const drain=()=>{let count=0;while(queued.size){assert(++count<10000,'bounded render batch drain');step();}};
+  const fresh=()=>{
+    for(const object of scene.children.slice())scene.remove(object);
+    return buildLikeGameJs();
+  };
+  let sliced=fresh();
+  step();
+  assert(api.mesaBatchSnapshot().pending>0,'actual batch construction suspends before publication');
+  assert(sliced.every(mesh=>mesh.visible),'no source hidden during incomplete batching');
+  api.releaseZone(mapId);
+  assert.equal(queued.size,0,'eviction cancels pending slices');
+  assert(sliced.every(mesh=>mesh.visible),'cancelled batches never hide terrain');
+  sliced=fresh();step();
+  sliced[0].geometry.attributes.position.needsUpdate=true;
+  drain();
+  assert(sliced.every(mesh=>mesh.visible),'a changed attribute revision prevents stale publication');
+  assert(!scene.children.some(o=>o.userData.plateauMesaRenderBatch));
+  sliced=fresh();drain();
+  const stagedBatches=scene.children.filter(o=>o.userData.plateauMesaRenderBatch);
+  assert.equal(stagedBatches.length,2);
+  assert.deepStrictEqual(triangleSoup(stagedBatches),triangleSoup(sliced.filter(m=>!m.visible)),'sliced merge preserves triangles, UVs and materials');
+  assert.equal(api.mesaBatchSnapshot().pending,0);
+  api.releaseZone(mapId);
+  assert(sliced.every(mesh=>mesh.visible));
   console.log('PASS plateau mesa render batching');
 })().catch(error => { console.error(error); process.exit(1); });
