@@ -21,6 +21,7 @@ const npcWalker = { rec: { id: 'test_npc' }, area: 'town', root: root(1.5) };
 
 let observed = null;
 let observedPlayerRoot = null;
+let observedFollowerRoot = null, renderFailure = false;
 const renderer = {
   render() {
     observed = {
@@ -37,7 +38,9 @@ const renderer = {
       farmShadow: farmAnimal.groundShadow.position.y,
       npc: npcWalker.root.position.y,
       player: observedPlayerRoot?.position?.y ?? null,
+      follower: observedFollowerRoot?.position?.y ?? null,
     };
+    if (renderFailure) throw Error('synthetic draw failure');
   },
 };
 
@@ -209,8 +212,7 @@ npcHeldRoot.children.push(stanceWrapper, npcFeetMesh, npcToolMesh);
 assert.equal(context.window.HobunjiAnimalSubtleElevation.rigCentroidWorldY(npcHeldRoot), 1,
   'held-stance wrapper keeps the NPC body in the centroid while toolPlane geometry is excluded');
 
-// Water regression: water detection remains available for hazards, but entering
-// a river/stream must not add any water-specific render-Y translation.
+// Tile-water detection still drives hazards, but only visible indexed water can shift a portrait.
 normalCompanion.x = 4.5;
 normalCompanion.y = 7.5;
 normalCompanion.def = { canSwim: true };
@@ -237,6 +239,63 @@ assert.equal(context.window.HobunjiAnimalSubtleElevation.isInSwimWater(normalCom
 debug = context.window.HobunjiAnimalSubtleElevation.getDebug();
 assert.equal(debug.waterActors, 0, 'water diagnostics confirm no actor received a water Y correction');
 assert.equal(debug.lastWaterSurfaceY, null, 'no water-surface Y correction is recorded when render shifting is disabled');
+
+// Global swimming presentation is independent of material opacity.
+let opaqueMode = false;
+const follower = root(3); // A scene-sibling held tool receives the same render-only delta.
+observedFollowerRoot = follower;
+context.window.PlayerBodyTransformComposer.getVisualRoots = () => [playerRoot, follower];
+context.window.HeldObjectRenderOrder = { isOpaqueWaterNoReplays: () => opaqueMode, createWaterSurfaceSampler: () => (x,z) =>
+  x === 4.5 && z === 7.5 ? 0.75 : null };
+for (const opaque of [false,true,false]) {
+  opaqueMode = opaque;
+  renderer.render();
+  assert.ok(Math.abs(observed.player - (0.75 - 1 - 0.35)) < 1e-9, 'player centroid accounts for the later composer lift');
+  assert.equal(observed.companion,1.35,'above-water animal does not snap down to water');
+  assert.equal(observed.npc,1.5,'above-water NPC does not snap down to water');
+  assert.equal(playerRoot.position.y,0,'player movement position restores');
+  assert.ok(Math.abs(observed.follower - (3 + observed.player)) < 1e-9,'scene-sibling equipment moves by the same render delta');
+  assert.equal(follower.position.y,3,'external equipment position restores');
+  assert.equal(context.window.HobunjiAnimalSubtleElevation.getDebug().waterActors,1);
+}
+// Use the actual painted centroid metadata in a transformed portrait, not the whole rig bounds.
+bodyMesh.userData={visualCentroidLocalX:.1,visualCentroidLocalY:.2,visualCentroidLocalZ:.3};
+bodyMesh.matrixWorld.elements=[1,2,0,0,0,2,0,0,0,3,1,0,0,.4,0,1];
+context.window.WorldPortraitLife={getPlayerAvatar:()=>({group:bodyMesh})};
+renderer.render();
+assert.ok(Math.abs(observed.player - (.75-1.9-.35))<1e-9,'painted centroid uses its transformed local point');
+renderFailure=true;
+assert.throws(()=>renderer.render(),/synthetic draw failure/);
+renderFailure=false;
+assert.equal(playerRoot.position.y,0,'draw failure restores player');
+assert.equal(follower.position.y,3,'draw failure restores equipment');
+delete context.window.WorldPortraitLife;delete bodyMesh.userData;delete bodyMesh.matrixWorld.elements;
+normalCompanion.halfHeight = 0.8;
+renderer.render();
+assert.equal(observed.companion,.75,'center-origin animal with submerged feet floats even if its root was above water');
+assert.equal(normalCompanion.avatarRef.group.position.y,1,'animal Y restores');
+normalCompanion._freeJump = {phase:'air'};
+renderer.render();
+assert.equal(observed.companion,1.35,'airborne animal keeps its pose even while over wet tiles');
+delete normalCompanion._freeJump;
+delete normalCompanion.halfHeight;
+combatDeps.player._freeJump = {phase:'air'};
+renderer.render();
+assert.equal(observed.player,0,'airborne player is not pulled down');
+delete combatDeps.player._freeJump;
+context.window.Mounts = {rideState:'mounted',rideEntity:normalCompanion};
+normalCompanion.halfHeight = .8;
+renderer.render();
+assert.ok(Math.abs(observed.player - (.75-1.35)) < 1e-9,'mounted rider inherits carrier shift, not independent swim height');
+assert.equal(observed.companion,.75);
+assert.equal(playerRoot.position.y,0);
+context.window.Mounts.rideState='mountingUp';
+renderer.render();
+assert.equal(observed.companion,1.35,'mounting transition does not independently move the carrier');
+assert.equal(observed.player,0);
+delete context.window.Mounts;
+delete normalCompanion.halfHeight;
+delete context.window.HeldObjectRenderOrder;
 
 // Prone-water regression: ResourceSystem.tick stays authoritative for normal
 // maintenance, then the shared bridge adds environmental Health damage and
@@ -287,7 +346,7 @@ console.log('animal subtle elevation + water-Y revert/prone-water regression che
     PixelProbe: { init() {} },
   });
   vm.runInNewContext(source, hookContext, { filename: 'animal-subtle-elevation-bridge.js' });
-  hooksWindow.Combat.init({ getCurrentArea: () => 'town', hostileObjects: new Set(), companionObjects: new Set([companion2]), corpseObjects: new Set() });
+  hooksWindow.Combat.init({ TILE:1, getCurrentArea: () => 'town', hostileObjects: new Set(), companionObjects: new Set([companion2]), corpseObjects: new Set() });
   hooksWindow.FarmAnimals.init({ getCurrentArea: () => 'town', animalObjects: new Set() });
   hooksWindow.PixelProbe.init({ getCurrentArea: () => 'town', renderer: gameRenderer, npcWalkers: [] });
   assert.ok(hooksWindow.RenderHooks.list().includes('animal-subtle-elevation'), 'the bridge registers a render hook instead of wrapping render()');
@@ -300,6 +359,16 @@ console.log('animal subtle elevation + water-Y revert/prone-water regression che
   assert.equal(companion2.avatarRef.group.position.y, 1, 'restored once the world frame ends');
   const hook = hooksWindow.RenderHooks.getDebug().hooks.find(entry => entry.id === 'animal-subtle-elevation');
   assert.equal(hook.applies, 1, 'lift computed once for four passes');
+  assert.ok(hooksWindow.RenderHooks.list().includes('water-centroid'));
+  companion2.halfHeight = 1;
+  hooksWindow.HeldObjectRenderOrder = {createWaterSurfaceSampler: () => () => .75};
+  hooksWindow.RenderHooks.beginWorldFrame({renderer:gameRenderer,scene});
+  for (let i=0;i<4;i++) gameRenderer.render(scene,{});
+  assert.deepEqual(seenDuringPasses.slice(-4),[.75,.75,.75,.75],'all passes see the same floating pose');
+  hooksWindow.RenderHooks.endWorldFrame();
+  assert.equal(companion2.avatarRef.group.position.y,1,'late float restores before early terrain lift');
+  delete hooksWindow.HeldObjectRenderOrder;
+  delete companion2.halfHeight;
   const otherRenderer = Object.create(WebGLRenderer.prototype);
   otherRenderer.__hobunjiR128NativeRender = () => { seenDuringPasses.push(companion2.avatarRef.group.position.y); };
   otherRenderer.render({ isScene: true }, {});

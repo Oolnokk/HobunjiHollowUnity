@@ -578,6 +578,75 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
     assert.equal(slushPixels.uvRunsAfterEdits, 1, 'digging/filling did not rerun whole-zone UV mapping');
     assert.equal(slushPixels.editChunks, 2, 'boundary edit rebuilt only the two adjacent chunks');
     console.log('Slush world mask WebGL, dig/fill, season reuse: PASS ' + JSON.stringify(slushPixels));
+    // Actual shipping shader/material toggle, not a synthetic opacity flag.
+    for (const script of ['render-layers','render-hooks','social-action-r128-render-bridge',
+      'surface-occlusion-composer','held-object-render-order','merged-water-renderer']) {
+      await slushPage.addScriptTag({path:path.join(root,'docs/js',script+'.js')});
+    }
+    const opaque = await slushPage.evaluate(() => {
+      const T = window.THREE, held = window.HeldObjectRenderOrder;
+      const renderer = new T.WebGLRenderer({alpha:true,antialias:false,stencil:true});
+      renderer.setClearColor(0,0);
+      const target = new T.WebGLRenderTarget(64,64,{stencilBuffer:true});
+      const pixel = new Uint8Array(4);
+      const draw = (scene,camera) => {
+        renderer.setRenderTarget(target);
+        window.RenderHooks.beginWorldFrame({renderer,scene,camera});
+        try { renderer.render(scene,camera); } finally { window.RenderHooks.endWorldFrame(); }
+      };
+      const read = (x,y=32) => { renderer.readRenderTargetPixels(target,x,y,1,1,pixel); return [...pixel]; };
+      const overhead = (left,right,top,bottom,x,z) => {
+        const camera = new T.OrthographicCamera(left,right,top,bottom,.1,20);
+        camera.position.set(x,5,z);camera.up.set(0,0,-1);camera.lookAt(x,0,z);return camera;
+      };
+      const slushScene = window.slushFixture.scene, slushCamera=overhead(-32,32,4,-4,32,4);
+      const slushMaterial=slushScene.children[0].children[0].material;
+      try {
+        draw(slushScene,slushCamera);
+        const slushBefore=read(5)[3];
+        held.setOpaqueWaterNoReplays(true);
+        draw(slushScene,slushCamera);
+        const slushOn=read(5)[3], slushDepth=slushMaterial.depthWrite;
+        held.setOpaqueWaterNoReplays(false);
+        draw(slushScene,slushCamera);
+        const slushAfter=read(5)[3];
+        const scene=new T.Scene(),camera=overhead(-1,1,.5,-.5,1,.5);
+        const waterMaterial=window.MergedWaterRenderer.createMaterial(T,{opacity:.65});
+        const water=window.MergedWaterRenderer.createMesh(T,waterMaterial,[
+          {col:0,row:0,surfaceY:.8,coverage:.35,depth:.5},
+          {col:1,row:0,surfaceY:.8,coverage:.35,depth:.5}
+        ]);
+        scene.add(water);
+        const part=(x,y) => {
+          const mesh=new T.Mesh(new T.PlaneGeometry(.3,.3),new T.MeshBasicMaterial({color:0xff0000}));
+          mesh.rotation.x=-Math.PI/2;mesh.position.set(x,y,.5);scene.add(mesh);held.markHeldPlane(mesh);mesh.visible=false;return mesh;
+        };
+        const below=part(.5,.4),above=part(1.5,1.2);
+        draw(scene,camera);const waterBefore=read(16)[3];
+        held.setOpaqueWaterNoReplays(true);
+        const count0=held.performanceCounters();
+        draw(scene,camera);const opaqueOnly=read(16);
+        below.visible=above.visible=true;
+        draw(scene,camera);const submerged=read(16),emerged=read(48);
+        const count1=held.performanceCounters(), waterDepth=waterMaterial.depthWrite;
+        below.visible=above.visible=false;
+        held.setOpaqueWaterNoReplays(false);
+        draw(scene,camera);const waterAfter=read(16)[3];
+        held.forgetScene(scene);
+        return {slushBefore,slushOn,slushAfter,slushDepth,waterBefore,waterAfter,opaqueOnly,submerged,emerged,waterDepth,
+          bypass:count1.opaqueNoReplayFrames-count0.opaqueNoReplayFrames,
+          overlay:count1.selectiveOverlayCount-count0.selectiveOverlayCount,
+          waterReplay:count1.waterReplayCount-count0.waterReplayCount};
+      } finally {held.setOpaqueWaterNoReplays(false);renderer.setRenderTarget(null);target.dispose();renderer.dispose();}
+    });
+    assert(opaque.slushBefore>0 && opaque.slushBefore<255 && opaque.slushOn===255 && opaque.slushAfter===opaque.slushBefore && opaque.slushDepth,
+      'real slush alpha mask switches off and restores: '+JSON.stringify(opaque));
+    assert(opaque.waterBefore>0 && opaque.waterBefore<255 && opaque.opaqueOnly[3]===255 && opaque.waterAfter===opaque.waterBefore && opaque.waterDepth,
+      'merged water coverage shader becomes opaque and restores: '+JSON.stringify(opaque));
+    assert.deepEqual(opaque.submerged,opaque.opaqueOnly,'submerged held mesh is behind opaque water');
+    assert.deepEqual(opaque.emerged,[255,0,0,255],'held mesh above water remains visible');
+    assert.equal(opaque.bypass,2);assert.equal(opaque.overlay,0);assert.equal(opaque.waterReplay,0);
+    console.log('Opaque slush/water GPU pixel and replay bypass: PASS '+JSON.stringify(opaque));
     await slushPage.close();
     assert.equal(pageErrors.length, 0, 'browser render/shader errors: ' + pageErrors.join('\n'));
     console.log('Held world depth WebGL cold/warm, with/without stencil, water and actor defaults: PASS');
