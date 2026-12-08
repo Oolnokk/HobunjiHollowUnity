@@ -166,6 +166,27 @@ assert.equal(skew.frameIntervals.meanMs,100,'wall-clock callback gap drives FPS'
 const off=S.registerTimingObserver({beginFrame(){throw Error('diagnostic error');}});
 assert.equal(typeof off,'function');tick(21100);off();
 assert.equal(errors.length,2,'driver and observer errors isolated');
+// Passive capture never occupies the explicit probe's timing slot.
+{
+  const calls=[];
+  let decline=false;
+  const stopPassive=S.registerTimingObserver({beginFrame(){calls.push('begin');return !decline;},subscriber(){calls.push('subscriber');},driver(){calls.push('driver');},endFrame(){calls.push('end');}},{fallback:true});
+  assert.equal(typeof stopPassive,'function');
+  assert.equal(S.registerTimingObserver({}, {fallback:true}),null);
+  tick(21200);
+  assert.equal(calls[0],'begin');assert.equal(calls.at(-1),'end');
+  calls.length=0;decline=true;tick(21300);
+  assert.deepEqual(calls,['begin']);
+  calls.length=0;decline=false;
+  P.start('forest');tick(21400);tick(21500);
+  const dedicated=P.finish();
+  assert.equal(dedicated.schedulerBoundaryAvailable,true);
+  assert.equal(dedicated.completeFrames,1);
+  assert.deepEqual(calls,[],'primary observer fully owns explicit probe');
+  tick(21600);assert.equal(calls.at(-1),'end');
+  stopPassive();calls.length=0;tick(21700);assert.deepEqual(calls,[]);
+  assert.equal(F.begin('inactive after passive'),null);
+}
 console.log('Pixel Probe performance window: actual scheduler/RenderHooks/PerfProfiler, native matrix/pass attribution, interval statistics, bounds and cleanup passed');
 
 
