@@ -130,7 +130,7 @@ const diagnosticNames = ['lastBaseReplayCandidates', 'lastBaseOffscreenFiltered'
   'lastDistantTintCovers', 'lastWaterClipScopes', 'lastWaterClipOverflow'];
 const noReplay = new Function(block('  function resetBaseReplayDiagnostics(', '  wrappedRender.__hobunjiHeldRenderOrderWrapped')
   + `
-    const internalReplay = false, enabled = true, hasDisabledActorXray = false, allActorXrayDisabled = false;
+    const internalReplay = false, enabled = true, hasDisabledActorXray = false, allActorXrayDisabled = false, opaqueWaterNoReplays = false;
     const retiredScenes = new WeakSet(), window = {}, maskedHands = new Set();
     const heldRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {}, tintCoverRegistry = {};
     const waterOccludedRegistry = {}, waterPortraitRegistry = {};
@@ -179,6 +179,8 @@ const disabled = new Function('assert', [
     let slowClassificationFallbackEnabled=false, classificationFullScans=0, classificationForcedScans=0;
     const actorXrayEnabled={animals:false,enemies:false,player:false}, actorXrayRoots=new Map();
     let actorXrayScene=null, allActorXrayDisabled=true, hasDisabledActorXray=true;
+    let opaqueWaterNoReplays=false, opaqueNoReplayFrames=0;
+    const applyOpaqueSurface=()=>{};
     let actorXrayBypassFrames=0,actorXrayWaterOnlyFrames=0;
     const performance={now:()=>time}, maskedHands=new Set();
     const window={
@@ -226,6 +228,7 @@ const disabled = new Function('assert', [
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
       scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled,
+      opaque: value=>{opaqueWaterNoReplays=value;}, opaqueFrames:()=>opaqueNoReplayFrames,
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
       cleanupEvents,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
@@ -270,6 +273,14 @@ disabled.advance();disabled.scan();
 assert.equal(disabled.counts.scans,5,'enabled fallback discovery remains intact');
 disabled.setActorXrayEnabled('player',false);disabled.advance();disabled.scan();
 assert.equal(disabled.counts.scans,5,'disabling again stops periodic discovery');
+disabled.opaque(true);
+const wetBefore=disabled.counts.water, rendersBefore=disabled.counts.renders;
+assert.equal(disabled.draw(),42);
+assert.equal(disabled.counts.water,wetBefore,'opaque mode bypasses wet gear and portrait replays');
+assert.equal(disabled.counts.renders,rendersBefore+1,'one ordinary draw');
+assert.equal(disabled.opaqueFrames(),1);
+assert.equal(disabled.read().lastHeldFullscreenReason,'opaque-water-no-replays');
+disabled.opaque(false);
 console.log('all actor x-ray disabled: dry, wet, shell, registration and re-enable paths passed');
 
 

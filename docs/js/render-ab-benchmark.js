@@ -640,6 +640,7 @@
   // Deliberately scoped to one live scene. Both halves use the same scheduler
   // observer and same frame count; do not time one-shot pass dumps in just one half.
   const pilotNotes = {
+    opaqueWaterNoReplays: ['Visual change: opaque water/slush and ordinary-depth actor gear. Swimming height is unchanged by this switch.', () => window.HeldObjectRenderOrder?.performanceCounters?.().opaqueNoReplayFrames],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],
@@ -870,6 +871,9 @@
         requireSameScene();
         const [note = 'Check that this feature applies to the current scene.', activity, gauge] = t.notes || pilotNotes[t.id] || [];
         if (!t.available()) { skipped.push({ id: t.id, reason: 'Owner unavailable' }); continue; }
+        if (['slushSinglePass', 'mixedWaterPrune'].includes(t.id) && settings.get?.('opaqueWaterNoReplays') === true) {
+          skipped.push({ id: t.id, reason: 'Opaque water/no-replay mode bypasses wet replay. Turn it off to compare this setting.' }); continue;
+        }
         if (pilotOutlineModes.has(t.id) && pipeline.getGeneratedOutlineMode?.() !== 'screen') {
           skipped.push({ id: t.id, reason: note }); continue;
         }

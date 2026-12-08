@@ -47,6 +47,7 @@ const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
 let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
+let opaqueWaterNoReplays = false; // Standalone renderer initially uses legacy mode; game settings enable opaque mode at startup.
 let staticWallMatrices = false; // Independent experimental matrix branch owner.
 let localRing = true, realTimeShadows = false; // Owner state for the two new performance policies.
 const registered = [];
@@ -63,6 +64,8 @@ const win = {
   DenseForestWallBatches: { staticMatrixSnapshot:()=>({enabled:staticWallMatrices}), setStaticMatrixEnabled:v=>{staticWallMatrices=log('staticWallMatrices',v===true);return staticWallMatrices;} },
   ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; } },
   HeldObjectRenderOrder: {
+    isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
+    setOpaqueWaterNoReplays: v => opaqueWaterNoReplays = log('opaqueWaterNoReplays',v === true),
     snapshot: () => ({ slowClassificationFallbackEnabled:slowClassificationFallback,mixedWaterBranchPruneEnabled:mixedWaterPrune, replayRegistryMemoEnabled:replayRegistryMemo, localReplayRingEnabled: localRing, gearParticlesOnceEnabled: gearOnce, heldOwnerLinkEnabled: ownerLink, otherWeaponXrayLimit: weaponLimit, replayScissorEnabled: true }),
     setSlowClassificationFallbackEnabled:v=>slowClassificationFallback=log('slowClassificationFallback',v===true),
     setMixedWaterBranchPruneEnabled:v=>mixedWaterPrune=log('mixedWaterPrune',v===true),
@@ -119,6 +122,14 @@ const input = id => document.getElementById('settingRenderOpt_' + id);
 for (const id of ['propBatches', 'denStateMemo', 'wheelListCrossFrame', 'leanDualWieldSync', 'gearParticlesOnce', 'npcWeaponsBasePass', 'replayScissor', 'frameScopedHooks', 'treeInstancing', 'facetedRocks', 'rainSheets', 'skyClouds']) assert.ok(input(id), id + ' has a toggle');
 for (const id of ['farmTileBatches', 'grassChunks', 'wildernessDistanceCull', 'hideFadedTrees', 'replayCull']) assert.equal(input(id), null, id + ': no owner here, no row');
 assert.equal(input('propBatches').checked, false, 'reflects the applied stored value');
+assert.equal(opaqueWaterNoReplays,true,'game startup enables opaque water without a stored override');
+assert.equal(input('opaqueWaterNoReplays').checked,true);
+assert.ok(S.benchmarkOptIns().some(t => t.id === 'opaqueWaterNoReplays'),'default-on opaque mode remains available for A/B');
+input('opaqueWaterNoReplays').checked=false; input('opaqueWaterNoReplays').dispatch('change');
+assert.equal(opaqueWaterNoReplays,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).opaqueWaterNoReplays,false,'explicit opt-out persists');
+opaqueWaterNoReplays=true; S.applyStored();
+assert.equal(opaqueWaterNoReplays,false,'saved opt-out wins on reload');
 assert.equal(input('depthOutlineDistanceTaper').checked, false);
 assert.equal(input('depthOutlineWobble').checked, false);
 input('depthOutlineDistanceTaper').checked = true; input('depthOutlineDistanceTaper').dispatch('change');
@@ -213,6 +224,8 @@ assert.equal(input('depthOutlineDistanceTaper').checked,false);
 assert.equal(input('depthOutlineWobble').checked,false);
 assert.equal(localRing,true); assert.equal(realTimeShadows,false);
 assert.equal(staticWallMatrices,false,'reset disables static wall experiment');
+assert.equal(opaqueWaterNoReplays,true,'reset re-enables opaque water');
+assert.equal(input('opaqueWaterNoReplays').checked,true);
 assert.equal(mixedWaterPrune,false);assert.equal(replayRegistryMemo,false);assert.equal(slowClassificationFallback,false);
 assert.deepEqual(actorXray, actorXrayDefaults);
 assert.deepEqual([animalXray.checked, enemyXray.checked, playerXray.checked], [true, false, true]);

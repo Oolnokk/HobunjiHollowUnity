@@ -29,7 +29,7 @@ function slice(source, from, to) {
   const context = vm.createContext({});
   vm.runInContext(`${registryClass}
     const heldRegistry = new SceneRegistry(), groundRegistry = new SceneRegistry(), topFaceGroundRegistry = new SceneRegistry(),
-      tintCoverRegistry = new SceneRegistry(), protectedCoverRegistry = new SceneRegistry(), waterOccludedRegistry = new SceneRegistry(), pngDepthRegistry = new SceneRegistry(), frontPortraitRegistry = new SceneRegistry(), waterPortraitRegistry = new SceneRegistry(), backgroundDepthRegistry = new SceneRegistry();
+      horizontalWaterRegistry = new SceneRegistry(), tintCoverRegistry = new SceneRegistry(), protectedCoverRegistry = new SceneRegistry(), waterOccludedRegistry = new SceneRegistry(), pngDepthRegistry = new SceneRegistry(), frontPortraitRegistry = new SceneRegistry(), waterPortraitRegistry = new SceneRegistry(), backgroundDepthRegistry = new SceneRegistry();
     const actorXrayRoots = new Map(); // Used by the immediately preceding world frame.
     let actorXrayScene = null;
     const lastSceneScan = new WeakMap();
@@ -37,7 +37,7 @@ function slice(source, from, to) {
 
     const pendingClassification = new Set(); // The deferred add queue also holds scene members until the next flush.
     ${forgetFn}
-    this.api = { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
+    this.api = { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
   const { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene, registries } = context.api;
   const scene = children => ({ children, traverse(fn) { children.forEach(fn); } });
   const meshesA = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }], meshesB = [{ id: 'b1' }, { id: 'b2' }];

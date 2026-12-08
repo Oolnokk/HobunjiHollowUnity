@@ -94,6 +94,52 @@ runtime.window.Combat.applyTargetingConfig({
 assert(Math.abs(runtime.window.Combat.ATTACK_ALIGNMENT_HALF_CONE_RAD - Math.PI / 6) < 1e-9, 'authored cone updates the shared runtime getter');
 assert(Math.abs(runtime.window.Combat.playerAttackAlignmentDuration(Math.PI / 12) - 0.3) < 1e-9, 'authored glide range controls player alignment duration');
 assert.equal(runtime.window.Combat.playerAttackAlignmentProgress(0.25), 0.25, 'authored alignment easing changes the live curve');
+const tracking = runtime.window.Combat; // Executes the production angular integrator.
+const rad = d => d * Math.PI / 180;
+const small = tracking.alignmentTurnStep(rad(5), 1/60, 4);
+const large = tracking.alignmentTurnStep(rad(175), 1/60, 4);
+assert(large > small * 8 && large > rad(520/60), 'large errors exceed the old peak');
+assert(large <= rad(1200/60) + 1e-10, 'new peak is bounded');
+assert(tracking.alignmentTurnStep(rad(15), 1/60, 8) > tracking.alignmentTurnStep(rad(15), 1/60, 0.5), 'close target is more evasive');
+assert.equal(tracking.alignmentTurnStep(rad(15),0,4),0);
+assert.equal(tracking.alignmentTurnStep(rad(15),1/60,4,0),0);
+assert(Math.abs(tracking.alignmentTurnStep(-rad(175),1/60,4)+large)<1e-10);
+function remaining(hz) { let e=rad(175); for(let i=0;i<hz;i++) e-=tracking.alignmentTurnStep(e,1/hz,4); return e; }
+assert(Math.abs(remaining(30)-remaining(60))<1e-10, 'capped and uncapped portions agree across FPS');
+// Execute the real ranged AI fire/release branch against a moving opponent.
+const rangedSource = read('docs/js/combat/ranged-weapons.js'); // Shipping ranged AI, not a parallel simulator.
+const rangedStart = rangedSource.indexOf('  function updateBanditAI(');
+const rangedEnd = rangedSource.indexOf('  function updateBanditVisual(', rangedStart);
+assert(rangedStart >= 0 && rangedEnd > rangedStart);
+function rangedFixture(mounted, finalDt = 0.15) {
+  const shots = []; // Records the actual yaw and pitch passed to projectile creation.
+  const actor = { x:0, y:0, facing:0, def:{rangedWeaponKey:'bow'}, _rangedAimAngle:0, _rangedAimPitch:0,
+    _rangedAction:{kind:'fire',t:0,durationS:1,releaseAtS:0.2,chargeDurationS:0,fired:false},
+    rosterRecord:mounted ? {mountSpecies:'nazgraku'} : {} };
+  const target = {x:0,y:100,health:100}; // Target has moved 90 degrees since commitment.
+  const sandbox = {window:{Combat:tracking},deps:{TILE:10},defFor:()=>({rangedType:'crossbow'}),
+    banditAimPitch:()=>0.4,setLoaded(){},playRangedActionSfx(){},spawnVolley(...args){shots.push({yaw:args[3],pitch:args[7]});}};
+  const update = vm.runInNewContext(rangedSource.slice(rangedStart,rangedEnd)+'\nupdateBanditAI;',sandbox);
+  update(actor,0.05,target,100);
+  const pre = actor._rangedAimAngle; // Pre-release tracking.
+  update(actor,finalDt,target,100);
+  const fired = actor._rangedAimAngle; // Committed projectile direction.
+  target.x=-100;
+  update(actor,0.05,target,100);
+  assert.equal(shots.length,1,'one projectile release');
+  assert.equal(actor._rangedAimAngle,fired,'release freezes aim through follow-through');
+  assert.equal(shots[0].yaw,fired,'visual/shot yaw agree');
+  return {pre,fired,pitch:shots[0].pitch};
+}
+const onFoot = rangedFixture(false); // Foot archers cannot retarget during the windup.
+assert.equal(onFoot.fired,0); assert.equal(onFoot.pitch,0);
+const mounted = rangedFixture(true); // Mounted archers retain finite tracking rather than instant aim.
+assert(mounted.pre>0 && mounted.fired>mounted.pre && mounted.fired<Math.PI/2);
+assert(mounted.pitch>0 && mounted.pitch<0.4);
+const lateFrame = rangedFixture(true, 0.35); // A frame crossing release cannot track into follow-through.
+assert(Math.abs(lateFrame.fired-mounted.fired)<1e-10);
+assert(Math.abs(lateFrame.pitch-mounted.pitch)<1e-10);
+assert.match(game,/actor: c, target: targetPlayer, direction: committedBiteDirection,/,'bite trail uses the committed damage bearing');
 const recoveringActor = {}; // Actor timestamp verifies authored post-attack duration, floor, and easing together.
 runtime.window.Combat.noteAttackFinished(recoveringActor, 1000);
 assert.equal(runtime.window.Combat.postAttackTurnMultiplier(recoveringActor, 1000), 0.2, 'authored recovery floor applies immediately');

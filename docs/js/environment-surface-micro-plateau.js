@@ -283,6 +283,10 @@
   }
 
   function compileSlushMask(shader) {
+    if (this.userData?.hobunjiOpaqueSlush === true) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphamap_fragment>', '');
+      return; // No opacity texture sample in ordinary opaque mode.
+    }
     // Three r128 uses one UV transform for map and alphaMap. Keep connected
     // color UVs intact and sample alpha independently from absolute X/Z.
     // Chunk vertices are already world-grid coordinates (identity parent).
@@ -299,11 +303,14 @@
     target.map = slushTexture;
     target.alphaMap = slushAlphaMask;
     target.onBeforeCompile = compileSlushMask;
-    target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
+    target.customProgramCacheKey = function () { return 'slush-world-mask-v2:' + (this.userData?.hobunjiOpaqueSlush === true ? 'opaque' : 'masked'); }; // Do not share the ordinary MeshBasicMaterial program.
     window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
       const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
-      const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
-      this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
+      if (this.userData?.hobunjiOpaqueSlush === true) this.opacityNode = materialReference('opacity', 'float');
+      else {
+        const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
+        this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
+      }
       return base();
     });
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.

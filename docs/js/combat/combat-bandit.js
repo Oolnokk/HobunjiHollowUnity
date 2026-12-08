@@ -2762,7 +2762,10 @@
       const prep = c._banditPreparedCharge; // The weapon is posed by the existing SharedAttackPose timeline, but no strike has been scheduled yet.
       prep.t = Math.min(prep.duration, prep.t + Math.max(0, dt));
       prep.action.t = prep.t;
-      c.facing = towardAngle;
+      const chargeDelta = deps.angleDiff(towardAngle, c.facing || 0); // Prepared charge tracks only at the shared turn rate.
+      const chargeStep = window.Combat?.alignmentTurnStep?.(chargeDelta, dt, distToPlayer / deps.TILE, window.Combat?.postAttackTurnMultiplier?.(c) ?? 1) ?? chargeDelta;
+      c.facing = (c.facing || 0) + chargeStep;
+      const chargeAligned = Math.abs(deps.angleDiff(towardAngle, c.facing)) <= Math.PI / 90; // Two-degree commit tolerance.
       prep.readyAgeS = prep.t >= prep.duration ? (prep.readyAgeS || 0) + Math.max(0, dt) : 0; // A blocked or forever-busy opponent cannot make an enemy hold one pose indefinitely.
       if (prep.readyAgeS > 2.5) {
         releaseBanditCharge(c, targetPlayer);
@@ -2771,7 +2774,7 @@
       }
       const reach = banditEngagementReachPx(c, def, loadout, targetPlayer);
       const heldSlot = claimBanditAttackSlot(c, towardAngle, targetPlayer);
-      if (heldSlot && prep.t >= prep.duration && distToPlayer <= reach
+      if (heldSlot && prep.t >= prep.duration && chargeAligned && distToPlayer <= reach
         && banditPreparedChargeHasPriority(c, targetPlayer) && claimBanditAttackTurn(c, targetPlayer)) {
         releaseBanditCharge(c, targetPlayer, true); // Keep the pose when converting preparation to a real Charged Breaker.
         const fired = fireBanditChargedBreaker(c, def, targetPlayer, prep);
@@ -2953,8 +2956,8 @@
         // Outside the ±45° alignment cone, the shared alignment helper refuses to turn.
         // Turn the actor INTO eligibility first; otherwise any flank/spawn facing away waits forever while only dodging.
         const delta = deps.angleDiff(alignment.desiredFacing, c.facing || 0); // Turn toward the same screen-corrected bearing that determines attack eligibility.
-        const step = (window.Combat?.ATTACK_ALIGNMENT_TURN_RATE_RAD_S || Math.PI * 2) * Math.max(0, dt);
-        c.facing = (c.facing || 0) + Math.sign(delta) * Math.min(Math.abs(delta), step);
+        const step = window.Combat.alignmentTurnStep(delta, dt, distToPlayer / deps.TILE, window.Combat.postAttackTurnMultiplier?.(c) ?? 1); // Same capped response outside the attack cone.
+        c.facing = (c.facing || 0) + step;
       }
       return { aimAngle: c.facing, moving: false };
     }
