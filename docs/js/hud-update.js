@@ -516,7 +516,9 @@
     // refreshItemScroll/refreshActionBar (and the desktop item pill) each
     // re-filter-and-sort the whole inventory from scratch — this runs every
     // frame, and inventory contents don't change nearly that often.
+    const inventoryPerf=window.PerfProfiler?.begin('hud: inventory stack list');
     const stacks = deps.getInventoryStackItems();
+    window.PerfProfiler?.end(inventoryPerf);
 
     // Desktop: show active item in status pill (item scroll is hidden)
     if (deps.isDesktop) {
@@ -529,10 +531,14 @@
       }
     }
 
+    const scrollPerf=window.PerfProfiler?.begin('hud: item scroll');
     refreshItemScroll(stacks);
+    window.PerfProfiler?.end(scrollPerf);
     // refreshActionBar is called after actions and on tool/item change; the
     // dirty-key check makes it cheap to call here too for reticle updates
+    const archPerf=window.PerfProfiler?.begin('hud: action arch');
     deps.refreshActionBar(stacks);
+    window.PerfProfiler?.end(archPerf);
     if (deps.isMenuOpen()) {
       // Keep wallet display live while menu is open
       const wd = document.getElementById('invWalletAmount');
