@@ -640,6 +640,8 @@
   // Deliberately scoped to one live scene. Both halves use the same scheduler
   // observer and same frame count; do not time one-shot pass dumps in just one half.
   const pilotNotes = {
+    auxPassEventUnions: ['Requires dense Cloud Forest wall roots and auxiliary pruning enabled.', () => window.AuxPassRootPrune?.snapshot?.().eventCacheHits],
+    replayFrameFacts: ['Requires active held/feet/portrait replay preparation.', () => window.HeldObjectRenderOrder?.performanceCounters?.().participantFrustumReuses],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],
@@ -652,6 +654,12 @@
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
   const pilotExtras = [
+    { id: 'wildernessPredictiveDistance', name: 'Predictive wilderness distance checks',
+      available: () => typeof window.WildernessDistanceCull?.setPredictiveEnabled === 'function' && window.WildernessDistanceCull?.snapshot?.().enabled === true && !window.WildernessDistanceCull?.snapshot?.().predictiveShadow,
+      read: () => window.WildernessDistanceCull.predictiveEnabled(),
+      write: on => window.WildernessDistanceCull.setPredictiveEnabled(on),
+      notes: ['Requires eligible static batches and ordinary distance culling; shadow auditing must be off.',
+        () => window.WildernessDistanceCull?.snapshot?.().predictiveSkipped, true] },
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
       read: () => window.GeometryAutoLOD.isEnabled(),
@@ -681,6 +689,7 @@
     ['remoteAreaTick', 'Multiplayer simulation opt-in; needs a controlled co-op fixture.'],
     ['geometryAutoLOD / prebaked GLBs', 'Asset selection at load time; live run only covers render swaps.'],
     ['Profiler overlays and debug-only hides', 'Diagnostics or visual isolation, not optimizations.'],
+    ['auxPassUnionAudit / predictive shadow', 'Correctness audits are deliberately excluded from timing. Leave both off.'],
   ];
 
   async function runOptIns(options = {}) {
@@ -704,6 +713,9 @@
     const basis = (settings.list?.() || []).map(t => [t.id, t.value]);
     const backend = window.HobunjiRenderer?.backendOf?.(renderer) || 'unknown';
     const originalRender = pipeline.renderFrame;
+    if (window.AuxPassRootPrune?.snapshot?.().shadowAuditEnabled || window.WildernessDistanceCull?.snapshot?.().predictiveShadow) {
+      throw new Error('Disable auxiliary union audit and predictive shadow before timing.');
+    }
     const controls = [...settings.benchmarkOptIns(), ...pilotExtras];
     const wanted = Array.isArray(options.ids) ? new Set(options.ids) : null;
     if (wanted) for (const id of wanted) if (!controls.some(t => t.id === id)) skipped.push({ id, reason: 'Unknown opt-in' });

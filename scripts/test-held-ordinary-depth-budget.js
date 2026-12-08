@@ -85,6 +85,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     waterOnlyBranchPruneEnabled: prune, waterOnlyPrunedFrames:0, waterOnlyPrunedBranches:0, waterOnlyPruneFallbacks:0,
     mixedWaterBranchPruneEnabled:mixedPrune,mixedWaterPrunedFrames:0,mixedWaterPrunedBranches:0,mixedWaterPruneFallbacks:0,mixedWaterVisited:0,
     replayRegistryMemoEnabled:registryMemo,
+    replayFrameFactsEnabled:false, replayFrameFactsStats:{portraitGearEligibilityReads:0},
     stampSubmergedPortraits(renderer, scene, camera, portraits) {
       const mask = camera.layers.mask;
       const old = portraits.map(node => node.layers.mask);

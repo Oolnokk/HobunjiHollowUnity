@@ -116,6 +116,55 @@ for (const t of tents) for (const m of t.children) assert.strictEqual(m.visible,
 assert.strictEqual(holder().visible, false);
 
 // A prop that moves leaves its batch until it has been still for the still period, then rejoins.
+// The real producer publishes proof only during a valid settled render scope.
+win.WildernessDistanceCull = { predictiveActive: () => true };
+win.ProbePerformanceCapture = { active: true }; // Verify that the extra producer work is counted.
+let topologyEpoch = 1;
+win.OutlineRenderPerformance = { staticWallTopologyNotifications: true, sceneStructureEpoch: () => topologyEpoch };
+let proofRestore = frame();
+const proof = Batches.predictiveCohort(scene);
+assert(proof && batchMeshes.every(m => proof.predictiveMembers.has(m)), 'actual owner publishes proof for its own leaves');
+topologyEpoch++;
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'intervening topology change retires proof');
+proofRestore();
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'restored scope cannot publish proof');
+const mutatedProxy = batchMeshes[0];
+// Keep the collection clock fixed so these failures are actually due to
+// the tested mutation, rather than a timed full collect.
+function proofFrame() { scene.updateMatrixWorld(true); return Batches.suspendForRender(scene,{isZone:true}); }
+const savedClock = clock; clock -= 100;
+proofRestore = proofFrame();
+assert(Batches.predictiveCohort(scene),'positive control before mutations');
+proofRestore();
+const originalEpochReader = win.OutlineRenderPerformance.sceneStructureEpoch;
+win.OutlineRenderPerformance.sceneStructureEpoch = () => { throw Error('injected observer failure'); };
+proofRestore = proofFrame();
+assert.equal(typeof proofRestore,'function','optional observer failure cannot break legacy batching');
+assert.equal(Batches.predictiveCohort(scene),null);
+proofRestore();
+assert(tents[0].children.every(m=>m.visible),'observer failure restores originals');
+win.OutlineRenderPerformance.sceneStructureEpoch = originalEpochReader;
+mutatedProxy.visible = false;
+proofRestore = proofFrame();
+assert.strictEqual(Batches.predictiveCohort(scene),null,'pre-hidden proxy cannot be certified');
+proofRestore(); mutatedProxy.visible = true;
+mutatedProxy.matrix.elements[12] = 5; mutatedProxy.matrixWorldNeedsUpdate = true;
+proofRestore = proofFrame();
+assert.strictEqual(Batches.predictiveCohort(scene),null,'manual matrix writer cannot be certified');
+proofRestore(); mutatedProxy.matrix.identity(); mutatedProxy.matrixWorldNeedsUpdate = true;
+proofRestore = proofFrame();
+assert(Batches.predictiveCohort(scene),'proof may resume only after all guarded facts are again identical');
+proofRestore();
+mutatedProxy.geometry.attributes.position.needsUpdate = true;
+proofRestore = proofFrame();
+assert.strictEqual(Batches.predictiveCohort(scene), null, 'same-identity position version change fails the owner proof');
+proofRestore();
+clock = savedClock;
+assert(Batches.snapshot().predictiveGuards > 0,'producer guard work is reported');
+assert(Batches.snapshot().predictiveGuardFailures >= 3,'visibility, transform and attribute-version failures are counted');
+delete win.ProbePerformanceCapture;
+delete win.WildernessDistanceCull;
+delete win.OutlineRenderPerformance;
 const rebuildsBefore = Batches.snapshot().rebuilds;
 const fullCollectsBefore = Batches.snapshot().fullCollects;
 frame()();

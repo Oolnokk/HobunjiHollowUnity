@@ -90,9 +90,15 @@ jobs:
       - name: Install Chromium for browser regressions
         if: steps.select.outputs.needs_browser == 'true'
         run: npx playwright install --with-deps chromium
+      - name: Wilderness predictive distance exact pixel A/B
+        if: steps.select.outputs.predictive_distance == 'true'
+        run: node scripts/test-wilderness-predictive-pixels-browser.js
       - name: Pants GPU/CPU skinning and Nuhongan torso-to-cuff fit in real Three.js r128
         if: steps.select.outputs.needs_deps == 'true'
         run: node scripts/test-pants-gpu-skin-parity.js
+      - name: Auxiliary pass layer union pixel parity in real WebGL r128
+        if: steps.select.outputs.aux_pass == 'true'
+        run: node scripts/test-aux-pass-event-unions-browser.js
       - name: Experimental depth outline pixel regression in real WebGL r128
         if: steps.select.outputs.depth_ink == 'true'
         run: node scripts/test-depth-outline-experiments-browser.js

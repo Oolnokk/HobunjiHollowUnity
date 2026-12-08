@@ -118,6 +118,39 @@ assert.equal(assigned.gearIds.get(stationWeapon),assigned.ownerIds.get(npc),'NPC
 assert.equal(assigned.gearIds.get(banditWeapon),assigned.ownerIds.get(bandit),'bandit weapon has bandit portrait ID');
 assert.ok(assigned.gearIds.get(playerWeapon)!==assigned.gearIds.get(npcWeapon),'unrelated actors never share stencil IDs');
 
+// An external root provider is an arbitrary callback, not a stable ownership fact.
+{
+  const direct = mesh('direct',mat('direct'),player,{tags:{hobunjiHeldObjectPlane:true}});
+  const stats = () => ({portraitGearEligibilityReads:0,portraitGearOwnerReads:0,portraitGearOwnerReuses:0,portraitGearOwnerFallbacks:0});
+  const directStats=stats();
+  assert.deepEqual(runtime.assignPortraitStencilOwners([direct],[playerPortrait],scene,true,directStats),
+    runtime.assignPortraitStencilOwners([direct],[playerPortrait],scene,false));
+  assert.equal(directStats.portraitGearOwnerReuses,1);
+  const originalProvider=windowObject.PlayerBodyTransformComposer.getVisualRoots;
+  const run = (optimized) => {
+    const data=stats();
+    let calls=0;
+    direct.userData.hobunjiHeldPortraitOwner=player;
+    windowObject.PlayerBodyTransformComposer.getVisualRoots=()=>{
+      calls++;
+      direct.userData.hobunjiHeldPortraitOwner=npc;
+      return originalProvider();
+    };
+    try {
+      const result=runtime.assignPortraitStencilOwners([direct,npcWeapon],[playerPortrait,npcPortrait],scene,optimized,data);
+      return {result,calls,data};
+    } finally {
+      windowObject.PlayerBodyTransformComposer.getVisualRoots=originalProvider;
+      delete direct.userData.hobunjiHeldPortraitOwner;
+    }
+  };
+  const a=run(false), b=run(true);
+  assert.deepEqual(b.result,a.result,'a provider mutating a previously resolved owner retains live legacy semantics');
+  assert.equal(b.calls,a.calls);
+  assert.equal(b.result.gearIds.get(direct),b.result.ownerIds.get(npc),'second lookup observes the actual changed owner');
+  assert.equal(b.data.portraitGearOwnerFallbacks,1);
+  assert.equal(b.data.portraitGearOwnerReuses,0);
+}
 const playerOrig={...playerFront},rearOrig={...playerRear},npcOrig={...npcFront};
 const states=runtime.prepareFrontPortraitStencilMaterials(assigned.portraits,assigned.ownerIds,scene);
 assert.equal(playerFront.stencilWrite,true,'front draws stencil');
@@ -358,7 +391,7 @@ assert.ok(source.includes('portraitGearIds = portraitMask.gearIds'),'overlay rec
 assert.ok(source.includes('stampFrontPortraitStencil(renderer, scene, camera, portraitMask.portraits, portraitMask.ownerIds, portraitOrder'),'mask is invoked from real render path');
 assert.match(source, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'no-stencil frame with an equipped pet must not bypass the held-mask depth replay');
-assert.match(source, /const portraitMask = lastFrontPortraitGearCandidates[\s\S]{0,240}assignPortraitStencilOwners/,
+assert.match(source, /portraitMask = lastFrontPortraitGearCandidates[\s\S]{0,240}assignPortraitStencilOwners/,
   'owner/pet silhouette still resolves when the stencil buffer is unavailable');
 assert.match(source, /if \(!portraitGearIds && portraitMask\?\.portraits\.length[\s\S]{0,200}stampFrontPortraitDepthFallback/,
   'the no-stencil owner mask is stamped after rebuilding scene depth, before drawing weapon sprites');

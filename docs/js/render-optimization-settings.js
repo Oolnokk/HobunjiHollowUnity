@@ -127,6 +127,14 @@
       desc: 'The PNG-depth and outline passes skip terrain, wilderness chunks, the dense wall and batched scenery that hold nothing those passes draw, instead of walking them. Same pixels; fewer scene-graph visits.',
       available: () => typeof window.AuxPassRootPrune?.setEnabled === 'function',
       read: () => window.AuxPassRootPrune.isEnabled(), write: on => window.AuxPassRootPrune.setEnabled(on) },
+    { group: 'Culling (skip what cannot be seen)', id: 'auxPassEventUnions', name: 'Event-driven auxiliary layer unions', on: false,
+      desc: 'Experimental: cache exact layer unions for explicitly owned dense wall roots; other roots retain legacy polling. Compare using Record performance.',
+      available: () => typeof window.AuxPassRootPrune?.setEventDrivenEnabled === 'function',
+      read: () => window.AuxPassRootPrune.isEventDrivenEnabled(), write: on => window.AuxPassRootPrune.setEventDrivenEnabled(on) },
+    { group: 'Culling (skip what cannot be seen)', id: 'auxPassUnionAudit', name: 'Audit auxiliary layer unions', on: false,
+      desc: 'Debug only: compare cached unions with a full walk at each use; retire mismatches and export them in the performance report. Leave off for timing comparisons.',
+      available: () => typeof window.AuxPassRootPrune?.setShadowAuditEnabled === 'function',
+      read: () => window.AuxPassRootPrune.isShadowAuditEnabled(), write: on => window.AuxPassRootPrune.setShadowAuditEnabled(on) },
     { group: 'Culling (skip what cannot be seen)', id: 'brickLod', name: 'Lighter far brick walls and paths', on: true,
       desc: 'Brick walls and path chunks whose nearest brick is 14+ tiles away draw each brick as a 12-triangle block of the same size instead of 70 triangles.',
       available: () => typeof window.InstancedBrickLod?.setEnabled === 'function',
@@ -179,6 +187,10 @@
       desc: 'Experimental: reuse ancestor visibility and front portrait classification between adjacent registry reads, never across native draws.',
       available: () => typeof held()?.setReplayRegistryMemoEnabled === 'function',
       read: () => heldSnap().replayRegistryMemoEnabled, write: on => held().setReplayRegistryMemoEnabled(on) },
+    { group: 'Held items and x-ray replays', id: 'replayFrameFacts', name: 'Share held replay preparation facts', on: false,
+      desc: 'Experimental: reuse identical camera frustum math and synchronous portrait gear ownership. Keeps every live candidate test and native draw.',
+      available: () => typeof held()?.setReplayFrameFactsEnabled === 'function',
+      read: () => heldSnap().replayFrameFactsEnabled, write: on => held().setReplayFrameFactsEnabled(on) },
     { group: 'Held items and x-ray replays', id: 'slowClassificationFallback', name: 'Less frequent held-object classification scans', on: false,
       desc: 'Experimental: full repair scans every 3 seconds instead of 750 ms. Newly attached and explicitly invalidated objects still classify immediately before rendering.',
       available: () => typeof held()?.setSlowClassificationFallbackEnabled === 'function',
@@ -279,7 +291,7 @@
   // Benchmark the same runtime owners as Settings, without writing preferences.
   // A strict live read (not the stored fallback) catches rejected/no-op switches.
   function benchmarkOptIns() {
-    return settingsToggles.filter(t => t.on === false).map(t => ({
+    return settingsToggles.filter(t => t.on === false && t.id !== 'auxPassUnionAudit').map(t => ({
       id: t.id, name: t.name, available: t.available,
       read() { heldMemo = null; return t.read(); },
       write(on) { t.write(on, { persist: false }); heldMemo = null; },

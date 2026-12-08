@@ -8,6 +8,7 @@ const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name =
 function fixture() {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = false, slushDraws = 0, visual = false;
+  let aux = false, facts = false, predictive = false, auxHits = 0, factHits = 0; // Workload evidence for combined experiments.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
   const document = {
@@ -16,7 +17,7 @@ function fixture() {
     removeEventListener(name, cb) { if (listeners.get(name) === cb) listeners.delete(name); },
   };
   const pipeline = {
-    getGeneratedOutlineMode: () => outline, renderFrame() { if (slush) slushDraws++; },
+    getGeneratedOutlineMode: () => outline, renderFrame() { if (slush) slushDraws++; if (aux) auxHits++; if (facts) factHits++; },
     getDepthOutlineDistanceTaper: () => visual, setDepthOutlineDistanceTaper(v) { visual = v; },
   };
   const initialRender = pipeline.renderFrame;
@@ -30,10 +31,20 @@ function fixture() {
       snapshot: () => ({ members: 0 }), // A checkbox flip does not prove actual work.
       setEnabled(v, { persist }) { trees = v; changes.push(['trees', v]); if (persist) storageWrites.push(v); },
     },
+    AuxPassRootPrune: {
+      isEventDrivenEnabled: () => aux, setEventDrivenEnabled(v) { aux = v; },
+      setShadowAuditEnabled() {}, isShadowAuditEnabled: () => false,
+      snapshot: () => ({ eventCacheHits: auxHits, shadowAuditEnabled: false }),
+    },
+    WildernessDistanceCull: {
+      predictiveEnabled: () => predictive, setPredictiveEnabled(v) { predictive = v; },
+      snapshot: () => ({ enabled: true, predictiveShadow: false, predictiveSkipped: predictive ? 24 : 0 }),
+    },
     HeldObjectRenderOrder: {
-      snapshot: () => ({ slushSinglePassEnabled: slush }),
+      snapshot: () => ({ slushSinglePassEnabled: slush, replayFrameFactsEnabled: facts }),
+      setReplayFrameFactsEnabled(v) { facts = v; },
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
-      performanceCounters: () => ({ slushSinglePassDraws: slushDraws }),
+      performanceCounters: () => ({ slushSinglePassDraws: slushDraws, participantFrustumReuses: factHits }),
     },
     WorldRenderPipeline: pipeline,
     RuntimeFrameScheduler: {
@@ -67,6 +78,9 @@ function fixture() {
   function assertRestored() {
     assert.equal(trees, true);
     assert.equal(slush, false);
+    assert.equal(aux, false);
+    assert.equal(facts, false);
+    assert.equal(predictive, false);
     assert.equal(governor, true);
     assert.equal(window.WorldRenderPipeline.renderFrame, initialRender);
     assert.equal(observer, null);
@@ -103,6 +117,13 @@ function fixture() {
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');
   f.assertRestored();
 
+  const combined = fixture();
+  const combinedIds = ['auxPassEventUnions', 'replayFrameFacts', 'wildernessPredictiveDistance'];
+  assert(!combined.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'auxPassUnionAudit'));
+  const combinedReport = await combined.pump(combined.window.RenderABBenchmark.runOptIns({ ids: combinedIds, framesPerWindow: 12, warmupFrames: 4 }));
+  assert.equal(combinedReport.aborted, null);
+  for (const id of combinedIds) assert.equal(combinedReport.rows.find(row => row.id === id)?.activity, 'observed', id);
+  combined.assertRestored();
   const cancelled = fixture();
   const cr = await cancelled.pump(cancelled.window.RenderABBenchmark.runOptIns({ ids: ['slushSinglePass'], framesPerWindow: 12, warmupFrames: 4 }), () => {
     if (cancelled.changes.some(([key, on]) => key === 'slush' && on)) cancelled.window.RenderABBenchmark.cancelOptIns();
