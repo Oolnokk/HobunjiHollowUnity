@@ -1556,14 +1556,18 @@
     recentCombatImpacts.set(entity, other && !sameCombatActor(other.actor, actor) ? [entry, other] : [entry]);
   }
   function recordDirectImpactSource(entity, opts = {}) {
-    const actor = responsibleActor(opts); // Unknown direct hits must erase a previous hit's source.
-    if (actor && !sameCombatActor(actor, entity) && !periodicImpact(opts)) noteStrikeContact(actor);
-    if (actor) directImpactSources.set(entity, { actor, at: entity.lastAttackReceivedAt });
-    else directImpactSources.delete(entity);
+    const direct = opts.source !== 'afflictionTick' && opts.attachTick !== true; // A damage-over-time transaction may write the old recovery clock but must not trigger a carried cask.
+    const actor = direct && !opts.environmentalImpact ? responsibleActor(opts) : null;
+    if (actor && !sameCombatActor(actor, entity)) noteStrikeContact(actor);
+    directImpactSources.set(entity, { actor, direct, at: entity.lastAttackReceivedAt }); // An anonymous direct hit also invalidates stale ownership.
   }
   function getLastDirectImpactActor(entity) {
     const entry = entity && directImpactSources.get(entity);
-    return entry && entry.at === entity.lastAttackReceivedAt ? entry.actor : null;
+    return entry && entry.direct && entry.at === entity.lastAttackReceivedAt ? entry.actor : null;
+  }
+  function isLastReceivedDirectImpact(entity) {
+    const entry = entity && directImpactSources.get(entity);
+    return entry && entry.at === entity.lastAttackReceivedAt ? entry.direct : null; // Null lets preexisting callers with legacy clocks retain normal impact behavior.
   }
   function hasRecentOtherCombatImpact(entity, attacker, windowMs = 1000, at = performance.now()) {
     return !!attacker && (recentCombatImpacts.get(entity) || []).some(hit =>
@@ -1872,7 +1876,7 @@
     spendFooting,
     applyDamage,
     createAttackOutcome, withAttackOutcome, finishAttackOutcome, resolveTrackedStrike, noteStrikeContact, hasRecentAttackMiss,
-    recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
+    recordCombatImpact, recordDirectImpactSource, getLastDirectImpactActor, isLastReceivedDirectImpact, hasRecentOtherCombatImpact, hasRecentCombatImpactFrom, recentCombatImpactSnapshot,
     applyAttackAfflictions, addAttackAffliction, showAttackEffect, // Shared with the Drunken Health live damage adapter.
     convertBruisedDotBuildup, // Power-hit vulnerability owner transfers old Bruising using actual applied DoT buildup.
     attackPowerForAttack, // Shared by the Drunken Health adapter and mobile combat diagnostics.

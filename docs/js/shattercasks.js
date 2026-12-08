@@ -1389,7 +1389,7 @@
     // when enhanced Health absorbs the impact. Affliction ticks never write it.
     if(Number.isFinite(receivedAt)&&Number.isFinite(observedAttackAt)&&receivedAt>observedAttackAt){
       observedAttackAt=receivedAt;
-      impactBackOnCarrierHit('carrier-direct-hit',window.ResourceSystem?.getLastDirectImpactActor?.(player));
+      if(window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false) impactBackOnCarrierHit('carrier-direct-hit',window.ResourceSystem?.getLastDirectImpactActor?.(player));
     }else if(Number.isFinite(receivedAt))observedAttackAt=receivedAt;
   }
   function transferBackToArea(mapId,burden=backCarried){
@@ -2341,7 +2341,7 @@
       const scale=Number(options.afflictionScale)||1; // Initial shard buildup follows blast power, never a periodic tick.
       const effects=scale===1?baseEffects:Object.fromEntries(Object.entries(baseEffects).map(([id,value])=>[id,value*scale]));
       const reason=String(options.reason||'Shattercask blast');
-      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:options.responsibleActor??options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
+      const opts={tag:options.tag||'blunt',environmental:true,responsibleActor:Object.hasOwn(options,'responsibleActor')?options.responsibleActor:options.killCreditAttacker??null,damageSource:'blast',killCreditAttacker:options.killCreditAttacker||null,reason,afflictionBonuses:effects,footingDamageMultiplier:Number(options.footingDamageMultiplier??1.5)}; // Attribution is reward-only; blast combat modifiers stay environmental.
       if(isBlastPlayer(d,actor))hurtBlastPlayer(d,actor,damage,x*t,z*t,knockback,opts);
       else if(d?.hostileObjects?.has?.(actor))d?.damageCreature?.(actor,damage,x*t,z*t,knockback,opts);
       else window.ResourceSystem?.applyDamage?.(actor,damage,opts);
@@ -2741,7 +2741,11 @@
             if(Number.isFinite(before)&&Number.isFinite(after)&&after<before){
               observedCarrier=player;
               observedAttackAt=Number.isFinite(Number(player?.lastAttackReceivedAt))?Number(player.lastAttackReceivedAt):null;
-              impactBackOnCarrierHit('carrier-combat-hit',window.ResourceSystem?.getLastDirectImpactActor?.(player) || args[4]?.responsibleActor || args[4]?.attacker || null);
+              const opts=args[4]||{}; // Direct hit options win over older timestamp-based attribution.
+              if(opts.source!=='afflictionTick'&&opts.attachTick!==true&&window.ResourceSystem?.isLastReceivedDirectImpact?.(player)!==false){
+                const actor=opts.environmentalImpact?null:Object.hasOwn(opts,'responsibleActor')?opts.responsibleActor:Object.hasOwn(opts,'attacker')?opts.attacker:window.ResourceSystem?.getLastDirectImpactActor?.(player);
+                impactBackOnCarrierHit('carrier-combat-hit',actor);
+              }
             }
             return result;
           };

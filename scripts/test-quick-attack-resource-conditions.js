@@ -174,3 +174,30 @@ ResourceSystem.initEntity(targetNew);
 ResourceSystem.finishAttackOutcome(staleOutcome);
 assert(!evaluate().opportunistJab,'an old attack cannot resolve into a reused actor life');
 assert(!evaluate().crossStrike,'a reused actor cannot inherit prior-life hit history');
+
+// Flaskers and projectile/summon liches cannot produce an opening just by releasing a cast.
+const coreSource=fs.readFileSync('docs/js/combat/combat-core.js','utf8');
+const coreStart=coreSource.indexOf('  function fireStagedStrike('),coreEnd=coreSource.indexOf('  function finishStagedAction(',coreStart);
+assert(coreStart>=0&&coreEnd>coreStart);
+context.deps={player:attackerNew};
+vm.runInContext(coreSource.slice(coreStart,coreEnd)+'\nwindow.testFireStagedStrike=fireStagedStrike;',context);
+for(const data of [{isBandit:true,attacker:targetNew,flasker:true},{isBandit:true,attacker:targetNew,lichCast:true}]){
+  context.testFireStagedStrike({data,onStrike(){}});
+  assert(!evaluate().opportunistJab,'release-only staged action must not manufacture a melee miss');
+}
+context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew},onStrike(){}});
+assert(evaluate().opportunistJab,'actual resolved melee whiff qualifies');
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+const flaskSource=fs.readFileSync('docs/js/alchemy-flasks.js','utf8');
+const flaskStart=flaskSource.indexOf('  function impact(projectile)'),flaskEnd=flaskSource.indexOf('  function makePointCloud(',flaskStart);
+assert(flaskStart>=0&&flaskEnd>flaskStart);
+let splashTargets=[];
+context.deps={TILE:64,getSplashEntities:()=>splashTargets};
+context.splashRadius=()=>1.6;context.spawnImpactEffect=()=>{};context.emitSfx=()=>{};context.disposeLandingShadow=()=>{};
+context.AlchemySystem={potencyMultiplier:()=>1,applyRecipeToEntity(_id,_factor,victim,opts){ResourceSystem.recordCombatImpact(victim,opts,2);return {ok:true};}};
+context.lastImpact=null;
+vm.runInContext(flaskSource.slice(flaskStart,flaskEnd)+'\nwindow.testFlaskImpact=impact;window.testFlaskDispose=disposeProjectile;',context);
+const thrown=()=>({definition:{id:'harmful',application:'affliction'},payload:{potencyTier:0},target:{x:0,y:0,z:0},sourceEntity:targetNew,playerOwned:false,attackOutcome:ResourceSystem.createAttackOutcome(targetNew)});
+const airborneFlask=thrown();assert(!evaluate().opportunistJab);context.testFlaskDispose(airborneFlask);assert(!evaluate().opportunistJab,'off-map disposal is not a miss');
+context.testFlaskImpact(thrown());assert(evaluate().opportunistJab,'empty initial splash resolves a miss');
+splashTargets=[attackerNew];context.testFlaskImpact(thrown());assert(!evaluate().opportunistJab,'initial splash that actually applies a harmful effect resolves contact');

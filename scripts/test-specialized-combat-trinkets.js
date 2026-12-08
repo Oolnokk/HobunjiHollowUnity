@@ -154,3 +154,9 @@ rs.applyDamage(periodicVictim,2,{attacker:sourceA,attachTick:true,noStagger:true
 assert(!rs.hasRecentCombatImpactFrom(periodicVictim,sourceA),'attachment ticks cannot create an opening');
 rs.applyDamage(periodicVictim,2,{attacker:sourceA,source:'afflictionTick'});
 assert(!rs.hasRecentCombatImpactFrom(periodicVictim,sourceA),'periodic damage cannot create an opening');
+
+assert.equal(rs.isLastReceivedDirectImpact(periodicVictim),false,'periodic resource damage cannot trigger a back-carried cask');
+assert.equal(rs.getLastDirectImpactActor(periodicVictim),null,'periodic ticks cannot leak an old direct attacker');
+rs.applyDamage(periodicVictim,1,{attacker:sourceB});
+assert.equal(rs.isLastReceivedDirectImpact(periodicVictim),true);
+assert.equal(rs.getLastDirectImpactActor(periodicVictim),sourceB);

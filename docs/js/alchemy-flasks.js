@@ -329,6 +329,8 @@
     record.mesh = group;
     record.disposables = [auraGeometry, auraMaterial]; // Released at impact with the projectile group.
     record.landingShadow = makeLandingShadow(record);
+    const harmful = record.definition.application === 'groundFire' || (record.definition.application === 'affliction' && window.ResourceSystem?.AFFLICTIONS?.[record.definition.afflictionId]?.family !== 'enhanced'); // Only offensive flasks can create a missed-attack opening.
+    if (harmful) record.attackOutcome = window.ResourceSystem?.createAttackOutcome?.(record.sourceEntity); // Keep the thrower's committed attack unresolved until the actual splash.
     return record;
   }
 
@@ -470,10 +472,14 @@
     const radiusTiles = splashRadius(projectile.definition, playerOwned, projectile.flaskmasterRadius); // NPCs have no trinket, while player flight retains release-time potency.
     const entities = deps.getSplashEntities?.(projectile.area, x, y, radiusTiles * tile) || []; // Existing entity/friendly-fire query adapter.
     let affected = 0; // Impact diagnostic count.
-    entities.forEach(entity => {
+    const applySplash = () => entities.forEach(entity => {
       const result = window.AlchemySystem.applyRecipeToEntity(projectile.definition.id, window.AlchemySystem.potencyMultiplier(projectile.payload.potencyTier) * (projectile.flaskmasterPower || 1), entity, { splash: true, potencyTier: projectile.payload.potencyTier, skipEmpower: !playerOwned, responsibleActor, killCreditAttacker }); // ResourceSystem-backed gameplay resolution; NPC throws never inherit player perk magnitude.
       if (result.ok) affected++;
     });
+    if (projectile.attackOutcome && window.ResourceSystem?.withAttackOutcome) {
+      window.ResourceSystem.withAttackOutcome(projectile.attackOutcome, applySplash);
+      window.ResourceSystem.finishAttackOutcome(projectile.attackOutcome); // Only initial actual harmful application counts; persistent fire ticks do not renew it.
+    } else applySplash();
     deps.spawnImpactPresentation?.({ x, y, radiusTiles, definition: projectile.definition }); // Presentation-only burst.
     spawnImpactEffect(projectile, radiusTiles);
     emitSfx('impact', { itemKey: projectile.itemKey, recipeId: projectile.definition.id, x: projectile.target.x, y: projectile.target.y, z: projectile.target.z, radiusTiles, affected });
@@ -482,6 +488,7 @@
   }
 
   function disposeProjectile(projectile) {
+    window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome, true); // An off-map retirement is not a missed attack; an already resolved impact is unchanged.
     projectile.mesh?.parent?.remove?.(projectile.mesh);
     disposeLandingShadow(projectile);
     projectile.disposables?.forEach(resource => resource?.dispose?.());
