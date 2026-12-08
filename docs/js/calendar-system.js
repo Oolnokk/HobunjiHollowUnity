@@ -36,11 +36,11 @@
   // The represented day is a full 24-hour cycle that rolls over at MORNING_HOUR
   // (06:00 → 06:00; time01 0..1). It used to be reached by three stacked
   // time01 accessors (game.js 288 s/day x 3/7 here x 2/3 in sky-dome.js); the
-  // product is one constant: 1008 real seconds per represented day at 1x, i.e.
-  // ~42 s per represented hour. There are no accessors any more, so nothing has
+  // product was consolidated into one constant. The current rate is 1440 real seconds per represented day at 1x, i.e.
+  // 60 s per represented hour. There are no accessors any more, so nothing has
   // to guess whether a write was a "natural frame tick" or an explicit skip.
   const FULL_DAY_HOURS = 24; // Represented hours per time01 unit (MORNING_HOUR..MORNING_HOUR+24).
-  const TARGET_DAY_LENGTH_SECONDS = 1008; // Real seconds per represented day at normal clock speed; also reported as constants.TARGET_DAY_LENGTH_SECONDS.
+  const TARGET_DAY_LENGTH_SECONDS = 1440; // Real seconds per represented day at normal clock speed; also reported as constants.TARGET_DAY_LENGTH_SECONDS.
   const CLOCK_EPSILON_MINUTES = 1e-6; // Absorbs float dust so an advance that lands on an hour edge is counted as reaching it exactly once.
   const PLAYER_ACTION_LOCK_ID = 'player'; // Used while the sleep/wait modal or iris transition owns input.
   const MAX_PASSAGE_HOURS = 16; // Used by the shared duration selector; matches the game's represented 6:00→22:00 clock span.

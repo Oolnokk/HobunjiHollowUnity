@@ -18,15 +18,25 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
   assert.equal(f.clock.getHour(0), 6);
   assert.equal(f.clock.getHour(H(24)), 0, 'wall-clock hour wraps at midnight');
   assert.equal(f.clock.getRepresentedHour(H(24)), 24, 'the represented hour does not');
-  assert.equal(f.clock.constants.TARGET_DAY_LENGTH_SECONDS, 1008);
+  assert.equal(f.clock.constants.TARGET_DAY_LENGTH_SECONDS, 1440);
   const desc = Object.getOwnPropertyDescriptor(f.calendar, 'time01');
   assert.ok('value' in desc && !desc.get && !desc.set, 'calendar.time01 is plain data: no accessor guesses whether a write was a frame tick');
 }
 
-// ── Natural tick: 1008 s is one represented day; every hour once, the morning rollover once, in order ────────
+// ── Exact one-second/one-minute and one-minute/one-hour contract ──────────────────────────────────────
+{
+  const f = fixture({ time01: 0 });
+  f.clock.tickNatural(1);
+  close(f.calendar.time01 * 1440, 1, 'one simulated real second is one calendar minute');
+  f.clock.tickNatural(59);
+  close(f.calendar.time01, H(7), '60 simulated seconds reach the next hour');
+  assert.deepEqual(f.events, ['H7'], 'hour boundary is processed exactly once');
+}
+
+// ── Natural tick: 1440 s is one represented day; every hour once, the morning rollover once, in order ────────
 {
   const f = fixture({ time01: 0, day: 3 });
-  for (let i = 0; i < 2016; i++) f.clock.tickNatural(0.5); // 1008 simulated seconds
+  for (let i = 0; i < 2880; i++) f.clock.tickNatural(0.5); // 1440 simulated seconds
   assert.equal(f.calendar.day, 4);
   close(f.calendar.time01, 0, 'back at 06:00');
   assert.deepEqual(f.events, [...Array.from({ length: 23 }, (_, i) => `H${7 + i > 23 ? 7 + i - 24 : 7 + i}`), 'D4', 'H6'],
@@ -38,7 +48,7 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
 // ── One huge natural step (a long hitch) crosses every boundary it should, none twice ────────────────────────
 {
   const f = fixture({ time01: H(12), day: 1 });
-  f.clock.tickNatural(1500); // 1.488 days
+  f.clock.tickNatural(2142); // 35.7 represented hours
   assert.equal(f.events.filter(e => e[0] === 'D').length, 1);
   assert.equal(f.events.filter(e => e[0] === 'H').length, 35, '35 hour edges in 35.7 hours');
 }
@@ -75,7 +85,7 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
 // ── Skipped time is the same as naturally elapsed time ────────────────────────────────────────────────────────
 {
   const natural = fixture({ time01: H(20), day: 9 }), skipped = fixture({ time01: H(20), day: 9 });
-  for (let i = 0; i < 1260; i++) natural.clock.tickNatural(0.5); // 630 s = 15 represented hours
+  for (let i = 0; i < 1800; i++) natural.clock.tickNatural(0.5); // 900 s = 15 represented hours
   skipped.clock.advanceClock({ hours: 15, source: 'sleep' });
   assert.deepEqual(natural.events, skipped.events, 'identical effects in identical order');
   assert.equal(natural.calendar.day, skipped.calendar.day);
@@ -149,7 +159,7 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
   assert.equal(r.requestedMinutes, 480);
   assert.equal(r.actualMinutes, 480);
   assert.deepEqual([r.from.day, r.to.day], [2, 3]);
-  assert.ok(Math.abs(r.from.hour - 23) < 0.02, `from hour ${r.from.hour}: the 10 natural frames before it moved the clock ~35 s`);
+  assert.ok(Math.abs(r.from.hour - 23) < 0.02, `from hour ${r.from.hour}: the 10 natural frames before it moved the clock 24 in-game seconds`);
   assert.ok(r.seq > 0);
   f.clock.tickNatural(3600 * 0.0); // zero: ignored
   const before = f.clock.getClockDebug().seq;
@@ -215,9 +225,9 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
   const f = fixture({ time01: 0 });
   const panel = f.panels.get('time-weather');
   const step = () => { const before = f.calendar.time01; f.clock.tickNatural(10); return f.calendar.time01 - before; };
-  close(step(), 10 / 1008, 'normal speed: 1008 s per represented day');
+  close(step(), 10 / 1440, 'normal speed: 1440 s per represented day');
   assert.equal(panel.onAction('speed', { speed: 2 }).ok, true);
-  close(step(), 20 / 1008, 'dev companion 2x');
+  close(step(), 20 / 1440, 'dev companion 2x');
   assert.equal(panel.onAction('speed', { speed: 0 }).ok, true);
   assert.equal(step(), 0, 'paused');
   assert.equal(f.clock.getNaturalGameHoursPerSecond(), 0);
@@ -226,7 +236,7 @@ const { fixture, H } = require('./lib/calendar-system-fixture'); // The real mod
   for (const speed of [-1, 61, NaN, Infinity, 'x']) assert.equal(panel.onAction('speed', { speed }).ok, false);
   assert.equal(step(), 0, 'invalid requests keep the previous speed');
   panel.onAction('speed', { speed: 1 });
-  close(f.clock.getNaturalGameHoursPerSecond(), 24 / 1008, 'water and the clock now share one rate (it used to be 1.5x too fast)');
+  close(f.clock.getNaturalGameHoursPerSecond(), 24 / 1440, 'water and the clock now share one rate (it used to be 1.5x too fast)');
   f.window.__hobunjiGameStarted = false;
   assert.equal(step(), 0, 'the clock does not run before the world has started');
 }
