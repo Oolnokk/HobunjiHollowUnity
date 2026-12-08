@@ -5389,14 +5389,17 @@
         // error dozens of times a second.
         const failedAt = _genotypeTexFailedAt.get(key);
         if (failedAt && performance.now() - failedAt < 3000) return null;
+        const request = typeof priority === 'object' && priority ? priority : { priority }; // Legacy callers can still pass a role string.
+        const rank = request.priority === 'pet-initial' ? 3 : request.priority === 'pet' ? 2 : 0;
+        const distanceSquared = Number.isFinite(request.distanceSquared) && request.distanceSquared >= 0 ? request.distanceSquared : Infinity;
         if (!_genotypeTexPending.has(key)) {
           if (!_genotypeTexLogged.has(key)) {
             _genotypeTexLogged.add(key);
             if (_genotypeTexLogged.size >= 256) _genotypeTexLogged.delete(_genotypeTexLogged.values().next().value);
             window.__farmLog?.(`[genotype-render] _getGenotypeTextures(${kind},${frame}): cache miss, sig="${sig}" blink=${blinkShut} — kicking off composeFrame`, 'wildlife');
           }
-          _genotypePendingPriority.set(key, priority); // Track when an existing wild frame is upgraded for the player's pet.
-          _genotypeTexPending.set(key, renderer.composeFrame(kind, frame, genotype, blinkShut, { priority }).then(canvas => {
+          _genotypePendingPriority.set(key, { rank, distanceSquared }); // Track shared-frame priority without scanning the queue on every retry.
+          _genotypeTexPending.set(key, renderer.composeFrame(kind, frame, genotype, blinkShut, request).then(canvas => {
             _genotypeTexPending.delete(key);
             _genotypePendingPriority.delete(key);
             if (!canvas) {
@@ -5419,9 +5422,13 @@
             _genotypeTexFailedAt.set(key, performance.now());
             window.__farmLog?.(`[genotype-render] _getGenotypeTextures(${kind},${frame}): composeFrame THREW for sig="${sig}" — ${err?.stack || err}`, 'error');
           }));
-        } else if (priority === 'pet' && _genotypePendingPriority.get(key) !== 'pet') {
-          renderer.promoteFrame?.(kind, frame, sig, blinkShut, 'pet'); // Existing wild request is upgraded instead of restarting a second full pattern compose.
-          _genotypePendingPriority.set(key, 'pet');
+        } else {
+          const prior = _genotypePendingPriority.get(key);
+          // A substantial approach (or a newly known distance) may reorder a pending shared request; no per-tick queue scan for tiny movements.
+          if (!prior || rank > prior.rank || distanceSquared < prior.distanceSquared * 0.75) {
+            renderer.promoteFrame?.(kind, frame, sig, blinkShut, request);
+            _genotypePendingPriority.set(key, { rank: Math.max(rank, prior?.rank ?? 0), distanceSquared: Math.min(distanceSquared, prior?.distanceSquared ?? Infinity) });
+          }
         }
         return null;
       }
@@ -7392,7 +7399,7 @@
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
         const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
-        const appearancePriority = c.health > 0 && (c.master || player) === player && ['companion', 'mount', 'shoulderPet'].includes(c.stableRole) ? 'pet' : 'normal'; // Only the player's own living companion roles outrank wild creatures.
+        const ownedAppearance = c.health > 0 && (c.master || player) === player && (c.stableRole === 'companion' || c.stableRole === 'mount' || c.stableRole === 'shoulderPet'); // First fully colored appearance outranks ordinary pet animation frames.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
         // composeFrame's blinkShut param) — only meaningful for
@@ -7425,6 +7432,8 @@
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
           }
           if (c.currentFrameUrl !== c.def.sprites.idle || c._blinkAppliedShut !== blinkShut || needsRetry) {
+            const dx = c.x - player.x, dy = c.y - player.y; // World-pixel distance sampled only when a frame is requested.
+            const appearancePriority = { priority: ownedAppearance ? (c._genotypeReadyFrames?.size ? 'pet' : 'pet-initial') : 'normal', distanceSquared: dx*dx + dy*dy };
             const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
             c.currentFrameUrl = c.def.sprites.idle;
             c._blinkAppliedShut = blinkShut;
@@ -7466,7 +7475,9 @@
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
         }
         if (c.currentFrameUrl !== url || c._blinkAppliedShut !== blinkShut || needsRetry) {
-          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
+          const dx = c.x - player.x, dy = c.y - player.y; // World-pixel distance sampled only when a frame is requested.
+            const appearancePriority = { priority: ownedAppearance ? (c._genotypeReadyFrames?.size ? 'pet' : 'pet-initial') : 'normal', distanceSquared: dx*dx + dy*dy };
+            const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
           c.currentFrameUrl = url;
           c._blinkAppliedShut = blinkShut;
           if (genotypeKind && applied) {
