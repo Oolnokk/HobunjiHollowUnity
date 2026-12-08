@@ -1247,7 +1247,6 @@
     }
     m._mountHop = null;
     m._banditLungeHopCurrent = 0;
-    ridingDebug.autoRockSurface = false;
     resetMountVaultPose(m); // Interrupted flights cannot leak tilt into dismount, death or another area.
   }
 
@@ -1349,7 +1348,6 @@
     const hop = m._mountHop;
     if (!hop?.obstacleHop) return false;
     const result = window.CreatureCliffClimb?.advanceObstacleRecord?.(m, hop, dt);
-    ridingDebug.autoRockSurface = result === 'moving' && !!hop.legs[hop.legIndex]?.surface; // Mobile debug distinguishes supported travel from edge jumps.
     deps.player.physicalFeetY = hop.feetY;
     if (result === 'moving') {
       m._banditLungeHopCurrent = hop.legs[hop.legIndex]?.surface ? 0 : Math.max(0, hop.feetY - hop.originSurfaceY); // Supported top is ground, not an airborne attack pose.
@@ -1491,7 +1489,7 @@
     const flight = m._mountHop; // Capture the height datum before the hop advances or clears.
     m._mountVaultMotionFrame = !!(flight?.manual || flight?.obstacleHop); // Include touchdown until the next ordinary movement sample.
     if (!flight?.manual && !flight?.obstacleHop) m._mountVaultLandingY = null; // A later ground movement tick must not reuse an older landing height.
-    const fromY = (flight?.manual || flight?.obstacleHop) ? flight.feetY : (m._banditLungeHopCurrent || 0);
+    let fromY = (flight?.manual || flight?.obstacleHop) ? flight.feetY : (m._banditLungeHopCurrent || 0); // New auto flight replaces this with its actual takeoff height.
     const manualHop = flight?.manual;
     if (manualHop) {
       ridingDebug.steeringOwner = 'vault';
@@ -1524,10 +1522,11 @@
         mountCurrentSpeedPxS = Math.max(desiredSpeed, mountCurrentSpeedPxS - deps.DECEL * dt * MOUNT_COAST_DECEL_RATIO * coastEase);
       }
       mountRockScanS -= dt;
-      const scanRocks = !m._mountHop && mountRockScanS <= 0 && mountCurrentSpeedPxS > Math.max(5, topSpeed * 0.2); // No idle scans or unsolicited hops from rest.
+      const scanRocks = !m._mountHop && mountRockScanS <= 0 && mountCurrentSpeedPxS > 5; // No idle scans or unsolicited hops from rest.
       if (scanRocks) mountRockScanS = MOUNT_ROCK_SCAN_INTERVAL_S;
       const rockPlan = scanRocks ? planMountHop(m, currentArea) : null;
       const autoHopped = !!rockPlan && beginMountHop(m, rockPlan);
+      if (autoHopped) fromY = rockPlan.feetY;
       const orbit = !m._mountHop?.overRock && inputStrength <= 0.01 && mountCurrentSpeedPxS > 5 ? mountedRangedOrbit(m, dt) : null; // Optional ranged auto-target steers existing motion only.
       ridingDebug.orbitActive = !!orbit; // Cached target existence alone does not mean the mount is currently auto-steering.
       const manualSteering = inputStrength > 0.01; // Only an intentional direction can rewrite the persistent route bearing.
@@ -1677,7 +1676,7 @@
     get footstepDebug() { return { ...mountFootstepDebug }; },
     mountedTopSpeedPxS,
     mountedWheatPeakSpeedPxS,
-    get ridingDebug() { return { ...ridingDebug, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
+    get ridingDebug() { return { ...ridingDebug, autoRockSurface: !!mountRideEntity?._mountHop?.legs?.[mountRideEntity._mountHop.legIndex]?.surface, cruiseEnabled: mountRideState === 'mounted' && mountCruiseEnabled, cruiseHeadingDeg: mountCruiseHeading * 180 / Math.PI, headingDeg: mountAngle * 180 / Math.PI, travelHeadingDeg: mountRideEntity && (mountRideEntity.vx || mountRideEntity.vy) ? Math.atan2(mountRideEntity.vy, mountRideEntity.vx) * 180 / Math.PI : null, braking: mountRideState === 'mounted' && !!ridingDebug.braking, throttle: mountRideState === 'mounted' && !!ridingDebug.throttle, movement: window.ResourceSystem?.movementDebug?.(deps?.player) || null, carrierMovement: mountRideEntity ? window.ResourceSystem?.movementDebug?.(mountRideEntity) || null : null, playerRunSpeedPxS: currentPlayerRunningSpeedPxS(), topSpeedPxS: mountedTopSpeedPxS(), wheatPeakPxS: mountedWheatPeakSpeedPxS(), wheatRemaining, boostSeconds: mountBoostS, combatBoostSeconds: mountedCombatBoostS, combatBoostMultiplier: mountedCombatBoostMultiplier, windupOwner: mountedWindupOwner, windupSpentFraction: mountedWindupSpentFraction, windupMultiplier: mountedWindupMultiplier, meleeDamageMultiplier: mountedMeleeDamageMultiplier(), rechargeSeconds: wheatRecoveryS, cruise: mountRideState === 'mounted' && mountCruiseEnabled, vaultBodyPitchDeg: (mountRideEntity?._mountVaultPitch || 0) * 180 / Math.PI, jumping: !!mountRideEntity?._mountHop, speedPxS: mountCurrentSpeedPxS, coasting: mountRideState === 'mounted' && !!ridingDebug.coasting, orbitActive: !!ridingDebug.orbitActive, claimed: mountActionsClaimed }; },
     accelerateMount, jumpMount,
     canOccupyRockGround: (x, y) => deps?.canPlayerOccupy?.(x, y) === true, // Shared obstacle planner checks the native riding ground predicate.
     settleRockHopOnDeath: m => { if (m === mountRideEntity && m?._mountHop?.obstacleHop) clearMountHop(m, m.areaId === deps.getCurrentArea()); },
