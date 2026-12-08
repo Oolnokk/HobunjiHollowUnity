@@ -8,19 +8,21 @@
 
   const AUDIO_URL = 'assets/audio/sfx/utterances/sfx_honeyfuzzle_buzz.m4a'; // Existing restored AAC recording in the authored utterance asset directory.
   const RANGE_TILES = 24; // Matches HoneyfuzzleHives.SPAWN_RADIUS_TILES: only sources in earshot are considered.
-  const MAX_VOICES = 8; // Caps simultaneous positional voices on mobile and desktop.
+  const MAX_VOICES = 8; // Hard cap on all positional graphs, including voices fading out.
+  const RANGE_SQUARED = RANGE_TILES * RANGE_TILES; // Reject distant scan entries without a square root.
   const TICK_MS = 100; // Ten updates per second are ample for smooth AudioParam automation.
   const SCAN_MS = 350; // Roster/standing-stump scans run independently of pitch/position updates.
   const CROSSFADE_SECONDS = 0.65; // Overlap at the source file's loop seam (computed once per decoded clip).
   const SOUND_SPEED_TILES_S = 48; // Game-scale virtual sound speed for audible but restrained Doppler.
   const MAX_SPEED_TILES_S = 20; // Treat spawn/teleport jumps as discontinuities, never enormous Doppler.
-  const RELEASE_MS = 900; // Lets fading voices reach silence before disconnecting their graphs.
+  const RELEASE_SECONDS = 0.9; // Audio-clock fade duration before disconnecting a graph.
+  const TELEPORT_TILES = 8; // Large single-tick displacement invalidates the roster; ordinary fast movement keeps scan cadence.
   const RETRY_MS = 60000; // Avoids hammering an absent audio asset each update.
   const VOICE_GAIN = Object.freeze({ hive: 0.16, swarm: 0.24, house: 0.18 }); // Close-range base levels, before distance and SFX mix.
   const voices = new Map(); // Source key -> long-lived gain, panner and AudioBufferSourceNode.
   const candidates = new Map(); // Source key -> latest in-range source record; recomputed only at SCAN_MS.
   const listenerMotion = { area: '', x: 0, y: 0, at: 0, vx: 0, vy: 0 }; // Smoothed listener velocity used by Doppler.
-  const debug = { state: 'idle', error: null, loadAttempts: 0, scanCount: 0, candidateCount: 0, clippedByBudget: 0, area: '', lastUpdate: 0 }; // Copyable mobile diagnostics.
+  const debug = { state: 'idle', error: null, loadAttempts: 0, scanCount: 0, candidateCount: 0, clippedByBudget: 0, area: '', lastUpdate: 0, automationWrites: 0, automationSkipped: 0, peakVoices: 0, budgetDeferred: 0 }; // Copyable mobile diagnostics.
   let context = null; // Created lazily after nearby honeyfuzzles actually exist.
   let loopBuffer = null; // Shared, pre-crossfaded mono PCM buffer reused by every emitter.
   let loading = null; // Serializes fetch and decode to one network request.
@@ -47,8 +49,9 @@
     return 0;
   }
 
-  function dopplerRate(dx, dy, sourceVx, sourceVy, listenerVx, listenerVy) {
-    const len = Math.hypot(dx, dy); // Direction from listener toward emitter.
+  function dopplerRate(dx, dy, sourceVx, sourceVy, listenerVx, listenerVy, len = Math.hypot(dx, dy)) {
+    // Callers already calculating attenuation can reuse their exact distance.
+    if (sourceVx === 0 && sourceVy === 0 && listenerVx === 0 && listenerVy === 0) return 1;
     if (len < 0.05) return 1;
     const nx = dx / len, ny = dy / len;
     const towardSource = listenerVx * nx + listenerVy * ny; // Listener velocity toward the emitter.
@@ -118,18 +121,32 @@
       .finally(() => { loading = null; });
   }
 
+  function liveSwarm(actor, area) {
+    if (!isHoneyfuzzle(actor) || (Number.isFinite(actor.health) && actor.health <= 0) || actor._hiveTucked) return false;
+    if ((actor.areaId || actor.area) && (actor.areaId || actor.area) !== area) return false;
+    return !actor.hiveKey || String(actor.hiveKey).startsWith(area + ':hive:');
+  }
+
   function emit(list, key, kind, x, y, actor = null) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const d = distance(x, y, listenerMotion.x, listenerMotion.y);
-    if (d >= RANGE_TILES) return;
-    list.push({ key, kind, x, y, actor, distanceTiles: d }); // Reused for roster selection; moving actors are resampled each tick.
+    const dx = x - listenerMotion.x, dy = y - listenerMotion.y;
+    const d2 = dx * dx + dy * dy; // Squared distance preserves nearest-first ordering.
+    if (d2 >= RANGE_SQUARED) return;
+    debug.candidateCount++;
+    // Keep only the stable nearest eight; avoid allocating and sorting the full in-range roster.
+    if (list.length === MAX_VOICES && d2 >= list[list.length - 1].d2) return;
+    let index = list.length;
+    while (index > 0 && d2 < list[index - 1].d2) index--;
+    if (list.length === MAX_VOICES) list.pop();
+    list.splice(index, 0, { key, kind, x, y, actor, d2 });
   }
 
   function scan(deps, area, now) {
     lastScanAt = now;
     debug.scanCount++;
     candidates.clear();
-    const items = []; // Current nearby live hives, free swarms and farm houses before voice-budget selection.
+    debug.candidateCount = 0;
+    const items = []; // Bounded nearest-source selection; at most MAX_VOICES records.
     const tileSize = Math.max(1, Number(deps.TILE) || 1);
     const hives = window.HoneyfuzzleHives;
     if (typeof hives?.forEachStandingHive === 'function') {
@@ -144,23 +161,19 @@
       }
     }
     for (const actor of deps.hostileObjects || []) {
-      if (!isHoneyfuzzle(actor) || (Number.isFinite(actor.health) && actor.health <= 0) || actor._hiveTucked) continue;
-      if ((actor.areaId || actor.area) && (actor.areaId || actor.area) !== area) continue;
-      if (actor.hiveKey && !String(actor.hiveKey).startsWith(area + ':hive:')) continue; // An old zone's hive defender must never sound after a map transition.
+      if (!liveSwarm(actor, area)) continue; // Exclude dead, tucked and old-zone defenders.
       emit(items, 'swarm:' + String(actor.id ?? actor.hiveKey ?? actor), 'swarm', Number(actor.x) / tileSize, Number(actor.y) / tileSize, actor);
     }
     if (area === 'farm') {
       window.HoneyfuzzleHouse?.forEachAudioSource?.((id, x, y) =>
         emit(items, 'house:' + id, 'house', x, y)); // Occupied houses are audible even without a wild creature entity.
     }
-    items.sort((a, b) => a.distanceTiles - b.distanceTiles); // Nearest-first selection is stable and prevents voice overload.
-    debug.candidateCount = items.length;
-    debug.clippedByBudget = Math.max(0, items.length - MAX_VOICES);
-    for (const item of items.slice(0, MAX_VOICES)) candidates.set(item.key, item);
+    debug.clippedByBudget = Math.max(0, debug.candidateCount - MAX_VOICES);
+    for (const item of items) candidates.set(item.key, item);
   }
 
   function createVoice(item, now) {
-    if (!loopBuffer || !context || context.state !== 'running') return null;
+    if (!loopBuffer || !context || context.state !== 'running' || voices.size >= MAX_VOICES) return null;
     let src = null, gain = null, spatial = null;
     try {
       src = context.createBufferSource(); // Exactly one permanent loop transport per audible emitter.
@@ -181,8 +194,9 @@
       let hash = 2166136261; // Deterministic independent loop offset avoids artificial phase-locking between neighboring hives.
       for (let i = 0; i < item.key.length; i++) hash = Math.imul(hash ^ item.key.charCodeAt(i), 16777619);
       src.start(0, ((hash >>> 0) / 4294967296) * Math.max(0.01, loopBuffer.duration - 0.02));
-      const voice = { ...item, src, gain, spatial, createdAt: now, lastWantedAt: now, previousX: item.x, previousY: item.y, previousAt: now, pitch: 1, targetGain: 0, aggression: 0, doppler: 1 }; // Diagnostic and motion history stays with this one emitter.
+      const voice = { ...item, src, gain, spatial, fadeStartedAt: null, previousX: item.x, previousY: item.y, previousAt: now, pitch: 1, targetGain: 0, aggression: 0, doppler: 1 }; // Diagnostic and motion history stays with this one emitter.
       voices.set(item.key, voice);
+      debug.peakVoices = Math.max(debug.peakVoices, voices.size);
       return voice;
     } catch (error) {
       debug.error = 'voice: ' + String(error?.message || error);
@@ -205,28 +219,86 @@
     const x = Number(deps.player?.x) / tileSize, y = Number(deps.player?.y) / tileSize;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
     const dt = (now - listenerMotion.at) / 1000;
-    if (listenerMotion.area === area && dt > 0.02 && dt < 2) {
-      const vx = (x - listenerMotion.x) / dt, vy = (y - listenerMotion.y) / dt;
-      listenerMotion.vx = Math.hypot(vx, vy) > MAX_SPEED_TILES_S ? 0 : vx;
-      listenerMotion.vy = Math.hypot(vx, vy) > MAX_SPEED_TILES_S ? 0 : vy;
-    } else { listenerMotion.vx = 0; listenerMotion.vy = 0; lastScanAt = -Infinity; }
+    if (listenerMotion.at && listenerMotion.area === area && dt > 0.02 && dt < 2) {
+      const dx = x - listenerMotion.x, dy = y - listenerMotion.y;
+      const displacement = Math.hypot(dx, dy); // One length serves both speed and teleport checks.
+      const discontinuity = displacement / dt > MAX_SPEED_TILES_S;
+      listenerMotion.vx = discontinuity ? 0 : dx / dt;
+      listenerMotion.vy = discontinuity ? 0 : dy / dt;
+      if (discontinuity && displacement >= TELEPORT_TILES) lastScanAt = -Infinity;
+    } else if (listenerMotion.area !== area || !listenerMotion.at || dt >= 2 || dt < 0) {
+      listenerMotion.vx = 0; listenerMotion.vy = 0; lastScanAt = -Infinity;
+    } else { return true; } // Duplicate immediate updates must not rescan or erase the velocity sample.
     listenerMotion.x = x; listenerMotion.y = y; listenerMotion.at = now; listenerMotion.area = area;
     return true;
   }
 
-  function positionVoice(voice, dx, dy, deps) {
-    const camera = deps.getCamera?.() || deps.camera; // Third-person camera basis: listener is the player, not the distant camera boom.
-    const matrix = camera?.matrixWorld?.elements;
+  function targetParam(voice, field, param, value, time, smoothing) {
+    // Compare the last requested target, not AudioParam.value (which can still be ramping).
+    // A repeated setTargetAtTime is redundant; let the original automation converge.
+    if (voice[field] === value) { debug.automationSkipped++; return; }
+    param.setTargetAtTime(value, time, smoothing);
+    voice[field] = value;
+    debug.automationWrites++;
+  }
+
+  function positionVoice(voice, dx, dy, matrix, time) {
+    const spatial = voice.spatial;
+    if (!spatial) return;
     const rightX = matrix?.[0] ?? 1, rightY = matrix?.[2] ?? 0;
     const backX = matrix?.[8] ?? 0, backY = matrix?.[10] ?? 1;
     const right = dx * rightX + dy * rightY, back = dx * backX + dy * backY;
-    const spatial = voice.spatial;
-    if (!spatial) return;
     if (spatial.positionX && spatial.positionZ) {
-      spatial.positionX.setTargetAtTime(right, context.currentTime, 0.06);
-      spatial.positionZ.setTargetAtTime(back, context.currentTime, 0.06);
-    } else if (spatial.setPosition) spatial.setPosition(right, 0, back);
-    else if (spatial.pan) spatial.pan.setTargetAtTime(clamp(right / Math.max(2, Math.hypot(right, back)), -1, 1), context.currentTime, 0.06);
+      targetParam(voice, 'right', spatial.positionX, right, time, 0.06);
+      targetParam(voice, 'back', spatial.positionZ, back, time, 0.06);
+    } else if (spatial.setPosition) {
+      if (voice.right === right && voice.back === back) { debug.automationSkipped++; return; }
+      spatial.setPosition(right, 0, back);
+      voice.right = right; voice.back = back;
+      debug.automationWrites++;
+    } else if (spatial.pan) targetParam(voice, 'pan', spatial.pan,
+      clamp(right / Math.max(2, Math.hypot(right, back)), -1, 1), time, 0.06);
+  }
+
+  function updateVoice(key, voice, item, now, tileSize, matrix, time, volume, area) {
+    const x = item?.actor ? Number(item.actor.x) / tileSize : item?.x;
+    const y = item?.actor ? Number(item.actor.y) / tileSize : item?.y;
+    const dx = x - listenerMotion.x, dy = y - listenerMotion.y;
+    const dist = item ? Math.hypot(dx, dy) : Infinity;
+    const valid = item && Number.isFinite(dist) && dist < RANGE_TILES &&
+      (!item.actor || liveSwarm(item.actor, area));
+    let target = 0;
+    if (valid) {
+      voice.fadeStartedAt = null; // Returning sources cancel retirement without restarting their loop.
+      const dt = (now - voice.previousAt) / 1000;
+      let vx = 0, vy = 0;
+      if (item.actor && dt > 0.02 && dt < 2) {
+        vx = (x - voice.previousX) / dt;
+        vy = (y - voice.previousY) / dt;
+        if (Math.hypot(vx, vy) > MAX_SPEED_TILES_S) vx = vy = 0;
+      }
+      voice.previousX = x; voice.previousY = y; voice.previousAt = now;
+      voice.aggression = aggression(item.actor);
+      voice.doppler = dopplerRate(dx, dy, vx, vy, listenerMotion.vx, listenerMotion.vy, dist);
+      const pitch = clamp((0.94 + voice.aggression * 0.27) * voice.doppler, 0.78, 1.4);
+      targetParam(voice, 'pitch', voice.src.playbackRate, pitch, time, 0.16);
+      positionVoice(voice, dx, dy, matrix, time);
+      const proximity = Math.pow(1 - dist / RANGE_TILES, 1.5);
+      target = VOICE_GAIN[voice.kind] * proximity * (1 + voice.aggression * 0.12) * volume;
+    }
+    targetParam(voice, 'targetGain', voice.gain.gain, target, time, 0.13);
+    if (!valid) {
+      if (voice.fadeStartedAt == null) voice.fadeStartedAt = time;
+      // Wall-clock stalls or suspended contexts must not truncate a running fade.
+      if (context.state !== 'running' || time - voice.fadeStartedAt >= RELEASE_SECONDS) releaseVoice(key);
+    }
+  }
+
+  function clearCandidates() {
+    candidates.clear();
+    lastScanAt = -Infinity; // Force a fresh scan when returning to audible gameplay.
+    debug.candidateCount = 0;
+    debug.clippedByBudget = 0;
   }
 
   function updateNow() {
@@ -236,44 +308,42 @@
     const area = deps?.getCurrentArea?.() || '';
     debug.area = area;
     debug.lastUpdate = now;
-    if (!deps?.player || !listenerPosition(deps, area, now)) return;
-    const settings = config();
-    const enabled = settings.enabled !== false && !document?.hidden; // Pauses in the background; the shared AudioMix bus still owns master/effects controls.
-    const volume = clamp(Number(settings.sfxVolume ?? 1), 0, 1);
-    if (now - lastScanAt >= SCAN_MS) scan(deps, area, now);
-    if (enabled && volume > 0 && candidates.size) ensureSample();
-    if (context?.state === 'running' && loopBuffer && enabled) {
-      for (const item of candidates.values()) if (!voices.has(item.key)) createVoice(item, now);
+    if (!deps?.player || !listenerPosition(deps, area, now)) {
+      // Never leave orphaned loop transports running without a valid listener.
+      silence();
+      listenerMotion.at = 0; // Reset velocity history after losing the listener.
+      return;
     }
+    const settings = config();
+    const volume = clamp(Number(settings.sfxVolume ?? 1), 0, 1);
+    const mixLevel = window.HobunjiAudioMix?.categoryLevel?.('effects') ?? 1; // Read the existing bus level only to skip inaudible work, never multiply volume twice.
+    const enabled = settings.enabled !== false && !document?.hidden && volume > 0 && mixLevel > 0;
+    if (!enabled) {
+      if (candidates.size || lastScanAt !== -Infinity) clearCandidates();
+    } else {
+      if (now - lastScanAt >= SCAN_MS) scan(deps, area, now);
+      if (candidates.size) ensureSample();
+    }
+    if (!voices.size && (!enabled || !candidates.size || !loopBuffer || context?.state !== 'running')) return;
+    const tileSize = Math.max(1, Number(deps.TILE) || 1); // Shared across all voices in this tick.
+    const matrix = enabled ? (deps.getCamera?.() || deps.camera)?.matrixWorld?.elements : null;
+    const time = context.currentTime; // One audio-clock sample for every parameter write this tick.
     for (const [key, voice] of voices) {
-      const item = enabled ? candidates.get(key) : null;
-      const tileSize = Math.max(1, Number(deps.TILE) || 1);
-      const x = item?.actor ? Number(item.actor.x) / tileSize : item?.x;
-      const y = item?.actor ? Number(item.actor.y) / tileSize : item?.y;
-      const dist = item ? distance(x, y, listenerMotion.x, listenerMotion.y) : Infinity;
-      const valid = item && Number.isFinite(dist) && dist < RANGE_TILES && !item.actor?._hiveTucked;
-      let target = 0;
-      if (valid) {
-        voice.lastWantedAt = now;
-        const dt = (now - voice.previousAt) / 1000;
-        let vx = 0, vy = 0;
-        if (item.actor && dt > 0.02 && dt < 2) {
-          vx = (x - voice.previousX) / dt;
-          vy = (y - voice.previousY) / dt;
-          if (Math.hypot(vx, vy) > MAX_SPEED_TILES_S) vx = vy = 0;
-        }
-        voice.previousX = x; voice.previousY = y; voice.previousAt = now;
-        voice.aggression = aggression(item.actor);
-        voice.doppler = dopplerRate(x - listenerMotion.x, y - listenerMotion.y, vx, vy, listenerMotion.vx, listenerMotion.vy);
-        voice.pitch = clamp((0.94 + voice.aggression * 0.27) * voice.doppler, 0.78, 1.4);
-        voice.src.playbackRate.setTargetAtTime(voice.pitch, context.currentTime, 0.16); // Gradual live pitch with no retriggering.
-        positionVoice(voice, x - listenerMotion.x, y - listenerMotion.y, deps);
-        const proximity = Math.pow(1 - dist / RANGE_TILES, 1.5);
-        target = VOICE_GAIN[voice.kind] * proximity * (1 + voice.aggression * 0.12) * volume;
+      updateVoice(key, voice, enabled ? candidates.get(key) : null, now, tileSize, matrix, time, volume, area);
+    }
+    // Retire expired tails first. New sources wait for a free slot rather than
+    // temporarily exceeding the budget or cutting off an audible fade.
+    if (enabled && context?.state === 'running' && loopBuffer) {
+      for (const item of candidates.values()) {
+        if (voices.has(item.key)) continue;
+        if (voices.size >= MAX_VOICES) { debug.budgetDeferred++; continue; }
+        if (item.actor && !liveSwarm(item.actor, area)) continue;
+        const x = item.actor ? Number(item.actor.x) / tileSize : item.x;
+        const y = item.actor ? Number(item.actor.y) / tileSize : item.y;
+        if (!(distance(x, y, listenerMotion.x, listenerMotion.y) < RANGE_TILES)) continue;
+        const voice = createVoice(item, now);
+        if (voice) updateVoice(item.key, voice, item, now, tileSize, matrix, time, volume, area);
       }
-      voice.targetGain = target;
-      voice.gain.gain.setTargetAtTime(target, context.currentTime, 0.13); // Smooth 24-tile edge, mute, area transitions and source culling.
-      if (!valid && now - voice.lastWantedAt > RELEASE_MS) releaseVoice(key);
     }
   }
 
@@ -284,7 +354,13 @@
   }
 
   function silence() { // Intro audio can immediately take sole ownership of the soundscape.
-    for (const key of [...voices.keys()]) releaseVoice(key);
+    for (const key of voices.keys()) releaseVoice(key);
+    clearCandidates(); // Intro, tab hiding and invalid listener must not reuse stale source selection.
+  }
+
+  function visibilityChanged() { // Background timers may be throttled for minutes; stop immediately on hide.
+    if (document.hidden) { silence(); listenerMotion.at = 0; }
+    else updateNow();
   }
 
   function dispose() {
@@ -292,8 +368,8 @@
     disposed = true;
     if (timer != null) clearInterval(timer);
     for (const name of unlockEvents) document?.removeEventListener?.(name, unlock, true);
+    document?.removeEventListener?.('visibilitychange', visibilityChanged);
     silence();
-    candidates.clear();
     try { context?.close?.(); } catch (_) {}
     context = null;
   }
@@ -305,6 +381,7 @@
   }
 
   for (const name of unlockEvents) document?.addEventListener?.(name, unlock, { passive: true, capture: true });
+  document?.addEventListener?.('visibilitychange', visibilityChanged);
   timer = setInterval(updateNow, TICK_MS);
   window.HoneyfuzzleAudio = { updateNow, silence, dispose, debugSnapshot, aggression, dopplerRate, makeSeamlessBuffer, scanIntervalMs: SCAN_MS };
 })();

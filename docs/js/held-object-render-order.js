@@ -993,7 +993,7 @@
       && window.XrayHierarchy?.get?.('baby.carrierForeground') !== 'off'; // Shared with both rank paths; stowed/dropped babies and opt-outs retain normal depth.
     if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef && !smoothCover) return draw();
     if (!renderer.setTransparentSort) return draw();
-    // In the fragment experiment slush draws BEFORE actor color, then the
+    // In the fragment experiment the sampled wet covers draw before actor color, then the
     // actor shader blends its physically submerged pixels. Keep the regular
     // transparent comparator inside each phase; no second scene submission.
     const installTransparentSort = compare => {
@@ -1719,8 +1719,8 @@
 
   // `others`, when given, receives the visible held/foot meshes that the
   // replay participant policy leaves to ordinary depth (see isReplayParticipant).
-  function collectVisible(registry, scene, others = null, memo = null) {
-    const result = others ? collectVisible(registry, scene, null, memo) : null;
+  function collectVisible(registry, scene, others = null, memo = null, filter = null) {
+    const result = others ? collectVisible(registry, scene, null, memo, filter) : null;
     if (result) {
       const isFoot = registry === waterOccludedRegistry;
       return splitReplayParticipants(result, scene, others, isFoot, registry === heldRegistry); // Resolve owners once; nonparticipant held meshes still have their invariant repaired.
@@ -1745,7 +1745,7 @@
           else registry.place(object, root);
           continue;
         }
-        if (walkVisible) visible.push(object);
+        if (walkVisible && (!filter || filter(object))) visible.push(object);
       }
       return visible;
     } finally { window.PerfProfiler?.end(perf); }
@@ -3343,7 +3343,7 @@
     if (mode === replayMode) return replayMode;
     replayMode = mode;
     // Preserve the stored experimental setting key across the shader replacement.
-    window.SlushFragmentTint?.setEnabled?.(mode === 'material');
+    window.WetSurfaceFragmentTint?.setEnabled?.(mode === 'material');
     // Recompute effective selection without changing any saved category preference.
     setActorXrayEnabled('player', actorXrayEnabled.player);
     if (mode !== 'full' && maskedHands.size) {
@@ -4274,13 +4274,20 @@
     lastFrontPortraitMaskReason = 'no-overlay';
   }
 
+  function isFragmentWaterCover(mesh) {
+    // Merged horizontal water is built in world-grid coordinates. Curtains
+    // and independently transformed objects keep their ordinary presentation.
+    return !!mesh.userData?.mergedWaterStatKey && !!mesh.userData.hobunjiWaterTileFootprint &&
+      mesh.material?.transparent === true && mesh.material.depthWrite === false && mesh.material.depthTest !== false;
+  }
+
   // Ordinary presentation is independent of actor ground x-ray. A dry frame with all categories
   // disabled never enumerates actor roots, ground/foot replay registries, or replay occluders.
   function renderWithoutActorXray(scene, camera, allowWater = true) {
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-fragment-slush' : 'held-replay-none';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-wet-surface-fragments' : 'held-replay-none';
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4297,11 +4304,11 @@
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    // Only the opt-in slush pilot collects lower-body meshes. No extra scan
-    // or atlas work in dry zones or the other replay modes.
+    // Reuse the scene registries without opening the corrective replay path.
     const fragmentScope = replayMode === 'material'
-      ? window.SlushFragmentTint?.prepare?.(this, scene, player, portraits,
-          () => collectVisible(waterOccludedRegistry, scene)) : null;
+      ? window.WetSurfaceFragmentTint?.prepare?.(this, scene, player, portraits,
+          () => [collectVisible(waterOccludedRegistry, scene), held],
+          () => collectVisible(tintCoverRegistry, scene, null, null, isFragmentWaterCover)) : null;
     const renderBase = () => {
       try {
         return withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera),

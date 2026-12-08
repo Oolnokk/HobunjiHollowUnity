@@ -1,0 +1,312 @@
+(() => {
+  'use strict';
+  if (window.WetSurfaceFragmentTint) return;
+  const THREE = window.THREE;
+  if (!THREE) return;
+
+  // Each tile stores its topology in an extra column and one RGBA32F texel
+  // per original slush subcell. The spare column also holds water's quad
+  // heights and its color/opacity in rows 1 and 2 of each tile.
+  const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
+  const INVALID = -1e6;
+  const heightData = new Float32Array(WIDTH * HEIGHT * 4);
+  const tileSamples = new Float32Array(25);
+  const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
+  let atlas = null, mask = null, lastSourceMask = null;
+  const origin = new THREE.Vector2(); // Origin of the current texture window.
+  const active = {value:0}, atlasUniform = {value:null}, maskUniform = {value:null}, originUniform = {value:origin};
+  const color = new THREE.Color(0x817c70); // Approximate the authored muddy RGB; retain the exact macro opacity mask.
+  const colorUniform = {value:color};
+  let enabled = false, scopeActive = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
+  let frames = 0, materialCount = 0, lastMaterials = 0, lastReason = 'disabled';
+  const patched = new WeakSet(); // Material lifetime stays with the owning avatar.
+  let gpuNodes = null;
+  let slushTiles = 0, waterTiles = 0; // Counts in the current atlas for Pixel Probe.
+  let atlasWater = []; // Mesh and geometry identities used to detect water rebuilds and visibility changes.
+  const sampledWater = new Set(); // Only atlased horizontal covers change sort phase.
+
+  function ensureTextures() {
+    if (atlas) return;
+    atlas = new THREE.DataTexture(heightData,WIDTH,HEIGHT,THREE.RGBAFormat,THREE.FloatType);
+    atlas.minFilter = atlas.magFilter = THREE.NearestFilter;
+    atlas.generateMipmaps = false;
+    atlas.flipY = false;
+    atlasUniform.value = atlas;
+    // Keep texture bindings stable even when the cap's asynchronous mask loads.
+    mask = new THREE.DataTexture(new Uint8Array(MASK_SIZE * MASK_SIZE * 4).fill(128),
+      MASK_SIZE, MASK_SIZE, THREE.RGBAFormat);
+    mask.minFilter = mask.magFilter = THREE.LinearFilter;
+    mask.wrapS = mask.wrapT = THREE.RepeatWrapping;
+    mask.generateMipmaps = false;
+    mask.needsUpdate = true;
+    maskUniform.value = mask;
+  }
+
+  function rebuild(source, water, scene, col, row) {
+    const x = col - TILES/2, z = row - TILES/2;
+    heightData.fill(INVALID);
+    slushTiles = waterTiles = lastWetTiles = 0;
+    sampledWater.clear();
+    if (source) for (let j=0;j<TILES;j++) for (let i=0;i<TILES;i++) {
+      const n=source.sampleTile(x+i,z+j,tileSamples);
+      if (n!==4&&n!==5) continue;
+      slushTiles++;
+      lastWetTiles++;
+      heightData[(j*CELLS*WIDTH+i*STRIDE+CELLS)*4]=n;
+      for (let v=0;v<n-1;v++) for (let u=0;u<n-1;u++) {
+        const dst = ((j*CELLS+v)*WIDTH+i*STRIDE+u)*4;
+        const k = v*n+u;
+        heightData[dst]=tileSamples[k];
+        heightData[dst+1]=tileSamples[k+1];
+        heightData[dst+2]=tileSamples[k+n];
+        heightData[dst+3]=tileSamples[k+n+1];
+      }
+    }
+    const writeWater = (tileCol, tileRow, y00, y10, y01, y11, alpha, r, g, b) => {
+      const header = (((tileRow-z)*CELLS)*WIDTH+(tileCol-x)*STRIDE+CELLS)*4;
+      const heights = header + WIDTH*4;
+      const color = heights + WIDTH*4;
+      if (alpha <= 0) return;
+      if (heightData[color+3] > 0) {
+        // Overlapping flood and local quads represent the upper exposed surface.
+        if (y00+y10+y01+y11 < heightData[heights]+heightData[heights+1]+heightData[heights+2]+heightData[heights+3]) return true;
+      } else {
+        waterTiles++;
+        if (heightData[header]<0) lastWetTiles++;
+      }
+      heightData[heights]=y00;
+      heightData[heights+1]=y10;
+      heightData[heights+2]=y01;
+      heightData[heights+3]=y11;
+      heightData[color]=r;
+      heightData[color+1]=g;
+      heightData[color+2]=b;
+      heightData[color+3]=alpha;
+      heightData[header+1]=1;
+      return true;
+    };
+    atlasWater = water.map(mesh => ({ mesh, geometry:mesh.geometry, material:mesh.material }));
+    for (const mesh of water) {
+      const [left, top, right, bottom] = mesh.userData.hobunjiWaterTileFootprint.bounds;
+      if (right<=x || bottom<=z || left>=x+TILES || top>=z+TILES) continue;
+      window.MergedWaterRenderer.visitFragmentTiles(mesh,x,z,TILES,TILES,(col,row,y00,y10,y01,y11,alpha,r,g,b)=>{
+        if (writeWater(col,row,y00,y10,y01,y11,alpha,r,g,b)) sampledWater.add(mesh);
+      });
+    }
+    origin.set(x,z);
+    atlas.needsUpdate = true;
+    lastScene=scene;revision=source?.revision;uploads++;
+  }
+
+  function updateAtlas(renderer, source, water, scene, x, z) {
+    ensureTextures();
+    const col=Math.floor(x),row=Math.floor(z);
+    // Hysteresis: a walk across one tile does not upload anything.
+    const waterChanged = water.length!==atlasWater.length || water.some((mesh,i) =>
+      mesh!==atlasWater[i].mesh || mesh.geometry!==atlasWater[i].geometry || mesh.material!==atlasWater[i].material);
+    if (scene!==lastScene || revision!==source?.revision || waterChanged ||
+        col<origin.x+3 || col>=origin.x+TILES-3 || row<origin.y+3 || row>=origin.y+TILES-3) {
+      rebuild(source,water,scene,col,row);
+      // A static WebGPU render object can skip refreshing sampled bindings.
+      // Upload the new pixels in place even when none of its material state changed.
+      if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(atlas);
+    }
+    const sourceMask=source?.mask;
+    if (sourceMask && sourceMask!==lastSourceMask && sourceMask.image?.data?.length===mask.image.data.length) {
+      lastSourceMask=sourceMask;
+      mask.image.data.set(sourceMask.image.data);
+      mask.needsUpdate=true;
+      if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
+    }
+    return lastWetTiles>0;
+  }
+
+  const glsl = `
+    uniform float hobunjiWetActive;
+    uniform sampler2D hobunjiWetHeights;
+    uniform sampler2D hobunjiWetMask;
+    uniform vec2 hobunjiWetOrigin;
+    uniform vec3 hobunjiWetColor;
+    varying vec3 hobunjiWetWorld;
+    float hobunjiWetAxis(float p, float n) {
+      if (n < 4.5) return p < 0.22 ? p/0.22 : p < 0.78 ? 1.0+(p-0.22)/0.56 : 2.0+(p-0.78)/0.22;
+      return p < 0.22 ? p/0.22 : p < 0.5 ? 1.0+(p-0.22)/0.28
+        : p < 0.78 ? 2.0+(p-0.5)/0.28 : 3.0+(p-0.78)/0.22;
+    }
+    float hobunjiWetHeight(vec4 h, vec2 t) {
+      return h.x*(1.0-max(t.x,t.y))+h.w*min(t.x,t.y)
+        +(t.y>=t.x?h.z:h.y)*abs(t.x-t.y);
+    }
+    vec3 hobunjiWetTint(vec3 rgb) {
+      if (hobunjiWetActive < 0.5) return rgb;
+      vec2 tile=floor(hobunjiWetWorld.xz)-hobunjiWetOrigin;
+      if (any(lessThan(tile,vec2(0.0))) || any(greaterThanEqual(tile,vec2(${TILES}.0)))) return rgb;
+      vec2 base=tile*vec2(5.0,4.0), size=vec2(${WIDTH}.0,${HEIGHT}.0);
+      vec2 header=base+vec2(4.5,0.5);
+      vec2 kinds=texture2D(hobunjiWetHeights,header/size).rg;
+      vec2 f=fract(hobunjiWetWorld.xz);
+      float slushY=-1e6;
+      vec4 tint=vec4(0.0);
+      if (kinds.x > 3.5) {
+        float n=kinds.x;
+        vec2 q=vec2(hobunjiWetAxis(f.x,n),hobunjiWetAxis(f.y,n));
+        vec2 cell=min(floor(q),vec2(n-2.0));
+        vec4 h=texture2D(hobunjiWetHeights,(base+cell+0.5)/size);
+        slushY=hobunjiWetHeight(h,q-cell);
+        tint=vec4(hobunjiWetColor,texture2D(hobunjiWetMask,hobunjiWetWorld.xz/48.0).g);
+      }
+      float surfaceY=slushY;
+      if (kinds.y > 0.5) {
+        float waterY=hobunjiWetHeight(texture2D(hobunjiWetHeights,(header+vec2(0.0,1.0))/size),f);
+        if (waterY >= slushY) {
+          surfaceY=waterY;
+          tint=texture2D(hobunjiWetHeights,(header+vec2(0.0,2.0))/size);
+        }
+      }
+      return mix(rgb,tint.rgb,tint.a*smoothstep(0.0,0.012,surfaceY-hobunjiWetWorld.y));
+    }
+  `;
+
+  function nodeTint(builder, base) {
+    base();
+    const { uniform, renderGroup, texture, positionWorld, diffuseColor, floor, fract, vec2, vec4, float, min, max,
+      abs, select, smoothstep, mix, If }=THREE.TSL;
+    if (!gpuNodes) {
+      // Static converted materials may refresh only render-scoped bindings.
+      // The scope flag must still reach those draws when a mode/pass changes.
+      gpuNodes={
+        active:uniform(active.value).setGroup(renderGroup),
+        origin:uniform(origin).setGroup(renderGroup),
+        atlas:texture(atlas),
+        mask:texture(maskUniform.value),
+        color:uniform(color),
+      };
+    }
+    const n=gpuNodes;
+    const tile=floor(positionWorld.xz).sub(n.origin);
+    const axis=(p,width)=>select(p.lessThan(0.22),p.div(0.22),
+      select(width.lessThan(4.5),
+        select(p.lessThan(0.78),p.sub(0.22).div(0.56).add(1),p.sub(0.78).div(0.22).add(2)),
+        select(p.lessThan(0.5),p.sub(0.22).div(0.28).add(1),
+          select(p.lessThan(0.78),p.sub(0.5).div(0.28).add(2),p.sub(0.78).div(0.22).add(3)))));
+    If(n.active.greaterThan(0.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
+      .and(tile.x.lessThan(TILES)).and(tile.y.lessThan(TILES)),()=>{
+      const base=tile.mul(vec2(5,4)),size=vec2(WIDTH,HEIGHT);
+      const header=base.add(vec2(4.5,0.5));
+      const kinds=n.atlas.sample(header.div(size)).rg.toVar();
+      const f=fract(positionWorld.xz);
+      const surfaceY=float(INVALID).toVar(), tint=vec4(0).toVar();
+      const height=(h,t)=>h.x.mul(max(t.x,t.y).oneMinus()).add(h.w.mul(min(t.x,t.y)))
+        .add(select(t.y.greaterThanEqual(t.x),h.z,h.y).mul(abs(t.x.sub(t.y))));
+      If(kinds.x.greaterThan(3.5),()=>{
+        const q=vec2(axis(f.x,kinds.x),axis(f.y,kinds.x));
+        const cell=min(floor(q),vec2(kinds.x.sub(2)));
+        const h=n.atlas.sample(base.add(cell).add(0.5).div(size)).toVar();
+        surfaceY.assign(height(h,q.sub(cell)));
+        tint.assign(vec4(n.color,n.mask.sample(positionWorld.xz.div(48)).g));
+      });
+      If(kinds.y.greaterThan(0.5),()=>{
+        const h=n.atlas.sample(header.add(vec2(0,1)).div(size)).toVar();
+        const waterY=height(h,f).toVar();
+        If(waterY.greaterThanEqual(surfaceY),()=>{
+          surfaceY.assign(waterY);
+          tint.assign(n.atlas.sample(header.add(vec2(0,2)).div(size)));
+        });
+      });
+      const amount=smoothstep(0,0.012,surfaceY.sub(positionWorld.y)).mul(tint.a);
+      diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount));
+    });
+  }
+
+  function patch(material) {
+    if (!material?.isMeshBasicMaterial || material.transparent!==true || material.depthTest===false) return false;
+    if (patched.has(material)) return true;
+    const previous=material.onBeforeCompile;
+    const originalKey=material.customProgramCacheKey?.call(material)||'';
+    material.onBeforeCompile=function(shader,renderer) {
+      previous?.call(this,shader,renderer);
+      shader.uniforms.hobunjiWetActive=active;
+      shader.uniforms.hobunjiWetHeights=atlasUniform;
+      shader.uniforms.hobunjiWetMask=maskUniform;
+      shader.uniforms.hobunjiWetOrigin=originUniform;
+      shader.uniforms.hobunjiWetColor=colorUniform;
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 hobunjiWetWorld;')
+        .replace('#include <project_vertex>','hobunjiWetWorld = (modelMatrix * vec4(transformed,1.0)).xyz;\n#include <project_vertex>');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
+        .replace('#include <alphatest_fragment>','#include <alphatest_fragment>\ndiffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
+    };
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v1',nodeTint);
+    const key=material.customProgramCacheKey;
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v1';};
+    material.needsUpdate=true;
+    patched.add(material);
+    materialCount++;
+    return true;
+  }
+
+  function setScopeActive(value) {
+    scopeActive=value;
+    active.value=value ? 1 : 0;
+    if (gpuNodes) gpuNodes.active.value=active.value;
+  }
+
+  function setEnabled(value) {
+    value=value===true;
+    if (value===enabled) return;
+    enabled=value;setScopeActive(false);
+    lastScene=null;revision=-1;
+    atlasWater=[];sampledWater.clear();
+    lastReason=enabled?'waiting for a wet surface':'disabled';
+  }
+
+  function prepare(renderer,scene,player,portraits,getParts,getWater) {
+    if (!enabled || scopeActive) return null;
+    if (scene!==lastScene) {lastScene=null;revision=-1;} // Do not retain an evicted scene when entering a dry or unsupported zone.
+    if (!player || !renderer?.setTransparentSort) {
+      lastReason=player ? 'transparent sorting unavailable' : 'waiting for player visual';
+      return null;
+    }
+    // Legacy WebGL1 may lack float textures. Do not change ordering on unsupported backends.
+    if (!window.HobunjiRenderer?.nodeMaterials && Number(THREE.REVISION)<160 &&
+        renderer.capabilities?.isWebGL2!==true && !renderer.extensions?.has?.('OES_texture_float')) {
+      lastReason='float textures unavailable';return null;
+    }
+    const source=window.EnvironmentSurfaceMicroPlateau?.slushFragmentSource?.(scene);
+    const water=window.MergedWaterRenderer?.visitFragmentTiles ? getWater?.() || [] : []; // Visible merged horizontal surfaces from the held compositor's existing registry.
+    if (!source && water.length===0) {
+      lastScene=null;revision=-1;atlasWater=[];sampledWater.clear();
+      waterTiles=slushTiles=lastWetTiles=lastMaterials=0;
+      lastReason='no active water or slush';
+      return null;
+    }
+    player.updateWorldMatrix?.(true,false);
+    const m=player.matrixWorld?.elements;
+    if (!Number.isFinite(m?.[12]) || !Number.isFinite(m?.[14])) {lastReason='unknown player position';return null;}
+    if (!updateAtlas(renderer,source,water,scene,m[12],m[14])) {lastMaterials=0;lastReason='no covered local tiles';return null;}
+    // Use only existing registered body, lower-body and held meshes. Do not walk the
+    // scene, rewrite pose transforms, or install a patch on terrain.
+    const composer=window.PlayerBodyTransformComposer;
+    const roots=new Set([player,...(composer?.getVisualRoots?.()||[])]);
+    const legs=composer?.getPlayerLegHandle?.();
+    if(legs)roots.add(legs.group||legs);
+    const isPlayerPart=mesh=>{for(let p=mesh;p&&p!==scene;p=p.parent)if(roots.has(p))return true;return false;};
+    const materials=new Set();
+    for (const sources of [portraits,...getParts()]) for(const mesh of sources) {
+      if(!isPlayerPart(mesh))continue;
+      for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])
+        if(patch(material)) materials.add(material);
+    }
+    lastMaterials=materials.size;
+    if(!materials.size){lastReason='no compatible player materials';return null;}
+    setScopeActive(true);
+    frames++;lastReason='active';
+    return {
+      // Only the horizontal surfaces represented in the atlas move ahead of actor color.
+      surfaceFirst:item=>item.material?.transparent===true && item.material.depthWrite===false && item.material.depthTest!==false &&
+        (sampledWater.has(item.object) || (slushTiles>0 && item.object?.userData?.environmentSurfaceMicroPlateau===true &&
+         item.material.userData?.environmentSurfaceMicroPlateauMaterial==='slush')),
+      end(){setScopeActive(false);},
+    };
+  }
+  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot:()=>({enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason})};
+})();

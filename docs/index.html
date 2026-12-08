@@ -322,7 +322,7 @@
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="wilderness-generation"></script>
-  <script src="js/foliage-furniture-renderer.js?v=20261206h005b9f4"></script>
+  <script src="js/foliage-furniture-renderer.js?v=20261208lungeStream1"></script>
   <script src="js/foliage-furniture-runtime.js?v=20261207trunkAnchorAudit2"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
        scans an already-generated wilderness zone for a site instead of
@@ -549,14 +549,14 @@
   <script src="js/boney-shinjimi-rewards.js?v=20261127formulaAudit4"></script> <!-- Existing museum/relic/trinket reward adapters. -->
   <script src="js/wilderness-encounter-runtime.js?v=20261201placement3"></script>
   <script src="js/boney-shinjimi-wilderness.js?v=20261204marchShelter1"></script> <!-- Full-moon hermit, house and chase; shares traveller scheduler/save seam. -->
-  <script src="js/slagothim-traders.js?v=20261206traderFullAudit5"></script>
+  <script src="js/slagothim-traders.js?v=20261208clock60"></script>
   <!-- Khymeryyan civil calendar (day/week/month/year derivations + regional
        seasons) and the Calendar tab UI (window.CalendarSystem) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load before
        game.js, which calls window.CalendarSystem.init(...) during its own
        setup. -->
-  <script src="js/calendar-system.js?v=20261204seatControl1"></script>
+  <script src="js/calendar-system.js?v=20261208clock60"></script>
   <script src="js/tothal-blizzard.js?v=20261130TothalSettlements1"></script> <!-- Deterministic Tothal storm timing shared by weather and sheltering AI. -->
   <!-- Resolves a map/interior's active alternate `layouts` entry (see
        docs/config/maps/map_i_temple.json's spirit_communion layout) against
@@ -723,7 +723,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/wildlife-spawn.js?v=20261206h4905e2f"></script>
+  <script src="js/wildlife-spawn.js?v=20261208lungeStream1"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -894,7 +894,7 @@
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
-  <script src="js/statue-ruin-debris.js?v=20261120statuedebris1"></script> <!-- Statue footprints hold super-ruined Debris-ifier V50 outdoor debris. -->
+  <script src="js/statue-ruin-debris.js?v=20261208lungeStream2"></script> <!-- Statue footprints hold super-ruined Debris-ifier V50 outdoor debris. -->
   <script src="js/cavern-ore-rocks.js?v=20261129caveRenewalAudit1"></script>
   <script src="js/mine-keystone-chamber.js?v=20261202chamber1"></script>
   <script src="js/mine-planar-environment.js?v=20261204nest1"></script>
@@ -914,7 +914,7 @@
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
        wilderness waterways use the same builder through ZoneTerrainFeatures. -->
-  <script src="js/merged-water-renderer.js?v=20261205nodeParity2"></script>
+  <script src="js/merged-water-renderer.js?v=20261208h8a2064c"></script>
   <!-- Wilderness-zone ramp/rock-formation/waterway terrain features
        (window.ZoneTerrainFeatures) — pure scene-graph generation, no other
        window.* system reads; must load before game.js, which calls
@@ -972,7 +972,7 @@
        each zone's deterministic complete tile blueprint. -->
   <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
   <script src="js/player-tile-events.js?v=20261117tileSignals3"></script> <!-- Shared tile transitions for stationary-world caches. -->
-  <script src="js/wilderness-chunks.js?v=20261117h414be11"></script>
+  <script src="js/wilderness-chunks.js?v=20261208lungeStream2"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
        outline layer 4 plus the depth-only replay game.js runs before its
        outline passes (window.PngPlaneOutlineOccluder; game.js calls init). -->
@@ -3028,7 +3028,7 @@
        exported functions) and before game.js (whose boot calls into all
        three and reads window.DevTestingSwitchbox.flags directly). -->
   <script src="js/dev-testing-switchbox.js?v=20261203h8f05cd0"></script>
-  <script src="js/random-outdoor-ruins.js?v=20260922ruinpuzzle1"></script>
+  <script src="js/random-outdoor-ruins.js?v=20261208lungeStream1"></script>
   <!-- Optional world-only painterly postprocess. The world pipeline calls it for the
        fullscreen world composite after renderer creation, persists only its
        quality mode, and owns no requestAnimationFrame loop. -->

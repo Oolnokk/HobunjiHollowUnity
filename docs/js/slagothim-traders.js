@@ -145,7 +145,7 @@
     return h < TUNING.TRAVEL_START_HOUR ? TUNING.TRAVEL_START_HOUR - h : 24 - h + TUNING.TRAVEL_START_HOUR;
   }
   function tilesPerHour() {
-    const dayLength = num(window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS, 672);
+    const dayLength = num(window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS, 1440);
     return TUNING.WALK_TILES_PER_SECOND * dayLength / 24;
   }
   function townValue() { return Math.max(0, Math.floor(num(window.TownMine?.getTownValue?.(), 0))); }

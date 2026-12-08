@@ -11,8 +11,9 @@ const load=p=>vm.runInContext(read(p),context,{filename:p});
 load('docs/vendor/three/three.webgpu.global.min.js');
 context.HobunjiRenderer={nodeMaterials:true};
 load('docs/js/node-material-ports.js');
-load('docs/js/slush-fragment-tint.js');
-const THREE=context.THREE, tint=context.SlushFragmentTint;
+load('docs/js/wet-surface-fragment-tint.js');
+load('docs/js/merged-water-renderer.js');
+const THREE=context.THREE, tint=context.WetSurfaceFragmentTint;
 const cap=read('docs/js/environment-surface-micro-plateau.js');
 const start=cap.indexOf('  function interpolateCapHeight(');
 const end=cap.indexOf('  // Once per experimental main draw',start);
@@ -37,8 +38,8 @@ const canvas={width:64,height:64,style:{},addEventListener(){},removeEventListen
 const renderer=new THREE.WebGPURenderer({canvas});
 renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
 const camera=new THREE.PerspectiveCamera(50,1,.1,100);
-let feetReads=0;
-function prepare(){return tint.prepare(renderer,scene,player,[mesh,unrelated],()=>{feetReads++;return [mesh];});}
+let feetReads=0, water=[];
+function prepare(){return tint.prepare(renderer,scene,player,[mesh,unrelated],()=>{feetReads++;return [[mesh]];},()=>water);}
 assert.equal(prepare(),null,'disabled mode does not prepare anything');
 assert.equal(reads,0);assert.equal(feetReads,0);
 tint.setEnabled(true);
@@ -50,13 +51,13 @@ assert.equal(unrelatedMat.hobunjiNodePort,undefined,'unrelated actors are not pa
 const shader={uniforms:{},vertexShader:'#include <common>\n#include <project_vertex>',fragmentShader:'#include <common>\n#include <alphatest_fragment>'};
 mat.onBeforeCompile(shader,renderer);
 assert.match(shader.vertexShader,/modelMatrix \* vec4\(transformed,1\.0\)/);
-assert.match(shader.fragmentShader,/y-hobunjiSlushWorld\.y/);
+assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
 assert.doesNotMatch(shader.fragmentShader,/discard|alphaHash/,'the new shader does not add stochastic rejection');
 const u=shader.uniforms;
-const data=u.hobunjiSlushHeights.value.image.data;
-const {width,height}=u.hobunjiSlushHeights.value.image;
-assert.equal(width,60);assert.equal(height,48);assert.equal(u.hobunjiSlushActive.value,1);
-const ox=u.hobunjiSlushOrigin.value.x,oz=u.hobunjiSlushOrigin.value.y;
+const data=u.hobunjiWetHeights.value.image.data;
+const {width,height}=u.hobunjiWetHeights.value.image;
+assert.equal(width,60);assert.equal(height,48);assert.equal(u.hobunjiWetActive.value,1);
+const ox=u.hobunjiWetOrigin.value.x,oz=u.hobunjiWetOrigin.value.y;
 function packedHeight(x,z){
   const col=Math.floor(x),row=Math.floor(z),cx=(col-ox)*5,cz=(row-oz)*4;
   if(cx<0||cz<0||cx>=width||cz>=height)return null;
@@ -89,14 +90,14 @@ function compile(){
 const wgsl=compile();
 assert.match(wgsl,/v_positionWorld\.y/,'uses actual animated fragment height, not standing elevation');
 assert.match(wgsl,/smoothstep\( 0\.0, 0\.012/);
-assert.equal((wgsl.match(/textureLoad\(/g)||[]).length,2,'one topology and one exact height texel');
+assert.equal((wgsl.match(/textureLoad\(/g)||[]).length,4,'topology, slush heights, water heights and water color lookups');
 assert.equal((wgsl.match(/textureSample\(/g)||[]).length,1,'one authored mask sample');
 const surface=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({transparent:true,depthWrite:false}));
 surface.userData.environmentSurfaceMicroPlateau=true;
 surface.material.userData.environmentSurfaceMicroPlateauMaterial='slush';
 assert.equal(scope.surfaceFirst({object:surface,material:surface.material}),true);
 assert.equal(scope.surfaceFirst({object:mesh,material:mat}),false);
-scope.end();assert.equal(u.hobunjiSlushActive.value,0);
+scope.end();assert.equal(u.hobunjiWetActive.value,0);
 const count=reads;
 player.position.y=1;scope=prepare();scope.end();
 assert.equal(reads,count,'vertical movement does not rebuild the world-space atlas');
@@ -108,6 +109,59 @@ assert.equal(tint.snapshot().wetTiles,0);
 sourceAvailable=true;scope=prepare();scope.end();assert.equal(tint.snapshot().uploads,3,'returning to slush refreshes atlas');
 const hook=mat.onBeforeCompile;mat.dispose();
 scope=prepare();scope.end();assert.equal(mat.onBeforeCompile,hook,'reused disposed material is not patched twice');
-tint.setEnabled(false);assert.doesNotMatch(compile(),/smoothstep\( 0\.0, 0\.012/,'disabled mode compiles out the tint graph');
+// Test the real water mesh builder, including signed-height corners,
+// compressed baseline geometry and the holes that the renderer omits.
+const waterRenderer=context.MergedWaterRenderer;
+const waterMaterial=waterRenderer.createMaterial(THREE,{opacity:.8});
+const cells=[
+  {col:0,row:0,surfaceY:.35,depth:.7,coverage:.8},
+  {col:1,row:0,surfaceY:.5,depth:.6,coverage:.7},
+];
+const classic=waterRenderer.createMesh(THREE,waterMaterial,cells,{yOffset:.015});
+const flood=waterRenderer.createMesh(THREE,waterMaterial,[],{
+  mapWidePlane:true,cols:5,rows:5,baseline:{surfaceY:.1,depth:.5,coverage:.5},
+  rectangles:[{col:2,row:1,width:2,height:2}],
+});
+const inverted=waterRenderer.createMesh(THREE,waterMaterial,[
+  {col:0,row:0,surfaceY:.1,depth:.5,coverage:.5},
+  {col:2,row:0,surfaceY:.6,depth:.5,coverage:.5},
+], {inverted:true,cols:3,rows:1,baseline:{surfaceY:.1,depth:.5,coverage:.5}});
+const near=(a,b)=>assert(Math.abs(a-b)<1e-6);
+sourceAvailable=false;
+water=[classic,flood,inverted];
+scope=prepare();assert(scope,'water by itself activates the materials');
+assert.equal(tint.snapshot().waterTiles,7);
+assert.equal(tint.snapshot().slushTiles,0);
+function waterAt(col,row) {
+  const index=((row-oz)*4*width+(col-ox)*5+4)*4;
+  return {present:data[index+1]===1,
+    height:Array.from(data.slice(index+width*4,index+width*4+4)),
+    tint:Array.from(data.slice(index+width*8,index+width*8+4))};
+}
+const classicTile=waterAt(0,0);
+assert(classicTile.present);
+[.365,.44,.365,.44].forEach((y,i)=>near(classicTile.height[i],y));
+near(classicTile.tint[3],.8*(.075+.925*.8*.8*1.4));
+assert.equal(waterAt(1,1).present,false,'water leaves a dry tile between covers');
+near(waterAt(2,0).height[0],.615);
+near(waterAt(3,2).height[0],.115);
+assert(scope.surfaceFirst({object:classic,material:waterMaterial}));
+assert(!scope.surfaceFirst({object:surface,material:surface.material}));
+scope.end();
+const waterUploads=tint.snapshot().uploads;
+scope=prepare();scope.end();
+assert.equal(tint.snapshot().uploads,waterUploads,'stationary water uses the uploaded atlas');
+water=[flood];
+scope=prepare();scope.end();
+assert.equal(tint.snapshot().uploads,waterUploads+1,'changing visible water meshes invalidates the atlas');
+assert.equal(waterAt(0,0).present,false);
+sourceAvailable=true;
+scope=prepare();scope.end();
+assert.equal(tint.snapshot().waterTiles,4);
+assert.equal(tint.snapshot().slushTiles,2,'slush and water can share the same atlas');
+const cacheKey=mat.customProgramCacheKey();
+tint.setEnabled(false);
+assert.equal(mat.customProgramCacheKey(),cacheKey,'mode changes retain the compiled sampler bindings');
+assert.equal(u.hobunjiWetActive.value,0,'inactive shaders bypass atlas sampling');
 assert.equal(prepare(),null);
-console.log('Exact 4/5-point cap topology, dry holes, signed tiles, cache revision, real WGSL and disabled-mode round trip passed.');
+console.log('Slush topology, classic and compressed water, dry holes, atlas invalidation, real WGSL and mode round trip passed.');

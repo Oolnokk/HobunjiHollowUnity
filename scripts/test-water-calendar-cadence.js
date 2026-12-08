@@ -55,7 +55,7 @@ function fixture() {
 for (const speed of [0.25, 1, 2, 60]) {
   const game = fixture(); // Independent accumulators avoid carrying fractional ticks between clock-speed cases.
   assert.equal(game.setSpeed(speed).ok, true);
-  game.advance(42 / speed + 1 / 60);
+  game.advance(60 / speed + 1 / 60);
   assert(Math.abs(game.calendar.time01 * 24 - 1) < 0.03, 'one represented hour (1/24 of the 24-hour day) elapsed through the world clock');
   assert.equal(game.ticks(), 8, `water ticks eight times per actual game hour at ${speed}× clock speed`);
 }
@@ -69,7 +69,7 @@ const modal = fixture(); // Selecting Sleep/Wait must not drain or irrigate agai
 modal.openWait(); modal.advance(20);
 assert.equal(modal.calendar.time01, 0);
 assert.equal(modal.ticks(), 0);
-modal.closeWait(); modal.advance(42 + 1 / 60, 'town');
+modal.closeWait(); modal.advance(60 + 1 / 60, 'town');
 assert.equal(modal.ticks(), 8, 'closing the menu resumes the same clock-owned cadence in town');
 
 const away = fixture(); // Time spent outside farm/town must not accumulate water catch-up work.

@@ -194,7 +194,7 @@ const disabled = new Function('assert', [
     hand.parent.children.push(alreadyHiddenWing);
     const smoothDraws=[]; // Observe the base draw's optional late-surface comparator predicate.
     const window={
-      SlushFragmentTint:{prepare:()=>({surfaceFirst:item=>item.object===cover&&item.material?.transparent===true&&item.material.depthTest!==false,end(){counts.fragmentEnds=(counts.fragmentEnds||0)+1;}})},
+      WetSurfaceFragmentTint:{prepare:()=>({surfaceFirst:item=>item.object===cover&&item.material?.transparent===true&&item.material.depthTest!==false,end(){counts.fragmentEnds=(counts.fragmentEnds||0)+1;}})},
       PlayerBodyTransformComposer:{getPlayerMesh:()=>({})},
     };
     const isBaseWorldPass=s=>!s.overrideMaterial;
@@ -320,7 +320,7 @@ assert.equal(disabled.counts.water,beforeWater+1,'material-only mode never enter
 assert.equal(disabled.counts.renders,materialDraws+2);
 assert.equal(disabled.counts.fragmentEnds,2,'fragment shader scope released after each world draw');
 assert.deepEqual(disabled.collections.slice(beforeMaterial),[disabled.heldRegistry,disabled.waterPortraitRegistry,disabled.heldRegistry,disabled.waterPortraitRegistry]);
-assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-fragment-slush');
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-wet-surface-fragments');
 const smoothPredicate=disabled.smoothDraws.at(-1);
 assert.equal(typeof smoothPredicate,'function');
 assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:true,depthWrite:false}}),true);

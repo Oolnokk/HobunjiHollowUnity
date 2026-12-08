@@ -20,13 +20,11 @@
 > problem with Painterly **Off** and confirmed that moving the depth restore
 > **before** translucent tint eliminated it.
 
-## Opt-in fragment slush pilot
+## Per-pixel water and slush experiment
 
-The experimental `material` replay setting now selects **Fragment slush**. It no longer uses late global surface sorting or dithered alpha coverage. The regular Full, Water only, and No replay modes remain available. The pilot uses the existing cap renderer's actual triangle corner heights and raised-vertex mask. A 12×12-tile local RGBA32F atlas stores the original 4- or 5-point topology and the four heights of each subcell (60×48 texels, 45 KiB). It refreshes on a scene/cap revision or when the player crosses the inner atlas margin, not on vertical movement or every frame. Dry holes are invalid texels.
+The opt-in `material` replay mode uses a local 12×12-tile atlas populated from the rendered slush cap and merged horizontal water. It uses the original triangle heights, including slush slopes, smoothed river corners, flood rectangles and local exceptions. Dry holes have no coverage. The atlas refreshes at the inner margin, when the slush cap revision changes, or when visible merged-water meshes change. Vertical movement leaves the atlas alone.
 
-During the existing ordinary world draw, slush sorts before transparent character color. Compatible registered player portrait and lower-body materials compare their current animated world-space fragment position against the same triangle interpolation as the slush mesh and blend muddy RGB using its world-space macro opacity mask. No additional scene submission, depth clear, dithering, pose modification or terrain depth exception. The node port and GLSL patch use scoped uniforms; disabling the experiment removes the tint code from newly built shaders. Pixel Probe reports atlas uploads, covered tiles, active frames and patched material counts.
-
-This is a deliberately limited prototype: the RGB is approximate (not the connected stretch-mapped fine texture), only slush and compatible player materials are covered, and other transparent scene art can still exhibit ordering differences. Water, distant NPCs, equipment-specific material ports, and native pixel/visual performance validation are not claimed complete.
+Sampled covers draw before transparent actor color in the ordinary world draw. Compatible local-player portrait, lower-body and held materials compare each animated fragment's world height with the surface at the same X/Z. Slush uses its macro opacity mask and water uses authored depth colors and coverage. The tint approximates surface RGB and omits texture scrolling and sheen. Waterfall curtains and unpatched actors retain their ordinary materials. The experiment adds no redraw or depth clear. Pixel Probe reports separate water and slush tile counts, atlas uploads and the activation status.
 
 ## Source of truth
 

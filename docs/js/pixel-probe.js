@@ -1058,6 +1058,8 @@
     if (rigOwners) lines.push('Rig transform ownership: ' + JSON.stringify(rigOwners));
     const wildlifeThreatDebug = window.WildlifeThreatResponse?.getDebug?.(); // On-demand counters reveal nest alarms, predator sprints and herd reactions in the mobile Pixel Probe.
     if (wildlifeThreatDebug) lines.push('Wildlife threat reactions: ' + JSON.stringify(wildlifeThreatDebug));
+    const honeyfuzzleAudio = window.HoneyfuzzleAudio?.debugSnapshot?.(); // On-demand voice budget and automation counters; no frame sampling.
+    if (honeyfuzzleAudio) lines.push('Honeyfuzzle audio: ' + JSON.stringify(honeyfuzzleAudio));
     const attachRescue = window.Combat?.attach; // Existing attach owner provides rescue evidence without sampling companions on every frame.
     if (attachRescue) lines.push('Honeyfuzzle ally rescues: ' + attachRescue.rescueCount +
       '  current player swarmers: ' + (attachRescue.attachersOf?.(window.Combat?.deps?.player)?.length || 0));

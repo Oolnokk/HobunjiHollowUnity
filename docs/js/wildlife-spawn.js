@@ -812,7 +812,21 @@
   }
 
   function rebuildDenTerrainChunks(zoneId, oldDen, den) {
-    const rebuild = window.WildernessChunks?.rebuildZone;
+    const chunks = window.WildernessChunks;
+    if (typeof chunks?.rebuildZoneTiles === 'function') {
+      const tiles = []; // Union the entire old and new edited footprints, not just their centers.
+      for (const site of [oldDen, den]) {
+        if (!site) continue;
+        const x = Number(site.x), y = Number(site.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const w = Math.max(1, Number(site.w)||1), h = Math.max(1, Number(site.h)||1);
+        for (let row = y; row < y+h; row++) for (let col = x; col < x+w; col++) tiles.push({ col, row });
+      }
+      chunks.rebuildZoneTiles(zoneId, tiles, 'den-relocation');
+      return;
+    }
+    // Compatibility with older cached streaming modules.
+    const rebuild = chunks?.rebuildZone;
     if (typeof rebuild !== 'function') return;
     if (oldDen) rebuild(zoneId, Number(oldDen.x) + (Number(oldDen.w)||1) * .5, Number(oldDen.y) + (Number(oldDen.h)||1) * .5);
     if (den) rebuild(zoneId, Number(den.x) + (Number(den.w)||1) * .5, Number(den.y) + (Number(den.h)||1) * .5);

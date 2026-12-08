@@ -96,6 +96,17 @@ function makeHarness({ townValue = 3, season = 'Stormtide', townBuildings = [], 
   return { window, T, calendar, toasts, inventory, packClothing, zone, step, saves: () => saves };
 }
 
+// ── Calendar-rate integration ────────────────────────────────────────
+{
+  const { T, window } = makeHarness();
+  const rate = T.TUNING.WALK_TILES_PER_SECOND; // Fixed real-time caravan walking speed.
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 28) < 1e-9, 'alternate calendar rate is respected');
+  window.CalendarSystem.constants.TARGET_DAY_LENGTH_SECONDS = 1440;
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 60) < 1e-9, 'normal clock allows 60 real seconds of travel per game hour');
+  delete window.CalendarSystem.constants.TARGET_DAY_LENGTH_SECONDS;
+  assert.ok(Math.abs(T.__test.tilesPerHour() - rate * 60) < 1e-9, 'bootstrap fallback agrees with the normal calendar');
+}
+
 // ── Town Value gates ─────────────────────────────────────────────────
 {
   const { T, window } = makeHarness();

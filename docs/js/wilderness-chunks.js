@@ -19,7 +19,6 @@
   const UNLOAD_RADIUS = LOW_MEMORY_STREAMING ? 2 : 3; // Used as a smaller low-memory hysteresis ring so old chunks are released sooner while travel remains stable.
   const STREAM_BUILD_INTERVAL_S = LOW_MEMORY_STREAMING ? 0.2 : 0; // Used by updateActive to pace low-memory chunk allocation to at most five new chunks per second.
   const INACTIVE_UNLOAD_DELAY_S = 4; // Used to free a wilderness scene after the player remains in another area.
-  const MAX_STREAM_BUILDS_PER_UPDATE = 1; // Used to cap each eligible streaming tick to a single chunk build.
   // Streamed (not arrival/rebuild) chunks built through config.buildChunkStages
   // are advanced a stage at a time: each frame runs stages until this budget
   // is spent (always at least one), so one chunk's floor/feature/UV-bake/
@@ -139,6 +138,11 @@
       this.buildChunkStages = typeof config.buildChunkStages === 'function' ? config.buildChunkStages : null; // Optional generator form of buildChunk used for paced streaming.
       this.staged = null; // At most one in-progress staged build: { key, cx, cz, bounds, group, ctx, iterator, startedAt, workMs, steps }.
       this.stagedCancels = 0;
+      this.lastStageCancelReason = null; // Distinguish movement from terrain edits in mobile diagnostics.
+      this.centerChanges = 0; // Count actual chunk crossings, not per-frame motion.
+      this.queueDrops = 0; // Obsolete requests discarded before they allocate.
+      this.rebuildBatches = 0; // Distinguish explicit invalidations from streaming loads.
+      this.lastRebuild = null; // Bounded evidence of the most recent explicit invalidation.
       this.failedUntil = new Map(); // Backs off failed allocations instead of retrying/logging every frame.
       this.disposeChunk = config.disposeChunk || (record => disposeTaggedChunkObjects(record.group));
       this.onChunkLoaded = config.onChunkLoaded || null;
@@ -178,7 +182,8 @@
       if (this.loaded.has(key) || this.staged?.key === key) return;
       if ((this.failedUntil.get(key) || 0) > performance.now()) return;
       const existing = this.queue.get(key);
-      if (!existing || distance < existing.distance) this.queue.set(key, { key, cx, cz, distance });
+      if (existing) existing.distance = distance; // Always reflect the NEW center, including when the player moved farther away.
+      else this.queue.set(key, { key, cx, cz, distance });
     }
 
     enqueueNeighborhood(centerCx, centerCz) {
@@ -293,7 +298,7 @@
     // registered (vegetation/rock tiles, climb branches, owned GPU resources)
     // is released through the same unload hooks a finished chunk uses, with
     // whatever partial payload the stages had filled in.
-    cancelStaged() {
+    cancelStaged(reason = 'explicit') {
       const staged = this.staged;
       if (!staged) return false;
       this.staged = null;
@@ -305,6 +310,7 @@
       staged.group.clear?.();
       residencyVersion++; // Cancelling a partially built chunk changes scene residency.
       this.stagedCancels++;
+      this.lastStageCancelReason = reason;
       return true;
     }
 
@@ -326,17 +332,17 @@
       // spec, only entries not yet visited could be affected, and unload()
       // only ever removes the key currently being visited), so this no
       // longer needs to spread either Map into a throwaway array first —
-      // this runs every frame the zone is active, not just on chunk-boundary
-      // crossings. That holds only while the onChunkUnloaded callback unload()
+      // this runs on chunk-boundary crossings. That holds only while the
+      // onChunkUnloaded callback unload()
       // invokes does not itself add to or remove from this.loaded; a consumer
       // that ever needs to must take a snapshot here instead.
       for (const [key, record] of this.loaded) {
         if (chebyshev(record.cx, record.cz, centerCx, centerCz) > UNLOAD_RADIUS) this.unload(key);
       }
       for (const [key, request] of this.queue) {
-        if (chebyshev(request.cx, request.cz, centerCx, centerCz) > LOAD_RADIUS) this.queue.delete(key);
+        if (chebyshev(request.cx, request.cz, centerCx, centerCz) > LOAD_RADIUS) { this.queue.delete(key); this.queueDrops++; }
       }
-      if (this.staged && chebyshev(this.staged.cx, this.staged.cz, centerCx, centerCz) > LOAD_RADIUS) this.cancelStaged();
+      if (this.staged && chebyshev(this.staged.cx, this.staged.cz, centerCx, centerCz) > LOAD_RADIUS) this.cancelStaged('moved-out-of-range');
     }
 
     unloadAll() {
@@ -368,8 +374,9 @@
       }
       this.centerCx = centerCx;
       this.centerCz = centerCz;
+      this.centerChanges++;
+      this.unloadOutside(centerCx, centerCz); // Drop stale jobs before adding the destination neighborhood.
       this.enqueueNeighborhood(centerCx, centerCz);
-      this.unloadOutside(centerCx, centerCz);
       for (const record of this.loaded.values()) {
         updateDebugCage(record, record.cx === centerCx && record.cz === centerCz);
       }
@@ -407,17 +414,22 @@
         return;
       }
       if (!this.queue.size) return; // Steady state once the neighborhood is fully streamed in — skip the array copy/sort below entirely.
-      if (this.streamCooldownSeconds > 0) return; // Low-memory mode still unloads every frame above, but delays the next allocation-heavy build.
-      const queue = [...this.queue.values()]
-        .sort((a, b) => a.distance - b.distance || a.cz - b.cz || a.cx - b.cx);
+      if (this.streamCooldownSeconds > 0) return; // Low-memory mode delays the next allocation-heavy build.
+      // Only one build is allowed per update. Select nearest directly instead
+      // of allocating and sorting a queue on every streaming frame.
+      let next = null; // The best request at the CURRENT center, stable tie order.
+      for (const request of this.queue.values()) {
+        if (!next || request.distance < next.distance ||
+            (request.distance === next.distance && (request.cz < next.cz ||
+              (request.cz === next.cz && request.cx < next.cx)))) next = request;
+      }
+      if (!next) return;
       if (this.buildChunkStages) {
-        this.beginStaged(queue[0].cx, queue[0].cz);
+        this.beginStaged(next.cx, next.cz);
         if (this.stepStaged(STAGED_BUILD_FRAME_BUDGET_MS)) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
-      for (let i = 0; i < Math.min(MAX_STREAM_BUILDS_PER_UPDATE, queue.length); i++) {
-        this.load(queue[i].cx, queue[i].cz);
-      }
+      this.load(next.cx, next.cz);
       this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
     }
 
@@ -426,42 +438,50 @@
       if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll();
     }
 
-    rebuild(col = null, row = null) {
-      // A paced build started before this edit may already hold stale tile
-      // data; drop it and let it stream in again from the current grid.
-      const restaged = this.staged ? { cx: this.staged.cx, cz: this.staged.cz } : null;
-      if (restaged && this.cancelStaged() && this.centerCx != null) {
-        this.enqueue(restaged.cx, restaged.cz, chebyshev(restaged.cx, restaged.cz, this.centerCx, this.centerCz));
-      }
-      let keys;
-      if (Number.isFinite(col) && Number.isFinite(row)) {
-        const targetCx = tileToChunk(col);
-        const targetCz = tileToChunk(row);
-        const localCol = col - targetCx * CHUNK_TILES; // Determines whether the edited tile can affect a neighboring chunk's horizontal seam.
-        const localRow = row - targetCz * CHUNK_TILES; // Determines whether its vertical seam and any diagonal neighbor need rebuilding.
-        let oldHaloSize = 0; // Counts the previously unconditional 3x3 rebuild candidates for mobile savings diagnostics.
-        keys = [];
-        for (const record of this.loaded.values()) {
-          const dx = record.cx - targetCx;
-          const dz = record.cz - targetCz;
-          if (Math.abs(dx) > 1 || Math.abs(dz) > 1) continue;
-          oldHaloSize++;
+    rebuild(col = null, row = null, reason = 'terrain-edit') {
+      return this.rebuildTiles(Number.isFinite(col) && Number.isFinite(row) ? [{ col, row }] : null, reason);
+    }
+
+    rebuildTiles(tiles, reason = 'terrain-edit') {
+      // Union affected seams once for a batch of edits (e.g. moving a den).
+      // Only a matching partial build contains stale terrain.
+      const affected = tiles === null ? null : new Set(); // Null is the explicit full-zone invalidation.
+      const oldHalo = new Set(); // Unique former 3x3 candidates for diagnostics.
+      for (const tile of tiles || []) {
+        const col = tile?.col, row = tile?.row;
+        if (!Number.isFinite(col) || !Number.isFinite(row)) continue;
+        const cx = tileToChunk(col), cz = tileToChunk(row);
+        const localCol = col - cx * CHUNK_TILES, localRow = row - cz * CHUNK_TILES;
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+          const key = chunkKey(cx + dx, cz + dz);
+          if (this.loaded.has(key)) oldHalo.add(key);
           if (dx < 0 && localCol >= EDIT_SEAM_MARGIN_TILES) continue;
           if (dx > 0 && localCol < CHUNK_TILES - EDIT_SEAM_MARGIN_TILES) continue;
           if (dz < 0 && localRow >= EDIT_SEAM_MARGIN_TILES) continue;
           if (dz > 0 && localRow < CHUNK_TILES - EDIT_SEAM_MARGIN_TILES) continue;
-          keys.push(record.key);
+          affected.add(key);
         }
-        this.neighborRebuildsAvoided += oldHaloSize - keys.length;
-      } else {
-        keys = [...this.loaded.keys()];
       }
+      const keys = [...this.loaded.keys()].filter(key => affected === null || affected.has(key));
+      if (affected !== null) this.neighborRebuildsAvoided += oldHalo.size - keys.length;
+      const staged = this.staged;
+      if (staged && (affected === null || affected.has(staged.key))) {
+        const distance = chebyshev(staged.cx, staged.cz, this.centerCx, this.centerCz);
+        this.cancelStaged('terrain-edit');
+        if (this.centerCx != null && distance <= LOAD_RADIUS) this.enqueue(staged.cx, staged.cz, distance);
+      }
+      this.rebuildBatches++;
+      this.lastRebuild = { reason: String(reason).slice(0, 80), full: affected === null, edits: tiles?.length ?? null, chunks: keys.length, atMs: performance.now() };
+      if (!keys.length) return 0;
       const coords = keys.map(parseChunkKey);
       for (const key of keys) this.unload(key);
       coords.sort((a, b) =>
         chebyshev(a.cx, a.cz, this.centerCx, this.centerCz) -
         chebyshev(b.cx, b.cz, this.centerCx, this.centerCz)
       );
+      // Keep explicit desktop edits atomic as before: removing every affected
+      // chunk then pacing replacements exposes holes and stale collision cover.
+      // Only the existing low-memory mode accepts that residency trade-off.
       if (LOW_MEMORY_STREAMING) {
         const immediate = coords.shift(); // Used to restore the nearest edited chunk immediately while the seam halo returns through the paced queue.
         if (immediate) this.load(immediate.cx, immediate.cz);
@@ -506,6 +526,11 @@
         streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
         stagedBuild: this.staged ? { key: this.staged.key, steps: this.staged.steps, workMs: Number(this.staged.workMs.toFixed(2)) } : null,
         stagedCancels: this.stagedCancels,
+        lastStageCancelReason: this.lastStageCancelReason,
+        centerChanges: this.centerChanges,
+        queueDrops: this.queueDrops,
+        rebuildBatches: this.rebuildBatches,
+        lastRebuild: this.lastRebuild ? { ...this.lastRebuild } : null,
         failedChunks: this.failedUntil.size,
         stagedFrameBudgetMs: this.buildChunkStages ? STAGED_BUILD_FRAME_BUDGET_MS : null,
       };
@@ -554,8 +579,13 @@
     return () => { if (cinematicRegions.get(mapId) === region) { cinematicRegions.delete(mapId); controller.centerCx = controller.centerCz = null; } }; // Completion/error returns streaming to the live player.
   }
 
-  function rebuildZone(mapId, col = null, row = null) {
-    return zones.get(mapId)?.rebuild(col, row) || 0;
+  function rebuildZone(mapId, col = null, row = null, reason = 'terrain-edit') {
+    return zones.get(mapId)?.rebuild(col, row, reason) || 0;
+  }
+
+  function rebuildZoneTiles(mapId, tiles, reason = 'terrain-edit-batch') {
+    if (!Array.isArray(tiles)) return 0; // A malformed batch must never trigger a full-zone rebuild.
+    return zones.get(mapId)?.rebuildTiles(tiles, reason) || 0;
   }
 
   function attachObject(mapId, col, row, object) {
@@ -725,7 +755,9 @@
       lines.push(
         zone.mapId + ': center=' + center +
         ' loaded=' + zone.loaded + ' queued=' + zone.queued +
-        ' last=' + zone.lastBuildMs + 'ms avg=' + zone.averageBuildMs + 'ms'
+        ' last=' + zone.lastBuildMs + 'ms avg=' + zone.averageBuildMs + 'ms' +
+        ' crossings=' + zone.centerChanges + ' dropped=' + zone.queueDrops + ' cancelled=' + zone.stagedCancels +
+        ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
       );
     }
     const tiles = window.PlayerTileEvents?.snapshot?.(); // Mobile chunk panel also shows the shared tile/area signal without DevTools.
@@ -810,6 +842,7 @@
     primeZone,
     pinCinematicRegion,
     rebuildZone,
+    rebuildZoneTiles,
     attachObject,
     update,
     snapshot,
