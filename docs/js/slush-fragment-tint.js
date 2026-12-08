@@ -177,14 +177,16 @@
   }
 
   function prepare(renderer,scene,player,portraits,getFeet) {
-    if (!enabled || scopeActive || !player || !renderer?.setTransparentSort) return null;
+    if (!enabled || scopeActive) return null;
+    if (scene!==lastScene) {lastScene=null;revision=-1;} // Do not retain an evicted scene when entering a dry or unsupported zone.
+    if (!player || !renderer?.setTransparentSort) return null;
     // Legacy WebGL1 may lack float textures. Do not change ordering on unsupported backends.
     if (!window.HobunjiRenderer?.nodeMaterials && Number(THREE.REVISION)<160 &&
         renderer.capabilities?.isWebGL2!==true && !renderer.extensions?.has?.('OES_texture_float')) {
       lastReason='float textures unavailable';return null;
     }
     const source=window.EnvironmentSurfaceMicroPlateau?.slushFragmentSource?.(scene);
-    if (!source) { lastReason='no active slush'; return null; }
+    if (!source) { lastScene=null;revision=-1;lastWetTiles=0;lastMaterials=0;lastReason='no active slush'; return null; }
     player.updateWorldMatrix?.(true,false);
     const m=player.matrixWorld?.elements;
     if (!Number.isFinite(m?.[12]) || !Number.isFinite(m?.[14])) {lastReason='unknown player position';return null;}
