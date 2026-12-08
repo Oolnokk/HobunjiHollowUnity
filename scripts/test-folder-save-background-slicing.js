@@ -147,6 +147,8 @@ async function main() {
   assert.equal(unload.lastError, null);
   assert.equal(idleCalls, unloadBefore, 'the unload save never waits for an idle callback');
   console.log('folder save background slicing: ok');
+  // Run scheduler and worker parity regressions from the existing save test entry point.
+  require('node:child_process').execFileSync(process.execPath, ['scripts/test-autosave-scheduler.js'], { stdio: 'inherit' });
 }
 
 main().catch(error => { console.error(error); process.exit(1); });
