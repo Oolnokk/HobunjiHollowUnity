@@ -187,7 +187,11 @@
     const renderer = deps?.renderer;
     const camera = deps?.camera;
     // Combines the former prune() and active-scene scan so each registered mesh climbs to its scene only once per outlined frame.
-    const meshCount = collectDepthMeshes(renderer && camera ? activeScene : null);
+    const profiler = window.PerfProfiler;
+    const collectPerf = profiler?.begin('png depth: registry, matrices and materials');
+    let meshCount;
+    try { meshCount = collectDepthMeshes(renderer && camera ? activeScene : null); }
+    finally { profiler?.end(collectPerf); }
     if (!renderer || !camera || meshCount === 0) return;
 
     const previousLayerMask = camera.layers.mask; // Restored even if the depth replay throws.
@@ -206,8 +210,11 @@
       }
       camera.layers.set(LAYER);
       activeScene.autoUpdate = false; // The colour pass resolved the world; only registered depth meshes need a fresh transform.
-      renderer.render(activeScene, camera);
+      const drawPerf = profiler?.begin('png depth: renderer call');
+      try { renderer.render(activeScene, camera); }
+      finally { profiler?.end(drawPerf); }
     } finally {
+      const restorePerf = profiler?.begin('png depth: material and layer restore');
       if (lockColor) {
         colorBuffer.setLocked(false);
         colorBuffer.setMask(true);
@@ -222,6 +229,7 @@
         if (state.alphaTest !== undefined) material.alphaTest = state.alphaTest;
       }
       materialStates.clear();
+      profiler?.end(restorePerf);
     }
     if (meshCount !== lastOccluderCount) {
       lastOccluderCount = meshCount;
