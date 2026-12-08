@@ -18,7 +18,7 @@
     runtimeWaitMs: 0,
     setupAttempts: 0,
     startupRetries: 0,
-    latestChange: 'Farm tour exterior shots now frame the full farmhouse from across the yard. Spearhead waits by the farm gate, offers an hourly sight-triggered reminder and releases his schedule on tour completion. New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
+    latestChange: 'Farm tour exterior shots now cut to a surveyed far-edge position and frame the whole farmhouse. Spearhead waits by the farm gate, offers an hourly sight-triggered reminder and releases his schedule on tour completion. New-world startup now tolerates slow mobile runtime initialization, retries transient rescue setup failures before reveal, and blocks the normal town fallback with an on-screen Retry if the required opening still cannot load. Rescue locale remains the isolated generated Cloud Forest mini-wilderness; all prior cinematic, farm-tour, camera, seating, equipment and dialogue behavior is preserved.',
   };
 
   function stateKey(profile) {
@@ -632,18 +632,34 @@
     const frame = points.cameraFrame; // Live farm dimensions, aspect and house-piece rectangles, or a Director fixture.
     if (!frame) return { camera: points.camera, houseCamera: points.houseCamera }; // Older callers/test payloads retain their authored shots.
     const cols = Math.max(1, Number(frame.cols) || 36), rows = Math.max(1, Number(frame.rows) || 26);
-    const aspect = Math.max(.3, Number(frame.aspect) || 1); // Fit horizontal and vertical extents on narrow mobile displays.
-    const rects = (frame.rects || []).filter(r => r && [r.col, r.row, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0);
+    const minCol = Number.isFinite(frame.minCol) ? frame.minCol : 0;
+    const aspect = Math.max(.3, Number.isFinite(frame.aspect) && frame.aspect > 0 ? frame.aspect : 1); // Avoid transient zero-size/infinite viewports.
+    const validRect = r => r && [r.col, r.row, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0;
+    const rects = (frame.rects || []).filter(validRect);
     if (!rects.length) rects.push({ col: points.porch.c - 3, row: points.porch.r - 3, w: 7, h: 3 }); // Conservative starter-house fallback if the piece registry is unavailable.
     const minX = Math.min(...rects.map(r => r.col)), maxX = Math.max(...rects.map(r => r.col + r.w));
     const minZ = Math.min(...rects.map(r => r.row)), maxZ = Math.max(...rects.map(r => r.row + r.h));
     const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2; // Centers the entire house, including the annex.
+    const sections = (frame.sections || []).filter(validRect); // Purchased sections only; an expanded bounding rectangle may contain unowned holes.
+    if (!sections.length) sections.push({ col: minCol, row: 0, w: cols - minCol, h: rows });
+    function yardEdge(axis, sign, face, lateral) {
+      const intervals = sections.filter(r => axis === 'z' ? lateral >= r.col && lateral < r.col + r.w : lateral >= r.row && lateral < r.row + r.h)
+        .map(r => axis === 'z' ? [r.row, r.row + r.h] : [r.col, r.col + r.w]).sort((a,b) => a[0]-b[0]);
+      const merged = []; // Merge touching owned sections along the sightline; never jump an unowned gap.
+      for (const interval of intervals) {
+        const last = merged[merged.length - 1];
+        if (last && interval[0] <= last[1]) last[1] = Math.max(last[1], interval[1]);
+        else merged.push(interval.slice());
+      }
+      const run = merged.find(([lo,hi]) => face >= lo - 1e-6 && face <= hi + 1e-6);
+      return run ? (sign > 0 ? run[1] - .5 : run[0] + .5) : face;
+    }
     const sides = [ // Candidate yard edges; south wins ties if the actual facade cannot be used.
-      { axis: 'z', sign: 1, edge: rows - .5, face: maxZ },
-      { axis: 'x', sign: -1, edge: .5, face: minX },
-      { axis: 'x', sign: 1, edge: cols - .5, face: maxX },
-      { axis: 'z', sign: -1, edge: .5, face: minZ },
-    ];
+      { axis: 'z', sign: 1, face: maxZ },
+      { axis: 'x', sign: -1, face: minX },
+      { axis: 'x', sign: 1, face: maxX },
+      { axis: 'z', sign: -1, face: minZ },
+    ].map(side => ({ ...side, edge: yardEdge(side.axis, side.sign, side.face, side.axis === 'z' ? centerX : centerZ) }));
     const yardDistance = side => (side.edge - side.face) * side.sign; // Available yard depth for each candidate facade.
     const front = frame.front; // Real door orientation; the Director supplies the same shape of input.
     const doorDx = front?.approach?.c - front?.door?.c, doorDz = front?.approach?.r - front?.door?.r;
@@ -651,12 +667,33 @@
     const side = preferred && yardDistance(preferred) >= 8 ? preferred : sides.reduce((best, candidate) => yardDistance(candidate) > yardDistance(best) ? candidate : best); // Prefer the actual front facade; if it is cramped, use the deepest yard.
     const alongZ = side.axis === 'z', centerAxis = alongZ ? centerZ : centerX; // Axis normal to the selected house facade.
     const lateral = alongZ ? centerX : centerZ; // Camera stays centered across the full house width.
-    const cameraAxis = side.face + side.sign * Math.max(8, (side.edge - side.face) * side.sign);
+    const cameraAxis = side.face + side.sign * Math.max(8, yardDistance(side));
     const centerDistance = (cameraAxis - centerAxis) * side.sign; // Positive camera-to-house-center distance in tiles.
-    const cameraY = 1.7 + Math.max(4, Math.min(9, centerDistance * .24));
     const targetAxis = side.face + side.sign * 1.25; // Outside the wall and roof overhang: the collision boom must not start inside the house.
+    const pivotDistance = (targetAxis - centerAxis) * side.sign;
+    const aimY = 1.7; // Starter roof/chimney framing midpoint above the house's fixed ground plane.
+    let cameraY = aimY + Math.max(4, Math.min(9, centerDistance * .24));
+    function clearAbove(distance, top) {
+      if (Number.isFinite(top) && distance > 0) cameraY = Math.max(cameraY, aimY + (top + .5 - aimY) * centerDistance / distance);
+    }
+    for (const box of frame.obstacles || []) { // Raise the entire optical ray over any real building/furniture bounds between the exterior pivot and far camera.
+      const acrossMin = alongZ ? box.min.x : box.min.z, acrossMax = alongZ ? box.max.x : box.max.z;
+      if (lateral < acrossMin - .1 || lateral > acrossMax + .1) continue;
+      const a = ((alongZ ? box.min.z : box.min.x) - centerAxis) * side.sign;
+      const b = ((alongZ ? box.max.z : box.max.x) - centerAxis) * side.sign;
+      const near = Math.max(pivotDistance, Math.min(a,b));
+      if (near <= Math.min(centerDistance, Math.max(a,b))) clearAbove(near, box.max.y);
+    }
+    if (typeof frame.surfaceYAt === 'function') {
+      const steps = Math.max(1, Math.ceil((centerDistance - pivotDistance) / .5)); // Sample the exact terrain/snow/support clearance once, never during playback.
+      for (let i = 0; i <= steps; i++) {
+        const distance = pivotDistance + (centerDistance - pivotDistance) * i / steps;
+        const axis = centerAxis + side.sign * distance;
+        clearAbove(distance, frame.surfaceYAt(alongZ ? lateral : axis, alongZ ? axis : lateral));
+      }
+    }
     const aimDistance = (cameraAxis - targetAxis) * side.sign;
-    const targetY = cameraY + (1.7 - cameraY) * aimDistance / centerDistance; // Same optical axis as aiming at the house center, with an exterior collision pivot.
+    const targetY = cameraY + (aimY - cameraY) * aimDistance / centerDistance; // Same optical axis as aiming at the house center, with an exterior collision pivot.
     const position = alongZ ? { x: lateral, y: cameraY, z: cameraAxis } : { x: cameraAxis, y: cameraY, z: lateral };
     const target = alongZ ? { x: lateral, y: targetY, z: targetAxis } : { x: targetAxis, y: targetY, z: lateral };
 
@@ -673,7 +710,7 @@
       requiredTan = Math.max(requiredTan, Math.abs(up) / depth, Math.abs(across) / (depth * aspect));
     }
     const houseFov = Math.max(10, Math.min(110, 2 * Math.atan(requiredTan * 1.12) * 180 / Math.PI));
-    const shared = { position, target, blendSeconds: 1.25, trackSpeaker: false, stagePlayer: false }; // Only fixed tour shots; the two-character walk keeps its existing follow camera.
+    const shared = { position, target, blendSeconds: 0, trackSpeaker: false, stagePlayer: false }; // Cut to a surveyed exterior pose; interpolating across the farm can fly through the house. The walking shot still blends.
     return {
       camera: { ...shared, id: 'farm_introduction_south', label: 'Farm introduction far-edge overview', fovDeg: Math.max(60, houseFov) },
       houseCamera: { ...shared, id: 'farm_introduction_house', label: 'Whole farmhouse from far edge', fovDeg: houseFov },
@@ -686,7 +723,7 @@
     const { camera, houseCamera } = farmTourCameras(points); // The two exterior shots share a distant position and differ only in lens framing.
     return {
       version: 6, title: 'Nanjiri Farmstead', mapId: 'farm',
-      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line begins the far-edge camera lerp.
+      cinematicCameraFromStageId: 'farm_choice', // Continuing Spearhead's opening line cuts to the far-edge view.
       cinematicCamera: camera, // Wide view from the far edge before the existing walking follow shot.
       actors: [
         { id: 'player', name: profile?.nickname || 'Farmer', isPlayer: true, worldC: entry.c, worldR: entry.r, pose: 'standing' },
