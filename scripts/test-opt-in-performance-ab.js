@@ -5,10 +5,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name => fs.readFileSync('docs/js/' + name + '.js', 'utf8'));
-function fixture({ initialSlush = false, saved = null } = {}) {
+function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {}) {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = initialSlush, slushDraws = 0, visual = false;
   let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
+  let opaque = false; // Optional game-owned no-replay mode.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
@@ -19,7 +20,7 @@ function fixture({ initialSlush = false, saved = null } = {}) {
   };
   const pipeline = {
     getGeneratedOutlineMode: () => outline, renderFrame() {
-      if (dry) return;
+      if (dry || opaque) return;
       wet++;
       if (mixed) mixedFrames++;
       if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
@@ -38,6 +39,7 @@ function fixture({ initialSlush = false, saved = null } = {}) {
       setEnabled(v, { persist }) { trees = v; changes.push(['trees', v]); if (persist) storageWrites.push(v); },
     },
     HeldObjectRenderOrder: {
+      ...(opaqueOwner ? { isOpaqueWaterNoReplays: () => opaque, setOpaqueWaterNoReplays: v => { opaque = v; } } : {}),
       snapshot: () => ({ slushSinglePassEnabled: slush, mixedWaterBranchPruneEnabled: mixed }),
       setMixedWaterBranchPruneEnabled(v) { mixed = v; },
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
@@ -98,6 +100,16 @@ function fixture({ initialSlush = false, saved = null } = {}) {
   assert.equal(promoted.window.RenderOptimizationSettings.get('mixedWaterPrune'), false);
   const savedOff = fixture({initialSlush:true,saved:{slushSinglePass:false}});
   assert.equal(savedOff.window.RenderOptimizationSettings.get('slushSinglePass'), false);
+  savedOff.window.RenderOptimizationSettings.reset();
+  assert.equal(savedOff.window.RenderOptimizationSettings.get('slushSinglePass'), true);
+  const opaqueFixture = fixture({initialSlush:true,opaqueOwner:true});
+  assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('opaqueWaterNoReplays'),true);
+  const skippedWet = await opaqueFixture.pump(opaqueFixture.window.RenderABBenchmark.runOptIns({ids:['slushSinglePass','mixedWaterPrune'],framesPerWindow:12,warmupFrames:4}));
+  assert.equal(skippedWet.aborted,null);
+  assert.equal(skippedWet.rows.length,0);
+  for (const id of ['slushSinglePass','mixedWaterPrune']) assert(skippedWet.skipped.some(row=>row.id===id && row.reason.includes('Opaque water')));
+  assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('opaqueWaterNoReplays'),true);
+  assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('slushSinglePass'),true);
   const f = fixture();
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));
