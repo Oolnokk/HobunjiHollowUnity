@@ -382,7 +382,7 @@
       return;
     }
     if (!deps?.isFestivalDay?.()) {
-      // The real calendar stops reporting Hachutukara at midnight. Do not keep yesterday's state until next year.
+      // Retire the prior schedule and reservation when the venue's date advances.
       if((signup&&signup.day!==deps?.day?.())||(schedule&&schedule.day!==deps?.day?.())||(restoredProgram&&restoredProgram.day!==deps?.day?.())){
         signup=null;schedule=null;restoredProgram=null;waitingFor='';
       }
@@ -478,18 +478,16 @@
   const clubSelected=()=>sharedDeps?.getArea?.()===clubArea;
   const venue=()=>clubSelected()?club:festival;
   const matchOwner=()=>festival.ownsMatch()?festival:club.ownsMatch()?club:null;
-  const meetingWeekdays=new Set(['Naru','Hronu']), followingWeekdays=new Set(['Tothu','Kruru']);
-  function clubDay() { return sharedDeps.day()-(sharedDeps.hour()<2?1:0); }
-  function clubHour() { const h=sharedDeps.hour();return h<2?h+24:h; }
-  function clubMeetingDay() {
-    const weekday=sharedDeps.weekday?.();
-    return sharedDeps.hour()<2?followingWeekdays.has(weekday):meetingWeekdays.has(weekday);
-  }
+  const meetingWeekdays=new Set(['Naru','Hronu']);
+  // The calendar keeps the opening date and weekday until 06:00. Use its
+  // continuous hour so midnight advances the same meeting rather than reseeding it.
+  function clubHour() { return sharedDeps.representedHour(); }
+  function clubMeetingDay() { return meetingWeekdays.has(sharedDeps.weekday()); }
   function clubSuspended() { return !!(window.CombatTutorial?.active?.()||window.CombatTutorial?.originalEquipment?.()); } // Includes tutorial loading/travel before its room becomes active.
   const canAcquire=()=>!festival.hasPendingRig()&&!club.hasPendingRig()&&!clubSuspended(); // Both venues wait for outstanding civilian rig cleanup and tutorial ownership before acquiring a new encounter.
   window.FestivalDuels={
     ...festival,
-    init(deps){sharedDeps=deps;festival.init({...deps,canAcquire});club.init({...deps,canAcquire,day:clubDay,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
+    init(deps){sharedDeps=deps;festival.init({...deps,canAcquire});club.init({...deps,canAcquire,hour:clubHour,isFestivalDay:clubMeetingDay,suspended:clubSuspended,
       open:()=>clubMeetingDay()&&clubHour()>=21&&clubHour()<26&&!clubSuspended()});},
     clear(){festival.clear();club.clear();},
     update(){// Clean the previous area's encounter before allowing the current venue to acquire actors.

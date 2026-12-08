@@ -167,3 +167,10 @@ context.settleProjectileAttack(pellet4); assert(evaluate().opportunistJab,'all p
 const retiredVolley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:1,cancelled:false};
 ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
 context.settleProjectileAttack({attackOutcomeGroup:retiredVolley},true); assert(!evaluate().opportunistJab,'retiring a projectile does not invent a miss');
+
+const staleOutcome=ResourceSystem.createAttackOutcome(targetNew);
+ResourceSystem.recordCombatImpact(targetNew,{attacker:other},1);
+ResourceSystem.initEntity(targetNew);
+ResourceSystem.finishAttackOutcome(staleOutcome);
+assert(!evaluate().opportunistJab,'an old attack cannot resolve into a reused actor life');
+assert(!evaluate().crossStrike,'a reused actor cannot inherit prior-life hit history');
