@@ -674,6 +674,7 @@
     };
   }
   function tryObstacleHop(c, goalX, goalY, speed) {
+    if (c.stableRole === 'mount') return false; // Summon/dismiss movement does not own mounted flight; the ride explicitly requests its own record.
     const plan = planObstacleHop(c, goalX, goalY, speed);
     if (!plan) return false;
     c._cliffClimb = plan; // Existing NPC climb rendering and movement ownership.
