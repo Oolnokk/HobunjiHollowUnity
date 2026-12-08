@@ -17,6 +17,8 @@
   const EFFECT_NAME = /(?:^|[_\s-])(water|river|rain|sky|cloud|fog|mist|weather|particle|effect|vfx)(?:[_\s-]|$)/i;
   const EXCLUDED_BATCH_KINDS = new Set(['berry', 'reagent']); // Those batches belong to the existing vegetation system.
   const records = new WeakMap(); // Per-scene candidate lists, never retained across a disposed scene's lifetime.
+  const chunkCandidates=new WeakMap(); // Producer chunk roots with topology notifications, refreshed by the full idle scan.
+  let rootScans=0,rootReuses=0,revalidatedCandidates=0,fullScans=0;
   const worldBoxes = new WeakMap(); // Last known local geometry and world-matrix bounds for static candidate meshes.
   const geometryBoxes=new WeakMap(); // One ordinary shared geometry bounds calculation per position identity/version, not once per mesh.
   let geometryBoxBuilds=0,geometryBoxReuses=0;
@@ -86,13 +88,12 @@
     return true;
   }
 
-  function scan(scene, now) {
-    const start = now;
-    const candidates = []; // Derived from authoritative wilderness chunk/prop owners, never from scene-wide arbitrary actors.
+  function collectCandidates(scene,root,candidates) {
+    let visited=0; // Dense candidate roots are cheaper to scan than revalidate individually.
     // Parallel stacks avoid allocating one record per scene node on every scan.
-    const nodeStack = [scene], chunkStack = [false];
+    const nodeStack = [root], chunkStack = [false];
     while (nodeStack.length) {
-      const node = nodeStack.pop(), chunk = chunkStack.pop(), excluded = false;
+      const node = nodeStack.pop(), chunk = chunkStack.pop();visited++;
       const data = node.userData || {};
       const isChunk = chunk || data.wildernessChunk === true;
       const isBatch = data.hobunjiZonePropBatch === true && !EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
@@ -105,7 +106,7 @@
       // subtrees; only explicit no-cull flags may prune their descendants.
       const isStructuralOwner = node === scene || data.wildernessChunk === true
         || data.terrainRenderChunkSource === true;
-      const skip = excluded || data.hobunjiNeverDistanceCull === true
+      const skip = data.hobunjiNeverDistanceCull === true
         || data.hobunjiDistanceCullNever === true
         || (!isStructuralOwner && prohibited(node));
       if (skip) continue; // Prune complete tree/actor/weather subtrees instead of walking their many meshes on every scan.
@@ -115,10 +116,70 @@
       const kids = node.children;
       if (kids) for (let i = 0; i < kids.length; i++) { nodeStack.push(kids[i]); chunkStack.push(isChunk); }
     }
+    return visited;
+  }
+
+  function noteSceneTopology(scene,parent){
+    // The existing attachment observer already found the scene; no second add/remove wrapper.
+    if(!records.has(scene)||parent===scene)return;
+    let root=parent;
+    while(root?.parent&&root.parent!==scene)root=root.parent;
+    if(root?.parent===scene&&root.userData?.wildernessChunk===true)chunkCandidates.delete(root);
+  }
+
+  function revalidateChunk(scene,root,entries,out){
+    for(const entry of entries){
+      const mesh=entry.mesh;
+      let node=mesh,valid=true;
+      for(;node&&node!==scene;node=node.parent){
+        const data=node.userData||{};
+        if(data.hobunjiNeverDistanceCull===true||data.hobunjiDistanceCullNever===true||
+          (data.wildernessChunk!==true&&data.terrainRenderChunkSource!==true&&prohibited(node))){valid=false;break;}
+        if(node===root)break;
+      }
+      revalidatedCandidates++;
+      if(!valid||node!==root||root.parent!==scene||!meshEligible(mesh,true,true))continue;
+      const data=mesh.userData||{};
+      const isBatch=data.hobunjiZonePropBatch===true&&!EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
+      out.push({mesh,kind:isBatch?'batch':'chunk'});
+    }
+  }
+
+  function scan(scene,now){
+    const previous=records.get(scene);
+    const candidates=[];
+    const observer=window.OutlineRenderPerformance?.wildernessChunkTopologyNotifications===true;
+    const proto=window.THREE?.Object3D?.prototype;
+    const cacheAllowed=observer&&['add','remove','clear'].every(method=>proto?.[method]?.__hobunjiStructureEpochWrapped===true)
+      &&scene.userData?.hobunjiNeverDistanceCull!==true&&scene.userData?.hobunjiDistanceCullNever!==true&&scene.userData?.wildernessChunk!==true;
+    const full=!cacheAllowed||!previous||now-previous.lastFullScanAt>=RESCAN_IDLE_MS;
+    if(full)fullScans++;
+    if(!cacheAllowed){
+      collectCandidates(scene,scene,candidates);
+    }else{
+      const kids=scene.children||[];
+      for(let i=kids.length-1;i>=0;i--){
+        const root=kids[i];
+        if(root.userData?.wildernessChunk!==true){collectCandidates(scene,root,candidates);continue;}
+        const cached=chunkCandidates.get(root);
+        if(!full&&cached?.scene===scene){
+          rootReuses++;
+          revalidateChunk(scene,root,cached.entries,candidates);
+        }else{
+          rootScans++;
+          const entries=[];
+          const visited=collectCandidates(scene,root,entries);
+          // Only retain a list when it actually skips a substantial traversal.
+          if(visited>entries.length*3+16)chunkCandidates.set(root,{scene,entries});
+          else chunkCandidates.delete(root);
+          for(const entry of entries)candidates.push(entry);
+        }
+      }
+    }
     stats.scans++;
-    stats.scanMs = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : now) - start);
-    records.set(scene, { candidates, lastScanAt: now, version: residencyVersion(scene),
-      batchVersion: Number(scene.userData?.hobunjiZonePropBatchRevision || 0) });
+    stats.scanMs=Math.max(0,(typeof performance!=='undefined'?performance.now():now)-now);
+    records.set(scene,{candidates,lastScanAt:now,lastFullScanAt:full?now:previous.lastFullScanAt,
+      version:residencyVersion(scene),batchVersion:Number(scene.userData?.hobunjiZonePropBatchRevision||0)});
     return candidates;
   }
 
@@ -142,7 +203,7 @@
       const spatialBucket=mesh.userData?.terrainRenderChunk===true;
       const previous=geometryBoxes.get(geometry);
       // Never reuse authored spatial-bucket bounds as ordinary full-geometry bounds.
-      if(!spatialBucket&&previous?.position===position&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
+      if(!spatialBucket&&!geometry.morphAttributes?.position?.length&&previous?.position===position&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
       else{geometry.computeBoundingBox();geometryBoxBuilds++;geometryBoxes.set(geometry,{position,version,box:geometry.boundingBox});}
     }
     if (!geometry.boundingBox || geometry.boundingBox.isEmpty?.()) return null;
@@ -203,7 +264,7 @@
     const age = now - record.lastScanAt;
     const version = residencyVersion(scene);
     if (version === null) return age >= RESCAN_MS;
-    return (version !== record.version && age >= RESCAN_MIN_MS) || age >= RESCAN_IDLE_MS;
+    return (version !== record.version && age >= RESCAN_MIN_MS) || now-record.lastFullScanAt>=RESCAN_IDLE_MS;
   }
 
   const frameChanged = []; // Reused every frame; emptied by release().
@@ -341,8 +402,8 @@
 
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
-    suspendForRender, setEnabled, setDistanceTiles, reset: restore,
-    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    suspendForRender, setEnabled, setDistanceTiles, reset: restore,noteSceneTopology,
+    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.
