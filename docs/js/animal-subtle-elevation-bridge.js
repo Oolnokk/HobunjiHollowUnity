@@ -19,7 +19,7 @@
   const liftedBaseYs = []; // Parallel to liftedRoots; stores each root's movement-owned Y for restoration after rendering.
   const seenActors = new Set(); // Reused each render to dedupe actors exposed through overlapping runtime dependency sets.
   const seenRoots = new Set(); // Reused each render to avoid recording an avatar/shadow root twice through aliases.
-  const waterSeenRoots = new Set(); // Retained for centroid diagnostics; runtime water Y correction is intentionally disabled.
+  const waterSeenRoots = new Set(); // Prevents duplicate opaque-mode centroid shifts for shared actor roots.
 
   let runtimeDeps = null; // Captured from PixelProbe.init; supplies renderer/current-area, NPC walkers, and creature registries when available.
   let combatDeps = null; // Captured from Combat.init; supplies player, wild creatures, companions, mounts, and creature corpses.
@@ -334,10 +334,14 @@
     return finite(root.position.y, NaN);
   }
 
-  function applyWaterCentroidSink(root, rawX, rawY, label, anticipatedVisualLiftY = 0) {
+  function applyWaterCentroidSink(root, rawX, rawY, label, anticipatedVisualLiftY = 0, sample = null) {
     if (!root?.position || root.visible === false || waterSeenRoots.has(root)) return false;
-    const waterSurfaceY = waterSurfaceYAtRaw(rawX, rawY);
+    const tile = tileSize(); // Raw gameplay coordinates are converted to rendered grid units.
+    if (!(tile > 0) || !sample) return false;
+    const waterSurfaceY = sample(rawX / tile, rawY / tile);
     if (!Number.isFinite(waterSurfaceY)) return false;
+    // An actor whose support/feet have cleared the surface (jump, bridge, flying) is not swimming.
+    if (root.position.y + finite(anticipatedVisualLiftY, 0) > waterSurfaceY + EPSILON) return false;
     const centroidY = rigCentroidWorldY(root);
     if (!Number.isFinite(centroidY)) return false;
     waterSeenRoots.add(root);
@@ -350,7 +354,7 @@
     const visualLiftY = finite(anticipatedVisualLiftY, 0);
     const renderedCentroidY = centroidY + visualLiftY;
     const sink = waterSurfaceY - renderedCentroidY;
-    if (!(sink < -EPSILON) || !offsetRoot(root, sink)) return false;
+    if (!offsetRoot(root, sink)) return false; // Deep water can require raising rather than lowering the centroid.
     lastDebug.waterActors++;
     lastDebug.maxWaterSink = Math.max(lastDebug.maxWaterSink, Math.abs(sink));
     lastDebug.lastWaterActor = label || root.name || 'character';
@@ -366,20 +370,20 @@
     return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
   }
 
-  function applyActorWaterSink(actor, area) {
-    if (!actor || (actor.areaId && area && actor.areaId !== area) || isShoulderPet(actor)) return false;
+  function applyActorWaterSink(actor, area, sample) {
+    if (!actorIsActiveHere(actor, area) || isShoulderPet(actor) || actor === window.Mounts?.rideEntity) return false;
     const root = actor.avatarRef?.group;
     const raw = actorRawPosition(actor);
     if (!root || !raw) return false;
     // `def.canSwim` controls the actor's ordinary swimming/movement behavior;
     // it does NOT mean the body should float above the water. Natural
     // swimmers still use the exact same visual centroid rule here.
-    return applyWaterCentroidSink(root, raw.x, raw.y, actorLabel(actor));
+    return applyWaterCentroidSink(root, raw.x, raw.y, actorLabel(actor), 0, sample);
   }
 
-  function eachActorWaterSink(setLike, area) {
+  function eachActorWaterSink(setLike, area, sample) {
     if (!setLike || typeof setLike[Symbol.iterator] !== 'function') return;
-    for (const actor of setLike) applyActorWaterSink(actor, area);
+    for (const actor of setLike) applyActorWaterSink(actor, area, sample);
   }
 
   function playerComposerElevationLift(root) {
@@ -391,7 +395,8 @@
     return totalLiftAt(x, z, activeArea());
   }
 
-  function applyPlayerWaterSink() {
+  function applyPlayerWaterSink(sample) {
+    if (window.Mounts?.rideEntity) return false; // Preserve the existing coupled rider/mount transform.
     const player = combatDeps?.player;
     const raw = actorRawPosition(player);
     if (!raw) return false;
@@ -400,7 +405,7 @@
       || window.Combat?.deps?.playerMesh
       || null;
     if (!root) return false;
-    return applyWaterCentroidSink(root, raw.x, raw.y, 'player', playerComposerElevationLift(root));
+    return applyWaterCentroidSink(root, raw.x, raw.y, 'player', playerComposerElevationLift(root), sample);
   }
 
   function liveNpcWalkers() {
@@ -410,18 +415,18 @@
     return Array.isArray(debugWalkers) ? debugWalkers : [];
   }
 
-  function applyNpcWalkerWaterSinks(area) {
+  function applyNpcWalkerWaterSinks(area, sample) {
     const tile = tileSize();
     if (!(tile > 0)) return;
     for (const walker of liveNpcWalkers()) {
       if (!walker?.root?.position || walker.root.visible === false || (walker.area && area && walker.area !== area)) continue;
       const rawX = finite(walker.root.position.x, NaN) * tile;
       const rawY = finite(walker.root.position.z, NaN) * tile;
-      if (Number.isFinite(rawX) && Number.isFinite(rawY)) applyWaterCentroidSink(walker.root, rawX, rawY, `npc:${actorLabel(walker)}`);
+      if (Number.isFinite(rawX) && Number.isFinite(rawY)) applyWaterCentroidSink(walker.root, rawX, rawY, `npc:${actorLabel(walker)}`, 0, sample);
     }
   }
 
-  function applyRenderLift() {
+  function applyRenderLift(scene) {
     const area = activeArea();
     liftedRoots.length = 0;
     liftedBaseYs.length = 0;
@@ -461,8 +466,17 @@
     eachActor(corpseObjects, 'corpse', area);
     eachActor(animalObjects, 'farm', area);
 
-    // Water no longer changes character render Y. Movement-owned Y plus the
-    // ordinary terrain/support render lift remain authoritative in water.
+    // Opaque mode alone anchors the body centroid at the actual visible water surface.
+    // The normal translucent mode and all movement/physics coordinates remain unchanged.
+    const sample = window.HeldObjectRenderOrder?.createOpaqueWaterSampler?.(scene);
+    if (sample) {
+      applyPlayerWaterSink(sample);
+      eachActorWaterSink(hostileObjects, area, sample);
+      eachActorWaterSink(companionObjects, area, sample);
+      eachActorWaterSink(corpseObjects, area, sample);
+      eachActorWaterSink(animalObjects, area, sample);
+      applyNpcWalkerWaterSinks(area, sample);
+    }
 
     if (lastDebug.appliedActors) lastDebug.reason = 'temporary-render-lift';
   }
@@ -527,7 +541,7 @@
         order: window.RenderHooks.ORDER.ANIMAL_ELEVATION,
         scope: 'frame',
         appliesTo: ctx => ctx.renderer === renderer && (ctx.frame ? ctx.scene === ctx.frame.scene : ctx.depth === 0),
-        before: () => { applyRenderLift(); return true; },
+        before: ctx => { applyRenderLift(ctx.scene); return true; },
         after: () => restoreRenderLift(),
       });
       renderer.__hobunjiAnimalSubtleElevationRenderHook = true;
@@ -536,7 +550,7 @@
     const baseRender = renderer.render;
     renderer.render = function animalSubtleElevationRender(...args) {
       const outermost = renderDepth++ === 0;
-      if (outermost) applyRenderLift();
+      if (outermost) applyRenderLift(args[0]);
       try {
         return baseRender.apply(this, args);
       } finally {
