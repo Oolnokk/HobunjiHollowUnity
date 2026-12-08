@@ -3154,7 +3154,13 @@
         measurePixelStep('weaving shade snapshot',()=>shadeCtx.drawImage(shadingSource,0,0,width,height));
       }catch(_){shadeCanvas=null;}
     }
-    const pixelWork=window.PixelWorkYield;
+    const sharedPixelWork=window.PixelWorkYield;
+    const pixelPriority=options.pixelPriority===3?3:0; // Scheduling only: never part of the generated texture identity.
+    const pixelWork=sharedPixelWork&&pixelPriority?{
+      ...sharedPixelWork,
+      maybeYield:()=>sharedPixelWork.maybeYield?.(pixelPriority),
+      processPixels:(kind,data,args,fallback,workerOptions)=>sharedPixelWork.processPixels(kind,data,args,fallback,{...workerOptions,priority:pixelPriority}),
+    }:sharedPixelWork;
     const yieldPixelWork=pixelWork?.maybeYield;
     const shadeConfig=window.ColorFill?.shadeFillConfig?.(); // Snapshot dye settings before waiting for the raster slot.
     const compose=async()=>{
@@ -3226,13 +3232,30 @@
     // Serialize the complete expensive path, not merely the final worker call.
     // Standalone and tiny icons remain immediate to avoid needless queue latency.
     if(!pixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
-    const run=weavingRasterTail.then(compose);
-    weavingRasterTail=run.catch(()=>{});
-    return run;
+    return queueWeavingRaster(compose,pixelPriority);
   }
 
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
-  let weavingRasterTail=Promise.resolve(); // Bounds simultaneous readback/mask/worker/upload jobs even on worker failure.
+  const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
+  let weavingRasterActive=false, weavingRasterStreak=0;
+  function queueWeavingRaster(compose,priority){
+    return new Promise((resolve,reject)=>{
+      weavingRasterQueue.push({compose,priority,resolve,reject});
+      if(!weavingRasterActive){weavingRasterActive=true;Promise.resolve().then(drainWeavingRaster);}
+    });
+  }
+  async function drainWeavingRaster(){
+    try{
+      while(weavingRasterQueue.length){
+        const urgent=weavingRasterQueue.findIndex(job=>job.priority===3);
+        const ordinary=weavingRasterQueue.findIndex(job=>job.priority!==3);
+        const pick=urgent>=0&&(weavingRasterStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
+        const job=weavingRasterQueue.splice(pick,1)[0];
+        weavingRasterStreak=job.priority===3?weavingRasterStreak+1:0;
+        try{job.resolve(await job.compose());}catch(error){job.reject(error);}
+      }
+    }finally{weavingRasterActive=false;}
+  }
   async function readWeavingAlpha(canvas,width,height,yieldPixelWork) {
     await yieldPixelWork?.();
     const read=()=>canvas.getContext('2d').getImageData(0,0,width,height).data;
