@@ -202,10 +202,11 @@
 
   function refreshVisibility() {
     const button = document.getElementById('mapEditBtn');
-    if (!deps) { if (button) button.style.display = 'none'; return; }
-    const descriptor = currentDescriptor({ includeSnapshot: false });
-    const show = !!deps?.isDevMode?.() && descriptor.editable && deps.getCurrentArea() !== 'farm';
-    if (button) button.style.display = show ? '' : 'none';
+    if (!deps) { if (button && button.style.display!=='none') button.style.display = 'none'; return; }
+    const eligible=!!deps.isDevMode?.() && deps.getCurrentArea()!=='farm'; // Ordinary gameplay needs no map-authoring descriptor at all.
+    const show=eligible && currentDescriptor({includeSnapshot:false}).editable;
+    const display=show?'':'none';
+    if(button&&button.style.display!==display)button.style.display=display;
     // This runs every frame (refreshActionBar -> DevSpawner). A closed session's
     // panel is hidden and setSessionOpen(true) refreshes it on open, so skip the
     // DOM reads/writes then (a Pixel/trace capture showed ~5 ms/frame here).
