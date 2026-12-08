@@ -12727,7 +12727,7 @@
         }
         _transitionLatch = null;
         const building = _isBuildingArea(area); // Resolve pool scope once, not for every unrelated entrance.
-        const zone = !building && _isZoneArea(area);
+        const zone = _isZoneArea(area);
         let pool;
         if (building) pool = _buildingScenes.get(area)?.transitions || [];
         else if (zone) pool = _zoneScenes.get(area)?.transitions || [];
