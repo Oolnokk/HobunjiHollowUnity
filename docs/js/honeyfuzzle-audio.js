@@ -49,8 +49,9 @@
     return 0;
   }
 
-  function dopplerRate(dx, dy, sourceVx, sourceVy, listenerVx, listenerVy) {
-    const len = Math.hypot(dx, dy); // Direction from listener toward emitter.
+  function dopplerRate(dx, dy, sourceVx, sourceVy, listenerVx, listenerVy, len = Math.hypot(dx, dy)) {
+    // Callers already calculating attenuation can reuse their exact distance.
+    if (sourceVx === 0 && sourceVy === 0 && listenerVx === 0 && listenerVy === 0) return 1;
     if (len < 0.05) return 1;
     const nx = dx / len, ny = dy / len;
     const towardSource = listenerVx * nx + listenerVy * ny; // Listener velocity toward the emitter.
@@ -219,11 +220,12 @@
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
     const dt = (now - listenerMotion.at) / 1000;
     if (listenerMotion.at && listenerMotion.area === area && dt > 0.02 && dt < 2) {
-      const vx = (x - listenerMotion.x) / dt, vy = (y - listenerMotion.y) / dt;
-      const teleport = Math.hypot(vx, vy) > MAX_SPEED_TILES_S; // Reuse one speed check for both axes.
-      listenerMotion.vx = teleport ? 0 : vx;
-      listenerMotion.vy = teleport ? 0 : vy;
-      if (teleport && Math.hypot(x - listenerMotion.x, y - listenerMotion.y) >= TELEPORT_TILES) lastScanAt = -Infinity;
+      const dx = x - listenerMotion.x, dy = y - listenerMotion.y;
+      const displacement = Math.hypot(dx, dy); // One length serves both speed and teleport checks.
+      const discontinuity = displacement / dt > MAX_SPEED_TILES_S;
+      listenerMotion.vx = discontinuity ? 0 : dx / dt;
+      listenerMotion.vy = discontinuity ? 0 : dy / dt;
+      if (discontinuity && displacement >= TELEPORT_TILES) lastScanAt = -Infinity;
     } else if (listenerMotion.area !== area || !listenerMotion.at || dt >= 2 || dt < 0) {
       listenerMotion.vx = 0; listenerMotion.vy = 0; lastScanAt = -Infinity;
     } else { return true; } // Duplicate immediate updates must not rescan or erase the velocity sample.
@@ -277,7 +279,7 @@
       }
       voice.previousX = x; voice.previousY = y; voice.previousAt = now;
       voice.aggression = aggression(item.actor);
-      voice.doppler = dopplerRate(dx, dy, vx, vy, listenerMotion.vx, listenerMotion.vy);
+      voice.doppler = dopplerRate(dx, dy, vx, vy, listenerMotion.vx, listenerMotion.vy, dist);
       const pitch = clamp((0.94 + voice.aggression * 0.27) * voice.doppler, 0.78, 1.4);
       targetParam(voice, 'pitch', voice.src.playbackRate, pitch, time, 0.16);
       positionVoice(voice, dx, dy, matrix, time);
