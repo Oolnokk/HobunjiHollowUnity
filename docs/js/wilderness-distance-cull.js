@@ -22,6 +22,9 @@
   let hiddenHistory = new WeakMap(); // Per-mesh hysteresis, independent of logical Object3D.visible.
   let enabled = true; // Mobile A/B setting through setEnabled; defaults on in outdoor wilderness.
   let distanceTiles = DEFAULT_DISTANCE_TILES; // Editable threshold via setDistanceTiles for device-specific comparisons.
+  let predictive = false, shadow = false; // Independent session-only opt-in; legacy remains the default.
+  let prediction = null; // Only the active scene/camera owns certificates and travel counters.
+  const GROUP_SIZE = 16, MAX_TRAVEL = 1e6; // Bounded revalidation groups and numerical rebase.
   let activeRestore = null; // Recovery if the previous render scope was interrupted.
   const stats = {
     frames: 0, scans: 0, candidates: 0, tested: 0, hidden: 0,
@@ -36,6 +39,9 @@
     fallbackCandidates: 0, hiddenSamples: 0, hiddenMarginTiles: 0, visibleSamples: 0,
     visibleMarginTiles: 0, groupSamples: 0, groupTravelBudgetTiles: 0,
     playerBudgetSamples: 0, playerBudgetTiles: 0, cameraBudgetSamples: 0, cameraBudgetTiles: 0,
+    predictiveGroupChecks: 0, predictiveGroupHits: 0, predictiveExpiredGroups: 0,
+    predictiveSkipped: 0, predictiveFallbackCandidates: 0, predictiveInvalidations: 0,
+    predictiveShadowChecks: 0, predictiveMismatches: 0, predictiveScheduleMs: 0, predictiveCertificateMs: 0,
   };
   let measureRestore = false;
 
@@ -215,14 +221,100 @@
     if (closure) closure();
   }
 
+  function invalidatePrediction() {
+    if (prediction) measured.predictiveInvalidations++;
+    prediction = null;
+  }
+
+  // Actual cumulative XZ travel, rounded outward. No speed, direction or
+  // frame-rate assumption; nonfinite/large values reset the certificate.
+  function travelStep(x, z, oldX, oldZ) {
+    const d = Math.hypot(x - oldX, z - oldZ);
+    return d === 0 ? 0 : d + 1e-10 * Math.max(1, Math.abs(x), Math.abs(z), Math.abs(oldX), Math.abs(oldZ), d);
+  }
+
+  function predictivePlan(scene, camera, candidates, px, pz, cx, cz) {
+    const owner = window.ZonePropRenderBatches?.predictiveCohort?.(scene);
+    const residency = residencyVersion();
+    const epoch = owner?.predictiveEpoch;
+    if (!owner || !Number.isFinite(epoch) || !Number.isFinite(residency)
+      || Math.max(Math.abs(px), Math.abs(pz), Math.abs(cx), Math.abs(cz)) > 1e9) {
+      invalidatePrediction();
+      return null;
+    }
+    const revision = Number(scene.userData?.hobunjiZonePropBatchRevision || 0);
+    let state = prediction;
+    if (state && (state.scene !== scene || state.camera !== camera || state.candidates !== candidates
+      || state.owner !== owner || state.epoch !== epoch || state.residency !== residency || state.revision !== revision)) {
+      invalidatePrediction(); state = null;
+    }
+    if (state) {
+      const p = travelStep(px, pz, state.px, state.pz), c = travelStep(cx, cz, state.cx, state.cz);
+      // Large discontinuities reset every group. Smaller snaps are still
+      // conservatively covered by measured travel.
+      if (!Number.isFinite(p + c) || p >= HYSTERESIS_TILES || c >= HYSTERESIS_TILES
+        || state.playerTravel + p >= MAX_TRAVEL || state.cameraTravel + c >= MAX_TRAVEL) {
+        invalidatePrediction(); state = null;
+      } else {
+        state.playerTravel += p; state.cameraTravel += c;
+        state.px = px; state.pz = pz; state.cx = cx; state.cz = cz;
+      }
+    }
+    if (!state) {
+      state = { scene, camera, candidates, owner, epoch, residency, revision, px, pz, cx, cz,
+        playerTravel: 0, cameraTravel: 0, fallback: [], groups: [] };
+      // Membership is rebuilt only on invalidation, not each frame. Owned
+      // candidates are independent leaves under a non-mesh holder: changing
+      // their evaluation order cannot hide any other candidate.
+      let group = null;
+      for (const candidate of candidates) {
+        const mesh = candidate.mesh;
+        if (candidate.kind !== 'batch' || mesh.parent !== owner.holder || !owner.predictiveMembers.has(mesh)
+          || mesh.isInstancedMesh || mesh.children?.length) {
+          state.fallback.push(candidate); continue;
+        }
+        if (!group || group.members.length >= GROUP_SIZE) {
+          group = { members: [], hidden: [], playerExpiry: -Infinity, cameraExpiry: -Infinity };
+          state.groups.push(group);
+        }
+        group.members.push(candidate);
+      }
+      prediction = state;
+    }
+    return state;
+  }
+
+  function addCertificate(group, plan, bounds, playerDistance, cameraDistance, hide) {
+    // The NEXT legacy evaluation uses the newly written history. Distance
+    // to fixed bounds is 1-Lipschitz; hidden needs both outside witnesses,
+    // visible needs only the stronger inside witness.
+    const scale = Math.max(1, distanceTiles, Math.abs(plan.px), Math.abs(plan.pz), Math.abs(plan.cx), Math.abs(plan.cz),
+      Math.abs(bounds.min.x), Math.abs(bounds.min.z), Math.abs(bounds.max.x), Math.abs(bounds.max.z),
+      playerDistance, cameraDistance);
+    const guard = 1e-7 * scale; // Conservative numerical allowance including absolute counter addition.
+    if (!Number.isFinite(scale) || scale > 1e9) {
+      group.playerExpiry = group.cameraExpiry = -Infinity; return;
+    }
+    if (hide) {
+      const limit = distanceTiles - HYSTERESIS_TILES;
+      group.playerExpiry = Math.min(group.playerExpiry, plan.playerTravel + playerDistance - limit - guard);
+      group.cameraExpiry = Math.min(group.cameraExpiry, plan.cameraTravel + cameraDistance - limit - guard);
+    } else if (playerDistance <= cameraDistance) {
+      group.playerExpiry = Math.min(group.playerExpiry, plan.playerTravel + distanceTiles - playerDistance - guard);
+    } else {
+      group.cameraExpiry = Math.min(group.cameraExpiry, plan.cameraTravel + distanceTiles - cameraDistance - guard);
+    }
+  }
+
   function suspendForRender(scene, camera, playerPosition, { isZone = false } = {}) {
     restore(); // A renderer exception cannot leave visual objects hidden for gameplay.
     stats.hidden = stats.hiddenChunk = stats.hiddenBatch = stats.hiddenScenery = stats.hiddenInstanced = 0;
     stats.tested = stats.skippedUnknownBounds = 0;
     stats.candidates = 0;
+    stats.predictiveSkipped = stats.predictiveGroups = stats.predictiveFallback = 0;
     if (!isZone && scene?.isScene) records.delete(scene); // Do not retain unloaded chunk meshes while outside the zone.
     if (!enabled || !isZone || !scene?.isScene || !camera?.isCamera
-      || !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) return null;
+      || !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) { invalidatePrediction(); return null; }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const profile = window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.();
     let candidates, cameraX, cameraZ; // Scan and camera sampling must fail open before any earlier culler can leak visibility.
@@ -237,25 +329,51 @@
       cameraX = elements?.[12] ?? camera.position?.x;
       cameraZ = elements?.[14] ?? camera.position?.z;
     } catch (error) {
+      invalidatePrediction();
       window.__farmLog?.('Wilderness distance cull scan failed open: ' + String(error), 'warn', 'performance');
       return null;
     }
-    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return null;
+    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) { invalidatePrediction(); return null; }
     const changed = frameChanged; // Only logical-true meshes; never unhide something another system intentionally hid.
     if (profile) { measured.profiledFrames++; measured.candidates += candidates.length; }
     const budgets = profile ? new Map() : null;
     measureRestore = !!profile;
-    try {
-      for (const { mesh, kind } of candidates) {
+    function applyHidden(candidate) {
+      const { mesh, kind } = candidate;
+      if (mesh.visible === false) return; // Never restore another owner's pre-existing hidden flag.
+      const start = profile ? performance.now() : 0;
+      mesh.visible = false;
+      changed.push(mesh);
+      if (profile) { measured.hideMs += performance.now() - start; measured.hideWrites++; }
+      stats.hidden++;
+      if (mesh.isInstancedMesh === true) stats.hiddenInstanced++;
+      if (kind === 'batch') stats.hiddenBatch++;
+      else if (kind === 'chunk') stats.hiddenChunk++;
+      else stats.hiddenScenery++;
+    }
+
+    function evaluate(candidate, group, plan, compare) {
+        const { mesh, kind } = candidate;
+        const expected = compare ? hiddenHistory.get(mesh) : undefined;
         let start = profile ? performance.now() : 0;
         const visible = actuallyVisibleInScene(mesh, scene);
         if (profile) measured.ancestorMs += performance.now() - start;
-        if (!visible) { if (profile) measured.ancestorRejected++; continue; }
+        if (!visible) {
+          if (profile) measured.ancestorRejected++;
+          if (group) group.playerExpiry = group.cameraExpiry = -Infinity;
+          if (compare) measured.predictiveMismatches++;
+          return;
+        }
         if (profile) start = performance.now();
         const isInstance = mesh.isInstancedMesh === true;
         const bounds = isInstance ? instancedBoundsFor(mesh) : boundsFor(mesh);
         if (profile) measured.boundsMs += performance.now() - start;
-        if (!bounds) { stats.skippedUnknownBounds++; if (profile) measured.unknownBounds++; continue; }
+        if (!bounds) {
+          stats.skippedUnknownBounds++; if (profile) measured.unknownBounds++;
+          if (group) group.playerExpiry = group.cameraExpiry = -Infinity;
+          if (compare) measured.predictiveMismatches++;
+          return;
+        }
         stats.tested++;
         const distance = isInstance ? nearestInstancedXZ : nearestXZ;
         if (profile) start = performance.now();
@@ -265,6 +383,10 @@
         const limit = distanceTiles - (hiddenHistory.get(mesh) ? HYSTERESIS_TILES : 0);
         const hide = playerDistance > limit && cameraDistance > limit;
         hiddenHistory.set(mesh, hide);
+        if (compare) {
+          measured.predictiveShadowChecks++;
+          if (expected !== hide) measured.predictiveMismatches++;
+        }
         if (profile) {
           measured.decisionMs += performance.now() - start;
           // Next evaluation uses the threshold selected by the new history.
@@ -285,18 +407,46 @@
             else group.camera = Math.min(group.camera, margin);
           } else measured.fallbackCandidates++;
         }
-        if (!hide) continue;
-        if (profile) start = performance.now();
-        mesh.visible = false;
-        changed.push(mesh);
-        if (profile) { measured.hideMs += performance.now() - start; measured.hideWrites++; }
-        stats.hidden++;
-        if (isInstance) stats.hiddenInstanced++;
-        if (kind === 'batch') stats.hiddenBatch++;
-        else if (kind === 'chunk') stats.hiddenChunk++;
-        else stats.hiddenScenery++;
+        if (group) {
+          const start = profile ? performance.now() : 0;
+          addCertificate(group, plan, bounds, playerDistance, cameraDistance, hide);
+          if (hide) group.hidden.push(candidate);
+          if (profile) measured.predictiveCertificateMs += performance.now() - start;
+        }
+        if (hide) applyHidden(candidate);
+    }
+    try {
+      const scheduleStart = profile && predictive ? performance.now() : 0;
+      const plan = predictive ? predictivePlan(scene, camera, candidates, playerPosition.x, playerPosition.z, cameraX, cameraZ) : null;
+      if (profile && predictive) measured.predictiveScheduleMs += performance.now() - scheduleStart;
+      const fallback = plan ? plan.fallback : candidates;
+      if (predictive) {
+        stats.predictiveFallback = fallback.length;
+        if (profile) measured.predictiveFallbackCandidates += fallback.length;
+      }
+      for (const candidate of fallback) evaluate(candidate, null, null, false);
+      if (plan) for (const group of plan.groups) {
+        const scheduleStart = profile ? performance.now() : 0;
+        const valid = plan.playerTravel < group.playerExpiry && plan.cameraTravel < group.cameraExpiry;
+        stats.predictiveGroups++;
+        if (profile) {
+          measured.predictiveGroupChecks++;
+          if (valid) measured.predictiveGroupHits++; else measured.predictiveExpiredGroups++;
+          measured.predictiveScheduleMs += performance.now() - scheduleStart;
+        }
+        if (valid && !shadow) {
+          stats.predictiveSkipped += group.members.length;
+          if (profile) measured.predictiveSkipped += group.members.length;
+          // O(hidden) visibility application and finally restoration remain.
+          for (const candidate of group.hidden) applyHidden(candidate);
+          continue;
+        }
+        group.playerExpiry = group.cameraExpiry = Infinity;
+        group.hidden.length = 0;
+        for (const candidate of group.members) evaluate(candidate, group, plan, valid && shadow);
       }
     } catch (error) {
+      invalidatePrediction();
       release();
       stats.hidden = 0;
       window.__farmLog?.('Wilderness distance cull failed open: ' + String(error), 'warn', 'performance');
@@ -316,6 +466,7 @@
   function setEnabled(value) {
     restore();
     enabled = value !== false;
+    invalidatePrediction();
     stats.enabled = enabled;
     hiddenHistory = new WeakMap(); // Reset hysteresis when toggling the comparison baseline.
     return enabled;
@@ -325,6 +476,7 @@
     const distance = Number(value);
     if (!Number.isFinite(distance) || distance < 32 || distance > 250) return distanceTiles;
     distanceTiles = distance;
+    invalidatePrediction();
     stats.distanceTiles = distance;
     hiddenHistory = new WeakMap(); // Changing the threshold must not inherit stale hide decisions.
     return distanceTiles;
@@ -332,8 +484,14 @@
 
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
-    suspendForRender, setEnabled, setDistanceTiles, reset: restore,
-    snapshot: () => ({ ...stats, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    suspendForRender, setEnabled, setDistanceTiles,
+    reset() { restore(); invalidatePrediction(); },
+    predictiveEnabled: () => predictive,
+    setPredictiveEnabled(value) { restore(); invalidatePrediction(); predictive = value === true; return predictive; },
+    setPredictiveShadowEnabled(value) { restore(); invalidatePrediction(); shadow = value === true; return shadow; },
+    historyFor: mesh => hiddenHistory.get(mesh), // Read-only oracle for regression diagnostics.
+    snapshot: () => ({ ...stats, enabled, distanceTiles, predictiveEnabled: predictive, predictiveShadow: shadow,
+      predictiveMismatches: measured.predictiveMismatches, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.
