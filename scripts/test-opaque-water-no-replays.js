@@ -51,6 +51,12 @@ const flood={isMesh:true,visible:true,matrixWorld,material:waterMat,userData:{wa
 f.registry.add(flood);f.horizontal.add(flood);
 const floodSample=f.createWaterSurfaceSampler(f.scene);
 assert.equal(floodSample(2.5,2.5),3);assert.equal(floodSample(3.5,3.5),null);
+assert.equal(floodSample(2.75,2.5),3,'same tile retains correct continuous height');
+assert.equal(floodSample(1.5,.5),null,'dry bank does not become wet merely because its neighbor is');
+assert.equal(floodSample(1.8,.6),null,'cached dry tile is still dry');
+flood.visible=false;
+assert.equal(f.createWaterSurfaceSampler(f.scene)(2.5,2.5),null,'hidden floods never move actors');
+flood.visible=true;
 slushMat.alphaMap={}; // Texture finished loading while the override was active.
 f.setOpaqueWaterNoReplays(false);
 assert.equal(waterMat.transparent,true);assert.equal(waterMat.depthWrite,false);assert.equal(waterMat.opacity,.65);
