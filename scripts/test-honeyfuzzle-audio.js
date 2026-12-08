@@ -167,16 +167,18 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   world.area = 'map_test';
   world.actors.clear();
   fakeHives.hives.length = 0;
-  for (let i = 0; i < 12; i++) world.actors.add({
+  // Deliberately unsorted, with a three-way tie at the eighth slot.
+  for (const i of [11, 3, 8, 1, 9, 0, 10, 4, 6, 7, 2, 5]) world.actors.add({
     id: 'a' + i, creatureKey: 'honeyfuzzle', areaId: 'map_test', health: 20,
-    x: (11 + i) * 40, y: 10 * 40, state: 'idle',
+    x: (11 + (i >= 7 && i <= 9 ? 7 : i)) * 40, y: 10 * 40, state: 'idle',
   });
   advance(400); advance(1000);
   let snap = audio.debugSnapshot();
   assert.equal(snap.candidateCount, 12);
   assert.equal(snap.clippedByBudget, 4);
   assert.equal(snap.activeVoices, 8);
-  assert.deepEqual(Array.from(snap.voices, v => v.key).sort(), Array.from({ length: 8 }, (_, i) => 'swarm:a' + i).sort());
+  const legacyNearest = Array.from(world.actors).sort((a, b) => Math.hypot(a.x - world.player.x, a.y - world.player.y) - Math.hypot(b.x - world.player.x, b.y - world.player.y)).slice(0, 8).map(a => 'swarm:' + a.id); // Stable full-sort reference, including ties.
+  assert.deepEqual(Array.from(snap.voices, v => v.key), legacyNearest, 'bounded selection matches the original stable full sort');
   world.actors.clear();
   for (let i = 0; i < 8; i++) world.actors.add({
     id: 'b' + i, creatureKey: 'honeyfuzzle', areaId: 'map_test', health: 20,
