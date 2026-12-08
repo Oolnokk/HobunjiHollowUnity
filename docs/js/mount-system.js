@@ -1348,9 +1348,10 @@
     const hop = m._mountHop;
     if (!hop?.obstacleHop) return false;
     const result = window.CreatureCliffClimb?.advanceObstacleRecord?.(m, hop, dt);
+    ridingDebug.autoRockSurface = result === 'moving' && !!hop.legs[hop.legIndex]?.surface; // Mobile debug distinguishes supported travel from edge jumps.
     deps.player.physicalFeetY = hop.feetY;
     if (result === 'moving') {
-      m._banditLungeHopCurrent = Math.max(0, hop.feetY - hop.originSurfaceY);
+      m._banditLungeHopCurrent = hop.legs[hop.legIndex]?.surface ? 0 : Math.max(0, hop.feetY - hop.originSurfaceY); // Supported top is ground, not an airborne attack pose.
     } else {
       m._mountVaultLandingY = hop.feetY;
       m._banditLungeHopCurrent = 0; m._mountHop = null;
@@ -1566,7 +1567,7 @@
     if (mountAngle < -Math.PI || mountAngle > Math.PI) mountAngle = deps.angleDiff(mountAngle, 0); // Bound accumulated turns so repeated circles cannot make angle wrapping progressively more expensive.
     if (relativeReins || alignForward) { deps.player.inputX = inputStrength > .001 ? Math.cos(mountCruiseHeading) : 0; deps.player.inputY = inputStrength > .001 ? Math.sin(mountCruiseHeading) : 0; } // World-space intent, as world-axis reins publish.
     const crossingRocks = !!m._mountHop?.overRock; // Capture before the hop is cleared at landing; don't move twice on that frame.
-    const airborneTravel = !!m._mountHop; // Capture flight before the landing tick clears it; the native hop owns height.
+    const airborneTravel = !!m._mountHop && !m._mountHop.legs?.[m._mountHop.legIndex]?.surface; // Ground gait may continue across a supported rock top.
     if (!manualHop) updateMountHop(m, dt);
     const windy = !!rs?.hasWindblown?.(deps.player) || !!rs?.hasWindblown?.(m);
     let motion = manualHop ? updateManualVault(m, dt, rs, braking ? 0 : inputStrength) : null; // One composed, collision-tested movement owner per frame.
@@ -1624,7 +1625,7 @@
     deps.player.vx = 0; deps.player.vy = 0;
     if (motion) rs.commitMountedMovement?.(deps.player, m, motion, motion.mountAcceptedFraction ?? Math.min(1, movedPx / Math.max(1e-8, Math.hypot(motion.x, motion.y))));
     if (releaseProneMountedPair(m)) return;
-    const airborne = airborneTravel || !!m._mountHop || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
+    const airborne = airborneTravel || (!!m._mountHop && !m._mountHop.legs?.[m._mountHop.legIndex]?.surface) || (m._banditLungeHopCurrent || 0) > 0; // Ground gait/footstep contacts must pause while the mount is visibly airborne.
     updateMountLocomotion(m, dt, !airborne && (windy ? movedPx / Math.max(.001, dt) : mountCurrentSpeedPxS) > 5 && movedPx > 0, airborne ? 0 : movedPx);
     updateWheatAndBreathing(m, dt, movedPx);
 
