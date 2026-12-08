@@ -12,6 +12,7 @@
   const params = new URLSearchParams(location.search);
   const embeddedRuntime = params.get('devRuntime') === '1' || params.get('embedded') === 'devRandomRuin';
   const debug = document.getElementById('debug');
+  const asyncOutdoorRuntime = embeddedRuntime && params.get('runtimeAsync') === '1'; // Outdoor generation must not block the main thread on synchronous network I/O.
 
   const fail = message => {
     if (debug) debug.textContent = `Debris-ifier bootstrap: FAILED — ${message}`;
@@ -19,6 +20,19 @@
   };
 
   function loadApi() {
+    if (asyncOutdoorRuntime) {
+      // External async script preserves the shared V50 lexical realm; readiness
+      // is still signaled only when DebrisifierV50 has been published.
+      const api = document.createElement('script');
+      api.src = 'debrisifier-v50-api.js?v=20261201ancientVaultDebris1';
+      api.onerror = () => fail('V50 outdoor API did not load.');
+      api.onload = () => {
+        if (!window.DebrisifierV50) fail('V50 outdoor API did not export DebrisifierV50.');
+        else if (debug) debug.textContent = 'Debris-ifier embedded runtime ready.';
+      };
+      document.head.appendChild(api);
+      return;
+    }
     if (embeddedRuntime) {
       try {
         const request = new XMLHttpRequest(); // Used only by the hidden dev generator so the API bytes cannot be starved behind the live game's startup asset queue.
@@ -49,7 +63,7 @@
     loadApi();
   }
 
-  function patchEmbeddedRuntime(sourceText) {
+  function patchEmbeddedRuntime(sourceText, preserveOutdoorPalette = false) {
     const treeNeedle = "const REPO_TREE_URL='https://api.github.com/repos/Oolnokk/HobunjiHollowUnity/git/trees/main?recursive=1';";
     const treeReplacement = `const REPO_TREE_URL='${EMBEDDED_TREE}';`;
     const rawNeedle = "function rawTextureUrl(path){return REPO_RAW_ROOT+String(path||'').replace(/^\\/+/, '');}";
@@ -143,7 +157,7 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
     const nativeLabReplacement = "  if(window.__devRuinSingleRoomLab&&window.__devRuinSingleRoomNativePuzzle){\n    const kind=window.__devRuinSingleRoomNativePuzzle; // DEV-only lab calls the original V50 mechanism factories, never a procedural stand-in.\n    if(!['brazier','glyphObelisk','stackedObelisk','linkedCubePillars','pressurePlate'].includes(kind)||network.rooms.length!==1)\n      throw new Error('Unknown single-room native V50 fixture '+kind);\n    const room=network.rooms[0],b=rectWorldBounds(room,network),side=network.entrance?.side||'west';\n    const eastWest=side==='west'||side==='east',cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;\n    const x=eastWest?(side==='west'?b.maxX-1.9:b.minX+1.9):cx;\n    const z=eastWest?cz:(side==='north'?b.maxZ-1.9:b.minZ+1.9);\n    const yaw=eastWest?Math.PI/2:0,floorY=interiorFloorHeightAtWorld(x,z,network,plateauData);\n    const arch=createStoneArchFrame(material,2.2,2.35,.24);\n    arch.position.set(x,floorY,z);arch.rotation.y=yaw;arch.userData.interiorRuinRole='one-room native goal frame';shell.add(arch);\n    const door=createVerticalStoneDoor(material,1.76,1.9,.22),id='single_room_native_v50_goal';\n    door.position.set(x,floorY+2.35,z);door.rotation.y=yaw;door.userData.mechanismId=id;\n    door.userData.doorwayId='single-room-native-goal';shell.add(door);mechanismRootById.set(id,door);\n    movingParts.push({id,type:'verticalStoneDoor',anchor:{x,y:floorY+2.35,z},rotationY:yaw,\n      height:1.9,minScale:.06,maxScale:1,doorwayId:'single-room-native-goal',labOnly:true});\n    const actual=addMechanismActivatorFor(id,x,z,yaw,floorY,'side',null,room,kind);\n    if(actual!==kind)throw new Error('V50 one-room '+kind+' fixture was not authored: '+actual); // Push-block mode accepts only a real routed V50 pressure-block with a physical movable cube.\n    objects.push({id,kind:'movingDoor',key:'stone_door',label:'Native V50 Puzzle Goal',col:0,row:0,w:2,h:1,rot:Math.round(yaw/DEG),\n      previewRuin:{movingPart:true,labOnly:true,noLoot:true,activatorType:kind,linkedMechanismId:id}});\n    window.__devRuinSingleRoomNativeCreated={kind,mechanismId:id,roomId:room.id,requiresPushBlock:kind==='pressurePlate'}; // Mobile diagnostics confirm the concrete V50 family.\n  }\n  if(tallAsset){\n    for(const room of network.rooms){"; // DEV-only native puzzle fixture uses original V50 meshes and activators.
     const nativeMetaNeedle = 'movingParts,movingPartAnimation:';
     const nativeMetaReplacement = 'movingParts,singleRoomNative:window.__devRuinSingleRoomNativeCreated||null,movingPartAnimation:';
-    const patches = [
+    const allPatches = [
       ['native allocation helper', 'function generateInteriorRoomNetwork(', allocationHelper+'function generateInteriorRoomNetwork('],
       ['native first-room allocation', '  rooms.push(first);degrees.set(first.id,0);', "  if(!runtimeInteriorAllocationFits([],[],first,null))throw new Error('First V50 room exceeds its floor allocation');\n  rooms.push(first);degrees.set(first.id,0);"],
       ['native attachment allocation', '          if(!interiorRectClear(floorSet,hall)||!interiorRectClear(floorSet,room))continue;', '          if(!runtimeInteriorAllocationFits(rooms,hallways,room,hall)||!interiorRectClear(floorSet,hall)||!interiorRectClear(floorSet,room))continue;'],
@@ -195,6 +209,14 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
       ['elevator socket first-push direction', elevatorSocketCallNeedle, elevatorSocketCallReplacement],
     ];
 
+    // Random outdoor definitions historically use the full repo furniture
+    // library, not the restricted eleven-piece dungeon/statue palette.
+    // Apply only the preview suppression patches in that mode; preserve the
+    // source's candidate selection and asset transport exactly.
+    const patches = preserveOutdoorPalette ? allPatches.filter(([label]) =>
+      label === 'headless embedded renderer' || label === 'disable embedded preview RAF' ||
+      label === 'skip standalone editor startup in embedded gameplay runtime') : allPatches;
+
     // Git/desktop packaging may convert the recovered source to CRLF. Normalize only
     // line endings before exact guarded replacements; changed code still fails closed.
     let patched = sourceText.replace(/\r\n/g, '\n');
@@ -207,8 +229,8 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
       active: true,
       sameOrigin: true,
       sourceSha256: SOURCE_SHA256,
-      tree: EMBEDDED_TREE,
-      expectedFurniturePaths: EMBEDDED_FURNITURE_COUNT,
+      tree: preserveOutdoorPalette ? 'original repository tree' : EMBEDDED_TREE,
+      expectedFurniturePaths: preserveOutdoorPalette ? null : EMBEDDED_FURNITURE_COUNT,
       patchedBindings: patches.length,
       runtimeHallwayWidthCells: [5, 6],
       runtimeCompactHallwayLengthCells: [2, 4], // Mobile diagnostics: ordinary V50 links are shorter; the first puzzle slots retain [5, 6].
@@ -221,6 +243,18 @@ function runtimeChooseMechanismActivatorType(rng,forcedType=null,linkedCubeDoor=
     return patched;
   }
 
+  if (asyncOutdoorRuntime) {
+    // Keep the guarded exact-source patching, but don't synchronously wait
+    // for network bytes in an iframe sharing the game's main thread.
+    fetch('debrisifier-v50-source.js').then(response => {
+      if (!response.ok) throw new Error('readable V50 source HTTP ' + response.status);
+      return response.text();
+    }).then(source => {
+      if (debug) debug.textContent = 'Debris-ifier embedded runtime: source loaded; applying verified patches…';
+      injectSource(patchEmbeddedRuntime(source, params.get('runtimeOutdoor') === '1'));
+    }).catch(error => fail(error?.message || String(error)));
+    return;
+  }
   if (embeddedRuntime) {
     try {
       const request = new XMLHttpRequest(); // Used only by the hidden dev generator so the protected V50 source is parser-blocking/high-priority instead of an async fetch starved behind the live game's startup asset queue.

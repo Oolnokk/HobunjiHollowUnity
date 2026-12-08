@@ -45,7 +45,7 @@ function loadRenderer() {
       return frame;
     },
   };
-  const v27 = '<html><head><script type="importmap">{"imports":{}}</script></head><body></body>\n// Boot\nloadParamsFromLocal();\n</html>';
+  const v27 = '<html><head><script type="importmap">{"imports":{}}</script></head><body></body>\n// Boot\nloadParamsFromLocal();\nensureLeafTextureFromParams();\nsetupPreviewResize();\nbuildTree();\ntick();\n</html>';
   const sandbox = {
     document, location: { href: 'http://localhost/index.html' }, URL, Blob, console,
     performance: { now: () => now },
@@ -68,6 +68,8 @@ async function bridgeTests() {
     const b = r.api.buildInstance({ ...record, id: 'r2' }, {}, {}).catch(e => e);
     await flush();
     assert.equal(r.frames.length, 1, 'two callers share one hidden iframe');
+    assert.match(r.frames[0].srcdoc, /ensureLeafTextureFromParams\(\{rebuild:false\}\);/);
+    assert.doesNotMatch(r.frames[0].srcdoc, /setupPreviewResize\(\);\s*buildTree\(\);\s*tick\(\);/);
     r.timers.find(t => t.ms === 15000).fn();
     await Promise.all([a, b]);
   }
