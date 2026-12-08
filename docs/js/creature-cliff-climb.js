@@ -133,6 +133,7 @@
 
   function advance(c, dt) {
     const climb = c._cliffClimb;
+    if (climb.obstacleHop && climb.phase === 'climb') { advanceObstacleHop(c, dt); return; }
     if (climb.phase === 'fall') {
       climb.t = Math.min(1, climb.t + dt / FALL_S);
       const eased = climb.t * climb.t; // Accelerates into the ground.
@@ -408,6 +409,186 @@
   // Used both by chasing enemies and the shared moveCreatureToward choke
   // point (herds, prey, companions, returning animals). A higher/lower goal
   // is routed to a *selected* cliff path instead of teleporting in height.
+  // Tribal travel may cross a low natural obstacle using a scripted version
+  // of the player's ordinary unbuffed jump. No actor may finish on a solid tile:
+  // a rock-top intermediate is accepted only with a proven onward ground hop.
+  const obstacleDebug = { attempts: 0, started: 0, rockLandings: 0, completed: 0, blocked: 0 }; // Mobile cliff snapshot.
+  const OBSTACLE_RETRY_MS = 900; // Failed geometry probes are leased per actor.
+  const OBSTACLE_PROBE_TILES = 0.62; // Only an imminent blocked tile warrants a jump search.
+  const OBSTACLE_MAX_TILES = 3.6; // At most two ordinary jumps, not an arbitrary cliff crossing.
+
+  function naturalHopTile(tile) {
+    if (!tile || tile.mapBoundary || isBoundary(tile) || tile.incline || tile._banditTentCollisionId) return false;
+    return !['void', 'pit', 'river', 'stream', 'trench'].includes(String(tile.type).toLowerCase());
+  }
+  function hopFeet(plan, t) {
+    return plan.from.y + plan.launch * t - 0.5 * plan.gravity * t * t;
+  }
+  function hopPoint(plan, t) {
+    const p = Math.max(0, Math.min(1, (t - plan.delay) / (plan.duration - plan.delay)));
+    return { x: plan.from.x + (plan.to.x - plan.from.x) * p, z: plan.from.z + (plan.to.z - plan.from.z) * p };
+  }
+  function hopClear(point, feetY, actor) {
+    const jump = window.PlayerJump;
+    if (!jump?.canOccupyAir || !naturalHopTile(tileAtPx(grid(), point.x * deps.TILE, point.z * deps.TILE))) return false;
+    if (!jump.canOccupyAir(point.x, point.z, feetY)) return false;
+    // Larger bodies (including riders with a mount) receive an extra volume
+    // check. The player's probe remains the minimum clearance authority.
+    const half = Math.max(0.17, Math.min(0.45, (actor.visualModelWidth || actor.def?.modelWidth || 0.5) * 0.25));
+    const area = deps.getCurrentArea();
+    return !window.WorldCollision?.declaredBodyBlocks?.(area, point.x, point.z, half, feetY, Math.max(1.25, (actor.halfHeight || 0.625) * 2));
+  }
+  function planHopLeg(actor, from, to) {
+    const config = window.PlayerJump?.config; // Base jump envelope, not the player's current potion buffs.
+    const launch = Number(config?.launchSpeed), gravity = Number(config?.gravity), speed = Number(config?.airTilesPerSecond);
+    if (!(launch > 0 && gravity > 0 && speed > 0)) return null;
+    const rise = to.y - from.y, distance = Math.hypot(to.x - from.x, to.z - from.z);
+    if (distance < 0.15 || rise > window.PlayerJump.easyJumpRise || rise < -window.PlayerJump.easyJumpRise) return null;
+    const discriminant = launch * launch - 2 * gravity * rise;
+    if (discriminant < 0) return null;
+    const duration = (launch + Math.sqrt(discriminant)) / gravity;
+    const spare = duration - distance / speed;
+    if (spare < 0) return null;
+    // Waiting briefly for vertical clearance is equivalent to the player
+    // pressing jump before pushing forward. Sweep each candidate trajectory.
+    for (const delay of [0, spare * 0.5, spare]) {
+      const plan = { from, to, launch, gravity, duration, delay };
+      const steps = Math.max(1, Math.ceil(duration * 60), Math.ceil(distance / 0.05));
+      let clear = true;
+      for (let i = 1; i <= steps; i++) {
+        const t = duration * i / steps;
+        if (!hopClear(hopPoint(plan, t), hopFeet(plan, t), actor)) { clear = false; break; }
+      }
+      if (clear) return plan;
+    }
+    return null;
+  }
+  function groundHopPoint(c, x, z) {
+    const jump = window.PlayerJump, tile = tileAtPx(grid(), x * deps.TILE, z * deps.TILE);
+    if (!naturalHopTile(tile) || deps.isSolid(tile.type)) return null;
+    if (!deps.creatureCanEnterTile(c.def, x * deps.TILE, z * deps.TILE, NaN, NaN, c)) return null;
+    const y = jump?.groundSupportYAt?.(x, z);
+    if (!Number.isFinite(y)) return null;
+    // The normal creature renderer must agree with this landing height.
+    const nativeY = deps.tileSurfaceYInArea(tile, deps.getCurrentArea());
+    return Number.isFinite(nativeY) && Math.abs(nativeY - y) <= 0.1 ? { x, z, y } : null;
+  }
+  function rockHopPoint(c, x, z, from) {
+    const tile = tileAtPx(grid(), x * deps.TILE, z * deps.TILE);
+    if (!naturalHopTile(tile) || String(tile.type).toLowerCase() !== 'rock') return null;
+    const y = window.ProjectileTileCover?.coverTop?.(tile, Math.floor(x), Math.floor(z));
+    if (!Number.isFinite(y) || y <= from.y + 0.1 || y - from.y > window.PlayerJump.easyJumpRise) return null;
+    // The body must fit on the actual rock, rather than land on its edge.
+    if (Math.min(x - Math.floor(x), 1 - (x - Math.floor(x)), z - Math.floor(z), 1 - (z - Math.floor(z))) < 0.2) return null;
+    return hopClear({x,z}, y, c) ? {x,z,y} : null;
+  }
+  function tryObstacleHop(c, goalX, goalY, speed) {
+    if (!(c.isTribeHunter || c.isPorakanekiHunter) || c.prone || c.knockbackT > 0 || c.onBranch || c._branchDefense
+        || c._cliffClimbCooldownT > 0 || c._banditLunging || c._banditAction || c._rangedAction
+        || c.tzatzulCapturedBy || window.Combat?.animalAttacks?.isBusy?.(c) || !(speed > 0)) return false;
+    const jump = window.PlayerJump;
+    if (!jump?.groundSupportYAt || !jump.canOccupyAir || !Number.isFinite(jump.easyJumpRise)) return false;
+    const T = deps.TILE, dx = goalX - c.x, dz = goalY - c.y, dist = Math.hypot(dx, dz) / T;
+    if (dist < 0.8) return false;
+    const sx = c.x / T, sz = c.y / T, ux = dx / (dist * T), uz = dz / (dist * T);
+    const probe = Math.min(dist, OBSTACLE_PROBE_TILES);
+    const px = sx + ux * probe, pz = sz + uz * probe;
+    const tile = tileAtPx(grid(), px * T, pz * T);
+    if (!naturalHopTile(tile)) return false;
+    // Fast tile-only gate: normal movement and structural blockers pay no
+    // trajectory queries. Raised ground uses the native tile-height threshold.
+    const startTile = tileAtPx(grid(), c.x, c.y);
+    if (!naturalHopTile(startTile) || deps.isSolid(startTile.type)) return false;
+    const startY = deps.tileSurfaceYInArea(startTile, deps.getCurrentArea());
+    const isRock = String(tile.type).toLowerCase() === 'rock';
+    if (!isRock && (tile === startTile || deps.isSolid(tile.type)
+        || Math.abs(deps.tileSurfaceYInArea(tile, deps.getCurrentArea()) - startY) <= 0.55)) return false;
+    if (deps.creatureCanEnterTile(c.def, px * T, pz * T, c.x, c.y, c)) return false;
+    const now = performance.now(), failure = c._obstacleHopRetry;
+    if (failure && failure.area === c.areaId && now < failure.until) return false;
+    if (deps.takeGroupCreatureSearchSlot?.(c, now) === false) return false;
+    c._obstacleHopRetry = { area: c.areaId, until: now + OBSTACLE_RETRY_MS };
+    obstacleDebug.attempts++;
+    const perf = window.PerfProfiler?.begin('tribal obstacle hop plan');
+    try {
+      const from = groundHopPoint(c, sx, sz);
+      if (!from) return false;
+      const maxDistance = Math.min(dist, OBSTACLE_MAX_TILES);
+      // Prefer a single jump. If it cannot clear the rock, prove a two-hop
+      // route onto its top and off again before committing either leg.
+      let top = null, up = null;
+      if (isRock) {
+        for (let d = probe; d <= Math.min(maxDistance, 1.5); d += 0.18) {
+          const candidate = rockHopPoint(c, sx + ux * d, sz + uz * d, from);
+          if (!candidate) continue;
+          const leg = planHopLeg(c, from, candidate);
+          if (leg) { top = candidate; up = leg; break; }
+        }
+      }
+      for (let d = Math.max(probe + 0.35, 1.0); d <= maxDistance + 0.001; d += 0.22) {
+        const to = groundHopPoint(c, sx + ux * d, sz + uz * d);
+        if (!to) continue;
+        if (Math.hypot(to.x - px, to.z - pz) < 0.25) continue;
+        const direct = planHopLeg(c, from, to);
+        if (direct) { startObstacleHop(c, [direct]); return true; }
+        const onward = up && top && planHopLeg(c, top, to);
+        if (onward) { startObstacleHop(c, [up, onward]); return true; }
+      }
+      return false;
+    } finally { window.PerfProfiler?.end(perf); }
+  }
+  function startObstacleHop(c, legs) {
+    const first = legs[0], last = legs[legs.length - 1];
+    c._cliffClimb = {
+      phase: 'climb', obstacleHop: true, legs, legIndex: 0, t: 0,
+      startX: first.from.x * deps.TILE, startY: first.from.z * deps.TILE,
+      endX: last.to.x * deps.TILE, endY: last.to.z * deps.TILE,
+      surfaceStartY: first.from.y, surfaceEndY: last.to.y, surfaceY: first.from.y,
+      originX: c.x, originY: c.y, originSurfaceY: first.from.y,
+      descending: last.to.y < first.from.y,
+    }; // Existing climb rendering, hit interruption, and movement ownership.
+    c.vx = 0; c.vy = 0;
+    c.facing = Math.atan2(last.to.z - first.from.z, last.to.x - first.from.x);
+    c._travelPath = null; c._travelStuckT = 0;
+    c._travelPathFailure = null;
+    obstacleDebug.started++;
+  }
+  function advanceObstacleHop(c, dt) {
+    const climb = c._cliffClimb;
+    const leg = climb.legs[climb.legIndex];
+    const end = Math.min(leg.duration, climb.t + Math.max(0, dt));
+    const steps = Math.max(1, Math.ceil((end - climb.t) * 60));
+    for (let i = 1; i <= steps; i++) {
+      const t = climb.t + (end - climb.t) * i / steps, point = hopPoint(leg, t), y = hopFeet(leg, t);
+      if (!hopClear(point, y, c)) {
+        // A changed collider invalidates the prechecked flight. Return via
+        // existing fall ownership rather than pushing through the new blocker.
+        obstacleDebug.blocked++;
+        climb.descending = false;
+        knockOff(c, 'obstacle hop blocked');
+        return;
+      }
+      c.x = point.x * deps.TILE; c.y = point.z * deps.TILE; climb.surfaceY = y;
+    }
+    climb.t = end;
+    if (end < leg.duration) return;
+    if (climb.legIndex + 1 < climb.legs.length) {
+      climb.legIndex++; climb.t = 0; obstacleDebug.rockLandings++;
+      return; // Next frame takes off from the proven intermediate rock top.
+    }
+    obstacleDebug.completed++;
+    land(c, false);
+  }
+  function settleObstacleHop(c) {
+    const climb = c?._cliffClimb;
+    if (!climb?.obstacleHop) return false;
+    // A detailed rig retired mid-hop must not save an abstract position
+    // inside a solid tile. Roll back to the verified takeoff on demotion.
+    c.x = climb.originX; c.y = climb.originY;
+    c._cliffClimb = null; c.vx = 0; c.vy = 0;
+    return true;
+  }
+
   function navigate(c, goalX, goalY, speed, dt) {
     if (!deps || !c || ![goalX, goalY, c.x, c.y].every(Number.isFinite)) return false;
     if (!deps.isZoneArea(deps.getCurrentArea()) || c.areaId !== deps.getCurrentArea()) return false;
@@ -419,6 +600,7 @@
       return true;
     }
     if (c.health <= 0 || c.prone || c.knockbackT > 0 || c.onBranch) return false;
+    if (tryObstacleHop(c, goalX, goalY, speed)) return true; // Low obstacles precede costly cliff/ground detours.
     const net = networkForCurrentArea();
     if (!net) return false;
     if (tryCompanionLedgeDrop(c, goalX, goalY, net)) return true; // Mirrored falls outrank the longer return-to-climb route.
@@ -442,6 +624,7 @@
     isClimbing: c => !!c?._cliffClimb,
     tryCompanionLedgeDrop, // Exposed for deterministic regression tests and mobile diagnostics.
     tryIntentionalLedgeDrop,
-    get debug() { return { ...debug, ...entryDebug }; },
+    settleObstacleHop,
+    get debug() { return { ...debug, ...entryDebug, obstacleHops: { ...obstacleDebug } }; },
   };
 })();
