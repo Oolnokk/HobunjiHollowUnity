@@ -42,6 +42,7 @@ function capture(mask){const before=state(),done=P.beginPass(scene,mask);try{ret
 assert.equal(P.isEventDrivenEnabled(),false);
 P.beginFrame(scene);const masks=[PNG,SHELL,WATER,HELD,1,0x80000000],baseline=masks.map(capture);
 assert.equal(P.measurementCounters().eventWatchNodes,0);
+assert.equal(P.measurementCounters().enrollmentNodes,9,'only explicitly owned nodes indexed');
 P.setEventDrivenEnabled(true);P.beginFrame(scene);
 assert.deepEqual(masks.map(capture),baseline,'stable draw list and order match legacy');
 let before=P.measurementCounters();for(let i=0;i<8;i++){P.beginFrame(scene);masks.forEach(capture);}
@@ -56,6 +57,11 @@ a.leaf.layers.toggle(4);visible(PNG,true);a.leaf.layers.enableAll();visible(0x80
 a.leaf.layers.disableAll();visible(PNG,false);a.leaf.layers.mask=HELD;visible(HELD,true);a.leaf.layers.mask=1;visible(HELD,false);
 let outer=P.beginPass(scene,PNG);assert.equal(a.g.visible,false);
 let inner=P.beginPass(scene,1);assert.equal(a.g.visible,true);inner();assert.equal(a.g.visible,false);outer();assert.equal(a.g.visible,true);
+// Explicit out-of-order unwind and stale close after forced rollback.
+outer=P.beginPass(scene,PNG);inner=P.beginPass(scene,1);outer();inner();
+assert.equal(P.passActive(),false);assert.equal(a.g.visible,true);
+const stale=P.beginPass(scene,PNG);P.restore();
+const current=P.beginPass(scene,PNG);stale();assert.equal(a.g.visible,false,'old cleanup cannot release new scope after reset');current();
 const saved=state();assert.throws(()=>{const end=P.beginPass(scene,PNG);try{throw Error('render failed');}finally{end();}},/render failed/);
 assert.deepEqual(state(),saved);assert.equal(hidden.g.visible,false);
 outer=P.beginPass(scene,PNG);assert.equal(a.g.visible,false);a.leaf.layers.mask=PNG;assert.equal(a.g.visible,true);outer();
@@ -81,7 +87,15 @@ P.setEventDrivenEnabled(false);assert.equal(Object.getOwnPropertyDescriptor(roll
 assert.equal(Object.getOwnPropertyDescriptor(rollback.leaf,'layers').value,rollback.leaf.layers);
 rollback.leaf.layers.mask=PNG;P.beginFrame(scene);visible(PNG,true,rollback.g);
 P.setEventDrivenEnabled(true);visible(PNG,true,rollback.g);
-outer=P.beginPass(scene,SHELL);P.setEnabled(false);outer();assert.equal(rollback.g.visible,true);P.setEnabled(true);
+outer=P.beginPass(scene,SHELL);P.setEnabled(false);outer();assert.equal(rollback.g.visible,true);
+assert.equal(Object.getOwnPropertyDescriptor(rollback.leaf.layers,'mask').value,PNG,'coarse disable releases watches');
+P.setEnabled(true);visible(PNG,true,rollback.g);
+assert.equal(typeof Object.getOwnPropertyDescriptor(rollback.leaf.layers,'mask').get,'function');
+const beforeFirst=make();beforeFirst.mid.add(new Object3D());visible(PNG,true,beforeFirst.g);
+assert.equal(P.enrollStaticRoot(beforeFirst.g),false,'topology changed before watches installed');
+const unrelated=new Group();scene.add(unrelated);let invalidations=P.snapshot().topologyInvalidations;
+for(let i=0;i<100;i++)unrelated.add(new Object3D());
+assert.equal(P.snapshot().topologyInvalidations,invalidations,'unrelated edits do not invalidate owner');
 const unloaded=new Scene(),u=make(unloaded),stop=P.beginPass(unloaded,PNG);
 assert.equal(u.g.visible,false);unloaded.clear();assert.equal(u.g.visible,true);stop();
 console.log('PASS auxiliary event unions: draw list/order, deep layers, topology, rollback, nesting, exceptions and audit');
