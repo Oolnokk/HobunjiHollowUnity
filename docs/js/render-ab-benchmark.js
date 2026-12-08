@@ -707,10 +707,13 @@
     }
     const attempts = totals.combined + totals.rejected;
     const offWet = offSamples.reduce((sum, s) => sum + s.wet, 0);
+    const rates = row.windows.map(w => [w.off, w.on].map(s => s.slushRenders
+      ? round2(s.slush.wet / s.slushRenders) : 'n/a').join('→')).join(', ');
     const pct = totals.wet ? round2(100 * totals.combined / totals.wet) + '%' : 'n/a';
     const reasons = Object.entries(totals.reasons).sort((a, b) => b[1] - a[1]).map(([reason, n]) => reason + '=' + n).join(', ') || 'none';
     return 'Slush detail (sampled windows, wet replay transactions): OFF wet=' + offWet + ', ON wet=' + totals.wet
-      + ', eligible/combined=' + totals.combined + ', rejected=' + totals.rejected + ', optimized=' + pct
+      + ', eligible/combined=' + totals.combined + ', rejected=' + totals.rejected + ', share of ON wet replays combined=' + pct
+      + '; wet replays per render (OFF→ON): ' + rates
       + '; proof CPU total=' + round2(totals.eligibilityMs) + ' ms, per attempt='
       + (attempts ? (totals.eligibilityMs / attempts).toFixed(4) + ' ms' : 'n/a') + '; reasons: ' + reasons + '.';
   }
@@ -823,7 +826,7 @@
     const sample = (minimumMs = 0, captureSlush = false, slushEnabled = false, captureMixed = false) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush, captureMixed };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush, captureMixed, slushRenders: 0 };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
@@ -844,7 +847,7 @@
     const summarizePilot = data => ({
       medianMs: pilotMedian(data.intervals), p95Ms: percentile(data.intervals, 0.95),
       driverMs: mean(data.driver), frames: data.intervals.length, sampleMs: data.sampleMs,
-      ...(data.captureSlush ? { slush: data.slush } : {}),
+      ...(data.captureSlush ? { slush: data.slush, slushRenders: data.slushRenders } : {}),
       ...(data.captureMixed ? { mixed: data.mixed } : {}),
     });
     const summarizePair = (a, b) => ({
@@ -863,6 +866,9 @@
       pipeline.renderFrame = function optInMeasuredFrame(...args) {
         const result = originalRender.apply(this, args);
         drew = true;
+        // These draws share the counter window, even if a skipped callback
+        // prevents an individual interval from being usable for timing.
+        if (sink?.captureSlush && remaining === 0) sink.slushRenders++;
         return result;
       };
       for (let n = 0; n < Math.ceil(pairs / 2); n++) await sampleControl();
@@ -927,10 +933,17 @@
       [key, Math.max(0, ...controlNoise.map(sample => Math.abs(sample[key])))]));
     for (const row of rows) {
       row.delta = Object.fromEntries(Object.keys(noise).map(key => [key, pilotMedian(row.windows.map(w => w.delta[key]))]));
+      const slushEvidence = row.id === 'slushSinglePass' ? row.windows.map(({ on, off }) => {
+        if (!on.slush?.combined || !off.slush?.wet || !on.slushRenders || !off.slushRenders) return 'missing';
+        const onRate = on.slush.wet / on.slushRenders, offRate = off.slush.wet / off.slushRenders;
+        // Allow minor sampling variation, but never use grossly different
+        // wet workloads to label the optimization faster or slower.
+        return Math.min(onRate, offRate) >= 0.9 * Math.max(onRate, offRate) ? 'matched' : 'mismatch';
+      }) : [];
       row.screening = row.activity === 'not exercised' || row.activity === 'wet replay rejected' ? 'not exercised'
         : aborted ? 'incomplete'
-        : row.id === 'slushSinglePass' && (row.activity !== 'observed'
-          || !row.windows.every(w => w.on.slush?.combined > 0 && w.off.slush?.wet > 0)) ? 'inconclusive'
+        : slushEvidence.includes('mismatch') ? 'inconclusive: wet workload differed'
+        : slushEvidence.includes('missing') ? 'inconclusive'
         : row.id === 'mixedWaterPrune' && (!row.windows.every(w => w.on.mixed?.mixedWaterAttempts > 0 && w.off.mixed?.waterReplayCount > 0)) ? 'inconclusive'
         : row.windows.every(w => w.delta.medianMs < -noise.medianMs) ? 'median faster in each pair'
         : row.windows.every(w => w.delta.medianMs > noise.medianMs) ? 'median slower in each pair'
