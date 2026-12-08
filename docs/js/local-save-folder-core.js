@@ -456,7 +456,10 @@
     _sliceYields++;
   }
   async function contentFingerprintSliced(raw) {
-    if (!_sliceYielding) return contentFingerprint(raw);
+    if (!_sliceYielding) {
+      const token=window.GameplayHitchRecorder?.beginActivity?.('save: synchronous content hash');
+      try { return contentFingerprint(raw); } finally { window.GameplayHitchRecorder?.endActivity?.(token,raw.length); }
+    }
     const remaining = _sliceDeadline - sliceNow(); // Worker waits share the cumulative headroom deadline.
     if (raw.length >= 1_000_000 && remaining > 0 && window.HobunjiAutosaveScheduler) {
       const digest = await window.HobunjiAutosaveScheduler.hash(raw, { signal: _sliceController?.signal, timeout: remaining }); // Immutable JSON text; no live objects cross the worker boundary.
@@ -495,6 +498,14 @@
     return deviceId ? { version: 1, lastWriterDeviceId: deviceId, writtenAt: Date.now() } : null;
   }
 
+  // Time synchronous serialization only; never retain payloads in diagnostics.
+  function stringifySaveStage(value, label) {
+    const token=window.GameplayHitchRecorder?.beginActivity?.(label);
+    let raw;
+    try { raw=JSON.stringify(value); return raw; }
+    finally { window.GameplayHitchRecorder?.endActivity?.(token,raw?.length); }
+  }
+
   async function prepareChangedFiles(meta, layouts) {
     const committed = _committedFileState; // Existing canonical digests let unchanged entities be serialized exactly once.
     const stamp = writerProvenance(); // Per-entity stamps are applied only when the canonical entity's data actually changed.
@@ -514,7 +525,7 @@
       }
 
       await yieldSlice(); // Background saves: each entity starts in a fresh slice.
-      let raw = JSON.stringify(value); // One JSON pass for a normal unchanged entity, not an extra comparison pass.
+      let raw = stringifySaveStage(value,'save: delta stringify '+dirName); // One JSON pass for a normal unchanged entity, not an extra comparison pass.
       await yieldSlice();
       let digest = await contentFingerprintSliced(raw);
       const oldDigest = committed?.get(key)?.digest;
@@ -525,7 +536,7 @@
         if (entityChanged) {
           value[PROVENANCE_KEY] = { ...stamp };
           await yieldSlice();
-          raw = JSON.stringify(value); // A second pass is needed only for changed entities whose new writer is embedded.
+          raw = stringifySaveStage(value,'save: changed entity stringify '+dirName); // A second pass is needed only for changed entities whose new writer is embedded.
           digest = await contentFingerprintSliced(raw);
         }
       }
@@ -574,7 +585,7 @@
       }
     }
     await yieldSlice();
-    const raw = JSON.stringify(payload); // Only the single file currently being committed occupies a JSON string.
+    const raw = stringifySaveStage(payload,'save: write payload stringify '+dirName); // Only the single file currently being committed occupies a JSON string.
     await yieldSlice();
     const actualDigest = await contentFingerprintSliced(raw); // The catalog must describe bytes committed, never an earlier mutable snapshot.
     if (digest !== undefined && actualDigest !== digest) {
@@ -998,11 +1009,12 @@
   function farmLayoutFingerprint(layouts, fileState = null) {
     // Keep only compact, ordered fingerprints, not a second full-size JSON
     // mirror of every farm in memory between saves.
-    return JSON.stringify(Object.keys(layouts || {}).sort().map(id => {
+    const token=window.GameplayHitchRecorder?.beginActivity?.('save: farm layout fingerprint');
+    try { return JSON.stringify(Object.keys(layouts || {}).sort().map(id => {
       const entry = fileState?.get(fileKey(FARM_LAYOUTS_DIR, farmLayoutFilename(id)));
       const committedDigest = typeof entry === 'string' ? entry : entry?.digest; // Successful writer can reuse its already-calculated file digest.
       return [id, committedDigest || contentFingerprint(JSON.stringify({ worldId: id, layout: layouts[id] }))];
-    }));
+    })); } finally { window.GameplayHitchRecorder?.endActivity?.(token); }
   }
 
   function folderFarmLayoutsDiffer(folderMeta, browserLayouts, folderLayouts) {

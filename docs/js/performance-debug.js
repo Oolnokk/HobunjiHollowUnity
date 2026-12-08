@@ -1621,10 +1621,12 @@
         if (hitchTimingOff !== release || !hitchTimingFrame) return;
         const f=hitchTimingFrame;
         f.endMs=performance.now(); // Exclude recorder's own end-of-frame sampling from scheduler cost.
-        f.after=compactPlayer();
-        f.counters={ farmBatches:root.FarmTileRenderBatches?.hitchContext?.() || null,
-          surface:root.EnvironmentSurfaceMicroPlateau?.hitchContext?.() || null,
-          autosave:root.HobunjiAutosaveScheduler?.getStatus?.() || null };
+        // An optional producer must not strand the ring or abort the remaining samples.
+        try { f.after=compactPlayer(); } catch (_) {}
+        f.counters={farmBatches:null,surface:null,autosave:null};
+        try { f.counters.farmBatches=root.FarmTileRenderBatches?.hitchContext?.() || null; } catch (_) {}
+        try { f.counters.surface=root.EnvironmentSurfaceMicroPlateau?.hitchContext?.() || null; } catch (_) {}
+        try { f.counters.autosave=root.HobunjiAutosaveScheduler?.getStatus?.() || null; } catch (_) {}
         f.recorderEndSampleMs=performance.now()-f.endMs;
         hitchTimingPrevious=f; hitchTimingFrame=null;
         if (hitchRecovery && f.area===hitchRecovery.area && f.id>=hitchRecovery.timeline.triggerFrameId) {
@@ -1911,7 +1913,7 @@
       previousSchedulerFrame: previousHitchTiming(frameId),
       timeline: { triggerFrameId:numeric(frameId), preFrames:hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame),
         recoveryFrames:[], recoveryEnded:'pending', activities:hitchActivities.filter(e=>e.area===area && e.endMs>=ts-dt-5000 && e.startMs<=ts), recoveryActivities:[], omittedRecoveryActivities:0,
-        note:'Bounded completed scheduler frames preceding the trigger and six following it; frame state and render counters are sampled, not causal proof. CPU labels are inclusive; no GPU timestamps. Producer events record only primitive metadata.' },
+        note:'Bounded completed scheduler frames preceding the trigger and six beginning with the trigger frame; frame state and render counters are sampled, not causal proof. CPU labels are inclusive; no GPU timestamps. Producer events record only primitive metadata.' },
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
@@ -1972,7 +1974,7 @@
     }
     const dt = ts - hitch.last;
     if (dt <= 0) return;
-    if (hitchTimingFrame) { hitchTimingFrame.area=area; hitchTimingFrame.preAt=ts; hitchTimingFrame.before=compactPlayer(); }
+    if (hitchTimingFrame) { hitchTimingFrame.area=area; hitchTimingFrame.preAt=ts; try { hitchTimingFrame.before=compactPlayer(); } catch (_) {} }
     hitchPreAt = ts;
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
     const previousX = hitch.x, previousY = hitch.y;
