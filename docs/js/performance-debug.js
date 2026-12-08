@@ -1549,7 +1549,7 @@
     if (hitchRecovery) hitchRecovery.timeline.recoveryEnded = reason;
     hitchRecovery = null;
     hitchTimingFrame = hitchTimingPrevious = null;
-    for (const frame of hitchTimingSlots) { frame.id=null; frame.subsystems.clear(); frame.subscribers.clear(); frame.before=frame.after=frame.camera=frame.draws=frame.counters=null; }
+    for (const frame of hitchTimingSlots) { frame.id=null; frame.subsystems.clear(); frame.subscribers.clear(); frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; }
   }
 
   function compactPlayer() {
@@ -1563,12 +1563,13 @@
       actionPhase:scalar(player._banditAction?.phase) };
   }
 
-  function noteHitchRender(camera, area, draws, completed) {
+  function noteHitchRender(camera, area, draws, completed, nativeDiagnostics = null, memory = null) {
     if (!hitchTimingFrame || !hitchEnabled) return;
     const p=camera?.position, q=camera?.quaternion;
     hitchTimingFrame.camera={area:scalar(area),x:numeric(p?.x),y:numeric(p?.y),z:numeric(p?.z),
       qx:numeric(q?.x),qy:numeric(q?.y),qz:numeric(q?.z),qw:numeric(q?.w),completed:!!completed};
-    hitchTimingFrame.draws=draws ? {calls:numeric(draws.draws),triangles:numeric(draws.triangles),renderCalls:numeric(draws.renderCalls)} : null;
+    hitchTimingFrame.draws=draws ? {calls:numeric(draws.draws),triangles:numeric(draws.triangles),renderCalls:numeric(draws.renderCalls),geometries:numeric(memory?.geometries),textures:numeric(memory?.textures)} : null;
+    hitchTimingFrame.nativeDiagnostics=nativeDiagnostics; // Bounded primitive pass rows owned by the completed render frame.
   }
 
   function appendHitchActivity(label, area, start, end, count, col, row) {
@@ -1608,7 +1609,7 @@
         const frame = hitchTimingSlots[hitchTimingSlot=(hitchTimingSlot+1)%hitchTimingSlots.length];
         frame.id=id; frame.startMs=performance.now(); frame.endMs=0; frame.driverMs=null; frame.completed=false; frame.omitted=0;
         frame.subsystems.clear(); frame.subscribers.clear();
-        frame.before=frame.after=frame.camera=frame.draws=frame.counters=null; frame.area=null; frame.preAt=null; frame.rafTimestamp=timestamp; frame.recorderEndSampleMs=null;
+        frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; frame.area=null; frame.preAt=null; frame.rafTimestamp=timestamp; frame.recorderEndSampleMs=null;
         hitchTimingFrame=frame;
       },
       subscriber(id,phase,ms) {
@@ -1650,7 +1651,7 @@
     const sorted = map => Array.from(map,([name,ms])=>({name,ms:Math.round(ms*1000)/1000})).sort((a,b)=>b.ms-a.ms);
     return { frameId:f.id, schedulerStartMs:f.startMs, schedulerEndMs:f.endMs,
       schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
-      preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, counters:f.counters,
+      preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, nativeRender:f.nativeDiagnostics, counters:f.counters,
       recorderEndSampleMs:numeric(f.recorderEndSampleMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
       note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
   }
@@ -1810,7 +1811,7 @@
 
   function hitchActivityContext(area, intervalStart, intervalEnd) {
     // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
-    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null,distanceCull:null };
+    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null,distanceCull:null,banditCamps:null,pngOccluders:null };
     try {
       context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
     } catch (_) {}
@@ -1841,8 +1842,28 @@
       context.precipitation = root.RainPlanes?.hitchContext?.() || null;
     } catch (_) {}
     try { context.distanceCull=root.WildernessDistanceCull?.snapshot?.()||null; } catch (_) {}
+    try { context.pngOccluders=root.PngPlaneOutlineOccluder?.snapshot?.()||null; } catch (_) {}
+    try { context.banditCamps=nearestHitchCamps(area,root.Combat?.deps?.player); } catch (_) {}
     try { context.pixelWork=root.PixelWorkYield?.hitchContext?.() || null; } catch (_) {} // Snapshot only on captured outliers; no per-frame pixel census.
     return context;
+  }
+
+  // Only capture on an outlier: use the live bandit camp registry and retain the eight nearest centers.
+  function nearestHitchCamps(area, player) {
+    const camps = root.BanditCamps?.campInstances?.get?.(area);
+    if (!camps || !Number.isFinite(player?.x) || !Number.isFinite(player?.y)) return null;
+    const rows = []; // Sorted bounded nearest list; no geometry or actor traversal.
+    let count = 0;
+    for (const camp of camps) {
+      if (!Number.isFinite(camp?.homeX) || !Number.isFinite(camp?.homeY)) continue;
+      count++;
+      const distancePx = Math.hypot(camp.homeX-player.x,camp.homeY-player.y);
+      if (rows.length === 8 && distancePx >= rows[7].distancePx) continue;
+      rows.push({id:scalar(camp.instance?.id),distancePx,x:camp.homeX,y:camp.homeY,tier:numeric(camp.tier),gangCount:numeric(camp.gangIds?.size),propCount:numeric(camp.props?.length),reinforcementPending:!!camp.reinforcementPending,reinforcementSpawnInFlight:!!camp.reinforcementSpawnInFlight,initialGuardSpawnInFlight:!!camp.initialGuardSpawnInFlight,captainSpawnInFlight:!!camp.captainSpawnInFlight});
+      rows.sort((a,b)=>a.distancePx-b.distancePx);
+      if(rows.length>8)rows.pop();
+    }
+    return {count,nearest:rows,note:'Camp-center distances at capture time; correlation only.'};
   }
 
   function attackName(data) { // Prefer authored name; fall back only to verified primitive identifiers.
@@ -1853,6 +1874,7 @@
     return {
       id: scalar(c.id), name: scalar(c.name), species: scalar(c.creatureKey || c.rosterRecord?.appearance?.speciesId),
       state: scalar(c.state), telegraph: scalar(c.telegraphState), health: numeric(c.health),
+      banditCampId:scalar(c.banditCampInstanceId), banditCampRank:scalar(c.banditCampRank), tribeHunter:!!(c.isTribeHunter || c.isPorakanekiHunter),
       x: numeric(c.x), y: numeric(c.y), vx: numeric(c.vx), vy: numeric(c.vy),
       speed: Number.isFinite(c.vx) && Number.isFinite(c.vy) ? Math.hypot(c.vx, c.vy) : null,
       distancePx: Number.isFinite(c.x) && Number.isFinite(c.y) ? Math.hypot(c.x - player.x, c.y - player.y) : null,
@@ -2063,7 +2085,7 @@
   }
 
   root.GameplayHitchRecorder = Object.freeze({
-    isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
+    isEnabled: () => hitchEnabled, isCapturingFrame: () => !!hitchTimingFrame && hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
     noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
