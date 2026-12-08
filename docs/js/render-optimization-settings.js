@@ -64,14 +64,15 @@
 
   // group, id, name, desc, default (on = the shipped optimisation), available(), read(), write(on), ownsPersistence.
   // These simulation-side switches share the existing on-device A/B controls.
-  const projectileToggle = (key, name, desc) => ({
+  const projectileToggle = (key, name, desc, on = true) => ({
     group: 'Projectile performance', id: 'projectile-' + key, name, desc,
-    on: true, benchmark: true,
+    on, benchmark: true,
     available: () => typeof window.ProjectilePerformance?.setOption === 'function',
     read: () => window.ProjectilePerformance.enabled(key),
     write: on => window.ProjectilePerformance.setOption(key,on),
   });
   const TOGGLES = [
+    projectileToggle('actorIndex', 'Index actor hitboxes during projectile volleys', 'Experimental: reuse exact nearby hitbox buckets only across consecutive ordinary misses in one projectile update; falls back after impact, burning or roster changes.', false),
     projectileToggle('trails', 'Skip unchanged projectile trail uploads', 'No trail buffer work for unenchanted shots or unchanged trail history.'),
     projectileToggle('retirement', 'Compact retired projectiles', 'Stable in-place cleanup of dead shots instead of repeated array splices.'),
     projectileToggle('terrainBound', 'Bound projectile terrain sweeps', 'Stop legacy samples beyond a proven earlier collision, retaining the original sample lattice.'),

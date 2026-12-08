@@ -639,7 +639,14 @@
 
   // Deliberately scoped to one live scene. Both halves use the same scheduler
   // observer and same frame count; do not time one-shot pass dumps in just one half.
+  const projectileActivity = key => () => window.ProjectilePerformance?.counters?.()[key]; // Workload deltas, not a count of active projectiles at a single instant.
   const pilotNotes = {
+    'projectile-actorIndex': ['Requires a crowded area with at least three ordinary shots in flight and consecutive misses.', projectileActivity('actorIndexQueries')],
+    'projectile-trails': ['Requires flying shots with skipped trail work.', projectileActivity('trailSkips')],
+    'projectile-retirement': ['Requires projectiles retiring during the sample.', projectileActivity('retired')],
+    'projectile-terrainBound': ['Requires projectile terrain/support sweeps; sample count alone does not prove savings.', projectileActivity('terrainSamples')],
+    'projectile-capOrder': ['Requires thrown weapons launching or embedding.', projectileActivity('capScans')],
+    'projectile-flaskParticles': ['Requires a flask impact during the sample.', projectileActivity('flaskParticleUpdates')],
     depthOutlineDistanceTaper: ['Visual change; requires screen-space depth outlines.'],
     depthOutlineWobble: ['Visual change; requires screen-space depth outlines.'],
     staticWallMatrices: ['Requires visible static Cloud Forest walls.', () => window.DenseForestWallBatches?.staticMatrixSnapshot?.().skippedBranches],

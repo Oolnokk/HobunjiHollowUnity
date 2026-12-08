@@ -5,10 +5,10 @@
   let deps = null;
   const projectiles = [];
   // Default-on independent switches and numeric capture deltas; no diagnostic frame loop.
-  const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true };
-  const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0 };
+  const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true, actorIndex: false };
+  const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0, actorIndexBuilds:0, actorIndexQueries:0, actorIndexRejects:0, actorIndexFallbacks:0 };
   window.ProjectilePerformance = {
-    enabled: key => projectilePerfOptions[key] !== false,
+    enabled: key => projectilePerfOptions[key] === true,
     setOption(key, value) { if (!Object.prototype.hasOwnProperty.call(projectilePerfOptions,key)) return false; projectilePerfOptions[key] = !!value; return true; },
     options: () => ({ ...projectilePerfOptions }),
     count(key, n = 1) { if (Object.prototype.hasOwnProperty.call(projectilePerfCounts,key)) projectilePerfCounts[key] += n; },
@@ -1731,10 +1731,93 @@
     return interval ? { creature: target, interval } : null;
   }
 
-  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
+  // One synchronous, read-only run of ordinary projectile misses can share exact
+  // portrait hitbox buckets. No cache survives the update, a hit, a retirement,
+  // burning projectile callbacks, or roster/area changes. Unknown custom hitboxes
+  // keep the entire run on the original path.
+  function createProjectileActorIndexContext() {
+    const roster = deps.hostileObjects; // Existing live owner, never a new global registry.
+    const size = roster?.size ?? roster?.length; // Array and Set are the supported native rosters.
+    if (!(size >= 24) || !roster?.[Symbol.iterator]) return null;
+    let flying = 0; // Avoid indexing for isolated shots or an embedded-only crowd.
+    for (const p of projectiles) {
+      if (!p.dead && !p.embedded && !p.dungeonFire && !p.stagedTarget && ++flying >= 3) break;
+    }
+    if (flying < 3) return null;
+    return { roster, size, area: deps.getCurrentArea(), armed:false, attempted:false, index:null };
+  }
+
+  function buildProjectileActorIndex(roster, areaId) {
+    const cells = new Map(); // Exact horizontal bounds in two-tile buckets, local to this read-only run.
+    const fallback = []; // Oversized, malformed or unavailable volumes retain exact legacy tests.
+    let count = 0, order = 0;
+    for (const actor of roster) {
+      const ordinal = order++; // Preserve the native roster's first-hit tie breaking.
+      if (actor.health <= 0 || (actor.areaId && actor.areaId !== areaId) || actor._denHidden) continue;
+      if (typeof actor.__targetableHitbox === 'function') return null; // Custom providers may have their own live invalidation.
+      const box = actorHitbox(actor)?.box;
+      const entry = { actor, ordinal, stamp:0 };
+      count++;
+      const x0 = Math.floor(box?.min?.x / 2), x1 = Math.floor(box?.max?.x / 2);
+      const z0 = Math.floor(box?.min?.z / 2), z1 = Math.floor(box?.max?.z / 2);
+      if (![x0,x1,z0,z1].every(Number.isSafeInteger) || x1 < x0 || z1 < z0 || (x1-x0+1)*(z1-z0+1) > 64) {
+        fallback.push(entry);
+        continue;
+      }
+      for (let x=x0;x<=x1;x++) for (let z=z0;z<=z1;z++) {
+        const key = x + ',' + z;
+        let bucket = cells.get(key);
+        if (!bucket) cells.set(key,bucket=[]);
+        bucket.push(entry);
+      }
+    }
+    return { cells, fallback, count, serial:0 };
+  }
+
+  function queryProjectileActorIndex(index, start, end, radius) {
+    if (!Number.isFinite(radius) || radius < 0) return null;
+    // One extra cell on each side is conservative at floating-point boundaries.
+    const x0=Math.floor((Math.min(start.x,end.x)-radius)/2)-1, x1=Math.floor((Math.max(start.x,end.x)+radius)/2)+1;
+    const z0=Math.floor((Math.min(start.z,end.z)-radius)/2)-1, z1=Math.floor((Math.max(start.z,end.z)+radius)/2)+1;
+    if (![x0,x1,z0,z1].every(Number.isSafeInteger) || (x1-x0+1)*(z1-z0+1)>128) return null;
+    const stamp=++index.serial; // Deduplicate multi-cell actors without a per-query Set.
+    const found=index.fallback.slice();
+    for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++) {
+      const bucket=index.cells.get(x+','+z);
+      if (!bucket) continue;
+      for(const entry of bucket) {
+        if(entry.stamp===stamp) continue;
+        entry.stamp=stamp;
+        found.push(entry);
+      }
+    }
+    found.sort((a,b)=>a.ordinal-b.ordinal); // Equal intersection times resolve identically to the full scan.
+    return found.map(entry=>entry.actor);
+  }
+
+  function projectileHostileCandidates(context,start,end,radius,areaId) {
+    const roster=deps.hostileObjects;
+    if (!context?.armed) return roster;
+    if (context.roster!==roster || context.area!==areaId || context.size!==(roster?.size??roster?.length)) {
+      context.index=null; context.attempted=true; // A changed roster or map may never revive the old snapshot.
+      return roster;
+    }
+    if (!context.attempted) {
+      context.attempted=true; // At most one build per update, and only after one confirmed miss.
+      context.index=buildProjectileActorIndex(roster,areaId);
+      if (context.index) window.ProjectilePerformance?.count('actorIndexBuilds');
+    }
+    const candidates=context.index && queryProjectileActorIndex(context.index,start,end,radius);
+    if (!candidates) { window.ProjectilePerformance?.count('actorIndexFallbacks'); return roster; }
+    window.ProjectilePerformance?.count('actorIndexQueries');
+    window.ProjectilePerformance?.count('actorIndexRejects',context.index.count-candidates.length);
+    return candidates;
+  }
+
+  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null, indexContext = null) {
     let candidatesTested = 0; // Aggregate work once per sweep rather than calling the diagnostic for each actor.
     let nearest = null;
-    for (const c of deps.hostileObjects) {
+    for (const c of (indexContext ? projectileHostileCandidates(indexContext,start,end,projectileRadius,areaId) : deps.hostileObjects)) {
       if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
       candidatesTested++;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
@@ -1793,7 +1876,7 @@
     window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1); // Same arrow hit, twice the pitch for darts only.
   }
 
-  function projectileHit(p, maxSegmentT = 1) {
+  function projectileHit(p, maxSegmentT = 1, indexContext = null) {
     const start = _projectileHitStart.set(p.prevX / deps.TILE, p.prevWorldY, p.prevY / deps.TILE);
     const end = _projectileHitEnd.set(p.x / deps.TILE, p.worldY, p.y / deps.TILE);
     const projectileRadius = projectileCollisionRadiusWorld(p); // Same opaque-pixel hitbox used by terrain, actors and breakable cover.
@@ -1808,7 +1891,7 @@
       : Math.max(1, scaledDamage);
     const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff;
     if (p.team === 'player') {
-      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
+      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId, null, indexContext);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
       const fireLimit = Math.min(segmentLimit, coverHit?.t ?? segmentLimit, shatterHit?.t ?? segmentLimit, nearest?.interval.enter ?? segmentLimit);
       window.DungeonFire?.contactProjectile?.(p, start, end, fireLimit, projectileRadius); // Fire-reactive mechanisms obey the same swept, occlusion-capped projectile path.
@@ -1855,7 +1938,7 @@
     }
     let friendly = p.stagedTarget
       ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
-      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
+      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner, indexContext);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
     let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
     const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
@@ -1972,9 +2055,11 @@
   }
 
   function updateProjectiles(dt) {
+    let indexContext = window.ProjectilePerformance?.enabled('actorIndex') ? createProjectileActorIndexContext() : null; // Never survives this update.
     for (const p of projectiles) {
       if (p.dead) continue;
-      if (p.areaId !== deps.getCurrentArea()) { disposeProjectile(p); continue; }
+      if (p.areaId !== deps.getCurrentArea()) { indexContext=null; disposeProjectile(p); continue; }
+      if (p.dungeonFire || p._dungeonFire) indexContext=null; // Fire contact/emitters may invoke world callbacks.
 
       if (p.embedded) {
         window.ProjectilePerformance?.count('embeddedSteps');
@@ -1987,7 +2072,7 @@
         if (p.fading) {
           p.fadeElapsedS += dt;
           setProjectileVisualOpacity(p, 1 - p.fadeElapsedS / Math.max(0.05, p.fadeDurationS));
-          if (p.fadeElapsedS >= p.fadeDurationS) disposeProjectile(p);
+          if (p.fadeElapsedS >= p.fadeDurationS) { indexContext=null; disposeProjectile(p); }
         }
         continue;
       }
@@ -2015,8 +2100,9 @@
       window.DungeonFire?.updateProjectile?.(p, dt); // Keeps thrown metal-pixel embers and upright arrow flames attached to the live trajectory.
 
       const sweptTerrainImpact = terrainImpactForStep(p); // Uses the same height-aware collision for player and hostile shots.
-      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
+      const hit = projectileHit(p, sweptTerrainImpact?.t ?? 1, indexContext); // Ground/solid terrain caps the actor sweep so a curved shot cannot damage something behind the first terrain contact.
       if (hit?.kind === 'actor') {
+        indexContext=null; // Damage can mutate any actor, pose or roster membership.
         if (hit.shattercask && p.attackOutcomeGroup) p.attackOutcomeGroup.outcome.contact = true; // A struck burden is not empty air.
         settleProjectileAttack(p);
         disposeProjectile(p);
@@ -2024,6 +2110,7 @@
       }
       const terrainImpact = hit?.kind === 'cover' ? hit : sweptTerrainImpact;
       if (terrainImpact) {
+        indexContext=null; // Cover callbacks and embedding can mutate world state.
         if (p.flightDistancePx <= deps.TILE * 0.5) window.ProjectilePerformance?.count('immediateTerrainImpacts');
         settleProjectileAttack(p);
         hit?.coverHit?.onImpact?.(); // A cover target reacts only once the live sweep selects it as the impact.
@@ -2046,11 +2133,13 @@
         continue;
       }
       if (p.flightDistancePx >= p.maxDistancePx) {
+        indexContext=null; // Retirement may dispatch an attack-outcome event.
         settleProjectileAttack(p);
         disposeProjectile(p);
         continue;
       }
       updateProjectileTrails(p);
+      if (indexContext) indexContext.armed=true; // Only consecutive nonterminal ordinary steps reuse the snapshot.
     }
     if (window.ProjectilePerformance?.enabled('retirement')) {
       let write = 0; // Stable in-place compaction preserves launch order and all live references.
