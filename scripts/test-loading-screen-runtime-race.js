@@ -111,6 +111,14 @@ async function settle(promise) {
 
 (async () => {
   assert.equal(runtime.getDebug().minimumVisibleMs, 5000, 'minimum loading-screen duration is five seconds');
+  const shortPlacement = runtime.show({reason:'npc-area-placement'});
+  assert.equal(runtime.getDebug().minimumVisibleMs,350,'cached placement uses a short per-generation hold');
+  await settle(shortPlacement);
+  await runtime.hide('npc-area-ready');
+  const fullLoad = runtime.show();
+  assert.equal(runtime.getDebug().minimumVisibleMs,5000,'next real map loader restores its full hold');
+  await settle(fullLoad);
+  await runtime.hide('test-ready');
   assert.equal(runtime.shouldLoadForTransition(() => enterBuilding('shop')), false, 'building entry must not show the loader');
   assert.equal(runtime.shouldLoadForTransition(() => enterInterior('house')), false, 'farm-house interior entry must not show the loader');
   assert.equal(runtime.shouldLoadForTransition(() => enterZone('map_northern_cliffs')), true, 'zone travel should show the loader');

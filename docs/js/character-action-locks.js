@@ -8,6 +8,7 @@
 
   const DEFAULT_CHANNELS = Object.freeze(['movement', 'tools', 'actions']);
   const activeLocks = new Map(); // Read by isLocked/getDebug and mutated by acquire/release.
+  let revision = 0; // Dormant schedule batches watch one ownership revision instead of polling every NPC lock.
   let nextTokenId = 1; // Supplies stable debug-friendly token IDs for each acquired lock.
 
   function normalizedParticipant(entry, fallbackChannels) {
@@ -21,7 +22,9 @@
 
   function release(tokenOrHandle) {
     const token = typeof tokenOrHandle === 'string' ? tokenOrHandle : tokenOrHandle?.token;
-    return token ? activeLocks.delete(token) : false;
+    const removed = token ? activeLocks.delete(token) : false;
+    if (removed) revision++;
+    return removed;
   }
 
   function acquire(options = {}) {
@@ -40,6 +43,7 @@
       expiresAt: timeoutMs > 0 ? now + timeoutMs : 0,
     };
     activeLocks.set(token, record);
+    revision++;
     // Bandaging never holds a channel. Real player action/pose owners interrupt it on acquisition.
     if (window.BandageSystem?.active && participants.some(entry => entry.id === 'player' &&
         entry.channels.some(channel => channel === 'actions' || channel === 'tools' || channel === 'movement' || channel === 'pose'))) {
@@ -51,7 +55,7 @@
 
   function pruneExpired(now = performance.now()) {
     for (const [token, lock] of activeLocks) {
-      if (lock.expiresAt > 0 && lock.expiresAt <= now) activeLocks.delete(token);
+      if (lock.expiresAt > 0 && lock.expiresAt <= now) { activeLocks.delete(token); revision++; }
     }
   }
 
@@ -79,6 +83,7 @@
     for (const [token, lock] of activeLocks) {
       if (!lock.participants.some(entry => entry.id === id)) continue;
       activeLocks.delete(token);
+      revision++;
       cleared++;
     }
     return cleared;
@@ -103,6 +108,7 @@
     isLocked,
     isLockedIgnoringOwner, // Music visuals ignore only their own lock; other tool locks remain authoritative.
     clearParticipant,
+    getRevision() { pruneExpired(); return revision; },
     getDebug,
     channels: DEFAULT_CHANNELS,
   });

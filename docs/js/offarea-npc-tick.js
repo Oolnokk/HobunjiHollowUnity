@@ -118,6 +118,7 @@
   let dormant = new WeakSet(); // Rebuilt only at a schedule boundary or roster/area change.
   let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
   let batchEmergency = null, batchRevision = null, batchReady = false;
+  let batchLockRevision = null, batchSpouse = null; // Shared ownership invalidation, not one lock scan per dormant walker.
   const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
   function ordinary(w) {
     if (!w?.rec?.id || w.rec.dead || w.rec.deceased || (!w.rec.scheduleHooks && !w.rec.agenda?.length)
@@ -147,11 +148,13 @@
     const day = window.CalendarSystem?.getRawDay?.();
     const emergency = !!window.WaterSystem?.isTownFloodEmergency?.() || (window.TothalBlizzard?.currentState?.()?.storm || 0) > .01;
     const revision = window.NpcScheduling?.getTargetRevision?.();
+    const lockRevision = window.CharacterActionLocks?.getRevision?.();
+    const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
     const entering = batchArea !== area;
     const newlyReady = ready && !batchReady;
     if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
     if (!entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
-        && batchEmergency === emergency && batchRevision === revision) return true;
+        && batchEmergency === emergency && batchRevision === revision && batchLockRevision === lockRevision && batchSpouse === spouse) return true;
     const oldDormant = dormant;
     const nextDormant = new WeakSet();
     batchStats.batches++;
@@ -196,14 +199,14 @@
     }
     dormant = nextDormant;
     batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
-    batchEmergency = emergency; batchRevision = revision; batchReady = true;
+    batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true;
     return true;
   }
   function skipDormant(w) {
     // Recheck only cheap explicit ownership flags between shared boundaries.
     if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.()) || w._doorstepVisitor || w.pause === Infinity
         || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
-        || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now()) || deps.isDialogueOrCutsceneWalker?.(w)) return false;
+        || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)) return false;
     batchStats.skippedTicks++;
     return true;
   }
