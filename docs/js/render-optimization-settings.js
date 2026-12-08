@@ -73,6 +73,8 @@
   });
   const TOGGLES = [
     projectileToggle('actorIndex', 'Index actor hitboxes during projectile volleys', 'Experimental: reuse exact nearby hitbox buckets only across consecutive ordinary misses in one projectile update; falls back after impact, burning or roster changes.', false),
+    projectileToggle('genericTextures', 'Reuse generic ranged sprite textures', 'Share immutable arrow, bolt and dart textures; held and weapon art stays independently owned.', false),
+    projectileToggle('flaskTrailPool', 'Pool retired flask trail resources', 'Reuse geometry and material only after the mote retires; reset recipe color and opacity. No shared live resources.', false),
     projectileToggle('trails', 'Skip unchanged projectile trail uploads', 'No trail buffer work for unenchanted shots or unchanged trail history.'),
     projectileToggle('retirement', 'Compact retired projectiles', 'Stable in-place cleanup of dead shots instead of repeated array splices.'),
     projectileToggle('terrainBound', 'Bound projectile terrain sweeps', 'Stop legacy samples beyond a proven earlier collision, retaining the original sample lattice.'),

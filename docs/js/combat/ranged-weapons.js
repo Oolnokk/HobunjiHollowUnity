@@ -5,11 +5,18 @@
   let deps = null;
   const projectiles = [];
   // Default-on independent switches and numeric capture deltas; no diagnostic frame loop.
-  const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true, actorIndex: false };
-  const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0, actorIndexBuilds:0, actorIndexQueries:0, actorIndexRejects:0, actorIndexFallbacks:0 };
+  const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true, actorIndex: false, genericTextures: false, flaskTrailPool: false };
+  const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0, actorIndexBuilds:0, actorIndexQueries:0, actorIndexRejects:0, actorIndexFallbacks:0, genericTextureLoads:0, genericTextureReuses:0, genericTextureDisposals:0, flaskTrailCreates:0, flaskTrailReuses:0, flaskTrailDisposals:0, trailTangentReuses:0 };
   window.ProjectilePerformance = {
     enabled: key => projectilePerfOptions[key] === true,
-    setOption(key, value) { if (!Object.prototype.hasOwnProperty.call(projectilePerfOptions,key)) return false; projectilePerfOptions[key] = !!value; return true; },
+    setOption(key, value) {
+      if (!Object.prototype.hasOwnProperty.call(projectilePerfOptions,key)) return false;
+      projectilePerfOptions[key] = !!value;
+      // Disabling reuse drains retired resources immediately; live leases remain valid until disposal.
+      if (!value && key === 'genericTextures') clearGenericProjectileTextures();
+      if (!value && key === 'flaskTrailPool') window.AlchemyFlasks?.clearTrailPool?.();
+      return true;
+    },
     options: () => ({ ...projectilePerfOptions }),
     count(key, n = 1) { if (Object.prototype.hasOwnProperty.call(projectilePerfCounts,key)) projectilePerfCounts[key] += n; },
     counters: () => ({ ...projectilePerfCounts }),
@@ -716,6 +723,69 @@
   const projectileTrailPool = []; // Retired trail buffer/material pairs; mesh wrappers are never reused across scenes.
   const PROJECTILE_POOL_LIMIT = 16;
   const projectilePoolStats = { materialReuses: 0, geometryReuses: 0, trailReuses: 0, overflowDisposals: 0 };
+  // Generic non-weapon sprites use identical immutable sampler state. Held
+  // textures and weapon sprites still follow the original independently owned
+  // path, including their asynchronous opaque-width/aspect computation.
+  const genericProjectileTextures = new Map(); // URL -> live/idle lease record.
+  const genericProjectileTextureOwners = new WeakMap(); // Texture -> lease, including retired live entries.
+
+  function disposeGenericProjectileTexture(entry) {
+    if (!entry || entry.disposed || entry.refs) return;
+    entry.disposed = true;
+    if (genericProjectileTextures.get(entry.path) === entry) genericProjectileTextures.delete(entry.path);
+    genericProjectileTextureOwners.delete(entry.texture);
+    entry.texture?.dispose?.();
+    window.ProjectilePerformance?.count('genericTextureDisposals');
+  }
+
+  function trimGenericProjectileTextures() {
+    if (genericProjectileTextures.size <= PROJECTILE_POOL_LIMIT) return;
+    for (const entry of genericProjectileTextures.values()) {
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+      if (genericProjectileTextures.size <= PROJECTILE_POOL_LIMIT) break;
+    }
+  }
+
+  function clearGenericProjectileTextures() {
+    for (const entry of genericProjectileTextures.values()) {
+      entry.retired = true; // A live entry is no longer eligible for a new lease.
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+    }
+    genericProjectileTextures.clear();
+  }
+
+  function acquireGenericProjectileTexture(path) {
+    let entry = genericProjectileTextures.get(path);
+    if (entry) {
+      entry.refs++;
+      genericProjectileTextures.delete(path);
+      genericProjectileTextures.set(path,entry); // LRU for retired entries.
+      window.ProjectilePerformance?.count('genericTextureReuses');
+      return entry.texture;
+    }
+    entry = { path, refs:1, retired:false, disposed:false, texture:null };
+    entry.texture = new THREE.TextureLoader().load(path, undefined, undefined, () => {
+      // A failed URL must not become a permanently cached blank texture.
+      entry.retired = true;
+      if (genericProjectileTextures.get(path) === entry) genericProjectileTextures.delete(path);
+      if (!entry.refs) disposeGenericProjectileTexture(entry);
+    });
+    genericProjectileTextureOwners.set(entry.texture,entry);
+    if (!entry.retired) genericProjectileTextures.set(path,entry);
+    window.ProjectilePerformance?.count('genericTextureLoads');
+    trimGenericProjectileTextures();
+    return entry.texture;
+  }
+
+  function releaseGenericProjectileTexture(texture) {
+    const entry = texture && genericProjectileTextureOwners.get(texture);
+    if (!entry) return false;
+    entry.refs--;
+    if (!entry.refs && entry.retired) disposeGenericProjectileTexture(entry);
+    else trimGenericProjectileTextures();
+    return true;
+  }
+
   function acquireProjectileMaterial(texture) {
     const material = projectileMaterialPool.pop();
     if (material) {
@@ -748,7 +818,8 @@
   }
   function releaseProjectileMaterial(material) {
     if (!material) return;
-    material.map?.dispose?.();
+    if (releaseGenericProjectileTexture(material.map)) material.map=null;
+    else material.map?.dispose?.();
     if (pooledProjectileMaterials.has(material) && projectileMaterialPool.length < PROJECTILE_POOL_LIMIT) {
       material.map = null; // Per-shot textures remain independently owned.
       projectileMaterialPool.push(material);
@@ -803,6 +874,8 @@
       texture = textureSource.clone();
       texture.needsUpdate = true;
       updateAspect(texture);
+    } else if (!weaponSprite && def.rangedType !== 'thrown' && window.ProjectilePerformance?.enabled('genericTextures')) {
+      texture = acquireGenericProjectileTexture(def.projectileSprite);
     } else {
       texture = new THREE.TextureLoader().load(def.projectileSprite, updateAspect);
     }
@@ -941,6 +1014,18 @@
     if (count < 2) return;
     p._trailWrittenCount = count; // Only skip uploads after this exact history was presented.
     window.ProjectilePerformance?.count('trailRewrites', p.trailMeshes.length);
+    // All colored lanes use the same path tangent. Reuse exact double values
+    // instead of normalizing the same neighboring samples for each lane.
+    const tangents = optimized && p.trailMeshes.length > 1
+      ? (p._trailTangents ||= new Float64Array(PROJECTILE_TRAIL_MAX_POINTS * 2)) : null;
+    if (tangents) {
+      for (let i=0;i<count;i++) {
+        const before=p.trailPoints[Math.max(0,i-1)], after=p.trailPoints[Math.min(count-1,i+1)];
+        const dx=after.x-before.x, dz=after.z-before.z, length=Math.hypot(dx,dz)||1;
+        tangents[i*2]=-dz/length; tangents[i*2+1]=dx/length;
+      }
+      window.ProjectilePerformance?.count('trailTangentReuses',count*(p.trailMeshes.length-1));
+    }
 
     for (const lane of p.trailMeshes) {
       const positionAttr = lane.mesh.geometry.attributes.position;
@@ -948,11 +1033,15 @@
       const laneOffset = (lane.laneIndex - (lane.laneCount - 1) / 2) * lane.trailWidth * 1.45;
       for (let i = 0; i < count; i++) {
         const sample = p.trailPoints[i];
-        const before = p.trailPoints[Math.max(0, i - 1)];
-        const after = p.trailPoints[Math.min(count - 1, i + 1)];
-        const dx = after.x - before.x, dz = after.z - before.z;
-        const length = Math.hypot(dx, dz) || 1;
-        const px = -dz / length, pz = dx / length;
+        let px, pz;
+        if (tangents) { px=tangents[i*2]; pz=tangents[i*2+1]; }
+        else {
+          const before = p.trailPoints[Math.max(0, i - 1)];
+          const after = p.trailPoints[Math.min(count - 1, i + 1)];
+          const dx = after.x - before.x, dz = after.z - before.z;
+          const length = Math.hypot(dx, dz) || 1;
+          px = -dz / length; pz = dx / length;
+        }
         const u = i / Math.max(1, count - 1);
         const halfWidth = lane.trailWidth * (0.18 + u * 0.82);
         const centerX = sample.x + px * laneOffset, centerZ = sample.z + pz * laneOffset;

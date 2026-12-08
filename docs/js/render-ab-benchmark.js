@@ -642,6 +642,8 @@
   const projectileActivity = key => () => window.ProjectilePerformance?.counters?.()[key]; // Workload deltas, not a count of active projectiles at a single instant.
   const pilotNotes = {
     'projectile-actorIndex': ['Requires a crowded area with at least three ordinary shots in flight and consecutive misses.', projectileActivity('actorIndexQueries')],
+    'projectile-genericTextures': ['Requires repeated ordinary arrow, bolt or dart launches; held weapon textures are excluded.', projectileActivity('genericTextureReuses')],
+    'projectile-flaskTrailPool': ['Requires repeated flask throws and retired trail motes.', projectileActivity('flaskTrailReuses')],
     'projectile-trails': ['Requires flying shots with skipped trail work.', projectileActivity('trailSkips')],
     'projectile-retirement': ['Requires projectiles retiring during the sample.', projectileActivity('retired')],
     'projectile-terrainBound': ['Requires projectile terrain/support sweeps; sample count alone does not prove savings.', projectileActivity('terrainSamples')],
