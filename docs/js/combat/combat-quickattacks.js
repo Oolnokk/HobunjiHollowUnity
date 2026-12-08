@@ -38,6 +38,7 @@
     if (window.FlyingAnimalFlight?.isAirborne?.(target)) return true; // Native flight legs and explicitly suspended hover points, even when they borrow a point/line perch.
     const motion = target._companionBirdMotion; // The actual companion flight lift is physical; ordinary visual hops are not.
     if (motion?.mode === 'flight' && motion.lift > 0.01 && !target.onBranch && !target._cliffClimb && !target._cliffRouteTravel && !(target.knockbackT > 0)) return true;
+    if (typeof window.FlyingAnimalFlight?.isAirborne === 'function') return false; // Live support ownership outranks stale presentation poses; the legacy fallback below is for isolated contexts.
     if (target.onPerch?.dimension === 0 || target.onPerch?.sourceBranch || target.onBranch?.nativeBranch) return false; // A genuine perch is supported, even high above the ground.
     const pose = target.tzatzulFlightPose || target.skeeriFlightPose || target.pingdortFlightPose; // Flight owners expose distinct airborne versus perched poses.
     return pose === 'flap' || pose === 'glide' || pose === 'dive' || pose === 'hover' || pose === 'grip' || pose === 'carry' || pose === 'carrying';
@@ -399,8 +400,8 @@
           window.Mounts?.setMountedCombatWindupBoost?.(quickWindupOwner, mountedPeakMultiplier, Math.min(1, action.t / Math.max(1e-6, windupS)));
         },
         attackContext,
-        onStrike: () => {
-          if (mounted && window.Mounts?.rideState !== 'mounted') return; // A dismount mid-windup cannot turn the scheduled mounted jab into a foot strike.
+        onStrike: action => {
+          if (mounted && window.Mounts?.rideState !== 'mounted') { action.cancel(); return; } // A dismount interrupts the mounted jab rather than resolving a miss.
           if (window.EnchantmentSystem?.beginLivingGustImpact?.(attackContext)) {
             attackAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1)
               || effects.afflictions;

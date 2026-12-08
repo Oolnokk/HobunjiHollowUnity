@@ -23,7 +23,7 @@
     "js/combat/combat-input.js?v=20261123autoTargetDisabled1",
     "js/combat/attack-pose-templates.js?v=20261115h01bf772",
     "js/combat/combat-combo.js?v=20261130livingGustAudit1",
-    "js/combat/combat-quickattacks.js?v=20261207quickFinish10",
+    "js/combat/combat-quickattacks.js?v=20261207quickFinish11",
     "js/combat/combat-mounted.js?v=20261130livingGustAudit1",
     "js/combat/combat-counter-shield.js?v=20261205h408feb6",
     "js/combat/combat-blink-dodge.js?v=20261205h354cba7",

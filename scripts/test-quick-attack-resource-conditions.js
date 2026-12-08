@@ -231,6 +231,7 @@ let dive=launch();assert(dive.attackOutcome);assert(!ResourceSystem.hasRecentAtt
 assert(flightAuthority.isAirborne(bird));flightAuthority.finishAttack(dive);assert(ResourceSystem.hasRecentAttackMiss(bird));
 dive=launch();flightAuthority.resolveAttackContact(dive,()=>ResourceSystem.noteStrikeContact(bird));assert(!ResourceSystem.hasRecentAttackMiss(bird));
 dive=launch();bird.onPerch=null;assert(!flightAuthority.move(bird,dive,.4));assert(!ResourceSystem.hasRecentAttackMiss(bird),'knockback replacing a support cancels the pending dive');
+bird.skeeriFlightPose='flap';assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'stale flap pose without live flight support does not qualify');
 bird.onPerch={dimension:0};bird.skeeriFlightPose='flap';assert(!flightAuthority.isAirborne(bird));flightAuthority.markHover(bird);assert(flightAuthority.isAirborne(bird));
 assert(Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike,'synthetic hover support qualifies');
 bird.skeeriFlightPose='perched';assert(!flightAuthority.isAirborne(bird));assert(!Combat.getQuickAttackConditions(testDeps,bird,attackerNew,'groundingStrike').groundingStrike);
