@@ -783,6 +783,10 @@
         ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
       );
     }
+    const slushPrediction = window.SlushDistanceLimit?.snapshot?.(); // Mobile-visible proof diagnostics.
+    if (slushPrediction) lines.push('slush certificates: ' + (slushPrediction.predictiveEnabled ? 'on' : 'off') +
+      ' reuse=' + slushPrediction.predictiveReuses + ' decisions avoided=' + slushPrediction.predictiveChecksAvoided +
+      ' full scans=' + slushPrediction.predictiveScans);
     const tiles = window.PlayerTileEvents?.snapshot?.(); // Mobile chunk panel also shows the shared tile/area signal without DevTools.
     if (tiles) lines.push('tile events: ' + tiles.transitions + ' listeners=' + tiles.subscribers
       + ' errors=' + tiles.subscriberErrors + ' current=' + (tiles.current
