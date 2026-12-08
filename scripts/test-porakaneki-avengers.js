@@ -15,6 +15,10 @@ const chiefLocale = JSON.parse(read('docs/config/locales/locale_porakaneki_camp_
 const tent = JSON.parse(read('docs/config/pieces/porakaneki-hunting-tent.json'));
 const ZONES = cfg.wildernessZones;
 
+assert.equal(cfg.behavior.intermittentExpeditions, true);
+assert.equal(omgurkuCfg.behavior.intermittentExpeditions, true);
+cfg.behavior.intermittentExpeditions = false; // Keep forced tactical/casualty tests independent of calendar luck.
+omgurkuCfg.behavior.intermittentExpeditions = false;
 assert.equal(cfg.avengers.mountSpecies, 'nazgraku');
 assert.equal(cfg.avengers.quarryTribe, 'omgurku');
 assert.equal(cfg.avengers.quarryEscapeChance, 0.05, 'mounted riders rarely lose their quarry');
@@ -461,5 +465,51 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(revivedCamp.residents, intactCohorts.reduce((sum, n) => sum + n, 0), 'off-screen casualty does not change the target total population');
   assert.equal(omg.debugSnapshot().zones[casualtyZoneId].smallCampCount, 1, 'casualty replacement never builds an additional physical camp');
 
+  // Validate the shipped schedule separately, using the real shared planner.
+  cfg.behavior.intermittentExpeditions = true;
+  omgurkuCfg.behavior.intermittentExpeditions = true;
+  const counts = [0, 0, 0, 0]; // Neither, Porakaneki only, Omgurku only, both.
+  for (let d = 0; d < 400; d++) for (const zone of ZONES) for (const h of [6, 10, 14, 18]) {
+    const plan = pora.__test.zoneExpedition(zone, d, h, 1);
+    counts[(plan.porakaneki ? 1 : 0) + (plan.omgurku ? 2 : 0)]++;
+    assert.deepEqual(omg.__test.zoneExpedition(zone, d, h + 3.9, 1), plan, 'both tribes share a stable four-hour schedule');
+  }
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  [0.5, 0.2, 0.2, 0.1].forEach((expected, i) =>
+    assert(Math.abs(counts[i] / total - expected) < 0.035, 'seeded distribution remains near intended weights'));
+  for (const h of [0, 5.9, 22, 23.9]) {
+    const plan = pora.__test.zoneExpedition(ZONES[0], day, h, 1);
+    assert(!plan.porakaneki && !plan.omgurku, 'no scheduled expedition overnight');
+  }
+  const beforeSchedule = pora.debugSnapshot(); // Population and sites must survive schedule changes.
+  let sawExpedition = false, sawQuiet = false;
+  for (const h of [6, 10, 14, 18, 6, 10, 14, 18]) {
+    if (h === 6) day++;
+    hour = h;
+    tick(4.1); // Remote camps use the existing coarse planner.
+    for (const runtime of [pora, omg]) {
+      const snapshot = runtime.debugSnapshot();
+      for (const zone of ZONES) {
+        const camps = snapshot.zones[zone].camps;
+        const partyCount = camps.reduce((sum, camp) => sum + camp.huntingParties.length, 0);
+        assert(partyCount <= 1, 'at most one hunting party per tribe and zone');
+        sawExpedition ||= partyCount > 0;
+        for (const camp of camps) {
+          const plan = camp.expedition;
+          if (plan.scheduledCohort < 0) {
+            assert.equal(camp.huntingParties.length, 0, 'off-duty camp has no den patrol');
+            sawQuiet = true;
+          }
+          assert(camp.huntingParties.every(p => p.cohortIndex === plan.scheduledCohort), 'only the chosen cohort leaves camp');
+          if (camp.avengers && !plan.avengersAllowed && !camp.avengers.retreating) {
+            assert.equal(camp.avengers.quarryId, null, 'off-duty band abandons abstract quarry selection');
+            assert(camp.hunters.filter(hunter => hunter.role === 'avenger' && hunter.activity !== 'slain').every(hunter => hunter.activity === 'camp'), 'off-duty riders go home');
+          }
+          if (runtime === pora) assert.equal(camp.residents, beforeSchedule.zones[zone].camps.find(c => c.id === camp.id).residents);
+        }
+      }
+    }
+  }
+  assert(sawExpedition && sawQuiet, 'the production planner exercises both quiet and expedition windows');
   console.log('Porakaneki Avengers regression checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
