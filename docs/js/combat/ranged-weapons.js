@@ -1083,8 +1083,13 @@
     const groundT = deps.projectileGridGround === true
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
+    const perf = window.ProjectilePerformance; // Read once per sweep, not per occupancy sample.
+    const bound = perf?.enabled('terrainBound') && Number.isFinite(knownLimit) && knownLimit < 1;
+    const lastSample = bound ? Math.min(samples, Math.max(1, Math.floor(knownLimit * samples) + 2)) : samples; // One conservative extra sample covers rounding at a lattice boundary.
+    let contactCount = 0;
+    const finish = value => { perf?.count('terrainSamples', contactCount); return value; };
     const contact = t => {
-      window.ProjectilePerformance?.count('terrainSamples');
+      contactCount++;
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
@@ -1092,14 +1097,12 @@
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
       return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
     };
-    for (let i = 1; i <= samples; i++) {
-      // Preserve the original sample and binary-refinement lattice, including the first sample beyond an earlier hit.
-      if (window.ProjectilePerformance?.enabled('terrainBound') && (i - 1) / samples > knownLimit) break;
+    for (let i = 1; i <= lastSample; i++) {
       const t = i / samples;
       // Known ground contact bounds the remaining native cover search.
       const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
       if (!contact(limit)) {
-        if(groundT != null && groundT<=t)return {kind:'ground',t:groundT};
+        if(groundT != null && groundT<=t)return finish({kind:'ground',t:groundT});
         continue;
       }
       let lo = (i - 1) / samples, hi = limit;
@@ -1107,10 +1110,10 @@
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
-      if(groundT != null && groundT<=hi)return {kind:'ground',t:groundT};
-      return { kind: contact(hi) || 'solid-tile', t: hi };
+      if(groundT != null && groundT<=hi)return finish({kind:'ground',t:groundT});
+      return finish({ kind: contact(hi) || 'solid-tile', t: hi });
     }
-    return null;
+    return finish(null);
   }
 
   // A descending finite projectile touches the top of a voxel at its radius
@@ -1729,18 +1732,21 @@
   }
 
   function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
+    let candidatesTested = 0; // Aggregate work once per sweep rather than calling the diagnostic for each actor.
     let nearest = null;
     for (const c of deps.hostileObjects) {
       if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
-      window.ProjectilePerformance?.count('actorCandidates');
+      candidatesTested++;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
     }
+    window.ProjectilePerformance?.count('actorCandidates', candidatesTested);
     return nearest;
   }
 
   function nearestPlayerCompanionHit(start, end, projectileRadius, areaId) {
+    let candidatesTested = 0; // Aggregate work once per sweep rather than calling the diagnostic for each actor.
     let nearest = null; // Finds the first player-owned ground companion crossed by this enemy projectile.
     const combatDeps = window.Combat?.deps; // Shared combat state owns the player and his pets, even if ranged injection omitted them.
     const companions = deps.companionObjects || combatDeps?.companionObjects; // Reuse the live roster instead of allocating a projectile-specific list.
@@ -1750,11 +1756,12 @@
           (c.master && c.master !== player) ||
           c._downed || c._deathTransitionStarted || c.health <= 0 ||
           (c.areaId && c.areaId !== areaId)) continue; // Shoulder pets, mounts, NPC hounds, downed pets and enemy allies cannot intercept shots.
-      window.ProjectilePerformance?.count('actorCandidates');
+      candidatesTested++;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
     }
+    window.ProjectilePerformance?.count('actorCandidates', candidatesTested);
     return nearest;
   }
 
