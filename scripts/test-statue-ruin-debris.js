@@ -13,13 +13,13 @@ const vm = require('node:vm');
 class FakeMesh { constructor(geometry, material) { this.isMesh = true; this.geometry = geometry; this.material = material; this.userData = {}; this.layers = { mask: 0b11, disable(bit) { this.mask &= ~(1 << bit); } }; } }
 class FakeBasicMaterial { constructor(params) { Object.assign(this, params); this.userData = {}; } }
 
-function load({ debugText = 'Debris-ifier bootstrap: FAILED — test', extra = {} } = {}) {
+function load({ debugText = 'Debris-ifier bootstrap: FAILED — test', extra = {}, candidate = null } = {}) {
   const appended = [];
   const document = {
     body: { appendChild(el) { appended.push(el); } },
     createElement: () => ({
       style: {}, setAttribute() {}, remove() {},
-      contentWindow: {}, contentDocument: { getElementById: id => (id === 'debug' ? { textContent: debugText } : null) },
+      contentWindow: candidate || {}, contentDocument: { getElementById: id => (id === 'debug' ? { textContent: debugText } : null) },
     }),
   };
   const storage = new Map();
@@ -67,6 +67,24 @@ function load({ debugText = 'Debris-ifier bootstrap: FAILED — test', extra = {
   assert.equal(await obsolete,0);
   assert.equal(appended.length,1,'obsolete chunks must not start another iframe');
   assert.equal(fallbacks.includes('obsolete'),false,'never attach fallback debris to a discarded chunk');
+  assert.equal(SRD.snapshot().cancelled,1);
+
+  // Losing all demand after V50 produces a snapshot cancels the damage loop
+  // and releases its resources even though some nodes were already detached.
+  {
+    let disposedGeometry=0,disposedMaterial=0,ingests=0;
+    const detachedGroup={parent:{}};
+    const mesh={name:'piece',geometry:{dispose(){disposedGeometry++;}},material:{dispose(){disposedMaterial++;}},traverse(fn){fn(this);}};
+    class Group {constructor(children=[]){this.children=children;}traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}}
+    const candidate={DebrisifierV50:{sourceSha256:'038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40',async generateOutdoorLocale(){},takePreviewRoots(){detachedGroup.parent=null;return {localeRoot:new Group([mesh]),particleRoot:new Group()};}},ingestScene(){ingests++;}};
+    const {SRD:cancelled}=load({candidate,debugText:'ready',extra:{THREE:{Group}}});
+    assert.equal(await cancelled.fill({group:detachedGroup,mapId:'cancelled',tiles:[tile(3,3)]}),0);
+    assert.equal(ingests,0);
+    assert.equal(disposedGeometry,1,'shared snapshot geometry released exactly once');
+    assert.equal(disposedMaterial,1,'shared snapshot material released exactly once');
+    assert.equal(cancelled.snapshot().cancelled,1);
+    assert.equal(cancelled.snapshot().pools.length,0,'no partial seeded pool retained');
+  }
   const snap = SRD.snapshot();
   assert.equal(snap.fallbacks, 3);
   assert.match(snap.lastError, /FAILED/);
