@@ -4331,7 +4331,8 @@
     const fragmentScope = replayMode === 'material'
       ? window.WetSurfaceFragmentTint?.prepare?.(this, scene, player, portraits,
           () => [collectVisible(waterOccludedRegistry, scene), held],
-          () => collectVisible(tintCoverRegistry, scene, null, null, isFragmentWaterCover)) : null;
+          () => collectVisible(tintCoverRegistry, scene, null, null, mesh =>
+            isDepthWetCover(mesh) && (!mesh.layers || (mesh.layers.mask & camera.layers.mask) !== 0))) : null;
     // Alternative to atlas shading: keep the real animated cover color and sort
     // only visible horizontal wet covers after ordinary color, before fog/late HUD.
     const depthCovers = replayMode === 'depth' && this?.setTransparentSort && tintCoverRegistry.all.size

@@ -14,7 +14,7 @@
       ? ` legacy=${legacy.mode || 'disabled'}/pending${legacy.pendingJobs ?? 0}/owners${legacy.ownerSurfaces ?? 0}`
       : ' legacy=absent';
     const tint = window.WetSurfaceFragmentTint?.snapshot?.(); // Read only on diagnostic capture.
-    const tintText = tint ? ` wetSurfaceFragments=${tint.enabled?'on':'off'}/uploads${tint.uploads}/frames${tint.frames}/materials${tint.lastMaterials}/waterTiles${tint.waterTiles}/slushTiles${tint.slushTiles}/origin${tint.origin.join(',')}/status=${tint.reason}` : '';
+    const tintText = tint ? ` wetSurfaceFragments=${tint.enabled?'on':'off'}/uploads${tint.uploads}/frames${tint.frames}/materials${tint.lastMaterials}/portraits${tint.portraitPatched??0}of${tint.portraitTargets??0}/earlyCovers${tint.earlyCovers??0}/waterTiles${tint.waterTiles}/slushTiles${tint.slushTiles}/origin${tint.origin.join(',')}/status=${tint.reason}` : '';
     return `${LINE_PREFIX}${microText}${legacyText}${tintText} reason=${micro?.lastReason || legacy?.lastReason || '-'} latestChange=${micro?.latestChange || '-'}`;
   }
 

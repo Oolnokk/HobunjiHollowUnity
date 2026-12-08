@@ -38,14 +38,29 @@ const canvas={width:64,height:64,style:{},addEventListener(){},removeEventListen
 const renderer=new THREE.WebGPURenderer({canvas});
 renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
 const camera=new THREE.PerspectiveCamera(50,1,.1,100);
+// Two independent companion cards and a rebuilt player portrait bypass the
+// player-owned root filter. The unrelated mesh remains an ordinary unowned part.
+const companionGroup=new THREE.Group();scene.add(companionGroup);
+const companionFront=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({transparent:true}));
+const companionBack=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({transparent:true}));
+companionGroup.add(companionFront,companionBack);
+const playerPortrait=new THREE.Mesh(mesh.geometry,[new THREE.MeshBasicMaterial({transparent:true}),new THREE.MeshBasicMaterial({transparent:true})]);
+player.add(playerPortrait);
+player.userData.neckRig={skinnedPlane:playerPortrait};
+context.WorldPortraitLife={getPlayerAvatar:()=>({group:player})};
+context.Combat={deps:{companionObjects:new Set([{avatarRef:{group:companionGroup,frontPlane:companionFront,backPlane:companionBack}}])}};
 let feetReads=0, water=[];
-function prepare(){return tint.prepare(renderer,scene,player,[mesh,unrelated],()=>{feetReads++;return [[mesh]];},()=>water);}
+function prepare(){return tint.prepare(renderer,scene,player,[mesh,companionFront],()=>{feetReads++;return [[mesh,unrelated]];},()=>water);}
 assert.equal(prepare(),null,'disabled mode does not prepare anything');
 assert.equal(reads,0);assert.equal(feetReads,0);
 tint.setEnabled(true);
 let scope=prepare();assert(scope);
 assert.equal(tint.snapshot().uploads,1);
-assert.equal(tint.snapshot().lastMaterials,1);
+assert.equal(tint.snapshot().lastMaterials,5);
+assert.equal(tint.snapshot().portraitTargets,4);
+assert.equal(tint.snapshot().portraitPatched,4);
+assert(companionFront.material.hobunjiNodePort&&companionBack.material.hobunjiNodePort,'both companion faces receive world-space tint');
+assert(playerPortrait.material.every(m=>m.hobunjiNodePort),'live multi-material player portrait receives the shader even if absent from registry');
 assert.equal(tint.snapshot().wetTiles,2);
 assert.equal(unrelatedMat.hobunjiNodePort,undefined,'unrelated actors are not patched by the pilot');
 const shader={uniforms:{},vertexShader:'#include <common>\n#include <project_vertex>',fragmentShader:'#include <common>\n#include <alphatest_fragment>'};
@@ -173,6 +188,19 @@ sourceAvailable=true;
 scope=prepare();scope.end();
 assert.equal(tint.snapshot().waterTiles,4);
 assert.equal(tint.snapshot().slushTiles,2,'slush and water can share the same atlas');
+// Distant water still sorts before portraits even with zero local atlas tiles.
+sourceAvailable=false;
+water=[waterRenderer.createMesh(THREE,waterMaterial,[{col:50,row:50,surfaceY:.5,depth:1,coverage:1}])];
+const beforeDry=feetReads;
+scope=prepare();assert(scope,'distant water needs a sort-only transaction');
+assert.equal(tint.snapshot().wetTiles,0);
+assert.equal(tint.snapshot().active,false);
+assert.equal(tint.snapshot().earlyCovers,1);
+assert.equal(feetReads,beforeDry,'dry sort does not collect lower-body parts');
+assert.equal(prepare(),null,'sort-only transaction cannot nest');
+assert(scope.surfaceFirst({object:water[0],material:waterMaterial}));
+scope.end();
+assert.equal(u.hobunjiWetActive.value,0);
 const cacheKey=mat.customProgramCacheKey();
 tint.setEnabled(false);
 assert.equal(mat.customProgramCacheKey(),cacheKey,'mode changes retain the compiled sampler bindings');

@@ -17,13 +17,13 @@
   const active = {value:0}, atlasUniform = {value:null}, maskUniform = {value:null}, originUniform = {value:origin};
   const color = new THREE.Color(0x817c70); // Approximate the authored muddy RGB; retain the exact macro opacity mask.
   const colorUniform = {value:color};
-  let enabled = false, scopeActive = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
+  let enabled = false, scopeActive = false, scopeOpen = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
+  let lastPortraitTargets = 0, lastPortraitPatched = 0, lastEarlyCovers = 0; // Mobile Pixel Probe, including dry sort-only frames.
   let frames = 0, materialCount = 0, lastMaterials = 0, lastReason = 'disabled';
   const patched = new WeakSet(); // Material lifetime stays with the owning avatar.
   let gpuNodes = null;
   let slushTiles = 0, waterTiles = 0; // Counts in the current atlas for Pixel Probe.
   let atlasWater = []; // Mesh and geometry identities used to detect water rebuilds and visibility changes.
-  const sampledWater = new Set(); // Only atlased horizontal covers change sort phase.
 
   function ensureTextures() {
     if (atlas) return;
@@ -46,7 +46,6 @@
     const x = col - TILES/2, z = row - TILES/2;
     heightData.fill(INVALID);
     slushTiles = waterTiles = lastWetTiles = 0;
-    sampledWater.clear();
     if (source) for (let j=0;j<TILES;j++) for (let i=0;i<TILES;i++) {
       const n=source.sampleTile(x+i,z+j,tileSamples);
       if (n!==4&&n!==5) continue;
@@ -99,7 +98,7 @@
       const [left, top, right, bottom] = mesh.userData.hobunjiWaterTileFootprint.bounds;
       if (right<=x || bottom<=z || left>=x+TILES || top>=z+TILES) continue;
       window.MergedWaterRenderer.visitFragmentTiles(mesh,x,z,TILES,TILES,(col,row,y00,y10,y01,y11,alpha,r,g,b)=>{
-        if (writeWater(col,row,y00,y10,y01,y11,alpha,r,g,b)) sampledWater.add(mesh);
+        writeWater(col,row,y00,y10,y01,y11,alpha,r,g,b);
       });
     }
     origin.set(x,z);
@@ -239,7 +238,7 @@
   }
 
   function patch(material) {
-    if (!material?.isMeshBasicMaterial || material.transparent!==true || material.depthTest===false) return false;
+    if (!material?.isMeshBasicMaterial || material.transparent!==true || material.depthTest===false || material.colorWrite===false) return false;
     if (patched.has(material)) return true;
     const previous=material.onBeforeCompile;
     const originalKey=material.customProgramCacheKey?.call(material)||'';
@@ -273,14 +272,44 @@
   function setEnabled(value) {
     value=value===true;
     if (value===enabled) return;
-    enabled=value;setScopeActive(false);
+    enabled=value;scopeOpen=false;setScopeActive(false);
     lastScene=null;revision=-1;
-    atlasWater=[];sampledWater.clear();
+    atlasWater=[];
+    lastPortraitTargets=lastPortraitPatched=lastEarlyCovers=0;
     lastReason=enabled?'waiting for a wet surface':'disabled';
   }
 
-  function prepare(renderer,scene,player,portraits,getParts,getWater) {
-    if (!enabled || scopeActive) return null;
+  // Explicit live avatar references cover rig replacements and shoulder split cards
+  // even if a portrait's material/name changed after the registry classified it.
+  // No full scene or rig traversal; ordinary registered portraits already arrive visible.
+  function collectPortraitTargets(scene, portraits) {
+    const targets=new Set(portraits); // Registered humanoid and animal cards, not just player descendants.
+    const add=mesh=>{
+      if(!mesh?.isMesh || mesh.userData?.cloudForestAvatarDepthOccluder) return;
+      for(let p=mesh;p;p=p.parent){
+        if(p.visible===false) return;
+        if(p===scene){targets.add(mesh);return;}
+      }
+    };
+    const addAvatar=avatar=>{
+      const group=avatar?.group;
+      if(!group) return;
+      add(group.userData?.neckRig?.skinnedPlane);
+      add(avatar.frontPlane);add(avatar.backPlane);
+      const assembly=group.userData?.portraitAssembly;
+      for(const mesh of assembly?.children||[]) add(mesh);
+      for(const mesh of group.children||[]) if(mesh.userData?.hobunjiShoulderSplitOverlay===true) add(mesh);
+    };
+    addAvatar(window.WorldPortraitLife?.getPlayerAvatar?.());
+    const deps=window.Combat?.deps;
+    for(const companion of deps?.companionObjects||[]) addAvatar(companion?.avatarRef);
+    for(const pet of deps?.shoulderPetObjects||[]) addAvatar(pet?.avatarRef);
+    return targets;
+  }
+
+  function prepare(renderer,scene,player,portraits,getParts,getCovers) {
+    if (!enabled || scopeOpen) return null;
+    lastPortraitTargets=lastPortraitPatched=lastEarlyCovers=0;
     if (scene!==lastScene) {lastScene=null;revision=-1;} // Do not retain an evicted scene when entering a dry or unsupported zone.
     if (!player || !renderer?.setTransparentSort) {
       lastReason=player ? 'transparent sorting unavailable' : 'waiting for player visual';
@@ -292,9 +321,11 @@
       lastReason='float textures unavailable';return null;
     }
     const source=window.EnvironmentSurfaceMicroPlateau?.slushFragmentSource?.(scene);
-    const water=window.MergedWaterRenderer?.visitFragmentTiles ? getWater?.() || [] : []; // Visible merged horizontal surfaces from the held compositor's existing registry.
-    if (!source && water.length===0) {
-      lastScene=null;revision=-1;atlasWater=[];sampledWater.clear();
+    const covers=getCovers?.()||[]; // All visible horizontal water/slush, not just atlas contributors.
+    const water=window.MergedWaterRenderer?.visitFragmentTiles
+      ? covers.filter(mesh=>mesh.userData?.mergedWaterStatKey&&mesh.userData?.hobunjiWaterTileFootprint) : [];
+    if (!source && covers.length===0) {
+      lastScene=null;revision=-1;atlasWater=[];
       waterTiles=slushTiles=lastWetTiles=lastMaterials=0;
       lastReason='no active water or slush';
       return null;
@@ -302,31 +333,46 @@
     player.updateWorldMatrix?.(true,false);
     const m=player.matrixWorld?.elements;
     if (!Number.isFinite(m?.[12]) || !Number.isFinite(m?.[14])) {lastReason='unknown player position';return null;}
-    if (!updateAtlas(renderer,source,water,scene,m[12],m[14])) {lastMaterials=0;lastReason='no covered local tiles';return null;}
-    // Use only existing registered body, lower-body and held meshes. Do not walk the
-    // scene, rewrite pose transforms, or install a patch on terrain.
-    const composer=window.PlayerBodyTransformComposer;
-    const roots=new Set([player,...(composer?.getVisualRoots?.()||[])]);
-    const legs=composer?.getPlayerLegHandle?.();
-    if(legs)roots.add(legs.group||legs);
-    const isPlayerPart=mesh=>{for(let p=mesh;p&&p!==scene;p=p.parent)if(roots.has(p))return true;return false;};
+    const hasWetTiles=updateAtlas(renderer,source,water,scene,m[12],m[14]);
+    const earlyCovers=new Set(covers); // Draw all horizontal covers before transparent actor color,
+    // even when the player is nowhere near them. The old empty-atlas exit let distant water
+    // paint over dry portraits, exactly the camera-space failure this mode is meant to prevent.
+    lastEarlyCovers=earlyCovers.size;
     const materials=new Set();
-    for (const sources of [portraits,...getParts()]) for(const mesh of sources) {
-      if(!isPlayerPart(mesh))continue;
-      for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])
-        if(patch(material)) materials.add(material);
+    if(hasWetTiles){
+      const patchMesh=mesh=>{
+        let found=false;
+        for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material])
+          if(patch(material)){materials.add(material);found=true;}
+        return found;
+      };
+      const portraitTargets=collectPortraitTargets(scene,portraits);
+      lastPortraitTargets=portraitTargets.size;
+      for(const mesh of portraitTargets) if(patchMesh(mesh)) lastPortraitPatched++;
+      // Preserve the local gear/feet budget. Portraits of independent companions
+      // are NOT required to belong to the player's transform composer.
+      const composer=window.PlayerBodyTransformComposer;
+      const roots=new Set([player,...(composer?.getVisualRoots?.()||[])]);
+      const legs=composer?.getPlayerLegHandle?.();
+      if(legs)roots.add(legs.group||legs);
+      const isPlayerPart=mesh=>{for(let p=mesh;p&&p!==scene;p=p.parent)
+        if(roots.has(p)||roots.has(p.userData?.hobunjiHeldPortraitOwner))return true;return false;};
+      for(const parts of getParts()) for(const mesh of parts)
+        if(!portraitTargets.has(mesh)&&isPlayerPart(mesh)) patchMesh(mesh);
     }
     lastMaterials=materials.size;
-    if(!materials.size){lastReason='no compatible player materials';return null;}
-    setScopeActive(true);
-    frames++;lastReason='active';
+    scopeOpen=true;
+    setScopeActive(hasWetTiles&&materials.size>0);
+    frames++;
+    lastReason=scopeActive?'active':hasWetTiles?'sort only: no compatible materials':'sort only: no covered local tiles';
     return {
-      // Only the horizontal surfaces represented in the atlas move ahead of actor color.
+      // A foreground river without a local atlas entry must still precede portrait color.
+      // No tint is applied outside the atlas or above the exact surface.
       surfaceFirst:item=>item.material?.transparent===true && item.material.depthWrite===false && item.material.depthTest!==false &&
-        (sampledWater.has(item.object) || (slushTiles>0 && item.object?.userData?.environmentSurfaceMicroPlateau===true &&
+        (earlyCovers.has(item.object) || (source && item.object?.userData?.environmentSurfaceMicroPlateau===true &&
          item.material.userData?.environmentSurfaceMicroPlateauMaterial==='slush')),
-      end(){setScopeActive(false);},
+      end(){scopeOpen=false;setScopeActive(false);},
     };
   }
-  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot:()=>({enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason})};
+  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot:()=>({enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,portraitTargets:lastPortraitTargets,portraitPatched:lastPortraitPatched,earlyCovers:lastEarlyCovers,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason})};
 })();
