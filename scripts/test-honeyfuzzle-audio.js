@@ -8,6 +8,9 @@ const AUDIO_FILE = 'docs/assets/audio/sfx/utterances/sfx_honeyfuzzle_buzz.m4a'; 
 assert.equal(fs.existsSync(AUDIO_FILE), true, 'the referenced honeyfuzzle M4A recording exists in the repository');
 
 let now = 1000, interval = null, fetchCount = 0, startCount = 0, stopCount = 0;
+let mixLevel = 1; // Simulates the existing Master/Effects bus without multiplying gains.
+let cameraReads = 0; // Checks one camera lookup per audible tick.
+let cameraMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]; // Mutable camera basis for pan updates.
 let settings = { enabled: true, sfxVolume: 1 }; // Mutable mix for mute/background regression tests.
 let requestedAudioUrl = null; // Captures the real fetch URL so the regression verifies the actual committed asset path.
 const events = {}; // Keeps gesture callbacks for autoplay-unlock checks.
@@ -32,7 +35,8 @@ class Panner extends Node {
   constructor() { super(); this.positionX = new Param(0); this.positionY = new Param(0); this.positionZ = new Param(0); }
 }
 class Context {
-  constructor() { this.state = 'running'; this.currentTime = 10; this.destination = new Node(); }
+  constructor() { this.state = 'running'; this.destination = new Node(); }
+  get currentTime() { return now / 1000; } // Advances independently of parameter writes, like a running audio context.
   createBufferSource() { return new Source(); }
   createGain() { return new Gain(); }
   createPanner() { return new Panner(); }
@@ -48,7 +52,7 @@ class Context {
   close() { this.state = 'closed'; return Promise.resolve(); }
 }
 const deps = { TILE: 40, player: world.player, hostileObjects: world.actors, getCurrentArea: () => world.area,
-  getCamera: () => ({ matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] } }) };
+  getCamera: () => { cameraReads++; return { matrixWorld: { elements: cameraMatrix } }; } };
 const fakeHives = { zoneId: world.area, excluded: false, hives: [
   { key: 'live', col: 11, row: 10, standing: true },
   { key: 'collapsed', col: 12, row: 10, standing: false },
@@ -57,6 +61,7 @@ const fakeHives = { zoneId: world.area, excluded: false, hives: [
 const windowObject = {
   Combat: { deps }, AudioContext: Context,
   AudioSystem: { gameAudioConfig: () => settings },
+  HobunjiAudioMix: { categoryLevel: () => mixLevel },
   HoneyfuzzleHives: {
     census: () => { throw Error('Audio must not request expensive full hive census'); },
     forEachStandingHive: visitor => {
@@ -69,7 +74,7 @@ const windowObject = {
 const context = { window: windowObject, performance: { now: () => now }, document: {
   hidden: false,
   addEventListener(type, fn) { events[type] = fn; },
-  removeEventListener() {},
+  removeEventListener(type, fn) { if (events[type] === fn) delete events[type]; },
 }, setInterval(fn) { interval = fn; return 1; }, clearInterval() {},
   fetch: url => { requestedAudioUrl = url; fetchCount++; return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }); },
   Math, Number, String, Map, Set, Array, Promise, Float32Array };
@@ -113,6 +118,11 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   advance(100); advance(100);
   assert.equal(audio.debugSnapshot().automationWrites, settled.automationWrites, 'no redundant stationary parameter writes');
   assert.ok(audio.debugSnapshot().automationSkipped > settled.automationSkipped);
+  const cameraBefore = cameraReads;
+  cameraMatrix = [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0];
+  advance(100);
+  assert.equal(cameraReads - cameraBefore, 1, 'one camera read per active update');
+  assert.ok(audio.debugSnapshot().automationWrites > settled.automationWrites, 'camera-only rotation still updates position');
   // Muting skips scans, fades out, and never starts silent transports.
   settings.sfxVolume = 0;
   advance(100);
@@ -126,6 +136,33 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   advance(100);
   assert.equal(audio.debugSnapshot().activeVoices, 1, 'unmute immediately rescans');
 
+  // The player-facing effects slider is separate from gameAudioConfig.
+  mixLevel = 0;
+  advance(100);
+  const busMutedScans = audio.debugSnapshot().scanCount;
+  advance(1000);
+  assert.equal(audio.debugSnapshot().scanCount, busMutedScans);
+  assert.equal(audio.debugSnapshot().activeVoices, 0);
+  mixLevel = 1;
+  advance(100);
+  assert.equal(audio.debugSnapshot().activeVoices, 1);
+  // A hidden document must stop audio even when no interval callback runs.
+  context.document.hidden = true;
+  events.visibilitychange();
+  assert.equal(audio.debugSnapshot().activeVoices, 0);
+  context.document.hidden = false;
+  events.visibilitychange();
+  assert.equal(audio.debugSnapshot().activeVoices, 1);
+  // Fast normal travel must not turn a 350ms scan into a 100ms scan.
+  advance(400);
+  const travelScans = audio.debugSnapshot().scanCount;
+  world.player.x += 3 * 40; advance(100);
+  world.player.x += 3 * 40; advance(100);
+  assert.equal(audio.debugSnapshot().scanCount, travelScans);
+  // Large same-map jumps invalidate the roster on the next update.
+  world.player.x += 10 * 40; advance(100);
+  assert.equal(audio.debugSnapshot().scanCount, travelScans + 1);
+  world.player.x = 10 * 40; advance(100);
   // Crowded and rapidly changing rosters must include fading graphs in the cap.
   world.area = 'map_test';
   world.actors.clear();
@@ -146,7 +183,7 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
     x: (11 + i) * 40, y: 10 * 40, state: 'idle',
   });
   const previousStarts = startCount;
-  advance(400);
+  advance(1500); // A long frame stall before the first invalid tick must not truncate a newly started fade.
   snap = audio.debugSnapshot();
   assert.equal(snap.activeVoices, 8, 'fading graphs still occupy budget');
   assert.equal(startCount, previousStarts, 'new graph creation is deferred during fade');
@@ -171,5 +208,7 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   audio.silence();
   assert.equal(audio.debugSnapshot().activeVoices, 0, 'intro silence clears every active emitter');
   audio.dispose();
+  assert.equal(events.visibilitychange, undefined, 'dispose removes visibility callback');
+  assert.equal(startCount - stopCount, 0, 'dispose leaves no live transports');
   console.log('Honeyfuzzle spatial buzz: all regression assertions passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
