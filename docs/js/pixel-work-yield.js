@@ -8,7 +8,7 @@
   const SLICE_MS = 6; // Budget for cooperating pixel loops, not a hard browser task deadline.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261208pixelBudget4',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261208pixelQueue6',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
   let pending=null; // At most one transferred pixel job is outstanding.
@@ -19,7 +19,7 @@
   // Background tasks let input/rendering win instead of chaining prioritized scheduler.yield continuations.
   function yieldToMain() {
     if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) return scheduler.postTask(()=>{}, {priority:'background'});
-    if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function'&&sliceBudget()===COVERED_SLICE_MS)return scheduler.yield();
+    if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function')return scheduler.yield(); // Older scheduler implementations and covered loading screens.
     if (typeof MessageChannel === 'function') {
       return new Promise(resolve => {
         const channel = new MessageChannel();
@@ -110,12 +110,16 @@
     }
   }
   let copying=false; // Set synchronously so two jobs cannot both pass the slot check while a sliced copy yields.
-  let workerSlotDone=null; // A weaving job waits for the shared slot rather than doing expensive fallback math while it is busy.
+  let workerSlotDone=null; // All supported jobs wait for the shared worker rather than falling back merely because it is busy.
+  let waitingWorkerJobs=0,maxWaitingWorkerJobs=0;
   async function processPixels(kind,data,args,fallback,options={}) {
     stats.lastKind=kind;
     const weave=kind==='weaving-motif'?weaving.motif:kind==='weaving-compose'?weaving.compose:null;
     if(weave)weave.started++;
-    while(options.waitForWorker && workerSlotDone) await workerSlotDone;
+    if(options.waitForWorker!==false&&workerSlotDone){
+      waitingWorkerJobs++;maxWaitingWorkerJobs=Math.max(maxWaitingWorkerJobs,waitingWorkerJobs);
+      try{while(workerSlotDone)await workerSlotDone;}finally{waitingWorkerJobs--;}
+    }
     const w=ensureWorker();
     if(w&&!pending&&!copying&&!workerSlotDone){
       let releaseSlot;
@@ -134,6 +138,8 @@
           transfers.push(dest.buffer);
           return dest;
         }):args;
+        // A worker can fail asynchronously during the sliced transfer preparation.
+        if(workerDisabled||worker!==w)throw new Error('Pixel worker unavailable before dispatch');
         const id=++nextId;
         const reply=await new Promise((resolve,reject)=>{
           pending={id,bytes:copy.byteLength,resolve,reject,timer:setTimeout(()=>failWorker(new Error('Pixel worker timed out')),30000)};
@@ -148,10 +154,10 @@
     }
     stats.fallbackJobs++;if(weave)weave.fallbackJobs++;
     const started=now();
-    try{await fallback();}
+    try{await maybeYield();await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs,maxWaitingWorkerJobs,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
