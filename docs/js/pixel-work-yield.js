@@ -8,7 +8,7 @@
   const SLICE_MS = 6; // Budget for cooperating pixel loops, not a hard browser task deadline.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261208weaveworker1',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261208weaveworker2',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
   let pending=null; // At most one transferred pixel buffer is outstanding.
@@ -115,11 +115,18 @@
         // if worker creation, imports, CSP or processing fail.
         const copy=new Uint8ClampedArray(data.length);
         await copyInSlices(copy,data);
+        const transfers=[copy.buffer]; // Keep caller inputs attached for retry.
+        const workerArgs=options.prepareArgs?await options.prepareArgs(async source=>{
+          const dest=new source.constructor(source.length);
+          await copyInSlices(dest,source);
+          transfers.push(dest.buffer);
+          return dest;
+        }):args;
         const id=++nextId;
         const reply=await new Promise((resolve,reject)=>{
           pending={id,bytes:copy.byteLength,resolve,reject,timer:setTimeout(()=>failWorker(new Error('Pixel worker timed out')),30000)};
           copying=false; // The in-flight slot (pending) now guards the worker.
-          try{w.postMessage({id,kind,args,buffer:copy.buffer},[copy.buffer]);}
+          try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
         await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;return;
