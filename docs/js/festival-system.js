@@ -100,10 +100,10 @@
     "For his father truly was the final king,\nFor that prince would never take his throne.",
     "He would sit as Tankan Emperor,\nIn the White Bronze City we all know.",
   ]);
-  // At the ordinary 1008-second world day, a 250-word/minute recital takes about 234 seconds.
+  // At 250 words/minute the recital takes about 234 real seconds; convert its beats using the normal world clock.
   // The fixed civil-time program runs independently of player proximity, saves, or scene loads.
   const STORY_START = 15, STORY_STAGE_CALL = 14.5; // Opening ceremony and advance call to the bandstand.
-  const STORY_SECONDS_PER_HOUR = (window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS || 1008) / 24; // Read the normal calendar duration, never the variable dev speed.
+  const STORY_SECONDS_PER_HOUR = (window.CalendarSystem?.constants?.TARGET_DAY_LENGTH_SECONDS || 1440) / 24; // Read the normal calendar duration, never the variable dev speed.
   let storySeconds = 0; // Build the cumulative beat boundaries once, not in the NPC or rendering loop.
   const STORY_BEAT_ENDS = Object.freeze(STORY.map(line => storySeconds += Math.max(2.5, line.trim().split(/\s+/).length * 60 / 250 + .25)));
   const STORY_END = STORY_START + storySeconds / STORY_SECONDS_PER_HOUR; // Handoff to the band at approximately 20:35.
