@@ -544,6 +544,7 @@
       prevX: velocity.start.x * deps.TILE, prevY: velocity.start.z * deps.TILE, prevWorldY: velocity.start.y,
       vx: velocity.vx, vy: velocity.vz, vyWorld: velocity.vyWorld,
       ageS: 0, payload: def.projectile,
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(lich), // Release is not impact; the projectile owns its final outcome.
     }; // Custom projectile record updated from RangedWeapons.update's normal gameplay cadence.
     projectiles.add(projectile);
     if (def.id === 'tothal') attachTothalWind(projectile);
@@ -600,7 +601,8 @@
     const hitX = projectile.prevX + (projectile.x - projectile.prevX) * t; // Pixel X impact origin passed to canonical knockback/damage.
     const hitY = projectile.prevY + (projectile.y - projectile.prevY) * t; // Pixel Z-plane impact origin passed to canonical knockback/damage.
     if(projectile.type==='kanthic'){
-      makeGasolinePuddle(projectile.owner,hitX,hitY); // All direct hits only leave plasm: no forced movement, slowing, knockback or immediate damage.
+      const deposited = makeGasolinePuddle(projectile.owner,hitX,hitY); // All direct hits only leave plasm: no forced movement, slowing, knockback or immediate damage.
+      if (deposited && projectile.attackOutcome) projectile.attackOutcome.contact = true; // A direct plasm impact lands even though its persistent hazard does not deal immediate Health damage.
       lastEvent='plasm:direct-impact';
       return;
     }
@@ -611,7 +613,8 @@
     else deps.damageCreature?.(actor, damage, hitX, hitY, knockback, { ...options, friendlyFire: true });
     const RS = window.ResourceSystem; // Central affliction authority for fixed lich payload buildup.
     if (projectile.type === 'tothal') {
-      RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
+      const added = RS?.addAffliction?.(actor, 'frostbittenStamina', (p.frostbittenStamina || 0) * power);
+      RS?.recordCombatImpact?.(actor, { attacker: projectile.owner, damageSource: 'tothalFog' }, added); // Initial frost buildup retains the caster, without modifying its existing strength.
     }
     lastEvent = `hit:${projectile.type}:${actor.id || actor.name || 'player'}:power=${power.toFixed(2)}`;
   }
@@ -628,6 +631,7 @@
 
   function disposeProjectile(projectile) {
     if (!projectiles.delete(projectile)) return;
+    window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome, true); // Natural impact/range already settled; owner death or exit cancels the still-pending spell.
     if (projectile.windSource) {
       window.Music?.unregisterFurnitureSfxSource?.(projectile.windSource); // Moving Tothal wind must stop immediately when the projectile hits/expires/leaves the arena.
       projectile.windSource = null;
@@ -758,6 +762,7 @@
 
   function disposeHronalEruption(erupt) {
     if (!eruptions.delete(erupt)) return;
+    window.ResourceSystem?.finishAttackOutcome?.(erupt.attackOutcome, true);
     erupt.particles = [];
     erupt.freeStoneSlots = [];
     erupt.stoneBatch?.parent?.remove?.(erupt.stoneBatch); // Shared stone geometry/material remain cached; only this lightweight instance container is removed.
@@ -796,6 +801,7 @@
       ageS: 0, telegraphS: Math.max(0.12, Number(telegraphS) || 0.12),
       erupted: false, eruptionAgeS: 0, emitCarry: 0, particles: [], stoneBatch: null, freeStoneSlots: [],
       payload: typeDef('hronal').projectile,
+      attackOutcome: window.ResourceSystem?.createAttackOutcome?.(owner), // The warning circle is still pending until the actual burst.
     }; // Warning lifetime is independent of the lich's next-cast cooldown.
     eruptions.add(erupt);
     for (let i = 0; i < 18; i++) spawnHronalStone(erupt, i / 18 * Math.PI * 2, radiusWorld, true, false); // Immediate readable perimeter before continuous violent pops.
@@ -857,9 +863,12 @@
     for (const actor of actorsForHronalEruption(erupt.owner)) {
       const dist = Math.hypot((Number(actor.x) || 0) - erupt.x, (Number(actor.y) || 0) - erupt.y);
       if (dist > erupt.radiusPx) continue;
-      window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      const added = window.ResourceSystem?.addAffliction?.(actor, 'burningHealth', erupt.payload.burningHealth); // Lava is the attack: warning stones themselves cause no damage or affliction.
+      window.ResourceSystem?.recordCombatImpact?.(actor, { attacker: erupt.owner, damageSource: 'eruptingEarth' }, added);
+      if (erupt.attackOutcome) erupt.attackOutcome.contact = true; // Accepted AOE overlap counts even when the affliction is already capped.
       lastEvent = `earth-erupt-hit:${actor.id || actor.name || 'player'}`;
     }
+    window.ResourceSystem?.finishAttackOutcome?.(erupt.attackOutcome); // Exactly once at burst, not after the visual particles fade.
     if (!lastEvent.startsWith('earth-erupt-hit:')) lastEvent = `earth-erupt:${erupt.owner.id || erupt.owner.name}`;
   }
 
@@ -1693,7 +1702,10 @@
       const actorHit = nearestActorHit(projectile, start, end); // Nearest player/enemy body hit this step.
       const coverHit = window.NearbyVolumeCollision?.segmentHit?.(start, end, projectile.payload.radiusWorld) || null; // Existing world-volume cover collision.
       if (actorHit && (!coverHit || actorHit.t < coverHit.t)) {
-        damageActor(actorHit.actor, projectile, actorHit.t);
+        const rs = window.ResourceSystem; // Resolve against the existing live damage/defense owner.
+        if (projectile.attackOutcome && rs?.withAttackOutcome) rs.withAttackOutcome(projectile.attackOutcome, () => damageActor(actorHit.actor, projectile, actorHit.t));
+        else damageActor(actorHit.actor, projectile, actorHit.t);
+        rs?.finishAttackOutcome?.(projectile.attackOutcome);
         disposeProjectile(projectile);
         continue;
       }
@@ -1701,17 +1713,20 @@
         const impactX = projectile.prevX + (projectile.x - projectile.prevX) * coverHit.t; // Cover impact X used as Kanthic puddle center.
         const impactY = projectile.prevY + (projectile.y - projectile.prevY) * coverHit.t; // Cover impact Z-plane coordinate used as Kanthic puddle center.
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, impactX, impactY);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
         continue;
       }
       const groundY = groundYAt(projectile.owner, projectile.x, projectile.y); // Current arena surface height for ballistic miss detection.
       if (projectile.worldY <= groundY + 0.045) {
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, projectile.x, projectile.y);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
         continue;
       }
       if (projectile.ageS >= projectile.payload.maxAgeS) {
         if (projectile.type === 'kanthic') makeGasolinePuddle(projectile.owner, projectile.x, projectile.y);
+        window.ResourceSystem?.finishAttackOutcome?.(projectile.attackOutcome); // Cover, ground or natural expiry without actor contact is a miss.
         disposeProjectile(projectile);
       }
     }

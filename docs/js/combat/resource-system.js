@@ -1532,10 +1532,10 @@
     strike.finished = true;
     if (!cancelled && strike.life === (lifeVersions.get(strike.actor) || 0)) lastAttackOutcome.set(strike.actor, { missed: !strike.contact, at: performance.now() }); // Local-only clocks never jump on co-op resync.
   }
-  function resolveTrackedStrike(actor, callback) {
+  function resolveTrackedStrike(actor, callback, cancelled = null) {
     const strike = createAttackOutcome(actor);
     const result = withAttackOutcome(strike, callback);
-    finishAttackOutcome(strike);
+    finishAttackOutcome(strike, !!cancelled?.() && !strike?.contact);
     return result;
   }
   function hasRecentAttackMiss(actor, windowMs = 1500, at = performance.now()) {

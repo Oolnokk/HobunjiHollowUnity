@@ -215,3 +215,8 @@ airborneCase._banditLunging=false;airborneCase._banditLungeAirborne=false;airbor
 airborneCase.prone=true;assert(!grounding(),'grounded knocked-down lich cannot qualify from stale hover');
 airborneCase.prone=false;airborneCase._lichHoverOffsetWorld=0;assert(!grounding());
 airborneCase._freeJump={phase:'air'};assert(grounding());airborneCase._freeJump={phase:'supported'};assert(!grounding());
+
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+ResourceSystem.resolveTrackedStrike(targetNew,()=>{},()=>true);assert(!evaluate().opportunistJab,'a strike callback that cancels itself is not a whiff');
+context.deps={player:attackerNew};context.testFireStagedStrike({data:{isBandit:true,attacker:targetNew,deferredAttackOutcome:true},onStrike(){}});
+assert(!evaluate().opportunistJab,'deferred hostile spell release cannot manufacture a miss');
