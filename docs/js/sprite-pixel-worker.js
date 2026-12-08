@@ -4,7 +4,7 @@
 self.window=self;
 self.__hobunjiPixelWorker=true;
 importScripts('color-fill.js?v=20261206h8727c70','sprite-recolor.js?v=20261206ha8d427c','fish-catalog.js?v=20261206h34a3404');
-self.onmessage=event=>{
+self.onmessage=async event=>{
   const {id,kind,args,buffer}=event.data;
   try{
     const data=new Uint8ClampedArray(buffer),started=performance.now();let shadeFill=null;
@@ -22,6 +22,12 @@ self.onmessage=event=>{
       const mask=args.sourceKey?self.ColorFill.sourceKeyMask(data,args.sourceKey):(args.mask||null);
       self.ColorFill.shadeFillPixels(data,args.targetRgb,{applyMask:mask,sampleMask:mask,shadeReference:args.shadeReference||null,debugLabel:args.debugLabel||null});
       shadeFill=self.ColorFill.debugSnapshot().lastShadeFill;
+    }else if(kind==='weaving-compose'){
+      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261208weaveworker1');
+      const sequence=self.ColorFill.debugSnapshot().shadeFillSequence;
+      await self.WeavingPixelMath.composeWeavingPixels(data,args);
+      const debug=self.ColorFill.debugSnapshot();
+      if(debug.shadeFillSequence!==sequence)shadeFill=debug.lastShadeFill;
     }else throw new Error('Unknown pixel job '+kind);
     self.postMessage({id,buffer,ms:performance.now()-started,fish:self.FishCatalog.getPixelDebug(),shadeFill},[buffer]);
   }catch(error){self.postMessage({id,error:String(error?.message||error)});}

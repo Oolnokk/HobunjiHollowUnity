@@ -8,7 +8,7 @@
   const SLICE_MS = 6; // Budget for cooperating pixel loops, not a hard browser task deadline.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261206h6a89f30',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261208weaveworker1',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
   let pending=null; // At most one transferred pixel buffer is outstanding.
@@ -101,10 +101,14 @@
     }
   }
   let copying=false; // Set synchronously so two jobs cannot both pass the slot check while a sliced copy yields.
-  async function processPixels(kind,data,args,fallback) {
+  let workerSlotDone=null; // A weaving job waits for the shared slot rather than doing expensive fallback math while it is busy.
+  async function processPixels(kind,data,args,fallback,options={}) {
     stats.lastKind=kind;
+    while(options.waitForWorker && workerSlotDone) await workerSlotDone;
     const w=ensureWorker();
-    if(w&&!pending&&!copying){
+    if(w&&!pending&&!copying&&!workerSlotDone){
+      let releaseSlot;
+      workerSlotDone=new Promise(resolve=>{releaseSlot=resolve;});
       copying=true;
       try{
         // Transfer a private copy. Keep the untouched caller buffer for retry
@@ -120,7 +124,7 @@
         });
         await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
-      finally{copying=false;}
+      finally{copying=false;workerSlotDone=null;releaseSlot();}
     }
     stats.fallbackJobs++;
     const started=now();
@@ -129,6 +133,7 @@
   }
   window.PixelWorkYield={
     SLICE_MS,maybeYield,runCanvasJob,processPixels,
+    canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
     getDebug:()=>({sliceMs:SLICE_MS,yields,...stats,workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable'}),
   };
 })();
