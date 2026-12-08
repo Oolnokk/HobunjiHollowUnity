@@ -3815,7 +3815,7 @@
   const banditSwingPoseCpuStats = { lastMs: 0, peakMs: 0, samples: 0 }; // Pixel Probe diagnoses attack-frame pose spikes only when the existing profiler is enabled.
   function measuredBanditToolMesh(c) {
     const profiler = window.PerfProfiler; // Reuse existing opt-in instrumentation rather than adding a timer to every hostile animation frame.
-    if ((!c?._banditAction && !c?._banditToolTail) || !profiler?.isEnabled?.()) return updateBanditToolMesh(c);
+    if ((!c?._banditAction && !c?._banditToolTail) || !(profiler?.isTimingEnabled?.() ?? profiler?.isEnabled?.())) return updateBanditToolMesh(c);
     const token = profiler.begin('Combat: bandit swing pose');
     try { return updateBanditToolMesh(c); }
     finally {
