@@ -173,7 +173,7 @@ class TestColor { constructor(value) { this.value = value; } } // Captures the w
 class TestShaderMaterial { constructor(options) { Object.assign(this, options); } } // Retains shader and render-state options for assertions.
 const testThree = { DataTexture: TestDataTexture, RGBAFormat: 1, Color: TestColor,
   ShaderMaterial: TestShaderMaterial, FrontSide: 0 };
-const waterMaterialStart = mergedWater.indexOf('  const liveCoverageMaterials ='); // Extracts the exact production water material factory.
+const waterMaterialStart = mergedWater.indexOf('  function createMaterial('); // Extracts the exact production water material factory.
 const waterMaterialEnd = mergedWater.indexOf('  function createMesh(', waterMaterialStart);
 assert.ok(waterMaterialStart >= 0 && waterMaterialEnd > waterMaterialStart,
   'extract the merged-water material factory');

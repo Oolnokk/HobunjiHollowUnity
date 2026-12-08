@@ -68,36 +68,3 @@ assert.strictEqual(fullFootprint.slushFull, true);
 assert.strictEqual(fullFootprint.slushTileHeights[0], Infinity, 'invalid wet height remains conservative');
 assert.match(source, /if \(mode === 'slush'\) mesh.userData.hobunjiWaterTileFootprint = makeSlushTileFootprint/);
 console.log('Static slush footprint checks passed.');
-
-// Exercise production slush coverage transitions on both modern and legacy material shapes.
-const coverageStart = source.indexOf('  function compileSlushCoverage(');
-const coverageEnd = source.indexOf('  function compileSlushMask(', coverageStart);
-assert.ok(coverageStart >= 0 && coverageEnd > coverageStart);
-const coverage = new Function('materials', 'let materialCoverageEnabled=false;\n'+source.slice(coverageStart,coverageEnd)+'\nreturn {setMaterialCoverageEnabled,configureSlushCoverage,compileSlushCoverage};');
-for (const modern of [true,false]) {
-  const slush = {transparent:true,depthWrite:false, ...(modern?{alphaHash:false}:{})};
-  const snow = {transparent:false,depthWrite:true};
-  const api = coverage({slush,snow});
-  assert.equal(api.setMaterialCoverageEnabled(true),true);
-  assert.equal(slush.transparent,false);
-  assert.equal(slush.depthWrite,true);
-  if (modern) assert.equal(slush.alphaHash,true);
-  else {
-    assert.equal(slush.defines.HOBUNJI_SLUSH_COVERAGE,1);
-    const shader = {fragmentShader:'#include <alphatest_fragment>'};
-    api.compileSlushCoverage(shader);
-    assert.match(shader.fragmentShader,/diffuseColor\.a <= hobunjiCoverage\) discard/);
-  }
-  assert.deepEqual(snow,{transparent:false,depthWrite:true});
-  assert.equal(api.setMaterialCoverageEnabled(false),false);
-  assert.equal(slush.transparent,true);
-  assert.equal(slush.depthWrite,false);
-  if (modern) assert.equal(slush.alphaHash,false);
-  else assert.equal(slush.defines.HOBUNJI_SLUSH_COVERAGE,undefined);
-}
-const lazy = {};
-const lazyApi = coverage(lazy);
-lazyApi.setMaterialCoverageEnabled(true);
-lazy.slush = {transparent:true,depthWrite:false,alphaHash:false};
-lazyApi.configureSlushCoverage(lazy.slush);
-assert.equal(lazy.slush.alphaHash,true,'lazy material creation inherits enabled mode');

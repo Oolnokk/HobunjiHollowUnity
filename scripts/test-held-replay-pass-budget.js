@@ -173,7 +173,7 @@ const disabled = new Function('assert', [
     const held = {}, portrait = {}, cover = {};
     const heldRegistry = {}, waterPortraitRegistry = {all:new Set([portrait])};
     const waterOccludedRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {};
-    const tintCoverRegistry = {all:new Set()};
+    const tintCoverRegistry = {all:new Set(),byScene:new Map(),pending:new Set(),has:o=>tintCoverRegistry.all.has(o)};
     let time=0, wet=false, wetParts=false, classificationScheduled=false;
     let lastSceneScan = new WeakMap();
     const scanJobs = new WeakMap(), advanceScanJob = () => { throw Error('the all-off entry point must not run a spread walk'); }, classifyObject = () => {};
@@ -192,10 +192,8 @@ const disabled = new Function('assert', [
     hand.parent={children:[hand,wing]};
     const alreadyHiddenWing={isMesh:true,visible:false,userData:{hobunjiPortraitOccludedWingLayer:true}};
     hand.parent.children.push(alreadyHiddenWing);
-    const coverageChanges=[]; // Record transition-time material notifications, not per-frame work.
+    const smoothDraws=[]; // Observe the base draw's optional late-surface comparator predicate.
     const window={
-      EnvironmentSurfaceMicroPlateau:{setMaterialCoverageEnabled:v=>coverageChanges.push(['slush',v])},
-      MergedWaterRenderer:{setMaterialCoverageEnabled:v=>coverageChanges.push(['water',v])},
       PlayerBodyTransformComposer:{getPlayerMesh:()=>({})},
     };
     const isBaseWorldPass=s=>!s.overrideMaterial;
@@ -216,7 +214,7 @@ const disabled = new Function('assert', [
     };
     const currentFramebufferStencilBits=()=>8, xrayRule=()=> 'wet-tile';
     const nearbyPortraitOrder=(_s,_c,p)=>{assert.deepEqual(p,[portrait]);return {count:1};};
-    const withPortraitDrawOrder=(_r,o,draw,protect)=>{assert.equal(o.count,1);assert.equal(protect,true);counts.sorted++;return draw();};
+    const withPortraitDrawOrder=(_r,o,draw,protect,smooth)=>{assert.equal(o.count,1);assert.equal(protect,true);counts.sorted++;smoothDraws.push(smooth);return draw();};
     const originalRender=()=>{counts.renders++;if(fault==='base')throw Error('base fault');return 42;};
     const submergedPortraits=()=>({portraits:wet?[portrait]:[],scopes:[],touchingCovers:new Set([cover])});
     const selectWaterOnlyFeet=(_s,_covers,others,feet,gear)=>{if(wetParts)gear.push(others.shift());};
@@ -238,13 +236,14 @@ const disabled = new Function('assert', [
     return {counts,collections,scene,camera,heldRegistry,waterPortraitRegistry,tintCoverRegistry,
       draw:()=>wrappedRender(scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
-      water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
+      water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);tintCoverRegistry.byScene.set(scene,tintCoverRegistry.all);wet=submerged;wetParts=parts;},
+      cover,smoothDraws,
       scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled, setReplayMode,
       preferences:()=>({...actorXrayEnabled}),
       maskHand:()=>updateFrontPlaneHands([hand],scene,camera,'always'), hand, wing, alreadyHiddenWing,
       startSpread:()=>scanJobs.set(scene,{nodes:[],index:0}), hasSpread:()=>scanJobs.has(scene),
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
-      cleanupEvents,coverageChanges,
+      cleanupEvents,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
   `
 ].join('\n'))(assert);
@@ -313,15 +312,20 @@ assert.equal(disabled.counts.renders,beforeNoneDraws+1,'no replay still draws th
 assert.deepEqual(disabled.collections.slice(beforeNone),[disabled.heldRegistry,disabled.waterPortraitRegistry],'no replay does not read the water or ground registry');
 assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-none');
 assert.equal(disabled.setReplayMode('material'),'material');
-assert.deepEqual(disabled.coverageChanges.slice(-2),[['slush',true],['water',true]]);
+
 const beforeMaterial=disabled.collections.length, materialDraws=disabled.counts.renders;
 disabled.draw(); disabled.draw();
 assert.equal(disabled.counts.water,beforeWater+1,'material-only mode never enters wet replay');
 assert.equal(disabled.counts.renders,materialDraws+2);
 assert.deepEqual(disabled.collections.slice(beforeMaterial),[disabled.heldRegistry,disabled.waterPortraitRegistry,disabled.heldRegistry,disabled.waterPortraitRegistry]);
-assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-material');
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-smooth-surface');
+const smoothPredicate=disabled.smoothDraws.at(-1);
+assert.equal(typeof smoothPredicate,'function');
+assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:true,depthWrite:false}}),true);
+assert.equal(smoothPredicate({object:disabled.cover,material:{transparent:true,depthTest:false,depthWrite:false}}),false);
+assert.equal(smoothPredicate({object:{},material:{transparent:true,depthTest:true,depthWrite:false}}),false);
 assert.equal(disabled.setReplayMode('none'),'none');
-assert.deepEqual(disabled.coverageChanges.slice(-2),[['slush',false],['water',false]]);
+disabled.draw(); assert.equal(disabled.smoothDraws.at(-1),null,'ordinary mode restores original sort');
 assert.equal(disabled.setReplayMode('invalid'),null);
 assert.deepEqual(disabled.preferences(),prefs,'master mode does not change actor preferences');
 assert.equal(disabled.setReplayMode('full'),'full');
@@ -355,3 +359,28 @@ assert.equal(sharing.empty.hasDrawables,false,'fully redundant visible leaves ne
 assert.equal(sharing.walks,1);
 assert.equal(sharing.shared,2);
 console.log('conditional ordinary-depth visibility sharing passed');
+
+// Exercise the real no-portrait smooth sort path with mismatched group orders.
+const smoothSort = new Function(block('  function withVisualSort(', '  function nearbyPortraitOrder(')+`
+  const window={}, xrayRule=()=> 'off', previouslyPresentedPet=null;
+  return withVisualSort;
+`)();
+const item=(id,groupOrder,renderOrder,z,userData={},parent=null)=>({id,groupOrder,renderOrder,z,object:{userData,parent}});
+const foot=item(1,10,28,3),body=item(2,0,2,4),slush=item(3,-10,0,5),water=item(4,0,0,6);
+const mistDepth=item(5,-20,0,0,{cloudForestAvatarDepthOccluder:true});
+const mist=item(6,-30,895,0,{}, {name:'cloud_forest_mist_cylinders'});
+const overlay=item(7,-40,1000,0),sentinel=item(8,99,-100000,0);
+let installed=null;
+const renderer={setTransparentSort(fn){installed=fn;}};
+const isCover=i=>i===slush||i===water;
+const mixed=[water,mist,overlay,foot,sentinel,slush,mistDepth,body];
+smoothSort(renderer,null,()=>{
+  assert.deepEqual(mixed.slice().sort(installed).map(i=>i.id),[8,2,1,3,4,5,6,7]);
+  for(const a of mixed)for(const b of mixed)for(const c of mixed)
+    if(installed(a,b)<=0&&installed(b,c)<=0)assert(installed(a,c)<=0,'smooth sort is transitive');
+},isCover);
+assert.equal(installed,null);
+assert.throws(()=>smoothSort(renderer,null,()=>{throw Error('draw error');},isCover),/draw error/);
+assert.equal(installed,null,'native sort restored after render error');
+smoothSort(renderer,null,()=>assert.equal(installed,null),'');
+console.log('smooth surface alpha ordering, transitivity and cleanup passed');

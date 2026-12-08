@@ -985,21 +985,44 @@
     return order <= -10000 ? -1 : order >= 900 ? 1 : 0;
   }
 
-  function withVisualSort(renderer, portraitOrder, draw) {
+  function withVisualSort(renderer, portraitOrder, draw, smoothCover = null) {
     const manual = xrayRule('layers.manualOrder') === 'on' && !!window.XrayHierarchy?.layerRank;
     const babyForegroundItem = item =>
       item?.object?.userData?.hobunjiFamilyBabyPhysicalCarry === true
       && Number(item.renderOrder) >= 30
       && window.XrayHierarchy?.get?.('baby.carrierForeground') !== 'off'; // Shared with both rank paths; stowed/dropped babies and opt-outs retain normal depth.
-    if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef) return draw();
+    if (!manual && !portraitOrder && !previouslyPresentedPet?.avatarRef && !smoothCover) return draw();
     if (!renderer.setTransparentSort) return draw();
+    // Keep the original alpha-blended shaders. Uniform phase keys keep the
+    // comparator transitive and put surfaces after character color but before
+    // late atmosphere/overlays. Paired portrait depth rules remain untouched.
+    const installTransparentSort = compare => {
+      if (!smoothCover) { renderer.setTransparentSort(compare); return; }
+      const phaseCache = new Map(); // Once per transparent render item, not per comparison.
+      const phase = item => {
+        if (!phaseCache.has(item)) {
+          const object = item.object, order = Number(item.renderOrder) || 0;
+          phaseCache.set(item, order <= -10000 ? -1
+            : object?.userData?.cloudForestAvatarDepthOccluder === true ? 2
+            : object?.parent?.name === 'cloud_forest_mist_cylinders' && order >= 890 && order < 900 ? 3
+            : order >= 900 ? 4 : smoothCover(item) ? 1 : 0);
+        }
+        return phaseCache.get(item);
+      };
+      renderer.setTransparentSort((a, b) => phase(a) - phase(b) || compare(a, b));
+    };
+    if (smoothCover && !manual && !portraitOrder && !previouslyPresentedPet?.avatarRef) {
+      // Native transparent sort keys when there is no existing actor sorter.
+      installTransparentSort((a,b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id);
+      try { return draw(); } finally { renderer.setTransparentSort(null); }
+    }
     // The usual actor-only draw has neither manual categories nor shoulder
     // faces. Its rank and render order already live on the render item and
     // the portrait maps. Avoid four per-draw Maps and their per-comparison
     // lookups, without changing the actor depth or original tie-break rules.
     if (!manual && portraitOrder && !previouslyPresentedPet?.avatarRef) {
       const effectiveOrder = item => Number(item.renderOrder) || 0; // Same normalization as the full compositor.
-      renderer.setTransparentSort((a, b) => comparePortraitDraws(
+      installTransparentSort((a, b) => comparePortraitDraws(
         a, b, portraitOrder.ranks, portraitOrder.extras, effectiveOrder));
       withVisualSort.ordinaryDraws = (withVisualSort.ordinaryDraws || 0) + 1; // Mobile diagnostics: lightweight actor sorts.
       try { return draw(); }
@@ -1123,7 +1146,7 @@
       if (boundary) return boundary; // Preserve group and reserved pre/post-render phases.
       return phaseA ? legacyOpaque(a, b) : rank(a) - rank(b) || legacyOpaque(a, b);
     });
-    renderer.setTransparentSort(manual
+    installTransparentSort(manual
       ? (a, b) => {
           const pairedBoundary=pairedPhaseOrder(a,b);
           if(pairedBoundary)return pairedBoundary;
@@ -1237,8 +1260,8 @@
       || a.id - b.id;
   }
 
-  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false) {
-    if ((!order && xrayRule('layers.manualOrder') !== 'on' && !previouslyPresentedPet?.avatarRef) || !renderer.setTransparentSort) return draw();
+  function withPortraitDrawOrder(renderer, order, draw, protectNearPortrait = false, smoothCover = null) {
+    if ((!order && xrayRule('layers.manualOrder') !== 'on' && !previouslyPresentedPet?.avatarRef && !smoothCover) || !renderer.setTransparentSort) return draw();
     const changed = new Set(); // Depth-write states of pants-free distant portraits, restored even on an interrupted draw.
     if (protectNearPortrait && order) {
       const pantsRanks = new Set(order.extras?.values() || []); // A wearer needs its real portrait depth to stop the pants drawn immediately afterward.
@@ -1266,7 +1289,7 @@
           });
         }
       }
-      return withVisualSort(renderer, order, draw);
+      return withVisualSort(renderer, order, draw, smoothCover);
     } finally {
       for (const material of changed) material.depthWrite = true;
       if (stowedDepthMaterials) for (const material of stowedDepthMaterials) material.transparent = false;
@@ -3319,9 +3342,7 @@
     if (!['full', 'water', 'none', 'material'].includes(mode)) return null;
     if (mode === replayMode) return replayMode;
     replayMode = mode;
-    // Surface factories own shader state; only mode transitions touch their live materials.
-    window.EnvironmentSurfaceMicroPlateau?.setMaterialCoverageEnabled?.(mode === 'material');
-    window.MergedWaterRenderer?.setMaterialCoverageEnabled?.(mode === 'material');
+    // 'material' is retained as a persisted setting key for the smooth replacement experiment.
     // Recompute effective selection without changing any saved category preference.
     setActorXrayEnabled('player', actorXrayEnabled.player);
     if (mode !== 'full' && maskedHands.size) {
@@ -4258,7 +4279,7 @@
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-material' : 'held-replay-none';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-smooth-surface' : 'held-replay-none';
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4275,7 +4296,18 @@
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
     const portraitOrder = nearbyPortraitOrder(scene, camera, portraits);
     lastRankedPortraitActors = portraitOrder?.count || 0;
-    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true);
+    // Feet, pants and ordinary portraits already author depthTest/depthWrite.
+    // Place only registered depth-tested translucent horizontal covers after
+    // their color. No registry visibility walk or additional scene draw.
+    const smoothCover = replayMode === 'material'
+      && (tintCoverRegistry.byScene.get(scene)?.size || tintCoverRegistry.pending.size)
+      ? item => {
+        const data = item.object?.userData;
+        return tintCoverRegistry.has(item.object)
+          && !data?.waterfallSurfaceHeightMode && !data?.waterfallTexture
+          && item.material?.transparent === true && item.material.depthTest !== false && item.material.depthWrite !== true;
+      } : null; // No extra comparator on scenes without registered covers.
+    const renderBase = () => withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera), true, smoothCover);
     if (covers.length) {
       replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null;
       const others = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])]; // Dry path never reads the lower-body registry.

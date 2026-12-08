@@ -239,35 +239,3 @@ assert.doesNotMatch(waterSystemSource, /name: 'town_merged_dynamic_water'[\s\S]{
   'town flood rendering no longer relies on obstacle-punched inverted baseline geometry');
 
 console.log('merged water renderer tests passed');
-
-// Test actual material transitions (including a late-created material and disposal).
-const { createMaterial, setMaterialCoverageEnabled, materialCoverageSnapshot } = require('../docs/js/merged-water-renderer.js');
-class FakeShaderMaterial {
-  constructor(options) { Object.assign(this, options); this.events = {}; this.needsUpdate = false; }
-  addEventListener(type, callback) { this.events[type] = callback; }
-  dispose() { this.events.dispose?.(); }
-}
-const fakeThree = {DataTexture: class {}, Color: class {}, ShaderMaterial: FakeShaderMaterial, FrontSide: 0, RGBAFormat: 1};
-const wet = createMaterial(fakeThree);
-assert.equal(wet.transparent,true);
-assert.equal(wet.depthWrite,false);
-assert.equal(wet.uniforms.uHobunjiMaterialCoverage.value,0);
-assert.equal(setMaterialCoverageEnabled(true),true);
-assert.equal(wet.transparent,false);
-assert.equal(wet.depthWrite,true);
-assert.equal(wet.uniforms.uHobunjiMaterialCoverage.value,1);
-assert.deepEqual(materialCoverageSnapshot(),{enabled:true,live:1,active:1});
-assert.match(wet.fragmentShader,/if \(alpha <= coverageThreshold\) discard;/);
-assert.match(rendererSource,/If\(alpha\.lessThanEqual\(threshold\), \(\) => \{ Discard\(\); \}\);/);
-const late = createMaterial(fakeThree);
-assert.equal(late.depthWrite,true);
-assert.equal(late.uniforms.uHobunjiMaterialCoverage.value,1);
-wet.dispose();
-assert.deepEqual(materialCoverageSnapshot(),{enabled:true,live:1,active:1});
-assert.equal(setMaterialCoverageEnabled(false),false);
-assert.equal(late.depthWrite,false);
-assert.equal(late.transparent,true);
-assert.equal(late.uniforms.uHobunjiMaterialCoverage.value,0);
-assert.equal(wet.depthWrite,true,'disposed material no longer participates in transitions');
-late.dispose();
-assert.deepEqual(materialCoverageSnapshot(),{enabled:false,live:0,active:0});

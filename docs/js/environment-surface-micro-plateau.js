@@ -71,7 +71,6 @@
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
   const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
-  let materialCoverageEnabled = window.HeldObjectRenderOrder?.getReplayMode?.() === 'material'; // Shared slush shader policy, changed only by the replay mode switch.
   const snowMaterialConsumers = new Set(); // Background-only snow material clones waiting for the shared snow texture to finish loading.
   let builtTiles = 0;
   let compactTiles = 0; // Planar interior tiles using one quad rather than nine.
@@ -283,35 +282,6 @@
     return texture;
   }
 
-  // Legacy WebGL1 has no Material.alphaHash. Apply the same depth-writing coverage
-  // idea with a stable screen-pixel threshold, after the authored alpha texture.
-  function compileSlushCoverage(shader) {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>',
-      '#include <alphatest_fragment>\n#ifdef HOBUNJI_SLUSH_COVERAGE\n float hobunjiCoverage = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));\n if (diffuseColor.a <= hobunjiCoverage) discard;\n diffuseColor.a = 1.0;\n#endif');
-  }
-
-  function configureSlushCoverage(target) {
-    if (!target) return;
-    target.transparent = !materialCoverageEnabled;
-    target.depthWrite = materialCoverageEnabled;
-    // Native Three materials (including converted WebGPU node materials) already implement alpha hashing.
-    if ('alphaHash' in target) target.alphaHash = materialCoverageEnabled;
-    else {
-      target.defines ||= {};
-      if (materialCoverageEnabled) target.defines.HOBUNJI_SLUSH_COVERAGE = 1;
-      else delete target.defines.HOBUNJI_SLUSH_COVERAGE;
-    }
-    target.needsUpdate = true;
-  }
-
-  function setMaterialCoverageEnabled(enabled) {
-    enabled = enabled === true;
-    if (materialCoverageEnabled === enabled) return enabled;
-    materialCoverageEnabled = enabled;
-    configureSlushCoverage(materials.slush);
-    return enabled;
-  }
-
   function compileSlushMask(shader) {
     // Three r128 uses one UV transform for map and alphaMap. Keep connected
     // color UVs intact and sample alpha independently from absolute X/Z.
@@ -328,10 +298,7 @@
     if (!target || !slushTexture || !slushAlphaMask) return;
     target.map = slushTexture;
     target.alphaMap = slushAlphaMask;
-    target.onBeforeCompile = function slushMaskAndCoverage(shader) {
-      compileSlushMask(shader);
-      if (!('alphaHash' in target)) compileSlushCoverage(shader);
-    };
+    target.onBeforeCompile = compileSlushMask;
     target.customProgramCacheKey = () => 'slush-world-mask-v1'; // Do not share the ordinary MeshBasicMaterial program.
     window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
       const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
@@ -429,12 +396,7 @@
       depthWrite: preset.depthWrite,
       fog: true,
     });
-    if (mode === 'slush') {
-      const slush = materials[mode]; // Fallback color also supports coverage while the authored texture loads.
-      if (!('alphaHash' in slush)) slush.onBeforeCompile = compileSlushCoverage;
-      applySlushTexture(slush);
-      configureSlushCoverage(slush);
-    }
+    if (mode === 'slush') applySlushTexture(materials[mode]);
     materials[mode].userData.environmentSurfaceMicroPlateauMaterial = mode;
     return materials[mode];
   }
@@ -1224,7 +1186,6 @@
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
-      materialCoverage: materialCoverageEnabled, // True only for the material-only replay experiment.
       slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
       slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
       slushTextureState,
@@ -1249,7 +1210,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, setMaterialCoverageEnabled, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone
