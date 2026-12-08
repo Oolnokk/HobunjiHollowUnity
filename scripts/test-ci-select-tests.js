@@ -189,6 +189,15 @@ test('manual and main events always choose the full suite', () => {
   assert(Object.values(selectTests('ruin', ['docs/js/dev-random-ruin-hit-puzzles.js'], { full: true }).selected).every(Boolean));
 });
 
+test('auxiliary pixel regression is selected for owner changes and its own fixture', () => {
+  for (const file of ['docs/js/aux-pass-root-prune.js','scripts/test-aux-pass-event-unions-browser.js']) {
+    const result = selectTests('regression',[file]);
+    assert.equal(result.selected.aux_pass,true);
+    assert.equal(result.output.needs_browser,true);
+    assert.equal(result.output.needs_deps,true);
+  }
+});
+
 test('setup flags distinguish Node/Three checks from Chromium browser checks', () => {
   const noBrowser = selectTests('regression', ['scripts/verify-dungeon-fire-three.js']);
   assert.equal(noBrowser.selected.fire, true);
