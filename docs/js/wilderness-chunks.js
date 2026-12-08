@@ -440,7 +440,9 @@
       this.streamCooldownSeconds = Math.max(0, this.streamCooldownSeconds - elapsed);
       if(!this.retiring.length&&!this.staged&&!this.queue.size)return;
       let budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Shared retirement and construction budget.
-      if(this.retiring.length){
+      const currentKey=chunkKey(this.centerCx,this.centerCz);
+      const needsCurrent=!this.loaded.has(currentKey)&&(this.staged?.key===currentKey||this.queue.has(currentKey)); // Arrival terrain takes precedence over disposal backlog.
+      if(this.retiring.length&&!needsCurrent){
         if(budget>0)this.stepRetiring(budget);
         budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
         if(this.retiring.length||budget<=0)return;
@@ -453,7 +455,7 @@
         return;
       }
       if (!this.queue.size) return; // Steady state once the neighborhood is fully streamed in — skip the array copy/sort below entirely.
-      if (this.streamCooldownSeconds > 0) return; // Low-memory mode delays the next allocation-heavy build.
+      if (this.streamCooldownSeconds > 0&&!needsCurrent) return; // A missing current chunk must not wait behind the low-memory cooldown.
       // Only one build is allowed per update. Select nearest directly instead
       // of allocating and sorting a queue on every streaming frame.
       let next = null; // The best request at the CURRENT center, stable tie order.
