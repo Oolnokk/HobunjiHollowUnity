@@ -181,14 +181,14 @@
   <script src="js/inventory-wheel-list.js?v=20261125deepHotpaths1"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script src="debug.js?v=20261208hitchFrameMerge2"></script>
+  <script src="debug.js?v=20261208hitchBudget5"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261204h97ee9ed"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261206h8727c70"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261208pixelBudget4"></script>
+  <script src="js/pixel-work-yield.js?v=20261208hitchBudget5"></script>
   <script src="js/tool-metal-recolor.js?v=20261206ha73f790"></script>
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
@@ -972,7 +972,7 @@
        each zone's deterministic complete tile blueprint. -->
   <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
   <script src="js/player-tile-events.js?v=20261117tileSignals3"></script> <!-- Shared tile transitions for stationary-world caches. -->
-  <script src="js/wilderness-chunks.js?v=20261208sceneCull1"></script>
+  <script src="js/wilderness-chunks.js?v=20261208hitchBudget5"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
        outline layer 4 plus the depth-only replay game.js runs before its
        outline passes (window.PngPlaneOutlineOccluder; game.js calls init). -->

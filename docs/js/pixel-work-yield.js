@@ -18,7 +18,8 @@
 
   // Background tasks let input/rendering win instead of chaining prioritized scheduler.yield continuations.
   function yieldToMain() {
-    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function') return scheduler.postTask(()=>{}, {priority:'background'});
+    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) return scheduler.postTask(()=>{}, {priority:'background'});
+    if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function'&&sliceBudget()===COVERED_SLICE_MS)return scheduler.yield();
     if (typeof MessageChannel === 'function') {
       return new Promise(resolve => {
         const channel = new MessageChannel();
@@ -31,10 +32,10 @@
   // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
   // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
   const waiters=[];
-  const mainSteps=[]; // Last 16 named atomic stages; no per-frame sampling or unbounded history.
-  let sliceOverruns=0,maxSliceMs=0;
-  function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxSliceMs=Math.max(maxSliceMs,ms);if(ms>sliceBudget())sliceOverruns++;}
-  function measureMainStep(label,fn){const start=now();try{return fn();}finally{const end=now();mainSteps.push({label,startMs:start,endMs:end,ms:end-start});if(mainSteps.length>16)mainSteps.shift();}}
+  const mainSteps=[]; // Last 16 significant named atomic stages; do not evict a slow readback with dozens of tiny stamps.
+  let checkpointOverruns=0,maxCheckpointElapsedMs=0,mainStepCount=0,maxMainStepMs=0;
+  function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxCheckpointElapsedMs=Math.max(maxCheckpointElapsedMs,ms);if(ms>sliceBudget())checkpointOverruns++;}
+  function measureMainStep(label,fn){const start=now();try{return fn();}finally{const end=now(),ms=end-start;mainStepCount++;maxMainStepMs=Math.max(maxMainStepMs,ms);if(ms>=2){mainSteps.push({label,startMs:start,endMs:end,ms});if(mainSteps.length>16)mainSteps.shift();}}}
   async function releaseWaiters() {
     if(yielding)return;
     yielding=true;
@@ -150,7 +151,7 @@
     try{await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {sliceOverruns,maxSliceMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',

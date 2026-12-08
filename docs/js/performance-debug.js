@@ -1810,7 +1810,7 @@
 
   function hitchActivityContext(area, intervalStart, intervalEnd) {
     // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
-    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null };
+    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null,distanceCull:null };
     try {
       context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
     } catch (_) {}
@@ -1819,9 +1819,10 @@
       if (save) context.autosave = Object.fromEntries(Object.entries(save).filter(([,v]) => Number.isFinite(v)));
     } catch (_) {}
     try {
-      const chunk = root.WildernessChunks?.snapshot?.()?.zones?.find(z => z.mapId === area);
+      const chunk = root.WildernessChunks?.hitchContext?.(area) || root.WildernessChunks?.snapshot?.()?.zones?.find(z => z.mapId === area);
       if (chunk) context.chunks = { loaded: numeric(chunk.loaded), queued: numeric(chunk.queued),
         builds: numeric(chunk.builds), rebuilds: numeric(chunk.rebuilds), lastBuildMs: numeric(chunk.lastBuildMs),
+        pendingRetirements:numeric(chunk.pendingRetirements),maxStageMs:numeric(chunk.maxStageMs),lastStage:chunk.lastStage||null,lastRetire:chunk.lastRetire||null,lastIntegration:chunk.lastIntegration||null,
         staged: chunk.stagedBuild ? { key: scalar(chunk.stagedBuild.key), steps: numeric(chunk.stagedBuild.steps),
           workMs: numeric(chunk.stagedBuild.workMs) } : null };
     } catch (_) {}
@@ -1839,6 +1840,7 @@
     try {
       context.precipitation = root.RainPlanes?.hitchContext?.() || null;
     } catch (_) {}
+    try { context.distanceCull=root.WildernessDistanceCull?.snapshot?.()||null; } catch (_) {}
     try { context.pixelWork=root.PixelWorkYield?.hitchContext?.() || null; } catch (_) {} // Snapshot only on captured outliers; no per-frame pixel census.
     return context;
   }

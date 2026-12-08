@@ -147,7 +147,7 @@
       this.disposeChunk = config.disposeChunk || (record => disposeTaggedChunkObjects(record.group));
       this.disposeChunkStages = typeof config.disposeChunkStages==='function'?config.disposeChunkStages:null;
       this.retiring=[]; // Detached groups awaiting bounded resource disposal; no longer resident or collidable.
-      this.lastStage=null;this.maxStageMs=0;this.lastRetireMs=0;
+      this.lastStage=null;this.maxStageMs=0;this.lastRetireMs=0;this.lastRetire=null;this.lastIntegration=null;
       this.onChunkLoaded = config.onChunkLoaded || null;
       this.onChunkUnloaded = config.onChunkUnloaded || null;
       this.loaded = new Map(); // Holds only currently resident THREE scene chunks.
@@ -282,14 +282,16 @@
         for (;;) {
           const stepStart = performance.now();
           const result = staged.iterator.next();
-          const stepMs=performance.now()-stepStart;
+          const stepEnd=performance.now(),stepMs=stepEnd-stepStart;
           staged.workMs += stepMs;
           staged.steps++;
-          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key};
+          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
           this.maxStageMs=Math.max(this.maxStageMs,stepMs);
           if (result.done) {
             this.staged = null;
-            return this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
+            const record=this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
+            const endMs=performance.now();this.lastIntegration={key:staged.key,startMs:stepEnd,endMs,ms:endMs-stepEnd};
+            return record;
           }
           if (performance.now() - callStart >= budgetMs) return null;
         }
@@ -338,7 +340,8 @@
         catch(error){console.error('[wilderness-chunks] retirement failed',error);}
         job.record.group.clear?.();this.retiring.shift();
       }while(this.retiring.length&&performance.now()-start<budgetMs);
-      return this.lastRetireMs=performance.now()-start;
+      const endMs=performance.now();this.lastRetire={startMs:start,endMs,ms:endMs-start};
+      return this.lastRetireMs=endMs-start;
     }
 
     unload(key,deferRetire=false) {
@@ -370,12 +373,12 @@
       if (this.staged && chebyshev(this.staged.cx, this.staged.cz, centerCx, centerCz) > LOAD_RADIUS) this.cancelStaged('moved-out-of-range',deferRetire);
     }
 
-    unloadAll() {
-      this.stepRetiring(Infinity); // Explicit scene destruction must leave no orphaned resources.
-      this.cancelStaged();
+    unloadAll(deferRetire=false) {
+      if(!deferRetire)this.stepRetiring(Infinity); // Explicit scene destruction must leave no orphaned resources.
+      this.cancelStaged('explicit',deferRetire);
       this.queue.clear();
       this.failedUntil.clear();
-      for (const key of [...this.loaded.keys()]) this.unload(key);
+      for (const key of [...this.loaded.keys()]) this.unload(key,deferRetire);
       this.centerCx = null;
       this.centerCz = null;
       this.streamCooldownSeconds = 0;
@@ -409,6 +412,7 @@
     }
 
     prime(col, row) {
+      this.stepRetiring(Infinity); // Loading-screen/explicit arrival must not carry a retirement backlog into a replacement build.
       this.inactiveSeconds = 0;
       this.setCenter(col, row);
       const requests = [];
@@ -432,15 +436,20 @@
       this.inactiveSeconds = 0;
       const start=performance.now();
       this.setCenter(col, row, true);
-      const remaining=()=>STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Retirement and construction share one budget.
       const elapsed = Math.max(0, Number(dt) || 0); // Used to count down the low-memory allocation interval without tying it to frame rate.
       this.streamCooldownSeconds = Math.max(0, this.streamCooldownSeconds - elapsed);
-      if(this.retiring.length){this.stepRetiring(Math.max(0,remaining()));if(this.retiring.length||remaining()<=0)return;}
-      if(this.disposeChunkStages&&remaining()<=0)return;
+      if(!this.retiring.length&&!this.staged&&!this.queue.size)return;
+      let budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Shared retirement and construction budget.
+      if(this.retiring.length){
+        if(budget>0)this.stepRetiring(budget);
+        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+        if(this.retiring.length||budget<=0)return;
+      }
+      if(this.disposeChunkStages&&budget<=0)return;
       if (this.staged) {
         // A paced build is mid-flight: keep advancing it; the next queued chunk
         // starts only once it has finished.
-        if (this.stepStaged(Math.max(0,remaining()))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
+        if (this.stepStaged(Math.max(0,budget))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
       if (!this.queue.size) return; // Steady state once the neighborhood is fully streamed in — skip the array copy/sort below entirely.
@@ -456,7 +465,9 @@
       if (!next) return;
       if (this.buildChunkStages) {
         this.beginStaged(next.cx, next.cz);
-        if (this.stepStaged(Math.max(0,remaining()))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
+        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+        if(this.disposeChunkStages&&budget<=0)return;
+        if (this.stepStaged(Math.max(0,budget))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
       this.load(next.cx, next.cz);
@@ -464,9 +475,11 @@
     }
 
     updateInactive(dt) {
-      if(this.retiring.length)this.stepRetiring(STAGED_BUILD_FRAME_BUDGET_MS);
+      const start=performance.now();
       this.inactiveSeconds += Math.max(0, Number(dt) || 0);
-      if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll();
+      if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll(!!this.disposeChunkStages);
+      const budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+      if(this.retiring.length&&budget>0)this.stepRetiring(budget);
     }
 
     rebuild(col = null, row = null, reason = 'terrain-edit') {
@@ -557,7 +570,7 @@
         lowMemoryStreaming: LOW_MEMORY_STREAMING,
         streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
         stagedBuild: this.staged ? { key: this.staged.key, steps: this.staged.steps, workMs: Number(this.staged.workMs.toFixed(2)) } : null,
-        pendingRetirements:this.retiring.length,lastRetireMs:this.lastRetireMs,lastStage:this.lastStage?{...this.lastStage}:null,maxStageMs:this.maxStageMs,
+        pendingRetirements:this.retiring.length,lastRetireMs:this.lastRetireMs,lastRetire:this.lastRetire?{...this.lastRetire}:null,lastIntegration:this.lastIntegration?{...this.lastIntegration}:null,lastStage:this.lastStage?{...this.lastStage}:null,maxStageMs:this.maxStageMs,
         stagedCancels: this.stagedCancels,
         lastStageCancelReason: this.lastStageCancelReason,
         centerChanges: this.centerChanges,
@@ -600,6 +613,7 @@
     if (!controller) return () => {};
     const region = { ...bounds, col: bounds.focusCol ?? (bounds.minCol + bounds.maxCol) / 2, row: bounds.focusRow ?? (bounds.minRow + bounds.maxRow) / 2 }; // Player focus chooses the one chunk held during playback.
     cinematicRegions.set(mapId, region);
+    controller.stepRetiring(Infinity);
     controller.cancelStaged();
     controller.queue.clear();
     controller.centerCx = clamp(tileToChunk(region.col), 0, controller.maxCx);
@@ -881,6 +895,7 @@
     attachObject,
     update,
     snapshot,
+    hitchContext:area=>zones.get(area)?.snapshot()||null,
     residencyVersion: () => residencyVersion,
     sceneResidencyVersion: scene=>sceneResidencyVersions.get(scene)||0,
     toggleDebug,
