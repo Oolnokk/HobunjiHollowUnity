@@ -1132,7 +1132,7 @@
     if(!deps)return null;
     const radius=.015;
     const shaftT=shaftCoverT(start,end,radius),floorT=dynamicSupportHitT(start,end,radius);
-    let first=steppedTerrainImpact(start,end,radius);
+    let first=steppedTerrainImpact(start,end,radius,Math.min(shaftT??1,floorT??1));
     if(shaftT!==null&&(!first||shaftT<=first.t))first={kind:'solid-tile',t:shaftT};
     if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
     if(!first)return null;
@@ -2428,6 +2428,11 @@
     return { aimAngle, moving: false, handled: true };
   }
 
+  // A released thrown weapon must stay hidden even if a separate LOD owner restores its holder.
+  function banditHeldVisible(c) {
+    return !!c?._rangedMode && !(defFor(c.def?.rangedWeaponKey)?.rangedType === 'thrown' && c._rangedAction?.kind === 'fire' && c._rangedAction.fired);
+  }
+
   function updateBanditVisual(c) {
     const holder = c._banditRangedToolHolder;
     if (!holder) return;
@@ -2614,7 +2619,7 @@
     triggerPlayerVisual, playerWindupPoseProgress, releasePlayerHold, cancelPlayerHold,
     playerActionState: () => playerAction, // Borrowed read-only live state for animation consumers; unlike __rangedDebug this does not allocate/copy every frame.
     isPlayerThrownFireThroughStrike, fireReleaseFrac, fireWindupFrac, // Shared firing timeline for weapon animation and direct shoulder/hand drivers.
-    isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual,
+    isLoaded, setLoaded, update, updateBanditAI, updateBanditVisual, banditHeldVisible,
     beginBanditAction, // Shared timing/charge setup for isolated loadout animation previews.
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
     cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
