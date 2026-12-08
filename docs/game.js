@@ -5390,7 +5390,7 @@
         const failedAt = _genotypeTexFailedAt.get(key);
         if (failedAt && performance.now() - failedAt < 3000) return null;
         const request = typeof priority === 'object' && priority ? priority : { priority }; // Legacy callers can still pass a role string.
-        const rank = request.priority === 'pet-initial' ? 3 : request.priority === 'pet' ? 2 : 0;
+        const rank = request.priority === 'shoulder-initial' ? 4 : request.priority === 'pet-initial' ? 3 : request.priority === 'near-initial' ? 2.5 : request.priority === 'pet' ? 2 : 0;
         const distanceSquared = Number.isFinite(request.distanceSquared) && request.distanceSquared >= 0 ? request.distanceSquared : Infinity;
         if (!_genotypeTexPending.has(key)) {
           if (!_genotypeTexLogged.has(key)) {
@@ -7423,18 +7423,22 @@
         // idle/run frame swap.
         if (!c.def.sprites) return;
         if (c.avatarRef?.swarm) return; // Honeyfuzzle swarm: no idle/run states; updateCreatureMesh drives its shared wing tick every frame.
-        // First owned appearance always requests one stable eyes-open idle frame. A moving or blinking
-        // pet otherwise queues several equally urgent full-resolution jobs before any one becomes visible.
-        if (ownedAppearance && genotypeKind && window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]
-            && !c._genotypeReadyFrames?.size && !asleep) {
+        // First local appearance requests one canonical idle texture, not a growing queue of
+        // run/blink variants. Sleeping Drenkirras retain closed eyes.
+        if (_areaScopeDepth === 0 && genotypeKind && window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]
+            && !c._genotypeReadyFrames?.size) {
           const dx = c.x-player.x, dy = c.y-player.y;
-          const applied = setCreatureFrame(c.avatarRef,c.def.sprites.idle,genotypeKind,'idle',renderGenotype,false,
-            {priority:'pet-initial',distanceSquared:dx*dx+dy*dy});
+          const distanceSquared=dx*dx+dy*dy;
+          const nearby=distanceSquared <= (12*TILE)**2; // First appearances within twelve tiles outrank extra animation frames.
+          const priority=ownedAppearance ? (c.stableRole==='shoulderPet'?'shoulder-initial':'pet-initial') : nearby?'near-initial':'normal';
+          const initialBlink=asleep;
+          const applied = setCreatureFrame(c.avatarRef,c.def.sprites.idle,genotypeKind,'idle',renderGenotype,initialBlink,
+            {priority,distanceSquared});
           c.currentFrameUrl=c.def.sprites.idle;
-          c._blinkAppliedShut=false;
+          c._blinkAppliedShut=initialBlink;
           c._animLastX=c.x; c._animLastY=c.y;
-          if(applied) (c._genotypeReadyFrames||(c._genotypeReadyFrames=new Set())).add('idle');
-          return; // Start normal animation only after the first complete color/pattern texture is bound.
+          if(applied) (c._genotypeReadyFrames||(c._genotypeReadyFrames=new Set())).add(initialBlink?'idle:blink':'idle');
+          return; // Resume ordinary animation when the first fully colored frame is bound.
         }
         if (!moving) {
           const frameKey = 'idle';
