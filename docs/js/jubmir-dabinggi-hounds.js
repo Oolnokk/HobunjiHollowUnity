@@ -209,29 +209,40 @@
   function syncBag(entry) {
     const walker = entry.walker, body = walker._npcCharacterRigRoot || walker.root;
     const api = window.Shattercasks, THREE = window.THREE;
-    if (!body?.add || !api?.solveCarryMount || !api?.carrierPosteriorLocal || !THREE?.Vector3) return;
+    if (!body?.add || !api?.solveCarryMount || !THREE?.Vector3) return;
     if (!entry.bag) entry.bag = makeBag();
     if (!entry.bag) return;
-    const ud = walker.avatarGroup?.userData || {};
+    const carryable = entry.bag.userData.authoredCarryable, back = carryable.backCarry;
+    const portraitRelative = back.coordinateSpace === 'portrait-relative'; // Opt-in; older authored luggage keeps its posterior mount.
+    const portrait = walker.avatarGroup;
+    const parent = portraitRelative ? portrait : body;
+    if (!parent?.add || (portraitRelative && !portrait.parent)) {
+      entry.bag.parent?.remove(entry.bag);
+      entry.mount = null;
+      return;
+    }
+    const ud = portrait?.userData || {};
     const height = Math.max(.3, Number(ud.portraitModelHeight) || .9);
-    const liveY = Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
+    const liveY = portraitRelative ? null : Number.isFinite(walker.legs?.standingPosteriorY) ? walker.legs.standingPosteriorY : null;
     const old = entry.mount;
-    if (entry.bag.parent === body && old?.body === body && old.height === height && old.liveY === liveY &&
+    if (entry.bag.parent === parent && old?.parent === parent && old.height === height && old.liveY === liveY &&
         old.species === ud.speciesId && old.gender === ud.gender && old.handY === ud.handAttachY) return;
     posterior ||= new THREE.Vector3();
-    api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
-      modelHeight: height, handAttachY: ud.handAttachY, liveY });
-    if (entry.bag.parent !== body) body.add(entry.bag);
-    // Shattercask-format back mount; only adapt authored reference scale/offsets
-    // to the actual carrier height. Do not mutate shared furniture data.
-    const carryable = entry.bag.userData.authoredCarryable, back = carryable.backCarry;
+    if (portraitRelative) posterior.set(0, 0, 0); // Avatar origin is the portrait center, already lifted and posed by the live rig.
+    else {
+      if (!api.carrierPosteriorLocal) return;
+      api.carrierPosteriorLocal(posterior, { speciesId: ud.speciesId, gender: ud.gender,
+        modelHeight: height, handAttachY: ud.handAttachY, liveY });
+    }
+    if (entry.bag.parent !== parent) parent.add(entry.bag);
     const reference = Number(carryable.referenceCarrierHeight);
     const ratio = reference > 0 ? height / reference : 1;
     const scaledOffset = value => ({ x: (Number(value?.x)||0)*ratio, y: (Number(value?.y)||0)*ratio, z: (Number(value?.z)||0)*ratio });
+    // The shared solver adds both offsets; in portrait space only the portrait-local offset applies.
     api.solveCarryMount(entry.bag, { ...carryable, backCarry: { ...back,
-      size: (Number(back.size)||1)/ratio, posteriorOffset: scaledOffset(back.posteriorOffset),
+      size: (Number(back.size)||1)/ratio, posteriorOffset: portraitRelative ? {} : scaledOffset(back.posteriorOffset),
       portraitAnchor: scaledOffset(back.portraitAnchor) } }, true, posterior);
-    entry.mount = { body, height, liveY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
+    entry.mount = { parent, height, liveY, species: ud.speciesId, gender: ud.gender, handY: ud.handAttachY };
   }
 
   function sync() {
@@ -299,7 +310,7 @@
     return {
       ...status,
       coat: { base: BASE_COLOR, stripes: STRIPE_COLOR, pattern: 'stripes' },
-      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, area: entry.master.areaId })),
+      traders: [...owners].map(([id, entry]) => ({ id, hounds: entry.hounds.size, lostSlots: entry.lostSlots, bag: !!entry.bag, bagMount: entry.mount ? { frame: entry.bag?.userData?.authoredCarryable?.backCarry?.coordinateSpace || 'posterior-relative', parent: entry.mount.parent?.name || entry.mount.parent?.type, height: entry.mount.height } : null, area: entry.master.areaId })),
       trackedHounds: [...owners.values()].flatMap(entry => [...entry.hounds]).map(hound => ({
         owner: hound.npcCompanionOwnerId,
         slot: hound.npcCompanionSlot,
