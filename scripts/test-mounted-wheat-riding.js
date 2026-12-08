@@ -58,9 +58,9 @@ voiceWindow.AnimalVocalizations.setAuthoredProfiles(voices);
 
 const T = 64;
 const grid = Array.from({ length: 16 }, () => Array.from({ length: 80 }, () => ({ type: 'grass' }))); // Wide enough to observe breathing and wheat recovery during uninterrupted travel.
-grid[6][6] = { type: 'rock', projectileCoverHeightTiles: .75 }; // A pair of low wilderness rocks, both shorter than the mounted hop.
+grid[6][6] = { type: 'rock', projectileCoverHeightTiles: .75 }; // A low contiguous rock patch uses the same surface as barbarian travel.
 grid[6][7] = { type: 'rock', projectileCoverHeightTiles: .75 };
-grid[6][8] = { type: 'rock', projectileCoverHeightTiles: .75 }; // Proves a three-tile cluster is crossable in one hop.
+grid[6][8] = { type: 'rock', projectileCoverHeightTiles: .75 }; // Proves a three-tile cluster is crossable as a single supported crossing.
 const rockCells = new Set(['6,6', '7,6', '8,6']);
 const desktopListeners = new Map(); // Captures the actual mounted keyboard capture handler without browser APIs.
 const pointerListeners = new Map(); // Captures mounted touch down/click listeners for press deduplication checks.
@@ -161,6 +161,21 @@ const deps = {
   isShoulderSurfMode: () => false, cameraFacingAngleRad: () => 0,
 };
 win.Mounts.init(deps);
+// Use the real player collision sampler and shared NPC/mount crossing planner
+// for the automatic rock regression. The isolated manual-vault cases below
+// restore their original fixtures rather than changing manual vault semantics.
+vm.runInContext(read('docs/js/player-jump.js'),ctx);
+vm.runInContext(read('docs/js/creature-cliff-climb.js'),ctx);
+win.PlayerJump.init({...deps,isSolid:type=>type==='rock',canPlayerOccupyAtHeight:(x,y,feetY)=>{
+  const r=11;
+  return [[-r,-r],[r,r],[-r,r],[r,-r]].every(([dx,dy])=>{
+    const tile=grid[Math.floor((y+dy)/T)]?.[Math.floor((x+dx)/T)];
+    return tile && (tile.type!=='rock'||feetY>=Number(tile.projectileCoverHeightTiles)-.045);
+  });
+}});
+win.CreatureCliffClimb.init({TILE:T,isSolid:type=>type==='rock',tileSurfaceYInArea:()=>0,isZoneArea:()=>true,
+  getCurrentArea:deps.getCurrentArea,getActiveGrid:()=>grid,getActiveCols:()=>80,getActiveRows:()=>16,
+  creatureCanEnterTile:(_def,x,y)=>canOccupy(x,y)});
 win.ClimbSystem = { jumpAction: () => win.Mounts.jumpMount() }; // The in-game Jump/Climb owner delegates a normal mounted hop.
 win.Mounts.toggleMount();
 assert(sfx.includes('assets/audio/sfx/sfx_whistle2.m4a'), 'summoning plays the distinct whistle2 cue');
@@ -190,12 +205,16 @@ assert.equal(win.Mounts.ridingDebug.speedPxS, 0);
 assert.equal(mount.x, stoppedX0); assert.equal(mount.y, stoppedY0);
 input.x = 1; // Explicitly ask the mount to advance across the rock cluster.
 let autoHopSeen = false;
-let lifted = false;
+let lifted = false, topFrames = 0; // Stable rock support should persist over the contiguous patch.
 for (let frame = 0; frame < 300; frame++) {
   now += 1000 / 60;
   win.Mounts.updateMountedMovement(1 / 60);
   if (mount._mountHop) autoHopSeen = true;
   if ((mount._banditLungeHopCurrent || 0) > 0.1) lifted = true;
+  if (mount._mountHop?.legs?.[mount._mountHop.legIndex]?.surface) {
+    topFrames++;
+    assert(Math.abs(player.physicalFeetY-.75)<1e-6,'contiguous rock top has one absolute support height');
+  }
   assert.equal(player.x, mount.x, 'rider stays pinned to the true mount X');
   assert.equal(player.y, mount.y, 'rider stays pinned to the true mount Y');
   if (!mount._mountHop) assert(canOccupy(mount.x, mount.y), 'a grounded mount never occupies a rock');
@@ -203,13 +222,16 @@ for (let frame = 0; frame < 300; frame++) {
 }
 assert(autoHopSeen && lifted, 'autonomous mount hops across the low rock patch with visible vertical travel');
 assert(mount.x > 9.5 * T, 'three-rock patch does not permanently obstruct forward riding');
-assert.equal(win.Mounts.ridingDebug.autoRockJumps, 1, 'rock cluster is crossed with one airborne leap');
+assert.equal(win.Mounts.ridingDebug.autoRockJumps, 1, 'rock cluster is crossed with one shared plan');
+assert(topFrames>5,'mount spends time on the continuous top rather than hopping between rocks');
+assert.equal(player.physicalFeetY,0,'exit restores actual ordinary ground height');
+delete win.PlayerJump; // Preserve the manual-vault fixture's pre-existing ground/air API setup.
 
 
 assert.match(read('docs/js/pixel-probe.js'), /coasting=\$\{!!mountedRide\.coasting\}/, 'mobile Pixel Probe renders real coasting state without requiring a console');
 
 // Manual jumps commit a ballistic velocity impulse to camera yaw and pitch.
-// Auto rock crossing remains independently authored; reins cannot bend a committed vault.
+// Shared automatic rock crossing is separate from manual camera-directed vault controls.
 mount.x = 12 * T; mount.y = 6.5 * T;
 input.x = 1; input.y = 0; // Hold forward throughout this jump, matching the reported input combination.
 const levelStartX = mount.x; // Compare the airborne displacement with the species' normal forward cruise.
