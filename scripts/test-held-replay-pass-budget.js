@@ -115,14 +115,14 @@ assert.equal(heldGroup.indexOf('glState.setScissorTest(false)'), -1,
   'held source colors and water stencil may not escape the depth-reconstructed group scissor');
 const entry = src.slice(src.indexOf('  function wrappedRender('), src.indexOf('  function snapshot('));
 const baseRefresh = entry.lastIndexOf('refreshHeldMatrices?.(held)');
-const baseFilter = entry.indexOf('filterOffscreenReplayMeshes(camera, held)');
+const baseFilter = entry.indexOf('filterOffscreenReplayMeshes(camera, held, frameIndex, replayFrameFactsStats)');
 assert(entry.indexOf('const baseRenderEndedAt = performance.now()') < baseRefresh && baseRefresh < baseFilter,
   'active procedural hand matrices must refresh before camera rejection');
 const shellRefresh = entry.indexOf('refreshHeldMatrices?.(shellCandidates)');
 assert(shellRefresh >= 0, 'shell-source matrices still refresh before the ordinary shell pass draws');
-assert(entry.indexOf('const baseRenderEndedAt = performance.now()') < entry.indexOf('filterOffscreenReplayMeshes(camera, held)'),
+assert(entry.indexOf('const baseRenderEndedAt = performance.now()') < entry.indexOf('filterOffscreenReplayMeshes(camera, held, frameIndex, replayFrameFactsStats)'),
   'source meshes are frustum-checked only after the base render updates matrices');
-assert(entry.indexOf('filterOffscreenReplayMeshes(camera, held)') < entry.indexOf('replaySelectiveHeldOverlay(this, scene, camera, visibleHeld'),
+assert(entry.indexOf('filterOffscreenReplayMeshes(camera, held, frameIndex, replayFrameFactsStats)') < entry.indexOf('replaySelectiveHeldOverlay(this, scene, camera, visibleHeld'),
   'out-of-view equipment cannot create extra elevation groups');
 // A frame with no visible replay participants must replace old debug values.
 const diagnosticNames = ['lastBaseReplayCandidates', 'lastBaseOffscreenFiltered',
@@ -208,6 +208,7 @@ const disabled = new Function('assert', [
     const selectWaterOnlyFeet=(_s,_covers,others,feet,gear)=>{if(wetParts)gear.push(others.shift());};
     let baseWorldRenderCount=0, emptyHeldReplayTransactionsAvoided=0, replayCameraPosition;
     const beginGearParticles=()=>null,endGearParticles=()=>cleanupEvents.push('particles'),suppressDraws=()=>new Map(),restoreDraws=()=>cleanupEvents.push('layers');
+    const replayFrameFactsEnabled=false, replayFrameFactsStats={}; // Legacy path in this pass-budget fixture.
     const filterOffscreenReplayMeshes=(_c,parts)=>parts,gearParticlesOf=()=>[],releaseUnreplayedGearParticles=()=>{};
     const enforceGroundMesh=()=>{};
     const replaySelectiveHeldOverlay=(_r,_s,_c,gear,feet,ground,top,covers,mask,body)=>{

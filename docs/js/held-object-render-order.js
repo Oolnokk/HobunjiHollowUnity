@@ -161,6 +161,9 @@
   let slushSinglePassLastResult = 'idle'; // Diagnose why a sampled wet replay kept both draws.
   let mixedWaterPrunedFrames = 0, mixedWaterPrunedBranches = 0, mixedWaterPruneFallbacks = 0, mixedWaterVisited = 0; // Device work counters.
   let replayRegistryMemoEnabled = false; // Independent A/B for synchronous visibility/classification reuse.
+  let replayFrameFactsEnabled = false; // Separate experimental switch for post-base camera and portrait ownership facts.
+  const replayFrameFactsStats = { participantFrustumBuilds: 0, participantFrustumReuses: 0, participantEmptyFilters: 0,
+    portraitGearEligibilityReads: 0, portraitGearOwnerReads: 0, portraitGearOwnerReuses: 0 }; // Lifetime work counters exported by Pixel Probe.
   let registryAncestorReads = 0, registryAncestorHits = 0, frontRegistryReuses = 0; // Shared ancestor checks and avoided front-list collections.
   let waterReplayCount = 0; // Counts depth-correct translucent water/slush tint passes over foot pixels.
   let lastNearbyTintCovers = 0; // Number of water/slush meshes eligible near any visible held/foot owner this frame.
@@ -1281,11 +1284,16 @@
     return { ...portraitOrder, extras };
   }
 
-  function assignPortraitStencilOwners(gearMeshes, portraits, scene) {
+  function assignPortraitStencilOwners(gearMeshes, portraits, scene, eligibleGear = null, stats = null) {
     const gearOwners = new Set(); // Only owners with a visible held weapon need a front-portrait stencil entry.
-    for (const mesh of gearMeshes) {
-      if (!isPortraitMaskedGear(mesh)) continue;
+    const candidates = eligibleGear || gearMeshes; // Already classified only in the same synchronous registry selection phase.
+    const resolvedOwners = eligibleGear ? new Map() : null; // Exact owner facts used to assign stencil IDs; never retained across a native draw.
+    if (stats && !eligibleGear) stats.portraitGearEligibilityReads += gearMeshes.length * 2;
+    for (const mesh of candidates) {
+      if (!eligibleGear && !isPortraitMaskedGear(mesh)) continue;
       const root = portraitStencilOwner(mesh, scene);
+      if (stats) stats.portraitGearOwnerReads++;
+      if (resolvedOwners) resolvedOwners.set(mesh, root);
       if (root) gearOwners.add(root);
     }
     const ownerIds = new Map(); // Actor root -> unique 1..63 ID packed into stencil bits 2..7, per world frame.
@@ -1302,9 +1310,14 @@
       maskedPortraits.push(portrait);
     }
     const gearIds = new Map(); // Held mesh -> owning stencil ID, reused across all elevation/water groups.
-    for (const mesh of gearMeshes) {
-      if (!isPortraitMaskedGear(mesh)) continue;
-      const id = ownerIds.get(portraitStencilOwner(mesh, scene));
+    for (const mesh of candidates) {
+      if (!eligibleGear && !isPortraitMaskedGear(mesh)) continue;
+      const root = resolvedOwners ? resolvedOwners.get(mesh) : portraitStencilOwner(mesh, scene);
+      if (stats) {
+        if (resolvedOwners) stats.portraitGearOwnerReuses++;
+        else stats.portraitGearOwnerReads++;
+      }
+      const id = ownerIds.get(root);
       if (id) gearIds.set(mesh, id);
     }
     return { portraits: maskedPortraits, ownerIds, gearIds };
@@ -2791,10 +2804,35 @@
     return hidden;
   }
 
-  function filterOffscreenReplayMeshes(camera, meshes) {
+  function filterOffscreenReplayMeshes(camera, meshes, frameIndex = null, stats = null) {
     if (!camera?.projectionMatrix || !camera?.matrixWorldInverse) return meshes;
-    participantProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    participantFrustum.setFromProjectionMatrix(participantProjection);
+    if (frameIndex && !meshes.length) {
+      if (stats) stats.participantEmptyFilters++;
+      return [];
+    }
+    // The frustum depends only on these two matrices, not the source list, visibility,
+    // layers, scissor or mesh pose. Those pass-specific predicates still run on live inputs.
+    // Each post-base preparation owns its own frustum, so nested work cannot overwrite it.
+    const projection = camera.projectionMatrix.elements;
+    const view = camera.matrixWorldInverse.elements;
+    const cacheable = frameIndex && projection?.length === 16 && view?.length === 16
+      && projection.every(Number.isFinite) && view.every(Number.isFinite);
+    const same = cacheable && frameIndex.camera === camera
+      && projection.every((value, i) => Object.is(value, frameIndex.projection[i]))
+      && view.every((value, i) => Object.is(value, frameIndex.view[i]));
+    const frustum = cacheable ? (frameIndex.frustum ||= new THREE.Frustum()) : participantFrustum;
+    if (same) {
+      if (stats) stats.participantFrustumReuses++;
+    } else {
+      participantProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(participantProjection);
+      if (stats) stats.participantFrustumBuilds++;
+      if (cacheable) {
+        frameIndex.projection = Array.from(projection); // By value: in-place camera mutations invalidate the next read.
+        frameIndex.view = Array.from(view);
+        frameIndex.camera = camera;
+      } else if (frameIndex) frameIndex.camera = null; // Unknown camera input never certifies a subsequent hit.
+    }
     return meshes.filter(mesh => {
       // Only rigid leaf bounds are trustworthy. Keep animated/instanced meshes,
       // child-bearing weapon assemblies and VFX with extra shader/particle extent.
@@ -2804,7 +2842,7 @@
           || mesh.userData?.hobunjiReplayNeverCull === true
           || Number(mesh.userData?.hobunjiHeldOverlayVfxPadding) > 0
           || Number(mesh.userData?.hobunjiDungeonFireVfxPadding) > 0) return true;
-      return participantFrustum.intersectsObject(mesh);
+      return frustum.intersectsObject(mesh);
     });
   }
 
@@ -3580,7 +3618,7 @@
     return { sources: [...new Set([...portraits, ...parts])], paired: new Set(parts) };
   }
 
-  function submergedPortraits(camera, covers, visiblePortraits, scene = null) {
+  function submergedPortraits(camera, covers, visiblePortraits, scene = null, frameIndex = null, stats = null) {
     const tintRule = xrayRule('portrait.waterTint');
     if (tintRule === 'off') return { portraits: [], scopes: [], touchingCovers: new Set() };
     const portraits = []; // Visible portrait meshes with a physically overlapping water/slush surface.
@@ -3590,7 +3628,7 @@
     const { sources, paired } = waterPortraitSources(scene, visiblePortraits); // Preserve the owner/pet color stack.
     const visible = filterOffscreenReplayMeshes(camera, nearPlayer
       ? sources.filter(mesh => paired?.has(mesh) || mesh.userData?.hobunjiPlaneFace === 'front'
-        || mesh.userData?.hobunjiPlaneFace === 'back' || nearPlayer(mesh)) : sources); // Animal companions can roam outside the one-tile gear ring; physical cover and frustum still gate their stamp.
+        || mesh.userData?.hobunjiPlaneFace === 'back' || nearPlayer(mesh)) : sources, frameIndex, stats); // Animal companions can roam outside the one-tile gear ring; physical cover and frustum still gate their stamp.
     const dryPair = paired ? [] : null; // A dry foreground card still protects the wet silhouette beneath it.
     let pairWet = false; // Only expand the stamp if one of the paired cards can actually touch a cover.
     const boundsCache = new WeakMap(); // Post-base portrait bounds, discarded before another native draw.
@@ -3920,13 +3958,24 @@
       // Stamp front silhouette against base world depth before clearing any
       // same-level ground. Transparent portrait pixels do not protect weapons.
       lastFrontPortraitGearCandidates = 0;
-      for (const mesh of overlayMeshes) if (isPortraitMaskedGear(mesh)) lastFrontPortraitGearCandidates++;
+      const eligibleGear = replayFrameFactsEnabled ? [] : null; // Only the live gear eligibility in this synchronous selection interval.
+      replayFrameFactsStats.portraitGearEligibilityReads += overlayMeshes.length;
+      for (const mesh of overlayMeshes) if (isPortraitMaskedGear(mesh)) {
+        lastFrontPortraitGearCandidates++;
+        if (eligibleGear) eligibleGear.push(mesh);
+      }
       const classifiedFronts = lastFrontPortraitGearCandidates ? collectVisible(frontPortraitRegistry, scene, null, replayMemo) : null;
       window.PerfProfiler?.end(indexTiming);
       replayMemo?.clear(); // No ancestor state survives the next native submission.
-      const portraitMask = lastFrontPortraitGearCandidates
-        ? assignPortraitStencilOwners(overlayMeshes, classifiedFronts, scene)
-        : null; // Match the owner even if only physical depth is available.
+      const ownerTiming = window.PerfProfiler?.begin('held-overlay: portrait owner assignment');
+      let portraitMask = null; // Match the owner even if only physical depth is available.
+      try {
+        portraitMask = lastFrontPortraitGearCandidates
+          ? assignPortraitStencilOwners(overlayMeshes, classifiedFronts, scene, eligibleGear, replayFrameFactsStats)
+          : null;
+      } finally {
+        window.PerfProfiler?.end(ownerTiming);
+      }
       lastFrontPortraitMaskCount = portraitMask?.portraits.length || 0;
       lastFrontPortraitMaskedGear = 0;
       lastFrontPortraitMaskReason = !lastFrontPortraitGearCandidates ? 'no-eligible-gear'
@@ -4259,7 +4308,7 @@
     const result = renderBase();
     if (!tintPossible) return result;
     // Portrait-only water retains the inexpensive path when no parts need a color replay.
-    const bodyTint = submergedPortraits(camera, covers, portraits, scene);
+    const bodyTint = submergedPortraits(camera, covers, portraits, scene, null, replayFrameFactsStats);
     lastWaterPortraits = bodyTint.portraits.length;
     if (!lastWaterPortraits) return result;
     actorXrayWaterOnlyFrames++;
@@ -4382,9 +4431,16 @@
 
       const baseRenderEndedAt = performance.now(); // The scene's matrices were last computed by the base render above.
       window.HobunjiHandOutlineParity?.refreshHeldMatrices?.(held); // Update procedural hand matrices BEFORE camera filtering and subsequent depth-scissor bounds.
-      const visibleHeld = filterOffscreenReplayMeshes(camera, held); // Omit offscreen rigid items only after the base pass updates world matrices.
-      const visibleFeet = filterOffscreenReplayMeshes(camera, feet); // Apply the same conservative test to procedural feet.
-      const bodyTint = canTintPortraits ? submergedPortraits(camera, tintCovers, portraits, scene) : null;
+      const candidateTiming = window.PerfProfiler?.begin('held-overlay: post-base candidate preparation');
+      let visibleHeld, visibleFeet, bodyTint; // Distinct live participant sets; only the camera frustum can be shared.
+      try {
+        const frameIndex = replayFrameFactsEnabled ? {} : null; // Scoped to these adjacent reads, after matrix refresh and before any native draw.
+        visibleHeld = filterOffscreenReplayMeshes(camera, held, frameIndex, replayFrameFactsStats);
+        visibleFeet = filterOffscreenReplayMeshes(camera, feet, frameIndex, replayFrameFactsStats);
+        bodyTint = canTintPortraits ? submergedPortraits(camera, tintCovers, portraits, scene, frameIndex, replayFrameFactsStats) : null;
+      } finally {
+        window.PerfProfiler?.end(candidateTiming);
+      }
       lastWaterPortraits = bodyTint?.portraits.length || 0;
       lastBaseReplayCandidates = held.length + feet.length;
       lastBaseOffscreenFiltered = lastBaseReplayCandidates - visibleHeld.length - visibleFeet.length;
@@ -4431,6 +4487,7 @@
       slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
+      replayFrameFactsEnabled, ...replayFrameFactsStats,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
       mode: 'ordinary-depth-replay',
       legacyHeldRenderOrder: LEGACY_HELD_RENDER_ORDER,
@@ -4579,6 +4636,7 @@
       slushSinglePassEnabled, slushSinglePassDraws, slushSinglePassFallbacks, slushSinglePassLastResult,
       replayStaticRootPruneEnabled, replayStaticRootPrunes, replayStaticRootsHidden,
       replayRegistryMemoEnabled, registryAncestorReads, registryAncestorHits, frontRegistryReuses,
+      replayFrameFactsEnabled, ...replayFrameFactsStats,
       slowClassificationFallbackEnabled, classificationFullScans, classificationScanSlices, classificationForcedScans, classificationExplicitInvalidations, auxiliarySceneBypassRenders,
       baseWorldRenderCount, selectiveOverlayCount, nonGroundDepthReplayCount, groundDepthRestoreCount,
       waterReplayCount,
@@ -4599,6 +4657,7 @@
     setMixedWaterBranchPruneEnabled: value => { mixedWaterBranchPruneEnabled = value === true; return mixedWaterBranchPruneEnabled; },
     setReplayStaticRootPruneEnabled: value => { replayStaticRootPruneEnabled = value !== false; return replayStaticRootPruneEnabled; },
     setReplayRegistryMemoEnabled: value => { replayRegistryMemoEnabled = value === true; return replayRegistryMemoEnabled; },
+    setReplayFrameFactsEnabled: value => { replayFrameFactsEnabled = value === true; return replayFrameFactsEnabled; },
     setSlowClassificationFallbackEnabled(value) {
       const next = value === true; // Reseed on changes so switching back restores immediate discovery.
       if (next !== slowClassificationFallbackEnabled) lastSceneScan = new WeakMap();

@@ -358,7 +358,7 @@ assert.ok(source.includes('portraitGearIds = portraitMask.gearIds'),'overlay rec
 assert.ok(source.includes('stampFrontPortraitStencil(renderer, scene, camera, portraitMask.portraits, portraitMask.ownerIds, portraitOrder'),'mask is invoked from real render path');
 assert.match(source, /const needsOwnerMask = held\.some\(isPortraitMaskedGear\)/,
   'no-stencil frame with an equipped pet must not bypass the held-mask depth replay');
-assert.match(source, /const portraitMask = lastFrontPortraitGearCandidates[\s\S]{0,240}assignPortraitStencilOwners/,
+assert.match(source, /portraitMask = lastFrontPortraitGearCandidates[\s\S]{0,240}assignPortraitStencilOwners/,
   'owner/pet silhouette still resolves when the stencil buffer is unavailable');
 assert.match(source, /if \(!portraitGearIds && portraitMask\?\.portraits\.length[\s\S]{0,200}stampFrontPortraitDepthFallback/,
   'the no-stencil owner mask is stamped after rebuilding scene depth, before drawing weapon sprites');
