@@ -1755,6 +1755,9 @@
       const chunk = root.WildernessChunks?.snapshot?.()?.zones?.find(z => z.mapId === area);
       if (chunk) context.chunks = { loaded: numeric(chunk.loaded), queued: numeric(chunk.queued),
         builds: numeric(chunk.builds), rebuilds: numeric(chunk.rebuilds), lastBuildMs: numeric(chunk.lastBuildMs),
+        centerChanges: numeric(chunk.centerChanges), queueDrops: numeric(chunk.queueDrops), stagedCancels: numeric(chunk.stagedCancels),
+        lastStageCancelReason: scalar(chunk.lastStageCancelReason), rebuildBatches: numeric(chunk.rebuildBatches),
+        lastRebuild: chunk.lastRebuild ? { reason: scalar(chunk.lastRebuild.reason), full: chunk.lastRebuild.full === true, edits: numeric(chunk.lastRebuild.edits), chunks: numeric(chunk.lastRebuild.chunks), atMs: numeric(chunk.lastRebuild.atMs) } : null,
         staged: chunk.stagedBuild ? { key: scalar(chunk.stagedBuild.key), steps: numeric(chunk.stagedBuild.steps),
           workMs: numeric(chunk.stagedBuild.workMs) } : null };
     } catch (_) {}
@@ -1782,7 +1785,7 @@
 
   function hitchSuspended() { // Keep opt-in diagnostic work out of other benchmark captures and paused menus.
     return document.hidden || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
-      root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.();
+      root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.() || root.DevArenaAttackBenchmark?.active?.() || root.PixelProbe?.armed || root.PixelProbe?.recording;
   }
 
   function noteHitchAttack(action, actor, phase, explicitName) {
