@@ -46,6 +46,8 @@ assert.deepEqual(cfg.chiefCamp.seasonZoneMap, {
   Longpour: 'map_eastern_mire',
   Coldmuck: 'map_northern_cliffs',
 });
+assert.equal(cfg.behavior.intermittentExpeditions, true, 'shipped camps use intermittent expeditions');
+cfg.behavior.intermittentExpeditions = false; // Exercise legacy placement, faction, and patrol mechanics independently of the schedule.
 assert.equal(cfg.behavior.fullSimulationChunkTiles, 10, 'legacy chunk size remains only for debug/backward compatibility');
 assert.equal(cfg.behavior.fullSimulationRadiusTiles, 18);
 assert.equal(cfg.behavior.fullSimulationReleaseRadiusTiles, 24);
