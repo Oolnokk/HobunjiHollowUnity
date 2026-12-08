@@ -731,3 +731,7 @@ Water and slush are actual 3D meshes, not screen rectangles. The scissor is only
 ### Submerged tint strength
 
 The per-pixel material experiment uses a 1.75× gain on sampled water/slush opacity, clamped to [0,1] before the existing 0.012-unit waterline transition. This affects submerged actor color only, not surface opacity, atlas contents, depth or draw ordering. Both GLSL and TSL share the same constant. Visual strength is an initial tuning choice, not a measured match to the full compositor.
+
+### Submersion ink
+
+The existing per-fragment surface-height difference also drives a black RGB-only ink band, with a 0.003-unit entry ramp, solid core to 0.012 units, and fade to zero by 0.020 units below the selected water/slush surface. Weak surface coverage attenuates the ink. Dry fragments and original sprite alpha are untouched. The shared GLSL/TSL constants avoid extra texture reads, geometry, submissions or derivative operations inside non-uniform branches. The initial world-space thickness varies in screen pixels with distance; tune visually before considering screen-space thickness.
