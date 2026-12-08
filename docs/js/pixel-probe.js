@@ -918,8 +918,8 @@
     } finally {wetTrace=finishWetTrace?.()||null;}
     const pxRead = readFramebufferPixel(fbX, fbY).catch(() => null);
     const screenshotSource = backend?.captureCanvas ? backend.captureCanvas(renderer).catch(() => canvas) : Promise.resolve(canvas);
-    let pxBuf = await pxRead; // null: readback can fail on some GPUs/contexts — still report the raycast hits below
-
+    // Raycast synchronously while the captured frame's matrices and atlas are
+    // still current. GPU readback may resolve several gameplay frames later.
     // Every mesh along this screen ray, nearest first — not just the winner.
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
@@ -931,6 +931,7 @@
       ray: _pixelProbeRaycaster.ray.clone(),
       hits, area: currentArea, // Identify the tapped floor even if publication follows an area transition.
     }); // Sample collision on this exact click before any probe-only renders.
+    let pxBuf = await pxRead; // null: readback may fail; retain the captured frame's raycast and wet trace.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
     // isolation checks below mutate visibility — lets a probe that finds
