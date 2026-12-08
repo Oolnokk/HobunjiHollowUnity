@@ -66,8 +66,18 @@ const Combat = {
   playerMeleeThreat: () => ({}),
   setWindupProgressTransform() {},
   beginStagedAction(action) {
+    // Mirror the production staged-action cancellation contract; the strike
+    // callback receives this action and cancellation runs cleanup, not completion.
+    action.phase = 'windup';
+    action.cancelled = false;
+    action.cancel = () => {
+      if (action.cancelled || action.phase === 'done') return;
+      action.cancelled = true;
+      action.phase = 'done';
+      action.onCancel?.(action);
+    };
     strikes.push(action);
-    return { phase: 'windup' };
+    return action;
   },
 };
 const window = {
@@ -191,10 +201,15 @@ assert.equal(windupClears.at(-1), 'mountedQuickAttack', 'quick windup speed ends
 assert.equal(lunges, 0, 'mounted jab never lunges the rider');
 const hitsBeforeQuickDismount = hits.length; // A cancelled mounted jab cannot become an on-foot hit.
 riding = 'none';
-quickAction.onStrike();
-quickAction.onComplete?.();
+const clearsBeforeQuickDismount = windupClears.length; // Cancellation itself must perform cleanup.
+quickAction.onStrike(quickAction);
+assert.equal(quickAction.cancelled, true, 'dismount cancels the attack instead of reporting a resolved whiff');
+assert.equal(quickAction.phase, 'done');
 assert.equal(hits.length, hitsBeforeQuickDismount, 'dismounted quick cannot strike on foot');
-assert.equal(windupClears.at(-1), 'mountedQuickAttack', 'quick completion cleans up the boost');
+assert.equal(windupClears.length, clearsBeforeQuickDismount + 1, 'quick cancellation cleans up the boost');
+assert.equal(windupClears.at(-1), 'mountedQuickAttack');
+quickAction.cancel();
+assert.equal(windupClears.length, clearsBeforeQuickDismount + 1, 'repeated cancellation is inert');
 
 // Mounted Charge consumes the real pose-based staged stamina cost: without
 // payment, there is no acceleration; more committed stamina means more speed.
