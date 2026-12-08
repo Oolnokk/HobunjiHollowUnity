@@ -268,4 +268,25 @@ assert.strictEqual(context.WildernessChunks.snapshot().zones.length, 0);
   context.WildernessChunks.destroyZone('batch');
 }
 
+// Desktop explicit edits must never leave holes while replacements stream.
+{
+  const desktopContext = { ...context, navigator: { deviceMemory: 16 }, matchMedia: () => ({ matches: false }) };
+  desktopContext.window = desktopContext;
+  vm.createContext(desktopContext);
+  vm.runInContext(fs.readFileSync('docs/js/wilderness-chunks.js', 'utf8'), desktopContext);
+  const desktop = desktopContext.WildernessChunks.createZone({
+    mapId:'desktop', scene:new Group(), cols:200, rows:200,
+    buildChunk:()=>({}), buildChunkStages:function*(){yield;return {};},
+  });
+  desktop.prime(8*16+8,8*16+8);
+  for(let i=0;i<100;i++)desktop.updateActive(8*16+8,8*16+8,.2);
+  const count=desktop.loaded.size;
+  assert.strictEqual(count,25);
+  assert.strictEqual(desktop.rebuild(),25);
+  assert.strictEqual(desktop.loaded.size,count,'desktop full refresh replaces every resident chunk before returning');
+  assert.strictEqual(desktop.queue.size,0,'desktop explicit rebuild must not create missing visible chunks');
+  assert.strictEqual(desktop.staged,null);
+  desktopContext.WildernessChunks.destroyZone('desktop');
+}
+
 console.log('Wilderness low-memory chunk lifecycle tests passed.');
