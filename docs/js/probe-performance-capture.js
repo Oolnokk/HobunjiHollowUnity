@@ -240,7 +240,7 @@
   }
   function start(area) {
     cancel();
-    const s = session = { area, started: clock(), frame: null, warmed: false, interrupted: 0,
+    const s = session = { token:Symbol('performance capture'), area, started: clock(), frame: null, warmed: false, interrupted: 0,
       areas: new Set(), loops: [], gaps: [], rafGaps:[], schedulerFrames: [], previousStart: null, buckets: new Map(), passes: new Map(),
       outside: { buckets: new Map() }, // Explicit timing brackets in microtasks and other callbacks between scheduler frames.
       previousFrame:null, slowFrames:[], slowIntervals:[], terminalGap:null,
@@ -398,5 +398,6 @@
     markArea(area) { if (session?.frame) session.frame.area = area; },
     recordDirect(name,ms) { if (session && name !== 'gameLoop total') recordTiming(session.frame || session.outside,name,ms); },
     get active() { return !!session; },
+    get activeToken() { return session?.token ?? null; }, // Opaque capture identity for ownership-safe cleanup.
   });
 })();

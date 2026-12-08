@@ -10,8 +10,8 @@
   const captureReportValid=(report,minimum)=>!!report && report.reason==='arena attack benchmark' && report.schedulerBoundaryAvailable && report.completeFrames>=minimum && !report.interruptedFrames && !report.skippedNonWorldFrames && report.areaAtArm===AREA && report.areas?.length===1 && report.areas[0]===AREA; // Fail closed for auto-stopped, mixed or incomplete probe windows.
   const inArena=()=>deps?.isDevMode?.() && deps.getCurrentArea()===AREA;
   const ownsActor=c=>!!run && (c===run.attacker || c===run.dummy);
-  const owns=(c,target)=>!!run && c===run.attacker && target===run.dummy && inArena();
-  const animalTarget=c=>run?.attacker===c && run?.dummy && inArena() ? run.dummy : null; // Native pounce gets only its owned dummy, never a player or spectator.
+  const owns=(c,target)=>!!run && !run.cancelled && c===run.attacker && target===run.dummy && inArena();
+  const animalTarget=c=>run?.attacker===c && run?.dummy && owns(c,run.dummy) ? run.dummy : null; // Native pounce gets only its owned dummy, never a player or spectator.
   const vfxOff=key=>!!run && inArena() && run.fx[key]===false;
   function catalog(){
     const list=[]; // Live authored catalogs, not a duplicated list of technique names.
@@ -43,18 +43,32 @@
     for(const c of deps.hostileObjects)if(c.areaId===AREA && c.health>0 && c!==s.attacker && c!==s.dummy)throw Error('Another live creature entered the test lane.');
     for(const c of deps.companionObjects||[])if(c.areaId===AREA && c.health>0)throw Error('Remove companions before benchmarking.');
   }
-  async function wait(s,ms,minFrames=0,until=null,timeout=ms+15000){
-    const start=performance.now();let frames=0; // Bounded wait outside the gameplay driver, only while the runner is active.
-    const first=window.WorldRenderPipeline?.frameCount?.()??0;
-    while(true){
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-      assertRun(s);
-      if(s.capture && !window.ProbePerformanceCapture.active)throw Error('Performance capture ended early; trial discarded.');
-      frames=(window.WorldRenderPipeline?.frameCount?.()??first)-first;
-      const elapsed=performance.now()-start;
-      if(elapsed>=ms && frames>=minFrames && (!until||until()))return;
-      if(elapsed>=timeout)throw Error('Capture timed out (world rendering or attack did not settle).');
-    }
+  // Temporary shared post-game subscriber; no independent RAF or idle polling.
+  function wait(s,ms,minFrames=0,until=null,timeout=ms+15000){
+    assertRun(s);
+    const start=performance.now(),first=window.WorldRenderPipeline.frameCount();
+    return new Promise((resolve,reject)=>{
+      let off=null,timer=null,done=false;
+      const finish=error=>{
+        if(done)return;done=true;off?.();clearTimeout(timer);s.abortWait=null;
+        if(error)reject(error);else resolve();
+      };
+      s.abortWait=()=>finish(Error('Run stopped.'));
+      timer=setTimeout(()=>finish(Error('Capture timed out (world rendering or attack did not settle).')),timeout);
+      try{off=window.RuntimeFrameScheduler.register('dev-arena-attack-wait',()=>{
+        try{
+          assertRun(s);
+          if(s.capture && window.ProbePerformanceCapture.activeToken!==s.capture)throw Error('Performance capture ended or was replaced; trial discarded.');
+          if(performance.now()-start>=ms && window.WorldRenderPipeline.frameCount()-first>=minFrames && (!until||until()))finish();
+        }catch(e){finish(e);}
+      },{phase:'post-game',owner:'DevArenaAttackBenchmark',description:'Bounded opt-in capture wait'});}
+      catch(e){finish(e);}
+    });
+  }
+  function stop(s){if(!s)return;s.cancelled=true;s.pending=null;s.abortWait?.();}
+  function cancelCapture(s){
+    if(s.capture && window.ProbePerformanceCapture.activeToken===s.capture)window.ProbePerformanceCapture.cancel();
+    s.capture=false;
   }
   function retire(c){
     if(!c)return;
@@ -67,7 +81,7 @@
     deps.corpseObjects?.delete?.(c); // A failed/lethal trial must never leave a benchmark corpse in the scene.
     if(!c._banditDisposed){c._banditDisposed=true;deps.despawnCreature(c);}
   }
-  function clean(s){const a=s.attacker,d=s.dummy;s.attacker=s.dummy=null;try{retire(a);}finally{retire(d);}}
+  function clean(s){const a=s.attacker,d=s.dummy;s.pending=null;s.attacker=s.dummy=null;try{retire(a);}finally{retire(d);}}
   async function spawn(s,spec,role){
     const pos=role==='attacker'?START:TARGET;
     if(role==='attacker' && spec.family==='animal'){
@@ -82,7 +96,7 @@
     const loadout={tap1:'pokeCombo',tap2:null,hold1:null,hold2:null}; // Only the chosen action is forced below.
     const rangedKey=role==='attacker'&&spec.family==='ranged'?spec.id:null;
     const c=await window.BanditCombat.makeEntity(cfg,'grunt',0,pos.c*deps.TILE,pos.r*deps.TILE,{
-      zoneId:AREA,enemyLoadoutKind:'dev-arena-benchmark',rosterOverride:structuredClone(s.roster),preserveRoster:true,disableCombatClass:true,
+      zoneId:AREA,scene:s.scene,grid:deps.getActiveGrid(),enemyLoadoutKind:'dev-arena-benchmark',rosterOverride:structuredClone(s.roster),preserveRoster:true,disableCombatClass:true,
       defOverride:{rangedWeaponKey:rangedKey,banditAbilityLoadout:loadout,lootPool:null,maxHealth:10000},
       extra:{_devArenaAttackFixture:true,combatTutorialTarget:true,combatTutorialHostile:false,name:role==='attacker'?'Benchmark attacker':'Benchmark dummy'}
     });
@@ -96,7 +110,7 @@
   }
   function advanceActor(c,dt){
     const s=run;
-    if(!s || c!==s.attacker || !s.dummy || !inArena())return false;
+    if(!s || !s.dummy || !owns(c,s.dummy))return false;
     if(s.pending){
       const spec=s.pending;s.pending=null;
       try{
@@ -114,11 +128,11 @@
   }
   function startCapture(s){
     if(window.ProbePerformanceCapture?.active || window.RenderABBenchmark?.isRunning?.() || window.PixelProbe?.armed || window.PixelProbe?.recording)throw Error('Another performance capture is active.');
-    window.ProbePerformanceCapture.start(AREA);s.capture=true;
-    if(!window.ProbePerformanceCapture.active)throw Error('Performance capture did not start.');
+    window.ProbePerformanceCapture.start(AREA);s.capture=window.ProbePerformanceCapture.activeToken;
+    if(!s.capture)throw Error('Performance capture did not start.');
   }
   function endCapture(s,minimum){
-    if(!s.capture || !window.ProbePerformanceCapture.active)throw Error('Performance capture ended before the trial completed.');
+    if(!s.capture || window.ProbePerformanceCapture.activeToken!==s.capture)throw Error('Performance capture ended before the trial completed.');
     const report=window.ProbePerformanceCapture.finish('arena attack benchmark');s.capture=false;
     if(!captureReportValid(report,minimum))throw Error('Incomplete or mixed-area performance capture; trial discarded.');
     return report;
@@ -139,7 +153,7 @@
       s.pending=spec; // Attack is launched inside updateHostiles on the next real driver frame.
       await wait(s,100,1,()=>s.started||!!s.attackError||!s.pending);
       if(!s.started||s.attackError)throw Error(s.attackError||'Attack executor rejected selection');
-      await wait(s,300,2,()=>!window.Combat?.animalAttacks?.isBusy(s.attacker)&&!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
+      await wait(s,300,2,()=>!window.Combat?.animalAttacks?.isBusy(s.attacker)&&(!s.attacker._benchmarkCounterAction||s.attacker._benchmarkCounterAction.phase==='done')&&!s.attacker._banditAction&&!s.attacker._banditLunging&&!s.attacker._rangedAction&&!s.attacker._banditToolTail&&!(window.RangedWeapons.benchmarkFlightCount(s.attacker)>0));
       await wait(s,1500,21); // Includes a fixed residual VFX window; long-lived effects must be disclosed separately.
       const attack=endCapture(s,20);
       return {attack:spec.label,family:spec.family,species:spec.species||null,repetition:rep,damage:before-s.dummy.health,hit:s.dummy.health<before,
@@ -149,23 +163,23 @@
         estimatedExtraDriverMs: Number.isFinite(idle.gameLoop?.meanMs)&&Number.isFinite(attack.gameLoop?.meanMs)
           ? (attack.gameLoop.meanMs-idle.gameLoop.meanMs)*attack.completeFrames:null};
     } finally {
-      if(s.capture){window.ProbePerformanceCapture.cancel();s.capture=false;}
+      cancelCapture(s);
       clean(s);
     }
   }
   async function start(){
     if(run||!inArena())return;
-    if(!window.ProbePerformanceCapture||!window.BanditCombat?.startBenchmarkAttack){say('Required combat/probe modules unavailable.');return;}
+    if(!window.ProbePerformanceCapture||!window.RuntimeFrameScheduler?.register||!window.WorldRenderPipeline?.frameCount||!window.BanditCombat?.startBenchmarkAttack){say('Required combat/probe modules unavailable.');return;}
     if(window.ProbePerformanceCapture.active||window.RenderABBenchmark?.isRunning?.()||window.PixelProbe?.armed||window.PixelProbe?.recording){say('Stop the other performance capture first.');return;}
     const list=catalog(), choice=select?.value||'all', selected=choice==='all'?list:list.filter(spec=>specKey(spec)===choice);
     if(!selected.length){say('No supported attacks loaded.');return;}
     const count=Math.max(1,Math.min(5,Math.floor(Number(repeats?.value)||1)));
     const cam=deps.getActiveCamera?.();
     const s=run={fx:{...preferences},scene:deps.getActiveScene(),playerX:deps.player.x,playerY:deps.player.y,camera:cam?{x:cam.position.x,y:cam.position.y,z:cam.position.z,q:cam.quaternion?.clone?.()}:null,cancelled:false,results:[],capture:false};
-    last={area:AREA,latestChange:'Isolated humanoid attack benchmark and independent visual controls',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors and selected ground-animal pounces only; other animal moves, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
+    last={area:AREA,latestChange:'Scheduler-owned cancellable captures, isolated NPC and animal attacks',settings:s.fx,start:START,target:TARGET,repetitions:count,results:s.results,status:'running',limitations:['Native NPC melee/ranged executors and selected ground-animal pounces only; other animal moves, boss, flask, player-only and conditional-bonus scenarios not included.','Counter Shield measures riposte, not guard preparation. Charged Breaker samples native random charge.','Stationary dummy uses native hit resolution but no autonomous AI or knockback movement; the attacker uses scripted selection rather than natural AI.','The final 1.5-second tail is bounded; persistent effects beyond it are not measured. Embedded projectiles retire between trials.','Wall-clock CPU and frame timing, not GPU execution.']};
     const governor=window.RenderQualityGovernor, dodge=window.HobunjiDodgeFeedback;
     const oldQuality=governor?.isEnabled?.(),oldBlur=dodge?.afterimagesEnabled?.();
-    const stopOnHidden=()=>{if(document.hidden)s.cancelled=true;}; // RAF may be suspended in a background tab; stop immediately rather than waiting for another frame.
+    const stopOnHidden=()=>{if(document.hidden)stop(s);}; // RAF may be suspended in a background tab; stop immediately rather than waiting for another frame.
     document.addEventListener('visibilitychange',stopOnHidden);
     busy(true);
     try {
@@ -186,7 +200,7 @@
       last.status=failures?'complete-with-errors':'complete';last.successfulTrials=s.results.length-failures;last.failedTrials=failures;say('Finished '+last.successfulTrials+' valid trials; '+failures+' failed. Copy report.');
     }catch(e){last.status='stopped';last.error=String(e?.message||e);say(last.error);}
     finally {
-      try{if(s.capture)window.ProbePerformanceCapture.cancel();clean(s);}
+      try{cancelCapture(s);clean(s);}
       finally{document.removeEventListener('visibilitychange',stopOnHidden);try{if(oldQuality!=null)governor?.setEnabled(oldQuality);}finally{try{if(oldBlur!=null)dodge?.setAfterimagesEnabled(oldBlur,false);}finally{run=null;busy(false);}}}
     }
   }
@@ -211,7 +225,7 @@
       const row=document.createElement('label');row.style.display='block';const input=document.createElement('input');input.type='checkbox';input.checked=preferences[key];input.addEventListener('change',()=>{preferences[key]=input.checked;});inputs.push(input);row.append(input,' '+name);box.append(row);
     }
     const button=(name,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.addEventListener('click',fn);box.append(b);return b;};
-    startButton=button('Run attacks',()=>{void start();});stopButton=button('Stop',()=>{if(run)run.cancelled=true;});stopButton.disabled=true;
+    startButton=button('Run attacks',()=>{void start();});stopButton=button('Stop',()=>stop(run));stopButton.disabled=true;
     status=document.createElement('p');status.setAttribute('role','status');status.textContent='Ready. No measurements yet.';
     button('Copy report',async()=>{try{if(!last)throw Error('No report yet');await navigator.clipboard.writeText(JSON.stringify(last,null,2));say('Report copied.');}catch(e){say(String(e.message));}});box.append(status);
     const output=document.createElement('textarea');output.readOnly=true;output.rows=4;output.style.width='100%';button('Show report text',()=>{output.value=last?JSON.stringify(last,null,2):'No report yet';output.select();});box.append(output);
