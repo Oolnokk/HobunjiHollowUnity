@@ -1329,22 +1329,27 @@
     lagBtn.type = 'button';
     lagBtn.textContent = 'Copy';
     lagBtn.style.cssText = 'font-size:11px;padding:3px 10px;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#d1d5db';
+    const hitchText = document.createElement('textarea'); // Local fallback directly beneath hitch controls.
+    hitchText.readOnly = true;
+    hitchText.setAttribute('aria-label', 'Gameplay hitch report');
+    hitchText.style.cssText = reportText.style.cssText;
     lagBtn.addEventListener('click', async () => {
       if (!hitchHistory.length) { flashButtonLabel(lagBtn, 'None yet'); return; }
+      const text = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
       try {
-        const text = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
         if (typeof root.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
         await root.navigator.clipboard.writeText(text);
         flashButtonLabel(lagBtn, 'Copied!');
       } catch (_) {
-        reportText.value = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
-        reportText.style.display = 'block';
-        reportText.focus(); reportText.select();
+        hitchText.value = text;
+        hitchText.style.display = 'block';
+        hitchText.focus(); hitchText.select();
         flashButtonLabel(lagBtn, 'Report shown');
       }
     });
     lagBtnRow.append(lagBtnLabel, lagBtn);
     box.appendChild(lagBtnRow);
+    box.appendChild(hitchText);
 
     const lagStatus = document.createElement('div');
     lagStatus.id = 'lagSnapshotStatus';
@@ -1507,11 +1512,12 @@
   const HITCH_BROWSER_LIMIT = 64; // Recent primitive browser entries, shared across both APIs.
   const HITCH_BROWSER_REPORT_LIMIT = 8; // Largest overlapping entries per type per report.
   const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
-  const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Live only during opt-in recording.
+  const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Bounded native entries for the unfinished interval only; decode only when a hitch matches.
   let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
   let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
   const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
-  let hitchPreAt = null, hitchPreviousWork = null; // Previous frame's pre-to-post wall time.
+  let hitchPreAt = null, hitchPreviousStart = null, hitchPreviousMs = null; // Allocation-free previous frame checkpoint.
+  let hitchObserverMs = 0; // Browser callback processing cost in the current interval.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
   let hitchRegistered = false;
   let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
@@ -1522,7 +1528,7 @@
     hitch.area = null; hitch.last = null; hitch.mean = 0; hitch.warm = 0;
     hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
     hitch.x = null; hitch.y = null; hitchEvents.length = 0;
-    hitchPreAt = null; hitchPreviousWork = null;
+    hitchPreAt = null; hitchPreviousStart = null; hitchPreviousMs = null; hitchObserverMs = 0;
     hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
   }
 
@@ -1597,14 +1603,16 @@
         if (start === null || duration === null || duration <= 0 || start + duration > performance.now()) continue;
         // Browser delivery can occur after the next pre-game callback. Match timestamps,
         // not callback arrival or current actor state. Existing reports remain enrichable.
-        const matches = hitchHistory.filter(report => report.browser?.[type]?.supported &&
-          hitchBrowserOverlap(report, start, duration) > 0);
-        const recent = start + duration > hitchBrowserFloor && !hitchSuspended();
-        if (!recent && !matches.length) continue;
-        const detail = hitchBrowserDetail(type, entry, start, duration);
-        for (const report of matches) attachHitchBrowser(report, detail);
-        if (recent) {
-          hitchBrowserRecent.push(detail);
+        // No array allocation, URL parsing or script walking for ordinary slow frames.
+        let detail = null; // Decode once only if an existing report overlaps.
+        for (const report of hitchHistory) {
+          if (!report.browser?.[type]?.supported || !hitchBrowserOverlap(report, start, duration)) continue;
+          detail ||= hitchBrowserDetail(type, entry, start, duration);
+          attachHitchBrowser(report, detail);
+        }
+        // Older, late entries can only enrich existing reports, never a future interval.
+        if (start + duration > Math.max(hitchBrowserFloor, hitch.last ?? Infinity) && !hitchSuspended()) {
+          hitchBrowserRecent.push({ type, entry, startMs: start, durationMs: duration, detail });
           if (hitchBrowserRecent.length > HITCH_BROWSER_LIMIT) {
             const removed = hitchBrowserRecent.shift();
             hitchBrowserEvictedThrough = Math.max(hitchBrowserEvictedThrough, removed.startMs + removed.durationMs);
@@ -1626,7 +1634,10 @@
       let observer;
       try {
         observer = new Observer(list => {
-          if (hitchBrowserObservers.get(type) === observer) ingestHitchBrowser(type, list.getEntries());
+          if (hitchBrowserObservers.get(type) !== observer) return;
+          const began = performance.now(); // Measure observer overhead separately from game work.
+          try { ingestHitchBrowser(type, list.getEntries()); }
+          finally { hitchObserverMs += Math.max(0, performance.now() - began); }
         });
         observer.observe({ type, buffered: false });
         hitchBrowserObservers.set(type, observer);
@@ -1660,7 +1671,8 @@
 
   function finishHitchWork() {
     if (!hitchEnabled || hitchPreAt === null || hitchSuspended()) return;
-    hitchPreviousWork = { startMs: hitchPreAt, durationMs: Math.max(0, performance.now() - hitchPreAt) };
+    hitchPreviousStart = hitchPreAt;
+    hitchPreviousMs = Math.max(0, performance.now() - hitchPreAt);
     hitchPreAt = null;
   }
 
@@ -1668,9 +1680,7 @@
     // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
     const context = { ranged: null, autosave: null, chunks: null };
     try {
-      const ranged = root.__rangedDebug?.snapshot?.();
-      if (ranged) context.ranged = { trackedProjectiles: numeric(ranged.activeProjectiles),
-        embeddedProjectiles: numeric(ranged.embeddedProjectiles), trailMeshes: numeric(ranged.activeTrailMeshes) };
+      context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
     } catch (_) {}
     try {
       const save = root.HobunjiAutosaveScheduler?.getStatus?.();
@@ -1746,12 +1756,13 @@
     }
     const enemies = collect(deps.hostileObjects), companions = collect(deps.companionObjects);
     const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
-    // Drain before inserting the report: buffered entries are applied once below.
+    // Drain before advancing hitch.last so records for this interval remain eligible.
     drainHitchBrowser();
     const report = {
       intervalStartMs: ts - dt, intervalEndMs: ts,
       browser: hitchBrowserReport(ts - dt),
-      previousPreToPostMs: hitchPreviousWork && Math.abs(hitchPreviousWork.startMs - (ts - dt)) < 0.01 ? hitchPreviousWork.durationMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
+      previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
+      observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
       activity: hitchActivityContext(area),
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
@@ -1767,11 +1778,23 @@
       note: 'Measured between pre-game callback entries; actor state is sampled after input but before the next game driver update. Recent attacks may include current-frame input and are correlations, not proof of cause. Displacement may include teleports; a very long interval may include browser or OS suspension.',
       captureCpuMs: 0,
     };
-    for (const detail of hitchBrowserRecent) attachHitchBrowser(report, detail);
+    for (const item of hitchBrowserRecent) {
+      if (hitchBrowserOverlap(report, item.startMs, item.durationMs)) {
+        attachHitchBrowser(report, item.detail || hitchBrowserDetail(item.type, item.entry, item.startMs, item.durationMs));
+      }
+    }
     hitchHistory.push(report);
     if (hitchHistory.length > HITCH_LIMIT) hitchHistory.shift();
     updateLagSnapshotStatusUI();
     report.captureCpuMs = performance.now() - start;
+  }
+
+  function advanceHitchInterval(ts) {
+    hitch.last = ts;
+    // Every delivered entry is complete by this checkpoint. Future intervals cannot overlap it.
+    hitchBrowserRecent.length = 0;
+    hitchBrowserEvictedThrough = -Infinity;
+    hitchObserverMs = 0;
   }
 
   function lagWatchLoop(frameContext) {
@@ -1796,12 +1819,11 @@
     }
     const dt = ts - hitch.last;
     if (dt <= 0) return;
-    hitch.last = ts;
     hitchPreAt = ts;
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
     const previousX = hitch.x, previousY = hitch.y;
     hitch.x = x; hitch.y = y;
-    if (hitch.skip) { hitch.skip--; return; } // Ignore the interval containing capture/UI overhead itself.
+    if (hitch.skip) { hitch.skip--; advanceHitchInterval(ts); return; } // Ignore the interval containing capture/UI overhead itself.
     if (!hitch.mean) hitch.mean = dt;
     const baseline = hitch.mean;
     const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
@@ -1819,6 +1841,7 @@
     // After warmup, a clipped time-weighted EMA adapts to a changed normal without swallowing isolated spikes.
     if (!ready) hitch.mean += (dt - baseline) / (hitch.samples + 1);
     else hitch.mean += (Math.min(dt, baseline * 1.5) - baseline) * Math.min(1, dt / HITCH_WARMUP_MS);
+    advanceHitchInterval(ts);
     hitch.samples++; hitch.warm += dt;
     if (!ready && hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20) updateLagSnapshotStatusUI();
   }
