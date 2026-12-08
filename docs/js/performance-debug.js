@@ -1522,7 +1522,7 @@
   const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
   let hitchPreAt = null, hitchPreviousStart = null, hitchPreviousMs = null; // Allocation-free previous frame checkpoint.
   const HITCH_TIMING_LIMIT = 192; // Bound distinct names per frame.
-  let hitchTimingOff = null, hitchTimingFrame = null, hitchTimingPrevious = null; // Exclusive observer lease and two reusable slots.
+  let hitchTimingOff = null, hitchTimingFrame = null, hitchTimingPrevious = null; // Exclusive observer lease and bounded reusable ring.
   const HITCH_PRE_FRAMES = 16, HITCH_POST_FRAMES = 6, HITCH_ACTIVITY_LIMIT = 128; // Fixed history and recovery budgets.
   const hitchTimingSlots = Array.from({length:HITCH_PRE_FRAMES+1}, () => ({id:null,startMs:0,endMs:0,driverMs:null,completed:false,subsystems:new Map(),subscribers:new Map(),omitted:0}));
   let hitchTimingSlot = 0, hitchRecovery = null; // Ring index and the report awaiting recovery frames.
@@ -1880,6 +1880,30 @@
     } catch (_) { /* Never let a debug event affect combat. */ }
   }
 
+  // Partition the exact pre-game interval using adjacent scheduler timestamps.
+  // The gap includes browser/OS work, pacing, GPU backpressure and recorder end sampling;
+  // it is not a measurement of any one of those causes.
+  function hitchIntervalBreakdown(start, end, area, frameId) {
+    const prev=hitchTimingPrevious, next=hitchTimingFrame; // Adjacent frames only.
+    if (!prev || !next || !Number.isInteger(frameId) || prev.id!==frameId-1 ||
+        next.id!==frameId || prev.area!==area || next.area!==area ||
+        !Number.isFinite(prev.preAt) || Math.abs(prev.preAt-start)>0.01 ||
+        !Number.isFinite(end) || !Number.isFinite(prev.endMs) ||
+        !Number.isFinite(next.startMs) || prev.endMs<start ||
+        next.startMs<prev.endMs || next.startMs>end) return null;
+    return { previousSchedulerTailMs:prev.endMs-start,
+      betweenSchedulersMs:next.startMs-prev.endMs,
+      currentSchedulerHeadMs:end-next.startMs,
+      previousRecorderEndSampleMs:numeric(prev.recorderEndSampleMs),
+      note:'Disjoint wall-time portions of the trigger interval; betweenSchedulersMs is not GPU time.' };
+  }
+
+  function activityOverlapsHitch(event, start, end) {
+    // Instantaneous producer markers use the same half-open interval as duration events.
+    return event.startMs===event.endMs ? event.startMs>=start && event.startMs<end :
+      event.startMs<end && event.endMs>start;
+  }
+
   function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval, frameId) {
     const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
     const player = deps.player;
@@ -1904,15 +1928,22 @@
     const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
     // Drain before advancing hitch.last so records for this interval remain eligible.
     drainHitchBrowser();
+    const intervalStart=ts-dt; // Exact trigger bounds, not the five-second context window.
+    const preFrames=hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame);
+    const previous=preFrames.at(-1)?.frameId===frameId-1 ? preFrames.at(-1) : previousHitchTiming(frameId);
+    const activities=hitchActivities.filter(e=>e.area===area && e.endMs>=intervalStart-5000 && e.startMs<=ts);
     const report = {
-      intervalStartMs: ts - dt, intervalEndMs: ts,
+      intervalStartMs: intervalStart, intervalEndMs: ts,
+      intervalBreakdown:hitchIntervalBreakdown(intervalStart,ts,area,frameId),
       browser: hitchBrowserReport(ts - dt),
       previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
       observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
       activity: hitchActivityContext(area, ts - dt, ts),
-      previousSchedulerFrame: previousHitchTiming(frameId),
-      timeline: { triggerFrameId:numeric(frameId), preFrames:hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame),
-        recoveryFrames:[], recoveryEnded:'pending', activities:hitchActivities.filter(e=>e.area===area && e.endMs>=ts-dt-5000 && e.startMs<=ts), recoveryActivities:[], omittedRecoveryActivities:0,
+      previousSchedulerFrame: previous,
+      timeline: { triggerFrameId:numeric(frameId), preFrames,
+        recoveryFrames:[], recoveryEnded:'pending', activities,
+        activityInInterval:activities.filter(e=>activityOverlapsHitch(e,intervalStart,ts)),
+        recoveryActivities:[], omittedRecoveryActivities:0,
         note:'Bounded completed scheduler frames preceding the trigger and six beginning with the trigger frame; frame state and render counters are sampled, not causal proof. CPU labels are inclusive; no GPU timestamps. Producer events record only primitive metadata.' },
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
