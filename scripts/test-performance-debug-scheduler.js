@@ -8,8 +8,7 @@
 //     setEnabled() from setFpsEnabled()/setProfilerEnabled() thereafter -
 //     the event-driven setEnabled() gating pattern documented in
 //     docs/architecture/runtime-frame-scheduler.md.
-//   - lagWatchLoop: unconditional low-FPS auto cache-snapshot watcher.
-//     Registers once, unconditionally, from install() via startLagWatch().
+//   - lagWatchLoop: opt-in relative gameplay hitch recorder, no automatic cache scans.
 // Both are single-context (shipped game only, dynamically loaded by
 // docs/debug.js, never a docs/tools/* editor page), so neither needs a
 // requestAnimationFrame fallback.
@@ -22,14 +21,14 @@ const source = fs.readFileSync('docs/js/performance-debug.js', 'utf8');
 const debugSource = fs.readFileSync('docs/debug.js', 'utf8'); // Snapshot context lives in the early debug bootstrap and is source-guarded here with the performance UI.
 assert(source.includes("root.RuntimeFrameScheduler.register(FRAME_LOOP_SCHEDULER_ID, frameLoop"), 'frameLoop must register with the scheduler');
 assert(source.includes('root.RuntimeFrameScheduler.setEnabled(FRAME_LOOP_SCHEDULER_ID, active)'), 'frameLoop must be toggled via setEnabled once registered');
-assert(source.includes("root.RuntimeFrameScheduler.register('performance-debug-lag-watch', lagWatchLoop"), 'lagWatchLoop must register with the scheduler');
+assert(source.includes("root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop"), 'lagWatchLoop must register with the scheduler');
 assert(source.includes('root.RuntimeFrameScheduler?.setProfilingEnabled?.(profilerEnabled)'), 'Performance Profiler must toggle the scheduler\'s built-in per-subscriber timers');
 assert(source.includes('scheduler: schedulerProfileSnapshot()'), 'PerfProfiler snapshots must expose the scheduler phase/subscriber breakdown');
 assert(!/requestAnimationFrame\(frameLoop\)/.test(source), 'frameLoop must no longer self-schedule a raw requestAnimationFrame');
 assert(!/requestAnimationFrame\(lagWatchLoop\)/.test(source), 'lagWatchLoop must no longer self-schedule a raw requestAnimationFrame');
-assert(source.includes('const LAG_SNAPSHOT_FPS_THRESHOLD = 15;'), 'severe-but-playable 8-15 FPS stalls must auto-capture instead of waiting for a 3 FPS near-freeze');
+assert(!source.includes('LAG_SNAPSHOT_FPS_THRESHOLD'), 'fixed FPS cache trigger is retired');
 assert(source.includes("cacheBtn.textContent = 'Copy current'"), 'manual performance snapshots must be copyable in-game without DevTools');
-assert(source.includes('root.HobunjiCacheAudit?.snapshot?.()'), 'lag capture must avoid console.table work while the frame is already slow');
+assert.equal((source.match(/HobunjiCacheAudit\?\.snapshot\?\.\(\)/g) || []).length, 1, 'cache snapshot is available only on explicit manual request');
 assert(debugSource.includes('harlyaoRenderComplexity: window.HarlyaoNightMarch?.visualComplexitySnapshot?.() || null'), 'copied snapshots include on-demand Harlyao scene-graph complexity');
 assert(debugSource.includes("phase: isNight == null ? 'unknown' : (isNight ? 'night' : 'day')"), 'copied snapshots label day versus night');
 assert(debugSource.includes('harlyaoVisible: !!harlyao?.visible'), 'copied snapshots identify a visible ghost march');
@@ -44,7 +43,12 @@ function buildFixture() {
     profilingEnabled: false,
     entries: [],
   };
+  let clock = 1000;
+  let cacheCalls = 0;
+  const player = { id: 'player', x: 0, y: 0, vx: 3, vy: 4, health: 100 };
   const windowObject = {
+    Combat: { deps: { player, TILE: 16, getCurrentArea: () => 'test', hostileObjects: new Set([{id:'wolf', creatureKey:'wolf', x:16, y:0, health:10, _animalAttack:{id:'Pounce'}}]) } },
+    HobunjiCacheAudit: { snapshot() { cacheCalls++; return {}; } },
     RuntimeFrameScheduler: {
       register(id, fn, options) { registered.set(id, { fn, options, enabled: true }); },
       setEnabled(id, enabled) {
@@ -58,7 +62,7 @@ function buildFixture() {
     },
     localStorage: { getItem: () => null, setItem() {} },
     __farmLog: null,
-    performance: { now: () => 1000, memory: undefined },
+    performance: { now: () => clock, memory: undefined },
   };
   const documentObject = {
     readyState: 'complete',
@@ -80,16 +84,38 @@ function buildFixture() {
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: 'performance-debug.js' });
-  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler };
+  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls };
 }
 
-// --- lagWatchLoop registers once, unconditionally, from install() ----------
+// --- Hitch recorder is off by default; steady low FPS must not trigger. ---
 {
-  const { registered } = buildFixture();
+  const { registered, windowObject, setClock, cacheCalls } = buildFixture();
+  const recorder = windowObject.GameplayHitchRecorder;
+  assert(!recorder.isEnabled());
+  assert(!registered.has('performance-debug-lag-watch'));
+  recorder.setEnabled(true);
   const entry = registered.get('performance-debug-lag-watch');
-  assert(entry, 'lagWatchLoop registers unconditionally on install()');
-  assert.equal(entry.options.owner, 'PerformanceDebug');
-  assert.doesNotThrow(() => entry.fn({ timestamp: 2000 }), 'the lag-watch callback must tolerate a fresh sample window without throwing');
+  assert.equal(entry.options.phase, 'pre-game');
+  const tick = timestamp => { setClock(timestamp); entry.fn({timestamp}); };
+  for (let t = 1000; t <= 13000; t += 100) tick(t); // 10 FPS steady.
+  assert.equal(recorder.history().length, 0);
+  recorder.noteAttack({id:7,data:{meleeThreat:{source:'Test strike'}}},windowObject.Combat.deps.player,'strike');
+  tick(13250);
+  const result = recorder.history()[0];
+  assert(result);
+  assert.equal(result.baselineFps, 10);
+  assert.equal(result.triggerFps, 4);
+  assert.equal(result.player.speed, 5);
+  assert.equal(result.enemies[0].attack, 'Pounce');
+  assert.equal(result.recentAttacks[0].attack, 'Test strike');
+  tick(13500); // Self-cost exclusion.
+  tick(13750); // Cooldown.
+  assert.equal(recorder.history().length, 1);
+  assert.equal(cacheCalls(), 0);
+  recorder.setEnabled(false);
+  assert.equal(entry.enabled, false);
+  tick(15000);
+  assert.equal(recorder.history().length, 1);
 }
 
 // --- frameLoop: setFpsEnabled(true) registers and enables it ---------------
