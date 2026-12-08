@@ -575,15 +575,21 @@
       const direct = planHopLeg(c, from, to, body, budget);
       if (direct) { startObstacleHop(c, [direct], body); return true; }
       if (!isRock) return false;
-      for (let d = probe; d <= Math.min(maxDistance, 1.5); d += 0.18) {
+      // Prefer the center projected onto the requested bearing. A sample
+      // near the forward edge may clear ascent but fail the descent (or vice
+      // versa), especially with the wider mounted footprint.
+      const centerD = (Math.floor(px) + 0.5 - sx) * ux + (Math.floor(pz) + 0.5 - sz) * uz;
+      const topDistances = [centerD, centerD + 0.12, centerD - 0.12, centerD + 0.24, centerD - 0.24];
+      for (const d of topDistances) {
         if (budget.remaining <= 0) break;
+        if (d < probe - 0.15 || d > Math.min(maxDistance, 1.5)) continue;
         const top = rockHopPoint(c, sx + ux * d, sz + uz * d, from, body, budget);
         if (!top) continue;
         const up = planHopLeg(c, from, top, body, budget);
         if (!up) continue;
         const onward = planHopLeg(c, top, to, body, budget);
         if (onward) { startObstacleHop(c, [up, onward], body); return true; }
-        break; // One feasible intermediate per attempt; let the detour planner handle awkward geometry.
+        // Another interior support may work; the shared probe cap bounds retries.
       }
       return false;
     } finally {
