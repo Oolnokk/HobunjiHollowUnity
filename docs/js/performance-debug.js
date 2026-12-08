@@ -1316,7 +1316,7 @@
     box.appendChild(clearTimedBtnRow);
 
     const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled,
-      'Opt-in, session-only. Learns normal frame time and captures gameplay context on unusual hitches, never cache or storage scans.');
+      'Opt-in, session-only. Learns normal frame time and captures gameplay context plus supported browser long tasks and script attribution on unusual hitches, never cache or storage scans.');
     hitchToggle.input.addEventListener('change', () => setHitchEnabled(hitchToggle.input.checked));
     box.appendChild(hitchToggle.row);
     const lagBtnRow = document.createElement('div');
@@ -1324,7 +1324,7 @@
     const lagBtnLabel = document.createElement('span');
     lagBtnLabel.textContent = 'Copy gameplay hitch history';
     lagBtnLabel.style.fontSize = '12px';
-    lagBtnLabel.title = 'Copies bounded gameplay hitch history with baseline, enemy and attack context.';
+    lagBtnLabel.title = 'Copies bounded gameplay hitch history with baseline, browser timing and script attribution, enemy, attack and activity context.';
     const lagBtn = document.createElement('button');
     lagBtn.type = 'button';
     lagBtn.textContent = 'Copy';
@@ -1332,10 +1332,15 @@
     lagBtn.addEventListener('click', async () => {
       if (!hitchHistory.length) { flashButtonLabel(lagBtn, 'None yet'); return; }
       try {
-        await navigator.clipboard.writeText(JSON.stringify(hitchHistory, null, 2));
+        const text = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
+        if (typeof root.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
+        await root.navigator.clipboard.writeText(text);
         flashButtonLabel(lagBtn, 'Copied!');
       } catch (_) {
-        flashButtonLabel(lagBtn, 'Copy failed');
+        reportText.value = JSON.stringify(root.GameplayHitchRecorder.history(), null, 2);
+        reportText.style.display = 'block';
+        reportText.focus(); reportText.select();
+        flashButtonLabel(lagBtn, 'Report shown');
       }
     });
     lagBtnRow.append(lagBtnLabel, lagBtn);
@@ -1499,6 +1504,14 @@
   const HITCH_ACTOR_LIMIT = 48; // Maximum detailed rows per actor category.
   const HITCH_WARMUP_MS = 10000; // Establish a local frame-time baseline before detecting outliers.
   const HITCH_COOLDOWN_MS = 5000; // Never capture a burst of consecutive slow frames.
+  const HITCH_BROWSER_LIMIT = 64; // Recent primitive browser entries, shared across both APIs.
+  const HITCH_BROWSER_REPORT_LIMIT = 8; // Largest overlapping entries per type per report.
+  const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
+  const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Live only during opt-in recording.
+  let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
+  let hitchBrowserSupported = {}; // Availability for this recording session.
+  const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
+  let hitchPreAt = null, hitchPreviousWork = null; // Previous frame's pre-to-post wall time.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
   let hitchRegistered = false;
   let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
@@ -1509,6 +1522,8 @@
     hitch.area = null; hitch.last = null; hitch.mean = 0; hitch.warm = 0;
     hitch.lastCapture = -Infinity; hitch.skip = 0; hitch.samples = 0; hitch.armed = true;
     hitch.x = null; hitch.y = null; hitchEvents.length = 0;
+    hitchPreAt = null; hitchPreviousWork = null;
+    hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
   }
 
   function updateLagSnapshotStatusUI() {
@@ -1516,12 +1531,158 @@
     if (!el) return;
     const last = hitchHistory[hitchHistory.length - 1];
     el.textContent = !hitchEnabled ? 'Recorder off · manual cache snapshots still available.'
-      : last ? 'Last hitch: ' + last.triggerFps.toFixed(1) + ' FPS (baseline ' + last.baselineFps.toFixed(1) + ') · ' + last.area + ' · ' + hitchHistory.length + ' retained.'
+      : last ? 'Last hitch: ' + last.triggerFps.toFixed(1) + ' FPS (baseline ' + last.baselineFps.toFixed(1) + ') · ' + last.area + ' · ' + hitchHistory.length + ' retained · browser attribution: ' + HITCH_BROWSER_TYPES.filter(type => hitchBrowserSupported[type]).length + '/2 APIs.'
       : hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20 ? 'Armed · waiting for an exceptional drop.' : 'Learning local frame-time baseline; waiting for an exceptional drop.';
   }
 
   function numeric(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
   function scalar(value) { return typeof value === 'string' ? value.slice(0, 120) : numeric(value); }
+  function hitchSource(value) {
+    const clean = String(value || '').split(/[?#]/)[0];
+    return (clean.includes('/docs/') ? clean.slice(clean.lastIndexOf('/docs/') + 6) : clean.split('/').pop() || 'unattributed').slice(0, 160);
+  }
+
+  function hitchBrowserDetail(type, entry, start, duration) {
+    const detail = { type, startMs: start, durationMs: duration };
+    if (type === 'longtask') {
+      detail.name = scalar(entry.name);
+      detail.attribution = Array.from(entry.attribution || []).slice(0, 3)
+        .map(a => ({ name: scalar(a.name), containerType: scalar(a.containerType) }));
+    } else {
+      const end = start + duration, render = numeric(entry.renderStart), layout = numeric(entry.styleAndLayoutStart);
+      detail.blockingMs = numeric(entry.blockingDuration);
+      detail.preRenderMs = render > 0 && render >= start && render <= end ? render - start : null;
+      detail.renderPhaseMs = detail.preRenderMs === null ? null : duration - detail.preRenderMs;
+      detail.styleToEndMs = layout > 0 && layout >= start && layout <= end ? end - layout : null;
+      let scriptMs = 0;
+      const top = []; // Keep only five largest script records; never retain browser entry objects.
+      for (const script of entry.scripts || []) {
+        const ms = Math.max(0, numeric(script.duration) || 0);
+        scriptMs += ms;
+        if (top.length >= 5 && ms <= top[top.length - 1].durationMs) continue;
+        top.push({ source: hitchSource(script.sourceURL), functionName: scalar(script.sourceFunctionName),
+          invokerType: scalar(script.invokerType), durationMs: ms, forcedLayoutMs: numeric(script.forcedStyleAndLayoutDuration),
+          startMs: numeric(script.startTime), sourceCharPosition: numeric(script.sourceCharPosition) });
+        top.sort((a, b) => b.durationMs - a.durationMs);
+        if (top.length > 5) top.pop();
+      }
+      detail.scriptMs = scriptMs;
+      detail.unattributedMs = Math.max(0, duration - scriptMs);
+      detail.scripts = top;
+    }
+    return detail;
+  }
+
+  function hitchBrowserOverlap(report, start, duration) {
+    return Math.max(0, Math.min(report.intervalEndMs, start + duration) - Math.max(report.intervalStartMs, start));
+  }
+
+  function attachHitchBrowser(report, detail) {
+    const overlapMs = hitchBrowserOverlap(report, detail.startMs, detail.durationMs);
+    if (!overlapMs || !report.browser) return;
+    const bucket = report.browser[detail.type]; // Long tasks and LoAFs can overlap; do not add their totals together.
+    bucket.count++;
+    if (bucket.entries.length >= HITCH_BROWSER_REPORT_LIMIT &&
+        overlapMs <= bucket.entries[bucket.entries.length - 1].overlapMs) return;
+    bucket.entries.push({ ...detail, overlapMs });
+    bucket.entries.sort((a,b) => b.overlapMs - a.overlapMs);
+    if (bucket.entries.length > HITCH_BROWSER_REPORT_LIMIT) bucket.entries.pop();
+  }
+
+  function ingestHitchBrowser(type, entries) {
+    if (!hitchEnabled) return;
+    for (const entry of entries || []) {
+      try {
+        const start = numeric(entry.startTime), duration = numeric(entry.duration);
+        if (start === null || duration === null || duration <= 0 || start + duration > performance.now()) continue;
+        // Browser delivery can occur after the next pre-game callback. Match timestamps,
+        // not callback arrival or current actor state. Existing reports remain enrichable.
+        const matches = hitchHistory.filter(report => report.browser?.[type]?.supported &&
+          hitchBrowserOverlap(report, start, duration) > 0);
+        const recent = start + duration > hitchBrowserFloor && !hitchSuspended();
+        if (!recent && !matches.length) continue;
+        const detail = hitchBrowserDetail(type, entry, start, duration);
+        for (const report of matches) attachHitchBrowser(report, detail);
+        if (recent) {
+          hitchBrowserRecent.push(detail);
+          if (hitchBrowserRecent.length > HITCH_BROWSER_LIMIT) {
+            const removed = hitchBrowserRecent.shift();
+            hitchBrowserEvictedThrough = Math.max(hitchBrowserEvictedThrough, removed.startMs + removed.durationMs);
+          }
+        }
+      } catch (_) { /* Optional attribution must not interfere with gameplay. */ }
+    }
+  }
+
+  function startHitchBrowser() {
+    hitchBrowserSupported = {};
+    const Observer = root.PerformanceObserver;
+    for (const type of HITCH_BROWSER_TYPES) {
+      hitchBrowserSupported[type] = false;
+      if (typeof Observer !== 'function' ||
+          (Array.isArray(Observer.supportedEntryTypes) && !Observer.supportedEntryTypes.includes(type))) continue;
+      let observer;
+      try {
+        observer = new Observer(list => {
+          if (hitchBrowserObservers.get(type) === observer) ingestHitchBrowser(type, list.getEntries());
+        });
+        observer.observe({ type, buffered: false });
+        hitchBrowserObservers.set(type, observer);
+        hitchBrowserSupported[type] = true;
+      } catch (_) { try { observer?.disconnect(); } catch (_) {} }
+    }
+  }
+
+  function drainHitchBrowser() {
+    for (const [type, observer] of hitchBrowserObservers) {
+      try { ingestHitchBrowser(type, observer.takeRecords?.()); } catch (_) {}
+    }
+  }
+
+  function stopHitchBrowser() {
+    for (const observer of hitchBrowserObservers.values()) {
+      try { observer.disconnect(); } catch (_) {}
+    }
+    hitchBrowserObservers.clear();
+  }
+
+  function hitchBrowserReport(start) {
+    const result = {
+      recentBufferMayHaveEvictedMatches: hitchBrowserEvictedThrough > start,
+      note: 'Browser entries are matched by interval overlap, not proven causes. Counts are observed matches; only the eight largest overlaps per API are retained. Entries can arrive after capture; export drains available records. No entry does not rule out shorter tasks, GC, browser work or GPU waiting.',
+    };
+    for (const type of HITCH_BROWSER_TYPES) result[type] = { supported: !!hitchBrowserSupported[type], count: 0, entries: [] };
+    return result;
+  }
+
+  function finishHitchWork() {
+    if (!hitchEnabled || hitchPreAt === null || hitchSuspended()) return;
+    hitchPreviousWork = { startMs: hitchPreAt, durationMs: Math.max(0, performance.now() - hitchPreAt) };
+    hitchPreAt = null;
+  }
+
+  function hitchActivityContext(area) {
+    // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
+    const context = { ranged: null, autosave: null, chunks: null };
+    try {
+      const ranged = root.__rangedDebug?.snapshot?.();
+      if (ranged) context.ranged = { trackedProjectiles: numeric(ranged.activeProjectiles),
+        embeddedProjectiles: numeric(ranged.embeddedProjectiles), trailMeshes: numeric(ranged.activeTrailMeshes) };
+    } catch (_) {}
+    try {
+      const save = root.HobunjiAutosaveScheduler?.getStatus?.();
+      if (save) context.autosave = Object.fromEntries(Object.entries(save).filter(([,v]) => Number.isFinite(v)));
+    } catch (_) {}
+    try {
+      const chunk = root.WildernessChunks?.snapshot?.()?.zones?.find(z => z.mapId === area);
+      if (chunk) context.chunks = { loaded: numeric(chunk.loaded), queued: numeric(chunk.queued),
+        builds: numeric(chunk.builds), rebuilds: numeric(chunk.rebuilds), lastBuildMs: numeric(chunk.lastBuildMs),
+        staged: chunk.stagedBuild ? { key: scalar(chunk.stagedBuild.key), steps: numeric(chunk.stagedBuild.steps),
+          workMs: numeric(chunk.stagedBuild.workMs) } : null };
+    } catch (_) {}
+    return context;
+  }
+
   function attackName(data) { // Prefer authored name; fall back only to verified primitive identifiers.
     return scalar(data?.meleeThreat?.source || data?.abilityId || data?.comboId || data?.wyrmWitch || data?.lichCast);
   }
@@ -1582,7 +1743,13 @@
     }
     const enemies = collect(deps.hostileObjects), companions = collect(deps.companionObjects);
     const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
+    // Drain before inserting the report: buffered entries are applied once below.
+    drainHitchBrowser();
     const report = {
+      intervalStartMs: ts - dt, intervalEndMs: ts,
+      browser: hitchBrowserReport(ts - dt),
+      previousPreToPostMs: hitchPreviousWork && Math.abs(hitchPreviousWork.startMs - (ts - dt)) < 0.01 ? hitchPreviousWork.durationMs : null,
+      activity: hitchActivityContext(area),
       takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
@@ -1597,6 +1764,7 @@
       note: 'Measured between pre-game callback entries; actor state is sampled after input but before the next game driver update. Recent attacks may include current-frame input and are correlations, not proof of cause. Displacement may include teleports; a very long interval may include browser or OS suspension.',
       captureCpuMs: 0,
     };
+    for (const detail of hitchBrowserRecent) attachHitchBrowser(report, detail);
     hitchHistory.push(report);
     if (hitchHistory.length > HITCH_LIMIT) hitchHistory.shift();
     updateLagSnapshotStatusUI();
@@ -1611,11 +1779,13 @@
     if (!deps?.player || !area || !Number.isFinite(ts)) { if (hitch.last !== null) resetHitchBaseline(); return; }
     if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
       resetHitchBaseline(); hitch.area = area; hitch.last = ts;
+      hitchBrowserFloor = ts; hitchPreAt = ts;
       hitch.x = numeric(deps.player.x); hitch.y = numeric(deps.player.y); return;
     }
     const dt = ts - hitch.last;
     if (dt <= 0) return;
     hitch.last = ts;
+    hitchPreAt = ts;
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
     const previousX = hitch.x, previousY = hitch.y;
     hitch.x = x; hitch.y = y;
@@ -1623,7 +1793,7 @@
     if (!hitch.mean) hitch.mean = dt;
     const baseline = hitch.mean;
     const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
-    if (!ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitch.x = x; hitch.y = y; return; }
+    if (!ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitchBrowserFloor = ts; hitchPreAt = ts; hitch.x = x; hitch.y = y; return; }
     if (dt <= baseline * 1.4) hitch.armed = true; // Require recovery before reporting another sustained slowdown.
     if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
       hitch.lastCapture = ts; hitch.armed = false;
@@ -1644,17 +1814,25 @@
   function setHitchEnabled(enabled) {
     enabled = !!enabled;
     if (enabled === hitchEnabled) return;
+    if (!enabled) { drainHitchBrowser(); stopHitchBrowser(); }
     hitchEnabled = enabled;
     hitchMenu = enabled ? document.getElementById('menuPanel') : null;
     resetHitchBaseline();
+    if (hitchEnabled) startHitchBrowser();
     if (hitchEnabled && !hitchRegistered) {
       root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop, {
         phase: 'pre-game', owner: 'PerformanceDebug',
         description: 'Opt-in relative frame hitch recorder, captures before the next gameplay update.',
       });
+      root.RuntimeFrameScheduler.register(HITCH_POST_ID, finishHitchWork, {
+        phase: 'post-game', owner: 'PerformanceDebug', description: 'Opt-in pre-to-post gameplay wall-time checkpoint.',
+      });
       hitchRegistered = true;
     }
-    if (hitchRegistered) root.RuntimeFrameScheduler.setEnabled(HITCH_ID, hitchEnabled);
+    if (hitchRegistered) {
+      root.RuntimeFrameScheduler.setEnabled(HITCH_ID, hitchEnabled);
+      root.RuntimeFrameScheduler.setEnabled(HITCH_POST_ID, hitchEnabled);
+    }
     const input = document.getElementById('settingGameplayHitchRecorder');
     if (input) input.checked = hitchEnabled;
     updateLagSnapshotStatusUI();
@@ -1662,7 +1840,7 @@
 
   root.GameplayHitchRecorder = Object.freeze({
     isEnabled: () => hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
-    history: () => JSON.parse(JSON.stringify(hitchHistory)),
+    history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
   });
   document.addEventListener('visibilitychange', () => { if (hitchEnabled) resetHitchBaseline(); });
 
