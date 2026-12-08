@@ -249,6 +249,12 @@ const vm = require('node:vm');
   autoResult = await api.saveAuto({ reason: 'test-first-auto' });
   assert.equal(statsBuilds()-beforeStats,1,'browser autosave guard and promotion share statistics');
   assert.equal(autoResult.ok, true);
+  const sameAuto = await api.saveAuto({ reason: 'test-unchanged' });
+  assert.equal(sameAuto.reason, 'unchanged', 'unchanged durable browser checkpoint is skipped');
+  store.delete('hobunjiSaveCheckpoint.auto.v1'); // Model quota eviction or another tab deleting the mirror.
+  const recreatedAuto = await api.saveAuto({ reason: 'test-recreate-evicted-auto' });
+  assert.equal(recreatedAuto.ok, true);
+  assert.equal(recreatedAuto.skipped, undefined, 'cached fingerprint cannot suppress recreating a missing recovery slot');
   const firstAutoRaw = store.get('hobunjiSaveCheckpoint.auto.v1');
   assert.ok(firstAutoRaw, 'first post-grace browser autosave is written');
 
