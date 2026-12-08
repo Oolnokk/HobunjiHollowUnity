@@ -730,4 +730,4 @@ Water and slush are actual 3D meshes, not screen rectangles. The scissor is only
 
 ### Submerged tint strength
 
-The per-pixel material experiment uses a 1.5× gain on sampled water/slush opacity, clamped to [0,1] before the existing 0.012-unit waterline transition. This affects submerged actor color only, not surface opacity, atlas contents, depth or draw ordering. Both GLSL and TSL share the same constant. Visual strength is an initial tuning choice, not a measured match to the full compositor.
+The per-pixel material experiment uses a 1.75× gain on sampled water/slush opacity, clamped to [0,1] before the existing 0.012-unit waterline transition. This affects submerged actor color only, not surface opacity, atlas contents, depth or draw ordering. Both GLSL and TSL share the same constant. Visual strength is an initial tuning choice, not a measured match to the full compositor.

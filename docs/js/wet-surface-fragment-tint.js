@@ -9,7 +9,7 @@
   // heights and its color/opacity in rows 1 and 2 of each tile.
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
-  const SUBMERGED_OPACITY_GAIN = 1.5; // Strengthens actor tint in both shader backends, not the world surface or wetness boundary.
+  const SUBMERGED_OPACITY_GAIN = 1.75; // Strengthens actor tint in both shader backends, not the world surface or wetness boundary.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -255,9 +255,9 @@
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <alphatest_fragment>','#include <alphatest_fragment>\ndiffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v3',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v4',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v3';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v4';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;
