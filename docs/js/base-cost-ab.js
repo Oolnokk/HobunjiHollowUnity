@@ -10,8 +10,8 @@
 //   halfResolution   Settings resolution 0.5; a big gain means GPU pixel work
 //                    (fill rate), not JavaScript, is the limit
 //   outlinesOff      no outline / PNG depth / paint-filter passes
-//   heldReplayOff    the held-item and character redraw over terrain/water is
-//                    skipped (the base pass still draws everything once)
+//   heldWaterOnly   actor X-ray disabled; wet-part and portrait correction retained
+//   heldReplayOff    all corrective held and water redraws skipped; ordinary presentation retained
 //   npcLogicOff      NPC schedules, pathing and walking paused
 //   npcsHidden       NPC bodies not drawn (their logic still runs)
 //   grassHidden / terrainHidden / skyHidden / rainHidden
@@ -99,9 +99,13 @@
       state.restore.push(() => debug.setOutlines(true));
     }
     const held = window.HeldObjectRenderOrder;
-    if (typeof held?.setDiagnosticBypass === 'function') {
-      variants.push({ id: 'heldReplayOff', apply: () => held.setDiagnosticBypass(true), undo: () => held.setDiagnosticBypass(false) });
-      state.restore.push(() => held.setDiagnosticBypass(false));
+    if (typeof held?.setReplayMode === 'function' && typeof held?.getReplayMode === 'function') {
+      const before = held.getReplayMode(); // Starting mode for this entire A/B; do not write device preferences.
+      state.heldReplayMode = before;
+      const restore = () => held.setReplayMode(before);
+      if (before === 'full') variants.push({ id: 'heldWaterOnly', apply: () => held.setReplayMode('water'), undo: restore });
+      if (before !== 'none') variants.push({ id: 'heldReplayOff', apply: () => held.setReplayMode('none'), undo: restore });
+      state.restore.push(restore);
     }
     const switchbox = window.DevTestingSwitchbox?.flags;
     if (switchbox && switchbox.noNpcBehavior !== true) {
@@ -329,6 +333,7 @@
       devicePixelRatio: window.devicePixelRatio,
       rounds,
       framesPerWindow,
+      heldReplayMode: state.heldReplayMode ?? null, // Identify the actual baseline in copied reports.
       baseline: base,
       noiseMs,
       pacing,
@@ -339,7 +344,8 @@
       renderOff: 'world not drawn (logic + UI + browser only)',
       halfResolution: 'half resolution (GPU pixel work)',
       outlinesOff: 'outline/depth/paint passes off',
-      heldReplayOff: 'held-item/character redraw off',
+      heldWaterOnly: 'held replay: water only',
+      heldReplayOff: 'held-item/character and water redraw off',
       npcLogicOff: 'NPC logic paused',
       npcsHidden: 'NPC bodies not drawn',
       grassHidden: 'grass not drawn',
@@ -355,6 +361,7 @@
     const others = Object.entries(summary).filter(([id]) => id !== 'default' && id !== 'defaultAgain').sort((a, b) => b[1].savesMs - a[1].savesMs);
     lastText = [
       `Base cost A/B — ${lastReport.at} — area ${area} — ${lastReport.renderer} @ dpr ${round1(lastReport.devicePixelRatio)}`,
+      `Starting held replay mode: ${lastReport.heldReplayMode ?? 'unavailable'}`,
       fmt('BASELINE', base) + `  (both default windows; trimmed-mean noise between them ${noiseMs} ms)`,
       fmt('default', summary.default),
       fmt('defaultAgain', summary.defaultAgain),
