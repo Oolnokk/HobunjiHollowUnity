@@ -143,9 +143,51 @@ function testLabControls() {
   assert.equal(source.split('deps.regenerateWildernessLab(_wildernessLabChunksPerSide(), null, _wildernessLabOptions())').length, 3);
 }
 
+function testLabNativeFoliage() {
+  const generator = require('../docs/js/wilderness-map-generator.js');
+  const terrain = require('../docs/js/terrain-preview.js');
+  require('../docs/js/locale-terrain-placement.js').install(generator);
+  const game = fs.readFileSync('docs/game.js', 'utf8');
+  const layouts = new Map([['map_southern_cloud_forest', { sentinel: true }]]);
+  const zones = { map_wilderness_lab: {}, map_northern_cliffs: {}, map_southern_cloud_forest: { cloudForest: true },
+    map_western_slope: {}, map_eastern_mire: {}, map_opening_cloud_forest: { cloudForest: true } };
+  const dirty = new Set(); // In-place regeneration marks the disposable scene dirty.
+  const logs = []; // Generation evidence appears in the mobile Debug log.
+  const context = { WildernessMapGenerator: generator, TerrainPreview: terrain,
+    window: { WildernessChunks: { constants: { CHUNK_TILES: 16 } } },
+    _zoneLayouts: layouts, EXTERIOR_ZONES: zones, currentArea: 'map_wilderness_lab',
+    _dirtyZoneScenes: dirty, _disposeZoneScene() {}, debugLog: message => logs.push(message) };
+  vm.runInNewContext(game.slice(game.indexOf('      function regenerateWildernessLab('), game.indexOf('      window.__regenerateWildernessLab')) + '\nregenerate = regenerateWildernessLab;', context);
+  const prelude = game.slice(game.indexOf('        const foliageZoneId = mapId'), game.indexOf('        const resetState =', game.indexOf('        const foliageZoneId = mapId')));
+  const choice = game.slice(game.indexOf('              const isDeadTree = foliageIsWesternSlope'), game.indexOf('              const isKomaHedge =', game.indexOf('              const isDeadTree = foliageIsWesternSlope')));
+  const species = new Function('mapId', '_zoneLayouts', 'EXTERIOR_ZONES', 'tile', prelude + choice +
+    "\nreturn isDeadTree ? 'dead tree' : isDeadBush ? 'dead bush' : isCrownedPine ? 'crowned pine' : isShadewood ? 'shadewood' : isBush ? 'bush' : isStump ? 'stump' : 'shrub';");
+  const recipes = [[undefined, 'crowned pine'], ['map_northern_cliffs', 'crowned pine'],
+    ['map_southern_cloud_forest', 'shadewood'], ['map_western_slope', 'dead tree'], ['map_eastern_mire', 'shrub']];
+  for (const [sourceZoneId, expected] of recipes) {
+    assert.equal(context.regenerate(4, 'lab_tree_regression_1', { sourceZoneId }), true);
+    const layout = layouts.get('map_wilderness_lab');
+    assert.equal(layout.cols, 64);
+    assert.equal(layout.rows, 64);
+    assert.equal(layout.labFoliageZoneId, sourceZoneId || 'map_northern_cliffs');
+    const copses = layout.tiles.filter(tile => tile.type === 'shrub' && tile.floraKind === 'copse');
+    assert(copses.length > 0, 'fixed seed contains real generated copses');
+    for (const tile of copses) assert.equal(species('map_wilderness_lab', layouts, zones, tile), expected);
+    assert(dirty.has('map_wilderness_lab'));
+    assert(logs.at(-1).includes('generated copse tiles ' + copses.length));
+  }
+  assert.equal(species('map_southern_cloud_forest', layouts, zones, { floraKind: 'copse' }), 'shadewood');
+  assert.equal(species('map_opening_cloud_forest', layouts, zones, { floraKind: 'copse' }), 'shadewood');
+  assert.equal(species('map_northern_cliffs', layouts, zones, { floraKind: 'copse' }), 'crowned pine');
+  assert.equal(species('map_western_slope', layouts, zones, { floraKind: 'copse' }), 'dead tree');
+  assert.equal(species('map_eastern_mire', layouts, zones, { floraKind: 'copse' }), 'shrub');
+  assert.equal(layouts.get('map_southern_cloud_forest').sentinel, true);
+}
+
 (async () => {
   await testCompletionNotice();
   testLabControls();
+  testLabNativeFoliage();
   const f = fixture();
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));
