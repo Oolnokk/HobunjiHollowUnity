@@ -518,7 +518,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   for (let d = day + 1; d < day + 100 && !quietWindow; d++) {
     for (const h of [6, 10, 14, 18]) {
       const plan = pora.__test.zoneExpedition(returnZone, d, h, 1);
-      if (plan.porakaneki || plan.omgurku) activeWindow = { day: d, hour: h };
+      if (plan.omgurku) activeWindow = { day: d, hour: h };
+      else if (plan.porakaneki) continue; // Require an actual Omgurku quarry in the preceding expedition.
       else if (activeWindow) { quietWindow = { day: d, hour: h }; break; }
     }
   }
@@ -530,6 +531,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   // Before either tribe's planner updates, a recalled quarry is no longer
   // eligible to the earlier-running Porakaneki band.
   const priorTravellers = omg.travellingHunters(returnZone, 0);
+  assert(priorTravellers.length > 0, 'test has a real travelling Omgurku to invalidate');
   day = quietWindow.day; hour = quietWindow.hour;
   assert(priorTravellers.every(hunter => !omg.isTravellingHunter(hunter, 0)), 'owning tribe schedule invalidates stale quarry records before its tick');
   assert.equal(omg.travellingHunters(returnZone, 0).length, 0, 'recall stops exposing stale travellers immediately');
