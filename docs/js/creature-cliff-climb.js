@@ -566,6 +566,9 @@
       for (let d = Math.max(probe + 0.35, 1.0); d <= maxDistance + 0.001; d += 0.22) {
         const x = sx + ux * d, z = sz + uz * d;
         if (Math.hypot(x - px, z - pz) < 0.25) continue;
+        // Keep a small interior landing margin: a wider body's last
+        // horizontal slice must clear the rock before its feet descend.
+        if (isRock && Math.min(x - Math.floor(x), 1 - (x - Math.floor(x)), z - Math.floor(z), 1 - (z - Math.floor(z))) < Math.min(0.48, body.radius + 0.08)) continue;
         const candidate = groundHopPoint(c, x, z);
         if (!candidate || !hopClear(candidate, candidate.y, c, body, budget)) continue;
         to = candidate; break;
