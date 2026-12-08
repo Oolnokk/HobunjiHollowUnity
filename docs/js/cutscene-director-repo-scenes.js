@@ -96,19 +96,11 @@
     const guide = { c: 3, r: 3 }; // Used as Spearhead's adjacent starting tile in the Director-only authoring fixture.
     const porch = { c: 8, r: 9 }; // Used as Spearhead's representative farmhouse approach tile for editing movement/camera stages.
     const playerPorch = { c: 7, r: 9 }; // Used as the player's neighboring farmhouse stop so both walkers remain separately inspectable.
-    const camera = {
-      id: 'farm_introduction_south', label: 'Farm introduction south camera',
-      position: { x: cols / 2, y: Math.max(rows + 8, cols / aspect * .85 + 8) / 2, z: rows - .5 },
-      target: { x: cols / 2, y: 1, z: rows / 2 },
-      fovDeg: 75, blendSeconds: 1.25, trackSpeaker: false, stagePlayer: false,
-    }; // Matches openingFarmTourPoints()' current wide south-to-north camera math at the desktop authoring aspect.
-    const houseCamera = {
-      id: 'farm_introduction_house',
-      position: { x: porch.c + .5, y: 3, z: porch.r + 8.5 },
-      target: { x: porch.c + .5, y: 1.7, z: porch.r - .5 },
-      fovDeg: 60, blendSeconds: 1.25, trackSpeaker: false,
-    }; // Represents a north-facing farmhouse door; live gameplay still rebuilds this camera from the player's actual rotated farmhouse door normal.
-    return { entry, guide, porch, playerPorch, camera, houseCamera };
+    const cameraFrame = { // Uses the shipping starter footprint and representative south-facing door; the scene builder owns all lens math.
+      cols, rows, aspect, rects: [{ col: 5, row: 6, w: 4, h: 3 }, { col: 9, row: 6, w: 3, h: 3 }],
+      front: { door: { c: 8, r: 8 }, approach: porch },
+    };
+    return { entry, guide, porch, playerPorch, cameraFrame };
   }
 
   function authoringArgsFor(entry) {
