@@ -436,6 +436,7 @@
   function naturalHopTile(tile) {
     if (!tile || tile.mapBoundary || isBoundary(tile) || tile.incline || tile._banditTentCollisionId) return false;
     const type = String(tile.type).toLowerCase();
+    if (type === 'rock' && (tile.boulderId || tile.rockKind === 'undiggableBoulder')) return false;
     return !['void', 'pit', 'river', 'stream', 'trench'].includes(type) && (!deps.isSolid(tile.type) || type === 'rock');
   }
   function hopFeet(plan, t) {
@@ -518,7 +519,7 @@
     const tile = tileAtPx(grid(), x * deps.TILE, z * deps.TILE);
     if (!naturalHopTile(tile) || String(tile.type).toLowerCase() !== 'rock') return null;
     const y = window.ProjectileTileCover?.coverTop?.(tile, Math.floor(x), Math.floor(z));
-    if (!Number.isFinite(y) || y <= from.y + 0.1 || !smallRockTop(tile, Math.floor(x), Math.floor(z), from.y)) return null;
+    if (!Number.isFinite(y) || y <= from.y + 0.1 || smallRockTop(tile, Math.floor(x), Math.floor(z), from.y) == null) return null;
     // The body must fit on the actual rock, rather than land on its edge.
     if (Math.min(x - Math.floor(x), 1 - (x - Math.floor(x)), z - Math.floor(z), 1 - (z - Math.floor(z))) < Math.max(0.2, body.radius)) return null;
     return hopClear({x,z}, y, c, body, budget) ? {x,z,y,kind:'rock'} : null;
@@ -534,48 +535,53 @@
     // Use a bounded ray to identify one contiguous patch. No flood-fill or
     // per-rock path search; every point still uses the real collision authority.
     let first = null, last = null, peak = -Infinity, low = Infinity, ground = null;
+    let sampledCol = null, sampledRow = null, top = null; // Reuse the same tile's cover height throughout the short ray scan.
     const g = grid();
     for (let d = 0.05; d <= maxDistance; d += 0.05) {
       const x = from.x + ux * d, z = from.z + uz * d;
       const col = Math.floor(x), row = Math.floor(z), tile = g?.[row]?.[col];
-      const top = smallRockTop(tile, col, row, from.y);
+      if (col !== sampledCol || row !== sampledRow) {
+        sampledCol = col; sampledRow = row; top = smallRockTop(tile, col, row, from.y);
+      }
       if (top != null) {
         if (ground) break;
-        if (!first) first = { d, x, z, y: top };
-        last = { d, x, z, y: top }; peak = Math.max(peak, top); low = Math.min(low, top);
+        if (!first) first = { d, col, row };
+        last = { d, col, row }; peak = Math.max(peak, top); low = Math.min(low, top);
       } else if (first) {
-        if (!naturalHopTile(tile) || deps.isSolid(tile.type)) return null;
-        ground = { d, x, z };
+        if (!naturalHopTile(tile) || deps.isSolid(tile.type)) return false;
+        ground = { d };
         break;
       } else if (!naturalHopTile(tile) || deps.isSolid(tile.type)) return null;
     }
-    if (!first || !last || !ground || first.d > probe + 0.1 || peak - low > 0.12) return null;
-    const length = last.d - first.d;
-    if (length < 1.15) return null; // Existing single-rock hop remains available below.
+    if (!first || !last || first.d > probe + 0.1) return null;
+    if (first.col === last.col && first.row === last.row && ground) return null; // Isolated rock: existing short-hop solver.
+    // False denotes a patch which cannot be proven continuous, distinct from
+    // null (an isolated rock). Never fall back to jumping across a rejected patch.
+    if (!ground || peak - low > 0.12) return false;
     // The whole body must be over the patch before entering its continuous
     // top phase; and fully clear it before lowering to native ground.
     const inset = body.radius + 0.06;
     const aD = first.d + inset, bD = last.d - inset;
-    if (bD <= aD) return null;
+    if (bD <= aD) return false;
     const a = { x: from.x + ux * aD, z: from.z + uz * aD, y: peak, kind:'rock' };
     const b = { x: from.x + ux * bD, z: from.z + uz * bD, y: peak, kind:'rock' };
     // Similar-height rock tiles form a continuous surface. Do not allow a
     // gap, tall boulder or independently blocked body volume.
     const endD = ground.d + inset + 0.10;
-    if (endD > maxDistance) return null;
+    if (endD > maxDistance) return false;
     const to = groundHopPoint(c, from.x + ux * endD, from.z + uz * endD);
-    if (!to || !hopClear(to,to.y,c,body,budget)) return null;
+    if (!to || !hopClear(to,to.y,c,body,budget)) return false;
     const up = planHopLeg(c, from, a, body, budget, true);
-    if (!up) return null;
+    if (!up) return false;
     const surface = {from:a,to:b,delay:0,duration:(bD-aD)/Math.max(0.5,Math.min(4,speed/deps.TILE)),surface:true};
     for (let i=0,n=Math.max(1,Math.ceil((bD-aD)/0.05));i<=n;i++) {
       const p=hopPoint(surface,surface.duration*i/n);
       const tile=g?.[Math.floor(p.z)]?.[Math.floor(p.x)];
       const top=smallRockTop(tile,Math.floor(p.x),Math.floor(p.z),from.y);
-      if (top==null || peak-top>0.12 || !hopClear(p,peak,c,body,budget)) return null;
+      if (top==null || peak-top>0.12 || !hopClear(p,peak,c,body,budget)) return false;
     }
     const down = planHopLeg(c, b, to, body, budget, true);
-    return down ? [up,surface,down] : null;
+    return down ? [up,surface,down] : false;
   }
   function planObstacleHop(c, goalX, goalY, speed) {
     if (!deps || !c || !deps.isZoneArea(deps.getCurrentArea()) || c.areaId !== deps.getCurrentArea() || c._mountHop || c._cliffClimb || c._cliffRouteTravel || c.health <= 0) return null;
@@ -600,7 +606,7 @@
     const isRock = String(tile.type).toLowerCase() === 'rock';
     if (!isRock && (tile === startTile || deps.isSolid(tile.type)
         || Math.abs(deps.tileSurfaceYInArea(tile, deps.getCurrentArea()) - startY) <= 0.55)) return false;
-    if (isRock && !smallRockTop(tile, Math.floor(px), Math.floor(pz), startY)) return false;
+    if (isRock && smallRockTop(tile, Math.floor(px), Math.floor(pz), startY) == null) return false;
     if (c.stableRole === 'mount' && !isRock) return false; // Player auto-travel handles small rocks only; manual vault owns other terrain.
     const now = performance.now(), failure = c._obstacleHopRetry;
     if (now < nextObstaclePlanAt || (failure && failure.area === c.areaId && now < failure.until)) return false;
@@ -609,7 +615,7 @@
     nextObstaclePlanAt = now + 250;
     c._obstacleHopRetry = { area: c.areaId, until: now + OBSTACLE_RETRY_MS };
     obstacleDebug.attempts++;
-    const perf = window.PerfProfiler?.begin('tribal obstacle hop plan');
+    const perf = window.PerfProfiler?.begin('shared small-obstacle hop plan');
     const body = obstacleBody(c), budget = { remaining: MAX_HOP_PLAN_PROBES }; // Shared by every candidate for this attempt.
     try {
       const from = groundHopPoint(c, sx, sz);
@@ -618,6 +624,7 @@
       if (isRock) {
         const patch = planRockPatch(c, from, ux, uz, probe, maxDistance, body, budget, speed);
         if (patch) return obstacleRecord(c, patch, body);
+        if (patch === false) return false;
         // Single-rock ballistic fallback remains useful for small isolated
         // obstacles. A multi-rock patch must never be crossed as a shortcut
         // without a verified continuous support.
