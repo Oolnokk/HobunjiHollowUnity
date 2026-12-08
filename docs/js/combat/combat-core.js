@@ -34,7 +34,7 @@
   const DEFAULT_TARGETING_CONFIG = Object.freeze({ // Safe synchronous policy used until authored attack values load.
     attackAlignmentHalfConeDeg: 45,
     attackAlignmentToleranceDeg: 2,
-    enemyAlignmentTurnRateDegS: 520,
+    enemyAlignmentTurnRateDegS: 1200, // Shared peak angular speed for combat tracking.
     playerAlignmentMinS: 0.11,
     playerAlignmentMaxS: 0.22,
     alignmentEasing: 'smoothstep',
@@ -154,6 +154,27 @@
     return Math.abs(attackAlignmentSolution(attacker, target, facing).deltaRad) <= halfConeRad;
   }
 
+  function alignmentResponseSeconds(distanceTiles) {
+    const distance = Number.isFinite(distanceTiles) ? Math.max(0, distanceTiles) : 0; // Actor-space separation.
+    return 0.055 + 0.15 / (1 + distance);
+  }
+
+  // Exact integration of d(error)/dt = -min(peak, error / response).
+  // Constant speed above the knee, exponential settling below it.
+  function alignmentTurnStep(deltaRad, dt, distanceTiles, multiplier = 1, peakRateRadS = THREE.MathUtils.degToRad(targetingConfig.enemyAlignmentTurnRateDegS)) {
+    if (!Number.isFinite(deltaRad) || !Number.isFinite(dt) || !Number.isFinite(multiplier) || !Number.isFinite(peakRateRadS)) return 0;
+    const elapsed = Math.min(0.1, Math.max(0, dt)) * Math.max(0, multiplier); // Hitch guard and recovery.
+    const error = Math.abs(deltaRad); // Remaining angular displacement.
+    const peak = Math.max(0, peakRateRadS); // Maximum angular speed.
+    if (!elapsed || !error || !peak) return 0;
+    const response = alignmentResponseSeconds(distanceTiles); // Proximity-scaled settling.
+    const knee = peak * response; // Threshold where the speed cap engages.
+    const cappedTime = Math.min(elapsed, Math.max(0, (error - knee) / peak)); // Time at peak.
+    const remaining = Math.max(0, error - peak * cappedTime); // Error entering exponential phase.
+    const settled = remaining * Math.exp(-(elapsed - cappedTime) / response); // Final error.
+    return Math.sign(deltaRad) * Math.min(error, Math.max(0, error - settled));
+  }
+
   function attackAlignmentStep(attacker, target, dt, options = {}) {
     const facing = Number(options.facing ?? attacker?.facing) || 0; // Current heading used by every transient alignment caller.
     const solution = attackAlignmentSolution(attacker, target, facing);
@@ -170,11 +191,9 @@
     }
     const turnMultiplier = Math.max(0, Number(options.turnMultiplier ?? 1)); // Post-attack recovery can slow turning without discarding input.
     const turnRateRadS = Math.max(0, Number(options.turnRateRadS) || THREE.MathUtils.degToRad(targetingConfig.enemyAlignmentTurnRateDegS)); // Authored enemy alignment speed.
-    const maxStep = turnRateRadS * turnMultiplier * Math.max(0, Number(dt) || 0);
+    const distanceTiles = Math.hypot(target.x - attacker.x, target.y - attacker.y) / (deps?.TILE || 64); // Same physical separation as camera tracking.
     const toleranceRad = THREE.MathUtils.degToRad(targetingConfig.attackAlignmentToleranceDeg); // Authored threshold that prevents sub-pixel windup delay.
-    const nextFacing = Math.abs(deltaRad) <= toleranceRad || maxStep >= Math.abs(deltaRad)
-      ? desiredFacing
-      : facing + Math.sign(deltaRad) * maxStep;
+    const nextFacing = facing + alignmentTurnStep(deltaRad, dt, distanceTiles, turnMultiplier, turnRateRadS);
     return {
       eligible: true,
       aligned: Math.abs(signedAngleDelta(desiredFacing, nextFacing)) <= toleranceRad,
@@ -980,6 +999,8 @@
     meleeAimSolution,
     targetInsideAttackCone,
     attackAlignmentStep,
+    alignmentResponseSeconds,
+    alignmentTurnStep,
     playerAttackAlignmentDuration,
     playerAttackAlignmentProgress,
     applyTargetingConfig,
