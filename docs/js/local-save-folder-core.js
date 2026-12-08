@@ -160,6 +160,7 @@
       changeSyncPending: _changeSyncTimer !== null,
       backgroundSyncQueued: _backgroundSyncQueued,
       backgroundSaveYields: _sliceYields, // Idle yields taken by sliced background autosaves.
+      autosaveScheduler: window.HobunjiAutosaveScheduler?.getStatus?.() || null, // Frame budget and off-thread hashing diagnostics.
       dataLossRisk: _lastDataLossRisk,
       patternMirror: _lastPatternMirror,
       saveFileWork: { ..._lastSaveWork },
@@ -259,17 +260,18 @@
     if (_backgroundSyncQueued || !_autoSyncArmed || _state !== 'ready') return;
     _backgroundSyncQueued = true;
     const epoch = _autoSyncEpoch; // A delayed callback may not save through a later folder connection.
-    const run = () => {
+    const run = (budget = SLICE_BUDGET_MS) => {
       if (epoch !== _autoSyncEpoch) return;
       _backgroundSyncQueued = false;
       if (_state !== 'ready' || !_autoSyncArmed) return;
-      syncNow({ automatic: true, reason }).catch(error => {
+      syncNow({ automatic: true, reason, idleBudget: budget }).catch(error => {
         _lastError = String(error?.message || error);
         _lastAction = 'autosync-error';
         notify();
       });
     };
-    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 2000 });
+    if (window.HobunjiAutosaveScheduler) window.HobunjiAutosaveScheduler.wait(2000).then(run);
+    else if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => run(), { timeout: 2000 });
     else setTimeout(run, 50);
   }
 
@@ -289,7 +291,7 @@
     _lastObservedFingerprint = observeBrowserFingerprint(_folderSupportsFarmLayouts);
     _autoTimer = setInterval(() => {
       if (_changeSyncTimer !== null) { clearTimeout(_changeSyncTimer); _changeSyncTimer = null; }
-      requestBackgroundSync('folder-timer'); // The regular 30-second save remains the fallback for changes not reflected in browser storage.
+      requestBackgroundSync('folder-timer'); // The regular 90-second save remains the fallback for changes not reflected in browser storage.
     }, AUTO_SYNC_MS);
     _changePollTimer = setInterval(() => {
       if (_state !== 'ready' || !_autoSyncArmed) return;
@@ -422,11 +424,13 @@
   const HASH_SLICE_CHARS = 1 << 18; // ~0.5-1 ms of hashing on a desktop.
   let _sliceYielding = false;
   let _sliceStartedAt = 0;
+  let _sliceBudgetMs = SLICE_BUDGET_MS; // Current idle deadline budget, refreshed at each yield.
   let _sliceYields = 0; // Diagnostics: idle yields taken by background saves.
   function sliceNow() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   async function yieldSlice() {
-    if (!_sliceYielding || sliceNow() - _sliceStartedAt <= SLICE_BUDGET_MS) return;
-    await new Promise(resolve => {
+    if (!_sliceYielding || sliceNow() - _sliceStartedAt <= _sliceBudgetMs) return;
+    if (window.HobunjiAutosaveScheduler) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(250);
+    else await new Promise(resolve => {
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 250 });
       else setTimeout(resolve, 0);
     });
@@ -435,14 +439,20 @@
   }
   async function contentFingerprintSliced(raw) {
     if (!_sliceYielding || raw.length <= HASH_SLICE_CHARS) return contentFingerprint(raw);
+    if (raw.length >= 1_000_000 && window.HobunjiAutosaveScheduler) {
+      const digest = await window.HobunjiAutosaveScheduler.hash(raw); // Immutable JSON text; no live objects cross the worker boundary.
+      if (digest !== null) return digest;
+    }
     let a = 2166136261, b = 0x9e3779b9; // Same state and steps as contentFingerprint().
-    for (let start = 0; start < raw.length; start += HASH_SLICE_CHARS) {
-      const end = Math.min(raw.length, start + HASH_SLICE_CHARS);
+    for (let start = 0; start < raw.length;) {
+      const chunk = Math.max(16384, Math.floor(HASH_SLICE_CHARS * _sliceBudgetMs / SLICE_BUDGET_MS)); // Smaller chunks when the browser has little headroom.
+      const end = Math.min(raw.length, start + chunk);
       for (let i = start; i < end; i++) {
         const ch = raw.charCodeAt(i);
         a = Math.imul(a ^ ch, 16777619);
         b = Math.imul(b ^ ch, 2246822519);
       }
+      start = end;
       await yieldSlice();
     }
     return raw.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
@@ -1232,7 +1242,8 @@
   }
 
   async function _syncNowImplSliced(options) {
-    _sliceYielding = options.automatic === true && options.reason !== 'folder-unload'; // Only timer/change autosaves yield.
+    _sliceYielding = options.automatic === true && options.reason !== 'folder-unload' && options.recoveryKind !== 'mapChange'; // Travel, quit and explicit saves never wait for frame headroom.
+    _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
     try { return await _syncNowImpl(options); }
     finally { _sliceYielding = false; }
