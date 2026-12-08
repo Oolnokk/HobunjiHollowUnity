@@ -527,8 +527,13 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   for (let i = 0; i < 35; i++) tick(4.1);
   const beforeRecall = [pora, omg].map(runtime => runtime.debugSnapshot().zones[returnZone].camps);
   assert(beforeRecall.some(camps => camps.some(camp => camp.huntingParties.length > 0)), 'an actual party is out before recall');
+  // Before either tribe's planner updates, a recalled quarry is no longer
+  // eligible to the earlier-running Porakaneki band.
+  const priorTravellers = omg.travellingHunters(returnZone, 0);
   day = quietWindow.day; hour = quietWindow.hour;
-  tick(4.1);
+  assert(priorTravellers.every(hunter => !omg.isTravellingHunter(hunter, 0)), 'owning tribe schedule invalidates stale quarry records before its tick');
+  assert.equal(omg.travellingHunters(returnZone, 0).length, 0, 'recall stops exposing stale travellers immediately');
+  tick(0.21);
   for (const runtime of [pora, omg]) {
     assert(runtime.debugSnapshot().zones[returnZone].camps.every(camp => camp.huntingParties.length === 0), 'quiet window recalls every expedition');
   }
