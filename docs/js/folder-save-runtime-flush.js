@@ -104,7 +104,8 @@
       // saveMemberWorldData is the canonical write of the live general bag,
       // relationships, quest/world-member state, etc. The folder mirror must
       // never run first or it can faithfully copy an older localStorage image.
-      if (window.CharacterMetaSave?.flush?.() === false) throw new Error('Character metadata flush rejected the write.');
+      const combined = saveMemberWorldData?.includesPendingCharacterMeta === true && typeof window.CharacterMetaSave?.commitWithPending === 'function'; // Legacy writers still require the preliminary metadata flush.
+      if (!combined && window.CharacterMetaSave?.flush?.() === false) throw new Error('Character metadata flush rejected the write.');
       if (typeof saveMemberWorldData === 'function' && saveMemberWorldData() === false) {
         throw new Error('Member save serializer rejected the write; browser/folder sync was not completed.');
       }

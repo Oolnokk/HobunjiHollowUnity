@@ -10283,7 +10283,8 @@
         try {
           const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock));
+          else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
           window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
@@ -10292,6 +10293,8 @@
           return false; // Existing callers may ignore this result; custody uses it to avoid finalizing incomplete transfers.
         }
       }
+
+      saveMemberWorldData.includesPendingCharacterMeta = true; // Explicit canonical writer capability for RuntimeFlush.
 
       function flushLootMemberSave() {
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;

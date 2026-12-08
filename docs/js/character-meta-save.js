@@ -46,6 +46,28 @@
     }
   }
 
+  function commitWithPending(meta, capture) {
+    const receipts = []; // Only acknowledge mutations demonstrably included in the successful write.
+    if (!window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
+      for (const character of (meta?.characters || [])) {
+        const id = character.id, patch = pending.get(id);
+        const changes = [...(pendingMutations.get(id)?.entries() || [])];
+        if (patch) Object.assign(character, patch);
+        for (const [, change] of changes) change(character, meta);
+        if (patch || changes.length) receipts.push({ id, patch, changes });
+      }
+    }
+    const captured = capture(meta);
+    localStorage.setItem(META_KEY, JSON.stringify(captured)); // On failure, the complete queue remains pending.
+    for (const { id, patch, changes } of receipts) {
+      if (patch && pending.get(id) === patch) pending.delete(id);
+      const live = pendingMutations.get(id);
+      for (const [key, change] of changes) if (live?.get(key) === change) live.delete(key);
+      if (live && !live.size) pendingMutations.delete(id);
+    }
+    return true;
+  }
+
   function stageMutation(key, mutate) {
     const characterId = window.__hobunjiPlayerProfile?.characterId; // The current character owns the in-memory delta until a verified folder commit or later browser flush.
     if (!characterId || typeof key !== 'string' || !key || typeof mutate !== 'function') return false;
@@ -64,7 +86,7 @@
   function schedule(patch) {
     const characterId = window.__hobunjiPlayerProfile?.characterId;
     if (!characterId) return;
-    pending.set(characterId, Object.assign(pending.get(characterId) || {}, patch));
+    pending.set(characterId, Object.assign({}, pending.get(characterId) || {}, patch)); // Immutable queue identity for atomic commit receipts.
     const now = Date.now();
     const wasIdle = !queued;
     if (!queued) { queued = true; firstPendingAt = now; }
@@ -89,5 +111,5 @@
     return !!characterId && typeof mutator === 'function' && write(characterId, mutator);
   }
 
-  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending });
+  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending });
 })();
