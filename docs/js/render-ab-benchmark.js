@@ -869,6 +869,59 @@
     return true;
   }
 
+  // Only constructed after sampling and restoration; never adds HUD work to measured frames.
+  function showBenchmarkResult(label, status, reportText = '') {
+    document.getElementById('renderAbCompletion')?.remove();
+    const panel = document.createElement('section'); // Persistent, dismissible on-device result.
+    panel.id = 'renderAbCompletion';
+    panel.setAttribute('role', 'status');
+    Object.assign(panel.style, {
+      position: 'fixed', top: 'max(12px, env(safe-area-inset-top))', left: '50%',
+      transform: 'translateX(-50%)', zIndex: '10000', width: 'max-content',
+      maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box', padding: '12px',
+      background: '#202820', color: '#fff', border: '1px solid #a3b899',
+      borderRadius: '8px', boxShadow: '0 4px 16px #0008', fontSize: '14px',
+    });
+    const heading = document.createElement('strong'); // Announces completion, cancellation or failure.
+    heading.textContent = label + ': ' + status;
+    const actions = document.createElement('div'); // Explicit user-gesture clipboard retry and dismissal.
+    Object.assign(actions.style, { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' });
+    const dismiss = document.createElement('button'); // Notification remains until acknowledged.
+    dismiss.type = 'button';
+    dismiss.className = 'settings-small-btn';
+    dismiss.textContent = 'Dismiss';
+    dismiss.addEventListener('click', () => panel.remove());
+    panel.append(heading, actions);
+    if (reportText) {
+      const copy = document.createElement('button'); // Captures this run's report, never a later run's mutable text.
+      copy.type = 'button';
+      copy.className = 'settings-small-btn';
+      copy.textContent = 'Copy report';
+      const fallback = document.createElement('textarea'); // Manual selection when the browser blocks clipboard access.
+      fallback.readOnly = true;
+      fallback.value = reportText;
+      fallback.setAttribute('aria-label', 'Benchmark report');
+      Object.assign(fallback.style, { display: 'none', width: '100%', boxSizing: 'border-box', marginTop: '8px', height: '100px' });
+      const attemptCopy = async (manual = false) => {
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+          await navigator.clipboard.writeText(reportText);
+          copy.textContent = 'Copied — copy again';
+        } catch (_) {
+          copy.textContent = 'Copy report';
+          if (manual) { fallback.style.display = 'block'; fallback.focus(); fallback.select(); }
+        }
+      };
+      copy.addEventListener('click', () => { void attemptCopy(true); });
+      actions.append(copy);
+      panel.append(fallback);
+      void attemptCopy();
+    }
+    actions.append(dismiss);
+    document.body.append(panel);
+    try { window.ToastNotifications?.showToast?.(heading.textContent, status === 'Complete'); } catch (_) {}
+  }
+
   function installOptInRow(after) {
     if (typeof after?.insertAdjacentElement !== 'function') return after;
     const row = document.createElement('div');
@@ -890,19 +943,17 @@
     button.textContent = 'Run';
     button.addEventListener('click', async () => {
       if (running) { cancelOptIns(); return; }
+      document.getElementById('renderAbCompletion')?.remove();
       button.textContent = 'Cancel';
       try {
         document.getElementById('mpClose')?.click();
         const report = await runOptIns();
-        button.textContent = report.aborted ? 'Stopped' : 'Done';
-        try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(lastText); if (!report.aborted) button.textContent = 'Copied'; } }
-        catch (_) { /* Debug log retains the report if clipboard access is denied. */ }
         window.__farmLog?.(lastText, 'info');
+        showBenchmarkResult('Opt-in performance A/B', report.aborted ? 'Stopped — ' + report.aborted : 'Complete', lastText);
       } catch (error) {
-        button.textContent = 'Failed';
         window.__farmLog?.('[Opt-in performance A/B] ' + (error?.message || error), 'warn');
-      }
-      setTimeout(() => { button.textContent = 'Run'; }, 4000);
+        showBenchmarkResult('Opt-in performance A/B', 'Failed — ' + (error?.message || error));
+      } finally { button.textContent = 'Run'; }
     });
     row.append(label, button);
     after.insertAdjacentElement('afterend', row);
@@ -932,18 +983,17 @@
     button.textContent = 'Run';
     button.addEventListener('click', async () => {
       if (running) return;
+      document.getElementById('renderAbCompletion')?.remove();
       button.textContent = 'Running…';
       try {
         await new Promise(resolve => setTimeout(resolve, 1500)); // Time to close the menu.
         await run();
-        try { await navigator.clipboard?.writeText?.(lastText); button.textContent = 'Copied'; }
-        catch (_) { button.textContent = 'Done'; }
         window.__farmLog?.(lastText, 'info');
+        showBenchmarkResult('Render A/B benchmark', 'Complete', lastText);
       } catch (error) {
-        button.textContent = 'Failed';
         window.__farmLog?.(`[RenderABBenchmark] ${error?.message || error}`, 'warn');
-      }
-      setTimeout(() => { button.textContent = 'Run'; }, 4000);
+        showBenchmarkResult('Render A/B benchmark', 'Failed — ' + (error?.message || error));
+      } finally { button.textContent = 'Run'; }
     });
     row.append(label, button);
     anchor.insertAdjacentElement('afterend', row);

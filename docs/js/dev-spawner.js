@@ -102,6 +102,12 @@
     return Math.max(1, Math.min(8, Math.round(Math.sqrt(raw))));
   }
 
+  function _wildernessLabOptions() {
+    const selected = document.getElementById('devWildernessLabBiome')?.value; // Used for the same generation recipe on entry and regeneration.
+    const zoneIds = window.WildernessMapGenerator?.zoneMapIds?.() || [];
+    return zoneIds.includes(selected) ? { sourceZoneId: selected } : {};
+  }
+
   function teleportToWildernessLab() {
     if (deps.getCurrentArea() === WILDERNESS_LAB_ZONE_ID) {
       const back = _wildernessLabReturnAnchor || { area: 'farm', x: (deps.COLS / 2) * deps.TILE, y: (deps.ROWS / 2) * deps.TILE };
@@ -121,8 +127,8 @@
       });
       return;
     }
-    if (!deps.regenerateWildernessLab(_wildernessLabChunksPerSide())) {
-      deps.showToast('Wilderness Chunk Lab failed to generate — see debug log.', true);
+    if (!deps.regenerateWildernessLab(_wildernessLabChunksPerSide(), null, _wildernessLabOptions())) {
+      deps.showToast('Wilderness Chunk Lab failed to generate — see debug log.', false);
       return;
     }
     _wildernessLabReturnAnchor = { area: deps.getCurrentArea(), x: deps.player.x, y: deps.player.y };
@@ -148,8 +154,8 @@
       deps.showToast('Enter the Wilderness Chunk Lab first.', true);
       return;
     }
-    if (!deps.regenerateWildernessLab(_wildernessLabChunksPerSide())) {
-      deps.showToast('Regeneration failed — see debug log.', true);
+    if (!deps.regenerateWildernessLab(_wildernessLabChunksPerSide(), null, _wildernessLabOptions())) {
+      deps.showToast('Regeneration failed — see debug log.', false);
       return;
     }
     deps.startSceneTransition(() => {

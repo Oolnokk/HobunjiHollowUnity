@@ -78,7 +78,74 @@ function fixture() {
     setArea(next) { area = next; }, setOutline(next) { outline = next; } };
 }
 
+async function testCompletionNotice() {
+  let current = null; // Fake document's currently mounted completion panel.
+  const copied = [], toasts = [];
+  let denyClipboard = true;
+  function element(tag) {
+    return {
+      tag, children: [], style: {}, handlers: {},
+      setAttribute() {}, append(...children) { this.children.push(...children); },
+      addEventListener(name, cb) { this.handlers[name] = cb; },
+      remove() { if (current === this) current = null; },
+      focus() {}, select() { this.selected = true; },
+    };
+  }
+  const document = { createElement: element, getElementById: () => current,
+    body: { append(panel) { current = panel; } } };
+  const navigator = { clipboard: { async writeText(text) {
+    if (denyClipboard) throw Error('Denied');
+    copied.push(text);
+  } } };
+  const window = { ToastNotifications: { showToast: (...args) => toasts.push(args) } };
+  const source = files[1]; // Exercise the exact UI helper without running a frame benchmark.
+  const context = { document, navigator, window };
+  vm.runInNewContext(source.slice(source.indexOf('  function showBenchmarkResult('), source.indexOf('  function installOptInRow(')), context);
+  context.showBenchmarkResult('Opt-in performance A/B', 'Complete', 'first report');
+  assert.equal(current.children[0].textContent, 'Opt-in performance A/B: Complete');
+  assert.equal(toasts[0][1], true);
+  const panel = current;
+  const [copy, dismiss] = panel.children[1].children;
+  await Promise.resolve();
+  copy.handlers.click();
+  await Promise.resolve();
+  assert.equal(panel.children[2].style.display, 'block');
+  assert.equal(panel.children[2].selected, true);
+  denyClipboard = false;
+  copy.handlers.click();
+  await Promise.resolve();
+  assert.deepEqual(copied, ['first report']);
+  assert.match(copy.textContent, /Copied/);
+  dismiss.handlers.click();
+  assert.equal(current, null);
+  context.showBenchmarkResult('Opt-in performance A/B', 'Stopped — Cancelled.', 'partial report');
+  assert.equal(toasts.at(-1)[1], false);
+  context.showBenchmarkResult('Opt-in performance A/B', 'Failed — no scene');
+  assert.equal(current.children[1].children.length, 1, 'no stale report on failure');
+}
+
+function testLabControls() {
+  const source = fs.readFileSync('docs/js/dev-spawner.js', 'utf8');
+  const html = fs.readFileSync('docs/index.html', 'utf8');
+  const select = html.match(/<select id="devWildernessLabSize"[\s\S]*?<\/select>/)[0];
+  assert.deepEqual([...select.matchAll(/option value="(\d+)"/g)].map(m => +m[1]), [1,4,9,16,25,36,49,64]);
+  const biome = html.match(/<select id="devWildernessLabBiome"[\s\S]*?<\/select>/)[0];
+  const ids = ['map_northern_cliffs', 'map_southern_cloud_forest', 'map_western_slope', 'map_eastern_mire'];
+  for (const id of ids) assert(biome.includes('value="' + id + '"'));
+  let selected = ids[1];
+  const context = { document: { getElementById: id => ({ value: id === 'devWildernessLabSize' ? '64' : selected }) },
+    window: { WildernessMapGenerator: { zoneMapIds: () => ids } } };
+  vm.runInNewContext(source.slice(source.indexOf('  function _wildernessLabChunksPerSide('), source.indexOf('  function teleportToWildernessLab(')), context);
+  assert.equal(context._wildernessLabChunksPerSide(), 8);
+  assert.equal(context._wildernessLabOptions().sourceZoneId, ids[1]);
+  selected = 'invalid';
+  assert.equal(context._wildernessLabOptions().sourceZoneId, undefined);
+  assert.equal(source.split('deps.regenerateWildernessLab(_wildernessLabChunksPerSide(), null, _wildernessLabOptions())').length, 3);
+}
+
 (async () => {
+  await testCompletionNotice();
+  testLabControls();
   const f = fixture();
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));

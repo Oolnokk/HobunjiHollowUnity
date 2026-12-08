@@ -230,7 +230,7 @@
   <!-- Shared rig ownership must load before the NPC dance/hand scripts injected by action locks. -->
   <script src="js/rig-transform-layers.js?v=20261202rigGaze1"></script>
   <!-- Reusable movement/tool/action suppression and dynamically loaded social presentation. -->
-  <script src="js/character-action-locks.js?v=20261207h216fe31"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
+  <script src="js/character-action-locks.js?v=20261207chunkLab2"></script> <!-- Shared quaternion-safe ownership for procedural rig deformations. -->
   <script src="js/npc-character-state.js?v=20261202rigNpcLean1"></script>
   <script src="js/npc-movement-head-target.js?v=20261202rigGaze1"></script> <!-- Shared invisible movement gaze for allied NPC walkers and humanoid hostiles. -->
   <script src="js/offarea-npc-tick.js?v=20261130weekend3"></script> <!-- Logical off-map NPC schedules, with an opt-in legacy coarse movement mode. -->
@@ -756,7 +756,7 @@
   <script src="js/enemy-collision-reposition.js?v=20261204hitLockAudit2"></script>
   <script src="js/farm-surface-sample.js?v=20261016a"></script>
   <script src="js/farm-furniture-surface-elevation.js?v=20261002hwinlift1"></script>
-  <script src="js/dev-spawner.js?v=20261129omgurkuCoat1"></script>
+  <script src="js/dev-spawner.js?v=20261207chunkLab2"></script>
   <script src="js/dev-arena-pond-dummy.js?v=20261115nativeArena1"></script>
   <script src="js/camera-canopy-zoom.js?v=20261122canopy1"></script> <!-- Camera-vs-tree-canopy zoom floor (window.CameraCanopyZoom), extracted from game.js; before game.js. -->
   <script src="js/dev-inspect-tools.js?v=20261202worldCollision2"></script> <!-- Developer-only fly camera, enemy freeze and random dungeon jump (window.DevInspectTools); before game.js. -->
@@ -2504,14 +2504,32 @@
           <div data-dev-only class="settings-row">
             <div class="settings-label">
               <div class="settings-name">Teleport to Wilderness Chunk Lab</div>
-              <div class="settings-desc">Warp to a real procedurally generated wilderness zone sized down to just a few chunks, instead of a full map — for isolating terrain/foliage render cost and checking chunk unload/rebuild for anything that doesn't get released (pair with "Show Chunk Grid"/"Audit Loaded Chunks" below and the Performance Profiler's GPU counts). Press again to warp back.</div>
+              <div class="settings-desc">Warp to a real procedurally generated wilderness zone sized from 1 to 64 chunks (up to 128×128 tiles), instead of a full map — for isolating terrain/foliage render cost and checking chunk unload/rebuild for anything that doesn't get released (pair with "Show Chunk Grid"/"Audit Loaded Chunks" below and the Performance Profiler's GPU counts). Press again to warp back.</div>
             </div>
             <select id="devWildernessLabSize" aria-label="Wilderness lab size" class="settings-small-btn" style="cursor:pointer" title="Chunks per side">
               <option value="1">1 chunk</option>
               <option value="4">2×2 chunks</option>
               <option value="9">3×3 chunks</option>
+              <option value="16">4×4 chunks</option>
+              <option value="25">5×5 chunks</option>
+              <option value="36">6×6 chunks</option>
+              <option value="49">7×7 chunks</option>
+              <option value="64">8×8 chunks</option>
             </select>
             <button type="button" id="devTeleportWildernessLabBtn" class="settings-small-btn">Teleport</button>
+          </div>
+          <div data-dev-only class="settings-row">
+            <div class="settings-label">
+              <div class="settings-name">Wilderness Lab terrain biome</div>
+              <div class="settings-desc">Uses the selected wilderness generation recipe on the next teleport or regeneration. Lab streaming and presentation remain isolated from the real world.</div>
+            </div>
+            <select id="devWildernessLabBiome" aria-label="Wilderness lab terrain biome" class="settings-small-btn">
+              <option value="">Original lab (cliffs)</option>
+              <option value="map_northern_cliffs">Northern Cliffs</option>
+              <option value="map_southern_cloud_forest">Southern Cloud Forest</option>
+              <option value="map_western_slope">Western Slope</option>
+              <option value="map_eastern_mire">Eastern Mire</option>
+            </select>
           </div>
           <div data-dev-only class="settings-row">
             <div class="settings-label">
