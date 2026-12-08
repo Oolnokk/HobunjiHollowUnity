@@ -735,11 +735,12 @@ const overlapStart = heldRender.indexOf('  function hasOverlappingHeldCover(');
 const overlapEnd = heldRender.indexOf('  function isDescendantOf(', overlapStart);
 assert.ok(overlapStart > 0 && overlapEnd > overlapStart, 'the live renderer exposes the conservative overlap check');
 const screenRect = { x: 0, y: 0, z: 48, w: 48 };
-const heldOverlap = new Function('replayScissorRect', 'footTintScreenRect', 'setReplayCullFrustum',
+const overlapFixture = new Function('replayScissorRect', 'footTintScreenRect', 'setReplayCullFrustum',
   'scissorTargetWidth', 'scissorTargetHeight', 'replayCullFrustum',
-  heldRender.slice(overlapStart, overlapEnd) + '\nreturn hasOverlappingHeldCover;')(
+  'let footTintBoundsValid = false, footTintBoundsWidth = 0, footTintBoundsHeight = 0;\n' + heldRender.slice(overlapStart, overlapEnd) + '\nreturn { overlap: hasOverlappingHeldCover, valid: () => footTintBoundsValid };')(
   (renderer, camera, meshes, out) => { Object.assign(out, screenRect); return !camera.nearPlaneCrossed; },
   {}, () => true, 1280, 720, { intersectsObject: cover => cover.overlapsFoot === true });
+const heldOverlap = overlapFixture.overlap;
 const coverNear = { geometry: {}, overlapsFoot: true };
 const coverFar = { geometry: {}, overlapsFoot: false };
 assert.equal(heldOverlap({}, {}, [], [coverNear]), false, 'no mesh means no tint pass');
@@ -748,8 +749,10 @@ assert.equal(heldOverlap({}, {}, [{}], [coverNear]), true, 'water overlapping a 
 assert.equal(heldOverlap({}, {}, [{}], [coverFar]), false, 'distant water does not trigger extra render passes');
 assert.equal(heldOverlap({}, { nearPlaneCrossed: true }, [{}], [coverFar]), true,
   'near-plane/uncertain bounds conservatively preserve tint');
+assert.equal(overlapFixture.valid(), false, 'failed projection invalidates the previously proven stencil region');
 assert.equal(heldOverlap({}, {}, [{}], [{ geometry: {}, isInstancedMesh: true }]), true,
   'unreliable instanced bounds conservatively preserve tint');
+assert.equal(overlapFixture.valid(), true, 'successful participant projection remains available independently of hardware clipping');
 screenRect.z = 0;
 assert.equal(heldOverlap({}, {}, [{}], [coverNear]), false, 'offscreen held pixels cannot require tint');
 screenRect.z = 48;

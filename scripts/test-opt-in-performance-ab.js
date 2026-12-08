@@ -8,6 +8,7 @@ const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name =
 function fixture() {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = false, slushDraws = 0, visual = false;
+  let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
@@ -20,6 +21,7 @@ function fixture() {
     getGeneratedOutlineMode: () => outline, renderFrame() {
       if (dry) return;
       wet++;
+      if (mixed) mixedFrames++;
       if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
     },
     getDepthOutlineDistanceTaper: () => visual, setDepthOutlineDistanceTaper(v) { visual = v; },
@@ -36,10 +38,13 @@ function fixture() {
       setEnabled(v, { persist }) { trees = v; changes.push(['trees', v]); if (persist) storageWrites.push(v); },
     },
     HeldObjectRenderOrder: {
-      snapshot: () => ({ slushSinglePassEnabled: slush }),
+      snapshot: () => ({ slushSinglePassEnabled: slush, mixedWaterBranchPruneEnabled: mixed }),
+      setMixedWaterBranchPruneEnabled(v) { mixed = v; },
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
       performanceCounters: () => missingCounters ? undefined : ({ waterReplayCount: wet, slushSinglePassDraws: slushDraws,
-        slushSinglePassFallbacks: rejected, slushEligibilityMs: proofMs, slushRejectionCounts: { 'uneven slush': rejected } }),
+        slushSinglePassFallbacks: rejected, slushEligibilityMs: proofMs, slushRejectionCounts: { 'uneven slush': rejected },
+        mixedWaterVisited: mixedFrames * 12, mixedWaterPrunedFrames: mixedFrames, mixedWaterPrunedBranches: mixedFrames * 3,
+        mixedWaterPruneFallbacks: 0, mixedWaterBudgetFallbacks: 0, mixedWaterPrepMs: mixedFrames * 0.25 }),
     },
     WorldRenderPipeline: pipeline,
     RuntimeFrameScheduler: {
@@ -73,6 +78,7 @@ function fixture() {
   function assertRestored() {
     assert.equal(trees, true);
     assert.equal(slush, false);
+    assert.equal(mixed, false);
     assert.equal(governor, true);
     assert.equal(window.WorldRenderPipeline.renderFrame, initialRender);
     assert.equal(observer, null);
@@ -117,6 +123,17 @@ function fixture() {
   assert(r.skipped.some(x => x.id === 'missing'));
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');
   f.assertRestored();
+
+  const mixed = fixture();
+  const mixedReport = await mixed.pump(mixed.window.RenderABBenchmark.runOptIns({ ids: ['mixedWaterPrune'], framesPerWindow: 12, warmupFrames: 4 }));
+  assert.equal(mixedReport.aborted, null);
+  assert.equal(mixedReport.rows[0].activity, 'observed');
+  for (const w of mixedReport.rows[0].windows) {
+    assert.equal(w.on.mixed.mixedWaterVisited, w.on.mixed.mixedWaterPrunedFrames * 12);
+    assert.equal(w.on.mixed.mixedWaterPrepMs, w.on.mixed.mixedWaterPrunedFrames * 0.25);
+  }
+  assert.match(mixed.window.RenderABBenchmark.lastText(), /Mixed water detail .*visited=/);
+  mixed.assertRestored();
 
   const rejected = fixture();
   rejected.rejectSlush();
