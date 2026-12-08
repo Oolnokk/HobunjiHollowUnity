@@ -18,7 +18,7 @@
   // yet.
   const scriptUrls = [
     "js/rain-planes.js?v=20261206occlusion1",
-    "js/environment-surface-micro-plateau.js?v=20261208fragmentSlush1",
+    "js/environment-surface-micro-plateau.js?v=20261208fragmentSlush2",
     "js/environment-surface-pixel-probe.js?v=20261208fragmentSlush1"
   ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

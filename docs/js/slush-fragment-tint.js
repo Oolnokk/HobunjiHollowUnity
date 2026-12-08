@@ -4,11 +4,11 @@
   const THREE = window.THREE;
   if (!THREE) return;
 
-  // One nearest-filtered RGBA32F texel per mesh subcell: the four real
-  // triangle-corner heights. No screen-depth lookup and no stochastic alpha.
-  const TILES = 12, CELLS = 4, SIZE = TILES * CELLS;
+  // Each tile stores its topology in an extra column and one RGBA32F texel
+  // per original subcell: the four real triangle-corner heights.
+  const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
-  const heightData = new Float32Array(SIZE * SIZE * 4);
+  const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   let atlas = null, fallbackMask = null, origin = new THREE.Vector2();
   const active = {value:0}, atlasUniform = {value:null}, maskUniform = {value:null}, originUniform = {value:origin};
@@ -16,12 +16,12 @@
   const colorUniform = {value:color};
   let enabled = false, scopeActive = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
   let frames = 0, materialCount = 0, lastMaterials = 0, lastReason = 'disabled';
-  const patched = new WeakSet(), live = new Set(); // Only patched materials; weak ownership in current browsers.
+  const patched = new WeakMap(), live = new Set(); // Only patched materials; weak ownership in current browsers.
   let gpuNodes = null;
 
   function ensureTextures() {
     if (atlas) return;
-    atlas = new THREE.DataTexture(heightData,SIZE,SIZE,THREE.RGBAFormat,THREE.FloatType);
+    atlas = new THREE.DataTexture(heightData,WIDTH,HEIGHT,THREE.RGBAFormat,THREE.FloatType);
     atlas.minFilter = atlas.magFilter = THREE.NearestFilter;
     atlas.generateMipmaps = false;
     atlas.flipY = false;
@@ -39,15 +39,17 @@
     heightData.fill(INVALID);
     lastWetTiles = 0;
     for (let j=0;j<TILES;j++) for (let i=0;i<TILES;i++) {
-      if (!source.sampleTile(x+i,z+j,tileSamples)) continue;
+      const n=source.sampleTile(x+i,z+j,tileSamples);
+      if (n!==4&&n!==5) continue;
       lastWetTiles++;
-      for (let v=0;v<CELLS;v++) for (let u=0;u<CELLS;u++) {
-        const dst = ((j*CELLS+v)*SIZE+i*CELLS+u)*4;
-        const k = v*5+u;
+      heightData[(j*CELLS*WIDTH+i*STRIDE+CELLS)*4]=n;
+      for (let v=0;v<n-1;v++) for (let u=0;u<n-1;u++) {
+        const dst = ((j*CELLS+v)*WIDTH+i*STRIDE+u)*4;
+        const k = v*n+u;
         heightData[dst]=tileSamples[k];
         heightData[dst+1]=tileSamples[k+1];
-        heightData[dst+2]=tileSamples[k+5];
-        heightData[dst+3]=tileSamples[k+6];
+        heightData[dst+2]=tileSamples[k+n];
+        heightData[dst+3]=tileSamples[k+n+1];
       }
     }
     origin.set(x,z);
@@ -73,7 +75,8 @@
     uniform vec2 hobunjiSlushOrigin;
     uniform vec3 hobunjiSlushColor;
     varying vec3 hobunjiSlushWorld;
-    float hobunjiSlushAxis(float p) {
+    float hobunjiSlushAxis(float p, float n) {
+      if (n < 4.5) return p < 0.22 ? p/0.22 : p < 0.78 ? 1.0+(p-0.22)/0.56 : 2.0+(p-0.78)/0.22;
       return p < 0.22 ? p/0.22 : p < 0.5 ? 1.0+(p-0.22)/0.28
         : p < 0.78 ? 2.0+(p-0.5)/0.28 : 3.0+(p-0.78)/0.22;
     }
@@ -81,11 +84,14 @@
       if (hobunjiSlushActive < 0.5) return rgb;
       vec2 tile=floor(hobunjiSlushWorld.xz)-hobunjiSlushOrigin;
       if (any(lessThan(tile,vec2(0.0))) || any(greaterThanEqual(tile,vec2(${TILES}.0)))) return rgb;
+      vec2 base=tile*vec2(5.0,4.0), size=vec2(${WIDTH}.0,${HEIGHT}.0);
+      float n=texture2D(hobunjiSlushHeights,(base+vec2(4.5,0.5))/size).r;
+      if (n < 3.5) return rgb;
       vec2 f=fract(hobunjiSlushWorld.xz);
-      vec2 q=vec2(hobunjiSlushAxis(f.x),hobunjiSlushAxis(f.y));
-      vec2 cell=min(floor(q),vec2(3.0));
+      vec2 q=vec2(hobunjiSlushAxis(f.x,n),hobunjiSlushAxis(f.y,n));
+      vec2 cell=min(floor(q),vec2(n-2.0));
       vec2 t=q-cell;
-      vec4 h=texture2D(hobunjiSlushHeights,(tile*4.0+cell+0.5)/${SIZE}.0);
+      vec4 h=texture2D(hobunjiSlushHeights,(base+cell+0.5)/size);
       if (h.x < -99999.0) return rgb;
       float y=h.x*(1.0-max(t.x,t.y))+h.w*min(t.x,t.y)
         +(t.y>=t.x?h.z:h.y)*abs(t.x-t.y);
@@ -105,15 +111,19 @@
     }
     const n=gpuNodes;
     const tile=floor(positionWorld.xz).sub(n.origin);
-    const axis=p=>select(p.lessThan(0.22),p.div(0.22),
-      select(p.lessThan(0.5),p.sub(0.22).div(0.28).add(1),
-        select(p.lessThan(0.78),p.sub(0.5).div(0.28).add(2),p.sub(0.78).div(0.22).add(3))));
+    const axis=(p,width)=>select(p.lessThan(0.22),p.div(0.22),
+      select(width.lessThan(4.5),
+        select(p.lessThan(0.78),p.sub(0.22).div(0.56).add(1),p.sub(0.78).div(0.22).add(2)),
+        select(p.lessThan(0.5),p.sub(0.22).div(0.28).add(1),
+          select(p.lessThan(0.78),p.sub(0.5).div(0.28).add(2),p.sub(0.78).div(0.22).add(3)))));
     If(n.active.greaterThan(0.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
       .and(tile.x.lessThan(TILES)).and(tile.y.lessThan(TILES)),()=>{
-      const f=fract(positionWorld.xz),q=vec2(axis(f.x),axis(f.y));
-      const cell=min(floor(q),vec2(3)),t=q.sub(cell);
-      const h=n.atlas.sample(tile.mul(4).add(cell).add(0.5).div(SIZE)).toVar();
-      If(h.x.greaterThan(-99999),()=>{
+      const base=tile.mul(vec2(5,4)),size=vec2(WIDTH,HEIGHT);
+      const width=n.atlas.sample(base.add(vec2(4.5,0.5)).div(size)).r.toVar();
+      If(width.greaterThan(3.5),()=>{
+        const f=fract(positionWorld.xz),q=vec2(axis(f.x,width),axis(f.y,width));
+        const cell=min(floor(q),vec2(width.sub(2))),t=q.sub(cell);
+        const h=n.atlas.sample(base.add(cell).add(0.5).div(size)).toVar();
         const y=h.x.mul(max(t.x,t.y).oneMinus()).add(h.w.mul(min(t.x,t.y)))
           .add(select(t.y.greaterThanEqual(t.x),h.z,h.y).mul(abs(t.x.sub(t.y))));
         const amount=smoothstep(0,0.012,y.sub(positionWorld.y)).mul(n.mask.sample(positionWorld.xz.div(48)).g);
@@ -124,9 +134,13 @@
 
   function patch(material) {
     if (!material?.isMeshBasicMaterial || material.transparent!==true || material.depthTest===false) return false;
-    if (patched.has(material)) return true;
-    patched.add(material);
+    if (patched.has(material)) {
+      const existing=patched.get(material);
+      if (!live.has(existing)) {live.add(existing);material.needsUpdate=true;}
+      return true;
+    }
     const previous=material.onBeforeCompile;
+    const originalKey=material.customProgramCacheKey?.call(material)||'';
     material.onBeforeCompile=function(shader,renderer) {
       previous?.call(this,shader,renderer);
       if (!enabled) return;
@@ -142,11 +156,12 @@
     };
     window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','slush-fragment-v1',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return (key?.call(this)||'')+'|slush-fragment:'+(enabled?1:0);};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|slush-fragment:'+(enabled?1:0);};
     material.needsUpdate=true;
     const ref=typeof WeakRef==='function'?new WeakRef(material):{deref:()=>material};
+    patched.set(material,ref);
     live.add(ref);
-    material.addEventListener?.('dispose',()=>{live.delete(ref);patched.delete(material);});
+    material.addEventListener?.('dispose',()=>live.delete(ref));
     materialCount++;
     return true;
   }

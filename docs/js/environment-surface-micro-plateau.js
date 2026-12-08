@@ -1146,19 +1146,18 @@
     return height + extraHeight;
   }
 
-  const fragmentAxis = [0, EDGE_WIDTH, 0.5, 1-EDGE_WIDTH, 1]; // A split central quad retains the original triangle planes.
   function sampleSlushFragmentTile(col, row, out) {
     const state = cameraSurfaceState;
-    if (!state || col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return false;
+    if (!state || col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return 0;
     const index = row * state.width + col - state.minCol;
     const heights = state.cameraHeights[index];
-    if (!heights) return false;
+    if (!heights || (heights.length !== 16 && heights.length !== 25)) return 0;
     const delta = activeDepth - state.depth, mask = state.cameraMasks[index];
-    for (let z=0; z<5; z++) for (let x=0; x<5; x++) {
-      out[z*5+x] = interpolateCapHeight(heights, mask, delta, fragmentAxis[x], fragmentAxis[z]);
-      if (!Number.isFinite(out[z*5+x])) return false;
+    for (let i=0; i<heights.length; i++) {
+      out[i] = heights[i] + ((mask >> i) & 1) * delta;
+      if (!Number.isFinite(out[i])) return 0;
     }
-    return true;
+    return heights.length === 25 ? 5 : 4; // Preserve original triangle diagonals, including rooted lips and contour tiles.
   }
   // Once per experimental main draw, never from an individual fragment or limb.
   function slushFragmentSource(scene) {
