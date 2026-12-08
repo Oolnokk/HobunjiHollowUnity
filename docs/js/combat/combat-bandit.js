@@ -879,7 +879,7 @@
     const source = next ? avatarRef.combatFrownCanvas : avatarRef.neutralFrontCanvas; // Combat uses frown; leaving combat restores the exact spawn portrait rather than assuming neutral authoring.
     if (!copyBanditExpressionCanvas(avatarRef.frontCanvas, source)) return false;
     const textureRoot = avatarRef.textureRoot || avatarRef.handRigAvatarRoot; // Original PNGPlaneAvatar root still owns the texture objects shared by the extracted visible hostile meshes.
-    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(textureRoot, avatarRef.frontCanvas, { backCanvas: avatarRef.backCanvas })) return false;
+    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(textureRoot, avatarRef.frontCanvas, { backCanvas: avatarRef.backCanvas, preserveCombatAimAnchor: true })) return false;
     if (entity.isHarlyaoArmyMember) { // Repaint shared ghost maps only when the underlying expression changes.
       window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.frontTexture);
       window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.backTexture);
