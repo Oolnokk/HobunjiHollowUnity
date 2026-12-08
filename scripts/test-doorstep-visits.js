@@ -506,6 +506,7 @@ console.log('doorstep visits: ok');
   ctx.tick();
   Object.assign(ctx.context, {
     sceneTransDir: 1, sceneTransAlpha: 0, sceneTransFromArea: 'interior', currentArea: 'interior',
+    sceneTransEpoch: 1, sceneTransPending: false, sceneTransCatchupDone: false,
     sceneTransCb() { ctx.context.currentArea = 'farm'; },
     catchNpcsOnPlayerAreaTransition() {},
     debugLog(message) { throw new Error(message); },

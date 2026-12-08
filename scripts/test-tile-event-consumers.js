@@ -36,6 +36,9 @@ ctx.WildernessMap.init(mapDeps);
 assert.equal(listeners.size, 1, 'fog reveal subscribes to PlayerTileEvents');
 ctx.WildernessMap.updateFogAroundPlayer();
 const afterFirst = worldLookups;
+const firstEncoding = providers.get('wildernessFogEncoding')(); // The initial 200-byte bitset spans two encoding blocks.
+assert.equal(firstEncoding.blocksEncoded, 2);
+assert.equal(firstEncoding.bytesEncoded, 200);
 assert(afterFirst > 0, 'first call reveals fog');
 for (let i = 0; i < 100; i++) { now += 5; ctx.WildernessMap.updateFogAroundPlayer(); }
 assert.equal(worldLookups, afterFirst, 'standing still does no lookups between events');
@@ -43,6 +46,9 @@ player.x = 6; for (const l of listeners) l({});
 ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > afterFirst, 'a tile event triggers a reveal pass');
 const workAfterEvent = providers.get('wildernessFogWork')();
+const secondEncoding = providers.get('wildernessFogEncoding')();
+assert.equal(secondEncoding.blocksEncoded - firstEncoding.blocksEncoded, 1, 'frontier dirties only its first encoding block');
+assert.equal(secondEncoding.blocksReused - firstEncoding.blocksReused, 1, 'unchanged tail block is reused');
 assert.deepEqual(workAfterEvent, ctx.WildernessMap.getDebug().fogWork, 'mobile counters match the map debug snapshot');
 assert.equal(workAfterEvent.localeMetadataReads, 0, 'no save metadata read when no local discovery candidates exist');
 assert.equal(workAfterEvent.frontier, 1, 'one ordinary movement reuses previous disk');
@@ -100,7 +106,7 @@ full=counters().full; ctx.WildernessMap.updateFogAroundPlayer();
 assert.equal(counters().full,full+1,'reinitialization drops previous frontier proof');
 ctx.WildernessMap.init({ ...{}, _zoneLayouts: new Map(), tothalWorldId: () => 'w', currentTothalYear: () => 1, _isZoneArea: () => false, getCurrentArea: () => 'x', showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {} });
 assert.equal(listeners.size, 1, 're-init replaces rather than stacks the subscription');
-assert.equal(providers.size, 1, 're-init replaces the mobile fog work provider');
+assert.equal(providers.size, 2, 're-init replaces both mobile fog providers');
 
 // ---- Sense ore-rock sweep in game.js ------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');
