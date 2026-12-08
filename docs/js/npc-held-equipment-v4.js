@@ -711,7 +711,7 @@
     };
     state.wrapped = function npcHeldV4WalkerUpdate(...args) {
       const result = original.apply(this, args);
-      updateState(state);
+      if (!state.disposed) updateState(state); // The original update may retire this walker from the roster before returning.
       return result;
     };
     walker.update = state.wrapped;

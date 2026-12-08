@@ -89,6 +89,12 @@ assert.strictEqual(late.update, initialLateUpdate, 'splice restores the retired 
 assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null);
 roster.push(late);
 assert.ok(window.NpcHeldEquipment.debugSnapshot('late'), 're-adoption is supported');
+const selfRetiring = {rec:{id:'self-retiring'}, area:'town',
+  update(){roster.splice(roster.indexOf(this),1);return 'retired';},
+  get currentScheduleTarget(){throw new Error('disposed walker must not run held-equipment update');}};
+roster.push(selfRetiring);
+assert.equal(selfRetiring.update(),'retired','original update can remove itself without a stale held pose');
+assert.equal(window.NpcHeldEquipment.debugSnapshot('self-retiring'),null);
 roster.length = 0;
 intervals[0].fn();
 assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null, 'fallback releases even an empty roster');
