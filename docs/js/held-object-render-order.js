@@ -3316,9 +3316,12 @@
   }
 
   function setReplayMode(mode) {
-    if (!['full', 'water', 'none'].includes(mode)) return null;
+    if (!['full', 'water', 'none', 'material'].includes(mode)) return null;
     if (mode === replayMode) return replayMode;
     replayMode = mode;
+    // Surface factories own shader state; only mode transitions touch their live materials.
+    window.EnvironmentSurfaceMicroPlateau?.setMaterialCoverageEnabled?.(mode === 'material');
+    window.MergedWaterRenderer?.setMaterialCoverageEnabled?.(mode === 'material');
     // Recompute effective selection without changing any saved category preference.
     setActorXrayEnabled('player', actorXrayEnabled.player);
     if (mode !== 'full' && maskedHands.size) {
@@ -4255,7 +4258,7 @@
     actorXrayBypassFrames++;
     resetBaseReplayDiagnostics();
     lastBaseStencilBits = currentFramebufferStencilBits(this);
-    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : 'held-replay-none';
+    lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-material' : 'held-replay-none';
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4319,7 +4322,7 @@
       if (!baseWorldPass) return originalRender.call(this, scene, camera); // No shell participant collection or replay.
       scanScene(scene); // One initial registration scan, plus pending additions only.
       if (shoulderColorPass) syncShoulderPetLayering(camera,scene);
-      return renderWithoutActorXray.call(this, scene, camera, replayMode !== 'none');
+      return renderWithoutActorXray.call(this, scene, camera, replayMode === 'water' || replayMode === 'full');
     }
     replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null; // Feet x-ray distance rule.
     if (baseWorldPass) {

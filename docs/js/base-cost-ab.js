@@ -105,6 +105,7 @@
       const restore = () => held.setReplayMode(before);
       if (before === 'full') variants.push({ id: 'heldWaterOnly', apply: () => held.setReplayMode('water'), undo: restore });
       if (before !== 'none') variants.push({ id: 'heldReplayOff', apply: () => held.setReplayMode('none'), undo: restore });
+      if (before !== 'material') variants.push({ id: 'heldMaterialCoverage', apply: () => held.setReplayMode('material'), undo: restore });
       state.restore.push(restore);
     }
     const switchbox = window.DevTestingSwitchbox?.flags;
@@ -346,6 +347,7 @@
       outlinesOff: 'outline/depth/paint passes off',
       heldWaterOnly: 'held replay: water only',
       heldReplayOff: 'held-item/character and water redraw off',
+      heldMaterialCoverage: 'material coverage; water/slush redraw off',
       npcLogicOff: 'NPC logic paused',
       npcsHidden: 'NPC bodies not drawn',
       grassHidden: 'grass not drawn',

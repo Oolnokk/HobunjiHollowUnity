@@ -192,7 +192,10 @@ const disabled = new Function('assert', [
     hand.parent={children:[hand,wing]};
     const alreadyHiddenWing={isMesh:true,visible:false,userData:{hobunjiPortraitOccludedWingLayer:true}};
     hand.parent.children.push(alreadyHiddenWing);
+    const coverageChanges=[]; // Record transition-time material notifications, not per-frame work.
     const window={
+      EnvironmentSurfaceMicroPlateau:{setMaterialCoverageEnabled:v=>coverageChanges.push(['slush',v])},
+      MergedWaterRenderer:{setMaterialCoverageEnabled:v=>coverageChanges.push(['water',v])},
       PlayerBodyTransformComposer:{getPlayerMesh:()=>({})},
     };
     const isBaseWorldPass=s=>!s.overrideMaterial;
@@ -241,7 +244,7 @@ const disabled = new Function('assert', [
       maskHand:()=>updateFrontPlaneHands([hand],scene,camera,'always'), hand, wing, alreadyHiddenWing,
       startSpread:()=>scanJobs.set(scene,{nodes:[],index:0}), hasSpread:()=>scanJobs.has(scene),
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
-      cleanupEvents,
+      cleanupEvents,coverageChanges,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
   `
 ].join('\n'))(assert);
@@ -309,6 +312,16 @@ assert.equal(disabled.counts.water,beforeWater+1,'no replay submits no wet corre
 assert.equal(disabled.counts.renders,beforeNoneDraws+1,'no replay still draws the base world');
 assert.deepEqual(disabled.collections.slice(beforeNone),[disabled.heldRegistry,disabled.waterPortraitRegistry],'no replay does not read the water or ground registry');
 assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-none');
+assert.equal(disabled.setReplayMode('material'),'material');
+assert.deepEqual(disabled.coverageChanges.slice(-2),[['slush',true],['water',true]]);
+const beforeMaterial=disabled.collections.length, materialDraws=disabled.counts.renders;
+disabled.draw(); disabled.draw();
+assert.equal(disabled.counts.water,beforeWater+1,'material-only mode never enters wet replay');
+assert.equal(disabled.counts.renders,materialDraws+2);
+assert.deepEqual(disabled.collections.slice(beforeMaterial),[disabled.heldRegistry,disabled.waterPortraitRegistry,disabled.heldRegistry,disabled.waterPortraitRegistry]);
+assert.equal(disabled.read().lastHeldFullscreenReason,'held-replay-material');
+assert.equal(disabled.setReplayMode('none'),'none');
+assert.deepEqual(disabled.coverageChanges.slice(-2),[['slush',false],['water',false]]);
 assert.equal(disabled.setReplayMode('invalid'),null);
 assert.deepEqual(disabled.preferences(),prefs,'master mode does not change actor preferences');
 assert.equal(disabled.setReplayMode('full'),'full');

@@ -365,7 +365,7 @@
 
   function applyStored() {
     const stored = loadStored();
-    held()?.setReplayMode?.(['water','none'].includes(stored.heldReplayMode) ? stored.heldReplayMode : 'full');
+    held()?.setReplayMode?.(['water','none','material'].includes(stored.heldReplayMode) ? stored.heldReplayMode : 'full');
     if (['shell','screen','none'].includes(stored.generatedOutlineMode)) window.WorldRenderPipeline?.setGeneratedOutlineMode?.(stored.generatedOutlineMode);
     for (const [key, value] of Object.entries(stored)) {
       const slider = key.endsWith(':value') ? byId.get(key.slice(0, -6)) : null;
@@ -455,11 +455,11 @@
     if (held()?.setReplayMode) {
       const row = el('label', 'settings-row');
       const label = el('div', 'settings-label');
-      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth; grass, gear and water layering may look different.'));
+      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth. Material coverage (experimental) uses native depth-writing water/slush coverage without corrective redraws; surfaces may look grainy.'));
       const select = el('select');
       select.id = 'settingRenderOpt_heldReplayMode';
       select.style.cssText = 'max-width:45%;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);color:var(--text);align-self:center';
-      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay']]) {
+      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay'],['material','Material coverage (experimental)']]) {
         const option = el('option', null, name); option.value = value; select.appendChild(option);
       }
       select.value = held().getReplayMode();

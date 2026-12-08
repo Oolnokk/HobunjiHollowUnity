@@ -75,7 +75,7 @@ const win = {
     setReplayScissorEnabled: v => log('scissor', v),
     actorXrayDefaults,
     getReplayMode: () => replayMode,
-    setReplayMode: value => ['full','water','none'].includes(value) ? (replayMode = value) : null,
+    setReplayMode: value => ['full','water','none','material'].includes(value) ? (replayMode = value) : null,
     getActorXrayEnabled: group => actorXray[group],
     setActorXrayEnabled: (group, on) => { actorXray[group] = on; },
   },
@@ -120,6 +120,11 @@ assert.equal(replaySelect.value,'water');
 replaySelect.value='none'; replaySelect.dispatch('change');
 assert.equal(replayMode,'none');
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'none');
+replaySelect.value='material'; replaySelect.dispatch('change');
+assert.equal(replayMode,'material');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'material');
+replayMode='full'; S.applyStored();
+assert.equal(replayMode,'material','experimental mode persists');
 assert.equal(S.setHeldReplayMode('full'),'full');
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,undefined);
 replayMode='none'; S.applyStored();

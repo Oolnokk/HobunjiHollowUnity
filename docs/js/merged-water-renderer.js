@@ -380,6 +380,22 @@
     return data;
   }
 
+  // Retain only live surface materials; disposed chunks release their entry.
+  const liveCoverageMaterials = new Set(); // Updated on mode switches, never scanned per frame.
+  let materialCoverageEnabled = typeof window !== 'undefined' && window.HeldObjectRenderOrder?.getReplayMode?.() === 'material';
+  function applyMaterialCoverage(material) {
+    material.uniforms.uHobunjiMaterialCoverage.value = materialCoverageEnabled ? 1 : 0;
+    material.transparent = !materialCoverageEnabled;
+    material.depthWrite = materialCoverageEnabled;
+    material.needsUpdate = true;
+  }
+  function setMaterialCoverageEnabled(enabled) {
+    enabled = enabled === true;
+    if (materialCoverageEnabled === enabled) return enabled;
+    materialCoverageEnabled = enabled;
+    for (const material of liveCoverageMaterials) applyMaterialCoverage(material);
+    return enabled;
+  }
   function createMaterial(THREE, options = {}) {
     const fallbackPixel = new Uint8Array([172, 190, 184, 255]);
     const fallbackTexture = new THREE.DataTexture(fallbackPixel, 1, 1, THREE.RGBAFormat);
@@ -395,6 +411,7 @@
       uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x14658e) },
       uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x75d5df) },
       uOpacity: { value: Math.max(0, Math.min(1, options.opacity ?? 0.8)) },
+      uHobunjiMaterialCoverage: { value: 0 }, // One stable fragment threshold in the native material-only mode.
       uHobunjiSurfaceOcclusionDepthOnly: { value: 0 },
       uHobunjiSurfaceOcclusionDepthAlphaThreshold: { value: depthAlphaThreshold },
       uHobunjiWaterReplayClipScopeCount: { value: 0 }, // Zero disables physical clipping during normal water rendering.
@@ -430,6 +447,7 @@
         uniform vec3 uDeepColor;
         uniform vec3 uShallowColor;
         uniform float uOpacity;
+        uniform float uHobunjiMaterialCoverage;
         uniform float uHobunjiSurfaceOcclusionDepthOnly;
         uniform float uHobunjiSurfaceOcclusionDepthAlphaThreshold;
         uniform float uHobunjiWaterReplayClipScopeCount;
@@ -473,6 +491,11 @@
           // full-strength depth occluder.
           if (uHobunjiSurfaceOcclusionDepthOnly > 0.5
               && alpha < uHobunjiSurfaceOcclusionDepthAlphaThreshold) discard;
+          if (uHobunjiMaterialCoverage > 0.5) {
+            float coverageThreshold = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+            if (alpha <= coverageThreshold) discard;
+            alpha = 1.0;
+          }
           gl_FragColor = vec4(surfaceColor, alpha);
         }
       `,
@@ -482,6 +505,9 @@
       side: THREE.FrontSide,
     });
 
+    liveCoverageMaterials.add(material);
+    material.addEventListener?.('dispose', () => liveCoverageMaterials.delete(material));
+    if (materialCoverageEnabled) applyMaterialCoverage(material);
     if (options.textureUrl) {
       new THREE.TextureLoader().load(options.textureUrl, texture => {
         const uniforms = material.uniforms; // The node material's uniforms replace the plain ones above.
@@ -505,7 +531,7 @@
   function createNodeMaterial(THREE, plain) {
     const {
       Fn, If, Discard, uniform, texture, attribute, uv, positionWorld, vec2, vec3, vec4, float,
-      fract, dot, mix, clamp, min, length, sin, smoothstep, abs, max,
+      fract, dot, mix, clamp, min, length, sin, smoothstep, abs, max, floor, screenCoordinate,
     } = THREE.TSL;
     const material = new THREE.NodeMaterial();
     Object.assign(material, {
@@ -518,6 +544,7 @@
       uDeepColor: uniform(plain.uDeepColor.value),
       uShallowColor: uniform(plain.uShallowColor.value),
       uOpacity: uniform(plain.uOpacity.value),
+      uHobunjiMaterialCoverage: uniform(0),
       uHobunjiSurfaceOcclusionDepthOnly: uniform(0),
       uHobunjiSurfaceOcclusionDepthAlphaThreshold: uniform(plain.uHobunjiSurfaceOcclusionDepthAlphaThreshold.value),
       uHobunjiWaterReplayClipScopeCount: uniform(0),
@@ -553,6 +580,11 @@
       const alpha = u.uOpacity.mul(mix(0.075, 1, smoothstep(0, 1, coverage))).toVar();
       // Colorless depth replay: faint fringe must not become a full-strength depth occluder.
       If(u.uHobunjiSurfaceOcclusionDepthOnly.greaterThan(0.5).and(alpha.lessThan(u.uHobunjiSurfaceOcclusionDepthAlphaThreshold)), () => { Discard(); });
+      If(u.uHobunjiMaterialCoverage.greaterThan(0.5), () => {
+        const threshold = fract(fract(dot(floor(screenCoordinate), vec2(0.06711056, 0.00583715))).mul(52.9829189));
+        If(alpha.lessThanEqual(threshold), () => { Discard(); });
+        alpha.assign(1);
+      });
       // Later passes (js/water-body-outline-overlay.js) add colour steps here, as the GLSL patches splice in after flowSheen.
       const color = (material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor);
       return vec4(color, alpha);
@@ -662,6 +694,7 @@
     buildInvertedSurfaceData,
     collectBaselineRectangles,
     createMaterial,
+    setMaterialCoverageEnabled,
     createMesh,
     clearStats,
     stats,
