@@ -31,13 +31,20 @@
   let browserFrameId = 0; // Used by browser-frame-lifetime caches and mobile diagnostics.
   let previousTimestamp = null; // Used to derive an informational browser-frame delta without changing subscriber cadence.
   let profilingEnabled = false; // Used only when explicitly enabled because per-subscriber timers have their own cost.
-  let timingObserver = null, frameTimingObserver = null; // Optional diagnostic observer; never creates a scheduler subscriber or changes phase order.
+  let timingObserver = null, fallbackTimingObserver = null, frameTimingObserver = null; // Optional diagnostic observer; never creates a scheduler subscriber or changes phase order.
   function observe(observer, method, ...args) {
-    try { observer[method]?.(...args); }
+    try { return observer[method]?.(...args); }
     catch (error) { console.warn('[RuntimeFrameScheduler] timing observer failed', error); }
   }
-  function registerTimingObserver(observer) {
-    if (!observer || timingObserver) return null; // One bounded diagnostic owner; do not replace an existing session.
+  function registerTimingObserver(observer, options = {}) {
+    if (!observer) return null;
+    // The passive hitch recorder must never monopolize the explicit Pixel Probe.
+    if (options.fallback === true) {
+      if (fallbackTimingObserver) return null;
+      fallbackTimingObserver = observer;
+      return () => { if (fallbackTimingObserver === observer) fallbackTimingObserver = null; };
+    }
+    if (timingObserver) return null;
     timingObserver = observer;
     return () => { if (timingObserver === observer) timingObserver = null; };
   }
@@ -148,9 +155,10 @@
     previousTimestamp = timestamp;
     dispatching = true;
     preRenderFiredThisFrame = false;
-    frameTimingObserver = timingObserver;
+    frameTimingObserver = timingObserver || fallbackTimingObserver;
+    // A fallback observer may decline a paused or otherwise ineligible frame.
+    if (frameTimingObserver && observe(frameTimingObserver, 'beginFrame', timestamp, browserFrameId) === false) frameTimingObserver = null;
     const observer = frameTimingObserver; // Keep a paired begin/end, even if the observer unregisters during dispatch.
-    if (observer) observe(observer, 'beginFrame', timestamp, browserFrameId);
     try {
       dispatchPhase('input', timestamp);
       dispatchPhase('pre-game', timestamp);
