@@ -638,13 +638,17 @@
     const minX = Math.min(...rects.map(r => r.col)), maxX = Math.max(...rects.map(r => r.col + r.w));
     const minZ = Math.min(...rects.map(r => r.row)), maxZ = Math.max(...rects.map(r => r.row + r.h));
     const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2; // Centers the entire house, including the annex.
-    const sides = [ // Prefer the longest unobstructed-by-house yard direction; south wins ties.
+    const sides = [ // Candidate yard edges; south wins ties if the actual facade cannot be used.
       { axis: 'z', sign: 1, edge: rows - .5, face: maxZ },
       { axis: 'x', sign: -1, edge: .5, face: minX },
       { axis: 'x', sign: 1, edge: cols - .5, face: maxX },
       { axis: 'z', sign: -1, edge: .5, face: minZ },
     ];
-    const side = sides.reduce((best, candidate) => (candidate.edge - candidate.face) * candidate.sign > (best.edge - best.face) * best.sign ? candidate : best);
+    const yardDistance = side => (side.edge - side.face) * side.sign; // Available yard depth for each candidate facade.
+    const front = frame.front; // Real door orientation; the Director supplies the same shape of input.
+    const doorDx = front?.approach?.c - front?.door?.c, doorDz = front?.approach?.r - front?.door?.r;
+    const preferred = sides.find(side => side.axis === 'x' ? Math.sign(doorDx) === side.sign : Math.sign(doorDz) === side.sign);
+    const side = preferred && yardDistance(preferred) >= 8 ? preferred : sides.reduce((best, candidate) => yardDistance(candidate) > yardDistance(best) ? candidate : best); // Prefer the actual front facade; if it is cramped, use the deepest yard.
     const alongZ = side.axis === 'z', centerAxis = alongZ ? centerZ : centerX; // Axis normal to the selected house facade.
     const lateral = alongZ ? centerX : centerZ; // Camera stays centered across the full house width.
     const cameraAxis = side.face + side.sign * Math.max(8, (side.edge - side.face) * side.sign);
