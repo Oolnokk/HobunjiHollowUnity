@@ -598,7 +598,7 @@
     Object.assign(window.Combat.quickAttackData, {
       WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
       BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
-      RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, refundStamina, quickAttackPose, getReachProfile,
+      RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions: window.Combat.getQuickAttackConditions || getConditions, refundStamina, quickAttackPose, getReachProfile,
     });
   };
 })();

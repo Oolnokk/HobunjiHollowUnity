@@ -150,3 +150,20 @@ ResourceSystem.getDepletionEquivalentCurrent=(entity,key)=>{if(entity===attacker
 const selected=Combat.getQuickAttackConditions(testDeps,targetNew,attackerNew,'crossStrike');
 assert(selected.crossStrike);assert.equal(extraHealthChecks,0,'unselected Bloodied Resolve must not scan attacker afflictions');
 ResourceSystem.getDepletionEquivalentCurrent=originalDepletion;
+
+const rangedSource=fs.readFileSync('docs/js/combat/ranged-weapons.js','utf8');
+const groupStart=rangedSource.indexOf('  function settleProjectileAttack('),groupEnd=rangedSource.indexOf('  function disposeProjectile(',groupStart);
+assert(groupStart>=0&&groupEnd>groupStart);
+vm.runInContext(rangedSource.slice(groupStart,groupEnd)+'\nwindow.settleProjectileAttack=settleProjectileAttack;',context);
+const volley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:2,cancelled:false};
+const pellet1={attackOutcomeGroup:volley},pellet2={attackOutcomeGroup:volley};
+context.settleProjectileAttack(pellet1); assert(!evaluate().opportunistJab,'one missed pellet is not a missed attack');
+ResourceSystem.withAttackOutcome(volley.outcome,()=>ResourceSystem.noteStrikeContact(targetNew));
+context.settleProjectileAttack(pellet2); assert(!evaluate().opportunistJab,'another pellet landed');
+const missedVolley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:2,cancelled:false};
+const pellet3={attackOutcomeGroup:missedVolley},pellet4={attackOutcomeGroup:missedVolley};
+context.settleProjectileAttack(pellet3); context.settleProjectileAttack(pellet3); assert.equal(missedVolley.remaining,1,'settlement is idempotent');
+context.settleProjectileAttack(pellet4); assert(evaluate().opportunistJab,'all pellets missed');
+const retiredVolley={outcome:ResourceSystem.createAttackOutcome(targetNew),remaining:1,cancelled:false};
+ResourceSystem.resolveTrackedStrike(targetNew,()=>ResourceSystem.noteStrikeContact(targetNew));
+context.settleProjectileAttack({attackOutcomeGroup:retiredVolley},true); assert(!evaluate().opportunistJab,'retiring a projectile does not invent a miss');
