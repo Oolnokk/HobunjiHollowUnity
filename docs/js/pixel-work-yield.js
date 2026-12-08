@@ -19,8 +19,8 @@
   const stats={queued:0,active:0,completed:0,maxQueued:0,workerJobs:0,fallbackJobs:0,workerFailures:0,workerMs:0,fallbackMs:0,maxCanvasJobMs:0,lastKind:null,lastFailure:null,workerFish:null};
 
   // Background tasks let input/rendering win instead of chaining prioritized scheduler.yield continuations.
-  function yieldToMain() {
-    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) return scheduler.postTask(()=>{}, {priority:'background'});
+  function yieldToMain(priority=0) {
+    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) return scheduler.postTask(()=>{}, {priority:priority===3?'user-visible':'background'});
     if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function')return scheduler.yield(); // Older scheduler implementations and covered loading screens.
     if (typeof MessageChannel === 'function') {
       return new Promise(resolve => {
@@ -34,6 +34,7 @@
   // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
   // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
   const waiters=[];
+  let urgentYieldStreak=0; // Four initial-pet slices at most before a waiting ordinary slice.
   const mainSteps=[]; // Last 16 significant named atomic stages; do not evict a slow readback with dozens of tiny stamps.
   let checkpointOverruns=0,maxCheckpointElapsedMs=0,mainStepCount=0,maxMainStepMs=0;
   function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxCheckpointElapsedMs=Math.max(maxCheckpointElapsedMs,ms);if(ms>sliceBudget())checkpointOverruns++;}
@@ -43,9 +44,15 @@
     yielding=true;
     try{
       while(waiters.length){
-        try{await yieldToMain();}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
+        const urgent=waiters.findIndex(waiter=>waiter.priority===3);
+        const ordinary=waiters.findIndex(waiter=>waiter.priority!==3);
+        const pick=urgent>=0&&(urgentYieldStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
+        const waiter=waiters[pick]; // Keep one yield per slice, without increasing the budget.
+        try{await yieldToMain(waiter.priority);}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
         yields++;sliceStart=now();
-        waiters.shift()();
+        waiters.splice(pick,1);
+        urgentYieldStreak=waiter.priority===3?urgentYieldStreak+1:0;
+        waiter.resolve();
       }
     }finally{yielding=null;}
   }
@@ -53,11 +60,11 @@
   // area's art finishes sooner (the world-map loader waits for it). Checked at most once per slice.
   const COVERED_SLICE_MS = 32;
   function sliceBudget(){try{return window.LoadingScreenRuntime?.coversWorld?.()===true?COVERED_SLICE_MS:SLICE_MS;}catch(_){return SLICE_MS;}}
-  function maybeYield() {
+  function maybeYield(priority=0) {
     if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
     if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
     if(!yielding)recordSlice();
-    return new Promise(resolve=>{waiters.push(resolve);releaseWaiters();});
+    return new Promise(resolve=>{waiters.push({resolve,priority:priority===3?3:0});releaseWaiters();});
   }
 
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load
@@ -82,7 +89,7 @@
       if(job.priority>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
       stats.queued--;stats.active++;
       const started=now();
-      try{await maybeYield();job.resolve(await job.fn());}
+      try{await maybeYield(job.priority);job.resolve(await job.fn());}
       catch(error){job.reject(error);}
       finally{
         stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);
@@ -128,16 +135,17 @@
   // Copies are sliced so a multi-megabyte sprite never costs one 20-60 ms main-thread task; the result is
   // not read until the whole job finishes, so slicing cannot change any output.
   const COPY_CHUNK_BYTES=1<<20;
-  async function copyInSlices(dest,src,destOffset=0){
+  async function copyInSlices(dest,src,destOffset=0,priority=0){
     for(let i=0;i<src.length;i+=COPY_CHUNK_BYTES){
       dest.set(src.subarray(i,Math.min(src.length,i+COPY_CHUNK_BYTES)),destOffset+i);
-      await maybeYield();
+      await maybeYield(priority);
     }
   }
   let copying=false; // Set synchronously so two jobs cannot both pass the slot check while a sliced copy yields.
   let workerSlotDone=null; // All supported jobs wait for the shared worker rather than falling back merely because it is busy.
   let waitingWorkerJobs=0,maxWaitingWorkerJobs=0;
   async function processPixels(kind,data,args,fallback,options={}) {
+    const priority=options.priority===3?3:0; // Only first owned appearances receive foreground scheduling.
     stats.lastKind=kind;
     const weave=kind==='weaving-motif'?weaving.motif:kind==='weaving-compose'?weaving.compose:null;
     if(weave)weave.started++;
@@ -155,11 +163,11 @@
         // Transfer a private copy. Keep the untouched caller buffer for retry
         // if worker creation, imports, CSP or processing fail.
         const copy=new Uint8ClampedArray(data.length);
-        await copyInSlices(copy,data);
+        await copyInSlices(copy,data,0,priority);
         const transfers=[copy.buffer]; // Keep caller inputs attached for retry.
         const workerArgs=options.prepareArgs?await options.prepareArgs(async source=>{
           const dest=new source.constructor(source.length);
-          await copyInSlices(dest,source);
+          await copyInSlices(dest,source,0,priority);
           transfers.push(dest.buffer);
           return dest;
         }):args;
@@ -172,14 +180,14 @@
           try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
-        await maybeYield(); // Worker-message continuations also obey the cooperative task budget.
-        await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;if(weave)weave.workerJobs++;return;
+        await maybeYield(priority); // Worker-message continuations also obey the cooperative task budget.
+        await copyInSlices(data,new Uint8ClampedArray(reply),0,priority);stats.workerJobs++;if(weave)weave.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
       finally{copying=false;workerSlotDone=null;workerSlotKind=null;releaseSlot();}
     }
     stats.fallbackJobs++;if(weave)weave.fallbackJobs++;
     const started=now();
-    try{await maybeYield();await fallback();}
+    try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
   function hitchContext(){return {checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs,maxWaitingWorkerJobs,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
