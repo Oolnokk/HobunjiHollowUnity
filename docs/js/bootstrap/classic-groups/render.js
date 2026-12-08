@@ -14,8 +14,8 @@
     "js/outline-node-materials.js?v=20261205outlineTsl1", // TSL shell/target/material-ID outline overrides under WebGPURenderer (world-render-pipeline.js, outline-render-performance.js).
     "js/character-visuals.js?v=20261204slushActorBlend1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
-    "js/aux-pass-root-prune.js?v=20261207auxEvent1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
-    "js/world-render-pipeline.js?v=20261207freeControls1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
+    "js/aux-pass-root-prune.js?v=20261208auxEventReview2", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
+    "js/world-render-pipeline.js?v=20261208auxEventReview2", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
     "js/render-ab-benchmark.js?v=20261207h373f258", // On-device A/B: frame-scoped render hooks on vs off (Settings → Dev Tools).
     "js/base-cost-ab.js?v=20261207h13344e0", // On-device base-cost A/B: one part of the frame off at a time (menu → Debug → ⏱ Base cost A/B).
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
