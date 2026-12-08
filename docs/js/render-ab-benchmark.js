@@ -882,7 +882,7 @@
     name.textContent = 'Opt-in performance A/B';
     const desc = document.createElement('div');
     desc.className = 'settings-desc';
-    desc.textContent = 'Tests default-off switches one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
+    desc.textContent = 'Tests default-off switches and selected default-on performance modes one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
     label.append(name, desc);
     const button = document.createElement('button');
     button.type = 'button';
