@@ -172,8 +172,8 @@
       desc: 'The redraws that only draw held gear or water skip terrain, wilderness chunks, the dense wall and batched scenery instead of walking them. Same pixels; fewer scene-graph visits.',
       available: () => typeof held()?.setReplayStaticRootPruneEnabled === 'function',
       read: () => heldSnap().replayStaticRootPruneEnabled, write: on => held().setReplayStaticRootPruneEnabled(on) },
-    { group: 'Held items and x-ray replays', id: 'slushSinglePass', name: 'Combine flat slush tint and depth', on: false,
-      desc: 'Experimental. Draw level Coldmuck slush once inside the wet replay area. Slopes in that area and mixed water use the original passes.',
+    { group: 'Held items and x-ray replays', id: 'slushSinglePass', name: 'Combine flat slush tint and depth', on: true, benchmarkDefaultOn: true, // Retain A/B coverage after promotion.
+      desc: 'Draw level Coldmuck slush once where the renderer can prove eligibility. Slopes, mixed water and uncertain geometry use the original passes. Disable to compare with legacy rendering.',
       available: () => typeof held()?.setSlushSinglePassEnabled === 'function',
       read: () => heldSnap().slushSinglePassEnabled, write: on => held().setSlushSinglePassEnabled(on) },
     { group: 'Held items and x-ray replays', id: 'mixedWaterPrune', name: 'Skip unrelated branches in mixed water replays', on: false,
