@@ -211,7 +211,8 @@
         playerSurfaceY = Number(deps.worldSurfaceY(Number(deps.player.x) || 0, Number(deps.player.y) || 0)); // One player height per frame, however many targets need checking.
       }
       if (!sameElevationAsPlayer(deps, target, playerSurfaceY)) continue;
-      const anchor = window.WorldPopupText.avatarCentroidWorld(root); // Matrix updates only for candidates displaying a cue.
+      const paintedAnchor = window.PNGPlaneAvatar?.actorCombatAimPoint?.(target); // Same point used by camera lock and sight ray.
+      const anchor = paintedAnchor || window.WorldPopupText.avatarCentroidWorld(root); // Legacy animals retain their existing centroid.
       state.visualProbes++;
       if (!anchor) continue;
       if (frustum === undefined) frustum = cameraFrustum(deps.camera); // One projection pass, only when a cue might exist.
@@ -222,6 +223,7 @@
         if (!frustum.intersectsSphere(viewSphere)) continue;
       }
       evaluated.anchor = anchor;
+      evaluated.paintedBodyAnchor = !!paintedAnchor; // Keep the humanoid cue centered instead of roaming toward a padded corner.
       evaluated.ready = !cooling && conditionReady;
       state.cueTargets.push(evaluated);
       if (evaluated.ready) state.readyTargets.push(evaluated);
@@ -493,7 +495,7 @@
     // follow a fraction of a beat behind.
     const camera = state.deps?.camera;
     tempPosition.copy(entry.anchor);
-    if (camera?.quaternion) {
+    if (camera?.quaternion && !entry.paintedBodyAnchor) {
       tempRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
       tempUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
       const roamScale = baseSize * sizeFraction / RETICLE_CANVAS_PX * 0.78;
@@ -549,7 +551,7 @@
     if (!sight) {
       const root = targetRoot(target); // A hit between readiness frames can still create its impact cue.
       const scene = root && shownScene(target, root); // Dead targets may already have been detached by damage resolution.
-      const anchor = root && window.WorldPopupText.avatarCentroidWorld(root); // Same anchor as readiness cues.
+      const anchor = root && (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target) || window.WorldPopupText.avatarCentroidWorld(root)); // Same anchor as readiness cues.
       if (!scene || !anchor || sights.size >= MAX_RETICLES) return;
       const frustum = cameraFrustum(deps.camera); // Offscreen cleave hits should not create a floating HUD cue.
       viewSphere.center.copy(anchor);
@@ -686,6 +688,7 @@
       `Generic telegraph: ${state.target?.telegraphState || '-'}`,
       `Animal attack: ${state.target?._animalAttack?.id || '-'} / ${state.target?._animalAttack?.state?.stage || '-'}`,
       `Popup root: ${state.root ? 'yes' : 'no'}`,
+      `Cue anchor: ${state.cueTargets[0]?.paintedBodyAnchor ? 'painted body' : state.cueTargets.length ? 'legacy portrait' : '-'}`,
       `Frame error: ${lastFrameError || '-'}`,
       `Reticle texture: ${face?.authored ? OPPORTUNITY_TEXTURE_URL : 'procedural fallback'}`,
       'Cue: forward half-moon within lunge + cone range',
@@ -702,7 +705,7 @@
       updateDebugBadge(getReadyState());
     },
     snapshot: () => ({
-      latestChange: 'Cooldown reticles stay at 15% and snap to full size on expiry; no glow until ready; cooldown and range darkness combine.',
+      latestChange: 'Humanoid opportunity cues stay centered on the cached painted-body centroid shared with auto-target; animal cues retain legacy motion.',
       targetId: lastTarget?.id || null,
       reachPx: lastReachPx,
       checkedConditions: lastCheckedConditions,

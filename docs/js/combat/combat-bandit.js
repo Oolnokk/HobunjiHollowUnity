@@ -584,6 +584,7 @@
     frontPivot.position.y = backPivot.position.y = assembly.position.y || 0;
     group.add(frontPivot);
     group.add(backPivot);
+    window.PNGPlaneAvatar.transferCombatAimAnchor?.(portrait, group, frontPivot); // The original assembly is empty after extraction; use the actual rendered pivot.
     // Big hats: brim/crown pixels past the portrait square ride each plane's head bone (js/hat-overflow-plane.js).
     window.HatOverflowPlane?.attachToPlanes?.(THREE, {
       profile, sourceCanvas: frontCanvas,
@@ -878,7 +879,7 @@
     const source = next ? avatarRef.combatFrownCanvas : avatarRef.neutralFrontCanvas; // Combat uses frown; leaving combat restores the exact spawn portrait rather than assuming neutral authoring.
     if (!copyBanditExpressionCanvas(avatarRef.frontCanvas, source)) return false;
     const textureRoot = avatarRef.textureRoot || avatarRef.handRigAvatarRoot; // Original PNGPlaneAvatar root still owns the texture objects shared by the extracted visible hostile meshes.
-    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(textureRoot, avatarRef.frontCanvas, { backCanvas: avatarRef.backCanvas })) return false;
+    if (!window.PNGPlaneAvatar?.refreshSinglePlaneAvatarModel?.(textureRoot, avatarRef.frontCanvas, { backCanvas: avatarRef.backCanvas, preserveCombatAimAnchor: true })) return false;
     if (entity.isHarlyaoArmyMember) { // Repaint shared ghost maps only when the underlying expression changes.
       window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.frontTexture);
       window.Ghostify?.refreshSourceTexture?.(textureRoot?.userData?.backTexture);
