@@ -154,7 +154,8 @@
       available: () => typeof window.ZoneVegetationCull?.setHideFadedOut === 'function',
       read: () => window.ZoneVegetationCull.snapshot?.().hideFadedOut, write: on => window.ZoneVegetationCull.setHideFadedOut(on) },
 
-    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: false,
+    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: true,
+      applyDefaultAtStartup: true, benchmarkDefaultOn: true, // Game settings own the startup default; standalone replay tests keep the original renderer contract.
       desc: 'Temporary performance mode: water and slush write opaque depth; no held-item, actor X-ray or wet tint replays. Swimming height is independent of this switch. Restores your other replay settings when off.',
       available: () => typeof held()?.setOpaqueWaterNoReplays === 'function',
       read: () => held()?.isOpaqueWaterNoReplays(), write: on => held().setOpaqueWaterNoReplays(on) },
@@ -283,7 +284,7 @@
   // Benchmark the same runtime owners as Settings, without writing preferences.
   // A strict live read (not the stored fallback) catches rejected/no-op switches.
   function benchmarkOptIns() {
-    return settingsToggles.filter(t => t.on === false).map(t => ({
+    return settingsToggles.filter(t => t.on === false || t.benchmarkDefaultOn === true).map(t => ({
       id: t.id, name: t.name, available: t.available,
       read() { heldMemo = null; return t.read(); },
       write(on) { t.write(on, { persist: false }); heldMemo = null; },
@@ -359,6 +360,10 @@
 
   function applyStored() {
     const stored = loadStored();
+    for (const toggle of settingsToggles) {
+      if (!toggle.applyDefaultAtStartup || typeof stored[toggle.id] === 'boolean' || !toggle.available()) continue;
+      try { toggle.write(toggle.on); } catch (error) { window.__farmLog?.(`[RenderOptimizationSettings] ${toggle.id}: ${error?.message || error}`, 'warn'); }
+    }
     if (['shell','screen','none'].includes(stored.generatedOutlineMode)) window.WorldRenderPipeline?.setGeneratedOutlineMode?.(stored.generatedOutlineMode);
     for (const [key, value] of Object.entries(stored)) {
       const slider = key.endsWith(':value') ? byId.get(key.slice(0, -6)) : null;
