@@ -1340,6 +1340,10 @@
     material.depthTest = state.depthTest;
     // The slush texture loader may have installed its mask while opaque.
     material.opacity = state.slush && material.alphaMap ? 1 : state.opacity;
+    if (state.slush) {
+      if (state.slushFlag === undefined) delete material.userData.hobunjiOpaqueSlush;
+      else material.userData.hobunjiOpaqueSlush = state.slushFlag;
+    }
     if (state.uniform) state.uniform.value = state.uniformValue;
     material.needsUpdate = true;
   }
@@ -1350,6 +1354,7 @@
       || (material.name === 'persistent_textured_waterfall_material' ? material.uniforms?.uOpacity : null);
     const state = { transparent: material.transparent, depthWrite: material.depthWrite,
       depthTest: material.depthTest, opacity: material.opacity, slush, uniform,
+      slushFlag: material.userData?.hobunjiOpaqueSlush,
       uniformValue: uniform?.value, onDispose: () => restoreOpaqueSurfaceMaterial(material) };
     opaqueSurfaceMaterialStates.set(material, state);
     material.addEventListener?.('dispose', state.onDispose);
@@ -1357,6 +1362,7 @@
     material.depthWrite = true;
     material.depthTest = true;
     material.opacity = 1;
+    if (slush) material.userData.hobunjiOpaqueSlush = true;
     if (uniform) uniform.value = 1;
     material.needsUpdate = true;
   }
