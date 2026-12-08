@@ -86,7 +86,7 @@
     ['FarmBuildingElevationParity', 'farm-building-elevation-parity.js?v=20260920furniture1'],
     ['HousePieces', 'house-pieces-core.js?v=20261107ha23d22f'],
     [null, 'house-pieces-registry-stability.js?v=20261022he201668'],
-    [null, 'house-pieces-elevation-bootstrap.js?v=20260823a'],
+    [null, 'house-pieces-elevation-bootstrap.js?v=20261207barnrot2'],
   ];
 
   function scriptUrl(file) { return new URL(file, baseUrl).href; }

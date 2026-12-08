@@ -88,6 +88,7 @@ const context = {
     FarmBuildings,
     FarmTroughs,
     FarmPanel,
+    RuntimeFrameScheduler: { register() {}, unregister() {} },
     Music: { isNightTime() { return false; } },
     CreatureGenetics: { creatureSizeScale() { return { x: 1, y: 1 }; } },
     SCRATCHBONES_CONFIG: { game: { livestock: { animalWidths: { grehlr: 1.7 } } } },
@@ -177,6 +178,20 @@ assert.equal(nursery.stage, 'built', 'the free Nursery starts fully built');
 assert.equal(nursery.tier, 'nursery', 'Nursery owns a dedicated non-adult-housing tier');
 assert.equal(nursery.w, 3, 'Nursery is exactly three tiles wide');
 assert.equal(nursery.h, 2, 'Nursery is exactly two tiles deep');
+const rotationContext = { window: {} }; // Load the real coordinate helpers without initializing the renderer.
+vm.createContext(rotationContext);
+vm.runInContext(fs.readFileSync('docs/js/farm-buildings.js','utf8'), rotationContext);
+FarmBuildings.rotateRect = rotationContext.window.FarmBuildings.rotateRect;
+FarmBuildings.rotateSide = rotationContext.window.FarmBuildings.rotateSide;
+nursery.rot = 1;
+context.window.LivestockNursery.ensureBuilding();
+assert.deepEqual([nursery.w,nursery.h],[2,3],'Nursery menu refresh preserves rotated footprint');
+const rotatedNursery = context.window.FarmTroughs.synthesizeBarnInteriorMapData('map_i_barn_farm_nursery');
+assert.deepEqual([rotatedNursery.cols,rotatedNursery.rows],[5,6]);
+assert.equal(rotatedNursery.exits[0].direction,'east');
+assert(rotatedNursery.exits[0].tiles.every(([col])=>col===0),'Nursery entrance follows its exterior rotation');
+nursery.rot = 0;
+context.window.LivestockNursery.ensureBuilding();
 assert.equal(barnTiers.nursery.slots, 0, 'Nursery contributes no adult barn capacity');
 
 const added = context.window.FarmAnimals.addFromItem('grehlrCrate');

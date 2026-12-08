@@ -30,13 +30,24 @@
 
   function _barnInteriorLayout(barn) {
     const BARN_TIERS = deps.getBarnTiers();
-    const cols = Math.max(4, barn.w * 2);
-    const rows = Math.max(4, barn.h * 2);
+    const rot = barn.rot || 0; // Trough indices are authored in canonical room orientation, then rotated as a unit.
+    const cols = Math.max(4, (rot % 2 ? barn.h : barn.w) * 2);
+    const rows = Math.max(4, (rot % 2 ? barn.w : barn.h) * 2);
     const slots = BARN_TIERS[barn.tier]?.slots || 0;
     const troughPositions = [];
     for (let r = 1; r <= rows - 2 && troughPositions.length < slots; r++) troughPositions.push({ col: 1, row: r, wall: 'west' });
     for (let r = 1; r <= rows - 2 && troughPositions.length < slots; r++) troughPositions.push({ col: cols - 2, row: r, wall: 'east' });
-    return { BARN_TIERS, cols, rows, troughPositions };
+    const rotateTile = (col, row) => { // Convert canonical interior tiles to their turned positions.
+      let rect = { col, row, w: 1, h: 1 }, w = cols, h = rows;
+      for (let i = 0; i < rot; i++) {
+        rect = window.FarmBuildings.rotateRect(rect, { col: 0, row: 0, w, h });
+        [w, h] = [h, w];
+      }
+      return { col: rect.col, row: rect.row };
+    };
+    return { BARN_TIERS, cols: rot % 2 ? rows : cols, rows: rot % 2 ? cols : rows,
+      canonicalCols: cols, canonicalRows: rows, rot, rotateTile,
+      troughPositions: troughPositions.map(pos => ({ ...rotateTile(pos.col, pos.row), wall: rot ? window.FarmBuildings.rotateSide(pos.wall, rot) : pos.wall })) };
   }
 
   // Barn interiors: 2 interior cells per exterior tile (matching the
@@ -52,18 +63,21 @@
     const farmBuildings = deps.getFarmBuildings();
     const barn = farmBuildings.find(b => b.id === barnId && b.kind === 'barn');
     if (!barn) return null;
-    const { BARN_TIERS, cols, rows, troughPositions } = _barnInteriorLayout(barn);
+    const { BARN_TIERS, cols, rows, canonicalCols, canonicalRows, rot, rotateTile, troughPositions } = _barnInteriorLayout(barn);
     const floor = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) floor.push([c, r]);
-    const doorCenter = Math.floor(cols / 2);
-    const doorCols = [doorCenter - 1, doorCenter, doorCenter + 1].filter(c => c > 0 && c < cols - 1);
-    const exits = [{ id: 'exit_barn_front', label: 'Barn Door', tiles: doorCols.map(c => [c, rows - 1]), targetMap: '', spawnCol: 0, spawnRow: 0 }];
-    const furniture = [{ id: 'f_barn_grinder', itemKey: 'feedGrinderFurniture', col: cols - 2, row: 0, rotY: 0, barnId, postX: 0, postY: 0, postZ: 0, postSX: 1, postSY: 1, postSZ: 1 }];
+    const doorCenter = Math.floor(canonicalCols / 2);
+    const doorCols = [doorCenter - 1, doorCenter, doorCenter + 1].filter(c => c > 0 && c < canonicalCols - 1);
+    const exits = [{ id: 'exit_barn_front', label: 'Barn Door', tiles: doorCols.map(c => {
+      const tile = rotateTile(c, canonicalRows - 1); // Turn the authored south door with the exterior.
+      return [tile.col, tile.row];
+    }), direction: rot ? window.FarmBuildings.rotateSide('north', rot) : 'north', targetMap: '', spawnCol: 0, spawnRow: 0 }];
+    const furniture = [{ id: 'f_barn_grinder', itemKey: 'feedGrinderFurniture', ...rotateTile(canonicalCols - 2, 0), rotY: (360 - rot * 90) % 360, barnId, postX: 0, postY: 0, postZ: 0, postSX: 1, postSY: 1, postSZ: 1 }];
     troughPositions.forEach((pos, i) => {
       // Rotated 90° from the trough's authored orientation (trough.json's
       // basin runs long along local X) so it sits flush along the wall it's
       // placed against instead of sticking out into the room.
-      furniture.push({ id: 'f_barn_trough_' + i, itemKey: 'troughFurniture', col: pos.col, row: pos.row, rotY: 90, barnId, troughIndex: i, postX: 0, postY: 0, postZ: 0, postSX: 1, postSY: 1, postSZ: 1 });
+      furniture.push({ id: 'f_barn_trough_' + i, itemKey: 'troughFurniture', col: pos.col, row: pos.row, rotY: (450 - rot * 90) % 360, barnId, troughIndex: i, postX: 0, postY: 0, postZ: 0, postSX: 1, postSY: 1, postSZ: 1 });
     });
     return { schema: 'hobunji_building_interior.v1', id: mapId, name: (BARN_TIERS[barn.tier]?.label || 'Barn') + ' Interior', cols, rows, exits, colliders: [], vendorZones: [], floor, furniture, npcStations: [] };
   }
@@ -148,23 +162,23 @@
   }
 
   function _sleepSpotFor(barn, troughIndex, troughEntry, modelWidth, sizeScale) {
-    const { cols, troughPositions } = _barnInteriorLayout(barn);
+    const { cols, rows, troughPositions } = _barnInteriorLayout(barn);
     const troughPos = troughPositions[troughIndex];
     if (!troughPos) return null;
-    const inward = troughPos.wall === 'west' ? 1 : -1;
+    const [dx, dz, rotationY] = { west: [1, 0, Math.PI / 2], east: [-1, 0, -Math.PI / 2], north: [0, 1, 0], south: [0, -1, Math.PI] }[troughPos.wall]; // Sleeping livestock face inward from any rotated wall.
     const visibleHalfWidth = Math.max(0.2, modelWidth * (Number(sizeScale?.x) || 1) * 0.5);
     let troughHalfWidth = 0.45;
     if (typeof THREE !== 'undefined' && THREE.Box3 && troughEntry?.group) {
       const bounds = new THREE.Box3().setFromObject(troughEntry.group);
       const boundsSize = new THREE.Vector3();
       bounds.getSize(boundsSize);
-      if (Number.isFinite(boundsSize.x) && boundsSize.x > 0) troughHalfWidth = boundsSize.x * 0.5;
+      const depth = dx ? boundsSize.x : boundsSize.z; // Clearance is perpendicular to the rotated trough wall.
+      if (Number.isFinite(depth) && depth > 0) troughHalfWidth = depth * 0.5;
     }
     const inwardClearance = troughHalfWidth + visibleHalfWidth + LIVESTOCK_SLEEP_TROUGH_GAP;
-    const x = troughPos.col + 0.5 + inward * inwardClearance;
-    const z = troughPos.row + 0.5;
-    const rotationY = troughPos.wall === 'west' ? Math.PI / 2 : -Math.PI / 2;
-    return { x: Math.max(0.75, Math.min(cols - 0.75, x)), z, rotationY, inwardClearance };
+    const x = troughPos.col + 0.5 + dx * inwardClearance;
+    const z = troughPos.row + 0.5 + dz * inwardClearance;
+    return { x: Math.max(0.75, Math.min(cols - 0.75, x)), z: Math.max(0.75, Math.min(rows - 0.75, z)), rotationY, inwardClearance };
   }
 
   function _disposeSleepingLivestock(livestockId, reason = 'removed') {
@@ -407,8 +421,8 @@
 (() => {
   'use strict';
   if (window.LivestockNursery) return;
-  const nurserySrc = 'js/livestock-nursery.js?v=20261204runTiming1';
-  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261207companionMastery1';
+  const nurserySrc = 'js/livestock-nursery.js?v=20261207barnrot2';
+  const bridgeSrc = 'js/livestock-nursery-install-bridge.js?v=20261208h45d9b79';
 
   if (document.readyState === 'loading') {
     document.write(`<script src="${nurserySrc}"><\/script>`);
