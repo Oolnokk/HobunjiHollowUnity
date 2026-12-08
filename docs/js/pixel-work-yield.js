@@ -1,7 +1,7 @@
 // Shared cooperative budget and serialized asset pixel jobs. CPU math for
 // fish/item sprites and creature coat shade-fills (kind 'shade-fill', from
 // creature-genetics-render.js) run in one worker, with identical local
-// fallback. Other consumers (weaving) keep using maybeYield as before.
+// fallback. Weaving uses the same worker for motif morphology and composition.
 (function () {
   'use strict';
 
@@ -11,7 +11,9 @@
     ? new URL('sprite-pixel-worker.js?v=20261208weaveworker2',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
-  let pending=null; // At most one transferred pixel buffer is outstanding.
+  let pending=null; // At most one transferred pixel job is outstanding.
+  const weaving={motif:{started:0,workerJobs:0,fallbackJobs:0},compose:{started:0,workerJobs:0,fallbackJobs:0}}; // Bounded per-stage counts for mobile hitch exports.
+  let workerSlotKind=null; // Includes transfer preparation and reply copying, not just worker execution.
   const stats={queued:0,active:0,completed:0,maxQueued:0,workerJobs:0,fallbackJobs:0,workerFailures:0,workerMs:0,fallbackMs:0,maxCanvasJobMs:0,lastKind:null,lastFailure:null,workerFish:null};
 
   function yieldToMain() {
@@ -104,11 +106,14 @@
   let workerSlotDone=null; // A weaving job waits for the shared slot rather than doing expensive fallback math while it is busy.
   async function processPixels(kind,data,args,fallback,options={}) {
     stats.lastKind=kind;
+    const weave=kind==='weaving-motif'?weaving.motif:kind==='weaving-compose'?weaving.compose:null;
+    if(weave)weave.started++;
     while(options.waitForWorker && workerSlotDone) await workerSlotDone;
     const w=ensureWorker();
     if(w&&!pending&&!copying&&!workerSlotDone){
       let releaseSlot;
       workerSlotDone=new Promise(resolve=>{releaseSlot=resolve;});
+      workerSlotKind=kind;
       copying=true;
       try{
         // Transfer a private copy. Keep the untouched caller buffer for retry
@@ -129,18 +134,20 @@
           try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
-        await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;return;
+        await copyInSlices(data,new Uint8ClampedArray(reply));stats.workerJobs++;if(weave)weave.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
-      finally{copying=false;workerSlotDone=null;releaseSlot();}
+      finally{copying=false;workerSlotDone=null;workerSlotKind=null;releaseSlot();}
     }
-    stats.fallbackJobs++;
+    stats.fallbackJobs++;if(weave)weave.fallbackJobs++;
     const started=now();
     try{await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
+  function hitchContext(){return {workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
-    getDebug:()=>({sliceMs:SLICE_MS,yields,...stats,workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable'}),
+    hitchContext,
+    getDebug:()=>({sliceMs:SLICE_MS,yields,...stats,...hitchContext()}),
   };
 })();

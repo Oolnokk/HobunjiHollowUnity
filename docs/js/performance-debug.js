@@ -1810,7 +1810,7 @@
 
   function hitchActivityContext(area, intervalStart, intervalEnd) {
     // Only on a captured outlier. Read existing diagnostics, never cache/storage audits.
-    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null };
+    const context = { ranged: null, autosave: null, chunks: null, seasonalSurface: null, precipitation: null, pixelWork:null };
     try {
       context.ranged = root.RangedWeapons?.hitchContext?.(area) || null; // Read-only bounded flight summary; never normalize ammo loadouts.
     } catch (_) {}
@@ -1839,6 +1839,7 @@
     try {
       context.precipitation = root.RainPlanes?.hitchContext?.() || null;
     } catch (_) {}
+    try { context.pixelWork=root.PixelWorkYield?.hitchContext?.() || null; } catch (_) {} // Snapshot only on captured outliers; no per-frame pixel census.
     return context;
   }
 
