@@ -305,15 +305,21 @@
     const offset=portraitRelative?{}:a.posteriorOffset||{};
     const fine=isBack?a.portraitAnchor||{}:{};
     const bodyScale=previewActor?.userData?.carrierRigScale||{x:1,y:1,z:1};
-    const portraitData=previewPortraitModel?.userData||{}; // Same painted-plane origin used by the trader runtime.
-    const mountPoint=portraitRelative&&previewPortraitModel?portraitMountScratch.set(
-      Number(portraitData.visualCentroidLocalX)||0,Number(portraitData.visualCentroidLocalY)||0,Number(portraitData.visualCentroidLocalZ)||0)
-      .multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).add(previewPortraitModel.position)
-      .multiply(previewRig.scale):previewPosterior;
+    let mountPoint=previewPosterior; // Legacy held, baby and back-stowed furniture retain the anatomical posterior.
     const attachmentOffset=tempOffset.set(
       ((Number(offset.x)||0)+(Number(fine.x)||0))*bodyScale.x,
       ((Number(offset.y)||0)+(Number(fine.y)||0))*bodyScale.y,
       ((Number(offset.z)||0)+(Number(fine.z)||0))*bodyScale.z).multiplyScalar(ratio);
+    if(portraitRelative&&previewPortraitModel){
+      const portraitData=previewPortraitModel.userData||{}; // Same painted-plane origin used by the trader runtime.
+      mountPoint=portraitMountScratch.set(
+        Number(portraitData.visualCentroidLocalX)||0,Number(portraitData.visualCentroidLocalY)||0,Number(portraitData.visualCentroidLocalZ)||0)
+        .multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).add(previewPortraitModel.position)
+        .multiply(previewRig.scale);
+      // Transform the local clearance through the same model frame as the centroid.
+      attachmentOffset.set(Number(fine.x)||0,Number(fine.y)||0,Number(fine.z)||0).multiplyScalar(ratio)
+        .multiply(previewPortraitModel.scale).applyQuaternion(previewPortraitModel.quaternion).multiply(previewRig.scale);
+    }
     tempRotation.setFromEuler(babyEulerScratch.set(r.x*DEG,r.y*DEG,r.z*DEG,'XYZ'));
     if(editingBaby){
       // Game: baby.quaternion=inverse(anchor.rotation), baby.scale=1/anchor.size,
