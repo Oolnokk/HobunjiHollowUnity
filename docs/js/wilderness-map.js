@@ -281,6 +281,7 @@
     const entry = _loadZoneFog(zoneId);
     if (!entry) return;
     const player = deps.player;
+    if (!Number.isFinite(player?.x) || !Number.isFinite(player?.y) || !Number.isFinite(deps.TILE) || deps.TILE <= 0) return;
     const pc = Math.floor(player.x / deps.TILE), pr = Math.floor(player.y / deps.TILE);
     if (!Number.isSafeInteger(pc) || !Number.isSafeInteger(pr)) return; // Invalid transition positions cannot establish a valid frontier.
     const previous = _lastFogRevealTile; // Cache entry identity includes world, Tothal year and map dimensions.
