@@ -2586,6 +2586,27 @@
     rangedLoadStaminaCost, chargeStaminaCostForPose, // Shared balance helpers used by thrown-charge payment and regression coverage.
     cancelBanditAction, disposeOwner, retireOwnerProjectiles, playerLockRangePx, playerIdlePose: itemKey => idlePose(itemKey),
     isPlayerAttacking: () => playerAction?.kind === 'fire', // Lets shared body-facing logic distinguish firing from the visually similar reload action.
+    hitchContext(area) {
+      // Read only a bounded prefix on exceptional captures. Unlike the general
+      // debug snapshot, this cannot initialize or normalize player ammo state.
+      const limit = Math.min(projectiles.length, 128); // Maximum flight records examined per hitch.
+      let embedded = 0, flying = 0, trailMeshes = 0, inArea = 0;
+      const rows = []; // Up to 24 live local flights; primitive fields only.
+      for (let i = 0; i < limit; i++) {
+        const p = projectiles[i];
+        if (!p || p.dead || p.areaId !== area) continue;
+        inArea++;
+        trailMeshes += p.trailMeshes?.length || 0;
+        if (p.embedded) { embedded++; continue; }
+        flying++;
+        if (rows.length < 24) rows.push({ itemKey: typeof p.itemKey === 'string' ? p.itemKey.slice(0,120) : null,
+          team: typeof p.team === 'string' ? p.team.slice(0,40) : null,
+          x: Number.isFinite(p.x) ? p.x : null, y: Number.isFinite(p.y) ? p.y : null,
+          vx: Number.isFinite(p.vx) ? p.vx : null, vy: Number.isFinite(p.vy) ? p.vy : null });
+      }
+      return { trackedProjectiles: projectiles.length, inspected: limit, truncated: limit < projectiles.length,
+        inArea, embeddedProjectiles: embedded, flyingProjectiles: flying, trailMeshes, rows };
+    },
     debugProjectileColliders: () => projectiles.filter(p => !p.dead && !p.embedded && p.areaId === deps?.getCurrentArea()).map(p => ({
       x: p.x / deps.TILE, y: p.worldY, z: p.y / deps.TILE, radius: projectileCollisionRadiusWorld(p),
       previous: { x: p.prevX / deps.TILE, y: p.prevWorldY, z: p.prevY / deps.TILE },
