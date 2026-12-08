@@ -9,7 +9,7 @@ const Plan = require('../docs/js/ruin-layer-plan.js');
 const bootstrap = fs.readFileSync('docs/tools/debris-ifier/debrisifier-01.js', 'utf8'); // Real guarded patch list.
 const original = fs.readFileSync('docs/tools/debris-ifier/debrisifier-v50-source.js', 'utf8').replace(/\r\n/g, '\n'); // Canonical immutable generator for LF/CRLF comparison.
 const context = vm.createContext({window:{}, EMBEDDED_TREE:'unused', SOURCE_SHA256:'unused', EMBEDDED_FURNITURE_COUNT:11});
-vm.runInContext(bootstrap.slice(bootstrap.indexOf('  function patchEmbeddedRuntime('), bootstrap.lastIndexOf('\n  if (embeddedRuntime)')), context);
+vm.runInContext(bootstrap.slice(bootstrap.indexOf('  function patchEmbeddedRuntime('), bootstrap.indexOf('\n  if (asyncOutdoorRuntime)', bootstrap.indexOf('  function patchEmbeddedRuntime('))), context);
 const patched = context.patchEmbeddedRuntime(original); // Also fails if any patch no longer matches its source.
 const windowsSource = original.replace(/\n/g, '\r\n'); // Simulate a Windows checkout/package of the entire original generator.
 assert.equal(context.patchEmbeddedRuntime(windowsSource), patched, 'Windows CRLF must produce identical patched V50 code');
@@ -170,4 +170,33 @@ console.log(`ok real V50 reservations: 200 full layouts, ${accepted} stage paths
   await assert.rejects(Native.generateFloors({api:{...api,async generateInteriorLocale(){failures++;throw new Error('no room');}},plan,seed:22}),/no room/);
   assert.equal(failures,6,'allocation failures stop after the bounded retry budget');
   console.log(`ok generation-to-mount contract: ${records.length} real floor graphs, retries, exact allocations, scene ownership`);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+
+ 
+// Execute the actual outdoor bootstrap with controlled network and script
+// loading. A synchronous XMLHttpRequest must not be constructed.
+(async () => {
+  const appended = [], debug = {textContent:''};
+  let resolveSource, fetches = 0;
+  const win = {};
+  const sandbox = vm.createContext({
+    window:win, location:{search:'?devRuntime=1&runtimeAsync=1'}, URLSearchParams,
+    document:{getElementById:()=>debug,createElement:()=>({}),head:{appendChild:s=>appended.push(s)}},
+    console:{error:()=>{}},
+    XMLHttpRequest:class {constructor(){throw Error('sync XHR used by outdoor runtime');}},
+    fetch:()=>{fetches++;return new Promise(resolve=>{resolveSource=resolve;});}
+  });
+  vm.runInContext(bootstrap,sandbox);
+  assert.equal(fetches,1);
+  assert.equal(appended.length,0,'source network wait does not block or inject early');
+  resolveSource({ok:true,text:async()=>original});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(appended.length,2,'patched source then external API');
+  assert.match(appended[0].textContent,/debrisifier-v50-source.embedded.js/);
+  assert.match(appended[1].src,/debrisifier-v50-api.js/);
+  assert.equal(win.__debrisifierEmbeddedTransport.headlessEmbeddedPreview,true);
+  win.DebrisifierV50={sourceSha256:'038a5d54c66b0ae2a9ceeb66967b9e5c32b616040f40b503eec59d5331885f40'};
+  appended[1].onload();
+  assert.match(debug.textContent,/runtime ready/);
+  console.log('ok outdoor V50 bootstrap uses asynchronous headless transport');
 })().catch(error=>{console.error(error);process.exitCode=1;});
