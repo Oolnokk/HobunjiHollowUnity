@@ -211,7 +211,7 @@
         playerSurfaceY = Number(deps.worldSurfaceY(Number(deps.player.x) || 0, Number(deps.player.y) || 0)); // One player height per frame, however many targets need checking.
       }
       if (!sameElevationAsPlayer(deps, target, playerSurfaceY)) continue;
-      const anchor = window.WorldPopupText.avatarCentroidWorld(root); // Matrix updates only for candidates displaying a cue.
+      const anchor = (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target) || window.WorldPopupText.avatarCentroidWorld(root)); // Shared painted-body anchor; legacy animals keep their existing centroid.
       state.visualProbes++;
       if (!anchor) continue;
       if (frustum === undefined) frustum = cameraFrustum(deps.camera); // One projection pass, only when a cue might exist.
@@ -549,7 +549,7 @@
     if (!sight) {
       const root = targetRoot(target); // A hit between readiness frames can still create its impact cue.
       const scene = root && shownScene(target, root); // Dead targets may already have been detached by damage resolution.
-      const anchor = root && window.WorldPopupText.avatarCentroidWorld(root); // Same anchor as readiness cues.
+      const anchor = root && (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target) || window.WorldPopupText.avatarCentroidWorld(root)); // Same anchor as readiness cues.
       if (!scene || !anchor || sights.size >= MAX_RETICLES) return;
       const frustum = cameraFrustum(deps.camera); // Offscreen cleave hits should not create a floating HUD cue.
       viewSphere.center.copy(anchor);

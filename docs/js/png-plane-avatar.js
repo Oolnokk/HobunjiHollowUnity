@@ -364,6 +364,35 @@
   // Skin geometry deliberately ignores opacity and always covers the complete
   // rectangular PNG plane, so detached cosmetics and transparent gaps remain
   // part of the same continuously weighted surface.
+  // Build-time alpha centroids, owned by the actual portrait assembly rather than its padded canvas.
+  const combatAimAnchors = new WeakMap(); // Weak keys avoid retaining retired avatars or serializing live scene nodes.
+  function registerCombatAimAnchor(root, frame, mask, width, height, z = 0) {
+    if (!root || !frame || !mask?.centroidPx || !(width > 0 && height > 0)) return false;
+    const x = ((mask.centroidPx.x + 0.5) / mask.width - 0.5) * width; // Pixel centers, not edges.
+    const y = (0.5 - (mask.centroidPx.y + 0.5) / mask.height) * height;
+    if (![x, y, z].every(Number.isFinite)) return false;
+    combatAimAnchors.set(root, { frame, x, y, z });
+    return true;
+  }
+
+  function transferCombatAimAnchor(source, root, frame) {
+    const anchor = combatAimAnchors.get(source); // Bandit conversion reparents the painted plane onto its side-facing pivot.
+    if (!anchor || !root || !frame) return false;
+    combatAimAnchors.set(root, { ...anchor, frame, z: 0 });
+    return true;
+  }
+
+  function actorCombatAimPoint(actor, out = null) {
+    // Animal-only roots have no registered portrait anchor; both combat consumers retain their previous fallback.
+    const anchor = combatAimAnchors.get(actor?.avatarGroup) || combatAimAnchors.get(actor?.avatarRef?.group)
+      || combatAimAnchors.get(actor?.root) || combatAimAnchors.get(actor?.group) || combatAimAnchors.get(actor?.mesh);
+    if (!anchor?.frame?.parent) return null;
+    const point = out || anchor.frame.position.clone(); // Camera/sight reuse existing vectors; each cue owns its own point.
+    point.set(portraitsFlipped ? -anchor.x : anchor.x, anchor.y, anchor.z);
+    anchor.frame.localToWorld(point); // Includes live pivot, ancestor translation, facing, elevation and scale.
+    return [point.x, point.y, point.z].every(Number.isFinite) ? point : null;
+  }
+
   function scanOpaquePixelMask(canvas, alphaThreshold, additionalCanvas) {
     const width = canvas?.width, height = canvas?.height;
     if (!canvas || !width || !height) return null;
@@ -2085,7 +2114,7 @@
     const placementRatio = avatarPlacementRatioFor({ ...options, profile: options.profile });
     const assemblyY = (placementRatio - 0.5) * modelHeight;
     const handAlphaThreshold = cfg().handAttachAlphaThreshold;
-    const vBounds = scanOpaqueVerticalBounds(sourceCanvas, handAlphaThreshold); // Scanned before the skin so the spine chain can start at the same posterior the legs use (it needs the hand anchor below).
+    const vBounds = scanOpaquePixelMask(sourceCanvas, handAlphaThreshold ?? 8); // One build-time alpha read supplies the existing vertical bounds and painted-body aim centroid.
     const handAttachRowY = vBounds ? vBounds.bottom : Math.round(placementRatio * pxH);
     const handAttachYEarly = modelHeight * (0.5 + placementRatio - handAttachRowY / pxH);
     // Neck rig is opt-in (options.neckRig === true) — most callers (world
@@ -2181,6 +2210,7 @@
     };
     root.userData.armLengthSource = Number.isFinite(rigArmLength) && rigArmLength > 0 ? 'attachment-rig-shoulder-to-resting-wrist' : 'legacy-species-config';
     root.add(assembly);
+    registerCombatAimAnchor(root, assembly, vBounds, modelWidth, modelHeight, anchorZ);
     root.userData.sourceCanvas = sourceCanvas;
     root.userData.backCanvas = options.backCanvas || options.backImage || null;
     root.userData.frontTexture = textures.frontOriginal;
@@ -2275,6 +2305,7 @@
       return { sourcePairs: animalSourceTextures.size, avatars };
     },
     buildSinglePlaneAvatarModel,
+    actorCombatAimPoint, transferCombatAimAnchor,
     avatarPlacementRatioFor,
     avatarScaleMultiplierFor,
     isChildAvatar,

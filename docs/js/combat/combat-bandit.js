@@ -584,6 +584,7 @@
     frontPivot.position.y = backPivot.position.y = assembly.position.y || 0;
     group.add(frontPivot);
     group.add(backPivot);
+    window.PNGPlaneAvatar.transferCombatAimAnchor?.(portrait, group, frontPivot); // The original assembly is empty after extraction; use the actual rendered pivot.
     // Big hats: brim/crown pixels past the portrait square ride each plane's head bone (js/hat-overflow-plane.js).
     window.HatOverflowPlane?.attachToPlanes?.(THREE, {
       profile, sourceCanvas: frontCanvas,
