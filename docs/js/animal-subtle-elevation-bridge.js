@@ -395,9 +395,21 @@
   }
 
   function airborne(actor) {
-    return actor?._freeJump?.phase === 'air' || actor?._freeJump?.phase === 'rope'
-      || !!actor?._mountHop || (actor?.lunging && (actor.lungeHopUnits > .01 || actor.lungeDirectFlightStrength > .01))
-      || (actor?._banditLunging && actor._banditLungeAirborne);
+    // Match the live motion owners rather than treating a raised support as flight.
+    if (!actor) return false;
+    if (actor.tzatzulCapturedBy || actor._knockbackLedgeAir || actor._knockbackLedgeFall || actor._climbFall
+        || actor._cliffClimb?.phase === 'fall' || actor._freeJump?.phase === 'air' || actor._freeJump?.phase === 'rope'
+        || actor._mountHop || (actor.lungeLandingPending && Number.isFinite(actor.lungeFlightWorldY))
+        || (actor.lunging && (actor.lungeHopCurrent > .01 || actor.lungeDirectFlightStrength > .01))
+        || (actor._banditLunging && actor._banditLungeAirborne)
+        || (actor._animalAttack?.state?.airborne && actor._animalAttack.state.stage === 'leap')) return true;
+    if (actor.prone || actor._downed || actor._denHidden) return false;
+    if (actor.isHarlyaoLich && actor._lichHoverOffsetWorld > .01) return true;
+    if (!actor.def?.isFlyingSpecies) return false;
+    if (window.FlyingAnimalFlight?.isAirborne?.(actor)) return true;
+    const flight = actor._companionBirdMotion;
+    return flight?.mode === 'flight' && flight.lift > .01 && !actor.onBranch && !actor._cliffClimb
+      && !actor._cliffRouteTravel && !(actor.knockbackT > 0);
   }
 
   function applyWaterCentroidSink(root, rawX, rawY, label, sample, options = {}) {
@@ -446,7 +458,8 @@
     const root = actor.avatarRef.group;
     if (window.ActorRigCompositor?.renderPoseOwner?.(root)) return 0; // A carried/paired pose owns its world position.
     const raw = actorRawPosition(actor);
-    const groundOffset = Number.isFinite(actor.groundLift) ? actor.groundLift : (Number(actor.halfHeight) || 0);
+    const groundOffset = (Number.isFinite(actor.groundLift) ? actor.groundLift : (Number(actor.halfHeight) || 0))
+      * (Number.isFinite(actor.scaleY) ? actor.scaleY : 1); // Same center-to-feet scaling as mount support.
     const followers = actor.isBandit ? [actor._banditToolHolder, actor._banditRangedToolHolder, actor._banditFlaskToolHolder] : null;
     return applyWaterCentroidSink(root, raw?.x, raw?.y, actorLabel(actor), sample, {
       groundOffset, physicalFeetY: actor.physicalFeetY,
