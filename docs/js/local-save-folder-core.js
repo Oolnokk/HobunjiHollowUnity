@@ -424,13 +424,17 @@
   const HASH_SLICE_CHARS = 1 << 18; // ~0.5-1 ms of hashing on a desktop.
   let _sliceYielding = false;
   let _sliceStartedAt = 0;
+  let _sliceDeadline = 0; // Bound the total extra headroom wait for each save.
   let _sliceBudgetMs = SLICE_BUDGET_MS; // Current idle deadline budget, refreshed at each yield.
   let _sliceYields = 0; // Diagnostics: idle yields taken by background saves.
   function sliceNow() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   async function yieldSlice() {
     if (!_sliceYielding || sliceNow() - _sliceStartedAt <= _sliceBudgetMs) return;
-    if (window.HobunjiAutosaveScheduler) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(250);
-    else await new Promise(resolve => {
+    if (window.HobunjiAutosaveScheduler) {
+      const remaining = _sliceDeadline - sliceNow();
+      if (remaining > 0) _sliceBudgetMs = await window.HobunjiAutosaveScheduler.wait(Math.min(250, remaining));
+      else { await new Promise(resolve => setTimeout(resolve, 0)); _sliceBudgetMs = 1; } // Keep yielding without repeatedly deferring completion.
+    } else await new Promise(resolve => {
       if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => resolve(), { timeout: 250 });
       else setTimeout(resolve, 0);
     });
@@ -1245,6 +1249,7 @@
     _sliceYielding = options.automatic === true && options.reason !== 'folder-unload' && options.recoveryKind !== 'mapChange'; // Travel, quit and explicit saves never wait for frame headroom.
     _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
+    _sliceDeadline = _sliceStartedAt + 2000;
     try { return await _syncNowImpl(options); }
     finally { _sliceYielding = false; }
   }
