@@ -52,7 +52,9 @@
       if (n!==4&&n!==5) continue;
       slushTiles++;
       lastWetTiles++;
-      heightData[(j*CELLS*WIDTH+i*STRIDE+CELLS)*4]=n;
+      const header=(j*CELLS*WIDTH+i*STRIDE+CELLS)*4; // Topology and conservative upper height in the same texel.
+      heightData[header]=n;
+      for(let k=0;k<n*n;k++) heightData[header+2]=Math.max(heightData[header+2],tileSamples[k]);
       for (let v=0;v<n-1;v++) for (let u=0;u<n-1;u++) {
         const dst = ((j*CELLS+v)*WIDTH+i*STRIDE+u)*4;
         const k = v*n+u;
@@ -66,7 +68,9 @@
       const header = (((tileRow-z)*CELLS)*WIDTH+(tileCol-x)*STRIDE+CELLS)*4;
       const heights = header + WIDTH*4;
       const color = heights + WIDTH*4;
-      if (alpha <= 0) return;
+      if (!(alpha > 0) || ![y00,y10,y01,y11,r,g,b,alpha].every(Number.isFinite)) return false;
+      // Conservative even if overlapping quads choose a different representative.
+      heightData[header+2]=Math.max(heightData[header+2],y00,y10,y01,y11);
       if (heightData[color+3] > 0) {
         // Overlapping flood and local quads represent the upper exposed surface.
         if (y00+y10+y01+y11 < heightData[heights]+heightData[heights+1]+heightData[heights+2]+heightData[heights+3]) return true;
@@ -85,7 +89,12 @@
       heightData[header+1]=1;
       return true;
     };
-    atlasWater = water.map(mesh => ({ mesh, geometry:mesh.geometry, material:mesh.material }));
+    atlasWater = water.map(mesh => {
+      const u=mesh.material.uniforms; // Snapshot live appearance; animation time does not invalidate static height data.
+      const s=u.uShallowColor.value,d=u.uDeepColor.value;
+      return {mesh,geometry:mesh.geometry,material:mesh.material,opacity:u.uOpacity.value,
+        sr:s.r,sg:s.g,sb:s.b,dr:d.r,dg:d.g,db:d.b};
+    });
     for (const mesh of water) {
       const [left, top, right, bottom] = mesh.userData.hobunjiWaterTileFootprint.bounds;
       if (right<=x || bottom<=z || left>=x+TILES || top>=z+TILES) continue;
@@ -102,8 +111,13 @@
     ensureTextures();
     const col=Math.floor(x),row=Math.floor(z);
     // Hysteresis: a walk across one tile does not upload anything.
-    const waterChanged = water.length!==atlasWater.length || water.some((mesh,i) =>
-      mesh!==atlasWater[i].mesh || mesh.geometry!==atlasWater[i].geometry || mesh.material!==atlasWater[i].material);
+    const waterChanged = water.length!==atlasWater.length || water.some((mesh,i) => {
+      const old=atlasWater[i];
+      if(mesh!==old.mesh || mesh.geometry!==old.geometry || mesh.material!==old.material) return true;
+      const u=mesh.material.uniforms,s=u.uShallowColor.value,d=u.uDeepColor.value;
+      return u.uOpacity.value!==old.opacity || s.r!==old.sr || s.g!==old.sg || s.b!==old.sb ||
+        d.r!==old.dr || d.g!==old.dg || d.b!==old.db;
+    });
     if (scene!==lastScene || revision!==source?.revision || waterChanged ||
         col<origin.x+3 || col>=origin.x+TILES-3 || row<origin.y+3 || row>=origin.y+TILES-3) {
       rebuild(source,water,scene,col,row);
@@ -111,10 +125,11 @@
       // Upload the new pixels in place even when none of its material state changed.
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(atlas);
     }
-    const sourceMask=source?.mask;
-    if (sourceMask && sourceMask!==lastSourceMask && sourceMask.image?.data?.length===mask.image.data.length) {
+    const sourceMask=source?.mask || null;
+    if (sourceMask!==lastSourceMask) {
       lastSourceMask=sourceMask;
-      mask.image.data.set(sourceMask.image.data);
+      if(sourceMask?.image?.data?.length===mask.image.data.length) mask.image.data.set(sourceMask.image.data);
+      else mask.image.data.fill(128); // A newly loading/unavailable cap must not inherit the previous scene's mask.
       mask.needsUpdate=true;
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
     }
@@ -143,7 +158,10 @@
       if (any(lessThan(tile,vec2(0.0))) || any(greaterThanEqual(tile,vec2(${TILES}.0)))) return rgb;
       vec2 base=tile*vec2(5.0,4.0), size=vec2(${WIDTH}.0,${HEIGHT}.0);
       vec2 header=base+vec2(4.5,0.5);
-      vec2 kinds=texture2D(hobunjiWetHeights,header/size).rg;
+      vec3 kinds=texture2D(hobunjiWetHeights,header/size).rgb;
+      // A triangle cannot rise higher than its highest vertex. Dry tiles and
+      // dry upper-body pixels need no further texture fetch or tint math.
+      if ((kinds.x < 3.5 && kinds.y < 0.5) || hobunjiWetWorld.y >= kinds.z) return rgb;
       vec2 f=fract(hobunjiWetWorld.xz);
       float slushY=-1e6;
       vec4 tint=vec4(0.0);
@@ -193,7 +211,8 @@
       .and(tile.x.lessThan(TILES)).and(tile.y.lessThan(TILES)),()=>{
       const base=tile.mul(vec2(5,4)),size=vec2(WIDTH,HEIGHT);
       const header=base.add(vec2(4.5,0.5));
-      const kinds=n.atlas.sample(header.div(size)).rg.toVar();
+      const kinds=n.atlas.sample(header.div(size)).rgb.toVar();
+      If(kinds.x.greaterThan(3.5).or(kinds.y.greaterThan(0.5)).and(positionWorld.y.lessThan(kinds.z)),()=>{
       const f=fract(positionWorld.xz);
       const surfaceY=float(INVALID).toVar(), tint=vec4(0).toVar();
       const height=(h,t)=>h.x.mul(max(t.x,t.y).oneMinus()).add(h.w.mul(min(t.x,t.y)))
@@ -215,6 +234,7 @@
       });
       const amount=smoothstep(0,0.012,surfaceY.sub(positionWorld.y)).mul(tint.a);
       diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount));
+      });
     });
   }
 
@@ -235,9 +255,9 @@
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <alphatest_fragment>','#include <alphatest_fragment>\ndiffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);');
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v1',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v2',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v1';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v2';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;

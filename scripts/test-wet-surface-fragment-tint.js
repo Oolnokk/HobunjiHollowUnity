@@ -52,6 +52,7 @@ const shader={uniforms:{},vertexShader:'#include <common>\n#include <project_ver
 mat.onBeforeCompile(shader,renderer);
 assert.match(shader.vertexShader,/modelMatrix \* vec4\(transformed,1\.0\)/);
 assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
+assert.match(shader.fragmentShader,/hobunjiWetWorld\.y >= kinds\.z/,'GLSL exits for dry upper pixels before detailed reads');
 assert.doesNotMatch(shader.fragmentShader,/discard|alphaHash/,'the new shader does not add stochastic rejection');
 const u=shader.uniforms;
 const data=u.hobunjiWetHeights.value.image.data;
@@ -75,6 +76,11 @@ for(const [col,heights,mask] of [[-1,heights4,state.cameraMasks[0]],[1,heights5,
     assert(Math.abs(packedHeight(col+x,z)-heightAt(heights,mask,delta,x,z))<2e-7,
       'atlas interpolation preserves the original triangle diagonal and depth mask');
   }
+}
+for(const col of [-1,1]){
+  const header=((0-oz)*4*width+(col-ox)*5+4)*4;
+  for(let j=0;j<20;j++)for(let i=0;i<20;i++)
+    assert(packedHeight(col+(i+.5)/20,(j+.5)/20)<=data[header+2]+1e-7,'slush height bound is conservative');
 }
 assert.equal(packedHeight(.5,.5),null,'dug hole is dry');
 assert.equal(packedHeight(99,.5),null,'outside atlas is dry');
@@ -134,12 +140,13 @@ assert.equal(tint.snapshot().waterTiles,7);
 assert.equal(tint.snapshot().slushTiles,0);
 function waterAt(col,row) {
   const index=((row-oz)*4*width+(col-ox)*5+4)*4;
-  return {present:data[index+1]===1,
+  return {present:data[index+1]===1,maxY:data[index+2],
     height:Array.from(data.slice(index+width*4,index+width*4+4)),
     tint:Array.from(data.slice(index+width*8,index+width*8+4))};
 }
 const classicTile=waterAt(0,0);
 assert(classicTile.present);
+assert(classicTile.maxY>=Math.max(...classicTile.height),'water maximum covers every triangle vertex');
 [.365,.44,.365,.44].forEach((y,i)=>near(classicTile.height[i],y));
 near(classicTile.tint[3],.8*(.075+.925*.8*.8*1.4));
 assert.equal(waterAt(1,1).present,false,'water leaves a dry tile between covers');
@@ -151,9 +158,16 @@ scope.end();
 const waterUploads=tint.snapshot().uploads;
 scope=prepare();scope.end();
 assert.equal(tint.snapshot().uploads,waterUploads,'stationary water uses the uploaded atlas');
+waterMaterial.uniforms.uOpacity.value=.4;
+scope=prepare();scope.end();
+assert.equal(tint.snapshot().uploads,waterUploads+1,'in-place opacity changes refresh the atlas');
+near(waterAt(0,0).tint[3],.4*(.075+.925*.8*.8*1.4));
+waterMaterial.uniforms.uDeepColor.value.setRGB(.1,.2,.3);
+scope=prepare();scope.end();
+assert.equal(tint.snapshot().uploads,waterUploads+2,'in-place color changes refresh the atlas');
 water=[flood];
 scope=prepare();scope.end();
-assert.equal(tint.snapshot().uploads,waterUploads+1,'changing visible water meshes invalidates the atlas');
+assert.equal(tint.snapshot().uploads,waterUploads+3,'changing visible water meshes invalidates the atlas');
 assert.equal(waterAt(0,0).present,false);
 sourceAvailable=true;
 scope=prepare();scope.end();

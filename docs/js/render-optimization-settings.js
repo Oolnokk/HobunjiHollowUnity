@@ -455,11 +455,11 @@
     if (held()?.setReplayMode) {
       const row = el('label', 'settings-row');
       const label = el('div', 'settings-label');
-      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth. Per-pixel water and slush (experimental) tints the submerged parts of your character and held items using the rendered surface height. Uses one world draw without corrective redraws. Late wet depth (experimental) draws actual wet surfaces after actor color using existing depth, without altering sprite materials. Depth-free art may sort differently.'));
+      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Full uses your actor X-ray settings. Water only keeps wet-part and submerged-portrait correction. No replay uses ordinary depth. Per-pixel water and slush (experimental) tints the submerged parts of your character and held items using the rendered surface height. Uses one world draw without corrective redraws. Late wet depth is a failed visual experiment kept for benchmarking: water can cover dry artwork at riverbanks. Use Per-pixel water and slush to test world-space submersion.'));
       const select = el('select');
       select.id = 'settingRenderOpt_heldReplayMode';
       select.style.cssText = 'max-width:45%;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);color:var(--text);align-self:center';
-      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay'],['material','Per-pixel water and slush (experimental)'],['depth','Late wet depth (experimental)']]) {
+      for (const [value, name] of [['full','Full replay (default)'],['water','Water only'],['none','No replay'],['material','Per-pixel water and slush (experimental)'],['depth','Late wet depth (benchmark only)']]) {
         const option = el('option', null, name); option.value = value; select.appendChild(option);
       }
       select.value = held().getReplayMode();
