@@ -65,7 +65,13 @@
       if(!other||other===actor||other.health<=0||other._downed||other._denHidden||other._inCutscene||other._deathTransitionStarted||other.state==='fleeing-low-health'||fleeing(other)||!Number.isFinite(other.x)||!Number.isFinite(other.y)||(other.areaId&&other.areaId!==actor.areaId))return;
       const d2=(actor.x-other.x)**2+(actor.y-other.y)**2;if(d2<bestD2){bestD2=d2;best=other;}
     };
-    for(const target of actors||[])consider(target);for(const target of players||[])consider(target);
+    const gate=window.WildlifeFoodWeb; // Shared observation authority; keep veteran player/NPC/faction acquisition unchanged.
+    if (!ctx.ambientHuntGate || !gate || gate.canStartAmbientHunt(actor,players,ctx,10,'veteran')) {
+      for(const target of actors||[])consider(target);
+    } else {
+      for(const target of actors||[])if(!gate.isOrdinaryAmbientActor(target))consider(target);
+    }
+    for(const target of players||[])consider(target);
     for(const walker of walkers||[])if(walker.area===actor.areaId&&walker.root?.position&&!window.RomanceFamily?.isProtectedFamilyChild?.(walker.rec?.id)&&!window.RomanceFamily?.isBasketBaby?.(walker.rec?.id))consider(npcProxy(walker,actor.areaId,ctx.tile));
     if(best){
       if((players||[]).includes(best)||best.isPlayer||best.isCompanion){actor.state='chase';actor.targetPlayer=best;actor.targetCreature=null;}
