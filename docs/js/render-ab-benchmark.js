@@ -748,7 +748,11 @@
           return;
         }
         if (driverMs == null || !drew) { last = null; return; }
-        if (remaining > 0) { remaining--; last = stamp; return; }
+        if (remaining > 0) {
+          remaining--; last = stamp;
+          if (!remaining) sink.activityStart=sink.readActivity?.(); // Exclude warmup-only work.
+          return;
+        }
         if (last != null) {
           sink.sampleMs += stamp - last;
           sink.intervals.push(stamp - last);
@@ -762,16 +766,16 @@
     running = true;
     optInsCancelled = false;
 
-    const sample = (minimumMs = 0) => {
+    const sample = (minimumMs = 0, readActivity = null) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, readActivity, activityStart:null, activityEnd:null };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
           sink = null;
           stopOptInWindow = null;
-          if (error) reject(error); else resolve(data);
+          if (error) reject(error); else { data.activityEnd=readActivity?.(); resolve(data); }
         };
         sink = data;
         remaining = warmup;
@@ -791,8 +795,10 @@
       const b = summarizePilot(await sample());
       controlNoise.push(summarizePair(a, b));
     }
+    let stopProjectileMeasurement = null; // Lease released even on cancel or rejected settings.
     try {
       requireSameScene();
+      stopProjectileMeasurement=window.ProjectilePerformance?.beginMeasurement?.();
       document.addEventListener?.('visibilitychange', visibilityChanged);
       if (governorBefore === true) governor.setEnabled(false); // No automatic X-ray changes between halves.
       pipeline.renderFrame = function optInMeasuredFrame(...args) {
@@ -818,13 +824,13 @@
             for (const on of n % 2 ? [true, false] : [false, true]) {
               requireSameScene();
               restoreToggle(t, on);
-              const before = on ? activity?.() : null;
-              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
+              const recorded=await sample(pilotMinimumMs[t.id] || 0, on ? activity : null);
+              const data = summarizePilot(recorded);
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
-                const after = activity();
-                data.activity = Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
+                const before=recorded.activityStart, after=recorded.activityEnd;
+                data.activity = Number.isFinite(after) && (gauge || Number.isFinite(before)) ? Math.max(0, gauge ? after : after-before) : null;
               }
               pair[on ? 'on' : 'off'] = data;
             }
@@ -844,7 +850,7 @@
         pipeline.renderFrame = originalRender;
         if (governorBefore === true) governor.setEnabled(true);
         settings.refresh?.();
-      } finally { running = false; stopOptInWindow = null; }
+      } finally { stopProjectileMeasurement?.(); running = false; stopOptInWindow = null; }
     }
     const noise = Object.fromEntries(['medianMs', 'p95Ms', 'driverMs'].map(key =>
       [key, Math.max(0, ...controlNoise.map(sample => Math.abs(sample[key])))]));

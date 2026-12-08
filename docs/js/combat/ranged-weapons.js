@@ -7,6 +7,7 @@
   // Default-on independent switches and numeric capture deltas; no diagnostic frame loop.
   const projectilePerfOptions = { trails: true, retirement: true, terrainBound: true, capOrder: true, flaskParticles: true, actorIndex: false, genericTextures: false, flaskTrailPool: false };
   const projectilePerfCounts = { flightSteps:0, embeddedSteps:0, terrainSamples:0, actorCandidates:0, trailRewrites:0, trailSkips:0, retired:0, capScans:0, immediateTerrainImpacts:0, flaskParticleUpdates:0, actorIndexBuilds:0, actorIndexQueries:0, actorIndexRejects:0, actorIndexFallbacks:0, genericTextureLoads:0, genericTextureReuses:0, genericTextureDisposals:0, flaskTrailCreates:0, flaskTrailReuses:0, flaskTrailDisposals:0, trailTangentReuses:0 };
+  let projectileMeasurementDepth = 0; // Only explicit timing windows pay for work-counter writes.
   window.ProjectilePerformance = {
     enabled: key => projectilePerfOptions[key] === true,
     setOption(key, value) {
@@ -18,7 +19,12 @@
       return true;
     },
     options: () => ({ ...projectilePerfOptions }),
-    count(key, n = 1) { if (Object.prototype.hasOwnProperty.call(projectilePerfCounts,key)) projectilePerfCounts[key] += n; },
+    count(key, n = 1) { if (projectileMeasurementDepth && Object.prototype.hasOwnProperty.call(projectilePerfCounts,key)) projectilePerfCounts[key] += n; },
+    beginMeasurement() {
+      projectileMeasurementDepth++;
+      let stopped=false; // Independent idempotent leases for A/B and Pixel Probe.
+      return () => { if (!stopped) { stopped=true; projectileMeasurementDepth--; } };
+    },
     counters: () => ({ ...projectilePerfCounts }),
   };
   const playerLoaded = new Map();
@@ -1173,12 +1179,9 @@
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
     const perf = window.ProjectilePerformance; // Read once per sweep, not per occupancy sample.
-    const bound = perf?.enabled('terrainBound') && Number.isFinite(knownLimit) && knownLimit < 1;
+    const bound = knownLimit < 1 && Number.isFinite(knownLimit) && perf?.enabled('terrainBound');
     const lastSample = bound ? Math.min(samples, Math.max(1, Math.floor(knownLimit * samples) + 2)) : samples; // One conservative extra sample covers rounding at a lattice boundary.
-    let contactCount = 0;
-    const finish = value => { perf?.count('terrainSamples', contactCount); return value; };
     const contact = t => {
-      contactCount++;
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
@@ -1191,7 +1194,7 @@
       // Known ground contact bounds the remaining native cover search.
       const limit = groundT != null ? Math.min(t,groundT) : t; // Earliest possible ground impact.
       if (!contact(limit)) {
-        if(groundT != null && groundT<=t)return finish({kind:'ground',t:groundT});
+        if(groundT != null && groundT<=t) { perf?.count('terrainSamples', i); return {kind:'ground',t:groundT}; }
         continue;
       }
       let lo = (i - 1) / samples, hi = limit;
@@ -1199,10 +1202,12 @@
         const mid = (lo + hi) / 2;
         if (contact(mid)) hi = mid; else lo = mid;
       }
-      if(groundT != null && groundT<=hi)return finish({kind:'ground',t:groundT});
-      return finish({ kind: contact(hi) || 'solid-tile', t: hi });
+      if(groundT != null && groundT<=hi) { perf?.count('terrainSamples', i+8); return {kind:'ground',t:groundT}; }
+      perf?.count('terrainSamples', i+9); // i coarse contacts, eight refinements and final classification.
+      return { kind: contact(hi) || 'solid-tile', t: hi };
     }
-    return finish(null);
+    perf?.count('terrainSamples', lastSample);
+    return null;
   }
 
   // A descending finite projectile touches the top of a voxel at its radius
@@ -2144,6 +2149,7 @@
   }
 
   function updateProjectiles(dt) {
+    if (!projectiles.length) return; // No scan, context or retirement work in the ordinary idle case.
     let indexContext = window.ProjectilePerformance?.enabled('actorIndex') ? createProjectileActorIndexContext() : null; // Never survives this update.
     for (const p of projectiles) {
       if (p.dead) continue;
@@ -2231,10 +2237,24 @@
       if (indexContext) indexContext.armed=true; // Only consecutive nonterminal ordinary steps reuse the snapshot.
     }
     if (window.ProjectilePerformance?.enabled('retirement')) {
-      let write = 0; // Stable in-place compaction preserves launch order and all live references.
-      for (const p of projectiles) if (!p.dead) projectiles[write++] = p;
-      if (write !== projectiles.length) window.ProjectilePerformance.count('retired', projectiles.length - write);
-      projectiles.length = write;
+      // A no-death frame does exactly one read-only scan, like legacy.
+      // Native splice is cheaper for one retirement; compact only a genuine batch.
+      let firstDead=-1, deadCount=0;
+      for (let i=0;i<projectiles.length;i++) {
+        if (!projectiles[i].dead) continue;
+        if (firstDead<0) firstDead=i;
+        deadCount++;
+      }
+      if (deadCount===1) projectiles.splice(firstDead,1);
+      else if (deadCount>1) {
+        let write=firstDead; // Preserve the untouched prefix and the launch order.
+        for (let read=firstDead+1;read<projectiles.length;read++) {
+          const p=projectiles[read];
+          if (!p.dead) projectiles[write++]=p;
+        }
+        projectiles.length=write;
+      }
+      if (deadCount) window.ProjectilePerformance.count('retired',deadCount);
     } else {
       for (let i = projectiles.length - 1; i >= 0; i--) if (projectiles[i].dead) { projectiles.splice(i, 1); window.ProjectilePerformance?.count('retired'); }
     }
@@ -2615,7 +2635,7 @@
 
   // A released thrown weapon must stay hidden even if a separate LOD owner restores its holder.
   function banditHeldVisible(c) {
-    return !!c?._rangedMode && !(defFor(c.def?.rangedWeaponKey)?.rangedType === 'thrown' && c._rangedAction?.kind === 'fire' && c._rangedAction.fired);
+    return !!c?._rangedMode && !(c._rangedAction?.kind === 'fire' && c._rangedAction.fired && defFor(c.def?.rangedWeaponKey)?.rangedType === 'thrown');
   }
 
   function updateBanditVisual(c) {

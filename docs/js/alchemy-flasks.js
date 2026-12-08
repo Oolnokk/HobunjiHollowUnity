@@ -623,9 +623,10 @@
       if (projectile.trailAccumulator >= 0.045 && ratio < 0.96) { projectile.trailAccumulator = 0; spawnProjectileTrail(projectile); }
       if (ratio >= 1) { impact(projectile); projectiles.splice(index, 1); }
     }
+    const trailArea = projectileTrails.length ? deps.getCurrentArea?.() : null; // One area read for the entire mote list.
     for (let index = projectileTrails.length - 1; index >= 0; index--) {
       const trail = projectileTrails[index]; // Short-lived projectile trail mote.
-      if (trail.area != null && trail.area !== deps.getCurrentArea?.()) { disposeProjectileTrail(trail); projectileTrails.splice(index,1); continue; }
+      if (trail.area != null && trail.area !== trailArea) { disposeProjectileTrail(trail); projectileTrails.splice(index,1); continue; }
       trail.age += Math.max(0, dt);
       trail.mesh.material.opacity = 0.7 * Math.max(0, 1 - trail.age / trail.maxAge);
       trail.mesh.scale.setScalar(1 + trail.age * 2.6);
