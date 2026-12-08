@@ -278,17 +278,24 @@ function buildFixture() {
   const pre=registered.get('performance-debug-lag-watch'),post=registered.get('performance-debug-lag-watch-post');
   assert.equal(post.options.phase,'post-game');
   const tick=t=>{setClock(t);pre.fn({timestamp:t});setClock(t+12);post.fn();};
-  for(let t=1000;t<=13000;t+=100)tick(t);
+  for(let t=1000;t<=12900;t+=100)tick(t);
   const task=observers.get('longtask'),loaf=observers.get('long-animation-frame');
   let scriptReads=0;
-  // Steady low FPS must not decode script attribution.
-  setClock(13030);
-  loaf.deliver([{startTime:12920,duration:80,get scripts(){scriptReads++;return [];}}]);
+  // A completed entry genuinely overlaps the unfinished interval, but normal
+  // 100 ms frame spacing must not cause its script list to be read.
+  setClock(12995);
+  loaf.deliver([{startTime:12910,duration:80,get scripts(){scriptReads++;return [];}}]);
+  assert.equal(scriptReads,0);
+  tick(13000);
+  assert.equal(recorder.history().length,0);
   assert.equal(scriptReads,0);
 
   setClock(13240);
   task.deliver([{startTime:12900,duration:100},{startTime:13020,duration:80}]);
   task.pending.push({startTime:13120,duration:60});
+  // A matching entry must be decoded once, only once the hitch is captured.
+  loaf.deliver([{startTime:13100,duration:60,get scripts(){scriptReads++;return [];}}]);
+  assert.equal(scriptReads,0);
   windowObject.RangedWeapons={hitchContext:area=>{assert.equal(area,'test');return {trackedProjectiles:5,embeddedProjectiles:2,trailMeshes:1};}};
   windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
   windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
@@ -298,6 +305,7 @@ function buildFixture() {
   assert.equal(h.intervalStartMs,13000);assert.equal(h.intervalEndMs,13250);
   assert.equal(h.previousPreToPostMs,12);
   assert.equal(h.browser.longtask.count,2);
+  assert.equal(scriptReads,1);
   assert.equal(h.browser.longtask.entries[0].overlapMs,80);
   assert.equal(h.activity.ranged.trackedProjectiles,5);
   assert.equal(h.activity.autosave.forced,1);
@@ -306,11 +314,11 @@ function buildFixture() {
   loaf.pending.push({startTime:13200,duration:80,renderStart:13230,blockingDuration:30,
     scripts:Array.from({length:9},(_,i)=>({sourceURL:'https://example.test/docs/js/attack.js?secret=1#fragment',sourceFunctionName:'attack'+i,duration:i+1}))});
   h=recorder.history()[0];
-  const detail=h.browser['long-animation-frame'].entries[0];
+  const detail=h.browser['long-animation-frame'].entries.find(e=>e.startMs===13200);
   assert.equal(detail.overlapMs,50);assert.equal(detail.preRenderMs,30);
   assert.equal(detail.scripts.length,5);assert.equal(detail.scripts[0].functionName,'attack8');
   assert.equal(detail.scripts[0].source,'js/attack.js');
-  assert.equal(recorder.history()[0].browser['long-animation-frame'].count,1);
+  assert.equal(recorder.history()[0].browser['long-animation-frame'].count,2);
   task.deliver(Array.from({length:20},(_,i)=>({startTime:13001+i,duration:60})));
   h=recorder.history()[0];
   assert.equal(h.browser.longtask.count,22);assert.equal(h.browser.longtask.entries.length,8);
