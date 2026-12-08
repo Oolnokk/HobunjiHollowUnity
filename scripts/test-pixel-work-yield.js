@@ -46,5 +46,10 @@ const api = sandbox.PixelWorkYield;
   assert.equal(resumedAt.length, 3);
   assert.equal(new Set(resumedAt.map(([, t]) => t)).size, 3, 'each job resumes after its own yield: ' + JSON.stringify(resumedAt));
 
+  const step=api.measureMainStep('fixture readback',()=>{clock+=12;return 17;});
+  assert.equal(step,17,'diagnostic wrapper preserves result');
+  for(let i=0;i<40;i++)api.measureMainStep('tiny stamp',()=>{});
+  assert.equal(api.hitchContext().recentMainSteps.find(s=>s.label==='fixture readback').ms,12,'small checkpoints do not evict significant work');
+  assert.equal(api.hitchContext().maxMainStepMs,12);
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -301,7 +301,8 @@ function buildFixture() {
   windowObject.RangedWeapons={hitchContext:area=>{assert.equal(area,'test');return {trackedProjectiles:5,embeddedProjectiles:2,trailMeshes:1};}};
   windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
   windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
-  windowObject.WildernessChunks={snapshot:()=>({zones:[{mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7}]})};
+  windowObject.WildernessChunks={hitchContext:area=>{assert.equal(area,'test');return {mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7,pendingRetirements:2,maxStageMs:12,lastStage:{checkpoint:'floor tiles',ms:12,startMs:13001,endMs:13013}};},snapshot:()=>{throw Error('do not census all zones');}};
+  windowObject.WildernessDistanceCull={snapshot:()=>({rootReuses:6,geometryBoxReuses:7})};
   windowObject.EnvironmentSurfaceMicroPlateau={hitchContext:()=>({area:'test',mode:'slush',depth:.12,depthUpdates:4,
     depthArea:'test',depthStartMs:13015,depthEndMs:13045,depthVertices:12000,depthFootprintCells:2400,
     buildArea:'test',buildStartMs:12950,buildEndMs:13010,grassArea:'other',grassStartMs:13100,grassEndMs:13120}),
@@ -319,6 +320,9 @@ function buildFixture() {
   assert.equal(h.activity.ranged.trackedProjectiles,5);
   assert.equal(h.activity.autosave.forced,1);
   assert.equal(h.activity.chunks.loaded,9);
+  assert.equal(h.activity.chunks.pendingRetirements,2);
+  assert.equal(h.activity.chunks.lastStage.checkpoint,'floor tiles');
+  assert.equal(h.activity.distanceCull.rootReuses,6);
   assert.equal(h.activity.seasonalSurface.depthOverlapMs,30);
   assert.equal(h.activity.seasonalSurface.buildOverlapMs,10);
   assert.equal(h.activity.seasonalSurface.grassOverlapMs,0);

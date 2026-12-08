@@ -290,3 +290,37 @@ assert.strictEqual(context.WildernessChunks.snapshot().zones.length, 0);
 }
 
 console.log('Wilderness low-memory chunk lifecycle tests passed.');
+
+// Streaming retirement detaches immediately, but owns resources until paced disposal finishes.
+{
+  const sceneA=new Group(),sceneB=new Group(),cleaned=[],detached=[];
+  const make=(mapId,scene)=>context.WildernessChunks.createZone({
+    mapId,scene,cols:200,rows:200,
+    buildChunk({group}){const child=new Node();group.add(child);return {child};},
+    buildChunkStages:function*(){yield 'first';yield 'second';return {};},
+    onChunkUnloaded(record){detached.push(record.key);},
+    disposeChunk(record){cleaned.push(record.key);},
+    disposeChunkStages:function*(record){
+      for(let i=0;i<5;i++){now+=2;yield 'retire resources';}
+      cleaned.push(record.key);
+    },
+  });
+  const a=make('retire-a',sceneA),b=make('retire-b',sceneB);
+  a.prime(3*16+8,3*16+8);b.prime(3*16+8,3*16+8);
+  const old=a.loaded.get('3,3'),otherRevision=context.WildernessChunks.sceneResidencyVersion(sceneB);
+  a.unloadOutside(9,9,true);
+  assert.equal(old.group.parent,null,'retirement removes group from scene immediately');
+  assert.equal(a.loaded.size,0,'retired chunks cannot be found by gameplay');
+  assert.equal(detached.includes('3,3'),true,'registry detachment occurs before resource disposal');
+  assert.equal(cleaned.length,0,'disposal waits for the budget');
+  assert.equal(a.snapshot().pendingRetirements,1);
+  assert.equal(context.WildernessChunks.sceneResidencyVersion(sceneB),otherRevision,'unrelated zone revision unchanged');
+  a.stepRetiring(3);
+  assert.equal(a.snapshot().pendingRetirements,1,'one atomic step can overrun but remaining disposal waits');
+  assert.ok(a.snapshot().lastRetire.ms>0);
+  context.WildernessChunks.destroyZone('retire-a');
+  assert.equal(a.snapshot().pendingRetirements,0,'explicit destroy flushes retirement backlog');
+  assert.equal(old.group.children.length,0);
+  assert.equal(cleaned.filter(key=>key==='3,3').length,1,'owned resources retired exactly once');
+  context.WildernessChunks.destroyZone('retire-b');
+}
