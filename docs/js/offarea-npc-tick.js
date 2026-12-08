@@ -14,7 +14,7 @@
       || window.localStorage?.getItem('hobunjiOffAreaNpcTick') === '1';
   } catch (_) { enabled = false; }
 
-  function init(nextDeps) { deps = nextDeps || {}; }
+  function init(nextDeps) { deps = nextDeps || {}; resetBatch(); }
 
   // True only for walkers nobody can see AND that need no per-frame control from another system.
   function eligible(w) {
@@ -113,11 +113,141 @@
     return true;
   }
 
+  // Single-player: one shared schedule boundary, not a timer/lease per dormant walker.
+  // Keep the existing roster for quest/social owners; never run its dormant locomotion.
+  let dormant = new WeakSet(); // Rebuilt only at a schedule boundary or roster/area change.
+  let batchArea = null, batchMinute = null, batchDay = null, batchCount = -1;
+  let batchEmergency = null, batchRevision = null, batchReady = false;
+  let batchLockRevision = null, batchSpouse = null, batchDirty = true; // Shared ownership invalidation, not one lock scan per dormant walker.
+  const batchStats = { batches: 0, decisions: 0, parked: 0, coveredPlacements: 0, arrivals: 0, fallbacks: 0, skippedTicks: 0 };
+  function resetBatch() {
+    dormant = new WeakSet(); batchArea = null; batchCount = -1; batchReady = false; batchDirty = true;
+  }
+  function canParkRecord(rec) {
+    return batchActive() && !window.DevTestingSwitchbox?.flags?.noNpcBehavior && !!rec?.id && !rec.dead && !rec.deceased && !!(rec.scheduleHooks || rec.agenda?.length)
+      && !rec.scheduleHooks?.__porakanekiCampRuntime && !rec.visitorPresence
+      && !window.NamedAnimalNpc?.creatureKindForProfile?.(null, { npcRecord: rec })
+      && !window.NpcScheduling?.hasPresenceSchedule?.(rec)
+      && window.RomanceSystem?.getSpouse?.()?.npcId !== rec.id;
+  }
+  function ordinary(w) {
+    if (!canParkRecord(w?.rec)
+        || w._doorstepVisitor || w.rec.visitorPresence || w.animalDef || w._familyBabyFollowing || w._npcCliffClimb
+        || w.pause === Infinity || w.combatTutorialSuspended || w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())
+        || deps.isDialogueOrCutsceneWalker?.(w)
+        || window.CharacterActionLocks?.isLocked?.('npc:'+w.rec.id,'movement')
+        || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) return false;
+    return !w.currentScheduleTarget?.overrideOwner || w.currentScheduleTarget.overrideOwner === 'weekend-cliques';
+  }
+  function supportedTarget(target) {
+    return target && (!target.overrideOwner || target.overrideOwner === 'weekend-cliques')
+      && !target.visitorArrival && !target.visitorDeparture && !target.floodShelter && !target.tothalBlizzardShelter
+      && typeof target.area === 'string' && !!target.area && Number.isFinite(target.c) && Number.isFinite(target.r);
+  }
+  function batchActive() {
+    return logicalEnabled && !enabled && (window.ActorRegistry?.playerCount?.() || 1) <= 1;
+  }
+  function canPark(w) {
+    return ordinary(w) && (!w.currentScheduleTarget || supportedTarget(w.currentScheduleTarget));
+  }
+  function noteDeparture(w) {
+    if (!canPark(w) || w.area === deps.getCurrentArea?.()) return;
+    dormant.add(w); batchDirty = true;
+  }
+  function reconcileBatch(walkers, { covered = false, ready = true } = {}) {
+    if (!batchActive() || !Array.isArray(walkers) || window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
+      if (batchArea !== null || batchReady) resetBatch();
+      return false; // Co-op and the explicit legacy A/B path keep their existing behavior.
+    }
+    const area = deps.getCurrentArea?.();
+    const minute = Math.round((window.CalendarSystem?.getHour?.() || 0) * 60);
+    const day = window.CalendarSystem?.getRawDay?.();
+    const emergency = (window.WaterSystem?.isTownFloodEmergency?.() ? 1 : 0)
+      | ((window.TothalBlizzard?.currentState?.()?.storm || 0) > .01 ? 2 : 0); // Independent shelter invalidation even when both emergencies overlap.
+    const revision = window.NpcScheduling?.getTargetRevision?.();
+    const lockRevision = window.CharacterActionLocks?.getRevision?.();
+    const spouse = window.RomanceSystem?.getSpouse?.()?.npcId;
+    const entering = batchArea !== area;
+    const newlyReady = ready && !batchReady;
+    if (!ready) { batchReady = false; return true; } // Destination geometry must exist before placing actors.
+    if (!batchDirty && !entering && !newlyReady && batchMinute === minute && batchDay === day && batchCount === walkers.length
+        && batchEmergency === emergency && batchRevision === revision && batchLockRevision === lockRevision && batchSpouse === spouse) return true;
+    const oldDormant = dormant;
+    const nextDormant = new WeakSet();
+    batchStats.batches++;
+    for (const w of walkers) {
+      if (typeof w?.area !== 'string' || !w.area) continue;
+      const wasDormant = oldDormant.has(w);
+      const unseen = w.area !== area;
+      const coveredEntry = covered && ((entering && (unseen || wasDormant || batchArea !== null))
+        || (newlyReady && (unseen || wasDormant)));
+      if (!unseen && !coveredEntry) continue;
+      // Ownership checks and target resolution share the per-actor error boundary.
+      try {
+      if (!ordinary(w)) continue;
+      const target = deps.resolveLogicalTarget?.(w.rec);
+      batchStats.decisions++;
+      if (!target) {
+        if (unseen) { nextDormant.add(w); w.currentScheduleTarget = null; window.FurnitureTableSystem?.setSeatTarget?.(w.rec.id,null); }
+        continue;
+      }
+      if (!supportedTarget(target)) { batchStats.fallbacks++; continue; }
+      const destination = deps.normalizeArea?.(target.area) || target.area;
+      const prior = w.currentScheduleTarget;
+      if (destination === area) {
+        if (coveredEntry) {
+          if (deps.relocateLogical?.(w,target,target,{deferLoad:true})) batchStats.coveredPlacements++;
+          else batchStats.fallbacks++;
+        } else if (unseen) {
+          const landing = arrivalDoor(w.area, destination);
+          if (Number.isFinite(landing?.c) && Number.isFinite(landing?.r)
+              && deps.relocateLogical?.(w,target,landing,{deferLoad:true})) batchStats.arrivals++;
+          else { nextDormant.add(w); batchStats.fallbacks++; } // No route: stay dormant instead of running unseen pathfinding or visibly teleporting.
+        }
+        continue;
+      }
+      if (!unseen && !coveredEntry) continue;
+      // A logical record may move between areas without loading either scene or walking a route.
+      const changed = w.area !== destination || !prior || prior.c !== target.c || prior.r !== target.r
+        || prior.pose !== target.pose || prior.stationId !== target.stationId || prior.activity !== target.activity;
+      if (changed && !deps.relocateLogical?.(w,target,target,{deferLoad:true})) { batchStats.fallbacks++; if (w.area !== area) nextDormant.add(w); continue; }
+      w.currentScheduleTarget = target;
+      w._offAreaCoarseDt = 0;
+      w._offAreaLogicalLease = null;
+      nextDormant.add(w);
+      batchStats.parked++;
+      } catch (error) {
+        batchStats.fallbacks++;
+        if (w.area !== area) nextDormant.add(w);
+        deps.reportError?.(w,error); // One broken schedule, route or placement must not abort an entire transition.
+      }
+    }
+    dormant = nextDormant;
+    batchArea = area; batchMinute = minute; batchDay = day; batchCount = walkers.length;
+    batchEmergency = emergency; batchRevision = revision; batchLockRevision = lockRevision; batchSpouse = spouse; batchReady = true; batchDirty = false;
+    return true;
+  }
+  function skipDormant(w) {
+    // Recheck only cheap explicit ownership flags between shared boundaries.
+    if (!dormant.has(w) || (batchReady && w.area === deps.getCurrentArea?.())) return false;
+    if (w.rec?.dead || w.rec?.deceased || w.rec?.visitorPresence || w._doorstepVisitor || w.pause === Infinity
+        || w._familyBabyFollowing || w._npcCliffClimb || w.combatTutorialSuspended
+        || (w.currentScheduleTarget && !supportedTarget(w.currentScheduleTarget))
+        || (w._wildlifeThreatUntil && w._wildlifeThreatUntil > (deps.now?.() ?? performance.now())) || deps.isDialogueOrCutsceneWalker?.(w)
+        || window.HobunjiDrunkGameplayBridge?.isNpcBlackedOut?.(w.rec.id)) {
+      dormant.delete(w); batchDirty = true; // Re-evaluate after a transient owner wakes this walker.
+      return false;
+    }
+    batchStats.skippedTicks++;
+    return true;
+  }
+
   window.OffAreaNpcTick = {
-    init, step, eligible, logicalStep,
+    init, step, eligible, logicalStep, reconcileBatch, skipDormant, canPark, canParkRecord, noteDeparture,
+    invalidateBatch() { batchDirty = true; },
     setLogicalEnabled(on) { logicalEnabled=!!on; return logicalEnabled; },
     setEnabled(on) { enabled = !!on; return enabled; },
     isEnabled: () => enabled,
-    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats }),
+    getDebug: () => ({ enabled, ...stats, logicalEnabled, ...logicalStats, lazyBatch: { ...batchStats, area: batchArea, minute: batchMinute } }),
   };
 })();

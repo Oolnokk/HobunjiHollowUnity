@@ -111,6 +111,14 @@ async function settle(promise) {
 
 (async () => {
   assert.equal(runtime.getDebug().minimumVisibleMs, 5000, 'minimum loading-screen duration is five seconds');
+  const shortPlacement = runtime.show({reason:'npc-area-placement'});
+  assert.equal(runtime.getDebug().minimumVisibleMs,350,'cached placement uses a short per-generation hold');
+  await settle(shortPlacement);
+  await runtime.hide('npc-area-ready');
+  const fullLoad = runtime.show();
+  assert.equal(runtime.getDebug().minimumVisibleMs,5000,'next real map loader restores its full hold');
+  await settle(fullLoad);
+  await runtime.hide('test-ready');
   assert.equal(runtime.shouldLoadForTransition(() => enterBuilding('shop')), false, 'building entry must not show the loader');
   assert.equal(runtime.shouldLoadForTransition(() => enterInterior('house')), false, 'farm-house interior entry must not show the loader');
   assert.equal(runtime.shouldLoadForTransition(() => enterZone('map_northern_cliffs')), true, 'zone travel should show the loader');
@@ -132,6 +140,15 @@ async function settle(promise) {
   capturedDeps.startSceneTransition(() => { if (false) enterZone('map_southern_cloud_forest'); });
   assert.ok(runtime.getDebug().generation > beforeBuilding, 'captured world-map transition starts the loader before its callback');
   assert.equal(callbackRuns, 2, 'transition wrapper preserves callback execution for both filtered and loaded transitions');
+  let finishOldTransition;
+  capturedDeps.startSceneTransition(() => { if (false) enterZone('old'); return new Promise(resolve => { finishOldTransition = resolve; }); });
+  const replacement = runtime.show({reason:'mine-floor-load'});
+  const replacementGeneration = runtime.getDebug().generation;
+  finishOldTransition();
+  await settle(replacement);
+  assert.equal(runtime.getDebug().generation,replacementGeneration);
+  assert.equal(runtime.getDebug().visible,true,'an earlier transition may not dismiss the newer loader');
+  await runtime.hide('test-ready');
 
   const first = runtime.show();
   for (let i = 0; i < 10; i++) await Promise.resolve();

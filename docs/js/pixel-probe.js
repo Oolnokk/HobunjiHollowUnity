@@ -651,6 +651,7 @@
     if(pixelJobs) lines.push(`Pixel asset jobs: ${JSON.stringify(pixelJobs)}`);
     { // States which opt-in/gated performance features were active for this recording, so a report is self-explaining.
       const off=window.OffAreaNpcTick?.getDebug?.();
+      if(off?.lazyBatch) { const b=off.lazyBatch; lines.push(`Lazy NPC batches: area=${b.area??'none'} minute=${b.minute??'none'} | batches=${b.batches} decisions=${b.decisions} parked=${b.parked} skipped ticks=${b.skippedTicks} covered placements=${b.coveredPlacements} door arrivals=${b.arrivals} fallbacks=${b.fallbacks}`); }
       if(off) lines.push(`Logical off-map NPC scheduling: ${off.logicalEnabled&&!off.enabled?'ON':'off'} | skipped movement=${off.skippedMovement||0} decisions=${off.decisions||0} logical relocations=${off.relocated||0} fallbacks=${off.fallback||0}`);
       const gated=(window.RuntimeFrameScheduler?.getDebug?.()?.entries||[]).filter(e=>e.everyMs>0||e.skippedCalls>0).map(e=>`${e.id}(every ${e.everyMs||0}ms, skipped ${e.skippedCalls}/${e.callCount+e.skippedCalls})`);
       if(off||gated.length) lines.push(`Opt-in performance features: offAreaNpcTick=${off?(off.enabled?'ON':'off')+` (coarse updates=${off.coarseUpdates}, skipped=${off.skippedUpdates})`:'module missing'} | gated scheduler subscribers=${gated.length?gated.join(', '):'none'} | enable with ?offAreaNpcTick=1 or OffAreaNpcTick.setEnabled(true)`);

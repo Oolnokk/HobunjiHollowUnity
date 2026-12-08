@@ -3,10 +3,10 @@
   // npc-schedule: preserved parser-time script order. Maintain member versions here, not in index.html.
   const scriptUrls = [
     "js/npc-agenda.js?v=20261018a",
-    "js/npc-activities.js?v=20261206h19eb0c2",
+    "js/npc-activities.js?v=20261208lazyNpc2",
     "js/npc-social-stimuli.js?v=20260902a",
-    "js/npc-activity-planner.js?v=20261206h6c61d74",
-    "js/npc-scheduling.js?v=20261206h0acc42a",
+    "js/npc-activity-planner.js?v=20261208lazyNpc2",
+    "js/npc-scheduling.js?v=20261208lazyNpc3",
     "js/weekend-npc-cliques.js?v=20261130weekend3",
     "js/npc-farm-plots.js?v=20261206h8da9e42",
     "config/npcs/social-relations.js?v=20261130weekend1",

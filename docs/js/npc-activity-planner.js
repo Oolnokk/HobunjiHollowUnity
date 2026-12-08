@@ -516,7 +516,7 @@
       }
     }
 
-    const ctx0 = buildCtx(rec, walker);
+    const ctx0 = { ...buildCtx(rec, walker), deferUnoccupied: !!extra.deferUnoccupied };
     const beats = getBeatsForRec(rec);
     const eligible = window.NpcAgenda.pickEligibleBeats(beats, ctx0.now);
 
