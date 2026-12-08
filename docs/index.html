@@ -495,7 +495,7 @@
        relative to the other systems above doesn't matter; must load
        before game.js, which calls window.CreatureDeath.init(...) during
        its own setup. -->
-  <script src="js/creature-death.js?v=20261208tribalHopAudit2"></script>
+  <script src="js/creature-death.js?v=20261208sharedRock1"></script>
   <!-- Old, un-looted bandit corpses swap their full humanoid rig for a flat marker
        (window.BanditCorpseRetirement); game.js calls init(...) and tick(...). -->
   <!-- Corpse-only, single-pass baking of final skinned pants; live pants are unchanged. -->
@@ -611,7 +611,7 @@
   <script src="js/player-jump.js?v=20261208tribalHopAudit2"></script> <!-- Free jumping and real cover-elevation traversal, initialized by ClimbSystem. -->
   <script src="js/climb-system.js?v=20261206vaultTraining2"></script>
   <script src="js/cliff-crawl-presentation.js?v=20261201rigOwners2"></script> <!-- Rock-projected hands, feet and body for handhold routes and attached wall surfaces. -->
-  <script src="js/creature-cliff-climb.js?v=20261208tribalHopAudit2"></script>
+  <script src="js/creature-cliff-climb.js?v=20261208sharedRock1"></script>
   <script src="js/companion-follow-navigation.js?v=20261130wingDeathPit1"></script> <!-- Single companion route decision and unseen stuck recovery; initialized by game.js. -->
   <!-- Cubic 3D cell grid (window.CellGrid3D): the tile grid plus a level axis.
        Pure data/math with no dependencies, so load order doesn't matter.
