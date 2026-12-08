@@ -29,31 +29,40 @@
   // Opt-in until native device A/B demonstrates a win. No observer/roster work on the legacy path.
   let ambientHuntGateEnabled = false; // Read once at startup; the game passes this mode into its existing hostile batch.
   try { ambientHuntGateEnabled = new URLSearchParams(window.location?.search || '').get('activityGatedWildlife') === '1'; } catch (_) {}
-  const ambientGateStats = { food: 0, grazing: 0, veteran: 0 }; // Counts due ambient target searches deferred, not total frames or kills.
+  const ambientGateStats = { food: 0, grazing: 0, veteran: 0 }; // Counts actual selected ambient encounter starts deferred, not empty scans or kills.
   function isOrdinaryAmbientActor(c) {
     return !!c && c.streamVisuals === true && !c.isBandit && !c.isTribeHunter && !c.isPorakanekiHunter &&
       !c.isCompanion && !c.banditCompanion && !c.isHarlyaoArmyMember && !c.combatTutorialTarget &&
-      !c.combatTutorialPreview && !c._festivalDuel && !c.isRuinSkeeri && !c.hiveKey &&
+      !c.combatTutorialPreview && !c._festivalDuel && !c._inCutscene && !c.isRuinSkeeri && !c.hiveKey &&
+      !c.isDenMother && !c.isHerdMother && !c.isNestMother && !c._deathTransitionStarted && c.health > 0 &&
       !c.def?.isFlyingSpecies && !c._tzFlight && !c.tzatzulCapturedBy && !c.tzatzulCarrying && !c.onBranch;
   }
-  // Only defer NEW ordinary hunts whose entire search circle lies outside every
-  // known player's/ground companion's combat presentation radius. Use live
-  // coordinates, not the camera, and fail open for incomplete ownership.
-  function canStartAmbientHunt(c, players, ctx, searchTiles, kind) {
-    if (!ambientHuntGateEnabled || !ctx?.ambientHuntGate || !isOrdinaryAmbientActor(c) ||
-        !c._wildlifeVisualsReleased || !c._wildlifeVisualLodHidden ||
-        c.targetPlayer || c.targetCreature || c._nestDefense || c._foodWeb?.guardTarget ||
-        c._chunkCombatTarget || c._chunkFactionEcologyTarget || c._voorgRearKickThreat ||
-        c.prone || c.knockbackT > 0 || c._attachment ||
-        !['idle', 'patrol', 'wander', 'at-station-grazing'].includes(c.state) || combatBusy(c)) return true;
+  function isUncommittedDataWildlife(c) {
+    return isOrdinaryAmbientActor(c) && c._wildlifeVisualsReleased === true && c._wildlifeVisualLodHidden === true &&
+      !c.targetPlayer && !c.targetCreature && !c._nestDefense && !c._foodWeb?.guardTarget &&
+      !c._chunkCombatTarget && !c._chunkFactionEcologyTarget && !c._voorgRearKickThreat &&
+      !c.prone && !(c.knockbackT > 0) && !c._attachment && !c._enemyDodge && !c._enemyDodgePending &&
+      !c._knockbackLedgeFall && !c._knockbackLedgeAir && !c._cliffClimb && !c._cliffRouteTravel &&
+      !c._climbLeap && !c._denHidden && !c._downed && !c._animalSleeping && !combatBusy(c);
+  }
+  // Evaluate only after the native search selects a real target. Never replace a
+  // chosen target with a different opponent, skip special targets, or pay the
+  // observation test for an empty scan. Both actors must be uncommitted data-only
+  // wildlife. The search radius pads the player's combat presentation boundary.
+  function canStartAmbientHunt(c, target, players, ctx, searchTiles, kind) {
+    if (!ambientHuntGateEnabled || !ctx?.ambientHuntGate || !isUncommittedDataWildlife(c) ||
+        !isUncommittedDataWildlife(target) || c === target || target.areaId !== c.areaId ||
+        (c.state !== 'idle' && c.state !== 'patrolling' && c.state !== 'wander' && c.state !== 'at-station-grazing')) return true;
     const radius = window.WildlifeVisualLod?.combatReleaseRadius?.(); // Reuse the live settings and hysteresis owner's larger radius.
     if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(searchTiles) || searchTiles < 0 ||
         !Number.isFinite(ctx.tile) || ctx.tile <= 0 || !ctx.zoneId || c.areaId !== ctx.zoneId ||
-        !Number.isFinite(c.x) || !Number.isFinite(c.y) || !players?.length ||
+        !Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(target.x) || !Number.isFinite(target.y) || !players?.length ||
         !ctx.companions || !window.ActorRegistry?.areaOf) return true;
     const limit = (radius + searchTiles) * ctx.tile; // Triangle-inequality padding protects targets at the edge of the observation radius.
     const limit2 = limit * limit; // Avoid square roots; boundary equality remains active.
     if (!Number.isFinite(limit2)) return true;
+    const tx = target.x - c.x, ty = target.y - c.y; // Verify the native target actually lies in the certified search circle.
+    if (tx * tx + ty * ty > (searchTiles * ctx.tile) ** 2) return true;
     let sameAreaPlayer = false; // Unknown/no same-area player is not proof of safe deferral.
     for (const p of players) {
       if (!p) return true;
@@ -235,9 +244,9 @@
     state.nextHuntScanS -= dt;
     if (state.nextHuntScanS > 0) return;
     state.nextHuntScanS = HUNT_TICK_SECONDS;
-    if (ctx.ambientHuntGate && !canStartAmbientHunt(c, players, ctx, food.huntRadiusTiles, 'food')) return;
     const prey = scanPrey(c, actors, ctx.tile);
     if (prey) {
+      if (ctx.ambientHuntGate && !canStartAmbientHunt(c, prey, players, ctx, food.huntRadiusTiles, 'food')) return;
       c.state = 'patrol-chase';
       c.targetCreature = prey;
       state.phase = 'rest';
@@ -438,7 +447,7 @@
 
   window.WildlifeFoodWeb = Object.freeze({
     PROFILES, profile, kindOf, updateThreats, tickForage, applyPose,
-    ambientHuntGateEnabled, canStartAmbientHunt, isOrdinaryAmbientActor,
+    ambientHuntGateEnabled, canStartAmbientHunt,
     onSkirmishHit, isDefending, cancelForage, abandon, tickParticles,
     npcWalkerStrike, emitDig, getDebug: () => ({ ...debug, ambientHuntGate: { enabled: ambientHuntGateEnabled, ...ambientGateStats } }), // Public snow/dirt burst adapter shared by a digging named NPC; existing particle cap/simulation remains singular.
   });
