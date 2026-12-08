@@ -418,7 +418,7 @@ for (let x=1;x<=113;x++) assert.equal(step(shadowLifetime,x),false);
 assert.equal(step(shadowLifetime,114),true);
 const shadowStats = shadowLifetime.api.measurementCounters();
 assert.equal(shadowStats.predictiveMismatches,0);
-assert.equal(shadowStats.predictiveShadowExpiredGroups,3,'shadow must preserve the original expiry until boundary, not renew per hit');
+assert.equal(shadowStats.predictiveShadowExpiredGroups,4,'shadow must preserve the original expiry until boundary, not renew per hit');
 assert(shadowStats.predictiveShadowChecks>100);
 
 // A deliberately broken producer contract must be detected in shadow mode,

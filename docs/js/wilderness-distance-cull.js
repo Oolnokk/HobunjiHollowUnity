@@ -514,8 +514,8 @@
     reset() { restore(); invalidatePrediction(); },
     predictiveEnabled: () => predictive,
     predictiveActive: () => enabled && predictive, // Producer does no guard work if master culling is off.
-    setPredictiveEnabled(value) { restore(); invalidatePrediction(); predictive = value === true; if (predictive) predictiveFault = null; return predictive; },
-    setPredictiveShadowEnabled(value) { restore(); invalidatePrediction(); shadow = value === true; return shadow; },
+    setPredictiveEnabled(value) { restore(); invalidatePrediction(); predictive = value === true; if (predictive) predictiveFault = null; else shadow = false; return predictive; },
+    setPredictiveShadowEnabled(value) { restore(); invalidatePrediction(); shadow = predictive && value === true; return shadow; },
     historyFor: mesh => hiddenHistory.get(mesh), // Read-only oracle for regression diagnostics.
     snapshot: () => ({ ...stats, enabled, distanceTiles, predictiveEnabled: predictive, predictiveShadow: shadow,
       predictiveMismatches: measured.predictiveMismatches, predictiveFault, hysteresisTiles: HYSTERESIS_TILES,
