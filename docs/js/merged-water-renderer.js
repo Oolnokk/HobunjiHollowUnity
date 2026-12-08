@@ -78,6 +78,7 @@
   function emptySurfaceData(tileCount = 0) {
     return {
       positions: [],
+      tileSlopeY: new Map(), // Non-flat cells retain the four rendered heights for swimming.
       tileMaxY: new Map(), // Rendered tops for local quads. Flat flood rectangles share one baseline top.
       uvs: [],
       depths: [],
@@ -116,7 +117,11 @@
       data.coverages.push(cell.coverage);
       data.flows.push(cell.flowX, cell.flowZ);
     }
-    data.tileMaxY.set(cellKey(cell.col, cell.row), maxY);
+    const key = cellKey(cell.col, cell.row); // Same tile identity as the existing water-depth metadata.
+    data.tileMaxY.set(key, maxY);
+    const y0 = data.positions[vertexIndex * 3 + 1], y1 = data.positions[vertexIndex * 3 + 4];
+    const y2 = data.positions[vertexIndex * 3 + 7], y3 = data.positions[vertexIndex * 3 + 10];
+    if (y0 !== y1 || y0 !== y2 || y0 !== y3) data.tileSlopeY.set(key, [y0, y1, y2, y3]);
     data.indices.push(
       vertexIndex, vertexIndex + 2, vertexIndex + 3,
       vertexIndex, vertexIndex + 3, vertexIndex + 1,
@@ -257,7 +262,11 @@
       data.coverages.push(cell.coverage);
       data.flows.push(cell.flowX, cell.flowZ);
     }
-    data.tileMaxY.set(cellKey(cell.col, cell.row), maxY);
+    const key = cellKey(cell.col, cell.row); // Same tile identity as the existing water-depth metadata.
+    data.tileMaxY.set(key, maxY);
+    const y0 = data.positions[vertexIndex * 3 + 1], y1 = data.positions[vertexIndex * 3 + 4];
+    const y2 = data.positions[vertexIndex * 3 + 7], y3 = data.positions[vertexIndex * 3 + 10];
+    if (y0 !== y1 || y0 !== y2 || y0 !== y3) data.tileSlopeY.set(key, [y0, y1, y2, y3]);
     data.indices.push(
       vertexIndex, vertexIndex + 2, vertexIndex + 3,
       vertexIndex, vertexIndex + 3, vertexIndex + 1,
@@ -395,6 +404,7 @@
       uDeepColor: { value: new THREE.Color(options.deepColor ?? 0x14658e) },
       uShallowColor: { value: new THREE.Color(options.shallowColor ?? 0x75d5df) },
       uOpacity: { value: Math.max(0, Math.min(1, options.opacity ?? 0.8)) },
+      uHobunjiOpaqueSurface: { value: 0 }, // Replay-free mode forces full fragment alpha.
       uHobunjiSurfaceOcclusionDepthOnly: { value: 0 },
       uHobunjiSurfaceOcclusionDepthAlphaThreshold: { value: depthAlphaThreshold },
       uHobunjiWaterReplayClipScopeCount: { value: 0 }, // Zero disables physical clipping during normal water rendering.
@@ -430,6 +440,7 @@
         uniform vec3 uDeepColor;
         uniform vec3 uShallowColor;
         uniform float uOpacity;
+         uniform float uHobunjiOpaqueSurface;
         uniform float uHobunjiSurfaceOcclusionDepthOnly;
         uniform float uHobunjiSurfaceOcclusionDepthAlphaThreshold;
         uniform float uHobunjiWaterReplayClipScopeCount;
@@ -473,7 +484,7 @@
           // full-strength depth occluder.
           if (uHobunjiSurfaceOcclusionDepthOnly > 0.5
               && alpha < uHobunjiSurfaceOcclusionDepthAlphaThreshold) discard;
-          gl_FragColor = vec4(surfaceColor, alpha);
+          gl_FragColor = vec4(surfaceColor, mix(alpha, 1.0, uHobunjiOpaqueSurface));
         }
       `,
       transparent: true,
@@ -518,6 +529,7 @@
       uDeepColor: uniform(plain.uDeepColor.value),
       uShallowColor: uniform(plain.uShallowColor.value),
       uOpacity: uniform(plain.uOpacity.value),
+      uHobunjiOpaqueSurface: uniform(plain.uHobunjiOpaqueSurface.value),
       uHobunjiSurfaceOcclusionDepthOnly: uniform(0),
       uHobunjiSurfaceOcclusionDepthAlphaThreshold: uniform(plain.uHobunjiSurfaceOcclusionDepthAlphaThreshold.value),
       uHobunjiWaterReplayClipScopeCount: uniform(0),
@@ -555,7 +567,7 @@
       If(u.uHobunjiSurfaceOcclusionDepthOnly.greaterThan(0.5).and(alpha.lessThan(u.uHobunjiSurfaceOcclusionDepthAlphaThreshold)), () => { Discard(); });
       // Later passes (js/water-body-outline-overlay.js) add colour steps here, as the GLSL patches splice in after flowSheen.
       const color = (material.hobunjiSurfaceColorHooks || []).reduce((c, hook) => hook(c), surfaceColor);
-      return vec4(color, alpha);
+      return vec4(color, mix(alpha, 1, u.uHobunjiOpaqueSurface));
     })();
     return material;
   }
@@ -608,6 +620,8 @@
       ];
     }
     waterTileFootprint.tileMaxY = data.tileMaxY;
+    waterTileFootprint.tileSlopeY = data.tileSlopeY;
+    if (options.mapWidePlane && options.rectangles) waterTileFootprint.rectangles = options.rectangles.map(r => ({ ...r }));
     const yOffset = Number.isFinite(options.yOffset) ? options.yOffset : 0.015; // Same vertical offset used by flat baseline vertices.
     if (data.baselineVisible) waterTileFootprint.baselineMaxY = data.baselineSurfaceY + yOffset;
     mesh.userData.hobunjiWaterTileFootprint = waterTileFootprint;
