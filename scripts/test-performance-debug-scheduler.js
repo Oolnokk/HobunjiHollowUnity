@@ -320,6 +320,7 @@ function buildFixture() {
   assert.equal(detail.overlapMs,50);assert.equal(detail.preRenderMs,30);
   assert.equal(detail.scripts.length,5);assert.equal(detail.scripts[0].functionName,'attack8');
   assert.equal(detail.scripts[0].source,'js/attack.js');
+  assert.equal(detail.scripts[0].overlapMs,null,'missing browser script timestamp must not fabricate overlap');
   assert.equal(recorder.history()[0].browser['long-animation-frame'].count,2);
   task.deliver(Array.from({length:20},(_,i)=>({startTime:13001+i,duration:60})));
   h=recorder.history()[0];
@@ -383,6 +384,13 @@ function buildFixture() {
   const observer=timingObserver();
   assert(observer);
   const pre=registered.get('performance-debug-lag-watch'),post=registered.get('performance-debug-lag-watch-post');
+  let loafObserver;
+  // This observer was not installed until the first eligible pre-game callback.
+  windowObject.PerformanceObserver=class {
+    static supportedEntryTypes=['long-animation-frame'];
+    constructor(callback){this.callback=callback;loafObserver=this;}
+    observe(){} takeRecords(){return [];} disconnect(){}
+  };
   let id=0, staleToken=null;
   const tick=(t,slow=false)=>{
     setClock(t-2);
@@ -401,7 +409,7 @@ function buildFixture() {
       staleToken=api.begin('stale asynchronous scope');
     }
     api.end(total);
-    observer.driver(slow?150:8,true);
+    observer.driver(slow?150:8,true,t,t+(slow?150:8));
     observer.subscriber('neck','pre-render',slow?9:1);
     setClock(t+(slow?151:9));post.fn();
     observer.endFrame();
@@ -413,13 +421,33 @@ function buildFixture() {
   windowObject.CreatureDeath={getCorpseObjects:()=>new Set([corpse])};
   for(let t=1000;t<13000;t+=100)tick(t);
   tick(13000,true);
+  setClock(13240);
+  loafObserver.callback({getEntries:()=>[{startTime:12990,duration:245,scripts:[
+    {sourceURL:'https://example.test/docs/js/runtime-frame-scheduler.js',duration:200,startTime:12998},
+    {sourceURL:'https://example.test/docs/js/deferred.js',duration:30,startTime:13200},
+    {sourceURL:'https://example.test/docs/js/before.js',duration:8,startTime:12990},
+  ]}]});
   tick(13250);
   const h=recorder.history()[0], timing=h.previousFrameTiming;
+  const scripts=h.browser['long-animation-frame'].entries[0].scripts;
+  assert.equal(scripts[0].overlapMs,198);
+  assert.equal(scripts[0].previousSchedulerOverlapMs,151);
+  assert.equal(scripts[1].overlapMs,30);
+  assert.equal(scripts[1].previousSchedulerOverlapMs,0);
+  assert.equal(scripts[2].overlapMs,0);
+
   assert(timing);
   assert.equal(timing.preGameSampleMs,13000);
   assert.equal(timing.schedulerStartMs,12998);
   assert.equal(timing.schedulerEndMs,13151);
   assert.equal(timing.driverMs,150);
+  assert.equal(timing.driverStartMs,13000);
+  assert.equal(timing.driverEndMs,13150);
+  assert.equal(timing.schedulerOverlapMs,151);
+  assert.equal(timing.driverOverlapMs,150);
+  assert.equal(timing.intervalOutsidePreviousSchedulerMs,99);
+  assert.equal(timing.omittedSubscriberLabels,0);
+  assert.equal(timing.omittedSubsystemLabels,144);
   assert.equal(timing.driverCompleted,true);
   assert.equal(timing.subsystems.find(x=>x.name==='hostiles').ms,70);
   assert.equal(timing.subsystems.find(x=>x.name==='held-overlay: total replay').ms,80);
@@ -436,7 +464,11 @@ function buildFixture() {
   api.end(staleToken);
   observer.driver(1,true);observer.endFrame();
   assert.equal(recorder.history()[0].previousFrameTiming.subsystems.find(x=>x.name==='hostiles').ms,70,'export is detached from rolling buffers');
-  setMenu(true);setClock(14000);assert.equal(observer.beginFrame(14000,++id),false);
+  setClock(13998);assert.notEqual(observer.beginFrame(13998,++id),false);
+  setMenu(true);setClock(14000);pre.fn({timestamp:14000});
+  assert.equal(api.begin('menu opened by input'),null);
+  observer.endFrame();
+  assert.equal(observer.beginFrame(14000,++id),false);
   pre.fn({timestamp:14000});assert.equal(api.begin('menu'),null);
   setMenu(false);recorder.setEnabled(false);
   assert.equal(timingObserver(),null);

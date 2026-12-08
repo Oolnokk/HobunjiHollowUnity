@@ -1554,13 +1554,18 @@
       resetHitchTimingBucket(frame.scopes); resetHitchTimingBucket(frame.subscribers);
       frame.id = id; frame.startMs = performance.now(); frame.sampleAt = null; frame.area = null;
       frame.driverMs = null; frame.driverCompleted = false;
+      frame.driverStartMs = null; frame.driverEndMs = null; // Exact scheduler-owned driver boundaries.
       hitchTimingCurrent = frame;
     },
     subscriber(id, phase, ms) {
       if (hitchTimingCurrent) addHitchTiming(hitchTimingCurrent.subscribers, id, ms, phase);
     },
-    driver(ms, completed) {
-      if (hitchTimingCurrent) { hitchTimingCurrent.driverMs = ms; hitchTimingCurrent.driverCompleted = completed; }
+    driver(ms, completed, startedAt, endedAt) {
+      if (hitchTimingCurrent) {
+        hitchTimingCurrent.driverMs = ms; hitchTimingCurrent.driverCompleted = completed;
+        hitchTimingCurrent.driverStartMs = Number.isFinite(startedAt) ? startedAt : null;
+        hitchTimingCurrent.driverEndMs = Number.isFinite(endedAt) ? endedAt : null;
+      }
     },
     endFrame() {
       const frame = hitchTimingCurrent;
@@ -1573,19 +1578,26 @@
   function markHitchTimingSample(ts, area) {
     if (hitchTimingCurrent) { hitchTimingCurrent.sampleAt = ts; hitchTimingCurrent.area = area; }
   }
-  function exportHitchTiming(start, area) {
+  function exportHitchTiming(start, area, end) {
     const frame = hitchTimingPrevious;
     if (!frame || frame.area !== area || Math.abs(frame.sampleAt - start) >= 0.01) return null;
     const round = n => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
     const rows = (bucket, limit) => bucket.rows.slice(0, bucket.used).sort((a,b) => b.ms-a.ms).slice(0,limit)
       .map(row => ({ name: row.name.slice(0,160), ...(row.phase ? { phase: row.phase } : {}), ms: round(row.ms), calls: row.calls, maxMs: round(row.maxMs) }));
+    const overlap = (a,b) => Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.min(end,b)-Math.max(start,a)) : null;
+    const schedulerOverlap = overlap(frame.startMs,frame.endMs); // The measured interval excludes earlier input and includes the next frame's input.
+    const driverOverlap = overlap(frame.driverStartMs,frame.driverEndMs);
     return { frameId: frame.id, schedulerStartMs: frame.startMs, preGameSampleMs: frame.sampleAt, schedulerEndMs: frame.endMs,
       schedulerMs: round(frame.endMs-frame.startMs), driverMs: round(frame.driverMs), driverCompleted: frame.driverCompleted,
+      driverStartMs: frame.driverStartMs, driverEndMs: frame.driverEndMs,
+      schedulerOverlapMs: round(schedulerOverlap), driverOverlapMs: round(driverOverlap),
+      intervalOutsidePreviousSchedulerMs: round(schedulerOverlap === null ? null : end-start-schedulerOverlap),
       subsystems: rows(frame.scopes,48), subscribers: rows(frame.subscribers,32),
       subsystemLabels: frame.scopes.used, subscriberLabels: frame.subscribers.used,
+      omittedSubsystemLabels: Math.max(0,frame.scopes.used-48), omittedSubscriberLabels: Math.max(0,frame.subscribers.used-32),
       overflowScopeCalls: frame.scopes.overflowCalls, overflowScopeMs: round(frame.scopes.overflowMs),
       overflowSubscriberCalls: frame.subscribers.overflowCalls, overflowSubscriberMs: round(frame.subscribers.overflowMs),
-      note: 'Previous completed scheduler frame matched by the pre-game sample. Includes input before interval start; scopes are inclusive/nested, pre-render subscribers are inside the driver. Do not sum rows. CPU wall time, not GPU execution; uninstrumented work remains unattributed.' };
+      note: 'Previous completed scheduler frame matched by the pre-game sample. Includes input before interval start; scopes are inclusive/nested, pre-render subscribers are inside the driver. Do not sum rows. CPU wall time, not GPU execution; uninstrumented work remains unattributed. Outside previous scheduler includes the next frame input, browser work and asynchronous continuations; it is not a measure of idle time.' };
   }
 
   function resetHitchBaseline() {
@@ -1655,7 +1667,17 @@
     bucket.count++;
     if (bucket.entries.length >= HITCH_BROWSER_REPORT_LIMIT &&
         overlapMs <= bucket.entries[bucket.entries.length - 1].overlapMs) return;
-    bucket.entries.push({ ...detail, overlapMs });
+    const matched = { ...detail, overlapMs }; // Report-specific copy; the same browser entry may touch two different hitches.
+    if (detail.scripts) {
+      const timing = report.previousFrameTiming;
+      matched.scripts = detail.scripts.map(script => {
+        const start = script.startMs, end = start + script.durationMs;
+        const within = Number.isFinite(start) ? hitchBrowserOverlap(report,start,script.durationMs) : null;
+        const schedulerOverlap = Number.isFinite(start) && timing ? Math.max(0,Math.min(end,timing.schedulerEndMs,report.intervalEndMs)-Math.max(start,timing.schedulerStartMs,report.intervalStartMs)) : null;
+        return { ...script, overlapMs: within, previousSchedulerOverlapMs: schedulerOverlap };
+      });
+    }
+    bucket.entries.push(matched);
     bucket.entries.sort((a,b) => b.overlapMs - a.overlapMs);
     if (bucket.entries.length > HITCH_BROWSER_REPORT_LIMIT) bucket.entries.pop();
   }
@@ -1728,7 +1750,7 @@
   function hitchBrowserReport(start) {
     const result = {
       recentBufferMayHaveEvictedMatches: hitchBrowserEvictedThrough > start,
-      note: 'Browser entries are matched by interval overlap, not proven causes. Counts are observed matches; only the eight largest overlaps per API are retained. Entries can arrive after capture; export drains available records. No entry does not rule out shorter tasks, GC, browser work or GPU waiting.',
+      note: 'Browser entries are matched by interval overlap, not proven causes. Counts are observed matches; only the eight largest overlaps per API are retained. Entries can arrive after capture; export drains available records. Scripts retain the five longest full entry durations; overlapMs gives their actual overlap with this hitch, and previousSchedulerOverlapMs is the overlap with its measured scheduler window, not proof of exclusive execution. Browser callback attribution may include subsequent microtasks. No entry does not rule out shorter tasks, GC, browser work or GPU waiting.',
     };
     for (const type of HITCH_BROWSER_TYPES) result[type] = { supported: !!hitchBrowserSupported[type], count: 0, entries: [] };
     return result;
@@ -1831,7 +1853,7 @@
     const report = {
       intervalStartMs: ts - dt, intervalEndMs: ts,
       browser: hitchBrowserReport(ts - dt),
-      previousFrameTiming: exportHitchTiming(ts - dt, area),
+      previousFrameTiming: exportHitchTiming(ts - dt, area, ts),
       previousPreToPostMs: hitchPreviousStart !== null && Math.abs(hitchPreviousStart - (ts - dt)) < 0.01 ? hitchPreviousMs : null, // Not GPU time; excludes work outside the two scheduler checkpoints.
       observerCallbackMs: hitchObserverMs, // CPU wall time spent ingesting browser entries since the previous pre-game sample.
       activity: hitchActivityContext(area),
@@ -1872,6 +1894,7 @@
     if (!hitchEnabled) return;
     if (hitchSuspended()) {
       if (hitchBrowserStarted) { drainHitchBrowser(); stopHitchBrowser(); }
+      hitchTimingCurrent = null; // Input can open the menu or arm a probe after beginFrame admitted the frame.
       if (hitch.last !== null) resetHitchBaseline();
       return;
     }
