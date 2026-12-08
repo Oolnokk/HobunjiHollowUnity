@@ -183,7 +183,9 @@
       const p = Number.isFinite(anchor?.x) && Number.isFinite(anchor?.z) ? anchor : worldPos(root);
       const rangeTiles = LANDMARK_RANGE_TILES[kind]; // Preserves category-specific discovery distances.
       const maxDist = rangeTiles * senseRangeMultiplier + LANDMARK_MARGIN_TILES; // Includes borderline targets as the player moves within one tile.
-      if (Math.hypot(p.x - (col + 0.5), p.z - (row + 0.5)) <= maxDist) {
+      const dx = p.x - (col + 0.5), dz = p.z - (row + 0.5); // Axis rejection avoids hypot for obviously distant landmarks.
+      if (Math.abs(dx) > maxDist || Math.abs(dz) > maxDist) continue;
+      if (Math.hypot(dx, dz) <= maxDist) {
         candidates.push({ root, anchor, rangeTiles });
       }
     }
