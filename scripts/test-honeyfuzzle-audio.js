@@ -8,6 +8,7 @@ const AUDIO_FILE = 'docs/assets/audio/sfx/utterances/sfx_honeyfuzzle_buzz.m4a'; 
 assert.equal(fs.existsSync(AUDIO_FILE), true, 'the referenced honeyfuzzle M4A recording exists in the repository');
 
 let now = 1000, interval = null, fetchCount = 0, startCount = 0, stopCount = 0;
+let settings = { enabled: true, sfxVolume: 1 }; // Mutable mix for mute/background regression tests.
 let requestedAudioUrl = null; // Captures the real fetch URL so the regression verifies the actual committed asset path.
 const events = {}; // Keeps gesture callbacks for autoplay-unlock checks.
 const world = { area: 'map_test', player: { x: 40 * 10, y: 40 * 10 }, actors: new Set() }; // Fake 40px tiles and the active world.
@@ -55,7 +56,7 @@ const fakeHives = { zoneId: world.area, excluded: false, hives: [
 ] };
 const windowObject = {
   Combat: { deps }, AudioContext: Context,
-  AudioSystem: { gameAudioConfig: () => ({ enabled: true, sfxVolume: 1 }) },
+  AudioSystem: { gameAudioConfig: () => settings },
   HoneyfuzzleHives: {
     census: () => { throw Error('Audio must not request expensive full hive census'); },
     forEachStandingHive: visitor => {
@@ -106,6 +107,67 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   assert.equal(audio.debugSnapshot().candidateCount, 1, 'farm occupied house becomes audible');
   advance(1000);
   assert.equal(stopCount >= 2, true, 'out-of-area voices are released');
+  // Stationary sources must converge without re-enqueuing identical targets.
+  advance(400);
+  const settled = audio.debugSnapshot();
+  advance(100); advance(100);
+  assert.equal(audio.debugSnapshot().automationWrites, settled.automationWrites, 'no redundant stationary parameter writes');
+  assert.ok(audio.debugSnapshot().automationSkipped > settled.automationSkipped);
+  // Muting skips scans, fades out, and never starts silent transports.
+  settings.sfxVolume = 0;
+  advance(100);
+  const mutedScans = audio.debugSnapshot().scanCount;
+  const mutedStarts = startCount;
+  advance(1000);
+  assert.equal(audio.debugSnapshot().scanCount, mutedScans);
+  assert.equal(startCount, mutedStarts);
+  assert.equal(audio.debugSnapshot().activeVoices, 0);
+  settings.sfxVolume = 1;
+  advance(100);
+  assert.equal(audio.debugSnapshot().activeVoices, 1, 'unmute immediately rescans');
+
+  // Crowded and rapidly changing rosters must include fading graphs in the cap.
+  world.area = 'map_test';
+  world.actors.clear();
+  fakeHives.hives.length = 0;
+  for (let i = 0; i < 12; i++) world.actors.add({
+    id: 'a' + i, creatureKey: 'honeyfuzzle', areaId: 'map_test', health: 20,
+    x: (11 + i) * 40, y: 10 * 40, state: 'idle',
+  });
+  advance(400); advance(1000);
+  let snap = audio.debugSnapshot();
+  assert.equal(snap.candidateCount, 12);
+  assert.equal(snap.clippedByBudget, 4);
+  assert.equal(snap.activeVoices, 8);
+  assert.deepEqual(Array.from(snap.voices, v => v.key).sort(), Array.from({ length: 8 }, (_, i) => 'swarm:a' + i).sort());
+  world.actors.clear();
+  for (let i = 0; i < 8; i++) world.actors.add({
+    id: 'b' + i, creatureKey: 'honeyfuzzle', areaId: 'map_test', health: 20,
+    x: (11 + i) * 40, y: 10 * 40, state: 'idle',
+  });
+  const previousStarts = startCount;
+  advance(400);
+  snap = audio.debugSnapshot();
+  assert.equal(snap.activeVoices, 8, 'fading graphs still occupy budget');
+  assert.equal(startCount, previousStarts, 'new graph creation is deferred during fade');
+  assert.ok(snap.budgetDeferred > 0);
+  advance(1000);
+  snap = audio.debugSnapshot();
+  assert.equal(snap.activeVoices, 8);
+  assert.equal(snap.peakVoices, 8);
+  assert.ok(snap.voices.every(v => v.key.startsWith('swarm:b')));
+  assert.equal(startCount - stopCount, snap.activeVoices, 'no leaked loop transports');
+  // Death and missing listener cannot keep a stale buzzing transport audible.
+  const dying = Array.from(world.actors)[0];
+  dying.health = 0;
+  advance(100);
+  assert.equal(audio.debugSnapshot().voices.find(v => v.key === 'swarm:b0').gain, 0);
+  deps.player = null;
+  advance(100);
+  assert.equal(audio.debugSnapshot().activeVoices, 0, 'invalid listener releases every graph');
+  deps.player = world.player;
+  advance(100);
+  assert.equal(audio.debugSnapshot().activeVoices, 7, 'restored listener rescans current living sources');
   audio.silence();
   assert.equal(audio.debugSnapshot().activeVoices, 0, 'intro silence clears every active emitter');
   audio.dispose();
