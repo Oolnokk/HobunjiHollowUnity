@@ -1818,18 +1818,21 @@
     // Any player the segment crosses can be struck, nearest first — not only the local avatar.
     // Remote players are skipped when known to be in another area (the local one never is: single-player behaviour is unchanged).
     let playerInterval = null, struckPlayer = deps.player;
-    for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
+    const fixtureShot=p.owner?._devArenaAttackFixture===true; // Only the owned dummy may receive a benchmark shot.
+    if(!fixtureShot)for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
       if (!pl || pl === p.owner) continue;
       if (pl !== deps.player && p.areaId != null && window.ActorRegistry?.areaOf?.(pl) != null && window.ActorRegistry.areaOf(pl) !== p.areaId) continue;
       const iv = segmentHitboxInterval(start, end, actorHitbox(pl), projectileRadius);
       if (iv && iv.enter <= segmentLimit + AIM_EPSILON && (!playerInterval || iv.enter < playerInterval.enter)) { playerInterval = iv; struckPlayer = pl; }
     }
-    let friendly = p.stagedTarget
+    let friendly = fixtureShot
+      ? stagedTargetHit(window.DevArenaAttackBenchmark?.animalTarget(p.owner),start,end,projectileRadius,p.areaId)
+      : p.stagedTarget
       ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
       : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
     let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
-    const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
+    const petHit = fixtureShot ? null : nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
     if (petHit && petHit.interval.enter <= segmentLimit + AIM_EPSILON &&
         (!nearest || petHit.interval.enter < nearest.interval.enter)) {
       nearest = { kind: 'companion', interval: petHit.interval, actor: petHit.creature };
@@ -2312,7 +2315,7 @@
     c._rangedCooldownT = Math.max(0, (c._rangedCooldownT || 0) - dt);
     // NPC-vs-NPC fight the player is not part of (js/combat/npc-duel-staging.js).
     const staging = window.NpcDuelStaging;
-    const staged = !!staging?.engage?.(c, targetPlayer);
+    const staged = !c._devArenaAttackFixture && !!staging?.engage?.(c, targetPlayer);
     const action = c._rangedAction;
     if (action) {
       action.t += dt;

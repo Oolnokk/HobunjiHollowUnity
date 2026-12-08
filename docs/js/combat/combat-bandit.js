@@ -1994,7 +1994,7 @@
     };
     riposteOptions.onComplete = () => releaseBanditAttackTurn(c, targetPlayer);
     riposteOptions.onCancel = () => releaseBanditAttackTurn(c, targetPlayer);
-    window.Combat.beginStagedAction(riposteOptions);
+    return window.Combat.beginStagedAction(riposteOptions);
   }
 
   // "Choose an attack, then judge how close to get" -- gates the
@@ -3844,8 +3844,8 @@
     }
     if (spec.family === 'charged') return fireBanditChargedBreaker(c,def,target);
     if (spec.family === 'counter') {
-      fireBanditCounterRiposte(c,def,target);
-      return true; // The runner reports a miss/no damage separately.
+      c._benchmarkCounterAction=fireBanditCounterRiposte(c,def,target); // Observe the real stage, not _banditAction.
+      return !!c._benchmarkCounterAction && !c._benchmarkCounterAction.cancelled;
     }
     if (spec.family === 'ranged' && def.rangedWeaponKey === spec.id) {
       window.RangedWeapons.setLoaded(spec.id,true,c);
