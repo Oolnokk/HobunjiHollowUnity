@@ -3156,6 +3156,7 @@
     }
     const pixelWork=window.PixelWorkYield;
     const yieldPixelWork=pixelWork?.maybeYield;
+    const shadeConfig=window.ColorFill?.shadeFillConfig?.(); // Snapshot dye settings before waiting for the raster slot.
     const compose=async()=>{
       await yieldPixelWork?.();
       const base=measurePixelStep('weaving base readback',()=>ctx.getImageData(0,0,width,height));
@@ -3183,7 +3184,7 @@
         primaryRgb:hexRgb(primaryInkHex),overpassRgb:overpassInkHex?hexRgb(overpassInkHex):null,
         outlineWidth:scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[0]?.pattern,debugLabel,width,height),
         clearanceWidth:overpassIndex>=0?scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[overpassIndex]?.pattern,debugLabel,width,height)*overpassClearanceMultiplier(active[overpassIndex]?.pattern):0,
-        debugLabel,config:window.ColorFill?.shadeFillConfig?.(),
+        debugLabel,config:shadeConfig,
         shadeSourceData:shadeSourceData===base.data?null:shadeSourceData}; // Only cloneable raster data and scalar settings cross the worker boundary.
       const readMask=async index=>{
         const {pattern,motif}=active[index];

@@ -12547,16 +12547,16 @@
             pathNet: info.pathNet,
             meshes: payload.floorMeshes,
           }); // Same buckets and ownership as synchronous construction.
-          yield;
+          yield 'floor publication';
           // Chunk-owned ramps, solved rock faces, and contiguous boulder shells.
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRampMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'ramps';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildRampCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'ramp curtains';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildRockFormationMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'rock formations';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildUndiggableBoulderMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'boulder shells';
           // Chunk meshes are added to a Group that is already in the scene, so
           // NaturalSurfaceRuntimeFixes' Scene.add hook never sees them — plain
           // Lambert rock (e.g. undiggable boulder shells) stayed untextured.
@@ -12573,15 +12573,15 @@
           for (const mesh of bakeTargets) {
             const baked = window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true });
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
-            yield;
+            yield 'jigsaw UV bake';
           }
           payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildWaterfallCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
           yield 'waterfall curtains';
           payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRiverWaterMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || [])); // Chunk-owned water surfaces and falls.
-          yield;
+          yield 'river water';
           const grass = window.ZoneGrassBillboards.buildZoneGrassBillboards(group, zGrid, ZCOLS, ZROWS, 0, bounds);
           if (grass) payload.grassGroups.push(grass);
-          yield;
+          yield 'ordinary grass';
           const richFoliage = window.ZoneGrassBillboards.buildRichFoliageBillboards(group, zoneData, zGrid, 0, bounds);
           if (richFoliage) payload.grassGroups.push(richFoliage); // Chunk-owned ordinary and rich foliage billboards.
           group.traverse(object => {
@@ -27980,13 +27980,18 @@
           window.WeatherFX._advanceSmoothedLighting(dt);
           const inputPerf = window.PerfProfiler?.begin('movement+input'); // Isolates controller polling/camera-look and player movement from everything else below.
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
+            const controllerPerf=inputPerf?window.PerfProfiler.begin('input: controller poll and camera look'):null;
             pollControllerInput();
             applyControllerCameraLook(dt);
+            if(controllerPerf)window.PerfProfiler.end(controllerPerf);
             const movementPerf = window.PerfProfiler?.begin('player movement and collision'); // Nested inside movement+input.
             updateMovement(dt);
             window.PerfProfiler?.end(movementPerf);
+            const mountFollowPerf=inputPerf?window.PerfProfiler.begin('input: mounted camera follow'):null;
             window.MountedCameraFollow?.sync(dt); // After the mount has moved: the view turns with its intended heading, never its body or billboard deadzone.
+            if(mountFollowPerf)window.PerfProfiler.end(mountFollowPerf);
           }
+          const placementPerf=inputPerf?window.PerfProfiler.begin('input: placement previews'):null;
           if (window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.()) {
             window.WallOrnamentPlacement.updatePlayerReticlePreview?.(); // Touch camera/movement retargets wall preview even without a connected controller.
           }
@@ -27997,6 +28002,7 @@
           } else if (furniturePlacementGhost) {
             clearFurniturePlacementGhost();
           }
+          if(placementPerf)window.PerfProfiler.end(placementPerf);
           window.PerfProfiler?.end(inputPerf);
           const wildernessChunkPerf = window.PerfProfiler?.begin('wilderness chunks'); // Measures chunk streaming/build spikes in the existing mobile profiler.
           window.WildernessChunks?.update(dt);
