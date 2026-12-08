@@ -11857,10 +11857,12 @@
         const layout = _zoneLayouts.get(mapId);
         const terrain = window.TerrainPreview;
         if (!pos || !terrain || (!layout?.visualHeights && !layout?.localeElevationIndex?.size)) return geometry;
+        const visualHeights=layout.visualHeights,localeIndex=layout.localeElevationIndex,cols=layout.cols,rows=layout.rows;
+        const hasLocale=!!localeIndex?.size; // Avoid an empty-index call at every vertex of every merged floor.
         for (let i = 0; i < pos.count; i++) {
           const x = pos.getX(i) + offsetX, z = pos.getZ(i) + offsetZ;
-          const subtle = layout.visualHeights ? terrain.sampleVisualHeight(layout.visualHeights, x, z, layout.cols, layout.rows) : 0;
-          const localeLift = terrain.sampleLocaleElevation(layout.localeElevationIndex, layout.cols, layout.rows, x, z);
+          const subtle = visualHeights ? terrain.sampleVisualHeight(visualHeights, x, z, cols, rows) : 0;
+          const localeLift = hasLocale ? terrain.sampleLocaleElevation(localeIndex, cols, rows, x, z) : 0;
           pos.setY(i, pos.getY(i) + subtle + localeLift);
         }
         pos.needsUpdate = true;
@@ -11988,7 +11990,7 @@
           if (tile.type === TileType.RAMP) continue; // covered by the ramp slope mesh below
 
           if (tile.type === TileType.ROCK) {
-            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz);
+            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(TileType.GRASS) + tierY, cz);
             if (tile.rockKind === 'rootTotem' || denTileKeys.has(c + ',' + r)) continue; // Totems use the authored hill, never a second generic rock mound.
             // Undiggable boulders render as one contiguous shell per boulder
             // (ZoneTerrainFeatures.buildUndiggableBoulderMeshes, called per chunk
@@ -12070,7 +12072,7 @@
             continue; // covered by the path network mesh above
           }
           if (tile.type === TileType.SHRUB) {
-            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
+            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
             if (window.FoliageGenerator) {
               // Which generated object this SHRUB tile came from (see
               // terrain-preview.js's floraKind) decides its mesh: a real
@@ -12201,7 +12203,7 @@
           // was removed here, not the walkable terrain itself.
           if (tile.mesaGroundOwned && [TileType.GRASS, TileType.WEEDS, TileType.PATH].includes(tile.type)) continue; // Painted child tiles reuse the continuous mesa lid; paths still receive separate paving.
           const matKey = tile.type === TileType.PATH ? TileType.GRASS : (tileMats[tile.type] ? tile.type : TileType.GRASS);
-          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(tile.type) + tierY, cz);
+          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(tile.type) + tierY, cz);
         }
 
         if (statueDebrisTiles.length) {
@@ -12231,10 +12233,13 @@
         }
 
         for (const [matKey, entries] of _floorBuckets) {
-          yield 'floor merge'; // Retain the original material bucket, UVs, normals and draw count.
+          yield 'before floor merge'; // Retain the original material bucket, UVs, normals and draw count.
           const merged = window.TerrainGeometry._mergeTileGeos(entries);
+          yield 'floor merge';
           displaceZoneGeometry(merged, mapId);
+          yield 'floor displacement';
           merged.computeVertexNormals();
+          yield 'floor normals';
           const mesh = new THREE.Mesh(merged, resolveTileMat(mapId, matKey));
           mesh.receiveShadow = true;
           mesh.userData.mapEditorTerrain = { mapId };
