@@ -9,3 +9,9 @@ assert.equal(B.vfxOff('resourceRings'),false);
 assert.equal(B.catalog().length,6);
 assert.equal(B.snapshot(),null);
 console.log('Arena benchmark catalog and idle gates passed');
+
+const report={reason:'arena attack benchmark',schedulerBoundaryAvailable:true,completeFrames:30,interruptedFrames:0,skippedNonWorldFrames:0,areaAtArm:'map_dev_arena',areas:['map_dev_arena']};
+assert.equal(B.captureReportValid(report,30),true);
+for(const bad of [{reason:'limit'},{schedulerBoundaryAvailable:false},{completeFrames:29},{interruptedFrames:1},{skippedNonWorldFrames:1},{areas:[]},{areas:['map_dev_arena','farm']},{areaAtArm:'farm'}]) assert.equal(B.captureReportValid({...report,...bad},30),false);
+assert.equal(B.captureReportValid(null,30),false);
+console.log('Arena benchmark rejects incomplete and mixed probe captures');
