@@ -36992,10 +36992,17 @@
           throw new Error('Farm introduction has no nearby walkable stop.');
         };
         const porch = openNear(rawPorch); // Keeps the guide clear of later player-authored junk and house walls.
+        const farmBounds = farmExpansion.bounds; // Only owned sections count as available camera land, including negative west coordinates.
         const cameraFrame = { // Scene builder frames the live house footprint once, using the same math as the Director.
-          cols: COLS, rows: ROWS, aspect: cameraContainerAspect(),
+          cols: farmBounds.cols, rows: farmBounds.rows, minCol: farmBounds.minCol, aspect: cameraContainerAspect(),
+          sections: farmBounds.sections.map(section => ({ col: section.col, row: section.row, w: COLS, h: ROWS })),
           rects: window.HousePieces?.getPieceRects?.() || [],
           front, // The facade-facing yard is preferred when it has enough room for the distant shot.
+          surfaceYAt: cameraSurfaceYAtWorld, // One-time terrain/cover clearance sampling; not retained by the authored shot.
+          obstacles: currentAreaOcclusionMeshes().flatMap(mesh => {
+            const bounds = new THREE.Box3().setFromObject(mesh); // One-time world bounds of the same meshes the camera boom would hit.
+            return bounds.isEmpty() ? [] : [{ min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z }, max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z } }];
+          }),
         };
         return { entry, guide: openNear(entry, entry), porch, playerPorch: openNear(porch, porch), cameraFrame };
       }
@@ -37032,7 +37039,7 @@
         },
         run: (payload, options = {}) => runCutscenePreview(payload, { ...options, live: true }), // Plays Director-format payloads as real gameplay cinematics with cleanup/restoration.
         isActive: () => cutscenePreviewActive, // Gameplay HUD owners can check the director without allocating a debug snapshot.
-        debugSnapshot: () => ({ active: !!cutscenePreviewActive, currentArea, stageId: cutscenePreviewStageId, zoomPercent: cutscenePreviewZoomPercent, horizontalCameraSqueeze: _cameraHorizontalDebug, orbit: window.CinematicCameraRuntime?.activeCamera?.()?.orbitDebug || null, farmFraming: (() => { const shot = window.CinematicCameraRuntime?.activeCamera?.(); return shot?.id?.startsWith('farm_introduction_') ? { intendedPosition: shot.position, intendedTarget: shot.target, intendedFov: shot.fovDeg, actualPosition: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, actualFov: camera.fov } : null; })(), latestChange: 'Rescue now uses a temporary generated Cloud Forest mini-wilderness with the authored locale and full mini-map residency; cleaned up after playback. Fight uses the rescue wide shot; Spearhead enters from outside the prior view; moving humanoids animate legs; final player stance yaw obeys body/neck deadzones; tighter surveyor shots and rear chair with departure hiding; far-edge farm and whole-house framing, moving two-character follow shot and facade view after both arrivals; intro wind-only audio.' }), // Mobile/debug-panel callers can inspect live cinematic ownership without a console.
+        debugSnapshot: () => ({ active: !!cutscenePreviewActive, currentArea, stageId: cutscenePreviewStageId, zoomPercent: cutscenePreviewZoomPercent, horizontalCameraSqueeze: _cameraHorizontalDebug, orbit: window.CinematicCameraRuntime?.activeCamera?.()?.orbitDebug || null, farmFraming: (() => { const shot = window.CinematicCameraRuntime?.activeCamera?.(); return shot?.id?.startsWith('farm_introduction_') ? { intendedPosition: shot.position, intendedTarget: shot.target, intendedFov: shot.fovDeg, actualPosition: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, actualFov: camera.fov } : null; })(), latestChange: 'Rescue now uses a temporary generated Cloud Forest mini-wilderness with the authored locale and full mini-map residency; cleaned up after playback. Fight uses the rescue wide shot; Spearhead enters from outside the prior view; moving humanoids animate legs; final player stance yaw obeys body/neck deadzones; tighter surveyor shots and rear chair with departure hiding; collision-clear far-edge farm and whole-house cuts, moving two-character follow shot and facade view after both arrivals; intro wind-only audio.' }), // Mobile/debug-panel callers can inspect live cinematic ownership without a console.
       });
 
       if (window.__hobunjiCutscenePreview) {
