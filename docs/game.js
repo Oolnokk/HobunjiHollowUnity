@@ -6332,7 +6332,7 @@
 
       const mobileAutoTargetView = new THREE.Vector3(); // Reused target-center vector in camera-local coordinates for automatic yaw/pitch error.
       let mobileAutoCameraActive = false; // Diagnostic flag; assist steers the existing camera offsets while the reticle stays centered.
-      let mobileAutoCameraResponseS = 0; // Last distance-scaled camera tracking time constant exposed in the copyable mobile report.
+      let mobileAutoCameraResponseS = 0; // Last distance-scaled shared tracking time constant exposed in the copyable mobile report.
 
       function manualCombatReticleAim() {
         return Number.isFinite(mobileArchCombatAim?.angle)
@@ -8297,7 +8297,7 @@
                       const attackHalfConeRad = def.attackHalfConeRad || THREE.MathUtils.degToRad(38); // Shared by this hostile's trail and exact 3D hit test.
                       const trailColor = attackTag === 'blunt' ? 0xffaa55 : attackTag === 'toxin' || attackTag === 'poison' ? 0x78ff62 : 0xff6a6a;
                       window.Combat?.spawnMeleeTrail?.({
-                        actor: c, target: targetPlayer,
+                        actor: c, target: targetPlayer, direction: committedBiteDirection, // Trail and hit share the frozen bearing.
                         rangePx: def.attackRangePx,
                         halfConeRad: attackHalfConeRad,
                         color: trailColor,
