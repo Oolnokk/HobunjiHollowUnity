@@ -45,9 +45,13 @@ function buildFixture() {
   };
   let clock = 1000;
   let cacheCalls = 0;
+  let area = 'test';
+  let menuOpen = false;
+  const listeners = new Map();
   const player = { id: 'player', x: 0, y: 0, vx: 3, vy: 4, health: 100 };
   const windowObject = {
-    Combat: { deps: { player, TILE: 16, getCurrentArea: () => 'test', hostileObjects: new Set([{id:'wolf', creatureKey:'wolf', x:16, y:0, health:10, _animalAttack:{id:'Pounce'}}]) } },
+    Combat: { deps: { player, TILE: 16, getCurrentArea: () => area, hostileObjects: new Set([{id:'wolf', creatureKey:'wolf', x:16, y:0, health:10, _animalAttack:{id:'Pounce'}}]) } },
+    WorldRenderPipeline: { frameDraws: () => ({draws: 123, triangles: 456, renderCalls: 3}) },
     HobunjiCacheAudit: { snapshot() { cacheCalls++; return {}; } },
     RuntimeFrameScheduler: {
       register(id, fn, options) { registered.set(id, { fn, options, enabled: true }); },
@@ -66,8 +70,8 @@ function buildFixture() {
   };
   const documentObject = {
     readyState: 'complete',
-    addEventListener() {},
-    getElementById: () => null,
+    addEventListener(name,fn) { listeners.set(name,fn); },
+    getElementById: id => id === 'menuPanel' ? {classList:{contains: () => menuOpen}} : null,
     querySelectorAll: () => [],
     createElement: () => ({ style: {}, appendChild(){}, addEventListener(){}, classList: { add(){}, remove(){} } }),
     body: { appendChild() {} },
@@ -84,7 +88,7 @@ function buildFixture() {
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: 'performance-debug.js' });
-  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls };
+  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
 }
 
 // --- Hitch recorder is off by default; steady low FPS must not trigger. ---
@@ -108,6 +112,7 @@ function buildFixture() {
   assert.equal(result.player.speed, 5);
   assert.equal(result.enemies[0].attack, 'Pounce');
   assert.equal(result.recentAttacks[0].attack, 'Test strike');
+  assert.equal(result.render.calls, 123, 'live render count with profiler off');
   tick(13500); // Self-cost exclusion.
   tick(13750); // Cooldown.
   assert.equal(recorder.history().length, 1);
@@ -116,6 +121,94 @@ function buildFixture() {
   assert.equal(entry.enabled, false);
   tick(15000);
   assert.equal(recorder.history().length, 1);
+}
+
+// --- Crowded scene: active attacks must win the row budget and expired/foreign events are excluded. ---
+{
+  const { registered, windowObject, setClock } = buildFixture();
+  const recorder = windowObject.GameplayHitchRecorder, deps = windowObject.Combat.deps;
+  deps.hostileObjects = new Set(Array.from({length:60},(_,i)=>({id:'idle'+i,x:0,y:0,health:10})));
+  const attacker = {id:'active',x:1000,y:0,health:10,_animalAttack:{id:'Dive'}};
+  deps.hostileObjects.add(attacker);
+  deps.hostileObjects.add({id:'foreign',areaId:'other',health:10,_animalAttack:{id:'Foreign'}});
+  recorder.setEnabled(true);
+  const tick = t => { setClock(t); registered.get('performance-debug-lag-watch').fn({timestamp:t-25,deltaMs:100}); };
+  for (let t=1000;t<=13000;t+=100) tick(t);
+  setClock(13020); recorder.noteAttack(null,attacker,'animal-finish','Dive'); delete attacker._animalAttack;
+  setClock(13030); recorder.noteAttack(null,{id:'foreign',areaId:'other'},'strike','Foreign');
+  attacker._animalAttack = {id:'Dive'};
+  deps.player.x=100;
+  tick(13250);
+  const h = recorder.history()[0];
+  assert.equal(h.enemies.length,48);
+  assert.equal(h.enemies[0].id,'active');
+  assert.equal(h.enemiesInArea,61);
+  assert.equal(h.enemyCounts.active,1);
+  assert.equal(h.recentAttacks.length,1);
+  assert.equal(h.recentAttacks[0].attack,'Dive');
+  assert.equal(h.observedPlayerDisplacementPxPerSecond,400);
+  assert.equal(h.rafFrameMs,100);
+  h.enemies[0].id='mutated';
+  assert.equal(recorder.history()[0].enemies[0].id,'active','export is detached');
+}
+
+// --- Sustained slowdown, recovery, long visible freeze, and baseline reset. ---
+{
+  const { registered, windowObject, setClock, setArea, setMenu, documentObject, listeners } = buildFixture();
+  const recorder = windowObject.GameplayHitchRecorder;
+  recorder.setEnabled(true);
+  const tick = t => { setClock(t); registered.get('performance-debug-lag-watch').fn({timestamp:t}); };
+  for(let t=1000;t<=13000;t+=100) tick(t);
+  tick(13250);
+  for(let t=13500;t<=23250;t+=250) tick(t);
+  assert.equal(recorder.history().length,1,'persistent lower FPS does not spam captures');
+  for(let t=23350;t<=35350;t+=100) tick(t);
+  tick(41350);
+  assert.equal(recorder.history().length,2,'very long visible freeze is retained');
+  setMenu(true); tick(42000); setMenu(false); tick(43000); tick(45000);
+  assert.equal(recorder.history().length,2,'menu pause invalidates the baseline');
+  for(let t=45100;t<=56100;t+=100) tick(t);
+  setArea('other'); tick(56350);
+  assert.equal(recorder.history().length,2,'scene transition cannot trigger a hitch from old baseline');
+  for(let t=56450;t<=68450;t+=100) tick(t);
+  windowObject.ProbePerformanceCapture={active:true}; tick(69000);
+  windowObject.ProbePerformanceCapture.active=false; tick(70000); tick(71000);
+  assert.equal(recorder.history().length,2,'active performance probe resets baseline');
+  documentObject.hidden=true; listeners.get('visibilitychange')(); tick(72000);
+  documentObject.hidden=false; listeners.get('visibilitychange')(); tick(80000);
+  assert.equal(recorder.history().length,2,'background interval is excluded');
+}
+
+// --- Warmup first-frame outlier must not poison the steady baseline. ---
+{
+  const { registered, windowObject, setClock } = buildFixture();
+  const recorder=windowObject.GameplayHitchRecorder;
+  recorder.setEnabled(true);
+  const tick=t=>{setClock(t);registered.get('performance-debug-lag-watch').fn({timestamp:t});};
+  tick(1000);tick(2000);
+  for(let t=2100;t<=15000;t+=100) tick(t);
+  tick(15250);
+  assert.equal(recorder.history().length,1);
+  assert.ok(recorder.history()[0].baselineFps>9,'first slow frame does not anchor baseline');
+}
+
+// --- History and event storage remain bounded in repeated episodes. ---
+{
+  const { registered, windowObject, setClock } = buildFixture();
+  const recorder=windowObject.GameplayHitchRecorder, player=windowObject.Combat.deps.player;
+  recorder.setEnabled(true);
+  const tick=t=>{setClock(t);registered.get('performance-debug-lag-watch').fn({timestamp:t});};
+  let t=1000;
+  for(let i=0;i<130;i++) {tick(t);t+=100;}
+  for(let episode=0;episode<12;episode++){
+    for(let i=0;i<70;i++) {tick(t);t+=100;}
+    for(let i=0;i<100;i++) recorder.noteAttack(null,player,'animal-start','attack'+i);
+    t+=200;tick(t);t+=100;
+  }
+  const history=recorder.history();
+  assert.equal(history.length,10);
+  assert.equal(history.at(-1).recentAttacks.length,64);
+  assert.equal(history.at(-1).recentAttacks.at(-1).attack,'attack99');
 }
 
 // --- frameLoop: setFpsEnabled(true) registers and enables it ---------------
