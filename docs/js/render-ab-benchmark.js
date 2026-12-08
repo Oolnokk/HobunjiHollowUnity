@@ -674,6 +674,19 @@
         || (enabled ? combined + rejected !== wet : combined + rejected !== 0)) return null;
     return { wet, combined, rejected, eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons };
   }
+  const mixedKeys = ['mixedWaterVisited', 'mixedWaterPrunedFrames', 'mixedWaterPrunedBranches', 'mixedWaterPruneFallbacks', 'mixedWaterBudgetFallbacks', 'mixedWaterPrepMs'];
+  function mixedWindowDelta(before, after) {
+    if (!before || !after || !mixedKeys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
+    return Object.fromEntries(mixedKeys.map(k => [k, after[k] - before[k]]));
+  }
+  function mixedReport(row) {
+    const samples = row.windows.map(w => w.on.mixed);
+    if (samples.some(s => !s)) return 'Mixed water detail: counters unavailable.';
+    const sums = Object.fromEntries(mixedKeys.map(k => [k, samples.reduce((n, s) => n + s[k], 0)]));
+    return 'Mixed water detail (ON measured windows): visited=' + sums.mixedWaterVisited + ', pruned transactions=' + sums.mixedWaterPrunedFrames
+      + ', hidden branches=' + sums.mixedWaterPrunedBranches + ', fallbacks=' + sums.mixedWaterPruneFallbacks
+      + ', budget fallbacks=' + sums.mixedWaterBudgetFallbacks + ', prep CPU total=' + round2(sums.mixedWaterPrepMs) + ' ms.';
+  }
   function slushReport(row) {
     const samples = row.windows.map(w => w.on.slush);
     const offSamples = row.windows.map(w => w.off.slush);
@@ -782,7 +795,7 @@
         if (driverMs == null || !drew) { last = null; return; }
         if (remaining > 0) {
           remaining--; last = stamp;
-          if (remaining === 0 && sink.captureSlush) sink.slushBefore = slushCounters();
+          if (remaining === 0 && (sink.captureSlush || sink.captureMixed)) sink.slushBefore = slushCounters();
           return;
         }
         if (last != null) {
@@ -798,10 +811,10 @@
     running = true;
     optInsCancelled = false;
 
-    const sample = (minimumMs = 0, captureSlush = false, slushEnabled = false) => {
+    const sample = (minimumMs = 0, captureSlush = false, slushEnabled = false, captureMixed = false) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush, captureMixed };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
@@ -810,6 +823,7 @@
           if (error) reject(error);
           else {
             if (data.captureSlush) data.slush = slushWindowDelta(data.slushBefore, slushCounters(), slushEnabled);
+            if (data.captureMixed) data.mixed = mixedWindowDelta(data.slushBefore, slushCounters());
             resolve(data);
           }
         };
@@ -822,6 +836,7 @@
       medianMs: pilotMedian(data.intervals), p95Ms: percentile(data.intervals, 0.95),
       driverMs: mean(data.driver), frames: data.intervals.length, sampleMs: data.sampleMs,
       ...(data.captureSlush ? { slush: data.slush } : {}),
+      ...(data.captureMixed ? { mixed: data.mixed } : {}),
     });
     const summarizePair = (a, b) => ({
       medianMs: b.medianMs - a.medianMs, p95Ms: b.p95Ms - a.p95Ms, driverMs: b.driverMs - a.driverMs,
@@ -860,13 +875,15 @@
               requireSameScene();
               restoreToggle(t, on);
               const captureSlush = t.id === 'slushSinglePass'; // Uses its own post-warmup snapshots.
-              const before = on && !captureSlush ? activity?.() : null;
-              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, captureSlush, on));
+              const captureMixed = t.id === 'mixedWaterPrune' && on; // Only ON traverses the mixed tree.
+              const before = on && !captureSlush && !captureMixed ? activity?.() : null;
+              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, captureSlush, on, captureMixed));
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
-                const after = captureSlush ? null : activity();
+                const after = captureSlush || captureMixed ? null : activity();
                 data.activity = captureSlush ? (data.slush?.combined ?? null)
+                  : captureMixed ? (data.mixed?.mixedWaterPrunedFrames ?? null)
                   : Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
               }
               pair[on ? 'on' : 'off'] = data;
@@ -912,6 +929,7 @@
       'Unchanged A/A control drift (max absolute): median ' + round2(noise.medianMs) + ' ms, p95 ' + round2(noise.p95Ms) + ' ms, driver ' + round2(noise.driverMs) + ' ms.',
       ...rows.map(r => `${r.name} [${r.id}]: median ${round2(r.delta.medianMs)} ms, p95 ${round2(r.delta.p95Ms)} ms, driver ${round2(r.delta.driverMs)} ms; workload ${r.activity}; ${r.screening}. ${r.note}`),
       ...rows.filter(r => r.id === 'slushSinglePass').map(slushReport),
+      ...rows.filter(r => r.id === 'mixedWaterPrune').map(mixedReport),
       ...skipped.map(r => 'Skipped ' + r.id + ': ' + r.reason),
       ...pilotExcluded.map(([id, reason]) => 'Separate test: ' + id + ': ' + reason),
       ...(aborted ? ['Stopped: ' + aborted] : []),

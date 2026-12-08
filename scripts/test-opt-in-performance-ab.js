@@ -169,6 +169,7 @@ function fixture() {
   const large = cover([0, 0, 12, 10], true, 1);
   const small = cover([12, 0, 14, 10], false, 1);
   const proof = covers => proofContext.slushSinglePassRejection(covers, {}, {});
+  assert.equal(proofContext.slushSinglePassRejection([large, small], {}, null, 100, 100, 'disabled'), 'unbounded stencil region: disabled');
   assert.equal(proof([large, small]), null); // 120 flat tiles bypass the 96-tile scan budget.
   assert.equal(proof([large, cover([12, 0, 14, 10], false, 2)]), 'uneven slush');
   assert.equal(proof([small, large]), null); // Independent of chunk order.

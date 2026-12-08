@@ -6,7 +6,7 @@ const source = fs.readFileSync('docs/js/held-object-render-order.js', 'utf8'); /
 const begin = source.indexOf('  let ordinaryDepthLeavesSkipped ='); // Includes the supplement helper and complete held replay.
 const end = source.indexOf('  function isShellOutlinePass(', begin);
 
-function fixture({ bounded = false, ordinary = true, fail = false, colorLock = true, tint = false, nested = false, airborne = false, wildernessGround = false, groundShaderSupported = true, staleStencil = false, emptyDepth = false, emptyScissor = false, waterOnly = false, prune = true, customWaterHook = false, replaySafeWaterHook = false, portraitParity = false, replacedAfterHook = false, lod = false, pendingShadow = false, mixedPrune = false, mixedWater = false, registryMemo = false, failWater = false } = {}) {
+function fixture({ bounded = false, ordinary = true, fail = false, colorLock = true, tint = false, nested = false, airborne = false, wildernessGround = false, groundShaderSupported = true, staleStencil = false, emptyDepth = false, emptyScissor = false, waterOnly = false, prune = true, customWaterHook = false, replaySafeWaterHook = false, portraitParity = false, replacedAfterHook = false, lod = false, pendingShadow = false, mixedPrune = false, mixedWater = false, registryMemo = false, failWater = false, largeMixedTree = false } = {}) {
   const groundMaterial = wildernessGround ? { depthWrite: false,
     userData: { hobunjiXrayElevationShader: { supported: groundShaderSupported } } } : null; // Reproduces wilderness ground, including unsupported/cold elevation shaders.
   const opaque = { isMesh: true, visible: true, children: [], material: groundMaterial }; // Base world terrain whose held-only depth flag is tested below.
@@ -33,6 +33,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
       if (replacedAfterHook) cutout.onAfterRender=()=>{};
     }
     if (lod) parent.isLOD=true;
+    if (largeMixedTree) for (let i = 0; i < 600; i++) scene.children.push({isMesh:true,visible:true,children:[],layers:{mask:1}});
   }
   const draws = []; // Captures submitted passes and visible world leaves.
   let clears = 0; // Counts destructive depth clears, not stencil clears.
@@ -84,6 +85,7 @@ function fixture({ bounded = false, ordinary = true, fail = false, colorLock = t
     waterReplayCount: 0, WATER_REPLAY_MASK: 8, HELD_OVERLAY_MASK: 2, GROUND_REPLAY_MASK: 4, PORTRAIT_WATER_MASK: 16,
     waterOnlyBranchPruneEnabled: prune, waterOnlyPrunedFrames:0, waterOnlyPrunedBranches:0, waterOnlyPruneFallbacks:0,
     mixedWaterBranchPruneEnabled:mixedPrune,mixedWaterPrunedFrames:0,mixedWaterPrunedBranches:0,mixedWaterPruneFallbacks:0,mixedWaterVisited:0,
+    mixedWaterBudgetFallbacks:0,mixedWaterPrepMs:0,performance:{now:()=>0},
     replayRegistryMemoEnabled:registryMemo,
     stampSubmergedPortraits(renderer, scene, camera, portraits) {
       const mask = camera.layers.mask;
@@ -184,6 +186,11 @@ assert(mixedPruned.draws.filter(d=>d.mask===8).every(d=>!d.opaqueVisible),'unrel
 assert.equal(fixture({tint:true,mixedWater:true,mixedPrune:true,customWaterHook:true}).scope.mixedWaterPruneFallbacks,1);
 assert.equal(fixture({tint:true,mixedWater:true,mixedPrune:true,lod:true}).scope.mixedWaterPruneFallbacks,1);
 assert.equal(fixture({tint:true,mixedWater:true,mixedPrune:true,pendingShadow:true}).scope.mixedWaterPruneFallbacks,1);
+const bigMixed = fixture({tint:true,mixedWater:true,mixedPrune:true,largeMixedTree:true});
+assert.equal(bigMixed.scope.mixedWaterBudgetFallbacks,1);
+assert.equal(bigMixed.scope.mixedWaterVisited,512);
+assert.equal(bigMixed.scope.mixedWaterPrunedFrames,0);
+assert.deepEqual(ids(bigMixed),ids(mixedLegacy),'budget fallback retains native draw identity');
 fixture({tint:true,mixedWater:true,mixedPrune:true,failWater:true}); // Restore even if the final water draw throws.
 const privateWater = fixture({ordinary:false,tint:true,waterOnly:true});
 const legacyWater = fixture({ordinary:false,tint:true,waterOnly:true,prune:false});
