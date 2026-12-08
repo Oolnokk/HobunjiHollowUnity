@@ -10,7 +10,9 @@
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
     ? new URL('sprite-pixel-worker.js?v=20261208pixelQueue6',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
-  let tail=Promise.resolve(), worker=null, workerDisabled=false, nextId=0;
+  let worker=null, workerDisabled=false, nextId=0;
+  const canvasQueue=[]; // Unstarted raster jobs; a running job is never interrupted.
+  let canvasDrainScheduled=false, canvasPriorityStreak=0;
   let pending=null; // At most one transferred pixel job is outstanding.
   const weaving={motif:{started:0,workerJobs:0,fallbackJobs:0},compose:{started:0,workerJobs:0,fallbackJobs:0}}; // Bounded per-stage counts for mobile hitch exports.
   let workerSlotKind=null; // Includes transfer preparation and reply copying, not just worker execution.
@@ -61,17 +63,40 @@
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load
   // events can no longer allocate a dozen full-size ImageData buffers at once.
   // Do not recursively await a canvas job from inside another canvas job.
-  function runCanvasJob(fn) {
-    stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
-    const finish=globalThis.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
-    const run=tail.then(async()=>{
+  function scheduleCanvasDrain() {
+    if(canvasDrainScheduled || stats.active) return;
+    canvasDrainScheduled=true;
+    Promise.resolve().then(drainCanvasQueue); // Collect a synchronous request wave before dispatch.
+  }
+  async function drainCanvasQueue() {
+    canvasDrainScheduled=false;
+    if(stats.active) return;
+    while(canvasQueue.length) {
+      let pick=0;
+      for(let i=1;i<canvasQueue.length;i++) if(canvasQueue[i].priority>canvasQueue[pick].priority) pick=i;
+      if(canvasQueue[pick].priority>0 && canvasPriorityStreak>=4) {
+        const ordinary=canvasQueue.findIndex(job=>job.priority===0);
+        if(ordinary>=0)pick=ordinary;
+      }
+      const job=canvasQueue.splice(pick,1)[0]; // Preserve FIFO among equal classes.
+      if(job.priority>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
       stats.queued--;stats.active++;
       const started=now();
-      try{await maybeYield();return await fn();}
-      finally{stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);finish?.();}
+      try{await maybeYield();job.resolve(await job.fn());}
+      catch(error){job.reject(error);}
+      finally{
+        stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);
+        try{job.finish?.();}catch(_){} // A status widget cannot strand remaining jobs.
+      }
+    }
+  }
+  function runCanvasJob(fn, priority=0) {
+    stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
+    const finish=globalThis.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
+    return new Promise((resolve,reject)=>{
+      canvasQueue.push({fn,priority:priority===3?3:priority===2?2:0,finish,resolve,reject});
+      scheduleCanvasDrain();
     });
-    tail=run.catch(()=>{}); // A failed image must not poison the queue.
-    return run;
   }
   function failWorker(error) {
     workerDisabled=true;stats.workerFailures++;stats.lastFailure=String(error?.message||error).slice(0,160);
