@@ -182,7 +182,7 @@
     const qa = window.Combat.quickAttackData; // Shared activation geometry for readiness and donor display.
     const rearReach = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearLungeReach?.(deps, equipped.attackId) || 0 : 0;
     const rear = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearOpportunity?.(deps, rearReach) : null;
-    const candidates = nearbyCandidates(deps, rearPrimary ? rearReach : state.reachPx, rearPrimary);
+    const candidates = nearbyCandidates(deps, rearPrimary ? rearReach : state.reachPx, rearPrimary).filter(entry => !rearPrimary || rear?.targets.has(entry.target));
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
     let firstInspected = null; // Nearest inspected hostile provides fallback debug information when no bonus is ready.

@@ -7,9 +7,10 @@ const vm = require('node:vm'); // Executes the browser IIFE against a determinis
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'combat-quickattacks.js'), 'utf8'); // Exact runtime source under test.
 
-function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null) {
+function runBackstabScenario(targetFacing, conditionOverride = null, secondary = null, withMastery = secondary != null, scenario = {}) {
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
+  const aimCalls = []; // Reversal must call the aim hook before its lunge.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
   const debuffs = [], bleedout = []; // Capture actual conditional mastery requests at the resource boundary.
   const toasts = []; // In-game feedback retained to prove the refund is surfaced without devtools.
@@ -19,7 +20,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     exhaustion: { active: false, blackStamina: 100 },
   };
   const target = {
-    x: 20, y: 0, facing: targetFacing,
+    x: scenario.targetX ?? 20, y: 0, facing: targetFacing,
     health: 100, maxHealth: 100,
     stamina: 100, maxStamina: 100,
     areaId: 'test',
@@ -50,7 +51,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     },
     animalAttacks: { isStriking() { return false; } },
     isStaggered() { return false; },
-    meleeHit() { return true; },
+    meleeHit(_attacker, candidate) { return !scenario.rearDonor || candidate === target; },
     playerMeleeThreat(rangePx, halfConeRad, options = {}) { return { rangePx, halfConeRad, ...options }; },
     beginStagedAction(options) {
       options.onStrike();
@@ -60,12 +61,13 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     deps: {
       TILE: 32,
       player,
-      hostileObjects: [target],
+      hostileObjects: scenario.rearDonor ? [target, { ...target, x: -40, id: 'rear-donor' }] : [target],
       currentWeaponKey() { return 'test_weapon'; },
       currentWeaponDamageType() { return 'sharp'; },
       weaponAbility() { return { damage: 10, rangePx: 64, knockbackPxS: 100 }; },
       triggerWeaponSwingVisual() {},
-      beginCombatLunge(distancePx) { lungeCalls.push(distancePx); },
+      snapRearQuickAttackAim(yaw, selected) { aimCalls.push({yaw, selected}); return { point: {x: -1,y:0,z:0}, source:'reversal-strike' }; },
+      beginCombatLunge(distancePx, _duration, _hop, hitTest) { lungeCalls.push(distancePx); if (scenario.id === 'reversalStrike') assert.equal(hitTest.explicitReticleTarget?.source,'reversal-strike'); },
       clearVegetationInAttackCone() { return 0; },
       getPlayerMeleeAimPitch() { return 0; },
       getCurrentArea() { return 'test'; },
@@ -98,11 +100,11 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
   vm.runInContext(source, context, { filename: 'combat-quickattacks.js' });
 
   if (conditionOverride) Combat.getQuickAttackConditions = conditionOverride; // Simulates the shared evaluator installed by the later-loaded condition contract.
-  const backstab = registered.get('backstabFlick');
+  const backstab = registered.get(scenario.id || 'backstabFlick');
   assert(backstab, 'Backstab Flick should register');
   backstab.onTap();
 
-  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout };
+  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout, aimCalls };
 }
 
 const behind = runBackstabScenario(0); // Target faces east while the player stands west of it: player is behind.
@@ -217,3 +219,18 @@ assert.deepEqual(mixed.debuffs, []);
 assert.deepEqual(mixed.bleedout, []);
 assert(mixed.damageCalls.every(call => !call.options.afflictionBonuses.bleedingHealth), 'cooldown blocks both strengths');
 console.log('Unconfigured, mixed cleave, and per-target cooldown scaling passed.');
+
+// Exercise actual activation/strike order, not only geometry helpers.
+const reversal = runBackstabScenario(0, null, null, false, {id:'reversalStrike',targetX:-20});
+assert.equal(reversal.aimCalls.length,1);
+assert.equal(reversal.aimCalls[0].selected,reversal.target);
+assert.equal(reversal.player.angle,Math.PI);
+assert.equal(reversal.damageCalls[0].damage,35,'pre-turn rear enemy remains eligible after the turn');
+const emptyRear = runBackstabScenario(0, null, null, false, {id:'reversalStrike'});
+assert.equal(emptyRear.aimCalls[0].selected,null);
+assert.equal(emptyRear.player.angle,Math.PI);
+assert.equal(emptyRear.Combat.quickAttackData.lastResolution.conditionalHits,0);
+const donorOnly = runBackstabScenario(0, null, 'rearEnemy', true, {rearDonor:true});
+assert.equal(donorOnly.aimCalls.length,0,'secondary donor never turns the attacker');
+assert.equal(donorOnly.player.angle,0);
+assert.equal(donorOnly.Combat.quickAttackData.lastResolution.conditionScales[0].scale,2);

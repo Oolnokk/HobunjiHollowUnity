@@ -6643,15 +6643,17 @@
       function snapRearQuickAttackAim(yaw, target) {
         // A one-shot ability-owned camera/body snap, independent of lock-on settings.
         const center = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same origin as melee collision.
-        const origin = new THREE.Vector3(player.x / TILE, center?.y ?? playerMesh.position.y + 0.55, player.y / TILE);
+        const origin = new THREE.Vector3(center?.x ?? player.x / TILE, center?.y ?? playerMesh.position.y + 0.55, center?.z ?? player.y / TILE);
         const point = target ? resolveAutoTargetAimPoint(target, new THREE.Vector3())
           : new THREE.Vector3(origin.x + Math.cos(yaw) * 24, origin.y, origin.z + Math.sin(yaw) * 24); // No-target lunge is horizontal and exactly opposite the starting body.
         setPlayerFacingInstant(yaw);
         commitMeleeAttackFacing(yaw);
+        meleeAttackFacingCommit.rearAimPoint = point; // Keep the actual center ray aligned through the attack's camera updates.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(270 - yaw * 180 / Math.PI - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0) - (window.FeyIllusions?.cameraYawDeg?.(player) || 0));
         cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(-Math.atan2(point.y - origin.y, Math.hypot(point.x - origin.x, point.z - origin.z)) * 180 / Math.PI - (cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73));
         updateCameraPosition(); // Reposition the boom before aligning the actual screen-center ray.
         camera.lookAt(point.x, point.y, point.z);
+        _lastCameraLookPoint.copy(point);
         camera.updateMatrixWorld?.();
         _cachedPerspectiveTargetAt = -1;
         return { point: { x: point.x, y: point.y, z: point.z }, source: 'reversal-strike', targetId: target?.id ?? null, rayDistance: 0 };
@@ -24107,6 +24109,11 @@
           camera.position.set(safe.x, safe.y, safe.z);
           camera.lookAt(safe.lookAtX, lookY, safe.lookAtZ);
           _lastCameraLookPoint.set(safe.lookAtX, lookY, safe.lookAtZ); // Interaction rays track the collision-adjusted camera aim.
+          const rearAim = meleeAttackFacingCommit?.rearAimPoint; // Only Reversal Strike owns this optional frozen aim.
+          if (rearAim && meleeAttackCurrentlyActive()) {
+            camera.lookAt(rearAim.x, rearAim.y, rearAim.z);
+            _lastCameraLookPoint.copy(rearAim);
+          }
         }
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.

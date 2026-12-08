@@ -101,7 +101,7 @@
     if (!target || !attacker) return {};
     const rs = window.ResourceSystem;
     const result = {}; // Only equipped condition(s) are evaluated in the cue/AI path; callers without a filter retain full diagnostics.
-    if (!primary || primary === 'rearEnemy' || secondary === 'rearEnemy') {
+    if (primary === 'rearEnemy' || secondary === 'rearEnemy') {
       const equipped = window.Combat.loadout?.getSlot?.('tap2') || 'reversalStrike'; // Read-only fallback for callers outside a staged attack.
       result.rearEnemy = attacker === deps.player && rearEnemyInRange(attacker, target, rearLungeReach(deps, equipped));
     }

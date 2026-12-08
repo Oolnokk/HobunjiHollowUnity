@@ -18,6 +18,7 @@ const abilityDefs = [
   ['reelingStrike', 'Reeling Strike', 'quickAttack'],
   ['crushingCorner', 'Crushing Corner', 'quickAttack'],
   ['bloodiedResolve', 'Bloodied Resolve', 'quickAttack'],
+  ['reversalStrike', 'Reversal Strike', 'quickAttack'],
   ['counterShield', 'Counter Shield', 'defensiveHold'],
   ['blinkDodge', 'Blink Dodge', 'defensiveHold'],
   ['chargedBreaker', 'Charged Breaker', 'offensiveHold'],
