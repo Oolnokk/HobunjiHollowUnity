@@ -28,6 +28,11 @@ function fixture(on = true) {
   const initial = f.control.snapshot();
   assert.equal(initial.tracked,82);assert.equal(initial.uncertain,1);assert.equal(initial.initialExcluded,80);
   f.collect();assert.equal(f.control.snapshot().rebuilds, initial.rebuilds, 'stable frames reuse candidates');
+  const unrelated=f.actor('unrelated','b');
+  unrelated.areaId='c';f.roster.delete(unrelated);
+  assert.deepEqual(f.collect(), ['x','head','y']);
+  assert.equal(f.control.snapshot().rebuilds,initial.rebuilds,'unrelated bucket churn does not rebuild selected cache');
+  assert.equal(f.control.snapshot().stableExcluded,240,'completed stable passes count omitted candidates');
   assert.equal(JSON.parse(JSON.stringify(x)).areaId,'a');
   assert.equal(f.roster.size,83);assert.equal([...f.roster].length,83,'full native iteration remains unchanged');
   assert.equal(f.roster.add(x),f.roster);assert.equal(f.roster.size,83);
@@ -53,6 +58,8 @@ function fixture(on = true) {
     }
   }
   assert.deepEqual(seen,['first','new','removed']);
+  assert.equal(f.control.snapshot().mutationFallbacks,1,'one native continuation despite multiple mutations');
+  assert.equal(f.control.snapshot().stableExcluded,0,'mutating traversal is not claimed as stable savings');
   assert.equal(f.control.audit().ok,true);
 }
 {
@@ -67,6 +74,26 @@ function fixture(on = true) {
   const it=f.roster.candidatesForArea(f.getArea)[Symbol.iterator]();
   assert.equal(it.next().value.id,'first');assert.equal(f.control.setEnabled(false),true,'toggle waits for active iterator');
   it.return();assert.equal(f.control.isEnabled(),false);
+}
+{
+  const f=fixture();f.actor('first','a');
+  const lazy=f.roster.candidatesForArea(f.getArea);
+  f.control.setEnabled(false);
+  assert.equal([...lazy].length,f.roster.size,'unstarted iterable survives disable');
+  f.control.setEnabled(true);
+  const stale=f.roster.candidatesForArea(f.getArea);
+  f.control.setEnabled(false);f.control.setEnabled(true);
+  assert.equal([...stale].length,f.roster.size,'unstarted iterable cannot use stale epoch');
+}
+{
+  const f=fixture();const x=f.actor('first','a'),y=f.actor('second','b');
+  const seen=[];
+  for(const actor of f.roster.candidatesForArea(f.getArea)){
+    seen.push(actor.id);
+    if(actor===x)f.setArea('b');
+  }
+  assert.deepEqual(seen,['first','second'],'area switch resumes native order, not prior ordinals');
+  assert.equal(f.control.snapshot().mutationFallbacks,1);
 }
 {
   const f=fixture(), x=f.actor('x','a'), weird={id:'readonly'};

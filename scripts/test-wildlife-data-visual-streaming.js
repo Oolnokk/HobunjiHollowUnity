@@ -25,6 +25,7 @@ const context = {
   resolveCreatureGroundAnchorRatio: (_url, fn) => fn(1), creaturePlaneGroundOffset: () => 0,
   disposeCreaturePresentation: c => c.avatarRef.dispose(), localStorage: { getItem: () => null, setItem() {} },
 };
+vm.runInNewContext(fs.readFileSync('docs/js/actor-registry.js', 'utf8'), context); // The real creature factory now marks ownership through this registry.
 const start = game.indexOf('      function makeCreatureEntity('), end = game.indexOf('      function despawnCreature(', start);
 vm.runInNewContext(game.slice(start, end) + '\nthis.make = makeCreatureEntity; this.promote = createCreatureVisuals; this.retire = releaseCreatureVisuals;', context);
 vm.runInNewContext(fs.readFileSync('docs/js/wildlife-visual-lod.js', 'utf8'), context);
@@ -32,6 +33,11 @@ const lod = context.window.WildlifeVisualLod;
 lod.init({ createVisuals: context.promote, releaseVisuals: context.retire });
 const animals = Array.from({ length: 24 }, (_, i) => context.make('herd', 100 + i, 100, { streamVisuals: true, genotype: { original: i } }));
 assert.equal(builds, 0, 'entering the zone tracks 24 adults without allocating 24 full rigs');
+const roster = context.window.ActorRegistry.createHostileRoster();
+for (const animal of animals) roster.add(animal);
+context.window.ActorRegistry.hostileAreaIndex.setEnabled(true);
+assert.equal(context.window.ActorRegistry.hostileAreaIndex.snapshot().tracked, 24, 'actual data-only factory grants index provenance');
+context.window.ActorRegistry.hostileAreaIndex.setEnabled(false);
 const original = animals[0], genes = original.genotype, id = original.id;
 original.health = 19;
 lod.beginFrame();

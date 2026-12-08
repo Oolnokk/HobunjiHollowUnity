@@ -190,11 +190,16 @@
     if (hostileRoster) return hostileRoster;
     let enabled = false; // Default off until matched native A/B.
     let records = null, areas = null, uncertain = null; // Only allocated while enabled.
-    let nextOrder = 0, revision = 0; // Native insertion order and synchronous invalidation.
+    let nextOrder = 0, revision = 0, modeEpoch = 0; // Native order, relevant cache invalidation and lazy iterator mode identity.
     let cachedArea, cachedEntries = null; // Reused candidate list, invalidated by mutation.
     let iterators = 0, pendingMode = null; // Defer mode changes while an indexed iterator is live.
-    const stats = { indexedPasses: 0, legacyPasses: 0, initialExcluded: 0, rebuilds: 0, areaTransfers: 0 }; // Monotonic workload counters.
-    const invalidate = () => { revision++; cachedEntries = null; };
+    const stats = { indexedPasses: 0, legacyPasses: 0, initialExcluded: 0, stableExcluded: 0, mutationFallbacks: 0, rebuilds: 0, areaTransfers: 0 }; // Monotonic workload counters.
+    function invalidate(area, all = false) {
+      // An unrelated bucket cannot change the selected-area membership or its
+      // order. Avoid discarding the warm cache for remote wildlife churn.
+      if (!all && cachedArea !== area) return;
+      revision++; cachedEntries = null;
+    }
     function put(record) {
       let bucket = areas.get(record.area);
       if (!bucket) areas.set(record.area, bucket = new Set());
@@ -215,7 +220,7 @@
       const desc = owned ? Object.getOwnPropertyDescriptor(actor, 'areaId') : null;
       if (!desc || !desc.configurable || !desc.writable || !desc.enumerable || typeof desc.value !== 'string') {
         uncertain.add(record); // Headtakers and other uncertain actors retain cross-area cleanup.
-        invalidate();
+        invalidate(null, true);
         return;
       }
       record.area = desc.value;
@@ -228,18 +233,20 @@
         }
         if (Object.is(record.area, next)) return;
         if (!record.active) { record.area = next; return; }
+        const previous = record.area; // Only the old/new buckets can change the cached candidate membership.
         take(record);
         record.area = next;
         put(record);
         stats.areaTransfers++;
-        invalidate();
+        invalidate(previous);
+        if (next !== previous) invalidate(next);
       };
       try {
         Object.defineProperty(actor, 'areaId', { configurable: true, enumerable: true, get: record.get, set: record.set });
         record.active = true;
         put(record);
       } catch (_) { uncertain.add(record); }
-      invalidate();
+      invalidate(record.area, !record.active);
     }
     function release(record) {
       if (!record.active) return;
@@ -253,10 +260,11 @@
     function remove(actor) {
       const record = records.get(actor);
       if (!record) return;
-      if (record.active) take(record); else uncertain.delete(record);
+      const tracked = record.active; // Release restores the property, so retain classification for invalidation.
+      if (tracked) take(record); else uncertain.delete(record);
       release(record);
       records.delete(actor);
-      invalidate();
+      invalidate(record.area, !tracked);
     }
     function setEnabled(on) {
       on = on === true;
@@ -271,7 +279,8 @@
         records = areas = uncertain = null;
         enabled = false;
       }
-      invalidate();
+      modeEpoch++;
+      invalidate(null, true);
       return enabled;
     }
     function entriesFor(area) {
@@ -283,30 +292,35 @@
       stats.rebuilds++;
       return entries;
     }
-    function afterOrder(entries, order) {
-      let lo = 0, hi = entries.length; // Resume at the next global insertion position.
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (entries[mid].order <= order) lo = mid + 1; else hi = mid;
-      }
-      return lo;
-    }
-    function* iterateArea(getArea) {
+    function* iterateArea(getArea, epoch) {
+      // A caller may hold a lazy iterable across a toggle before first next().
+      // Revert to the authoritative Set rather than accessing cleared maps.
+      if (!enabled || epoch !== modeEpoch) { yield* hostileRoster; return; }
       iterators++;
-      let lastOrder = 0, seenRevision = -1, area, entries, i = 0; // Handles death repair, synchronous lifecycle mutations and area changes.
       try {
-        while (true) {
-          const nextArea = getArea();
-          if (seenRevision !== revision || area !== nextArea) {
-            area = nextArea;
-            entries = entriesFor(area);
-            seenRevision = revision;
-            i = afterOrder(entries, lastOrder);
-          }
-          if (i >= entries.length) return;
-          const record = entries[i++];
+        const area = getArea(); // Actual scope at first consumption.
+        const entries = entriesFor(area); // Stable ordered array for this pass.
+        const version = revision; // Relevant membership changes invalidate only this cache.
+        const excluded = hostileRoster.size - entries.length; // Work estimate for a completed stable pass.
+        let lastOrder = 0; // Last global insertion ordinal actually visited.
+        for (const record of entries) {
+          if (version !== revision || area !== getArea()) break;
           lastOrder = record.order;
           yield record.actor;
+        }
+        if (version === revision && area === getArea()) {
+          stats.stableExcluded += excluded;
+          return;
+        }
+        // A synchronous callback may kill/remove/add/transfer a future actor,
+        // or change the area. Resume once in native Set order. Never sort and
+        // rebuild the cache for every death in a crowded mutation-heavy frame.
+        stats.mutationFallbacks++;
+        for (const actor of hostileRoster) {
+          const record = records.get(actor); // Global insertion position survives area moves.
+          if (record && record.order <= lastOrder) continue;
+          if (record?.active && record.area !== getArea()) continue;
+          yield actor;
         }
       } finally {
         iterators--;
@@ -329,7 +343,7 @@
       clear() {
         if (enabled) {
           for (const record of records.values()) release(record);
-          records.clear(); areas.clear(); uncertain.clear(); invalidate();
+          records.clear(); areas.clear(); uncertain.clear(); invalidate(null, true);
           // Don't reset order while a live iterator may still be advancing.
         }
         super.clear();
@@ -342,7 +356,7 @@
         if (excluded < 16 || excluded <= candidateCount) { stats.legacyPasses++; return this; }
         stats.indexedPasses++;
         stats.initialExcluded += excluded;
-        return iterateArea(getArea);
+        return iterateArea(getArea, modeEpoch);
       }
     }
     hostileRoster = new HostileRoster();
