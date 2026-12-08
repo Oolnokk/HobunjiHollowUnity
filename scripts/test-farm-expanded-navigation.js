@@ -67,7 +67,7 @@ const relocation = { window, mountRockScanS: 0, mountFootstepDebug: {}, deps: { 
   getCurrentArea: () => 'farm', getActiveScene: () => scene, getActiveGrid: () => mountedGrid,
   tileSurfaceYInArea: tile => tile.surfaceY } };
 vm.runInNewContext(between(mount, '  function removeMountVaultTilt(', '  function applyMountVaultTilt(') +
-  between(mount, '  function relocateMountForAreaChange(', '  // The jump path') +
+  between(mount, '  function relocateMountForAreaChange(', '  // Player mounts use the very same') +
   '\nthis.relocateMount = relocateMountForAreaChange;', relocation);
 relocation.relocateMount(returningMount);
 assert.deepEqual(moved[0], [-18, 3.5, 10], 'mount reseats at the western landing tile height');
