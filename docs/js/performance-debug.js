@@ -1501,6 +1501,7 @@
   const HITCH_COOLDOWN_MS = 5000; // Never capture a burst of consecutive slow frames.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
   let hitchRegistered = false;
+  let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
   const hitchHistory = [], hitchEvents = []; // Primitive-only records; no actor or scene references retained.
   const hitch = { area: null, last: null, mean: 0, warm: 0, samples: 0, lastCapture: -Infinity, skip: 0, armed: true, x: null, y: null }; // Baseline and prior observed position, no actor reference.
 
@@ -1540,9 +1541,15 @@
     };
   }
 
+  function hitchSuspended() { // Keep opt-in diagnostic work out of other benchmark captures and paused menus.
+    return document.hidden || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
+      root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.();
+  }
+
   function noteHitchAttack(action, actor, phase, explicitName) {
-    if (!hitchEnabled || !actor || document.hidden) return;
+    if (!hitchEnabled || !actor) return;
     try { // Diagnostics must never interrupt an attack.
+      if (hitchSuspended()) return;
       const data = action?.data, deps = root.Combat?.deps;
       const area = actor.areaId || deps?.getCurrentArea?.();
       hitchEvents.push({ at: performance.now(), area: scalar(area), phase: scalar(phase),
@@ -1553,7 +1560,7 @@
     } catch (_) { /* Never let a debug event affect combat. */ }
   }
 
-  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed) {
+  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval) {
     const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
     const player = deps.player;
     function collect(collection) {
@@ -1576,7 +1583,7 @@
     const enemies = collect(deps.hostileObjects), companions = collect(deps.companionObjects);
     const draws = root.WorldRenderPipeline?.frameDraws?.(); // Last completed world frame, independent of the profiler toggle.
     const report = {
-      takenAt: new Date().toISOString(), area, frameMs: dt, baselineFrameMs: baseline,
+      takenAt: new Date().toISOString(), area, frameMs: dt, rafFrameMs: rafInterval, baselineFrameMs: baseline,
       triggerFps: 1000 / dt, baselineFps: 1000 / baseline,
       hour: numeric(root.CalendarSystem?.getHour?.()), player: actorContext(player, player),
       playerMeleeThreat: scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source),
@@ -1587,7 +1594,7 @@
       enemies: enemies.rows, companions: companions.rows,
       recentAttacks: hitchEvents.filter(e => e.area === area && e.at <= ts && ts - e.at <= 2500),
       render: draws ? { calls: numeric(draws.draws), triangles: numeric(draws.triangles), renderCalls: numeric(draws.renderCalls), profilerEnabled } : null,
-      note: 'Frame interval precedes this capture; actor state is observed before the next gameplay update. Attack events are recent correlations, not proof of cause.',
+      note: 'Measured between pre-game callback entries; actor state is sampled after input but before the next game driver update. Recent attacks may include current-frame input and are correlations, not proof of cause. Displacement may include teleports; a very long interval may include browser or OS suspension.',
       captureCpuMs: 0,
     };
     hitchHistory.push(report);
@@ -1598,9 +1605,10 @@
 
   function lagWatchLoop(frameContext) {
     if (!hitchEnabled) return;
-    const ts = frameContext?.timestamp;
+    if (hitchSuspended()) { if (hitch.last !== null) resetHitchBaseline(); return; }
+    const ts = performance.now(); // Actual callback entry, not a possibly delayed RAF timestamp; matches the Pixel Probe timing convention.
     const deps = root.Combat?.deps, area = deps?.getCurrentArea?.();
-    if (document.hidden || !deps?.player || !area || !Number.isFinite(ts)) { resetHitchBaseline(); return; }
+    if (!deps?.player || !area || !Number.isFinite(ts)) { if (hitch.last !== null) resetHitchBaseline(); return; }
     if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
       resetHitchBaseline(); hitch.area = area; hitch.last = ts;
       hitch.x = numeric(deps.player.x); hitch.y = numeric(deps.player.y); return;
@@ -1609,19 +1617,20 @@
     if (dt <= 0) return;
     hitch.last = ts;
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
-    const observedSpeed = x !== null && y !== null && hitch.x !== null && hitch.y !== null
-      ? Math.hypot(x - hitch.x, y - hitch.y) * 1000 / dt : null;
+    const previousX = hitch.x, previousY = hitch.y;
     hitch.x = x; hitch.y = y;
-    if (dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitch.x = x; hitch.y = y; return; }
     if (hitch.skip) { hitch.skip--; return; } // Ignore the interval containing capture/UI overhead itself.
     if (!hitch.mean) hitch.mean = dt;
     const baseline = hitch.mean;
     const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
+    if (!ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitch.x = x; hitch.y = y; return; }
     if (dt <= baseline * 1.4) hitch.armed = true; // Require recovery before reporting another sustained slowdown.
     if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
       hitch.lastCapture = ts; hitch.armed = false;
       hitch.skip = 1;
-      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed); }
+      const observedSpeed = x !== null && y !== null && previousX !== null && previousY !== null
+        ? Math.hypot(x - previousX, y - previousY) * 1000 / dt : null;
+      try { captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, numeric(frameContext?.deltaMs)); }
       catch (_) { /* Optional diagnostics must not abort a game frame. */ }
     }
     // Warmup uses a bounded running mean; a slow first frame cannot anchor it for ten seconds.
@@ -1636,6 +1645,7 @@
     enabled = !!enabled;
     if (enabled === hitchEnabled) return;
     hitchEnabled = enabled;
+    hitchMenu = enabled ? document.getElementById('menuPanel') : null;
     resetHitchBaseline();
     if (hitchEnabled && !hitchRegistered) {
       root.RuntimeFrameScheduler.register(HITCH_ID, lagWatchLoop, {
