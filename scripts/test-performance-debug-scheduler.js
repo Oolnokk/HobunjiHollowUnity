@@ -47,6 +47,7 @@ function buildFixture() {
   let cacheCalls = 0;
   let area = 'test';
   let menuOpen = false;
+  let timingObserver = null; // Simulate the scheduler's exclusive passive slot.
   const listeners = new Map();
   const player = { id: 'player', x: 0, y: 0, vx: 3, vy: 4, health: 100 };
   const windowObject = {
@@ -62,6 +63,7 @@ function buildFixture() {
         return true;
       },
       setProfilingEnabled(enabled) { schedulerDebug.profilingEnabled = !!enabled; },
+      registerTimingObserver(observer, options) { assert.equal(options.fallback,true); assert.equal(timingObserver,null); timingObserver=observer; return ()=>{ if(timingObserver===observer)timingObserver=null; }; },
       getDebug() { return schedulerDebug; },
     },
     localStorage: { getItem: () => null, setItem() {} },
@@ -88,7 +90,7 @@ function buildFixture() {
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: 'performance-debug.js' });
-  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
+  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners, timingObserver:()=>timingObserver };
 }
 
 // --- Hitch recorder is off by default; steady low FPS must not trigger. ---
@@ -369,6 +371,76 @@ function buildFixture() {
   assert.equal(h.truncated,true);assert.equal(h.inArea,126);
   assert.equal(h.embeddedProjectiles,1);assert.equal(h.flyingProjectiles,125);
   assert.equal(h.rows.length,24);assert.equal(h.rows[0].x,3);
+}
+
+// --- Match the actual previous frame, not the input/driver after the hitch. ---
+{
+  const {registered,windowObject,api,setClock,setMenu,timingObserver}=buildFixture();
+  const recorder=windowObject.GameplayHitchRecorder;
+  assert.equal(timingObserver(),null);
+  assert.equal(api.begin('disabled'),null);
+  recorder.setEnabled(true);
+  const observer=timingObserver();
+  assert(observer);
+  const pre=registered.get('performance-debug-lag-watch'),post=registered.get('performance-debug-lag-watch-post');
+  let id=0, staleToken=null;
+  const tick=(t,slow=false)=>{
+    setClock(t-2);
+    const accepted=observer.beginFrame(t-8,++id)!==false;
+    if(accepted) observer.subscriber('controller','input',2);
+    setClock(t);pre.fn({timestamp:t-8,frameId:id});
+    if(!accepted)return;
+    const total=api.begin('gameLoop total');
+    const hostile=api.begin('hostiles');
+    setClock(t+(slow?70:4));api.end(hostile);
+    const render=api.begin('render passes');
+    const replay=api.begin('held-overlay: total replay');
+    setClock(t+(slow?150:8));api.end(replay);api.end(render);
+    if(slow){
+      for(let i=0;i<250;i++)api.record('extra-'+i,0.01);
+      staleToken=api.begin('stale asynchronous scope');
+    }
+    api.end(total);
+    observer.driver(slow?150:8,true);
+    observer.subscriber('neck','pre-render',slow?9:1);
+    setClock(t+(slow?151:9));post.fn();
+    observer.endFrame();
+  };
+  const corpse={id:'corpse-positive-health',health:38,state:'chase',x:0,y:0,_animalAttack:{id:'stale'}};
+  const dying={id:'dying-positive-health',health:38,_deathTransitionStarted:true,x:0,y:0};
+  windowObject.Combat.deps.hostileObjects.add(corpse);
+  windowObject.Combat.deps.hostileObjects.add(dying);
+  windowObject.CreatureDeath={getCorpseObjects:()=>new Set([corpse])};
+  for(let t=1000;t<13000;t+=100)tick(t);
+  tick(13000,true);
+  tick(13250);
+  const h=recorder.history()[0], timing=h.previousFrameTiming;
+  assert(timing);
+  assert.equal(timing.preGameSampleMs,13000);
+  assert.equal(timing.schedulerStartMs,12998);
+  assert.equal(timing.schedulerEndMs,13151);
+  assert.equal(timing.driverMs,150);
+  assert.equal(timing.driverCompleted,true);
+  assert.equal(timing.subsystems.find(x=>x.name==='hostiles').ms,70);
+  assert.equal(timing.subsystems.find(x=>x.name==='held-overlay: total replay').ms,80);
+  assert.equal(timing.subscribers.find(x=>x.name==='neck').phase,'pre-render');
+  assert.equal(timing.subscribers.find(x=>x.name==='neck').ms,9);
+  assert.equal(timing.subsystems.length,48);
+  assert(timing.overflowScopeCalls>0);
+  assert.equal(h.enemiesInArea,1);
+  assert.equal(h.enemyCounts.deadExcluded,2);
+  assert.equal(h.enemies[0].id,'wolf');
+  assert.equal(api.isEnabled(),false,'no overlay or global profiler');
+  // Two frames later reuse of the same buffer must not admit an old token.
+  setClock(13348);observer.beginFrame(13340,++id);setClock(13350);pre.fn({timestamp:13340,frameId:id});
+  api.end(staleToken);
+  observer.driver(1,true);observer.endFrame();
+  assert.equal(recorder.history()[0].previousFrameTiming.subsystems.find(x=>x.name==='hostiles').ms,70,'export is detached from rolling buffers');
+  setMenu(true);setClock(14000);assert.equal(observer.beginFrame(14000,++id),false);
+  pre.fn({timestamp:14000});assert.equal(api.begin('menu'),null);
+  setMenu(false);recorder.setEnabled(false);
+  assert.equal(timingObserver(),null);
+  assert.equal(api.begin('disabled again'),null);
 }
 
 console.log('performance debug scheduler migration passed');
