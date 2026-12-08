@@ -306,6 +306,47 @@ const afterPlan=hopApi.debug.obstacleHops.attempts;
 const other={...jumper,_cliffClimb:null,_obstacleHopRetry:null};
 assert.equal(startHop(other),false,'group obstacle-plan lease prevents simultaneous expensive plans');
 assert.equal(hopApi.debug.obstacleHops.attempts,afterPlan);
+// All three actor classes use one continuous low-rock surface, not one
+// unrelated leap per rock. Ordinary wildlife keeps its prior navigation.
+for(let col=2;col<=4;col++)hopGrid[1][col]={type:'rock',surfaceY:0,projectileCoverHeightTiles:.75};
+hopWindow.Mounts={canOccupyRockGround:(x,z)=>hopTile(x/TILE,z/TILE)?.type==='grass'};
+for(const flags of [{isTribeHunter:true},{isTribeHunter:false,isBarbarian:true},{isTribeHunter:false,stableRole:'mount'}]){
+  const actor=hopHunter(flags);
+  const plan=hopApi.planObstacleHop(actor,7*TILE,1.5*TILE,240);
+  assert(plan,'tribe, barbarian and mount all receive the shared crossing');
+  assert.equal(plan.legs.length,3,'rise, continuous support, exit');
+  assert.equal(plan.legs[1].surface,true);
+  assert.equal(plan.legs[1].from.y,.75);
+  assert.equal(plan.legs[1].to.y,.75);
+  let state='moving',topTicks=0;
+  for(let i=0;i<240&&state==='moving';i++){
+    state=hopApi.advanceObstacleRecord(actor,plan,1/40);
+    if(state==='moving'&&plan.legs[plan.legIndex]?.surface){
+      assert(Math.abs(plan.feetY-.75)<1e-9,'no repeated vertical hops on the top');
+      topTicks++;
+    }
+  }
+  assert.equal(state,'landed');
+  assert(topTicks>5&&actor.x>5*TILE);
+  assert.equal(plan.feetY,0);
+}
+const barbarian=hopHunter({isTribeHunter:false,isBarbarian:true});
+assert(hopApi.navigate(barbarian,7*TILE,1.5*TILE,240,1/60),'barbarian uses shared navigation entry');
+assert(barbarian._cliffClimb.legs.some(leg=>leg.surface));
+finishHop(barbarian);
+assert(barbarian.x>5*TILE);
+hopGrid[1][3].projectileCoverHeightTiles=1.8;
+assert(!hopApi.planObstacleHop(hopHunter(),7*TILE,1.5*TILE,240),'tall rock in patch blocks the full crossing');
+hopGrid[1][3].projectileCoverHeightTiles=.75;
+const changed=hopHunter();
+const changedPlan=hopApi.planObstacleHop(changed,7*TILE,1.5*TILE,240);
+assert(changedPlan);
+while(!changedPlan.legs[changedPlan.legIndex].surface)assert.equal(hopApi.advanceObstacleRecord(changed,changedPlan,1/60),'moving');
+hopGrid[1][3]={type:'grass',surfaceY:0};
+let changedState='moving';
+for(let i=0;i<200&&changedState==='moving';i++)changedState=hopApi.advanceObstacleRecord(changed,changedPlan,1/60);
+assert.equal(changedState,'blocked','a removed rock cannot leave a floating continuous surface');
+assert.equal(changed.x,1.72*TILE,'support loss recovers on verified ground');
 // --- Wiring ----------------------------------------------------------------
 const game = fs.readFileSync('docs/game.js', 'utf8');
 const html = fs.readFileSync('docs/index.html', 'utf8');
