@@ -5,9 +5,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name => fs.readFileSync('docs/js/' + name + '.js', 'utf8'));
-function fixture() {
+function fixture({ initialSlush = false, saved = null } = {}) {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
-  let trees = true, slush = false, slushDraws = 0, visual = false;
+  let trees = true, slush = initialSlush, slushDraws = 0, visual = false;
   let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
   const changes = [], storageWrites = [], listeners = new Map();
@@ -52,7 +52,7 @@ function fixture() {
     },
   };
   const localStorage = {
-    getItem: () => null, setItem(...args) { storageWrites.push(args); }, removeItem(...args) { storageWrites.push(args); },
+    getItem: () => saved == null ? null : JSON.stringify(saved), setItem(...args) { storageWrites.push(args); }, removeItem(...args) { storageWrites.push(args); },
   };
   const context = vm.createContext({window, document, localStorage, setTimeout, clearTimeout, performance: {now: () => stamp}});
   for (const source of files) vm.runInContext(source, context);
@@ -92,6 +92,12 @@ function fixture() {
 }
 
 (async () => {
+  const promoted = fixture({initialSlush:true});
+  assert.equal(promoted.window.RenderOptimizationSettings.list().find(t => t.id === 'slushSinglePass').default, true);
+  assert.equal(promoted.window.RenderOptimizationSettings.get('slushSinglePass'), true);
+  assert.equal(promoted.window.RenderOptimizationSettings.get('mixedWaterPrune'), false);
+  const savedOff = fixture({initialSlush:true,saved:{slushSinglePass:false}});
+  assert.equal(savedOff.window.RenderOptimizationSettings.get('slushSinglePass'), false);
   const f = fixture();
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));

@@ -156,7 +156,7 @@
   let waterOnlyBranchPruneEnabled = true; // Private water-only passes, never a normal world/depth replay.
   let waterOnlyPrunedFrames = 0, waterOnlyPrunedBranches = 0, waterOnlyPruneFallbacks = 0; // Mobile counters.
   let mixedWaterBranchPruneEnabled = false; // Independent A/B pilot for frames with held gear.
-  let slushSinglePassEnabled = false; // Opt-in render A/B until its coverage and device timing are measured.
+  let slushSinglePassEnabled = true; // Default-on after device coverage and visual checks; retain the manual toggle.
   let slushSinglePassDraws = 0, slushSinglePassFallbacks = 0; // Pixel Probe counts submitted combined draws and rejected wet transactions.
   let slushSinglePassLastResult = 'idle'; // Diagnose why a sampled wet replay kept both draws.
   let slushEligibilityMs = 0; // Cumulative CPU time of the opt-in eligibility proof.
