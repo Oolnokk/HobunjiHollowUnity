@@ -7727,6 +7727,11 @@
         tileSurfaceYInArea,
       });
 
+      function devCreatureSurfaceForVisibility(c) {
+        const tile = (c.areaGrid || grid)?.[Math.floor(c.y / TILE)]?.[Math.floor(c.x / TILE)];
+        return tile ? tileSurfaceYInArea(tile, c.areaId) + (Number(c.groundLift ?? c.halfHeight) || 0) : NaN;
+      }
+
       function updateHostiles(dt) {
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
@@ -7761,11 +7766,19 @@
           grazingPreyByPatchFrame.set(c.grazingPatchId, patchPrey);
         }
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
+        // Diagnostic only: one current camera gate per local hostile batch, no extra roster pass.
+        const skipUnobservedHostile = _areaScopeDepth === 0 && !cutscenePreviewActive
+          ? window.DevTestingSwitchbox?.beginVisibilityExperiment?.('hostile', camera, player, currentArea, TILE, devCreatureSurfaceForVisibility)
+          : null;
         for (const c of currentHostilesFrame) {
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
+            continue;
+          }
+          if (skipUnobservedHostile?.(c)) {
+            c._farWildlifeAiAccumS = 0; // Do not replay skipped simulation on wake.
             continue;
           }
           if (c.tzatzulCapturedBy) {
@@ -14938,6 +14951,9 @@
           updateNpcVisitorArrivals(dt);
           window.NohuknukWilderness?.update?.(dt); // Attach the single roaming NPC to the normal walker tick; no parallel NPC simulation.
           const npcUpdateNowMs = performance.now(); // Bounds retries for one broken NPC without stalling the rest of the simulation.
+          const skipUnobservedWalker = !cutscenePreviewActive && !dialogueOpen
+            ? window.DevTestingSwitchbox?.beginVisibilityExperiment?.('npc', camera, player, currentArea, TILE)
+            : null; // The ordinary walker pass owns scheduling, movement and presentation.
           // Backwards indexed loop (not `for...of [...npcWalkers]`) so a walker
           // that despawns itself mid-update (npcWalkers.splice in
           // despawnNpcVisitor above) is tolerated without cloning the whole
@@ -14951,6 +14967,11 @@
             if (window.FestivalWheelDanceRuntime?.isPartner?.(w)) continue; // Paired dance owns this avatar's visual transform and temporarily suspends only its walker AI.
             if (w._npcUpdateError?.retryAt > npcUpdateNowMs) continue;
             try {
+              if (skipUnobservedWalker?.(w)) {
+                w._offAreaCoarseDt = 0; // No accumulated movement catch-up after an experimental freeze.
+                w._offAreaLogicalLease = null;
+                continue;
+              }
               if (window.OffAreaNpcTick.logicalStep(w)) {
                 if (w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 continue; // Unseen ordinary residents resolve a location, never simulate locomotion or procedural pose every frame.
