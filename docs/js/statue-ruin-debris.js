@@ -51,11 +51,32 @@
   const demand = new Map(); // Pending live chunk groups per map; skip obsolete queued work before it starts.
   const noDemand = Symbol('no live statue demand'); // Cancellation is not a generator failure.
   let retryAfter = -Infinity; // Failed iframe starts are rate limited.
-  const stats = { variants: 0, filled: 0, fallbacks: 0, failures: 0, lastError: null, generationMs: 0, surfaced: 0, unsurfaced: 0 };
+  const stats = { variants: 0, filled: 0, fallbacks: 0, failures: 0, cancelled: 0, lastError: null, generationMs: 0, surfaced: 0, unsurfaced: 0 };
   const STONE_TINT = '#7a746b';
   const SURFACE_KEYS = ['naturalSurface', 'naturalSurfaceUvOwner', 'facetedRock', 'facetedSurfaceTextureOutline', 'shellOutlineDisabledReason']; // Copied to every placement of a surfaced variant.
 
   function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+  function hasDemand(mapId) {
+    if (!enabled) return false;
+    for (const group of demand.get(mapId)?.keys() || []) if (group.parent) return true;
+    return false;
+  }
+
+  // Detached snapshot roots own the same disposable resources as V50's
+  // former preview roots. Include reparented pieces and release on failures.
+  function disposeSnapshot(roots, pieces, heap) {
+    const geometries = new Set(), materials = new Set(); // Deduplicate shared references within the snapshot.
+    const collect = object => {
+      if (object.geometry) geometries.add(object.geometry);
+      for (const mat of Array.isArray(object.material) ? object.material : [object.material]) if (mat) materials.add(mat);
+    };
+    for (const root of [roots.localeRoot, roots.particleRoot, ...pieces]) root?.traverse?.(collect);
+    // Heap meshes use Three's default materials, owned here, not the pooled variant material.
+    heap?.traverse?.(collect);
+    for (const geometry of geometries) geometry.dispose?.();
+    for (const mat of materials) mat.dispose?.();
+  }
 
   function generatorApi() {
     if (apiPromise) return apiPromise;
@@ -139,7 +160,7 @@
 
   // One debris variant: tiny outdoor ruin -> every piece through the damage
   // pass -> one geometry centred on the origin, ground at y = 0.
-  async function generateVariant(api, seed) {
+  async function generateVariant(api, seed, mapId) {
     const THREE = window.THREE;
     const win = frame.contentWindow, doc = frame.contentDocument;
     setControls(doc, LOCALE_CONTROLS);
@@ -147,19 +168,23 @@
     const roots = api.takePreviewRoots({ snapshot: true });
     const pieces = roots.localeRoot.children.filter(child => !/substrate/i.test(child.name || ''));
     const heap = new THREE.Group();
-    for (const piece of pieces) {
-      await wait(0); // A damage pass is indivisible; don't chain all pieces in one main-thread task.
-      const holder = new THREE.Group();
-      holder.add(piece);
-      setControls(doc, { seed: `${seed}|${piece.name}`, ...SUPER_RUINED });
-      win.ingestScene(holder, piece.name || 'piece'); // Runs the damage pass with the controls above.
-      const damaged = win.eval('damageRoot'); // The tool's live output group (same three.js realm as the game).
-      const geometry = mergeMeshes(damaged);
-      if (geometry) heap.add(new THREE.Mesh(geometry));
+    let geometry = null; // Final merged geometry is independent of the temporary snapshot.
+    try {
+      for (const piece of pieces) {
+        await wait(0);
+        if (!hasDemand(mapId)) throw noDemand;
+        const holder = new THREE.Group();
+        holder.add(piece);
+        setControls(doc, { seed: `${seed}|${piece.name}`, ...SUPER_RUINED });
+        win.ingestScene(holder, piece.name || 'piece');
+        const damaged = win.eval('damageRoot');
+        const partGeometry = mergeMeshes(damaged);
+        if (partGeometry) heap.add(new THREE.Mesh(partGeometry));
+      }
+      geometry = mergeMeshes(heap);
+    } finally {
+      disposeSnapshot(roots, pieces, heap);
     }
-    roots.localeRoot.traverse(object => object.geometry?.dispose?.());
-    const geometry = mergeMeshes(heap);
-    heap.traverse(object => object.geometry?.dispose?.());
     if (!geometry) return null;
     geometry.computeBoundingBox();
     const box = geometry.boundingBox;
@@ -172,24 +197,37 @@
   function poolFor(mapId) {
     if (pools.has(mapId)) return pools.get(mapId);
     const promise = (queue = queue.then(async () => {
-      if (!enabled || !Array.from(demand.get(mapId)?.keys() || []).some(group => group.parent)) throw noDemand;
+      if (!hasDemand(mapId)) throw noDemand;
       const started = performance.now();
       const api = await generatorApi();
       const variants = [];
-      for (let k = 0; k < VARIANTS_PER_ZONE; k++) {
-        await wait(0); // Preserve all seeded variants while giving other browser tasks a turn.
-        try {
-          const variant = await generateVariant(api, `${mapId}|statue-debris-${k}`);
-          if (variant) { variants.push(variant); stats.variants++; }
-        } catch (error) { stats.lastError = String(error?.message || error); }
+      try {
+        for (let k = 0; k < VARIANTS_PER_ZONE; k++) {
+          await wait(0);
+          if (!hasDemand(mapId)) throw noDemand;
+          try {
+            const variant = await generateVariant(api, `${mapId}|statue-debris-${k}`, mapId);
+            if (variant) variants.push(variant);
+          } catch (error) {
+            if (error === noDemand) throw error;
+            stats.lastError = String(error?.message || error);
+          }
+        }
+      } catch (error) {
+        // A partial seeded pool must never be published: placement hashes
+        // depend on its complete length. Release private geometry and retry
+        // from variant zero if the zone becomes relevant again.
+        for (const variant of variants) variant.geometry?.dispose?.();
+        throw error;
       }
+      stats.variants += variants.length;
       stats.generationMs += Math.round(performance.now() - started);
       if (!variants.length) throw new Error(stats.lastError || 'no debris variants generated');
       return variants;
     }));
     queue = promise.catch(() => {});
     pools.set(mapId, promise);
-    promise.catch(error => { if (error !== noDemand) { stats.failures++; stats.lastError = String(error?.message || error); } if (pools.get(mapId) === promise) pools.delete(mapId); });
+    promise.catch(error => { if (error === noDemand) stats.cancelled++; else { stats.failures++; stats.lastError = String(error?.message || error); } if (pools.get(mapId) === promise) pools.delete(mapId); });
     return promise;
   }
 
