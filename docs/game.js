@@ -10651,6 +10651,9 @@
           return false;
         }
         const mapId = options.mapId || 'map_wilderness_lab'; // Optional cinematic destination retains the existing dev-lab default.
+        const labFoliageZoneId = mapId === 'map_wilderness_lab'
+          ? (WildernessMapGenerator.zoneMapIds().includes(options.sourceZoneId) ? options.sourceZoneId : 'map_northern_cliffs')
+          : null; // Keep the generated biome's foliage species without borrowing its world identity.
         const chunkTiles = window.WildernessChunks?.constants?.CHUNK_TILES || 16;
         const exportScale = WildernessMapGenerator.generationTileScale || 2; // WildernessMapGenerator's own GENERATION_TILE_SCALE post-layout upscale (generated width/height double on export).
         const side = Math.max(1, Math.min(8, Math.round(Number(chunksPerSide) || 1)));
@@ -10679,6 +10682,7 @@
         if (!merged) { debugLog('[wilderness-lab] no fold math available', 'warn'); return false; }
         _zoneLayouts.set(mapId, {
           cols: merged.cols, rows: merged.rows, tiles: [...merged.tiles.values()],
+          ...(labFoliageZoneId ? { labFoliageZoneId } : {}),
           transitions: [], toTownExit: workspace.entry ? { col: workspace.entry.col, row: workspace.entry.row } : null,
           mesas: merged.mesas, buildings: merged.buildings || [], decor: [], furniture: [],
           dens: workspace.animalDens || [], rootTotems: workspace.rootTotems || [],
@@ -10694,6 +10698,16 @@
         if (currentArea === mapId) _dirtyZoneScenes.add(mapId);
         else _disposeZoneScene(mapId);
         debugLog(`[wilderness-lab] generated ${side}x${side} chunk(s) (${merged.cols}x${merged.rows} tiles), seed ${seed}`);
+        if (labFoliageZoneId) {
+          const counts = { copse: 0, bush: 0, otherShrub: 0 }; // One-time mobile diagnosis of generation versus mesh selection.
+          for (const tile of merged.tiles.values()) {
+            if (tile.type !== 'shrub') continue;
+            if (tile.floraKind === 'copse') counts.copse++;
+            else if (tile.floraKind === 'bush') counts.bush++;
+            else counts.otherShrub++;
+          }
+          debugLog(`[wilderness-lab] foliage biome ${labFoliageZoneId}; generated copse tiles ${counts.copse}, bush tiles ${counts.bush}, other shrub tiles ${counts.otherShrub}`);
+        }
         return true;
       }
       window.__regenerateWildernessLab = regenerateWildernessLab; // Console/QA hook, mirrors window.forceTothalShift.
@@ -11846,6 +11860,10 @@
       // zScene, so the caller can track and later remove them.
       function _buildZoneFloorMeshes(zScene, zGrid, ZCOLS, ZROWS, mapId, options = {}) {
         const meshes = [];
+        const foliageZoneId = mapId === 'map_wilderness_lab' ? (_zoneLayouts.get(mapId)?.labFoliageZoneId || 'map_northern_cliffs') : mapId; // Species selection only; chunk ownership and all interactions retain mapId.
+        const foliageIsWesternSlope = foliageZoneId === 'map_western_slope'; // Hoisted out of the per-tile vegetation loop.
+        const foliageIsNorthernCliffs = foliageZoneId === 'map_northern_cliffs'; // Native crowned pines.
+        const foliageIsCloudForest = !!EXTERIOR_ZONES[foliageZoneId]?.cloudForest; // Native shadewood trees, including the existing cinematic zone.
         const resetState = options.resetState !== false; // Controls one-time per-zone indexes versus additive chunk builds.
         const vegetationByTile = resetState ? new Map() : (_zoneVegetationMeshes.get(mapId) || new Map()); // Used for O(1) runtime foliage removal by tile.
         const mineableRocksByTile = resetState ? new Map() : (_zoneMineableRockMeshes.get(mapId) || new Map()); // Used for O(1) runtime ore-rock removal by tile.
@@ -12035,11 +12053,10 @@
               // (fruitBush/mushroomPatch/unknown/hand-authored data with no
               // floraKind at all — which also covers every other zone that
               // has no dedicated tree species).
-              const isDeadTree = mapId === 'map_western_slope' && (tile.floraKind === 'copse' || !tile.floraKind); // Existing slope copses become harvestable dead trees, including saved layouts.
-              const isDeadBush = mapId === 'map_western_slope' && !isDeadTree; // All other slope ground vegetation uses bare woody bushes.
-              const isTreeZone = mapId === 'map_northern_cliffs' || EXTERIOR_ZONES[mapId]?.cloudForest;
-              const isCrownedPine = isTreeZone && mapId === 'map_northern_cliffs' && (tile.floraKind === 'copse' || !tile.floraKind);
-              const isShadewood   = isTreeZone && EXTERIOR_ZONES[mapId]?.cloudForest && (tile.floraKind === 'copse' || !tile.floraKind);
+              const isDeadTree = foliageIsWesternSlope && (tile.floraKind === 'copse' || !tile.floraKind); // Existing slope copses become harvestable dead trees, including saved layouts.
+              const isDeadBush = foliageIsWesternSlope && !isDeadTree; // All other slope ground vegetation uses bare woody bushes.
+              const isCrownedPine = foliageIsNorthernCliffs && (tile.floraKind === 'copse' || !tile.floraKind);
+              const isShadewood   = foliageIsCloudForest && (tile.floraKind === 'copse' || !tile.floraKind);
               const isBush   = tile.floraKind === 'bush';
               const isStump  = tile.floraKind === 'beehive';
               const isKomaHedge = !isDeadTree && !isDeadBush && !isCrownedPine && !isShadewood && !isStump
