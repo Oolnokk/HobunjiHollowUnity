@@ -531,6 +531,7 @@ assert.doesNotMatch(genericPoem.text, /blossom|petals|flower|tree/i, 'unrelated 
 
 let festival = true, civilYear = 1156, calendarReady = false, shiftYear = 1156, currentZone = 'town', currentTile = null, tileListener = null, saveCalls = 0, treeBuilds = 0, protectedMeshCount = 0;
 const sampledHeights = []; // Checks the live tree altitude sampler's pixel-space contract, including plateau elevation. // Integration tracks world-scene foliage's shared-geometry protection. // Test calendar and movement are controlled without real-time timers.
+let progressReads = 0; // Counts direct saved quest reads during proximity queries.
 const progress = {}; // Member-owned quest records, just like QuestProgressStore.snapshot().
 const pickedItems = new Set(); // Simulates the persistent character-scoped Pack Key Items until the dedicated crown test exercises the real service.
 const itemDefs = new Map(); // Verifies each picked blossom was registered as an inventory item with a year-specific key.
@@ -574,7 +575,7 @@ const world = {
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'docs/js/festival-blossom-hunt.js'), 'utf8'), vm.createContext({ window: world, console }));
 const hunt = world.FestivalBlossomHunt; // Real browser namespace under test.
 const deps = { TILE: 64, _zoneLayouts: zones, getCurrentArea: () => currentZone, currentTothalYear: () => shiftYear, tothalWorldId: () => 'unit-world', showToast() {} }; // Same injection shape as WildernessMap.init.
-hunt.bindQuestDeps({ getQuestProgress: () => progress });
+hunt.bindQuestDeps({ getQuestProgress: () => { progressReads++; return progress; } });
 hunt.init(deps);
 hunt.update();
 assert.equal(Object.keys(progress).length, 0, 'calendar initialization must precede quest writes and expirations');
@@ -582,6 +583,13 @@ calendarReady = true;
 hunt.update();
 const questId = 'five_blossoms_wilderness_hunt:1156';
 assert.equal(progress[questId]?.status, 'active', 'festival automatically starts the world-member quest');
+let beforeReads = progressReads;
+assert.equal(hunt.nearbyTree({area:'town',col:10,row:10}),null,'unrelated areas have no blossom pickup');
+assert.equal(progressReads,beforeReads,'unrelated-area lookup does not touch saved quest progress');
+const cyanLocation=Riddles.positionOf(zones.get('map_northern_cliffs').localeInstances[0]);
+beforeReads=progressReads;
+assert.equal(hunt.nearbyTree({area:'map_northern_cliffs',col:cyanLocation.col,row:cyanLocation.row})?.id,'cyan');
+assert.equal(progressReads,beforeReads+1,'active local pickup reads quest progress exactly once');
 // A dev-forced regeneration reuses the Tothal cycle but replaces the generated workspace object.
 const northId = 'map_northern_cliffs'; // Only the unfinished cyan clue is active at this point.
 const originalNorth = zones.get(northId); // Restore the authored sample after exercising new placements.
@@ -674,6 +682,9 @@ assert.equal(progress['five_blossoms_wilderness_hunt:1157'].progress.found.lengt
 festival = false;
 hunt.update();
 assert.equal(progress['five_blossoms_wilderness_hunt:1157'].status, 'expired', 'unfinished hunt ends after festival week');
+beforeReads=progressReads;
+assert.equal(hunt.nearbyTree(currentTile),null,'expired festival has no pickup');
+assert.equal(progressReads,beforeReads,'ordinary-day lookup avoids reading saved quest progress');
 currentZone = 'map_northern_cliffs';
 hunt.update();
 assert.ok(hunt.debugSnapshot().displayedTrees.includes('locale_five_blossoms_cyan'), 'the tree remains a physical wilderness locale outside the festival');

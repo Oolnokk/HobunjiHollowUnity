@@ -12720,27 +12720,29 @@
           return;
         }
         _spotResolveDirty = false; _spotLastArea = area; _spotLastCol = pc; _spotLastRow = pr; _spotResolvedAt = nowMs;
-        const key = area + ':' + pc + ',' + pr;
-        if (key === _transitionLatch) {
+        // Most movement has no latch; only allocate its string when comparing or arming one.
+        if (_transitionLatch != null && area + ':' + pc + ',' + pr === _transitionLatch) {
           const hadPending = !!_pendingSpotTransition; // Refresh once when invalidating a previously offered transition; do not poll the HUD while latched.
           _pendingSpotTransition = null; _spotReachedBar = false;
           if (hadPending) refreshActionBar();
           return;
         }
         _transitionLatch = null;
+        const building = _isBuildingArea(area); // Resolve pool scope once, not for every unrelated entrance.
+        const zone = _isZoneArea(area);
         let pool;
-        if (_isBuildingArea(area)) pool = _buildingScenes.get(area)?.transitions || [];
-        else if (_isZoneArea(area)) pool = _zoneScenes.get(area)?.transitions || [];
+        if (building) pool = _buildingScenes.get(area)?.transitions || [];
+        else if (zone) pool = _zoneScenes.get(area)?.transitions || [];
         else pool = area === 'town' ? worldTownTransitions : worldTransitions;
         const t = pool.find(x =>
-          (_isBuildingArea(area) || _isZoneArea(area) || x.area === area) && x.col === pc && x.row === pr &&
+          x.col === pc && x.row === pr && (building || zone || x.area === area) &&
           (!x.requiresKeyItem || !!window.KeyItemSystem?.has?.(x.requiresKeyItem)) &&
           canUseRoofSpot(x, area) &&
           (x.target === 'building' ? !!x.targetMapId : x.target === 'zone' ? !!x.targetMapId : x.target === 'exit_building' ? true : (Number.isFinite(x.targetCol) && Number.isFinite(x.targetRow))))
-          || (_isZoneArea(area) ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
+          || (zone ? window.TribalGreatCamps?.transitionAt?.(area, pc, pr) : null) || null; // Seasonal camp entrances resolve through the same travel authority.
         if (t?.target === 'zone' && window.OpeningStoryCutscene?.canEnterWilderness?.(_playerData) === false) {
           _pendingSpotTransition = null;
-          _transitionLatch = key; // One reminder per approach; stepping away rearms the exit.
+          _transitionLatch = area + ':' + pc + ',' + pr; // One reminder per approach; stepping away rearms the exit.
           showToast(window.OpeningStoryCutscene.farmGuideExitMessage, true);
           _spotReachedBar = true;
           refreshActionBar();
@@ -24467,6 +24469,7 @@
       // The result only changes when the player crosses a tile/area or the rock index changes, so it is
       // cached and invalidated by PlayerTileEvents (plus map identity/size and a 1s safety TTL for in-place edits).
       const _senseOreCache = { map: null, area: null, radius: NaN, size: -1, at: -Infinity, rocks: [] };
+      const _senseOreWork = { sparseScans: 0, denseScans: 0, keysVisited: 0, tileLookups: 0 }; // On-demand mobile diagnostic counts; no timers.
       window.PlayerTileEvents?.subscribe?.(() => { _senseOreCache.at = -Infinity; });
       function _nearbyOreRocksForSense() {
         const indexed = _zoneMineableRockMeshes.get(currentArea);
@@ -24477,15 +24480,47 @@
         if (c.map === indexed && c.area === currentArea && c.radius === radius && c.size === indexed.size && now >= c.at && now - c.at < 1000) return c.rocks;
         const rocks = [];
         const playerCol = Math.floor(player.x / TILE), playerRow = Math.floor(player.y / TILE);
-        for (let row = playerRow - radius; row <= playerRow + radius; row++) {
-          for (let col = playerCol - radius; col <= playerCol + radius; col++) {
-            const group = indexed.get(`${col},${row}`);
+        const width = 2 * radius + 1; // Legacy square query width.
+        // Sparse registries are cheaper to enumerate than constructing hundreds of absent tile keys.
+        // Preserve exact row-major ordering and canonical integer key semantics.
+        if (Number.isSafeInteger(radius) && radius >= 0 && Number.isSafeInteger(playerCol) && Number.isSafeInteger(playerRow)
+            && indexed.size * 8 <= width * width) {
+          _senseOreWork.sparseScans++;
+          _senseOreWork.keysVisited += indexed.size;
+          const matches = []; // Bounded by the sparse registry; never allocate per empty tile.
+          for (const key of indexed.keys()) {
+            if (typeof key !== 'string') continue;
+            const comma = key.indexOf(',');
+            if (comma < 0) continue;
+            const col = Number(key.slice(0, comma)), row = Number(key.slice(comma + 1));
+            if (!Number.isSafeInteger(col) || !Number.isSafeInteger(row) || Math.abs(col-playerCol)>radius || Math.abs(row-playerRow)>radius ||
+                key !== col + ',' + row) continue;
+            matches.push({ key, col, row });
+          }
+          matches.sort((a,b) => a.row-b.row || a.col-b.col);
+          _senseOreWork.tileLookups += matches.length; // Count the whole sparse lookup batch once.
+          for (const match of matches) {
+            const group = indexed.get(match.key);
             if (group) rocks.push(group);
+          }
+        } else {
+          _senseOreWork.denseScans++;
+          // The legacy square has a known number of visits; keep diagnostics out of its inner loop.
+          if (radius >= 0 && Number.isFinite(radius) && Number.isFinite(playerCol) && Number.isFinite(playerRow)) {
+            const span = Math.floor(width); // Number of unit-spaced samples along either axis.
+            _senseOreWork.tileLookups += span * span;
+          }
+          for (let row = playerRow - radius; row <= playerRow + radius; row++) {
+            for (let col = playerCol - radius; col <= playerCol + radius; col++) {
+              const group = indexed.get(`${col},${row}`);
+              if (group) rocks.push(group);
+            }
           }
         }
         c.map = indexed; c.area = currentArea; c.radius = radius; c.size = indexed.size; c.at = now; c.rocks = rocks;
         return rocks;
       }
+      window.DevCompanion?.registerStateProvider?.('senseOreWork', () => ({ ..._senseOreWork })); // Copyable mobile counts.
       window.PerceptionMode?.init({
         THREE,
         getActiveScene: window.GridTileAccessors.getActiveScene,

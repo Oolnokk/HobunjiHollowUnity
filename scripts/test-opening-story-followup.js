@@ -105,15 +105,16 @@ guideContext.menuOpen=false;guideContext.player.x+=32*10;
 assert.equal(guideContext.visible(),null,'remote players are outside invitation radius');
 
 // The normal transition picker must hide wilderness exits while retaining farm travel.
-const pickerStart = game.indexOf('        const t = pool.find(x =>');
+const pickerStart = game.indexOf('        const building = _isBuildingArea(area);', game.indexOf('function checkTransitionSpots()')); // Include the actual pool-selection and scope locals.
 const pickerEnd = game.indexOf('        // Deliberately once per frame',pickerStart);
+assert(pickerStart > 0 && pickerEnd > pickerStart, 'transition picker source present');
 const exitMessages = []; // Captures the actual blocked-exit instruction.
-const picker = {key:'town:2,3',showToast:text=>exitMessages.push(text),refreshActionBar(){},canUseRoofSpot:()=>true,area:'town',pc:2,pr:3,pool:[{area:'town',col:2,row:3,target:'zone',targetMapId:'map_southern_cloud_forest'}],_isBuildingArea:()=>false,_isZoneArea:()=>false,_playerData:profile,window:context.window};
+const picker = {showToast:text=>exitMessages.push(text),refreshActionBar(){},canUseRoofSpot:()=>true,area:'town',pc:2,pr:3,worldTownTransitions:[{area:'town',col:2,row:3,target:'zone',targetMapId:'map_southern_cloud_forest'}],_isBuildingArea:()=>false,_isZoneArea:()=>false,_playerData:profile,window:context.window};
 vm.runInNewContext('(function(){'+game.slice(pickerStart,pickerEnd)+'})()',picker);
 assert.equal(picker._pendingSpotTransition,null,'locked wilderness exits offer no transition');
 assert.deepEqual(exitMessages,[api.farmGuideExitMessage]);
 assert.equal(picker._transitionLatch,'town:2,3','standing on a locked exit does not repeat the toast');
-picker.pool=[{area:'town',col:2,row:3,target:'farm',targetCol:2,targetRow:3}];
+picker.worldTownTransitions=[{area:'town',col:2,row:3,target:'farm',targetCol:2,targetRow:3}];
 vm.runInNewContext('(function(){'+game.slice(pickerStart,pickerEnd)+'})()',picker);
 assert.equal(picker._pendingSpotTransition.target,'farm','farm remains reachable during onboarding');
 async function checkTour() {
