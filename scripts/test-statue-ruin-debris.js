@@ -60,6 +60,13 @@ function load({ debugText = 'Debris-ifier bootstrap: FAILED — test', extra = {
   assert.equal(filled, 0);
   assert.deepEqual(fallbacks.sort(), ['1,1', '1,2', '5,5']);
   assert.equal(appended.length, 1, 'one hidden generator frame');
+  assert.match(appended[0].src, /devRuntime=1&runtimeAsync=1/);
+  const detached = { parent: {} }; // Simulate a chunk discarded before its queued generator job begins.
+  const obsolete = SRD.fill({group:detached,mapId:'obsolete',tiles:[tile(9,9)],fallback:()=>fallbacks.push('obsolete')});
+  detached.parent = null;
+  assert.equal(await obsolete,0);
+  assert.equal(appended.length,1,'obsolete chunks must not start another iframe');
+  assert.equal(fallbacks.includes('obsolete'),false,'never attach fallback debris to a discarded chunk');
   const snap = SRD.snapshot();
   assert.equal(snap.fallbacks, 3);
   assert.match(snap.lastError, /FAILED/);
