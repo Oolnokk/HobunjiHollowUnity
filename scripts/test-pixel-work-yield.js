@@ -64,5 +64,25 @@ const api = sandbox.PixelWorkYield;
   assert.equal(outcomes[4].status,'rejected');
   assert.equal(api.getDebug().active,0);
   assert.equal(api.getDebug().queued,0);
+  // Fake native task scheduler: initial-pet slices receive user-visible priority, not a larger budget.
+  let priorityClock=0;
+  const posted=[], resumed=[];
+  const prioritySandbox={performance:{now:()=>priorityClock},setTimeout,MessageChannel,
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>posted.push({priority:opts.priority,run:()=>{fn();resolve();}}));}}};
+  prioritySandbox.window=prioritySandbox;
+  vm.runInNewContext(source,prioritySandbox);
+  const priorityApi=prioritySandbox.PixelWorkYield;
+  priorityClock=100;
+  const request=(name,priority)=>priorityApi.maybeYield(priority).then(()=>resumed.push(name));
+  const requests=[request('first',3),request('ordinary',0),...Array.from({length:5},(_,i)=>request('pet'+i,3))];
+  const priorities=[];
+  for(let i=0;i<requests.length;i++){
+    assert(posted.length,'one task posted for each waiter');
+    const task=posted.shift();priorities.push(task.priority);task.run();
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+  }
+  await Promise.all(requests);
+  assert.deepEqual(resumed,['first','pet0','pet1','pet2','ordinary','pet3','pet4']);
+  assert.deepEqual(priorities,['user-visible','user-visible','user-visible','user-visible','background','user-visible','user-visible']);
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });
