@@ -511,5 +511,32 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     }
   }
   assert(sawExpedition && sawQuiet, 'the production planner exercises both quiet and expedition windows');
+  // Exercise an actual open -> quiet transition with abstract movement, not
+  // just the number of party records. Keep the calendar fixed while they walk.
+  const returnZone = ZONES[0]; // Stable fixture zone used for a seeded quiet-window search.
+  let activeWindow, quietWindow;
+  for (let d = day + 1; d < day + 100 && !quietWindow; d++) {
+    for (const h of [6, 10, 14, 18]) {
+      const plan = pora.__test.zoneExpedition(returnZone, d, h, 1);
+      if (plan.porakaneki || plan.omgurku) activeWindow = { day: d, hour: h };
+      else if (activeWindow) { quietWindow = { day: d, hour: h }; break; }
+    }
+  }
+  assert(activeWindow && quietWindow, 'fixture finds successive active and quiet windows');
+  day = activeWindow.day; hour = activeWindow.hour;
+  for (let i = 0; i < 35; i++) tick(4.1);
+  const beforeRecall = [pora, omg].map(runtime => runtime.debugSnapshot().zones[returnZone].camps);
+  assert(beforeRecall.some(camps => camps.some(camp => camp.huntingParties.length > 0)), 'an actual party is out before recall');
+  day = quietWindow.day; hour = quietWindow.hour;
+  tick(4.1);
+  for (const runtime of [pora, omg]) {
+    assert(runtime.debugSnapshot().zones[returnZone].camps.every(camp => camp.huntingParties.length === 0), 'quiet window recalls every expedition');
+  }
+  for (let i = 0; i < 60; i++) tick(4.1);
+  for (const runtime of [pora, omg]) for (const camp of runtime.debugSnapshot().zones[returnZone].camps) {
+    const living = camp.hunters.filter(hunter => hunter.activity !== 'slain' && hunter.health !== 0);
+    assert(living.every(hunter => Math.hypot(hunter.x - camp.center.col, hunter.y - camp.center.row) <= 12.5),
+      'off-duty abstract residents return to the camp social radius plus open-point fallback');
+  }
   console.log('Porakaneki Avengers regression checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
