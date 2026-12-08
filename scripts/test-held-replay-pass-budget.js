@@ -162,6 +162,8 @@ console.log('outdoor x-ray pass-budget tests passed');
  // No ground or actor-owner dependencies are supplied; an accidental replay scan fails immediately.
 const disabled = new Function('assert', [
   block('  function scanScene(', '  // One upward walk'),
+  block('  function restoreFrontPlaneHand(', '  const handToPlane'),
+  block('  function updateFrontPlaneHands(', '  function portraitStencilOwner('),
   block('  function setActorXrayEnabled(', '  // Non-player weapon x-ray budget'),
   block('  function resetBaseReplayDiagnostics(', '  wrappedRender.__hobunjiHeldRenderOrderWrapped'),
   `
@@ -182,6 +184,14 @@ const disabled = new Function('assert', [
     let actorXrayScene=null, allActorXrayDisabled=true, hasDisabledActorXray=true;
     let actorXrayBypassFrames=0,actorXrayWaterOnlyFrames=0;
     const performance={now:()=>time}, maskedHands=new Set();
+    const SHELL_LAYER=1, handShellSuppressed=new WeakSet(), handWingHidden=new WeakSet(), hiddenWingsByHand=new WeakMap();
+    let lastHandsBehindFrontPlane=0;
+    const hasLayer=(mesh,layer)=>!!(mesh.layers.mask & (1<<layer));
+    const wing={isMesh:true,visible:true,userData:{hobunjiPortraitOccludedWingLayer:true}};
+    const hand={isMesh:true,userData:{hobunjiProceduralHand:true},layers:{mask:3,enable(layer){this.mask|=1<<layer;},disable(layer){this.mask&=~(1<<layer);}}};
+    hand.parent={children:[hand,wing]};
+    const alreadyHiddenWing={isMesh:true,visible:false,userData:{hobunjiPortraitOccludedWingLayer:true}};
+    hand.parent.children.push(alreadyHiddenWing);
     const window={
       PlayerBodyTransformComposer:{getPlayerMesh:()=>({})},
     };
@@ -228,6 +238,8 @@ const disabled = new Function('assert', [
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);wet=submerged;wetParts=parts;},
       scan:(s=scene,force=false)=>scanScene(s,force), setActorXrayEnabled, setReplayMode,
       preferences:()=>({...actorXrayEnabled}),
+      maskHand:()=>updateFrontPlaneHands([hand],scene,camera,'always'), hand, wing, alreadyHiddenWing,
+      startSpread:()=>scanJobs.set(scene,{nodes:[],index:0}), hasSpread:()=>scanJobs.has(scene),
       fail:(stage)=>{fault=stage;shoulderPetPresentation={pairedDepth:true};previouslyPresentedPet={avatarRef:{}};cleanupEvents.length=0;},
       cleanupEvents,
       read:()=>({actorXrayBypassFrames,actorXrayWaterOnlyFrames,lastHeldFullscreenReason})};
@@ -274,7 +286,18 @@ disabled.setActorXrayEnabled('player',false);disabled.advance();disabled.scan();
 assert.equal(disabled.counts.scans,5,'disabling again stops periodic discovery');
 assert.equal(disabled.setActorXrayEnabled('player',true),true);
 const prefs=disabled.preferences();
+disabled.maskHand();
+assert.equal(disabled.hand.layers.mask,1);
+assert.equal(disabled.wing.visible,false);
+// Simulate a rig rebuild and a changed hand tag before switching modes.
+disabled.hand.parent=null;
+disabled.hand.userData={};
 assert.equal(disabled.setReplayMode('water'),'water');
+assert.equal(disabled.hand.layers.mask,3,'mode transition restores a detached hand shell');
+assert.equal(disabled.wing.visible,true,'mode transition restores a wing no longer reachable from its hand');
+assert.equal(disabled.alreadyHiddenWing.visible,false,'does not reveal a wing hidden by another owner');
+disabled.startSpread(); disabled.scan();
+assert.equal(disabled.hasSpread(),false,'reduced mode drops an obsolete spread job');
 const beforeWater=disabled.counts.water;
 disabled.water(true,true); disabled.draw();
 assert.equal(disabled.counts.water,beforeWater+1,'water-only mode keeps wet gear/portraits even with player X-ray preference on');

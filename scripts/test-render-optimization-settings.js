@@ -55,6 +55,7 @@ const rain = { name: 'world_rain_planes', visible: true, parent: null };
 const scene = { isScene: true, getObjectByName: name => (name === 'world_rain_planes' ? rain : null) };
 rain.parent = scene;
 let outlineMode = 'screen'; // Fake pipeline owner for the experimental selector.
+let replayMode = 'full'; // Fake held replay owner for persistent mode testing.
 let taper = false, wobble = false; // Independent screen ink experiments.
 const win = {
   WorldRenderPipeline:{defaultGeneratedOutlineMode:'screen',getGeneratedOutlineMode:()=>outlineMode,setGeneratedOutlineMode:v=>outlineMode=v,
@@ -73,6 +74,8 @@ const win = {
     setOtherWeaponXrayLimit: n => { weaponLimit = log('limit', n); return weaponLimit; },
     setReplayScissorEnabled: v => log('scissor', v),
     actorXrayDefaults,
+    getReplayMode: () => replayMode,
+    setReplayMode: value => ['full','water','none'].includes(value) ? (replayMode = value) : null,
     getActorXrayEnabled: group => actorXray[group],
     setActorXrayEnabled: (group, on) => { actorXray[group] = on; },
   },
@@ -104,6 +107,23 @@ assert.equal(outlineMode,'shell');
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).generatedOutlineMode,'shell');
 outlineSelect.value='none'; outlineSelect.dispatch('change');
 assert.equal(outlineMode,'none');
+const replaySelect = document.getElementById('settingRenderOpt_heldReplayMode');
+assert.equal(replaySelect.value,'full');
+replaySelect.value='water'; replaySelect.dispatch('change');
+assert.equal(replayMode,'water');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'water');
+assert.equal(S.setHeldReplayMode('invalid'),null);
+assert.equal(replayMode,'water');
+replayMode='full'; S.applyStored();
+assert.equal(replayMode,'water');
+assert.equal(replaySelect.value,'water');
+replaySelect.value='none'; replaySelect.dispatch('change');
+assert.equal(replayMode,'none');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,'none');
+assert.equal(S.setHeldReplayMode('full'),'full');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).heldReplayMode,undefined);
+replayMode='none'; S.applyStored();
+assert.equal(replayMode,'full','missing stored mode restores the shipped default');
 
 // Stored choices were applied at load (unknown ids ignored).
 assert.equal(propOn, false, 'stored propBatches:false applied');

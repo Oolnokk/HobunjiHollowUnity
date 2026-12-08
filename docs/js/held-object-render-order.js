@@ -818,6 +818,17 @@
   const HAND_BEHIND_PLANE_EPS = 0.01; // Camera must be at least this far in front of the plane for front art to be on screen.
   const handShellSuppressed = new WeakSet(); // Hands whose shell layer this rule switched off.
   const handWingHidden = new WeakSet(); // Wing-continuation sub-meshes this rule hid with their hand.
+  const hiddenWingsByHand = new WeakMap(); // Track actual hidden wings even if a rig rebuild reparents them.
+
+  function restoreFrontPlaneHand(mesh) {
+    maskedHands.delete(mesh);
+    if (handShellSuppressed.delete(mesh)) mesh.layers.enable(SHELL_LAYER);
+    const wings = hiddenWingsByHand.get(mesh);
+    if (wings) {
+      for (const wing of wings) if (handWingHidden.delete(wing)) wing.visible = true;
+      hiddenWingsByHand.delete(mesh);
+    }
+  }
 
   const handToPlane = new THREE.Matrix4(); // Scratch: hand local -> portrait plane space.
   const handCorner = new THREE.Vector3(); // Scratch: one corner of the hand geometry box in plane space.
@@ -877,11 +888,7 @@
         maskedHands.add(mesh);
         if (hasLayer(mesh, SHELL_LAYER)) { mesh.layers.disable(SHELL_LAYER); handShellSuppressed.add(mesh); }
       } else {
-        maskedHands.delete(mesh);
-        if (handShellSuppressed.has(mesh)) {
-          mesh.layers.enable(SHELL_LAYER); // The hand came out from behind the plane (or the rule was switched off): outline returns.
-          handShellSuppressed.delete(mesh);
-        }
+        restoreFrontPlaneHand(mesh);
       }
       // A parrot hand's wing continuation is a separate sub-mesh (portrait-occluded wing layer) that is not a held
       // plane; it follows the hand: hidden, outline included, while the hand is behind the front plane.
@@ -889,14 +896,19 @@
       if (siblings) for (const sibling of siblings) {
         if (sibling === mesh || !sibling.isMesh || sibling.userData?.hobunjiPortraitOccludedWingLayer !== true) continue;
         if (masked) {
-          if (sibling.visible) { sibling.visible = false; handWingHidden.add(sibling); }
+          if (sibling.visible) {
+            sibling.visible = false; handWingHidden.add(sibling);
+            let wings = hiddenWingsByHand.get(mesh); // Allocated only when the mask actually hides a wing.
+            if (!wings) hiddenWingsByHand.set(mesh, wings = new Set());
+            wings.add(sibling);
+          }
         } else if (handWingHidden.has(sibling)) {
           sibling.visible = true;
           handWingHidden.delete(sibling);
         }
       }
     }
-    if (maskedHands.size > 8) for (const mesh of maskedHands) if (!mesh.parent) maskedHands.delete(mesh); // Dropped hand rigs.
+    if (maskedHands.size > 8) for (const mesh of maskedHands) if (!mesh.parent) restoreFrontPlaneHand(mesh); // Dropped rigs must not retain suppressed shell or wing state.
     lastHandsBehindFrontPlane = maskedHands.size;
   }
 
@@ -1621,7 +1633,10 @@
     if (!scene?.isScene || retiredScenes.has(scene)) return;
     if (classificationScheduled) flushClassification(); // Registries must reflect every add() made before this scan/render.
     const job = scanJobs.get(scene);
-    if (job) {
+    if (job && !force && (allActorXrayDisabled || !lastSceneScan.has(scene))) {
+      scanJobs.delete(scene); // A suspended or invalidated spread walk must not outlive the old selection mode.
+      if (allActorXrayDisabled) return;
+    } else if (job) {
       if (!force) {
         if (spread) advanceScanJob(scene, job);
         return; // Auxiliary passes leave the pending job for the next base-world draw.
@@ -3308,7 +3323,8 @@
     setActorXrayEnabled('player', actorXrayEnabled.player);
     if (mode !== 'full' && maskedHands.size) {
       // Restore even hands outside the current scene/visibility set before the next draw.
-      updateFrontPlaneHands([...maskedHands], null, null, 'off');
+      for (const mesh of maskedHands) restoreFrontPlaneHand(mesh);
+      lastHandsBehindFrontPlane = 0;
     }
     return replayMode;
   }
@@ -4556,6 +4572,7 @@
       registry.byScene.delete(scene);
     }
     scene.traverse?.(object => {
+      if (maskedHands.has(object)) restoreFrontPlaneHand(object);
       pendingClassification.delete(object); // A queued add must not restore references after scene disposal.
       for (const registry of registries) if (registry.delete(object)) removed++;
     });

@@ -365,7 +365,7 @@
 
   function applyStored() {
     const stored = loadStored();
-    if (['full','water','none'].includes(stored.heldReplayMode)) held()?.setReplayMode?.(stored.heldReplayMode);
+    held()?.setReplayMode?.(['water','none'].includes(stored.heldReplayMode) ? stored.heldReplayMode : 'full');
     if (['shell','screen','none'].includes(stored.generatedOutlineMode)) window.WorldRenderPipeline?.setGeneratedOutlineMode?.(stored.generatedOutlineMode);
     for (const [key, value] of Object.entries(stored)) {
       const slider = key.endsWith(':value') ? byId.get(key.slice(0, -6)) : null;
