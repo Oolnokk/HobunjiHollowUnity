@@ -793,7 +793,29 @@ function hunterDebug(api, zoneId, campId, index) {
   hostileObjects.add(nextChunkBandit);
   api.__test.updateChunkEcology();
   assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'a visible actor across the 16-tile chunk boundary is still a faction target');
+  // Resting residents keep an already committed fight, but don't start a
+  // new chase across the player's ecology radius or hunt harmless prey.
+  pora._tribalCampDuty = true;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'recall does not cancel an existing committed fight');
+  pora._chunkCombatTarget = null;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, null, 'off-duty hunter does not start a distant fight');
+  nextChunkBandit.x = 35 * combatDeps.TILE;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, nextChunkBandit, 'off-duty hunter can defend against a nearby threat');
   hostileObjects.delete(nextChunkBandit);
+  hostileObjects.add(prey);
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, null, 'off-duty hunter does not start hunting prey');
+  pora._tribalCampDuty = false;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, prey, 'on-duty hunter retains normal prey acquisition');
+  pora._tribalCampDuty = true;
+  api.__test.updateChunkEcology();
+  assert.equal(pora._chunkCombatTarget, prey, 'recall does not cancel a committed prey fight');
+  pora._tribalCampDuty = false;
+  hostileObjects.delete(prey);
   const outsideBandit = { id: 'eco_outside_bandit', x: 32 * combatDeps.TILE, y: 57 * combatDeps.TILE, health: 20, maxHealth: 20, areaId: currentArea, isBandit: true, def: {} };
   hostileObjects.add(outsideBandit);
   api.__test.updateChunkEcology();
