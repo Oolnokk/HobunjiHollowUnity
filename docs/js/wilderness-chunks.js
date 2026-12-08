@@ -213,7 +213,7 @@
     finishLoad(key, cx, cz, bounds, group, payload, buildMs) {
       const record = { key, cx, cz, bounds, group, payload: payload || {}, buildMs, loadedAt: performance.now(), debugCage: null };
       this.loaded.set(key, record);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.failedUntil.delete(key);
       this.builds++;
       this.lastBuildMs = buildMs;
@@ -227,7 +227,7 @@
       const { key, cx, cz, bounds, group } = ctx; // Preserves partial payloads for the normal registry/resource cleanup owner.
       const record = this.loaded.get(key) || { key, cx, cz, bounds, group, payload: ctx.payload || {}, debugCage: null }; // Also handles an integration hook throwing after finishLoad registered the chunk.
       this.loaded.delete(key);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.queue.delete(key);
       this.failedUntil.set(key, performance.now() + 5000);
       try { this.onChunkUnloaded?.(record); } catch (cleanupError) { console.error('[wilderness-chunks] failed-build detach', cleanupError); }
@@ -312,7 +312,7 @@
       const record = { key: staged.key, cx: staged.cx, cz: staged.cz, bounds: staged.bounds, group: staged.group, payload: staged.ctx.payload || {}, debugCage: null };
       try { this.onChunkUnloaded?.(record); } catch (error) { console.error('[wilderness-chunks] staged cancel detach failed ' + staged.key, error); }
       this.retireRecord(record,deferRetire);
-      residencyVersion++; // Cancelling a partially built chunk changes scene residency.
+      bumpResidency(this.scene); // Cancelling a partially built chunk changes scene residency.
       this.stagedCancels++;
       this.lastStageCancelReason = reason;
       return true;
@@ -347,7 +347,7 @@
       this.onChunkUnloaded?.(record);
       this.retireRecord(record,deferRetire);
       this.loaded.delete(key);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.unloads++;
       return true;
     }
@@ -533,6 +533,7 @@
       const record = this.loaded.get(chunkKey(tileToChunk(col), tileToChunk(row)));
       if (!record || !object) return false;
       record.group.add(object);
+      bumpResidency(this.scene); // New tile-owned geometry must become discoverable on the next eligible scan.
       return true;
     }
 
@@ -644,7 +645,9 @@
     refreshDebugText(false);
   }
 
-  let residencyVersion = 0; // Bumped on any chunk load/unload; lets render-only caches rescan on change instead of by timer.
+  let residencyVersion = 0; // Preserve the public global revision for existing consumers.
+  const sceneResidencyVersions=new WeakMap(); // Only the changed scene invalidates its cull candidates.
+  function bumpResidency(scene){residencyVersion++;sceneResidencyVersions.set(scene,(sceneResidencyVersions.get(scene)||0)+1);}
 
   function snapshot() {
     return {
@@ -879,6 +882,7 @@
     update,
     snapshot,
     residencyVersion: () => residencyVersion,
+    sceneResidencyVersion: scene=>sceneResidencyVersions.get(scene)||0,
     toggleDebug,
     auditResidency,
     formatResidencyAudit,

@@ -18,6 +18,8 @@
   const EXCLUDED_BATCH_KINDS = new Set(['berry', 'reagent']); // Those batches belong to the existing vegetation system.
   const records = new WeakMap(); // Per-scene candidate lists, never retained across a disposed scene's lifetime.
   const worldBoxes = new WeakMap(); // Last known local geometry and world-matrix bounds for static candidate meshes.
+  const geometryBoxes=new WeakMap(); // One ordinary shared geometry bounds calculation per position identity/version, not once per mesh.
+  let geometryBoxBuilds=0,geometryBoxReuses=0;
   let instanceSphere = null; // Reused target for the existing authoritative InstancedMeshBounds registry.
   let hiddenHistory = new WeakMap(); // Per-mesh hysteresis, independent of logical Object3D.visible.
   let enabled = true; // Mobile A/B setting through setEnabled; defaults on in outdoor wilderness.
@@ -115,7 +117,7 @@
     }
     stats.scans++;
     stats.scanMs = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : now) - start);
-    records.set(scene, { candidates, lastScanAt: now, version: residencyVersion(),
+    records.set(scene, { candidates, lastScanAt: now, version: residencyVersion(scene),
       batchVersion: Number(scene.userData?.hobunjiZonePropBatchRevision || 0) });
     return candidates;
   }
@@ -127,7 +129,7 @@
     if (!matrix || matrix.length !== 16 || !position) return null;
     let record = worldBoxes.get(mesh);
     const version = Number(position.version) || 0;
-    const changedGeometry = !record || record.geometry !== geometry || record.version !== version;
+    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.version !== version;
     // TerrainRenderChunks deliberately assigns each draw-range a tight bucket
     // box. Their position attributes span the entire shared source buffer:
     // computeBoundingBox() reads ALL vertices and would inflate every bucket
@@ -137,21 +139,27 @@
     if (changedGeometry && !preserveSpatialBucket && typeof geometry.computeBoundingBox === 'function') {
       // A later buffer version change invalidates even a spatial bucket's
       // authored bounds; fall back to the full conservative box until rebuilt.
-      geometry.computeBoundingBox();
+      const spatialBucket=mesh.userData?.terrainRenderChunk===true;
+      const previous=geometryBoxes.get(geometry);
+      // Never reuse authored spatial-bucket bounds as ordinary full-geometry bounds.
+      if(!spatialBucket&&previous?.position===position&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
+      else{geometry.computeBoundingBox();geometryBoxBuilds++;geometryBoxes.set(geometry,{position,version,box:geometry.boundingBox});}
     }
     if (!geometry.boundingBox || geometry.boundingBox.isEmpty?.()) return null;
     if (!record) {
       const Box3 = window.THREE?.Box3;
       if (!Box3) return null;
-      record = { geometry: null, version: -1, matrix: new Float64Array(16), box: new Box3() };
+      record = { geometry: null, position: null, version: -1, localBox:null, matrix: new Float64Array(16), box: new Box3() };
       worldBoxes.set(mesh, record);
     }
-    let moved = changedGeometry;
+    let moved = changedGeometry || record.localBox!==geometry.boundingBox;
     if (!moved) for (let i = 0; i < 16; i++) if (record.matrix[i] !== matrix[i]) { moved = true; break; }
     if (moved) {
       record.box.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
       record.matrix.set(matrix);
       record.geometry = geometry;
+      record.position = position;
+      record.localBox = geometry.boundingBox;
       record.version = version;
     }
     return record.box;
@@ -182,8 +190,9 @@
     return Math.hypot(dx, dz);
   }
 
-  function residencyVersion() {
-    const v = window.WildernessChunks?.residencyVersion?.(); // Bumped by WildernessChunks on every chunk load/unload.
+  function residencyVersion(scene) {
+    const chunks=window.WildernessChunks;
+    const v = chunks?.sceneResidencyVersion?.(scene) ?? chunks?.residencyVersion?.(); // Old standalone tools keep the global fallback.
     return Number.isFinite(v) ? v : null;
   }
 
@@ -192,7 +201,7 @@
     // Prop batching ran earlier in this very frame: replacement meshes must not wait for the idle-rescan timer.
     if (record.batchVersion !== Number(scene.userData?.hobunjiZonePropBatchRevision || 0)) return true;
     const age = now - record.lastScanAt;
-    const version = residencyVersion();
+    const version = residencyVersion(scene);
     if (version === null) return age >= RESCAN_MS;
     return (version !== record.version && age >= RESCAN_MIN_MS) || age >= RESCAN_IDLE_MS;
   }
@@ -333,7 +342,7 @@
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,
-    snapshot: () => ({ ...stats, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.
