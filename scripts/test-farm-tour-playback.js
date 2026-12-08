@@ -7,7 +7,7 @@ const storySource = fs.readFileSync('docs/js/opening-story-cutscene.js','utf8');
 const story = {window:{},document:{addEventListener(){}},console};
 vm.runInNewContext(storySource,story);
 const select = (start,end) => game.slice(game.indexOf(start),game.indexOf(end,game.indexOf(start))); // Extracts owning runner closures without rebuilding their implementation.
-const pointsContext = {player:{x:1.5,y:1.5},TILE:1,COLS:36,ROWS:26,grid:Array.from({length:26},()=>Array.from({length:36},()=>({type:'grass'}))),isSolid:()=>false,getWorldObjectAt:()=>null,cameraContainerAspect:()=>16/9,window:{FarmhouseLoginSpawn:{frontDoor:()=>({door:{c:28,r:4},approach:{c:28,r:5}})},HousePieces:{getPieceRects:()=>[{col:26,row:2,w:4,h:3},{col:30,row:2,w:3,h:3}]}}}; // Exercises the actual farm door and south-shot authoring seam.
+const pointsContext = {player:{x:1.5,y:1.5},TILE:1,COLS:36,ROWS:26,grid:Array.from({length:26},()=>Array.from({length:36},()=>({type:'grass'}))),isSolid:()=>false,getWorldObjectAt:()=>null,cameraContainerAspect:()=>16/9,farmExpansion:{bounds:{cols:36,rows:26,minCol:0,sections:[{col:0,row:0}]}},cameraSurfaceYAtWorld:()=>0,currentAreaOcclusionMeshes:()=>[],window:{FarmhouseLoginSpawn:{frontDoor:()=>({door:{c:28,r:4},approach:{c:28,r:5}})},HousePieces:{getPieceRects:()=>[{col:26,row:2,w:4,h:3},{col:30,row:2,w:3,h:3}]}}}; // Exercises the actual farm door and south-shot authoring seam.
 vm.runInNewContext(select('      function openingFarmTourPoints() {','      window.AuthoredCutsceneRuntime')+'\npoints = openingFarmTourPoints();',pointsContext);
 const points = pointsContext.points;
 const cameraFor = points => story.window.OpeningStoryCutscene.farmTourCameras(points); // Same production builder used for the live tour and Director.
@@ -17,7 +17,8 @@ assert.equal(shots.houseCamera.position.z,25.5,'house shot remains at the far en
 assert.equal(shots.houseCamera.position.x,29.5,'both starter rooms are centered, not just the doorway');
 assert(shots.houseCamera.target.z>5,'collision pivot lies outside the entire south facade');
 assert(shots.houseCamera.target.z<shots.houseCamera.position.z,'south camera looks north');
-assert.equal(shots.camera.blendSeconds,1.25);
+assert.equal(shots.camera.blendSeconds,0,'fixed exterior views cut rather than crossing geometry');
+assert.equal(shots.houseCamera.blendSeconds,0);
 assert(shots.houseCamera.fovDeg<shots.camera.fovDeg,'final house beat zooms optically rather than moving closer');
 assert.deepEqual(shots.camera.position,shots.houseCamera.position);
 
@@ -49,6 +50,24 @@ const cramped = {...points,cameraFrame:{...points.cameraFrame,front:{door:{c:28,
 const crampedShot = cameraFor(cramped).houseCamera;
 assert(crampedShot.position.z>5||crampedShot.position.x<26,'cramped north facade falls back to a distant yard edge');
 assertFits(crampedShot,cramped.cameraFrame);
+const owned = [{col:0,row:0,w:36,h:26},{col:-36,row:0,w:36,h:26},{col:-36,row:26,w:36,h:26}]; // L-shaped expansion deliberately leaves the south of the original farm unowned.
+const expanded = {...points,cameraFrame:{...points.cameraFrame,minCol:-36,rows:52,sections:owned}};
+const expandedShot = cameraFor(expanded).houseCamera;
+assert.equal(expandedShot.position.z,25.5,'do not place the camera on an unpurchased southern section');
+const west = {...expanded,cameraFrame:{...expanded.cameraFrame,front:{door:{c:26,r:3},approach:{c:25,r:3}}}};
+const westShot = cameraFor(west).houseCamera;
+assert.equal(westShot.position.x,-35.5,'west yard spans contiguous negative-coordinate purchased land');
+assertFits(westShot,west.cameraFrame);
+const obstacle = {min:{x:28,y:0,z:9},max:{x:31,y:4,z:11}};
+const obstructed = {...points,cameraFrame:{...points.cameraFrame,obstacles:[obstacle],surfaceYAt:(_x,z)=>z>=12&&z<=13?4.5:0}};
+const clearShot = cameraFor(obstructed).houseCamera;
+const rayHeight = z => clearShot.target.y+(clearShot.position.y-clearShot.target.y)*(z-clearShot.target.z)/(clearShot.position.z-clearShot.target.z);
+assert(rayHeight(9)>=4.5-1e-8,'camera ray clears building bounds at their closest face');
+assert(rayHeight(12)>=5-1e-8,'camera ray clears the raised terrain');
+assertFits(clearShot,obstructed.cameraFrame);
+const zeroAspect = cameraFor({...points,cameraFrame:{...points.cameraFrame,aspect:Infinity}}).houseCamera;
+assert(Number.isFinite(zeroAspect.fovDeg),'hidden or zero-size viewport produces a finite lens');
+
 class V {constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}set(x,y,z){Object.assign(this,{x,y,z});return this;}copy(v){Object.assign(this,v);return this;}add(v){this.x+=v.x;this.y+=v.y;this.z+=v.z;return this;}multiplyScalar(n){this.x*=n;this.y*=n;this.z*=n;return this;}}
 const ui = () => ({textContent:'',style:{},classList:{add(){},remove(){}},setAttribute(){}}); // Minimal dialogue elements; camera/movement state remains real.
 async function playChoice(index) {
@@ -81,8 +100,8 @@ async function playChoice(index) {
   context.cutscenePreviewAdvance();
   await Promise.resolve();
   assert.equal(context.cutscenePreviewStageId,'farm_choice');
-  assert.equal(activations,1,'first dialogue Continue activates the wide camera blend');
-  assert.equal(context.window.CinematicCameraRuntime.activeRecord().camera.blendSeconds,1.25);
+  assert.equal(activations,1,'first dialogue Continue activates the wide exterior cut');
+  assert.equal(context.window.CinematicCameraRuntime.activeRecord().camera.blendSeconds,0);
   choices[index].onClick();
   for(let i=0;(frames.length||timers.length)&&i<100;i++){clock+=16;if(frames.length)frames.shift()();else timers.shift()();}
   assert.equal(frames.length,0,'navigation terminates');
@@ -112,4 +131,4 @@ vm.runInNewContext(hiddenSource+game.slice(restoreStart,restoreEnd),visibility);
 assert([playerMesh,playerGroundShadow,toolHolder,heldItemHolder].every(node=>!node.visible),'gameplay avatar/shadow/held visuals hide under the stand-in');
 vm.runInNewContext('restoreLiveGameplay();',visibility);
 assert.equal(playerMesh.visible,true);assert.equal(playerGroundShadow.visible,true);assert.equal(toolHolder.visible,false);assert.equal(heldItemHolder.visible,true);
-Promise.all([playChoice(0),playChoice(1)]).then(()=>console.log('Farm tour: both choices finish; every col/row hop, restored visibility and far-edge house framing and deferred camera blend passed.')).catch(error=>{console.error(error);process.exitCode=1;});
+Promise.all([playChoice(0),playChoice(1)]).then(()=>console.log('Farm tour: both choices finish; every col/row hop, restored visibility and far-edge house framing and deferred exterior cut passed.')).catch(error=>{console.error(error);process.exitCode=1;});
