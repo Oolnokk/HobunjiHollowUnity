@@ -638,6 +638,21 @@
         mesh.updateMatrixWorld(true);
         const identity = mesh.matrixWorld.equals(identityMatrix);
         if (!identity) normal.getNormalMatrix(mesh.matrixWorld);
+        // Most final mesa caps sit at the scene origin. A flat source can be
+        // copied by contiguous typed-array ranges instead of per-vertex/per-component JS.
+        if(identity&&!g.index&&names.every(name=>typeof g.attributes[name].array?.subarray==='function')){
+          for(const name of names){
+            const attribute=g.attributes[name],size=attribute.itemSize;
+            for(let i=0;i<count;i+=2048){
+              const from=(start+i)*size,to=(start+Math.min(count,i+2048))*size;
+              outAttrs[name].set(attribute.array.subarray(from,to),(cursor+i)*size);
+              if(i+2048<count)yield;
+            }
+          }
+          cursor+=count;
+          yield;
+          continue;
+        }
         for (let i = 0; i < count; i++) {
           if(i && (i & 2047)===0)yield;
           const src = g.index ? g.index.getX(start + i) : start + i;
