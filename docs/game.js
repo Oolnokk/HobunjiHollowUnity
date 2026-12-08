@@ -21976,7 +21976,27 @@
         }
       }
 
+      const actionGlyphs = new Map(); // Bounded cache of tiny offscreen glyphs shared by action particles.
+      document.fonts?.addEventListener?.('loadingdone', () => actionGlyphs.clear()); // Rebuild when the authored font or fallback finishes loading.
+      function actionGlyph(emoji, color) {
+        if (typeof OffscreenCanvas !== 'function') return null;
+        const key = JSON.stringify([emoji, color]); // One raster per glyph/tint instead of each fractional size.
+        let glyph = actionGlyphs.get(key);
+        if (glyph) return glyph;
+        try {
+          const canvas = new OffscreenCanvas(128, 128);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.font = "64px 'DM Mono', monospace";
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = color; ctx.fillText(emoji, 64, 64);
+          if (actionGlyphs.size >= 32) actionGlyphs.delete(actionGlyphs.keys().next().value);
+          actionGlyphs.set(key, canvas);
+          return canvas;
+        } catch (_) { return null; } // Unsupported devices keep the original canvas drawing.
+      }
       function drawActionParticles() {
+        if (!actionParticles.length) return;
         octx.save();
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
@@ -21985,9 +22005,14 @@
           const pos = worldToOverlay(p.x, p.y, p.z);
           if (!pos.visible) continue;
           octx.globalAlpha = Math.max(0, 1 - t);
-          octx.font = `${Math.max(8, p.size * (1 - t * 0.35))}px 'DM Mono', monospace`;
-          octx.fillStyle = p.color;
-          octx.fillText(p.emoji, pos.x, pos.y);
+          const size = Math.max(8, p.size * (1 - t * 0.35));
+          const glyph = actionGlyph(p.emoji, p.color);
+          if (glyph) octx.drawImage(glyph, pos.x-size, pos.y-size, size*2, size*2);
+          else {
+            octx.font = `${size}px 'DM Mono', monospace`;
+            octx.fillStyle = p.color;
+            octx.fillText(p.emoji, pos.x, pos.y);
+          }
         }
         octx.restore();
         octx.globalAlpha = 1;
@@ -27402,12 +27427,14 @@
       // ── Cached container rect — avoids repeated layout reflows per frame ─
       // Updated in resizeCanvas(); used by drawing functions and worldToOverlay.
       let _threeRect = { width: window.innerWidth, height: window.innerHeight };
+      let lastStaticActionOverlay = null; // Reused rain/empty canvas when no dynamic effects or debug guides are present.
 
       // ── Resize handler ────────────────────────────────────────────
       function resizeCanvas() {
         const dpr  = Math.min(window.devicePixelRatio, 2);
         const rect = threeContainer.getBoundingClientRect();
         _threeRect = rect;
+        lastStaticActionOverlay = null; // Resizing discards the cached canvas pixels.
         const w = rect.width  || window.innerWidth;
         const h = rect.height || window.innerHeight;
         renderer.setPixelRatio(window.MobileRenderBudget?.pixelRatio(w, h, s_resScale) ?? dpr * s_resScale);
@@ -28473,12 +28500,18 @@
 
       // ── 2D overlay draw (world rain is rendered by RainPlanes) ─
       function drawOverlays() {
+        const interior = currentArea === 'interior';
+        const dynamic = actionParticles.length || (!interior && (weaponTrailEffects.length || actionTileEffects.length || lightningAlpha > 0 || window.DebugHitboxes?.hasActiveOverlay?.() !== false));
+        const staticKey = !interior && calendar.isRaining ? ((calendar.rainStrength || 1) >= 3 ? 'storm' : 'rain') : 'clear';
+        if (!dynamic && lastStaticActionOverlay === staticKey) return; // No DOM-backed canvas commands on unchanged frames.
+        lastStaticActionOverlay = null; // Failed draws must never be accepted as the cached image.
         const rect = _threeRect;
         const W = rect.width, H = rect.height;
         octx.clearRect(0, 0, W, H);
 
-        if (currentArea === 'interior') {
+        if (interior) {
           drawActionParticles();
+          if (!dynamic) lastStaticActionOverlay = staticKey;
           return;
         }
 
@@ -28492,16 +28525,21 @@
           octx.fillRect(0, 0, W, H);
         }
 
-        drawWeaponTrailEffects();
-        drawActionTileEffects();
-        drawActionParticles();
+        const trailPerf = window.PerfProfiler?.begin('hud canvas: weapon trails');
+        drawWeaponTrailEffects(); window.PerfProfiler?.end(trailPerf);
+        const tileFxPerf = window.PerfProfiler?.begin('hud canvas: tile effects');
+        drawActionTileEffects(); window.PerfProfiler?.end(tileFxPerf);
+        const particlePerf = window.PerfProfiler?.begin('hud canvas: action particles');
+        drawActionParticles(); window.PerfProfiler?.end(particlePerf);
 
         if (lightningAlpha > 0) {
           octx.fillStyle = `rgba(220,240,255,${lightningAlpha * 0.35})`;
           octx.fillRect(0, 0, W, H);
         }
 
-        window.DebugHitboxes.draw();
+        const hitboxPerf = window.PerfProfiler?.begin('hud canvas: debug overlays');
+        window.DebugHitboxes.draw(); window.PerfProfiler?.end(hitboxPerf);
+        if (!dynamic) lastStaticActionOverlay = staticKey;
       }
 
       function markTileDirty(col, row) {
