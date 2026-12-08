@@ -13,7 +13,7 @@ const api = window.SlushDistanceLimit;
 const chunk = (x0, z0) => ({ isMesh: true, visible: true, geometry: {
   boundingBox: { min: { x: x0, y: 0, z: z0 }, max: { x: x0 + 16, y: 1, z: z0 + 16 } },
   attributes: { position: { count: 300 } } } });
-const near = chunk(0, 0), mid = chunk(24, 0), far = chunk(96, 96), ownerHidden = chunk(200, 0);
+const near = chunk(0, 0), mid = chunk(64, 0), far = chunk(96, 96), ownerHidden = chunk(200, 0);
 ownerHidden.visible = false;
 const scene = { isScene: true, children: [] };
 const root = { name: 'hobunji_environment_surface_micro_plateau_slush', visible: true, parent: scene,
@@ -26,7 +26,7 @@ const CF = 'map_southern_cloud_forest';
 let release = api.suspendForRender(scene, camera, player, CF);
 assert.equal(typeof release, 'function', 'a far chunk produces a restore');
 assert.equal(near.visible, true, 'the player chunk stays drawn');
-assert.equal(mid.visible, true, 'a chunk 16 tiles away stays inside the 28-tile default');
+assert.equal(mid.visible, true, 'a chunk 56 tiles away stays inside the 64-tile default');
 assert.equal(far.visible, false, 'a chunk beyond the limit is hidden for the render');
 assert.equal(api.snapshot().hidden, 1);
 assert.equal(api.snapshot().hiddenTriangles, 100);
@@ -35,19 +35,19 @@ assert.equal(far.visible, true, 'restore brings the chunk back');
 assert.equal(ownerHidden.visible, false, 'an owner-hidden chunk is never unhidden');
 
 // Hysteresis: a hidden chunk returns only once it is inside limit minus 4 tiles.
-api.setDistanceTiles(20);
-release = api.suspendForRender(scene, camera, player, CF); // mid is 16 tiles away: drawn.
+api.setDistanceTiles(60);
+release = api.suspendForRender(scene, camera, player, CF); // mid is 56 tiles away: drawn.
 assert.equal(mid.visible, true); release?.();
-api.setDistanceTiles(14);
+api.setDistanceTiles(54);
 release = api.suspendForRender(scene, camera, player, CF);
-assert.equal(mid.visible, false, '16 > 14: hidden'); release?.();
-api.setDistanceTiles(18);
+assert.equal(mid.visible, false, '56 > 54: hidden'); release?.();
+api.setDistanceTiles(58);
 release = api.suspendForRender(scene, camera, player, CF);
-assert.equal(mid.visible, false, 'hysteresis keeps it hidden at 16 > 18 - 4'); release?.();
-api.setDistanceTiles(21);
+assert.equal(mid.visible, false, 'hysteresis keeps it hidden at 56 > 58 - 4'); release?.();
+api.setDistanceTiles(61);
 release = api.suspendForRender(scene, camera, player, CF);
-assert.equal(mid.visible, true, '16 <= 21 - 4: shown again'); release?.();
-assert.equal(api.setDistanceTiles(2), api.MIN_DISTANCE_TILES, 'clamped to the slider minimum');
+assert.equal(mid.visible, true, '56 <= 61 - 4: shown again'); release?.();
+assert.equal(api.setDistanceTiles(28), api.MIN_DISTANCE_TILES, 'clamped to the slider minimum');
 api.setDistanceTiles(api.DEFAULT_DISTANCE_TILES);
 
 // The camera near a chunk keeps it drawn (cutscene / free camera views).
@@ -56,6 +56,8 @@ release = api.suspendForRender(scene, farCamera, player, CF);
 assert.equal(far.visible, true, 'a chunk near the camera is drawn'); release?.();
 
 assert.equal(api.suspendForRender(scene, camera, player, 'map_northern_marsh'), null, 'other zones are untouched');
+assert.equal(far.visible, true);
+assert.equal(api.suspendForRender(scene, camera, player, CF, false), null, 'clear view does not cull slush');
 assert.equal(far.visible, true);
 root.userData.environmentSurfaceMode = 'snow';
 clock.now += 1000;

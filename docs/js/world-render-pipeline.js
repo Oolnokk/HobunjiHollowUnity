@@ -504,7 +504,7 @@
   // Cloud Forest Coldmuck slush chunks beyond the draw distance (in the mist)
   // are hidden from every world pass, replays and outlines included.
   registerRenderScope({ id: 'slush-distance-limit', owner: 'slush-distance-limit.js', order: 650,
-    suspend: ctx => window.SlushDistanceLimit?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, ctx.area) });
+    suspend: ctx => window.SlushDistanceLimit?.suspendForRender?.(ctx.scene, ctx.camera, ctx.playerTile, ctx.area, deps.settings.cloudForestFog() && window.CloudForestFog?.isActive?.() === true) });
 
   function suspendScopes(ctx, restores, captureTimings = null) {
     for (const scope of scopes) {
