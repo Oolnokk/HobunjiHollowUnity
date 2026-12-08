@@ -92,6 +92,7 @@
       baselineCoverage: null,
       baselineSurfaceY: null,
       baselineRectangles: 0,
+      baselineFootprint: null, // Exact emitted rectangles for map-wide and inverted water.
       exceptionCount: 0,
       maskedCellCount: 0,
       inversionFallback: false,
@@ -203,6 +204,7 @@
     const rectangles = options.rectangles || [{ col: 0, row: 0, width: cols, height: rows }];
     for (const rectangle of rectangles) appendFlatRectangle(data, rectangle, baseline, yOffset, textureTileSize);
     data.baselineRectangles = rectangles.length;
+    data.baselineFootprint = rectangles;
     data.tileCount = rectangles.reduce((total, rect) => total + rect.width * rect.height, 0);
     return data;
   }
@@ -379,6 +381,7 @@
     data.baselineCoverage = baseline.coverage;
     data.baselineSurfaceY = baseline.surfaceY;
     data.baselineRectangles = rectangles.length;
+    data.baselineFootprint = rectangles;
     data.exceptionCount = wetExceptionIndices.length;
     data.maskedCellCount = maskedCellCount;
     for (const rectangle of rectangles) appendFlatRectangle(data, rectangle, baseline, yOffset, textureTileSize);
@@ -621,7 +624,7 @@
     }
     waterTileFootprint.tileMaxY = data.tileMaxY;
     waterTileFootprint.tileSlopeY = data.tileSlopeY;
-    if (options.mapWidePlane && options.rectangles) waterTileFootprint.rectangles = options.rectangles.map(r => ({ ...r }));
+    if (data.baselineFootprint) waterTileFootprint.rectangles = data.baselineFootprint.map(r => ({ ...r }));
     const yOffset = Number.isFinite(options.yOffset) ? options.yOffset : 0.015; // Same vertical offset used by flat baseline vertices.
     if (data.baselineVisible) waterTileFootprint.baselineMaxY = data.baselineSurfaceY + yOffset;
     mesh.userData.hobunjiWaterTileFootprint = waterTileFootprint;
