@@ -149,9 +149,9 @@ assert(wetShell!==shell);
 assert.equal(wetShell.uniforms,shell.uniforms,'shell thickness/fog remain shared with pose parity');
 assert.equal(wetShell.vertexNode,shell.vertexNode,'no change to extrusion');
 assert.match(compile(new THREE.Mesh(mesh.geometry,wetShell)),/discard/);
-tint.setEnabled(false);
-assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOriginal,'other modes use original outline');
-tint.setEnabled(true);
+context.HeldObjectRenderOrder={getReplayMode:()=>'opaque'};
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOriginal,'legacy opaque override cannot reuse wet outline');
+delete context.HeldObjectRenderOrder;
 scope=prepare();assert(scope);
 
 // Original PNG coverage must precede new RGB-only wet ink. Exercise the
@@ -196,6 +196,7 @@ revision++;scope=prepare();scope.end();assert.equal(tint.snapshot().uploads,2,'d
 sourceAvailable=false;const footCount=feetReads;
 assert.equal(prepare(),null);assert.equal(feetReads,footCount,'no dry-zone lower-body registry work');
 assert.equal(tint.snapshot().wetTiles,0);
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOriginal,'dry frame returns original override');
 sourceAvailable=true;scope=prepare();scope.end();assert.equal(tint.snapshot().uploads,3,'returning to slush refreshes atlas');
 const hook=mat.onBeforeCompile;mat.dispose();
 scope=prepare();scope.end();assert.equal(mat.onBeforeCompile,hook,'reused disposed material is not patched twice');
@@ -275,6 +276,35 @@ tint.setEnabled(false);
 assert.equal(mat.customProgramCacheKey(),cacheKey,'mode changes retain the compiled sampler bindings');
 assert.equal(u.hobunjiWetActive.value,0,'inactive shaders bypass atlas sampling');
 assert.equal(prepare(),null);
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOriginal,'disabled mode uses original outline');
+// Real classic material generation, including both consecutive draw flags
+// and original shell shader hooks. No GL context required for this check.
+sourceAvailable=true;water=[];tint.setEnabled(true);
+const glRenderer={setTransparentSort(){},capabilities:{isWebGL2:true}};
+scope=tint.prepare(glRenderer,scene,player,[mesh],()=>[[mesh]],()=>water);
+assert(scope);scope.end();
+const glMask=tint.outlineMaterial(outlineOriginal,scene,glRenderer);
+assert(glMask.isShaderMaterial&&glMask!==outlineVariant);
+assert.equal(glMask.userData.hobunjiScreenOutlineMask,true);
+const hand=new THREE.Mesh(mesh.geometry,mat),foot=new THREE.Mesh(mesh.geometry,mat);
+hand.userData.hobunjiProceduralHand=true;foot.userData.hobunjiProceduralFoot=true;
+for(const [part,wanted] of [[hand,1],[unrelated,0],[foot,1],[mesh,0]]){
+  glMask.onBeforeRender(glRenderer,scene,camera,part.geometry,part);
+  assert.equal(glMask.uniforms.hobunjiWetActive.value,wanted);
+  assert.equal(glMask.uniformsNeedUpdate,true);
+}
+assert.match(glMask.fragmentShader,/hobunjiWetSample\(depth,tint\) && tint\.a>0\.0\) discard/);
+assert.match(glMask.vertexShader,/instanceMatrix\*wetPosition/);
+const pipeline=read('docs/js/world-render-pipeline.js');
+const shellStart=pipeline.indexOf('  function createShellOutlineMaterial('),shellEnd=pipeline.indexOf('  function createOutlineMaterials(',shellStart);
+const classicShell=new Function('window',pipeline.slice(shellStart,shellEnd)+'\nreturn createShellOutlineMaterial;')({})(THREE);
+const glShell=tint.outlineMaterial(classicShell,scene,glRenderer);
+assert.equal(glShell.uniforms.uThickness,classicShell.uniforms.uThickness);
+assert.match(glShell.vertexShader,/hobunjiWetWorld=\(modelMatrix\*wetPosition\)\.xyz;/);
+assert.match(glShell.fragmentShader,/void main\(\) \{ hobunjiClipWetOutline\(\);/);
+assert(!glShell.vertexShader.includes('\\n')&&!glMask.fragmentShader.includes('\\n'),'GLSL contains real line breaks');
+assert.equal(glShell.userData.hobunjiGeneratedShellOutline,true);
+tint.setEnabled(false);
 // Native submission tracing is opt-in, preserves return/this/arguments and
 // restores the original draw function before the probe's isolation renders.
 let calls=0;

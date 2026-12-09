@@ -325,8 +325,8 @@
       if(shell){
         variant=original.clone();
         variant.uniforms=outlineUniforms({...original.uniforms});
-        variant.vertexShader=original.vertexShader.replace('varying float vFogDepth;',worldVarying+'\\nvarying float vFogDepth;')
-          .replace('vec4 viewPos = mvMatrix * vec4(transformed, 1.0);',worldPositionGLSL+'\\nvec4 viewPos = mvMatrix * vec4(transformed, 1.0);');
+        variant.vertexShader=original.vertexShader.replace('varying float vFogDepth;',worldVarying+'\nvarying float vFogDepth;')
+          .replace('vec4 viewPos = mvMatrix * vec4(transformed, 1.0);',worldPositionGLSL+'\nvec4 viewPos = mvMatrix * vec4(transformed, 1.0);');
         variant.fragmentShader=outlineClipGLSL+original.fragmentShader.replace('void main() {','void main() { hobunjiClipWetOutline();');
       }else{
         // ShaderMaterial provides a true per-draw uniformsNeedUpdate path
@@ -341,6 +341,8 @@
             #include <common>
             #include <morphtarget_pars_vertex>
             #include <skinning_pars_vertex>
+            #include <logdepthbuf_pars_vertex>
+            #include <clipping_planes_pars_vertex>
             void main() {
               #include <begin_vertex>
               #include <morphtarget_vertex>
@@ -348,9 +350,20 @@
               #include <skinning_vertex>
               ${worldPositionGLSL}
               #include <project_vertex>
+              #include <logdepthbuf_vertex>
+              #include <clipping_planes_vertex>
             }
           `,
-          fragmentShader:outlineClipGLSL+'\\nvoid main(){hobunjiClipWetOutline();gl_FragColor=vec4(1.0);}',
+          fragmentShader:outlineClipGLSL+`
+            #include <logdepthbuf_pars_fragment>
+            #include <clipping_planes_pars_fragment>
+            void main(){
+              #include <clipping_planes_fragment>
+              hobunjiClipWetOutline();
+              #include <logdepthbuf_fragment>
+              gl_FragColor=vec4(1.0);
+            }
+          `,
         });
       }
       variant.onBeforeRender=function(renderer,scene,camera,geometry,object){
@@ -363,13 +376,12 @@
     return variant;
   }
   function outlineMaterial(original,scene,renderer) {
-    if(!original||!enabled||outlineScene!==scene||outlineRenderer!==renderer||!lastWetTiles)return original;
-    let variant=outlineVariants.get(original);
-    if(!variant){
-      variant=createWetOutline(original,renderer);
-      outlineVariants.set(original,variant);
-    }
-    return variant;
+    const mode=window.HeldObjectRenderOrder?.getReplayMode?.();
+    if(!original||!enabled||(mode&&mode!=='material')||outlineScene!==scene||outlineRenderer!==renderer||!lastWetTiles)return original;
+    let variants=outlineVariants.get(original);
+    if(!variants){variants={};outlineVariants.set(original,variants);}
+    const key=renderer.isWebGPURenderer?'gpu':'gl';
+    return variants[key] || (variants[key]=createWetOutline(original,renderer));
   }
 
   function patch(material) {
