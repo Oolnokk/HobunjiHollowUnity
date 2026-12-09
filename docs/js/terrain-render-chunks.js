@@ -30,9 +30,12 @@
   const SCAN_INTERVAL_MS = 500;
   const GEOMETRY_NOTICE_INTERVAL_MS = 16; // Coalesces standalone auxiliary draws within the same scene.
   const lastGeometryNoticeAt = new WeakMap(); // Tracks when a scene last published terrain geometry to its owners.
+  const geometryOwners = new WeakMap(); // Scene-local callback roots; populated by discovery and maintained by the existing topology observer.
   const preparationStats = {
     renderPasses: 0, geometryNoticeScans: 0, geometryNoticeScansAvoided: 0,
     jigsawMutations: 0, chunkMutations: 0, terrainGeometryNotifications: 0, manualJigsawCalls: 0,
+    geometryOwnerRootScans: 0, geometryOwnerRootsVisited: 0, geometryOwnerChecks: 0,
+    geometryOwnerCacheHits: 0, geometryOwnerTopologyUpdates: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
@@ -506,10 +509,77 @@
     if(made){const msg=`[terrain-perf] spatial split ${sources} whole-zone seam mesh(es), ${compactNumber(tris)} tri into ${made} real ${CHUNK_TILES}x${CHUNK_TILES}-tile cell(s) (tile-space)`;if(typeof window.__farmLog==='function')window.__farmLog(msg,'render');else console.debug(msg);}return made;
   }
 
-  function notifyTerrainGeometryReady(scene){
+  function isGeometryOwner(mesh) {
+    return typeof mesh?.userData?.onTerrainGeometryReady === 'function';
+  }
+
+  function noteGeometryOwner(mesh) {
+    const scene = mesh?.parent; // Producer callbacks can be assigned after the mesh is attached.
+    if (!scene?.isScene) return;
+    const record = geometryOwners.get(scene);
+    if (!record) return; // First preparation discovers all existing roots.
+    if (isGeometryOwner(mesh)) {
+      record.owners.add(mesh);
+      record.dirty = true;
+    } else {
+      record.owners.delete(mesh);
+    }
+  }
+
+  function noteSceneTopology(scene, parent, method, objects) {
+    if (parent !== scene) return; // Nested mesh/chunk edits do not change the root owner roster.
+    const record = geometryOwners.get(scene);
+    if (!record) return;
+    if (method === 'add') {
+      for (const mesh of objects) if (mesh?.parent === scene && isGeometryOwner(mesh)) {
+        record.owners.add(mesh);
+        record.dirty = true;
+      }
+    } else if (method === 'remove') {
+      for (const mesh of objects) if (mesh?.parent !== scene) record.owners.delete(mesh);
+    } else if (method === 'clear') {
+      // Preserve roots added by a synchronous removal listener during clear().
+      for (const mesh of record.owners) if (mesh.parent !== scene) record.owners.delete(mesh);
+    }
+    record.rootCount = scene.children.length;
+    preparationStats.geometryOwnerTopologyUpdates++;
+  }
+
+  function ownerCandidates(scene, now) {
+    const observed = window.OutlineRenderPerformance?.terrainOwnerTopologyNotifications?.() === true;
+    let record = geometryOwners.get(scene);
+    // Legacy/editor hosts retain the original full notification scan cadence.
+    // Periodic reconciliation also finds unregistered callbacks assigned in place by extensions.
+    if (!observed) {
+      geometryOwners.delete(scene);
+      preparationStats.geometryOwnerRootScans++;
+      preparationStats.geometryOwnerRootsVisited += scene.children.length;
+      return scene.children;
+    }
+    if (!record || record.rootCount !== scene.children.length || now - record.scannedAt >= SCAN_INTERVAL_MS) {
+      const owners = new Set(); // Rebuilt only on first use, missed topology, or compatibility reconciliation.
+      for (const mesh of scene.children) if (isGeometryOwner(mesh)) owners.add(mesh);
+      record = { owners, rootCount: scene.children.length, scannedAt: now, dirty: false };
+      geometryOwners.set(scene, record);
+      preparationStats.geometryOwnerRootScans++;
+      preparationStats.geometryOwnerRootsVisited += scene.children.length;
+    } else {
+      preparationStats.geometryOwnerCacheHits++;
+    }
+    record.dirty = false;
+    return record.owners;
+  }
+
+  function notifyTerrainGeometryReady(scene, now){
     if(!scene?.isScene)return 0;
     let notified=0;
-    for(const mesh of scene.children){
+    const candidates = ownerCandidates(scene, now);
+    for(const mesh of candidates){
+      preparationStats.geometryOwnerChecks++;
+      if (candidates instanceof Set && mesh.parent !== scene) {
+        candidates.delete(mesh); // Fail safe if an extension bypasses the normal attachment API.
+        continue;
+      }
       const callback=mesh?.userData?.onTerrainGeometryReady;
       if(typeof callback!=='function')continue;
       const revision=Number(mesh.userData.terrainGeometryRevision)||0; // Detects jigsaw replacement and spatial index reordering.
@@ -548,11 +618,11 @@
     window.PerfProfiler?.end(splitPerf);
     preparationStats.chunkMutations += chunks;
     const last = lastGeometryNoticeAt.get(scene); // A mutation bypasses the ordinary notification interval.
-    if (baked || chunks || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
+    if (baked || chunks || geometryOwners.get(scene)?.dirty || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
       lastGeometryNoticeAt.set(scene, now);
       preparationStats.geometryNoticeScans++;
       const ownerPerf = window.PerfProfiler?.begin('terrain prep: geometry-owner notifications');
-      preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene);
+      preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene, now);
       window.PerfProfiler?.end(ownerPerf);
     } else {
       preparationStats.geometryNoticeScansAvoided++;
@@ -565,6 +635,8 @@
   window.TerrainRenderChunks = chunkApi;
   window.TerrainJigsawUV = jigsawApi;
   chunkApi.preparationSnapshot = () => ({ ...preparationStats });
+  chunkApi.noteGeometryOwner = noteGeometryOwner;
+  chunkApi.noteSceneTopology = noteSceneTopology;
 
   window.RenderHooks?.register({
     id: 'terrain-surface-preparation',

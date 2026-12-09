@@ -69,6 +69,78 @@ now = 57;
 renderer.render(scene, camera);
 assert(window.TerrainRenderChunks.preparationSnapshot().geometryNoticeScans === previousNotices + 1);
 
+// Production observer path: a crowded scene must not enumerate unrelated roots on each notice.
+window.OutlineRenderPerformance = { terrainOwnerTopologyNotifications: () => true };
+const crowded = { isScene: true, children: [] };
+function addOwnerRoot(mesh) {
+  mesh.parent = crowded;
+  crowded.children.push(mesh);
+  window.TerrainRenderChunks.noteSceneTopology(crowded, crowded, 'add', [mesh]);
+}
+function removeOwnerRoot(mesh) {
+  crowded.children.splice(crowded.children.indexOf(mesh), 1);
+  mesh.parent = null;
+  window.TerrainRenderChunks.noteSceneTopology(crowded, crowded, 'remove', [mesh]);
+}
+const makeOwner = () => ({geometry:{index:{}},userData:{onTerrainGeometryReady: geometry => events.push(['notify',geometry])}});
+for (let i=0;i<2048;i++) crowded.children.push({parent:crowded,userData:{}});
+const firstOwner = makeOwner();
+addOwnerRoot(firstOwner);
+now=100;
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][0] === 'notify' && events[0][1] === firstOwner.geometry && events[1] === 'draw','first owner still publishes before draw');
+const ownerBaseline = window.TerrainRenderChunks.preparationSnapshot();
+now=117;
+events.length=0;
+draw(crowded,[crowded]);
+let ownerAfter = window.TerrainRenderChunks.preparationSnapshot();
+assert(ownerAfter.geometryOwnerRootsVisited === ownerBaseline.geometryOwnerRootsVisited,'steady-state notices do not enumerate 2049 scene roots');
+assert(ownerAfter.geometryOwnerChecks === ownerBaseline.geometryOwnerChecks+1,'steady-state notices examine only the registered owner');
+assert(events.length===1 && events[0]==='draw','cache does not duplicate notifications');
+firstOwner.userData.terrainGeometryRevision=1;
+now=134;
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][0]==='notify' && events[1]==='draw','registered revisions still publish immediately on the next scheduled notice');
+const replacement=makeOwner();
+removeOwnerRoot(firstOwner);
+addOwnerRoot(replacement);
+now=135;
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][1]===replacement.geometry && events[1]==='draw','same-count root replacement publishes even inside notice coalescing window');
+const lateRoot={geometry:{index:{}},userData:{}};
+addOwnerRoot(lateRoot);
+lateRoot.userData.onTerrainGeometryReady=geometry=>events.push(['notify',geometry]);
+window.TerrainRenderChunks.noteGeometryOwner(lateRoot);
+now=136;
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][1]===lateRoot.geometry && events[1]==='draw','producer late assignment publishes before draw');
+removeOwnerRoot(replacement);
+removeOwnerRoot(lateRoot);
+now=154;
+const beforeRemovalNotice=window.TerrainRenderChunks.preparationSnapshot();
+draw(crowded,[crowded]);
+assert(window.TerrainRenderChunks.preparationSnapshot().geometryOwnerChecks===beforeRemovalNotice.geometryOwnerChecks,'removed owners are not revisited');
+const extensionRoot=crowded.children[0];
+extensionRoot.geometry={index:{}};
+extensionRoot.userData.onTerrainGeometryReady=geometry=>events.push(['notify',geometry]);
+now=601;
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][1]===extensionRoot.geometry && events[1]==='draw','periodic reconciliation finds unannounced extension callbacks');
+window.OutlineRenderPerformance.terrainOwnerTopologyNotifications=()=>false;
+now=618;
+const fallbackRoot=crowded.children[1];
+fallbackRoot.geometry={index:{}};
+fallbackRoot.userData.onTerrainGeometryReady=geometry=>events.push(['notify',geometry]);
+events.length=0;
+draw(crowded,[crowded]);
+assert(events[0][1]===fallbackRoot.geometry && events[1]==='draw','legacy hosts retain the original scan path when observer support is absent');
+delete window.OutlineRenderPerformance;
+
 let three;
 try { three = require('three'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
 if (three) {

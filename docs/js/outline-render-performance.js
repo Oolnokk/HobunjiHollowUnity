@@ -444,6 +444,7 @@
             // The static wall owner retires an enrolled root/leaf on structural edits.
             window.DenseForestWallBatches?.noteStaticTopologyChange?.(this);
             window.WildernessDistanceCull?.noteSceneTopology?.(scene,this,method,args); // Reuse this same topology observer for candidate-root invalidation.
+            if (this === scene) window.TerrainRenderChunks?.noteSceneTopology?.(scene,this,method,args); // Only root attachments can change terrain geometry owners.
             // Share the existing topology notification with instanced bounds; no second Object3D.add wrapper.
             if (method === 'add' && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
             if (method === 'add' && worldTextCandidates.has(scene)) {
@@ -1049,6 +1050,7 @@
 
   const api = {
     installed: true,
+    terrainOwnerTopologyNotifications: () => ['add','remove','clear'].every(method => THREE.Object3D?.prototype?.[method]?.__hobunjiStructureEpochWrapped === true && THREE.Scene?.prototype?.[method]?.__hobunjiStructureEpochWrapped === true), // Verify the existing observer is still installed before trusting incremental root notices.
     wildernessChunkTopologyNotifications: ['add','remove','clear'].every(method=>THREE.Object3D?.prototype?.[method]?.__hobunjiStructureEpochWrapped===true),
     sceneAttachmentNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true, // Old editor hosts fall back to global instance membership.
     staticWallTopologyNotifications: THREE.Object3D?.prototype?.add?.__hobunjiStructureEpochWrapped === true
