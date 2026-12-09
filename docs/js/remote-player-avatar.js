@@ -27,6 +27,7 @@
   const SCHEDULER_ID = 'RemotePlayerAvatar';
 
   let deps = null;
+  const actorByWalker = new WeakMap(); // CharacterVisuals exposes walkers; render scopes need their actual player identity.
   const bodies = new Map();         // player entity -> { walker, area, building, failedAt, speedTiles, last }
   let lastSyncMs = -Infinity;
   let lastInstanceVersion = -1; // Reconcile phase changes on the next frame rather than waiting for the area poll.
@@ -80,6 +81,7 @@
     window.NpcPathfinding?.decorateWalkerCollision?.(walker);
     const root = walker.root;
     if (!root.parent) { const sc = deps.getActiveScene?.(); if (sc) { sc.add(root); root._npcScene = sc; } }
+    actorByWalker.set(walker, player);
     body.walker = walker; body.area = area; body.last = null; body.speedTiles = 0;
     updateInstanceVisibility(player, body); // Even an async build completed after a phase change must not flash into the wrong view.
     return walker;
@@ -89,7 +91,7 @@
     const body = bodies.get(player);
     if (!body) return;
     bodies.delete(player);
-    if (body.walker) { try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
+    if (body.walker) { actorByWalker.delete(body.walker); try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
   }
 
   function updateInstanceVisibility(player, body) {
@@ -184,6 +186,7 @@
     init, update, sync, disposeAll,
     has: player => !!bodies.get(player)?.walker,
     getWalker: player => bodies.get(player)?.walker || null,
+    playerForWalker: walker => actorByWalker.get(walker) || null,
     debug: () => Array.from(bodies, ([p, b]) => ({ id: window.ActorRegistry?.idOf(p) || null, built: !!b.walker, building: b.building, area: b.area, speedTiles: +(b.speedTiles || 0).toFixed(2), visible: !!b.walker?.root?.parent && b.walker.root.visible !== false })),
   };
 })();
