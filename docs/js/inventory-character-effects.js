@@ -156,11 +156,13 @@
       lastError = String(error?.message || error);
     }
 
-    const footingResistanceRank = Math.max(0, safeNumber(() => perks?.rank?.('combat', 'increaseFootingResistance'), 0)); // Used to compose the perk beneath outfit Footing resistance exactly as ResourceSystem does.
+    const footingResistanceRank = Math.max(0, safeNumber(() => perks?.purchasedRank?.('combat', 'increaseFootingResistance') ?? perks?.rank?.('combat', 'increaseFootingResistance'), 0)); // Used to compose the perk beneath outfit Footing resistance exactly as ResourceSystem does.
     const footingPerkTakenMul = 1 - Math.min(0.6, footingResistanceRank * 0.08); // Mirrors ResourceSystem.spendFooting's combat perk calculation.
 
     const skillAttackMul = safeNumber(() => skill?.attackMultiplier?.(), 1); // Used in final outgoing damage exactly as the gameplay skill/food helper contributes it.
-    const perkDamageMul = safeNumber(() => perks?.combatDamageMultiplier?.({}), 1); // Empty context intentionally requests only universally applicable combat damage perks.
+    const hasGroupedGear = typeof trinkets?.combinedStatMultiplier === 'function' && !!player; // Real gear API supplies additive direct and rank-derived effects.
+    const gearMultiplier = keys => hasGroupedGear ? safeNumber(() => trinkets.combinedStatMultiplier(player, keys), 1) : 1;
+    const perkDamageMul = safeNumber(() => perks?.combatDamageMultiplier?.(hasGroupedGear ? {trinketAttackPerksApplied:true} : {}), 1); // Empty context intentionally requests only universally applicable combat damage perks.
     const alchemyDamageMul = safeNumber(() => alchemy?.getOutgoingDamageMultiplier?.(), 1); // Used for current Strength/Fury-style outgoing damage buffs.
     const skillDamageTakenMul = safeNumber(() => skill?.damageTakenMultiplier?.(), 1); // Used for current Fortitude food mitigation.
     const cookingMoveMul = safeNumber(() => cooking?.getSpeedMultiplier?.(), 1); // Used for current Speed food.
@@ -186,10 +188,10 @@
         combatMoveMul: clamp(outfit.combatMoveMul ?? 1, 0, 99),
       },
       final: {
-        damageDealtMul: skillAttackMul * perkDamageMul * alchemyDamageMul,
+        damageDealtMul: skillAttackMul * perkDamageMul * alchemyDamageMul * gearMultiplier(['outgoingHealthDamage', 'perk:empowerRawDamage']),
         damageTakenMul: skillDamageTakenMul * finite(outfit.damageTakenMul, 1),
         footingDamageMul: safeNumber(() => alchemy?.getFootingDamageMultiplier?.(), 1),
-        footingTakenMul: finite(outfit.footingTakenMul, 1) * footingPerkTakenMul,
+        footingTakenMul: finite(outfit.footingTakenMul, 1) * footingPerkTakenMul * gearMultiplier(['incomingFootingDamage', 'perk:increaseFootingResistance']),
         moveSpeedMul: cookingMoveMul * alchemyMoveMul * combatMoveMul,
         attackSpeedMul,
         staminaCostMul: safeNumber(() => alchemy?.getStaminaSpendMultiplier?.(), 1),
