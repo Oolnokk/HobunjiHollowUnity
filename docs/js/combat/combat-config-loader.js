@@ -98,7 +98,7 @@
     ['js/clothing-weaving-system.js?v=20261208petLatency2', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261206veteran1', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
-    ['js/inventory-character-effects.js?v=20261209additiveTrinkets1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
+    ['js/inventory-character-effects.js?v=20261209additivePerkTrinkets1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261207quickAudit6', () => !!window.TechniqueScrolls],
     ['js/combat/combat-vocalizations.js?v=20261123youngVoices1', () => Number(window.CombatVocalizations?.version) >= 6],
