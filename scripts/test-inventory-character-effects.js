@@ -227,6 +227,9 @@ assert.equal(effectsByLabel['Perk: Increase AoE'].value, '+2 ranks', 'combat per
 assert.equal(effectsByLabel['Companion Health damage'].value, '+30%', 'companions are summarized independently');
 assert.equal(effectsByLabel['Companion affliction buildup'].value, '+40%');
 assert.equal(effectsByLabel['Companion Footing damage'], undefined, 'missing channels are not invented');
+const companionStack = api.__test.composeTrinketEffects({equippedEntries:()=>[equippedTrinkets[2],equippedTrinkets[2]]});
+assert.equal(companionStack.rows.find(row=>row.label==='Companion Health damage').value,'+60%','duplicate companion trinkets add');
+assert.equal(companionStack.rows.find(row=>row.label==='Companion affliction buildup').value,'+80%');
 
 const stackedTradeoffs = api.__test.composeTrinketEffects({
   equippedEntries: () => [
