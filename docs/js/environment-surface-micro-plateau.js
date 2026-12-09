@@ -1413,7 +1413,7 @@
       materialOpacity: materials[mode]?.opacity ?? null,
       slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]) : null,
       slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
-      wetGround: terrainWetState===cameraSurfaceState && !!terrainWetState && activeMode==='slush',
+      wetGround: terrainWetState===cameraSurfaceState && !!terrainWetState && activeMode==='slush' && window.HeldObjectRenderOrder?.getReplayMode?.()!=='opaque',
       wetGroundMaterials: terrainWetPatched, wetGroundUploads: terrainWetUploads,
       slushTextureState,
       slushUvMapRuns,

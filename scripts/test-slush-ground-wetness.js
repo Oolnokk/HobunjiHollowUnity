@@ -39,6 +39,18 @@ scene.overrideMaterial=new THREE.MeshBasicMaterial();assert.equal(api.terrainWet
 const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);
 mesh.layers.enable(3);scene.add(mesh);api.enrollWetTerrain(mesh);assert(material.hobunjiNodePort);
 const transparent=new THREE.MeshBasicMaterial({transparent:true});assert.equal(api.patchTerrainWetMaterial(transparent),false);
+const unrelated=new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial());scene.add(unrelated);
+api.enrollWetTerrain(unrelated);assert(!unrelated.material.hobunjiNodePort,'untagged scenery is not enrolled');
+root.visible=false;assert.equal(api.terrainWetApplies({scene}),false);root.visible=true;
+let uploads=0;
+const gpu={isWebGPURenderer:true,hasInitialized:()=>true,initTexture:t=>{assert.equal(t,texture);uploads++;}};
+api.setTerrainWetActive(api.beginTerrainWetDraw({scene,renderer:gpu}));
+api.setTerrainWetActive(api.beginTerrainWetDraw({scene,renderer:gpu}));
+assert.equal(uploads,1,'unchanged coverage is uploaded once per renderer');
+state.cameraHeights[1]=null;api.refreshTerrainWetTile(state,1);
+api.setTerrainWetActive(api.beginTerrainWetDraw({scene,renderer:gpu}));
+assert.equal(uploads,2,'actual tile edit refreshes the GPU texture');
+api.setTerrainWetActive(api.beginTerrainWetDraw({scene:other,renderer:gpu}));assert.equal(uploads,2);
 const gl={uniforms:{},vertexShader:THREE.ShaderLib.basic.vertexShader,fragmentShader:THREE.ShaderLib.basic.fragmentShader};
 material.onBeforeCompile(gl,renderer);
 assert.match(gl.vertexShader,/hobunjiTerrainWetXZ=\(modelMatrix/);
