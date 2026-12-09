@@ -254,7 +254,8 @@
     let record = worldBoxes.get(mesh);
     const version = Number(position.isInterleavedBufferAttribute?position.data?.version:position.version) || 0;
     const positionStorage=position.isInterleavedBufferAttribute?position.data:position;
-    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.positionStorage!==positionStorage || record.version !== version;
+    const positionArray=positionStorage.array; // Backing-array replacement can occur without an attribute version increment.
+    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.positionStorage!==positionStorage || record.positionArray!==positionArray || record.positionCount!==position.count || record.positionItemSize!==position.itemSize || record.positionNormalized!==position.normalized || record.version !== version;
     // TerrainRenderChunks deliberately assigns each draw-range a tight bucket
     // box. Their position attributes span the entire shared source buffer:
     // computeBoundingBox() reads ALL vertices and would inflate every bucket
@@ -270,8 +271,8 @@
       const previous=geometryBoxes.get(geometry);
       // Never reuse authored spatial-bucket bounds as ordinary full-geometry bounds.
       const shareable=!spatialBucket&&!geometry.morphAttributes?.position?.length&&geometry.computeBoundingBox===window.THREE?.BufferGeometry?.prototype?.computeBoundingBox;
-      if(shareable&&previous?.position===position&&previous.positionStorage===positionStorage&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
-      else{geometry.computeBoundingBox();geometryBoxBuilds++;if(shareable)geometryBoxes.set(geometry,{position,positionStorage,version,box:geometry.boundingBox});else geometryBoxes.delete(geometry);}
+      if(shareable&&previous?.position===position&&previous.positionStorage===positionStorage&&previous.positionArray===positionArray&&previous.count===position.count&&previous.itemSize===position.itemSize&&previous.normalized===position.normalized&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
+      else{geometry.computeBoundingBox();geometryBoxBuilds++;if(shareable)geometryBoxes.set(geometry,{position,positionStorage,positionArray,count:position.count,itemSize:position.itemSize,normalized:position.normalized,version,box:geometry.boundingBox});else geometryBoxes.delete(geometry);}
     }
     if (!geometry.boundingBox || geometry.boundingBox.isEmpty?.()) return null;
     if (!record) {
@@ -288,6 +289,7 @@
       record.geometry = geometry;
       record.position = position;
       record.positionStorage=positionStorage;
+      record.positionArray=positionArray; record.positionCount=position.count; record.positionItemSize=position.itemSize; record.positionNormalized=position.normalized;
       record.localBox = geometry.boundingBox;
       record.version = version;
     }
