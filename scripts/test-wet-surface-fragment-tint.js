@@ -86,7 +86,7 @@ const sizeDecl=cap.match(/const SLUSH_MASK_SIZE = \d+;/)[0];
 const bakedMask=new Function('THREE',rangeDecl+'\n'+sizeDecl+'\n'+cap.slice(maskStart,maskEnd)+'\nreturn bakeSlushAlphaMask(THREE);')(THREE);
 const green=bakedMask.image.data.filter((_,i)=>i%4===1);
 const mean=green.reduce((sum,value)=>sum+value,0)/green.length/255;
-const physicalByte=Math.round(.50*255);
+const physicalByte=Math.round(.75*255);
 const doubleByte=Math.round(255*(1-(1-physicalByte/255)**2));
 assert.equal(Math.min(...green),physicalByte,'mud-rich patches retain global alpha');
 assert.equal(Math.max(...green),physicalByte,'ice-rich patches retain the same global alpha');

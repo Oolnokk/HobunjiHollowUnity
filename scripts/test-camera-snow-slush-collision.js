@@ -141,9 +141,9 @@ for (const mode of ['snow','slush']) {
       lo = Math.min(lo, a); hi = Math.max(hi, a); sum += a;
       maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(iceAt(x,y) - iceAt((x+1)%width, y)), Math.abs(iceAt(x,y) - iceAt(x, (y+1)%height)));
     }
-    assert.equal(lo,128,'uniform physical alpha in mud');
-    assert.equal(hi,128,'uniform physical alpha in ice');
-    assert.ok(Math.abs(sum / (width * height * 255) - .50) < .025, 'mean opacity stays near the 50% fallback');
+    assert.equal(lo,191,'uniform physical alpha in mud');
+    assert.equal(hi,191,'uniform physical alpha in ice');
+    assert.ok(Math.abs(sum / (width * height * 255) - .75) < .025, 'mean opacity stays near the 75% fallback');
     assert.ok(maxNeighborDelta < 30, 'including repeat boundaries, composition transitions stay smooth');
     const shader = {vertexShader:'#include <common>\n#include <begin_vertex>', fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
     surfaceMaterial.onBeforeCompile(shader);

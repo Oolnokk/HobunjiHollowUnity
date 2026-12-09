@@ -44,7 +44,7 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x817c70, opacity: 0.50, transparent: true, textured: true, depthWrite: false }),
+    slush: Object.freeze({ color: 0x817c70, opacity: 0.75, transparent: true, textured: true, depthWrite: false }),
   });
 
   let activeScene = null;
@@ -73,7 +73,7 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.50, 0.50]); // Uniform physical opacity; only ice composition varies spatially.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.75, 0.75]); // Uniform physical opacity; only ice composition varies spatially.
   const SLUSH_MUD_RGB = Object.freeze([0.10, 0.075, 0.05]); // Linear wet-mud color for cap and actor tint.
   const SLUSH_ICE_RGB = Object.freeze([0.55, 0.53, 0.50]); // Approximate authored ice grain for the actor atlas.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
@@ -347,7 +347,7 @@
       slushAlphaMask?.dispose?.();
       slushTexture?.dispose?.();
       slushAlphaMask = slushTexture = null;
-      slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 50% muddy fallback.
+      slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 75% muddy fallback.
     } finally {
       surfaceSourceImage = null;
     }
