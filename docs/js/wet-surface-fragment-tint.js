@@ -9,15 +9,16 @@
   // heights and its color/opacity in rows 1 and 2 of each tile.
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
-  const WATER_TINT_GAIN = 1.75; // Preserve existing ordinary water tint; slush uses its authored 90% mask without gain.
-  const SLUSH_FALLBACK_ALPHA = Math.round(0.90 * 255); // Matches the untextured Coldmuck cap until its mask is ready.
+  const WATER_TINT_GAIN = 1.75; // Preserve ordinary water tint in both shader backends.
+  const SLUSH_TINT_RANGE = Object.freeze([0.82, 1.00]); // Per-pixel actor tint only; about 90% mean on the authored macro mask.
+  const SLUSH_FALLBACK_ALPHA = Math.round(0.90 * 255); // Per-pixel actor tint while the physical cap mask loads.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
   let atlas = null, mask = null, lastSourceMask = null;
   const origin = new THREE.Vector2(); // Origin of the current texture window.
   const active = {value:0}, atlasUniform = {value:null}, maskUniform = {value:null}, originUniform = {value:origin};
-  const color = new THREE.Color(0x817c70); // Approximate the authored muddy RGB; retain the exact macro opacity mask.
+  const color = new THREE.Color(0x817c70); // Approximate the authored muddy RGB; retain the macro pattern with independent actor coverage.
   const colorUniform = {value:color};
   let enabled = false, scopeActive = false, scopeOpen = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
   let lastPortraitTargets = 0, lastPortraitPatched = 0, lastEarlyCovers = 0; // Mobile Pixel Probe, including dry sort-only frames.
@@ -110,6 +111,24 @@
     lastScene=scene;revision=source?.revision;uploads++;
   }
 
+  // Reuse the private atlas mask texture: remap once when the authored mask
+  // changes, never modify the shared cap texture or add fragment math.
+  function copySlushTintMask(source, target, range) {
+    if (!source || source.length!==target.length) {
+      target.fill(SLUSH_FALLBACK_ALPHA);
+      return;
+    }
+    const low=range?.[0]??0.20, high=range?.[1]??0.85; // Source coverage endpoints, supplied by the cap owner.
+    const span=high-low;
+    for(let i=0;i<target.length;i+=4){
+      const alpha=source[i+1]/255; // Green is the cap's physical opacity.
+      const blend=span>0?Math.max(0,Math.min(1,(alpha-low)/span)):0.5;
+      const value=alpha===0?0:Math.round(255*(SLUSH_TINT_RANGE[0]+(SLUSH_TINT_RANGE[1]-SLUSH_TINT_RANGE[0])*blend));
+      target[i]=target[i+1]=target[i+2]=value;
+      target[i+3]=255;
+    }
+  }
+
   function updateAtlas(renderer, source, water, scene, x, z) {
     ensureTextures();
     const col=Math.floor(x),row=Math.floor(z);
@@ -131,8 +150,7 @@
     const sourceMask=source?.mask || null;
     if (sourceMask!==lastSourceMask) {
       lastSourceMask=sourceMask;
-      if(sourceMask?.image?.data?.length===mask.image.data.length) mask.image.data.set(sourceMask.image.data);
-      else mask.image.data.fill(SLUSH_FALLBACK_ALPHA); // Match the cap fallback rather than inheriting the previous scene's mask.
+      copySlushTintMask(sourceMask?.image?.data,mask.image.data,source?.alphaRange);
       mask.needsUpdate=true;
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
     }
