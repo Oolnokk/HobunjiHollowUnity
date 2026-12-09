@@ -480,6 +480,23 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   for(let i=0;i<100&&!wide.children.length;i++){now+=16;draw(s,[s]);}
   assert(wide.children.length>16&&wide.children.every(c=>c.material===newMat&&c.renderOrder===7&&c.geometry.attributes.normal===newerNormal),'commit uses current presentation and attribute identities');
   assert(api.preparationSnapshot().runtimeWrappersPeak<=api.preparationSnapshot().runtimeWrapperBudget,'detached wrapper allocations respect per-frame cap');
+  // Attachment callbacks execute inside the synchronous commit, and may invalidate the source.
+  const during=make();s.add(during);const geo=during.geometry,oldIndex=JSON.stringify(Array.from(geo.index.array)),baseAdd=during.add;
+  const newer=geo.attributes.normal.clone();let once=true;
+  during.add=function(child){baseAdd.call(this,child);if(once){once=false;geo.setAttribute('normal',newer);}};
+  const staleBefore=api.preparationSnapshot();now+=600;draw(s,[s]);
+  for(let i=0;i<100&&api.preparationSnapshot().runtimeCancelled===staleBefore.runtimeCancelled;i++){now+=16;draw(s,[s]);}
+  assert(api.preparationSnapshot().runtimeCancelled===staleBefore.runtimeCancelled+1&&api.preparationSnapshot().runtimeErrors===staleBefore.runtimeErrors&&during.geometry===geo&&!during.children.length&&JSON.stringify(Array.from(geo.index.array))===oldIndex,'source mutation during commit rolls back without caching a failed plan');
+  for(let i=0;i<100&&!during.children.length;i++){now+=16;draw(s,[s]);}assert(during.children.length>1&&during.children.every(c=>c.geometry.attributes.normal===newer),'new source automatically retries');
+  const dead=make();s.add(dead);const deadGeo=dead.geometry,deadAdd=dead.add;let disposedDuring=false;
+  dead.add=function(child){deadAdd.call(this,child);if(!disposedDuring){disposedDuring=true;deadGeo.dispose();}};
+  const deadBefore=api.preparationSnapshot();now+=600;draw(s,[s]);for(let i=0;i<100&&!disposedDuring;i++){now+=16;draw(s,[s]);}
+  assert(disposedDuring&&!dead.children.length&&dead.geometry===deadGeo&&api.preparationSnapshot().runtimeCancelled===deadBefore.runtimeCancelled+1,'disposal listener stays armed during commit');s.remove(dead);
+  // Exercise the real cooperative time guard rather than only its deterministic operation cap.
+  const timed=make();s.add(timed);const timedBefore=api.preparationSnapshot();let clock=now+600;const fixedClock=context.performance.now;
+  context.performance.now=()=>clock+=3;
+  try{draw(s,[s,s,s]);}finally{context.performance.now=fixedClock;now=clock;}
+  assert(api.preparationSnapshot().runtimeSteps===timedBefore.runtimeSteps+1&&api.preparationSnapshot().runtimeTriangles-timedBefore.runtimeTriangles<=256&&!timed.children.length,'time deadline yields after one block despite multiple passes');s.remove(timed);
 }
 // Streamed ordinary grass uses exactly the same UV and geometry output.
 {
