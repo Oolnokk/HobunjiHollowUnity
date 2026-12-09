@@ -37,11 +37,7 @@ assert.deepStrictEqual(Array.from(selectorApi.catalog, scene => scene.builder).f
 const farmPoints = selectorApi.authoringFarmTourPoints();
 assert.deepStrictEqual(JSON.parse(JSON.stringify(farmPoints.entry)), { c: 2, r: 3 });
 assert.deepStrictEqual(JSON.parse(JSON.stringify(farmPoints.porch)), { c: 8, r: 9 });
-assert.strictEqual(farmPoints.camera.id, 'farm_introduction_south');
-assert.strictEqual(farmPoints.camera.position.z, 25.5);
-assert.strictEqual(farmPoints.camera.position.y, 17);
-assert.strictEqual(farmPoints.houseCamera.id, 'farm_introduction_house');
-assert.strictEqual(farmPoints.houseCamera.position.y, 3);
+assert.strictEqual(farmPoints.cameraFrame.rects.length,2,'Director fixture includes both starter rooms');
 
 const storyBrowser = { window: {}, document: { addEventListener() {} }, console }; // Materializes the exact live scene builders without starting the game runtime.
 vm.runInNewContext(openingStorySource, storyBrowser);
@@ -93,6 +89,12 @@ const farmScene = scenes[2];
 assert.strictEqual(farmScene.title, 'Nanjiri Farmstead');
 assert.strictEqual(farmScene.mapId, 'farm');
 assert.strictEqual(farmScene.cinematicCamera.id, 'farm_introduction_south');
+assert.strictEqual(farmScene.cinematicCamera.position.z,25.5);
+assert.strictEqual(farmScene.cinematicCamera.position.x,8.5);
+assert(farmScene.cinematicCamera.target.z>9,'Director uses the same exterior collision pivot as the live tour');
+const finalFarmCamera = farmScene.stages.find(stage=>stage.id==='farm_house').camera;
+assert.deepStrictEqual(finalFarmCamera.position,farmScene.cinematicCamera.position);
+assert(finalFarmCamera.fovDeg<farmScene.cinematicCamera.fovDeg);
 const spearhead = farmScene.actors.find(actor => actor.id === 'spearhead');
 assert(spearhead && spearhead.npcId === 'spearhead_unumanuk', 'Farm scene must use canonical Spearhead.');
 const followStage = farmScene.stages.find(stage => stage.id === 'farm_walk_guide');

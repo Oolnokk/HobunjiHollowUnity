@@ -11,6 +11,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
   let opaque = false; // Optional game-owned no-replay mode.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
+  let compareWet = false, sparseSide = null, sparseRenders = 0, frameWet = true;
   const changes = [], storageWrites = [], listeners = new Map();
   const scene = {}, renderer = {};
   const document = {
@@ -20,7 +21,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   };
   const pipeline = {
     getGeneratedOutlineMode: () => outline, renderFrame() {
-      if (dry || opaque) return;
+      if (dry || opaque || (compareWet && !frameWet)) return;
       wet++;
       if (mixed) mixedFrames++;
       if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
@@ -60,10 +61,11 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   for (const source of files) vm.runInContext(source, context);
   const frame = (render = true) => {
     if (!observer) return;
-    stamp += slush ? 15 : 20;
+    if (compareWet && render) frameWet = slush !== sparseSide || ++sparseRenders % 16 === 5;
+    stamp += compareWet ? (frameWet ? 25 : 15) : slush ? 15 : 20;
     observer.beginFrame(stamp);
     if (render) pipeline.renderFrame();
-    observer.driver(slush ? 4 : 6, true);
+    observer.driver(compareWet ? (frameWet ? 6 : 4) : slush ? 4 : 6, true);
     observer.endFrame();
   };
   const pump = async (promise, onFrame) => {
@@ -90,6 +92,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   }
   return { window, pump, changes, assertRestored,
     setArea(next) { area = next; }, setOutline(next) { outline = next; }, rejectSlush() { rejectSlush = true; },
+    useWetTiming(sparse) { compareWet = true; sparseSide = sparse; },
     dry() { dry = true; }, missingCounters() { missingCounters = true; } };
 }
 
@@ -131,7 +134,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
     assert.equal(w.off.slush.combined, 0);
     assert(w.on.slush.combined >= w.on.frames); // Non-rendering gaps can exclude intervals but not wet transactions.
   }
-  assert.match(f.window.RenderABBenchmark.lastText(), /optimized=100%/);
+  assert.match(f.window.RenderABBenchmark.lastText(), /share of ON wet replays combined=100%/);
   assert.equal(wet.delta.medianMs, -5);
   assert.equal(wet.delta.p95Ms, -5);
   assert.equal(wet.delta.driverMs, -2);
@@ -141,6 +144,24 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   assert(r.skipped.some(x => x.id === 'missing'));
   assert.equal(f.changes.filter(x => x[0] === 'slush').map(x => x[1]).join(','), 'true,false');
   f.assertRestored();
+
+  assert.equal(wet.screening, 'median faster in each pair'); // Equal wet work with a real synthetic timing improvement.
+  for (const sparse of [true, false, null]) {
+    const bench = fixture();
+    bench.useWetTiming(sparse);
+    const result = await bench.pump(bench.window.RenderABBenchmark.runOptIns({
+      ids: ['slushSinglePass'], framesPerWindow: 30, warmupFrames: 4,
+    }));
+    const row = result.rows[0];
+    assert.equal(result.noise.medianMs, 0);
+    assert.equal(row.activity, 'observed');
+    assert.equal(row.delta.medianMs, sparse === null ? 0 : sparse ? -10 : 10);
+    assert.equal(row.screening, sparse === null ? 'inconclusive' : 'inconclusive: wet workload differed');
+    if (sparse === null) {
+      assert(row.windows.every(w => w.on.slush.wet === w.on.slushRenders && w.off.slush.wet === w.off.slushRenders));
+    }
+    bench.assertRestored();
+  }
 
   const mixed = fixture();
   const mixedReport = await mixed.pump(mixed.window.RenderABBenchmark.runOptIns({ ids: ['mixedWaterPrune'], framesPerWindow: 12, warmupFrames: 4 }));
@@ -163,7 +184,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
     assert.equal(w.on.slush.rejected, w.on.slush.wet);
     assert.equal(w.on.slush.reasons['uneven slush'], w.on.slush.rejected);
   }
-  assert.match(rejected.window.RenderABBenchmark.lastText(), /optimized=0%.*uneven slush=/);
+  assert.match(rejected.window.RenderABBenchmark.lastText(), /share of ON wet replays combined=0%.*uneven slush=/);
   rejected.assertRestored();
 
   for (const mode of ['dry', 'missingCounters']) {
@@ -173,7 +194,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
     assert.equal(er.aborted, null);
     assert.equal(er.rows[0].activity, mode === 'dry' ? 'not exercised' : 'not verified');
     assert.equal(er.rows[0].screening, mode === 'dry' ? 'not exercised' : 'inconclusive');
-    assert.match(empty.window.RenderABBenchmark.lastText(), mode === 'dry' ? /ON wet=0.*optimized=n\/a/ : /counters unavailable/);
+    assert.match(empty.window.RenderABBenchmark.lastText(), mode === 'dry' ? /ON wet=0.*share of ON wet replays combined=n\/a/ : /counters unavailable/);
     empty.assertRestored();
   }
 
