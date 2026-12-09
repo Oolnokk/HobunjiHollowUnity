@@ -266,6 +266,51 @@ assert(three?.BufferGeometry&&three?.Mesh,'real Three geometry dependency must b
   assert(repairs === 1 && window.TerrainRenderChunks.preparationSnapshot().manualJigsawCalls === 1);
 }
 
+// Producer prepares the real finalized route mesh before the first native draw.
+{
+  const T=three; // Same real geometry library used above.
+  function route(scene,status='ready') {
+    const geo=new T.PlaneGeometry(70,60,100,65).rotateX(-Math.PI/2);
+    const mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});
+    Object.assign(mat.userData,{terrainKey:'grass',hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:status});
+    const mesh=new T.Mesh(geo,mat);mesh.name='zone_path_ground';
+    Object.assign(mesh.userData,{wildernessGlobalPathGround:true,terrainRenderChunkEligible:true,onTerrainGeometryReady:g=>events.push(['notify',g])});
+    scene.add(mesh);return mesh;
+  }
+  const producerScene=new T.Scene(), legacyScene=new T.Scene();
+  const early=route(producerScene), legacy=route(legacyScene);
+  window.NaturalSurfaceStretchRuntime.inspectObject=mesh=>events.push(['repair',mesh]);
+  const api=window.TerrainRenderChunks;
+  events.length=0;
+  const before=api.preparationSnapshot();
+  const count=api.prepareZoneGround(producerScene,early);
+  assert(count>1&&early.children.length===count,'local producer performs the actual spatial split');
+  assert(events.length===2&&events[0][0]==='repair'&&events[1][0]==='notify'&&events[1][1]===early.children[0].geometry,'producer preserves bake/repair/split/owner ordering without a draw');
+  const prepared=api.preparationSnapshot();
+  assert(prepared.renderPasses===before.renderPasses&&prepared.producerGroundChunks-before.producerGroundChunks===count&&prepared.producerGroundNotifications-before.producerGroundNotifications===1,'producer work is attributed outside rendering');
+  assert(api.prepareZoneGround(producerScene,early)===0,'already chunked producer is idempotent');
+  events.length=0;now+=600;
+  draw(producerScene,[producerScene,producerScene]);
+  assert(!events.some(e=>Array.isArray(e)&&e[0]==='notify'),'render fallback does not notify the same revision twice');
+  assert(api.preparationSnapshot().chunkMutations===prepared.chunkMutations,'first draw does not repeat the split');
+  events.length=0;now+=600;
+  draw(legacyScene,[legacyScene]);
+  const serialize=mesh=>JSON.stringify(mesh.children.map(c=>({cell:[c.userData.terrainRenderChunkCellX,c.userData.terrainRenderChunkCellZ],range:c.geometry.drawRange,index:Array.from(c.geometry.index.array.slice(c.geometry.drawRange.start,c.geometry.drawRange.start+c.geometry.drawRange.count)),bounds:[c.geometry.boundingBox.min.toArray(),c.geometry.boundingBox.max.toArray()]})));
+  assert(serialize(early)===serialize(legacy),'producer and legacy render create identical chunk cells, indices, ranges and bounds');
+  assert(JSON.stringify(Array.from(early.children[0].geometry.attributes.uv.array))===JSON.stringify(Array.from(legacy.children[0].geometry.attributes.uv.array)),'producer and legacy UV output is identical');
+  const loadingScene=new T.Scene(), loading=route(loadingScene,'loading');
+  const original=loading.geometry;
+  assert(api.prepareZoneGround(loadingScene,loading)===0&&loading.geometry===original&&!loading.children.length,'unready material remains untouched');
+  loading.material.userData.hobunjiTerrainTextureStatus='ready';now+=600;events.length=0;
+  draw(loadingScene,[loadingScene]);
+  assert(loading.children.length>1&&events.some(e=>Array.isArray(e)&&e[0]==='notify'),'late texture follows the normal render fallback');
+  const naturalScene=new T.Scene(), natural=route(naturalScene);
+  natural.material.userData.naturalSurface='cliffs';
+  assert(api.prepareZoneGround(naturalScene,natural)===0&&!natural.children.length,'deferred natural material is excluded from the producer');
+  assert(api.prepareZoneGround(new T.Scene(),natural)===0,'foreign scenes cannot prepare another owner');
+}
+
+assert(post.includes('Terrain zone-entry producer: attempts='), 'mobile report prints producer and fallback counts');
 assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe exposes terrain owner work counters');
 assert(post.includes('Terrain partition: centroidsAvoided='), 'mobile Pixel Probe exposes spatial partition work and scratch counters');
 assert(post.includes("mapper.mapGeometry(combined, { label: \`\${label}:touching-mesh-batch\` });"), 'cross-mesh plateau UVs use the central mapper');

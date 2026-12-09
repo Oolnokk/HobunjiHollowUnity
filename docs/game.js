@@ -17025,6 +17025,8 @@
         ensureZoneFeature('reagents', () => window.ReagentPlants.ensureZoneReagents(mapId));
         ensureZoneFeature('berries', () => window.WildBerries.ensureZone(mapId)); // after reagents, so it can see today's reagent tiles and avoid them
         ensureZoneFeature('treasure', () => window.WildTreasure.ensureZone(mapId)); // after both, so it can avoid their tiles too
+        // Final route-grid edits and arrival chunks are complete. Prepare only the local destination, before activating its scene.
+        if (needsBuild || currentArea !== mapId) window.TerrainRenderChunks?.prepareZoneGround?.(zi.scene, zi.pathNet?.globalGroundMesh);
         const fromScene = window.GridTileAccessors.getActiveScene();
         _currentBuildingMapId = null;
         currentArea = mapId;

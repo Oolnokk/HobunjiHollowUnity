@@ -31,12 +31,14 @@
   const GEOMETRY_NOTICE_INTERVAL_MS = 16; // Coalesces standalone auxiliary draws within the same scene.
   const lastGeometryNoticeAt = new WeakMap(); // Tracks when a scene last published terrain geometry to its owners.
   const geometryOwners = new WeakMap(); // Scene-local callback roots; populated by discovery and maintained by the existing topology observer.
+  const pendingSceneRepair = new WeakSet(); // Preserve the compatibility scene-wide repair after an early producer bake.
   const preparationStats = {
     renderPasses: 0, geometryNoticeScans: 0, geometryNoticeScansAvoided: 0,
     jigsawMutations: 0, chunkMutations: 0, terrainGeometryNotifications: 0, manualJigsawCalls: 0,
     geometryOwnerRootScans: 0, geometryOwnerRootsVisited: 0, geometryOwnerChecks: 0,
     geometryOwnerCacheHits: 0, geometryOwnerTopologyUpdates: 0,
     spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0, spatialBucketScratchAllocations: 0,
+    producerGroundAttempts: 0, producerGroundBakes: 0, producerGroundChunks: 0, producerGroundNotifications: 0, producerGroundDeferred: 0, producerGroundErrors: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
@@ -610,16 +612,66 @@
         if (candidates instanceof Set) candidates.delete(mesh);
         continue;
       }
-      const revision=Number(mesh.userData.terrainGeometryRevision)||0; // Detects jigsaw replacement and spatial index reordering.
-      if(mesh.userData.terrainGeometryReadyRevision===revision)continue;
-      const renderedChunk=mesh.children?.find?.(child=>child.userData?.terrainRenderChunk); // Owns the shared GPU-facing index after spatial splitting.
-      const geometry=renderedChunk?.geometry || mesh.geometry; // Passed back to the terrain owner for runtime tile indexing.
-      if(!geometry?.index)continue;
-      callback(geometry);
-      mesh.userData.terrainGeometryReadyRevision=revision;
-      notified++;
+      notified += publishGeometryOwner(mesh, callback);
     }
     return notified;
+  }
+
+  function publishGeometryOwner(mesh, callback) {
+    if(typeof callback!=='function')return 0;
+    const revision=Number(mesh.userData.terrainGeometryRevision)||0; // Same revision contract for producer and render fallback.
+    if(mesh.userData.terrainGeometryReadyRevision===revision)return 0;
+    const renderedChunk=mesh.children?.find?.(child=>child.userData?.terrainRenderChunk);
+    const geometry=renderedChunk?.geometry || mesh.geometry; // The GPU-facing shared index is authoritative for route apron edits.
+    if(!geometry?.index)return 0;
+    callback(geometry);
+    mesh.userData.terrainGeometryReadyRevision=revision;
+    return 1;
+  }
+
+  // A local zone entry owns the completed, stable global route ground. Do not
+  // prepare streamed, remote-only, late-textured or natural cliff meshes here.
+  // Keep the generic render hook as the compatibility path for every other root.
+  function prepareZoneGround(scene, mesh) {
+    if(!scene?.isScene || mesh?.parent!==scene || mesh.userData?.wildernessGlobalPathGround!==true
+      || mesh.userData?.terrainRenderChunkSource || mesh.userData?.terrainRenderChunk) return 0;
+    preparationStats.producerGroundAttempts++;
+    const material=mesh.material; // A ready ordinary grass material cannot be awaiting the natural cliff UV microtasks.
+    const image=material?.map?.image || material?.map?.source?.data;
+    if(scene.userData?.terrainJigsawDisableAuto || !isEligibleTerrainMesh(mesh)
+      || Array.isArray(material) || material?.userData?.hobunjiBaseGrassTerrainMaterial!==true
+      || material.userData.terrainKey!=='grass' || material.userData.naturalSurface || mesh.userData.naturalSurface
+      || mesh.userData.naturalSurfaceCliffSlot!=null || mesh.userData.cameraObstacle
+      || (material.userData.hobunjiTerrainTextureStatus && material.userData.hobunjiTerrainTextureStatus!=='ready')
+      || !materialEligible(material) || !(Number(image?.naturalWidth || image?.videoWidth || image?.width)>0)
+      || !(Number(image?.naturalHeight || image?.videoHeight || image?.height)>0)) {
+      preparationStats.producerGroundDeferred++;
+      return 0;
+    }
+    const perf=window.PerfProfiler?.begin('terrain producer: zone route ground'); // Outside world-render timing, visible in hitch recordings.
+    try {
+      if(isLikelyTerrainMesh(mesh)) {
+        if(!bakeMesh(mesh)) { preparationStats.producerGroundDeferred++; return 0; }
+        preparationStats.jigsawMutations++;
+        preparationStats.producerGroundBakes++;
+        pendingSceneRepair.add(scene); // Preserve the old full-scene safety net after all remaining roots have baked.
+        window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+      }
+      const chunks=isEligibleTerrainMesh(mesh)?chunkMesh(mesh):0; // Recheck after the UV repair may have replaced buffers.
+      if(!chunks) { preparationStats.producerGroundDeferred++; return 0; }
+      preparationStats.chunkMutations+=chunks;
+      preparationStats.producerGroundChunks+=chunks;
+      const notices=publishGeometryOwner(mesh,mesh.userData.onTerrainGeometryReady);
+      preparationStats.producerGroundNotifications+=notices;
+      preparationStats.terrainGeometryNotifications+=notices;
+      return chunks;
+    } catch(error) {
+      preparationStats.producerGroundErrors++;
+      console.warn('[terrain producer] route ground preparation failed; retaining render fallback',error);
+      return 0;
+    } finally {
+      window.PerfProfiler?.end(perf);
+    }
   }
 
   function bakeMeshManually(mesh, options) {
@@ -635,10 +687,11 @@
     const jigsawPerf = window.PerfProfiler?.begin('terrain prep: Jigsaw UV scan');
     const baked = scanJigsawScene(scene, now); // Repair authored surfaces before chunks adopt the final buffers.
     window.PerfProfiler?.end(jigsawPerf);
-    if (baked) {
+    if (baked || pendingSceneRepair.has(scene)) {
       preparationStats.jigsawMutations += baked;
       const repairPerf = window.PerfProfiler?.begin('terrain prep: natural surface repair');
       window.NaturalSurfaceStretchPostJigsaw?.inspectSceneTerrain(scene);
+      pendingSceneRepair.delete(scene);
       window.PerfProfiler?.end(repairPerf);
     }
     const splitPerf = window.PerfProfiler?.begin('terrain prep: spatial split');
@@ -666,6 +719,7 @@
   chunkApi.preparationSnapshot = () => ({ ...preparationStats });
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
+  chunkApi.prepareZoneGround = prepareZoneGround;
 
   window.RenderHooks?.register({
     id: 'terrain-surface-preparation',
