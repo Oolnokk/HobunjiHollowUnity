@@ -467,6 +467,40 @@ clock.now = 10080;
 context.QuickAttackBonusIndicator.refresh();
 assert.equal(reachCalculations, 5, 'explicit refresh bypasses the range cache');
 
+// Rear donors share the forward broadphase and preserve skipped cooldown conditions.
+activeQuick = 'tap2';
+context.Combat.quickAttackData.rearCandidateEligible = Q.rearCandidateEligible;
+context.Combat.quickAttackData.rearLungeReach = Q.rearLungeReach;
+context.Combat.quickAttackData.conditionalEffectScale = Q.conditionalEffectScale;
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 192, lungePx: 144, horizontalLungePx: 144, horizontalRangePx: 48 });
+context.CombatProgression = { getSecondaryCondition: () => 'rearEnemy' };
+context.Combat.getQuickAttackConditions = () => ({ behind: true });
+let scans = 0, rearProbes = 0;
+deps.canTargetRearQuickAttack = () => { rearProbes++; return true; };
+deps.hostileObjects = { *[Symbol.iterator]() { scans++; yield near; yield neighbourCooling; yield behindPlayer; } };
+context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
+let rearState = context.QuickAttackBonusIndicator.getReadyState(11000);
+assert.equal(scans, 1, 'rear donor and forward cues scan hostiles once');
+assert.equal(rearProbes, 1, 'only a rear candidate requires an exact threat check');
+assert.equal(rearState.readyTargets.length, 2);
+assert.equal(rearState.readyTargets[0].conditionScale, 2);
+context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 2;
+rearState = context.QuickAttackBonusIndicator.getReadyState(11016);
+assert.equal(rearState.checkedConditions, 1);
+assert.equal(rearState.cueTargets.length, 2);
+context.Combat.quickAttackData.bonusEffectCooldownRemaining = () => 0;
+activeQuick = 'reversalStrike';
+context.Combat.quickAttackData.TECHNIQUES.reversalStrike = {condKey:'rearEnemy',label:'Reversal Strike'};
+context.CombatProgression = { getSecondaryCondition: () => null };
+rearState = context.QuickAttackBonusIndicator.getReadyState(11032);
+assert.equal(rearState.readyTargets.length, 1);
+assert.equal(rearState.readyTargets[0].target, behindPlayer);
+assert.equal(rearState.readyTargets[0].conditionScale, 1);
+activeQuick = 'tap2';
+deps.hostileObjects = [near];
+delete deps.canTargetRearQuickAttack;
+context.CombatProgression = { getSecondaryCondition: () => null };
+
 // A throwing readiness/render pass must still detach the reticle and record
 // its own error snapshot, exactly like the old try/catch inside frame().
 context.Combat.getQuickAttackConditions = () => { throw new Error('boom'); };

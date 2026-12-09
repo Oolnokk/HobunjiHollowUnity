@@ -6392,11 +6392,11 @@
       // Reuse each target's answer for a tenth of a second (same area only).
       const AUTO_TARGET_SIGHT_REUSE_MS = 100;
       const autoTargetSightCache = new WeakMap(); // target -> { area, at, visible }
-      function autoTargetVisible(target) {
+      function autoTargetVisible(target, fresh = false) {
         if (!target || typeof target !== 'object') return computeAutoTargetVisible(target);
         const now = performance.now();
         const cached = autoTargetSightCache.get(target);
-        if (cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
+        if (!fresh && cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
         const visible = computeAutoTargetVisible(target);
         autoTargetSightCache.set(target, { area: currentArea, at: now, visible });
         return visible;
@@ -6638,6 +6638,55 @@
         manualAutoTarget = next;
         invalidateAutoTargetCache();
         return true;
+      }
+
+      const rearQuickAimScratch = new THREE.Vector3(); // Shared nearby rear-candidate height probe.
+      function canStartRearQuickAttack() {
+        return !menuOpen && !dialogueOpen && !sitInteraction && !farmEditMode && !characterViewMode.enabled
+          && !window.AuthoredCutsceneRuntime?.isActive?.() && !window.CinematicCameraRuntime?.isActive?.()
+          && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.();
+      }
+
+      function canTargetRearQuickAttack(target, reach, fresh = false) {
+        if (!autoTargetCandidateValid(target, reach) || target.denDisplacedPrey || target._porakanekiPlannerControlled === true
+          || target._chunkCombatTarget?.health > 0) return false;
+        // The hostile collection includes passive wildlife; rear threats must be hostile to this player.
+        const duel = target._festivalDuel && target._festivalDuelOpponent === player && target.combatTutorialHostile;
+        if (!duel && !target.combatTutorialHostile && target.state !== 'chase' && target.state !== 'searching' && target.state !== 'patrol-chase') return false;
+        if (!duel && target.targetPlayer && target.targetPlayer !== player) return false;
+        const center = window.RangedWeapons?.actorHitbox?.(player)?.center;
+        const originX = center?.x ?? player.x / TILE, originZ = center?.z ?? player.y / TILE;
+        const originY = center?.y ?? (playerMesh?.position?.y ?? _playerGroundY()) + 0.55;
+        const point = resolveAutoTargetAimPoint(target, rearQuickAimScratch);
+        const horizontal = Math.hypot(point.x - originX, point.z - originZ);
+        const pitch = Math.atan2(point.y - originY, horizontal);
+        const profile = window.Combat?.meleeLungeProfile?.(reach, pitch, 0, player.lungeHeightUnits, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0);
+        if (!(horizontal > 1e-8) || horizontal * TILE > (profile?.distancePx ?? reach) + 1e-6) return false;
+        return autoTargetVisible(target, fresh);
+      }
+
+      function snapRearQuickAttackAim(yaw, target) {
+        // A one-shot ability-owned camera/body snap, independent of lock-on settings.
+        const center = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same origin as melee collision.
+        const origin = new THREE.Vector3(center?.x ?? player.x / TILE, center?.y ?? playerMesh.position.y + 0.55, center?.z ?? player.y / TILE);
+        const point = target ? resolveAutoTargetAimPoint(target, new THREE.Vector3())
+          : new THREE.Vector3(origin.x + Math.cos(yaw) * 24, origin.y, origin.z + Math.sin(yaw) * 24); // No-target lunge is horizontal and exactly opposite the starting body.
+        if (mobileAutoTargetEnabled()) {
+          manualAutoTarget = target || null;
+          if (!target && desktopLockOnActive) releaseLockOn();
+          invalidateAutoTargetCache();
+        }
+        setPlayerFacingInstant(yaw, { clearLook: true });
+        commitMeleeAttackFacing(yaw);
+        meleeAttackFacingCommit.rearAimPoint = point; // Keep the actual center ray aligned through the attack's camera updates.
+        cameraAzimuthOffsetDeg = wrapAzimuthDeg(270 - yaw * 180 / Math.PI - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0) - (window.FeyIllusions?.cameraYawDeg?.(player) || 0));
+        cameraAngleOffsetDeg = clampCameraPitchOffsetDeg(-Math.atan2(point.y - origin.y, Math.hypot(point.x - origin.x, point.z - origin.z)) * 180 / Math.PI - (cameraModeConfig(activeCameraMode).angleFromGroundDeg ?? 32.73));
+        updateCameraPosition(); // Reposition the boom before aligning the actual screen-center ray.
+        camera.lookAt(point.x, point.y, point.z);
+        _lastCameraLookPoint.copy(point);
+        camera.updateMatrixWorld?.();
+        _cachedPerspectiveTargetAt = -1;
+        return { point: { x: point.x, y: point.y, z: point.z }, source: 'reversal-strike', targetId: target?.id ?? null, rayDistance: 0 };
       }
 
       function requestMeleeAttackAlignment(runAttack) {
@@ -11144,7 +11193,10 @@
         player.lungeOriginX = player.x; // Immutable record of where this attack's lunge began (lungeStartX/Y are re-seated when a flight freezes); read by hanging ropes to turn lunge distance into swing force.
         player.lungeOriginY = player.y;
         player.lungeOriginMs = nowMs;
-        const aimDirection = currentPlayerMeleeAimDirection(); // Used to pitch this lunge and its 3D hit cone from the centered reticle.
+        const explicitPoint = hitTest?.explicitReticleTarget?.point; // Ability-specific frozen point, never a live auto-target.
+        const explicitCenter = explicitPoint && window.RangedWeapons?.actorHitbox?.(player)?.center;
+        const explicitDirection = explicitPoint ? new THREE.Vector3(explicitPoint.x - (explicitCenter?.x ?? player.x / TILE), explicitPoint.y - (explicitCenter?.y ?? playerMesh.position.y + 0.55), explicitPoint.z - (explicitCenter?.z ?? player.y / TILE)).normalize() : null;
+        const aimDirection = explicitDirection || currentPlayerMeleeAimDirection(); // Same point drives native travel and its 3D hit cone.
         const aimYaw = Math.atan2(aimDirection.z, aimDirection.x);
         const aimPitch = Math.asin(window.FormatUtils.clamp(aimDirection.y, -1, 1));
         const aimUsesDirectReticleFlight = aimPitch >= 0; // Forward/upward melee displacement follows the full 3D reticle vector; only below-forward aim keeps the old grounded/ballistic model.
@@ -24087,6 +24139,11 @@
           camera.position.set(safe.x, safe.y, safe.z);
           camera.lookAt(safe.lookAtX, lookY, safe.lookAtZ);
           _lastCameraLookPoint.set(safe.lookAtX, lookY, safe.lookAtZ); // Interaction rays track the collision-adjusted camera aim.
+          const rearAim = meleeAttackFacingCommit?.rearAimPoint; // Only Reversal Strike owns this optional frozen aim.
+          if (rearAim && meleeAttackCurrentlyActive()) {
+            camera.lookAt(rearAim.x, rearAim.y, rearAim.z);
+            _lastCameraLookPoint.copy(rearAim);
+          }
         }
         // Very short ground-limited booms need a smaller near plane to keep
         // the nearby character visible; other modes retain the normal plane.
@@ -32340,6 +32397,10 @@
         getCombatReticleNDC: currentCombatReticleNDC,
         findMeleeAttackCandidate: meleeAttackTargetCandidate,
         requestMeleeAttackAlignment,
+        snapRearQuickAttackAim,
+        canTargetRearQuickAttack,
+        canStartRearQuickAttack,
+        clearRearQuickAttackAim: () => { if (meleeAttackFacingCommit?.rearAimPoint) meleeAttackFacingCommit = null; }, // Release only this ability's camera on cancellation.
         inCone,
         damageCreature,
         damagePlayer,

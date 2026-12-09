@@ -107,8 +107,8 @@ assert.match(pixelProbe, /Point convergence errors: head=.*bodyYaw=.*melee=.*las
   'mobile Pixel Probe reports consumer-to-point errors directly');
 assert.doesNotMatch(debugHitboxes, /requestAnimationFrame\s*\(|setInterval\s*\(/,
   'expanded ray debug adds no independent frame loop or polling timer');
-assert.match(game, /const aimDirection = currentPlayerMeleeAimDirection\(\);/,
-  'player lunge setup has one shared reticle-authored aim-direction boundary');
+assert.match(game, /const aimDirection = explicitDirection \|\| currentPlayerMeleeAimDirection\(\);/,
+  'ordinary lunges use live reticle aim, while Reversal Strike may supply its explicit frozen direction');
 assert.match(game, /function currentPlayerMeleeAimDirection\(\)[\s\S]{0,900}currentPlayerPerspectiveDirection\(meleeOrigin\)/,
   'native melee aim is computed from the combat-body origin to the shared reticle point');
 assert.doesNotMatch(game, /function currentPlayerMeleeAimDirection\(\)[\s\S]{0,1200}focusedHostile\?\./,
@@ -379,3 +379,19 @@ for (const mobility of [2, 0.5]) {
   assert(Math.abs(player.lungeVerticalTravelUnits - 2 * mobility * expectedUpwardDistanceScale * Math.sin(expectedPitch)) < 1e-9);
 }
 console.log('Shared perspective-point movement/combat alignment checks passed.');
+
+
+// Explicit rear endpoint overrides the camera's still-forward ray.
+windowStub.ResourceSystem = null;
+player.lunging = false;
+const reverseEndpoint = { point: {x: -2, y: .8, z: 3}, source: 'reversal-strike', targetId: 'rear-enemy' };
+windowStub.Combat.deps.beginCombatLunge(128, .4, 0, {rangePx:96, explicitReticleTarget: reverseEndpoint});
+assert.equal(player.lungeDirX, -1);
+assert.equal(player.lungeDirY, 0);
+assert.equal(player.lungeDistancePx, 128);
+const reversedDebug = windowStub.HobunjiCombatCameraAlignment.debugSnapshot();
+assert.equal(reversedDebug.lastLunge.targetSource, 'reversal-strike');
+assertVector(reversedDebug.lastLunge.targetPoint, {x:-2,y:.8,z:3}, 'explicit endpoint reaches the camera bridge');
+reverseEndpoint.point.x = 99;
+assertVector(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.targetPoint, {x:-2,y:.8,z:3}, 'caller mutation cannot change the committed endpoint');
+console.log('Explicit reversal endpoint overrides camera and remains frozen');

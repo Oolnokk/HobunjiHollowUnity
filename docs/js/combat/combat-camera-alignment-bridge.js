@@ -404,9 +404,10 @@
     function cameraAuthoredLunge(distancePx, durationS, hopUnits = 0, hitTest = null) {
       const player = liveDeps?.player;
       const wasLunging = !!player?.lunging;
-      const exactReticleTarget = player
+      const explicitTarget = hitTest?.explicitReticleTarget; // Reversal has already committed its own rear aim, including an empty-sector endpoint.
+      const exactReticleTarget = explicitTarget || (player
         ? nearestReticleHostileTarget(liveDeps, rawInteractionRay, rawAimRay)
-        : null; // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
+        : null); // Exact hostile Box3 point wins whenever the center reticle ray actually intersects one.
       const fallbackPoint = exactReticleTarget ? null : perspectivePoint(liveDeps); // No-target attacks still freeze the same stable horizon point the old melee path used.
       const pendingReticleTarget = exactReticleTarget || (fallbackPoint ? {
         point: { ...fallbackPoint },

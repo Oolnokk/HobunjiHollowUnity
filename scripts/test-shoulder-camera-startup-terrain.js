@@ -44,7 +44,7 @@ const context = vm.createContext({
   applyAuthoredCinematicCamera: () => false,
   cameraModeConfig: () => mode, cameraContainerAspect: () => 1,
   clampCameraPitchOffsetDeg: (value, baseAngleDeg = 9) => Math.max(-90 - baseAngleDeg, Math.min(90 - baseAngleDeg, Number(value) || 0)), // Mirrors the shared vertical clamp in this isolated startup harness.
-  dialoguePortraitCameraAim: () => null, _lastCameraLookPoint: { set() {} },
+  dialoguePortraitCameraAim: () => null, _lastCameraLookPoint: { set() {}, copy() {} }, meleeAttackFacingCommit:null, meleeAttackCurrentlyActive:()=>false,
   currentAreaOcclusionMeshes: () => [], performance: { now: () => 1000 },
   THREE: { MathUtils: { degToRad: n => n * Math.PI / 180 } },
   window: { FormatUtils: { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) } },
