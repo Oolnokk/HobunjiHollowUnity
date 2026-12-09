@@ -432,10 +432,12 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   const s=new T.Scene(),legacy=new T.Scene();now+=600;draw(s,[s]);
   const m=make(),ref=make();s.add(m);legacy.add(ref);
   const g=m.geometry,index=g.index,original=JSON.stringify(Array.from(index.array));
-  const before=api.preparationSnapshot();now+=600;draw(s,[s,s,s]);
+  const before=api.preparationSnapshot();window.RenderHooks.setFrameScopeEnabled(false);now+=600;draw(s,[s,s,s]);window.RenderHooks.setFrameScopeEnabled(true);
   const pending=api.preparationSnapshot();
   assert(pending.runtimePending===1&&pending.runtimeSteps===before.runtimeSteps+1,'only one slice per world frame, not per replay');
   assert(m.geometry===g&&!m.children.length&&JSON.stringify(Array.from(index.array))===original,'live source untouched while planning');
+  const captureScene=new T.Scene();now+=600;renderer.render(captureScene,camera);renderer.render(s,camera);
+  assert(api.preparationSnapshot().runtimePending===1&&!m.children.length,'standalone captures cannot cancel or synchronously finish the active world job');
   for(let i=0;i<100&&!m.children.length;i++){now+=16;draw(s,[s]);}
   assert(m.children.length>1&&api.preparationSnapshot().runtimePending===0,'runtime plan publishes to the original root');
   assert(api.preparationSnapshot().runtimeTrianglesPeak<=api.preparationSnapshot().runtimeTriangleBudget,'deterministic per-frame triangle budget');
@@ -448,7 +450,8 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   assert(api.preparationSnapshot().runtimeCancelled===cancellations+1&&!edited.children.length,'version edit invalidates an in-flight plan');
   api.invalidateSpatialPlan(edited);assert(api.preparationSnapshot().runtimePending===0,'explicit invalidation releases unfinished work');
   now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===1);
-  s.remove(edited);now+=16;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===0&&!edited.children.length,'removed source cannot publish');
+  s.remove(edited);assert(api.preparationSnapshot().runtimePending===0,'removed source releases job without another render');now+=16;draw(s,[s]);assert(!edited.children.length,'removed source cannot publish');
+  const disposed=make();s.add(disposed);now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===1);disposed.geometry.dispose();assert(api.preparationSnapshot().runtimePending===0,'geometry disposal immediately drops pending work');s.remove(disposed);
   const owner=make();s.add(owner);now+=600;draw(s,[s]);let notice;
   owner.userData.onTerrainGeometryReady=x=>{notice=x;};now+=16;draw(s,[s]);
   assert(owner.children.length>1&&notice===owner.children[0].geometry,'late owner callback returns to immediate shared-index path');
@@ -458,6 +461,16 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   api.setRuntimeSlicingEnabled(false);assert(api.preparationSnapshot().runtimePending===0);
   now+=16;draw(s,[s]);assert(interrupted.children.length>1,'A/B rollback resumes immediate planning');
   api.setRuntimeSlicingEnabled(true);
+  const broken=make();s.add(broken);const source=broken.geometry,raw=JSON.stringify(Array.from(source.index.array)),add=broken.add;
+  broken.add=function(child){add.call(this,child);throw Error('injected runtime attach failure');};
+  const errors=api.preparationSnapshot().runtimeErrors;
+  const warn=context.console.warn;context.console.warn=(label,error)=>{if(label!=='[terrain runtime] spatial preparation failed'||error?.message!=='injected runtime attach failure')warn(label,error);};
+  try {now+=600;draw(s,[s]);for(let i=0;i<100&&api.preparationSnapshot().runtimeErrors===errors;i++){now+=16;draw(s,[s]);}}finally{context.console.warn=warn;}
+  assert(api.preparationSnapshot().runtimeErrors===errors+1&&broken.geometry===source&&!broken.children.length&&JSON.stringify(Array.from(source.index.array))===raw,'failed attachment retains the original drawable and its index');
+  broken.add=add;
+  now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===0,'unchanged failed plan does not spin');
+  api.invalidateSpatialPlan(broken);now+=600;draw(s,[s]);for(let i=0;i<100&&!broken.children.length;i++){now+=16;draw(s,[s]);}
+  assert(broken.children.length>1,'explicit invalidation permits recovery');
 }
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
