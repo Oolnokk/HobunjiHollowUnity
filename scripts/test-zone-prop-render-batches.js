@@ -464,6 +464,7 @@ childUndo();
   while(frames<100&&!holder(sliced).children.length){clock+=16;undo=step(sliced);frames++;if(!holder(sliced).children.length)assert(sourceVisible(sliced),'originals draw through every incomplete slice');undo?.();}
   assert(frames>2&&frames<100,'large merge progresses to completion without starvation');
   assert.strictEqual(holder(sliced).children.length,1);
+  assert(holder(sliced).children[0].userData.geometryAutoLODExclude===true,'merged proxy excluded from independent AutoLOD');
   const merged=holder(sliced).children[0].geometry;
   assert(Batches.hasPreparedBounds(merged),'completed full bounds are certified');
   assert(Batches.snapshot().slicedSteps-before.slicedSteps===frames);
@@ -510,5 +511,25 @@ childUndo();
   const begin=Batches.snapshot().slicedOps;step(timed)?.();clock+=1100;reads=0;assert.strictEqual(step(timed),null);
   assert(Batches.snapshot().slicedOps-begin<Batches.snapshot().mergeSliceOps,'time deadline stops before the deterministic cap');
   win.performance.now=()=>clock;Batches.setSlicedEnabled(false);Batches.setSlicedEnabled(true);
+  // A published source backing-array edit must also invalidate the old proxy.
+  const live=fixture(4);undo=init(live);assert(undo&&holder(live).children.length===1);undo();
+  const liveAttr=live.a.geometry.attributes.position;liveAttr.array=liveAttr.array.slice();liveAttr.array[0]+=1;
+  clock+=16;undo=step(live);
+  assert(live.a.visible&&holder(live).children.length===0,'published stale proxy retires immediately on backing-array change');undo?.();
+  // Synthetic count-only oversize fixture: no oversized allocation or draw is needed.
+  const oversized=fixture(4);const sourceAttr=oversized.a.geometry.attributes.position;
+  oversized.a.geometry.computeBoundingSphere();oversized.b.geometry.computeBoundingSphere();
+  const realCount=sourceAttr.count;sourceAttr.count=2000000;
+  const refusals=Batches.snapshot().slicedOversize,jobs=Batches.snapshot().slicedJobs;
+  assert.strictEqual(init(oversized),null);
+  assert.strictEqual(Batches.snapshot().slicedOversize,refusals+1);
+  assert.strictEqual(Batches.snapshot().slicedJobs,jobs,'oversize rejected before starting a job');
+  const skipped=Batches.snapshot().slicedOversizeSkips;
+  for(let i=0;i<3;i++){clock+=1100;step(oversized)?.();}
+  assert.strictEqual(Batches.snapshot().slicedOversize,refusals+1,'unchanged oversized group not retried');
+  assert(Batches.snapshot().slicedOversizeSkips>skipped);
+  assert.strictEqual(Batches.snapshot().slicedBytes,0);
+  sourceAttr.count=realCount;clock+=1100;step(oversized)?.();clock+=1100;undo=step(oversized);
+  assert(undo&&holder(oversized).children.length===1,'shrinking group can batch after settling');undo();
 }
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
