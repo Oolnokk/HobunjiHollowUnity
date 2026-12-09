@@ -534,18 +534,26 @@
   function prepareScene(scene) {
     const now = performance.now(); // All terrain preparation stages share the same timestamp.
     preparationStats.renderPasses++;
+    const jigsawPerf = window.PerfProfiler?.begin('terrain prep: Jigsaw UV scan');
     const baked = scanJigsawScene(scene, now); // Repair authored surfaces before chunks adopt the final buffers.
+    window.PerfProfiler?.end(jigsawPerf);
     if (baked) {
       preparationStats.jigsawMutations += baked;
+      const repairPerf = window.PerfProfiler?.begin('terrain prep: natural surface repair');
       window.NaturalSurfaceStretchPostJigsaw?.inspectSceneTerrain(scene);
+      window.PerfProfiler?.end(repairPerf);
     }
+    const splitPerf = window.PerfProfiler?.begin('terrain prep: spatial split');
     const chunks = scanChunkScene(scene, now); // Geometry notifications must see the shared chunk index.
+    window.PerfProfiler?.end(splitPerf);
     preparationStats.chunkMutations += chunks;
     const last = lastGeometryNoticeAt.get(scene); // A mutation bypasses the ordinary notification interval.
     if (baked || chunks || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
       lastGeometryNoticeAt.set(scene, now);
       preparationStats.geometryNoticeScans++;
+      const ownerPerf = window.PerfProfiler?.begin('terrain prep: geometry-owner notifications');
       preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene);
+      window.PerfProfiler?.end(ownerPerf);
     } else {
       preparationStats.geometryNoticeScansAvoided++;
     }

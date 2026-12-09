@@ -135,6 +135,8 @@
   let _lastDataLossRisk = null; // Set when a push was skipped because it looked like it would destroy folder data.
   let _lastPatternMirror = null; // Most recent custom-motif portability result, surfaced through save diagnostics.
   let _committedFileState = null; // Per-file content fingerprints and timestamps used to skip unchanged canonical writes.
+  const _committedSizeBaselines = new WeakMap(); // Exact committed JSON lengths, keyed by the specific known disk metadata object.
+  let _integritySizeReuses = 0; // Save Diagnostics: large entity serializations avoided.
   let _lastManifestStamp = null; // The completed manifest must still be present before a no-op autosave is permitted.
   let _lastSaveWork = { written: 0, unchanged: 0 }; // File-level save counts exposed in mobile diagnostics.
   let _unchangedAutosavesSkipped = 0; // Automatic saves avoided because captured live data did not change.
@@ -167,6 +169,7 @@
       patternMirror: _lastPatternMirror,
       saveFileWork: { ..._lastSaveWork },
       unchangedAutosavesSkipped: _unchangedAutosavesSkipped,
+      integritySizeReuses: _integritySizeReuses,
       recoveryRefreshPending: _recoveryNeedsRefresh,
       browserMirrorWarning: _lastBrowserMirrorWarning || null,
       recoverySaveVersion: RECOVERY_SAVE_VERSION,
@@ -189,9 +192,21 @@
   const DATA_LOSS_SHRINK_RATIO = 0.4; // an existing entity shrinking below 40% of its prior size is suspicious
   const DATA_LOSS_MIN_OLD_SIZE = 200; // ignore trivially small entities to avoid false positives on brand-new characters
 
-  function describeDataLossRisk(oldMeta, newMeta) {
+  function entityIntegritySize(entity, dirName, nameField, sizes) {
+    const key = fileKey(dirName, slugify(entity[nameField]) + '-' + entity.id + '.json'); // Same filenames as the canonical writer.
+    const entry = sizes?.get(key);
+    const digest = typeof entry === 'string' ? entry : entry?.digest;
+    // Both worker and synchronous hashers include the exact JS string length in the digest.
+    const length = typeof digest === 'string' && /^\d+:[0-9a-z]+:[0-9a-z]+$/.test(digest) ? Number(digest.split(':', 1)[0]) : NaN;
+    if (Number.isSafeInteger(length) && length > 0) { _integritySizeReuses++; return length; }
+    return jsonSize(entity); // Imports, unknown baselines and external caller snapshots retain the original check.
+  }
+
+  function describeDataLossRisk(oldMeta, newMeta, privateDelta = null) {
     if (!oldMeta) return null; // no known baseline yet (e.g. first push into this folder) -- nothing to protect
 
+    const oldSizes = _committedSizeBaselines.get(oldMeta); // Only an exact successful disk baseline authorizes size reuse.
+    const newSizes = privateDelta?.digests; // Only the folder core's own detached, unexposed runtime capture is eligible.
     const oldChars = oldMeta.characters || [];
     const newChars = newMeta.characters || [];
     const oldWorlds = oldMeta.worlds || [];
@@ -209,8 +224,8 @@
       if (!oldChar?.id) continue;
       const newChar = newCharById.get(oldChar.id);
       if (!newChar) continue;
-      const oldSize = jsonSize(oldChar);
-      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newChar) < oldSize * DATA_LOSS_SHRINK_RATIO) {
+      const oldSize = entityIntegritySize(oldChar, CHARACTERS_DIR, 'nickname', oldSizes);
+      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && entityIntegritySize(newChar, CHARACTERS_DIR, 'nickname', newSizes) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldChar.nickname || oldChar.id}" would shrink drastically (looks like lost inventory or progress)`;
       }
     }
@@ -220,8 +235,8 @@
       if (!oldWorld?.id) continue;
       const newWorld = newWorldById.get(oldWorld.id);
       if (!newWorld) continue;
-      const oldSize = jsonSize(oldWorld);
-      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && jsonSize(newWorld) < oldSize * DATA_LOSS_SHRINK_RATIO) {
+      const oldSize = entityIntegritySize(oldWorld, WORLDS_DIR, 'label', oldSizes);
+      if (oldSize >= DATA_LOSS_MIN_OLD_SIZE && entityIntegritySize(newWorld, WORLDS_DIR, 'label', newSizes) < oldSize * DATA_LOSS_SHRINK_RATIO) {
         return `"${oldWorld.label || oldWorld.id}" would shrink drastically (looks like lost farm/world data)`;
       }
     }
@@ -314,14 +329,19 @@
   async function writeJsonFile(dirHandle, filename, data) {
     const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(data));
+    const writeToken=window.GameplayHitchRecorder?.beginActivity?.('save: JSON stringify file');
+    let raw;
+    try { raw=JSON.stringify(data); } finally { window.GameplayHitchRecorder?.endActivity?.(writeToken,raw?.length); }
+    await writable.write(raw);
     await writable.close();
   }
 
   async function readJsonFile(dirHandle, filename) {
     try {
       const file = await (await dirHandle.getFileHandle(filename)).getFile();
-      return JSON.parse(await file.text());
+      const raw=await file.text();
+      const readToken=window.GameplayHitchRecorder?.beginActivity?.('save: JSON parse file');
+      try { return JSON.parse(raw); } finally { window.GameplayHitchRecorder?.endActivity?.(readToken,raw.length); }
     } catch (error) {
       if (error?.name === 'NotFoundError') return null;
       throw error;
@@ -451,7 +471,10 @@
     _sliceYields++;
   }
   async function contentFingerprintSliced(raw) {
-    if (!_sliceYielding) return contentFingerprint(raw);
+    if (!_sliceYielding) {
+      const token=window.GameplayHitchRecorder?.beginActivity?.('save: synchronous content hash');
+      try { return contentFingerprint(raw); } finally { window.GameplayHitchRecorder?.endActivity?.(token,raw.length); }
+    }
     const remaining = _sliceDeadline - sliceNow(); // Worker waits share the cumulative headroom deadline.
     if (raw.length >= 1_000_000 && remaining > 0 && window.HobunjiAutosaveScheduler) {
       const digest = await window.HobunjiAutosaveScheduler.hash(raw, { signal: _sliceController?.signal, timeout: remaining }); // Immutable JSON text; no live objects cross the worker boundary.
@@ -490,6 +513,14 @@
     return deviceId ? { version: 1, lastWriterDeviceId: deviceId, writtenAt: Date.now() } : null;
   }
 
+  // Time synchronous serialization only; never retain payloads in diagnostics.
+  function stringifySaveStage(value, label) {
+    const token=window.GameplayHitchRecorder?.beginActivity?.(label);
+    let raw;
+    try { raw=JSON.stringify(value); return raw; }
+    finally { window.GameplayHitchRecorder?.endActivity?.(token,raw?.length); }
+  }
+
   async function prepareChangedFiles(meta, layouts) {
     const committed = _committedFileState; // Existing canonical digests let unchanged entities be serialized exactly once.
     const stamp = writerProvenance(); // Per-entity stamps are applied only when the canonical entity's data actually changed.
@@ -509,7 +540,7 @@
       }
 
       await yieldSlice(); // Background saves: each entity starts in a fresh slice.
-      let raw = JSON.stringify(value); // One JSON pass for a normal unchanged entity, not an extra comparison pass.
+      let raw = stringifySaveStage(value,'save: delta stringify '+dirName); // One JSON pass for a normal unchanged entity, not an extra comparison pass.
       await yieldSlice();
       let digest = await contentFingerprintSliced(raw);
       const oldDigest = committed?.get(key)?.digest;
@@ -520,7 +551,7 @@
         if (entityChanged) {
           value[PROVENANCE_KEY] = { ...stamp };
           await yieldSlice();
-          raw = JSON.stringify(value); // A second pass is needed only for changed entities whose new writer is embedded.
+          raw = stringifySaveStage(value,'save: changed entity stringify '+dirName); // A second pass is needed only for changed entities whose new writer is embedded.
           digest = await contentFingerprintSliced(raw);
         }
       }
@@ -569,7 +600,7 @@
       }
     }
     await yieldSlice();
-    const raw = JSON.stringify(payload); // Only the single file currently being committed occupies a JSON string.
+    const raw = stringifySaveStage(payload,'save: write payload stringify '+dirName); // Only the single file currently being committed occupies a JSON string.
     await yieldSlice();
     const actualDigest = await contentFingerprintSliced(raw); // The catalog must describe bytes committed, never an earlier mutable snapshot.
     if (digest !== undefined && actualDigest !== digest) {
@@ -993,11 +1024,12 @@
   function farmLayoutFingerprint(layouts, fileState = null) {
     // Keep only compact, ordered fingerprints, not a second full-size JSON
     // mirror of every farm in memory between saves.
-    return JSON.stringify(Object.keys(layouts || {}).sort().map(id => {
+    const token=window.GameplayHitchRecorder?.beginActivity?.('save: farm layout fingerprint');
+    try { return JSON.stringify(Object.keys(layouts || {}).sort().map(id => {
       const entry = fileState?.get(fileKey(FARM_LAYOUTS_DIR, farmLayoutFilename(id)));
       const committedDigest = typeof entry === 'string' ? entry : entry?.digest; // Successful writer can reuse its already-calculated file digest.
       return [id, committedDigest || contentFingerprint(JSON.stringify({ worldId: id, layout: layouts[id] }))];
-    }));
+    })); } finally { window.GameplayHitchRecorder?.endActivity?.(token); }
   }
 
   function folderFarmLayoutsDiffer(folderMeta, browserLayouts, folderLayouts) {
@@ -1062,13 +1094,21 @@
 
     const wasArmed = _autoSyncArmed; // The first save that arms a folder still imports its recovery history.
     try {
+      let capturedHere = false; // Only locally captured, detached snapshots can reuse their delta lengths for the incoming integrity check.
       const runtime = window.HobunjiRuntimeSave; // All ordinary folder writes, including timers and Settings, capture current gameplay without first writing browser storage.
       if (!snapshot && window.__hobunjiGameStarted === true && runtime?.isReady?.() && typeof runtime.captureSnapshot === 'function') {
-        const captured = runtime.captureSnapshot({ reason: reason || 'folder-sync' }); // Restore/import snapshots remain exact and bypass live capture.
+        const captureToken=window.GameplayHitchRecorder?.beginActivity?.('save: capture live runtime');
+        let captured;
+        try { captured=runtime.captureSnapshot({ reason: reason || 'folder-sync' }); }
+        finally { window.GameplayHitchRecorder?.endActivity?.(captureToken); } // Restore/import snapshots remain exact and bypass live capture.
         if (!captured?.ok || !captured.snapshot) throw new Error(captured?.error || 'Could not capture the live folder save.');
         snapshot = captured.snapshot;
+        capturedHere = true;
       }
-      const saveSnapshot = normalizeSnapshot(snapshot || snapshotFromBrowser()); // Explicit manual/restore writes can pin the exact snapshot being committed.
+      const normalizeToken=window.GameplayHitchRecorder?.beginActivity?.('save: normalize snapshot');
+      let saveSnapshot;
+      try { saveSnapshot=normalizeSnapshot(snapshot || snapshotFromBrowser()); }
+      finally { window.GameplayHitchRecorder?.endActivity?.(normalizeToken); } // Explicit manual/restore writes can pin the exact snapshot being committed.
       const meta = saveSnapshot.meta;
       const farmLayouts = saveSnapshot.farmLayouts;
       const missingLock = !force && uncheckpointedLockRegression(meta); // A browser quota failure must not undo a lock penalty already written to the primary folder.
@@ -1103,7 +1143,7 @@
       }
 
       if (!force) {
-        const risk = describeDataLossRisk(_lastKnownFolderMeta, meta);
+        const risk = describeDataLossRisk(_lastKnownFolderMeta, meta, capturedHere ? delta : null); // Caller-owned snapshots always remeasure their incoming entities.
         if (risk) {
           _lastDataLossRisk = risk;
           _lastError = `Skipped saving to the folder: this browser's save ${risk}. Save Now again to confirm the overwrite.`;
@@ -1194,6 +1234,7 @@
       catch { _lastManifestStamp = null; }
       _lastSaveWork = work;
       _lastKnownFolderMeta = meta;
+      _committedSizeBaselines.set(meta, nextFiles); // Publish sizes only after the canonical manifest commit succeeded.
       _lastKnownFolderProvenance = committedWriter;
       _lastSyncedAt = savedAt;
       _lastAction = automatic ? 'autosaved-browser-to-folder' : 'saved-browser-to-folder';
@@ -1210,7 +1251,9 @@
           _lastBrowserMirrorWarning = 'Primary folder saved; newer browser changes made during the disk write were preserved.';
           if (_autoSyncArmed) scheduleChangeSync(); // The poll's new baseline below must not hide edits made during the disk write.
         } else {
-          window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); // Refresh only the canonical browser cache after the durable disk commit.
+          const mirrorToken=window.GameplayHitchRecorder?.beginActivity?.('save: apply browser mirror');
+          try { window.HobunjiSaveSnapshot?.apply?.(saveSnapshot, { folderBacked: true }); }
+          finally { window.GameplayHitchRecorder?.endActivity?.(mirrorToken); } // Refresh only the canonical browser cache after the durable disk commit.
         }
       } catch (mirrorError) {
         _lastBrowserMirrorWarning = `Primary folder saved; browser cache could not be updated: ${String(mirrorError?.message || mirrorError)}`;
@@ -1284,8 +1327,9 @@
     _sliceBudgetMs = Math.max(1, Math.min(SLICE_BUDGET_MS, Number(options.idleBudget) || SLICE_BUDGET_MS));
     _sliceStartedAt = sliceNow();
     _sliceDeadline = _sliceStartedAt + 2000;
+    window.GameplayHitchRecorder?.noteActivity?.('save: folder sync start');
     try { return await _syncNowImpl(options); }
-    finally { _sliceYielding = false; _sliceController = null; }
+    finally { _sliceYielding = false; _sliceController = null; window.GameplayHitchRecorder?.noteActivity?.('save: folder sync finish'); }
   }
 
   async function syncSnapshot(snapshot, options = {}) {

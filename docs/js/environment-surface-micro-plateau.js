@@ -60,6 +60,11 @@
   let slushUvMapRuns = 0; // Mobile profiling: connected UV solver executions for Coldmuck.
   let snowUvMapRuns = 0; // Mobile profiling: costly whole-zone harmonic UV solver executions.
   let snowDepthUpdates = 0; // Counts depth changes applied to the existing snow buffers.
+  let lastDepthStartMs = null, lastDepthEndMs = null; // Real interval of latest depth work, for hitch correlation.
+  let lastDepthArea = null; // Area at the last depth update, independent of subsequent transitions.
+  let lastDepthVertices = 0, lastDepthFootprintCells = 0; // Actual work counts on the last depth step.
+  let lastGrassStartMs = null, lastGrassEndMs = null, lastGrassArea = null, grassScans = 0; // Bounded timing of the existing periodic grass sweep.
+  let lastBuildStartMs = null, lastBuildEndMs = null, lastBuildArea = null; // Surface construction interval.
   let lastSnowDepthUpdateMs = 0; // Mobile diagnostic for the last depth update.
   let textureState = 'not-requested';
   let snowTexture = null;
@@ -423,17 +428,20 @@
   // mixes with farmland in a way that would make a partial cover look wrong.
   function setGrassHidden(scene, hidden) {
     if (!scene?.traverse) return;
+    const started = now(); // Diagnostic only when this existing rare traversal executes.
     scene.traverse(node => {
       const data = node?.userData;
       if (!data?.isWildernessGrassChunkGroup && !data?.isRichFoliageBillboard) return;
       if (hidden) {
         if (data.environmentSurfaceMicroPlateauPrevVisible === undefined) data.environmentSurfaceMicroPlateauPrevVisible = node.visible;
-        node.visible = false;
+        if (node.visible !== false) node.visible = false;
       } else if (data.environmentSurfaceMicroPlateauPrevVisible !== undefined) {
         node.visible = data.environmentSurfaceMicroPlateauPrevVisible;
         delete data.environmentSurfaceMicroPlateauPrevVisible;
       }
     });
+    grassScans++;
+    lastGrassStartMs = started; lastGrassEndMs = now(); lastGrassArea = activeArea;
   }
 
   function rampCornerY(grid, ci, cj, fallback) {
@@ -641,54 +649,59 @@
   // culling/draw-call partitioning, applied AFTER UV mapping so it never
   // affects texture continuity (the same order real terrain uses: split
   // into GPU-friendly spatial chunks only once the source UVs are final).
+  // Each tile's vertices belong to exactly two affine height families: rooted (h)
+  // and raised (h + delta). Their four extrema are sufficient at every depth,
+  // including contour summit tiles and edges where the winning family changes.
   function makeSlushTileFootprint(state, chunk) {
-    // The cap's Float32 samples already include rooted edges, ramps and locale hills.
     const right = Math.min(state.cols, chunk.col + CHUNK_TILES);
     const bottom = Math.min(state.rows, chunk.row + CHUNK_TILES);
-    const width = right - chunk.col; // Compact row stride, including clipped edge chunks.
-    const slushTileHeights = new Float32Array(width * (bottom - chunk.row)); // NaN denotes a dry tile; Infinity is unknown wet height.
-    slushTileHeights.fill(NaN);
-    const slushTileMinHeights = slushTileHeights.slice(); // Exact low corners certify flat tiles inside a wet replay's scissor.
-    let covered = 0; // Full chunks can use a constant-time neighborhood test.
+    const width = right - chunk.col;
+    const slushTileHeights = new Float32Array(width * (bottom - chunk.row));
+    slushTileHeights.fill(NaN); // Dry tile sentinel remains distinct from unknown wet height.
+    const slushTileMinHeights = slushTileHeights.slice();
+    const depthExtrema = new Float32Array(slushTileHeights.length * 4); // Immutable per-cell [root max,min,raised max,min].
+    depthExtrema.fill(NaN); // Dry or invalid sample. Covered cells remain distinguishable by their public top.
+    let covered = 0;
     for (let row = chunk.row; row < bottom; row++) {
       for (let col = chunk.col; col < right; col++) {
-        const heights = state.cameraHeights[row * state.width + col - state.minCol];
+        const key = row * state.width + col - state.minCol;
+        const heights = state.cameraHeights[key];
         if (!heights) continue;
-        let top = -Infinity, bottomY = Infinity; // Bounds of this tile's actual cap triangles.
-        for (const height of heights) {
-          top = Math.max(top, height);
-          bottomY = Math.min(bottomY, height);
+        const mask = state.cameraMasks?.[key] || 0;
+        let rootMax = -Infinity, rootMin = Infinity, raisedMax = -Infinity, raisedMin = Infinity;
+        for (let i = 0; i < heights.length; i++) {
+          const h = heights[i];
+          if ((mask >>> i) & 1) { raisedMax = Math.max(raisedMax,h); raisedMin = Math.min(raisedMin,h); }
+          else { rootMax = Math.max(rootMax,h); rootMin = Math.min(rootMin,h); }
         }
-        const cell = (row - chunk.row) * width + col - chunk.col;
+        const cell = (row - chunk.row) * width + col - chunk.col, offset = cell * 4;
+        depthExtrema[offset] = rootMax; depthExtrema[offset+1] = rootMin;
+        depthExtrema[offset+2] = raisedMax; depthExtrema[offset+3] = raisedMin;
+        const top = Math.max(rootMax,raisedMax);
         slushTileHeights[cell] = Number.isFinite(top) ? top : Infinity;
-        slushTileMinHeights[cell] = bottomY;
+        slushTileMinHeights[cell] = Math.min(rootMin,raisedMin);
         covered++;
       }
     }
     return { bounds: [chunk.col, chunk.row, right, bottom], slushTileHeights, slushTileMinHeights,
-      slushFull: covered === slushTileHeights.length, staticSlush: true };
+      slushFull: covered === slushTileHeights.length, staticSlush: true, depthExtrema };
   }
 
   function refreshSlushFootprint(state, mesh, depth) {
     const footprint = mesh.userData.hobunjiWaterTileFootprint;
-    if (!footprint) return;
-    const [left, top, right, bottom] = footprint.bounds;
-    const delta = depth - state.depth; // Same reference as mesh and camera; rooted vertices stay at original height.
-    for (let row = top; row < bottom; row++) for (let col = left; col < right; col++) {
-      const key = row * state.width + col - state.minCol;
-      const heights = state.cameraHeights[key];
-      if (!heights) continue;
-      const mask = state.cameraMasks[key];
-      let max = -Infinity, min = Infinity; // Refresh both extrema after moving the lifted vertices.
-      for (let i = 0; i < heights.length; i++) {
-        const height = heights[i] + ((mask >> i) & 1) * delta;
-        max = Math.max(max, height);
-        min = Math.min(min, height);
-      }
-      const cell = (row - top) * (right - left) + col - left;
-      footprint.slushTileHeights[cell] = max;
-      footprint.slushTileMinHeights[cell] = min;
+    if (!footprint) return 0;
+    const { slushTileHeights: tops, slushTileMinHeights: bottoms, depthExtrema: extrema } = footprint;
+    const delta = depth - state.depth; // Always use original build depth; no accumulating Float32 error.
+    if (!extrema) return 0; // All production footprints are built by the owner above.
+    let updated = 0;
+    for (let cell = 0, i = 0; cell < tops.length; cell++, i += 4) {
+      if (Number.isNaN(tops[cell])) continue; // Dry holes never become covered from depth alone.
+      const top = Math.max(extrema[i], extrema[i+2] + delta);
+      tops[cell] = Number.isFinite(top) ? top : Infinity; // Invalid covered samples stay conservatively wet.
+      bottoms[cell] = Math.min(extrema[i+1], extrema[i+3] + delta);
+      updated++;
     }
+    return updated;
   }
 
   function makeChunkMeshFromRange(combinedPosition, combinedUv, chunk, mode, state, indices, lifted) {
@@ -817,7 +830,8 @@
     activeDepth = state.depth;
     cameraSurfaceState = state;
     buildCount++;
-    lastBuildMs = now() - started;
+    lastBuildStartMs = started; lastBuildEndMs = now(); lastBuildArea = activeArea;
+    lastBuildMs = lastBuildEndMs - started;
     if (grassHiddenScene !== scene) {
       setGrassHidden(scene, true); // Existing covered tiles stay hidden across depth-only rebuilds.
       grassHiddenScene = scene;
@@ -998,13 +1012,17 @@
   function updateSnowDepth(depth) {
     const started = now(); // Measures CPU cost for the mobile performance snapshot.
     const delta = depth - cameraSurfaceState.depth; // Relative to the original build, independent of earlier steps.
+    let vertices = 0, cells = 0; // Counts work during an actual depth update, not on ordinary frames.
     for (const buffer of cameraSurfaceState.depthBuffers) {
       applySnowDepthBuffer(buffer, delta);
-      if (activeMode === 'slush') refreshSlushFootprint(cameraSurfaceState, buffer.mesh, depth);
+      vertices += buffer.offsets.length;
+      if (activeMode === 'slush') cells += refreshSlushFootprint(cameraSurfaceState, buffer.mesh, depth);
     }
     activeDepth = depth;
     snowDepthUpdates++;
-    lastSnowDepthUpdateMs = now() - started;
+    lastDepthStartMs = started; lastDepthEndMs = now(); lastDepthArea = activeArea;
+    lastDepthVertices = vertices; lastDepthFootprintCells = cells;
+    lastSnowDepthUpdateMs = lastDepthEndMs - started;
   }
 
   function resetForScene(scene, area, mode) {
@@ -1173,6 +1191,16 @@
     return object;
   }
 
+  // Read-only, constant-size context. Do not recompute forecasts or traverse scenes from a hitch capture.
+  function hitchContext() {
+    return { area: activeArea, mode: activeMode, active: !!root, depth: activeDepth,
+      depthUpdates: snowDepthUpdates, depthArea: lastDepthArea, depthStartMs: lastDepthStartMs, depthEndMs: lastDepthEndMs,
+      depthCpuMs: lastSnowDepthUpdateMs, depthVertices: lastDepthVertices, depthFootprintCells: lastDepthFootprintCells,
+      builds: buildCount, buildArea: lastBuildArea, buildStartMs: lastBuildStartMs, buildEndMs: lastBuildEndMs,
+      buildCpuMs: lastBuildMs, tileEdits: tileEditCount, grassScans, grassArea: lastGrassArea,
+      grassStartMs: lastGrassStartMs, grassEndMs: lastGrassEndMs };
+  }
+
   function debugSnapshot() {
     const mode = resolveMode();
     return {
@@ -1209,6 +1237,9 @@
       skippedDormantProjections, // Mobile QA: render hooks that didn't look up snow/season while dormant.
       snowUvMapRuns, // Mobile QA: expensive whole-zone UV relaxations performed.
       snowDepthUpdates,
+      depthFootprintCells: lastDepthFootprintCells,
+      depthVertices: lastDepthVertices,
+      grassScans,
       lastSnowDepthUpdateMs: Number(lastSnowDepthUpdateMs.toFixed(2)),
       buildCount,
       lastBuildMs: Number(lastBuildMs.toFixed(2)),
@@ -1217,7 +1248,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

@@ -145,6 +145,9 @@
       this.lastRebuild = null; // Bounded evidence of the most recent explicit invalidation.
       this.failedUntil = new Map(); // Backs off failed allocations instead of retrying/logging every frame.
       this.disposeChunk = config.disposeChunk || (record => disposeTaggedChunkObjects(record.group));
+      this.disposeChunkStages = typeof config.disposeChunkStages==='function'?config.disposeChunkStages:null;
+      this.retiring=[]; // Detached groups awaiting bounded resource disposal; no longer resident or collidable.
+      this.lastStage=null;this.maxStageMs=0;this.lastRetireMs=0;this.lastRetire=null;this.lastIntegration=null;
       this.onChunkLoaded = config.onChunkLoaded || null;
       this.onChunkUnloaded = config.onChunkUnloaded || null;
       this.loaded = new Map(); // Holds only currently resident THREE scene chunks.
@@ -210,7 +213,7 @@
     finishLoad(key, cx, cz, bounds, group, payload, buildMs) {
       const record = { key, cx, cz, bounds, group, payload: payload || {}, buildMs, loadedAt: performance.now(), debugCage: null };
       this.loaded.set(key, record);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.failedUntil.delete(key);
       this.builds++;
       this.lastBuildMs = buildMs;
@@ -224,7 +227,7 @@
       const { key, cx, cz, bounds, group } = ctx; // Preserves partial payloads for the normal registry/resource cleanup owner.
       const record = this.loaded.get(key) || { key, cx, cz, bounds, group, payload: ctx.payload || {}, debugCage: null }; // Also handles an integration hook throwing after finishLoad registered the chunk.
       this.loaded.delete(key);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.queue.delete(key);
       this.failedUntil.set(key, performance.now() + 5000);
       try { this.onChunkUnloaded?.(record); } catch (cleanupError) { console.error('[wilderness-chunks] failed-build detach', cleanupError); }
@@ -279,11 +282,16 @@
         for (;;) {
           const stepStart = performance.now();
           const result = staged.iterator.next();
-          staged.workMs += performance.now() - stepStart;
+          const stepEnd=performance.now(),stepMs=stepEnd-stepStart;
+          staged.workMs += stepMs;
           staged.steps++;
+          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
+          this.maxStageMs=Math.max(this.maxStageMs,stepMs);
           if (result.done) {
             this.staged = null;
-            return this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
+            const record=this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
+            const endMs=performance.now();this.lastIntegration={key:staged.key,startMs:stepEnd,endMs,ms:endMs-stepEnd};
+            return record;
           }
           if (performance.now() - callStart >= budgetMs) return null;
         }
@@ -298,36 +306,56 @@
     // registered (vegetation/rock tiles, climb branches, owned GPU resources)
     // is released through the same unload hooks a finished chunk uses, with
     // whatever partial payload the stages had filled in.
-    cancelStaged(reason = 'explicit') {
+    cancelStaged(reason = 'explicit', deferRetire=false) {
       const staged = this.staged;
       if (!staged) return false;
       this.staged = null;
       try { staged.iterator.return?.(); } catch (_) {}
       const record = { key: staged.key, cx: staged.cx, cz: staged.cz, bounds: staged.bounds, group: staged.group, payload: staged.ctx.payload || {}, debugCage: null };
       try { this.onChunkUnloaded?.(record); } catch (error) { console.error('[wilderness-chunks] staged cancel detach failed ' + staged.key, error); }
-      this.disposeChunk(record);
-      this.scene.remove(staged.group);
-      staged.group.clear?.();
-      residencyVersion++; // Cancelling a partially built chunk changes scene residency.
+      this.retireRecord(record,deferRetire);
+      bumpResidency(this.scene); // Cancelling a partially built chunk changes scene residency.
       this.stagedCancels++;
       this.lastStageCancelReason = reason;
       return true;
     }
 
-    unload(key) {
+    retireRecord(record,deferRetire){
+      if(deferRetire&&this.disposeChunkStages){
+        this.scene.remove(record.group); // Logical retirement is immediate, disposal is paced.
+        this.retiring.push({record,iterator:this.disposeChunkStages(record)});
+      }else{
+        this.disposeChunk(record);
+        this.scene.remove(record.group);
+        record.group.clear?.();
+      }
+    }
+
+    stepRetiring(budgetMs){
+      if(!this.retiring.length)return 0;
+      const start=performance.now();
+      do{
+        const job=this.retiring[0];
+        try{if(!job.iterator.next().done)continue;}
+        catch(error){console.error('[wilderness-chunks] retirement failed',error);}
+        job.record.group.clear?.();this.retiring.shift();
+      }while(this.retiring.length&&performance.now()-start<budgetMs);
+      const endMs=performance.now();this.lastRetire={startMs:start,endMs,ms:endMs-start};
+      return this.lastRetireMs=endMs-start;
+    }
+
+    unload(key,deferRetire=false) {
       const record = this.loaded.get(key);
       if (!record) return false;
       this.onChunkUnloaded?.(record);
-      this.disposeChunk(record);
-      this.scene.remove(record.group);
-      record.group.clear?.();
+      this.retireRecord(record,deferRetire);
       this.loaded.delete(key);
-      residencyVersion++;
+      bumpResidency(this.scene);
       this.unloads++;
       return true;
     }
 
-    unloadOutside(centerCx, centerCz) {
+    unloadOutside(centerCx, centerCz, deferRetire=false) {
       // Map iteration is safe to delete the current entry from mid-loop (per
       // spec, only entries not yet visited could be affected, and unload()
       // only ever removes the key currently being visited), so this no
@@ -337,25 +365,26 @@
       // invokes does not itself add to or remove from this.loaded; a consumer
       // that ever needs to must take a snapshot here instead.
       for (const [key, record] of this.loaded) {
-        if (chebyshev(record.cx, record.cz, centerCx, centerCz) > UNLOAD_RADIUS) this.unload(key);
+        if (chebyshev(record.cx, record.cz, centerCx, centerCz) > UNLOAD_RADIUS) this.unload(key,deferRetire);
       }
       for (const [key, request] of this.queue) {
         if (chebyshev(request.cx, request.cz, centerCx, centerCz) > LOAD_RADIUS) { this.queue.delete(key); this.queueDrops++; }
       }
-      if (this.staged && chebyshev(this.staged.cx, this.staged.cz, centerCx, centerCz) > LOAD_RADIUS) this.cancelStaged('moved-out-of-range');
+      if (this.staged && chebyshev(this.staged.cx, this.staged.cz, centerCx, centerCz) > LOAD_RADIUS) this.cancelStaged('moved-out-of-range',deferRetire);
     }
 
-    unloadAll() {
-      this.cancelStaged();
+    unloadAll(deferRetire=false) {
+      if(!deferRetire)this.stepRetiring(Infinity); // Explicit scene destruction must leave no orphaned resources.
+      this.cancelStaged('explicit',deferRetire);
       this.queue.clear();
       this.failedUntil.clear();
-      for (const key of [...this.loaded.keys()]) this.unload(key);
+      for (const key of [...this.loaded.keys()]) this.unload(key,deferRetire);
       this.centerCx = null;
       this.centerCz = null;
       this.streamCooldownSeconds = 0;
     }
 
-    setCenter(col, row) {
+    setCenter(col, row, deferRetire=false) {
       const centerCx = clamp(tileToChunk(col), 0, this.maxCx);
       const centerCz = clamp(tileToChunk(row), 0, this.maxCz);
       const changed = centerCx !== this.centerCx || centerCz !== this.centerCz; // Stationary players need no static neighborhood traversal.
@@ -375,7 +404,7 @@
       this.centerCx = centerCx;
       this.centerCz = centerCz;
       this.centerChanges++;
-      this.unloadOutside(centerCx, centerCz); // Drop stale jobs before adding the destination neighborhood.
+      this.unloadOutside(centerCx, centerCz, deferRetire); // Drop stale jobs before adding the destination neighborhood.
       this.enqueueNeighborhood(centerCx, centerCz);
       for (const record of this.loaded.values()) {
         updateDebugCage(record, record.cx === centerCx && record.cz === centerCz);
@@ -383,6 +412,7 @@
     }
 
     prime(col, row) {
+      this.stepRetiring(Infinity); // Loading-screen/explicit arrival must not carry a retirement backlog into a replacement build.
       this.inactiveSeconds = 0;
       this.setCenter(col, row);
       const requests = [];
@@ -404,17 +434,28 @@
 
     updateActive(col, row, dt = 0) {
       this.inactiveSeconds = 0;
-      this.setCenter(col, row);
+      const start=performance.now();
+      this.setCenter(col, row, true);
       const elapsed = Math.max(0, Number(dt) || 0); // Used to count down the low-memory allocation interval without tying it to frame rate.
       this.streamCooldownSeconds = Math.max(0, this.streamCooldownSeconds - elapsed);
+      if(!this.retiring.length&&!this.staged&&!this.queue.size)return;
+      let budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Shared retirement and construction budget.
+      const currentKey=chunkKey(this.centerCx,this.centerCz);
+      const needsCurrent=!this.loaded.has(currentKey)&&(this.staged?.key===currentKey||this.queue.has(currentKey)); // Arrival terrain takes precedence over disposal backlog.
+      if(this.retiring.length&&!needsCurrent){
+        if(budget>0)this.stepRetiring(budget);
+        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+        if(this.retiring.length||budget<=0)return;
+      }
+      if(this.disposeChunkStages&&budget<=0)return;
       if (this.staged) {
         // A paced build is mid-flight: keep advancing it; the next queued chunk
         // starts only once it has finished.
-        if (this.stepStaged(STAGED_BUILD_FRAME_BUDGET_MS)) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
+        if (this.stepStaged(Math.max(0,budget))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
       if (!this.queue.size) return; // Steady state once the neighborhood is fully streamed in — skip the array copy/sort below entirely.
-      if (this.streamCooldownSeconds > 0) return; // Low-memory mode delays the next allocation-heavy build.
+      if (this.streamCooldownSeconds > 0&&!needsCurrent) return; // A missing current chunk must not wait behind the low-memory cooldown.
       // Only one build is allowed per update. Select nearest directly instead
       // of allocating and sorting a queue on every streaming frame.
       let next = null; // The best request at the CURRENT center, stable tie order.
@@ -426,7 +467,9 @@
       if (!next) return;
       if (this.buildChunkStages) {
         this.beginStaged(next.cx, next.cz);
-        if (this.stepStaged(STAGED_BUILD_FRAME_BUDGET_MS)) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
+        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+        if(this.disposeChunkStages&&budget<=0)return;
+        if (this.stepStaged(Math.max(0,budget))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
       this.load(next.cx, next.cz);
@@ -434,8 +477,11 @@
     }
 
     updateInactive(dt) {
+      const start=performance.now();
       this.inactiveSeconds += Math.max(0, Number(dt) || 0);
-      if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll();
+      if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll(!!this.disposeChunkStages);
+      const budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+      if(this.retiring.length&&budget>0)this.stepRetiring(budget);
     }
 
     rebuild(col = null, row = null, reason = 'terrain-edit') {
@@ -502,6 +548,7 @@
       const record = this.loaded.get(chunkKey(tileToChunk(col), tileToChunk(row)));
       if (!record || !object) return false;
       record.group.add(object);
+      bumpResidency(this.scene); // New tile-owned geometry must become discoverable on the next eligible scan.
       return true;
     }
 
@@ -525,6 +572,7 @@
         lowMemoryStreaming: LOW_MEMORY_STREAMING,
         streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
         stagedBuild: this.staged ? { key: this.staged.key, steps: this.staged.steps, workMs: Number(this.staged.workMs.toFixed(2)) } : null,
+        pendingRetirements:this.retiring.length,lastRetireMs:this.lastRetireMs,lastRetire:this.lastRetire?{...this.lastRetire}:null,lastIntegration:this.lastIntegration?{...this.lastIntegration}:null,lastStage:this.lastStage?{...this.lastStage}:null,maxStageMs:this.maxStageMs,
         stagedCancels: this.stagedCancels,
         lastStageCancelReason: this.lastStageCancelReason,
         centerChanges: this.centerChanges,
@@ -567,6 +615,7 @@
     if (!controller) return () => {};
     const region = { ...bounds, col: bounds.focusCol ?? (bounds.minCol + bounds.maxCol) / 2, row: bounds.focusRow ?? (bounds.minRow + bounds.maxRow) / 2 }; // Player focus chooses the one chunk held during playback.
     cinematicRegions.set(mapId, region);
+    controller.stepRetiring(Infinity);
     controller.cancelStaged();
     controller.queue.clear();
     controller.centerCx = clamp(tileToChunk(region.col), 0, controller.maxCx);
@@ -612,7 +661,9 @@
     refreshDebugText(false);
   }
 
-  let residencyVersion = 0; // Bumped on any chunk load/unload; lets render-only caches rescan on change instead of by timer.
+  let residencyVersion = 0; // Preserve the public global revision for existing consumers.
+  const sceneResidencyVersions=new WeakMap(); // Only the changed scene invalidates its cull candidates.
+  function bumpResidency(scene){residencyVersion++;sceneResidencyVersions.set(scene,(sceneResidencyVersions.get(scene)||0)+1);}
 
   function snapshot() {
     return {
@@ -846,7 +897,9 @@
     attachObject,
     update,
     snapshot,
+    hitchContext:area=>zones.get(area)?.snapshot()||null,
     residencyVersion: () => residencyVersion,
+    sceneResidencyVersion: scene=>sceneResidencyVersions.get(scene)||0,
     toggleDebug,
     auditResidency,
     formatResidencyAudit,

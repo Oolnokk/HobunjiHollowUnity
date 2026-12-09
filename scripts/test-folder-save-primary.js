@@ -25,6 +25,27 @@ const motifStore = read('docs/js/motif-store.js');
 const startupGuard = read('docs/js/session-persistence-startup-guard.js');
 const quitGuard = read('docs/js/folder-save-quit-guard.js');
 
+// Exercise the actual pure integrity guard with exact committed digest lengths.
+{
+  const start=core.indexOf('  function jsonSize(value)');
+  const end=core.indexOf('  function notify(',start);
+  const fixture=new Function('CHARACTERS_DIR','WORLDS_DIR','slugify','fileKey','_committedSizeBaselines',
+    'let _integritySizeReuses=0;'+core.slice(start,end)+';return {risk:describeDataLossRisk,reuses:()=>_integritySizeReuses};');
+  const sizes=new WeakMap();
+  const guard=fixture('characters','worlds',s=>String(s).toLowerCase(),(d,n)=>d+'/'+n,sizes);
+  const before={characters:[{id:'a',nickname:'Hero',bag:'x'.repeat(4000)}],worlds:[{id:'w',label:'Farm',history:'x'.repeat(4000)}]};
+  const after=JSON.parse(JSON.stringify(before));
+  const digest=v=>JSON.stringify(v).length+':a:b';
+  const files=m=>new Map([['characters/hero-a.json',digest(m.characters[0])],['worlds/farm-w.json',digest(m.worlds[0])]]);
+  sizes.set(before,files(before));
+  assert(guard.risk(before,after,{digests:files(after)})===null,'private snapshot reuses exact sizes without altering healthy guard result');
+  assert(guard.reuses()===4,'two previous and two incoming entity sizes reused');
+  after.worlds[0].history='';
+  assert(/farm\/world data/.test(guard.risk(before,after,{digests:files(after)})),'size reuse still rejects large world loss');
+  assert(/farm\/world data/.test(guard.risk(before,after)),'caller-owned snapshot still detects world loss by fresh serialization');
+  assert(/farm\/world data/.test(guard.risk(JSON.parse(JSON.stringify(before)),after)),'unrecognized old metadata still falls back to complete measurement');
+}
+
 // Syntax parse without executing browser globals.
 new Function(primary);
 new Function(emptyBootstrap);

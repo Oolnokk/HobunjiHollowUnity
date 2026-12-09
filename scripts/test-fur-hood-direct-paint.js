@@ -53,7 +53,7 @@ for (const sprite of ['furhood-base_tl_m.png', 'furhood-trim_tl_m.png', 'furhood
 }
 assert(editor.includes('FurHoodDirectPaintEditor.open'), 'button is wired to the real editor');
 assert.match(editor,/entry\.patterns\[gene\]\s*=\s*\{\s*motifPng:\s*path,\s*settings,\s*authoring\s*\}/,'runtime motif/setting fields remain unchanged while authoring is dev-only');
-assert(source.includes("patternDef?.garmentFixed === true && patternDef?.tiling === false"), 'non-tiling authored motifs use a fixed source frame');
+assert(source.includes("patternDef?.garmentFixed===true&&patternDef?.tiling===false"), 'non-tiling authored motifs use a fixed source frame');
 assert(source.includes('directMaskPass || anchored'), 'fixed garment motifs do not inherit the general weaving per-cell phase offset');
 assert(source.includes("['base', 'animalFront', 'animalBack'].includes(role)"), 'eligible fur mask excludes normal trim');
 assert(author.includes('api.renderClothingLayers'), 'authoring previews use the actual game compositor');

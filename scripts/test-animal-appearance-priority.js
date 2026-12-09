@@ -83,7 +83,31 @@ async function checkOptionalPrefetchFailure() {
   assert.equal(h.api.snapshot().pending, 0);
   assert.equal(h.api.snapshot().failures, 0, 'only actual pixel-compose failures count as failures');
 }
+async function checkDistanceAndInitialAppearance() {
+  const h = harness();
+  const req = (frame, options) => h.api.composeFrame('wolf', frame, {sig:frame}, false, options);
+  const jobs = [req('far', {distanceSquared:10000}), req('farm', {priority:'farm',distanceSquared:64}),
+    req('near', {distanceSquared:4}), req('pet-animation','pet'),
+    req('companion',{priority:'pet-initial',distanceSquared:1}), req('shoulder',{priority:'pet-initial',distanceSquared:0}),
+    req('shared',{distanceSquared:1000})];
+  assert.equal(h.api.promoteFrame('wolf','shared','shared',false,{distanceSquared:2}),true);
+  await Promise.all(jobs);
+  assert.equal(h.calls.join(','),'shoulder,companion,pet-animation,shared,near,farm,far');
+  assert.equal(h.api.snapshot().pending,0);
+}
+async function checkVisibleInitialAppearance() {
+  const h=harness();
+  const req=(frame,priority,distanceSquared)=>h.api.composeFrame('animal',frame,{sig:frame},false,{priority,distanceSquared});
+  const jobs=[req('distant','normal',90000),req('extra-run','pet',1),
+    req('near-far','near-initial',500),req('near-close','near-initial',25),
+    req('companion','pet-initial',1),req('shoulder-idle','shoulder-initial',0),req('shoulder-run','shoulder-initial',0)];
+  await Promise.all(jobs);
+  assert.equal(h.calls.join(','),'shoulder-idle,shoulder-run,companion,near-close,distant,near-far,extra-run','required shoulder frames and near first appearances come before extra animation, with a fairness turn');
+  assert.equal(h.api.snapshot().pending,0);
+}
 (async () => {
+  await checkVisibleInitialAppearance();
+  await checkDistanceAndInitialAppearance();
   await checkPriorities();
   await checkFairness();
   await checkPromotionAndRetry();

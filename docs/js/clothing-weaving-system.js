@@ -2551,7 +2551,70 @@
     return canvas;
   }
 
-  function buildPatternMask(width, height, rawPatternDef, motifImg) {
+  // Shared pure motif preparation (direct trim or ordinary source-space morphology).
+  function prepareWeavingMotif(mask,{width,height,direct=false,invert=false,fixed=false,thickness=0}) {
+    const separator=invert?null:buildMotifClusterSeparatorMask(mask,width,height);
+    if(direct)return {bbox:null,adjusted:mask,separator};
+    const bbox=fixed?{x0:0,y0:0,w:width,h:height}:findOpaqueBounds(mask,width,height);
+    const allowed=new Uint8Array(mask.length).fill(1);
+    return {bbox,adjusted:adjustMaskThickness(mask,allowed,width,height,thickness,separator),separator};
+  }
+
+  const MOTIF_HEADER_BYTES=24; // Six signed 32-bit fields: bbox presence/x/y/w/h and separator presence.
+  function prepareWeavingMotifBuffer(data,args) {
+    const n=args.width*args.height;
+    if(data.length!==MOTIF_HEADER_BYTES+2*n)throw new Error('Invalid weaving motif buffer length');
+    const header=new DataView(data.buffer,data.byteOffset,MOTIF_HEADER_BYTES);
+    const input=data.subarray(MOTIF_HEADER_BYTES,MOTIF_HEADER_BYTES+n);
+    const {bbox,adjusted,separator}=prepareWeavingMotif(input,args);
+    header.setInt32(0,bbox?1:0,true);
+    for(const [i,value] of [bbox?.x0,bbox?.y0,bbox?.w,bbox?.h].entries())header.setInt32(4+i*4,value||0,true);
+    header.setInt32(20,separator?1:0,true);
+    input.set(adjusted);
+    if(separator)data.set(separator,MOTIF_HEADER_BYTES+n);
+  }
+
+  async function prepareWeavingMotifAsync(mask,args,pixelWork) {
+    if(mask.length<WEAVING_WORKER_MIN_BYTES/4 || !pixelWork?.canUseWorker?.())return prepareWeavingMotif(mask,args);
+    const n=mask.length;
+    const data=new Uint8ClampedArray(MOTIF_HEADER_BYTES+2*n); // Fixed result layout: adjusted flags, separator flags, bbox.
+    const slice=1<<20; // Yield while copying large source masks.
+    for(let from=0;from<n;from+=slice){
+      data.set(mask.subarray(from,Math.min(n,from+slice)),MOTIF_HEADER_BYTES+from);
+      await pixelWork.maybeYield();
+    }
+    await pixelWork.processPixels('weaving-motif',data,args,()=>prepareWeavingMotifBuffer(data,args),{waitForWorker:true});
+    const header=new DataView(data.buffer,data.byteOffset,MOTIF_HEADER_BYTES);
+    const bbox=header.getInt32(0,true)?{x0:header.getInt32(4,true),y0:header.getInt32(8,true),w:header.getInt32(12,true),h:header.getInt32(16,true)}:null;
+    return {bbox,adjusted:data.subarray(MOTIF_HEADER_BYTES,MOTIF_HEADER_BYTES+n),
+      separator:header.getInt32(20,true)?data.subarray(MOTIF_HEADER_BYTES+n):null};
+  }
+
+  // The synchronous editor API and async runtime execute the same canvas operations.
+  function buildPatternMask(width,height,rawPatternDef,motifImg) {
+    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
+    let step=steps.next();
+    while(!step.done){
+      const request=step.value;
+      step=steps.next(request?prepareWeavingMotif(request.mask,request.args):undefined);
+    }
+    return step.value;
+  }
+  async function buildPatternMaskAsync(width,height,rawPatternDef,motifImg,pixelWork) {
+    const steps=buildPatternMaskSteps(width,height,rawPatternDef,motifImg);
+    await pixelWork?.maybeYield?.();
+    const advance=value=>pixelWork?.measureMainStep
+      ?pixelWork.measureMainStep('weaving mask raster step',()=>steps.next(value)):steps.next(value);
+    let step=advance();
+    while(!step.done){
+      const request=step.value;
+      const prepared=request?await prepareWeavingMotifAsync(request.mask,request.args,pixelWork):undefined;
+      await pixelWork?.maybeYield?.();
+      step=advance(prepared);
+    }
+    return step.value;
+  }
+  function* buildPatternMaskSteps(width, height, rawPatternDef, motifImg) {
     const patternDef = legacyFrameFields(rawPatternDef);
     if (patternDef?.directMask === true) {
       const canvas = Object.assign(document.createElement('canvas'), { width, height }); // Garment trim authoring uses an exact sprite-space alpha mask: no frame, centering, rotation, or mesh transform is allowed to move painted pixels afterward.
@@ -2560,8 +2623,9 @@
       ctx.drawImage(motifImg, 0, 0, width, height); // Authoring normally produces a same-size PNG; nearest-neighbor scaling is only a resilience fallback if an asset is later resized.
       const pixels = ctx.getImageData(0, 0, width, height).data;
       const directMask = new Uint8Array(width * height); // Used only to derive the same disconnected-island separator ordinary motifs receive before outline growth.
-      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) if (pixels[i] > 16) directMask[p] = 1;
-      const separator = buildMotifClusterSeparatorMask(directMask, width, height);
+      yield null; // Separate potentially blocking readback from the alpha scan.
+      for (let p = 0, i = 3; p < directMask.length; p++, i += 4) { if (pixels[i] > 16) directMask[p] = 1; if((p&65535)===65535)yield null; }
+      const {separator}=yield {mask:directMask,args:{width,height,direct:true}};
       canvas.__motifClusterSeparatorCanvas = separator ? maskCanvas(separator, width, height) : null;
       return canvas;
     }
@@ -2592,16 +2656,16 @@
     srcCtx.rotate(motifRad);
     srcCtx.drawImage(motifImg, -naturalW / 2, -naturalH / 2, naturalW, naturalH);
     const srcData = srcCtx.getImageData(0, 0, srcSize, srcSize).data, srcMask = new Uint8Array(srcSize * srcSize);
-    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) if (srcData[i + 3] > 16) srcMask[p] = 1;
-    const bbox = patternDef?.garmentFixed === true && patternDef?.tiling === false
-      ? { x0: 0, y0: 0, w: srcSize, h: srcSize } // Direct hood painting uses a fixed full-canvas source frame so adding/removing ink cannot recenter the motif.
-      : findOpaqueBounds(srcMask, srcSize, srcSize); // Ordinary patterns retain their authored ink-bound crop geometry.
-    const sourceClusterSeparatorMask = patternDef?.invert ? null : buildMotifClusterSeparatorMask(srcMask, srcSize, srcSize); // Inverted patterns treat transparency as ink, so source-ink island separation does not apply.
-    const sourceAllowedMask = new Uint8Array(srcMask.length); sourceAllowedMask.fill(1); // Source-space thickening may expand anywhere inside the rotated motif work canvas; the frame clip still decides what finally prints.
-    const sourceSignedThickness = (patternDef?.invert ? -1 : 1) * (Number(patternDef?.motifThinPx) || 0); // Inversion flips foreground/background, so reverse the source operation to preserve positive=visibly thinner semantics.
-    const adjustedSrcMask = adjustMaskThickness(srcMask, sourceAllowedMask, srcSize, srcSize, sourceSignedThickness, sourceClusterSeparatorMask); // Motif thinning/thickening is measured here, before motif/frame/mesh scaling.
+    yield null;
+    for (let p = 0, i = 0; i < srcData.length; i += 4, p++) { if (srcData[i + 3] > 16) srcMask[p] = 1; if((p&65535)===65535)yield null; }
+    const sourceSignedThickness = (patternDef?.invert ? -1 : 1) * (Number(patternDef?.motifThinPx) || 0); // Inversion reverses the source-space contour operation.
+    const {bbox,adjusted:adjustedSrcMask,separator:sourceClusterSeparatorMask}=yield {mask:srcMask,args:{
+      width:srcSize,height:srcSize,invert:!!patternDef?.invert,
+      fixed:patternDef?.garmentFixed===true&&patternDef?.tiling===false,thickness:sourceSignedThickness}};
     const adjustedSrc = maskCanvas(adjustedSrcMask, srcSize, srcSize);
+    yield null;
     const clusterSeparatorSrc = maskCanvas(sourceClusterSeparatorMask, srcSize, srcSize);
+    yield null;
 
     ctx.save();
     ctx.translate(width / 2 + offsetX, height / 2 + offsetY);
@@ -2689,9 +2753,11 @@
           }
           maxI=Math.min(300,Math.ceil(maxI)+2); maxJ=Math.min(300,Math.ceil(maxJ)+2);
         }
+        let stamps=0; // Async callers yield without changing authored stamp order.
         for (let j=-maxJ;j<=maxJ;j++) for (let i=-maxI;i<=maxI;i++) {
           const ox = i*basisU.x+j*basisV.x, oy = i*basisU.y+j*basisV.y;
           if (Math.hypot(ox,oy) <= reach) stamp(ox,oy);
+          if(++stamps%32===0)yield null;
         }
       } else {
         stampCell(ctx, adjustedSrc, -cellW / 2, -cellH / 2);
@@ -2700,7 +2766,7 @@
     }
     ctx.restore();
     if (clusterSeparatorSrc) clusterSeparatorCtx.restore();
-    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;for(let i=0;i<data.length;i+=4)data[i+3]=255-data[i+3];ctx.putImageData(image,0,0);}
+    if(patternDef?.invert){const image=ctx.getImageData(0,0,width,height),data=image.data;yield null;for(let i=0;i<data.length;i+=4){data[i+3]=255-data[i+3];if((i&262143)===262140)yield null;}ctx.putImageData(image,0,0);}
     canvas.__motifClusterSeparatorCanvas = clusterSeparatorSrc ? clusterSeparatorCanvas : null; // Consumed only by the later thickness/outline passes; ordinary callers still receive a Canvas.
     return canvas;
   }
@@ -3073,41 +3139,149 @@
     const directMaskPass = exactDirectMaskPass(active); // Exact garment trim masks must bypass every generic repeating-pattern translation/scaling seam.
     const pad = patternWorkPad(directMaskPass);
     const maskWidth = width + pad * 2, maskHeight = height + pad * 2;
-    // Snapshot the source (and shading source) pixels before the first yield
-    // below, so the composite never mixes two states of a caller's canvas.
+    // Capture both source canvases synchronously, before any queue wait: callers
+    // can edit their source while a bake is waiting. Defer the expensive RGBA
+    // readbacks until this bake owns the raster slot, including worker failure.
     const out = Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = out.getContext('2d', { willReadFrequently: true }); // Read back here and again by callers (furniture engraving carve).
-    ctx.drawImage(imageOrCanvas, 0, 0, width, height);
-    const base = ctx.getImageData(0, 0, width, height);
-    let shadeSourceData = base.data; // Defaults to the visible base for callers that do not have the pre-tint raster.
-    if (shadingSource) {
-      try {
-        const shadeCanvas = Object.assign(document.createElement('canvas'), { width, height });
-        const shadeCtx = shadeCanvas.getContext('2d');
-        shadeCtx.drawImage(shadingSource, 0, 0, width, height);
-        shadeSourceData = shadeCtx.getImageData(0, 0, width, height).data;
-      } catch (_) {
-        shadeSourceData = base.data;
-      }
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    const measurePixelStep=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn();
+    measurePixelStep('weaving base snapshot',()=>ctx.drawImage(imageOrCanvas, 0, 0, width, height));
+    let shadeCanvas=null;
+    if(shadingSource){
+      try{
+        shadeCanvas=Object.assign(document.createElement('canvas'),{width,height});
+        const shadeCtx=shadeCanvas.getContext('2d');
+        measurePixelStep('weaving shade snapshot',()=>shadeCtx.drawImage(shadingSource,0,0,width,height));
+      }catch(_){shadeCanvas=null;}
     }
-    // The steps below are pure pixel math on private buffers; between them,
-    // give the browser a frame if this job has hogged the main thread (see
-    // pixel-work-yield.js). Output pixels are unchanged.
-    // Build each temporary motif only when sampling it below. Keeping six 4-channel
-    // canvases alive at once would waste tens of MiB on large animal sprites.
-    // The primary pattern may carry its own ink colour too (procedural mask glyphs paint every pattern in its own hue); otherwise it
-    // uses the item's pattern dye as before. The overpass is compared against the primary's actual ink.
-    const primaryInkHex = /^#[0-9a-f]{6}$/i.test(String(active[0].pattern.inkColorHex || '')) ? active[0].pattern.inkColorHex : colorHex;
-    const [r, g, b] = hexRgb(primaryInkHex);
-    const overpassInkHex = overpassIndex >= 0 && /^#[0-9a-f]{6}$/i.test(String(active[overpassIndex].pattern.inkColorHex || ''))
-      && String(active[overpassIndex].pattern.inkColorHex).toLowerCase() !== String(primaryInkHex).toLowerCase()
-      ? active[overpassIndex].pattern.inkColorHex : null; // Same-color overpasses take the old single-pass fast path. // Optional per-instance slot-2 dye, shared across weaving, animal paint and furniture; older stacks retain one ink.
+    const sharedPixelWork=window.PixelWorkYield;
+    const pixelPriority=options.pixelPriority===3?3:0; // Scheduling only: never part of the generated texture identity.
+    const pixelWork=sharedPixelWork&&pixelPriority?{
+      ...sharedPixelWork,
+      maybeYield:()=>sharedPixelWork.maybeYield?.(pixelPriority),
+      processPixels:(kind,data,args,fallback,workerOptions)=>sharedPixelWork.processPixels(kind,data,args,fallback,{...workerOptions,priority:pixelPriority}),
+    }:sharedPixelWork;
+    const yieldPixelWork=pixelWork?.maybeYield;
+    const shadeConfig=window.ColorFill?.shadeFillConfig?.(); // Snapshot dye settings before waiting for the raster slot.
+    const compose=async()=>{
+      await yieldPixelWork?.();
+      const base=measurePixelStep('weaving base readback',()=>ctx.getImageData(0,0,width,height));
+      let shadeSourceData=base.data;
+      if(shadeCanvas){
+        await yieldPixelWork?.();
+        try{shadeSourceData=measurePixelStep('weaving shade readback',()=>shadeCanvas.getContext('2d').getImageData(0,0,width,height)).data;}
+        catch(_){shadeSourceData=base.data;}
+        shadeCanvas=null; // Release the private snapshot once its pixels have been extracted.
+      }
+      // The steps below are pure pixel math on private buffers; between them,
+      // give the browser a frame if this job has hogged the main thread (see
+      // pixel-work-yield.js). Output pixels are unchanged.
+      // Build each temporary motif only when sampling it below. Keeping six 4-channel
+      // canvases alive at once would waste tens of MiB on large animal sprites.
+      // The primary pattern may carry its own ink colour too (procedural mask glyphs paint every pattern in its own hue); otherwise it
+      // uses the item's pattern dye as before. The overpass is compared against the primary's actual ink.
+      const primaryInkHex = /^#[0-9a-f]{6}$/i.test(String(active[0].pattern.inkColorHex || '')) ? active[0].pattern.inkColorHex : colorHex;
+      const overpassInkHex = overpassIndex >= 0 && /^#[0-9a-f]{6}$/i.test(String(active[overpassIndex].pattern.inkColorHex || ''))
+        && String(active[overpassIndex].pattern.inkColorHex).toLowerCase() !== String(primaryInkHex).toLowerCase()
+        ? active[overpassIndex].pattern.inkColorHex : null; // Same-color overpasses take the old single-pass fast path. // Optional per-instance slot-2 dye, shared across weaving, animal paint and furniture; older stacks retain one ink.
+      const recipe = {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,
+        anchored:active.map(({pattern})=>pattern.garmentFixed===true && pattern.tiling===false),
+        continuousSurface:options.continuousSurface===true,inkOnly:!!options.inkOnly,
+        primaryRgb:hexRgb(primaryInkHex),overpassRgb:overpassInkHex?hexRgb(overpassInkHex):null,
+        outlineWidth:scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[0]?.pattern,debugLabel,width,height),
+        clearanceWidth:overpassIndex>=0?scaledOutlineWidth(PATTERN_OUTLINE_WIDTH,active[overpassIndex]?.pattern,debugLabel,width,height)*overpassClearanceMultiplier(active[overpassIndex]?.pattern):0,
+        debugLabel,config:shadeConfig,
+        shadeSourceData:shadeSourceData===base.data?null:shadeSourceData}; // Only cloneable raster data and scalar settings cross the worker boundary.
+      const readMask=async index=>{
+        const {pattern,motif}=active[index];
+        const canvas=await buildPatternMaskAsync(maskWidth,maskHeight,pattern,motif,pixelWork);
+        const alpha=await readWeavingAlpha(canvas,maskWidth,maskHeight,yieldPixelWork);
+        const separator=canvas.__motifClusterSeparatorCanvas;
+        return {alpha,separator:separator?await readWeavingAlpha(separator,maskWidth,maskHeight,yieldPixelWork):null};
+      };
+      // Only amortize worker handoff for substantial sprites. Standalone tools and small
+      // icons retain streaming main-thread composition, including custom ColorFill fixtures.
+      if (base.data.length>=WEAVING_WORKER_MIN_BYTES && pixelWork?.canUseWorker?.() &&
+          (recipe.inkOnly || typeof window.ColorFill?.shadeFillPixels==='function')) {
+        {
+          const masks=[]; // One raster job at a time bounds pending mask memory.
+          for(let index=0;index<active.length;index++){
+            await yieldPixelWork?.();
+            masks.push(await readMask(index));
+          }
+          const args={...recipe,masks};
+          await pixelWork.processPixels('weaving-compose',base.data,args,
+            ()=>composeWeavingPixels(base.data,args,null,yieldPixelWork),{
+              waitForWorker:true,
+              // Transfer private mask/source copies in slices, not one large structured clone.
+              prepareArgs:async copy=>{
+                const masks=[];
+                for(const m of args.masks)masks.push({alpha:await copy(m.alpha),separator:m.separator?await copy(m.separator):null});
+                return {...args,masks,shadeSourceData:args.shadeSourceData?await copy(args.shadeSourceData):null};
+              }
+            });
+        }
+      } else {
+        await composeWeavingPixels(base.data,recipe,readMask,yieldPixelWork);
+      }
+      await yieldPixelWork?.();
+      measurePixelStep('weaving composite upload',()=>ctx.putImageData(base, 0, 0));
+      if (options.cache !== false) rememberPatternedCanvas(key, out, bakeEpoch);
+      return out;
+    };
+    // Serialize the complete expensive path, not merely the final worker call.
+    // Standalone and tiny icons remain immediate to avoid needless queue latency.
+    if(!pixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
+    return queueWeavingRaster(compose,pixelPriority);
+  }
+
+  const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
+  const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
+  let weavingRasterActive=false, weavingRasterStreak=0;
+  function queueWeavingRaster(compose,priority){
+    return new Promise((resolve,reject)=>{
+      weavingRasterQueue.push({compose,priority,resolve,reject});
+      if(!weavingRasterActive){weavingRasterActive=true;Promise.resolve().then(drainWeavingRaster);}
+    });
+  }
+  async function drainWeavingRaster(){
+    try{
+      while(weavingRasterQueue.length){
+        const urgent=weavingRasterQueue.findIndex(job=>job.priority===3);
+        const ordinary=weavingRasterQueue.findIndex(job=>job.priority!==3);
+        const pick=urgent>=0&&(weavingRasterStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
+        const job=weavingRasterQueue.splice(pick,1)[0];
+        weavingRasterStreak=job.priority===3?weavingRasterStreak+1:0;
+        try{job.resolve(await job.compose());}catch(error){job.reject(error);}
+      }
+    }finally{weavingRasterActive=false;}
+  }
+  async function readWeavingAlpha(canvas,width,height,yieldPixelWork) {
+    await yieldPixelWork?.();
+    const read=()=>canvas.getContext('2d').getImageData(0,0,width,height).data;
+    const rgba=window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep('weaving mask readback',read):read();
+    const flags=new Uint8Array(width*height); // Only alpha eligibility is needed; omit RGB from handoff.
+    const chunk=65536; // Limit the main-thread alpha extraction loop per budget check.
+    for(let from=0;from<flags.length;from+=chunk){
+      const end=Math.min(flags.length,from+chunk);
+      for(let p=from;p<end;p++)flags[p]=rgba[p*4+3]>16?1:0;
+      await yieldPixelWork?.();
+    }
+    return flags;
+  }
+
+  // Shared by the existing pixel worker and standalone/local fallback. No DOM or canvas.
+  async function composeWeavingPixels(data,recipe,readMask=null,yieldPixelWork=null) {
+    const {width,height,pad,maskWidth,directMaskPass,fusedCount,overpassIndex,anchored,continuousSurface,
+      inkOnly,primaryRgb,overpassRgb,outlineWidth,clearanceWidth,debugLabel,config,masks}=recipe;
+    const [r,g,b]=primaryRgb; // Both paths use the same authored ink values.
+    const shadeSourceData=recipe.shadeSourceData || data; // Preserve legacy alias semantics across both dye passes.
     const directShadeFill = window.ColorFill?.shadeFillPixels;
     const pixelCount = width * height;
     const garmentMask = new Uint8Array(pixelCount); // Reusable patterns avoid authored dark outlines; exact direct masks instead honor every opaque garment pixel selected by manual authoring.
     const directOutlineSurfaceMask = directMaskPass ? new Uint8Array(pixelCount) : null; // Direct trim color may cover any opaque pixel, but its generated black separator must not duplicate existing dark sprite outlines.
     const directAuthoredOutlineMask = directMaskPass ? new Uint8Array(pixelCount) : null; // Existing near-black/anti-aliased sprite border suppresses any adjacent generated trim border.
-    for (let p = 0, i = 0; i < base.data.length; i += 4, p++) {
+    for (let p = 0, i = 0; i < data.length; i += 4, p++) {
       const maxChannel = Math.max(shadeSourceData[i], shadeSourceData[i + 1], shadeSourceData[i + 2]);
       if (patternGarmentPixelEligible(shadeSourceData[i + 3], maxChannel, directMaskPass)) garmentMask[p] = 1;
       if (directOutlineSurfaceMask && directTrimOutlineSurfacePixelEligible(shadeSourceData[i + 3], maxChannel)) directOutlineSurfaceMask[p] = 1;
@@ -3115,31 +3289,26 @@
     }
 
     const { labels: cellLabels } = labelPatternCells(garmentMask, width, height);
-    await window.PixelWorkYield?.maybeYield();
+    await yieldPixelWork?.();
     const sampledMasks = []; // Used below to apply the Celtic-knot-style overpass before any visible black outline is generated.
     const sampledSeparators = [];
-    for (let patternIndex = 0; patternIndex < active.length; patternIndex++) {
-      await window.PixelWorkYield?.maybeYield();
-      const { pattern, motif } = active[patternIndex]; // One motif's raster is needed only until its alpha/separator samples are recorded.
-      const patternCanvas = buildPatternMask(maskWidth, maskHeight, pattern, motif); // Temporary four-channel buffers become collectible after this iteration.
-      const paddedMaskData = patternCanvas.getContext('2d').getImageData(0, 0, maskWidth, maskHeight).data;
-      const separatorCanvas = patternCanvas.__motifClusterSeparatorCanvas;
-      const paddedSeparatorData = separatorCanvas ? separatorCanvas.getContext('2d').getImageData(0, 0, maskWidth, maskHeight).data : null;
+    for (let patternIndex = 0; patternIndex < anchored.length; patternIndex++) {
+      await yieldPixelWork?.();
+      const { alpha:paddedMaskData, separator:paddedSeparatorData } = masks ? masks[patternIndex] : await readMask(patternIndex);
       const mask = new Uint8Array(pixelCount);
       const separator = paddedSeparatorData ? new Uint8Array(pixelCount) : null;
       for (let p = 0; p < pixelCount; p++) {
         if (!garmentMask[p]) continue;
         const x = p % width, y = (p / width) | 0;
-        const anchored = active[patternIndex]?.pattern?.garmentFixed === true && active[patternIndex]?.pattern?.tiling === false; // One authored image should not shift by five pixels on each disconnected hood region.
-        const off = patternCellOffset(cellLabels[p], directMaskPass || anchored || options.continuousSurface === true); // Animal body and beard share the same atlas origin rather than independent fur-island shifts.
+        const off = patternCellOffset(cellLabels[p], directMaskPass || anchored[patternIndex] || continuousSurface); // Animal body and beard share the same atlas origin rather than independent fur-island shifts.
         const mx = x + pad - off, my = y + pad - off; // Direct masks sample the exact authored (x,y); only reusable motifs receive per-cell visual variation.
-        const mi = (my * maskWidth + mx) * 4;
-        if (paddedMaskData[mi + 3] > 16) mask[p] = 1;
-        if (separator && paddedSeparatorData[mi + 3] > 16) separator[p] = 1;
+        const mi = my * maskWidth + mx;
+        if (paddedMaskData[mi]) mask[p] = 1;
+        if (separator && paddedSeparatorData[mi]) separator[p] = 1;
       }
       sampledMasks.push(mask);
       sampledSeparators.push(separator);
-      await window.PixelWorkYield?.maybeYield();
+      await yieldPixelWork?.();
     }
 
     const fused = fuseSampledPatternMasks(sampledMasks, sampledSeparators, fusedCount); // Union happens BEFORE outlining; overlaps cannot leave outlines inside the common shape.
@@ -3147,17 +3316,15 @@
     let combinedSeparator = fused.combinedSeparator;
     if (overpassIndex >= 0) {
       const overpassMask = sampledMasks[overpassIndex]; // Only the distinct overpass punches clearance through the fused primary shape.
-      const overpassOutlineWidth = scaledOutlineWidth(PATTERN_OUTLINE_WIDTH, active[overpassIndex]?.pattern, debugLabel, width, height);
-      const clearanceMultiplier = overpassClearanceMultiplier(active[overpassIndex]?.pattern); // Player/dev-authored slot-2 gap, clamped to 3×..12× normal outline width.
       const clearanceMask = buildPatternOutlineMask(
         overpassMask,
         garmentMask,
         width,
         height,
-        overpassOutlineWidth * clearanceMultiplier, // Invisible clearance uses the authored 3×..12× multiple through the exact same raster-outline function as the visible border.
+        clearanceWidth, // Invisible clearance uses the authored 3×..12× multiple through the exact same raster-outline function as the visible border.
         sampledSeparators[overpassIndex],
       );
-      await window.PixelWorkYield?.maybeYield();
+      await yieldPixelWork?.();
       for (let p = 0; p < pixelCount; p++) {
         if (clearanceMask[p] || overpassMask[p]) combinedMask[p] = 0; // Punch the under-strand before any black outline exists.
       }
@@ -3173,27 +3340,25 @@
       }
     }
 
-    if (options.inkOnly) {
+    if (inkOnly) {
       for (let p = 0; p < pixelCount; p++) {
         const i = p * 4; // Preserve canonical inversion, frame, thickness, island separation and overpass masks without a colored backing or exterior border.
-        base.data[i] = base.data[i + 1] = base.data[i + 2] = 0;
-        base.data[i + 3] = combinedMask[p] && !combinedSeparator?.[p] ? 255 : 0;
+        data[i] = data[i + 1] = data[i + 2] = 0;
+        data[i + 3] = combinedMask[p] && !combinedSeparator?.[p] ? 255 : 0;
       }
-      ctx.putImageData(base, 0, 0);
-      if (options.cache !== false) rememberPatternedCanvas(key, out, bakeEpoch);
-      return out;
+      return;
     }
 
     if (typeof directShadeFill !== 'function') throw new Error('ColorFill unavailable during woven pattern composition');
-    await window.PixelWorkYield?.maybeYield();
+    await yieldPixelWork?.();
     // Per-pixel flag arrays rather than predicates: ColorFill's mask fast path picks the same
     // pixels without a closure call per pixel, which kept this one step a long task on big sprites.
-    const overpassStrand = overpassInkHex && overpassIndex >= 0 ? sampledMasks[overpassIndex] : null;
+    const overpassStrand = overpassRgb && overpassIndex >= 0 ? sampledMasks[overpassIndex] : null;
     const primaryApply = new Uint8Array(pixelCount);
     for (let p = 0; p < pixelCount; p++) primaryApply[p] = garmentMask[p] && combinedMask[p] && !(overpassStrand && overpassStrand[p]) ? 1 : 0;
-    directShadeFill(base.data, [r, g, b], {
+    directShadeFill(data, [r, g, b], {
       sourceData: shadeSourceData,
-      debugLabel,
+      debugLabel, config,
       samplePredicate: i => !!garmentMask[i >> 2],
       sampleMask: garmentMask,
       applyMask: primaryApply,
@@ -3201,20 +3366,19 @@
     if (overpassStrand) {
       // A second shade-fill pass uses the uncolored authored source, not the primary ink, so the
       // overpass retains its own dye/shading without bleeding into the under-strand or its clearance.
-      await window.PixelWorkYield?.maybeYield();
+      await yieldPixelWork?.();
       const overpassApply = new Uint8Array(pixelCount);
       for (let p = 0; p < pixelCount; p++) overpassApply[p] = garmentMask[p] && overpassStrand[p] ? 1 : 0;
-      directShadeFill(base.data, hexRgb(overpassInkHex), {
+      directShadeFill(data, overpassRgb, {
         sourceData: shadeSourceData,
-        debugLabel,
+        debugLabel, config,
         samplePredicate: i => !!garmentMask[i >> 2],
         sampleMask: garmentMask,
         applyMask: overpassApply,
       });
     }
 
-    await window.PixelWorkYield?.maybeYield();
-    const outlineWidth = scaledOutlineWidth(PATTERN_OUTLINE_WIDTH, active[0]?.pattern, debugLabel, width, height);
+    await yieldPixelWork?.();
     const outlineGarmentMask = directOutlineSurfaceMask || garmentMask;
     let outlinePatternMask = combinedMask;
     if (directOutlineSurfaceMask) {
@@ -3223,14 +3387,11 @@
     }
     let outlineMask = buildPatternOutlineMask(outlinePatternMask, outlineGarmentMask, width, height, outlineWidth, combinedSeparator);
     if (directAuthoredOutlineMask) outlineMask = suppressGeneratedOutlineAgainstAuthoredOutline(outlineMask, directAuthoredOutlineMask, width, height);
-    for (let p = 0, i = 0; i < base.data.length; i += 4, p++) {
+    for (let p = 0, i = 0; i < data.length; i += 4, p++) {
       if (!outlineMask[p]) continue;
-      base.data[i] = 0; base.data[i + 1] = 0; base.data[i + 2] = 0;
+      data[i] = 0; data[i + 1] = 0; data[i + 2] = 0;
     }
 
-    ctx.putImageData(base, 0, 0);
-    if (options.cache !== false) rememberPatternedCanvas(key, out, bakeEpoch);
-    return out;
   }
 
   async function applyPatternToTintedImage(imageOrCanvas, pattern, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif') {
@@ -3511,6 +3672,12 @@
     };
   }
 
+  // Lazy import by sprite-pixel-worker: do not install DOM, equipment or portrait hooks.
+  if (window.__hobunjiPixelWorker === true) {
+    window.WeavingPixelMath = Object.freeze({composeWeavingPixels,prepareWeavingMotifBuffer});
+    return;
+  }
+
   window.ClothingWeavingSystem = Object.freeze({
     version: VERSION,
     openLoom,
@@ -3551,7 +3718,7 @@
     reweaveMaterialCost,
     woolCostForSlot: slot => WOOL_COST_BY_SLOT[slot] || 1, // Commission quotes reuse the loom's actual wool cost per garment slot.
     debugSnapshot,
-    __test: Object.freeze({ festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
+    __test: Object.freeze({ composeWeavingPixels, readWeavingAlpha, prepareWeavingMotif, prepareWeavingMotifBuffer, buildPatternMaskAsync, festivalMaskRecipe, hasCollectedFestivalMask, missingMaskMaterial, consumeFestivalMaskMaterials, weavingUsesCrossDyePatterns, patternInkHexForLayer, dyeRoutedPatterns, spriteLayerPaletteKey, paletteKeysForCosmeticSprites, isReweavableClothComponent, clothingColorHex, resolvePatternHex, baseCosmeticId, uniqueCraftCosmeticId, thirdTintKey, buildPatternMask, applyPatternToTintedImage, applyPatternStackToTintedImage, labelPatternCells, behindViewUrlsFor, behindViewResultFor, buildPortraitPatternMap, collectPatternImageUrls, resolveIconLayerUrls, patternRolesForLayers, layersUseSecondaryDye, iconLayersForView, cosmeticConfig, summarizeWeavingLabel, weavingPatternForRole, weavingPatternsForRole, normalizePatternStack, fuseSampledPatternMasks, compactPatternCacheKey, cachedPatternedCanvas, rememberPatternedCanvas, clearPatternedCanvases, forcedOverpassPatternForWeaving, withForcedOverpass, weavingSwapsPatternColorsForRole, weavingHasAnyPattern, weavingHasOptionalTrim, weavingHasAnyDecoration, normalizeTrimDyeSlot, clothingTrimConfig, authoredTrimPatternFromManifest, authoredTrimPatternForCosmetic, variantKeyForSourceUrl, trimColorHexForDescriptor, weavingCarriesSavedPattern, gearHasEquippedWovenClothing, requestSessionReadyPlayerAvatarRefresh, decorateAvatarDataWithWovenItems, materializeWeavingLibrarySnapshots, docsRelativeUrl, standaloneAssetUrl, frameShapeFor, wovenIconVisualKey, reweaveMaterialCost, consumeWoolWithQuality, craftFromLoom, resolvedPatternMeshScale, buildMotifClusterSeparatorMask, adjustMaskThickness, buildPatternOutlineMask, scaledOutlineWidth, overpassClearanceMultiplier, exactDirectMaskPass, patternWorkPad, patternGarmentPixelEligible, directTrimOutlineSurfacePixelEligible, directTrimAuthoredOutlinePixel, suppressGeneratedOutlineAgainstAuthoredOutline, patternCellOffset }),
   });
   window.__clothingWeavingDebug = debugSnapshot;
 

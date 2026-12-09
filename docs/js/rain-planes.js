@@ -603,7 +603,14 @@
     };
   }
 
-  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState };
+  // Unlike getDebugState(), this bounded read never traverses the scene.
+  function hitchContext() {
+    return { area: deps?.getCurrentArea?.() ?? null, raining: !!deps?.calendar?.isRaining,
+      rainStrength: Number(deps?.calendar?.rainStrength) || 0, visible: !!group?.visible,
+      content: group?.visible ? activeContentKind : null, layout: settings.mode,
+      pooledLayers: layers.length, rowReassignments, rowAssignmentPasses };
+  }
+  window.RainPlanes = { init, update, setSettings, getSettings, getDebugState, hitchContext };
 })();
 
 // sky-dome.js must wrap CalendarSystem/WeatherFX/RainPlanes before game.js initializes them.
