@@ -496,14 +496,15 @@
   function combinedStatMultiplier(entity, keys, sampled) {
     if (!entity) return 1;
     let delta = 0; // One equipment multiplier for the actual outcome, not one per condition.
+    const entries = entity === player() ? equippedEntries() : null; // Resolve the equipped collection once for the grouped read.
     for (const key of keys) {
       if (sampled && Object.prototype.hasOwnProperty.call(sampled, key)) {
         const value = Number(sampled[key]);
         if (Number.isFinite(value) && value > 0) delta += value - 1;
-      } else if (entity !== player()) {
+      } else if (!entries) {
         delta += entity._enemyTrinketDeltas?.[key] ?? ((entity._enemyTrinketStats?.[key] ?? 1) - 1);
       } else {
-        for (const entry of equippedEntries()) {
+        for (const entry of entries) {
           const value = Number(entry.def?.effects?.stats?.[key]);
           if (Number.isFinite(value) && value > 0) delta += value - 1;
         }
