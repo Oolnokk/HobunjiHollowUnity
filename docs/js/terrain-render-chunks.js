@@ -516,7 +516,7 @@
     const size=imageSize(map),image=map?.image||map?.source?.data; // Ready ordinary chunk floor only.
     if(!stagedUvEnabled||!parent?.userData?.wildernessChunk||!parent.parent?.isScene||!mesh.userData?.wildernessChunkOwnsGeometry||
       mesh.userData.terrainJigsawBaked||mesh.userData.terrainJigsawIgnore||mesh.userData.naturalSurface||mesh.userData.naturalSurfaceCliffSlot!=null||
-      mesh.userData.cameraObstacle||Array.isArray(material)||!materialEligible(material)||material.userData?.naturalSurface||
+      mesh.userData.cameraObstacle||isGeometryOwner(mesh)||Array.isArray(material)||!materialEligible(material)||material.userData?.naturalSurface||
       material.userData?.hobunjiTerrainTextureStatus!=='ready'||!material.userData?.hobunjiBaseGrassTerrainMaterial||
       !image||!(Number(image.naturalWidth||image.videoWidth||image.width)>0)||!(Number(image.naturalHeight||image.videoHeight||image.height)>0)||
       triangleCount(geometry)<UV_SLICE_OPS||!geometry?.attributes?.position||!geometry.attributes.uv)return null;
@@ -536,7 +536,7 @@
     return stagedUvEnabled&&mesh.parent===c.parent&&c.parent.parent===c.scene&&c.parent.userData?.wildernessChunk&&mesh.userData?.wildernessChunkOwnsGeometry&&g===c.geometry&&m===c.material&&m.map===c.map&&m.version===c.version&&
       m.map.version===c.mapVersion&&m.map.source===c.source&&m.map.source?.version===c.sourceVersion&&(m.map.image||m.map.source?.data)===c.image&&size.width===c.width&&size.height===c.height&&materialEligible(m)&&
       m.userData?.hobunjiTerrainTextureStatus==='ready'&&m.userData?.hobunjiBaseGrassTerrainMaterial&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
-      !mesh.userData?.terrainJigsawIgnore&&!mesh.userData?.terrainJigsawBaked&&!mesh.userData?.cameraObstacle&&
+      !mesh.userData?.terrainJigsawIgnore&&!mesh.userData?.terrainJigsawBaked&&!mesh.userData?.cameraObstacle&&!isGeometryOwner(mesh)&&
       mesh.userData?.naturalSurfaceCliffSlot==null&&mesh.userData.terrainGeometryRevision===c.revision&&
       Object.keys(g.attributes).length===c.attrs.length&&c.attrs.every(([k,a])=>same(g.attributes[k],a))&&
       (c.index?same(g.index,c.index):!g.index)&&g.groups.length===c.groups.length&&c.groups.every((v,i)=>{const x=g.groups[i];return x.start===v[0]&&x.count===v[1]&&x.materialIndex===v[2];})&&g.drawRange.start===c.start&&g.drawRange.count===c.count;
@@ -580,7 +580,7 @@
           uvStageStats.ownershipChanges++;finished=true;return null;
         }
         uvStageStats.restarted++;
-        const next=captureUvInputs(mesh);
+        const next=captureUvInputs(mesh); // Late geometry owners now take the immediate path.
         if(next&&retries++<2){c=next;continue;} // Next generator checkpoint returns to the existing budget.
         // Preserve the immediate compatibility path for unsupported inputs, explicit A/B off,
         // or repeatedly changing inputs. Never publish the abandoned scratch.
