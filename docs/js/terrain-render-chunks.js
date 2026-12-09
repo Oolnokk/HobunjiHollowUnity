@@ -44,6 +44,7 @@
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   let runtimeSlicingEnabled = true; // Independent rollback for runtime-only spatial planning.
   let finalizationSlicingEnabled = true; // Independent rollback for detached geometry construction.
+  const STALE_RUNTIME_PUBLICATION=Symbol('stale terrain publication'); // Input changes during attachment are cancellations, not persistent failures.
   const WRAPPER_BLOCK=4, WRAPPERS_PER_FRAME=16; // Limit detached mesh allocations per world frame.
   let runtimeJob = null; // One unpublished plan, never changes a live geometry until completion.
   let lastRuntimeFrameId = -1; // Independent budget guard even when frame-scope A/B is off.
@@ -519,6 +520,8 @@
       if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: remap triangle attributes';
     }
 
+    const verticesAfter=remap.size,islands=analysis.components.length,verticesBefore=analysis.position.count; // Scalar statistics survive after scratch is released.
+    remap.clear();componentUv.clear();analysis.triangles.length=0;analysis.components.length=0;analysis.pKeys=null;
     if(paced)yield 'jigsaw: output buffer allocation';
     const next=new THREE.BufferGeometry(),sliceOutput=paced&&finalizationSlicingEnabled; // A/B selection is fixed for this output phase.
     for(const [name,a]of Object.entries(attrs)){
@@ -527,9 +530,9 @@
       delete outAttrs[name]; // Release JS-array scratch after its typed buffer is constructed.
       if(paced)yield 'jigsaw: output attribute';
     }
-    const IndexCtor=remap.size>65535?Uint32Array:Uint16Array;
+    const IndexCtor=verticesAfter>65535?Uint32Array:Uint16Array;
     const indices=yield* fillOutputArray(IndexCtor,outIndex,sliceOutput);next.setIndex(new THREE.BufferAttribute(indices,1));
-    outIndex.length=0;componentUv.clear(); // No remapping scratch is needed during bounds/publication checkpoints.
+    outIndex.length=0; // No remapping scratch is needed during bounds/publication checkpoints.
     for(const g of source.groups||[])next.addGroup(g.start,g.count,g.materialIndex);
     next.setDrawRange(source.drawRange?.start??0,source.drawRange?.count??Infinity);
     next.userData=Object.assign({},source.userData,{terrainJigsawBaked:true});
@@ -542,7 +545,7 @@
     const oldGeo=mesh.geometry;mesh.geometry=next;mesh.material=Array.isArray(mesh.material)?mats:mats[0];
     mesh.userData.terrainGeometryRevision=(Number(mesh.userData.terrainGeometryRevision)||0)+1;
     if(options.disposeSource!==false){try{oldGeo.dispose?.();}catch(_){}}
-    const stats={islands:analysis.components.length,triangles:eligibleTriangles,verticesBefore:analysis.position.count,verticesAfter:remap.size,edgePx,edgeWorldWidth};
+    const stats={islands,triangles:eligibleTriangles,verticesBefore,verticesAfter,edgePx,edgeWorldWidth};
     mesh.userData=Object.assign({},mesh.userData,{terrainJigsawBaked:true,terrainJigsawStats:stats});
     jigsawMeshesBaked++;jigsawIslandsBaked+=stats.islands;jigsawTrianglesBaked+=stats.triangles;
     return stats;
@@ -832,15 +835,17 @@
       } while(!result.done && work<=RUNTIME_TRIANGLES_PER_FRAME-RUNTIME_BLOCK && wrappers<=WRAPPERS_PER_FRAME-WRAPPER_BLOCK && performance.now()-started<RUNTIME_MS_PER_FRAME);
       if(!result.done)return 0;
       if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
-      detachRuntimeJob(job);
-      if(!result.value){rememberRejectedPlan(job.mesh,job.certificate);return 0;}
+      if(!result.value){detachRuntimeJob(job);rememberRejectedPlan(job.mesh,job.certificate);return 0;}
       const publishStart=performance.now();
-      const count=publishRuntimePlan(job,result.value.plan,result.value.prepared); // Only the atomic commit remains synchronous.
+      const count=publishRuntimePlan(job,result.value.plan,result.value.prepared); // Keep cancellation listeners armed until the atomic commit succeeds.
+      detachRuntimeJob(job);
       preparationStats.runtimePublishMsMax=Math.max(preparationStats.runtimePublishMsMax,performance.now()-publishStart);
       preparationStats.runtimeCompleted++;
       return count;
     } catch(error) {
+      const stale=error===STALE_RUNTIME_PUBLICATION;
       if(runtimeJob===job)cancelRuntimeJob();
+      if(stale)return 0; // A newer source must be reconsidered, not cached as a failed spatial plan.
       if(spatialInputsMatch(job.mesh,job.certificate))failedRuntimePlans.set(job.mesh.geometry,job.certificate);
       preparationStats.runtimeErrors++;
       console.warn('[terrain runtime] spatial preparation failed',error);
@@ -863,7 +868,7 @@
 
   function setFinalizationSlicingEnabled(value) {
     const next=value!==false;
-    if(next!==finalizationSlicingEnabled){cancelRuntimeJob();finalizationSlicingEnabled=next;}
+    if(next!==finalizationSlicingEnabled){cancelRuntimeJob();failedRuntimePlans=new WeakMap();finalizationSlicingEnabled=next;}
     return finalizationSlicingEnabled;
   }
 
@@ -871,7 +876,7 @@
     const a=job.wrapperAttributes,g=job.mesh.geometry;
     if(!a)return true;
     return Object.keys(g.attributes).length===a.length&&a.every(([k,v])=>g.attributes[k]===v)&&
-      Object.keys(g.morphAttributes||{}).length===0; // Staged wrappers share the source attributes; a replaced attribute cancels the job.
+      g.morphTargetsRelative===job.wrapperMorphRelative&&Object.keys(g.morphAttributes||{}).length===0; // Staged wrappers share the source attributes; a replaced attribute cancels the job.
   }
 
   function* runtimePlanSteps(job) {
@@ -880,6 +885,7 @@
     const mesh=job.mesh,source=job.certificate.geometry;
     if(!finalizationSlicingEnabled||Object.keys(source.morphAttributes||{}).length)return {plan,prepared:null};
     job.wrapperAttributes=Object.entries(source.attributes); // Immutable attribute identities, not duplicated vertex data.
+    job.wrapperMorphRelative=source.morphTargetsRelative;
     const index=plan.sourceIndex||new THREE.BufferAttribute(plan.reordered,1),chunks=[];
     for(let i=0;i<plan.buckets.length;i++){
       chunks.push(new THREE.Mesh(wrapperGeometry(source,index,plan.buckets[i],false),mesh.material));
@@ -905,8 +911,16 @@
     const data=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});
     try {
       // All attachment hooks run before the shared index, original bounds or root are changed.
-      for(const c of chunks)mesh.add(c);
-      if(mesh.parent!==job.scene||!runtimeEligible(mesh)||!spatialInputsMatch(mesh,job.certificate)||!wrapperInputsMatch(job)||chunks.some(c=>c.parent!==mesh||c.geometry.index!==index||c.geometry.attributes.position!==source.attributes.position))throw Error('Runtime terrain changed during publication');
+      // Capture all shared attributes even for the immediate-wrapper fallback.
+      const attributes=Object.entries(source.attributes),morphs=Object.entries(source.morphAttributes||{}),relative=source.morphTargetsRelative;
+      const sameAttributes=g=>Object.keys(g.attributes).length===attributes.length&&attributes.every(([k,a])=>g.attributes[k]===a)&&Object.keys(g.morphAttributes||{}).length===morphs.length&&morphs.every(([k,a])=>g.morphAttributes[k]===a)&&g.morphTargetsRelative===relative;
+      const material=mesh.material,order=mesh.renderOrder,visible=mesh.visible,layers=mesh.layers.mask,cast=mesh.castShadow,receive=mesh.receiveShadow,before=mesh.onBeforeRender,after=mesh.onAfterRender,depth=mesh.customDepthMaterial,distance=mesh.customDistanceMaterial;
+      for(const c of chunks){
+        if(runtimeJob!==job)throw STALE_RUNTIME_PUBLICATION;
+        mesh.add(c);
+      }
+      if(runtimeJob!==job||!runtimeJobValid(job.scene)||!sameAttributes(source)||mesh.material!==material||mesh.renderOrder!==order||mesh.visible!==visible||mesh.layers.mask!==layers||mesh.castShadow!==cast||mesh.receiveShadow!==receive||mesh.onBeforeRender!==before||mesh.onAfterRender!==after||mesh.customDepthMaterial!==depth||mesh.customDistanceMaterial!==distance)throw STALE_RUNTIME_PUBLICATION;
+      if(chunks.some(c=>c.parent!==mesh||c.geometry.index!==index||!sameAttributes(c.geometry)||c.material!==material))throw Error('Runtime terrain child changed during publication');
     }catch(error){
       for(const c of chunks)if(c.parent===mesh)mesh.remove(c);
       // Unrendered wrappers share source attributes; do not dispose those shared buffers.
