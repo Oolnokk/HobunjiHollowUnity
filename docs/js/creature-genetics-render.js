@@ -771,8 +771,11 @@
       for (let i = 1; i < composeQueue.length; i++) {
         if (precedesCompose(composeQueue[i], composeQueue[pick])) pick = i;
       }
-      const fairnessTurn = composePetStreak >= COMPOSE_PET_BURST; // Oldest pending job gets a turn even during initial appearances.
-      if (fairnessTurn) pick = 0;
+      const fairnessTurn = composePetStreak >= COMPOSE_PET_BURST; // Give the oldest lower-ranked request a turn even during initial appearances.
+      if (fairnessTurn) {
+        const lower = composeQueue.findIndex(waiting => waiting.priority < composeQueue[pick].priority);
+        if (lower >= 0) pick = lower;
+      }
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
       runningComposeRequest = job;

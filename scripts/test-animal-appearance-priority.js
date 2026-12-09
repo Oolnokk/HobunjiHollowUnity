@@ -132,8 +132,9 @@ async function checkActiveImagePromotionAndInitialFairness() {
   dependency.releaseImage();
   await Promise.all([wild,owned]);
   const f = harness();
-  const jobs = [f.api.composeFrame('animal','old-animation',{sig:'old'},false,'pet')];
+  const jobs = [];
   for(let i=0;i<8;i++)jobs.push(f.api.composeFrame('animal','initial'+i,{sig:String(i)},false,'shoulder-initial'));
+  jobs.push(f.api.composeFrame('animal','old-animation',{sig:'old'},false,'pet'));
   await Promise.all(jobs);
   assert.equal(f.calls[4],'old-animation','continuous initial requests do not starve an older animation');
 }

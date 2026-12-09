@@ -100,8 +100,11 @@
     while(canvasQueue.length) {
       let pick=0;
       for(let i=1;i<canvasQueue.length;i++) if(priorityValue(canvasQueue[i].priority)>priorityValue(canvasQueue[pick].priority)) pick=i;
-      const fairnessTurn=canvasPriorityStreak>=4; // Oldest pending job gets a turn across priority classes.
-      if(fairnessTurn)pick=0;
+      const fairnessTurn=canvasPriorityStreak>=4; // Oldest lower-ranked job gets a turn across priority classes.
+      if(fairnessTurn){
+        const lower=canvasQueue.findIndex(job=>priorityValue(job.priority)<priorityValue(canvasQueue[pick].priority));
+        if(lower>=0)pick=lower;
+      }
       const job=canvasQueue.splice(pick,1)[0]; // Preserve FIFO among equal classes.
       if(!fairnessTurn&&priorityValue(job.priority)>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
       stats.queued--;stats.active++;
@@ -167,9 +170,9 @@
     return ()=>{
       workerSlotBusy=false;workerSlotKind=null;
       if(!workerWaiters.length)return;
-      const fairnessTurn=workerPriorityStreak>=4; // Oldest request gets a turn after four urgent jobs.
-      const urgent=fairnessTurn?-1:workerWaiters.findIndex(job=>isUrgentWorker(job.priority));
-      const next=workerWaiters.splice(urgent>=0?urgent:0,1)[0];
+      const fairnessTurn=workerPriorityStreak>=4; // Oldest nonurgent request gets a turn after four urgent jobs.
+      const preferred=workerWaiters.findIndex(job=>isUrgentWorker(job.priority)!==fairnessTurn);
+      const next=workerWaiters.splice(preferred>=0?preferred:0,1)[0];
       next.resolve(grantWorkerSlot(next.kind,next.priority,fairnessTurn)); // Reserve before waking the next consumer.
     };
   }

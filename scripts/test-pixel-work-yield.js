@@ -109,7 +109,7 @@ const api = sandbox.PixelWorkYield;
   dispatches.length=0;
   const busy=submit('busy');
   await new Promise(resolve=>setTimeout(resolve,0));
-  const fairnessJobs=[busy,submit('old-animation',2),...Array.from({length:6},(_,i)=>submit('urgent'+i,3)),submit('ordinary2')];
+  const fairnessJobs=[busy,...Array.from({length:6},(_,i)=>submit('urgent'+i,3)),submit('old-animation',2),submit('ordinary2')];
   for(let j=0;j<fairnessJobs.length;j++){
     assert.equal(workerJobs.length,1);
     workerJobs.shift()();
