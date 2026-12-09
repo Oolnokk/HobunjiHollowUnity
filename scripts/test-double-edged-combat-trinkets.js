@@ -126,6 +126,38 @@ for(const id of T.rollEnemyLoadout(enemyTuning,'captain',7,()=>0)) assert(enemyT
 
 const hit=(options={},target={health:100,prone:false},sourceX=0,sourceY=0)=>{
   calls.length=0;w.Combat.deps.damageCreature(target,10,sourceX,sourceY,0,options);assert.equal(calls.length,1);return calls[0];};
+// Different conditional channels that affect one outcome share a single trinket total.
+let comboA=wear('glassFang'), comboB=wear('berserkersBargain'), comboC=wear('shatterheart'), comboD=wear('gamblersEye');
+player.health=30;
+close(hit({ranged:true,rangedItemKey:'crossbow'}, {health:100,prone:true}).amount,35,'40 + 50 + 100 + 60 percent Health bonuses add');
+close(hit({ranged:true,rangedItemKey:'crossbow',rangedTrinketDamageMultiplier:1.3}, {health:100,prone:true}).amount,32,'ranged snapshot replaces live ranged modifier');
+[comboA,comboB,comboC,comboD].forEach(unwear);
+player.health=100;
+comboA=wear('brawlersRing');comboB=wear('leadKnuckles');
+close(hit({heavy:true}).options.footingDamageMultiplier,1.9,'general and heavy Footing bonuses add');
+unwear(comboA);unwear(comboB);
+comboA=wear('bloodrush');comboB=wear('leadKnuckles');
+player.stamina=100;
+R.spendStamina(player,10,'Forehand Swing',{actionKind:'combatCombo',heavy:true});
+close(player.stamina,81.5,'ordinary and heavy Stamina cost deltas add');
+unwear(comboA);unwear(comboB);
+comboA=wear('evasion');comboB=wear('ironAnchor');comboC=wear('fracturedGuard');
+const removeOther=R.registerStatModifierProvider((_entity,key)=>key==='dodgeTravel'?0.8:1);
+close(R.combinedStatModifier(player,['dodgeEfficacy','dodgeTravel']),0.75*0.8,'external source multiplies with the combined equipment total');
+removeOther();
+w.Combat.update(.016);player.dodging=true;player.dodgeT=.4;player.invulnUntil=10380;
+w.Combat.update(.016);
+close(player.dodgeT,.3,'Evasion and Anchor travel deltas add');
+close(player.invulnUntil,10589,'Evasion and Fractured Guard iframe deltas add');
+player.dodging=false;w.Combat.update(.016);
+[comboA,comboB,comboC].forEach(unwear);
+comboA=wear('iconNaoung');comboB=wear('herbalistsPendant');
+close(R.combinedStatModifier(player,['healthRegen','healthRegenInCombat']),2.9,'ordinary and in-combat Health regen add');
+unwear(comboA);unwear(comboB);
+comboA=wear('wanderersAnklet');comboB=wear('deathsMomentum');comboC=wear('hollowLungs');
+close(R.combinedStatModifier(player,['staminaRegen','ordinaryStaminaRegen']),.75,'ordinary Stamina recovery bonus and drawback add');
+close(R.combinedStatModifier(player,['staminaRegen','exhaustionRecovery']),2,'black Stamina recovery bonuses add');
+[comboA,comboB,comboC].forEach(unwear);
 let u=wear('unstableBalance');assert.equal(hit().options.footingDamageMultiplier,1.25);
 player.footing=100;R.spendFooting(player,20);assert.equal(player.footing,75);
 const unstableHit=hit(); // Verify the final Footing routed into game.js before ResourceSystem protection.
