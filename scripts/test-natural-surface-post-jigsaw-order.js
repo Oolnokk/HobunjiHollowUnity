@@ -531,6 +531,55 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   for(const m of [a,b,changed,disabled])m.material.dispose();
   assert(api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs,'cleanup balances shared leases');
 }
+// Detached GPU staging: adapter ownership and source publication are independently checked.
+{
+  const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();
+  group.userData.wildernessChunk=true;scene.add(group);
+  const mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});
+  Object.assign(mat.userData,{hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:'ready'});
+  const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(16,16,40,40).rotateX(-Math.PI/2),mat);m.userData.wildernessChunkOwnsGeometry=true;group.add(m);return m;};
+  let canWait=true,current=true,mode='normal',registrations=0,disposals=0,submitted=0,prepared=null,source=null;
+  window.__hobunjiGameRenderer={};
+  window.WildernessChunks={canWaitForGpu:g=>g===group&&canWait};
+  window.HobunjiRenderer={createPropUpload(renderer,geometry){
+    assert(renderer===window.__hobunjiGameRenderer,'exact renderer passed to shared native adapter');
+    assert(geometry!==source&&Object.values(geometry.attributes).every(a=>!Object.values(source.attributes).includes(a))&&geometry.index!==source.index,'never stage shared live attributes');
+    registrations++;prepared=geometry;geometry.addEventListener('dispose',()=>disposals++);
+    let cursor=0;
+    return {current:()=>current,step(){
+      if(mode==='fail')throw Error('injected native allocation failure');
+      if(mode==='wait'&&cursor>0)return {waiting:true};
+      if(cursor===2)return {done:true};
+      cursor++;submitted++;return {bytes:1024};
+    }};
+  }};
+  function start(){
+    const mesh=make();source=mesh.geometry;
+    const job=api.bakeMeshStaged(mesh,{shareChunkTexture:true});
+    let step=job.next();
+    while(!step.done&&!step.value?.nextFrame)step=job.next();
+    assert(!step.done&&mesh.geometry===source&&mesh.material===mat,'source remains intact through first upload');
+    return {mesh,job,old:source};
+  }
+  const initial=api.snapshot().stagedUv;
+  const a=start(),first=prepared;
+  assert(submitted===1,'one submission before first explicit frame boundary');
+  const middle=a.job.next();assert(!middle.done&&middle.value.nextFrame&&submitted===2&&a.mesh.geometry===a.old,'second upload does not publish');
+  assert(a.job.next().done&&a.mesh.geometry===first&&a.mesh.userData.terrainJigsawBaked&&disposals===0,'only acknowledged completion transfers GPU ownership');
+  a.mesh.geometry.dispose();a.mesh.material.dispose();assert(disposals===1,'published output is released by normal geometry ownership');
+  const cancelled=start();cancelled.job.return();assert(disposals===2&&cancelled.mesh.geometry===cancelled.old,'generator cancellation disposes only detached output');
+  const promoted=start();canWait=false;assert(promoted.job.next().done&&promoted.mesh.userData.terrainJigsawBaked&&disposals===3,'urgent promotion removes native registration and publishes CPU geometry without waiting');canWait=true;promoted.mesh.material.dispose();
+  const replaced=start();current=false;assert(replaced.job.next().done&&replaced.mesh.userData.terrainJigsawBaked&&disposals===4,'device generation change falls back safely');current=true;replaced.mesh.material.dispose();
+  const toggled=start();api.setStagedGpuUploadEnabled(false);assert(toggled.job.next().done&&toggled.mesh.userData.terrainJigsawBaked&&disposals===5,'A/B rollback cancels pending native ownership');toggled.mesh.material.dispose();
+  const disabled=make();source=disabled.geometry;const count=registrations,skip=api.bakeMeshStaged(disabled,{shareChunkTexture:true});let step=skip.next();while(!step.done){assert(!step.value?.nextFrame,'disabled mode has no asynchronous boundary');step=skip.next();}assert(registrations===count&&disabled.userData.terrainJigsawBaked,'A/B off performs no registration');disabled.material.dispose();api.setStagedGpuUploadEnabled(true);
+  mode='wait';const stalled=start();assert(!stalled.job.next().done&&stalled.mesh.geometry===stalled.old,'pending scope keeps source');now+=5100;assert(stalled.job.next().done&&disposals===6&&stalled.mesh.geometry===stalled.old&&!stalled.mesh.userData.terrainJigsawBaked,'timeout keeps drawable source and cleans native ownership');
+  mode='normal';const failed=start();mode='fail';const warn=context.console.warn;context.console.warn=()=>{};try{assert(failed.job.next().done&&disposals===7&&failed.mesh.geometry===failed.old&&!failed.mesh.userData.terrainJigsawBaked,'failed allocation never publishes or retries on first draw');}finally{context.console.warn=warn;}
+  mode='normal';const edited=start();edited.mesh.geometry.attributes.uv.needsUpdate=true;assert(!edited.job.next().done&&disposals===8,'source mutation cancels native preparation before retry');edited.job.return();
+  const detached=start();group.remove(detached.mesh);assert(detached.job.next().done&&disposals===9&&detached.mesh.geometry===detached.old,'detached source releases its pending GPU output');
+  const last=api.snapshot().stagedUv;
+  assert(last.gpuUploadCompleted===initial.gpuUploadCompleted+1&&last.gpuUploadFallbacks===initial.gpuUploadFallbacks+3&&last.gpuUploadTimeouts===initial.gpuUploadTimeouts+1&&last.gpuUploadErrors===initial.gpuUploadErrors+1&&last.gpuUploadCancelled===initial.gpuUploadCancelled+3,'upload counters distinguish completion, rollback, failure and cancellation');
+  delete window.HobunjiRenderer;delete window.WildernessChunks;delete window.__hobunjiGameRenderer;
+}
 // Compare the actual sliced finalization helpers with native typed-array conversion
 // and Three bounds independently of the rest of the UV algorithm.
 {
