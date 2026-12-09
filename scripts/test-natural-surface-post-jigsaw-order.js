@@ -176,8 +176,14 @@ delete window.OutlineRenderPerformance;
     if(indexType){for(let i=0;i<count;i+=3){const j=indices[i];indices[i]=indices[i+2];indices[i+2]=j;}}
     return {attributes:{position},index:indexType?{array:new indexType(indices),count}:null};
   }
+  // Shared vertices, degenerate faces, incomplete final triangle, and a late second bucket.
+  const sharedPosition={array:new Float32Array([-24,0,-24,-24,3,0,0,1,-24,24,0,24,48,2,48,24,-4,48]),itemSize:3,count:6};
+  const sharedIndex=new Uint16Array([0,1,2,2,2,2,0,2,1,3,4,5,5,4,3,2,3,4,1,2]);
+  const shared={attributes:{position:sharedPosition},index:{array:sharedIndex,count:sharedIndex.length}};
+  const lateSecond=geometryFor(Array.from({length:16000},()=>[1,1]).concat([[48,48]]),null);
+  const rejectedWide=geometryFor(Array.from({length:401},(_,i)=>[i*24,0]).concat(Array.from({length:12000},()=>[0,0])),null);
   const cells=Array.from({length:12000},(_,i)=>[((i*17)%11-5)*24,((i*23)%7-3)*24,(i%9)-4]);
-  for(const [label,g] of [['indexed',geometryFor(cells,Uint16Array)],['wide indices',geometryFor(cells,Uint32Array)],['non-indexed',geometryFor(cells,null,4)],['large non-indexed',geometryFor(cells.concat(cells),null)],['400 cells',geometryFor(Array.from({length:400},(_,i)=>[i*24,0]),Uint16Array)],['401 cells',geometryFor(Array.from({length:401},(_,i)=>[i*24,0]),Uint16Array)],['single cell',geometryFor([[1,1],[2,2]],null)],['empty',geometryFor([],null)]]){
+  for(const [label,g] of [['indexed',geometryFor(cells,Uint16Array)],['wide indices',geometryFor(cells,Uint32Array)],['non-indexed',geometryFor(cells,null,4)],['large non-indexed',geometryFor(cells.concat(cells),null)],['400 cells',geometryFor(Array.from({length:400},(_,i)=>[i*24,0]),Uint16Array)],['401 cells',geometryFor(Array.from({length:401},(_,i)=>[i*24,0]),Uint16Array)],['single cell',geometryFor(Array.from({length:12000},()=>[1,1]),null)],['empty',geometryFor([],null)],['shared vertices and degenerate faces',shared],['late second cell',lateSecond],['wide rejection with unread tail',rejectedWide]]){
     const expected=normalize(reference(g));
     const original=g.index&&Array.from(g.index.array);
     const stats=planner.preparationSnapshot();
@@ -186,7 +192,12 @@ delete window.OutlineRenderPerformance;
     const result=planner.testSpatialPlan(g);
     assert(normalize(result)===expected,label+': exact ordered indices, bounds and draw ranges');
     assert(!original||JSON.stringify(original)===JSON.stringify(Array.from(g.index.array)),label+': no premature mutation');
+    const after=planner.preparationSnapshot();
+    if(label==='single cell'||label==='empty')assert(after.spatialBucketScratchAllocations===stats.spatialBucketScratchAllocations,label+': no scratch allocation for unsplittable mesh');
+    if(label==='wide rejection with unread tail')assert(reads===401*9,'reject at the 401st cell without visiting the remaining 12000 triangles');
     if(result){const triangles=Math.floor((g.index?.count??p.count)/3);
+      assert(after.spatialBucketScratchAllocations===stats.spatialBucketScratchAllocations+1,label+': exactly one scratch allocation');
+      assert(after.spatialBucketScratchBytesPeak>=2*triangles,label+': accurate scratch high-water mark');
       assert(reads===triangles*9,label+': no second coordinate scan');
       assert(planner.preparationSnapshot().spatialCentroidRecomputationsAvoided-stats.spatialCentroidRecomputationsAvoided===triangles,label+': work counter');
       assert(result.sourceIndex===g.index,label+': retains the shared source index identity');
@@ -195,9 +206,15 @@ delete window.OutlineRenderPerformance;
 }
 
 let three;
-try { three = require('three'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
-if (three) {
-  // Real r128 topology: the large floor must bake, repair, split, then publish the final shared index.
+try { three = require('three'); } catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND') throw error;
+  const vendorContext={window:{},console}; // Fast CI has no npm Three; use the real shipped renderer's geometry classes.
+  vm.runInNewContext(fs.readFileSync(path.join(root,'docs/vendor/three/three.global.min.js'),'utf8'),vendorContext);
+  three=vendorContext.window.THREE;
+}
+assert(three?.BufferGeometry&&three?.Mesh,'real Three geometry dependency must be available');
+{
+  // Real Three topology: the large floor must bake, repair, split, then publish the final shared index.
   Object.assign(window.THREE, three, { WebGLRenderer: Renderer });
   const floorScene = new three.Scene();
   const floorGeometry = new three.PlaneGeometry(70, 60, 100, 65).rotateX(-Math.PI / 2);
@@ -208,9 +225,18 @@ if (three) {
   floor.userData.onTerrainGeometryReady = geometry => events.push(['notify', geometry]);
   floorScene.add(floor);
   events.length = 0;
+  let bakedIndex,bakedPosition,expectedIndices; // Capture the finalized source buffers and independently grouped indices before the split.
   // Confirm repair receives baked UVs before chunking swaps the mesh's geometry.
   window.NaturalSurfaceStretchRuntime.inspectObject = object => {
     assert(object === floor && object.geometry !== floorGeometry && !object.children.length, 'repair sees baked, unchunked terrain');
+    bakedIndex=object.geometry.index;bakedPosition=object.geometry.attributes.position;
+    const buckets=new Map();
+    for(let i=0;i<bakedIndex.count;i+=3){
+      const tri=Array.from(bakedIndex.array.slice(i,i+3));
+      const gx=Math.floor(tri.reduce((sum,v)=>sum+bakedPosition.getX(v),0)/3/24),gz=Math.floor(tri.reduce((sum,v)=>sum+bakedPosition.getZ(v),0)/3/24);
+      const key=gx+','+gz;if(!buckets.has(key))buckets.set(key,{gx,gz,indices:[]});buckets.get(key).indices.push(...tri);
+    }
+    expectedIndices=[...buckets.values()].sort((a,b)=>a.gz-b.gz||a.gx-b.gx);
     events.push('repair');
   };
   draw(floorScene, [floorScene, floorScene]);
@@ -218,6 +244,18 @@ if (three) {
   assert(events.length === 4 && events[0] === 'repair' && events[1][0] === 'notify'
     && events[1][1] === floor.children[0].geometry && events[2] === 'draw' && events[3] === 'draw',
   'repair, chunk publication and draw preserve the established order');
+  let cursor=0; // Verifies all child draw ranges partition the shared index exactly once.
+  assert(floor.children.length===expectedIndices.length,'real geometry has the expected spatial cell count');
+  for(let i=0;i<floor.children.length;i++){
+    const child=floor.children[i],g=child.geometry,expected=expectedIndices[i];
+    assert(g.index===bakedIndex&&g.attributes.position===bakedPosition,'all chunks preserve shared source buffers');
+    assert(g.drawRange.start===cursor&&g.drawRange.count===expected.indices.length,'draw ranges are contiguous and exact');
+    assert(JSON.stringify(Array.from(g.index.array.slice(cursor,cursor+g.drawRange.count)))===JSON.stringify(expected.indices),'real chunk index order matches independent grouping');
+    assert(child.userData.terrainRenderChunkCellX===expected.gx&&child.userData.terrainRenderChunkCellZ===expected.gz,'real chunk has correct cell identity');
+    for(const v of expected.indices){const point=new three.Vector3().fromBufferAttribute(bakedPosition,v);assert(g.boundingBox.containsPoint(point),'chunk bounds contain every indexed vertex');}
+    cursor+=g.drawRange.count;
+  }
+  assert(cursor===bakedIndex.count,'all indexed elements belong to exactly one chunk');
   const standalone = new three.Mesh(new three.PlaneGeometry(2, 2), material);
   let repairs = 0; // Manual/Jigsaw path is also used by authoring previews and streamed chunks.
   window.NaturalSurfaceStretchRuntime.inspectObject = object => {
@@ -229,5 +267,6 @@ if (three) {
 }
 
 assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe exposes terrain owner work counters');
+assert(post.includes('Terrain partition: centroidsAvoided='), 'mobile Pixel Probe exposes spatial partition work and scratch counters');
 assert(post.includes("mapper.mapGeometry(combined, { label: \`\${label}:touching-mesh-batch\` });"), 'cross-mesh plateau UVs use the central mapper');
-console.log('Terrain preparation hook, repair ordering and geometry publication passed' + (three ? ' with real Three.js' : ' (Three.js dependency unavailable)'));
+console.log('Terrain preparation hook, repair ordering and geometry publication passed' + (' with real Three.js r'+three.REVISION));

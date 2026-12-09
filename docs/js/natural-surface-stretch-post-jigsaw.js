@@ -256,6 +256,7 @@
       `Terrain pass savings: deferredUV=${parity.crossMeshUvsDeferred || 0} materialCacheHits=${parity.farmMaterialCacheHits || 0} validUVSkips=${repair.validUvFastPaths || 0} sceneDuplicateSkips=${repair.sceneAddDuplicateInspectionsAvoided || 0}`,
       `Render notice scans: performed=${post.geometryNoticeScans || 0} avoided=${post.geometryNoticeScansAvoided || 0} terrainNotifications=${post.terrainGeometryNotifications || 0}`,
       `Terrain owner registry: rootScans=${post.geometryOwnerRootScans || 0} rootsVisited=${post.geometryOwnerRootsVisited || 0} ownerChecks=${post.geometryOwnerChecks || 0} cacheHits=${post.geometryOwnerCacheHits || 0} topologyUpdates=${post.geometryOwnerTopologyUpdates || 0}`,
+      `Terrain partition: centroidsAvoided=${post.spatialCentroidRecomputationsAvoided || 0} scratchAllocations=${post.spatialBucketScratchAllocations || 0} peakScratchBytes=${post.spatialBucketScratchBytesPeak || 0}`,
     ]; // Used as a compact self-contained readout that can be pasted back without DevTools.
     const recent = Array.isArray(surface.recent) ? surface.recent.slice(-6) : []; // Used to show which natural surfaces most recently passed through the central mapper.
     if (!recent.length) {

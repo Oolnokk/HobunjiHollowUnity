@@ -36,7 +36,7 @@
     jigsawMutations: 0, chunkMutations: 0, terrainGeometryNotifications: 0, manualJigsawCalls: 0,
     geometryOwnerRootScans: 0, geometryOwnerRootsVisited: 0, geometryOwnerChecks: 0,
     geometryOwnerCacheHits: 0, geometryOwnerTopologyUpdates: 0,
-    spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0,
+    spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0, spatialBucketScratchAllocations: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
@@ -489,7 +489,7 @@
     const position=geometry.attributes.position,p=position.array,stride=position.itemSize,sourceIndex=geometry.index||null;
     const elementCount=Math.floor((sourceIndex?.count??position.count)/3)*3,buckets=new Map();
     const byId=[]; // Stable discovery order, independent of the final spatial sort.
-    const triangleBuckets=new Uint16Array(elementCount/3); // One bounded bucket ID per triangle; avoids a second centroid and string-key lookup.
+    let triangleBuckets=null; // Allocate only on the second distinct cell; all first-cell IDs are implicitly zero.
     const vertex=(vi,c)=>p[vi*stride+c];
     for(let i=0;i<elementCount;i+=3){
       const ia=sourceIndexAt(sourceIndex,i),ib=sourceIndexAt(sourceIndex,i+1),ic=sourceIndexAt(sourceIndex,i+2);
@@ -498,8 +498,13 @@
       if(b.id===undefined){
         if(byId.length>=MAX_SPATIAL_BUCKETS){rejectedTooManyBuckets++;return null;}
         b.id=byId.length;byId.push(b);
+        if(b.id===1){
+          triangleBuckets=new Uint16Array(elementCount/3);
+          preparationStats.spatialBucketScratchAllocations++;
+          preparationStats.spatialBucketScratchBytesPeak=Math.max(preparationStats.spatialBucketScratchBytesPeak,triangleBuckets.byteLength);
+        }
       }
-      triangleBuckets[i/3]=b.id;
+      if(b.id!==0)triangleBuckets[i/3]=b.id; // Fresh typed arrays already contain every first-cell assignment.
       b.count+=3;expandBounds(b,ax,ay,az);expandBounds(b,bx,by,bz);expandBounds(b,cx,cy,cz);
     }
     if(byId.length<2){rejectedTooFewBuckets++;return null;}
@@ -511,7 +516,6 @@
       let w=b.write;reordered[w++]=sourceIndexAt(sourceIndex,i);reordered[w++]=sourceIndexAt(sourceIndex,i+1);reordered[w++]=sourceIndexAt(sourceIndex,i+2);b.write=w;
     }
     preparationStats.spatialCentroidRecomputationsAvoided+=elementCount/3;
-    preparationStats.spatialBucketScratchBytesPeak=Math.max(preparationStats.spatialBucketScratchBytesPeak,triangleBuckets.byteLength);
     return{buckets:ordered,reordered,sourceIndex};
   }
 
