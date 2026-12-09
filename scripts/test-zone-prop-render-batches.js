@@ -404,4 +404,39 @@ childUndo();
   assert.strictEqual(Batches.snapshot().stagedEnabled,false,'legacy A/B rollback');
   Batches.setStagedEnabled(true);
 }
+// Audit: stale owner roots can become nested between timed rescans.
+{
+  const s=new THREE.Scene(), material=new THREE.MeshLambertMaterial();
+  function root(x) {
+    const g=new THREE.Group();g.userData.projectileCoverKind='tent';g.position.x=x;
+    for(let i=0;i<2;i++){const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);m.position.x=i;g.add(m);}
+    s.add(g);return g;
+  }
+  const a=root(0),b=root(16);
+  const step=()=>{s.updateMatrixWorld(true);return Batches.suspendForRender(s,{isZone:true});};
+  step()?.();clock+=1000;step()?.();clock+=16;step()?.();
+  const holder=s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  assert.strictEqual(holder.children.length,2);
+  a.add(b); // Same world matrix, cached roots are now ancestors/descendants.
+  for(let i=0;i<8;i++){clock+=50;step()?.();}
+  assert.strictEqual(holder.children.length,2);
+  assert(holder.children.every(o=>o.geometry.index.count===12),'nested cached owner roots cannot duplicate source triangles');
+  const lost=holder.children.find(o=>o.geometry.boundingSphere.center.x<8);
+  const sources=a.children.filter(o=>o.isMesh);
+  holder.remove(lost);
+  // Simulate a publication listener silently removing the attempted replacement.
+  const originalAdd=holder.add;
+  holder.add=function(...objects){const result=originalAdd.apply(this,objects);for(const o of objects)this.remove(o);return result;};
+  const errors=Batches.snapshot().stagedErrors;
+  clock+=16;let undo=step();
+  assert(sources.every(m=>m.visible),'detached proxy and failed publication must leave original meshes visible');
+  assert(!holder.children.includes(lost),'removed proxy is not republished');
+  assert.strictEqual(Batches.snapshot().stagedErrors,errors+1,'failed attachment is reported');
+  undo?.();
+  holder.add=originalAdd;
+  clock+=1100;undo=step();
+  assert(sources.every(m=>!m.visible)&&holder.children.some(o=>o.geometry.boundingSphere.center.x<8),'normal discovery recovers from failed publication');
+  undo?.();
+  assert(sources.every(m=>m.visible)&&!holder.visible,'visibility restored after recovery');
+}
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
