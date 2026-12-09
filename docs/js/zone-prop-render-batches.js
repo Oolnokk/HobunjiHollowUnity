@@ -80,7 +80,7 @@
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
   Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
   Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0 }); // Existing mobile snapshot and hitch recording.
-  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
+  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -822,14 +822,16 @@
     const started=now();
     try {
       // Device recreation and scene/source edits cannot publish an old GPU job.
-      if (!job.upload.current() || !validateCompletedMerge(job,scene,t)) { cancelActiveMerge(false); return; }
+      if (job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()) { cancelActiveMerge(false); return; }
       const result=job.upload.step();
       if(result.cancelled){cancelActiveMerge(false);return;}
-      stats.gpuUploadSteps++;stats.gpuUploadBytes+=result.bytes;
+      if(result.waiting){stats.gpuUploadWaitFrames++;return;} // No repeated group validation while the GPU error scope is unresolved.
+      if(result.bytes>0)stats.gpuUploadSteps++;
+      stats.gpuUploadBytes+=result.bytes;
       stats.gpuUploadStepBytesPeak=Math.max(stats.gpuUploadStepBytesPeak,result.bytes);
       if(!result.done)return;
       const owner=validateCompletedMerge(job,scene,t);
-      if(!owner || !job.upload.current()){cancelActiveMerge(false);return;}
+      if(!owner || job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()){cancelActiveMerge(false);return;}
       const geometry=job.geometry;
       activeMerge=null;job.geometry=null;stats.gpuUploadPendingBytes=0;stats.slicedBytes=0;
       if(publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)){stats.gpuUploadCompleted++;stats.slicedCompleted++;}
@@ -864,7 +866,7 @@
         catch(error){record.gpuUploadFailed=true;stats.gpuUploadErrors++;console.warn('[zone prop batches] GPU preparation registration failed',error);stats.slicedCancelled++;stats.stagedCancelled++;return;}
       }
       if(upload) {
-        job.geometry=completedGeometry;job.upload=upload;job.steps=null;
+        job.geometry=completedGeometry;job.upload=upload;job.renderer=window.__hobunjiGameRenderer;job.steps=null;
         activeMerge=job;completedGeometry=null;stats.gpuUploadJobs++;stats.gpuUploadPendingBytes=upload.bytes;stats.slicedBytes=upload.bytes;
         return; // No GPU upload in the frame that finished CPU construction.
       }
