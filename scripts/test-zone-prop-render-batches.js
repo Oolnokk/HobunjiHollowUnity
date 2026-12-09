@@ -564,6 +564,19 @@ childUndo();
   const eviction=game.slice(game.indexOf('function _disposeZoneScene('),game.indexOf('// ── Inactive wilderness zone cache'));
   assert(eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')>=0&&eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')<eviction.indexOf('zi.scene.traverse'),'actual zone teardown releases proxies before geometry traversal');
 }
+// C.4 audit: custom bake-safe and wireframe programs still batch, but never retain proxy identity across expansion.
+{
+  for(const material of [bakeSafe,new THREE.MeshLambertMaterial({wireframe:true})]) {
+    const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+    const add=()=>{const mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);mesh.position.x=owner.children.length*.6;owner.add(mesh);};
+    add();add();const step=()=>{s.updateMatrixWorld(true);Batches.suspendForRender(s,{isZone:true})?.();};
+    const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+    step();clock+=1100;step();const proxy=h().children[0];assert(proxy,'eligible custom/wireframe group still batches');
+    let releases=0;proxy.addEventListener('dispose',()=>releases++);
+    add();clock+=1100;step();clock+=1100;step();assert(h().children[0]!==proxy&&releases===1,'special program expansion replaces and releases native proxy');
+    Batches.releaseScene(s);
+  }
+}
 // C.3: exercise the actual renderer adapter with a native-manager contract fake.
 (async()=>{
   const realThree=win.THREE; // CI may supply r128; only the adapter's revision gate is simulated here.
@@ -602,7 +615,14 @@ childUndo();
   for(const attr of Object.values(geo.attributes))assert.strictEqual(uploaded.get(attr).type,1);
   assert.strictEqual(uploaded.get(geo.index).type,2);
   const firstDraw=uploads;for(const attr of Object.values(geo.attributes))attributes.update(attr,1);attributes.update(geo.index,2);assert.strictEqual(uploads,firstDraw,'ordinary first draw uses native cached buffers');
-  geo.dispose();assert.strictEqual(uploaded.size,0,'published geometry disposal releases its native buffers');
+  // A reuse preflight exception must not orphan the already uploaded replacement geometry.
+  const proxy=holder(a).children[0],extra=new THREE.Mesh(a.a.geometry.clone(),a.a.material);extra.position.set(6,0,2);a.owner.add(extra);
+  Object.defineProperty(proxy.userData,'auditThrow',{enumerable:true,configurable:true,get(){throw Error('injected reuse preflight failure');}});
+  waitGpu(a);const errors=Batches.snapshot().stagedErrors;
+  for(let i=0;i<4;i++){clock+=16;frame(a)?.();await flush();}clock+=16;frame(a)?.();
+  assert.strictEqual(Batches.snapshot().stagedErrors,errors+1,'publication failure observed');
+  assert.strictEqual(holder(a).children[0],proxy,'old valid proxy remains authoritative');assert.strictEqual(proxy.geometry,geo);assert.strictEqual(uploaded.size,4,'only old published buffers remain');assert.strictEqual(registered.size,1);assert(extra.visible,'new source still draws');
+  delete proxy.userData.auditThrow;Batches.releaseScene(a.s);assert.strictEqual(uploaded.size,0,'published geometry disposal releases its native buffers');
   // Cancel after one attribute, no visible proxy or leaked native registration.
   const b=fixture();waitGpu(b);clock+=16;frame(b)?.();assert.strictEqual(uploaded.size,1);
   const d=destroys;Batches.setGpuUploadEnabled(false);assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);assert.strictEqual(destroys,d+1);assert(b.a.visible&&b.b.visible);
