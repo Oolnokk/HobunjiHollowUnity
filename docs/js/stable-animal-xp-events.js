@@ -27,6 +27,7 @@
   const DEBUG_HISTORY_LIMIT = 24;
 
   let installed = false;
+  let nestActivitySubscribed = false; // Prevent duplicate XP listeners if the nest API is replaced.
   let pollTimer = null;
   let wildTreasureDeps = null;
   let lastMountTravelSample = null;
@@ -306,9 +307,12 @@
     // Production already emits nest_stolen after the durable pickup commits.
     // Subscribe once instead of running a second nest layout + aim query every frame.
     if (typeof window.HobunjiActivityEvents?.on === 'function') {
-      window.HobunjiActivityEvents.on(event => {
-        if (event?.type === 'nest_stolen') awardRole('companion', XP.nestTheft, event.liveBirth ? 'stole den baby' : 'stole den egg');
-      });
+      if (!nestActivitySubscribed) {
+        window.HobunjiActivityEvents.on(event => {
+          if (event?.type === 'nest_stolen') awardRole('companion', XP.nestTheft, event.liveBirth ? 'stole den baby' : 'stole den egg');
+        });
+        nestActivitySubscribed = true;
+      }
       api.__stableAnimalXpEventsWrapped = true;
       debug.hooks.nestTheft = true;
       return api;
