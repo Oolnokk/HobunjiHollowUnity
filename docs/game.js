@@ -12604,7 +12604,9 @@
             yield 'jigsaw target collection';
           }
           for (const mesh of bakeTargets) {
-            const baked = window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true });
+            const baked = window.TerrainJigsawUV?.bakeMeshStaged
+              ? yield* window.TerrainJigsawUV.bakeMeshStaged(mesh, { shareChunkTexture: true })
+              : window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true }); // Yield into the existing chunk budget; legacy cached loader fallback stays immediate.
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
             yield 'jigsaw UV bake';
           }
