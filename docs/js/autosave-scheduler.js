@@ -6,10 +6,12 @@
   const MIN_IDLE_MS = 3; // Minimum browser-advertised headroom before ordinary save work.
   const MAX_SLICE_MS = 6; // Upper limit for interruptible main-thread work.
   const SLOW_FRAME_MS = 25; // Avoid opportunistic work during frames slower than ~40 fps.
-  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
+  const HASH_TIMEOUT_COOLDOWN_MS = 30000; // Avoid repeatedly starting stalled workers while preserving later off-thread hashing.
+  const diagnostics = { requests: 0, deferred: 0, forced: 0, lastFrameMs: null, lastBudgetMs: null, workerHashes: 0, workerFallbacks: 0, workerTimeouts: 0, workerCooldownSkips: 0, workerBusySkips: 0, cancelledWaits: 0, cancelledHashes: 0, lastWorkerPostMs: null, lastWorkerRoundTripMs: null }; // Save Diagnostics counters.
   const scriptUrl = document.currentScript?.src; // Resolve worker relative to the loader, including hosted builds.
   let waitId = 0; // Unique temporary subscriptions on the shared frame owner.
   let worker = null, workerDisabled = false, workerBusy = false, jobId = 0; // Lazy, single reusable hashing worker.
+  let workerRetryAt = 0; // A budget timeout is transient; actual worker errors still disable it for the session.
   function wait(timeout = 2000, signal) {
     diagnostics.requests++;
     return new Promise(resolve => {
@@ -72,6 +74,7 @@
   }
   function hash(raw, { signal, timeout = 2000 } = {}) {
     if (workerDisabled || !scriptUrl || typeof root.Worker !== 'function' || signal?.aborted || timeout <= 0) return Promise.resolve(null);
+    if (clock() < workerRetryAt) { diagnostics.workerCooldownSkips++; return Promise.resolve(null); }
     if (workerBusy) { diagnostics.workerBusySkips++; return Promise.resolve(null); } // Never replace another job's handlers.
     workerBusy = true;
     return new Promise(resolve => {
@@ -79,7 +82,7 @@
       const id = ++jobId; // Reject stale responses from a prior job.
       const started = clock(); // Round-trip includes main-thread string cloning and worker startup.
       const onAbort = () => finish(null, false, true);
-      const finish = (digest, failed = false, cancelled = false) => {
+      const finish = (digest, failed = false, cancelled = false, timedOut = false) => {
         if (settled) return;
         settled = true;
         workerBusy = false;
@@ -87,8 +90,9 @@
         diagnostics.lastWorkerRoundTripMs = clock() - started;
         if (timer !== null) clearTimeout(timer);
         if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; }
-        if (failed || cancelled) {
+        if (failed || cancelled || timedOut) {
           if (failed) { diagnostics.workerFallbacks++; workerDisabled = true; }
+          else if (timedOut) { diagnostics.workerFallbacks++; diagnostics.workerTimeouts++; workerRetryAt = clock() + HASH_TIMEOUT_COOLDOWN_MS; }
           else diagnostics.cancelledHashes++;
           worker?.terminate();
           worker = null;
@@ -105,7 +109,7 @@
         worker.onerror = () => finish(null, true);
         worker.onmessageerror = () => finish(null, true);
         signal?.addEventListener('abort', onAbort, { once: true });
-        timer = setTimeout(() => finish(null, true), timeout); // A broken worker never prevents the legacy sliced hash.
+        timer = setTimeout(() => finish(null, false, false, true), timeout); // Deadline expiry falls back now; retry the worker after a bounded cooldown.
         const postStarted = clock(); // Measure synchronous transfer cost rather than assuming the worker is free.
         worker.postMessage({ id, raw });
         diagnostics.lastWorkerPostMs = clock() - postStarted;

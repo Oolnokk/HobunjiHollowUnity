@@ -36,7 +36,10 @@
   let playerOriginalTransform = null;
   let playerPreviewValid = false;
   const playerClaimedActions = new Set(); // Keeps a controller/keyboard press claimed through release even if Done ends adjustment on press.
-  let playerSyncTimer = null; // Low-frequency restore timer; reapplies persisted wall transforms after farm/interior rebuilds.
+  let playerSyncTimer = null; // Compatibility restore timer for farm/interior scene rebuilds.
+  let restoreStoreCache = null; // World key + raw sidecar + precomputed signatures used only by the restore timer.
+  const pendingMeshRestores = new WeakMap(); // At most one background restore per live mesh.
+  const restoreStats = { passes: 0, offAreaSkips: 0, emptySkips: 0, parses: 0, candidates: 0, unchanged: 0, pendingSkips: 0, applied: 0, staleSkips: 0 }; // Mobile diagnostics for restore work.
   let controllerUnsubscribe = null; // Shared ControllerInput subscription; no private RAF/gamepad poller is created.
   let lastError = null; // Most recent recoverable integration error exposed by debugSnapshot.
   let mapEditorInstalled = false; // Prevents duplicate Map Editor UI/listeners when the tool rerenders.
@@ -390,13 +393,65 @@
     return !!setMeshTransform(object, attachment, placement);
   }
 
-  function syncStoredPlayerPlacements() {
-    if (!farmDeps?.interiorFurnitureObjects?.length) return;
-    const store = readPlayerStore(); // One localStorage read per low-frequency restore pass, never per frame.
-    for (const object of farmDeps.interiorFurnitureObjects) {
-      const placement = store.placements?.[object?.id]; // Only objects with explicit wall metadata are touched.
-      if (placement) applyStoredPlayerPlacement(object, placement).catch(error => { lastError = `restore ${object.id}: ${error?.message || error}`; });
+  function readRestoreSnapshot() {
+    const key = playerStorageKey(); // World-specific namespace; never reuse another world's placement records.
+    const raw = localStorage.getItem(key); // Read once to detect direct writes/imports, including same-tab writes.
+    if (restoreStoreCache?.key === key && restoreStoreCache.raw === raw) return restoreStoreCache;
+    const parsed = JSON.parse(raw || 'null');
+    const entries = new Map(); // Precompute once per changed sidecar, not per timer tick or mesh.
+    for (const [id, placement] of Object.entries(parsed?.placements || {})) {
+      if (placement && typeof placement === 'object') entries.set(id, { placement, signature: JSON.stringify(placement) });
     }
+    restoreStats.parses++;
+    return (restoreStoreCache = { key, raw, entries });
+  }
+
+  function isHomeArea() {
+    const area = farmDeps?.getCurrentArea?.(); // Older integrations lacking an area getter keep the compatibility restore.
+    return area == null || area === 'farm' || area === 'interior';
+  }
+
+  async function restoreMesh(object, mesh, snapshot, entry) {
+    try {
+      const attachment = await loadAttachment(object.key, objectDef(object));
+      // A late fetch must never overwrite an active adjustment, a replacement
+      // mesh, a different world, or a more recent placement/removal.
+      if (!attachment || !isHomeArea() || object.mesh !== mesh || playerObject?.id === object.id
+          || !farmDeps?.interiorFurnitureObjects?.includes(object)
+          || playerStorageKey() !== snapshot.key
+          || readRestoreSnapshot().entries.get(String(object.id))?.signature !== entry.signature) {
+        restoreStats.staleSkips++;
+        return;
+      }
+      if (mesh.userData?.wallOrnamentPlacementSignature !== entry.signature
+          && setMeshTransform(object, attachment, entry.placement)) restoreStats.applied++;
+    } catch (error) {
+      lastError = `restore ${object.id}: ${error?.message || error}`;
+    } finally {
+      pendingMeshRestores.delete(mesh);
+    }
+  }
+
+  function syncStoredPlayerPlacements() {
+    if (!isHomeArea()) { restoreStats.offAreaSkips++; return; }
+    const objects = farmDeps?.interiorFurnitureObjects; // Both home scenes remain eligible for linked window peers.
+    if (!objects?.length) return;
+    restoreStats.passes++;
+    try {
+      const snapshot = readRestoreSnapshot();
+      if (!snapshot.entries.size) { restoreStats.emptySkips++; return; }
+      for (const object of objects) {
+        const mesh = object?.mesh;
+        if (!mesh || object.id === playerObject?.id) continue;
+        const entry = snapshot.entries.get(String(object.id));
+        if (!entry) continue;
+        restoreStats.candidates++;
+        if (mesh.userData?.wallOrnamentPlacementSignature === entry.signature) { restoreStats.unchanged++; continue; }
+        if (pendingMeshRestores.has(mesh)) { restoreStats.pendingSkips++; continue; }
+        pendingMeshRestores.set(mesh, true);
+        void restoreMesh(object, mesh, snapshot, entry);
+      }
+    } catch (error) { lastError = `wall restore scan: ${error?.message || error}`; }
   }
 
   function ensurePlayerSyncTimer() {
@@ -1048,6 +1103,7 @@
       runtimeReady: !!runtimeDeps,
       playerAdjusting: playerObject ? { id: playerObject.id, key: playerObject.key, mode: playerMode, reticlePreviewValid: playerPreviewValid, placement: clone(playerPlacement), attachmentSurfaceId: playerAttachment?.attachmentSurfaceId || null } : null,
       mountedPlayerIds: Object.keys(store.placements || {}),
+      restore: { ...restoreStats }, // Cumulative work and skips, available without DevTools.
       mapEditorInstalled,
       mapEditorArmedKey: mapEditorArmKey,
       mapSelected: mapProxyState?.record ? { id: mapProxyState.record.id, key: mapProxyState.record.key, placement: clone(mapProxyState.record.wallAttachment) } : null,

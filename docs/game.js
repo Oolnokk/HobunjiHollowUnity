@@ -15075,13 +15075,18 @@
 
       function updateNpcWalkers(dt) {
         const previousNearbyNpcWalker = nearbyNpcWalker;
+        const npcProfiler = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Opt-in attribution only; ordinary frames allocate no timing labels.
         // Dev Testing Switchbox "NPC & Creature AI" switch: skip schedule/
         // pathing/visitor-arrival work (the expensive part) but keep nearby-
         // NPC detection below running so a frozen villager is still talkable.
         if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
+          const arrivalPerf = npcProfiler?.begin('npc: visitor arrivals and wilderness visitor');
           updateNpcVisitorArrivals(dt);
           window.NohuknukWilderness?.update?.(dt); // Attach the single roaming NPC to the normal walker tick; no parallel NPC simulation.
+          npcProfiler?.end(arrivalPerf);
+          const schedulePerf = npcProfiler?.begin('npc: area schedule reconciliation');
           const lazyNpcBatch = reconcileNpcAreaSchedules(sceneTransAlpha >= 1 || window.LoadingScreenRuntime?.coversWorld?.() === true); // Shared clock boundary instead of per-walker off-area leases.
+          npcProfiler?.end(schedulePerf);
           const npcUpdateNowMs = performance.now(); // Bounds retries for one broken NPC without stalling the rest of the simulation.
           // Backwards indexed loop (not `for...of [...npcWalkers]`) so a walker
           // that despawns itself mid-update (npcWalkers.splice in
@@ -15105,8 +15110,11 @@
               if (walkerDt === null) continue;
               const oldHeadX = w.root?.position?.x, oldHeadZ = w.root?.position?.z; // Real travel this frame drives the head target, not a stale requested speed.
               const oldHeadArea = w.area; // Area transfers must never be mistaken for extreme one-frame movement.
-              w.update(walkerDt);
+              const walkerPerf = npcProfiler?.begin('npc: locomotion ' + (w.rec?.id || 'unknown'));
+              try { w.update(walkerDt); } finally { npcProfiler?.end(walkerPerf); }
               if (npcWalkers[i] === w) {
+                const presentationPerf = npcProfiler?.begin('npc: presentation ' + (w.rec?.id || 'unknown'));
+                try {
                 if (w.currentScheduleTarget?.weekendClique || w._weekendSipActive) window.WeekendNpcCliques?.syncPresentation?.(w,currentArea);
                 if (!w._familyBabyFollowing) window.BedLiePose?.syncNpc?.(w, w.currentScheduleTarget, walkerDt, w._bedLieSurface); // Humanoid NPCs use real schedule-driven lie/stand poses.
                 npcMovementHeadLookOptions.currentArea = currentArea;
@@ -15114,6 +15122,7 @@
                   || npcDialogueStaging?.walker === w || _dialogueWalker === w || oldHeadArea !== w.area;
                 window.NpcMovementHeadTarget?.updateWalker?.(w, oldHeadX, oldHeadZ, npcMovementHeadLookOptions);
                 _tickNpcPortraitLife(w, walkerDt);
+                } finally { npcProfiler?.end(presentationPerf); }
               }
               if (w._npcUpdateError) w._npcUpdateError = null;
             } catch (error) {
@@ -15130,9 +15139,13 @@
           _logGarankiDiagnostic(dt);
         }
         if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) window.TribalGreatCamps.tick(); // Reuse the NPC cadence; no separate polling loop.
+        const focusPerf = npcProfiler?.begin('npc: social targeting and action bar');
         nearbyNpcWalker = isPlayerInCombat() ? null : window.FurnitureTableSystem?.focusedTarget(currentArea)?.walker || null; // Preserve aimed-NPC selection, but disable every NPC social action during combat.
         if (previousNearbyNpcWalker !== nearbyNpcWalker) refreshActionBar();
+        npcProfiler?.end(focusPerf);
+        const doorPerf = npcProfiler?.begin('npc: interior door tiles');
         window.InteriorDoorTiles?.update(dt);
+        npcProfiler?.end(doorPerf);
       }
 
       // ── Town zone ──────────────────────────────────────────────────
@@ -28145,17 +28158,30 @@
 
           const miscGameplayPerf = window.PerfProfiler?.begin('misc gameplay'); // Dens/climbing/tent interactions and transition-spot checks below.
           const miscInteractionsPerf=window.PerfProfiler?.begin('misc: nests, mines and interactions');
+          const miscTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Only collect detailed timings for opt-in profiling.
+          const fallenNestPerf = miscTrace?.begin('misc: fallen nests');
           window.ClimbSystem?.updateFallenNests?.(dt);
+          miscTrace?.end(fallenNestPerf);
+          const minePerf = miscTrace?.begin('misc: planar mine environment');
           window.MinePlanarEnvironment?.update?.(dt); // Planar mine hazards (icicles, lava burns) for the current floor only.
+          miscTrace?.end(minePerf);
           if (!localPaused) { // The local player's own interactions stay held under their menu (the world above keeps running in co-op).
+            const nestPerf = miscTrace?.begin('misc: den nest interaction and locale sync');
             window.DenNestSystem.updateNestInteraction(dt);
+            miscTrace?.end(nestPerf);
+            const corpsePerf = miscTrace?.begin('misc: corpse hold loot');
             window.CorpseHoldLoot?.update(dt); // Short hold-to-loot bodies (cave catacomb skeletons) — js/corpse-hold-loot.js.
+            miscTrace?.end(corpsePerf);
+            const tentPerf = miscTrace?.begin('misc: bandit tent interaction and camp XP');
             if (_isZoneArea(currentArea)) window.BanditCamps.updateTentInteraction(dt);
+            miscTrace?.end(tentPerf);
           }
 
           // Farmhouse thresholds are advertised by the same Enter / Travel owner.
           // Transition spots (farm ↔ interior ↔ town ↔ building)
+          const transitionPerf = miscTrace?.begin('misc: transition spots and action refresh');
           if (!localPaused && sceneTransDir === 0) checkTransitionSpots(); // Never walk through a door because the player stands on it while a menu is open.
+          miscTrace?.end(transitionPerf);
           window.PerfProfiler?.end(miscInteractionsPerf);
 
           const miscWeatherPerf=window.PerfProfiler?.begin('misc: weather particles and ripples');
