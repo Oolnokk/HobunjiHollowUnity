@@ -30,7 +30,7 @@ assert.ok(game.includes('includeTiles: false'));
 assert.ok(game.includes('includeGlobalPath: false'));
 assert.ok(game.includes('mesh.isMesh && mesh.userData?.wildernessChunkOwnsGeometry'));
 assert.match(game, /window\.TerrainJigsawUV\?\.bakeMesh\?\.\(mesh\s*[,)]/);
-assert.match(game,/yield\* window\.TerrainJigsawUV\.bakeMeshStaged\(mesh, \{ shareChunkTexture: true \}\)/,'streamed chunks delegate UV checkpoints to the existing build iterator');
+assert.match(game,/yield\* window\.TerrainJigsawUV\.bakeMeshStaged\(mesh, \{ shareChunkTexture: true, allowGpuUpload: \(\) => !ctx\.forceImmediate \}\)/,'streamed chunks delegate UV checkpoints to the existing build iterator');
 assert.ok(game.includes('window.WildernessChunks?.destroyZone(mapId);'));
 assert.ok(game.includes('removeBranchesInBounds(mapId, bounds)'));
 assert.ok(game.includes('vegCullRadiusTiles: 30'));
