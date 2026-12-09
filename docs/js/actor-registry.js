@@ -110,13 +110,25 @@
   }
 
   // The host/encounter owner assigns the same unique id to participants and encounter actors.
-  // Ordinary actors need no registration. Membership is deliberately not inferred from an owner:
-  // a projectile launched before its owner crosses the boundary stays in its launch instance.
-  function instanceOf(entity) { return instances.get(entity) || WORLD_INSTANCE; }
+  // Only the three active stable roles follow their registered player master. This matches
+  // makeCreatureEntity/syncCompanionFromWhistle and mount-system's canonical spawn fields.
+  // Do not infer membership from arbitrary ownership: projectiles, farm stock and NPC pets
+  // must remain independent of the player's movement between instances.
+  function followingPlayer(entity) {
+    if (entity?.isCompanion !== true || entity._deathTransitionStarted || !playerMeta.has(entity.master)) return null;
+    const role = entity.stableRole; // Existing active stable slot, not a generic owned animal.
+    return role === 'companion' || role === 'shoulderPet' || role === 'mount' ? entity.master : null;
+  }
+  function instanceOf(entity) {
+    const master = followingPlayer(entity); // Read live ownership so active and newly summoned followers cross atomically.
+    return instances.get(master || entity) || WORLD_INSTANCE;
+  }
   function setInstance(entity, instanceId = WORLD_INSTANCE) {
     if (!entity || (typeof entity !== 'object' && typeof entity !== 'function')) return false;
     if (typeof instanceId !== 'string' || !instanceId.trim()) return false;
     const next = instanceId.trim(); // Canonical id compared by combat, view and selection consumers.
+    const master = followingPlayer(entity); // An active follower cannot be independently assigned a different instance.
+    if (master) return instanceOf(master) === next;
     if (instanceOf(entity) === next) return true;
     if (next === WORLD_INSTANCE) instances.delete(entity);
     else instances.set(entity, next);
