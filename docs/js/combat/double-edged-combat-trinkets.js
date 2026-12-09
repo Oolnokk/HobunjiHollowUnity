@@ -51,14 +51,14 @@
       return next(target, amount, fromX, fromY, knockback, options);
     }
     const multipliers = outgoingMultipliers(target, options, player); // Independent channels avoid Glass Fang accidentally increasing Footing or affliction buildup.
-    const normalizedHealth = Math.max(0.0001, multipliers.health); // Restores the original buildup and Footing baseline when raw weapon Health damage is amplified.
+    const normalizedHealth = Math.max(0.0001, multipliers.health); // Footing is derived from Health damage; affliction buildup uses independent Attack Power.
     const adjusted = { ...options,
       footingDamageMultiplier: (Number.isFinite(Number(options.footingDamageMultiplier)) ? Number(options.footingDamageMultiplier) : 1)
         * multipliers.footing / normalizedHealth,
     };
     if (options.afflictionBonuses) {
       adjusted.afflictionBonuses = Object.fromEntries(Object.entries(options.afflictionBonuses)
-        .map(([id, value]) => [id, (Number(value) || 0) * multipliers.affliction / normalizedHealth]));
+        .map(([id, value]) => [id, (Number(value) || 0) * multipliers.affliction]));
     }
     if (options.fixedAfflictionBuildup) {
       adjusted.fixedAfflictionBuildup = Object.fromEntries(Object.entries(options.fixedAfflictionBuildup)
