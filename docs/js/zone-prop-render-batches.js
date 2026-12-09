@@ -82,8 +82,8 @@
   const motion = new WeakMap(); // mesh -> last matrix, geometry/attribute references, versions and stillSince.
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
   Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
-  Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0 }); // Existing mobile snapshot and hitch recording.
-  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
+  Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0,slicedBudgetDeferrals:0 }); // Existing mobile snapshot and hitch recording.
+  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0,gpuUploadBudgetDeferrals:0}); // Copyable Pixel Probe/hitch snapshot.
   Object.assign(stats,{proxyReuses:0,proxyRetires:0,proxyReleaseErrors:0,proxySceneReleases:0}); // Native render-object lifecycle diagnostics in Pixel Probe.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
@@ -907,6 +907,7 @@
       if (job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()) { cancelActiveMerge(false); return; }
       const result=job.upload.step();
       if(result.cancelled){cancelActiveMerge(false);return;}
+      if(result.deferred){stats.gpuUploadBudgetDeferrals++;job.uploadProgressAt=t;return;}
       if(result.waiting){
         stats.gpuUploadWaitFrames++;
         if(t-job.uploadProgressAt>=GPU_UPLOAD_WAIT_MAX_MS){stats.gpuUploadTimeouts++;rejectGpuGroup(record,job);cancelActiveMerge(false);}
@@ -930,6 +931,7 @@
   }
 
   function advanceMergeSlice(scene, record, t) {
+    if(window.HobunjiRenderer?.claimRenderPreparation?.('prop')===false){stats.slicedBudgetDeferrals++;return;}
     const job = activeMerge; // Only one job can own temporary buffers.
     const started = now();
     let ops = 0, completedGeometry = null; // Owned here until the final validation transfers it to publication.
