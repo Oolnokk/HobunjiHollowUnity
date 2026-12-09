@@ -367,7 +367,9 @@
       const alchemyMultiplier = Math.max(0.01, Number(window.AlchemySystem?.getStaminaSpendMultiplier?.()) || 1); // Compensates for player-only cost reductions so the effective loss still crosses the intended threshold.
       const reductionRank = Math.max(0, Number(window.PerkSystem?.rank?.('combat', 'reduceStaminaUse')) || 0);
       const perkMultiplier = 1 - Math.min(0.6, reductionRank * 0.08);
-      cost /= alchemyMultiplier * perkMultiplier;
+      // Preserve the authored reload threshold's perk compensation while allowing direct weapon-cost gear to change reload cost as before.
+      const groupedPerks = window.ResourceSystem?.playerStaminaCostMultiplier?.(entity) ?? perkMultiplier;
+      cost /= alchemyMultiplier * groupedPerks;
     } else {
       cost /= Math.max(0.01, entity?.def?.combatPerkModifiers?.staminaCost ?? 1); // Like the player, reloading reserves the authored threshold, even with Stamina perks.
     }
