@@ -21,7 +21,7 @@
     "js/shadow-map-refresh-throttle.js?v=20261124localReplay3",
     "js/farm-tile-render-batches.js?v=20261208hitchDeep2",
     "js/crop-billboard-batches.js?v=20261206cropBatch1", // Frame render hook: crop billboard planes drawn as one InstancedMesh per texture/state.
-    "js/zone-prop-render-batches.js?v=20261209smoothstride02c4a",
+    "js/zone-prop-render-batches.js?v=20261209smoothstride02c4audit1",
     "js/wilderness-distance-cull.js?v=20261209smoothstride02c2c", // Loaded before game.js; scope begins after static prop batching.
     "js/slush-distance-limit.js?v=20261209movementReconcile1", // Render scope: far Cloud Forest slush chunks are hidden for the world render (world-render-pipeline.js).
     "js/zone-tree-fade.js?v=20261120h87c4a16",
