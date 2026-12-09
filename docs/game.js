@@ -12570,7 +12570,7 @@
         // and edit rebuilds run the same stages to completion synchronously.
         // ctx.payload is filled as each stage lands, so a build cancelled
         // half-way (player moved away) can be detached/disposed exactly.
-        function* buildRuntimeChunkStages(ctx) {
+        function* buildRuntimeChunkStages(ctx, paced = true) {
           const { group, bounds } = ctx;
           const payload = ctx.payload = { floorMeshes: [], featureMeshes: [], waterMeshes: [], grassGroups: [], chunkOcclusionMeshes: [], chunkCanopyZones: [], chunkCullables: [] };
           yield* _buildZoneFloorMeshStages(group, zGrid, ZCOLS, ZROWS, mapId, {
@@ -12604,7 +12604,7 @@
             yield 'jigsaw target collection';
           }
           for (const mesh of bakeTargets) {
-            const baked = window.TerrainJigsawUV?.bakeMeshStaged
+            const baked = paced && window.TerrainJigsawUV?.bakeMeshStaged
               ? yield* window.TerrainJigsawUV.bakeMeshStaged(mesh, { shareChunkTexture: true })
               : window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true }); // Yield into the existing chunk budget; legacy cached loader fallback stays immediate.
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
@@ -12627,7 +12627,7 @@
           return payload;
         }
         const buildRuntimeChunk = ctx => {
-          const stages = buildRuntimeChunkStages(ctx);
+          const stages = buildRuntimeChunkStages(ctx, false); // Arrival and synchronous rebuilds do not pay checkpoint certification overhead.
           let step = stages.next();
           while (!step.done) step = stages.next();
           return step.value;
