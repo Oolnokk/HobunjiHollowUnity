@@ -84,5 +84,32 @@ const api = sandbox.PixelWorkYield;
   await Promise.all(requests);
   assert.deepEqual(resumed,['first','pet0','pet1','pet2','ordinary','pet3','pet4']);
   assert.deepEqual(priorities,['user-visible','user-visible','user-visible','user-visible','background','user-visible','user-visible']);
+  // A background native task must be promoted if the browser has not run it
+  // after the bounded wait. Its one-task-per-slice contract is unchanged.
+  let delayedClock=0, delayedTask, promotionTimer, promoted=0, cancelled=0;
+  class FakeTaskController {
+    constructor(options){this.signal={priority:options.priority};}
+    setPriority(priority){this.signal.priority=priority;promoted++;}
+  }
+  const delayedSandbox={performance:{now:()=>delayedClock},TaskController:FakeTaskController,
+    setTimeout(fn,ms){assert.equal(ms,100);promotionTimer=fn;return 1;},
+    clearTimeout(){cancelled++;},
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>{delayedTask={signal:opts.signal,run:()=>{fn();resolve();}};});}}};
+  delayedSandbox.window=delayedSandbox;
+  vm.runInNewContext(source,delayedSandbox);
+  const delayedApi=delayedSandbox.PixelWorkYield;
+  delayedClock=100;
+  const delayed=delayedApi.maybeYield();
+  await Promise.resolve();
+  assert.equal(delayedTask.signal.priority,'background');
+  promotionTimer();
+  assert.equal(promoted,1);
+  assert.equal(delayedTask.signal.priority,'user-visible');
+  assert.equal(delayedApi.getDebug().yields,0,'promotion does not execute an extra slice');
+  delayedTask.run();
+  await delayed;
+  assert.equal(delayedApi.getDebug().yields,1);
+  assert.equal(delayedApi.getDebug().backgroundEscalations,1);
+  assert.equal(cancelled,1);
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });

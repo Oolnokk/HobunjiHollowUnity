@@ -18,9 +18,22 @@
   let workerSlotKind=null; // Includes transfer preparation and reply copying, not just worker execution.
   const stats={queued:0,active:0,completed:0,maxQueued:0,workerJobs:0,fallbackJobs:0,workerFailures:0,workerMs:0,fallbackMs:0,maxCanvasJobMs:0,lastKind:null,lastFailure:null,workerFish:null};
 
-  // Background tasks let input/rendering win instead of chaining prioritized scheduler.yield continuations.
+  // Background slices yield to rendering, but a continuously busy renderer
+  // must not strand a raster slot (or every job behind that slot).
+  const BACKGROUND_WAIT_MS = 100; // Escalate an overdue slice, never its CPU budget.
+  let backgroundEscalations=0; // Diagnostic count of background tasks promoted before dispatch.
   function yieldToMain(priority=0) {
-    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) return scheduler.postTask(()=>{}, {priority:priority===3?'user-visible':'background'});
+    if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) {
+      if(priority===3)return scheduler.postTask(()=>{}, {priority:'user-visible'});
+      if(typeof TaskController==='function'){
+        const controller=new TaskController({priority:'background'});
+        const timer=setTimeout(()=>{backgroundEscalations++;controller.setPriority('user-visible');},BACKGROUND_WAIT_MS);
+        return Promise.resolve().then(()=>scheduler.postTask(()=>{}, {signal:controller.signal})).finally(()=>clearTimeout(timer));
+      }
+      // A host without dynamic task priorities must still make forward progress.
+      if(typeof scheduler.yield==='function')return scheduler.yield();
+      return scheduler.postTask(()=>{}, {priority:'background'});
+    }
     if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function')return scheduler.yield(); // Older scheduler implementations and covered loading screens.
     if (typeof MessageChannel === 'function') {
       return new Promise(resolve => {
@@ -190,7 +203,7 @@
     try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs,maxWaitingWorkerJobs,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs,maxWaitingWorkerJobs,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',

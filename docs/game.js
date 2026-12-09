@@ -14128,9 +14128,12 @@
         backCanvas.width = backCanvas.height = PORTRAIT_SIZE;
         await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
 
+        const nearbyHybridTarget = profile.fighter?.speciesId === 'omgurku' && initialTarget && normalizeNpcArea(initialTarget.area) === normalizeNpcArea(currentArea); // Only active-area hybrid art may receive foreground priority.
+        const hybridDistance = nearbyHybridTarget ? (initialTarget.c * TILE + TILE / 2 - player.x) ** 2 + (initialTarget.r * TILE + TILE / 2 - player.y) ** 2 : Infinity; // Same world-pixel distance as wildlife appearance requests.
+        const appearancePriority = Number.isFinite(hybridDistance) ? { priority: hybridDistance <= (12*TILE)**2 ? 'near-initial' : 'normal', distanceSquared: hybridDistance } : null; // Lower-body coats share the existing animal art scheduler.
         const avatarGroup = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
           THREE, frontCanvas,
-          { backCanvas, headCanvas, profile, npcRecord: rec, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0, alphaTest: avatarCfg.worldAlphaTest ?? 0.01, neckRig: true, meshBudget: 'npc' }
+          { backCanvas, headCanvas, profile, npcRecord: rec, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0, alphaTest: avatarCfg.worldAlphaTest ?? 0.01, neckRig: true, meshBudget: 'npc', appearancePriority }
         );
         const baseAvatarHeight = avatarGroup.userData?.portraitModelHeight || MODEL_W; // Unscaled model height produced by the portrait/animal-plane builder.
         const avatarHeight = namedAnimalDef ? baseAvatarHeight * namedAnimalSizeScale.y : baseAvatarHeight; // Dialogue/interaction height follows the actually rendered animal size.

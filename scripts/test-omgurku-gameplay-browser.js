@@ -134,8 +134,21 @@ function exitWithResult(){setImmediate(()=>process.exit(process.exitCode||0));}
       return species;
     });
     assert.equal(legacy,'omgurku','legacy species-only NPC records keep their hybrid identity');
-    await page.waitForFunction(()=>window.__omgurkuGameWalker.avatarGroup.userData.omgurkuComposite.lowerRefs
-      .every(ref=>String(ref.frontPlane.material.map?.name||'').startsWith('omgurku-lower|')),null,{timeout:60000}); // Capture the shared coat only after asynchronous tinting replaces the raw frames.
+    try {
+      await page.waitForFunction(()=>window.__omgurkuGameWalker.avatarGroup.userData.omgurkuComposite.lowerRefs
+        .every(ref=>String(ref.frontPlane.material.map?.name||'').startsWith('omgurku-lower|')),null,{timeout:60000});
+    } catch (error) {
+      // Preserve the original readiness assertion and timeout. Report the
+      // exact queue, worker and texture state if the asynchronous coat stalls.
+      const diagnostics=await page.evaluate(()=>({
+        coat:window.HobunjiOmgurkuSpecies?.debugSnapshot?.(),
+        maps:window.__omgurkuGameWalker?.avatarGroup?.userData?.omgurkuComposite?.lowerRefs?.map(ref=>ref.frontPlane.material.map?.name),
+        composer:window.CreatureGeneticsRender?.memorySnapshot?.(),
+        pixels:window.PixelWorkYield?.getDebug?.(),
+      })).catch(e=>({diagnosticsError:String(e)}));
+      console.error('Omgurku coat readiness diagnostics:',JSON.stringify(diagnostics));
+      throw error;
+    }
     const shared=await page.evaluate(async()=>{
       const deps=window.RomanceSystem.helpers.deps(),walker=window.__omgurkuGameWalker;
       const refs=walker.avatarGroup.userData.omgurkuComposite.lowerRefs;
