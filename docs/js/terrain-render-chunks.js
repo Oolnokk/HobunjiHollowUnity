@@ -50,7 +50,7 @@
   let lastRuntimeFrameId = -1; // Independent budget guard even when frame-scope A/B is off.
   let failedRuntimePlans = new WeakMap(); // Suppress repeated publication exceptions for the same certified inputs.
   const RUNTIME_BLOCK = 256, RUNTIME_TRIANGLES_PER_FRAME = 2048, RUNTIME_MS_PER_FRAME = 2; // Cooperative CPU deadline and deterministic triangle cap.
-  Object.assign(preparationStats,{runtimeJobs:0,runtimeSteps:0,runtimeTriangles:0,runtimeTrianglesPeak:0,runtimeStepMsMax:0,runtimeCompleted:0,runtimeCancelled:0,runtimeErrors:0,runtimeDeferred:0,runtimeWrappers:0,runtimeWrappersPeak:0,runtimePublishMsMax:0});
+  Object.assign(preparationStats,{runtimeJobs:0,runtimeSteps:0,runtimeTriangles:0,runtimeTrianglesPeak:0,runtimeStepMsMax:0,runtimeCompleted:0,runtimeCancelled:0,runtimeErrors:0,runtimeDeferred:0,runtimeWrappers:0,runtimeWrappersPeak:0,runtimePublishMsMax:0,runtimeBudgetDeferrals:0});
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
   const DEFAULT_EDGE_PX = 16;
@@ -237,7 +237,7 @@
   let stagedUvEnabled=true; // Independent streamed UV A/B control.
   let stagedUvGpuUploadEnabled=true; // Independent native GPU upload rollback for detached streamed output.
   const UV_GPU_WAIT_MAX_MS=5000; // Bound unresolved error-scope waits without delaying urgent terrain.
-  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0,gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadFallbacks:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadErrors:0}; // Mobile and benchmark diagnostics.
+  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0,gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadFallbacks:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadErrors:0,gpuUploadBudgetDeferrals:0}; // Mobile and benchmark diagnostics.
   function* analyzeGeometry(mesh,paced) {
     let work=0;
     const geometry = mesh.geometry;
@@ -474,7 +474,7 @@
     let registered=false,outcome='cancelled'; // A detached geometry owns its own GPU buffers until publication.
     try {
       registered=true; // Registration may throw after installing a native dispose listener.
-      const upload=createUpload(renderer,geometry);
+      const upload=createUpload(renderer,geometry,'terrain');
       if(!upload){registered=false;outcome='ordinary';return outcome;}
       uvStageStats.gpuUploadJobs++;
       let progressAt=performance.now(); // Timeout is measured since the last completed upload submission.
@@ -487,6 +487,12 @@
         try{result=upload.step();}
         finally{uvStageStats.gpuUploadStepMsMax=Math.max(uvStageStats.gpuUploadStepMsMax,performance.now()-start);}
         if(result.cancelled){uvStageStats.gpuUploadFallbacks++;outcome='ordinary';return outcome;}
+        if(result.deferred){
+          uvStageStats.gpuUploadBudgetDeferrals++;
+          progressAt=performance.now(); // No pending driver scope; never count admission as a timeout.
+          yield {checkpoint:'jigsaw: shared GPU budget',nextFrame:true};
+          continue;
+        }
         if(result.waiting){
           uvStageStats.gpuUploadWaitFrames++;
           if(performance.now()-progressAt>=UV_GPU_WAIT_MAX_MS){
@@ -883,6 +889,7 @@
   function advanceRuntimeJob(scene) {
     if(!runtimeJob)return 0;
     if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
+    if(window.HobunjiRenderer?.claimRenderPreparation?.('terrain')===false){preparationStats.runtimeBudgetDeferrals++;return 0;}
     const job=runtimeJob,started=performance.now(); // Same clock used by the render scanner.
     let work=0,wrappers=0;
     try {
