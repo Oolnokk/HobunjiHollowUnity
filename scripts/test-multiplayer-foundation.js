@@ -160,6 +160,34 @@ assert.equal(reg.nearestPlayer(0, 0, { areaId: 'town', instanceId: 'fey:missing'
 assert.equal(reg.isElsewhere(local, 'town', reg.WORLD_INSTANCE), true);
 assert.equal(reg.isElsewhere(guest, 'town', reg.WORLD_INSTANCE), false);
 assert.equal(reg.sameInstance(local, wolf), false);
+// The actual companion/mount spawn shape inherits only its registered master's phase.
+// No respawn, relocation, inventory change, or separate follower membership write.
+const activeFollowers = ['companion', 'shoulderPet', 'mount'].map(stableRole => ({
+  isCompanion: true, stableRole, master: local, health: 100, x: 10, y: 20,
+}));
+const guestPet = { isCompanion: true, stableRole: 'companion', master: guest };
+const npcPet = { isCompanion: true, stableRole: 'companion', master: { health: 100 } };
+const projectile = { owner: local };
+const livestock = { master: local, stableRole: 'companion' };
+for (const follower of activeFollowers) {
+  assert.equal(reg.instanceOf(follower), fey);
+  assert.equal(reg.sameInstance(follower, local), true);
+  assert.equal(reg.setInstance(follower, reg.WORLD_INSTANCE), false);
+  assert.equal(reg.setInstance(follower, fey), true);
+  assert.equal(follower.x, 10);
+  assert.equal(follower.y, 20);
+}
+activeFollowers[0].health = 0; // Downed companions retain their owner's membership.
+assert.equal(reg.instanceOf(activeFollowers[0]), fey);
+assert.equal(reg.instanceOf(guestPet), reg.WORLD_INSTANCE);
+assert.equal(reg.instanceOf(npcPet), reg.WORLD_INSTANCE);
+assert.equal(reg.instanceOf(projectile), reg.WORLD_INSTANCE);
+assert.equal(reg.instanceOf(livestock), reg.WORLD_INSTANCE);
+reg.setInstance(projectile, fey); // Projectiles can explicitly capture their launch phase.
+reg.setInstance(guest, 'fey:other');
+assert.equal(reg.instanceOf(guestPet), 'fey:other');
+assert.equal(reg.sameInstance(guestPet, local), false);
+reg.setInstance(guest);
 const beforeHits = calls.length, beforeEvents = seen.length;
 assert.equal(dmg.hit(local, 10, 0, 0, 0, opts), false, 'ordinary wolf cannot hit phased player');
 assert.equal(dmg.hit(wolf, 10, 0, 0, 0, { attacker: local }), false, 'phased player cannot hit ordinary wolf');
@@ -171,9 +199,12 @@ assert.equal(dmg.getRecent().pop().instanceId, fey);
 reg.setInstance(local);
 assert.equal(reg.instanceOf(local), reg.WORLD_INSTANCE);
 assert.equal(reg.areaOf(local), 'town');
+for (const follower of activeFollowers) assert.equal(reg.instanceOf(follower), reg.WORLD_INSTANCE, 'followers return with the player');
+assert.equal(reg.instanceOf(projectile), fey, 'in-flight projectile stays in its explicit launch instance');
 reg.setInstance(guest, fey);
 reg.unregisterPlayer(guest);
 reg.registerPlayer(guest, { playerId: 'guest-1' });
 assert.equal(reg.instanceOf(guest), reg.WORLD_INSTANCE, 'session membership is cleared on disconnect');
+assert.equal(reg.instanceOf(guestPet), reg.WORLD_INSTANCE, 'disconnected player cannot leave a follower stranded in the Fey instance');
 
 console.log('multiplayer foundation tests passed');
