@@ -30,6 +30,7 @@ vm.runInContext(fs.readFileSync('docs/js/zone-prop-render-batches.js', 'utf8'), 
 const THREE = win.THREE, Batches = win.ZonePropRenderBatches;
 assert(Batches, 'module installed');
 assert.strictEqual(Batches.snapshot().stagedEnabled,true,'staging is the shipped default');
+assert.strictEqual(Batches.snapshot().slicedEnabled,true,'slicing is the shipped default');
 Batches.setStagedEnabled(false); // Existing tests exercise exact legacy synchronous semantics; staged path has dedicated cases below.
 // Add-time surface passes (natural-surface-stretch-runtime.js wraps Object3D.add) must see a batch already marked as a render proxy.
 const batchFlagsAtAdd = [];
@@ -438,5 +439,66 @@ childUndo();
   assert(sources.every(m=>!m.visible)&&holder.children.some(o=>o.geometry.boundingSphere.center.x<8),'normal discovery recovers from failed publication');
   undo?.();
   assert(sources.every(m=>m.visible)&&!holder.visible,'visibility restored after recovery');
+}
+// C.2: a large *single* group spans renders, with exact buffers and bounds.
+{
+  function fixture() {
+    const s=new THREE.Scene(), owner=new THREE.Group();
+    owner.userData.projectileCoverKind='tent';s.add(owner);
+    const material=new THREE.MeshLambertMaterial({color:0x667755,vertexColors:true});
+    const g=new THREE.PlaneGeometry(3,3,110,110);
+    g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(.25),3));
+    const a=new THREE.Mesh(g,material), b=new THREE.Mesh(g.clone(),material);
+    a.position.set(2,.5,2);b.position.set(4,.25,3);b.scale.set(-1,.7,1.2);b.rotation.y=.4;
+    owner.add(a,b);return {s,owner,a,b};
+  }
+  const step=x=>{x.s.updateMatrixWorld(true);return Batches.suspendForRender(x.s,{isZone:true});};
+  const holder=x=>x.s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  const sourceVisible=x=>x.a.visible&&x.b.visible;
+  const init=x=>{step(x)?.();clock+=1000;return step(x);};
+  const sliced=fixture();const before=Batches.snapshot();
+  assert.strictEqual(init(sliced),null,'large single group cannot publish in first slice');
+  assert(sourceVisible(sliced)&&holder(sliced).children.length===0,'incomplete CPU buffers are not visible Three meshes');
+  assert(Batches.snapshot().slicedBytes>0,'partial buffer memory is reported');
+  let frames=1,undo;
+  while(frames<100&&!holder(sliced).children.length){clock+=16;undo=step(sliced);frames++;if(!holder(sliced).children.length)assert(sourceVisible(sliced),'originals draw through every incomplete slice');undo?.();}
+  assert(frames>2&&frames<100,'large merge progresses to completion without starvation');
+  assert.strictEqual(holder(sliced).children.length,1);
+  const merged=holder(sliced).children[0].geometry;
+  assert(Batches.hasPreparedBounds(merged),'completed full bounds are certified');
+  assert(Batches.snapshot().slicedSteps-before.slicedSteps===frames);
+  assert(Batches.snapshot().slicedOpsPeak<=Batches.snapshot().mergeSliceOps);
+  assert.strictEqual(Batches.snapshot().slicedBytes,0,'completed job releases temporary-memory accounting');
+  assert(sourceVisible(sliced)&&!holder(sliced).visible,'restore preserved gameplay visibility');
+  Batches.setSlicedEnabled(false);
+  const sync=fixture();undo=init(sync);assert(undo&&holder(sync).children.length===1,'C.1 rollback publishes same large group synchronously');undo();
+  const expected=holder(sync).children[0].geometry;
+  for(const name of ['position','normal','uv','color'])assert.strictEqual(JSON.stringify(Array.from(merged.attributes[name].array)),JSON.stringify(Array.from(expected.attributes[name].array)),name+' exactly equals synchronous merge');
+  assert.strictEqual(JSON.stringify(Array.from(merged.index.array)),JSON.stringify(Array.from(expected.index.array)),'index and mirrored winding match');
+  assert.strictEqual(JSON.stringify(merged.boundingBox),JSON.stringify(expected.boundingBox),'box matches');
+  assert.strictEqual(JSON.stringify(merged.boundingSphere),JSON.stringify(expected.boundingSphere),'sphere matches');
+  const box=merged.boundingBox.clone(),sphere=merged.boundingSphere.clone();
+  merged.computeBoundingBox();merged.computeBoundingSphere();
+  assert(box.equals(merged.boundingBox)&&sphere.equals(merged.boundingSphere),'incremental bounds equal native Three bounds');
+  merged.attributes.position.needsUpdate=true;
+  assert(!Batches.hasPreparedBounds(merged),'position version invalidates prepared bounds');
+  Batches.setSlicedEnabled(true);
+  // Change already-copied geometry while the job is partway through another block.
+  const changed=fixture();assert.strictEqual(init(changed),null);
+  const cancels=Batches.snapshot().slicedCancelled;
+  changed.a.geometry.attributes.position.setX(0,42);changed.a.geometry.attributes.position.needsUpdate=true;
+  for(let i=0;i<20&&Batches.snapshot().slicedCancelled===cancels;i++){clock+=16;step(changed)?.();}
+  assert(Batches.snapshot().slicedCancelled>cancels&&holder(changed).children.length===0&&sourceVisible(changed),'mutated partial geometry never publishes');
+  // Leaving a scene and toggling release the only active CPU job immediately.
+  const left=fixture();assert.strictEqual(init(left),null);assert(Batches.snapshot().slicedBytes>0);
+  const other=new THREE.Scene();Batches.suspendForRender(other,{isZone:false});
+  assert.strictEqual(Batches.snapshot().slicedBytes,0,'scene exit cancels incomplete buffers');
+  clock+=1000;step(left)?.();assert(Batches.snapshot().slicedBytes>0,'return starts a fresh merge');
+  Batches.setSlicedEnabled(false);assert.strictEqual(Batches.snapshot().slicedBytes,0,'rollback releases incomplete buffers');
+  assert(sourceVisible(left)&&!holder(left).children.length);
+  Batches.setSlicedEnabled(true);
+  const detached=fixture();assert.strictEqual(init(detached),null);detached.owner.remove(detached.b);
+  for(let i=0;i<20&&Batches.snapshot().slicedBytes>0;i++){clock+=16;step(detached)?.();}
+  assert(detached.a.visible&&holder(detached).children.length===0,'removed member invalidates incomplete merge');
 }
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
