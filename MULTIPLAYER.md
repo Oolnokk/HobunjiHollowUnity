@@ -496,3 +496,15 @@ process per player). What a client needs beyond simulating its own player:
    `syncCompanionFromWhistle(theirOwnPlayerObject)`; an NPC-owned companion
    just needs an NPC-shaped master adapter and a call site, whenever that
    feature is wanted.
+
+
+## Fey phenomenon instances (foundation)
+
+Map/area identity and encounter instance identity are independent. Keep the terrain scene, coordinates, chunk residency, weather and world clock shared. `ActorRegistry.WORLD_INSTANCE` is the default; encounter owners assign a stable, host-issued id to each participating player and encounter actor through `setInstance`. An id identifies a particular occurrence, not just the type of phenomenon. Membership is runtime-only; explicit entry/exit and restore validation belong to the eventual encounter controller. Do not change `currentArea` to phase a player.
+
+- `getPlayers()`, `occupiedAreas()`, and unscoped map queries still include both planes; ordinary simulation remains independent of the local view. `playersInArea`, `nearestPlayer`, `distanceToNearestPlayer`, and `isElsewhere` accept explicit instance scoping. A nearest-player search never falls back to another instance when scoped.
+- Remote player portraits are hidden without disposing warm same-map bodies, and unhidden at their current position on re-entry. Ordinary damage with an explicit attacker is rejected across instance boundaries by DamageAuthority. Attacker-less and legacy direct damage routes are not yet scoped.
+- Debug: ActorRegistry.getDebug() includes each player's instance; DevDummyPlayer.setInstance(id) changes the dummy's runtime membership.
+- Deliberately not activated by Fey encounters yet: this is the foundation, not an encounter implementation. Before activation, scope hostile/NPC/companion targeting, perception, contact/collision, interaction, loot, legacy damage, projectiles (capture launch instance), particles, audio and all actor render passes. Keep regular NPC/animal simulation alive for ordinary-instance observers. Scope Rootledoot participants and Boney Shinjimi ownership, and clear membership on defeat, exit, disconnect, world load and teardown. Test simultaneous observers in both planes.
+- Visual follow-up: player-centered world-space focus radius, smooth feathered blur transition using existing render targets (no extra terrain render), no blur on HUD. Measure WebGL and WebGPU performance and held-item/water/outline parity before enabling.
+
