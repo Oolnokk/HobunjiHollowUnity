@@ -532,6 +532,38 @@ childUndo();
   sourceAttr.count=realCount;clock+=1100;step(oversized)?.();clock+=1100;undo=step(oversized);
   assert(undo&&holder(oversized).children.length===1,'shrinking group can batch after settling');undo();
 }
+// C.4: valid expansion retains the proxy's native render-object cache identity.
+{
+  const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+  const material=new THREE.MeshLambertMaterial();
+  const add=()=>{const mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);mesh.position.x=owner.children.length*.6;owner.add(mesh);return mesh;};
+  const a=add(),b=add();
+  const step=()=>{s.updateMatrixWorld(true);return Batches.suspendForRender(s,{isZone:true});};
+  const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  step()?.();clock+=1100;step()?.();
+  const proxy=h().children[0],oldGeometry=proxy.geometry;
+  let renderReleases=0,geometryReleases=0,materialReleases=0;
+  proxy.addEventListener('dispose',()=>renderReleases++);
+  oldGeometry.addEventListener('dispose',()=>geometryReleases++);
+  material.addEventListener('dispose',()=>materialReleases++);
+  const extra=add();clock+=1100;step()?.();clock+=1100;let undo=step();
+  assert(undo&&[a,b,extra].every(m=>!m.visible),'expanded members draw once');undo();
+  assert.strictEqual(h().children[0],proxy,'compatible expansion keeps object identity');
+  assert(proxy.geometry!==oldGeometry&&geometryReleases===1&&renderReleases===0,'only old geometry retired');
+  assert.strictEqual(proxy.geometry.index.count,18);
+  Batches.setReuseProxyEnabled(false);
+  add();clock+=1100;step()?.();clock+=1100;step()?.();
+  assert(h().children[0]!==proxy&&renderReleases===1,'rollback replaces proxy and retires native render records');
+  Batches.setReuseProxyEnabled(true);
+  const last=h().children[0];last.addEventListener('dispose',()=>renderReleases++);
+  assert(Batches.releaseScene(s));assert.strictEqual(renderReleases,2,'zone eviction releases native render objects');
+  assert.strictEqual(materialReleases,0,'source material is never disposed');
+  assert(!h()&&owner.children.every(m=>m.visible),'holder detached and originals remain visible');
+  assert.strictEqual(Batches.releaseScene(s),false,'eviction idempotent');
+  const game=fs.readFileSync('docs/game.js','utf8');
+  const eviction=game.slice(game.indexOf('function _disposeZoneScene('),game.indexOf('// ── Inactive wilderness zone cache'));
+  assert(eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')>=0&&eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')<eviction.indexOf('zi.scene.traverse'),'actual zone teardown releases proxies before geometry traversal');
+}
 // C.3: exercise the actual renderer adapter with a native-manager contract fake.
 (async()=>{
   const realThree=win.THREE; // CI may supply r128; only the adapter's revision gate is simulated here.
@@ -599,6 +631,8 @@ childUndo();
   const stalled=fixture();waitGpu(stalled);let resolveStall;holdScope=new Promise(resolve=>{resolveStall=resolve;});clock+=16;frame(stalled)?.();
   const timeouts=Batches.snapshot().gpuUploadTimeouts;clock+=5100;frame(stalled)?.();assert.strictEqual(Batches.snapshot().gpuUploadTimeouts,timeouts+1);assert.strictEqual(uploaded.size,0);assert(stalled.a.visible&&stalled.b.visible);
   resolveStall(null);holdScope=null;await flush();assert(!holder(stalled).children.length,'late resolution cannot publish cancelled job');
+  const evicted=fixture();waitGpu(evicted);clock+=16;frame(evicted)?.();assert.strictEqual(uploaded.size,1);
+  assert(Batches.releaseScene(evicted.s));assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);assert(!holder(evicted),'eviction cancels unpublished GPU job');await flush();
   // Replacement renderer identity, even with the same old managers still alive.
   const replaced=fixture();waitGpu(replaced);clock+=16;frame(replaced)?.();await flush();win.__hobunjiGameRenderer={...renderer};clock+=16;frame(replaced)?.();
   assert.strictEqual(uploaded.size,0,'renderer replacement cancels old-device job');win.__hobunjiGameRenderer=renderer;
