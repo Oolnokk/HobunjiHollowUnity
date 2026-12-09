@@ -113,3 +113,16 @@ console.log('PASS wilderness distance cull rescan: residency-driven, batch inval
   shared.attributes.position.version++;run();
   assert.equal(shared.computed,2,'buffer revision refreshes shared box once, both mesh bounds update');
 }
+
+// Completed full prop bounds must not be rescanned immediately after publication.
+{
+  const holder={name:'zone_prop_render_batches',userData:{hobunjiZonePropBatchHolder:true},children:[],visible:true,parent:scene};
+  scene.children.push(holder);
+  const m=mk('zone_prop_render_batch',200,{hobunjiZonePropBatch:true,hobunjiZonePropKind:'tent'});m.parent=holder;holder.children.push(m);
+  const attr=m.geometry.attributes.position;let computes=0;m.geometry.computeBoundingBox=()=>{computes++;};
+  window.ZonePropRenderBatches={hasPreparedBounds:g=>g===m.geometry&&g.attributes.position===attr&&attr.version===0};
+  scene.userData.hobunjiZonePropBatchRevision++;
+  const before=api.snapshot().propPreparedBoxReuses;run();
+  assert.equal(computes,0,'fresh certified bounds are used directly');assert.equal(api.snapshot().propPreparedBoxReuses,before+1);
+  attr.version++;run();assert.equal(computes,1,'position mutation falls back to ordinary conservative bounds');
+}
