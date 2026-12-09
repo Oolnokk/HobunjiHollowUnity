@@ -135,17 +135,17 @@
     return job.visited;
   }
 
-  function propCandidatesFor(scene) {
+  function propCandidatesFor(scene, now) {
     const version = Number(scene.userData?.hobunjiZonePropBatchRevision || 0); // Published synchronously by the earlier prop render scope.
     const previous = propCandidates.get(scene);
-    if (previous?.version === version && (!previous.holder || previous.holder.parent === scene)) return previous.candidates;
+    if (previous?.version === version && now - previous.checkedAt < RESCAN_IDLE_MS && (!previous.holder || previous.holder.parent === scene)) return previous.candidates; // Keep the ordinary idle safety net for external topology/flag changes.
     const started = performance.now();
     const holder = scene.children.find(root => root.userData?.hobunjiZonePropBatchHolder === true); // The producer owns one direct holder.
     const candidates = [];
     if (holder && !scene.userData?.hobunjiNeverDistanceCull && !scene.userData?.hobunjiDistanceCullNever) {
       advanceTraversal(scene, traversal(holder,candidates,true));
     }
-    propCandidates.set(scene,{version,holder,candidates});
+    propCandidates.set(scene,{version,holder,candidates,checkedAt:now});
     propBatchRefreshes++;
     propBatchRefreshMs += Math.max(0,performance.now()-started);
     return candidates;
@@ -380,7 +380,7 @@
       const oldSlices=scanSlices,oldScans=stats.scans,oldPropRefreshes=propBatchRefreshes,oldPropMs=propBatchRefreshMs; // Count partial discovery slices as real profiling work.
       candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
       if (profile && (scanSlices!==oldSlices||stats.scans!==oldScans)) { measured.scans++; measured.scanMs += stats.scanMs; }
-      props = propCandidatesFor(scene); // New proxies enter culling even while an unrelated fallback traversal is incomplete.
+      props = propCandidatesFor(scene, now); // New proxies enter culling even while an unrelated fallback traversal is incomplete.
       if (profile && propBatchRefreshes!==oldPropRefreshes) { measured.scans++; measured.scanMs += propBatchRefreshMs-oldPropMs; }
       stats.frames++;
       stats.candidates = candidates.length + props.length;
