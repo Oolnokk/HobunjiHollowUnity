@@ -606,6 +606,25 @@ childUndo();
   const frame=x=>{x.s.updateMatrixWorld(true);const n=uploads;const undo=Batches.suspendForRender(x.s,{isZone:true});assert(uploads-n<=1,'at most one native attribute upload per invocation');return undo;};
   const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();}; // Advance only promise callbacks, no wall-clock timer.
   const waitGpu=x=>{frame(x)?.();clock+=1100;for(let i=0;i<100&&!Batches.snapshot().gpuUploadPendingBytes;i++){frame(x)?.();clock+=16;}assert(Batches.snapshot().gpuUploadPendingBytes>0,'large merge enters unpublished GPU phase');};
+  // The actual native adapter arbitrates across both producers, not per job.
+  {
+    let frameId=100;win.RuntimeFrameScheduler={frameId:()=>frameId};
+    const terrainGeo=new THREE.PlaneGeometry(2,2,100,100),propGeo=terrainGeo.clone();
+    const terrain=R.createPropUpload(renderer,terrainGeo,'terrain'),prop=R.createPropUpload(renderer,propGeo);
+    assert(terrain&&prop);
+    const baseline=uploads;
+    assert(terrain.step().bytes>0);assert(prop.step().deferred,'second producer cannot submit in the same browser frame');
+    await flush();assert(terrain.step().deferred,'even the same job cannot submit twice in one browser frame');
+    frameId++;assert(terrain.step().deferred,'denied prop producer gets next frame');assert(prop.step().bytes>0);
+    await flush();frameId++;assert(terrain.step().bytes>0);assert(prop.step().deferred);
+    assert.strictEqual(uploads-baseline,3,'three frames, three total native submissions');
+    terrainGeo.dispose();propGeo.dispose();await flush();assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);
+    assert(R.claimRenderPreparation('prop'));assert(!R.claimRenderPreparation('terrain'));frameId++;
+    assert(!R.claimRenderPreparation('prop'));assert(R.claimRenderPreparation('terrain'));frameId++;
+    assert(R.claimRenderPreparation('prop'),'CPU slice rotates to the denied owner');assert(!R.claimRenderPreparation('terrain'));
+    frameId+=2;assert(R.claimRenderPreparation('prop'),'obsolete reservation expires after a skipped frame');
+    delete win.RuntimeFrameScheduler;
+  }
   const a=fixture(), before=uploads;waitGpu(a);assert.strictEqual(uploads,before,'CPU completion frame does not upload');assert.strictEqual(holder(a).children.length,0);
   let undo;for(let i=0;i<4;i++){clock+=16;undo=frame(a);assert(a.a.visible&&a.b.visible&&!holder(a).children.length,'originals draw until final buffer validation');assert.strictEqual(scopes.length,0,'no error scope spans a render');undo?.();await flush();}
   clock+=16;undo=frame(a);assert(undo);undo();
