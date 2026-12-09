@@ -15,7 +15,8 @@ const deps={player,getGearInventory:()=>gear,saveGearInventory(){},showToast(){}
   damageCreature:(target,amount,fromX,fromY,knockback,options)=>{calls.push({target,amount,knockback,options});return amount;},
   damagePlayer:(amount,fromX,fromY,knockback,options)=>{calls.push({amount,knockback,options});return amount;}};
 w.Combat={deps,init(injected){this.deps=injected;},update(){}};
-load('docs/js/activity-events.js');load('docs/js/trinket-system.js');
+w.document={getElementById:()=>null,addEventListener(){},querySelector:()=>null}; // Allow the real PerkSystem to restore purchased ranks without a browser UI.
+load('docs/js/activity-events.js');load('docs/js/perk-system.js');load('docs/js/trinket-system.js');
 load('docs/js/combat/specialized-combat-trinket-hooks.js');
 load('docs/js/combat/double-edged-combat-trinkets.js');
 w.Combat.init(deps);
@@ -341,4 +342,62 @@ calls.length=0; canceled.fire(); close(calls[0].knockback,100,'canceled strike c
 player.lunging=false;
 
 unwear(reboundB);attack(1);unwear(reboundA);attack(0);
-console.log('14 double-edged combat trinkets: effects, equip/unequip, loot and lunge momentum passed');
+// Purchased perk points multiply with one additive equipment budget, not with individual equipment effects.
+const P=w.PerkSystem;
+const mixedBuild=(ids,ranks={})=>{
+  for(const entry of T.equippedEntries()) unwear(entry.uid);
+  P.restore({perkRanks:{combat:ranks}});
+  ids.forEach(wear);
+  player.health=100;player.stamina=100;player.footing=100;
+};
+const mixedHit=(options={})=>{
+  const target=makeStatusTarget();
+  const packet=hit({attacker:player,...options},target,player.x,player.y);
+  const damage=packet.amount*P.combatDamageMultiplier(packet.options); // Same downstream purchased-perk stage used by game.js.
+  const result=realHitResources(damage,packet.options);
+  result.footing*=P.footingDamageMultiplier(packet.options);
+  return {packet,target,...result};
+};
+mixedBuild(['harlyaoWarCrown','iconNaoung'],{increaseHealth:2,increaseStamina:2});
+close(R.getEffectiveMax(player,'health'),100*1.16*1.33,'Crown Health +8% and Icon +25% add before purchased +16%');
+close(R.getEffectiveMax(player,'stamina'),100*1.16*1.08,'Crown Stamina rank is a separate equipment factor');
+close(P.rank('combat','increaseHealth'),3,'effective rank display retains the equipment rank');
+close(P.purchasedRank('combat','increaseHealth'),2,'equipment never spends purchased points');
+close(R.getEffectiveMax(enemy,'health'),120,'NPC capacity never inherits equipment perk ranks');
+mixedBuild(['glassFang','harlyaoBloodPact','harlyaoQuickFang'],{empowerRawDamage:2,empowerQuickAttacks:1,increaseFootingDamage:1});
+let mixed=mixedHit({category:'quickAttack'});
+close(mixed.health,10*1.16*1.08*1.96,'Glass Fang +40%, Blood Pact +32%, Quick Fang +24% add');
+close(mixed.footing,10*1.16*1.08*1.56*1.1,'raw and category gear ranks affect Footing without leaking Health-only bonuses');
+close(P.combatDamageMultiplier({category:'quickAttack'}),1.16*1.08*1.56,'unwrapped player hit receives additive perk trinkets once');
+close(P.combatDamageMultiplier({category:'quickAttack'},()=>2),1.16*1.16,'explicit NPC rank reader is independent of player gear');
+mixedBuild(['harlyaoWarCrown','brawlersRing'],{increaseFootingDamage:2});
+mixed=mixedHit();
+close(mixed.health,11.6,'Crown raw perk increases Health once');
+close(mixed.footing,10*1.2*1.56,'Crown raw +16%, Footing rank +10%, Ring +30% add');
+close(P.combatDamageMultiplier({})*P.footingDamageMultiplier({}),1.2*1.26,'unwrapped Health-derived Footing gets the same additive gear-rank total');
+mixedBuild(['harlyaoTirelessBead','fightersBelt'],{reduceStaminaUse:2});
+close(R.playerStaminaCostMultiplier(player,['attackStaminaCost']),.84*.69,'Tireless -16% and Fighter -15% add before purchased cost reduction');
+R.spendStamina(player,10,'swing',{actionKind:'combatCombo'});
+close(player.stamina,94.2,'actual mixed Stamina expenditure rounds normally');
+mixedBuild(['harlyaoRootedAnklet','unstableBalance'],{increaseFootingResistance:2});
+R.spendFooting(player,10);
+close(player.footing,90.8,'incoming Footing drawback +25% offsets equipment resistance -16%');
+mixedBuild(['harlyaoAfflictionCenser','venomousBlood'],{empowerDamageEffects:2});
+mixed=mixedHit({attackPower:10,afflictionBonuses:{bleedingHealth:.5}});
+R.applyDamage(mixed.target,mixed.health,mixed.packet.options);
+close(R.getAffliction(mixed.target,'bleedingHealth'),11.4,'Venomous +60%, Censer +24% add before purchased +24%');
+mixedBuild(['harlyaoBloodPact','harlyaoCrushingWeight','harlyaoWardingPlate']);
+mixed=mixedHit({heavy:true,category:'defensiveHold'});
+close(mixed.health,18,'raw +32%, heavy +24%, defensive +24% share one equipment budget');
+close(mixed.footing,18,'overlapping attack categories affect Footing once');
+mixedBuild(['harlyaoReachShard','harlyaoStridingBone','harlyaoStridingBone'],{increaseAoe:2,increaseLungeDistance:2});
+load('docs/js/combat/combat-progression.js');
+const geometry=w.CombatProgression.getEffects('sword','swingCombo').stats;
+close(geometry.coneWidthMul,1.2*1.2-1,'purchased and equipment AoE multipliers remain distinct');
+close(geometry.lungeMul,1.24*1.48-1,'two Striding Bones add and multiply with purchased lunge');
+mixedBuild(['harlyaoHexSigil']);
+close(T.combinedStatMultiplier(player,['perk:empowerOffensiveDebuffs']),1.24,'Hex Sigil offensive rank channel');
+close(T.combinedStatMultiplier(player,['perk:empowerDefensiveDebuffs']),1.24,'Hex Sigil defensive rank channel');
+mixedBuild([]);
+close(R.getEffectiveMax(player,'health'),100,'unequipping resets mixed build without altering base stats');
+console.log('14 double-edged combat trinkets and mixed purchased/perk-trinket builds passed');
