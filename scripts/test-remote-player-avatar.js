@@ -64,6 +64,23 @@ const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve()
   for (let i = 0; i < 40; i++) avatar.update(1 / 30);
   assert.equal(walker.legs.last.speed, 0, 'and stop when the entity stops');
 
+  // Same-map instance changes hide the body without rebuilding or changing terrain.
+  const fey = 'fey:test';
+  reg.setInstance(local, fey);
+  avatar.update(1 / 30);
+  assert.equal(walker.root.visible, false, 'ordinary guest disappears when local player crosses');
+  assert.equal(built.length, 1);
+  assert.equal(disposed.length, 0);
+  guest.x += 64 * 10;
+  reg.setInstance(guest, fey);
+  avatar.update(1 / 30);
+  assert.equal(walker.root.visible, true, 'shared instance reveals the same warm body');
+  assert.equal(walker.root.position.x, guest.x / 64, 'revealed body snaps to its current simulation location');
+  assert.equal(built.length, 1);
+  reg.setInstance(local);
+  reg.setInstance(guest);
+  avatar.update(1 / 30);
+
   // Leaving the area removes the body; returning rebuilds it.
   guest.areaId = 'cave'; avatar.sync();
   assert.deepEqual(disposed, ['__remote_player_g1']);
