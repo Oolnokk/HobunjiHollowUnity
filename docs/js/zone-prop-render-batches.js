@@ -68,6 +68,7 @@
 
   let enabled = true;
   let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
+  let gpuUploadEnabled = true; // C.3 pre-upload large completed proxies one native attribute at a time.
   let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
   const MERGE_SLICE_MS = 2, MERGE_SLICE_OPS = 8192, MERGE_BLOCK = 256; // Cooperative deadline plus deterministic work cap for each render invocation.
   const MERGE_MAX_BYTES = 32 * 1024 * 1024; // At most one incomplete batch; leave exceptional oversized groups as originals.
@@ -79,6 +80,7 @@
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
   Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
   Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0 }); // Existing mobile snapshot and hitch recording.
+  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -733,7 +735,12 @@
     if (!activeMerge) return;
     const job = activeMerge;
     activeMerge = null; // Release references and partial typed arrays even if the scene is cached.
-    job.steps.return();
+    job.steps?.return();
+    if(job.geometry) {
+      try { job.geometry.dispose(); } catch(error) { stats.gpuUploadErrors++; console.warn('[zone prop batches] partial upload cleanup failed',error); }
+      stats.gpuUploadCancelled++;
+    }
+    stats.gpuUploadPendingBytes=0;
     stats.slicedBytes = 0;
     stats.slicedCancelled++;
     stats.stagedCancelled++;
@@ -810,6 +817,29 @@
     return ownerOf(job.members[0],owners);
   }
 
+  function advanceGpuUpload(scene,record,t) {
+    const job=activeMerge; // Completed CPU geometry still belongs solely to this unpublished job.
+    const started=now();
+    try {
+      // Device recreation and scene/source edits cannot publish an old GPU job.
+      if (!job.upload.current() || !validateCompletedMerge(job,scene,t)) { cancelActiveMerge(false); return; }
+      const result=job.upload.step();
+      if(result.cancelled){cancelActiveMerge(false);return;}
+      stats.gpuUploadSteps++;stats.gpuUploadBytes+=result.bytes;
+      stats.gpuUploadStepBytesPeak=Math.max(stats.gpuUploadStepBytesPeak,result.bytes);
+      if(!result.done)return;
+      const owner=validateCompletedMerge(job,scene,t);
+      if(!owner || !job.upload.current()){cancelActiveMerge(false);return;}
+      const geometry=job.geometry;
+      activeMerge=null;job.geometry=null;stats.gpuUploadPendingBytes=0;stats.slicedBytes=0;
+      if(publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)){stats.gpuUploadCompleted++;stats.slicedCompleted++;}
+    }catch(error){
+      stats.gpuUploadErrors++;
+      cancelActiveMerge(false); // Dispose native GPU buffers via Three, originals remain visible.
+      console.warn('[zone prop batches] staged GPU upload failed',error);
+    }finally{stats.gpuUploadStepMsMax=Math.max(stats.gpuUploadStepMsMax,now()-started);}
+  }
+
   function advanceMergeSlice(scene, record, t) {
     const job = activeMerge; // Only one job can own temporary buffers.
     const started = now();
@@ -828,6 +858,12 @@
       completedGeometry = outcome.geometry;
       const owner = validateCompletedMerge(job, scene, t);
       if (!owner) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
+      const upload = gpuUploadEnabled ? window.HobunjiRenderer?.createPropUpload?.(window.__hobunjiGameRenderer,completedGeometry) : null;
+      if(upload) {
+        job.geometry=completedGeometry;job.upload=upload;job.steps=null;
+        activeMerge=job;completedGeometry=null;stats.gpuUploadJobs++;stats.gpuUploadPendingBytes=upload.bytes;stats.slicedBytes=upload.bytes;
+        return; // No GPU upload in the frame that finished CPU construction.
+      }
       const geometry = completedGeometry;
       completedGeometry = null; // Publication takes ownership, even if attachment fails.
       if (publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)) stats.slicedCompleted++;
@@ -846,7 +882,7 @@
   }
 
   function advanceStagedGroup(scene, record, t) {
-    if (activeMerge?.record === record) { advanceMergeSlice(scene,record,t); return; }
+    if (activeMerge?.record === record) { if(activeMerge.upload)advanceGpuUpload(scene,record,t);else advanceMergeSlice(scene,record,t); return; }
     const next = record.pending.entries().next(); // A single group attempt per invocation, including cancellation.
     if (next.done) return;
     const [key, group] = next.value;
@@ -1006,12 +1042,19 @@
     return slicedEnabled;
   }
 
+  function setGpuUploadEnabled(value) {
+    const next=value!==false;
+    if(next!==gpuUploadEnabled){cancelActiveMerge();gpuUploadEnabled=next;stagingEpoch++;stats.stagedPending=0;}
+    return gpuUploadEnabled;
+  }
+
   window.ZonePropRenderBatches = {
     suspendForRender,
     setEnabled,
     setStagedEnabled,
     setSlicedEnabled,
+    setGpuUploadEnabled,
     hasPreparedBounds,
-    snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
+    snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, gpuUploadEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
