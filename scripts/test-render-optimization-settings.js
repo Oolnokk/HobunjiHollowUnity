@@ -46,6 +46,7 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let terrainGpuUpload=true; // Streamed terrain GPU upload independent rollback.
 let sliceFinalization=true; // Terrain output and detached wrapper rollback.
 let sliceUv=true; // Streamed UV independent rollback.
 let sliceTerrain = true; // B.3 runtime terrain planning rollback.
@@ -65,7 +66,7 @@ rain.parent = scene;
 let outlineMode = 'screen'; // Fake pipeline owner for the experimental selector.
 let taper = false, wobble = false; // Independent screen ink experiments.
 const win = {
-  TerrainJigsawUV:{snapshot:()=>({stagedUvEnabled:sliceUv}),setStagedEnabled:v=>sliceUv=log('sliceUv',v!==false)},
+  TerrainJigsawUV:{snapshot:()=>({stagedUvEnabled:sliceUv,stagedUvGpuUploadEnabled:terrainGpuUpload}),setStagedEnabled:v=>sliceUv=log('sliceUv',v!==false),setStagedGpuUploadEnabled:v=>terrainGpuUpload=log('terrainGpuUpload',v!==false)},
   TerrainRenderChunks:{preparationSnapshot:()=>({runtimeSlicingEnabled:sliceTerrain,finalizationSlicingEnabled:sliceFinalization}),setRuntimeSlicingEnabled:v=>sliceTerrain=log('sliceTerrain',v!==false),setFinalizationSlicingEnabled:v=>sliceFinalization=log('sliceFinalization',v!==false)},
   WorldRenderPipeline:{defaultGeneratedOutlineMode:'screen',getGeneratedOutlineMode:()=>outlineMode,setGeneratedOutlineMode:v=>outlineMode=v,
     getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
@@ -148,6 +149,8 @@ input('stagedPropGpuUpload').checked=false;input('stagedPropGpuUpload').dispatch
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropGpuUpload,false);
 gpuUpload=true;S.applyStored();assert.equal(gpuUpload,false);
 assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropGpuUpload'));
+assert.equal(input('stagedTerrainGpuUpload').checked,true);input('stagedTerrainGpuUpload').checked=false;input('stagedTerrainGpuUpload').dispatch('change');assert.equal(terrainGpuUpload,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedTerrainGpuUpload,false);terrainGpuUpload=true;S.applyStored();assert.equal(terrainGpuUpload,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedTerrainGpuUpload'));
 assert.equal(input('sliceTerrainFinalization').checked,true);input('sliceTerrainFinalization').checked=false;input('sliceTerrainFinalization').dispatch('change');assert.equal(sliceFinalization,false);
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceTerrainFinalization,false);sliceFinalization=true;S.applyStored();assert.equal(sliceFinalization,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceTerrainFinalization'));
 assert.equal(input('sliceStreamedUv').checked,true);input('sliceStreamedUv').checked=false;input('sliceStreamedUv').dispatch('change');assert.equal(sliceUv,false);
