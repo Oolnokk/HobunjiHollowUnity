@@ -43,11 +43,13 @@
     producerBorderAttempts: 0, producerBorderBakes: 0, producerBorderChunks: 0, producerBorderNotifications: 0, producerBorderDeferred: 0, producerBorderErrors: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   let runtimeSlicingEnabled = true; // Independent rollback for runtime-only spatial planning.
+  let finalizationSlicingEnabled = true; // Independent rollback for detached geometry construction.
+  const WRAPPER_BLOCK=4, WRAPPERS_PER_FRAME=16; // Limit detached mesh allocations per world frame.
   let runtimeJob = null; // One unpublished plan, never changes a live geometry until completion.
   let lastRuntimeFrameId = -1; // Independent budget guard even when frame-scope A/B is off.
   let failedRuntimePlans = new WeakMap(); // Suppress repeated publication exceptions for the same certified inputs.
   const RUNTIME_BLOCK = 256, RUNTIME_TRIANGLES_PER_FRAME = 2048, RUNTIME_MS_PER_FRAME = 2; // Cooperative CPU deadline and deterministic triangle cap.
-  Object.assign(preparationStats,{runtimeJobs:0,runtimeSteps:0,runtimeTriangles:0,runtimeTrianglesPeak:0,runtimeStepMsMax:0,runtimeCompleted:0,runtimeCancelled:0,runtimeErrors:0,runtimeDeferred:0});
+  Object.assign(preparationStats,{runtimeJobs:0,runtimeSteps:0,runtimeTriangles:0,runtimeTrianglesPeak:0,runtimeStepMsMax:0,runtimeCompleted:0,runtimeCancelled:0,runtimeErrors:0,runtimeDeferred:0,runtimeWrappers:0,runtimeWrappersPeak:0,runtimePublishMsMax:0});
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
   const DEFAULT_EDGE_PX = 16;
@@ -232,7 +234,7 @@
 
   const UV_SLICE_OPS=256; // Scheduler checkpoints in the expensive UV loops, not a second frame budget.
   let stagedUvEnabled=true; // Independent streamed UV A/B control.
-  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0}; // Mobile and benchmark diagnostics.
+  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0}; // Mobile and benchmark diagnostics.
   function* analyzeGeometry(mesh,paced) {
     let work=0;
     const geometry = mesh.geometry;
@@ -417,6 +419,48 @@
     data.wrapU=roundish;
   }
 
+  const OUTPUT_BLOCK=4096, BOUNDS_BLOCK=512; // Scalar copies and vertex visits between wilderness scheduler checkpoints.
+  function* fillOutputArray(Ctor,values,paced) {
+    if(!paced||values.length<=OUTPUT_BLOCK)return new Ctor(values); // Retain native fast path for small/immediate builds.
+    const result=new Ctor(values.length);
+    for(let start=0;start<values.length;start+=OUTPUT_BLOCK){
+      const end=Math.min(start+OUTPUT_BLOCK,values.length);
+      for(let i=start;i<end;i++)result[i]=values[i];
+      uvStageStats.outputValues+=end-start;
+      yield 'jigsaw: fill typed buffer';
+    }
+    return result;
+  }
+
+  function* computeOutputBounds(geometry,paced) {
+    const p=geometry.attributes.position;
+    if(!paced||!p||p.count<=BOUNDS_BLOCK||geometry.morphAttributes.position){
+      geometry.computeBoundingBox();geometry.computeBoundingSphere();return;
+    }
+    // Identical Three Box3/Vector3 operations, using the stored (possibly rounded or normalized) position attribute.
+    // The freshly constructed geometry has no morph targets. Reuse its exact box rather than scanning again for the sphere center.
+    const box=new THREE.Box3(),point=new THREE.Vector3();
+    for(let start=0;start<p.count;start+=BOUNDS_BLOCK){
+      const end=Math.min(start+BOUNDS_BLOCK,p.count);
+      for(let i=start;i<end;i++)box.expandByPoint(point.fromBufferAttribute(p,i));
+      uvStageStats.boundsVisits+=end-start;
+      yield 'jigsaw: accumulate bounding box';
+    }
+    if(!Number.isFinite(box.min.x)||!Number.isFinite(box.min.y)||!Number.isFinite(box.min.z)||!Number.isFinite(box.max.x)||!Number.isFinite(box.max.y)||!Number.isFinite(box.max.z)){
+      geometry.computeBoundingBox();geometry.computeBoundingSphere();return; // Preserve native diagnostics for malformed geometry.
+    }
+    const sphere=new THREE.Sphere();box.getCenter(sphere.center);
+    let radiusSq=0;
+    for(let start=0;start<p.count;start+=BOUNDS_BLOCK){
+      const end=Math.min(start+BOUNDS_BLOCK,p.count);
+      for(let i=start;i<end;i++)radiusSq=Math.max(radiusSq,sphere.center.distanceToSquared(point.fromBufferAttribute(p,i)));
+      uvStageStats.boundsVisits+=end-start;
+      yield 'jigsaw: accumulate bounding sphere';
+    }
+    sphere.radius=Math.sqrt(radiusSq);
+    geometry.boundingBox=box;geometry.boundingSphere=sphere;
+  }
+
   function* bakeMeshSteps(mesh,options={},paced=false) {
     let work=0;
     if (!mesh?.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || !mesh.geometry) return null;
@@ -476,22 +520,21 @@
     }
 
     if(paced)yield 'jigsaw: output buffer allocation';
-    const next=new THREE.BufferGeometry();
+    const next=new THREE.BufferGeometry(),sliceOutput=paced&&finalizationSlicingEnabled; // A/B selection is fixed for this output phase.
     for(const [name,a]of Object.entries(attrs)){
-      const Ctor=a.array.constructor,arr=new Ctor(outAttrs[name]);
+      const Ctor=a.array.constructor,arr=yield* fillOutputArray(Ctor,outAttrs[name],sliceOutput);
       next.setAttribute(name,new THREE.BufferAttribute(arr,a.itemSize,a.normalized));
       delete outAttrs[name]; // Release JS-array scratch after its typed buffer is constructed.
       if(paced)yield 'jigsaw: output attribute';
     }
-    const IndexCtor=remap.size>65535?Uint32Array:Uint16Array;next.setIndex(new THREE.BufferAttribute(new IndexCtor(outIndex),1));
+    const IndexCtor=remap.size>65535?Uint32Array:Uint16Array;
+    const indices=yield* fillOutputArray(IndexCtor,outIndex,sliceOutput);next.setIndex(new THREE.BufferAttribute(indices,1));
     outIndex.length=0;componentUv.clear(); // No remapping scratch is needed during bounds/publication checkpoints.
     for(const g of source.groups||[])next.addGroup(g.start,g.count,g.materialIndex);
     next.setDrawRange(source.drawRange?.start??0,source.drawRange?.count??Infinity);
     next.userData=Object.assign({},source.userData,{terrainJigsawBaked:true});
     if(paced)yield 'jigsaw: output bounds';
-    next.computeBoundingBox();
-    if(paced)yield 'jigsaw: output sphere';
-    next.computeBoundingSphere();
+    yield* computeOutputBounds(next,sliceOutput);
     if(paced)yield 'jigsaw: publish buffers';
 
     const mats=Array.isArray(mesh.material)?mesh.material.slice():[mesh.material];
@@ -760,7 +803,8 @@
     if(!certificate)return;
     const failed=failedRuntimePlans.get(mesh.geometry);
     if(failed&&spatialInputsMatch(mesh,failed))return;
-    const job={scene,mesh,certificate,steps:spatialPlanSteps(mesh.geometry),cancel:null}; // Listeners release the job even if there is no next render.
+    const job={scene,mesh,certificate,steps:null,cancel:null,wrapperAttributes:null}; // Listeners release the job even if there is no next render.
+    job.steps=runtimePlanSteps(job);
     job.cancel=()=>{if(runtimeJob===job)cancelRuntimeJob();};
     runtimeJob=job;
     mesh.addEventListener('removed',job.cancel);
@@ -772,25 +816,27 @@
   function runtimeJobValid(scene) {
     const job=runtimeJob;
     return !!job && job.scene===scene && job.mesh.parent===scene &&
-      runtimeEligible(job.mesh) && spatialInputsMatch(job.mesh,job.certificate);
+      runtimeEligible(job.mesh) && spatialInputsMatch(job.mesh,job.certificate)&&wrapperInputsMatch(job);
   }
 
   function advanceRuntimeJob(scene) {
     if(!runtimeJob)return 0;
     if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
     const job=runtimeJob,started=performance.now(); // Same clock used by the render scanner.
-    let work=0;
+    let work=0,wrappers=0;
     try {
       let result;
       do {
         result=job.steps.next();
-        if(!result.done)work+=result.value;
-      } while(!result.done && work<=RUNTIME_TRIANGLES_PER_FRAME-RUNTIME_BLOCK && performance.now()-started<RUNTIME_MS_PER_FRAME);
+        if(!result.done){if(result.value<0)wrappers-=result.value;else work+=result.value;}
+      } while(!result.done && work<=RUNTIME_TRIANGLES_PER_FRAME-RUNTIME_BLOCK && wrappers<=WRAPPERS_PER_FRAME-WRAPPER_BLOCK && performance.now()-started<RUNTIME_MS_PER_FRAME);
       if(!result.done)return 0;
       if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
       detachRuntimeJob(job);
       if(!result.value){rememberRejectedPlan(job.mesh,job.certificate);return 0;}
-      const count=publishRuntimePlan(job,result.value); // Prepare and verify children before mutating the original buffers.
+      const publishStart=performance.now();
+      const count=publishRuntimePlan(job,result.value.plan,result.value.prepared); // Only the atomic commit remains synchronous.
+      preparationStats.runtimePublishMsMax=Math.max(preparationStats.runtimePublishMsMax,performance.now()-publishStart);
       preparationStats.runtimeCompleted++;
       return count;
     } catch(error) {
@@ -802,6 +848,8 @@
     } finally {
       preparationStats.runtimeSteps++;
       preparationStats.runtimeTriangles+=work;
+      preparationStats.runtimeWrappers+=wrappers;
+      preparationStats.runtimeWrappersPeak=Math.max(preparationStats.runtimeWrappersPeak,wrappers);
       preparationStats.runtimeTrianglesPeak=Math.max(preparationStats.runtimeTrianglesPeak,work);
       preparationStats.runtimeStepMsMax=Math.max(preparationStats.runtimeStepMsMax,performance.now()-started);
     }
@@ -813,22 +861,52 @@
     return runtimeSlicingEnabled;
   }
 
+  function setFinalizationSlicingEnabled(value) {
+    const next=value!==false;
+    if(next!==finalizationSlicingEnabled){cancelRuntimeJob();finalizationSlicingEnabled=next;}
+    return finalizationSlicingEnabled;
+  }
+
+  function wrapperInputsMatch(job) {
+    const a=job.wrapperAttributes,g=job.mesh.geometry;
+    if(!a)return true;
+    return Object.keys(g.attributes).length===a.length&&a.every(([k,v])=>g.attributes[k]===v)&&
+      Object.keys(g.morphAttributes||{}).length===0; // Staged wrappers share the source attributes; a replaced attribute cancels the job.
+  }
+
+  function* runtimePlanSteps(job) {
+    const plan=yield* spatialPlanSteps(job.certificate.geometry);
+    if(!plan)return null;
+    const mesh=job.mesh,source=job.certificate.geometry;
+    if(!finalizationSlicingEnabled||Object.keys(source.morphAttributes||{}).length)return {plan,prepared:null};
+    job.wrapperAttributes=Object.entries(source.attributes); // Immutable attribute identities, not duplicated vertex data.
+    const index=plan.sourceIndex||new THREE.BufferAttribute(plan.reordered,1),chunks=[];
+    for(let i=0;i<plan.buckets.length;i++){
+      chunks.push(new THREE.Mesh(wrapperGeometry(source,index,plan.buckets[i],false),mesh.material));
+      if((i+1)%WRAPPER_BLOCK===0||i+1===plan.buckets.length)yield -(i%WRAPPER_BLOCK+1); // Negative work units count detached wrappers, not triangles.
+    }
+    return {plan,prepared:{index,chunks}};
+  }
+
   function boundsForBucket(b){const box=new THREE.Box3(new THREE.Vector3(b.minX,b.minY,b.minZ),new THREE.Vector3(b.maxX,b.maxY,b.maxZ)),center=box.getCenter(new THREE.Vector3()),dx=b.maxX-b.minX,dy=b.maxY-b.minY,dz=b.maxZ-b.minZ;return{box,sphere:new THREE.Sphere(center,.5*Math.sqrt(dx*dx+dy*dy+dz*dz))};}
   function wrapperGeometry(source,sharedIndex,bucket,reuse){const g=reuse?source:new THREE.BufferGeometry();if(!reuse){for(const[name,a]of Object.entries(source.attributes||{}))g.setAttribute(name,a);for(const[name,a]of Object.entries(source.morphAttributes||{}))g.morphAttributes[name]=a;g.morphTargetsRelative=!!source.morphTargetsRelative;}g.setIndex(sharedIndex);g.setDrawRange(bucket.start,bucket.count);const b=boundsForBucket(bucket);g.boundingBox=b.box;g.boundingSphere=b.sphere;return g;}
-  function makeChunkMesh(source,g,b,index){const c=new THREE.Mesh(g,source.material);c.name=`${source.name||'zone_floor'}__spatial_chunk_${b.gx}_${b.gz}`;c.matrixAutoUpdate=false; // Identity local transform: source parent owns every terrain movement.
+  function configureChunkMesh(c,source,b,index){c.material=source.material;c.name=`${source.name||'zone_floor'}__spatial_chunk_${b.gx}_${b.gz}`;c.matrixAutoUpdate=false; // Identity local transform: source parent owns every terrain movement.
     c.layers.mask=source.layers.mask;c.castShadow=source.castShadow;c.receiveShadow=source.receiveShadow;c.frustumCulled=true;c.renderOrder=source.renderOrder;c.visible=source.visible;c.onBeforeRender=source.onBeforeRender;c.onAfterRender=source.onAfterRender;c.customDepthMaterial=source.customDepthMaterial;c.customDistanceMaterial=source.customDistanceMaterial;c.userData=Object.assign({},source.userData,{terrainRenderChunk:true,terrainRenderChunkIndex:index,terrainRenderChunkCellX:b.gx,terrainRenderChunkCellZ:b.gz});return c;}
+  function makeChunkMesh(source,g,b,index){return configureChunkMesh(new THREE.Mesh(g,source.material),source,b,index);}
   function chunkMesh(mesh){const plan=spatialPlanForMesh(mesh);return plan?publishSpatialPlan(mesh,plan):0;}
   function publishSpatialPlan(mesh,plan){const source=mesh.geometry,total=triangleCount(source);let sharedIndex;if(plan.sourceIndex){plan.sourceIndex.array.set(plan.reordered);plan.sourceIndex.needsUpdate=true;sharedIndex=plan.sourceIndex;}else sharedIndex=new THREE.BufferAttribute(plan.reordered,1);const chunks=[];for(let i=0;i<plan.buckets.length;i++)chunks.push(makeChunkMesh(mesh,wrapperGeometry(source,sharedIndex,plan.buckets[i],i===0),plan.buckets[i],i));mesh.geometry=new THREE.BufferGeometry();mesh.userData=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});for(const c of chunks)mesh.add(c);sourceMeshesChunked++;chunksCreated+=chunks.length;sourceTrianglesChunked+=total;return chunks.length;}
-  function publishRuntimePlan(job,plan) {
+  function publishRuntimePlan(job,plan,prepared) {
     const mesh=job.mesh,source=job.certificate.geometry,total=triangleCount(source);
-    const index=plan.sourceIndex||new THREE.BufferAttribute(plan.reordered,1);
-    const chunks=plan.buckets.map((b,i)=>makeChunkMesh(mesh,wrapperGeometry(source,index,b,false),b,i));
+    const index=prepared?.index||plan.sourceIndex||new THREE.BufferAttribute(plan.reordered,1);
+    const chunks=prepared?.chunks||plan.buckets.map((b,i)=>makeChunkMesh(mesh,wrapperGeometry(source,index,b,false),b,i));
+    // Render properties can change while detached construction spans frames. Capture the current root properties at commit.
+    if(prepared)for(let i=0;i<chunks.length;i++)configureChunkMesh(chunks[i],mesh,plan.buckets[i],i);
     const empty=new THREE.BufferGeometry();
     const data=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});
     try {
       // All attachment hooks run before the shared index, original bounds or root are changed.
       for(const c of chunks)mesh.add(c);
-      if(mesh.parent!==job.scene||!runtimeEligible(mesh)||!spatialInputsMatch(mesh,job.certificate)||chunks.some(c=>c.parent!==mesh||c.geometry.index!==index||c.geometry.attributes.position!==source.attributes.position))throw Error('Runtime terrain changed during publication');
+      if(mesh.parent!==job.scene||!runtimeEligible(mesh)||!spatialInputsMatch(mesh,job.certificate)||!wrapperInputsMatch(job)||chunks.some(c=>c.parent!==mesh||c.geometry.index!==index||c.geometry.attributes.position!==source.attributes.position))throw Error('Runtime terrain changed during publication');
     }catch(error){
       for(const c of chunks)if(c.parent===mesh)mesh.remove(c);
       // Unrendered wrappers share source attributes; do not dispose those shared buffers.
@@ -1070,8 +1148,9 @@
 
   window.TerrainRenderChunks = chunkApi;
   window.TerrainJigsawUV = jigsawApi;
-  chunkApi.preparationSnapshot = () => ({ ...preparationStats,runtimeSlicingEnabled,runtimePending:runtimeJob?1:0,runtimeTriangleBudget:RUNTIME_TRIANGLES_PER_FRAME,runtimeTimeBudgetMs:RUNTIME_MS_PER_FRAME });
+  chunkApi.preparationSnapshot = () => ({ ...preparationStats,runtimeSlicingEnabled,runtimePending:runtimeJob?1:0,runtimeTriangleBudget:RUNTIME_TRIANGLES_PER_FRAME,runtimeTimeBudgetMs:RUNTIME_MS_PER_FRAME,finalizationSlicingEnabled,runtimeWrapperBudget:WRAPPERS_PER_FRAME });
   chunkApi.setRuntimeSlicingEnabled=setRuntimeSlicingEnabled;
+  chunkApi.setFinalizationSlicingEnabled=setFinalizationSlicingEnabled;
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
   chunkApi.prepareZoneGround = prepareZoneGround;
