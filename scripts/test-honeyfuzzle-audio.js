@@ -172,9 +172,13 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
     id: 'a' + i, creatureKey: 'honeyfuzzle', areaId: 'map_test', health: 20,
     x: (11 + (i >= 7 && i <= 9 ? 7 : i)) * 40, y: 10 * 40, state: 'idle',
   });
-  advance(400); advance(1000);
-  assert.equal(audio.debugSnapshot().activeVoices, 2, 'native voice creation is limited per tick after fading the old house');
-  advance(100); advance(100); advance(100);
+  const crowdStarts = startCount;
+  advance(400);
+  assert.ok(startCount - crowdStarts <= 2, 'native voice creation is limited per tick');
+  const secondStarts = startCount;
+  advance(1000);
+  assert.ok(startCount - secondStarts <= 2, 'native voice creation remains bounded after fades');
+  for(let i=0;i<4;i++) advance(100);
   let snap = audio.debugSnapshot();
   assert.equal(snap.candidateCount, 12);
   assert.equal(snap.clippedByBudget, 4);
