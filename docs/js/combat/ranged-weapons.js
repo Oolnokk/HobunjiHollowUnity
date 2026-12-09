@@ -1215,7 +1215,7 @@
       vx: Math.cos(angle) * horizSpeedPxS, vy: Math.sin(angle) * horizSpeedPxS,
       vyWorld: Math.sin(pitch) * (projectileSpeedPxS / deps.TILE),
       projectileSpeedPxS,
-      rangedTrinketDamageMultiplier: team === 'player' ? (window.DoubleEdgedCombatTrinkets?.modifier?.('rangedDamage') || 1) : 1, // Snapshots The Gambler's Eye on launch, when its velocity drawback was applied.
+      rangedTrinketDamageMultiplier: team === 'player' ? (window.TrinketSystem?.combatMultiplier?.('rangedDamage') ?? window.DoubleEdgedCombatTrinkets?.modifier?.('rangedDamage') ?? 1) : 1, // Snapshot equipment only; other sources remain independent at impact.
       projectileSpeedMultiplier: flightStats.speedMultiplier,
       dropStartPx: Number.isFinite(flightStats.dropStartTiles) ? flightStats.dropStartTiles * deps.TILE : Infinity,
       projectileDropStartTiles: flightStats.dropStartTiles,
