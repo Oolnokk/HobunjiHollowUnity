@@ -155,6 +155,21 @@
     if(exclusiveActionOwners.get(press.actionId)===press.source)exclusiveActionOwners.delete(press.actionId);
   }
 
+  // Only physical edges and actual claim callbacks are measured, never held-input frames.
+  function traceInputCallback(label, callback) {
+    const recorder = window.GameplayHitchRecorder; // Existing opt-in interval recorder; no new scheduler.
+    if (!recorder?.isEnabled?.()) return callback();
+    const token = recorder.beginActivity?.(label);
+    try { return callback(); }
+    finally { recorder.endActivity?.(token); }
+  }
+
+  function runPhysicalExecutor(press, phase, detail) {
+    const recorder = window.GameplayHitchRecorder; // Avoid labels and closure allocation when tracing is disabled.
+    if (!recorder?.isEnabled?.()) return press.executor(press.actionId, phase, detail);
+    return traceInputCallback(`input: ${press.source} ${phase} -> ${press.actionId}`, () => press.executor(press.actionId, phase, detail));
+  }
+
   function routePhysical(actionId, phase, detail, executor) {
     const source = String(detail?.source || ''); // Stable physical source across remaps, HUD changes and browser duplicate releases.
     if (!source || !['press','release','cancel'].includes(phase)) return false;
@@ -168,10 +183,10 @@
       physicalPresses.set(source, press);
       if(detail.exclusive)exclusiveActionOwners.set(actionId,source);
       lastPhysical = { source, actionId: press.actionId, phase };
-      try { if (executor(press.actionId, phase, detail) === false) { detachPhysical(press); return false; } }
+      try { if (runPhysicalExecutor(press, phase, detail) === false) { detachPhysical(press); return false; } }
       catch (error) {
         detachPhysical(press);
-        try { executor(press.actionId, 'cancel', {source}); } catch (_) { /* Preserve the original exception. */ }
+        try { runPhysicalExecutor(press, 'cancel', {source}); } catch (_) { /* Preserve the original exception. */ }
         throw error;
       }
       return true;
@@ -179,7 +194,7 @@
     if (!owned) return false; // An unmatched/duplicate release must never start or commit gameplay.
     detachPhysical(owned);
     lastPhysical = { source, actionId: owned.actionId, phase };
-    owned.executor(owned.actionId, phase, detail);
+    runPhysicalExecutor(owned, phase, detail);
     return true;
   }
 
@@ -560,7 +575,10 @@
     if(!claim)return false;
     window.BandageSystem?.cancel?.('world-interaction', { action:actionId, owner:claim.ownerId }); // Only actual new presses interrupt; claim queries and releases do not.
     pressed.set(actionId,claim);
-    try{claim.onPress?.(detail);}catch(error){console.warn('[WorldActionInputClaims] press failed',claim.ownerId,actionId,error);}
+    try{
+      if (window.GameplayHitchRecorder?.isEnabled?.()) traceInputCallback(`input claim: ${claim.ownerId} ${actionId} press`, () => claim.onPress?.(detail));
+      else claim.onPress?.(detail);
+    }catch(error){console.warn('[WorldActionInputClaims] press failed',claim.ownerId,actionId,error);}
     return true;
   }
 
