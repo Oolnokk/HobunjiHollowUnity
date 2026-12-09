@@ -530,6 +530,30 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   for(const m of [a,b,changed,disabled])m.material.dispose();
   assert(api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs,'cleanup balances shared leases');
 }
+// Compare the actual sliced finalization helpers with native typed-array conversion
+// and Three bounds independently of the rest of the UV algorithm.
+{
+  const code=source('terrain-render-chunks.js'),start=code.indexOf('  const OUTPUT_BLOCK='),end=code.indexOf('  function* bakeMeshSteps',start);
+  assert(start>=0&&end>start,'find output finalization helpers');
+  const stats={outputValues:0,boundsVisits:0};
+  const helpers=new Function('THREE','uvStageStats',code.slice(start,end)+'\nreturn {fillOutputArray,computeOutputBounds};')(three,stats);
+  const drain=iterator=>{let r,steps=0;do{r=iterator.next();if(!r.done)steps++;}while(!r.done);return {value:r.value,steps};};
+  for(const Ctor of [Float32Array,Float64Array,Uint16Array,Uint32Array,Int16Array,Uint8ClampedArray]){
+    const values=Array.from({length:16391},(_,i)=>i%97===0?NaN:i%47===0?-0:i%31===0?Infinity:(i-8192)*13.14159);
+    const result=drain(helpers.fillOutputArray(Ctor,values,true)),expected=new Ctor(values);
+    const actualBytes=new Uint8Array(result.value.buffer),expectedBytes=new Uint8Array(expected.buffer);
+    assert(result.steps===5&&actualBytes.every((v,i)=>v===expectedBytes[i]),Ctor.name+' sliced conversion is byte-exact including edge values');
+  }
+  for(const Ctor of [Float32Array,Float64Array,Int16Array,Uint16Array]){
+    const count=4099,values=new Ctor(count*3);
+    for(let i=0;i<values.length;i++)values[i]=Math.sin(i*1.123)*1023.7;
+    const attr=new three.BufferAttribute(values,3,Ctor===Int16Array||Ctor===Uint16Array);
+    const g=new three.BufferGeometry().setAttribute('position',attr),h=new three.BufferGeometry().setAttribute('position',attr);
+    const result=drain(helpers.computeOutputBounds(g,true));
+    h.computeBoundingBox();h.computeBoundingSphere();
+    assert(result.steps===18&&g.boundingBox.equals(h.boundingBox)&&g.boundingSphere.equals(h.boundingSphere),Ctor.name+' exact native bounds');
+  }
+}
 assert(post.includes('Terrain finalization: enabled='),'mobile report exposes buffer and publication diagnostics');
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
