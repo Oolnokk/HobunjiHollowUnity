@@ -45,7 +45,7 @@ assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProg
 
 api.stageMutation('lock:farm:third', character => { character.chestLockProgress.farm.third={misses:5}; });
 assert.equal(writes,1);
-api.flush();
+assert.equal(api.flush(), true);
 assert.equal(writes,2,'pagehide flush remains a browser durability fallback for staged changes');
 assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.third.misses,5);
 api.flush();
@@ -78,4 +78,11 @@ stageLock(8);
 api.commitWithPending(JSON.parse(data.get('hobunjiSaveMeta')),value=>{stageLock(9);return value;});
 api.flush();
 assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.second.misses,9,'newer mutation staged during capture remains pending');
+stageLock(10);
+const originalWrite = localStorage.setItem;
+localStorage.setItem = () => { throw new Error('simulated quota failure'); };
+assert.equal(api.flush(), false, 'failed flush must propagate to the save coordinator');
+localStorage.setItem = originalWrite;
+assert.equal(api.flush(), true, 'failed mutation remains queued for retry');
+assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.second.misses, 10);
 console.log('PASS character-meta staged mutations and atomic combined save');

@@ -166,7 +166,7 @@ async function run() {
     const beforePicker = core.slice(begin, picker);
     assert.ok(begin >= 0 && picker > begin, method + ' must preserve native folder selection');
     assert.ok(beforePicker.includes('stopAutoSync()'), method + ' must pause autosaving before the native picker');
-    assert.ok(beforePicker.includes('while (_syncPromise) await _syncPromise'),
+    assert.ok(beforePicker.includes('while (_reconcilePromise || _syncPromise) await (_reconcilePromise || _syncPromise)'),
       method + ' must drain existing saves before changing the native Drive root');
   }
   assert.match(activity,/PICKER_OAUTH_TRIGGER/);

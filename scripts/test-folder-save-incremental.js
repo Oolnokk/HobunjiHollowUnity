@@ -154,10 +154,13 @@ async function main() {
   await seedLegacy(savedVersions, previousName, { id: 'char', nickname: 'Previous' });
   await seedLegacy(savedVersions, pendingName, { id: 'char', nickname: 'Pending' });
   await seedLegacy(savedVersions, 'notes.txt', { note: 'keep me' });
+  await seedLegacy(savedVersions, 'farmer-char (1).json', { id: 'char', nickname: 'Archived' });
   const repeatExplicit = await window.LocalSaveFolder.syncNow({ automatic: false });
   assert.ok(savedVersions.files.has(previousName), 'native save preserves Drive previous version');
   assert.ok(savedVersions.files.has(pendingName), 'native save preserves interrupted staged version');
   assert.ok(savedVersions.files.has('notes.txt'), 'native save preserves non-save files');
+  assert.ok(savedVersions.files.has('farmer-char (1).json'), 'numbered character recovery copy is preserved');
+  assert.equal((await window.LocalSaveFolder.readPrimarySnapshot()).snapshot.meta.characters.length, 1);
   assert.equal(repeatExplicit.lastError, null);
   assert.equal(lastChange?.refreshRecovery, false, 'routine explicit save already handled its recovery slots');
   assert.equal(repeatExplicit.saveFileWork.written, 0, 'explicit save no longer rewrites unchanged character/world files to timestamp them');
@@ -246,8 +249,22 @@ async function main() {
   folder.folders.get('characters').files.delete('farmer-char.json');
   meta.worlds[0].day = 3; saveMeta();
   const missingFile = await window.LocalSaveFolder.syncNow({ automatic: true });
-  assert.equal(missingFile.lastError, null);
-  assert.equal(missingFile.saveFileWork.written, 2, 'missing unchanged character file is recreated on the next changed save');
+  assert.equal(missingFile.lastAction, 'autosync-blocked-external-entities', 'a missing character cannot silently authorize an overwrite');
+  assert.equal(folder.folders.get('characters').files.has('farmer-char.json'), false);
+  const repairedCharacter = await folder.folders.get('characters').getFileHandle('farmer-char.json', { create: true });
+  const repairedStream = await repairedCharacter.createWritable();
+  await repairedStream.write(characterBytes);
+  await repairedStream.close();
+  assert.equal((await window.LocalSaveFolder.syncNow({ automatic: true })).lastError, null);
+  const editedCharacter = characterBytes.replace('Farmer', 'Firmer');
+  assert.notEqual(editedCharacter, characterBytes);
+  repairedCharacter.replaceBytesPreservingMetadata(editedCharacter);
+  meta.worlds[0].day = 31; saveMeta();
+  const externalCharacter = await window.LocalSaveFolder.syncNow({ automatic: true });
+  assert.equal(externalCharacter.lastAction, 'autosync-blocked-external-entities');
+  assert.equal(await (await repairedCharacter.getFile()).text(), editedCharacter);
+  repairedCharacter.replaceBytesPreservingMetadata(characterBytes);
+  assert.equal((await window.LocalSaveFolder.syncNow({ automatic: true })).lastError, null);
 
   // Deliberately alter the real disk without touching the browser snapshot.
   const layoutHandle = folder.folders.get('farm-layouts').files.get('world.json');
@@ -282,8 +299,8 @@ async function main() {
   assert.equal(mutated.lastAction, 'save-error', 'mutated snapshot is rejected before publishing a stale delta fingerprint');
   assert.match(mutated.lastError, /snapshot changed/i);
   saveMeta();
-  const recoveredMutation = await window.LocalSaveFolder.syncNow({ automatic: false });
-  assert.equal(recoveredMutation.lastError, null, 'a stable retry can persist the newer world state safely');
+  const recoveredMutation = await window.LocalSaveFolder.syncNow({ force: true, automatic: false, recoveryKind: 'restore' });
+  assert.equal(recoveredMutation.lastError, null, 'explicit recovery can publish a stable snapshot after interrupted native writes');
 
   // A failed write must not publish a new delta baseline.
   meta.worlds[0].day = 5; saveMeta();
@@ -292,9 +309,29 @@ async function main() {
   assert.equal(failed.lastAction, 'save-error');
   assert.equal(lastChange?.refreshRecovery, true, 'failed writes still request a recovery refresh');
   counters.fail = false;
-  const retried = await window.LocalSaveFolder.syncNow({ automatic: true });
-  assert.equal(retried.lastError, null);
-  assert.equal(retried.saveFileWork.written, 3, 'retry after partial failure uses a complete, verified baseline');
+  assert.ok(recoveredFolder.files.has('hobunji-native-write-in-progress.json'), 'interrupted native save retains its journal');
+  assert.equal((await window.LocalSaveFolder.loadFromFolder()).ok, false, 'mixed canonical files cannot be loaded');
+  const retried = await window.LocalSaveFolder.syncNow({ automatic: false });
+  assert.match(retried.lastError, /interrupted or active native folder save/i);
+  const recovered = await window.LocalSaveFolder.syncNow({ force: true, automatic: false, recoveryKind: 'restore' });
+  assert.equal(recovered.lastError, null);
+  assert.equal(recovered.saveFileWork.written, 3, 'explicit recovery writes a complete generation');
+  assert.equal(recoveredFolder.files.has('hobunji-native-write-in-progress.json'), false);
+  const restoreSnapshot = (await window.LocalSaveFolder.readPrimarySnapshot()).snapshot;
+  const externalWorld = [...recoveredFolder.folders.get('worlds').files.values()][0];
+  const originalWorldRaw = await (await externalWorld.getFile()).text();
+  externalWorld.replaceBytesPreservingMetadata(originalWorldRaw.replace('Farm', 'Ferm'));
+  const forcedExact = await window.LocalSaveFolder.syncSnapshot(restoreSnapshot, { force: true, recoveryKind: 'restore' });
+  assert.equal(forcedExact.lastError, null);
+  assert.equal((await window.LocalSaveFolder.readPrimarySnapshot()).snapshot.meta.worlds[0].label, 'Farm', 'explicit restore cannot reuse stale on-disk bytes');
+  const manifestFile = recoveredFolder.files.get('manifest.json');
+  const manifestRaw = await (await manifestFile.getFile()).text();
+  manifestFile.replaceBytesPreservingMetadata(manifestRaw.replace('incremental-test-device', 'external---test-device'));
+  meta.worlds[0].day = 7; saveMeta();
+  const manifestBlocked = await window.LocalSaveFolder.syncNow({ automatic: true });
+  assert.equal(manifestBlocked.lastAction, 'autosync-blocked-external-entities', 'a modified manifest cannot silently authorize a changed save');
+  manifestFile.replaceBytesPreservingMetadata(manifestRaw);
+  assert.equal((await window.LocalSaveFolder.syncNow({ automatic: true })).lastError, null);
 
   // Explicit world deletion must remove the old canonical layout without
   // destroying numbered user recovery copies kept beside it.
@@ -353,7 +390,7 @@ async function main() {
   assert.equal(quick.saveFileWork.written, 1, 'only the character canonical JSON is rewritten');
   assert.equal(quick.recoveryRefreshPending, true, 'full recovery refresh remains scheduled for the next ordinary autosave');
   assert.deepEqual(counters.writes.slice(quickWritesBefore),
-    ['characters/farmer-char.json', 'large-farm/manifest.json'],
+    ['large-farm/hobunji-native-write-in-progress.json', 'characters/farmer-char.json', 'large-farm/manifest.json'],
     'fast save does not write any world/farm/recovery files');
   assert.equal(counters.reads.slice(quickReadsBefore).some(name => name.startsWith('farm-layouts/')), false,
     'fast save never reads the large farm layout, even for integrity scanning');
@@ -442,7 +479,44 @@ async function main() {
   assert.equal(counters.writes.length, beforeBlockedWrites, 'even a forced native save cannot replace an active browser transaction');
   assert.ok(legacyFolder.files.has(markerName), 'the interrupted transaction marker is not silently removed');
 
-  console.log('OK  incremental saves, cross-device provenance, legacy disk fallback, lock-progress fast commits, quota rollback, single-pass no-op serialization, guarded layouts, external edits, recovery and large-farm stress');
+  // A separate, healthy folder proves that explicit recovery may omit a known world's
+  // layout without resurrecting its numbered backup or carrying forward a stale browser layout.
+  const exactFolder = directory('exact-restore', counters);
+  window.showDirectoryPicker = async () => exactFolder;
+  await window.LocalSaveFolder.chooseFolder();
+  meta.worlds = [{ id: 'world', label: 'Farm', day: 9 }]; saveMeta(); saveLayout();
+  assert.equal((await window.LocalSaveFolder.syncNow()).lastError, null);
+  const exactLayouts = exactFolder.folders.get('farm-layouts');
+  await seedLegacy(exactLayouts, 'world (1).json', { worldId: 'world', layout });
+  const noLayout = { snapshotVersion: 1, meta: JSON.parse(JSON.stringify(meta)), farmLayouts: {} };
+  assert.equal((await window.LocalSaveFolder.syncSnapshot(noLayout, { force: true, recoveryKind: 'restore' })).lastError, null);
+  assert.equal(exactLayouts.files.has('world.json'), false);
+  assert.equal(exactLayouts.files.has('world (1).json'), true);
+  assert.deepEqual(Object.keys((await window.LocalSaveFolder.readPrimarySnapshot()).snapshot.farmLayouts), []);
+  assert.equal((await window.LocalSaveFolder.loadFromFolder()).ok, true);
+  assert.equal(localStorage.getItem('hobunji_farm_layout_v3:world'), null, 'portable import removes an omitted world layout');
+
+  // Invalid canonical payloads cannot create a marker or damage a healthy folder.
+  const invalidLayout = { snapshotVersion: 1, meta: noLayout.meta, farmLayouts: { world: null } };
+  const writesBeforeInvalid = counters.writes.length;
+  assert.match((await window.LocalSaveFolder.syncSnapshot(invalidLayout, { force: true, recoveryKind: 'restore' })).lastError, /invalid farm layout/i);
+  assert.equal(counters.writes.length, writesBeforeInvalid);
+  const collidingMeta = { ...noLayout.meta, worlds: [{ id: 'world', label: 'Farm' }, { id: 'WORLD', label: 'Farm' }] };
+  assert.match((await window.LocalSaveFolder.syncSnapshot({ snapshotVersion: 1, meta: collidingMeta, farmLayouts: {} }, { force: true, recoveryKind: 'restore' })).lastError, /colliding world filenames/i);
+  assert.equal(counters.writes.length, writesBeforeInvalid);
+
+  // A stale pinned save queued behind a live import must not publish after it.
+  window.__hobunjiGameStarted = true;
+  window.HobunjiRuntimeSave = { isReady: () => true };
+  const importPromise = window.LocalSaveFolder.loadFromFolder();
+  const staleQueued = window.LocalSaveFolder.syncSnapshot({ snapshotVersion: 1, meta: { ...meta, worlds: [{id:'world',label:'Farm',day:999}] }, farmLayouts: {} });
+  const [importResult, staleStatus] = await Promise.all([importPromise, staleQueued]);
+  assert.equal(importResult.ok, true);
+  assert.equal(staleStatus.lastAction, 'save-blocked-restore-reload');
+  assert.equal(staleStatus.restorePendingReload, true);
+  assert.equal((await window.LocalSaveFolder.readPrimarySnapshot()).snapshot.meta.worlds[0].day, 9);
+
+  console.log('OK  incremental saves, cross-device provenance, legacy disk fallback, lock-progress fast commits, quota rollback, single-pass no-op serialization, guarded layouts, external edits, exact recovery, stale-write rejection and large-farm stress');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

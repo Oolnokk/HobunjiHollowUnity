@@ -107,7 +107,7 @@
       // never run first or it can faithfully copy an older localStorage image.
       const combined = saveMemberWorldData?.includesPendingCharacterMeta === true && typeof window.CharacterMetaSave?.commitWithPending === 'function'; // Legacy writers still require the preliminary metadata flush.
       if (!combined && window.CharacterMetaSave?.flush?.() === false) throw new Error('Character metadata flush rejected the write.');
-      if (typeof saveMemberWorldData === 'function' && saveMemberWorldData() === false) {
+      if (typeof saveMemberWorldData === 'function' && saveMemberWorldData(true) === false) {
         throw new Error('Member save serializer rejected the write; browser/folder sync was not completed.');
       }
       if (typeof saveFarmLayout === 'function' && saveFarmLayout() === false) {
@@ -142,7 +142,7 @@
       const worldId = window.__hobunjiPlayerProfile?.worldId; // Only the active world's physical layout is replaced by live data.
       if (!worldId) throw new Error('The active world is unavailable for folder-save capture.');
       const originalMeta = snapshot.meta; // Browser parser owns all inactive records and nested data.
-      snapshot.meta = captureMemberWorldData(originalMeta);
+      snapshot.meta = captureMemberWorldData(originalMeta, true);
       const pendingApi = window.CharacterMetaSave;
       const noPending = pendingApi?.hasPending?.() === false; // Arbitrary queued mutators may affect other records.
       pendingApi?.capturePending?.(snapshot.meta);

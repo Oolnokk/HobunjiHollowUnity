@@ -219,16 +219,14 @@
         }
       })();
       if (skipOnce) {
-        // Browser Drive access tokens cannot survive a reload. Offer the existing
-        // explicit reconnect/load or browser fallback gate instead of silently
-        // resuming with a disconnected primary folder.
-        const phase = window.HobunjiQuickSave?.festivalStatus?.()?.phase; // An intentional festival/quick-load handoff takes precedence.
-        if (skipOnce === 'folder-loaded-in-settings' && window.HobunjiBrowserDrive?.isSupported?.() && (!phase || phase === 'idle')) {
-          const status = await waitForCoreStatus();
-          if (status.transport === 'google-drive-browser' && status.folderName) return showReconnectGate(status);
+        const phase = window.HobunjiQuickSave?.festivalStatus?.()?.phase; // Preserve intentional festival/quick-load handoffs.
+        if (skipOnce !== 'folder-loaded-in-settings' || (phase && phase !== 'idle')) {
+          startupMode = 'folder-already-applied';
+          return startupMode;
         }
-        startupMode = 'folder-already-applied';
-        return startupMode;
+        // The previous runtime deliberately blocked saves after importing.
+        // Reconcile the durable folder on the new boot to verify it and rearm
+        // autosaving. Browser Drive still uses the ordinary reconnect gate.
       }
 
       // A Dev Companion quick load replaces the browser save at this exact

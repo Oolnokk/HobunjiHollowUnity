@@ -68,8 +68,8 @@
     return snapshot;
   }
 
-  function browserCacheParts() {
-    const metaRaw = localStorage.getItem(SAVE_META_KEY) || '';
+  function browserWorldIds(metaRaw) {
+    // Capture and the change guard already parsed this exact raw string in the common save path.
     if (metaRaw !== cachedBrowserMeta) {
       cachedBrowserMeta = metaRaw;
       try {
@@ -79,8 +79,14 @@
         cachedBrowserWorldIds = []; // The full snapshot parser still reports corrupt saves when a sync is attempted.
       }
     }
+    return cachedBrowserWorldIds;
+  }
+
+  function browserCacheParts() {
+    const metaRaw = localStorage.getItem(SAVE_META_KEY) || '';
+    const worldIds = browserWorldIds(metaRaw);
     const parts = [metaRaw]; // Raw strings avoid JSON.parse/JSON.stringify of every world and layout on each cloud poll.
-    for (const worldId of cachedBrowserWorldIds) {
+    for (const worldId of worldIds) {
       parts.push(worldId, localStorage.getItem(farmLayoutKey(worldId)) || '');
     }
     return parts;
@@ -110,7 +116,14 @@
       .map(world => String(world?.id || ''))
       .filter(Boolean));
 
-    localStorage.setItem(SAVE_META_KEY, JSON.stringify(snapshot.meta));
+    const previousWorldIds = browserWorldIds(localStorage.getItem(SAVE_META_KEY) || ''); // Includes staged-only layouts without reparsing the captured baseline.
+    const nextMetaRaw = JSON.stringify(snapshot.meta); // Reuse the committed bytes for the next change poll.
+    localStorage.setItem(SAVE_META_KEY, nextMetaRaw);
+    cachedBrowserMeta = nextMetaRaw;
+    cachedBrowserWorldIds = [...validWorldIds].sort();
+    for (const worldId of previousWorldIds) {
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(farmLayoutKey(worldId));
+    }
 
     // Cloud snapshots are full snapshots, so remove obsolete farm-layout entries
     // before restoring the layouts belonging to the imported worlds.
@@ -118,7 +131,7 @@
       const key = localStorage.key(i);
       if (!key?.startsWith(FARM_LAYOUT_KEY_PREFIX)) continue;
       const worldId = key.slice(FARM_LAYOUT_KEY_PREFIX.length);
-      if (!validWorldIds.has(worldId)) localStorage.removeItem(key);
+      if (!validWorldIds.has(worldId) || !Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, worldId)) localStorage.removeItem(key);
     }
 
     for (const [worldId, layout] of Object.entries(snapshot.farmLayouts || {})) {

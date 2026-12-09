@@ -112,7 +112,7 @@ async function main() {
       inventory,
       saveMemberWorldData() {},
       saveFarmLayout() {},
-      captureMemberWorldData(meta) { return meta; },
+      captureMemberWorldData(meta, saveClock) { assert.equal(saveClock, true, 'direct folder capture includes current calendar'); return meta; },
     });
     const directCapture = context.window.HobunjiRuntimeSave.captureSnapshot({ reason: 'test-auto' });
     assert.equal(directCapture.ok, true, 'direct folder capture still completes');
