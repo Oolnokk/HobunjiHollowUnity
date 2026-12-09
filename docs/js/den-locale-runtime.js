@@ -120,9 +120,11 @@
     for (const nest of map.values()) decorateNest(nest);
   }
 
+  let contentSceneScans = 0, contentSceneReuses = 0; // Mobile counters for authored nest scene discovery.
   function contentRoots(scene, nestId = null) {
     if (!scene) return [];
     const idText = nestId == null ? null : String(nestId);
+    contentSceneScans++;
     return (scene.children || []).filter(child => {
       const name = String(child?.name || '');
       const isNestContent = /^nest_.+_egg$/.test(name) || /^nest_sleep_/.test(name);
@@ -402,14 +404,21 @@
 
   function syncBranchNests(area) {
     const branches = window.ClimbSystem?.debugBranchesFor?.(area) || [];
+    let rootsByScene = null; // At most one traversal of each scene's direct children per branch sync.
     for (const branch of branches) {
       const nest = branch?.nest;
       const scene = nest?.mesh?.parent || null;
       if (!nest || !scene) continue;
       decorateNest(nest, { branch: true });
       syncBranchNestFurnitureHeight(nest);
-      const roots = contentRoots(scene, nest.id);
-      applyAuthoredClutch(nest, roots, branchNestBase(nest, branch));
+      if (!nest.clutchSpawnTransforms?.length) continue;
+      rootsByScene ||= new Map();
+      let sceneRoots = rootsByScene.get(scene);
+      if (!sceneRoots) { sceneRoots = contentRoots(scene); rootsByScene.set(scene, sceneRoots); }
+      else contentSceneReuses++;
+      const idText = nest.id == null ? null : String(nest.id); // Preserve legacy substring matching and unnamed nest behavior.
+      const roots = idText ? sceneRoots.filter(root => String(root?.name || '').includes(idText)) : sceneRoots;
+      if (roots.length) applyAuthoredClutch(nest, roots, branchNestBase(nest, branch));
     }
   }
 
@@ -580,6 +589,7 @@
       lastMotherApplied,
       lastFurnitureUpgrade,
       lastBranchNestMotion,
+      contentSceneScans, contentSceneReuses,
       lastAppliedArea,
       syncFailureCount,
       lastSyncContext,

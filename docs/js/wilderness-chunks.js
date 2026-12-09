@@ -30,6 +30,8 @@
   const zones = new Map(); // Stores one ZoneChunkController per built wilderness map.
   let debugVisible = false; // Controls the optional in-world chunk cages and fixed diagnostic overlay.
   let lastDebugRefreshAt = 0; // Throttles DOM diagnostic updates.
+  let lungePriorityEnabled = true; // Device-local switch for ordering existing paced requests.
+  const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
   let lastResidencyAudit = null; // Stores the latest button-driven orphan/out-of-radius chunk scan for mobile copy/reporting.
 
   function init(injectedDeps) {
@@ -39,6 +41,11 @@
 
   function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
+  }
+
+  function comesFirst(a,b) {
+    return !b || a.distance < b.distance ||
+      (a.distance === b.distance && (a.cz < b.cz || (a.cz === b.cz && a.cx < b.cx)));
   }
 
   function chunkKey(cx, cz) {
@@ -139,6 +146,7 @@
       this.staged = null; // At most one in-progress staged build: { key, cx, cz, bounds, group, ctx, iterator, startedAt, workMs, steps }.
       this.stagedCancels = 0;
       this.lastStageCancelReason = null; // Distinguish movement from terrain edits in mobile diagnostics.
+      this.lungePrioritizedBuilds = 0; // Counts changed build selections, not extra requests.
       this.centerChanges = 0; // Count actual chunk crossings, not per-frame motion.
       this.queueDrops = 0; // Obsolete requests discarded before they allocate.
       this.rebuildBatches = 0; // Distinguish explicit invalidations from streaming loads.
@@ -432,7 +440,7 @@
       return this;
     }
 
-    updateActive(col, row, dt = 0) {
+    updateActive(col, row, dt = 0, actor = null, tileSize = 0) {
       this.inactiveSeconds = 0;
       const start=performance.now();
       this.setCenter(col, row, true);
@@ -459,12 +467,25 @@
       // Only one build is allowed per update. Select nearest directly instead
       // of allocating and sorting a queue on every streaming frame.
       let next = null; // The best request at the CURRENT center, stable tie order.
+      let pathNext = null, pathEntry = Infinity; // Earliest already-queued chunk intersecting the committed route.
+      const motion = window.PlayerAirMotionConfig;
+      const hasPath = lungePriorityEnabled && actor?.lunging && motion?.remainingLungePath?.(actor,tileSize,lungePath)
+        && typeof motion.segmentBoxEntry === 'function';
       for (const request of this.queue.values()) {
-        if (!next || request.distance < next.distance ||
-            (request.distance === next.distance && (request.cz < next.cz ||
-              (request.cz === next.cz && request.cx < next.cx)))) next = request;
+        if (comesFirst(request,next)) next = request;
+        if (!hasPath || request.distance === 0) continue;
+        const x = request.cx * CHUNK_TILES, z = request.cz * CHUNK_TILES; // Existing chunk's tile-space slab.
+        const entry = motion.segmentBoxEntry(lungePath,x,z,x+CHUNK_TILES,z+CHUNK_TILES);
+        if (Number.isFinite(entry) && (entry < pathEntry || (entry === pathEntry && comesFirst(request,pathNext)))) {
+          pathNext = request; pathEntry = entry;
+        }
       }
       if (!next) return;
+      // The current chunk always wins. No new residency or build-budget requests.
+      if (next.distance !== 0 && pathNext && pathNext !== next) {
+        next = pathNext;
+        this.lungePrioritizedBuilds++;
+      }
       if (this.buildChunkStages) {
         this.beginStaged(next.cx, next.cz);
         budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
@@ -576,6 +597,7 @@
         stagedCancels: this.stagedCancels,
         lastStageCancelReason: this.lastStageCancelReason,
         centerChanges: this.centerChanges,
+        lungePrioritizedBuilds: this.lungePrioritizedBuilds,
         queueDrops: this.queueDrops,
         rebuildBatches: this.rebuildBatches,
         lastRebuild: this.lastRebuild ? { ...this.lastRebuild } : null,
@@ -653,7 +675,7 @@
       if (controller === active && player) {
         const region = cinematicRegions.get(controller.mapId); // Scripted loading/playback has priority over gameplay coordinates.
         if (region || !validPlayerPosition) controller.inactiveSeconds = 0; // Preserve resident chunks during cinematic pins or invalid-position frames.
-        else controller.updateActive(player.x / deps.TILE, player.y / deps.TILE, dt);
+        else controller.updateActive(player.x / deps.TILE, player.y / deps.TILE, dt, player, deps.TILE);
       } else {
         controller.updateInactive(dt);
       }
@@ -673,6 +695,7 @@
       lowMemoryStreaming: LOW_MEMORY_STREAMING,
       streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
       debugVisible,
+      lungePriorityEnabled,
       activeArea: deps?.getCurrentArea?.() || null,
       lastResidencyAudit,
       zones: [...zones.values()].map(controller => controller.snapshot()),
@@ -807,10 +830,14 @@
         zone.mapId + ': center=' + center +
         ' loaded=' + zone.loaded + ' queued=' + zone.queued +
         ' last=' + zone.lastBuildMs + 'ms avg=' + zone.averageBuildMs + 'ms' +
-        ' crossings=' + zone.centerChanges + ' dropped=' + zone.queueDrops + ' cancelled=' + zone.stagedCancels +
+        ' crossings=' + zone.centerChanges + ' lunge-priority=' + zone.lungePrioritizedBuilds + ' dropped=' + zone.queueDrops + ' cancelled=' + zone.stagedCancels +
         ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
       );
     }
+    const slushPrediction = window.SlushDistanceLimit?.snapshot?.(); // Mobile-visible proof diagnostics.
+    if (slushPrediction) lines.push('slush certificates: ' + (slushPrediction.predictiveEnabled ? 'on' : 'off') +
+      ' reuse=' + slushPrediction.predictiveReuses + ' decisions avoided=' + slushPrediction.predictiveChecksAvoided +
+      ' full scans=' + slushPrediction.predictiveScans);
     const tiles = window.PlayerTileEvents?.snapshot?.(); // Mobile chunk panel also shows the shared tile/area signal without DevTools.
     if (tiles) lines.push('tile events: ' + tiles.transitions + ' listeners=' + tiles.subscribers
       + ' errors=' + tiles.subscriberErrors + ' current=' + (tiles.current
@@ -887,6 +914,8 @@
   }
 
   window.WildernessChunks = {
+    setLungePriorityEnabled(value) { lungePriorityEnabled = value !== false; return lungePriorityEnabled; },
+    isLungePriorityEnabled: () => lungePriorityEnabled,
     init,
     createZone,
     destroyZone,

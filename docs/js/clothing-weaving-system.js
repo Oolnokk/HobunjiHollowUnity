@@ -113,7 +113,7 @@
   let patternedCanvasBytes = 0; // Updated on insert/eviction and shown in the mobile diagnostics.
   let patternedCanvasEvictions = 0; // Counts evictions to reveal cache thrashing.
   let patternedCanvasEpoch = 0; // Cache generation invalidates late async raster results after appearance changes.
-  const pendingPatternStackCanvases = new Map(); // Joins identical simultaneous raster bakes.
+  const pendingPatternStackCanvases = new Map(); // Key -> shared bake promise and live priority sources.
   let patternStackJoinCount = 0; // Counts duplicate builds avoided for mobile diagnostics.
   function forgetPatternedCanvas(key) {
     patternedCanvasBytes -= patternedCanvasBytesByKey.get(key) || 0;
@@ -2771,7 +2771,7 @@
     return canvas;
   }
 
-  function loadImageUrl(url) {
+  function loadImageUrl(url, priority = 0) {
     if (!url) return Promise.resolve(null);
     const value = String(url);
     const isAbsoluteOrBlob = /^(?:https?:|blob:|data:|\/\/)/i.test(value); // RepoPatternLibrary emits absolute motifUrl values on raw.githack/CDN builds; never feed those through game-relative loadImg path normalization.
@@ -2780,8 +2780,13 @@
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.crossOrigin = 'anonymous';
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`));
+      const promote = () => {
+        if ((typeof priority === 'function' ? priority() : priority) === 3 && 'fetchPriority' in image) image.fetchPriority = 'high';
+      };
+      const unsubscribe = priority?.onPromote?.(promote); // Absolute motif requests can be promoted while already downloading.
+      promote();
+      image.onload = () => { unsubscribe?.(); resolve(image); };
+      image.onerror = () => { unsubscribe?.(); reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`)); };
       image.src = resolvedValue;
     });
   }
@@ -3099,11 +3104,47 @@
     const cached = cachedPatternedCanvas(key);
     if (cached) return cached;
     const pending = pendingPatternStackCanvases.get(key);
-    if (pending) { patternStackJoinCount++; return pending; } // A second preview/render reuses the first frame's asynchronous raster work.
-    const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, options);
-    pendingPatternStackCanvases.set(key, task);
+    if (pending) {
+      patternStackJoinCount++;
+      pending.addPriority(options.pixelPriority ?? 0); // Joining urgent consumer inherits existing work and pending motif requests.
+      return pending.task;
+    }
+    const priorities = new Set(); // Live sources stay out of the cache key and expire with the bake.
+    const listeners = new Set(); // Pending motif loads subscribe to the bake's priority changes.
+    const subscriptions = []; // Release upstream priority listeners as soon as the bake settles.
+    const pixelPriority = () => {
+      let rank = 0;
+      for (const source of priorities) {
+        const value = typeof source === 'function' ? source() : source;
+        if (value === 3) return 3;
+        if (value === 2) rank = 2;
+      }
+      return rank;
+    };
+    const notify = () => {
+      if (pixelPriority() !== 3) return;
+      for (const listener of listeners) { try { listener(); } catch (_) { /* Fetch hints are advisory. */ } }
+    };
+    pixelPriority.onPromote = listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const addPriority = source => {
+      if (priorities.has(source)) return;
+      priorities.add(source);
+      if (typeof source?.onPromote === 'function') subscriptions.push(source.onPromote(notify));
+      notify();
+    };
+    addPriority(options.pixelPriority ?? 0);
+    const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, { ...options, pixelPriority });
+    const entry = { task, addPriority };
+    pendingPatternStackCanvases.set(key, entry);
     try { return await task; }
-    finally { if (pendingPatternStackCanvases.get(key) === task) pendingPatternStackCanvases.delete(key); }
+    finally {
+      if (pendingPatternStackCanvases.get(key) === entry) pendingPatternStackCanvases.delete(key);
+      for (const unsubscribe of subscriptions) unsubscribe?.();
+      listeners.clear();
+    }
   }
 
   async function composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif', options = {}) {
@@ -3130,7 +3171,7 @@
     const motifUrls = await Promise.all(renderable.map(async pattern =>
       pattern.motifDataUrl || pattern.motifUrl || await window.MotifStore?.loadMotif?.(pattern.customMotifId)
     )); // Used by primary + optional overpass without changing either reusable pattern definition.
-    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url) : Promise.resolve(null)));
+    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url, options.pixelPriority) : Promise.resolve(null)));
     const active = renderableSlots.map((entry, index) => ({ ...entry, motif: loaded[index] })).filter(entry => !!entry.motif).slice(0, maxEntries); // Original sourceIndex is retained through loading and filtering.
     if (!active.length) return imageOrCanvas;
     const overpassIndex = active.findIndex((entry, index) => index > 0 && entry.sourceIndex >= requestedFusedCount); // Normal slot 2 still creates a clearance; same-ink additions never do.
@@ -3155,7 +3196,7 @@
       }catch(_){shadeCanvas=null;}
     }
     const sharedPixelWork=window.PixelWorkYield;
-    const pixelPriority=options.pixelPriority===3?3:0; // Scheduling only: never part of the generated texture identity.
+    const pixelPriority=options.pixelPriority??0; // Dynamic scheduling only; never part of the generated texture identity.
     const pixelWork=sharedPixelWork&&pixelPriority?{
       ...sharedPixelWork,
       maybeYield:()=>sharedPixelWork.maybeYield?.(pixelPriority),
@@ -3238,6 +3279,7 @@
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
   const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
   let weavingRasterActive=false, weavingRasterStreak=0;
+  const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority; // Late animal dependency promotions affect pending raster selection.
   function queueWeavingRaster(compose,priority){
     return new Promise((resolve,reject)=>{
       weavingRasterQueue.push({compose,priority,resolve,reject});
@@ -3247,11 +3289,11 @@
   async function drainWeavingRaster(){
     try{
       while(weavingRasterQueue.length){
-        const urgent=weavingRasterQueue.findIndex(job=>job.priority===3);
-        const ordinary=weavingRasterQueue.findIndex(job=>job.priority!==3);
+        const urgent=weavingRasterQueue.findIndex(job=>weavingPriority(job)===3);
+        const ordinary=weavingRasterQueue.findIndex(job=>weavingPriority(job)!==3);
         const pick=urgent>=0&&(weavingRasterStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
         const job=weavingRasterQueue.splice(pick,1)[0];
-        weavingRasterStreak=job.priority===3?weavingRasterStreak+1:0;
+        weavingRasterStreak=weavingPriority(job)===3?weavingRasterStreak+1:0;
         try{job.resolve(await job.compose());}catch(error){job.reject(error);}
       }
     }finally{weavingRasterActive=false;}

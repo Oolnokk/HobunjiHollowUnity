@@ -9,6 +9,8 @@
   const AUDIO_URL = 'assets/audio/sfx/utterances/sfx_honeyfuzzle_buzz.m4a'; // Existing restored AAC recording in the authored utterance asset directory.
   const RANGE_TILES = 24; // Matches HoneyfuzzleHives.SPAWN_RADIUS_TILES: only sources in earshot are considered.
   const MAX_VOICES = 8; // Hard cap on all positional graphs, including voices fading out.
+  const NEW_VOICES_PER_TICK = 2; // Spread native graph creation across 100 ms ticks instead of allocating eight graphs together.
+  const CREATE_BUDGET_MS = 2; // Yield remaining starts after an expensive native audio call.
   const RANGE_SQUARED = RANGE_TILES * RANGE_TILES; // Reject distant scan entries without a square root.
   const TICK_MS = 100; // Ten updates per second are ample for smooth AudioParam automation.
   const SCAN_MS = 350; // Roster/standing-stump scans run independently of pitch/position updates.
@@ -23,6 +25,21 @@
   const candidates = new Map(); // Source key -> latest in-range source record; recomputed only at SCAN_MS.
   const listenerMotion = { area: '', x: 0, y: 0, at: 0, vx: 0, vy: 0 }; // Smoothed listener velocity used by Doppler.
   const debug = { state: 'idle', error: null, loadAttempts: 0, scanCount: 0, candidateCount: 0, clippedByBudget: 0, area: '', lastUpdate: 0, automationWrites: 0, automationSkipped: 0, peakVoices: 0, budgetDeferred: 0 }; // Copyable mobile diagnostics.
+  const phaseTimes = {}; // Last/max wall time of each low-frequency audio phase, available in mobile diagnostics.
+  let deferredStarts = 0; // Counts starts delayed by the per-tick creation limit, not the total voice budget.
+  function phase(label, fn) {
+    const start = performance.now();
+    const recorder = window.GameplayHitchRecorder;
+    let token = null;
+    try { token = recorder?.beginActivity?.('honeyfuzzle audio: ' + label); } catch (_) {}
+    try { return fn(); }
+    finally {
+      const ms = performance.now() - start;
+      const row = phaseTimes[label] || (phaseTimes[label] = { lastMs: 0, maxMs: 0, calls: 0 });
+      row.lastMs = ms; row.maxMs = Math.max(row.maxMs, ms); row.calls++;
+      try { recorder?.endActivity?.(token); } catch (_) {}
+    }
+  }
   let context = null; // Created lazily after nearby honeyfuzzles actually exist.
   let loopBuffer = null; // Shared, pre-crossfaded mono PCM buffer reused by every emitter.
   let loading = null; // Serializes fetch and decode to one network request.
@@ -108,7 +125,7 @@
       .then(bytes => ctx.decodeAudioData(bytes))
       .then(decoded => {
         if (disposed || !decoded?.length) return;
-        loopBuffer = makeSeamlessBuffer(ctx, decoded);
+        loopBuffer = phase('loop preparation', () => makeSeamlessBuffer(ctx, decoded));
         debug.state = 'ready';
         debug.error = null;
       })
@@ -321,19 +338,21 @@
     if (!enabled) {
       if (candidates.size || lastScanAt !== -Infinity) clearCandidates();
     } else {
-      if (now - lastScanAt >= SCAN_MS) scan(deps, area, now);
-      if (candidates.size) ensureSample();
+      if (now - lastScanAt >= SCAN_MS) phase('source discovery', () => scan(deps, area, now));
+      if (candidates.size && !loopBuffer && !loading) phase('sample/context', ensureSample);
     }
     if (!voices.size && (!enabled || !candidates.size || !loopBuffer || context?.state !== 'running')) return;
     const tileSize = Math.max(1, Number(deps.TILE) || 1); // Shared across all voices in this tick.
     const matrix = enabled ? (deps.getCamera?.() || deps.camera)?.matrixWorld?.elements : null;
     const time = context.currentTime; // One audio-clock sample for every parameter write this tick.
-    for (const [key, voice] of voices) {
-      updateVoice(key, voice, enabled ? candidates.get(key) : null, now, tileSize, matrix, time, volume, area);
-    }
+    if (voices.size) phase('existing voice automation and release', () => {
+      for (const [key, voice] of voices) updateVoice(key, voice, enabled ? candidates.get(key) : null, now, tileSize, matrix, time, volume, area);
+    });
     // Retire expired tails first. New sources wait for a free slot rather than
     // temporarily exceeding the budget or cutting off an audible fade.
-    if (enabled && context?.state === 'running' && loopBuffer) {
+    if (enabled && context?.state === 'running' && loopBuffer) phase('new voices', () => {
+      const start = performance.now(); // Limit native graph allocation bursts without interrupting existing loops.
+      let attempts = 0;
       for (const item of candidates.values()) {
         if (voices.has(item.key)) continue;
         if (voices.size >= MAX_VOICES) { debug.budgetDeferred++; continue; }
@@ -341,10 +360,12 @@
         const x = item.actor ? Number(item.actor.x) / tileSize : item.x;
         const y = item.actor ? Number(item.actor.y) / tileSize : item.y;
         if (!(distance(x, y, listenerMotion.x, listenerMotion.y) < RANGE_TILES)) continue;
+        if (attempts >= NEW_VOICES_PER_TICK || (attempts && performance.now() - start >= CREATE_BUDGET_MS)) { deferredStarts++; break; }
+        attempts++;
         const voice = createVoice(item, now);
         if (voice) updateVoice(item.key, voice, item, now, tileSize, matrix, time, volume, area);
       }
-    }
+    });
   }
 
   function unlock() {
@@ -375,7 +396,7 @@
   }
 
   function debugSnapshot() {
-    return { ...debug, url: AUDIO_URL, radiusTiles: RANGE_TILES, voiceBudget: MAX_VOICES, activeVoices: voices.size,
+    return { ...debug, deferredStarts, phases: Object.fromEntries(Object.entries(phaseTimes).map(([key, row]) => [key, { ...row }])), url: AUDIO_URL, radiusTiles: RANGE_TILES, voiceBudget: MAX_VOICES, activeVoices: voices.size,
       contextState: context?.state || null, decodedSeconds: loopBuffer?.duration || null,
       voices: [...voices.values()].map(v => ({ key: v.key, kind: v.kind, pitch: +v.pitch.toFixed(3), aggression: +v.aggression.toFixed(2), doppler: +v.doppler.toFixed(3), gain: +v.targetGain.toFixed(3) })) }; // Mobile-readable, no console needed.
   }

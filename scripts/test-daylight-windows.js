@@ -253,7 +253,8 @@ const farmEditor = read('docs/js/farm-editor.js'); // Farm save persists only th
 assert.match(farmEditor, /if \(obj\.derivedLinkedWindow\) return/, 'synthetic opposite-side windows must never serialize as duplicate owned decor');
 assert.match(farmEditor, /if \(derivedLinkedWindow\) return/, 'transitional saves that briefly serialized peers must ignore those duplicate records on restore');
 assert.doesNotMatch(farmEditor, /derivedLinkedWindow: !!obj\.derivedLinkedWindow/, 'new authoritative saves must not contain a second synthetic decor record');
-assert.match(farmEditor, /wallPlacement: window\.WallOrnamentPlacement\?\.getPlayerPlacement\?\.\(obj\.id\) \|\| null/, 'authoritative farm layout must embed mounted wall placement as a backup');
+assert.match(farmEditor, /const wallPlacements = window\.WallOrnamentPlacement\?\.getAllPlayerPlacements\?\.\(\)/, 'authoritative farm layout must snapshot the wall sidecar once before decor serialization');
+assert.match(farmEditor, /wallPlacement: \(wallPlacements \? \(Object\.hasOwn\(wallPlacements, obj\.id\) \? wallPlacements\[obj\.id\] : null\) : window\.WallOrnamentPlacement\?\.getPlayerPlacement\?\.\(obj\.id\)\) \|\| null/, 'authoritative farm layout must embed mounted wall placement with a legacy per-object fallback');
 assert.match(farmEditor, /preserveUnknownDecorRecords\(layout, previousLayout\)/, 'farm saves must carry forward decor records whose definitions are unknown to the current build');
 assert.match(farmEditor, /LINKED_WINDOW_BACKUP_KEY = 'hobunji_farm_linked_window_backup_v1'/, 'linked windows need a separate per-world recovery sidecar that older branches will not rewrite');
 assert.match(farmEditor, /mergeLinkedWindowBackup\(layout\)/, 'farm loads must merge surviving linked-window primaries back after an older branch omits them from layout.decor');
@@ -292,10 +293,11 @@ async function runLinkedWindowReloadRegression() {
   }
   const farmScene = makeNode('farmScene'), interiorScene = makeNode('interiorScene');
   farmScene.isScene = interiorScene.isScene = true;
+  let wallBulkReads = 0, wallSingleReads = 0; // Count sidecar reads in the direct-capture parity regression.
   const wallApi = {
     version:5,
-    getPlayerPlacement(id){ const p=roundTripPlacements.get(id); return p ? JSON.parse(JSON.stringify(p)) : null; },
-    getAllPlayerPlacements(){ return Object.fromEntries([...roundTripPlacements].map(([id,p])=>[id,JSON.parse(JSON.stringify(p))])); },
+    getPlayerPlacement(id){ wallSingleReads++; const p=roundTripPlacements.get(id); return p ? JSON.parse(JSON.stringify(p)) : null; },
+    getAllPlayerPlacements(){ wallBulkReads++; return Object.fromEntries([...roundTripPlacements].map(([id,p])=>[id,JSON.parse(JSON.stringify(p))])); },
     async setPlayerPlacement(id,p,options={}){ const copy=JSON.parse(JSON.stringify(p)); roundTripPlacements.set(id,copy); if(options.notify!==false){ const obj=roundTripObjects.find(entry=>entry.id===id)||null; for(const listener of placementChanged) await listener(id,JSON.parse(JSON.stringify(copy)),obj); } return true; },
     removePlayerPlacement(id,options={}){ const p=roundTripPlacements.get(id); if(!p)return false; roundTripPlacements.delete(id); if(options.notify!==false) for(const listener of placementRemoved) listener(id,JSON.parse(JSON.stringify(p)),roundTripObjects.find(entry=>entry.id===id)||null); return true; },
     onPlayerPlacementChanged(listener){ placementChanged.add(listener); return ()=>placementChanged.delete(listener); },
@@ -393,6 +395,20 @@ async function runLinkedWindowReloadRegression() {
 
   const primary={ id:'decor_window_roundtrip', key:'simpleWindow', col:5, row:3, area:'farm', rotYDeg:90, mesh:makeNode('primary') };
   roundTripObjects.push(primary); farmScene.add(primary.mesh);
+  // Exercise the production capture directly: optimized and legacy paths must persist identical records.
+  wallBulkReads = wallSingleReads = 0;
+  const bulkCapture = farmRoundTripContext.FarmEditor.captureFarmLayout();
+  assert.equal(wallBulkReads, 1, 'one capture must read the bulk sidecar exactly once');
+  assert.equal(wallSingleReads, 0, 'bulk capture must not read individual wall placements');
+  const bulkReader = wallApi.getAllPlayerPlacements;
+  try {
+    wallApi.getAllPlayerPlacements = undefined;
+    const legacyCapture = farmRoundTripContext.FarmEditor.captureFarmLayout();
+    assert.equal(wallSingleReads, 1, 'legacy capture must use the per-object placement reader');
+    assert.deepEqual(JSON.parse(JSON.stringify(legacyCapture)), JSON.parse(JSON.stringify(bulkCapture)), 'bulk and legacy captures must preserve the same authoritative layout');
+  } finally {
+    wallApi.getAllPlayerPlacements = bulkReader;
+  }
   assert.equal(farmRoundTripContext.FarmEditor.saveFarmLayout(), true, 'mounted window farm layout must serialize successfully');
   const roundTripKey = 'hobunji_farm_layout_v3:window-roundtrip-world';
   const serializedWindowLayout = JSON.parse(farmStorage.get(roundTripKey));

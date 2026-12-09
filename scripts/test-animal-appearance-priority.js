@@ -9,23 +9,29 @@ const stop = source.indexOf('  async function composeFrameNow(', start); // Subs
 assert(start >= 0 && stop > start, 'animal renderer must contain the priority queue');
 const scheduler = source.slice(start, stop); // Includes the exact queue priorities, fairness and promotion code.
 
-function harness(failFrame = null, failPrefetch = false) {
+function harness(failFrame = null, failPrefetch = false, blockFrame = null) {
   const calls = []; // Records the order complete animal frames are actually composed.
   const prefetch = []; // Records which owned pets have their artwork loaded early.
-  const context = { calls, prefetch, failFrame, failPrefetch, Date, Promise, console, window: {} }; // No DOM or real network needed for scheduling.
+  let releaseImage;
+  const image = { fetchPriority: 'auto' }; // Simulates an already-pending source image.
+  const imageGate = new Promise(resolve => { releaseImage = resolve; });
+  const context = { calls, prefetch, failFrame, failPrefetch, blockFrame, image, imageGate, Date, Promise, console, window: {} }; // No DOM or real network needed for scheduling.
   vm.runInNewContext(
     [
       "function genotypeSignature(kind, genes) { return genes?.sig || 'same'; }",
       "function eyeStateKey(state) { return state ? 'b' : 'o'; }",
       "function prefetchPlayerPetFrameAssets(kind, frame) { prefetch.push(kind + '/' + frame); if (failPrefetch) throw new Error('optional image lookup unavailable'); }",
-      "async function composeFrameNow(kind, frame) { calls.push(frame); if (frame === failFrame) throw new Error('incomplete colors or patterns'); return frame; }",
+      "const pendingImages = new Map([['blocked.png',image]]);",
+      "function docsUrl(url) { return url; }",
+      "function loadImage() { return imageGate; }",
+      "async function composeFrameNow(kind, frame) { calls.push(frame); if (frame === blockFrame) await loadComposeImage('blocked.png'); if (frame === failFrame) throw new Error('incomplete colors or patterns'); return frame; }",
       scheduler,
       "globalThis.api = { composeFrame, promoteFrame, snapshot: () => ({ pending: composePending, active: composeActive, failures: composeFailures, petStarts: composePetStarts, promotions: composePromotions }) };",
     ].join('\n'),
     context,
     { filename: 'creature-genetics-render.js (real scheduler)' },
   );
-  return { ...context, api: context.api };
+  return { ...context, api: context.api, releaseImage };
 }
 
 async function checkPriorities() {
@@ -105,7 +111,35 @@ async function checkVisibleInitialAppearance() {
   assert.equal(h.calls.join(','),'shoulder-idle,shoulder-run,companion,near-close,distant,near-far,extra-run','required shoulder frames and near first appearances come before extra animation, with a fairness turn');
   assert.equal(h.api.snapshot().pending,0);
 }
+async function checkActiveImagePromotionAndInitialFairness() {
+  const h = harness(null, false, 'blocked');
+  const blocked = h.api.composeFrame('animal','blocked',{sig:'blocked'});
+  await Promise.resolve();
+  assert.equal(h.image.fetchPriority,'auto');
+  assert.equal(h.api.promoteFrame('animal','blocked','blocked',false,'pet-initial'),true,'a consumer can promote an already-running shared wildlife texture');
+  assert.equal(h.image.fetchPriority,'high');
+  assert.equal(h.api.promoteFrame('animal','blocked','blocked',false,'pet-initial'),false,'repeated active promotion is idempotent');
+  const shoulder = h.api.composeFrame('animal','shoulder',{sig:'s'},false,'shoulder-initial');
+  assert.equal(h.image.fetchPriority,'high','urgent arrival promotes exact in-flight image of its serial dependency');
+  h.releaseImage();
+  await Promise.all([blocked,shoulder]);
+  assert.equal(h.calls.join(','),'blocked,shoulder','joining an active texture never starts a second composition');
+  const dependency = harness(null,false,'wild');
+  const wild = dependency.api.composeFrame('animal','wild',{sig:'w'});
+  await Promise.resolve();
+  const owned = dependency.api.composeFrame('animal','owned',{sig:'p'},false,'shoulder-initial');
+  assert.equal(dependency.image.fetchPriority,'high','a different running wildlife dependency is promoted too');
+  dependency.releaseImage();
+  await Promise.all([wild,owned]);
+  const f = harness();
+  const jobs = [];
+  for(let i=0;i<8;i++)jobs.push(f.api.composeFrame('animal','initial'+i,{sig:String(i)},false,'shoulder-initial'));
+  jobs.push(f.api.composeFrame('animal','old-animation',{sig:'old'},false,'pet'));
+  await Promise.all(jobs);
+  assert.equal(f.calls[4],'old-animation','continuous initial requests do not starve an older animation');
+}
 (async () => {
+  await checkActiveImagePromotionAndInitialFairness();
   await checkVisibleInitialAppearance();
   await checkDistanceAndInitialAppearance();
   await checkPriorities();

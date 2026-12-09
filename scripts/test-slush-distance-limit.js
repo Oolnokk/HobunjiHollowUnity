@@ -75,3 +75,89 @@ assert(/id: 'slush-distance-limit'[\s\S]{0,200}SlushDistanceLimit\?\.suspendForR
 const settings = fs.readFileSync('docs/js/render-optimization-settings.js', 'utf8');
 assert(/id: 'slushDistanceLimit'[\s\S]{0,900}slider:/.test(settings), 'settings toggle with slider');
 console.log('slush distance limit: ok');
+
+
+// Independent legacy and predicted instances: compare every render decision and restore.
+{
+  const create = predictive => {
+    const w = {};
+    vm.runInNewContext(source,{window:w,performance:{now:()=>0}});
+    const s={isScene:true,children:[]};
+    const r={name:'hobunji_environment_surface_micro_plateau_slush',visible:true,parent:s,
+      userData:{environmentSurfaceMode:'slush'},children:[]};
+    s.children.push(r);
+    let revision=1;
+    const add=(x,z)=>{const m=chunk(x,z);m.userData={environmentSurfaceMicroPlateau:true};r.children.push(m);return m;};
+    for(let z=0;z<8;z++)for(let x=0;x<8;x++)add(x*16,z*16);
+    w.EnvironmentSurfaceMicroPlateau={slushXZRevision:candidate=>candidate===r?revision:null};
+    w.SlushDistanceLimit.setPredictiveEnabled(predictive);
+    return {api:w.SlushDistanceLimit,s,r,mutate(){r.children.splice(5,1);add(45,45);revision++;}};
+  };
+  const a=create(false),b=create(true);
+  const step=(px,pz,cx,cz)=>{
+    const p={x:px,z:pz};
+    const c={matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,cx,20,cz,1]}};
+    const ra=a.api.suspendForRender(a.s,c,p,CF),rb=b.api.suspendForRender(b.s,c,p,CF);
+    assert.deepEqual(a.r.children.map(m=>m.visible),b.r.children.map(m=>m.visible),'exact decision parity');
+    assert.equal(a.api.snapshot().hidden,b.api.snapshot().hidden);
+    assert.equal(a.api.snapshot().hiddenTriangles,b.api.snapshot().hiddenTriangles);
+    ra?.();rb?.();
+    assert.deepEqual(a.r.children.map(m=>m.visible),b.r.children.map(m=>m.visible),'restore parity');
+  };
+  for(let i=0;i<300;i++){
+    const px=i<40?8+i*.02:i<100?8+(i-40)*.6:i<160?120-(i-100)*1.5:((i*37)%113);
+    const pz=i<160?8:((i*13)%119);
+    step(px,pz,px+(i%7)*.1,pz+1);
+    if(i===35)a.r.children[63].visible=b.r.children[63].visible=false;
+    if(i===38)a.r.children[63].visible=b.r.children[63].visible=true;
+    if(i===100){a.mutate();b.mutate();}
+    if(i===120){a.api.setDistanceTiles(52);b.api.setDistanceTiles(52);}
+  }
+  assert(b.api.snapshot().predictiveReuses>0,'stable movement avoids decision scans');
+  assert(b.api.snapshot().predictiveChecksAvoided>0);
+  assert.equal(a.api.snapshot().predictiveReuses,0);
+  // An independent camera crossing and exact thresholds.
+  step(8,8,8,8);step(8,8,110,110);step(8,8,8,8);step(12,8,12,8);
+  const p={x:8,z:8};
+  const stale=b.api.suspendForRender(b.s,camera,p,CF);
+  const live=b.api.suspendForRender(b.s,camera,p,CF);
+  stale?.();
+  assert(b.r.children.some(m=>!m.visible),'stale restore must not release the live scope');
+  live?.();
+  assert(b.r.children.every(m=>m.visible));
+}
+
+
+// Leaving the forest drops the proof even if the same scene later returns.
+// Exceptions after earlier visibility writes must roll back immediately.
+{
+  const w={};
+  vm.runInNewContext(source,{window:w,performance:{now:()=>0}});
+  const a=w.SlushDistanceLimit;
+  const s={isScene:true,children:[]};
+  const r={name:'hobunji_environment_surface_micro_plateau_slush',visible:true,parent:s,
+    userData:{environmentSurfaceMode:'slush'},children:[chunk(96,96),chunk(128,128)]};
+  r.children.forEach(m=>m.userData={environmentSurfaceMicroPlateau:true});
+  s.children.push(r);
+  w.EnvironmentSurfaceMicroPlateau={slushXZRevision:()=>1};
+  a.setPredictiveEnabled(true);
+  a.suspendForRender(s,camera,player,CF)?.();
+  a.suspendForRender(s,camera,player,CF)?.();
+  const before=a.snapshot();
+  assert(before.predictiveReuses>0);
+  a.suspendForRender(s,camera,player,'farm');
+  a.suspendForRender(s,camera,player,CF)?.();
+  assert.equal(a.snapshot().predictiveScans,before.predictiveScans+1);
+  const beforeClear=a.snapshot().predictiveScans;
+  assert.equal(a.suspendForRender(s,camera,player,CF,false),null,'clear view invalidates the proof');
+  a.suspendForRender(s,camera,player,CF)?.();
+  assert.equal(a.snapshot().predictiveScans,beforeClear+1);
+  // A getter failure while reusing a proven hidden list, after one prior write.
+  Object.defineProperty(r.children[1].geometry,'attributes',{get(){throw Error('fixture failure');},configurable:true});
+  assert.throws(()=>a.suspendForRender(s,camera,player,CF),/fixture failure/);
+  assert(r.children.every(m=>m.visible),'failed scope restores previous writes');
+  assert.equal(a.snapshot().scopeFailures,1);
+  Object.defineProperty(r.children[1].geometry,'attributes',{value:{position:{count:300}},configurable:true});
+  a.suspendForRender(s,camera,player,CF)?.();
+  assert(r.children.every(m=>m.visible));
+}

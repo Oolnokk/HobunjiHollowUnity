@@ -95,7 +95,7 @@
     ['js/mastery-policy.js?v=20261124babyFollowRebase1', () => !!window.HobunjiMasteryPolicy],
     ['js/inventory-action-metadata-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiInventoryActionMetadataBridge],
     ['js/inventory-held-override.js?v=20261127lessonGlow1', () => !!window.InventoryHeldOverride],
-    ['js/clothing-weaving-system.js?v=20261208pixelQueue6', () => Number(window.ClothingWeavingSystem?.version) >= 1],
+    ['js/clothing-weaving-system.js?v=20261208petLatency2', () => Number(window.ClothingWeavingSystem?.version) >= 1],
     ['js/fur-hood-leatherworking.js?v=20261206veteran1', () => !!window.FurHoodLeatherworking],
     ['js/clothing-weight-dodge-policy.js?v=20260913a', () => Number(window.ClothingWeightDodgePolicy?.version) >= 1],
     ['js/inventory-character-effects.js?v=20261201rebound1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
@@ -146,7 +146,7 @@
     // Den locale runtime is an ordinary sibling module, not a script injected
     // from inside Puktuk registration. Keeping one parser-owned loader prevents
     // den setup from perturbing held-item/stance bootstrap ordering.
-    ['js/den-locale-runtime.js?v=20261130wovenNests2', () => Number(window.DenLocaleRuntime?.version) >= 5],
+    ['js/den-locale-runtime.js?v=20261209nestScan1', () => Number(window.DenLocaleRuntime?.version) >= 5],
     ['js/puktuk-den-nest-registration.js?v=20261119dairyWild1', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
     ['js/dev-arena-nest-spawner.js?v=20260914a', () => Number(window.DevArenaNestSpawner?.version) >= 1],
     ['js/wildlife-territorial.js?v=20261031honey3d1', () => !!window.HobunjiTerritorialWildlife],

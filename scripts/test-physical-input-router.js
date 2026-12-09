@@ -81,3 +81,24 @@ assert.equal(recoveryEdges.join(','),'press,cancel');
 assert.equal(router.hasPhysical('throwing-press'),false);
 assert.equal(router.snapshot().exclusiveActionOwners.length,0);
 console.log('ok: exclusive action ownership, synthetic-tap isolation and throwing press recovery');
+
+const trace = []; // Optional recorder must never alter input ownership or callback results.
+window.GameplayHitchRecorder = {
+  isEnabled:()=>true,
+  beginActivity(label){trace.push('start:'+label);return label;},
+  endActivity(token){trace.push('end:'+token);}
+};
+router.setClaims('trace-door',[{actionId:'interactB',onPress(){trace.push('claim');}}]);
+assert.equal(route('interactB','press','controller:Button3',claim),true);
+assert.equal(route(null,'release','controller:Button3'),true);
+assert.ok(trace.includes('start:input: controller:Button3 press -> interactB'));
+assert.ok(trace.includes('start:input claim: trace-door interactB press'));
+assert.ok(trace.includes('end:input: controller:Button3 release -> interactB'));
+assert.equal(trace.filter(x=>x==='claim').length,1);
+router.clearClaims('trace-door');
+window.GameplayHitchRecorder.beginActivity=()=>{throw Error('recorder unavailable');};
+window.GameplayHitchRecorder.endActivity=()=>{throw Error('recorder unavailable');};
+assert.equal(route('action1','press','controller:Button3'),true);
+assert.equal(route(null,'release','controller:Button3'),true);
+assert.equal(router.hasPhysical('controller:Button3'),false);
+console.log('ok: opt-in physical and claim trace is transparent to input');
