@@ -554,6 +554,7 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
     assert(result.steps===18&&g.boundingBox.equals(h.boundingBox)&&g.boundingSphere.equals(h.boundingSphere),Ctor.name+' exact native bounds');
   }
 }
+assert(post.includes('Terrain GPU staging: enabled='),'mobile report exposes GPU staging work and waits');
 assert(post.includes('Terrain finalization: enabled='),'mobile report exposes buffer and publication diagnostics');
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
@@ -568,7 +569,8 @@ console.log('Terrain preparation hook, repair ordering and geometry publication 
   const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();group.userData.wildernessChunk=true;scene.add(group);
   const mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});Object.assign(mat.userData,{hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:'ready'});
   const make=(n=100)=>{const mesh=new T.Mesh(new T.PlaneGeometry(16,16,n,n).rotateX(-Math.PI/2),mat);mesh.userData.wildernessChunkOwnsGeometry=true;group.add(mesh);return mesh;};
-  vm.runInContext(source('renderer-backend.js'),context);
+  const realThree=window.THREE;window.THREE={...realThree,REVISION:'187'}; // Native-manager contract is specifically r187; geometry fixtures may use npm Three.
+  vm.runInContext(source('renderer-backend.js'),context);window.THREE=realThree;
   const registered=new Set(),uploaded=new Map(),backendData=new Map(),scopes=[];
   let uploads=0,hold=null,asyncError=null,fail=false;
   const attributes={data:uploaded,has:a=>uploaded.has(a),get:a=>uploaded.get(a),delete(a){uploaded.delete(a);backendData.delete(a);},update(a,type){if(uploaded.has(a))return;uploaded.set(a,{});if(fail){backendData.set(a,{});throw Error('injected allocation failure');}uploaded.set(a,{version:a.version,type});backendData.set(a,{buffer:{destroy(){}}});uploads++;}};
