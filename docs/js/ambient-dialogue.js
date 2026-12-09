@@ -695,6 +695,7 @@
   function dispose(event) {
     releaseGreetingHeadTurn(event);
     for (const timer of event.cadenceTimers || []) clearTimeout(timer);
+    window.FeyPhenomenonInstances?.untrackEffect?.(event.group);
     event.group.parent?.remove(event.group);
     disposePart(event.textPart);
     if (event.headPart) disposePart(event.headPart);
@@ -767,6 +768,7 @@
   }
 
   function show(root, text, options = {}) {
+    if(options.faceWalker&&window.FeyPhenomenonInstances?.visibleToLocal?.(options.faceWalker)===false)return null;
     if (window.NpcInteractionPolicy?.isPassiveGreatFey?.(options.speakerId)) return null; // Last-resort guard for ambient speech from the four Great Fey, including direct/queued pet callers; authored Talk/quest dialogue uses DialogueContent.
     const THREE = state.deps?.THREE;
     const scene = options.scene || state.deps?.getActiveScene?.();
@@ -820,6 +822,7 @@
     textPart.plane.position.x = -totalWidth / 2 + headWidth + gap + textWidth / 2;
     if (headPart) headPart.plane.position.x = -totalWidth / 2 + headWidth / 2;
     scene.add(group);
+    window.FeyPhenomenonInstances?.trackEffect?.(group,options.faceWalker||null,speechRoot);
     const now = performance.now();
     const speechSchedule = options.instantText === true ? [] : revealSchedule(message); // Stage recitals display each complete couplet immediately; normal ambient speech keeps its syllable cadence.
     const lastSyllableAtMs = speechSchedule.length ? speechSchedule[speechSchedule.length - 1].revealAtMs : 0; // Do not fade before the last syllable appears.
