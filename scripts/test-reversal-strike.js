@@ -27,3 +27,29 @@ assert.equal(qa.conditionalEffectScale('exhausted','rearEnemy',{exhausted:false,
 assert(abilities.has('reversalStrike'));
 assert.equal(qa.TECHNIQUES.reversalStrike.condKey,'rearEnemy');
 console.log('Reversal Strike geometry, activation snapshot, registration and mastery condition passed');
+
+// Activation bypasses cached sight, and only rear geometry survivors need expensive probes.
+player.angle = 0;
+let probes = [];
+deps.canTargetRearQuickAttack = (candidate, reach, fresh) => { probes.push({candidate, reach, fresh}); return candidate !== rear; };
+assert.equal(qa.rearOpportunity(deps, 10).nearest, null);
+assert.equal(probes.length, 1);
+assert.equal(probes[0].fresh, true);
+assert.equal(qa.rearCandidateEligible(deps, rear, 10), false);
+assert.equal(probes.at(-1).fresh, false);
+deps.canTargetRearQuickAttack = () => true;
+const close = {...rear, x:-2};
+deps.hostileObjects = [rear, close];
+assert.equal(qa.rearOpportunity(deps, 10).nearest, close);
+window.ResourceSystem = { movementMultiplier: () => .5 };
+assert.equal(qa.rearLungeReach(deps, 'reversalStrike', {lungePx: 100, horizontalLungePx: 10}), 50);
+player.lunging = true;
+assert.equal(qa.rearLungeReach(deps, 'reversalStrike', {lungePx: 100}), 0);
+player.lunging = false;
+window.Mounts = {rideState:'mounted'};
+assert.equal(qa.rearLungeReach(deps, 'reversalStrike', {lungePx: 100}), 0);
+window.Mounts = null;
+window.Combat.loadout = {getSlot: () => 'reversalStrike'};
+deps.TILE = 32;
+assert.equal(qa.additionalConditions(deps, close).rearEnemy, true, 'unfiltered condition calls support training');
+console.log('Rear opportunity fresh sight, nearest selection, mobility, mounted gating and unfiltered training passed');

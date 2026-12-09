@@ -6392,11 +6392,11 @@
       // Reuse each target's answer for a tenth of a second (same area only).
       const AUTO_TARGET_SIGHT_REUSE_MS = 100;
       const autoTargetSightCache = new WeakMap(); // target -> { area, at, visible }
-      function autoTargetVisible(target) {
+      function autoTargetVisible(target, fresh = false) {
         if (!target || typeof target !== 'object') return computeAutoTargetVisible(target);
         const now = performance.now();
         const cached = autoTargetSightCache.get(target);
-        if (cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
+        if (!fresh && cached && cached.area === currentArea && now - cached.at < AUTO_TARGET_SIGHT_REUSE_MS) return cached.visible;
         const visible = computeAutoTargetVisible(target);
         autoTargetSightCache.set(target, { area: currentArea, at: now, visible });
         return visible;
@@ -6640,13 +6640,43 @@
         return true;
       }
 
+      const rearQuickAimScratch = new THREE.Vector3(); // Shared nearby rear-candidate height probe.
+      function canStartRearQuickAttack() {
+        return !menuOpen && !dialogueOpen && !sitInteraction && !farmEditMode && !characterViewMode.enabled
+          && !window.AuthoredCutsceneRuntime?.isActive?.() && !window.CinematicCameraRuntime?.isActive?.()
+          && !window.__mapEditorOrbitActive && !window.DevInspectTools?.ownsCamera?.();
+      }
+
+      function canTargetRearQuickAttack(target, reach, fresh = false) {
+        if (!autoTargetCandidateValid(target, reach) || target.denDisplacedPrey || target._porakanekiPlannerControlled === true
+          || target._chunkCombatTarget?.health > 0) return false;
+        // The hostile collection includes passive wildlife; rear threats must be hostile to this player.
+        const duel = target._festivalDuel && target._festivalDuelOpponent === player && target.combatTutorialHostile;
+        if (!duel && !target.combatTutorialHostile && target.state !== 'chase' && target.state !== 'searching' && target.state !== 'patrol-chase') return false;
+        if (!duel && target.targetPlayer && target.targetPlayer !== player) return false;
+        const center = window.RangedWeapons?.actorHitbox?.(player)?.center;
+        const originX = center?.x ?? player.x / TILE, originZ = center?.z ?? player.y / TILE;
+        const originY = center?.y ?? (playerMesh?.position?.y ?? _playerGroundY()) + 0.55;
+        const point = resolveAutoTargetAimPoint(target, rearQuickAimScratch);
+        const horizontal = Math.hypot(point.x - originX, point.z - originZ);
+        const pitch = Math.atan2(point.y - originY, horizontal);
+        const profile = window.Combat?.meleeLungeProfile?.(reach, pitch, 0, player.lungeHeightUnits, pitch >= 0 ? 1 : 0, pitch >= 0 ? 1 : 0, pitch >= 0);
+        if (!(horizontal > 1e-8) || horizontal * TILE > (profile?.distancePx ?? reach) + 1e-6) return false;
+        return autoTargetVisible(target, fresh);
+      }
+
       function snapRearQuickAttackAim(yaw, target) {
         // A one-shot ability-owned camera/body snap, independent of lock-on settings.
         const center = window.RangedWeapons?.actorHitbox?.(player)?.center; // Same origin as melee collision.
         const origin = new THREE.Vector3(center?.x ?? player.x / TILE, center?.y ?? playerMesh.position.y + 0.55, center?.z ?? player.y / TILE);
         const point = target ? resolveAutoTargetAimPoint(target, new THREE.Vector3())
           : new THREE.Vector3(origin.x + Math.cos(yaw) * 24, origin.y, origin.z + Math.sin(yaw) * 24); // No-target lunge is horizontal and exactly opposite the starting body.
-        setPlayerFacingInstant(yaw);
+        if (mobileAutoTargetEnabled()) {
+          manualAutoTarget = target || null;
+          if (!target && desktopLockOnActive) releaseLockOn();
+          invalidateAutoTargetCache();
+        }
+        setPlayerFacingInstant(yaw, { clearLook: true });
         commitMeleeAttackFacing(yaw);
         meleeAttackFacingCommit.rearAimPoint = point; // Keep the actual center ray aligned through the attack's camera updates.
         cameraAzimuthOffsetDeg = wrapAzimuthDeg(270 - yaw * 180 / Math.PI - (cameraModeConfig(activeCameraMode).azimuthDeg ?? 0) - (window.FeyIllusions?.cameraYawDeg?.(player) || 0));
@@ -32368,7 +32398,8 @@
         findMeleeAttackCandidate: meleeAttackTargetCandidate,
         requestMeleeAttackAlignment,
         snapRearQuickAttackAim,
-        canTargetRearQuickAttack: (target, reach) => autoTargetCandidateValid(target, reach) && autoTargetVisible(target), // Reuse existing hostility, duel and obstruction checks.
+        canTargetRearQuickAttack,
+        canStartRearQuickAttack,
         inCone,
         damageCreature,
         damagePlayer,

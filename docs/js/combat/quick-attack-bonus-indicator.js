@@ -121,8 +121,8 @@
   // Spatial broadphase only: scanning the area's hostile list is unavoidable
   // without a shared spatial index, but remote/rear enemies never need their
   // hierarchy, terrain, condition, cooldown graphics, or matrix evaluated.
-  function nearbyCandidates(deps, reachPx, rearOnly = false) {
-    if (!(reachPx > 0) || !Number.isFinite(reachPx)) return [];
+  function nearbyCandidates(deps, reachPx, rearOnly = false, rearReach = 0) {
+    if (!(Math.max(reachPx, rearReach) > 0)) return { candidates: [], rearThreat: false };
     const area = deps.getCurrentArea?.(); // Current loaded area limits the scan.
     const px = Number(deps.player?.x) || 0, py = Number(deps.player?.y) || 0; // Actor position in gameplay pixels.
     const aim = deps.getPlayerMeleeAimDirection?.(); // The camera-authored lunge's direction takes precedence over avatar facing.
@@ -132,17 +132,24 @@
     const facingX = aimLength > 0.0001 ? ax / aimLength : Math.cos(fallbackAngle);
     const facingY = aimLength > 0.0001 ? ay / aimLength : Math.sin(fallbackAngle); // Unit half-moon forward normal.
     const reachSq = reachPx * reachPx; // Squared range avoids a sqrt for each distant actor.
-    const out = []; // Nearby forward-only candidates, ordered nearest first below.
+    const out = []; // A single traversal serves both forward cues and rear threats.
+    let rearThreat = false;
+    const rearEligible = window.Combat.quickAttackData?.rearCandidateEligible;
+    const rearReachSq = rearReach * rearReach;
     for (const target of deps.hostileObjects || []) {
       if (!target || !(target.health > 0) || (area && target.areaId !== area)) continue;
       if (target.isCompanion || target._denHidden || target._grehlrBurrowProtected) continue;
       const dx = (Number(target.x) || 0) - px, dy = (Number(target.y) || 0) - py; // Horizontal separation in gameplay pixels.
       const distanceSq = dx * dx + dy * dy; // Shared radius/order metric, never a square root.
-      if (distanceSq > reachSq || (!rearOnly && dx * facingX + dy * facingY < 0)) continue;
-      out.push({ target, distanceSq }); // Do not resolve a single avatar or terrain sample in this stage.
+      if (rearReach > 0 && distanceSq <= rearReachSq && (rearOnly || !rearThreat)
+        && rearEligible?.(deps, target, rearReach, fallbackAngle, false, area)) {
+        rearThreat = true;
+        if (rearOnly) out.push({ target, distanceSq });
+      }
+      if (!rearOnly && distanceSq <= reachSq && dx * facingX + dy * facingY >= 0) out.push({ target, distanceSq });
     }
-    out.sort((a, b) => a.distanceSq - b.distanceSq); // Prioritize the nearest eligible cues when crowded.
-    return out;
+    out.sort((a, b) => a.distanceSq - b.distanceSq);
+    return { candidates: out, rearThreat };
   }
 
   function currentReachProfile(deps, attackId, nowMs) {
@@ -165,12 +172,11 @@
     if (!deps || !equipped || cueSuppressed(deps)) return state;
     const profile = currentReachProfile(deps, equipped.attackId, nowMs); // Cache only reach briefly; prepare() would spend Footing.
     state.reachPx = Math.max(0, Number(profile?.reachPx) || 0);
-    if (!(state.reachPx > 0)) return state;
+    if (!profile) return state;
     const lunge = Number(profile?.horizontalLungePx); // Final horizontal lunge after mastery, enchantments, mount state and pitch.
     const cone = Number(profile?.horizontalRangePx); // Final horizontal cone length after range multipliers and pitch.
     state.closeReachPx = Number.isFinite(lunge) && Number.isFinite(cone)
       ? Math.max(0, lunge) + Math.max(0, cone) * 0.5 : state.reachPx; // Old geometry fixtures omit the component distances.
-    const closeReachSq = state.closeReachPx * state.closeReachPx; // Reuse the broadphase's squared target distance, no per-target square root.
     state.profile = profile; // Reused below by affliction glow, instead of rebuilding mastery effects for each sight.
     const cooldownRemaining = window.Combat.quickAttackData?.bonusEffectCooldownRemaining; // Shared per-enemy cooldown, cheap to read.
     const cooldownProgress = window.Combat.quickAttackData?.bonusEffectCooldownProgress; // Actual duration from the attack that started this clock.
@@ -180,9 +186,10 @@
     state.secondaryCondition = secondaryKey;
     const rearPrimary = equipped.attackId === 'reversalStrike'; // Only the base move searches the rear hemisphere for cues.
     const qa = window.Combat.quickAttackData; // Shared activation geometry for readiness and donor display.
-    const rearReach = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearLungeReach?.(deps, equipped.attackId) || 0 : 0;
-    const rear = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearOpportunity?.(deps, rearReach) : null;
-    const candidates = nearbyCandidates(deps, rearPrimary ? rearReach : state.reachPx, rearPrimary).filter(entry => !rearPrimary || rear?.targets.has(entry.target));
+    const rearReach = rearPrimary || secondaryKey === 'rearEnemy' ? qa.rearLungeReach?.(deps, equipped.attackId, profile) || 0 : 0;
+    if (rearPrimary) { state.reachPx = rearReach; state.closeReachPx = rearReach; }
+    const { candidates, rearThreat } = nearbyCandidates(deps, rearPrimary ? rearReach : state.reachPx, rearPrimary, rearReach);
+    const closeReachSq = state.closeReachPx * state.closeReachPx;
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
     let firstInspected = null; // Nearest inspected hostile provides fallback debug information when no bonus is ready.
@@ -198,14 +205,13 @@
       const cooldownRemainingS = cooldownRemaining?.(target, nowMs) || 0;
       const cooling = cooldownRemainingS > 0; // Show the clock even if the original condition has since ended.
       const inspectCondition = !cooling || !firstInspected || debugEnabled; // Avoid extra condition math for timers.
-      const conditions = inspectCondition ? getConditions(deps, target, debugEnabled ? null : condKey, secondaryKey) : null;
+      const conditions = inspectCondition ? getConditions(deps, target, rearPrimary ? 'activationSnapshot' : debugEnabled && secondaryKey !== 'rearEnemy' ? null : condKey, secondaryKey === 'rearEnemy' ? null : secondaryKey) : null;
       if (inspectCondition) {
         state.checkedConditions++;
         const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck;
         if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
       }
-      if (conditions && rearPrimary) conditions.rearEnemy = !!rear?.targets.has(target); // Pre-turn range and facing, not the camera's forward half-moon.
-      else if (conditions && secondaryKey === 'rearEnemy') conditions.rearEnemy = !!rear?.nearest;
+      if (conditions && (rearPrimary || secondaryKey === 'rearEnemy')) conditions.rearEnemy = rearPrimary || rearThreat; // Null is intentional for additional cooling targets.
       const conditionReady = !!conditions?.[condKey];
       const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
       const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
@@ -216,7 +222,7 @@
       if (playerSurfaceY === null && typeof deps.worldSurfaceY === 'function' && deps.player) {
         playerSurfaceY = Number(deps.worldSurfaceY(Number(deps.player.x) || 0, Number(deps.player.y) || 0)); // One player height per frame, however many targets need checking.
       }
-      if (!sameElevationAsPlayer(deps, target, playerSurfaceY)) continue;
+      if (!rearPrimary && !sameElevationAsPlayer(deps, target, playerSurfaceY)) continue; // Rear eligibility already uses the candidate's actual 3D lunge.
       const paintedAnchor = window.PNGPlaneAvatar?.actorCombatAimPoint?.(target); // Same point used by camera lock and sight ray.
       const anchor = paintedAnchor || window.WorldPopupText.avatarCentroidWorld(root); // Legacy animals retain their existing centroid.
       state.visualProbes++;
@@ -697,7 +703,8 @@
       `Cue anchor: ${state.cueTargets[0]?.paintedBodyAnchor ? 'painted body' : state.cueTargets.length ? 'legacy portrait' : '-'}`,
       `Frame error: ${lastFrameError || '-'}`,
       `Reticle texture: ${face?.authored ? OPPORTUNITY_TEXTURE_URL : 'procedural fallback'}`,
-      'Cue: forward half-moon within lunge + cone range',
+      state.equipped?.attackId === 'reversalStrike' ? 'Cue: rear half-moon within lunge range' : 'Cue: forward half-moon within lunge + cone range',
+      ...(window.Combat.quickAttackData?.lastReversal ? ['Last reversal: ' + JSON.stringify(window.Combat.quickAttackData.lastReversal)] : []),
     ].join('\n');
   }
 
