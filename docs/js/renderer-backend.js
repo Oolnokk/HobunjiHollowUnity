@@ -239,7 +239,7 @@
   // Register disposal before uploading anything; never allocate a parallel
   // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
   const PROP_UPLOAD_MIN_BYTES = 256 * 1024; // Small proxies are cheaper to publish normally.
-  function createPropUpload(renderer, geometry) {
+  function createGeometryUpload(renderer, geometry) {
     const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
     const device = backend?.device; // A job is tied to this exact device and native manager generation.
     if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
@@ -301,5 +301,5 @@
     };
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createPropUpload };
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createGeometryUpload, createPropUpload: createGeometryUpload }; // Compatibility alias for existing prop callers.
 })();

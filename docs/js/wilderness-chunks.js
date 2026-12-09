@@ -286,6 +286,7 @@
       const staged = this.staged;
       if (!staged) return null;
       const callStart = performance.now();
+      staged.ctx.forceImmediate=budgetMs===Infinity; // Urgent arrival drains CPU stages, never waits for driver promises.
       try {
         for (;;) {
           const stepStart = performance.now();
@@ -293,7 +294,7 @@
           const stepEnd=performance.now(),stepMs=stepEnd-stepStart;
           staged.workMs += stepMs;
           staged.steps++;
-          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
+          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.value?.label||(result.done?'build complete':'feature boundary'),ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
           this.maxStageMs=Math.max(this.maxStageMs,stepMs);
           if (result.done) {
             this.staged = null;
@@ -301,6 +302,7 @@
             const endMs=performance.now();this.lastIntegration={key:staged.key,startMs:stepEnd,endMs,ms:endMs-stepEnd};
             return record;
           }
+          if (budgetMs!==Infinity&&result.value?.frameBoundary===true)return null; // GPU scopes settle between scheduler ticks, not inside a busy loop.
           if (performance.now() - callStart >= budgetMs) return null;
         }
       } catch (error) {
