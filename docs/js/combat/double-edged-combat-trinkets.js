@@ -29,13 +29,14 @@
     const maxHealth = Math.max(1, Number(window.ResourceSystem?.getEffectiveMax?.(player, 'health')) || Number(player?.maxHealth) || 1); // Berserker threshold uses the actual current Health cap.
     const lowHealth = Number(player?.health) > 0 && Number(player.health) / maxHealth < 0.35; // Checked when the hit lands, not before the attack starts.
     const sampledRangedDamage = Number(options?.rangedTrinketDamageMultiplier); // Ranged projectiles carry the wearer's Gambler power at launch alongside their slowed launch velocity.
-    const rangedPower = options?.ranged === true ? (Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0 ? sampledRangedDamage : modifier('rangedDamage')) : 1;
+    const hasRangedSnapshot = options?.ranged === true && Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0; // Live equipment reads need no snapshot.
+    const rangedPower = hasRangedSnapshot ? sampledRangedDamage : 1;
     const perkKeys = window.TrinketSystem?.damagePerkChannels?.(options) || []; // Equipment ranks share the same additive budget as direct attack trinkets.
     const healthKeys = ['outgoingHealthDamage', ...perkKeys]; // Only conditions true at impact contribute to the equipment multiplier.
     if (lowHealth) healthKeys.push('lowHealthDamage');
     if (target?.prone) healthKeys.push('proneTargetDamage');
     if (options?.ranged === true) healthKeys.push('rangedDamage');
-    const sampled = options?.ranged === true ? { rangedDamage: rangedPower } : undefined; // Retain the launch-time ranged bonus.
+    const sampled = hasRangedSnapshot ? { rangedDamage: rangedPower } : undefined; // Replace only the launch-time equipment bonus, not external modifiers.
     const health = window.ResourceSystem?.combinedStatModifier?.(player, healthKeys, sampled)
       ?? (1 + healthKeys.reduce((sum, key) => sum + (sampled?.[key] ?? modifier(key)) - 1, 0));
     const footingKeys = ['outgoingFootingDamage', ...perkKeys, 'perk:increaseFootingDamage']; // Raw and category perk ranks historically also strengthen Footing.
