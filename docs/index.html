@@ -366,6 +366,7 @@
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261209feyInstance2"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
+  <script src="js/fey-phenomenon-instances.js?v=20261209feyPhase1"></script> <!-- Shared-terrain occurrence owner. -->
   <script src="js/damage-authority.js?v=20261209feyInstance1"></script> <!-- Target-aware damage routing; initialised by game.js. -->
   <script src="js/time-consensus.js?v=20261130h3e9188c"></script> <!-- Co-op rules for who may advance time (sleep consensus, knock-out revive window, longest skip wins). Initialised by game.js. -->
   <script src="js/time-consensus-hud.js?v=20261125mp3"></script> <!-- Countdown panel for the co-op revive window and sleep votes (needs TimeConsensus + RuntimeFrameScheduler at load). -->
@@ -3071,7 +3072,7 @@
   <script src="js/lunge-targeting.js?v=20261201rebound1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
-  <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
+  <script src="js/rootledoot-encounter.js?v=20261209feyPhase1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
   <script src="game.js?v=20261208coatQueue1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
