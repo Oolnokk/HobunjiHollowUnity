@@ -30,7 +30,8 @@ const window = {
   THREE: { WebGLRenderer: Renderer, BufferGeometry: class {}, Mesh: class {} },
   NaturalSurfaceStretchRuntime: { inspectObject: mesh => events.push(['repair', mesh]) },
 };
-const context = vm.createContext({ window, performance: { now: () => now }, console: { debug() {}, warn: (...args) => { throw new Error(String(args[0])); } } });
+const typedArrayRealm={Float32Array,Float64Array,Int8Array,Int16Array,Int32Array,Uint8Array,Uint8ClampedArray,Uint16Array,Uint32Array}; // Three checks normalized attribute constructors by identity; share the browser-like realm.
+const context = vm.createContext({ ...typedArrayRealm, window, performance: { now: () => now }, console: { debug() {}, warn: (...args) => { throw new Error(String(args[0])); } } });
 for (const file of ['render-hooks.js', 'terrain-render-chunks.js', 'natural-surface-stretch-post-jigsaw.js']) vm.runInContext(source(file), context);
 // The standalone scenery author loads Three r128 without the gameplay renderer bridge.
 const editor = { THREE: { BufferGeometry: class {}, Mesh: class {} } }; // Only geometry constructors are required for the manual API.
@@ -255,7 +256,7 @@ delete window.OutlineRenderPerformance;
 let three;
 try { three = require('three'); } catch (error) {
   if (error.code !== 'MODULE_NOT_FOUND') throw error;
-  const vendorContext={window:{},console}; // Fast CI has no npm Three; use the real shipped renderer's geometry classes.
+  const vendorContext={...typedArrayRealm,window:{},console}; // Fast CI has no npm Three; use the real shipped renderer's geometry classes.
   vm.runInNewContext(fs.readFileSync(path.join(root,'docs/vendor/three/three.global.min.js'),'utf8'),vendorContext);
   three=vendorContext.window.THREE;
 }
