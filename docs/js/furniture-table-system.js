@@ -749,18 +749,18 @@
   const socialCandidates = []; // NPC-only ray pass ignores scenery, while furniture keeps its physical blockers.
   const focusCandidates = []; // Reused candidate buffer; the existing ranged targeting owner supplies the actual camera ray/slab intersection.
   const unobstructedCandidates = []; // Reused to find the first actual hit past a service table's oversized collision bounds.
-  let focusStamp = null, focusArea = null, focused = null;
+  let focusStamp = null, focusArea = null, focused = null, focusInstanceVersion=-1; // A phase switch invalidates cached social aim.
   let focusRay = null, focusPlayerX = NaN, focusPlayerZ = NaN; // Reticle and reach changes invalidate the frame cache on an input edge. // One consistent NPC/chair/service winner for prompt and press in the same frame.
   function focusedTarget(area) {
     if (!deps?.focusCandidates) return null;
-    const stamp=deps.frameId?.();
+    const stamp=deps.frameId?.(), version=window.ActorRegistry?.instanceVersion?.()??0;
     const ray=deps.getInteractionRay?.() || null; // Immutable live camera ray supplied by the game; tools without a ray source keep the legacy frame cache.
     const player=deps.getPlayerPosition(); // Interaction reach is measured from the player, never from the trailing camera.
-    if (stamp != null && stamp === focusStamp && area === focusArea && ray === focusRay
+    if (stamp != null && stamp === focusStamp && area === focusArea && ray === focusRay && version===focusInstanceVersion
         && player.x === focusPlayerX && player.z === focusPlayerZ
         && (!focused || (focused.kind === 'npc' ? focused.walker?.root?.visible !== false && !focused.walker?.rec?.dead && !focused.walker?.rec?.deceased
           : !!focused.entry?.root?.parent))) return focused;
-    focusStamp=stamp;focusArea=area;focusRay=ray;focusPlayerX=player.x;focusPlayerZ=player.z;
+    focusStamp=stamp;focusArea=area;focusRay=ray;focusInstanceVersion=version;focusPlayerX=player.x;focusPlayerZ=player.z;
     focusCandidates.length=0;socialCandidates.length=0;
     for(const entry of entries(area).values()) {
       if(!entry.root?.parent||entry.def.ruinSeatOnly)continue; // Avoid a second generic chair prompt for generated ruin seats.
@@ -789,7 +789,7 @@
       }
     }
     const addNpc=walker=>{
-      if(!walker || walker.combatTutorialSuspended || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible===false || areaId(walker.area)!==areaId(area))return;
+      if(!walker || window.FeyPhenomenonInstances?.visibleToLocal?.(walker)===false || walker.combatTutorialSuspended || walker.rec?.dead || walker.rec?.deceased || walker.root?.visible===false || areaId(walker.area)!==areaId(area))return;
       const p=walker.root?.position;
       if(!p || Math.hypot(p.x-player.x,p.z-player.z)>(deps.npcReach?.() || 6))return;
       const hitbox=deps.actorHitbox?.(walker); // Canonical portrait dimensions include species scale and seated body placement.
