@@ -605,6 +605,102 @@ const vm = require('node:vm');
   assert.equal(JSON.parse(store.get('hobunjiSaveCheckpoint.auto.v1')).snapshot.meta.worlds[0].idleSaveTestMarker, now,
     'idle autosave captures the latest state rather than a stale pre-idle snapshot');
 
+
+  // Full localStorage quota must not evict recovery history or block a durable safety copy.
+  async function indexedDbRecoveryRegression(source) {
+    const legacy = new Map(), persisted = new Map();
+    const key = slot => 'hobunjiSaveCheckpoint.' + slot + '.v1';
+    const makeSnapshot = marker => ({ snapshotVersion: 1, meta: { characters: [{ id: 'farmer' }], worlds: [{ id: 'world', marker }] }, farmLayouts: {} });
+    for (const slot of ['manual', 'campfire', 'auto', 'autoPrevious', 'mapChange', 'preRestore']) {
+      legacy.set(key(slot), JSON.stringify({ checkpointVersion: 1, kind: slot, savedAt: 100, snapshot: makeSnapshot(slot) }));
+    }
+    let failCommit = true, current = makeSnapshot('current'), applied = 0;
+    const storage = {
+      getItem: k => legacy.get(k) ?? null,
+      setItem() { throw Object.assign(new Error('localStorage quota exceeded'), { name: 'QuotaExceededError' }); },
+      removeItem: k => legacy.delete(k),
+    };
+    // Simulate request callbacks followed by an atomic IDB transaction commit or abort.
+    const indexedDB = {
+      open() {
+        const request = {};
+        queueMicrotask(() => {
+          request.result = {
+            objectStoreNames: { contains: () => true },
+            close() {},
+            transaction() {
+              const tx = {}, draft = new Map(persisted), requests = [];
+              let aborted = false;
+              tx.abort = () => { aborted = true; };
+              const store = {
+                get(k) { const req = {}; requests.push(() => { req.result = draft.get(k); req.onsuccess?.(); }); return req; },
+                put(value, k) { draft.set(k, value); },
+                delete(k) { draft.delete(k); },
+              };
+              tx.objectStore = () => store;
+              queueMicrotask(() => {
+                requests.forEach(run => run());
+                if (aborted || failCommit) { tx.error = new Error('simulated transaction abort'); tx.onabort?.(); return; }
+                persisted.clear(); for (const [k, v] of draft) persisted.set(k, v);
+                tx.oncomplete?.();
+              });
+              return tx;
+            },
+          };
+          request.onsuccess?.();
+        });
+        return request;
+      },
+    };
+    const boot = () => {
+      const window = {
+        HobunjiSaveSnapshot: {
+          validate(snapshot) { if (!snapshot?.meta) throw new Error('invalid'); },
+          summary: () => ({}),
+          capture: () => JSON.parse(JSON.stringify(current)),
+          apply(snapshot) { current = JSON.parse(JSON.stringify(snapshot)); applied++; },
+        },
+      };
+      const document = { addEventListener() {}, querySelector() { return null; } };
+      const context = vm.createContext({ window, document, localStorage: storage, indexedDB, setTimeout, clearTimeout,
+        location: { reload() {} }, console });
+      vm.runInContext(source, context);
+      return window.HobunjiSaveCheckpoints;
+    };
+    let api = boot();
+    let choices = await api.listRecoveryChoices();
+    assert.equal(legacy.size, 6, 'failed migration retains all legacy checkpoints');
+    assert.equal(persisted.size, 0, 'aborted migration cannot publish partial records');
+    assert.ok(choices.choices.some(choice => choice.slot === 'auto' && choice.available));
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'restore requires a durable safety copy');
+    assert.equal(applied, 0);
+
+    failCommit = false;
+    api = boot();
+    choices = await api.listRecoveryChoices();
+    assert.equal(legacy.size, 0, 'legacy copies released only after successful transaction');
+    assert.equal(persisted.size, 6, 'all six history slots survive migration');
+    assert.ok(choices.choices.some(choice => choice.slot === 'autoPrevious' && choice.available));
+
+    failCommit = true;
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'failed safety checkpoint write blocks restore');
+    assert.equal(applied, 0);
+    assert.equal(JSON.parse(persisted.get(key('preRestore'))).snapshot.meta.worlds[0].marker, 'preRestore');
+
+    failCommit = false;
+    const restored = await api.restoreLatestAuto();
+    assert.equal(restored.ok, true, restored.error || 'recovery works despite full localStorage checkpoint quota');
+    assert.equal(current.meta.worlds[0].marker, 'auto');
+    assert.equal(JSON.parse(persisted.get(key('preRestore'))).snapshot.meta.worlds[0].marker, 'current');
+    assert.equal(persisted.size, 6, 'restoring does not evict other history');
+    api = boot();
+    await api.listRecoveryChoices();
+    assert.equal(api.getStatus().preRestore.snapshot.meta.worlds[0].marker, 'current', 'safety checkpoint survives page reload');
+    assert.equal((await api.restorePreRestore()).ok, true);
+    assert.equal(current.meta.worlds[0].marker, 'current');
+  }
+  await indexedDbRecoveryRegression(source);
+
   console.log('save checkpoint manager folder-first regression: ok');
 })().catch(error => {
   console.error(error);
