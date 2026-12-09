@@ -143,7 +143,7 @@ delete window.OutlineRenderPerformance;
 
 // Partition parity and work-count regression, independent of an installed Three.js dependency.
 {
-  const plannerSource = source('terrain-render-chunks.js').replace('  window.TerrainRenderChunks = chunkApi;', '  chunkApi.testSpatialPlan = spatialPlan; window.TerrainRenderChunks = chunkApi;');
+  const plannerSource = source('terrain-render-chunks.js').replace('  window.TerrainRenderChunks = chunkApi;', '  chunkApi.testSpatialPlan = spatialPlan; chunkApi.testSpatialPlanForMesh = spatialPlanForMesh; window.TerrainRenderChunks = chunkApi;');
   const plannerWindow = { THREE: {BufferGeometry:class {},Mesh:class {}} };
   vm.runInNewContext(plannerSource, {window:plannerWindow});
   const planner=plannerWindow.TerrainRenderChunks;
@@ -203,6 +203,53 @@ delete window.OutlineRenderPerformance;
       assert(result.sourceIndex===g.index,label+': retains the shared source index identity');
     }
   }
+  // Versioned rejected plans skip every position read, not just allocations.
+  const asVersioned = g => { g.attributes.position.version=0; if(g.index)g.index.version=0; return g; };
+  const failed = asVersioned(geometryFor(Array.from({length:12000},()=>[1,1]),Uint16Array)); // Single cell, large enough for production.
+  const rootMesh = { geometry:failed, userData:{} };
+  let coordinateReads=0; const attr=failed.attributes.position;
+  attr.array=new Proxy(attr.array,{get(target,key){if(typeof key==='string'&&/^\d+$/.test(key))coordinateReads++;return target[key];}});
+  const base=planner.preparationSnapshot();
+  assert(planner.testSpatialPlanForMesh(rootMesh)===null,'initial single-cell rejection');
+  assert(coordinateReads===12000*9,'initial rejection evaluates all triangles');
+  for(let i=0;i<20;i++)assert(planner.testSpatialPlanForMesh(rootMesh)===null,'unchanged rejected plan stays rejected');
+  assert(coordinateReads===12000*9,'20 rejected retries read zero positions');
+  let after=planner.preparationSnapshot();
+  assert(after.spatialPlanAttempts===base.spatialPlanAttempts+1&&after.spatialPlanRejectedCacheHits===base.spatialPlanRejectedCacheHits+20,'cache counters distinguish work and skips');
+  rootMesh.userData.terrainGeometryRevision=1;
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(coordinateReads===2*12000*9,'producer revision invalidates rejection');
+  failed.index.version++;
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(coordinateReads===3*12000*9,'index revision invalidates rejection');
+  failed.index.array=new Uint16Array(failed.index.array);
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(coordinateReads===4*12000*9,'index array replacement invalidates rejection');
+  planner.invalidateSpatialPlan(rootMesh);
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(coordinateReads===5*12000*9,'explicit invalidation retries raw producer edits');
+  // Mutate the first triangle into another spatial bucket, then mark the buffer dirty.
+  for(let i=0;i<3;i++)attr.array[i*3]+=48;
+  attr.version++;
+  assert(planner.testSpatialPlanForMesh(rootMesh)?.buckets.length===2,'position version allows previously rejected geometry to split');
+  rootMesh.geometry=asVersioned(geometryFor(Array.from({length:12000},()=>[1,1]),null));
+  assert(planner.testSpatialPlanForMesh(rootMesh)===null,'replacement geometry gets independent certificate');
+  const firstPosition=rootMesh.geometry.attributes.position;
+  rootMesh.geometry.attributes.position={...firstPosition,array:new Float32Array(firstPosition.array)};
+  const beforeReplace=planner.preparationSnapshot().spatialPlanAttempts;
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(planner.preparationSnapshot().spatialPlanAttempts===beforeReplace+1,'position attribute replacement invalidates');
+  rootMesh.geometry.attributes.position.array=new Float32Array(firstPosition.array);
+  planner.testSpatialPlanForMesh(rootMesh);
+  assert(planner.preparationSnapshot().spatialPlanAttempts===beforeReplace+2,'position array replacement invalidates');
+  const wide= {geometry:asVersioned(geometryFor(Array.from({length:401},(_,i)=>[i*24,0]),null)),userData:{}};
+  assert(planner.testSpatialPlanForMesh(wide)===null,'too-wide rejection');
+  const wideAttempts=planner.preparationSnapshot().spatialPlanAttempts;
+  assert(planner.testSpatialPlanForMesh(wide)===null&&planner.preparationSnapshot().spatialPlanAttempts===wideAttempts,'too-wide rejection is also cached');
+  const legacy={geometry:geometryFor([[1,1]],null),userData:{}};
+  const legacyBefore=planner.preparationSnapshot().spatialPlanAttempts;
+  planner.testSpatialPlanForMesh(legacy);planner.testSpatialPlanForMesh(legacy);
+  assert(planner.preparationSnapshot().spatialPlanAttempts===legacyBefore+2,'unversioned editor/extension buffers retain retry behavior');
 }
 
 let three;
@@ -310,6 +357,24 @@ assert(three?.BufferGeometry&&three?.Mesh,'real Three geometry dependency must b
   assert(api.prepareZoneGround(new T.Scene(),natural)===0,'foreign scenes cannot prepare another owner');
 }
 
+// Exercise the actual periodic render scanner and real Three versions, not just the planner.
+{
+  const s=new three.Scene(), g=new three.PlaneGeometry(8,8,100,65).rotateX(-Math.PI/2).translate(12,0,12);
+  const m=new three.Mesh(g,new three.MeshBasicMaterial());
+  Object.assign(m.userData,{terrainRenderChunkEligible:true,terrainJigsawIgnore:true});
+  s.add(m);
+  const api=window.TerrainRenderChunks;
+  now+=600;draw(s,[s]);
+  const baseline=api.preparationSnapshot();
+  for(let i=0;i<3;i++){now+=600;draw(s,[s]);}
+  assert(api.preparationSnapshot().spatialPlanAttempts===baseline.spatialPlanAttempts,'periodic render scanner skips unchanged rejected geometry');
+  assert(api.preparationSnapshot().spatialPlanRejectedCacheHits===baseline.spatialPlanRejectedCacheHits+3,'three render scans hit the certificate');
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++)if(p.getX(i)>12)p.setX(i,p.getX(i)+48);
+  p.needsUpdate=true;now+=600;draw(s,[s]);
+  assert(m.children.length>1,'real Three position update permits the next spatial split');
+}
+assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
 assert(post.includes('Terrain zone-entry producer: attempts='), 'mobile report prints producer and fallback counts');
 assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe exposes terrain owner work counters');
 assert(post.includes('Terrain partition: centroidsAvoided='), 'mobile Pixel Probe exposes spatial partition work and scratch counters');
