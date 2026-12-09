@@ -38,6 +38,7 @@
     geometryOwnerRootScans: 0, geometryOwnerRootsVisited: 0, geometryOwnerChecks: 0,
     geometryOwnerCacheHits: 0, geometryOwnerTopologyUpdates: 0,
     spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0, spatialBucketScratchAllocations: 0,
+    spatialPlanAttempts: 0, spatialPlanRejectedCacheHits: 0, spatialPlanRejectedCached: 0, spatialPlanRejectedInvalidations: 0,
     producerGroundAttempts: 0, producerGroundBakes: 0, producerGroundChunks: 0, producerGroundNotifications: 0, producerGroundDeferred: 0, producerGroundErrors: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
@@ -46,6 +47,7 @@
   const DEFAULT_EDGE_WORLD = 0.5;
   const DEFAULT_SOURCE_SIZE = 256;
 
+  const rejectedSpatialPlans = new WeakMap(); // Geometry-local certificates; obsolete geometry and its buffers can be collected.
   const lastChunkScanAt = new WeakMap();
   const lastJigsawScanAt = new WeakMap();
   let sourceMeshesChunked = 0;
@@ -521,11 +523,52 @@
     return{buckets:ordered,reordered,sourceIndex};
   }
 
+  // Failed plans depend only on local triangle positions and topology, not on
+  // the camera, world transform, UVs or material. Real Three BufferAttributes
+  // increment version on needsUpdate; producers with raw unversioned edits
+  // must invalidate explicitly. Legacy unversioned attributes never cache.
+  function spatialPlanForMesh(mesh) {
+    const geometry = mesh.geometry; // Weak key avoids retaining replaced terrain geometry.
+    const position = geometry.attributes.position, index = geometry.index || null; // Planner inputs.
+    const revision = Number(mesh.userData?.terrainGeometryRevision) || 0; // Producer-owned geometry epoch.
+    const versioned = Number.isSafeInteger(position.version) && (!index || Number.isSafeInteger(index.version)); // Unknown attribute implementations retain the old retry behavior.
+    const previous = rejectedSpatialPlans.get(geometry); // A rejected result never owns a GPU resource.
+    if (previous) {
+      if (versioned && previous.revision === revision &&
+          previous.position === position && previous.positionArray === position.array &&
+          previous.positionVersion === position.version && previous.positionCount === position.count &&
+          previous.positionStride === position.itemSize &&
+          previous.index === index && previous.indexArray === index?.array &&
+          previous.indexVersion === index?.version && previous.indexCount === index?.count) {
+        preparationStats.spatialPlanRejectedCacheHits++;
+        return null;
+      }
+      rejectedSpatialPlans.delete(geometry);
+      preparationStats.spatialPlanRejectedInvalidations++;
+    }
+    preparationStats.spatialPlanAttempts++;
+    const plan = spatialPlan(geometry); // Successful plans retain the existing immediate mutation path.
+    if (!plan && versioned) {
+      rejectedSpatialPlans.set(geometry, {
+        revision, position, positionArray: position.array, positionVersion: position.version,
+        positionCount: position.count, positionStride: position.itemSize,
+        index, indexArray: index?.array, indexVersion: index?.version, indexCount: index?.count,
+      });
+      preparationStats.spatialPlanRejectedCached++;
+    }
+    return plan;
+  }
+
+  function invalidateSpatialPlan(mesh) {
+    // For producers that intentionally edit raw arrays without needsUpdate.
+    if (mesh?.geometry && rejectedSpatialPlans.delete(mesh.geometry)) preparationStats.spatialPlanRejectedInvalidations++;
+  }
+
   function boundsForBucket(b){const box=new THREE.Box3(new THREE.Vector3(b.minX,b.minY,b.minZ),new THREE.Vector3(b.maxX,b.maxY,b.maxZ)),center=box.getCenter(new THREE.Vector3()),dx=b.maxX-b.minX,dy=b.maxY-b.minY,dz=b.maxZ-b.minZ;return{box,sphere:new THREE.Sphere(center,.5*Math.sqrt(dx*dx+dy*dy+dz*dz))};}
   function wrapperGeometry(source,sharedIndex,bucket,reuse){const g=reuse?source:new THREE.BufferGeometry();if(!reuse){for(const[name,a]of Object.entries(source.attributes||{}))g.setAttribute(name,a);for(const[name,a]of Object.entries(source.morphAttributes||{}))g.morphAttributes[name]=a;g.morphTargetsRelative=!!source.morphTargetsRelative;}g.setIndex(sharedIndex);g.setDrawRange(bucket.start,bucket.count);const b=boundsForBucket(bucket);g.boundingBox=b.box;g.boundingSphere=b.sphere;return g;}
   function makeChunkMesh(source,g,b,index){const c=new THREE.Mesh(g,source.material);c.name=`${source.name||'zone_floor'}__spatial_chunk_${b.gx}_${b.gz}`;c.matrixAutoUpdate=false; // Identity local transform: source parent owns every terrain movement.
     c.layers.mask=source.layers.mask;c.castShadow=source.castShadow;c.receiveShadow=source.receiveShadow;c.frustumCulled=true;c.renderOrder=source.renderOrder;c.visible=source.visible;c.onBeforeRender=source.onBeforeRender;c.onAfterRender=source.onAfterRender;c.customDepthMaterial=source.customDepthMaterial;c.customDistanceMaterial=source.customDistanceMaterial;c.userData=Object.assign({},source.userData,{terrainRenderChunk:true,terrainRenderChunkIndex:index,terrainRenderChunkCellX:b.gx,terrainRenderChunkCellZ:b.gz});return c;}
-  function chunkMesh(mesh){const source=mesh.geometry,total=triangleCount(source),plan=spatialPlan(source);if(!plan)return 0;let sharedIndex;if(plan.sourceIndex){plan.sourceIndex.array.set(plan.reordered);plan.sourceIndex.needsUpdate=true;sharedIndex=plan.sourceIndex;}else sharedIndex=new THREE.BufferAttribute(plan.reordered,1);const chunks=[];for(let i=0;i<plan.buckets.length;i++)chunks.push(makeChunkMesh(mesh,wrapperGeometry(source,sharedIndex,plan.buckets[i],i===0),plan.buckets[i],i));mesh.geometry=new THREE.BufferGeometry();mesh.userData=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});for(const c of chunks)mesh.add(c);sourceMeshesChunked++;chunksCreated+=chunks.length;sourceTrianglesChunked+=total;return chunks.length;}
+  function chunkMesh(mesh){const source=mesh.geometry,total=triangleCount(source),plan=spatialPlanForMesh(mesh);if(!plan)return 0;let sharedIndex;if(plan.sourceIndex){plan.sourceIndex.array.set(plan.reordered);plan.sourceIndex.needsUpdate=true;sharedIndex=plan.sourceIndex;}else sharedIndex=new THREE.BufferAttribute(plan.reordered,1);const chunks=[];for(let i=0;i<plan.buckets.length;i++)chunks.push(makeChunkMesh(mesh,wrapperGeometry(source,sharedIndex,plan.buckets[i],i===0),plan.buckets[i],i));mesh.geometry=new THREE.BufferGeometry();mesh.userData=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});for(const c of chunks)mesh.add(c);sourceMeshesChunked++;chunksCreated+=chunks.length;sourceTrianglesChunked+=total;return chunks.length;}
   function compactNumber(v){if(v>=1e6)return`${(v/1e6).toFixed(v>=1e7?0:1)}m`;if(v>=1e3)return`${(v/1e3).toFixed(v>=1e4?0:1)}k`;return String(Math.round(v));}
 
   function scanChunkScene(scene,now=performance.now()){
@@ -720,6 +763,7 @@
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
   chunkApi.prepareZoneGround = prepareZoneGround;
+  chunkApi.invalidateSpatialPlan = invalidateSpatialPlan;
 
   window.RenderHooks?.register({
     id: 'terrain-surface-preparation',
