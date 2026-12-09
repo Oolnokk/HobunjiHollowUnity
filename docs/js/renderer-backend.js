@@ -234,5 +234,47 @@
     return renderer?.hobunjiDeviceState ? { ...renderer.hobunjiDeviceState } : null;
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats };
+  // Three r187's native geometry/attribute managers own these GPU buffers.
+  // Register disposal before uploading anything; never allocate a parallel
+  // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
+  const PROP_UPLOAD_MIN_BYTES = 256 * 1024; // Small proxies are cheaper to publish normally.
+  function createPropUpload(renderer, geometry) {
+    const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
+    if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
+      || !backend?.isWebGPUBackend || !backend.device || renderer._isDeviceLost || renderer.hobunjiDisposed
+      || typeof geometries?.initGeometry !== 'function' || typeof geometries.has !== 'function'
+      || typeof attributes?.update !== 'function' || typeof attributes.has !== 'function'
+      || typeof attributes.delete !== 'function' || typeof backend.getBufferAttribute !== 'function'
+      || !geometry?.isBufferGeometry || geometries.has(geometry)) return null;
+    const entries = Object.values(geometry.attributes).map(attr => ({attr,type:1})); // r187 AttributeType.VERTEX.
+    if (geometry.index) entries.push({attr:geometry.index,type:2}); // r187 AttributeType.INDEX.
+    if (!entries.length || entries.some(({attr,type})=>!attr?.isBufferAttribute || attr.isInterleavedBufferAttribute
+      || attr.isStorageBufferAttribute || attr.isInstancedBufferAttribute || attr.normalized
+      || backend.getBufferAttribute(attr)!==attr
+      || (type===1 ? !(attr.array instanceof Float32Array) : !(attr.array instanceof Uint16Array || attr.array instanceof Uint32Array))
+      || !attr.array.byteLength || attributes.has(attr))) return null;
+    const bytes = entries.reduce((sum,e)=>sum+e.attr.array.byteLength,0);
+    if(bytes<PROP_UPLOAD_MIN_BYTES) return null;
+    const current = () => renderer._initialized===true && !renderer._isDeviceLost && !renderer.hobunjiDisposed
+      && renderer.backend===backend && renderer._geometries===geometries && renderer._attributes===attributes
+      && (!renderer.hobunjiDeviceState || renderer.hobunjiDeviceState.status==='ok');
+    if(!current())return null;
+    // Registration installs Three's geometry dispose listener for *all* attributes,
+    // including ones pre-uploaded but never drawn.
+    geometries.initGeometry(geometry);
+    let cursor=0;
+    return {
+      bytes, current,
+      step() {
+        if(!current())return {cancelled:true};
+        if(cursor>=entries.length)return {done:true,bytes:0};
+        const {attr,type}=entries[cursor];
+        attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+        cursor++;
+        return {done:cursor===entries.length,bytes:attr.array.byteLength};
+      },
+    };
+  }
+
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createPropUpload };
 })();
