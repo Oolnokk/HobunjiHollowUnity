@@ -654,6 +654,71 @@
     realTimeShadows: ['Visual cost comparison; requires a scene with shadow casters.'],
     'xray-enemies': ['Visual cost comparison; requires nearby armed NPCs or enemies.'],
   };
+  // Read cumulative counters only at window boundaries, not every frame.
+  const slushCounters = () => {
+    try { return window.HeldObjectRenderOrder?.performanceCounters?.(); }
+    catch (_) { return null; } // A broken diagnostic must not strand the timing observer or settings.
+  };
+  function slushWindowDelta(before, after, enabled) {
+    const keys = ['waterReplayCount', 'slushSinglePassDraws', 'slushSinglePassFallbacks', 'slushEligibilityMs'];
+    if (!before || !after || !keys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
+    if (!before.slushRejectionCounts || !after.slushRejectionCounts) return null;
+    const reasons = {};
+    for (const reason of new Set([...Object.keys(before.slushRejectionCounts), ...Object.keys(after.slushRejectionCounts)])) {
+      const delta = (after.slushRejectionCounts[reason] || 0) - (before.slushRejectionCounts[reason] || 0);
+      if (!Number.isSafeInteger(delta) || delta < 0) return null;
+      if (delta > 0) reasons[reason] = delta;
+    }
+    const wet = after.waterReplayCount - before.waterReplayCount;
+    const combined = after.slushSinglePassDraws - before.slushSinglePassDraws;
+    const rejected = after.slushSinglePassFallbacks - before.slushSinglePassFallbacks;
+    if (![wet, combined, rejected].every(Number.isSafeInteger)
+        || Object.values(reasons).reduce((sum, count) => sum + count, 0) !== rejected
+        || (enabled ? combined + rejected !== wet : combined + rejected !== 0)) return null;
+    return { wet, combined, rejected, eligibilityMs: after.slushEligibilityMs - before.slushEligibilityMs, reasons };
+  }
+  const mixedKeys = ['mixedWaterVisited', 'mixedWaterPrunedFrames', 'mixedWaterPrunedBranches', 'mixedWaterPruneFallbacks', 'mixedWaterBudgetFallbacks', 'mixedWaterCooldownFallbacks', 'mixedWaterAttempts', 'mixedWaterPrepMs', 'waterReplayCount'];
+  function mixedWindowDelta(before, after) {
+    if (!before || !after || !mixedKeys.every(k => Number.isFinite(before[k]) && Number.isFinite(after[k]) && after[k] >= before[k])) return null;
+    const delta = Object.fromEntries(mixedKeys.map(k => [k, after[k] - before[k]]));
+    if (delta.mixedWaterBudgetFallbacks + delta.mixedWaterCooldownFallbacks > delta.mixedWaterPruneFallbacks
+        || delta.mixedWaterPrunedFrames + delta.mixedWaterPruneFallbacks > delta.mixedWaterAttempts) return null;
+    return delta;
+  }
+  function mixedReport(row) {
+    const samples = row.windows.map(w => w.on.mixed);
+    const offSamples = row.windows.map(w => w.off.mixed);
+    if ([...samples, ...offSamples].some(s => !s)) return 'Mixed water detail: counters unavailable.';
+    const sums = Object.fromEntries(mixedKeys.map(k => [k, samples.reduce((n, s) => n + s[k], 0)]));
+    const offWet = offSamples.reduce((n, s) => n + s.waterReplayCount, 0);
+    return 'Mixed water detail (measured windows): OFF wet=' + offWet + ', ON wet=' + sums.waterReplayCount
+      + ', attempts=' + sums.mixedWaterAttempts + ', visited=' + sums.mixedWaterVisited + ', pruned transactions=' + sums.mixedWaterPrunedFrames
+      + ', hidden branches=' + sums.mixedWaterPrunedBranches + ', fallbacks=' + sums.mixedWaterPruneFallbacks
+      + ', budget fallbacks=' + sums.mixedWaterBudgetFallbacks + ', cooldown fallbacks=' + sums.mixedWaterCooldownFallbacks
+      + ', prep CPU total=' + round2(sums.mixedWaterPrepMs) + ' ms; per attempt='
+      + (sums.mixedWaterAttempts ? (sums.mixedWaterPrepMs / sums.mixedWaterAttempts).toFixed(4) + ' ms' : 'n/a') + '.';
+  }
+  function slushReport(row) {
+    const samples = row.windows.map(w => w.on.slush);
+    const offSamples = row.windows.map(w => w.off.slush);
+    if ([...samples, ...offSamples].some(s => !s)) return 'Slush detail: counters unavailable.';
+    const totals = { wet: 0, combined: 0, rejected: 0, eligibilityMs: 0, reasons: {} };
+    for (const s of samples) {
+      for (const k of ['wet', 'combined', 'rejected', 'eligibilityMs']) totals[k] += s[k];
+      for (const [reason, count] of Object.entries(s.reasons)) totals.reasons[reason] = (totals.reasons[reason] || 0) + count;
+    }
+    const attempts = totals.combined + totals.rejected;
+    const offWet = offSamples.reduce((sum, s) => sum + s.wet, 0);
+    const rates = row.windows.map(w => [w.off, w.on].map(s => s.slushRenders
+      ? round2(s.slush.wet / s.slushRenders) : 'n/a').join('→')).join(', ');
+    const pct = totals.wet ? round2(100 * totals.combined / totals.wet) + '%' : 'n/a';
+    const reasons = Object.entries(totals.reasons).sort((a, b) => b[1] - a[1]).map(([reason, n]) => reason + '=' + n).join(', ') || 'none';
+    return 'Slush detail (sampled windows, wet replay transactions): OFF wet=' + offWet + ', ON wet=' + totals.wet
+      + ', eligible/combined=' + totals.combined + ', rejected=' + totals.rejected + ', share of ON wet replays combined=' + pct
+      + '; wet replays per render (OFF→ON): ' + rates
+      + '; proof CPU total=' + round2(totals.eligibilityMs) + ' ms, per attempt='
+      + (attempts ? (totals.eligibilityMs / attempts).toFixed(4) + ' ms' : 'n/a') + '; reasons: ' + reasons + '.';
+  }
   const pilotExtras = [
     { id: 'geometryAutoLOD', name: 'Optimized geometry (live procedural/cache path)',
       available: () => typeof window.GeometryAutoLOD?.setEnabled === 'function',
@@ -731,6 +796,7 @@
       if (control.read() !== value) control.write(value);
       if (control.read() !== value) throw new Error('Could not set ' + control.name + ' to ' + (value ? 'On' : 'Off') + '.');
     };
+    window.GameplayHitchRecorder?.yieldTimingObserver?.(); // Explicit A/B has priority over passive hitch measurement.
     const off = scheduler.registerTimingObserver({
       beginFrame(timestamp) { stamp = timestamp; driverMs = null; drew = false; },
       driver(ms, completed) { if (completed) driverMs = ms; },
@@ -742,7 +808,11 @@
           return;
         }
         if (driverMs == null || !drew) { last = null; return; }
-        if (remaining > 0) { remaining--; last = stamp; return; }
+        if (remaining > 0) {
+          remaining--; last = stamp;
+          if (remaining === 0 && (sink.captureSlush || sink.captureMixed)) sink.slushBefore = slushCounters();
+          return;
+        }
         if (last != null) {
           sink.sampleMs += stamp - last;
           sink.intervals.push(stamp - last);
@@ -756,16 +826,21 @@
     running = true;
     optInsCancelled = false;
 
-    const sample = (minimumMs = 0) => {
+    const sample = (minimumMs = 0, captureSlush = false, slushEnabled = false, captureMixed = false) => {
       requireSameScene();
       return new Promise((resolve, reject) => {
-        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs };
+        const data = { intervals: [], driver: [], sampleMs: 0, minimumMs, captureSlush, captureMixed, slushRenders: 0 };
         const timer = setTimeout(() => stopOptInWindow?.(new Error('Not enough gameplay frames. Close menus, keep the game visible, and try again.')), 90000);
         stopOptInWindow = error => {
           clearTimeout(timer);
           sink = null;
           stopOptInWindow = null;
-          if (error) reject(error); else resolve(data);
+          if (error) reject(error);
+          else {
+            if (data.captureSlush) data.slush = slushWindowDelta(data.slushBefore, slushCounters(), slushEnabled);
+            if (data.captureMixed) data.mixed = mixedWindowDelta(data.slushBefore, slushCounters());
+            resolve(data);
+          }
         };
         sink = data;
         remaining = warmup;
@@ -775,6 +850,8 @@
     const summarizePilot = data => ({
       medianMs: pilotMedian(data.intervals), p95Ms: percentile(data.intervals, 0.95),
       driverMs: mean(data.driver), frames: data.intervals.length, sampleMs: data.sampleMs,
+      ...(data.captureSlush ? { slush: data.slush, slushRenders: data.slushRenders } : {}),
+      ...(data.captureMixed ? { mixed: data.mixed } : {}),
     });
     const summarizePair = (a, b) => ({
       medianMs: b.medianMs - a.medianMs, p95Ms: b.p95Ms - a.p95Ms, driverMs: b.driverMs - a.driverMs,
@@ -792,6 +869,9 @@
       pipeline.renderFrame = function optInMeasuredFrame(...args) {
         const result = originalRender.apply(this, args);
         drew = true;
+        // These draws share the counter window, even if a skipped callback
+        // prevents an individual interval from being usable for timing.
+        if (sink?.captureSlush && remaining === 0) sink.slushRenders++;
         return result;
       };
       for (let n = 0; n < Math.ceil(pairs / 2); n++) await sampleControl();
@@ -800,6 +880,9 @@
         requireSameScene();
         const [note = 'Check that this feature applies to the current scene.', activity, gauge] = t.notes || pilotNotes[t.id] || [];
         if (!t.available()) { skipped.push({ id: t.id, reason: 'Owner unavailable' }); continue; }
+        if (['slushSinglePass', 'mixedWaterPrune'].includes(t.id) && settings.get?.('opaqueWaterNoReplays') === true) {
+          skipped.push({ id: t.id, reason: 'Opaque water/no-replay mode bypasses wet replay. Turn it off to compare this setting.' }); continue;
+        }
         if (pilotOutlineModes.has(t.id) && pipeline.getGeneratedOutlineMode?.() !== 'screen') {
           skipped.push({ id: t.id, reason: note }); continue;
         }
@@ -812,20 +895,29 @@
             for (const on of n % 2 ? [true, false] : [false, true]) {
               requireSameScene();
               restoreToggle(t, on);
-              const before = on ? activity?.() : null;
-              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0));
+              const captureSlush = t.id === 'slushSinglePass'; // Uses its own post-warmup snapshots.
+              const captureMixed = t.id === 'mixedWaterPrune'; // Match wet workload on both halves.
+              const before = on && !captureSlush && !captureMixed ? activity?.() : null;
+              const data = summarizePilot(await sample(pilotMinimumMs[t.id] || 0, captureSlush, on, captureMixed));
               requireSameScene();
               if (t.read() !== on) throw new Error(t.name + ' changed during a sample.');
               if (on && activity) {
-                const after = activity();
-                data.activity = Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
+                const after = captureSlush || captureMixed ? null : activity();
+                data.activity = captureSlush ? (data.slush?.combined ?? null)
+                  : captureMixed ? (data.mixed?.mixedWaterPrunedFrames ?? null)
+                  : Number.isFinite(after) ? Math.max(0, gauge ? after : after - (before || 0)) : null;
               }
               pair[on ? 'on' : 'off'] = data;
             }
             windows.push({ order: n % 2 ? 'BA' : 'AB', ...pair, delta: summarizePair(pair.off, pair.on) });
           }
-          rows.push({ id: t.id, name: t.name, original, note, activity: !activity ? 'not verified'
-            : windows.some(w => w.on.activity > 0) ? 'observed' : 'not exercised', windows });
+          rows.push({ id: t.id, name: t.name, original, note, activity: !activity
+            || (t.id === 'slushSinglePass' && windows.some(w => !w.on.slush || !w.off.slush))
+            || (t.id === 'mixedWaterPrune' && windows.some(w => !w.on.mixed || !w.off.mixed)) ? 'not verified'
+            : windows.some(w => w.on.activity > 0) ? 'observed'
+            : t.id === 'slushSinglePass' && windows.some(w => w.on.slush?.rejected > 0) ? 'wet replay rejected'
+            : t.id === 'mixedWaterPrune' && windows.some(w => w.on.mixed?.mixedWaterAttempts > 0) ? 'prune attempted without savings'
+            : windows.every(w => w.on.activity == null) ? 'not verified' : 'not exercised', windows });
         } finally { restoreToggle(t, original); }
       }
       for (let n = 0; n < Math.floor(pairs / 2); n++) await sampleControl();
@@ -844,8 +936,18 @@
       [key, Math.max(0, ...controlNoise.map(sample => Math.abs(sample[key])))]));
     for (const row of rows) {
       row.delta = Object.fromEntries(Object.keys(noise).map(key => [key, pilotMedian(row.windows.map(w => w.delta[key]))]));
-      row.screening = row.activity === 'not exercised' ? 'not exercised'
+      const slushEvidence = row.id === 'slushSinglePass' ? row.windows.map(({ on, off }) => {
+        if (!on.slush?.combined || !off.slush?.wet || !on.slushRenders || !off.slushRenders) return 'missing';
+        const onRate = on.slush.wet / on.slushRenders, offRate = off.slush.wet / off.slushRenders;
+        // Allow minor sampling variation, but never use grossly different
+        // wet workloads to label the optimization faster or slower.
+        return Math.min(onRate, offRate) >= 0.9 * Math.max(onRate, offRate) ? 'matched' : 'mismatch';
+      }) : [];
+      row.screening = row.activity === 'not exercised' || row.activity === 'wet replay rejected' ? 'not exercised'
         : aborted ? 'incomplete'
+        : slushEvidence.includes('mismatch') ? 'inconclusive: wet workload differed'
+        : slushEvidence.includes('missing') ? 'inconclusive'
+        : row.id === 'mixedWaterPrune' && (!row.windows.every(w => w.on.mixed?.mixedWaterAttempts > 0 && w.off.mixed?.waterReplayCount > 0)) ? 'inconclusive'
         : row.windows.every(w => w.delta.medianMs < -noise.medianMs) ? 'median faster in each pair'
         : row.windows.every(w => w.delta.medianMs > noise.medianMs) ? 'median slower in each pair'
         : 'inconclusive';
@@ -857,6 +959,8 @@
       'Starting settings: ' + basis.map(([id, value]) => id + '=' + (value ? 'on' : 'off')).join(', ') + '.',
       'Unchanged A/A control drift (max absolute): median ' + round2(noise.medianMs) + ' ms, p95 ' + round2(noise.p95Ms) + ' ms, driver ' + round2(noise.driverMs) + ' ms.',
       ...rows.map(r => `${r.name} [${r.id}]: median ${round2(r.delta.medianMs)} ms, p95 ${round2(r.delta.p95Ms)} ms, driver ${round2(r.delta.driverMs)} ms; workload ${r.activity}; ${r.screening}. ${r.note}`),
+      ...rows.filter(r => r.id === 'slushSinglePass').map(slushReport),
+      ...rows.filter(r => r.id === 'mixedWaterPrune').map(mixedReport),
       ...skipped.map(r => 'Skipped ' + r.id + ': ' + r.reason),
       ...pilotExcluded.map(([id, reason]) => 'Separate test: ' + id + ': ' + reason),
       ...(aborted ? ['Stopped: ' + aborted] : []),
@@ -884,7 +988,7 @@
     name.textContent = 'Opt-in performance A/B';
     const desc = document.createElement('div');
     desc.className = 'settings-desc';
-    desc.textContent = 'Tests default-off switches and selected default-on performance modes one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
+    desc.textContent = 'Tests default-off switches and selected default-on optimizations one at a time and copies the comparison. Stay in one scene; this can take several minutes. Settings are restored at the end.';
     label.append(name, desc);
     const button = document.createElement('button');
     button.type = 'button';

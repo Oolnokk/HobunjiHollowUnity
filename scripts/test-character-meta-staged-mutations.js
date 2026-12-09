@@ -45,7 +45,7 @@ assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProg
 
 api.stageMutation('lock:farm:third', character => { character.chestLockProgress.farm.third={misses:5}; });
 assert.equal(writes,1);
-api.flush();
+assert.equal(api.flush(), true);
 assert.equal(writes,2,'pagehide flush remains a browser durability fallback for staged changes');
 assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.third.misses,5);
 api.flush();
@@ -58,4 +58,31 @@ api.capturePending(isolated);
 assert.equal(isolated.characters[0].chestLockProgress.farm.fourth,undefined);
 assert.equal(isolated.characters[1].chestLockProgress.farm.fourth.misses,1);
 
-console.log('PASS character-meta staged mutations: no immediate browser rewrite, correct merge, flush fallback and character isolation');
+// Combine a successful chest reward and all queued character changes into a single write.
+window.__hobunjiPlayerProfile={characterId:'hero',worldId:'farm'};
+stageLock(7);
+const beforeCombined = writes;
+const normalWrite=localStorage.setItem;
+localStorage.setItem=()=>{throw new Error('quota');};
+assert.throws(()=>api.commitWithPending(JSON.parse(data.get('hobunjiSaveMeta')), value=>value),/quota/);
+localStorage.setItem=normalWrite;
+const combined=JSON.parse(data.get('hobunjiSaveMeta'));
+api.commitWithPending(combined, value=>{value.worlds[0].chestClaimed=true;return value;});
+const result=JSON.parse(data.get('hobunjiSaveMeta'));
+assert.equal(writes,beforeCombined+1);
+assert.equal(result.characters[0].chestLockProgress.farm.second.misses,7);
+assert.equal(result.characters[1].chestLockProgress.farm.fourth.misses,1);
+assert.equal(result.worlds[0].chestClaimed,true);
+api.flush();assert.equal(writes,beforeCombined+1,'no duplicate metadata rewrite after successful combined commit');
+stageLock(8);
+api.commitWithPending(JSON.parse(data.get('hobunjiSaveMeta')),value=>{stageLock(9);return value;});
+api.flush();
+assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.second.misses,9,'newer mutation staged during capture remains pending');
+stageLock(10);
+const originalWrite = localStorage.setItem;
+localStorage.setItem = () => { throw new Error('simulated quota failure'); };
+assert.equal(api.flush(), false, 'failed flush must propagate to the save coordinator');
+localStorage.setItem = originalWrite;
+assert.equal(api.flush(), true, 'failed mutation remains queued for retry');
+assert.equal(JSON.parse(data.get('hobunjiSaveMeta')).characters[0].chestLockProgress.farm.second.misses, 10);
+console.log('PASS character-meta staged mutations and atomic combined save');

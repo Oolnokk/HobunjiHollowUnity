@@ -254,6 +254,7 @@
     const collisionStart=window.WorldCollision?.performanceCounters?.(); // Exclude baseline observers and other diagnostic readers.
     if(collisionStart)s.startCounters.worldCollision=collisionStart;
     s.collisionTiming=window.WorldCollision?.startStaticQueryTiming?.(clock);
+    window.GameplayHitchRecorder?.yieldTimingObserver?.(); // Pixel Probe owns the exclusive lease during its bounded capture.
     s.schedulerOff = window.RuntimeFrameScheduler?.registerTimingObserver?.({
       beginFrame(timestamp) { if (session === s) { openFrame(s,timestamp); if(session===s)s.collisionFrameStart=window.WorldCollision?.performanceCounters?.().staticCandidates??null; } },
       subscriber(id,phase,ms) {

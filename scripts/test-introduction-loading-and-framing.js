@@ -80,7 +80,7 @@ vm.runInNewContext(game.slice(game.indexOf('      function dialoguePortraitCamer
 assert.equal(faceContext.aim.targetX,12.5);assert.equal(faceContext.aim.targetZ,18.75);assert.equal(faceContext.aim.lookY,1.2);
 
 const chunks=read('docs/js/wilderness-chunks.js'), loads=[];
-const controller={mapId:'forest',maxCx:20,maxCz:20,queue:new Map([['neighbor',{}]]),loaded:new Map([['old',{cx:0,cz:0}]]),cancelStaged(){this.cancelled=true;},unload(key){this.loaded.delete(key);},prime(c,r){this.focus={c,r};},load(cx,cz){loads.push([cx,cz]);},updateActive(c,r){this.focus={c,r};}};
+const controller={mapId:'forest',maxCx:20,maxCz:20,queue:new Map([['neighbor',{}]]),loaded:new Map([['old',{cx:0,cz:0}]]),cancelStaged(){this.cancelled=true;},stepRetiring(){},unload(key){this.loaded.delete(key);},prime(c,r){this.focus={c,r};},load(cx,cz){loads.push([cx,cz]);},updateActive(c,r){this.focus={c,r};}};
 const chunkContext={zones:new Map([['forest',controller]]),tileToChunk:n=>Math.floor(n/16),deps:{getCurrentArea:()=> 'forest',isZoneArea:()=>true,player:{x:900,y:900},TILE:1},clamp:(n,min,max)=>Math.max(min,Math.min(max,n)),refreshDebugText(){}};
 const pinStart=chunks.indexOf('  const cinematicRegions'),pinEnd=chunks.indexOf('  function rebuildZone',pinStart);
 vm.runInNewContext(chunks.slice(pinStart,pinEnd)+chunks.slice(chunks.indexOf('  function update(dt)'),chunks.indexOf('  function snapshot()'))+'\nrelease=pinCinematicRegion("forest",{minCol:32,minRow:48,maxCol:49,maxRow:66}); update(0);',chunkContext);

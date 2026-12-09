@@ -300,21 +300,27 @@
       if (Date.now() < (existing.retryAt || 0)) return true; // Failed assets retry after cooldown, not on every render tick.
     }
     const previousUrl = existing?.url || existing?.previousUrl; // Keep the currently displayed blob reachable through retries.
-    const entry = { key, url: null, previousUrl, pending: true }; // Owns completion; stale async callbacks cannot repaint a newer frame.
+    const entry = { key, url: null, previousUrl, pending: true, startedAt:Date.now(),stage:'source artwork' }; // Owns completion; stale async callbacks cannot repaint a newer frame.
     smallPetHeadFrameCache.set(companion, entry);
     Promise.resolve().then(async () => {
       const warp = window.BabyAnimalHeadWarp;
       const wantsGrowth = (warp?.scaleForKind?.(kind) ?? 1) > 1 || (warp?.shorteningForKind?.(kind) ?? 0) > 0; // Skips unnecessary alpha-mask work when the user requests original proportions.
-      if (wantsGrowth && headRequiresIdleMask(kind)) {
-        let mask = await warp?.ensureIdleMask?.(kind); // Prefer the original idle art, not genotype-specific run/eye overlays.
-        if (!mask && !renderer?.SPECIES?.[kind]?.base?.idle) {
-          const idleUrl = shoulderIdleFrame(companion, combatDeps).url;
-          if (idleUrl) mask = await warp?.ensureIdleMask?.(kind, await loadFrameImage(idleUrl));
+      const maskWork=(async()=>{
+        if (wantsGrowth && headRequiresIdleMask(kind)) {
+          let mask = await warp?.ensureIdleMask?.(kind); // Prefer the original idle art, not genotype-specific run/eye overlays.
+          if (!mask && !renderer?.SPECIES?.[kind]?.base?.idle) {
+            const idleUrl = shoulderIdleFrame(companion, combatDeps).url;
+            if (idleUrl) mask = await warp?.ensureIdleMask?.(kind, await loadFrameImage(idleUrl));
+          }
+          if (!mask) throw new Error(warp?.debugSnapshot?.()?.lastMaskError || 'No opaque head pixels in the idle frame');
         }
-        if (!mask) throw new Error(warp?.debugSnapshot?.()?.lastMaskError || 'No opaque head pixels in the idle frame');
-      }
+      })();
+      const composeWork=Promise.resolve().then(()=>renderer?.composeFrame?.(kind, frameName, companion.genotype, false, { priority: 'shoulder-initial', distanceSquared: 0 }));
       let composed = null;
-      try { composed = await renderer?.composeFrame?.(kind, frameName, companion.genotype, false, { priority: 'pet' }); }
+      // Begin genotype composition immediately, rather than waiting for idle mask image I/O.
+      const [maskResult,composeResult]=await Promise.allSettled([maskWork,composeWork]);
+      if(maskResult.status==='rejected')throw maskResult.reason;
+      try { if(composeResult.status==='rejected')throw composeResult.reason; composed=composeResult.value; }
       catch (error) {
         if (renderer?.SPECIES?.[kind]) throw error; // A supported species must retry its own eyes/coat, never cache a plain fallback.
         smallPetHeadDebug.lastError = 'Unsupported genotype, using raw sprite: ' + String(error?.message || error);
@@ -325,11 +331,13 @@
       return loadFrameImage(rawUrl); // Unsupported species still get head growth on their uncomposited source PNG.
     }).then(async composed => {
       if (!composed) throw new Error('Neither genotype compositor nor raw sprite supplied this pose');
+      entry.stage='head warp';
       const enlarged = warpSmallPetSource(composed, kind);
       if (!enlarged || (enlarged === composed && ((window.BabyAnimalHeadWarp?.scaleForKind?.(kind) ?? 1) > 1
         || (window.BabyAnimalHeadWarp?.shorteningForKind?.(kind) ?? 0) > 0))) {
         throw new Error(window.BabyAnimalHeadWarp?.debugSnapshot?.()?.lastError || 'No enlargable painted head frame');
       } // The user's 100%/0% experimental setting intentionally produces unwarped art, not a failed portrait.
+      entry.stage='PNG encode';
       const url = await canvasAsSpriteUrl(enlarged);
       if (smallPetHeadFrameCache.get(companion) !== entry) {
         releasePetSpriteUrl(url); // Old pending equip cannot leak its encoded image.
@@ -338,6 +346,7 @@
       entry.url = url;
       entry.spriteWarp = window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(enlarged); // Preserve the mapping after the temporary canvas is freed.
       entry.pending = false;
+      entry.stage='ready';entry.completedAt=Date.now();
       smallPetHeadDebug.applied++;
       const owner = combatDeps?.player;
       if (companion.health > 0 && companion.stableRole === 'shoulderPet'
@@ -350,6 +359,7 @@
     }).catch(error => {
       if (smallPetHeadFrameCache.get(companion) !== entry) return;
       entry.pending = false;
+      entry.stage='failed';entry.completedAt=Date.now();
       entry.retryAt = Date.now() + 2000; // A temporarily failed head frame must not poison the companion's visual key forever.
       reportShoulderHeadFailure(kind, error); // Missing masks/genotype colors retry without silently accepting adult-shaped art.
     });
@@ -365,8 +375,9 @@
 
     if (kind && typeof renderer?.composeFrame === 'function') {
       try {
-        idleSource = await renderer.composeFrame(kind, 'idle', companion.genotype, false, { priority: 'pet' });
-        rightSource = rightUsesIdle ? idleSource : await renderer.composeFrame(kind, 'run1', companion.genotype, false, { priority: 'pet' });
+        const options={priority:'shoulder-initial',distanceSquared:0}; // Queue both required poses at once; the compositor still runs one job at a time.
+        const idle=renderer.composeFrame(kind,'idle',companion.genotype,false,options);
+        [idleSource,rightSource]=await Promise.all([idle,rightUsesIdle?idle:renderer.composeFrame(kind,'run1',companion.genotype,false,options)]);
       } catch (error) {
         if (renderer?.SPECIES?.[kind]) throw error; // Preserve painted split layers; retry temporary compositor failures.
         idleSource = null;
@@ -491,11 +502,12 @@
     }
     if (request?.key === key && (request.pending || Date.now() < request.retryAt)) return true;
 
-    const next = { key, pending: true, retryAt: 0 }; // Check request identity to handle A→B→A changes during PNG encoding.
+    const next = { key, pending: true, retryAt: 0, startedAt:Date.now(), stage:'split source artwork' }; // Check request identity to handle A→B→A changes during PNG encoding.
     companion.__hobunjiShoulderSplitRequest = next;
     splitFrameLayers(companion, combatDeps, rest).then(async layers => {
       if (companion.__hobunjiShoulderSplitRequest !== next) return null;
       if (!layers) throw new Error('Shoulder split pose sources unavailable; retrying after asset recovery');
+      next.stage='split PNG encode';
       const rightUrl = await canvasAsSpriteUrl(layers.rightCanvas);
       const layered = typeof companion.avatarRef?.setShoulderSplitOverlayCanvas === 'function';
       const fallbackCanvas = layered ? null : combinedSplitFallbackCanvas(layers); // Don't render/encode an unused second giant PNG.
@@ -515,6 +527,7 @@
       companion.__hobunjiShoulderSplitLeftCanvas = layers.leftCanvas;
       companion.__hobunjiShoulderSplitWarp = layers.spriteWarp;
       companion.__hobunjiShoulderSplitRequest = null;
+      companion.__hobunjiShoulderSplitElapsedMs=Date.now()-next.startedAt;
       const stillShouldered = companion?.health > 0
         && companion.stableRole === 'shoulderPet'
         && (companion.master || combatDeps?.player) === combatDeps?.player;
@@ -528,6 +541,7 @@
     }).catch(error => {
       if (companion.__hobunjiShoulderSplitRequest !== next) return null; // An old rejected request cannot alter newer split ownership.
       next.pending = false;
+      next.stage='failed';
       next.retryAt = Date.now() + 2000; // Retry without permanently accepting a plain split frame.
       reportShoulderHeadFailure(genotypeKindFor(companion, combatDeps), error); // Failed two-layer art can retry after asset recovery.
       return null;
@@ -541,7 +555,7 @@
     if (authoredRest && rest.splitFrame) {
       ensureSplitShoulderFrame(companion, combatDeps, rest);
       if (companion.__hobunjiShoulderSplitUrl && companion.__hobunjiShoulderSplitLeftCanvas) return true;
-      if (needsSmallPetHead(companion, combatDeps)) return true; // Pending split owns both head-warped layers; do not compose a redundant single frame.
+      return true; // Pending split owns both layers; do not enqueue a redundant ordinary shoulder texture while it loads.
     } else {
       companion.__hobunjiShoulderSplitRequest = null;
       companion.avatarRef?.setShoulderSplitOverlayEnabled?.(false);
@@ -575,7 +589,7 @@
       && companion._shoulderPresentedBackMap === (currentBackMap || null);
     if (companion.currentFrameUrl === frameUrl && composedReady && mapsUnchanged) return true;
     if (expectsGenotype && Date.now() < (companion._shoulderGenotypeRetryAt || 0)) return true; // Retry cold genotypes at a bounded cadence, not every render frame.
-    const applied = combatDeps.setCreatureFrame(companion.avatarRef, frameUrl, selected.genotypeKind, frameName, companion.genotype, false, 'pet');
+    const applied = combatDeps.setCreatureFrame(companion.avatarRef, frameUrl, selected.genotypeKind, frameName, companion.genotype, false, composedReady ? 'pet' : 'shoulder-initial');
     const actualMap = shoulderFrameMap(companion.avatarRef?.frontPlane); // Refresh after the authoritative game texture swap.
     const fullAppearance = !expectsGenotype || (applied !== false && actualMap?.isCanvasTexture === true); // A declined swap may leave an older tinted canvas bound; it is not proof the requested genotype arrived.
     companion._shoulderGenotypeRetryAt = expectsGenotype && !fullAppearance ? Date.now() + 150 : 0; // Plain fallbacks are temporary even when setCreatureFrame returned success.
@@ -704,6 +718,7 @@
         shoulderSplineActive: activeShoulderPets.filter(companion => companion?.avatarRef?.shoulderRest?.enabled).length,
         shoulderDiagonalSeparators: activeShoulderPets.filter(companion => Math.abs(Number(effectiveShoulderRest(companion, window.Combat?.deps)?.separatorRotationDeg) || 0) > 0.001).length,
         babifiedSkins: activeShoulderPets.filter(companion => companion.avatarRef?.headRig?.spritePivot).length, // Pixel Probe confirms that the rig follows the warped art.
+        shoulderArt: activeShoulderPets.map(pet=>{const pending=pet.__hobunjiShoulderSplitRequest||smallPetHeadFrameCache.get(pet);return {kind:pet.creatureKey,stage:pending?.stage||'ordinary frame',pending:!!pending?.pending,elapsedMs:pending?.startedAt?Math.max(0,(pending.completedAt||Date.now())-pending.startedAt):pet.__hobunjiShoulderSplitElapsedMs??null};}),
         smallPetHead: { ...smallPetHeadDebug, active: activeShoulderPets.filter(companion => needsSmallPetHead(companion, window.Combat?.deps)).length }, // Debug overlay distinguishes eligibility from texture-read failures.
       };
     },

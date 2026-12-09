@@ -10,3 +10,5 @@ First increment, branched from main 35e4573c8dfb6e16eac396025a570772ba053280 and
 Verification: isolated execution of actual chunk and slush regression fixtures with minimal Node adapters; individualized short/long/reversed paths, no extra requests, disabled ordering, exact dual-center decisions/restores, producer mutation, setting changes, independent camera movement and discontinuous travel. Full Node CI, cache checker and native WebGPU pixel/performance capture remain required. No FPS claim.
 
 Review: discard scene certificates on invalid/inactive scopes, establish rollback before writes, preserve stale-release protection and require a valid positive native lunge timer. Both features participate in existing A/B settings; lunge measurements need actual matched routes with queued work. Added exception and scene-return tests. No device-level speedup claimed.
+
+Reconciled against main c6902e1: preserves paced retirement, current-chunk priority, scene-specific residency, hitch diagnostics, mist-gated 48–128 tile slush range (default 64), and newer wet-replay A/B counters. No native performance claim.

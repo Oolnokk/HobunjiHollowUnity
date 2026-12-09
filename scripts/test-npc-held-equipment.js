@@ -74,7 +74,31 @@ assert.strictEqual(snap.sharedPlaneFactoryReady, true, 'BanditCombat init captur
 assert.strictEqual(typeof window.__farmDebugTools.npcHeldEquipmentSnapshot, 'function');
 assert.strictEqual(typeof window.__farmDebugTools.rescanNpcHeldEquipment, 'function');
 assert.strictEqual(intervals.length, 1);
-assert.strictEqual(intervals[0].ms, 100);
+assert.strictEqual(intervals[0].ms, 1000);
+const late = {rec:{id:'late'}, area:'town', update(){return 1;}};
+const initialLateUpdate = late.update;
+const roster = [walker];
+window.__hobunjiFurnitureDebug.getNpcWalkers = () => roster;
+vm.runInContext(fs.readFileSync('docs/js/npc-pathfinding.js','utf8'),context);
+window.NpcPathfinding.trackWalkerArray(roster);
+roster.push(late);
+assert.notStrictEqual(late.update, initialLateUpdate, 'push immediately wraps a new walker');
+assert.ok(window.NpcHeldEquipment.debugSnapshot('late'));
+roster.splice(1, 1);
+assert.strictEqual(late.update, initialLateUpdate, 'splice restores the retired walker update');
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null);
+roster.push(late);
+assert.ok(window.NpcHeldEquipment.debugSnapshot('late'), 're-adoption is supported');
+const selfRetiring = {rec:{id:'self-retiring'}, area:'town',
+  update(){roster.splice(roster.indexOf(this),1);return 'retired';},
+  get currentScheduleTarget(){throw new Error('disposed walker must not run held-equipment update');}};
+roster.push(selfRetiring);
+assert.equal(selfRetiring.update(),'retired','original update can remove itself without a stale held pose');
+assert.equal(window.NpcHeldEquipment.debugSnapshot('self-retiring'),null);
+roster.length = 0;
+intervals[0].fn();
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('late'), null, 'fallback releases even an empty roster');
+assert.strictEqual(window.NpcHeldEquipment.debugSnapshot('spearhead_unumanuk'), null);
 
 class TestVector3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }

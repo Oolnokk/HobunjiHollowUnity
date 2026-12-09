@@ -16,8 +16,8 @@
   'use strict';
   if (window.SlushDistanceLimit) return;
 
-  const DEFAULT_DISTANCE_TILES = 28; // Past the 21-tile Cloud Forest tree corridor, inside the mist.
-  const MIN_DISTANCE_TILES = 8;
+  const DEFAULT_DISTANCE_TILES = 64; // Keep visible midground covered even when mist is weak.
+  const MIN_DISTANCE_TILES = 48; // Also clamps older, overly aggressive persisted settings.
   const MAX_DISTANCE_TILES = 128;
   const HYSTERESIS_TILES = 4; // A hidden chunk reappears this many tiles before the hide threshold.
   const ROOT_NAME = 'hobunji_environment_surface_micro_plateau_slush'; // Built by environment-surface-micro-plateau.js.
@@ -74,11 +74,11 @@
     return budget === Infinity || Math.hypot(x-anchorX,z-anchorZ) < budget - 1e-7;
   }
 
-  function suspendForRender(scene, camera, playerPosition, area) {
+  function suspendForRender(scene, camera, playerPosition, area, mistActive = true) {
     restore(); // An interrupted frame cannot leave chunks hidden.
     stats.hidden = stats.hiddenTriangles = stats.chunks = 0;
     stats.area = area || null;
-    if (!enabled || !CLOUD_FOREST_AREAS.has(area) || !scene?.isScene ||
+    if (!enabled || !mistActive || !CLOUD_FOREST_AREAS.has(area) || !scene?.isScene ||
         !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) {
       certificate = null; // Do not retain disposed scene geometry through a long interior visit.
       if (cache.scene || cache.root) cache = { scene: null, root: null, at: -Infinity };

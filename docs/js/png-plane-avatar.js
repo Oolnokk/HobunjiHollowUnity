@@ -364,7 +364,58 @@
   // Skin geometry deliberately ignores opacity and always covers the complete
   // rectangular PNG plane, so detached cosmetics and transparent gaps remain
   // part of the same continuously weighted surface.
-  function scanOpaquePixelMask(canvas, alphaThreshold, additionalCanvas) {
+  // Stable painted-body anchors are owned by the live portrait, not by its padded square.
+  const combatAimAnchors = new WeakMap(); // Weak owners do not retain retired avatars.
+  function updateCombatAimMask(shape, mask) {
+    shape.valid = false;
+    if (!mask?.centroidPx || !(mask.width > 0 && mask.height > 0)) return false;
+    const x = ((mask.centroidPx.x + 0.5) / mask.width - 0.5) * shape.width;
+    const y = (0.5 - (mask.centroidPx.y + 0.5) / mask.height) * shape.height;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    shape.x = x; shape.y = y; shape.valid = true;
+    return true;
+  }
+
+  function registerCombatAimAnchor(root, frame, mask, width, height, z = 0) {
+    if (!root || !frame || !(width > 0 && height > 0) || !Number.isFinite(z)) return false;
+    const shape = { width, height, valid: false }; // Shared with extracted bandit pivots so appearance edits update both.
+    combatAimAnchors.set(root, { frame, shape, z });
+    return updateCombatAimMask(shape, mask);
+  }
+
+  function transferCombatAimAnchor(source, root, frame) {
+    const anchor = combatAimAnchors.get(source);
+    if (!anchor || !root || !frame) return false;
+    combatAimAnchors.set(root, { frame, shape: anchor.shape, z: 0 }); // Extracted planes reset their local Z.
+    return true;
+  }
+
+  function refreshCombatAimAnchor(root, canvas, threshold) {
+    const anchor = combatAimAnchors.get(root) || combatAimAnchors.get(root?.userData?.proceduralBodyRoot);
+    if (!anchor) return false;
+    return updateCombatAimMask(anchor.shape, scanOpaquePixelMask(canvas, threshold ?? 8, null, true));
+  }
+
+  function actorCombatAimPoint(actor, out = null) {
+    const root = actor?.avatarRef?.group || actor?.avatarGroup || actor?.root || actor?.group || actor?.mesh;
+    if (!root || root.userData?.portraitDisposed) return null;
+    const anchor = combatAimAnchors.get(root)
+      || combatAimAnchors.get(actor?.avatarRef?.riderMount?.upper || root.userData?.proceduralBodyRoot);
+    if (!anchor?.shape.valid) return null;
+    // The registered frame must still belong to the actor's displayed scene. A retired assembly can retain its immediate parent.
+    let foundRoot = false, foundScene = false;
+    for (let node = anchor.frame; node; node = node.parent) {
+      if (node === root) foundRoot = true;
+      if (node.isScene) { foundScene = true; break; }
+    }
+    if (!foundRoot || !foundScene) return null;
+    const point = out || anchor.frame.position.clone(); // Callers own their output vectors; no shared mutable world point.
+    point.set(portraitsFlipped ? -anchor.shape.x : anchor.shape.x, anchor.shape.y, anchor.z);
+    anchor.frame.localToWorld(point);
+    return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z) ? point : null;
+  }
+
+  function scanOpaquePixelMask(canvas, alphaThreshold, additionalCanvas, summaryOnly = false) {
     const width = canvas?.width, height = canvas?.height;
     if (!canvas || !width || !height) return null;
     const threshold = alphaThreshold ?? 12;
@@ -379,18 +430,20 @@
       }
     }
     catch (error) { return null; }
-    const rowCounts = new Uint32Array(height);
+    const rowCounts = summaryOnly ? null : new Uint32Array(height); // Aim summaries need no row histogram.
     let top = height, bottom = -1, left = width, right = -1;
     let weightedX = 0, weightedY = 0, totalAlpha = 0;
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const alpha = data[(y * width + x) * 4 + 3];
         if (alpha <= threshold) continue;
-        rowCounts[y]++;
+        if (rowCounts) {
+          rowCounts[y]++;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
         if (y < top) top = y;
         if (y > bottom) bottom = y;
-        if (x < left) left = x;
-        if (x > right) right = x;
         weightedX += x * alpha;
         weightedY += y * alpha;
         totalAlpha += alpha;
@@ -2085,7 +2138,7 @@
     const placementRatio = avatarPlacementRatioFor({ ...options, profile: options.profile });
     const assemblyY = (placementRatio - 0.5) * modelHeight;
     const handAlphaThreshold = cfg().handAttachAlphaThreshold;
-    const vBounds = scanOpaqueVerticalBounds(sourceCanvas, handAlphaThreshold); // Scanned before the skin so the spine chain can start at the same posterior the legs use (it needs the hand anchor below).
+    const vBounds = scanOpaquePixelMask(sourceCanvas, handAlphaThreshold ?? 8, null, true); // One build-time alpha read supplies the existing vertical bounds and painted-body aim centroid.
     const handAttachRowY = vBounds ? vBounds.bottom : Math.round(placementRatio * pxH);
     const handAttachYEarly = modelHeight * (0.5 + placementRatio - handAttachRowY / pxH);
     // Neck rig is opt-in (options.neckRig === true) — most callers (world
@@ -2153,7 +2206,13 @@
     // the right-arm sprite's outer edge. Gives a per-species/gender-accurate X
     // instead of the coarse -modelWidth/2 guess.
     const handRow = vBounds ? Math.round((vBounds.top + vBounds.bottom) / 2) : Math.round(placementRatio * pxH);
-    const handAttachCol = scanRowFirstOpaqueColumn(sourceCanvas, handRow, handAlphaThreshold);
+    let handAttachCol = null; // Reuse the build-time alpha buffer instead of synchronously reading the canvas again.
+    if (vBounds) {
+      const offset = handRow * vBounds.width * 4;
+      for (let x = 0; x < vBounds.width; x++) {
+        if (vBounds.data[offset + x * 4 + 3] > vBounds.alphaThreshold) { handAttachCol = x; break; }
+      }
+    }
     root.userData.handAttachX = handAttachCol != null
       ? -modelWidth / 2 + (handAttachCol / pxW) * modelWidth
       : -modelWidth / 2;
@@ -2181,6 +2240,7 @@
     };
     root.userData.armLengthSource = Number.isFinite(rigArmLength) && rigArmLength > 0 ? 'attachment-rig-shoulder-to-resting-wrist' : 'legacy-species-config';
     root.add(assembly);
+    registerCombatAimAnchor(root, assembly, vBounds, modelWidth, modelHeight, anchorZ);
     root.userData.sourceCanvas = sourceCanvas;
     root.userData.backCanvas = options.backCanvas || options.backImage || null;
     root.userData.frontTexture = textures.frontOriginal;
@@ -2203,6 +2263,9 @@
     if (!root?.userData?.frontTexture) return false;
     const nextSource = sourceCanvas || root.userData.sourceCanvas;
     if (!nextSource) return false;
+    // Texture-only blinking/breathing does not move the stable body anchor. Appearance/geometry rebakes do.
+    const appearanceChanged = options.refreshCombatAimAnchor === true || nextSource !== root.userData.sourceCanvas || Object.prototype.hasOwnProperty.call(options, 'backCanvas');
+    if (appearanceChanged && !options.preserveCombatAimAnchor) refreshCombatAimAnchor(root, nextSource, cfg().handAttachAlphaThreshold);
     root.userData.sourceCanvas = nextSource;
     drawVariantCanvas(root.userData.frontTexture.image, nextSource);
     root.userData.frontTexture.needsUpdate = true;
@@ -2275,6 +2338,7 @@
       return { sourcePairs: animalSourceTextures.size, avatars };
     },
     buildSinglePlaneAvatarModel,
+    actorCombatAimPoint, transferCombatAimAnchor,
     avatarPlacementRatioFor,
     avatarScaleMultiplierFor,
     isChildAvatar,

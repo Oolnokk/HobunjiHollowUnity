@@ -5389,14 +5389,17 @@
         // error dozens of times a second.
         const failedAt = _genotypeTexFailedAt.get(key);
         if (failedAt && performance.now() - failedAt < 3000) return null;
+        const request = typeof priority === 'object' && priority ? priority : { priority }; // Legacy callers can still pass a role string.
+        const rank = request.priority === 'shoulder-initial' ? 4 : request.priority === 'pet-initial' ? 3 : request.priority === 'near-initial' ? 2.5 : request.priority === 'pet' ? 2 : 0;
+        const distanceSquared = Number.isFinite(request.distanceSquared) && request.distanceSquared >= 0 ? request.distanceSquared : Infinity;
         if (!_genotypeTexPending.has(key)) {
           if (!_genotypeTexLogged.has(key)) {
             _genotypeTexLogged.add(key);
             if (_genotypeTexLogged.size >= 256) _genotypeTexLogged.delete(_genotypeTexLogged.values().next().value);
             window.__farmLog?.(`[genotype-render] _getGenotypeTextures(${kind},${frame}): cache miss, sig="${sig}" blink=${blinkShut} — kicking off composeFrame`, 'wildlife');
           }
-          _genotypePendingPriority.set(key, priority); // Track when an existing wild frame is upgraded for the player's pet.
-          _genotypeTexPending.set(key, renderer.composeFrame(kind, frame, genotype, blinkShut, { priority }).then(canvas => {
+          _genotypePendingPriority.set(key, { rank, distanceSquared }); // Track shared-frame priority without scanning the queue on every retry.
+          _genotypeTexPending.set(key, renderer.composeFrame(kind, frame, genotype, blinkShut, request).then(canvas => {
             _genotypeTexPending.delete(key);
             _genotypePendingPriority.delete(key);
             if (!canvas) {
@@ -5419,9 +5422,13 @@
             _genotypeTexFailedAt.set(key, performance.now());
             window.__farmLog?.(`[genotype-render] _getGenotypeTextures(${kind},${frame}): composeFrame THREW for sig="${sig}" — ${err?.stack || err}`, 'error');
           }));
-        } else if (priority === 'pet' && _genotypePendingPriority.get(key) !== 'pet') {
-          renderer.promoteFrame?.(kind, frame, sig, blinkShut, 'pet'); // Existing wild request is upgraded instead of restarting a second full pattern compose.
-          _genotypePendingPriority.set(key, 'pet');
+        } else {
+          const prior = _genotypePendingPriority.get(key);
+          // A substantial approach (or a newly known distance) may reorder a pending shared request; no per-tick queue scan for tiny movements.
+          if (!prior || rank > prior.rank || distanceSquared < prior.distanceSquared * 0.75) {
+            renderer.promoteFrame?.(kind, frame, sig, blinkShut, request);
+            _genotypePendingPriority.set(key, { rank: Math.max(rank, prior?.rank ?? 0), distanceSquared: Math.min(distanceSquared, prior?.distanceSquared ?? Infinity) });
+          }
         }
         return null;
       }
@@ -6344,6 +6351,12 @@
         return _screenCenterNDC;
       }
 
+      function resolveAutoTargetAimPoint(target, out) {
+        if (window.PNGPlaneAvatar?.actorCombatAimPoint?.(target, out)) return out;
+        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Preserve existing animal/unknown-avatar behavior.
+        return out.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
+      }
+
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
@@ -6353,8 +6366,7 @@
         mobileAutoCameraActive = false;
         mobileAutoCameraResponseS = 0;
         if (suppressed || !autoTargetVisible(target)) return; // Temporary obstruction pauses camera tracking without selecting another target.
-        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Existing species-aware collider supplies the prey/enemy combat center.
-        mobileAutoTargetView.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE);
+        resolveAutoTargetAimPoint(target, mobileAutoTargetView);
         camera.updateMatrixWorld?.();
         mobileAutoTargetView.applyMatrix4(camera.matrixWorldInverse);
         const horizontal = Math.hypot(mobileAutoTargetView.x, mobileAutoTargetView.z); // Camera-local horizontal distance supplies continuous yaw, including targets behind the view.
@@ -6404,9 +6416,8 @@
         }
         if (!autoTargetSightObstacles.length) return true;
         const origin = window.RangedWeapons?.actorHitbox?.(player)?.center; // Existing collider supplies species-correct targeting height.
-        const center = window.RangedWeapons?.actorHitbox?.(target)?.center; // Existing target collider avoids aiming through the floor at short creatures.
         autoTargetSightOrigin.set(player.x / TILE, origin?.y ?? activeSurfaceYAtWorld(player.x / TILE, player.y / TILE) + 0.55, player.y / TILE);
-        autoTargetSightDirection.set(target.x / TILE, center?.y ?? activeSurfaceYAtWorld(target.x / TILE, target.y / TILE) + 0.4, target.y / TILE).sub(autoTargetSightOrigin);
+        resolveAutoTargetAimPoint(target, autoTargetSightDirection).sub(autoTargetSightOrigin);
         const distance = autoTargetSightDirection.length(); // Limits occlusion to geometry between the player and target.
         if (distance < 0.05) return true;
         autoTargetSightRay.set(autoTargetSightOrigin, autoTargetSightDirection.normalize());
@@ -7388,7 +7399,7 @@
         // found) and they'd never render a fill/pattern at all.
         const genotypeKind = c.genotype ? (window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey] || c.creatureKey) : null;
         const renderGenotype = c._veteranRenderGenotype || c.genotype; // Scars are never inherited.
-        const appearancePriority = c.health > 0 && (c.master || player) === player && ['companion', 'mount', 'shoulderPet'].includes(c.stableRole) ? 'pet' : 'normal'; // Only the player's own living companion roles outrank wild creatures.
+        const ownedAppearance = c.health > 0 && (c.master || player) === player && (c.stableRole === 'companion' || c.stableRole === 'mount' || c.stableRole === 'shoulderPet'); // First fully colored appearance outranks ordinary pet animation frames.
         // Item 3: eyes-open/eyes-shut blinking, layered into the same
         // genotype composite pass above the eyes' own layer (see
         // composeFrame's blinkShut param) — only meaningful for
@@ -7412,6 +7423,23 @@
         // idle/run frame swap.
         if (!c.def.sprites) return;
         if (c.avatarRef?.swarm) return; // Honeyfuzzle swarm: no idle/run states; updateCreatureMesh drives its shared wing tick every frame.
+        // First local appearance requests one canonical idle texture, not a growing queue of
+        // run/blink variants. Sleeping Drenkirras retain closed eyes.
+        if (_areaScopeDepth === 0 && genotypeKind && window.CreatureGeneticsRender?.SPECIES?.[genotypeKind]
+            && !c._genotypeReadyFrames?.size) {
+          const dx = c.x-player.x, dy = c.y-player.y;
+          const distanceSquared=dx*dx+dy*dy;
+          const nearby=distanceSquared <= (12*TILE)**2; // First appearances within twelve tiles outrank extra animation frames.
+          const priority=ownedAppearance ? (c.stableRole==='shoulderPet'?'shoulder-initial':'pet-initial') : nearby?'near-initial':'normal';
+          const initialBlink=asleep;
+          const applied = setCreatureFrame(c.avatarRef,c.def.sprites.idle,genotypeKind,'idle',renderGenotype,initialBlink,
+            {priority,distanceSquared});
+          c.currentFrameUrl=c.def.sprites.idle;
+          c._blinkAppliedShut=initialBlink;
+          c._animLastX=c.x; c._animLastY=c.y;
+          if(applied) (c._genotypeReadyFrames||(c._genotypeReadyFrames=new Set())).add(initialBlink?'idle:blink':'idle');
+          return; // Resume ordinary animation when the first fully colored frame is bound.
+        }
         if (!moving) {
           const frameKey = 'idle';
           const blinkFrameKey = frameKey + (typeof blinkShut === 'string' ? ':eye-' + blinkShut : (blinkShut ? ':blink' : ''));
@@ -7421,6 +7449,8 @@
             window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
           }
           if (c.currentFrameUrl !== c.def.sprites.idle || c._blinkAppliedShut !== blinkShut || needsRetry) {
+            const dx = c.x - player.x, dy = c.y - player.y; // World-pixel distance sampled only when a frame is requested.
+            const appearancePriority = { priority: ownedAppearance ? (c._genotypeReadyFrames?.size ? 'pet' : 'pet-initial') : 'normal', distanceSquared: dx*dx + dy*dy };
             const applied = setCreatureFrame(c.avatarRef, c.def.sprites.idle, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
             c.currentFrameUrl = c.def.sprites.idle;
             c._blinkAppliedShut = blinkShut;
@@ -7462,7 +7492,9 @@
           window.__farmLog?.(`[genotype-render] ${c.creatureKey} #${c.id}: requesting composited "${blinkFrameKey}" texture (kind=${genotypeKind})`, 'wildlife');
         }
         if (c.currentFrameUrl !== url || c._blinkAppliedShut !== blinkShut || needsRetry) {
-          const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
+          const dx = c.x - player.x, dy = c.y - player.y; // World-pixel distance sampled only when a frame is requested.
+            const appearancePriority = { priority: ownedAppearance ? (c._genotypeReadyFrames?.size ? 'pet' : 'pet-initial') : 'normal', distanceSquared: dx*dx + dy*dy };
+            const applied = setCreatureFrame(c.avatarRef, url, genotypeKind, frameKey, renderGenotype, blinkShut, appearancePriority);
           c.currentFrameUrl = url;
           c._blinkAppliedShut = blinkShut;
           if (genotypeKind && applied) {
@@ -10244,14 +10276,17 @@
         return meta;
       }
 
+      captureMemberWorldData.activeWorldOnly = true; // This serializer only mutates the selected world, so the bridge can detach just that record.
       let pendingLootMemberSave = false; // Deferred loot and vegetation changes share the member serializer.
       let pendingVegetationFarmSave = false; // Farm vegetation also changes the separately stored farm layout.
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       function saveMemberWorldData(saveClock = false) {
         try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing canonical metadata receives the shared live serialization.
+          const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
+          const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
+          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw });
+          else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
           window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.
           return true; // The imperial custody handoff must know the character inventory really reached persistent storage.
@@ -10260,6 +10295,8 @@
           return false; // Existing callers may ignore this result; custody uses it to avoid finalizing incomplete transfers.
         }
       }
+
+      saveMemberWorldData.includesPendingCharacterMeta = true; // Explicit canonical writer capability for RuntimeFlush.
 
       function flushLootMemberSave() {
         if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
@@ -11853,10 +11890,12 @@
         const layout = _zoneLayouts.get(mapId);
         const terrain = window.TerrainPreview;
         if (!pos || !terrain || (!layout?.visualHeights && !layout?.localeElevationIndex?.size)) return geometry;
+        const visualHeights=layout.visualHeights,localeIndex=layout.localeElevationIndex,cols=layout.cols,rows=layout.rows;
+        const hasLocale=!!localeIndex?.size; // Avoid an empty-index call at every vertex of every merged floor.
         for (let i = 0; i < pos.count; i++) {
           const x = pos.getX(i) + offsetX, z = pos.getZ(i) + offsetZ;
-          const subtle = layout.visualHeights ? terrain.sampleVisualHeight(layout.visualHeights, x, z, layout.cols, layout.rows) : 0;
-          const localeLift = terrain.sampleLocaleElevation(layout.localeElevationIndex, layout.cols, layout.rows, x, z);
+          const subtle = visualHeights ? terrain.sampleVisualHeight(visualHeights, x, z, cols, rows) : 0;
+          const localeLift = hasLocale ? terrain.sampleLocaleElevation(localeIndex, cols, rows, x, z) : 0;
           pos.setY(i, pos.getY(i) + subtle + localeLift);
         }
         pos.needsUpdate = true;
@@ -11879,7 +11918,13 @@
       // rebuilding the whole zone scene. Returns every mesh it added to
       // zScene, so the caller can track and later remove them.
       function _buildZoneFloorMeshes(zScene, zGrid, ZCOLS, ZROWS, mapId, options = {}) {
-        const meshes = [];
+        // Explicit builds retain synchronous semantics; streaming uses the same generator.
+        const stages = _buildZoneFloorMeshStages(zScene, zGrid, ZCOLS, ZROWS, mapId, options);
+        let step = stages.next(); while (!step.done) step = stages.next();
+        return step.value;
+      }
+      function* _buildZoneFloorMeshStages(zScene, zGrid, ZCOLS, ZROWS, mapId, options = {}) {
+        const meshes = options.meshes || []; // Partial ownership survives cancellation; no additional floor buckets or draws.
         const resetState = options.resetState !== false; // Controls one-time per-zone indexes versus additive chunk builds.
         const vegetationByTile = resetState ? new Map() : (_zoneVegetationMeshes.get(mapId) || new Map()); // Used for O(1) runtime foliage removal by tile.
         const mineableRocksByTile = resetState ? new Map() : (_zoneMineableRockMeshes.get(mapId) || new Map()); // Used for O(1) runtime ore-rock removal by tile.
@@ -11943,7 +11988,9 @@
           }).catch(err => debugLog(`Zone path brick surface (${mapId}) error: ` + err.message, 'warn'));
         }
 
+        let floorTilesProcessed=0; // Checkpoint even on branches that continue early.
         if (includeTiles) for (let r = bounds.rowStart; r < bounds.rowEnd; r++) for (let c = bounds.colStart; c < bounds.colEnd; c++) {
+          if (floorTilesProcessed++ && (floorTilesProcessed-1)%4===0) yield 'floor tiles';
           const tile = zGrid[r][c];
           const cx = c + 0.5, cz = r + 0.5;
           const tierY = (tile.elevTier || 0) * PLATEAU_UNIT;
@@ -11976,7 +12023,7 @@
           if (tile.type === TileType.RAMP) continue; // covered by the ramp slope mesh below
 
           if (tile.type === TileType.ROCK) {
-            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz);
+            _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(TileType.GRASS) + tierY, cz);
             if (tile.rockKind === 'rootTotem' || denTileKeys.has(c + ',' + r)) continue; // Totems use the authored hill, never a second generic rock mound.
             // Undiggable boulders render as one contiguous shell per boulder
             // (ZoneTerrainFeatures.buildUndiggableBoulderMeshes, called per chunk
@@ -12058,7 +12105,7 @@
             continue; // covered by the path network mesh above
           }
           if (tile.type === TileType.SHRUB) {
-            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
+            if (!tile.mesaGroundOwned) _addToBucket(TileType.GRASS, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(TileType.GRASS) + tierY, cz); // Keep the bush, but do not paint a second ground sheet over the mesa lid.
             if (window.FoliageGenerator) {
               // Which generated object this SHRUB tile came from (see
               // terrain-preview.js's floraKind) decides its mesh: a real
@@ -12189,10 +12236,11 @@
           // was removed here, not the walkable terrain itself.
           if (tile.mesaGroundOwned && [TileType.GRASS, TileType.WEEDS, TileType.PATH].includes(tile.type)) continue; // Painted child tiles reuse the continuous mesa lid; paths still receive separate paving.
           const matKey = tile.type === TileType.PATH ? TileType.GRASS : (tileMats[tile.type] ? tile.type : TileType.GRASS);
-          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation), cx, tileYCenter(tile.type) + tierY, cz);
+          _addToBucket(matKey, window.TerrainGeometry.makeFloorGeo(c, r, tile.localeElevation, true), cx, tileYCenter(tile.type) + tierY, cz);
         }
 
         if (statueDebrisTiles.length) {
+          yield 'floor debris';
           window.StatueRuinDebris.fill({
             group: zScene, mapId, tiles: statueDebrisTiles,
             groundLift: (x, z) => { // The zone's ground displacement at the footprint centre.
@@ -12218,9 +12266,13 @@
         }
 
         for (const [matKey, entries] of _floorBuckets) {
+          yield 'before floor merge'; // Retain the original material bucket, UVs, normals and draw count.
           const merged = window.TerrainGeometry._mergeTileGeos(entries);
+          yield 'floor merge';
           displaceZoneGeometry(merged, mapId);
+          yield 'floor displacement';
           merged.computeVertexNormals();
+          yield 'floor normals';
           const mesh = new THREE.Mesh(merged, resolveTileMat(mapId, matKey));
           mesh.receiveShadow = true;
           mesh.userData.mapEditorTerrain = { mapId };
@@ -12521,44 +12573,48 @@
         function* buildRuntimeChunkStages(ctx) {
           const { group, bounds } = ctx;
           const payload = ctx.payload = { floorMeshes: [], featureMeshes: [], waterMeshes: [], grassGroups: [], chunkOcclusionMeshes: [], chunkCanopyZones: [], chunkCullables: [] };
-          payload.floorMeshes = _buildZoneFloorMeshes(group, zGrid, ZCOLS, ZROWS, mapId, {
+          yield* _buildZoneFloorMeshStages(group, zGrid, ZCOLS, ZROWS, mapId, {
             bounds,
             includeGlobalPath: false,
             resetState: false,
             pathNet: info.pathNet,
-          }) || []; // Chunk-owned ground, rocks and vegetation.
-          yield;
+            meshes: payload.floorMeshes,
+          }); // Same buckets and ownership as synchronous construction.
+          yield 'floor publication';
           // Chunk-owned ramps, solved rock faces, and contiguous boulder shells.
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRampMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'ramps';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildRampCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'ramp curtains';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildRockFormationMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'rock formations';
           payload.featureMeshes.push(...(window.ZoneTerrainFeatures.buildUndiggableBoulderMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
-          yield;
+          yield 'boulder shells';
           // Chunk meshes are added to a Group that is already in the scene, so
           // NaturalSurfaceRuntimeFixes' Scene.add hook never sees them — plain
           // Lambert rock (e.g. undiggable boulder shells) stayed untextured.
           // Run the same inspection it would have, before the jigsaw bake.
-          for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) window.NaturalSurfaceRuntimeFixes?.inspectObject?.(object);
+          for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) {
+            window.NaturalSurfaceRuntimeFixes?.inspectObject?.(object);
+            yield 'natural surface inspection';
+          }
           const bakeTargets = [];
           for (const object of [...payload.floorMeshes, ...payload.featureMeshes]) {
             object.traverse?.(mesh => { if (mesh.isMesh && mesh.userData?.wildernessChunkOwnsGeometry && !mesh.userData.facetedRock) bakeTargets.push(mesh); }); // Faceted rocks own their per-face PNG UVs (js/faceted-rocks.js).
+            yield 'jigsaw target collection';
           }
           for (const mesh of bakeTargets) {
             const baked = window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true });
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
-            yield;
+            yield 'jigsaw UV bake';
           }
-          payload.waterMeshes = [
-            ...(window.ZoneTerrainFeatures.buildWaterfallCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []),
-            ...(window.ZoneTerrainFeatures.buildZoneRiverWaterMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []),
-          ]; // Chunk-owned water surfaces and falls.
-          yield;
+          payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildWaterfallCurtainMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || []));
+          yield 'waterfall curtains';
+          payload.waterMeshes.push(...(window.ZoneTerrainFeatures.buildZoneRiverWaterMeshes(group, zGrid, ZCOLS, ZROWS, mapId, bounds) || [])); // Chunk-owned water surfaces and falls.
+          yield 'river water';
           const grass = window.ZoneGrassBillboards.buildZoneGrassBillboards(group, zGrid, ZCOLS, ZROWS, 0, bounds);
           if (grass) payload.grassGroups.push(grass);
-          yield;
+          yield 'ordinary grass';
           const richFoliage = window.ZoneGrassBillboards.buildRichFoliageBillboards(group, zoneData, zGrid, 0, bounds);
           if (richFoliage) payload.grassGroups.push(richFoliage); // Chunk-owned ordinary and rich foliage billboards.
           group.traverse(object => {
@@ -12589,16 +12645,23 @@
           removeRefs(info.cullables, payload.chunkCullables);
           for (const registry of [_zoneVegetationMeshes.get(mapId), _zoneMineableRockMeshes.get(mapId)]) {
             if (!registry) continue;
-            for (const key of [...registry.keys()]) {
-              const [col, row] = key.split(',').map(Number);
-              if (col >= bounds.colStart && col < bounds.colEnd && row >= bounds.rowStart && row < bounds.rowEnd) registry.delete(key);
-            }
+            // Keys are canonical integer tile coordinates; delete only this chunk's cells, never scan the zone registry.
+            for(let row=bounds.rowStart;row<bounds.rowEnd;row++) for(let col=bounds.colStart;col<bounds.colEnd;col++) registry.delete(`${col},${row}`);
           }
           window.ClimbSystem?.removeBranchesInBounds(mapId, bounds);
-          group.traverse(window.ZoneTreeFade.forget);
+          group.traverse(object=>{
+            window.ZoneTreeFade.forget(object);
+            // Retire keyed water diagnostics before a new chunk can reuse the key.
+            if(object.userData?.mergedWaterStatKey)window.MergedWaterRenderer?.clearStats?.(object.userData.mergedWaterStatKey);
+          });
         };
-        const disposeRuntimeChunk = record => {
-          record.group.traverse(object => {
+        function* disposeRuntimeChunkStages(record) {
+          const stack=[record.group]; // Detached group only; no gameplay registry or visibility changes are delayed.
+          let objects=0;
+          while(stack.length){
+            const object=stack.pop();
+            const children=object.children||[];
+            for(let i=children.length-1;i>=0;i--)stack.push(children[i]);
             if (object.userData?.wildernessChunkOwnsGeometry) object.geometry?.dispose?.();
             if (object.userData?.wildernessChunkOwnsMaterial) {
               const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -12613,9 +12676,10 @@
                 material?.dispose?.();
               }
             }
-            if (object.userData?.mergedWaterStatKey) window.MergedWaterRenderer?.clearStats?.(object.userData.mergedWaterStatKey);
-          });
-        };
+            if(++objects%16===0)yield 'retire resources';
+          }
+        }
+        const disposeRuntimeChunk = record=>{const stages=disposeRuntimeChunkStages(record);while(!stages.next().done){}};
         const arrivalCol = Number.isFinite(focusCol) ? focusCol : (zdef?.entryCol ?? 0); // Centers the synchronous arrival chunk neighborhood.
         const arrivalRow = Number.isFinite(focusRow) ? focusRow : (zdef?.entryRow ?? 0); // Centers the synchronous arrival chunk neighborhood.
         if (window.WildernessChunks) {
@@ -12631,6 +12695,7 @@
             onChunkLoaded: record => integrateRuntimeChunk(record.payload),
             onChunkUnloaded: record => detachRuntimeChunk(record.payload, record.bounds, record.group),
             disposeChunk: disposeRuntimeChunk,
+            disposeChunkStages: disposeRuntimeChunkStages,
           });
         } else {
           // Defensive fallback for a stale/cached index that omitted the new
@@ -14063,9 +14128,12 @@
         backCanvas.width = backCanvas.height = PORTRAIT_SIZE;
         await window.NpcAvatarPreview.renderProfileToCanvas(backCanvas, profile, { portraitView: 'behind', forceEyesOpen: true });
 
+        const nearbyHybridTarget = profile.fighter?.speciesId === 'omgurku' && initialTarget && normalizeNpcArea(initialTarget.area) === normalizeNpcArea(currentArea); // Only active-area hybrid art may receive foreground priority.
+        const hybridDistance = nearbyHybridTarget ? (initialTarget.c * TILE + TILE / 2 - player.x) ** 2 + (initialTarget.r * TILE + TILE / 2 - player.y) ** 2 : Infinity; // Same world-pixel distance as wildlife appearance requests.
+        const appearancePriority = Number.isFinite(hybridDistance) ? { priority: hybridDistance <= (12*TILE)**2 ? 'near-initial' : 'normal', distanceSquared: hybridDistance } : null; // Lower-body coats share the existing animal art scheduler.
         const avatarGroup = window.PNGPlaneAvatar.buildSinglePlaneAvatarModel(
           THREE, frontCanvas,
-          { backCanvas, headCanvas, profile, npcRecord: rec, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0, alphaTest: avatarCfg.worldAlphaTest ?? 0.01, neckRig: true, meshBudget: 'npc' }
+          { backCanvas, headCanvas, profile, npcRecord: rec, modelWidth: MODEL_W, modelHeight: MODEL_W, anchorZ: 0, alphaTest: avatarCfg.worldAlphaTest ?? 0.01, neckRig: true, meshBudget: 'npc', appearancePriority }
         );
         const baseAvatarHeight = avatarGroup.userData?.portraitModelHeight || MODEL_W; // Unscaled model height produced by the portrait/animal-plane builder.
         const avatarHeight = namedAnimalDef ? baseAvatarHeight * namedAnimalSizeScale.y : baseAvatarHeight; // Dialogue/interaction height follows the actually rendered animal size.
@@ -21286,6 +21354,7 @@
             cleared++;
           }
         }
+        if (cleared) window.GameplayHitchRecorder?.noteActivity?.('vegetation cut / mulch',currentArea,cleared,col,row);
         return { cleared, targets, zoneVisualsUpdated };
       }
 
@@ -21323,6 +21392,7 @@
           }
         }
         if (cleared > 0) {
+          window.GameplayHitchRecorder?.noteActivity?.('weapon cone vegetation cut / mulch',currentArea,cleared);
           scheduleLootMemberSave(farm);
           debugLog(`weapon cone cleared ${cleared} non-tree vegetation tile${cleared === 1 ? '' : 's'}`);
         }
@@ -21914,7 +21984,27 @@
         }
       }
 
+      const actionGlyphs = new Map(); // Bounded cache of tiny offscreen glyphs shared by action particles.
+      document.fonts?.addEventListener?.('loadingdone', () => actionGlyphs.clear()); // Rebuild when the authored font or fallback finishes loading.
+      function actionGlyph(emoji, color) {
+        if (typeof OffscreenCanvas !== 'function') return null;
+        const key = JSON.stringify([emoji, color]); // One raster per glyph/tint instead of each fractional size.
+        let glyph = actionGlyphs.get(key);
+        if (glyph) return glyph;
+        try {
+          const canvas = new OffscreenCanvas(128, 128);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.font = "64px 'DM Mono', monospace";
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = color; ctx.fillText(emoji, 64, 64);
+          if (actionGlyphs.size >= 32) actionGlyphs.delete(actionGlyphs.keys().next().value);
+          actionGlyphs.set(key, canvas);
+          return canvas;
+        } catch (_) { return null; } // Unsupported devices keep the original canvas drawing.
+      }
       function drawActionParticles() {
+        if (!actionParticles.length) return;
         octx.save();
         octx.textAlign = 'center';
         octx.textBaseline = 'middle';
@@ -21923,9 +22013,14 @@
           const pos = worldToOverlay(p.x, p.y, p.z);
           if (!pos.visible) continue;
           octx.globalAlpha = Math.max(0, 1 - t);
-          octx.font = `${Math.max(8, p.size * (1 - t * 0.35))}px 'DM Mono', monospace`;
-          octx.fillStyle = p.color;
-          octx.fillText(p.emoji, pos.x, pos.y);
+          const size = Math.max(8, p.size * (1 - t * 0.35));
+          const glyph = actionGlyph(p.emoji, p.color);
+          if (glyph) octx.drawImage(glyph, pos.x-size, pos.y-size, size*2, size*2);
+          else {
+            octx.font = `${size}px 'DM Mono', monospace`;
+            octx.fillStyle = p.color;
+            octx.fillText(p.emoji, pos.x, pos.y);
+          }
         }
         octx.restore();
         octx.globalAlpha = 1;
@@ -22471,6 +22566,7 @@
         }
         const tile = window.GridTileAccessors.getActiveGrid()[row]?.[col];
         if (!tile) return; // The reticle can point at an unexcavated cliff.
+        const previousTileType = tile.type; // Single-tile dig provenance for terrain invalidation.
         let result;
         // place_campfire_kit is NOT handled here — it fires immediately from
         // useActiveAction() instead (see its own comment there): this
@@ -22516,7 +22612,7 @@
           // (not just this one tile) for the change to actually show up. See
           // refreshZoneGroundVisuals.
           recordWildernessChunkTileDelta(currentArea, col, row);
-          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row);
+          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row, { singleGrassDig: tool === 'shovel' && action === 'dig', previousType: previousTileType });
         }
         if (result.ok !== false) saveMemberWorldData();
         refreshActionBar();
@@ -25208,6 +25304,7 @@
           refreshActionBar();
           return;
         }
+        const previousTileType = window.GridTileAccessors.getActiveGrid()?.[row]?.[col]?.type; // Same provenance for charged tool completion.
         const result = applyAction(tool, action, col, row);
         lastActionMessage = result.message;
         showToast(result.message, result.ok !== false);
@@ -25224,7 +25321,7 @@
           // action completion path (a brand-new trench dig or a fill-in is a
           // multi-stage charge, not a single tap), and needs the same fix.
           recordWildernessChunkTileDelta(currentArea, col, row);
-          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row);
+          window.ZoneRegrowth.refreshZoneGroundVisuals(currentArea, col, row, { singleGrassDig: tool === 'shovel' && action === 'dig', previousType: previousTileType });
         }
         if (result.ok !== false) saveMemberWorldData();
         refreshActionBar();
@@ -27338,12 +27435,14 @@
       // ── Cached container rect — avoids repeated layout reflows per frame ─
       // Updated in resizeCanvas(); used by drawing functions and worldToOverlay.
       let _threeRect = { width: window.innerWidth, height: window.innerHeight };
+      let lastStaticActionOverlay = null; // Reused rain/empty canvas when no dynamic effects or debug guides are present.
 
       // ── Resize handler ────────────────────────────────────────────
       function resizeCanvas() {
         const dpr  = Math.min(window.devicePixelRatio, 2);
         const rect = threeContainer.getBoundingClientRect();
         _threeRect = rect;
+        lastStaticActionOverlay = null; // Resizing discards the cached canvas pixels.
         const w = rect.width  || window.innerWidth;
         const h = rect.height || window.innerHeight;
         renderer.setPixelRatio(window.MobileRenderBudget?.pixelRatio(w, h, s_resScale) ?? dpr * s_resScale);
@@ -27946,11 +28045,22 @@
           window.WeatherFX._advanceSmoothedLighting(dt);
           const inputPerf = window.PerfProfiler?.begin('movement+input'); // Isolates controller polling/camera-look and player movement from everything else below.
           if (!localPaused) { // The local player's own input and movement stay held while their menu is open.
+            const controllerPerf=inputPerf?window.PerfProfiler.begin('input: controller poll and camera look'):null;
+            const pollPerf=controllerPerf?window.PerfProfiler.begin('controller: gameplay polling'):null;
             pollControllerInput();
+            if(pollPerf)window.PerfProfiler.end(pollPerf);
+            const lookPerf=controllerPerf?window.PerfProfiler.begin('controller: camera look'):null;
             applyControllerCameraLook(dt);
+            if(lookPerf)window.PerfProfiler.end(lookPerf);
+            if(controllerPerf)window.PerfProfiler.end(controllerPerf);
+            const movementPerf = window.PerfProfiler?.begin('player movement and collision'); // Nested inside movement+input.
             updateMovement(dt);
+            window.PerfProfiler?.end(movementPerf);
+            const mountFollowPerf=inputPerf?window.PerfProfiler.begin('input: mounted camera follow'):null;
             window.MountedCameraFollow?.sync(dt); // After the mount has moved: the view turns with its intended heading, never its body or billboard deadzone.
+            if(mountFollowPerf)window.PerfProfiler.end(mountFollowPerf);
           }
+          const placementPerf=inputPerf?window.PerfProfiler.begin('input: placement previews'):null;
           if (window.WallOrnamentPlacement?.isPlayerReticlePlacementActive?.()) {
             window.WallOrnamentPlacement.updatePlayerReticlePreview?.(); // Touch camera/movement retargets wall preview even without a connected controller.
           }
@@ -27961,6 +28071,7 @@
           } else if (furniturePlacementGhost) {
             clearFurniturePlacementGhost();
           }
+          if(placementPerf)window.PerfProfiler.end(placementPerf);
           window.PerfProfiler?.end(inputPerf);
           const wildernessChunkPerf = window.PerfProfiler?.begin('wilderness chunks'); // Measures chunk streaming/build spikes in the existing mobile profiler.
           window.WildernessChunks?.update(dt);
@@ -28033,6 +28144,7 @@
             window.CaveSiteSystem?.tickPuzzleRuntime?.(dt);
 
           const miscGameplayPerf = window.PerfProfiler?.begin('misc gameplay'); // Dens/climbing/tent interactions and transition-spot checks below.
+          const miscInteractionsPerf=window.PerfProfiler?.begin('misc: nests, mines and interactions');
           window.ClimbSystem?.updateFallenNests?.(dt);
           window.MinePlanarEnvironment?.update?.(dt); // Planar mine hazards (icicles, lava burns) for the current floor only.
           if (!localPaused) { // The local player's own interactions stay held under their menu (the world above keeps running in co-op).
@@ -28044,24 +28156,33 @@
           // Farmhouse thresholds are advertised by the same Enter / Travel owner.
           // Transition spots (farm ↔ interior ↔ town ↔ building)
           if (!localPaused && sceneTransDir === 0) checkTransitionSpots(); // Never walk through a door because the player stands on it while a menu is open.
+          window.PerfProfiler?.end(miscInteractionsPerf);
 
+          const miscWeatherPerf=window.PerfProfiler?.begin('misc: weather particles and ripples');
           if (currentArea === 'farm' || currentArea === 'town') {
             window.WeatherFX.updateWaterParticles(dt);
             window.WeatherFX.updateRipples(dt);
             window.WeatherFX.updateLightningFlash(dt);
           }
+          window.PerfProfiler?.end(miscWeatherPerf);
+          const miscFurniturePerf=window.PerfProfiler?.begin('misc: dew vats and furniture effects');
           if (currentArea === 'farm') window.DewVats.updateMeshRotations(dt);
           if (currentArea === 'farm') updateProcessingFurnitureVfx(dt);
+          window.PerfProfiler?.end(miscFurniturePerf);
+          const miscParticlesPerf=window.PerfProfiler?.begin('misc: action, treasure and fishing effects');
           updateActionParticles(dt);
           window.WildTreasure.updateSparkles(dt);
           window.Fishing?.updateFx(dt);
+          window.PerfProfiler?.end(miscParticlesPerf);
           // Water sim cadence (1/8 game-hour ticks + the farm/town area gate)
           // now lives in js/water-system.js's tickSimulation.
+          const miscWaterPerf=window.PerfProfiler?.begin('misc: water simulation and farm tick');
           window.WaterSystem.tickSimulation(dt, currentArea, {
             gameHoursPerSecond: window.CalendarSystem.getNaturalGameHoursPerSecond(),
             onFarmTick: tickWorldObjects,
             onTick: () => window.WeatherFX.spawnRipples(),
           });
+          window.PerfProfiler?.end(miscWaterPerf);
           window.PerfProfiler?.end(miscGameplayPerf);
         }
 
@@ -28142,7 +28263,11 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
-        if (!window.FestivalWheelDanceRuntime?.isActive?.()) updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose, avoiding a second camera-collision solve.
+        if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
+          const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
+          updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.
+          window.PerfProfiler?.end(cameraPerf);
+        }
         // Refreshes the shared head/body/reticle aim point every frame
         // (rather than only on a mousemove/touch event) so it always
         // reflects the current camera — including a horizontal offset slide
@@ -28150,7 +28275,11 @@
         // the camera. Must run after updateCameraPosition() above, not
         // before, or the raycast would use last frame's stale camera
         // position/orientation.
-        if (activeCameraMode === SHOULDER_SURF_MODE) updateShoulderSurfReticleAim();
+        if (activeCameraMode === SHOULDER_SURF_MODE) {
+          const reticlePerf = window.PerfProfiler?.begin('shoulder reticle aim');
+          updateShoulderSurfReticleAim();
+          window.PerfProfiler?.end(reticlePerf);
+        }
 
         // Throttled to ~7Hz, not every frame — drives the tree-fade targets
         // (opacity and, while a tree is actually blocking, depthWrite).
@@ -28171,8 +28300,10 @@
 
         // ── Three.js updates ─────────────────────────────────────
         const meshUpdatePerf = window.PerfProfiler?.begin('mesh+visual updates'); // Everything below through the rain/cloud-forest fog update, ahead of the actual render() call.
+        const playerVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: player mesh and lunge trails'):null;
         updatePlayerMesh(dt);
         updateLungeTrailStamps(dt);
+        window.PerfProfiler?.end(playerVisualPerf);
         if (!paused) {
           const npcPerf = window.PerfProfiler?.begin('npc walkers'); // Measures cross-area schedule updates plus current-area portrait-life scheduling.
           updateNpcWalkers(dt);
@@ -28182,6 +28313,7 @@
         // Run after NPC routing/facing so an active ambient greeting can hold
         // its speaker toward the intended target for the rendered frame.
         if (currentArea === 'town' && gameStarted && !paused && !dialogueOpen && !cutscenePreviewActive && sceneTransDir === 0) void window.OpeningStoryCutscene?.updateFarmGuide?.(now); // NPC positions and player mesh are current; travel/input decisions have already finished.
+        const waterVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: ambient dialogue and water'):null;
         ambientDialogueRuntime?.update(now);
         if (currentArea === 'town') {
           window.WaterSystem.updateTownWaterMeshes();
@@ -28190,6 +28322,8 @@
         if (_isZoneArea(currentArea)) {
           window.WaterSystem.updateZoneWaterMeshes(currentArea);
         }
+        window.PerfProfiler?.end(waterVisualPerf);
+        const toolsVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: tool mesh and held input'):null;
         // Tools and held bag items render and animate in every playable map.
         // Ordinary interiors still omit combat/reticle updates below; this
         // visual pass does not enable farm or combat actions there.
@@ -28200,6 +28334,8 @@
         }
         updateToolMesh(dt);
         window.HeldItemActionInput?.update();
+        window.PerfProfiler?.end(toolsVisualPerf);
+        const reticleVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: combat and reticle'):null;
         // Combat and targeting remain limited to exterior maps and den caverns.
         if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
           updateCombatConeTrail();
@@ -28210,10 +28346,14 @@
           updateReticleMesh();
         }
         window.RangedWeapons?.update(dt);
+        window.PerfProfiler?.end(reticleVisualPerf);
+        const poseVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: head portrait and shoulder pose'):null;
         updatePlayerHeadAim(); // Must follow updateToolMesh's final bodyYaw.
         if (dialogueOpen && !paused) faceNpcDialogueParticipants(); // Dialogue publishes its gaze after ordinary aiming has yielded.
         _tickPlayerPortraitLife(dt);
         updateShoulderPetMeshPin();
+        window.PerfProfiler?.end(poseVisualPerf);
+        const environmentVisualPerf=meshUpdatePerf?window.PerfProfiler.begin('visual: vegetation lighting and weather'):null;
         if (currentArea === 'farm') {
           window.WaterSystem.updateWaterMeshes();
           window.VegetationCropRendering.updateCropMeshes();
@@ -28286,6 +28426,7 @@
         // Constant-cost world rain: three UV/yaw updates regardless of density.
         window.RainPlanes?.update(dt);
         if (s_cloudForestFog) window.CloudForestFog?.update(dt);
+        window.PerfProfiler?.end(environmentVisualPerf);
         window.PerfProfiler?.end(meshUpdatePerf);
 
         // Simulation/state mutation for this frame is finished; anything that
@@ -28319,7 +28460,9 @@
         else if (menuThrottled) _lastMenuWorldRenderAt = now;
         if (!menuSkipRender && (!worldCovered || now - _lastCoveredWorldRenderAt >= COVERED_WORLD_RENDER_INTERVAL_MS)) {
           if (worldCovered) _lastCoveredWorldRenderAt = now;
+          const worldRenderPerf = window.PerfProfiler?.begin('world render total');
           renderWorldPasses(now);
+          window.PerfProfiler?.end(worldRenderPerf);
         }
         // Optional diagnostic hook (off by default, see performance-debug.js):
         // everything timed above only measures how long the CPU took to
@@ -28331,11 +28474,18 @@
 
         // ── 2D overlays (combat/debug/lightning, plus lighting) ──
         const overlayPerf = window.PerfProfiler?.begin('overlays+hud');
+        const actionOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: action canvas'):null;
         drawOverlays();
+        window.PerfProfiler?.end(actionOverlayPerf);
+        const lightOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: lighting canvas'):null;
         window.WeatherFX.drawLightingOverlay();
-
+        window.PerfProfiler?.end(lightOverlayPerf);
+        const dialogueOverlayPerf=overlayPerf?window.PerfProfiler.begin('hud: dialogue portrait'):null;
         window.DialogueContent?.updateNpcDialoguePortrait(now);
+        window.PerfProfiler?.end(dialogueOverlayPerf);
+        const statusHudPerf=overlayPerf?window.PerfProfiler.begin('hud: status and actions'):null;
         window.HudUpdate.updateHud();
+        window.PerfProfiler?.end(statusHudPerf);
         if (!preworldBackdropReleased) {
           preworldBackdropReleased = !window.HobunjiTitleScreen?.releaseBackdrop
             || window.HobunjiTitleScreen.releaseBackdrop('first-world-frame') === true;
@@ -28358,12 +28508,18 @@
 
       // ── 2D overlay draw (world rain is rendered by RainPlanes) ─
       function drawOverlays() {
+        const interior = currentArea === 'interior';
+        const dynamic = actionParticles.length || (!interior && (weaponTrailEffects.length || actionTileEffects.length || lightningAlpha > 0 || window.DebugHitboxes?.hasActiveOverlay?.() !== false));
+        const staticKey = !interior && calendar.isRaining ? ((calendar.rainStrength || 1) >= 3 ? 'storm' : 'rain') : 'clear';
+        if (!dynamic && lastStaticActionOverlay === staticKey) return; // No DOM-backed canvas commands on unchanged frames.
+        lastStaticActionOverlay = null; // Failed draws must never be accepted as the cached image.
         const rect = _threeRect;
         const W = rect.width, H = rect.height;
         octx.clearRect(0, 0, W, H);
 
-        if (currentArea === 'interior') {
+        if (interior) {
           drawActionParticles();
+          if (!dynamic) lastStaticActionOverlay = staticKey;
           return;
         }
 
@@ -28377,19 +28533,26 @@
           octx.fillRect(0, 0, W, H);
         }
 
-        drawWeaponTrailEffects();
-        drawActionTileEffects();
-        drawActionParticles();
+        const trailPerf = window.PerfProfiler?.begin('hud canvas: weapon trails');
+        drawWeaponTrailEffects(); window.PerfProfiler?.end(trailPerf);
+        const tileFxPerf = window.PerfProfiler?.begin('hud canvas: tile effects');
+        drawActionTileEffects(); window.PerfProfiler?.end(tileFxPerf);
+        const particlePerf = window.PerfProfiler?.begin('hud canvas: action particles');
+        drawActionParticles(); window.PerfProfiler?.end(particlePerf);
 
         if (lightningAlpha > 0) {
           octx.fillStyle = `rgba(220,240,255,${lightningAlpha * 0.35})`;
           octx.fillRect(0, 0, W, H);
         }
 
-        window.DebugHitboxes.draw();
+        const hitboxPerf = window.PerfProfiler?.begin('hud canvas: debug overlays');
+        window.DebugHitboxes.draw(); window.PerfProfiler?.end(hitboxPerf);
+        if (!dynamic) lastStaticActionOverlay = staticKey;
       }
 
       function markTileDirty(col, row) {
+        window.GameplayHitchRecorder?.noteActivity?.('farm tile dirty','farm',1,col,row);
+        const tileDirtyPerf=window.PerfProfiler?.begin('farm: dirty tile and neighbor meshes');
         window.VegetationCropRendering.invalidateCropList();
         window.VegetationCropRendering.refreshTileMesh(col, row);
         // TRENCH/RAISED shape depends on which neighbors share their type, so any
@@ -28399,6 +28562,7 @@
           if (nt === TileType.TRENCH || nt === TileType.RAISED)
             window.VegetationCropRendering.refreshTileMesh(col + dc, row + dr);
         }
+        window.PerfProfiler?.end(tileDirtyPerf);
       }
 
       // The world clock now lives in js/calendar-system.js (CalendarSystem.tickNatural / advanceClock /
@@ -31233,7 +31397,10 @@
           && !menuOpen && !farmEditMode && !targetSelectorOpen && !!findAutoTarget(); // Only a current lock can request target cycling.
         if (horizontalTargetIntent) {
           const direction = Math.sign(rx); // Right/left follows visible screen ordering, not world compass.
-          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) cycleAutoTarget(direction);
+          if (!gamepadState.primeButtonsOnResume && controllerTargetHorizontalLatch === 0) {
+            const cyclePerf=window.PerfProfiler?.begin('controller: cycle target');
+            try { cycleAutoTarget(direction); } finally { window.PerfProfiler?.end(cyclePerf); }
+          }
           if (controllerTargetHorizontalLatch === 0) controllerTargetHorizontalLatch = direction; // A direction reversal without neutral never retriggers.
           controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'target selection'; // Camera follows the newly chosen target.
         } else if (Math.abs(rx) < 0.25) {
@@ -31258,11 +31425,15 @@
         for (const button of down) {
           if (gamepadState.previous.has(button) || button === heldShift?.button || (heldControllerArch && button.startsWith('RightStick'))) continue;
           lastInputDevice = 'controller';
-          routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift);
+          const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: press '+button):null;
+          try { routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift); }
+          finally { window.PerfProfiler?.end(edgePerf); }
         }
         for (const button of gamepadState.previous) {
           if (down.has(button)) continue;
-          routeGameplayInput(null, 'release', 'controller:' + button);
+          const edgePerf=window.PerfProfiler?.isTimingActive?.()?window.PerfProfiler.begin('controller: release '+button):null;
+          try { routeGameplayInput(null, 'release', 'controller:' + button); }
+          finally { window.PerfProfiler?.end(edgePerf); }
         }
         gamepadState.previous = down;
         gamepadState.activeShift = heldShift || null;
@@ -36988,17 +37159,19 @@
           throw new Error('Farm introduction has no nearby walkable stop.');
         };
         const porch = openNear(rawPorch); // Keeps the guide clear of later player-authored junk and house walls.
-        const aspect = Math.max(.3, Number(cameraContainerAspect()) || 1); // Portrait/mobile screens need more height to retain the same full-yard width.
-        const tourCamera = { // Uses the shared authored cinematic camera throughout dialogue and movement, facing north from the south edge.
-          id: 'farm_introduction_south', label: 'Farm introduction south camera',
-          position: { x: COLS / 2, y: Math.max(ROWS + 8, COLS / aspect * .85 + 8) / 2, z: ROWS - .5 },
-          target: { x: COLS / 2, y: 1, z: ROWS / 2 },
-          fovDeg: 75, blendSeconds: 1.25, trackSpeaker: false, stagePlayer: false,
+        const farmBounds = farmExpansion.bounds; // Only owned sections count as available camera land, including negative west coordinates.
+        const cameraFrame = { // Scene builder frames the live house footprint once, using the same math as the Director.
+          cols: farmBounds.cols, rows: farmBounds.rows, minCol: farmBounds.minCol, aspect: cameraContainerAspect(),
+          sections: farmBounds.sections.map(section => ({ col: section.col, row: section.row, w: COLS, h: ROWS })),
+          rects: window.HousePieces?.getPieceRects?.() || [],
+          front, // The facade-facing yard is preferred when it has enough room for the distant shot.
+          surfaceYAt: cameraSurfaceYAtWorld, // One-time terrain/cover clearance sampling; not retained by the authored shot.
+          obstacles: currentAreaOcclusionMeshes().flatMap(mesh => {
+            const bounds = new THREE.Box3().setFromObject(mesh); // One-time world bounds of the same meshes the camera boom would hit.
+            return bounds.isEmpty() ? [] : [{ min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z }, max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z } }];
+          }),
         };
-        const outwardX = rawPorch.c - (front?.door?.c ?? rawPorch.c), outwardZ = rawPorch.r - (front?.door?.r ?? rawPorch.r - 1); // Actual farmhouse door orientation, including player-rotated house pieces.
-        const normalLength = Math.hypot(outwardX, outwardZ) || 1;
-        const houseCamera = { id: 'farm_introduction_house', position: { x: rawPorch.c + .5 + outwardX / normalLength * 8, y: 3, z: rawPorch.r + .5 + outwardZ / normalLength * 8 }, target: { x: (front?.door?.c ?? rawPorch.c) + .5, y: 1.7, z: (front?.door?.r ?? rawPorch.r - 1) + .5 }, fovDeg: 60, blendSeconds: 1.25, trackSpeaker: false }; // Head-on house view blends only after both walkers arrive.
-        return { entry, guide: openNear(entry, entry), porch, playerPorch: openNear(porch, porch), camera: tourCamera, houseCamera };
+        return { entry, guide: openNear(entry, entry), porch, playerPorch: openNear(porch, porch), cameraFrame };
       }
 
       async function preloadOpeningMeeting(payload) {
@@ -37033,7 +37206,7 @@
         },
         run: (payload, options = {}) => runCutscenePreview(payload, { ...options, live: true }), // Plays Director-format payloads as real gameplay cinematics with cleanup/restoration.
         isActive: () => cutscenePreviewActive, // Gameplay HUD owners can check the director without allocating a debug snapshot.
-        debugSnapshot: () => ({ active: !!cutscenePreviewActive, currentArea, stageId: cutscenePreviewStageId, zoomPercent: cutscenePreviewZoomPercent, horizontalCameraSqueeze: _cameraHorizontalDebug, orbit: window.CinematicCameraRuntime?.activeCamera?.()?.orbitDebug || null, latestChange: 'Rescue now uses a temporary generated Cloud Forest mini-wilderness with the authored locale and full mini-map residency; cleaned up after playback. Fight uses the rescue wide shot; Spearhead enters from outside the prior view; moving humanoids animate legs; final player stance yaw obeys body/neck deadzones; tighter surveyor shots and rear chair with departure hiding; lower farm camera, moving two-character follow shot and facade view after both arrivals; intro wind-only audio.' }), // Mobile/debug-panel callers can inspect live cinematic ownership without a console.
+        debugSnapshot: () => ({ active: !!cutscenePreviewActive, currentArea, stageId: cutscenePreviewStageId, zoomPercent: cutscenePreviewZoomPercent, horizontalCameraSqueeze: _cameraHorizontalDebug, orbit: window.CinematicCameraRuntime?.activeCamera?.()?.orbitDebug || null, farmFraming: (() => { const shot = window.CinematicCameraRuntime?.activeCamera?.(); return shot?.id?.startsWith('farm_introduction_') ? { intendedPosition: shot.position, intendedTarget: shot.target, intendedFov: shot.fovDeg, actualPosition: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, actualFov: camera.fov } : null; })(), latestChange: 'Rescue now uses a temporary generated Cloud Forest mini-wilderness with the authored locale and full mini-map residency; cleaned up after playback. Fight uses the rescue wide shot; Spearhead enters from outside the prior view; moving humanoids animate legs; final player stance yaw obeys body/neck deadzones; tighter surveyor shots and rear chair with departure hiding; collision-clear far-edge farm and whole-house cuts, moving two-character follow shot and facade view after both arrivals; intro wind-only audio.' }), // Mobile/debug-panel callers can inspect live cinematic ownership without a console.
       });
 
       if (window.__hobunjiCutscenePreview) {

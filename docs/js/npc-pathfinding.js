@@ -822,7 +822,16 @@
     Object.defineProperty(array, '__npcCollisionAwarePush', { value: true, configurable: true });
     array.push = function npcCollisionAwareWalkerPush(...walkers) {
       for (const walker of walkers) decorateWalkerCollision(walker);
-      return originalPush.apply(this, walkers);
+      const length = originalPush.apply(this, walkers);
+      for (const walker of walkers) window.NpcHeldEquipment?.registerWalker?.(walker); // Adopt after collision decoration and insertion.
+      return length;
+    };
+    const originalSplice = array.splice; // Preserve native insertion/removal semantics.
+    array.splice = function npcHeldRosterSplice(...args) {
+      const removed = originalSplice.apply(this, args);
+      for (const walker of removed) if (!this.includes(walker)) window.NpcHeldEquipment?.unregisterWalker?.(walker);
+      for (let i = 2; i < args.length; i++) window.NpcHeldEquipment?.registerWalker?.(args[i]);
+      return removed;
     };
     return array;
   }

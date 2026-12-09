@@ -139,7 +139,14 @@ const quickCombat = { abilities: { register() {} } }; // Use the production atta
 vm.runInNewContext(fs.readFileSync('docs/js/combat/combat-quickattacks.js', 'utf8'), { window: { Combat: quickCombat }, performance: context.performance });
 context.Combat.quickAttackData.conditionalEffectScale = quickCombat.quickAttackData.conditionalEffectScale;
 context.Combat.getQuickAttackConditions = (d, target) => ({ ...oldEvaluator(d, target), exhausted: target === near });
+// The shared humanoid anchor must replace the legacy popup center only for registered humanoids.
+context.PNGPlaneAvatar = { actorCombatAimPoint: target => target === near ? { x: 0.25, y: 0.4, z: -0.1 } : null };
 const dualState = context.QuickAttackBonusIndicator.getReadyState(1016);
+const humanoidCue = dualState.readyTargets.find(entry => entry.target === near);
+assert.equal(humanoidCue.paintedBodyAnchor, true);
+assert.deepEqual(humanoidCue.anchor, { x: 0.25, y: 0.4, z: -0.1 });
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).paintedBodyAnchor, false);
+delete context.PNGPlaneAvatar;
 assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 2);
 assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 0.5);
 scheduledFrame({ timestamp: 1016.1 });

@@ -750,6 +750,7 @@
   window.DebugHitboxes = {
     init,
     draw: drawDebugOverlays,
+    hasActiveOverlay: () => !!(deps?.getShowHitboxes?.() || deps?.getShowInteractionRaycast?.() || deps?.getShowShoulderPetAttachmentPoints?.()), // Canvas owner can retain unchanged empty/rain overlays.
     noteInteractionFocus,
     clearInteractionFocus,
   };

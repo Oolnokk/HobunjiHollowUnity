@@ -112,7 +112,7 @@ async function main() {
       inventory,
       saveMemberWorldData() {},
       saveFarmLayout() {},
-      captureMemberWorldData(meta) { return meta; },
+      captureMemberWorldData(meta, saveClock) { assert.equal(saveClock, true, 'direct folder capture includes current calendar'); return meta; },
     });
     const directCapture = context.window.HobunjiRuntimeSave.captureSnapshot({ reason: 'test-auto' });
     assert.equal(directCapture.ok, true, 'direct folder capture still completes');
@@ -121,6 +121,28 @@ async function main() {
     assert.equal(Object.keys(directCapture.snapshot).includes('browserBaselineParts'), false,
       'transient browser baseline cannot be serialized into primary or recovery checkpoints');
 
+    // The production capture adapter returns fresh JSON; only the active world is live-mutated.
+    const scopedStorage=makeStorage({hobunjiSaveMeta:JSON.stringify({characters:[{id:'hero'}],worlds:[{id:'world-test'},{id:'inactive',history:[1,2,3]}]})});
+    context.localStorage=scopedStorage;
+    vm.runInContext(read('docs/js/save-snapshot-core.js'),context);
+    vm.runInContext(read('docs/js/character-meta-save.js'),context);
+    context.window.__hobunjiPlayerProfile.characterId='hero';
+    const live={items:[1]};
+    function captureActive(meta){meta.worlds[0].member=live;return meta;}
+    captureActive.activeWorldOnly=true;
+    context.window.FarmAnimals.init({captureMemberWorldData:captureActive,inventory});
+    const scoped=context.window.HobunjiRuntimeSave.captureSnapshot({reason:'test-scope'});
+    assert.equal(scoped.ok,true);
+    live.items.push(2);
+    assert.deepEqual(Array.from(scoped.snapshot.meta.worlds[0].member.items),[1]);
+    assert.deepEqual(Array.from(scoped.snapshot.meta.worlds[1].history),[1,2,3]);
+    assert.equal(context.window.__hobunjiRuntimeSaveDebug.snapshot().scopedMetadataCopies,1);
+    context.window.CharacterMetaSave.stageMutation('cross-world-test',(character,meta)=>{meta.worlds[1].live=live;});
+    const pendingCapture=context.window.HobunjiRuntimeSave.captureSnapshot({reason:'test-pending-scope'});
+    assert.equal(pendingCapture.ok,true);
+    live.items.push(3);
+    assert.deepEqual(Array.from(pendingCapture.snapshot.meta.worlds[1].live.items),[1,2],'pending cross-world changes still receive full detachment');
+    assert.equal(context.window.__hobunjiRuntimeSaveDebug.snapshot().fullMetadataCopies,2);
     console.log('OK  live Grehlr resource inventory is persisted before folder mirroring');
   }
 

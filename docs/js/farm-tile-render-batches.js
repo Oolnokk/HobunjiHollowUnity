@@ -358,7 +358,10 @@
       sources += meshes.length;
     };
     const time = now();
+    const validationPerf = window.PerfProfiler?.begin('farm batches: validate cache');
     const farmCached = farm && farmScanStillValid(scene, time);
+    window.PerfProfiler?.end(validationPerf);
+    const collectPerf = window.PerfProfiler?.begin('farm batches: collect sources');
     if (!farm) farmScan = null;
     for (const child of scene.children) {
       if (child.userData?.hobunjiStaticBatchGroup === true) {
@@ -383,7 +386,9 @@
       farmScan = { scene, scannedAt: time, members, state, buckets };
       stats.farmFullScans++;
     }
+    window.PerfProfiler?.end(collectPerf);
     if (!sources) return null;
+    const batchPerf = window.PerfProfiler?.begin('farm batches: prepare and hide');
     const record = recordFor(scene);
     const THREE = window.THREE;
     for (const [key, batch] of record.batches) {
@@ -401,18 +406,25 @@
       // Members from an unchanged cached group scan only need the same identities;
       // their signatures are re-checked on the group's next full scan.
       const current = members.cached ? sameMembers(batch, members) : isCurrent(batch, members);
-      if (!current) buildBatch(THREE, record, batch, members, members.tagged === true);
+      if (!current) {
+        const rebuildPerf=window.PerfProfiler?.begin('farm batches: rebuild geometry');
+        buildBatch(THREE, record, batch, members, members.tagged === true);
+        window.PerfProfiler?.end(rebuildPerf);
+      }
       batch.mesh.visible = true;
       for (const member of members) { member.visible = false; hidden.push(member); }
     }
     for (const [key, batch] of record.batches) if ((groups.get(key)?.length || 0) < 2) batch.mesh.visible = false;
+    window.PerfProfiler?.end(batchPerf);
     if (!hidden.length) return null;
     record.holder.visible = true;
     stats.sources = hidden.length;
     stats.batches = record.batches.size;
     return function restoreFarmTileBatches() {
+      const restorePerf=window.PerfProfiler?.begin('farm batches: restore sources');
       for (const mesh of hidden) mesh.visible = true;
       record.holder.visible = false;
+      window.PerfProfiler?.end(restorePerf);
     };
   }
 
@@ -424,6 +436,7 @@
   window.FarmTileRenderBatches = {
     suspendForRender,
     setEnabled,
+    hitchContext: () => ({enabled,...stats}), // Constant-size counters only; no member or geometry traversal.
     snapshot: () => ({ enabled, cellTiles: CELL_TILES, ...stats, rejectReasons: { ...rejectReasons }, batchSizes: (() => { const out = []; for (const r of [lastRecord]) if (r) for (const b of r.batches.values()) out.push(b.members.length); return out; })() }),
   };
 })();
