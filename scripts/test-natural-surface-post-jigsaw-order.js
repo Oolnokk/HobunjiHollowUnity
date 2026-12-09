@@ -471,6 +471,15 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===0,'unchanged failed plan does not spin');
   api.invalidateSpatialPlan(broken);now+=600;draw(s,[s]);for(let i=0;i<100&&!broken.children.length;i++){now+=16;draw(s,[s]);}
   assert(broken.children.length>1,'explicit invalidation permits recovery');
+  const wide=make();wide.geometry.scale(3,1,3);s.add(wide);const originalGeo=wide.geometry,baselineWrappers=api.preparationSnapshot().runtimeWrappers;now+=600;draw(s,[s]);
+  for(let i=0;i<100&&api.preparationSnapshot().runtimeWrappers===baselineWrappers;i++){now+=16;draw(s,[s]);}
+  assert(api.preparationSnapshot().runtimeWrappers>baselineWrappers&&!wide.children.length&&wide.geometry===originalGeo,'detached wrappers are staged without exposing children');
+  const newerNormal=originalGeo.attributes.normal.clone();originalGeo.setAttribute('normal',newerNormal);const cancelledWrappers=api.preparationSnapshot().runtimeCancelled;now+=16;draw(s,[s]);assert(api.preparationSnapshot().runtimeCancelled===cancelledWrappers+1&&!wide.children.length,'attribute replacement invalidates detached wrappers');
+  const retryWrappers=api.preparationSnapshot().runtimeWrappers;for(let i=0;i<100&&api.preparationSnapshot().runtimeWrappers===retryWrappers;i++){now+=16;draw(s,[s]);}
+  const newMat=new T.MeshBasicMaterial({color:0xabcdef});wide.material=newMat;wide.renderOrder=7;
+  for(let i=0;i<100&&!wide.children.length;i++){now+=16;draw(s,[s]);}
+  assert(wide.children.length>16&&wide.children.every(c=>c.material===newMat&&c.renderOrder===7&&c.geometry.attributes.normal===newerNormal),'commit uses current presentation and attribute identities');
+  assert(api.preparationSnapshot().runtimeWrappersPeak<=api.preparationSnapshot().runtimeWrapperBudget,'detached wrapper allocations respect per-frame cap');
 }
 // Streamed ordinary grass uses exactly the same UV and geometry output.
 {
@@ -479,13 +488,15 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(16,16,40,40).rotateX(-Math.PI/2),mat);m.userData.wildernessChunkOwnsGeometry=true;group.add(m);return m;};
   const a=make(),b=make(),old=a.geometry;const baseline=api.snapshot();
   window.NaturalSurfaceStretchRuntime.inspectObject=()=>{};
-  const iterator=api.bakeMeshStaged(a,{shareChunkTexture:true});let step=iterator.next(),steps=0;
-  while(!step.done){assert(a.geometry===old&&a.material===mat&&!a.userData.terrainJigsawBaked,'every UV checkpoint keeps source and material intact');steps++;step=iterator.next();}
+  const iterator=api.bakeMeshStaged(a,{shareChunkTexture:true});let step=iterator.next(),steps=0;const labels=new Set();
+  while(!step.done){assert(a.geometry===old&&a.material===mat&&!a.userData.terrainJigsawBaked,'every UV checkpoint keeps source and material intact');steps++;labels.add(step.value);step=iterator.next();}
   const immediate=api.bakeMesh(b,{shareChunkTexture:true});
   assert(steps>10&&JSON.stringify(step.value)===JSON.stringify(immediate),'staged and immediate stats match');
+  assert(labels.has('jigsaw: fill typed buffer')&&labels.has('jigsaw: accumulate bounding box')&&labels.has('jigsaw: accumulate bounding sphere'),'large output buffers and both bounds passes are sliced');
+  assert(api.snapshot().stagedUv.boundsVisits-baseline.stagedUv.boundsVisits===2*a.geometry.attributes.position.count,'bounds uses two rather than three full position scans');
   const serialize=m=>JSON.stringify({attrs:Object.entries(m.geometry.attributes).map(([k,v])=>[k,Array.from(v.array)]),index:Array.from(m.geometry.index.array),bounds:[m.geometry.boundingBox.min.toArray(),m.geometry.boundingBox.max.toArray()],sphere:[m.geometry.boundingSphere.center.toArray(),m.geometry.boundingSphere.radius],range:m.geometry.drawRange});
   assert(serialize(a)===serialize(b)&&a.material.map===b.material.map,'exact geometry and sampler sharing parity');
-  const cancelled=make(),g=cancelled.geometry,job=api.bakeMeshStaged(cancelled,{shareChunkTexture:true});job.next();job.return();
+  const cancelled=make(),g=cancelled.geometry,job=api.bakeMeshStaged(cancelled,{shareChunkTexture:true});let cancelStep=job.next();while(!cancelStep.done&&cancelStep.value!=='jigsaw: accumulate bounding sphere')cancelStep=job.next();assert(!cancelStep.done,'cancel reaches unpublished final geometry');job.return();
   assert(cancelled.geometry===g&&cancelled.material===mat&&api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs+2,'cancellation never acquires a texture lease');
   const changed=make(),change=api.bakeMeshStaged(changed,{shareChunkTexture:true});change.next();changed.geometry.attributes.uv.needsUpdate=true;
   let restarted=change.next();assert(!restarted.done&&!changed.userData.terrainJigsawBaked,'source edit restarts incrementally, not one synchronous bake');while(!restarted.done)restarted=change.next();assert(changed.userData.terrainJigsawBaked&&api.snapshot().stagedUv.restarted===baseline.stagedUv.restarted+1,'source edit restarts using current buffers');
@@ -496,6 +507,7 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   const textureChanged=make(),textureJob=api.bakeMeshStaged(textureChanged,{shareChunkTexture:true});textureJob.next();const sourceMap=mat.map;mat.map=new T.Texture({width:512,height:128});let textureStep=textureJob.next();assert(!textureStep.done&&!textureChanged.userData.terrainJigsawBaked,'texture replacement restarts incrementally');while(!textureStep.done)textureStep=textureJob.next();const expected=make();api.bakeMesh(expected,{shareChunkTexture:true});assert(serialize(textureChanged)===serialize(expected),'new texture dimensions determine final UVs');textureChanged.material.dispose();expected.material.dispose();mat.map=sourceMap;
   const unstable=make(),unstableJob=api.bakeMeshStaged(unstable,{shareChunkTexture:true});unstableJob.next();const fallbacks=api.snapshot().stagedUv.immediateFallbacks;for(let i=0;i<2;i++){unstable.geometry.attributes.uv.needsUpdate=true;assert(!unstableJob.next().done,'first two invalidations retry incrementally');}unstable.geometry.attributes.uv.needsUpdate=true;assert(unstableJob.next().done&&unstable.userData.terrainJigsawBaked&&api.snapshot().stagedUv.immediateFallbacks===fallbacks+1,'repeated invalidation falls back once');unstable.material.dispose();
   const lateOwner=make(),lateOwnerJob=api.bakeMeshStaged(lateOwner,{shareChunkTexture:true});lateOwnerJob.next();lateOwner.userData.onTerrainGeometryReady=()=>{};assert(lateOwnerJob.next().done&&lateOwner.userData.terrainJigsawBaked,'late geometry owner uses immediate preparation');lateOwner.material.dispose();
+  window.TerrainRenderChunks.setFinalizationSlicingEnabled(false);const legacyOutput=make(),legacyJob=api.bakeMeshStaged(legacyOutput,{shareChunkTexture:true});let legacyStep=legacyJob.next();while(!legacyStep.done){assert(!/fill typed buffer|accumulate bounding/.test(legacyStep.value),'finalization A/B keeps native conversion and bounds');legacyStep=legacyJob.next();}assert(serialize(legacyOutput)===serialize(b),'finalization rollback preserves geometry');legacyOutput.material.dispose();window.TerrainRenderChunks.setFinalizationSlicingEnabled(true);
   api.setStagedEnabled(false);const disabled=make();assert(api.bakeMeshStaged(disabled,{shareChunkTexture:true}).next().done&&disabled.userData.terrainJigsawBaked,'A/B off keeps immediate manual behavior');api.setStagedEnabled(true);
   assert(api.snapshot().stagedUv.cancelled===baseline.stagedUv.cancelled+4,'cancel, dispose and detach recorded');
   for(const m of [a,b,changed,disabled])m.material.dispose();
