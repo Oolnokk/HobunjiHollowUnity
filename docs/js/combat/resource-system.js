@@ -1011,14 +1011,17 @@
       : getEffectiveMax(entity, "health")) || 0);
   }
 
-  function applyHealthRecovery(entity, amount) {
+  function applyHealthRecovery(entity, amount, regenerationKeys) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(entity?.health > 0)) return 0;
     const before = Number(entity.health) || 0; // Used to keep resource-tick recovery from resurrecting dead actors or rounding tiny living Health to zero.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used so recovery and cap maintenance honor every installed maximum-Health reducer.
     const livingFloor = Math.min(before, effectiveMax); // Used to allow a lowered max-Health cap to reduce current Health while never reducing it further merely because recovery is rounded to tenths.
-    const lowHealthThreshold = Math.max(0, getLiveEffectiveHealthMax(entity)) * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
-    const lowHealthHealMultiplier = before < lowHealthThreshold ? statModifier(entity, 'lowHealthHealing') : 1; // Multiplies the existing Inhibited healing penalty without changing Health capacity.
+    const lowHealthThreshold = effectiveMax * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
+    const lowHealth = before < lowHealthThreshold; // Evaluated before the recovery transaction.
+    const lowHealthHealMultiplier = regenerationKeys
+      ? combinedStatModifier(entity, lowHealth ? [...regenerationKeys, 'lowHealthHealing'] : regenerationKeys)
+      : (lowHealth ? statModifier(entity, 'lowHealthHealing') : 1); // Passive healing groups its applicable equipment deltas; direct healing has only the low-Health channel.
     const recoveryAmount = Math.max(0, Number(amount) || 0) * timedDebuffModifier(entity, "healingReceived") * lowHealthHealMultiplier; // Inhibited scales recovery percentage without altering Health-affliction state.
     const target = clamp(before + recoveryAmount, 0, effectiveMax); // Used as the unrounded recovery target before the living floor is reapplied.
     entity.health = clamp(round1(target), livingFloor, effectiveMax);
@@ -1677,10 +1680,9 @@
     const mul = rest.rested ? 2 : 1;
     const isPlayer = entity === window.Combat?.deps?.player; // Used to apply the consumer's central regeneration modifiers.
     const staminaRegenMultiplier = timedDebuffModifier(entity, "staminaRegen"); // Sapped remains an independent multiplier for both ordinary and Exhausted Stamina.
-    const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Death's Momentum reduces ordinary Stamina regen only, without unintentionally slowing black-Stamina debt recovery.
     const healthRecoveryBlocked = opts.healthRecoveryBlocked === true; // Used by the shared combat-recovery policy to suppress automatic current-Health gains without disabling the rest of ResourceSystem maintenance.
     const healthRate = healthRecoveryBlocked ? 0 : (opts.healthRegenPerSec ?? cfg.healthRegenPerSec) * (isPlayer ? window.AlchemySystem?.getHealthRegenMultiplier?.() || 1 : 1)
-      * (rest.rested ? statModifier(entity, "healthRegen") : combinedStatModifier(entity, ["healthRegen", "healthRegenInCombat"])) * timedDebuffModifier(entity, "healthRegen"); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
+      * timedDebuffModifier(entity, "healthRegen"); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
     const staminaRegenBlocked = isStaminaRegenBlocked(entity); // Used to pause both ordinary and Exhausted Stamina regeneration while any held-action blocker is active.
 
     if (entity.exhaustion.active) {
@@ -1690,10 +1692,11 @@
       }
       clearExhaustedIfFull(entity);
     } else if (!staminaRegenBlocked) {
+      const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Only ordinary recovery uses Death's Momentum.
       entity.stamina = round1(clamp(entity.stamina + staminaRate * mul * dt, 0, getEffectiveMax(entity, "stamina")));
     }
 
-    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt);
+    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt, rest.rested ? ["healthRegen"] : ["healthRegen", "healthRegenInCombat"]);
 
     const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
     entity.proneT = entity.prone ? previousProneT + dt : 0;
