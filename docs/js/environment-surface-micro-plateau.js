@@ -73,7 +73,9 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Preserve physical coverage independently of color.
+  const SLUSH_MUD_RGB = Object.freeze([0.10, 0.075, 0.05]); // Linear wet-mud color for cap and actor tint.
+  const SLUSH_ICE_RGB = Object.freeze([0.55, 0.53, 0.50]); // Approximate authored ice grain for the actor atlas.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
   const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
@@ -277,7 +279,8 @@
       const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
       const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
       const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
-      pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+      pixels[i] = Math.round(255 * ice); // Red stores mud-to-ice composition; green retains the original alpha.
+      pixels[i + 1] = pixels[i + 2] = value;
       pixels[i + 3] = 255;
     }
     const texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
@@ -289,19 +292,20 @@
   }
 
   function compileSlushMask(shader) {
-    if (this.userData?.hobunjiOpaqueSlush === true) {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <alphamap_fragment>', '');
-      return; // No opacity texture sample in ordinary opaque mode.
-    }
-    // Three r128 uses one UV transform for map and alphaMap. Keep connected
-    // color UVs intact and sample alpha independently from absolute X/Z.
-    // Chunk vertices are already world-grid coordinates (identity parent).
+    const opaque = this.userData?.hobunjiOpaqueSlush === true;
+    // Preserve connected grain UVs; one world-grid lookup supplies composition and coverage.
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlushMaskUv = position.xz / ' + SLUSH_MASK_TILES.toFixed(1) + ';');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
-      .replace('#include <alphamap_fragment>', '#ifdef USE_ALPHAMAP\n diffuseColor.a *= texture2D(alphaMap, vSlushMaskUv).g;\n#endif');
+      .replace('#include <alphamap_fragment>', [
+        '#ifdef USE_ALPHAMAP',
+        ' vec4 slushMacro = texture2D(alphaMap, vSlushMaskUv);',
+        ' diffuseColor.rgb = mix(vec3(' + SLUSH_MUD_RGB.join(',') + '), diffuseColor.rgb, slushMacro.r);',
+        opaque ? '' : ' diffuseColor.a *= slushMacro.g;',
+        '#endif'
+      ].join('\n'));
   }
 
   function applySlushTexture(target) {
@@ -309,15 +313,16 @@
     target.map = slushTexture;
     target.alphaMap = slushAlphaMask;
     target.onBeforeCompile = compileSlushMask;
-    target.customProgramCacheKey = function () { return 'slush-world-mask-v2:' + (this.userData?.hobunjiOpaqueSlush === true ? 'opaque' : 'masked'); }; // Do not share the ordinary MeshBasicMaterial program.
-    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
-      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
-      if (this.userData?.hobunjiOpaqueSlush === true) this.opacityNode = materialReference('opacity', 'float');
-      else {
-        const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
-        this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
-      }
-      return base();
+    target.customProgramCacheKey = function () { return 'slush-world-mask-v3:' + (this.userData?.hobunjiOpaqueSlush === true ? 'opaque' : 'masked'); };
+    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-composition:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
+      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry, diffuseColor, vec3, mix } = window.THREE.TSL;
+      const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
+      const macro = mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).toVar(); // Share color and opacity sample.
+      const opacity = materialReference('opacity', 'float');
+      this.opacityNode = this.userData?.hobunjiOpaqueSlush === true ? opacity : opacity.mul(macro.g);
+      const result = base();
+      diffuseColor.rgb.assign(mix(vec3(...SLUSH_MUD_RGB), diffuseColor.rgb, macro.r));
+      return result;
     });
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
     target.opacity = 1; // The separate alpha mask alone controls physical blending.
@@ -1351,7 +1356,7 @@
   // Once per experimental main draw, never from an individual fragment or limb.
   function slushFragmentSource(scene) {
     if (activeMode !== 'slush' || !root || root.parent !== scene || !hasCameraSurface()) return null;
-    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask };
+    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask, mudRGB: SLUSH_MUD_RGB, iceRGB: SLUSH_ICE_RGB };
   }
 
   function bindGroundProjection(object) {

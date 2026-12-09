@@ -146,7 +146,11 @@ for (const mode of ['snow','slush']) {
     const shader = {vertexShader:'#include <common>\n#include <begin_vertex>', fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
     surfaceMaterial.onBeforeCompile(shader);
     assert.match(shader.vertexShader, /position\.xz \/ 48\.0/, 'absolute grid coordinates span many tiles, independent of color UVs');
-    assert.match(shader.fragmentShader, /texture2D\(alphaMap, vSlushMaskUv\)\.g/);
+    assert.match(shader.fragmentShader, /vec4 slushMacro = texture2D\(alphaMap, vSlushMaskUv\)/);
+    assert.match(shader.fragmentShader, /diffuseColor\.a \*= slushMacro\.g/);
+    assert.match(shader.fragmentShader, /diffuseColor\.rgb = mix\(.*slushMacro\.r\)/);
+    assert.equal(Math.min(...data.filter((_,i)=>i%4===0)),0,'mud-rich patches have zero ice fraction');
+    assert.equal(Math.max(...data.filter((_,i)=>i%4===0)),255,'ice-rich patches retain full authored grain');
     assert.equal(api.debugSnapshot().slushMaskTiles, 48);
     assert.ok(rgba[0] < rgba[4] && rgba[4] < rgba[8], 'remaining ice is lighter than wet slush');
     assert.notEqual(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().map, surfaceMaterial.map, 'snow texture is independent');

@@ -17,8 +17,7 @@
   let atlas = null, mask = null, lastSourceMask = null;
   const origin = new THREE.Vector2(); // Origin of the current texture window.
   const active = {value:0}, atlasUniform = {value:null}, maskUniform = {value:null}, originUniform = {value:origin};
-  const color = new THREE.Color(0x817c70); // Approximate the authored muddy RGB; retain the macro pattern with independent actor coverage.
-  const colorUniform = {value:color};
+  const fallbackColor = new THREE.Color(0x817c70); // Match physical fallback before the authored macro mask loads.
   let enabled = false, scopeActive = false, scopeOpen = false, lastScene = null, revision = -1, uploads = 0, lastWetTiles = 0;
   let lastPortraitTargets = 0, lastPortraitPatched = 0, lastEarlyCovers = 0; // Mobile Pixel Probe, including dry sort-only frames.
   let frames = 0, materialCount = 0, lastMaterials = 0, lastReason = 'disabled';
@@ -37,8 +36,9 @@
     atlas.flipY = false;
     atlasUniform.value = atlas;
     // Keep texture bindings stable even when the cap's asynchronous mask loads.
-    mask = new THREE.DataTexture(new Uint8Array(MASK_SIZE * MASK_SIZE * 4).fill(SLUSH_FALLBACK_ALPHA),
-      MASK_SIZE, MASK_SIZE, THREE.RGBAFormat);
+    const maskData = new Uint8Array(MASK_SIZE * MASK_SIZE * 4); // Private RGBA: linear color and double-blended coverage.
+    copySlushTintMask(null,maskData);
+    mask = new THREE.DataTexture(maskData,MASK_SIZE,MASK_SIZE,THREE.RGBAFormat);
     mask.minFilter = mask.magFilter = THREE.LinearFilter;
     mask.wrapS = mask.wrapT = THREE.RepeatWrapping;
     mask.generateMipmaps = false;
@@ -112,16 +112,15 @@
 
   // Reuse the private atlas mask texture: remap once when the authored mask
   // changes, never modify the shared cap texture or add fragment math.
-  function copySlushTintMask(source, target) {
-    if (!source || source.length!==target.length) {
-      target.fill(SLUSH_FALLBACK_ALPHA);
-      return;
-    }
+  function copySlushTintMask(source, target, mudRGB, iceRGB) {
+    const valid=source && source.length===target.length;
+    const fallback=[fallbackColor.r,fallbackColor.g,fallbackColor.b];
+    const mud=mudRGB||fallback, ice=iceRGB||fallback; // Owner supplies muddy endpoint and approximate ice grain.
     for(let i=0;i<target.length;i+=4){
-      const alpha=source[i+1]/255; // Green is the cap's actual physical opacity.
-      const value=Math.round(255*(1-(1-alpha)**2)); // Equivalent coverage of two identical alpha blends.
-      target[i]=target[i+1]=target[i+2]=value;
-      target[i+3]=255;
+      const fraction=valid?source[i]/255:0;
+      for(let c=0;c<3;c++)target[i+c]=Math.round(255*(valid?mud[c]+(ice[c]-mud[c])*fraction:fallback[c]));
+      const alpha=valid?source[i+1]/255:0.5;
+      target[i+3]=valid?Math.round(255*(1-(1-alpha)**2)):SLUSH_FALLBACK_ALPHA;
     }
   }
 
@@ -146,7 +145,7 @@
     const sourceMask=source?.mask || null;
     if (sourceMask!==lastSourceMask) {
       lastSourceMask=sourceMask;
-      copySlushTintMask(sourceMask?.image?.data,mask.image.data);
+      copySlushTintMask(sourceMask?.image?.data,mask.image.data,source?.mudRGB,source?.iceRGB);
       mask.needsUpdate=true;
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
     }
@@ -158,7 +157,6 @@
     uniform sampler2D hobunjiWetHeights;
     uniform sampler2D hobunjiWetMask;
     uniform vec2 hobunjiWetOrigin;
-    uniform vec3 hobunjiWetColor;
     varying vec3 hobunjiWetWorld;
     float hobunjiWetAxis(float p, float n) {
       if (n < 4.5) return p < 0.22 ? p/0.22 : p < 0.78 ? 1.0+(p-0.22)/0.56 : 2.0+(p-0.78)/0.22;
@@ -189,7 +187,7 @@
         vec2 cell=min(floor(q),vec2(n-2.0));
         vec4 h=texture2D(hobunjiWetHeights,(base+cell+0.5)/size);
         slushY=hobunjiWetHeight(h,q-cell);
-        tint=vec4(hobunjiWetColor,texture2D(hobunjiWetMask,hobunjiWetWorld.xz/48.0).g);
+        tint=texture2D(hobunjiWetMask,hobunjiWetWorld.xz/48.0);
       }
       float surfaceY=slushY;
       if (kinds.y > 0.5) {
@@ -227,7 +225,6 @@
         origin:uniform(origin).setGroup(renderGroup),
         atlas:texture(atlas),
         mask:texture(maskUniform.value),
-        color:uniform(color),
       };
     }
     const n=gpuNodes;
@@ -252,7 +249,7 @@
         const cell=min(floor(q),vec2(kinds.x.sub(2)));
         const h=n.atlas.sample(base.add(cell).add(0.5).div(size)).toVar();
         surfaceY.assign(height(h,q.sub(cell)));
-        tint.assign(vec4(n.color,n.mask.sample(positionWorld.xz.div(48)).g));
+        tint.assign(n.mask.sample(positionWorld.xz.div(48)));
       });
       If(kinds.y.greaterThan(0.5),()=>{
         const h=n.atlas.sample(header.add(vec2(0,1)).div(size)).toVar();
@@ -300,7 +297,7 @@
   `;
   function outlineUniforms(uniforms) {
     return Object.assign(uniforms,{hobunjiWetActive:{value:0},hobunjiWetHeights:atlasUniform,
-      hobunjiWetMask:maskUniform,hobunjiWetOrigin:originUniform,hobunjiWetColor:colorUniform});
+      hobunjiWetMask:maskUniform,hobunjiWetOrigin:originUniform});
   }
   function nodeClipOutline() {
     const { If, Discard }=THREE.TSL;
@@ -324,7 +321,7 @@
         const colorNode=original.fragmentNode;
         variant.fragmentNode=THREE.TSL.Fn(()=>{nodeClipOutline();return colorNode;})();
       }else{
-        window.HobunjiNodePorts.extend(variant,'setupDiffuseColor','wet-limb-outline-mask-v1',(builder,base)=>{
+        window.HobunjiNodePorts.extend(variant,'setupDiffuseColor','wet-limb-outline-mask-v2',(builder,base)=>{
           base();nodeClipOutline();
         });
       }
@@ -402,15 +399,14 @@
       shader.uniforms.hobunjiWetHeights=atlasUniform;
       shader.uniforms.hobunjiWetMask=maskUniform;
       shader.uniforms.hobunjiWetOrigin=originUniform;
-      shader.uniforms.hobunjiWetColor=colorUniform;
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 hobunjiWetWorld;')
         .replace('#include <project_vertex>','hobunjiWetWorld = (modelMatrix * vec4(transformed,1.0)).xyz;\n#include <project_vertex>');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <specularmap_fragment>','diffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);\n#include <specularmap_fragment>'); // After authored ink/alpha policy, before outgoing RGB is calculated.
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v8',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v9',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v8';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v9';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;
