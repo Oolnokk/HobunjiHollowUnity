@@ -1,0 +1,1650 @@
+{
+  "baseline": "ce112c2ce523e8c52d44903a84840aec90e7feca",
+  "note": "Authored constants only. No new gameplay values, no actual stacking or encounter results inferred from these entries.",
+  "sources": {
+    "docs/js/alchemy-system.js": "91fa961774a7e40782cead8e8d611a85e2acd51a",
+    "docs/js/clothing-weaving-system.js": "2d4f5c983e11218a5193bf400742f1b0e17f2807",
+    "docs/js/metal-armor-system.js": "c5b9c3b138bca14e028e0e0d4367f17d21a7ad27",
+    "docs/js/temple-prayer-rest-blessings.js": "4659e61288fb1a820b979bf3ca63d684b51ca24b",
+    "docs/js/stable-animal-perk-adjustments.js": "18362dcc26abd2cbd2700386a3d889b8140fc0c4",
+    "docs/js/combat/fey-illusions.js": "5ae4e31de59b019e3452f55ef28db0e7b4a1c517",
+    "docs/config/modular-weapons.js": "49447b15d0deedc0a03893aa222e1d1b1182fe85",
+    "docs/js/stable-animal-training-refinements.js": "6409481cd3e1b4110358649542349ba3983114ac",
+    "docs/js/combat/ranged-weapons.js": "0a8b1cfc98defef43a904d9154dd65ca51be4290"
+  },
+  "alchemy": {
+    "RECIPE_DEFS": {
+      "healingPotion": {
+        "id": "healingPotion",
+        "traits": {
+          "humour": "flesh",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "flesh.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Healing Potion",
+        "icon": "🧪",
+        "useMode": "drink",
+        "application": "restoreHealth",
+        "amount": 32,
+        "desc": "Instantly restores Health."
+      },
+      "greaterHealingPotion": {
+        "id": "greaterHealingPotion",
+        "traits": {
+          "humour": "flesh",
+          "drive": "restore",
+          "magnetism": "fire"
+        },
+        "traitKey": "flesh.restore.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Greater Healing Potion",
+        "icon": "🧪",
+        "useMode": "drink",
+        "application": "restoreHealth",
+        "amount": 68,
+        "desc": "Instantly restores substantially more Health."
+      },
+      "staminaPotion": {
+        "id": "staminaPotion",
+        "traits": {
+          "humour": "breath",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "breath.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Stamina Potion",
+        "icon": "⚗️",
+        "useMode": "drink",
+        "application": "restoreStamina",
+        "amount": 34,
+        "exhaustionAmount": 28,
+        "desc": "Restores Stamina and black-Stamina debt."
+      },
+      "greaterStaminaPotion": {
+        "id": "greaterStaminaPotion",
+        "traits": {
+          "humour": "breath",
+          "drive": "restore",
+          "magnetism": "fire"
+        },
+        "traitKey": "breath.restore.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Greater Stamina Potion",
+        "icon": "⚗️",
+        "useMode": "drink",
+        "application": "restoreStamina",
+        "amount": 72,
+        "exhaustionAmount": 62,
+        "desc": "Restores substantially more Stamina and Exhaustion."
+      },
+      "potionOfBalance": {
+        "id": "potionOfBalance",
+        "traits": {
+          "humour": "bones",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "bones.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Potion of Balance",
+        "icon": "⚖️",
+        "useMode": "drink",
+        "application": "restoreFooting",
+        "amount": 45,
+        "desc": "Restores Footing."
+      },
+      "controlRemedy": {
+        "id": "controlRemedy",
+        "traits": {
+          "humour": "bones",
+          "drive": "restore",
+          "magnetism": "earth"
+        },
+        "traitKey": "bones.restore.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 2,
+        "label": "Control Remedy",
+        "icon": "🪨",
+        "useMode": "drink",
+        "application": "cleanseFamily",
+        "family": "control",
+        "amount": 42,
+        "desc": "Removes Control-family afflictions."
+      },
+      "woundRemedy": {
+        "id": "woundRemedy",
+        "traits": {
+          "humour": "blood",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "blood.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Wound Remedy",
+        "icon": "🩹",
+        "useMode": "drink",
+        "application": "cleanseFamily",
+        "family": "damage",
+        "amount": 48,
+        "desc": "Removes Damage-family afflictions."
+      },
+      "mendingDraught": {
+        "id": "mendingDraught",
+        "traits": {
+          "humour": "flesh",
+          "drive": "restore",
+          "magnetism": "earth"
+        },
+        "traitKey": "flesh.restore.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 2,
+        "label": "Mending Draught",
+        "icon": "🫗",
+        "useMode": "drink",
+        "application": "cleanseFamily",
+        "family": "offensiveDebuff",
+        "amount": 42,
+        "desc": "Removes Offensive-Debuff-family afflictions."
+      },
+      "potionOfClarity": {
+        "id": "potionOfClarity",
+        "traits": {
+          "humour": "senses",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "senses.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Potion of Clarity",
+        "icon": "👁️",
+        "useMode": "drink",
+        "application": "cleanseFamily",
+        "family": "defensiveDebuff",
+        "amount": 42,
+        "desc": "Removes Defensive-Debuff-family afflictions."
+      },
+      "antidote": {
+        "id": "antidote",
+        "traits": {
+          "humour": "bile",
+          "drive": "restore",
+          "magnetism": "water"
+        },
+        "traitKey": "bile.restore.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Antidote",
+        "icon": "🌿",
+        "useMode": "drink",
+        "application": "cleanseTag",
+        "tag": "toxin",
+        "amount": 50,
+        "desc": "Removes toxin-tagged afflictions across families."
+      },
+      "soberingDraught": {
+        "id": "soberingDraught",
+        "traits": {
+          "humour": "bile",
+          "drive": "restore",
+          "magnetism": "fire"
+        },
+        "traitKey": "bile.restore.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Sobering Draught",
+        "icon": "☕",
+        "useMode": "drink",
+        "application": "cleanseTag",
+        "tag": "alcohol",
+        "amount": 65,
+        "desc": "Rapidly reduces drunkenness."
+      },
+      "perfumeOfBlossoms": {
+        "id": "perfumeOfBlossoms",
+        "traits": {
+          "humour": "senses",
+          "drive": "greaten",
+          "magnetism": "water"
+        },
+        "traitKey": "senses.greaten.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Blossom Perfume",
+        "icon": "🌸",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "healthRegen",
+        "kissEffectLabel": "Health recovery",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Their kisses grant increased Health recovery until you give them another perfume."
+      },
+      "perfumeOfStone": {
+        "id": "perfumeOfStone",
+        "traits": {
+          "humour": "senses",
+          "drive": "greaten",
+          "magnetism": "earth"
+        },
+        "traitKey": "senses.greaten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Stoneflower Perfume",
+        "icon": "🪻",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "maxFooting",
+        "kissEffectLabel": "Maximum Footing",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Their kisses grant increased maximum Footing until you give them another perfume."
+      },
+      "perfumeOfEmbers": {
+        "id": "perfumeOfEmbers",
+        "traits": {
+          "humour": "senses",
+          "drive": "greaten",
+          "magnetism": "fire"
+        },
+        "traitKey": "senses.greaten.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 1,
+        "label": "Ember Perfume",
+        "icon": "🌺",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "maxStamina",
+        "kissEffectLabel": "Maximum Stamina",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Their kisses grant increased maximum Stamina until you give them another perfume."
+      },
+      "perfumeOfZephyrs": {
+        "id": "perfumeOfZephyrs",
+        "traits": {
+          "humour": "senses",
+          "drive": "lighten",
+          "magnetism": "wind"
+        },
+        "traitKey": "senses.lighten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Zephyr Perfume",
+        "icon": "🌼",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "footingRegen",
+        "kissEffectLabel": "Footing recovery",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Their kisses grant increased Footing recovery until you give them another perfume."
+      },
+      "perfumeOfVigor": {
+        "id": "perfumeOfVigor",
+        "traits": {
+          "humour": "senses",
+          "drive": "restore",
+          "magnetism": "earth"
+        },
+        "traitKey": "senses.restore.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Heartwood Perfume",
+        "icon": "💞",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "staminaRegen",
+        "kissEffectLabel": "Stamina recovery",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase stamina recovery until a different perfume is gifted."
+      },
+      "perfumeOfMight": {
+        "id": "perfumeOfMight",
+        "traits": {
+          "humour": "blood",
+          "drive": "greaten",
+          "magnetism": "wind"
+        },
+        "traitKey": "blood.greaten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Valor Perfume",
+        "icon": "💪",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "outgoingDamage",
+        "kissEffectLabel": "Outgoing damage",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase outgoing damage until a different perfume is gifted."
+      },
+      "perfumeOfImpact": {
+        "id": "perfumeOfImpact",
+        "traits": {
+          "humour": "bones",
+          "drive": "greaten",
+          "magnetism": "wind"
+        },
+        "traitKey": "bones.greaten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Thunder Perfume",
+        "icon": "💥",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "footingDamage",
+        "kissEffectLabel": "Footing damage",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase footing damage until a different perfume is gifted."
+      },
+      "perfumeOfQuickness": {
+        "id": "perfumeOfQuickness",
+        "traits": {
+          "humour": "senses",
+          "drive": "lighten",
+          "magnetism": "water"
+        },
+        "traitKey": "senses.lighten.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Spark Perfume",
+        "icon": "⚡",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "attackSpeed",
+        "kissEffectLabel": "Attack speed",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase attack speed until a different perfume is gifted."
+      },
+      "perfumeOfFleetness": {
+        "id": "perfumeOfFleetness",
+        "traits": {
+          "humour": "bones",
+          "drive": "lighten",
+          "magnetism": "earth"
+        },
+        "traitKey": "bones.lighten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Fleetfoot Perfume",
+        "icon": "🏃",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "movementSpeed",
+        "kissEffectLabel": "Movement speed",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase movement speed until a different perfume is gifted."
+      },
+      "perfumeOfEfficiency": {
+        "id": "perfumeOfEfficiency",
+        "traits": {
+          "humour": "breath",
+          "drive": "lighten",
+          "magnetism": "earth"
+        },
+        "traitKey": "breath.lighten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Feather Perfume",
+        "icon": "🪶",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "staminaSpend",
+        "kissEffectLabel": "Stamina costs",
+        "kissBonus": 0.1,
+        "kissReduces": true,
+        "desc": "Gift to your spouse. Kisses reduce stamina costs until a different perfume is gifted."
+      },
+      "perfumeOfThickblood": {
+        "id": "perfumeOfThickblood",
+        "traits": {
+          "humour": "blood",
+          "drive": "restore",
+          "magnetism": "earth"
+        },
+        "traitKey": "blood.restore.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Thickblood Perfume",
+        "icon": "🩸",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "incomingDamageAffliction",
+        "kissEffectLabel": "Harmful Damage-affliction buildup",
+        "kissBonus": 0.1,
+        "kissReduces": true,
+        "desc": "Gift to your spouse. Kisses reduce harmful damage-affliction buildup until a different perfume is gifted."
+      },
+      "perfumeOfDevotion": {
+        "id": "perfumeOfDevotion",
+        "traits": {
+          "humour": "blood",
+          "drive": "lighten",
+          "magnetism": "wind"
+        },
+        "traitKey": "blood.lighten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Devotion Perfume",
+        "icon": "💝",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "positiveFavor",
+        "kissEffectLabel": "Positive Favor gains",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase positive favor gains until a different perfume is gifted."
+      },
+      "perfumeOfInsight": {
+        "id": "perfumeOfInsight",
+        "traits": {
+          "humour": "senses",
+          "drive": "lighten",
+          "magnetism": "earth"
+        },
+        "traitKey": "senses.lighten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Insight Perfume",
+        "icon": "👁️",
+        "useMode": "gift",
+        "application": "spousePerfume",
+        "kissStat": "perception",
+        "kissEffectLabel": "Perception",
+        "kissBonus": 0.1,
+        "desc": "Gift to your spouse. Kisses increase perception until a different perfume is gifted."
+      },
+      "potionOfFertility": {
+        "id": "potionOfFertility",
+        "traits": {
+          "humour": "blood",
+          "drive": "lighten",
+          "magnetism": "water"
+        },
+        "traitKey": "blood.lighten.water",
+        "basePotency": 1,
+        "brewWeight": 0.1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Potion of Fertility",
+        "icon": "🥚",
+        "useMode": "livestock",
+        "application": "reduceBreedingDays",
+        "daysReduced": 1,
+        "desc": "Reduces an active breeding pair’s remaining time by one in-game day. Administer to either parent or through the Farm tab."
+      },
+      "breedingGigantism": {
+        "id": "breedingGigantism",
+        "traits": {
+          "humour": "bones",
+          "drive": "greaten",
+          "magnetism": "water"
+        },
+        "traitKey": "bones.greaten.water",
+        "basePotency": 1,
+        "brewWeight": 0.1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Breeding Potion of Gigantism",
+        "icon": "🐘",
+        "useMode": "livestock",
+        "application": "nextOffspringSize",
+        "sizeShift": 1,
+        "desc": "Raises the affected animal's next offspring by one Size class."
+      },
+      "potionOfPoise": {
+        "id": "potionOfPoise",
+        "traits": {
+          "humour": "bones",
+          "drive": "greaten",
+          "magnetism": "earth"
+        },
+        "traitKey": "bones.greaten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Potion of Poise",
+        "icon": "🗿",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "maxFooting",
+        "magnitude": 0.35,
+        "durationS": 90,
+        "desc": "Temporarily increases maximum Footing."
+      },
+      "potionOfImpact": {
+        "id": "potionOfImpact",
+        "traits": {
+          "humour": "bones",
+          "drive": "greaten",
+          "magnetism": "fire"
+        },
+        "traitKey": "bones.greaten.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 1,
+        "label": "Potion of Impact",
+        "icon": "💥",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "footingDamage",
+        "magnitude": 1.5,
+        "durationS": 15,
+        "desc": "Enormously increases knockback and Footing damage briefly."
+      },
+      "potionOfRegeneration": {
+        "id": "potionOfRegeneration",
+        "traits": {
+          "humour": "flesh",
+          "drive": "greaten",
+          "magnetism": "water"
+        },
+        "traitKey": "flesh.greaten.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Potion of Regeneration",
+        "icon": "💚",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "healthRegen",
+        "magnitude": 1,
+        "durationS": 90,
+        "desc": "Increases existing Health regeneration."
+      },
+      "potionOfStrength": {
+        "id": "potionOfStrength",
+        "traits": {
+          "humour": "flesh",
+          "drive": "greaten",
+          "magnetism": "earth"
+        },
+        "traitKey": "flesh.greaten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Potion of Strength",
+        "icon": "💪",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "outgoingDamage",
+        "magnitude": 0.5,
+        "durationS": 90,
+        "desc": "Increases outgoing damage, Footing damage, and chopping, digging, and mining speed."
+      },
+      "potionOfFury": {
+        "id": "potionOfFury",
+        "traits": {
+          "humour": "flesh",
+          "drive": "greaten",
+          "magnetism": "fire"
+        },
+        "traitKey": "flesh.greaten.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 1,
+        "label": "Potion of Fury",
+        "icon": "🔥",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "outgoingDamage",
+        "magnitude": 1,
+        "durationS": 15,
+        "desc": "Greatly increases outgoing damage very briefly."
+      },
+      "potionOfQuickness": {
+        "id": "potionOfQuickness",
+        "traits": {
+          "humour": "flesh",
+          "drive": "greaten",
+          "magnetism": "wind"
+        },
+        "traitKey": "flesh.greaten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Potion of Quickness",
+        "icon": "⚡",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "attackSpeed",
+        "magnitude": 0.42,
+        "durationS": 52,
+        "desc": "Increases attack and action speed."
+      },
+      "potionOfEndurance": {
+        "id": "potionOfEndurance",
+        "traits": {
+          "humour": "breath",
+          "drive": "greaten",
+          "magnetism": "water"
+        },
+        "traitKey": "breath.greaten.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Potion of Endurance",
+        "icon": "🫁",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "maxStamina",
+        "secondaryStat": "staminaRegen",
+        "magnitude": 0.35,
+        "durationS": 90,
+        "desc": "Increases Stamina capacity and regeneration."
+      },
+      "potionOfVigor": {
+        "id": "potionOfVigor",
+        "traits": {
+          "humour": "breath",
+          "drive": "greaten",
+          "magnetism": "fire"
+        },
+        "traitKey": "breath.greaten.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 1,
+        "label": "Potion of Vigor",
+        "icon": "⚡",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "staminaRegen",
+        "magnitude": 2.4,
+        "durationS": 15,
+        "desc": "Provides extremely strong Stamina recovery briefly."
+      },
+      "thickbloodPotion": {
+        "id": "thickbloodPotion",
+        "traits": {
+          "humour": "blood",
+          "drive": "greaten",
+          "magnetism": "earth"
+        },
+        "traitKey": "blood.greaten.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 1,
+        "label": "Thickblood Potion",
+        "icon": "🩸",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "incomingDamageAffliction",
+        "magnitude": 0.55,
+        "durationS": 90,
+        "desc": "Reduces incoming Damage-family affliction buildup."
+      },
+      "lovePotion": {
+        "id": "lovePotion",
+        "traits": {
+          "humour": "blood",
+          "drive": "greaten",
+          "magnetism": "fire"
+        },
+        "traitKey": "blood.greaten.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 1,
+        "label": "Love Potion",
+        "icon": "💗",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "positiveFavor",
+        "magnitude": 1,
+        "durationS": 15,
+        "desc": "Temporarily doubles positive NPC favor gains."
+      },
+      "potionOfPerception": {
+        "id": "potionOfPerception",
+        "traits": {
+          "humour": "senses",
+          "drive": "greaten",
+          "magnetism": "wind"
+        },
+        "traitKey": "senses.greaten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Potion of Perception",
+        "icon": "👁️",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "perception",
+        "magnitude": 0.6,
+        "durationS": 52,
+        "desc": "Boosts existing Perception-weighted mechanics."
+      },
+      "breedingPygmation": {
+        "id": "breedingPygmation",
+        "traits": {
+          "humour": "bones",
+          "drive": "lighten",
+          "magnetism": "water"
+        },
+        "traitKey": "bones.lighten.water",
+        "basePotency": 1,
+        "brewWeight": 0.1,
+        "elementalTuning": "water",
+        "baseBatch": 1,
+        "label": "Breeding Potion of Pygmation",
+        "icon": "🐁",
+        "useMode": "livestock",
+        "application": "nextOffspringSize",
+        "sizeShift": -1,
+        "desc": "Lowers the affected animal's next offspring by one Size class."
+      },
+      "potionOfSpeed": {
+        "id": "potionOfSpeed",
+        "traits": {
+          "humour": "bones",
+          "drive": "lighten",
+          "magnetism": "wind"
+        },
+        "traitKey": "bones.lighten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Potion of Speed",
+        "icon": "🏃",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "movementSpeed",
+        "magnitude": 0.45,
+        "durationS": 52,
+        "desc": "Increases movement speed."
+      },
+      "potionOfEfficiency": {
+        "id": "potionOfEfficiency",
+        "traits": {
+          "humour": "breath",
+          "drive": "lighten",
+          "magnetism": "wind"
+        },
+        "traitKey": "breath.lighten.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Potion of Efficiency",
+        "icon": "🪶",
+        "useMode": "drink",
+        "application": "buff",
+        "stat": "staminaSpend",
+        "magnitude": 0.38,
+        "durationS": 52,
+        "desc": "Reduces Stamina costs."
+      },
+      "fireFlask": {
+        "id": "fireFlask",
+        "traits": {
+          "humour": "senses",
+          "drive": "afflict",
+          "magnetism": "fire"
+        },
+        "traitKey": "senses.afflict.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Fire Flask",
+        "icon": "🔥",
+        "useMode": "throw",
+        "application": "groundFire",
+        "splashRadius": 1.6,
+        "amount": 10,
+        "particleColors": [
+          "#ff9b28",
+          "#ff4b1e"
+        ],
+        "desc": "Shatters into a lingering burning patch. Fire catches on stone sconces and creatures."
+      },
+      "hemorrhageFlask": {
+        "id": "hemorrhageFlask",
+        "traits": {
+          "humour": "blood",
+          "drive": "afflict",
+          "magnetism": "fire"
+        },
+        "traitKey": "blood.afflict.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Hemorrhage Flask",
+        "icon": "🧨",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "bleedingHealth",
+        "amount": 48,
+        "splashRadius": 1.45,
+        "particleColors": [
+          "#b3132b",
+          "#ff5668"
+        ],
+        "particleIntensity": 1.35,
+        "desc": "Applies a large amount of Bleeding Health in a splash."
+      },
+      "woundingFlask": {
+        "id": "woundingFlask",
+        "traits": {
+          "humour": "blood",
+          "drive": "afflict",
+          "magnetism": "water"
+        },
+        "traitKey": "blood.afflict.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Wounding Flask",
+        "icon": "🫙",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "woundedStamina",
+        "amount": 28,
+        "splashRadius": 1.35,
+        "particleColors": [
+          "#6aa8d9",
+          "#bb263f"
+        ],
+        "desc": "Applies Wounded Stamina in a splash."
+      },
+      "congealingFlask": {
+        "id": "congealingFlask",
+        "traits": {
+          "humour": "blood",
+          "drive": "afflict",
+          "magnetism": "earth"
+        },
+        "traitKey": "blood.afflict.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 2,
+        "label": "Congealing Flask",
+        "icon": "🫙",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "congealedHealth",
+        "amount": 30,
+        "splashRadius": 1.3,
+        "particleColors": [
+          "#6d2c31",
+          "#9b7452"
+        ],
+        "desc": "Applies Congealed Health in a splash."
+      },
+      "bruisingFlask": {
+        "id": "bruisingFlask",
+        "traits": {
+          "humour": "flesh",
+          "drive": "afflict",
+          "magnetism": "earth"
+        },
+        "traitKey": "flesh.afflict.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 2,
+        "label": "Bruising Flask",
+        "icon": "🫙",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "bruisedHealth",
+        "amount": 34,
+        "splashRadius": 1.3,
+        "particleColors": [
+          "#5c427f",
+          "#bf8c72"
+        ],
+        "desc": "Applies Bruised Health in a splash."
+      },
+      "venomFlask": {
+        "id": "venomFlask",
+        "traits": {
+          "humour": "bile",
+          "drive": "afflict",
+          "magnetism": "fire"
+        },
+        "traitKey": "bile.afflict.fire",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "fire",
+        "baseBatch": 2,
+        "label": "Venom Flask",
+        "icon": "☠️",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "poisonedHealth",
+        "amount": 46,
+        "splashRadius": 1.4,
+        "particleColors": [
+          "#8cff37",
+          "#8433ad"
+        ],
+        "particleIntensity": 1.35,
+        "desc": "Applies a high amount of Poisoned Health in a splash."
+      },
+      "sickeningFlask": {
+        "id": "sickeningFlask",
+        "traits": {
+          "humour": "bile",
+          "drive": "afflict",
+          "magnetism": "water"
+        },
+        "traitKey": "bile.afflict.water",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "water",
+        "baseBatch": 2,
+        "label": "Sickening Flask",
+        "icon": "🤢",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "infectedStamina",
+        "amount": 28,
+        "splashRadius": 1.35,
+        "particleColors": [
+          "#7aae70",
+          "#89d7c5"
+        ],
+        "desc": "Applies Infected Stamina in a splash."
+      },
+      "windingFlask": {
+        "id": "windingFlask",
+        "traits": {
+          "humour": "breath",
+          "drive": "afflict",
+          "magnetism": "earth"
+        },
+        "traitKey": "breath.afflict.earth",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "earth",
+        "baseBatch": 2,
+        "label": "Winding Flask",
+        "icon": "💨",
+        "useMode": "throw",
+        "application": "affliction",
+        "afflictionId": "windedStamina",
+        "amount": 32,
+        "splashRadius": 1.3,
+        "particleColors": [
+          "#f1d66e",
+          "#7b9f9c"
+        ],
+        "desc": "Applies Winded Stamina in a splash."
+      },
+      "rushNarcotic": {
+        "id": "rushNarcotic",
+        "traits": {
+          "humour": "bones",
+          "drive": "afflict",
+          "magnetism": "wind"
+        },
+        "traitKey": "bones.afflict.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Rush Narcotic",
+        "icon": "🌀",
+        "useMode": "drink",
+        "application": "narcotic",
+        "stat": "movementSpeed",
+        "magnitude": 0.75,
+        "durationS": 52,
+        "drawback": {
+          "type": "footing",
+          "amount": 35
+        },
+        "desc": "Greatly increases speed while sacrificing Footing."
+      },
+      "frenzyNarcotic": {
+        "id": "frenzyNarcotic",
+        "traits": {
+          "humour": "flesh",
+          "drive": "afflict",
+          "magnetism": "wind"
+        },
+        "traitKey": "flesh.afflict.wind",
+        "basePotency": 1,
+        "brewWeight": 1,
+        "elementalTuning": "wind",
+        "baseBatch": 1,
+        "label": "Frenzy Narcotic",
+        "icon": "😈",
+        "useMode": "drink",
+        "application": "narcotic",
+        "stat": "attackSpeed",
+        "magnitude": 0.72,
+        "durationS": 52,
+        "drawback": {
+          "type": "affliction",
+          "id": "bruisedHealth",
+          "amount": 24
+        },
+        "desc": "Greatly increases attack speed while applying Bruised Health."
+      }
+    },
+    "ELEMENT_DURATION_S": {
+      "water": 90,
+      "earth": 90,
+      "wind": 52,
+      "fire": 15
+    },
+    "RAW_POTENCY_FACTOR": 0.25,
+    "POTENCY_TIER_MULTIPLIERS": [
+      1,
+      1.15,
+      1.3,
+      1.45,
+      1.6
+    ],
+    "TARGET_CHANCE_MIN": 0.5,
+    "TARGET_CHANCE_MAX": 0.93,
+    "MAX_REAGENTS": 3,
+    "STRENGTH_FOOTING_DAMAGE_RATIO": 1.5
+  },
+  "clothing": {
+    "MATERIALS": {
+      "light": {
+        "id": "light",
+        "label": "Light Wool",
+        "itemKey": "lightWool",
+        "weightMul": 0.6
+      },
+      "heavy": {
+        "id": "heavy",
+        "label": "Heavy Wool",
+        "itemKey": "puktukWool",
+        "weightMul": 1.5
+      }
+    },
+    "TUNING": {
+      "defensePerUnit": 0.025,
+      "footingResistancePerUnit": 0.035,
+      "dodgePenaltyPerUnit": 0.025,
+      "combatMovePenaltyPerUnit": 0.018,
+      "minDamageTakenMul": 0.45,
+      "minFootingTakenMul": 0.35,
+      "minDodgeEfficacy": 0.5,
+      "minCombatMoveMul": 0.65
+    }
+  },
+  "armor": {
+    "rounded_pauldron": {
+      "id": "rounded_pauldron",
+      "label": "Rounded Pauldrons",
+      "slot": "pauldron",
+      "icon": "🛡",
+      "referenceSteelMassKg": 1.19,
+      "craftBarCost": 3,
+      "craftLaborGold": 15
+    },
+    "replica_bzabag_helm": {
+      "id": "replica_bzabag_helm",
+      "label": "Replica Helm of Bzabag",
+      "slot": "hat",
+      "icon": "🪖",
+      "referenceSteelMassKg": 0.7,
+      "craftBarCost": 3,
+      "craftLaborGold": 15,
+      "woolOptions": [
+        "light",
+        "heavy"
+      ],
+      "woolCost": 2,
+      "allowDuplicates": true
+    },
+    "tangedcirclet": {
+      "id": "tangedcirclet",
+      "label": "Tanged Circlet",
+      "slot": "hat",
+      "icon": "👑",
+      "referenceSteelMassKg": 0.2,
+      "craftBarCost": 1,
+      "craftLaborGold": 15
+    }
+  },
+  "prayers": {
+    "PRAYER_DURATION_HOURS": 168,
+    "WELL_RESTED_DURATION_HOURS": 24,
+    "RESTED_DURATION_HOURS": 3,
+    "WELL_RESTED_MIN_SLEEP_HOURS": 8,
+    "WELL_RESTED_BENEFIT": {
+      "label": "Well Rested",
+      "durationHours": 24,
+      "description": "+8% movement speed; +30% Stamina recovery; food and potion strength gains 1 extra stack per 3 stacks (rounded down); prevents hourly fatigue yawns.",
+      "previewDescription": "Prevents fatigue yawns; +8% movement speed; +30% stamina recovery; +1/3 food and potion buff strength (whole stacks round down)."
+    },
+    "RESTED_BENEFIT": {
+      "label": "Rested",
+      "durationHours": 3,
+      "description": "Prevents hourly fatigue yawns. Does not grant the additional Well Rested stat bonuses.",
+      "previewDescription": "Prevents hourly fatigue yawns."
+    },
+    "PRAYERS": {
+      "naoine": {
+        "id": "naoine",
+        "name": "Nao'ine Prayer",
+        "icon": "🌿",
+        "healingMultiplier": 1.2,
+        "skillStacks": {
+          "foraging": 3,
+          "farming": 3
+        },
+        "description": "+20% healing; +3 Foraging and Farming."
+      },
+      "krurenic": {
+        "id": "krurenic",
+        "name": "Krurenic Prayer",
+        "icon": "🛡️",
+        "damageTakenMultiplier": 0.85,
+        "skillStacks": {
+          "mining": 3
+        },
+        "description": "15% damage resistance; +3 Mining."
+      },
+      "narshangetic": {
+        "id": "narshangetic",
+        "name": "Narshangetic Prayer",
+        "icon": "🐟",
+        "afflictionRecoveryMultiplier": 1.35,
+        "dotApplicationMultiplier": 0.7,
+        "skillStacks": {
+          "fishing": 3
+        },
+        "description": "+35% affliction recovery; 30% less DoT buildup; +3 Fishing."
+      }
+    }
+  },
+  "mount": {
+    "MOUNT_SPEED_PER_RANK": 0.04,
+    "MOUNT_ACCEL_PER_RANK": 0.1,
+    "MOUNT_MANEUVER_PER_RANK": 0.08,
+    "MOUNT_VAULT_FORWARD_PER_RANK": 0.1,
+    "MOUNT_MELEE_DAMAGE_PER_RANK": 0.06,
+    "MOUNT_MELEE_STAMINA_PER_RANK": 0.05,
+    "MOUNT_BURST_DURATION_PER_RANK": 0.08
+  },
+  "fey": {
+    "EFFECTS": {
+      "feyDementedStamina": {
+        "label": "Demented Stamina",
+        "affliction": "dementedStamina",
+        "buildup": 9,
+        "text": "Every exertion pulls your sense of direction farther off course."
+      },
+      "feyPanickedStamina": {
+        "label": "Panicked Stamina",
+        "affliction": "panickedStamina",
+        "buildup": 9,
+        "text": "Terror waits in your legs for the next desperate dodge."
+      },
+      "feyTurnabout": {
+        "label": "False Bearing",
+        "chance": 0.1,
+        "text": "A false sensation of turning spins the victim halfway around."
+      },
+      "feyHypedPulse": {
+        "label": "Hyped Stamina",
+        "grant": "hypedStamina",
+        "buildup": 12,
+        "text": "An impossible rush pushes the next attack into a rapid follow-up."
+      },
+      "feyDreadPulse": {
+        "label": "Panic Surge",
+        "affliction": "panickedStamina",
+        "buildup": 16,
+        "text": "A sudden sensation of danger charges a dangerous escape."
+      }
+    }
+  },
+  "tactical": {
+    "TEMPOS": {
+      "steady": {
+        "label": "Steady",
+        "cooldown": 1,
+        "recovery": 1,
+        "stamina": 1
+      },
+      "relentless": {
+        "label": "Relentless",
+        "cooldown": 0.75,
+        "recovery": 0.65,
+        "stamina": 1.3
+      },
+      "measured": {
+        "label": "Measured",
+        "cooldown": 1.3,
+        "recovery": 1.25,
+        "stamina": 0.8
+      }
+    },
+    "EFFECTS": {
+      "balanced": {
+        "label": "Balanced",
+        "damage": 1,
+        "footing": 1,
+        "affliction": 1,
+        "knockback": 1
+      },
+      "power": {
+        "label": "Power (+35% damage, -25% Footing / afflictions)",
+        "damage": 1.35,
+        "footing": 0.75,
+        "affliction": 0.75,
+        "knockback": 1
+      },
+      "stagger": {
+        "label": "Stagger (+60% Footing, -20% damage / afflictions)",
+        "damage": 0.8,
+        "footing": 1.6,
+        "affliction": 0.8,
+        "knockback": 1
+      },
+      "drive": {
+        "label": "Drive (+60% knockback, -20% damage / afflictions)",
+        "damage": 0.8,
+        "footing": 1,
+        "affliction": 0.8,
+        "knockback": 1.6
+      },
+      "affliction": {
+        "label": "Afflict (+50% buildup, -20% damage / Footing / knockback)",
+        "damage": 0.8,
+        "footing": 0.8,
+        "affliction": 1.5,
+        "knockback": 0.8
+      }
+    }
+  },
+  "modularDonors": {
+    "heads": {
+      "dagger-sword": {
+        "label": "Mao'ao Long-blade",
+        "sourceShape": "daggerSword",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Arrow-blade",
+          "suffix": "Arrow-bladed"
+        },
+        "toolSlots": [
+          "axe"
+        ]
+      },
+      "dagger": {
+        "label": "Mao'ao Short-blade",
+        "sourceShape": "dagger",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Gutter",
+          "suffix": "Arrow-tipped"
+        },
+        "toolSlots": [
+          "pick"
+        ]
+      },
+      "fishing-mace": {
+        "label": "Barb-flanged Mace Head",
+        "sourceShape": "fishingmace",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Fishing Mace",
+          "suffix": "Barb-flanged"
+        },
+        "toolSlots": [
+          "harpoon"
+        ]
+      },
+      "fishing-spear": {
+        "label": "Barbed Spearhead",
+        "sourceShape": "fishingspear",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Hide-catcher",
+          "suffix": "Barbed"
+        },
+        "toolSlots": [
+          "axe"
+        ]
+      },
+      "harlyao-broadsword": {
+        "label": "Harlyao-style Broad-blade",
+        "sourceShape": "harlyaoBroadsword",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Hilted Slasher",
+          "suffix": "Hilted Broad-bladed"
+        },
+        "toolSlots": [
+          "axe"
+        ]
+      },
+      "harlyao-longsword": {
+        "label": "Harlyao-style Long-blade",
+        "sourceShape": "harlyaoLongsword",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Hilted Slicer",
+          "suffix": "Hilted Long-bladed"
+        },
+        "toolSlots": []
+      },
+      "hatchet": {
+        "label": "Hatchet Head",
+        "sourceShape": "hatchet",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Hacker",
+          "suffix": "Hatchet-headed"
+        },
+        "toolSlots": [
+          "axe"
+        ]
+      },
+      "hoe": {
+        "label": "Hoe Blade",
+        "sourceShape": "hoe",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Tiller",
+          "suffix": "Hoe-bladed"
+        },
+        "toolSlots": [
+          "hoe"
+        ]
+      },
+      "kylie": {
+        "label": "Kylie Head",
+        "sourceShape": "kylie",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Kylie",
+          "suffix": "Kylie"
+        },
+        "toolSlots": []
+      },
+      "pick-shovel-pick": {
+        "label": "Pick Head",
+        "sourceShape": "pickshovel",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Picker",
+          "suffix": "Pick-headed"
+        },
+        "toolSlots": [
+          "pick"
+        ]
+      },
+      "pickshovel-scoop": {
+        "label": "Shovel Scoop",
+        "sourceShape": "pickshovel",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Scooper",
+          "suffix": "Shovel-headed"
+        },
+        "toolSlots": [
+          "shovel"
+        ]
+      },
+      "plains-blade": {
+        "label": "Oliphanti Broad-tipped Blade",
+        "sourceShape": "plainsSword",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Slayer's Blade",
+          "suffix": "Broad-tipped"
+        },
+        "toolSlots": []
+      },
+      "porakaneki-greatclub": {
+        "label": "Spiked Wooden Head",
+        "sourceShape": "porakanekiGreatclub",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Bonker",
+          "suffix": "Spiked"
+        },
+        "toolSlots": [
+          "pick"
+        ]
+      },
+      "war-cleaver": {
+        "label": "War-cleaver Blade",
+        "sourceShape": "warCleaver",
+        "dmgType": "sharp",
+        "weaponNames": {
+          "prefix": "Dicer",
+          "suffix": "Cleaver-bladed"
+        },
+        "toolSlots": []
+      },
+      "warhammer": {
+        "label": "Warhammer Head",
+        "sourceShape": "warhammer",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Destroyer",
+          "suffix": "Elegant Hammer-headed"
+        },
+        "toolSlots": [
+          "pick"
+        ]
+      },
+      "work-hammer": {
+        "label": "Simple Hammer Head",
+        "sourceShape": "workhammer",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Flattener",
+          "suffix": "Hammer-headed"
+        },
+        "toolSlots": []
+      },
+      "bshuakauitl": {
+        "label": "B'shuakauitl Head",
+        "sourceShape": "bshuakauitl",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "B'shuakauitl",
+          "suffix": "B'shuakauitl"
+        },
+        "toolSlots": []
+      },
+      "grapple-flail": {
+        "label": "Grapple Hook Head",
+        "sourceShape": "grappleFlail",
+        "dmgType": "blunt",
+        "weaponNames": {
+          "prefix": "Grapple-flail",
+          "suffix": "Grappling"
+        },
+        "toolSlots": [
+          "harpoon"
+        ]
+      }
+    },
+    "shafts": {
+      "bshuakauitl": {
+        "label": "Blowgun Shaft",
+        "sourceShape": "bshuakauitl",
+        "namePosition": "suffix",
+        "nameAffix": "b'Shuakauitl"
+      },
+      "dagger-sword": {
+        "label": "Dagger-sword Grip",
+        "sourceShape": "daggerSword",
+        "namePosition": "prefix",
+        "nameAffix": "Blade-pommeled"
+      },
+      "dagger": {
+        "label": "Short Dagger Grip",
+        "sourceShape": "dagger",
+        "namePosition": "suffix",
+        "nameAffix": "Dagger"
+      },
+      "fishing-mace": {
+        "label": "Bored Wrapped Handle",
+        "sourceShape": "fishingmace",
+        "namePosition": "prefix",
+        "nameAffix": "Looped"
+      },
+      "fishing-spear": {
+        "label": "Leather-wrapped Long-haft",
+        "sourceShape": "fishingspear",
+        "namePosition": "prefix",
+        "nameAffix": "Leather-wrapped Pole-",
+        "unlockSourceShapes": [
+          "fishingspear",
+          "hoe"
+        ]
+      },
+      "harlyao-broadsword": {
+        "label": "Broad Crescent Hilt",
+        "sourceShape": "harlyaoBroadsword",
+        "namePosition": "prefix",
+        "nameAffix": "Crescent-hilted Broad-"
+      },
+      "harlyao-longsword": {
+        "label": "Tall Crescent Hilt",
+        "sourceShape": "harlyaoLongsword",
+        "namePosition": "prefix",
+        "nameAffix": "Crescent-hilted Long-"
+      },
+      "war-cleaver": {
+        "label": "War-cleaver Grip",
+        "sourceShape": "warCleaver",
+        "namePosition": "suffix",
+        "nameAffix": "War-cleaver"
+      },
+      "warhammer": {
+        "label": "Heavy Wooden Haft",
+        "sourceShape": "warhammer",
+        "namePosition": "prefix",
+        "nameAffix": "Heavy-hafted"
+      },
+      "bgungku": {
+        "label": "Arching Wooden Haft",
+        "sourceShape": "bgungku",
+        "namePosition": "prefix",
+        "nameAffix": "Arch-hafted"
+      },
+      "hatchet": {
+        "label": "Spike-pommeled Haft",
+        "sourceShape": "hatchet",
+        "namePosition": "prefix",
+        "nameAffix": "Spike-pommeled"
+      },
+      "hoe": {
+        "label": "Hoe Handle",
+        "sourceShape": "hoe",
+        "namePosition": "prefix",
+        "nameAffix": "Long-handled"
+      },
+      "kylie": {
+        "label": "Kylie Haft",
+        "sourceShape": "kylie",
+        "namePosition": "suffix",
+        "nameAffix": "Kylie"
+      },
+      "pick-shovel": {
+        "label": "Pick-pommeled Long-haft",
+        "sourceShape": "pickshovel",
+        "namePosition": "prefix",
+        "nameAffix": "Pick-pommeled"
+      },
+      "plains-sword": {
+        "label": "Long Leather-wrapped Hilt",
+        "sourceShape": "plainsSword",
+        "namePosition": "prefix",
+        "nameAffix": "Long-handled"
+      },
+      "hachutuTorchStaff": {
+        "label": "Twin-flamed Torch-shaft",
+        "sourceShape": "hachutuTorchStaff",
+        "namePosition": "suffix",
+        "nameAffix": "Torch-staff"
+      },
+      "grapple-flail": {
+        "label": "Rope-bound Grapple Handle",
+        "sourceShape": "grappleFlail",
+        "namePosition": "suffix",
+        "nameAffix": "Rope Flail"
+      }
+    }
+  },
+  "ranged": {
+    "defaultReloadStaminaFraction": 0.85,
+    "heldChargeReadyPose": 0.48,
+    "heldChargeCostMin": 24,
+    "heldChargeCostMax": 54,
+    "specialAmmoMax": 8,
+    "specialAmmoLootChance": 0.72
+  }
+}
