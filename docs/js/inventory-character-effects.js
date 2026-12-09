@@ -71,7 +71,7 @@
   ]); // Distinguishes reduced incoming damage/cost/delay from drawbacks when coloring combined trinket-only effects.
 
   function trinketPercent(multiplier) {
-    const percent = Math.round((multiplier - 1) * 1000) / 10; // Rounded to a tenth so multiplicative duplicate bonuses remain visible.
+    const percent = Math.round((multiplier - 1) * 1000) / 10; // Rounded to a tenth so fractional additive bonuses remain visible.
     return (percent > 0 ? '+' : '') + formatNumber(percent) + '%';
   }
 
@@ -83,7 +83,7 @@
     } catch (error) {
       lastError = String(error?.message || error);
     }
-    const stats = new Map(); // Accumulates same-channel stat effects multiplicatively, matching TrinketSystem.statMultiplier.
+    const stats = new Map(); // Accumulates same-channel stat deltas additively, matching TrinketSystem.statMultiplier.
     const perkRanks = new Map(); // Accumulates Combat perk bonus ranks additively, matching TrinketSystem.perkBonusRanks.
     const companion = { damage: 1, footing: 1, affliction: 1 }; // Accumulates companion channels independently as CompanionOffense does.
     const contributors = new Map(); // Adds source trinket names to row tooltips for diagnosing unexpectedly stacked effects.
@@ -95,8 +95,7 @@
       for (const [key, raw] of Object.entries(def.effects?.stats || {})) {
         const value = Number(raw); // Ignores invalid or non-positive channels just like the gameplay provider.
         if (!Number.isFinite(value) || value <= 0) continue;
-        const additiveMomentum = key === 'lungeMomentumKnockback' || key === 'lungeMomentumCollision'; // Both sides of Rebound stack linearly from zero efficacy.
-        stats.set(key, additiveMomentum ? (stats.get(key) || 1) + value - 1 : (stats.get(key) || 1) * value);
+        stats.set(key, (stats.get(key) ?? 1) + (value - 1));
         if (!contributors.has(key)) contributors.set(key, []);
         contributors.get(key).push(def.displayName || entry.id || key);
       }
@@ -106,9 +105,12 @@
       }
       for (const channel of Object.keys(companion)) {
         const value = Number(def.effects?.companion?.[channel]); // Non-companion trinkets leave that channel unchanged.
-        if (Number.isFinite(value) && value > 0) companion[channel] *= value;
+        if (Number.isFinite(value) && value > 0) companion[channel] += value - 1;
       }
     }
+    const minMultiplier = trinkets?.MIN_STACKED_MULTIPLIER ?? 0.1; // Match the gameplay safety floor after all bonuses and drawbacks are summed.
+    for (const [key, value] of stats) stats.set(key, Math.max(minMultiplier, value));
+    for (const key of Object.keys(companion)) companion[key] = Math.max(minMultiplier, companion[key]);
     const capacity = Math.max(0, safeNumber(() => trinkets?.capacity?.(), safeNumber(() => trinkets?.ATTUNEMENT_CAPACITY, 8))); // Mirrors the current Attunement budget in the heading.
     const order = Object.keys(TRINKET_STAT_LABELS); // Keeps row positions stable when equipment selection order changes.
     const rows = []; // Rendered at the top of the left-side character-effects list before Outfit and Final values.
@@ -199,8 +201,8 @@
         maxHealth: effectiveMax('health', 'maxHealth'),
         maxStamina: effectiveMax('stamina', 'maxStamina'),
         maxFooting: effectiveMax('footing', 'maxFooting'),
-        dodgeIframeMs: Math.round(BASE_DODGE_PROFILE.iframeMs * finite(outfit.dodgeEfficacy, 1) * safeNumber(() => trinkets?.combatMultiplier?.('dodgeEfficacy'), 1)),
-        dodgeDurationMs: Math.round(BASE_DODGE_PROFILE.durationS * 1000 * finite(outfit.dodgeEfficacy, 1) * safeNumber(() => trinkets?.combatMultiplier?.('dodgeEfficacy'), 1)),
+        dodgeIframeMs: Math.round(BASE_DODGE_PROFILE.iframeMs * finite(outfit.dodgeEfficacy, 1) * safeNumber(() => trinkets?.combinedStatMultiplier?.(player, ['dodgeEfficacy', 'dodgeIframe']) ?? trinkets?.combatMultiplier?.('dodgeEfficacy'), 1)),
+        dodgeDurationMs: Math.round(BASE_DODGE_PROFILE.durationS * 1000 * finite(outfit.dodgeEfficacy, 1) * safeNumber(() => trinkets?.combinedStatMultiplier?.(player, ['dodgeEfficacy', 'dodgeTravel']) ?? trinkets?.combatMultiplier?.('dodgeEfficacy'), 1)),
       },
     };
   }
