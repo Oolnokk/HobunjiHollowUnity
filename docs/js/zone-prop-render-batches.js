@@ -67,9 +67,12 @@
   const CARRIED_FLAG_PATTERN = /^(hobunji|is|surface|ground|background|noOutline|skipOcclusionFade|terrain|cameraObstacle)/;
 
   let enabled = true;
+  let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
+  let stagingEpoch = 0; // Invalidates dormant scene queues on either toggle without retaining the scenes.
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const motion = new WeakMap(); // mesh -> last matrix, geometry/attribute references, versions and stillSince.
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
+  Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -471,7 +474,7 @@
       holder.visible = false; // Shown only inside renderWorldPasses.
       holder.matrixAutoUpdate = false;
       holder.userData.hobunjiZonePropBatchHolder = true;
-      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity };
+      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), stagingEpoch }; // Pending groups own no geometry or GPU resources.
       records.set(scene, record);
     }
     if (record.holder.parent !== scene) scene.add(record.holder);
@@ -562,7 +565,7 @@
   // A dirty cell/material group can be repaired from its own original members.
   // New members and migrations into other groups wait for normal discovery,
   // drawing as originals until then. Unrelated groups never need recollection.
-  function repairSettledBatch(scene, record, key, batch, t) {
+  function repairSettledBatch(scene, record, key, batch, t, defer = false) {
     const owners = new Map(); // Nearest-owner cache scoped to this dirty group.
     const members = []; // Only still-eligible members with the original group key.
     let owner = null;
@@ -582,6 +585,11 @@
     record.batches.delete(key);
     markBatchMembershipChanged(scene);
     stats.repairedGroups++;
+    if (defer) {
+      if (members.length >= 2) record.pending.set(key, { owner, members });
+      else if (record.pending.delete(key)) stats.stagedCancelled++;
+      return null; // Invalid proxy is gone; its source meshes draw normally until a fresh batch is published.
+    }
     if (members.length < 2) return null;
     const replacement = { mesh: null, members: [], builtAt: 0 }; // Fresh clone for any changed furniture state.
     buildBatch(window.THREE, record, replacement, members, owner, t);
@@ -633,6 +641,112 @@
     if (batch.furnitureKey) batch.mesh.material.dispose(); // Only the proxy owns this clone.
   }
 
+  function retireStagedBatch(scene, record, key, batch) {
+    record.holder.remove(batch.mesh);
+    disposeBatch(batch);
+    record.batches.delete(key);
+    markBatchMembershipChanged(scene);
+  }
+
+  function refreshStagedGroups(scene, record, t) {
+    record.collectedAt = t;
+    record.framesSinceCollect = 0;
+    stats.fullCollects++;
+    const groups = new Map(); // Refresh the desired membership without rebuilding any geometry.
+    collect(scene, record, t, groups);
+    for (const [key, batch] of record.batches) {
+      const desired = groups.get(key)?.members;
+      // A valid old proxy may remain during expansion, but must never retain
+      // sources that now belong to another group or no longer draw.
+      const desiredSet = desired?.length >= 2 ? new Set(desired) : null;
+      if (!desiredSet || batch.members.some(member => !desiredSet.has(member))) retireStagedBatch(scene, record, key, batch);
+    }
+    for (const key of record.pending.keys()) {
+      if ((groups.get(key)?.members.length || 0) < 2) { record.pending.delete(key); stats.stagedCancelled++; }
+    }
+    for (const [key, group] of groups) {
+      if (group.members.length < 2) continue;
+      const batch = record.batches.get(key);
+      if (batch && isCurrent(batch, group.members)) { record.pending.delete(key); continue; }
+      record.pending.set(key, group); // Map.set preserves the waiting order when periodic discovery refreshes an existing key.
+    }
+  }
+
+  function advanceStagedGroup(scene, record, t) {
+    const next = record.pending.entries().next(); // A single group attempt per invocation, including cancellation.
+    if (next.done) return;
+    const [key, group] = next.value;
+    record.pending.delete(key);
+    const owners = new Map(); // Revalidate queued source ownership and current render state, not yesterday's group snapshot.
+    const members = [];
+    let owner = null;
+    for (const member of group.members) {
+      if (!visibleInScene(member, scene)) continue;
+      const candidateOwner = ownerOf(member, owners);
+      if (!candidateOwner) continue;
+      currentKind = candidateOwner.kind;
+      if (!eligible(member) || !isStill(member, t) || groupKey(member, candidateOwner) !== key) continue;
+      owner ||= candidateOwner;
+      members.push(member);
+    }
+    // Never publish overlapping proxies, even if a queued member migrated
+    // between discovery ticks without changing its world matrix.
+    const candidates = new Set(members);
+    for (const [otherKey, other] of record.batches) {
+      if (otherKey === key) continue;
+      for (const member of other.members) candidates.delete(member);
+    }
+    const ready = members.filter(member => candidates.has(member));
+    if (ready.length < 2) { stats.stagedCancelled++; return; }
+    const previous = record.batches.get(key);
+    if (previous && isCurrent(previous, ready)) return;
+    const replacement = { mesh: null, members: [], builtAt: 0 }; // Build off the old proxy; it remains authoritative until this succeeds.
+    const started = now();
+    stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, 1);
+    try {
+      buildBatch(window.THREE, record, replacement, ready, owner, t);
+      if (previous) retireStagedBatch(scene, record, key, previous);
+      record.batches.set(key, replacement); // Atomic within the synchronous render scope, before any originals are hidden.
+      stats.stagedBuilds++;
+    } catch (error) {
+      if (replacement.mesh) { record.holder.remove(replacement.mesh); disposeBatch(replacement); markBatchMembershipChanged(scene); }
+      stats.stagedErrors++;
+      console.warn('[zone prop batches] staged group failed; originals or valid old proxy retained', error);
+    } finally {
+      stats.stagedBuildMsMax = Math.max(stats.stagedBuildMsMax, now() - started);
+    }
+  }
+
+  function suspendStaged(scene, record, t) {
+    stats.stagedFrames++;
+    const sinceCollect = t - record.collectedAt;
+    const due = sinceCollect >= STABLE_COLLECT_MAX_MS ||
+      (sinceCollect >= STABLE_COLLECT_MS && record.framesSinceCollect >= STABLE_COLLECT_MIN_FRAMES);
+    const dirty = []; // Invalid proxies must be removed before publication or visibility swapping.
+    for (const [key, batch] of record.batches) {
+      if (!batch.mesh || batch.members.length < 2 || batch.members.some(member => !settledMemberMatches(member, batch, scene, t)
+          || motion.get(member)?.stillSince > batch.builtAt)) dirty.push([key, batch]);
+    }
+    for (const [key, batch] of dirty) repairSettledBatch(scene, record, key, batch, t, true);
+    if (dirty.length) stats.partialRepairFrames++;
+    if (due) refreshStagedGroups(scene, record, t);
+    else if (!dirty.length) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
+    stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size);
+    advanceStagedGroup(scene, record, t);
+    stats.stagedPending = record.pending.size;
+    if (!record.batches.size) return null;
+    const hidden = []; // Only successfully published, still-valid batches replace source visibility.
+    for (const batch of record.batches.values()) for (const member of batch.members) hidden.push(member);
+    for (const member of hidden) member.visible = false;
+    record.holder.visible = true;
+    stats.sources = hidden.length; stats.batches = record.batches.size;
+    stats.drawsSaved = hidden.length - record.batches.size;
+    return function restoreStagedBatches() {
+      for (const member of hidden) member.visible = true;
+      record.holder.visible = false;
+    };
+  }
+
   // Returns a restore function, or null when nothing was swapped.
   function suspendForRender(scene, { isZone = false } = {}) {
     if (!enabled || !isZone || !scene?.isScene || window.THREE == null) return null;
@@ -645,6 +759,13 @@
     // at its previous pose, then its changed matrix drops it out of the batch until it settles again.
     const record = recordFor(scene);
     record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
+    if (record.stagingEpoch !== stagingEpoch) {
+      stats.stagedCancelled += record.pending.size;
+      record.pending.clear(); // No queued work survives a disable/rollback, even in cached scenes.
+      record.stagingEpoch = stagingEpoch;
+      record.collectedAt = -Infinity;
+    }
+    if (stagedEnabled) return suspendStaged(scene, record, t);
     const fastRestore = reuseSettledBatches(scene, record, t); // Skips per-frame owner scans and grouping when unchanged.
     if (fastRestore !== undefined) return fastRestore;
     record.collectedAt = t;
@@ -688,13 +809,21 @@
   }
 
   function setEnabled(value) {
-    enabled = value !== false;
+    const next = value !== false;
+    if (next !== enabled) { enabled = next; stagingEpoch++; stats.stagedPending = 0; }
     return enabled;
+  }
+
+  function setStagedEnabled(value) {
+    const next = value !== false;
+    if (next !== stagedEnabled) { stagedEnabled = next; stagingEpoch++; stats.stagedPending = 0; }
+    return stagedEnabled;
   }
 
   window.ZonePropRenderBatches = {
     suspendForRender,
     setEnabled,
-    snapshot: () => ({ enabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
+    setStagedEnabled,
+    snapshot: () => ({ enabled, stagedEnabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
