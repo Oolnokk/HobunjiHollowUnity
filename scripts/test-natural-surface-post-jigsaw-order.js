@@ -472,6 +472,30 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   api.invalidateSpatialPlan(broken);now+=600;draw(s,[s]);for(let i=0;i<100&&!broken.children.length;i++){now+=16;draw(s,[s]);}
   assert(broken.children.length>1,'explicit invalidation permits recovery');
 }
+// Streamed ordinary grass uses exactly the same UV and geometry output.
+{
+  const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();group.userData.wildernessChunk=true;scene.add(group);
+  const mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});Object.assign(mat.userData,{hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:'ready'});
+  const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(16,16,40,40).rotateX(-Math.PI/2),mat);m.userData.wildernessChunkOwnsGeometry=true;group.add(m);return m;};
+  const a=make(),b=make(),old=a.geometry;const baseline=api.snapshot();
+  window.NaturalSurfaceStretchRuntime.inspectObject=()=>{};
+  const iterator=api.bakeMeshStaged(a,{shareChunkTexture:true});let step=iterator.next(),steps=0;
+  while(!step.done){assert(a.geometry===old&&a.material===mat&&!a.userData.terrainJigsawBaked,'every UV checkpoint keeps source and material intact');steps++;step=iterator.next();}
+  const immediate=api.bakeMesh(b,{shareChunkTexture:true});
+  assert(steps>10&&JSON.stringify(step.value)===JSON.stringify(immediate),'staged and immediate stats match');
+  const serialize=m=>JSON.stringify({attrs:Object.entries(m.geometry.attributes).map(([k,v])=>[k,Array.from(v.array)]),index:Array.from(m.geometry.index.array),bounds:[m.geometry.boundingBox.min.toArray(),m.geometry.boundingBox.max.toArray()],sphere:[m.geometry.boundingSphere.center.toArray(),m.geometry.boundingSphere.radius],range:m.geometry.drawRange});
+  assert(serialize(a)===serialize(b)&&a.material.map===b.material.map,'exact geometry and sampler sharing parity');
+  const cancelled=make(),g=cancelled.geometry,job=api.bakeMeshStaged(cancelled,{shareChunkTexture:true});job.next();job.return();
+  assert(cancelled.geometry===g&&cancelled.material===mat&&api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs+2,'cancellation never acquires a texture lease');
+  const changed=make(),change=api.bakeMeshStaged(changed,{shareChunkTexture:true});change.next();changed.geometry.attributes.uv.needsUpdate=true;
+  assert(change.next().done&&changed.userData.terrainJigsawBaked&&api.snapshot().stagedUv.restarted===baseline.stagedUv.restarted+1,'source edit restarts using current buffers');
+  const disposed=make(),disposeJob=api.bakeMeshStaged(disposed,{shareChunkTexture:true});disposeJob.next();disposed.geometry.dispose();assert(disposeJob.next().done&&!disposed.userData.terrainJigsawBaked,'disposed source cannot publish');
+  const removed=make(),removedJob=api.bakeMeshStaged(removed,{shareChunkTexture:true});removedJob.next();scene.remove(group);assert(removedJob.next().done&&!removed.userData.terrainJigsawBaked,'detached chunk cannot publish');scene.add(group);
+  api.setStagedEnabled(false);const disabled=make();assert(api.bakeMeshStaged(disabled,{shareChunkTexture:true}).next().done&&disabled.userData.terrainJigsawBaked,'A/B off keeps immediate manual behavior');api.setStagedEnabled(true);
+  assert(api.snapshot().stagedUv.cancelled===baseline.stagedUv.cancelled+3,'cancel, dispose and detach recorded');
+  for(const m of [a,b,changed,disabled])m.material.dispose();
+  assert(api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs,'cleanup balances shared leases');
+}
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
 assert(post.includes('Terrain zone-entry producer: attempts='), 'mobile report prints producer and fallback counts');
