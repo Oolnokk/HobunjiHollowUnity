@@ -28,7 +28,7 @@ const delta=.07;
 const {interpolateCapHeight:heightAt,sampleSlushFragmentTile:sampleTile}=new Function('EDGE_WIDTH','cameraSurfaceState','activeDepth',
   cap.slice(start,end)+'\nreturn {interpolateCapHeight,sampleSlushFragmentTile};')(.22,state,state.depth+delta);
 let revision=1,sourceAvailable=true,reads=0,sourceMask=null; // Simulate the asynchronously loaded physical cap mask.
-context.EnvironmentSurfaceMicroPlateau={slushFragmentSource:()=>sourceAvailable?{revision,mask:sourceMask,mudRGB,iceRGB,sampleTile:(x,z,out)=>{reads++;return sampleTile(x,z,out);}}:null};
+context.EnvironmentSurfaceMicroPlateau={slushOpacity:.75,slushFragmentSource:()=>sourceAvailable?{revision,mask:sourceMask,mudRGB,iceRGB,sampleTile:(x,z,out)=>{reads++;return sampleTile(x,z,out);}}:null};
 const scene=new THREE.Scene(),player=new THREE.Group();
 scene.add(player);
 const mat=new THREE.MeshBasicMaterial({transparent:true,depthWrite:true,depthTest:true,alphaTest:.01});
@@ -81,12 +81,15 @@ const u=shader.uniforms;
 // Execute the production deterministic slush-mask bake with its actual constants.
 const maskStart=cap.indexOf('  function slushMaskNoise(');
 const maskEnd=cap.indexOf('  function compileSlushMask(',maskStart);
+const presetDecl=cap.slice(cap.indexOf('  const MODE_PRESETS ='),cap.indexOf('  let activeScene ='));
 const rangeDecl=cap.match(/const SLUSH_ALPHA_RANGE = Object\.freeze\(\[[^\]]+\]\);/)[0];
 const sizeDecl=cap.match(/const SLUSH_MASK_SIZE = \d+;/)[0];
-const bakedMask=new Function('THREE',rangeDecl+'\n'+sizeDecl+'\n'+cap.slice(maskStart,maskEnd)+'\nreturn bakeSlushAlphaMask(THREE);')(THREE);
+const bakedMask=new Function('THREE',presetDecl+'\n'+rangeDecl+'\n'+sizeDecl+'\n'+cap.slice(maskStart,maskEnd)+'\nreturn bakeSlushAlphaMask(THREE);')(THREE);
 const green=bakedMask.image.data.filter((_,i)=>i%4===1);
 const mean=green.reduce((sum,value)=>sum+value,0)/green.length/255;
-const physicalByte=Math.round(.75*255);
+const physicalOpacity=new Function(presetDecl+'\nreturn MODE_PRESETS.slush.opacity;')();
+assert.equal(physicalOpacity,.75,'requested physical opacity');
+const physicalByte=Math.round(physicalOpacity*255);
 const doubleByte=Math.round(255*(1-(1-physicalByte/255)**2));
 assert.equal(Math.min(...green),physicalByte,'mud-rich patches retain global alpha');
 assert.equal(Math.max(...green),physicalByte,'ice-rich patches retain the same global alpha');

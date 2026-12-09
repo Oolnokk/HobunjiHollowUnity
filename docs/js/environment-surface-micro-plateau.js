@@ -73,7 +73,7 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.75, 0.75]); // Uniform physical opacity; only ice composition varies spatially.
+  const SLUSH_ALPHA_RANGE = Object.freeze([MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]); // Uniform physical opacity; derive from the single cap preset.
   const SLUSH_MUD_RGB = Object.freeze([0.10, 0.075, 0.05]); // Linear wet-mud color for cap and actor tint.
   const SLUSH_ICE_RGB = Object.freeze([0.55, 0.53, 0.50]); // Approximate authored ice grain for the actor atlas.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
@@ -1450,7 +1450,7 @@
     return candidate === root && root?.userData?.environmentSurfaceMode === 'slush'
       ? root.userData.slushXZRevision : null;
   }
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt, slushFragmentSource }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushOpacity: MODE_PRESETS.slush.opacity, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt, slushFragmentSource }); // Decorative snow consumers opt into the lazy shared texture.
   // Scope shared terrain material uniforms to the current cap's scene, including nested/auxiliary draws.
   window.RenderHooks?.register({
     id:'slush-ground-wetness', owner:'EnvironmentSurfaceMicroPlateau',

@@ -100,7 +100,7 @@ vm.runInContext(game.slice(updateStart,game.indexOf('      updateCameraPosition(
 for (const mode of ['snow','slush']) {
   if (mode === 'slush') { area='farm'; season='Coldmuck'; tick({timestamp:200}); }
   const surfaceMaterial = scene.children[0].children[0].material; // Actual constructed render material, not the debug preset.
-  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .50 : 1);
+  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .75 : 1);
   const expectedDepth = mode === 'slush' ? .22 / 3 : .22; // Independent expected geometry/camera height.
   assert.ok(Math.abs(api.cameraSurfaceYAt(.5,.5) - expectedDepth) < 1e-7);
   assert.equal(scene.children[0].children[0].renderOrder, mode === 'slush' ? 0 : 2.2);

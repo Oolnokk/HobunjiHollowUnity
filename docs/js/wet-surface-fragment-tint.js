@@ -10,7 +10,11 @@
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
   const WATER_TINT_GAIN = 1.75; // Preserve ordinary water tint in both shader backends.
-  const SLUSH_FALLBACK_ALPHA = Math.round(255 * (1 - (1 - Math.round(0.75 * 255) / 255) ** 2)); // Match two blends of the 8-bit uniform physical alpha.
+  // The cap owns physical opacity. A missing cap cannot produce a slush tile.
+  function fallbackSlushAlpha() {
+    const opacity=window.EnvironmentSurfaceMicroPlateau?.slushOpacity ?? 0;
+    return Math.round(255*(1-(1-Math.round(opacity*255)/255)**2));
+  }
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -116,11 +120,12 @@
     const valid=source && source.length===target.length;
     const fallback=[fallbackColor.r,fallbackColor.g,fallbackColor.b];
     const mud=mudRGB||fallback, ice=iceRGB||fallback; // Owner supplies muddy endpoint and approximate ice grain.
+    const fallbackAlpha=fallbackSlushAlpha(); // Read once per texture conversion, never per fragment.
     for(let i=0;i<target.length;i+=4){
       const fraction=valid?source[i]/255:0;
       for(let c=0;c<3;c++)target[i+c]=Math.round(255*(valid?mud[c]+(ice[c]-mud[c])*fraction:fallback[c]));
-      const alpha=valid?source[i+1]/255:0.75;
-      target[i+3]=valid?Math.round(255*(1-(1-alpha)**2)):SLUSH_FALLBACK_ALPHA;
+      const alpha=valid?source[i+1]/255:0;
+      target[i+3]=valid?Math.round(255*(1-(1-alpha)**2)):fallbackAlpha;
     }
   }
 
