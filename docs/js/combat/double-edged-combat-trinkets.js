@@ -30,17 +30,18 @@
     const lowHealth = Number(player?.health) > 0 && Number(player.health) / maxHealth < 0.35; // Checked when the hit lands, not before the attack starts.
     const sampledRangedDamage = Number(options?.rangedTrinketDamageMultiplier); // Ranged projectiles carry the wearer's Gambler power at launch alongside their slowed launch velocity.
     const rangedPower = options?.ranged === true ? (Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0 ? sampledRangedDamage : modifier('rangedDamage')) : 1;
-    const healthKeys = ['outgoingHealthDamage']; // Only conditions true at impact contribute to the equipment multiplier.
+    const perkKeys = window.TrinketSystem?.damagePerkChannels?.(options) || []; // Equipment ranks share the same additive budget as direct attack trinkets.
+    const healthKeys = ['outgoingHealthDamage', ...perkKeys]; // Only conditions true at impact contribute to the equipment multiplier.
     if (lowHealth) healthKeys.push('lowHealthDamage');
     if (target?.prone) healthKeys.push('proneTargetDamage');
     if (options?.ranged === true) healthKeys.push('rangedDamage');
     const sampled = options?.ranged === true ? { rangedDamage: rangedPower } : undefined; // Retain the launch-time ranged bonus.
     const health = window.ResourceSystem?.combinedStatModifier?.(player, healthKeys, sampled)
       ?? (1 + healthKeys.reduce((sum, key) => sum + (sampled?.[key] ?? modifier(key)) - 1, 0));
-    const footing = options?.heavy === true
-      ? (window.ResourceSystem?.combinedStatModifier?.(player, ['outgoingFootingDamage', 'heavyFootingDamage'])
-        ?? (modifier('outgoingFootingDamage') + modifier('heavyFootingDamage') - 1))
-      : modifier('outgoingFootingDamage');
+    const footingKeys = ['outgoingFootingDamage', ...perkKeys, 'perk:increaseFootingDamage']; // Raw and category perk ranks historically also strengthen Footing.
+    if (options?.heavy === true) footingKeys.push('heavyFootingDamage');
+    const footing = window.ResourceSystem?.combinedStatModifier?.(player, footingKeys)
+      ?? (1 + footingKeys.reduce((sum, key) => sum + modifier(key) - 1, 0));
     const affliction = modifier('outgoingAffliction');
     return { health, footing, affliction, lowHealth };
   }
@@ -53,6 +54,8 @@
     const multipliers = outgoingMultipliers(target, options, player); // Independent channels avoid Glass Fang accidentally increasing Footing or affliction buildup.
     const normalizedHealth = Math.max(0.0001, multipliers.health); // Footing is derived from Health damage; affliction buildup uses independent Attack Power.
     const adjusted = { ...options,
+      trinketAttackPerksApplied: !!window.TrinketSystem?.damagePerkChannels, // The downstream purchased-perk pass must not repeat equipment ranks.
+      trinketAfflictionMultiplier: window.TrinketSystem?.combatMultiplier?.('outgoingAffliction') ?? 1, // Snapshot of the direct equipment part already applied to coefficients.
       footingDamageMultiplier: (Number.isFinite(Number(options.footingDamageMultiplier)) ? Number(options.footingDamageMultiplier) : 1)
         * multipliers.footing / normalizedHealth,
     };
