@@ -132,6 +132,10 @@ let comboA=wear('glassFang'), comboB=wear('berserkersBargain'), comboC=wear('sha
 player.health=30;
 close(hit({ranged:true,rangedItemKey:'crossbow'}, {health:100,prone:true}).amount,35,'40 + 50 + 100 + 60 percent Health bonuses add');
 close(hit({ranged:true,rangedItemKey:'crossbow',rangedTrinketDamageMultiplier:1.3}, {health:100,prone:true}).amount,32,'ranged snapshot replaces live ranged modifier');
+const removeRangedSource=R.registerStatModifierProvider((_entity,key)=>key==='rangedDamage'?1.2:1); // A separate system must multiply even when the equipment channel was sampled at launch.
+close(hit({ranged:true,rangedItemKey:'crossbow',rangedTrinketDamageMultiplier:1.3}, {health:100,prone:true}).amount,32*1.2,'ranged snapshot preserves independent modifiers');
+close(hit({ranged:true,rangedItemKey:'crossbow'}, {health:100,prone:true}).amount,35*1.2,'live ranged equipment also multiplies with independent modifiers');
+removeRangedSource();
 [comboA,comboB,comboC,comboD].forEach(unwear);
 player.health=100;
 comboA=wear('brawlersRing');comboB=wear('leadKnuckles');
@@ -398,6 +402,14 @@ close(geometry.lungeMul,1.24*1.48-1,'two Striding Bones add and multiply with pu
 mixedBuild(['harlyaoHexSigil']);
 close(T.combinedStatMultiplier(player,['perk:empowerOffensiveDebuffs']),1.24,'Hex Sigil offensive rank channel');
 close(T.combinedStatMultiplier(player,['perk:empowerDefensiveDebuffs']),1.24,'Hex Sigil defensive rank channel');
+// Expanded Attunement must add all ranks before the final equipment floor.
+w.LichHeartSystem={count:()=>20};
+mixedBuild([...Array(6).fill('harlyaoTirelessBead'),'bloodrush'],{reduceStaminaUse:5});
+close(T.combinedStatMultiplier(player,['perk:reduceStaminaUse']),.1,'equipment safety floor applies after six -16% discounts');
+close(R.playerStaminaCostMultiplier(player,['attackStaminaCost']),.6*.39,'+35% Bloodrush tax offsets the full -96% equipment discount before the floor');
+mixedBuild([...Array(6).fill('harlyaoRootedAnklet'),'unstableBalance'],{increaseFootingResistance:5});
+close(T.combinedStatMultiplier(player,['incomingFootingDamage','perk:increaseFootingResistance']),.29,'Footing drawback offsets the full expanded equipment discount');
 mixedBuild([]);
+delete w.LichHeartSystem;
 close(R.getEffectiveMax(player,'health'),100,'unequipping resets mixed build without altering base stats');
 console.log('14 double-edged combat trinkets and mixed purchased/perk-trinket builds passed');
