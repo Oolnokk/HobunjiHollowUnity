@@ -32,7 +32,7 @@
       let closest = null; // Nearest remaining viable opponent, checked against sight once.
       let closestDistanceSq = radiusSq; // Never run costly LOS against distant players or pets.
       function consider(candidate) {
-        if (!viable(candidate, areaId) || candidate === enemy || occluded?.has(candidate)) return;
+        if (!viable(candidate, areaId) || candidate === enemy || occluded?.has(candidate) || window.ActorRegistry?.sameInstance?.(enemy,candidate)===false) return;
         const dx = candidate.x - enemy.x, dy = candidate.y - enemy.y; // Compared as squared distance without square-root churn.
         const distanceSq = dx * dx + dy * dy;
         if (distanceSq <= closestDistanceSq && (!closest || distanceSq < closestDistanceSq)) {
@@ -48,7 +48,7 @@
   }
 
   function shouldRetaliateToPetHit(enemy, attacker, players, areaId) {
-    if (!groundPet(attacker, areaId, players) || !viable(enemy, areaId) ||
+    if (!groundPet(attacker, areaId, players) || !viable(enemy, areaId) || window.ActorRegistry?.sameInstance?.(enemy,attacker)===false ||
         enemy.def?.hostile === false || enemy.banditCompanion ||
         enemy._chunkCombatTarget || enemy._scentTarget ||
         enemy.state !== 'chase' || enemy.targetPlayer === attacker) return false;
@@ -66,8 +66,8 @@
     const lease = beastmasterLeases.get(enemyPet);
     const incumbent = enemyPet._beastmasterCombatTarget;
     const incumbentPresent = !incumbent || players?.includes?.(incumbent) || ((companions?.has?.(incumbent) || companions?.includes?.(incumbent)) && groundPet(incumbent, areaId, players));
-    if (lease && lease.master === master && lease.area === areaId && lease.radius === alertRangePx && now < lease.until && incumbentPresent && (!incumbent || (viable(incumbent, areaId) && Math.hypot(incumbent.x - master.x, incumbent.y - master.y) <= alertRangePx))) return incumbent || null;
-    beastmasterLeases.set(enemyPet, { master, area: areaId, radius: alertRangePx, until: now + 140 });
+    if (lease && lease.master === master && lease.area === areaId && lease.radius === alertRangePx && lease.instanceVersion === (window.ActorRegistry?.instanceVersion?.() ?? 0) && now < lease.until && incumbentPresent && (!incumbent || (viable(incumbent, areaId) && Math.hypot(incumbent.x - master.x, incumbent.y - master.y) <= alertRangePx))) return incumbent || null;
+    beastmasterLeases.set(enemyPet, { master, area: areaId, radius: alertRangePx, instanceVersion: window.ActorRegistry?.instanceVersion?.() ?? 0, until: now + 140 });
     return chooseBeastmasterTarget(enemyPet, master, players, companions, areaId, alertRangePx);
   }
 
@@ -77,7 +77,7 @@
     let bestDistanceSq = Infinity; // Compared with the incumbent to prevent mid-attack target thrashing.
     const alertDistanceSq = alertRangePx * alertRangePx; // Master-centered alert range stays unchanged.
     function consider(candidate) {
-      if (!viable(candidate, areaId) || candidate === enemyPet) return;
+      if (!viable(candidate, areaId) || candidate === enemyPet || window.ActorRegistry?.sameInstance?.(enemyPet,candidate)===false) return;
       const mdx = candidate.x - master.x, mdy = candidate.y - master.y; // Keeps the existing owner-centered alert rule.
       if (mdx * mdx + mdy * mdy > alertDistanceSq) return;
       const dx = candidate.x - enemyPet.x, dy = candidate.y - enemyPet.y; // Uses the attacking pet's proximity.
@@ -88,7 +88,7 @@
     for (const companion of companions || []) if (groundPet(companion, areaId, players)) consider(companion);
     const current = enemyPet._beastmasterCombatTarget; // Stores committed target on the instance, not shared creature definitions.
     const activeCompanion = companions?.has?.(current) || companions?.includes?.(current); // A saved target may have been despawned when the player switched pets.
-    if (current && current !== best && viable(current, areaId) &&
+    if (current && current !== best && viable(current, areaId) && window.ActorRegistry?.sameInstance?.(enemyPet,current)!==false &&
         (players?.includes?.(current) || (activeCompanion && groundPet(current, areaId, players)))) {
       const mdx = current.x - master.x, mdy = current.y - master.y;
       const dx = current.x - enemyPet.x, dy = current.y - enemyPet.y;
