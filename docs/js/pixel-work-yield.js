@@ -6,9 +6,15 @@
   'use strict';
 
   const SLICE_MS = 6; // Budget for cooperating pixel loops, not a hard browser task deadline.
+  // A serial dependency can become urgent while it is already queued. Resolve
+  // the source at dispatch, not only at enqueue; numbers remain supported.
+  function priorityValue(source) {
+    const value=typeof source==='function'?source():source;
+    return value===3?3:value===2?2:0;
+  }
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const workerUrl = typeof document !== 'undefined' && document.currentScript?.src
-    ? new URL('sprite-pixel-worker.js?v=20261208pixelQueue6',document.currentScript.src).href : null;
+    ? new URL('sprite-pixel-worker.js?v=20261208petLatency2',document.currentScript.src).href : null;
   let sliceStart=now(), yielding=null, yields=0; // One shared yield, even with simultaneous asset continuations.
   let worker=null, workerDisabled=false, nextId=0;
   const canvasQueue=[]; // Unstarted raster jobs; a running job is never interrupted.
@@ -57,14 +63,14 @@
     yielding=true;
     try{
       while(waiters.length){
-        const urgent=waiters.findIndex(waiter=>waiter.priority===3);
-        const ordinary=waiters.findIndex(waiter=>waiter.priority!==3);
+        const urgent=waiters.findIndex(waiter=>priorityValue(waiter.priority)===3);
+        const ordinary=waiters.findIndex(waiter=>priorityValue(waiter.priority)!==3);
         const pick=urgent>=0&&(urgentYieldStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
         const waiter=waiters[pick]; // Keep one yield per slice, without increasing the budget.
-        try{await yieldToMain(waiter.priority);}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
+        try{await yieldToMain(priorityValue(waiter.priority));}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
         yields++;sliceStart=now();
         waiters.splice(pick,1);
-        urgentYieldStreak=waiter.priority===3?urgentYieldStreak+1:0;
+        urgentYieldStreak=priorityValue(waiter.priority)===3?urgentYieldStreak+1:0;
         waiter.resolve();
       }
     }finally{yielding=null;}
@@ -77,7 +83,7 @@
     if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
     if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
     if(!yielding)recordSlice();
-    return new Promise(resolve=>{waiters.push({resolve,priority:priority===3?3:0});releaseWaiters();});
+    return new Promise(resolve=>{waiters.push({resolve,priority});releaseWaiters();});
   }
 
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load
@@ -93,13 +99,14 @@
     if(stats.active) return;
     while(canvasQueue.length) {
       let pick=0;
-      for(let i=1;i<canvasQueue.length;i++) if(canvasQueue[i].priority>canvasQueue[pick].priority) pick=i;
-      if(canvasQueue[pick].priority>0 && canvasPriorityStreak>=4) {
-        const ordinary=canvasQueue.findIndex(job=>job.priority===0);
-        if(ordinary>=0)pick=ordinary;
+      for(let i=1;i<canvasQueue.length;i++) if(priorityValue(canvasQueue[i].priority)>priorityValue(canvasQueue[pick].priority)) pick=i;
+      const fairnessTurn=canvasPriorityStreak>=4; // Oldest lower-ranked job gets a turn across priority classes.
+      if(fairnessTurn){
+        const lower=canvasQueue.findIndex(job=>priorityValue(job.priority)<priorityValue(canvasQueue[pick].priority));
+        if(lower>=0)pick=lower;
       }
       const job=canvasQueue.splice(pick,1)[0]; // Preserve FIFO among equal classes.
-      if(job.priority>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
+      if(!fairnessTurn&&priorityValue(job.priority)>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
       stats.queued--;stats.active++;
       const started=now();
       try{await maybeYield(job.priority);job.resolve(await job.fn());}
@@ -114,7 +121,7 @@
     stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
     const finish=globalThis.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
     return new Promise((resolve,reject)=>{
-      canvasQueue.push({fn,priority:priority===3?3:priority===2?2:0,finish,resolve,reject});
+      canvasQueue.push({fn,priority,finish,resolve,reject});
       scheduleCanvasDrain();
     });
   }
@@ -154,25 +161,40 @@
       await maybeYield(priority);
     }
   }
-  let copying=false; // Set synchronously so two jobs cannot both pass the slot check while a sliced copy yields.
-  let workerSlotDone=null; // All supported jobs wait for the shared worker rather than falling back merely because it is busy.
-  let waitingWorkerJobs=0,maxWaitingWorkerJobs=0;
+  let workerSlotBusy=false; // Reserved during transfer preparation, compute and reply copy.
+  const workerWaiters=[]; // Explicit FIFO/priority arbitration prevents background weaving from winning every shared-worker handoff.
+  let workerPriorityStreak=0, maxWaitingWorkerJobs=0, workerPriorityGrants=0;
+  const isUrgentWorker=source=>priorityValue(source)===3; // Only initial appearances jump the worker queue.
+  function reserveWorkerSlot(kind) {
+    workerSlotBusy=true;workerSlotKind=kind;
+    return ()=>{
+      workerSlotBusy=false;workerSlotKind=null;
+      if(!workerWaiters.length)return;
+      const fairnessTurn=workerPriorityStreak>=4; // Oldest nonurgent request gets a turn after four urgent jobs.
+      const preferred=workerWaiters.findIndex(job=>isUrgentWorker(job.priority)!==fairnessTurn);
+      const next=workerWaiters.splice(preferred>=0?preferred:0,1)[0];
+      next.resolve(grantWorkerSlot(next.kind,next.priority,fairnessTurn)); // Reserve before waking the next consumer.
+    };
+  }
+  function grantWorkerSlot(kind,priority,fairnessTurn=false){
+    if(isUrgentWorker(priority)){workerPriorityGrants++;workerPriorityStreak=fairnessTurn?0:workerPriorityStreak+1;}else workerPriorityStreak=0;
+    return reserveWorkerSlot(kind);
+  }
+  function acquireWorkerSlot(kind,priority){
+    if(!workerSlotBusy)return Promise.resolve(grantWorkerSlot(kind,priority));
+    return new Promise(resolve=>{workerWaiters.push({kind,priority,resolve});maxWaitingWorkerJobs=Math.max(maxWaitingWorkerJobs,workerWaiters.length);});
+  }
   async function processPixels(kind,data,args,fallback,options={}) {
-    const priority=options.priority===3?3:0; // Only first owned appearances receive foreground scheduling.
+    const priority=options.priority??0; // Dynamic priority follows the active animal dependency through transfer and compute waits.
     stats.lastKind=kind;
     const weave=kind==='weaving-motif'?weaving.motif:kind==='weaving-compose'?weaving.compose:null;
     if(weave)weave.started++;
-    if(options.waitForWorker!==false&&workerSlotDone){
-      waitingWorkerJobs++;maxWaitingWorkerJobs=Math.max(maxWaitingWorkerJobs,waitingWorkerJobs);
-      try{while(workerSlotDone)await workerSlotDone;}finally{waitingWorkerJobs--;}
-    }
-    const w=ensureWorker();
-    if(w&&!pending&&!copying&&!workerSlotDone){
-      let releaseSlot;
-      workerSlotDone=new Promise(resolve=>{releaseSlot=resolve;});
-      workerSlotKind=kind;
-      copying=true;
+    const initialWorker=ensureWorker();
+    if(initialWorker&&(options.waitForWorker!==false||!workerSlotBusy)){
+      const releaseSlot=await acquireWorkerSlot(kind,priority);
+      const w=ensureWorker(); // A prior owner may have failed while this job waited.
       try{
+        if(!w)throw new Error('Pixel worker unavailable after queue wait');
         // Transfer a private copy. Keep the untouched caller buffer for retry
         // if worker creation, imports, CSP or processing fail.
         const copy=new Uint8ClampedArray(data.length);
@@ -189,21 +211,20 @@
         const id=++nextId;
         const reply=await new Promise((resolve,reject)=>{
           pending={id,bytes:copy.byteLength,resolve,reject,timer:setTimeout(()=>failWorker(new Error('Pixel worker timed out')),30000)};
-          copying=false; // The in-flight slot (pending) now guards the worker.
           try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
         await maybeYield(priority); // Worker-message continuations also obey the cooperative task budget.
         await copyInSlices(data,new Uint8ClampedArray(reply),0,priority);stats.workerJobs++;if(weave)weave.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
-      finally{copying=false;workerSlotDone=null;workerSlotKind=null;releaseSlot();}
+      finally{releaseSlot();}
     }
     stats.fallbackJobs++;if(weave)weave.fallbackJobs++;
     const started=now();
     try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {backgroundEscalations,checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs,maxWaitingWorkerJobs,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
