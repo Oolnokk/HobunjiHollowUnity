@@ -11,7 +11,7 @@
   }
 
   function viable(observer, target, areaId, maxDistance, homeDistance) {
-    if (!target || target === observer || !(Number(target.health) > 0) || target._downed ||
+    if (!target || target === observer || window.ActorRegistry?.sameInstance?.(observer,target)===false || !(Number(target.health) > 0) || target._downed ||
         target._deathTransitionStarted || target._denHidden ||
         !Number.isFinite(target.x) || !Number.isFinite(target.y) ||
         (areaId != null && target.areaId != null && target.areaId !== areaId)) return false;
@@ -36,7 +36,7 @@
     const previous = creature._scentPreviousTarget; // Original engagement is restored instead of fabricating a fresh enemy.
     if ((creature.state === 'chase' || creature.state === 'patrol-chase') &&
         (creature.targetCreature === focus || creature.targetPlayer === focus)) { // Never cancel an independently ordered retreat, recovery, or sleep.
-      if (previous?.target && previous.target.health > 0 &&
+      if (previous?.target && previous.target.health > 0 && window.ActorRegistry?.sameInstance?.(creature,previous.target)!==false &&
           (previous.target.areaId == null || previous.target.areaId === creature.areaId)) {
         creature.state = previous.state;
         creature.targetPlayer = previous.state === 'chase' ? previous.target : null;
