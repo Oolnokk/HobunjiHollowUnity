@@ -10,6 +10,10 @@
   const HYSTERESIS_TILES = 12; // A previously hidden mesh reappears this many tiles before the hide threshold.
   const RESCAN_MS = 750; // Fallback cadence when no chunk-residency version is available.
   const RESCAN_MIN_MS = 250; // With a residency version, a chunk load/unload rescans at most this often.
+  const SCAN_NODES_PER_SLICE = 512; // Fallback scene traversal progresses over render frames rather than walking the whole forest at once.
+  const SCAN_SLICE_MS = 2; // Cooperative wall-time limit; one node operation can exceed it.
+  const pendingScans = new WeakMap(); // In-progress fallback scans are scoped to their scene.
+  let scanSlices = 0, scanSliceMaxMs = 0, scanNodes = 0; // Mobile hitch diagnostics for actual discovery work.
   const RESCAN_IDLE_MS = 5000; // Safety net for non-chunk scenery attached without a residency change; missing one only means it is not culled.
   const VEGETATION_NAME = /(?:^|[_\s-])(tree|trees|grass|shrub|bush|berry|berries|reagent|herb|foliage|plant|vine|leaf|leaves|weed|moss)(?:[_\s-]|$)/i;
   const ACTOR_NAME = /^(npc[_-]|player(?:[_-]|$)|animal[_-]|creature[_-]|hostile[_-]|companion[_-]|mount[_-]|portrait[_-]|shoulder[_-]|held[_-])/i;
@@ -88,12 +92,15 @@
     return true;
   }
 
-  function collectCandidates(scene,root,candidates) {
-    let visited=0; // Dense candidate roots are cheaper to scan than revalidate individually.
-    // Parallel stacks avoid allocating one record per scene node on every scan.
-    const nodeStack = [root], chunkStack = [false];
-    while (nodeStack.length) {
-      const node = nodeStack.pop(), chunk = chunkStack.pop();visited++;
+  function traversal(root,candidates) {
+    return {nodeStack:[root],chunkStack:[false],candidates,visited:0}; // Parallel stacks avoid allocating one record per scene node.
+  }
+  function advanceTraversal(scene,job,limit=Infinity,deadline=Infinity) {
+    const {nodeStack,chunkStack,candidates}=job;
+    let visited=0;
+    while (nodeStack.length && visited<limit) {
+      if (visited && visited%64===0 && performance.now()>=deadline) break;
+      const node = nodeStack.pop(), chunk = chunkStack.pop();visited++;job.visited++;
       const data = node.userData || {};
       const isChunk = chunk || data.wildernessChunk === true;
       const isBatch = data.hobunjiZonePropBatch === true && !EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
@@ -118,12 +125,17 @@
     }
     return visited;
   }
+  function collectCandidates(scene,root,candidates) {
+    const job=traversal(root,candidates);
+    advanceTraversal(scene,job);
+    return job.visited;
+  }
 
   function noteSceneTopology(scene,parent,method,args){
     // Detached roots can be modified without a scene notification; discard their prior candidates on every attachment/removal.
     if(!records.has(scene))return;
     if(parent===scene){
-      if(method==='clear'){records.delete(scene);return;}
+      if(method==='clear'){records.delete(scene);pendingScans.delete(scene);return;}
       for(const root of args||[])if(root&&typeof root==='object')chunkCandidates.delete(root);
       return;
     }
@@ -158,10 +170,17 @@
     const cacheAllowed=observer&&['add','remove','clear'].every(method=>proto?.[method]?.__hobunjiStructureEpochWrapped===true)
       &&scene.userData?.hobunjiNeverDistanceCull!==true&&scene.userData?.hobunjiDistanceCullNever!==true&&scene.userData?.wildernessChunk!==true;
     const full=!cacheAllowed||!previous?.cachedTopology||now-previous.lastFullScanAt>=RESCAN_IDLE_MS;
-    if(full)fullScans++;
     if(!cacheAllowed){
-      collectCandidates(scene,scene,candidates);
+      // Keep the last complete candidate list during a refresh. New/unknown
+      // geometry remains visible until discovered; distance decisions for known
+      // meshes still use the current player/camera each frame.
+      const job=traversal(scene,candidates);
+      job.version=residencyVersion(scene);
+      job.batchVersion=Number(scene.userData?.hobunjiZonePropBatchRevision||0);
+      pendingScans.set(scene,job);
+      return continueFallbackScan(scene,now,previous);
     }else{
+      if(full)fullScans++;
       const kids=scene.children||[];
       for(let i=kids.length-1;i>=0;i--){
         const root=kids[i];
@@ -186,6 +205,22 @@
     records.set(scene,{candidates,cachedTopology:cacheAllowed,lastScanAt:now,lastFullScanAt:full?now:previous.lastFullScanAt,
       version:residencyVersion(scene),batchVersion:Number(scene.userData?.hobunjiZonePropBatchRevision||0)});
     return candidates;
+  }
+
+  function continueFallbackScan(scene,now,previous) {
+    const job=pendingScans.get(scene);
+    if(!job)return previous?.candidates||[];
+    const started=performance.now();
+    const visited=advanceTraversal(scene,job,SCAN_NODES_PER_SLICE,started+SCAN_SLICE_MS);
+    const elapsed=Math.max(0,performance.now()-started);
+    scanSlices++;scanNodes+=visited;scanSliceMaxMs=Math.max(scanSliceMaxMs,elapsed);
+    stats.scanMs=elapsed;
+    if(job.nodeStack.length) return previous?.candidates||job.candidates;
+    pendingScans.delete(scene);
+    fullScans++;stats.scans++;
+    records.set(scene,{candidates:job.candidates,cachedTopology:false,lastScanAt:now,lastFullScanAt:now,
+      version:job.version,batchVersion:job.batchVersion});
+    return job.candidates;
   }
 
   function boundsFor(mesh) {
@@ -298,7 +333,7 @@
     stats.hidden = stats.hiddenChunk = stats.hiddenBatch = stats.hiddenScenery = stats.hiddenInstanced = 0;
     stats.tested = stats.skippedUnknownBounds = 0;
     stats.candidates = 0;
-    if (!isZone && scene?.isScene) records.delete(scene); // Do not retain unloaded chunk meshes while outside the zone.
+    if (!isZone && scene?.isScene) { records.delete(scene); pendingScans.delete(scene); } // Do not retain unloaded chunk meshes while outside the zone.
     if (!enabled || !isZone || !scene?.isScene || !camera?.isCamera
       || !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) return null;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -306,8 +341,9 @@
     let candidates, cameraX, cameraZ; // Scan and camera sampling must fail open before any earlier culler can leak visibility.
     try {
       const record = records.get(scene);
-      candidates = needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
-      if (profile && candidates !== record?.candidates) { measured.scans++; measured.scanMs += stats.scanMs; }
+      const oldSlices=scanSlices,oldScans=stats.scans; // Count partial discovery slices as real profiling work.
+      candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
+      if (profile && (scanSlices!==oldSlices||stats.scans!==oldScans)) { measured.scans++; measured.scanMs += stats.scanMs; }
       stats.frames++;
       stats.candidates = candidates.length;
       camera.updateMatrixWorld?.(true); // The view may be a cutscene camera unrelated to the player's tile.
@@ -315,6 +351,7 @@
       cameraX = elements?.[12] ?? camera.position?.x;
       cameraZ = elements?.[14] ?? camera.position?.z;
     } catch (error) {
+      pendingScans.delete(scene); // A broken node cannot strand a partial traversal.
       window.__farmLog?.('Wilderness distance cull scan failed open: ' + String(error), 'warn', 'performance');
       return null;
     }
@@ -413,7 +450,7 @@
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,noteSceneTopology,
-    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.
