@@ -992,6 +992,7 @@
 
   function disposeProjectileTrails(p) {
     for (const lane of p.trailMeshes || []) {
+      window.FeyPhenomenonInstances?.untrackEffect?.(lane.mesh);
       lane.mesh.parent?.remove(lane.mesh);
       if (projectileTrailPool.length < PROJECTILE_POOL_LIMIT) {
         lane.mesh.geometry.setDrawRange(0, 0);
@@ -1248,6 +1249,9 @@
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
     };
     window.ActorRegistry?.setInstance?.(p,window.ActorRegistry.instanceOf(owner || (team==='player'?deps.player:null))); // Immutable launch phase; never inherit a moving shooter.
+    const phaseVisuals=window.FeyPhenomenonInstances; // Only detached visual roots; no descendant walk or material clone.
+    phaseVisuals?.trackEffect?.(p.mesh,p);
+    for(const lane of p.trailMeshes||[])phaseVisuals?.trackEffect?.(lane.mesh,p);
     projectiles.push(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
     if (p.embedOnTerrain) enforceEmbeddedProjectileCap(p, true); // "More than three fired": reserve a visual slot at launch, fading the oldest embedded copy immediately when needed.
@@ -1750,6 +1754,7 @@
   }
 
   function playProjectileImpactSfx(p, segmentT = 1, hitCover = false) {
+    if(window.FeyPhenomenonInstances?.visibleToLocal?.(p)===false)return;
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
@@ -1930,6 +1935,7 @@
   }
 
   function disposeProjectile(p) {
+    window.FeyPhenomenonInstances?.untrackEffect?.(p.mesh);
     if (!p || p.dead) return;
     settleProjectileAttack(p, true); // Area transfers and owner retirement are not misses.
     window.DungeonFire?.disposeProjectile?.(p); // Remove attached embers and detached flame zones before projectile geometry is released.
