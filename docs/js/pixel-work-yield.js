@@ -100,12 +100,10 @@
     while(canvasQueue.length) {
       let pick=0;
       for(let i=1;i<canvasQueue.length;i++) if(priorityValue(canvasQueue[i].priority)>priorityValue(canvasQueue[pick].priority)) pick=i;
-      if(priorityValue(canvasQueue[pick].priority)>0 && canvasPriorityStreak>=4) {
-        const ordinary=canvasQueue.findIndex(job=>priorityValue(job.priority)===0);
-        if(ordinary>=0)pick=ordinary;
-      }
+      const fairnessTurn=canvasPriorityStreak>=4; // Oldest pending job gets a turn across priority classes.
+      if(fairnessTurn)pick=0;
       const job=canvasQueue.splice(pick,1)[0]; // Preserve FIFO among equal classes.
-      if(priorityValue(job.priority)>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
+      if(!fairnessTurn&&priorityValue(job.priority)>0)canvasPriorityStreak++;else canvasPriorityStreak=0;
       stats.queued--;stats.active++;
       const started=now();
       try{await maybeYield(job.priority);job.resolve(await job.fn());}
@@ -160,34 +158,27 @@
       await maybeYield(priority);
     }
   }
-  let copying=false; // Set synchronously so two jobs cannot both pass the slot check while a sliced copy yields.
-  let workerSlotDone=null; // Reserved during transfer preparation, compute and reply copy.
+  let workerSlotBusy=false; // Reserved during transfer preparation, compute and reply copy.
   const workerWaiters=[]; // Explicit FIFO/priority arbitration prevents background weaving from winning every shared-worker handoff.
   let workerPriorityStreak=0, maxWaitingWorkerJobs=0, workerPriorityGrants=0;
+  const isUrgentWorker=source=>priorityValue(source)===3; // Only initial appearances jump the worker queue.
   function reserveWorkerSlot(kind) {
-    let release;
-    workerSlotDone=new Promise(resolve=>{release=resolve;});
-    workerSlotKind=kind;
+    workerSlotBusy=true;workerSlotKind=kind;
     return ()=>{
-      workerSlotDone=null;workerSlotKind=null;release();
+      workerSlotBusy=false;workerSlotKind=null;
       if(!workerWaiters.length)return;
-      let pick=0;
-      for(let i=1;i<workerWaiters.length;i++)if(priorityValue(workerWaiters[i].priority)>priorityValue(workerWaiters[pick].priority))pick=i;
-      if(priorityValue(workerWaiters[pick].priority)>0&&workerPriorityStreak>=4){
-        const ordinary=workerWaiters.findIndex(job=>priorityValue(job.priority)===0);
-        if(ordinary>=0)pick=ordinary;
-      }
-      const next=workerWaiters.splice(pick,1)[0];
-      // Reserve synchronously before resolving; new arrivals cannot steal a released slot.
-      next.resolve(grantWorkerSlot(next.kind,next.priority));
+      const fairnessTurn=workerPriorityStreak>=4; // Oldest request gets a turn after four urgent jobs.
+      const urgent=fairnessTurn?-1:workerWaiters.findIndex(job=>isUrgentWorker(job.priority));
+      const next=workerWaiters.splice(urgent>=0?urgent:0,1)[0];
+      next.resolve(grantWorkerSlot(next.kind,next.priority,fairnessTurn)); // Reserve before waking the next consumer.
     };
   }
-  function grantWorkerSlot(kind,priority){
-    if(priorityValue(priority)>0){workerPriorityStreak++;workerPriorityGrants++;}else workerPriorityStreak=0;
+  function grantWorkerSlot(kind,priority,fairnessTurn=false){
+    if(isUrgentWorker(priority)){workerPriorityGrants++;workerPriorityStreak=fairnessTurn?0:workerPriorityStreak+1;}else workerPriorityStreak=0;
     return reserveWorkerSlot(kind);
   }
   function acquireWorkerSlot(kind,priority){
-    if(!workerSlotDone)return Promise.resolve(grantWorkerSlot(kind,priority));
+    if(!workerSlotBusy)return Promise.resolve(grantWorkerSlot(kind,priority));
     return new Promise(resolve=>{workerWaiters.push({kind,priority,resolve});maxWaitingWorkerJobs=Math.max(maxWaitingWorkerJobs,workerWaiters.length);});
   }
   async function processPixels(kind,data,args,fallback,options={}) {
@@ -196,10 +187,9 @@
     const weave=kind==='weaving-motif'?weaving.motif:kind==='weaving-compose'?weaving.compose:null;
     if(weave)weave.started++;
     const initialWorker=ensureWorker();
-    if(initialWorker&&(options.waitForWorker!==false||!workerSlotDone)){
+    if(initialWorker&&(options.waitForWorker!==false||!workerSlotBusy)){
       const releaseSlot=await acquireWorkerSlot(kind,priority);
       const w=ensureWorker(); // A prior owner may have failed while this job waited.
-      copying=true;
       try{
         if(!w)throw new Error('Pixel worker unavailable after queue wait');
         // Transfer a private copy. Keep the untouched caller buffer for retry
@@ -218,14 +208,13 @@
         const id=++nextId;
         const reply=await new Promise((resolve,reject)=>{
           pending={id,bytes:copy.byteLength,resolve,reject,timer:setTimeout(()=>failWorker(new Error('Pixel worker timed out')),30000)};
-          copying=false; // The in-flight slot (pending) now guards the worker.
           try{w.postMessage({id,kind,args:workerArgs,buffer:copy.buffer},transfers);}
           catch(error){failWorker(error);}
         });
         await maybeYield(priority); // Worker-message continuations also obey the cooperative task budget.
         await copyInSlices(data,new Uint8ClampedArray(reply),0,priority);stats.workerJobs++;if(weave)weave.workerJobs++;return;
       }catch(_){/* Original buffer remains intact; use the cooperative path. */}
-      finally{copying=false;releaseSlot();}
+      finally{releaseSlot();}
     }
     stats.fallbackJobs++;if(weave)weave.fallbackJobs++;
     const started=now();
