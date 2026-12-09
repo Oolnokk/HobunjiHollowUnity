@@ -1086,6 +1086,9 @@
       await ensureRecoveryDb();
       await checkpointQueue;
       if (!record?.snapshot) throw new Error('That recovery checkpoint is unavailable.');
+      if (!emergencyRecoveryImportActive && folderRecoveryAvailable() && folderApi()?.getStatus?.()?.recoveryHandleFresh === false) {
+        throw new Error('Re-select the Primary Save Folder in Save Recovery before restoring, or use Emergency Import.');
+      }
       const restoredSnapshot = sanitizeRecoverySnapshot(record.snapshot); // Used for both browser apply and folder write so legacy runtime-only mesh payloads cannot re-enter persistence.
 
       if (emergencyRecoveryImportActive) {
@@ -1484,7 +1487,10 @@
     if (!SLOT_KEYS[slot]) return { ok: false, error: `Unknown recovery slot "${slot}".` };
     let record = readSlot(slot);
     if (!recoveryHandleNeedsReselect() && folderRecoveryAvailable()) {
-      try { await syncRecoveryMirrorsFromFolder(); record = readSlot(slot) || record; } catch (_) {}
+      try {
+        await syncRecoveryMirrorsFromFolder();
+        record = readSlot(slot); // Do not resurrect a stale mirror after an authoritative folder read reports that the slot is missing.
+      } catch (_) {}
     }
     if (!record) return { ok: false, error: 'That recovery checkpoint is unavailable.' };
     const result = await applyRecord(record);
