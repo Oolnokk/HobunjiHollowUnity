@@ -94,6 +94,7 @@
   }
 
   function playPelletImpactSfx(projectile, creature, deps, state, actorHit = false, impactX = projectile.x, impactY = projectile.y) {
+    if(window.FeyPhenomenonInstances?.visibleToLocal?.(projectile)===false)return;
     playPelletSfxAt('splat', impactX, impactY, creature.areaId, deps, state);
     if (actorHit) playPelletSfxAt('acidSizzle', impactX, impactY, creature.areaId, deps, state);
   }
@@ -330,6 +331,7 @@
   }
 
   function disposeProjectile(projectile) {
+    window.FeyPhenomenonInstances?.untrackEffect?.(projectile.mesh);
     projectile.mesh?.parent?.remove(projectile.mesh);
     projectile.mesh?.traverse?.(object => {
       object.geometry?.dispose?.();
@@ -354,7 +356,7 @@
       ranged: true,
       footingDamageMultiplier: 0,
       afflictionBonuses: { corrodedHealth: tuning.CORRODED_HEALTH_MULTIPLIER },
-      attacker: creature, animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
+      attacker: creature, sourceInstanceId: window.ActorRegistry?.instanceOf?.(projectile), animalAttackId: 'causticPellet', // Delayed projectile keeps its own mastery identity.
     }; // Used to make the projectile affliction-heavy while explicitly preserving zero default ranged Footing damage.
     if (targetEntry.kind === 'player') { // The player the pellet struck takes it: a guest through the remote-player route, never the local player's damagePlayer.
       if (window.DamageAuthority) window.DamageAuthority.hit(target, damage, projectile.prevX, projectile.prevY, tuning.KNOCKBACK_PX_S, options);
@@ -395,10 +397,12 @@
       mesh.position.set(projectile.x / deps.TILE, projectile.worldY, projectile.y / deps.TILE);
       mesh.rotation.y = -angle;
     }
+    window.ActorRegistry?.setInstance?.(projectile,window.ActorRegistry.instanceOf(creature));
+    window.FeyPhenomenonInstances?.trackEffect?.(mesh,projectile);
     state.projectiles.push(projectile);
     state.fired = true;
     state.lastResult = 'IN FLIGHT';
-    playPelletSfxAt('spit', creature.x, creature.y, creature.areaId, deps, state); // Launch audio originates at the firing Drenkirra, not the projectile's later contact point.
+    if(window.FeyPhenomenonInstances?.visibleToLocal?.(creature)!==false)playPelletSfxAt('spit', creature.x, creature.y, creature.areaId, deps, state); // Launch audio originates at the firing Drenkirra, not the projectile's later contact point.
   }
 
   function updateProjectiles(creature, state, dt, deps) {
@@ -437,7 +441,7 @@
       let hit = false; // Used to stop this pellet on the first opposing actor its swept segment intersects.
       for (const targetEntry of projectile.targets) {
         const target = targetEntry.ref;
-        if (!target || target._downed || target._denHidden || target._deathTransitionStarted || (Number.isFinite(target.health) && target.health <= 0)) continue;
+        if (!target || window.ActorRegistry?.sameInstance?.(projectile,target)===false || target._downed || target._denHidden || target._deathTransitionStarted || (Number.isFinite(target.health) && target.health <= 0)) continue;
         if (targetEntry.kind === 'creature' && target.areaId != null && creature.areaId != null && target.areaId !== creature.areaId) continue;
         if (targetEntry.kind === 'player' && window.ActorRegistry?.isElsewhere?.(target, creature.areaId)) continue; // A guest on another map is not on this map's line of fire, whatever their x/y are.
         const hitRadius = hitRadiusFor(target, targetEntry.kind, deps); // Used as the target-plus-projectile swept collision radius.
