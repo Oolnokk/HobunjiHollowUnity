@@ -128,10 +128,19 @@ Object.assign(context, {
   cameraAngleOffsetDeg: -85, cameraAzimuthOffsetDeg: 0, s_zoomScale: 1.5,
   portraitAim: null, dialoguePortraitCameraAim: () => null,
   s_shoulderSurfOffsetH_current: 0, s_shoulderSurfOffsetV_current: 0,
-  _lastCameraLookPoint: { set() {} },
+  _lastCameraLookPoint: { set() {}, copy() {} }, meleeAttackFacingCommit:null, meleeAttackCurrentlyActive:()=>false,
 });
 vm.runInContext(game.slice(updateStart, updateEnd) + '\nthis.updateCamera = updateCameraPosition;', context);
 context.updateCamera();
+const normalLook = {...camera.target};
+context.meleeAttackFacingCommit = {rearAimPoint:{x:-2,y:.8,z:3}};
+context.meleeAttackCurrentlyActive = ()=>true;
+context.updateCamera();
+assert.deepEqual(camera.target,{x:-2,y:.8,z:3},'active reversal owns the actual camera look target');
+context.meleeAttackCurrentlyActive = ()=>false;
+context.updateCamera();
+assert.deepEqual(camera.target,normalLook,'inactive reversal restores the collision-adjusted camera look target');
+context.meleeAttackFacingCommit = null;
 assert.ok(!context.debug().bodyLimited && context.debug().groundLimited && camera.position.z < .1, 'maximum upward pitch retracts close to the head instead of enforcing the old 0.3-tile setback');
 assert.ok(Math.abs(pitchOf(camera.position, camera.target.y, camera.target.x, camera.target.z) - 76) < 1e-5, 'the final rendered camera retains the requested 76-degree upward aim');
 assert.ok(camera.near < 0.1 && camera.near < context.debug().solvedDistance, 'near plane shrinks when the camera approaches the character');

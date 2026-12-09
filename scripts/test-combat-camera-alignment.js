@@ -107,8 +107,8 @@ assert.match(pixelProbe, /Point convergence errors: head=.*bodyYaw=.*melee=.*las
   'mobile Pixel Probe reports consumer-to-point errors directly');
 assert.doesNotMatch(debugHitboxes, /requestAnimationFrame\s*\(|setInterval\s*\(/,
   'expanded ray debug adds no independent frame loop or polling timer');
-assert.match(game, /const aimDirection = currentPlayerMeleeAimDirection\(\);/,
-  'player lunge setup has one shared reticle-authored aim-direction boundary');
+assert.match(game, /const aimDirection = explicitDirection \|\| currentPlayerMeleeAimDirection\(\);/,
+  'ordinary lunges use live reticle aim, while Reversal Strike may supply its explicit frozen direction');
 assert.match(game, /function currentPlayerMeleeAimDirection\(\)[\s\S]{0,900}currentPlayerPerspectiveDirection\(meleeOrigin\)/,
   'native melee aim is computed from the combat-body origin to the shared reticle point');
 assert.doesNotMatch(game, /function currentPlayerMeleeAimDirection\(\)[\s\S]{0,1200}focusedHostile\?\./,
