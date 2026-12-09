@@ -70,6 +70,7 @@
   let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
   const gpuUploadIdentities=new WeakMap(); // Cached failure records must not retain a discarded renderer or device.
   const GPU_UPLOAD_WAIT_MAX_MS=5000; // Never let an unresolved driver error scope monopolize the single build slot indefinitely.
+  let reuseProxyEnabled=true; // Preserve native render objects on compatible published geometry expansions.
   let gpuUploadEnabled = true; // C.3 pre-upload large completed proxies one native attribute at a time.
   let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
   const MERGE_SLICE_MS = 2, MERGE_SLICE_OPS = 8192, MERGE_BLOCK = 256; // Cooperative deadline plus deterministic work cap for each render invocation.
@@ -83,6 +84,7 @@
   Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
   Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0 }); // Existing mobile snapshot and hitch recording.
   Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
+  Object.assign(stats,{proxyReuses:0,proxyRetires:0,proxyReleaseErrors:0,proxySceneReleases:0}); // Native render-object lifecycle diagnostics in Pixel Probe.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -719,8 +721,31 @@
   }
 
   function disposeBatch(batch) {
-    batch.mesh.geometry.dispose();
-    if (batch.furnitureKey) batch.mesh.material.dispose(); // Only the proxy owns this clone.
+    const mesh=batch.mesh;
+    if(!mesh)return;
+    // r187 RenderObject listens to object 'dispose'. Geometry disposal alone
+    // only resets vertex state, leaving strong render-object/pipeline references.
+    try { mesh.dispatchEvent({type:'dispose'}); }
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy render-object release failed',error);}
+    try { mesh.geometry.dispose(); }
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy geometry release failed',error);}
+    if (batch.furnitureKey) {
+      try { mesh.material.dispose(); } // Only the proxy owns this clone.
+      catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy material release failed',error);}
+    }
+    stats.proxyRetires++;
+  }
+
+  function releaseScene(scene) {
+    const record=records.get(scene); // Explicit zone eviction; never leave a partial GPU job or strong render-object owner behind.
+    if(!record)return false;
+    if(activeMerge?.record===record)cancelActiveMerge(false);
+    records.delete(scene);
+    record.pending.clear();record.oversize.clear();record.gpuUploadFailed.clear();
+    for(const [key,batch] of record.batches)retireStagedBatch(scene,record,key,batch);
+    record.holder.parent?.remove(record.holder);
+    stats.proxySceneReleases++;
+    return true;
   }
 
   function retireStagedBatch(scene, record, key, batch) {
@@ -787,10 +812,36 @@
     }
   }
 
+  function reusePublishedProxy(scene,record,previous,members,owner,t,preparedGeometry) {
+    const mesh=previous?.mesh,first=members[0];
+    // No furniture clones or material/state transitions: Three's native cache
+    // key stays identical for these plain triangle-list meshes with the same layout.
+    if(!reuseProxyEnabled || !mesh || previous.furnitureKey || owner.kind==='furniture'
+      || mesh.parent!==record.holder || !mesh.visible || mesh.material!==drawnMaterial(first)
+      || mesh.layers.mask!==first.layers.mask || mesh.castShadow!==first.castShadow
+      || mesh.receiveShadow!==first.receiveShadow || mesh.renderOrder!==first.renderOrder
+      || vertexLayoutKey(mesh.geometry)!==vertexLayoutKey(first.geometry)
+      || !previous.members.every(member=>members.includes(member)))return false;
+    const oldData=mesh.userData,newData=carriedUserData(members,owner);
+    if(Object.keys(oldData).some(key=>oldData[key]!==newData[key])||Object.keys(newData).some(key=>oldData[key]!==newData[key]))return false;
+    const next=preparedGeometry||mergeWorldGeometry(window.THREE,members);
+    const old=mesh.geometry; // Transfer ownership only after every fallible preparation succeeds.
+    mesh.geometry=next;
+    previous.members=members.slice();previous.builtAt=t;
+    // The native RenderObject's geometry-dispose listener sees its old geometry,
+    // clears attribute/vertex state and rebinds to next on the next draw.
+    try {old.dispose();}
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] replaced geometry release failed',error);}
+    markBatchMembershipChanged(scene);
+    stats.proxyReuses++;stats.rebuilds++;stats.stagedBuilds++;
+    return true;
+  }
+
   function publishStagedGeometry(scene, record, key, members, owner, t, geometry = null) {
     const previous = record.batches.get(key);
     const replacement = { mesh:null, members:[], builtAt:0 }; // Existing valid proxy stays authoritative until attachment succeeds.
     try {
+      if(reusePublishedProxy(scene,record,previous,members,owner,t,geometry))return true;
       buildBatch(window.THREE, record, replacement, members, owner, t, geometry);
       if (previous) retireStagedBatch(scene, record, key, previous);
       record.batches.set(key, replacement);
@@ -1085,13 +1136,17 @@
     return gpuUploadEnabled;
   }
 
+  function setReuseProxyEnabled(value){reuseProxyEnabled=value!==false;return reuseProxyEnabled;}
+
   window.ZonePropRenderBatches = {
     suspendForRender,
     setEnabled,
     setStagedEnabled,
     setSlicedEnabled,
     setGpuUploadEnabled,
+    setReuseProxyEnabled,
+    releaseScene,
     hasPreparedBounds,
-    snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, gpuUploadEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
+    snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, gpuUploadEnabled, reuseProxyEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
