@@ -671,6 +671,7 @@
   // Snow, open water, and authored furniture contacts retain their own sound.
   // A slush recording already includes splash, so rain never adds a third voice.
   function playFootstepSfx(area, tile, volumeScale = 1, pan = 0, opts = {}) {
+    if(opts.source&&window.FeyPhenomenonInstances?.visibleToLocal?.(opts.source)===false)return;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false) return;
     const footstepCfg = audioCfg.footsteps || {};
@@ -2014,7 +2015,10 @@
     const power = Math.max(1, Number(opts.power) || 1.5); // More depth contrast than a flat linear volume ramp.
     const validPosition = Number.isFinite(c?.x) && Number.isFinite(c?.y);
     const otherArea = (c?.areaId || c?.area) && c.areaId !== deps?.getCurrentArea?.() && c.area !== deps?.getCurrentArea?.();
-    const gain = otherArea ? 0 : validPosition ? distanceAttenuation(spatial.distance, rangePx, power) : 1;
+    // Actor-backed emitters have a phase; synthetic terrain/contact coordinates remain shared unless explicitly tagged.
+    const actorSource=c&&(c===deps?.player||c.avatarRef||c.rec||c.creatureKey||c.isCompanion||window.ActorRegistry?.isPlayer?.(c));
+    const foreign=actorSource&&window.FeyPhenomenonInstances?.visibleToLocal?.(c)===false;
+    const gain = otherArea || foreign ? 0 : validPosition ? distanceAttenuation(spatial.distance, rangePx, power) : 1;
     const result = { ...spatial, gain, earshotPx: rangePx, attenuationPower: power, areaId: c?.areaId || c?.area || deps?.getCurrentArea?.() };
     if (validPosition) {
       lastCombatSpatialDebug = {
@@ -2056,6 +2060,7 @@
   // means and when each utterance is due; AudioSystem resolves the asset,
   // distance mix, tempo/pitch playback, and browser Audio lifecycle.
   function playAnimalVoiceUtterance(c, opts = {}) {
+    if(window.FeyPhenomenonInstances?.visibleToLocal?.(c)===false)return false;
     if (animalVoiceSpeciesKey(c) === 'honeyfuzzle') return false; // Direct callers also cannot trigger honeyfuzzle utterances; buzzing is handled separately.
     const pool = animalVoicePool(c, opts); // Authored species must pass the native preparation gate before independent tempo/pitch playback can start.
     if (!pool?.length || !deps || c?.areaId !== deps.getCurrentArea()) return false;
