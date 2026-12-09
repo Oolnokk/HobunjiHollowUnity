@@ -518,3 +518,6 @@ Map/area identity and encounter instance identity are independent. Keep the terr
 
 ### Phase-aware combat (experimental)
 The hostile update builds one player roster per occupied phase only while phased players exist. Ordinary actors use normal AI when an ordinary player remains; unobserved phases use coarse resource maintenance without pursuing the local camera. Shared melee and ranged targeting reject other-instance actors before collision work, native damage adapters reject before side effects, companion leases invalidate on phase changes, and projectile sweeps use launch membership rather than the shooter's present phase. Remaining hazards, interaction/physical collision, audio/particles, and remote-area hosting need separate integration; the gate remains off.
+
+### Fey visual transition
+Local view strength eases over 450ms. Near-player terrain is sharp through seven tiles, with full blur from eleven tiles (configurable compositor radii). The effect uses existing world color/depth, not duplicate terrain, and does not apply to the UI. Character membership changes remain instantaneous; independent actor fade, detached effects and the production activation gate are pending.
