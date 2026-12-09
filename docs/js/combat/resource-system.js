@@ -932,9 +932,10 @@
           if (Number.isFinite(value) && value > 0) mul *= value;
         } else {
           for (const key of keys) {
-            if (sampled && Object.prototype.hasOwnProperty.call(sampled, key)) continue;
-            const value = Number(provider(entity, key));
-            if (Number.isFinite(value) && value > 0) mul *= value;
+            if (key.startsWith('perk:')) continue; // Synthetic equipment-only channels are not external stat keys.
+            let value = 1;
+            try { value = Number(provider(entity, key)); } catch (_) {} // One unsupported channel must not hide the provider's other valid effects.
+            if (Number.isFinite(value) && value > 0) mul *= value; // The launch snapshot replaces only the grouped equipment source.
           }
         }
       } catch (_) {}
