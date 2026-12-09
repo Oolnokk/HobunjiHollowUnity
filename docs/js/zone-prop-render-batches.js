@@ -656,6 +656,7 @@
     collect(scene, record, t, groups);
     for (const [key, batch] of record.batches) {
       const desired = groups.get(key)?.members;
+      if (desired && isCurrent(batch, desired)) continue; // No set allocation for unchanged settled groups.
       // A valid old proxy may remain during expansion, but must never retain
       // sources that now belong to another group or no longer draw.
       const desiredSet = desired?.length >= 2 ? new Set(desired) : null;
@@ -698,11 +699,11 @@
     }
     const ready = members.filter(member => candidates.has(member));
     if (ready.length < 2) { stats.stagedCancelled++; return; }
+    owner = ownerOf(ready[0], owners); // Use the actual first surviving member's replay flags after overlap filtering.
     const previous = record.batches.get(key);
     if (previous && isCurrent(previous, ready)) return;
     const replacement = { mesh: null, members: [], builtAt: 0 }; // Build off the old proxy; it remains authoritative until this succeeds.
     const started = now();
-    stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, 1);
     try {
       buildBatch(window.THREE, record, replacement, ready, owner, t);
       if (previous) retireStagedBatch(scene, record, key, previous);
@@ -732,7 +733,9 @@
     if (due) refreshStagedGroups(scene, record, t);
     else if (!dirty.length) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
     stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size);
+    const buildsBefore = stats.rebuilds; // Measure actual successful constructions, rather than a configured allowance.
     advanceStagedGroup(scene, record, t);
+    stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, stats.rebuilds - buildsBefore);
     stats.stagedPending = record.pending.size;
     if (!record.batches.size) return null;
     const hidden = []; // Only successfully published, still-valid batches replace source visibility.
