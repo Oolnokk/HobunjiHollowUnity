@@ -43,6 +43,7 @@
       attackerId: reg?.idOf(opts?.attacker) || null,
       targetId: reg?.idOf(target) || null,
       areaId: reg?.areaOf(target) ?? null,
+      instanceId: reg?.instanceOf?.(target) ?? null,
     };
     recent.push(ev);
     if (recent.length > RECENT_MAX) recent.shift();
@@ -55,6 +56,9 @@
   function hit(target, amount, fromX, fromY, knockbackPxS, opts) {
     const reg = registry();
     if (!target) return undefined;
+    // Reject explicit cross-instance attacks before any local/remote damage owner or mastery side effect.
+    // Attacker-less environmental damage is unchanged; its own source owner must scope hazards.
+    if (opts?.attacker && reg?.sameInstance?.(opts.attacker, target) === false) return false;
     if (reg?.isPlayer(target) && !reg.isLocalPlayer(target)) {
       if (!remoteHandler) { record(target, amount, opts, 'unhandled', 'remote-player'); return undefined; }
       const mastery = window.AnimalAttackMastery?.modifyHit(opts?.attacker,amount,knockbackPxS,opts); // Remote actors bypass game.js's local damage adapter.
