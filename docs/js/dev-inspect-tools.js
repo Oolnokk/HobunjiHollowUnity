@@ -289,6 +289,22 @@
     add('devEnemiesOffBtn', 'Enemies: on', () => setEnemiesFrozen(!frozen));
     add('devRandomDungeonBtn', 'Random dungeon', () => randomDungeon());
     add('devCollisionInspectorBtn', 'Collision inspector', showCollisionInspector);
+    add('devFeyInstanceBtn','Fey instances: off',()=>{
+      const api=window.FeyPhenomenonInstances;
+      if(!api)return;
+      const enabled=!api.isExperimentalEnabled();
+      if(!api.setExperimentalEnabled(enabled)){deps.showToast?.('Leave the Fey phenomenon before disabling it.',false);return;}
+      const button=document.getElementById('devFeyInstanceBtn');
+      if(button)button.textContent='Fey instances: '+(enabled?'on':'off');
+      deps.showToast?.('Experimental Fey instances '+(enabled?'enabled':'disabled'),true);
+    });
+    add('devFeyForceBtn','Next Fey locale',()=>{
+      if(!window.FeyPhenomenonInstances?.setExperimentalEnabled?.(true))return;
+      if(!window.Rootledoots?.forceNextLocale?.()){deps.showToast?.('Go to the Northern Cliffs or Southern Cloud Forest first.',false);return;}
+      const button=document.getElementById('devFeyInstanceBtn');
+      if(button)button.textContent='Fey instances: on';
+      deps.showToast?.('Next eligible nearby Fey locale guaranteed.',true);
+    });
     const shaft = document.createElement('select'); // Central-shaft puzzle for the next random dungeon.
     shaft.id = 'devRandomDungeonShaft'; shaft.className = 'settings-small-btn'; shaft.setAttribute('aria-label', 'Dungeon shaft puzzle');
     shaft.innerHTML = '<option value="">Default shaft (rope swings)</option><option value="ropeSwings">Rope swings</option><option value="jumpPlatforms">Jump platforms</option>';
