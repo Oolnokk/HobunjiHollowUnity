@@ -219,3 +219,17 @@ assert(debug.lastAward && debug.awards.length, 'mobile debug snapshot retains re
 assert.equal(debug.xp.mountTravelTilesPerXp, 6, 'debug snapshot exposes centralized tuning values');
 
 console.log('Stable animal XP event regression tests passed.');
+
+// Modern runtime: successful pickups emit activity events; idle updates never query aim twice.
+const nestListeners = [];
+context.HobunjiActivityEvents = { on(listener) { nestListeners.push(listener); } };
+const modernNest = { currentAimedNest() { throw Error('Unexpected duplicate targeting'); }, updateNestInteraction() { return 'unchanged'; } };
+api._test.patchDenNestSystem(modernNest);
+api._test.patchDenNestSystem(modernNest);
+api._test.patchDenNestSystem({ updateNestInteraction() {} });
+assert.equal(nestListeners.length, 1, 'one event listener even if the nest API is replaced');
+assert.equal(modernNest.updateNestInteraction(), 'unchanged');
+assert.equal(newAwards(() => nestListeners[0]({ type: 'unrelated' })).length, 0);
+gained = newAwards(() => nestListeners[0]({ type: 'nest_stolen', liveBirth: true }));
+assert.deepEqual(gained.map(x => [x.entry, x.amount, x.source]), [['companion-1', 10, 'stole den baby']]);
+console.log('Modern nest XP event regression passed.');
