@@ -431,3 +431,29 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   assert.strictEqual(ctl.loaded.has('3,3'),false);
   api.destroyZone('gpu-frame-boundary');
 }
+// Entering a staged chunk uses ordinary GPU upload even without explicit load().
+{
+  const api=context.WildernessChunks,scene=new Group(),events=[];
+  const ctl=api.createZone({mapId:'gpu-center-priority',scene,cols:200,rows:200,
+    buildChunk:()=>({}),buildChunkStages:function*(ctx){
+      try{
+        while(api.canWaitForGpu(ctx.group)){
+          events.push('waiting:'+ctx.key);yield {checkpoint:'gpu wait',nextFrame:true};
+        }
+        events.push('finished:'+ctx.key);return {};
+      }finally{events.push('closed:'+ctx.key);}
+    }
+  });
+  ctl.setCenter(2*16+8,2*16+8);
+  ctl.beginStaged(3,2);ctl.stepStaged(10000);
+  assert.strictEqual(api.canWaitForGpu(ctl.staged.group),true);
+  assert.strictEqual(api.auditResidency().zones.find(z=>z.mapId==='gpu-center-priority').orphanGroups.length,0,'live staged group is not a leak');
+  ctl.updateActive(3*16+8,2*16+8,.2);
+  assert(ctl.loaded.has('3,2'),'center change bypasses GPU wait without explicit load');
+  ctl.beginStaged(4,2);ctl.stepStaged(10000);
+  ctl.updateActive(3*16+8,3*16+8,.2);
+  assert(ctl.loaded.has('3,3'),'current chunk preempts unrelated background wait');
+  assert(ctl.queue.has('4,2'),'cancelled nearby work remains queued');
+  assert.strictEqual(ctl.lastStageCancelReason,'current-chunk-priority');
+  api.destroyZone('gpu-center-priority');
+}
