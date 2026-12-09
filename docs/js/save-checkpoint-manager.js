@@ -209,9 +209,11 @@
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(RECOVERY_STORE)) request.result.createObjectStore(RECOVERY_STORE);
       };
-      request.onblocked = () => { rejected = true; reject(new Error('Recovery database is blocked by another tab.')); };
-      request.onerror = () => reject(request.error || new Error('Could not open recovery database.'));
+      const timer = setTimeout(() => { rejected = true; reject(new Error('Recovery database open timed out.')); }, RECOVERY_READ_TIMEOUT_MS);
+      request.onblocked = () => { clearTimeout(timer); rejected = true; reject(new Error('Recovery database is blocked by another tab.')); };
+      request.onerror = () => { clearTimeout(timer); reject(request.error || new Error('Could not open recovery database.')); };
       request.onsuccess = () => {
+        clearTimeout(timer);
         if (rejected) request.result.close();
         else resolve(request.result);
       };
@@ -224,7 +226,7 @@
       await new Promise((resolve, reject) => {
         const tx = db.transaction(RECOVERY_STORE, mode);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error || new Error('Recovery database write failed.'));
+        // Request errors abort the transaction by default; wait for abort, not an individual request.
         tx.onabort = () => reject(tx.error || new Error('Recovery database transaction aborted.'));
         try { run(tx.objectStore(RECOVERY_STORE)); }
         catch (error) { try { tx.abort(); } catch {} reject(error); }
@@ -299,9 +301,12 @@
     const raw = committedRaw ?? JSON.stringify(record); // Freeze the exact bytes before async I/O.
     if (recoveryDbFactory) {
       await requireRecoveryDb();
+      const legacyRaw = localStorage.getItem(key); // Do not delete an older-build tab's concurrent update.
       await recoveryDbTransaction('readwrite', store => store.put(raw, key));
       recoveryDbRecords.set(key, JSON.parse(raw));
       browserRecordCache.delete(key);
+      // Old pinned builds can leave a legacy mirror behind; the committed DB copy now supersedes it.
+      try { if (localStorage.getItem(key) === legacyRaw) localStorage.removeItem(key); } catch {}
       return;
     }
     localStorage.setItem(key, raw);
@@ -354,7 +359,6 @@
   }
 
   async function removeSlot(slot) {
-    folderOnlyRecords.delete(slot);
     const key = SLOT_KEYS[slot]; // Folder authority clears stale browser history for recovery slots the folder does not contain.
     if (key) {
       if (recoveryDbFactory) {
@@ -365,6 +369,7 @@
       localStorage.removeItem(key);
       browserRecordCache.delete(key);
     }
+    folderOnlyRecords.delete(slot);
   }
 
   function activeIds() {
@@ -648,7 +653,8 @@
             await mirrorFolderRecord(slot, folderRecord); // Valid folder history is the only history mirrored into browser storage once armed.
           } else {
             if (folderRaw) warnings.push(`${slot}: invalid recovery record preserved in folder`);
-            await removeSlot(slot); // Missing/invalid folder slots do not import browser history from another folder or fallback session.
+            try { await removeSlot(slot); } // Missing/invalid folder slots do not import browser history from another folder or fallback session.
+            catch (error) { warnings.push(slot + ': could not clear stale browser mirror: ' + String(error?.message || error)); }
           }
         }
         try {
@@ -686,7 +692,7 @@
       const snapshot = captureLiveSnapshot('manual-checkpoint', useFolder);
       if (!snapshot) throw new Error('Save snapshot system is unavailable.');
 
-      // Browser-only writes are synchronous after capture. Reuse the exact
+      // Browser-only records are captured before asynchronous persistence. Reuse the exact
       // same stats for the guard and record; folder writes keep their own
       // fresh integrity checks across asynchronous I/O and provenance edits.
       const browserStats = useFolder ? null : checkpointStats(snapshot);
@@ -740,7 +746,7 @@
       const snapshot = captureLiveSnapshot('campfire-checkpoint', useFolder);
       if (!snapshot) throw new Error('Save snapshot system is unavailable.');
 
-      // Browser-only writes are synchronous after capture. Reuse the exact
+      // Browser-only records are captured before asynchronous persistence. Reuse the exact
       // same stats for the guard and record; folder writes keep their own
       // fresh integrity checks across asynchronous I/O and provenance edits.
       const browserStats = useFolder ? null : checkpointStats(snapshot);
@@ -784,8 +790,7 @@
     }
   }
 
-  // Browser-fallback timer autosaves serialize a full checkpoint (JSON.stringify
-  // plus synchronous localStorage.setItem). Wait for an idle slice before the
+  // Browser-fallback timer autosaves serialize a full checkpoint before writing it. Wait for an idle slice before the
   // live capture and write so both expensive phases avoid active gameplay frames.
   // Explicit travel/hidden-page saves still capture immediately.
   let autoSaveGeneration = 0;
@@ -825,7 +830,7 @@
     }
 
     try {
-      await ensureRecoveryDb();
+      if (recoveryDbFactory) await ensureRecoveryDb();
       if (generation !== autoSaveGeneration) return { ok: true, skipped: true, reason: 'superseded' };
       const useFolder = folderIsPrimary(); // Capture mode is fixed for this attempt; explicit travel saves still run immediately.
       if (reason === 'timer' && !mapChange && !useFolder) {
@@ -935,7 +940,7 @@
 
     const reason = primaryReadError ? 'before-recovery-browser-fallback' : 'before-recovery'; // Diagnostics distinguish an ordinary safety copy from corruption recovery.
     const record = createRecord('pre-restore', snapshot, reason, savedAt);
-    const folderKeepsCopy = folderRecoveryAvailable() && !primaryReadError;
+    const folderKeepsCopy = folderRecoveryAvailable() && !primaryReadError && typeof folderApi()?.writeRecoveryCheckpoint === 'function';
     try {
       await writeSlot('preRestore', record);
     } catch (error) {
