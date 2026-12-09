@@ -5896,6 +5896,7 @@
       }
 
       function damageCreature(c, amount, fromX, fromY, knockbackPxS, dmgOpts) {
+        if (window.ActorRegistry?.canHitInstance?.(c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Reject before any hit-side effects.
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if (window.FestivalDuels?.canHit?.(dmgOpts?.attacker,c,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:false; // Spectators cannot damage duelists; duelists cannot harm spectators.
@@ -6062,6 +6063,7 @@
       }
 
       function damagePlayer(amount, fromX, fromY, knockbackPxS = PLAYER_KNOCKBACK_PX_S, dmgOpts) {
+        if (window.ActorRegistry?.canHitInstance?.(player,dmgOpts)===false) return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:undefined;
         const animalMasteryHit = window.AnimalAttackMastery?.modifyHit(dmgOpts?.attacker, amount, knockbackPxS, dmgOpts); // Transform the payload only; accepted damage owns status application.
         if (animalMasteryHit) { amount = animalMasteryHit.amount; knockbackPxS = animalMasteryHit.knockback; dmgOpts = animalMasteryHit.opts; }
         if(window.FestivalDuels?.canHit?.(dmgOpts?.attacker,player,dmgOpts)===false)return dmgOpts?.environmentalImpact===true?{applied:0,lethal:false}:undefined; // NPC-only bouts cannot damage the player.
@@ -6388,6 +6390,7 @@
 
       function autoTargetCandidateValid(target, maxDist = autoTargetRange()) {
         return !!target && target.health > 0 && target.areaId === currentArea
+          && window.ActorRegistry?.sameInstance?.(player,target)!==false
           && !target._denHidden && !target._grehlrBurrowProtected && !target.isCompanion
           && window.FestivalDuels?.playerCanTarget?.(target)!==false
           && Number.isFinite(target.x) && Number.isFinite(target.y)
@@ -6598,7 +6601,7 @@
       function isPlayerInCombat() {
         if (window.TribalGreatCamps?.isSafeRoom?.(currentArea)) return false; // Diplomacy is always safe once the player crosses a great-camp flap.
         for (const c of hostileObjects) {
-          if (c.health > 0 && c.areaId === currentArea && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0) && (!c._festivalDuel || (c.combatTutorialHostile && c._festivalDuelOpponent===player))) return true;
+          if (c.health > 0 && c.areaId === currentArea && window.ActorRegistry.sameInstance(player,c) && !c._denHidden && !c.denDisplacedPrey && c._porakanekiPlannerControlled !== true && (c.state === 'chase' || c.state === 'searching') && !(c._chunkCombatTarget?.health > 0) && (!c._festivalDuel || (c.combatTutorialHostile && c._festivalDuelOpponent===player))) return true;
         }
         return false;
       }
@@ -7732,7 +7735,7 @@
       function simulationKeptAwakeByOtherPlayer(c) {
         const reg = window.ActorRegistry;
         if (reg.playerCount() < 2) return false;
-        const other = reg.distanceToNearestPlayer(c.x, c.y, { areaId: c.areaId, strict: true, filter: p => !reg.isLocalPlayer(p) });
+        const other = reg.distanceToNearestPlayer(c.x, c.y, { areaId: c.areaId, instanceId: reg.instanceOf(c), strict: true, filter: p => !reg.isLocalPlayer(p) });
         return other / TILE < window.WildlifeVisualLod.wakeRadius();
       }
       function updateWildlifeVisualLod(c, distanceTiles) {
@@ -7781,7 +7784,13 @@
 
       function updateHostiles(dt) {
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
-        const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
+        const registry = window.ActorRegistry; // Resolve one roster per occupied phase, not one allocation per creature.
+        const allSimPlayers = _areaScopeDepth > 0 ? registry.playersInArea(currentArea) : players;
+        const phased = allSimPlayers.some(p=>registry.instanceOf(p)!==registry.WORLD_INSTANCE);
+        const phasePlayers = phased ? new Map() : null; // Only active phenomena need a per-phase roster.
+        if(phasePlayers)for(const p of allSimPlayers){const id=registry.instanceOf(p);let list=phasePlayers.get(id);if(!list)phasePlayers.set(id,list=[]);list.push(p);}
+        const emptyPhasePlayers = []; // Reused for an unoccupied instance during this tick.
+        const simPlayers = allSimPlayers; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
         const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward, companions: companionObjects, ambientHuntGate: window.WildlifeFoodWeb?.ambientHuntGateEnabled === true && _areaScopeDepth === 0 && !!EXTERIOR_ZONES[currentArea] && !window.Spyglass?.isAiming?.() }; // Shared across the actor batch to avoid per-animal allocation.
         if (_areaScopeDepth === 0) { // Per-frame bookkeeping for the LOCAL area only; a remote-area tick must not reset it or release this scene's textures.
@@ -7815,6 +7824,21 @@
         const devEnemiesFrozen = window.DevInspectTools?.enemiesFrozen?.() === true; // Developer "Enemies off" (js/dev-inspect-tools.js) reuses the stationary-target branch below.
         for (const c of currentHostilesFrame) {
           if (c._deathTransitionStarted || c.health <= 0) continue; // An earlier actor may have killed this roster entry.
+          const instanceId = registry.instanceOf(c); // Actor's logical phase, independent of the local viewer.
+          const simPlayers = phasePlayers ? phasePlayers.get(instanceId)||emptyPhasePlayers : allSimPlayers;
+          // No player observes this phase. Retain vitals and native world scheduling, but do not run player-directed combat.
+          // Other players in the ordinary phase still get the full existing AI path above and below this gate.
+          if (phasePlayers && !simPlayers.length && !c.banditCompanion) {
+            if(c.targetPlayer || c.state==='chase' || c.state==='searching') {
+              c.targetPlayer=null;c.state='return';window.Combat?.telegraph?.cancel?.(c);window.Combat?.animalAttacks?.cancel?.(c);
+              window.Combat?.cancelStagedForAttacker?.(c);window.RangedWeapons?.cancelBanditAction?.(c);window.BanditCombat?.cancelLunge?.(c);
+              c._banditAction?.cancel?.();c._banditAction=null;
+            }
+            c._feyUnobservedAccum=(c._feyUnobservedAccum||0)+dt; // Coarse vitals when nobody can observe the actor.
+            if(c._feyUnobservedAccum>=FAR_WILDLIFE_AI_TICK_INTERVAL_S){const elapsed=c._feyUnobservedAccum;c._feyUnobservedAccum=0;tickCreatureResources(c,elapsed,true);}
+            continue;
+          }
+          c._feyUnobservedAccum=0;
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
@@ -7908,7 +7932,7 @@
           // flicker between equally-near players every frame.
           if (c.state !== 'chase' && c.state !== 'searching') c.targetPlayer = null;
           if (c.targetPlayer && window.EnemyPetTargeting &&
-              (!window.EnemyPetTargeting.viable(c.targetPlayer, currentArea) ||
+              (!registry.sameInstance(c,c.targetPlayer) || !window.EnemyPetTargeting.viable(c.targetPlayer, currentArea) ||
                 (c.targetPlayer.isCompanion && !companionObjects.has(c.targetPlayer)))) { // A swapped/stowed companion is no longer a live opponent even if its old entity retained Health.
             c.targetPlayer = null; // Dead, downed, departed or unloaded targets must not hold enemy aggro indefinitely.
             if (c.state === 'chase' || c.state === 'searching') c.state = 'return';
@@ -7931,8 +7955,8 @@
           // leash and sight below must follow that actor, not the player.
           const festivalOpponent = c._festivalDuel && c.combatTutorialHostile && c._festivalDuelOpponent?.health>0 ? c._festivalDuelOpponent : null; // One assigned opponent, not the nearest spectator.
           if(festivalOpponent)c.state='chase';
-          const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId ? c._chunkCombatTarget : null);
-          let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId }); // Scent priority can change this frame's active chase target before movement/attack.
+          const chunkCombatTarget = festivalOpponent || (c.isBandit && c._chunkCombatTarget?.health > 0 && c._chunkCombatTarget.areaId === c.areaId && registry.sameInstance(c,c._chunkCombatTarget) ? c._chunkCombatTarget : null);
+          let targetPlayer = chunkCombatTarget || c.targetPlayer || nearestPlayer(c.x, c.y, { areaId: c.areaId, instanceId, strict: phased }); // Scent priority can change this frame's active chase target before movement/attack.
           if (!c.isRuinSkeeri && window.ClimbSystem?.updateBranchDefender?.(c, entityDt, targetPlayer)) continue;
           // Attackers scale cliffs after a target that climbed away from them
           // (js/creature-cliff-climb.js); the scripted climb owns position.
@@ -8061,7 +8085,7 @@
             if (c._predatorSightT <= 0) {
               c._predatorSightT = PREDATOR_SIGHT_INTERVAL_S;
               for (const prey of (grazingPreyByPatchFrame.get(c.linkedPatchId) || EMPTY_GRAZING_PREY)) {
-                if (prey === c || prey.health <= 0) continue;
+                if (prey === c || prey.health <= 0 || !registry.sameInstance(c,prey)) continue;
                 const preyDx = prey.x - c.x, preyDy = prey.y - c.y; // Feeds allocation-free box and squared-radius sight checks.
                 if (Math.abs(preyDx) > PATROL_SIGHT_RANGE_PX || Math.abs(preyDy) > PATROL_SIGHT_RANGE_PX) continue;
                 if (preyDx * preyDx + preyDy * preyDy > PATROL_SIGHT_RANGE_PX * PATROL_SIGHT_RANGE_PX) continue;
@@ -9659,15 +9683,17 @@
           const biteBusy = !!window.Combat?.telegraph?.isBusy(c); // Preserve the fallback bite's committed victim instead of switching its facing mid-windup.
           const biteTarget = biteBusy ? c._companionBiteTarget : null;
           if (!biteBusy) c._companionBiteTarget = null;
-          if (biteTarget && !window.CompanionCombatResponse.validFocus(biteTarget, currentArea)) {
+          if (biteTarget && (!window.ActorRegistry.sameInstance(c,biteTarget)||!window.CompanionCombatResponse.validFocus(biteTarget, currentArea))) {
             window.Combat.telegraph.cancel(c);
             c._companionBiteTarget = null;
           } else if (biteTarget && !rescueActive) target = biteTarget;
           const committedTarget = c._animalAttack?.ctx?.target;
-          if (committedTarget && !rescueActive && window.CompanionCombatResponse.validFocus(committedTarget, currentArea)) target = committedTarget; // Do not switch the effective focus while a named attack still owns movement.
+          if (committedTarget && !window.ActorRegistry.sameInstance(c,committedTarget))window.Combat?.animalAttacks?.cancel?.(c);
+          if (committedTarget && window.ActorRegistry.sameInstance(c,committedTarget) && !rescueActive && window.CompanionCombatResponse.validFocus(committedTarget, currentArea)) target = committedTarget; // Do not switch the effective focus while a named attack still owns movement.
           if (!target && window.VoorgAssRearKick?.isHoldingKickPose?.(c)) {
             target = c._animalAttack?.state?.target || c; // A kicked/killed target must not interrupt the Voorg-Ass's one-second stationary impact pose.
           }
+          if(target && !window.ActorRegistry.sameInstance(c,target))target=null; // Explicit orders and committed attacks cannot bypass phase selection.
           target = window.CompanionCombatResponse.prioritizeOwnerRetreat(
             c, target, dt, _clearCompanionTreasureCue, _clearCompanionWatchIdle
           ); // The chooser's retreat priority also wins after Sicced, special attacks and treasure overrides.
