@@ -209,6 +209,7 @@
   }
   const RECOVERY_DB = 'hobunjiSaveCheckpoints';
   const RECOVERY_STORE = 'records';
+  const RECOVERY_TRANSACTION_TIMEOUT_MS = 15000; // Abort a hung recovery transaction without discarding its source data.
 
   function openRecoveryDb() {
     return new Promise((resolve, reject) => {
@@ -233,11 +234,12 @@
     try {
       await new Promise((resolve, reject) => {
         const tx = db.transaction(RECOVERY_STORE, mode);
-        tx.oncomplete = () => resolve();
+        const timer = setTimeout(() => { try { tx.abort(); } catch {} }, RECOVERY_TRANSACTION_TIMEOUT_MS);
+        tx.oncomplete = () => { clearTimeout(timer); resolve(); };
         // Request errors abort the transaction by default; wait for abort, not an individual request.
-        tx.onabort = () => reject(tx.error || new Error('Recovery database transaction aborted.'));
+        tx.onabort = () => { clearTimeout(timer); reject(tx.error || new Error('Recovery database transaction aborted.')); };
         try { run(tx.objectStore(RECOVERY_STORE)); }
-        catch (error) { try { tx.abort(); } catch {} reject(error); }
+        catch (error) { clearTimeout(timer); try { tx.abort(); } catch {} reject(error); }
       });
     } finally { db.close(); }
   }
@@ -305,6 +307,7 @@
       });
       recoveryDbRecords.clear();
       for (const [key, record] of fresh) recoveryDbRecords.set(key, record);
+      recoveryDbError = '';
     });
   }
 
@@ -340,7 +343,7 @@
 
   function readSlot(slot) {
     const key = SLOT_KEYS[slot]; // Shared slot names keep browser fallback aligned with folder recovery filenames.
-    if (!emergencyRecoveryImportActive && folderRecoveryAvailable() && hiddenFolderSlots.has(slot)) return null;
+    if (recoveryDbFactory && !emergencyRecoveryImportActive && folderRecoveryAvailable() && hiddenFolderSlots.has(slot)) return null;
     const browserRecord = key ? readRecord(key) : null; // Browser fallback stays independent when the folder is disconnected or imports are active.
     if (recoveryDbFactory && !emergencyRecoveryImportActive && folderRecoveryAvailable() && folderOnlyRecords.has(slot)) return folderOnlyRecords.get(slot); // Disk-only fallback can be newer than a failed DB mirror.
     if (browserRecord) return browserRecord;
@@ -577,7 +580,7 @@
       const record = createRecord('autosave', snapshot, reason, savedAt, browserStats);
       const raw = JSON.stringify(record);
       return queueCheckpoint(async () => {
-        let committedCurrent = null, committedPrevious = null, rotated = false, superseded = false;
+        let committedCurrent = null, committedPrevious = null, rotated = false, superseded = false, concurrentRisk = '';
         await recoveryDbTransaction('readwrite', store => {
           const currentRequest = store.get(AUTO_KEY), previousRequest = store.get(AUTO_PREVIOUS_KEY);
           let completed = 0;
@@ -587,6 +590,8 @@
             committedCurrent = read(currentRequest);
             committedPrevious = read(previousRequest);
             if (committedCurrent && committedCurrent.savedAt > savedAt) { superseded = true; return; }
+            concurrentRisk = integrityRisk(committedCurrent, record.snapshot, record.stats); // Check against the latest durable baseline, not just this tab's cache.
+            if (concurrentRisk) return;
             if (committedCurrent && (!committedPrevious || committedCurrent.savedAt - committedPrevious.savedAt >= AUTO_PREVIOUS_MIN_AGE_MS)) {
               store.put(currentRequest.result, AUTO_PREVIOUS_KEY);
               rotated = true;
@@ -596,7 +601,12 @@
           currentRequest.onsuccess = finish;
           previousRequest.onsuccess = finish;
         });
-        if (superseded) return committedCurrent;
+        if (superseded || concurrentRisk) {
+          if (committedCurrent) recoveryDbRecords.set(AUTO_KEY, committedCurrent);
+          if (committedPrevious) recoveryDbRecords.set(AUTO_PREVIOUS_KEY, committedPrevious);
+          if (concurrentRisk) { lastIntegrityWarning = concurrentRisk; throw new Error('Recovery autosave blocked: ' + concurrentRisk); }
+          return committedCurrent;
+        }
         if (rotated) recoveryDbRecords.set(AUTO_PREVIOUS_KEY, committedCurrent);
         const durable = JSON.parse(raw);
         recoveryDbRecords.set(AUTO_KEY, durable);
@@ -760,6 +770,7 @@
     if (festivalCheckpointBlocked()) return { ok: false, error: 'Exit Festival Test before making a manual save.' };
     try {
       await ensureRecoveryDb();
+      if (restoreInProgress) return { ok: false, error: 'Recovery is in progress.' };
       if (!isHydrated()) throw new Error('Manual save is unavailable until the farmer and farm finish loading.');
       const useFolder = explicitFolderAvailable(); // Manual saves can target a connected folder before its first successful push.
       const snapshot = captureLiveSnapshot('manual-checkpoint', useFolder);
@@ -815,6 +826,7 @@
     if (festivalCheckpointBlocked()) return { ok: false, error: 'Exit Festival Test before saving at a campfire.' };
     try {
       await ensureRecoveryDb();
+      if (restoreInProgress) return { ok: false, error: 'Recovery is in progress.' };
       if (!isHydrated()) throw new Error('Campfire save is unavailable until the farmer and farm finish loading.');
       const useFolder = explicitFolderAvailable(); // Campfire saves are explicit writes just like the pause-menu save.
       const snapshot = captureLiveSnapshot('campfire-checkpoint', useFolder);
@@ -1431,8 +1443,8 @@
   // rule as openRecoveryModal); it falls back to the browser mirrors instead.
   async function listRecoveryChoices() {
     await ensureRecoveryDb();
-    try { await refreshRecoveryDb(); } catch (error) { recoveryDbError = String(error?.message || error); }
     const needsReselect = recoveryHandleNeedsReselect();
+    if (needsReselect) try { await refreshRecoveryDb(); } catch (error) { recoveryDbError = String(error?.message || error); }
     const recovery = needsReselect
       ? {
           choices: [
@@ -1617,7 +1629,7 @@
       committedRecoveryMirrors,
       cachedBrowserCheckpoints: browserRecordCache.size,
       lastBrowserMirrorWarning: lastBrowserMirrorWarning || null,
-      recoveryDbReady, recoveryDbError: recoveryDbError || null, indexedDbCheckpointCount: recoveryDbRecords.size,
+      recoveryDbReady, recoveryDbError: recoveryDbError || null, indexedDbCheckpointCount: recoveryDbRecords.size, restoreInProgress,
       latestChange: 'Recovery checkpoints migrate to IndexedDB before legacy localStorage copies are released.',
       folderBaselineSeeds,
       restoreRollbacks,
