@@ -120,6 +120,14 @@ async function main() {
   assert.equal(h.api.getStatus().workerBusySkips, 1);
   h.advance(100);
   assert.equal(await active, null, 'worker timeout completes the original request');
+  assert.equal(h.api.getStatus().workerTimeouts, 1);
+  assert.equal(await h.api.hash(raw), null, 'cooldown avoids immediate worker restart');
+  assert.equal(h.api.getStatus().workerCooldownSkips, 1);
+  h.advance(30100);
+  const retried = h.api.hash(raw, { timeout: 100 });
+  h.advance(30200);
+  assert.equal(await retried, null, 'worker may retry after the cooldown');
+  assert.equal(h.api.getStatus().workerTimeouts, 2, 'timeout did not permanently disable hashing');
   assert.equal(h.pending(), 0);
   h = harness({ workerStalls: true });
   const abortHash = new AbortController();
