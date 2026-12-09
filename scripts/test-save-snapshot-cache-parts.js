@@ -36,5 +36,14 @@ const vm = require('node:vm');
   cache.set('hobunji_farm_layout_v3:z', JSON.stringify({ tiles: [3] }));
   assert.equal(observe().length, 5, 'new world layouts participate in the next cloud signature');
   assert.equal(parses, 2, 'world IDs are refreshed only when raw metadata actually changes');
+  cache.set('hobunjiSaveMeta', JSON.stringify({characters:[{id:'c'}], worlds:[{id:'z'},{id:'w'}]}));
+  const before = parses;
+  const captured = cacheWindow.HobunjiSaveSnapshot.capture({includeBrowserBaseline:true});
+  assert.equal(parses-before,3,'capture parses metadata and both layouts once');
+  assert.deepEqual(Array.from(captured.browserBaselineParts),Array.from(observe()),'capture baseline matches sorted poll signature');
+  assert.equal(parses-before,3,'subsequent polling reuses captured world IDs');
+  assert.equal(Object.keys(captured).includes('browserBaselineParts'),false,'guard is not serialized into saves');
+  cache.set('hobunji_farm_layout_v3:z',JSON.stringify({tiles:[9]}));
+  assert.notDeepEqual(observe(),captured.browserBaselineParts,'newer browser edits still invalidate the pinned baseline');
 }
 console.log('save snapshot cache-parts regression passed');

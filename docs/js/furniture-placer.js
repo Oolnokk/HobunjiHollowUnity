@@ -94,12 +94,13 @@
     if (!btn || !deps) return;
     const area = deps.getCurrentArea();
     const show = canOpen();
-    btn.style.display = show ? '' : 'none';
+    const display=show?'':'none'; // Avoid dirtying style during the action-bar refresh when visibility is unchanged.
+    if(btn.style.display!==display)btn.style.display=display;
     // Takes the farm editor pencil's own slot by default (empty for
     // virtually every player, since dev mode is off) — only shifts one
     // slot over while dev mode is on and that slot is actually occupied.
     const devSlotOccupied = deps.isDevMode() && (area === 'farm' || document.getElementById('mapEditBtn')?.style.display !== 'none'); // Keeps normal furniture UI clear of either contextual dev editor button.
-    btn.classList.toggle('fp-shifted', devSlotOccupied);
+    if(btn.classList.contains('fp-shifted')!==devSlotOccupied)btn.classList.toggle('fp-shifted', devSlotOccupied);
     if (!show && _open) close();
     if (!show) {
       if (deps.getArmedFurniturePlacementKey() || deps.getArmedFurnitureMoveId() || window.FarmhouseRoomPlanner?.isArmed?.()) {

@@ -306,7 +306,10 @@
     const cached = _farmTextureResidency.get(key);
     if (cached) return Promise.resolve(applyCached(cached));
     if (_farmGenotypeTexPending.has(key)) return _farmGenotypeTexPending.get(key).then(tex => tex ? applyCached(tex) : false);
-    const pending = window.CreatureGeneticsRender.composeFrame(kind, frame, genotype, blinkShut, { priority: 'farm' }).then(canvas => { // One GPU texture pair per key even when multiple animals blink together.
+    const p = window.Combat?.deps?.player, tile = window.Combat?.deps?.TILE; // World-space tile position converted to the same pixels used by wildlife.
+    const pos = avatarRef.group?.position;
+    const distanceSquared = Number.isFinite(tile) && tile > 0 && pos && avatarRef.group.parent === window.GridTileAccessors?.getActiveScene?.() ? (pos.x*tile-p?.x)**2+(pos.z*tile-p?.y)**2 : Infinity;
+    const pending = window.CreatureGeneticsRender.composeFrame(kind, frame, genotype, blinkShut, { priority: 'farm', distanceSquared }).then(canvas => { // One GPU texture pair per key even when multiple animals blink together.
       if (!canvas) return null;
       canvas = window.CreatureTextureCache.fitGeneratedCanvas?.(canvas) || canvas; // Cached at display size, not native sprite size.
       const frontTex = new THREE.CanvasTexture(canvas); frontTex.colorSpace = THREE.SRGBColorSpace;

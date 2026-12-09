@@ -956,4 +956,27 @@ assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20
 townTransitions = [];
 assert.equal(context.window.GridTileAccessors.isTownBuildingCollisionTile(12, 20), true, 'a replaced transition list is seen at once');
 
+// Execute the real overlay owner in a controlled frame harness. Empty and static rain frames must not touch canvas.
+const overlayStart=game.indexOf('      function drawOverlays() {');
+const overlayEnd=game.indexOf('      function markTileDirty',overlayStart);
+let clears=0, fills=0, debugOn=false;
+const overlayContext={
+  currentArea:'farm', actionParticles:[], weaponTrailEffects:[], actionTileEffects:[], lightningAlpha:0,
+  lastStaticActionOverlay:null, _threeRect:{width:100,height:100}, calendar:{isRaining:false,rainStrength:1},
+  octx:{clearRect(){clears++;},fillRect(){fills++;}},
+  window:{DebugHitboxes:{hasActiveOverlay:()=>debugOn,draw(){}}},
+  drawWeaponTrailEffects(){},drawActionTileEffects(){},drawActionParticles(){},
+};
+vm.runInNewContext(game.slice(overlayStart,overlayEnd),overlayContext);
+const overlay=overlayContext.drawOverlays;
+overlay();overlay();assert.equal(clears,1,'unchanged transparent overlay is not cleared repeatedly');
+overlayContext.calendar.isRaining=true;overlay();overlay();assert.equal(fills,1,'rain tint is cached');
+overlayContext.calendar.rainStrength=3;overlay();assert.equal(fills,2,'storm invalidates rain tint');
+overlayContext.actionParticles.push({});overlay();overlay();assert.equal(clears,5,'dynamic particles redraw each frame');
+overlayContext.actionParticles.length=0;overlay();overlay();assert.equal(clears,6,'last dynamic particles are cleared once');
+debugOn=true;overlay();overlay();assert.equal(clears,8,'debug guides redraw');
+debugOn=false;overlay();overlay();assert.equal(clears,9,'disabling debug clears previous guides');
+overlayContext.currentArea='interior';overlay();overlay();assert.equal(clears,10,'interior clears the outdoor rain tint once');
+overlayContext.lastStaticActionOverlay=null;overlay();assert.equal(clears,11,'resize invalidates cached pixels');
+
 console.log('Town render hot-path checks passed.');

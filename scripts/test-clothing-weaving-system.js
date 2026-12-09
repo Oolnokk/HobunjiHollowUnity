@@ -697,8 +697,8 @@ now = 10000;
 assert.equal(windowStub.Combat.getMovementSpeedMul(), 1, 'movement weight has no out-of-combat slowdown');
 
 const source = fs.readFileSync('docs/js/clothing-weaving-system.js', 'utf8');
-assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[overpassIndex\]\?\.pattern, debugLabel, width, height\)/, 'overpass clearance uses the same image-relative animal outline width');
-assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH, active\[0\]\?\.pattern, debugLabel, width, height\)/, 'visible animal pattern outline receives the actual source image dimensions');
+assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[overpassIndex\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'overpass clearance uses the same image-relative animal outline width');
+assert.match(source, /scaledOutlineWidth\(PATTERN_OUTLINE_WIDTH,\s*active\[0\]\?\.pattern,\s*debugLabel,\s*width,\s*height\)/, 'visible animal pattern outline receives the actual source image dimensions');
 const portraitSource = fs.readFileSync('docs/js/portrait-utils.js', 'utf8'); // Verifies woven portrait state is injected per render rather than shared across WorldPortraitLife's overlapping async NPC refreshes.
 const avatarPreviewSource = fs.readFileSync('docs/js/npc-avatar-preview-utils.js', 'utf8'); // Guards the live world-avatar adapter that survives later portrait-renderer replacement.
 const indexSource = require('./classic-script-group-index.js').expandClassicScriptGroups(); // Guards the real combat-loader cache key after parser-time manifests expand; old raw-index assertions miss it.
@@ -871,7 +871,7 @@ assert.match(source, /sourceData: shadeSourceData,[\s\S]*?debugLabel,[\s\S]*?sam
   'woven motif color samples the whole authored cloth/body region separately from the motif paint mask');
 assert.match(source, /applyPatternStackToTintedImage\((?:tinted|decorated), patterns, colorHex, prefix, img, 'woven-motif'\)/,
   'runtime woven portrait composition passes both optional pattern slots plus the original authored raster and clothing-only diagnostic label');
-assert.match(source, /overpassOutlineWidth \* clearanceMultiplier/,
+assert.match(source, /clearanceWidth:overpassIndex>=0\?scaledOutlineWidth\([^\n]+\)\*overpassClearanceMultiplier\(active\[overpassIndex\]\?\.pattern\)/,
   'shared compositor punches the primary with the authored overpass clearance multiplier');
 assert.equal(api.__test.overpassClearanceMultiplier({}), 3, 'missing overpass gap preserves the previous 3× behavior');
 assert.equal(api.__test.overpassClearanceMultiplier({ overpassClearanceMultiplier: 2 }), 3, 'overpass gap cannot go below the previous 3× behavior');
@@ -1079,7 +1079,7 @@ assert.equal(api.__test.directTrimAuthoredOutlinePixel(255, 29), false, 'solid n
   assert.equal(filtered[1 * width + 3], 1, 'trim compositor preserves the interior black separation line away from the garment outline');
 }
 assert.match(source, /const directMaskPass = exactDirectMaskPass\(active\)[\s\S]*?const pad = patternWorkPad\(directMaskPass\)/, 'production compositor routes exact masks through the zero-padding helper');
-assert.match(source, /const off = patternCellOffset\(cellLabels\[p\], directMaskPass \|\| anchored \|\| options\.continuousSurface === true\)/, 'production sampling preserves exact-mask alignment and opts coat extensions into one atlas origin');
+assert.match(source, /const off = patternCellOffset\(cellLabels\[p\], directMaskPass \|\| anchored\[patternIndex\] \|\| continuousSurface\)/, 'production sampling preserves exact-mask alignment and opts coat extensions into one atlas origin');
 assert.match(source, /patternGarmentPixelEligible\(shadeSourceData\[i \+ 3\], maxChannel, directMaskPass\)/, 'production trim eligibility uses alpha-only direct-mask semantics instead of the generic darkness gate');
 assert.match(source, /directTrimOutlineSurfacePixelEligible\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim builds a stricter solid non-near-black surface specifically for generated outline geometry');
 assert.match(source, /directTrimAuthoredOutlinePixel\(shadeSourceData\[i \+ 3\], maxChannel\)/, 'production direct trim identifies the sprite existing dark\/anti-aliased border separately from trim fill');

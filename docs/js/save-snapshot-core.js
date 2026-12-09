@@ -32,15 +32,17 @@
     return snapshot;
   }
 
-  function capture({ strict = true } = {}) {
+  function capture({ strict = true, includeBrowserBaseline = false } = {}) {
     const metaRaw = localStorage.getItem(SAVE_META_KEY);
     if (metaRaw == null) throw new Error('No browser save is available.');
     const meta = parseJson(metaRaw, 'Browser save metadata');
     const farmLayouts = {};
+    const layoutRaws = includeBrowserBaseline ? new Map() : null; // Exact original strings also guard the asynchronous browser mirror.
 
     for (const world of (meta?.worlds || [])) {
       if (!world?.id) continue;
       const raw = localStorage.getItem(farmLayoutKey(world.id));
+      layoutRaws?.set(String(world.id), raw || '');
       if (raw == null) continue;
       try {
         farmLayouts[world.id] = JSON.parse(raw);
@@ -51,11 +53,19 @@
       }
     }
 
-    return validate({
+    const snapshot = validate({
       snapshotVersion: SNAPSHOT_VERSION,
       meta,
       farmLayouts,
     });
+    cachedBrowserMeta = metaRaw; // Capture already parsed this metadata; the next poll need not parse it again.
+    cachedBrowserWorldIds = meta.worlds.map(world => String(world?.id || '')).filter(Boolean).sort();
+    if (layoutRaws) {
+      const parts = [metaRaw]; // Exact format of browserCacheParts(), without rereading or reparsing saves.
+      for (const id of cachedBrowserWorldIds) parts.push(id, layoutRaws.get(id) || '');
+      Object.defineProperty(snapshot, 'browserBaselineParts', { value: parts, configurable: true });
+    }
+    return snapshot;
   }
 
   function browserCacheParts() {

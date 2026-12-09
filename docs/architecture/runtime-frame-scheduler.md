@@ -181,3 +181,8 @@ Counter Shield reads its authored `HeldActionAnimations.counterShield` directly 
 ### Pixel Probe tests
 
 `scripts/lib/pixel-probe-fixture.js`loads the entire diagnostic module in a minimal VM and centralizes temporary test-only closure hooks. Prefer real provider/public API tests when available. Retain full-tap wiring guards until equivalent end-to-end capture coverage exists; never expose fixture hooks in gameplay or extract function bodies using formatting-sensitive regular expressions.
+
+
+### Relative hitch subsystem timings
+
+While Gameplay Hitch Recorder is armed in an active scene it leases the existing bounded timing observer. Two reusable frame slots retain only the latest completed scheduler frame and active frame, with at most 192 distinct subsystem and subscriber labels each. PerfProfiler begin/end reuse the existing game and render brackets, without enabling the overlay, stack tracing, scene census or GPU synchronization. An outlier copies the matching previous frame ID only; the full scheduler frame and pre-to-pre capture interval differ at their edges. Inclusive nested rows and pre-render subscriber durations overlap the driver; do not sum them. Pixel Probe and explicit A/B runs release the passive lease before acquiring theirs. Normal gameplay has no leased observer or extra timing calls. Failed driver frames are explicitly marked incomplete.

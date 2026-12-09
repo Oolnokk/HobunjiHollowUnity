@@ -3,7 +3,7 @@
   'use strict';
 
   const VERSION = 4; // Loader/debug gate for the player-parity implementation.
-  const SCAN_MS = 100; // Finds newly spawned/rebuilt walkers; pose work itself stays on each walker's update.
+  const SCAN_MS = 1000; // Exceptional roster reconciliation; ordinary insertion/removal uses immediate notifications.
   const TOOL_W = 0.5; // Player/Attack Editor fallback width when the shared factory is unavailable.
   const HOE_SWING_S = 0.42; // Player chop/hoe presentation duration.
   const WF = 0.16, SF = 0.28, HF = SF + (1 - SF) * 0.3; // Player four-phase chop timing.
@@ -711,7 +711,7 @@
     };
     state.wrapped = function npcHeldV4WalkerUpdate(...args) {
       const result = original.apply(this, args);
-      updateState(state);
+      if (!state.disposed) updateState(state); // The original update may retire this walker from the roster before returning.
       return result;
     };
     walker.update = state.wrapped;
@@ -732,14 +732,14 @@
     if (state.walker?.update === state.wrapped) state.walker.update = state.original;
     if (state.holder) { state.holder.parent?.remove?.(state.holder); disposeObject(state, state.holder); state.holder = null; }
     states.delete(state);
+    if (stateByWalker.get(state.walker) === state) stateByWalker.delete(state.walker); // Allow a removed walker to be readopted.
   }
 
   const cinematicWalkers = new Set(); // Temporary director actors share town loadouts and cadence, but survive normal schedule rescans until detached.
   function scan() {
     installDebug();
     const walkers = [...liveWalkers(), ...cinematicWalkers];
-    if (!walkers.length) return;
-    const live = new Set(walkers);
+    const live = new Set(walkers); // Empty rosters must release former equipment owners too.
     for (const walker of live) wrapWalker(walker);
     for (const state of [...states]) if (!live.has(state.walker)) disposeState(state);
   }
@@ -796,6 +796,8 @@
   window.NpcHeldEquipment = {
     version: VERSION,
     liveWalkers,
+    registerWalker: wrapWalker, // Called by the existing collision-aware roster owner.
+    unregisterWalker(walker) { if (!cinematicWalkers.has(walker)) disposeState(stateByWalker.get(walker)); },
     getWorldHolder: walker => stateByWalker.get(walker)?.holder || null, // Swim presentation follows the live scene-sibling watchman weapon.
     async attachCutsceneWalker(walker) { cinematicWalkers.add(walker); const state = wrapWalker(walker); const loadout = watchmanLoadoutFor(walker); if (state && loadout) await buildWatchman(state, loadout); },
     updateCutsceneWalker(walker) { const state = stateByWalker.get(walker); if (state) updateState(state); },

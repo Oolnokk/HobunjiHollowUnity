@@ -12,6 +12,7 @@
   const pending = new Map(); // Progression fields waiting for an idle save, keyed by the character that earned them.
   const pendingMutations = new Map(); // Keyed character-field mutations for already-folder-backed events, merged into later full captures without a huge synchronous localStorage write.
   let queued = false; // One idle callback serves all pending character updates.
+  let recoveredBatches = 0, rejectedCharacters = 0, failedFlushes = 0; // Save Diagnostics counters for exceptional metadata paths.
 
   function write(characterId, mutator) {
     try {
@@ -32,11 +33,21 @@
     }
   }
 
+  function hasPending() { return pending.size > 0 || pendingMutations.size > 0; } // Runtime detachment and idle-flush early exit.
+
   function flush() {
-    if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) return;
-    let ok = true; // Callers must not report a successful flush when any character write failed.
-    for (const characterId of new Set([...pending.keys(), ...pendingMutations.keys()])) if (!write(characterId)) ok = false;
-    return ok;
+    if (window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.() || !hasPending()) return true;
+    try {
+      const raw = localStorage.getItem(META_KEY); // Immutable baseline for exceptional mutation recovery.
+      const meta = JSON.parse(raw || 'null');
+      if (!meta?.characters?.some(character => pending.has(character.id) || pendingMutations.has(character.id))) return true;
+      return commitWithPending(meta, value => value, { baselineRaw: raw, skipEmpty: true });
+    } catch {
+      // Storage/serialization failures are not mutation failures. Never retry
+      // a full metadata write once per character when storage is unavailable.
+      failedFlushes++;
+      return false;
+    }
   }
 
   function capturePending(meta) {
@@ -46,6 +57,55 @@
       if (patch) Object.assign(character, patch);
       for (const change of pendingMutations.get(character.id)?.values() || []) change(character, meta); // Folder snapshots always include staged, not-yet-browser-mirrored lock progress.
     }
+  }
+
+  function applyCharacterPending(character, meta) {
+    const id = character.id, patch = pending.get(id);
+    const changes = [...(pendingMutations.get(id)?.entries() || [])];
+    if (patch) Object.assign(character, patch);
+    for (const [, change] of changes) change(character, meta);
+    return patch || changes.length ? { id, patch, changes } : null;
+  }
+
+  function commitWithPending(meta, capture, { baselineRaw = null, skipEmpty = false } = {}) {
+    let receipts = []; // Only acknowledge mutations demonstrably included in the successful write.
+    if (!window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) {
+      try {
+        for (const character of (meta?.characters || [])) {
+          const receipt = applyCharacterPending(character, meta);
+          if (receipt) receipts.push(receipt);
+        }
+      } catch (error) {
+        // Canonical callers provide the exact browser JSON they parsed. A
+        // malformed mutation may have modified any part of that parsed object.
+        // Reconstruct from the untouched baseline, then isolate each affected
+        // character on an exceptional-only private copy. No extra copy on
+        // successful saves and no extra writes on quota/serialization failure.
+        if (typeof baselineRaw !== 'string' || window.HobunjiSessionPersistenceStartupGuard?.exitFlushSuppressed?.()) throw error;
+        meta = JSON.parse(baselineRaw);
+        receipts = [];
+        recoveredBatches++;
+        const ids = (meta.characters || []).map(character => character.id).filter(id => pending.has(id) || pendingMutations.has(id));
+        for (const id of ids) {
+          try {
+            const candidate = JSON.parse(JSON.stringify(meta)); // Roll back all partial changes if this character's queued mutation throws.
+            const character = candidate.characters.find(entry => entry.id === id);
+            const receipt = applyCharacterPending(character, candidate);
+            if (receipt) { meta = candidate; receipts.push(receipt); }
+          } catch { rejectedCharacters++; } // Leave that character's receipts pending for repair/retry.
+        }
+      }
+    }
+    if (skipEmpty && !receipts.length) return true;
+    const captured = capture(meta);
+    localStorage.setItem(META_KEY, JSON.stringify(captured)); // On failure, the complete queue remains pending.
+    for (const { id, patch, changes } of receipts) {
+      if (patch && pending.get(id) === patch) pending.delete(id);
+      const live = pendingMutations.get(id);
+      for (const [key, change] of changes) if (live?.get(key) === change) live.delete(key);
+      if (live && !live.size) pendingMutations.delete(id);
+    }
+    return true;
   }
 
   function stageMutation(key, mutate) {
@@ -66,7 +126,7 @@
   function schedule(patch) {
     const characterId = window.__hobunjiPlayerProfile?.characterId;
     if (!characterId) return;
-    pending.set(characterId, Object.assign(pending.get(characterId) || {}, patch));
+    pending.set(characterId, Object.assign({}, pending.get(characterId) || {}, patch)); // Immutable queue identity for atomic commit receipts.
     const now = Date.now();
     const wasIdle = !queued;
     if (!queued) { queued = true; firstPendingAt = now; }
@@ -91,5 +151,5 @@
     return !!characterId && typeof mutator === 'function' && write(characterId, mutator);
   }
 
-  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending });
+  window.CharacterMetaSave = Object.freeze({ META_KEY, update, schedule, stageMutation, flush, capturePending, commitWithPending, hasPending, diagnostics: () => ({ recoveredBatches, rejectedCharacters, failedFlushes, pendingCharacters: new Set([...pending.keys(), ...pendingMutations.keys()]).size }) });
 })();

@@ -62,3 +62,54 @@ assert.equal(api.snapshot().hiddenBatch, 1, 'distant replacement batch is culled
 assert.equal(replacement.visible, true, 'render-only suppression restores the original visibility');
 
 console.log('PASS wilderness distance cull rescan: residency-driven, batch invalidation, idle safety net');
+
+// Observe actual cache eligibility, mutation invalidation, scene-local revisions and the independent full-scan deadline.
+{
+  for(const method of ['add','remove','clear'])window.THREE.Object3D.prototype[method]=Object.assign(()=>{},{__hobunjiStructureEpochWrapped:true});
+  window.OutlineRenderPerformance={wildernessChunkTopologyNotifications:true};
+  let localVersion=1;
+  window.WildernessChunks.sceneResidencyVersion=()=>localVersion;
+  for(let i=0;i<40;i++)add(mk('tree_branch',200+i));
+  scene.userData.hobunjiZonePropBatchRevision++;
+  run();
+  const initial=api.snapshot();
+  version++;clock.now+=300;run();
+  assert.equal(api.snapshot().scans,initial.scans,'unrelated global change cannot rescan active scene');
+  localVersion++;clock.now+=300;run();
+  assert.equal(api.snapshot().rootReuses,initial.rootReuses+1,'unchanged sparse chunk reuses candidates');
+  const fresh=add(mk('rock_fresh',230));
+  api.noteSceneTopology(scene,chunk,'add',[fresh]);
+  localVersion++;clock.now+=300;run();
+  assert.equal(api.snapshot().rootScans,initial.rootScans+1,'attached descendant invalidates cached chunk');
+  assert.equal(api.snapshot().hidden,4,'new candidate joins two rocks and the prop batch');
+  fresh.userData.hobunjiNeverDistanceCull=true;
+  localVersion++;clock.now+=300;run();
+  assert.equal(api.snapshot().hidden,3,'revalidation excludes mutable no-cull flag without hiding uncertain geometry');
+  scene.children.splice(scene.children.indexOf(chunk),1);chunk.parent=null;
+  api.noteSceneTopology(scene,scene,'remove',[chunk]);
+  const whileDetached=add(mk('rock_detached_add',240));
+  scene.children.push(chunk);chunk.parent=scene;
+  api.noteSceneTopology(scene,scene,'add',[chunk]);
+  localVersion++;clock.now+=300;run();
+  assert.equal(api.snapshot().hidden,4,'reattached root scans mutations made while detached');
+  assert.equal(whileDetached.visible,true,'scope restored');
+  const fullBefore=api.snapshot().fullScans;
+  for(let i=0;i<12;i++){localVersion++;clock.now+=500;run();}
+  assert.ok(api.snapshot().fullScans>fullBefore,'continuous churn cannot postpone the safety-net full scan');
+}
+{
+  // Native ordinary geometry: shared position/version should be evaluated only once.
+  class BufferGeometry {
+    constructor(){this.attributes={position:{version:0}};this.boundingBox=new Box3({x:-1,y:0,z:-1},{x:1,y:1,z:1});this.computed=0;}
+    computeBoundingBox(){this.computed++;}
+  }
+  window.THREE.BufferGeometry=BufferGeometry;
+  const shared=new BufferGeometry();
+  const a=add(mk('rock_shared_a',200)),b=add(mk('rock_shared_b',210));
+  a.geometry=b.geometry=shared;
+  api.noteSceneTopology(scene,chunk,'add',[a,b]);
+  scene.userData.hobunjiZonePropBatchRevision++;run();
+  assert.equal(shared.computed,1);
+  shared.attributes.position.version++;run();
+  assert.equal(shared.computed,2,'buffer revision refreshes shared box once, both mesh bounds update');
+}

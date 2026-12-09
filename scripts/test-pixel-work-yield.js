@@ -46,5 +46,70 @@ const api = sandbox.PixelWorkYield;
   assert.equal(resumedAt.length, 3);
   assert.equal(new Set(resumedAt.map(([, t]) => t)).size, 3, 'each job resumes after its own yield: ' + JSON.stringify(resumedAt));
 
+  const step=api.measureMainStep('fixture readback',()=>{clock+=12;return 17;});
+  assert.equal(step,17,'diagnostic wrapper preserves result');
+  for(let i=0;i<40;i++)api.measureMainStep('tiny stamp',()=>{});
+  assert.equal(api.hitchContext().recentMainSteps.find(s=>s.label==='fixture readback').ms,12,'small checkpoints do not evict significant work');
+  assert.equal(api.hitchContext().maxMainStepMs,12);
+  const order = [];
+  let release, entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const active = api.runCanvasJob(async () => { order.push('active'); entered(); await new Promise(resolve => { release=resolve; }); });
+  await started;
+  const enqueue = (name, priority) => api.runCanvasJob(async () => { order.push(name); if(name==='bad')throw Error('fixture'); }, priority);
+  const pendingJobs = [enqueue('ordinary',0),enqueue('pet',2),enqueue('shoulder',3),enqueue('bad',3),enqueue('companion',3),enqueue('pet2',2)];
+  release();
+  const outcomes = await Promise.allSettled([active,...pendingJobs]);
+  assert.deepEqual(order,['active','shoulder','bad','companion','pet','ordinary','pet2'],'pending pet raster jobs overtake ordinary jobs but preserve fairness and never interrupt active work');
+  assert.equal(outcomes[4].status,'rejected');
+  assert.equal(api.getDebug().active,0);
+  assert.equal(api.getDebug().queued,0);
+  // Fake native task scheduler: initial-pet slices receive user-visible priority, not a larger budget.
+  let priorityClock=0;
+  const posted=[], resumed=[];
+  const prioritySandbox={performance:{now:()=>priorityClock},setTimeout,MessageChannel,
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>posted.push({priority:opts.priority,run:()=>{fn();resolve();}}));}}};
+  prioritySandbox.window=prioritySandbox;
+  vm.runInNewContext(source,prioritySandbox);
+  const priorityApi=prioritySandbox.PixelWorkYield;
+  priorityClock=100;
+  const request=(name,priority)=>priorityApi.maybeYield(priority).then(()=>resumed.push(name));
+  const requests=[request('first',3),request('ordinary',0),...Array.from({length:5},(_,i)=>request('pet'+i,3))];
+  const priorities=[];
+  for(let i=0;i<requests.length;i++){
+    assert(posted.length,'one task posted for each waiter');
+    const task=posted.shift();priorities.push(task.priority);task.run();
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+  }
+  await Promise.all(requests);
+  assert.deepEqual(resumed,['first','pet0','pet1','pet2','ordinary','pet3','pet4']);
+  assert.deepEqual(priorities,['user-visible','user-visible','user-visible','user-visible','background','user-visible','user-visible']);
+  // A background native task must be promoted if the browser has not run it
+  // after the bounded wait. Its one-task-per-slice contract is unchanged.
+  let delayedClock=0, delayedTask, promotionTimer, promoted=0, cancelled=0;
+  class FakeTaskController {
+    constructor(options){this.signal={priority:options.priority};}
+    setPriority(priority){this.signal.priority=priority;promoted++;}
+  }
+  const delayedSandbox={performance:{now:()=>delayedClock},TaskController:FakeTaskController,
+    setTimeout(fn,ms){assert.equal(ms,100);promotionTimer=fn;return 1;},
+    clearTimeout(){cancelled++;},
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>{delayedTask={signal:opts.signal,run:()=>{fn();resolve();}};});}}};
+  delayedSandbox.window=delayedSandbox;
+  vm.runInNewContext(source,delayedSandbox);
+  const delayedApi=delayedSandbox.PixelWorkYield;
+  delayedClock=100;
+  const delayed=delayedApi.maybeYield();
+  await Promise.resolve();
+  assert.equal(delayedTask.signal.priority,'background');
+  promotionTimer();
+  assert.equal(promoted,1);
+  assert.equal(delayedTask.signal.priority,'user-visible');
+  assert.equal(delayedApi.getDebug().yields,0,'promotion does not execute an extra slice');
+  delayedTask.run();
+  await delayed;
+  assert.equal(delayedApi.getDebug().yields,1);
+  assert.equal(delayedApi.getDebug().backgroundEscalations,1);
+  assert.equal(cancelled,1);
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });

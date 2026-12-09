@@ -28,7 +28,7 @@
   // Per-tile floor: 2×2 top subdivisions with seam-free vertex displacement.
   // Displacement key is (round(worldX*2), round(worldZ*2)) so shared edge
   // vertices between adjacent tiles always hash to the same value.
-  function makeFloorGeo(col, row, localeElevation = null) {
+  function makeFloorGeo(col, row, localeElevation = null, forMergedFloor = false) {
     const subdivisions = localeElevation?.height ? 4 : 2; // Only elevated locale floors need extra summit vertices.
     const geo = new THREE.BoxGeometry(1.0, deps.SLAB_H, 1.0, subdivisions, 1, subdivisions);
     const pa  = geo.attributes.position;
@@ -43,11 +43,11 @@
         const disp = (h / 4294967296 - 0.5) * 0.03;
         pa.setY(vi, topY + disp);
       }
-      ua.setXY(vi, col + 0.5 + pa.getX(vi), row + 0.5 + pa.getZ(vi));
+      if(!forMergedFloor)ua.setXY(vi, col + 0.5 + pa.getX(vi), row + 0.5 + pa.getZ(vi));
     }
     pa.needsUpdate = true;
-    ua.needsUpdate = true;
-    geo.computeVertexNormals();
+    // The zone merge generates world UVs and recomputes normals after displacement.
+    if(!forMergedFloor){ua.needsUpdate=true;geo.computeVertexNormals();}
     return geo;
   }
 

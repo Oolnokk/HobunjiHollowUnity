@@ -43,6 +43,7 @@ function buildFixture() {
     profilingEnabled: false,
     entries: [],
   };
+  let timingObserver = null; // Exclusive scheduler observer fixture.
   let clock = 1000;
   let cacheCalls = 0;
   let area = 'test';
@@ -61,6 +62,7 @@ function buildFixture() {
         entry.enabled = !!enabled;
         return true;
       },
+      registerTimingObserver(observer) { if(timingObserver)return null; timingObserver=observer; return ()=>{if(timingObserver===observer)timingObserver=null;}; },
       setProfilingEnabled(enabled) { schedulerDebug.profilingEnabled = !!enabled; },
       getDebug() { return schedulerDebug; },
     },
@@ -88,7 +90,7 @@ function buildFixture() {
   };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: 'performance-debug.js' });
-  return { windowObject, registered, schedulerDebug, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
+  return { windowObject, registered, schedulerDebug, getTimingObserver:()=>timingObserver, api: windowObject.PerfProfiler, setClock: t => { clock = t; }, cacheCalls: () => cacheCalls, setArea: a => { area = a; }, setMenu: open => { menuOpen = open; }, documentObject, listeners };
 }
 
 // --- Hitch recorder is off by default; steady low FPS must not trigger. ---
@@ -299,7 +301,15 @@ function buildFixture() {
   windowObject.RangedWeapons={hitchContext:area=>{assert.equal(area,'test');return {trackedProjectiles:5,embeddedProjectiles:2,trailMeshes:1};}};
   windowObject.__rangedDebug={snapshot:()=>{throw Error('must not normalize ammo from hitch capture');}};
   windowObject.HobunjiAutosaveScheduler={getStatus:()=>({requests:4,forced:1})};
-  windowObject.WildernessChunks={snapshot:()=>({zones:[{mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7}]})};
+  windowObject.WildernessChunks={hitchContext:area=>{assert.equal(area,'test');return {mapId:'test',loaded:9,queued:2,builds:5,lastBuildMs:7,pendingRetirements:2,maxStageMs:12,lastStage:{checkpoint:'floor tiles',ms:12,startMs:13001,endMs:13013}};},snapshot:()=>{throw Error('do not census all zones');}};
+  windowObject.WildernessDistanceCull={snapshot:()=>({rootReuses:6,geometryBoxReuses:7})};
+  windowObject.EnvironmentSurfaceMicroPlateau={hitchContext:()=>({area:'test',mode:'slush',depth:.12,depthUpdates:4,
+    depthArea:'test',depthStartMs:13015,depthEndMs:13045,depthVertices:12000,depthFootprintCells:2400,
+    buildArea:'test',buildStartMs:12950,buildEndMs:13010,grassArea:'other',grassStartMs:13100,grassEndMs:13120}),
+    debugSnapshot:()=>{throw Error('do not invoke expensive surface debug');}};
+  windowObject.PixelWorkYield={hitchContext:()=>({workerState:'ready',weaving:{compose:{workerJobs:3,fallbackJobs:0}}})};
+  windowObject.RainPlanes={hitchContext:()=>({area:'test',raining:true,content:'sleet'}),
+    getDebugState:()=>{throw Error('do not traverse scene for weather capture');}};
   tick(13250);
   let h=recorder.history()[0];
   assert.equal(h.intervalStartMs,13000);assert.equal(h.intervalEndMs,13250);
@@ -310,6 +320,15 @@ function buildFixture() {
   assert.equal(h.activity.ranged.trackedProjectiles,5);
   assert.equal(h.activity.autosave.forced,1);
   assert.equal(h.activity.chunks.loaded,9);
+  assert.equal(h.activity.chunks.pendingRetirements,2);
+  assert.equal(h.activity.chunks.lastStage.checkpoint,'floor tiles');
+  assert.equal(h.activity.distanceCull.rootReuses,6);
+  assert.equal(h.activity.seasonalSurface.depthOverlapMs,30);
+  assert.equal(h.activity.seasonalSurface.buildOverlapMs,10);
+  assert.equal(h.activity.seasonalSurface.grassOverlapMs,0);
+  assert.equal(h.activity.seasonalSurface.depthFootprintCells,2400);
+  assert.equal(h.activity.precipitation.content,'sleet');
+  assert.equal(h.activity.pixelWork.weaving.compose.workerJobs,3);
   setClock(13300);
   loaf.pending.push({startTime:13200,duration:80,renderStart:13230,blockingDuration:30,
     scripts:Array.from({length:9},(_,i)=>({sourceURL:'https://example.test/docs/js/attack.js?secret=1#fragment',sourceFunctionName:'attack'+i,duration:i+1}))});
@@ -372,3 +391,88 @@ function buildFixture() {
 }
 
 console.log('performance debug scheduler migration passed');
+
+
+// Actual frame timing lease, previous-frame identity and diagnostic priority.
+{
+  const {windowObject:w,registered,api,setClock,getTimingObserver}=buildFixture();
+  const rec=w.GameplayHitchRecorder;
+  w.BanditCamps={campInstances:new Map([['test',[{instance:{id:'far'},homeX:10000,homeY:10000,props:[],gangIds:new Set()}, {instance:{id:'near'},homeX:0,homeY:0,props:[{}],gangIds:new Set(['a']),reinforcementPending:true}]]])};
+  assert.equal(api.begin('normal'),null);
+  assert.equal(rec.isCapturingFrame(),false);
+  assert.equal(getTimingObserver(),null);
+  rec.setEnabled(true);
+  const pre=registered.get('performance-debug-lag-watch').fn;
+  let id=0;
+  const frame=(t,cost)=>{
+    setClock(t);
+    const o=getTimingObserver(), n=++id;
+    o?.beginFrame(t,n);
+    pre({timestamp:t,frameId:n,deltaMs:100});
+    const token=api.begin('movement+input');
+    w.Combat.deps.player.x+=1;
+    w.GameplayHitchRecorder.noteRender({position:{x:w.Combat.deps.player.x,y:2,z:3}},'test',{draws:5,triangles:20,renderCalls:2},true,{rows:[{pass:'pngDepth',draws:2,matrixMs:1}],omitted:0},{geometries:9,textures:8});
+    setClock(t+cost);
+    api.end(token);
+    o?.subscriber('vegetation-fixture','pre-render',4);
+    o?.driver(cost+5,true);
+    o?.endFrame();
+  };
+  for(let t=1000;t<13000;t+=100)frame(t,5);
+  setClock(12999);rec.noteActivity('earlier','test');
+  frame(13000,71);
+  assert.equal(api.isEnabled(),false,'hitch timing does not enable heavyweight overlay');
+  setClock(13075);rec.noteActivity('mulch','test',1,2,3);
+  setClock(13080);const save=rec.beginActivity('save test');
+  setClock(13095);rec.endActivity(save);
+  frame(13250,9);
+  const report=rec.history()[0];
+  assert.equal(report.intervalBreakdown.previousSchedulerTailMs,71);
+  assert.equal(report.intervalBreakdown.betweenSchedulersMs,179);
+  assert.equal(report.intervalBreakdown.currentSchedulerHeadMs,0);
+  assert.equal(report.intervalBreakdown.previousRecorderEndSampleMs,0);
+  assert.equal(report.timeline.activityInInterval.length,2);
+  assert.equal(report.timeline.activityInInterval[0].label,'mulch');
+  assert.equal(report.timeline.activityInInterval[1].durationMs,15);
+  assert(report.timeline.activities.some(e=>e.label==='earlier'));
+  assert.equal(report.activity.banditCamps.nearest[0].id,'near');
+  assert.equal(report.activity.banditCamps.nearest[0].gangCount,1);
+  assert.equal(report.activity.banditCamps.nearest[0].reinforcementPending,true);
+  const snap=report.previousSchedulerFrame;
+  assert.equal(snap.frameId,id-1);
+  assert.equal(snap.driverMs,76);
+  assert.equal(snap.subsystems.find(x=>x.name==='movement+input').ms,71);
+  assert.equal(snap.subscribers.find(x=>x.name==='pre-render/vegetation-fixture').ms,4);
+  const timeline=rec.history()[0].timeline;
+  assert.equal(timeline.preFrames.length,16);
+  assert.equal(timeline.preFrames.at(-1).frameId,id-1);
+  assert.equal(snap.after.x-snap.before.x,1);
+  assert.equal(snap.camera.x,snap.after.x);
+  assert.equal(snap.draws.calls,5);
+  assert.equal(snap.draws.textures,8);
+  assert.equal(snap.nativeRender.rows[0].pass,'pngDepth');
+  assert.equal(snap.nativeRender.rows[0].draws,2);
+  rec.noteActivity('mulch','test',2,3,4);
+  for(let t=13350;t<=13850;t+=100)frame(t,5);
+  const recovery=rec.history()[0].timeline;
+  assert.equal(recovery.recoveryFrames.length,6);
+  assert.equal(recovery.recoveryEnded,'complete');
+  assert.equal(recovery.recoveryActivities[0].label,'mulch');
+  assert.equal(recovery.recoveryActivities[0].count,2);
+  const stale=getTimingObserver();
+  rec.yieldTimingObserver();
+  assert.equal(getTimingObserver(),null);
+  stale.beginFrame(13300,id+1);stale.endFrame();
+  assert.equal(api.begin('outside'),null);
+  const release=w.RuntimeFrameScheduler.registerTimingObserver({});
+  assert(release);
+  w.ProbePerformanceCapture={active:true};
+  setClock(13400);pre({timestamp:13400,frameId:++id});
+  assert(getTimingObserver(),'hitch recorder must not steal benchmark lease');
+  release();w.ProbePerformanceCapture.active=false;
+  setClock(13500);pre({timestamp:13500,frameId:++id});
+  assert(getTimingObserver(),'hitch recorder reacquires after probe ends');
+  rec.setEnabled(false);
+  assert.equal(getTimingObserver(),null);
+  assert.equal(api.begin('off'),null);
+}

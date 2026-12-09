@@ -251,7 +251,7 @@
       const cached = coatTextureCache.get(key);
       if (cached) { attach(cached); continue; }
       if (!coatJobs.has(key)) {
-        const job = renderer.composeFrame(LOWER_TINT_KIND, frame, { base: { color: c.tintColor } })
+        const job = renderer.composeFrame(LOWER_TINT_KIND, frame, { base: { color: c.tintColor } }, false, c.appearancePriority)
           .then(canvas => {
             if (!canvas) return null;
             const display = window.CreatureTextureCache.fitGeneratedCanvas(canvas);
@@ -265,6 +265,11 @@
           })
           .finally(() => coatJobs.delete(key));
         coatJobs.set(key, job);
+      }
+      else if (c.appearancePriority) {
+        // A nearby copy may share artwork originally queued by a distant actor.
+        const signature = renderer.genotypeSignature?.(LOWER_TINT_KIND, { base: { color: c.tintColor } });
+        if (signature != null) renderer.promoteFrame?.(LOWER_TINT_KIND, frame, signature, false, c.appearancePriority);
       }
       coatJobs.get(key).then(pair => { if (pair) attach(pair); });
     }
@@ -553,6 +558,7 @@
           cameraScratch: new THREE.Vector3(), directionScratch: new THREE.Vector3(), cameraWorld: { x: 0, z: 0 },
           rawNpcYaw: null, npcFacing: null, animalFacing: {}, animalYaw: null, lastFaceSample: 0,
           lastAnimalFacingAt: 0, tintColor: mount ? null : resolveBodyColorA(options),
+          appearancePriority: options.appearancePriority || null, // Enqueue-time player proximity for the three canonical lower-body frames.
         };
         root.userData.omgurkuComposite = c;
         record = { root, THREE, npcId: options.npcRecord?.id || null, coatInitialized: false }; // Same record owns facing and genotype visuals.

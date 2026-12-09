@@ -229,6 +229,7 @@
       }
     }) : null;
     domObserver?.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    window.GameplayHitchRecorder?.yieldTimingObserver?.();
     const releaseObserver = window.RuntimeFrameScheduler?.registerTimingObserver?.(splitter.observer) || null;
     const variants = buildVariants(state);
     // A second, identical default window per round: the difference between the two defaults is the noise floor.

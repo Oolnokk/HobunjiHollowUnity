@@ -59,7 +59,7 @@
   // alone, so it's safe to call immediately while the player is
   // standing in the zone (unlike a full zone rebuild — see
   // _dirtyZoneScenes' comments on why that's deferred to zone re-entry).
-  function refreshZoneGroundVisuals(mapId, col = null, row = null) {
+  function refreshZoneGroundVisuals(mapId, col = null, row = null, edit = null) {
     window.GroundObstacleAvoidance?.invalidate?.(mapId,col,row); // Also handles a full-zone regeneration.
     const zi = deps._zoneScenes.get(mapId);
     if (!zi) return;
@@ -86,7 +86,8 @@
       // route heightfield (which previously froze large wilderness maps
       // for several seconds). Filling/smoothing restores the original
       // indices through the same path.
-      window.ZonePlateauMesa.rebuildZoneMesaMeshes(mapId); // CliffRouteNetwork and mounted cave entrances also depend on edits to flat path access, not just nearby plateau geometry.
+      const isolated = edit?.singleGrassDig === true && window.ZonePlateauMesa.tryIsolatedGroundDig?.(mapId, col, row, edit.previousType) === true;
+      if (!isolated) window.ZonePlateauMesa.rebuildZoneMesaMeshes(mapId); // Cliff-adjacent, ambiguous and multi-tile edits keep full reconstruction.
       const routeApronUpdated = zi.pathNet?.refreshTileAndSeam?.(col, row) || false; // Reported in the mobile-visible debug log below.
       // The live grid already contains the authoritative edit. Rebuild its
       // owning chunk plus only the neighbors within the conservative seam
@@ -94,7 +95,7 @@
       const rebuiltChunks = window.WildernessChunks.rebuildZone(mapId, col, row); // Reported below to diagnose future mobile-only refresh failures.
       if (rebuiltChunks) window.NearbyVolumeCollision?.invalidate?.(); // A changed chunk can reuse the same Three.js Scene; retire stale semantic cover.
       window.WildTreasure.syncZoneInteractivity(mapId);
-      deps.debugLog(`[terrain-refresh] ${mapId} c${col},r${row}: routeApron=${routeApronUpdated ? 'updated' : 'outside'} chunks=${rebuiltChunks} cliffRoutes=refreshed`);
+      deps.debugLog(`[terrain-refresh] ${mapId} c${col},r${row}: routeApron=${routeApronUpdated ? 'updated' : 'outside'} chunks=${rebuiltChunks} cliffRoutes=${isolated ? 'local-dig' : 'refreshed'}`);
       return;
     }
     window.ZonePlateauMesa.rebuildZoneMesaMeshes(mapId); // Refresh geometry-derived cliff ownership before rebuilding ordinary/path ground.

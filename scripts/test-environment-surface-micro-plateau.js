@@ -68,3 +68,42 @@ assert.strictEqual(fullFootprint.slushFull, true);
 assert.strictEqual(fullFootprint.slushTileHeights[0], Infinity, 'invalid wet height remains conservative');
 assert.match(source, /if \(mode === 'slush'\) mesh.userData.hobunjiWaterTileFootprint = makeSlushTileFootprint/);
 console.log('Static slush footprint checks passed.');
+
+
+// Execute production extrema builder and updater against brute-force vertex scans.
+{
+  const {makeSlushTileFootprint: make,refreshSlushFootprint: refresh} =
+    new Function('CHUNK_TILES',source.slice(footprintStart,footprintEnd)+'\nreturn {makeSlushTileFootprint,refreshSlushFootprint};')(16);
+  const state={minCol:-3,cols:13,rows:16,width:16,depth:.073333333333,
+    cameraHeights:[],cameraMasks:new Uint32Array(256)};
+  let seed=12345;
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let cell=0;cell<256;cell++){
+    if(cell%13===0){state.cameraHeights.push(null);continue;}
+    const count=cell%2?25:16;
+    const samples=new Float32Array(count);
+    let mask=0;
+    for(let i=0;i<count;i++){
+      samples[i]=(rand()-.5)*10;
+      if(cell%7===0||cell%5!==0&&rand()>.5)mask|=1<<i;
+    }
+    state.cameraMasks[cell]=mask;state.cameraHeights.push(samples);
+  }
+  const f=make(state,{col:-3,row:0});
+  const mesh={userData:{hobunjiWaterTileFootprint:f}};
+  for(const delta of [0,.073333333333,-.05,.01,-.073333333333,.073333333333,0]){
+    const depth=state.depth+delta;
+    const applied=depth-state.depth;
+    refresh(state,mesh,depth);
+    for(let cell=0;cell<256;cell++){
+      const h=state.cameraHeights[cell];
+      if(!h){assert(Number.isNaN(f.slushTileHeights[cell]));assert(Number.isNaN(f.slushTileMinHeights[cell]));continue;}
+      const values=Array.from(h,(y,i)=>y+((state.cameraMasks[cell]>>>i)&1)*applied);
+      assert.strictEqual(f.slushTileHeights[cell],Math.fround(Math.max(...values)),'exact upper extrema');
+      assert.strictEqual(f.slushTileMinHeights[cell],Math.fround(Math.min(...values)),'exact lower extrema');
+    }
+  }
+  const bad=make({minCol:0,cols:1,rows:1,width:1,depth:0,cameraHeights:[new Float32Array([NaN])],cameraMasks:new Uint32Array([1])},{col:0,row:0});
+  refresh({depth:0},{userData:{hobunjiWaterTileFootprint:bad}},.1);
+  assert.strictEqual(bad.slushTileHeights[0],Infinity,'unknown wet tile does not become dry on melt');
+}

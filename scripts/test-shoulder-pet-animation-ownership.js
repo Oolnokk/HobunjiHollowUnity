@@ -12,7 +12,7 @@ assert(start >= 0 && end > start, 'live animal frame function is available for a
 assert(bridgeSource.includes('ownsCreatureFrame, // Invoked by game.js'),
   'bridge exports the owner test the main game frame writer must respect');
 
-const player = {}; // The locally-owned character whose Small pet is being worn.
+const player = { x: 0, y: 0 }; // The locally-owned character whose Small pet is being worn.
 const swaps = []; // Records every normal animation texture replacement.
 const windowStub = {
   PlayerBodyAttachmentBridge: {
@@ -35,8 +35,9 @@ const sandbox = {
 vm.createContext(sandbox);
 vm.runInContext(`
   const RUN_FRAME_STRIDE_PX = 30;
+  const _areaScopeDepth = 0; // Local-area tick; the animator only builds genotype frames outside remote-area ticks.
   function setCreatureFrame(_avatarRef, url, kind, frameKey, _genotype, _blink, priority) {
-    swaps.push({ url, kind, frameKey, priority });
+    swaps.push({ url, kind, frameKey, priority: priority?.priority ?? priority }); // Production passes { priority, distanceSquared }.
     return true;
   }
   ${gameSource.slice(start, end)}
