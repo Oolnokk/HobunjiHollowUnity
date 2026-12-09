@@ -287,6 +287,8 @@
     return 'hronal';
   }
 
+  const RETIRED_MASTERY_ID = 'debuff_durationS_1_id_knockdown'; // Legacy index reservation only; never a selectable effect or loot lesson.
+  const isRetiredMasteryEffect = id => id === RETIRED_MASTERY_ID;
   const effectCatalog = new Map(); // Shared damage-type bonus catalog used by item registration, unlocks, loot authoring and diagnostics.
   for (const tree of Object.values(TREES)) {
     for (const type of ['sharp', 'blunt']) {
@@ -296,6 +298,7 @@
       for (const option of options) {
         const id = effectId(option); // Used as the persistent identity across abilities that share this exact bonus.
         option.effectId = id;
+        if (isRetiredMasteryEffect(id)) continue; // Preserve the old row layout without registering the removed effect.
         if (!effectCatalog.has(id)) effectCatalog.set(id, { id, label: option.label, desc: option.desc, theme: effectTheme(option), types: [] });
         if (!effectCatalog.get(id).types.includes(type)) effectCatalog.get(id).types.push(type);
       }
@@ -337,6 +340,14 @@
       deps.ITEM_DEFS[key] = { ...deps.ITEM_DEFS[key], icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Mastery', 'Combat', 'Consumable'], masteryUnlock: { type, rank, effectId: effect.id }, desc: `${effect.desc} Read to permanently unlock this bonus at Mastery ${rank} for all ${type} melee weapons. Reading consumes one copy; the learned bonus is permanent and works on all matching weapons.` };
       if (!known.has(key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon, label: label.toUpperCase(), max: 99 });
     }
+    // Preserve already-owned literature as sellable retired items; it grants no lesson and is not in the active catalog.
+    for (let rank = 1; rank <= 5; rank++) for (const form of ['tablet', 'scroll']) {
+      const key = itemKey('blunt', rank, RETIRED_MASTERY_ID, form);
+      const label = 'Retired Mastery ' + rank + ' ' + (form === 'tablet' ? 'Tablet' : 'Scroll');
+      const { masteryUnlock: removedUnlock, ...previous } = deps.ITEM_DEFS[key] || {};
+      deps.ITEM_DEFS[key] = { ...previous, icon: form === 'scroll' ? '📜' : '🪨', label, cat: form, sellPrice: 75 + 65 * rank, tags: ['Combat'], desc: 'Obsolete mastery literature; may be sold, but no longer teaches a combat effect.' };
+      if (!known.has(key)) deps.inventoryItems.push({ key, icon: deps.ITEM_DEFS[key].icon, label: label.toUpperCase(), max: 99 });
+    }
     window.AnimalAttackMastery?.registerItems(deps, getTree); // Reuse the existing inventory and permanent lesson unlock path.
     window.ObjectSpriteCatalog?.applyAll?.(deps); // Assign newly registered mastery scroll and tablet art before the inventory or held view opens.
   }
@@ -373,11 +384,19 @@
   }
 
   // weaponType is ignored for non-weapon-typed abilities (Blink Dodge).
-  function getTree(abilityId, weaponType) {
+  function legacyTree(abilityId, weaponType) {
     const t = TREES[abilityId];
     if (!t) return null;
     if (Array.isArray(t)) return t;
     return t[weaponType] || t.sharp;
+  }
+
+  const visibleTrees = new WeakMap(); // Build each dense selectable tree once; old persisted indexes still address legacyTree.
+  function getTree(abilityId, weaponType) {
+    const rows = legacyTree(abilityId, weaponType);
+    if (!rows) return null;
+    if (!visibleTrees.has(rows)) visibleTrees.set(rows, rows.map(row => row.filter(option => !isRetiredMasteryEffect(option.effectId))));
+    return visibleTrees.get(rows);
   }
 
   // meta[toolKey][abilityId] = { 1: optionIndex, 2: optionIndex, ... } —
@@ -476,7 +495,22 @@
     const idx = meta[toolKey]?.[abilityId]?.[level];
     if (idx === undefined) return null;
     const weaponType = isWeaponTyped(abilityId) ? weaponTypeForTool(toolKey) : null;
-    return getTree(abilityId, weaponType)?.[level - 1]?.[idx] || null;
+    return getOptionBySavedIndex(abilityId, weaponType, level, idx);
+  }
+
+  // Numeric NPC authoring and character saves use the original slot identities.
+  function getOptionBySavedIndex(abilityId, weaponType, level, index) {
+    const option = legacyTree(abilityId, weaponType)?.[level - 1]?.[index];
+    return option && !isRetiredMasteryEffect(option.effectId) ? option : null;
+  }
+
+  function isRetiredSelection(toolKey, abilityId, level) {
+    const idx = meta[toolKey]?.[abilityId]?.[level];
+    return isRetiredMasteryEffect(legacyTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]?.[idx]?.effectId);
+  }
+
+  function selectionCost(toolKey, abilityId, level) {
+    return isRetiredSelection(toolKey, abilityId, level) ? 0 : moteCostForLevel(level);
   }
 
   // Spends moteCostForLevel(level) Motes of Prowess — fails without
@@ -489,10 +523,13 @@
     const weaponType = isWeaponTyped(abilityId) ? weaponTypeForTool(toolKey) : null;
     const options = getTree(abilityId, weaponType)?.[level - 1];
     if (!Number.isInteger(level) || !options || !isOptionUnlocked(toolKey, abilityId, level, optionIndex)) return false;
-    if (!window.Combat.deps?.spendMotesOfProwess?.(moteCostForLevel(level))) return false;
+    const cost = selectionCost(toolKey, abilityId, level); // A removed, already purchased rank can be reassigned once for free.
+    if (cost > 0 && !window.Combat.deps?.spendMotesOfProwess?.(cost)) return false;
+    const savedIndex = legacyTree(abilityId, weaponType)[level - 1].indexOf(options[optionIndex]);
+    if (savedIndex < 0) return false;
     if (!meta[toolKey]) meta[toolKey] = {};
     if (!meta[toolKey][abilityId]) meta[toolKey][abilityId] = {};
-    meta[toolKey][abilityId][level] = optionIndex;
+    meta[toolKey][abilityId][level] = savedIndex;
     persist();
     return true;
   }
@@ -588,7 +625,7 @@
         let lvl = 1;
         while (lvl <= 5 && savedLevels[lvl] !== undefined) {
           const idx = Number(savedLevels[lvl]);
-          const options = getTree(abilityId, treeType)?.[lvl - 1];
+          const options = legacyTree(abilityId, treeType)?.[lvl - 1]; // Old indexes are intentionally never compacted in saves.
           if (!Number.isInteger(idx) || idx < 0 || !options || idx >= options.length) break;
           clean[lvl] = idx;
           lvl++;
@@ -633,7 +670,8 @@
     // Old saved builds remain usable and teach their already chosen special bonuses.
     if (!Array.isArray(playerData?.masteryEffectUnlocks)) {
       for (const [tool, abilities] of Object.entries(meta)) for (const [ability, ranks] of Object.entries(abilities)) for (const [rank, index] of Object.entries(ranks)) {
-        if (Number.isInteger(Number(rank)) && index >= 2) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), getChosenOption(tool, ability, Number(rank)).effectId));
+        const option = getChosenOption(tool, ability, Number(rank));
+        if (Number.isInteger(Number(rank)) && index >= 2 && option) effectUnlocks.add(unlockKey(weaponTypeForTool(tool), Number(rank), option.effectId));
       }
       if (playerData) playerData.masteryEffectUnlocks = [...effectUnlocks].sort();
     }
@@ -690,11 +728,11 @@
   window.CombatProgression = {
     discoverLessonEffects, discoverLearnedEffects, discoverDefaultEffects,
     isWeaponTyped,
-    getTree,
+    getTree, getOptionBySavedIndex,
     getUnlockedLevel,
     getLevelState,
     isLevelAvailable,
-    moteCostForLevel,
+    moteCostForLevel, selectionCost, isRetiredSelection, isRetiredMasteryEffect,
     getChosenOption,
     choose,
     secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
