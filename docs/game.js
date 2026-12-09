@@ -17259,6 +17259,7 @@
         window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
         window.WildernessChunks?.destroyZone(mapId);
         const zi = _zoneScenes.get(mapId);
+        if (zi?.scene) window.ZonePropRenderBatches?.releaseScene?.(zi.scene); // Release proxy render objects and unpublished buffers before generic geometry teardown.
         if (zi?.scene) zi.scene.traverse(o => {
           window.ZoneTreeFade.forget(o);
           if (o.geometry) o.geometry.dispose();
