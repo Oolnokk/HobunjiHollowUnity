@@ -7788,7 +7788,7 @@
         const allSimPlayers = _areaScopeDepth > 0 ? registry.playersInArea(currentArea) : players;
         const phased = allSimPlayers.some(p=>registry.instanceOf(p)!==registry.WORLD_INSTANCE);
         const phasePlayers = phased ? new Map() : null; // Only active phenomena need a per-phase roster.
-        if(phasePlayers)for(const p of allSimPlayers){const id=registry.instanceOf(p);let list=phasePlayers.get(id);if(!list)phasePlayers.set(id,list=[]);list.push(p);}
+        if(phasePlayers)for(const p of registry.playersInArea(currentArea)){const id=registry.instanceOf(p);let list=phasePlayers.get(id);if(!list)phasePlayers.set(id,list=[]);list.push(p);} // Strict nearest-player lookup cannot select someone on a different physical map.
         const emptyPhasePlayers = []; // Reused for an unoccupied instance during this tick.
         const simPlayers = allSimPlayers; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
@@ -7838,7 +7838,7 @@
             if(c._feyUnobservedAccum>=FAR_WILDLIFE_AI_TICK_INTERVAL_S){const elapsed=c._feyUnobservedAccum;c._feyUnobservedAccum=0;tickCreatureResources(c,elapsed,true);}
             continue;
           }
-          c._feyUnobservedAccum=0;
+          if(c._feyUnobservedAccum)c._feyUnobservedAccum=0; // Avoid adding a per-actor property in ordinary play.
           if (devEnemiesFrozen || (c.combatTutorialTarget && !c.combatTutorialHostile && !c.combatTutorialPreview)) {
             updateCreatureMesh(c, dt, c.facing); // Stationary exercises keep the humanoid renderer and real hitboxes.
             if (c.isBandit) { window.BanditCombat.updateToolMesh(c); window.BanditCombat.updateTrailArc(c, dt); }
@@ -7899,7 +7899,7 @@
             c._denHidden = false;
             if (c.avatarRef?.group) c.avatarRef.group.visible = true;
           }
-          const initialDistanceTiles = Math.hypot(player.x - c.x, player.y - c.y) / TILE; // Wakes a far creature immediately when the player crosses the nearer LOD boundary.
+          const initialDistanceTiles = registry.sameInstance(c,player)?Math.hypot(player.x - c.x, player.y - c.y) / TILE:Infinity; // Wakes a far creature immediately when the player crosses the nearer LOD boundary.
           const initiallyLodSleeping = updateWildlifeVisualLod(c, initialDistanceTiles) && !simulationKeptAwakeByOtherPlayer(c); // Selects full-rate or accumulated coarse simulation for this frame.
           let entityDt = dt; // Carries accumulated elapsed time through the unchanged AI state machine on coarse far-wildlife ticks.
           if (initiallyLodSleeping) {
@@ -7978,7 +7978,7 @@
           let dxp = targetPlayer.x - c.x, dyp = targetPlayer.y - c.y; // Refreshed when scent chooses a different player in this same AI tick.
           let distToPlayer = Math.hypot(dxp, dyp);
           const distFromHome = Math.hypot(c.x - c.homeX, c.y - c.homeY);
-          const visuallyLodSleeping = updateWildlifeVisualLod(c, distToPlayer / TILE) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
+          const visuallyLodSleeping = updateWildlifeVisualLod(c, !phased?distToPlayer/TILE:registry.sameInstance(c,player)?Math.hypot(player.x-c.x,player.y-c.y)/TILE:Infinity) && !simulationKeptAwakeByOtherPlayer(c); // Rechecks after target selection before choosing the resource cadence.
           if (!tickCreatureResources(c, entityDt, visuallyLodSleeping)) continue;
           // A recently-fled animal gets a grace period at home before it can
           // be re-aggro'd by the player or re-picked as ambush prey (see
@@ -8613,7 +8613,7 @@
             c._prevAiState = c.state;
           }
 
-          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, Math.hypot(targetPlayer.x - c.x, targetPlayer.y - c.y) / TILE); // Wakes state-changed creatures or omits distant mesh/animation work.
+          const skipDistantVisualUpdate = updateWildlifeVisualLod(c, !phased?Math.hypot(targetPlayer.x-c.x,targetPlayer.y-c.y)/TILE:registry.sameInstance(c,player)?Math.hypot(player.x-c.x,player.y-c.y)/TILE:Infinity); // Wakes state-changed creatures or omits distant mesh/animation work.
           if (skipDistantVisualUpdate) {
             if (c.isBandit && c.state !== 'chase') window.BanditCombat?.restNeckLook?.(c, entityDt); // Off-screen hostiles can cheaply return their neck to neutral.
             continue;
