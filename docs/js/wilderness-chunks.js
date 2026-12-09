@@ -853,7 +853,7 @@
     const uvUpload=window.TerrainJigsawUV?.snapshot?.(); // Mobile diagnostics for the same counters used by the hitch recorder.
     if(uvUpload?.stagedUv){
       const u=uvUpload.stagedUv;
-      lines.push('terrain GPU: '+(uvUpload.stagedUvGpuUploadEnabled?'ON':'OFF')+' jobs='+u.gpuUploadJobs+' done='+u.gpuUploadCompleted+' steps='+u.gpuUploadSteps+' bytes='+u.gpuUploadBytes+' wait='+u.gpuUploadWaitFrames+' budget='+u.gpuUploadBudgetDeferrals+' fallback='+u.gpuUploadFallbacks+' cancel='+u.gpuUploadCancelled+' timeout='+u.gpuUploadTimeouts+' error='+u.gpuUploadErrors+' peakMs='+Number(u.gpuUploadStepMsMax||0).toFixed(2));
+      lines.push('terrain GPU: '+(uvUpload.stagedUvGpuUploadEnabled?'ON':'OFF')+' jobs='+u.gpuUploadJobs+' done='+u.gpuUploadCompleted+' steps='+u.gpuUploadSteps+' bytes='+u.gpuUploadBytes+' wait='+u.gpuUploadWaitFrames+' budget='+u.gpuUploadBudgetDeferrals+' fallback='+u.gpuUploadFallbacks+' cancel='+u.gpuUploadCancelled+' timeout='+u.gpuUploadTimeouts+' error='+u.gpuUploadErrors+' cleanupError='+u.gpuUploadCleanupErrors+' peakMs='+Number(u.gpuUploadStepMsMax||0).toFixed(2));
     }
     const slushPrediction = window.SlushDistanceLimit?.snapshot?.(); // Mobile-visible proof diagnostics.
     if (slushPrediction) lines.push('slush certificates: ' + (slushPrediction.predictiveEnabled ? 'on' : 'off') +
