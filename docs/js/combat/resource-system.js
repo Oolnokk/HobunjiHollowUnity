@@ -942,6 +942,16 @@
     return mul;
   }
 
+  function purchasedCombatRank(id) {
+    const perks = window.PerkSystem; // Rank() remains a UI/legacy effective-rank read; runtime formulas use purchased points only.
+    return perks?.purchasedRank?.('combat', id) ?? perks?.rank?.('combat', id) ?? 0;
+  }
+
+  function playerStaminaCostMultiplier(entity, keys = []) {
+    const purchased = 1 - Math.min(0.6, purchasedCombatRank('reduceStaminaUse') * .08);
+    return purchased * combinedStatModifier(entity, ['perk:reduceStaminaUse', ...keys]); // All eligible equipment discounts and taxes add first.
+  }
+
   function getProneRecoveryFootingTarget(entity) {
     const player = window.Combat?.deps?.player; // Player-only Poise capacity participates in the same unshambled recovery target as ordinary Footing capacity.
     const footingMul = (entity === player ? window.AlchemySystem?.getMaxFootingMultiplier?.() || 1 : 1) * statModifier(entity, "maxFooting"); // Full capacity before permanent Shambling Footing is reserved.
@@ -953,12 +963,12 @@
     const player = window.Combat?.deps?.player; // Used to apply maximum-resource potion/perk buffs only to their consumer.
     const isPlayer = entity === player;
     if (key === "stamina") {
-      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseStamina') || 0) * 0.08) : 1) * statModifier(entity, "maxStamina"); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
+      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + purchasedCombatRank('increaseStamina') * 0.08) : 1) * combinedStatModifier(entity, ["maxStamina", "perk:increaseStamina"]); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
       const full = (entity.maxStamina || 0) * staminaMul; // Shared capacity and clamp ceiling.
       return clamp(full - getAffliction(entity, "windedStamina"), 0, full);
     }
     if (key === "health") {
-      const healthMul = (isPlayer ? 1 + (window.PerkSystem?.rank('combat', 'increaseHealth') || 0) * 0.08 : 1) * statModifier(entity, "maxHealth"); // Only Health queries need Increase Health / trinkets.
+      const healthMul = (isPlayer ? 1 + purchasedCombatRank('increaseHealth') * 0.08 : 1) * combinedStatModifier(entity, ["maxHealth", "perk:increaseHealth"]); // Only Health queries need Increase Health / trinkets.
       const fullHealthMax = Math.max(0, (entity.maxHealth || 0) * healthMul); // Used to keep capacity afflictions nonlethal without inventing Health on entities whose authored maximum is zero.
       const rentHealth = Math.max(0, getAffliction(entity, "rentHealth")); // Persistent Wyrm-witch capacity loss; cleared only by shared sacred-ground detection.
       const afflictedHealthMax = clamp(fullHealthMax - getAffliction(entity, "congealedHealth") - rentHealth, 0, fullHealthMax); // Used as the raw Congealed-Health-reduced capacity before the living-target floor.
@@ -1261,10 +1271,9 @@
     if (entity === window.Combat?.deps?.player) {
       const attacking = !dodge && (/^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|rangedWeaponLoad|rangedWeaponFire|combatWeaponAttack)$/.test(actionKind) || (!actionKind && /attack|swing|strike|breaker|flurry|quick|jab|stab|shot|reload|heavy/i.test(label)));
       const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry');
-      if (dodge) amount *= statModifier(entity, 'dodgeStaminaCost');
-      if (attacking) amount *= heavy ? combinedStatModifier(entity, ['attackStaminaCost', 'heavyAttackStaminaCost']) : statModifier(entity, 'attackStaminaCost');
+      const keys = dodge ? ['dodgeStaminaCost'] : attacking ? (heavy ? ['attackStaminaCost', 'heavyAttackStaminaCost'] : ['attackStaminaCost']) : [];
+      amount *= playerStaminaCostMultiplier(entity, keys);
       amount *= window.AlchemySystem?.getStaminaSpendMultiplier?.() || 1;
-      amount *= 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'reduceStaminaUse') || 0) * 0.08);
     } else if (actionKind !== 'combatNpcMelee') {
       amount *= entity?.def?.combatPerkModifiers?.staminaCost ?? 1; // Melee's definition already includes this discount; dodge/throws and other actions do not.
     }
@@ -1313,8 +1322,10 @@
   // comment) rather than anything tracked in here. A prone entity is immune
   // to further loss until it recovers, per the feature's own rule.
   function footingLossMultiplier(entity) {
-    const resistance = entity === window.Combat?.deps?.player ? 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'increaseFootingResistance') || 0) * 0.08) : (entity?.def?.combatPerkModifiers?.footingResistance ?? 1); // Same resistance for every ordinary Footing loss.
-    return timedDebuffModifier(entity, "footingDamageTaken") * statModifier(entity, 'incomingFootingDamage') * resistance;
+    const isPlayer = entity === window.Combat?.deps?.player;
+    const resistance = isPlayer ? 1 - Math.min(0.6, purchasedCombatRank('increaseFootingResistance') * 0.08) : (entity?.def?.combatPerkModifiers?.footingResistance ?? 1); // Purchased perk or the enemy's own profile is a separate source.
+    const gear = isPlayer ? combinedStatModifier(entity, ['incomingFootingDamage', 'perk:increaseFootingResistance']) : statModifier(entity, 'incomingFootingDamage');
+    return timedDebuffModifier(entity, "footingDamageTaken") * gear * resistance;
   }
 
   function spendFooting(entity, amount, reason = "hit", options = {}) {
@@ -1508,8 +1519,17 @@
         const aliasScale = actualId !== id ? Math.max(1, Number(definition.rangedScale) || 1) : 1; // Converts authored alias into the real affliction exactly once.
         const perkId = FAMILY_PERK[AFFLICTIONS[actualId].family];
         const player = window.Combat?.deps?.player; // Legacy anonymous player hits on creatures retain their old behavior; known NPCs use their own ranks.
-        const attackerRank = opts.attacker ? (opts.attacker === player ? window.PerkSystem?.rank('combat', perkId) : opts.attacker.def?.combatPerks?.[perkId]) : (!Object.hasOwn(opts, 'attacker') && entity !== player ? window.PerkSystem?.rank('combat', perkId) : 0); // Explicit null/undefined sources are not attributed to the player.
-        const familyMul = perkId ? 1 + (attackerRank || 0) * 0.12 : 1;
+        const playerSource = opts.attacker ? opts.attacker === player : !Object.hasOwn(opts, 'attacker') && entity !== player; // Preserve explicit NPC/null source isolation.
+        const attackerRank = playerSource ? purchasedCombatRank(perkId) : opts.attacker?.def?.combatPerks?.[perkId] || 0;
+        let familyMul = perkId ? 1 + attackerRank * 0.12 : 1;
+        if (perkId && playerSource) {
+          const trinkets = window.TrinketSystem;
+          const direct = Number(opts.trinketAfflictionMultiplier); // Already applied by the weapon adapter, so only apply the incremental grouped factor.
+          const hasDirect = Number.isFinite(direct) && direct > 0;
+          const keys = hasDirect ? ['outgoingAffliction', 'perk:' + perkId] : ['perk:' + perkId];
+          const gear = trinkets?.combinedStatMultiplier?.(player, keys, hasDirect ? { outgoingAffliction: direct } : undefined) ?? 1;
+          familyMul *= gear / (hasDirect ? direct : 1);
+        }
         addAttackAffliction(entity, actualId, buildupAttackPower * mul * aliasScale * familyMul, opts); // Status buildup follows Attack Power, not the dart/club's Health damage.
       }
     }
@@ -1875,6 +1895,7 @@
     registerStatModifierProvider,
     statModifier,
     combinedStatModifier,
+    playerStaminaCostMultiplier,
     afflictionBonusesForTag,
     config: resourceSystemConfig,
     initEntity,
