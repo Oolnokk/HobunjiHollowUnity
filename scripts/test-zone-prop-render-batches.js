@@ -442,11 +442,11 @@ childUndo();
 }
 // C.2: a large *single* group spans renders, with exact buffers and bounds.
 {
-  function fixture() {
+  function fixture(segments=110) {
     const s=new THREE.Scene(), owner=new THREE.Group();
     owner.userData.projectileCoverKind='tent';s.add(owner);
     const material=new THREE.MeshLambertMaterial({color:0x667755,vertexColors:true});
-    const g=new THREE.PlaneGeometry(3,3,110,110);
+    const g=new THREE.PlaneGeometry(3,3,segments,segments);
     g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(.25),3));
     const a=new THREE.Mesh(g,material), b=new THREE.Mesh(g.clone(),material);
     a.position.set(2,.5,2);b.position.set(4,.25,3);b.scale.set(-1,.7,1.2);b.rotation.y=.4;
@@ -500,5 +500,15 @@ childUndo();
   const detached=fixture();assert.strictEqual(init(detached),null);detached.owner.remove(detached.b);
   for(let i=0;i<20&&Batches.snapshot().slicedBytes>0;i++){clock+=16;step(detached)?.();}
   assert(detached.a.visible&&holder(detached).children.length===0,'removed member invalidates incomplete merge');
+  const replaced=fixture();assert.strictEqual(init(replaced),null);
+  const attr=replaced.a.geometry.attributes.position;attr.array=attr.array.slice();attr.array[0]+=1; // No version change: identity alone invalidates the partial snapshot.
+  const beforeArrayCancel=Batches.snapshot().slicedCancelled;
+  for(let i=0;i<20&&Batches.snapshot().slicedCancelled===beforeArrayCancel;i++){clock+=16;step(replaced)?.();}
+  assert(Batches.snapshot().slicedCancelled>beforeArrayCancel&&holder(replaced).children.length===0&&sourceVisible(replaced),'changed backing array cancels partial merge');
+  // Time deadline independent of work count, with a deterministic clock tick per probe.
+  const timed=fixture(60);let reads=0;win.performance.now=()=>clock+reads++*.26;
+  const begin=Batches.snapshot().slicedOps;step(timed)?.();clock+=1100;reads=0;assert.strictEqual(step(timed),null);
+  assert(Batches.snapshot().slicedOps-begin<Batches.snapshot().mergeSliceOps,'time deadline stops before the deterministic cap');
+  win.performance.now=()=>clock;Batches.setSlicedEnabled(false);Batches.setSlicedEnabled(true);
 }
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
