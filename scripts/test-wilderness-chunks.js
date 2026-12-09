@@ -380,3 +380,49 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   context.WildernessChunks.setLungePriorityEnabled(true);
   context.WildernessChunks.destroyZone('lunge-route');
 }
+
+// Explicit frame boundaries for future GPU uploads: no busy waiting, and
+// immediate current-chunk promotion must bypass asynchronous stages.
+{
+  const api=context.WildernessChunks, scene=new Group(), events=[];
+  let ready=false, finalized=0;
+  const ctl=api.createZone({
+    mapId:'gpu-frame-boundary',scene,cols:200,rows:200,
+    buildChunk:()=>({}),
+    buildChunkStages:function*(ctx){
+      try {
+        events.push('cpu');
+        while(!ready&&!ctx.forceSynchronous){
+          events.push('wait');
+          yield {checkpoint:'gpu wait',nextFrame:true};
+        }
+        events.push(ctx.forceSynchronous?'sync fallback':'gpu ready');
+        yield 'finish CPU';
+        return {completed:true};
+      } finally {finalized++;}
+    }
+  });
+  ctl.beginStaged(2,2);
+  assert.strictEqual(ctl.stepStaged(10000),null);
+  assert.strictEqual(events.join(','),'cpu,wait','one async checkpoint despite generous budget');
+  assert.strictEqual(ctl.lastStage.checkpoint,'gpu wait');
+  assert.strictEqual(ctl.loaded.size,0);
+  assert.strictEqual(ctl.stepStaged(10000),null);
+  assert.strictEqual(events.join(','),'cpu,wait,wait','one poll per scheduler invocation');
+  ready=true;
+  assert.strictEqual(ctl.stepStaged(10000).payload.completed,true);
+  assert.strictEqual(events.join(','),'cpu,wait,wait,gpu ready');
+  assert.strictEqual(finalized,1);
+  ready=false;
+  ctl.beginStaged(2,3);
+  ctl.stepStaged(10000);
+  assert.strictEqual(ctl.load(2,3).payload.completed,true,'promotion finishes the same generator without waiting');
+  assert.strictEqual(events[events.length-1],'sync fallback');
+  assert.strictEqual(finalized,2);
+  ctl.beginStaged(3,3);
+  ctl.stepStaged(10000);
+  assert.strictEqual(ctl.cancelStaged('test'),true);
+  assert.strictEqual(finalized,3,'cancel closes suspended generator exactly once');
+  assert.strictEqual(ctl.loaded.has('3,3'),false);
+  api.destroyZone('gpu-frame-boundary');
+}
