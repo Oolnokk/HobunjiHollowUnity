@@ -68,6 +68,7 @@
 
   let enabled = true;
   let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
+  const gpuUploadIdentities=new WeakMap(); // Cached failure records must not retain a discarded renderer or device.
   const GPU_UPLOAD_WAIT_MAX_MS=5000; // Never let an unresolved driver error scope monopolize the single build slot indefinitely.
   let gpuUploadEnabled = true; // C.3 pre-upload large completed proxies one native attribute at a time.
   let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
@@ -820,17 +821,24 @@
     return ownerOf(job.members[0],owners);
   }
 
+  function gpuUploadIdentity(object) {
+    if(!object)return null;
+    let token=gpuUploadIdentities.get(object);
+    if(!token){token={};gpuUploadIdentities.set(object,token);}
+    return token;
+  }
+
   function rejectedGpuGroup(record,key,members) {
     const rejected=record.gpuUploadFailed.get(key); // Only a failed group, on the same live backend, is suppressed.
     if(!rejected)return false;
     const renderer=window.__hobunjiGameRenderer;
-    if(rejected.renderer!==renderer || rejected.backend!==renderer?.backend || mergeSize(members).bytes<rejected.bytes){record.gpuUploadFailed.delete(key);return false;}
+    if(rejected.renderer!==gpuUploadIdentity(renderer) || rejected.backend!==gpuUploadIdentity(renderer?.backend) || rejected.device!==gpuUploadIdentity(renderer?.backend?.device) || mergeSize(members).bytes<rejected.bytes){record.gpuUploadFailed.delete(key);return false;}
     return true;
   }
 
   function rejectGpuGroup(record,job) {
     const renderer=job.renderer||window.__hobunjiGameRenderer;
-    record.gpuUploadFailed.set(job.key,{renderer,backend:renderer?.backend,bytes:job.upload?.bytes||mergeSize(job.members).bytes});
+    record.gpuUploadFailed.set(job.key,{renderer:gpuUploadIdentity(renderer),backend:gpuUploadIdentity(renderer?.backend),device:gpuUploadIdentity(renderer?.backend?.device),bytes:job.upload?.bytes||mergeSize(job.members).bytes});
   }
 
   function advanceGpuUpload(scene,record,t) {
