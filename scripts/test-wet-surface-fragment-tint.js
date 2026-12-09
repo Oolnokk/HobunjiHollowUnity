@@ -26,7 +26,7 @@ const delta=.07;
 const {interpolateCapHeight:heightAt,sampleSlushFragmentTile:sampleTile}=new Function('EDGE_WIDTH','cameraSurfaceState','activeDepth',
   cap.slice(start,end)+'\nreturn {interpolateCapHeight,sampleSlushFragmentTile};')(.22,state,state.depth+delta);
 let revision=1,sourceAvailable=true,reads=0,sourceMask=null; // Simulate the asynchronously loaded physical cap mask.
-context.EnvironmentSurfaceMicroPlateau={slushFragmentSource:()=>sourceAvailable?{revision,mask:sourceMask,alphaRange:[.20,.85],sampleTile:(x,z,out)=>{reads++;return sampleTile(x,z,out);}}:null};
+context.EnvironmentSurfaceMicroPlateau={slushFragmentSource:()=>sourceAvailable?{revision,mask:sourceMask,sampleTile:(x,z,out)=>{reads++;return sampleTile(x,z,out);}}:null};
 const scene=new THREE.Scene(),player=new THREE.Group();
 scene.add(player);
 const mat=new THREE.MeshBasicMaterial({transparent:true,depthWrite:true,depthTest:true,alphaTest:.01});
@@ -87,23 +87,27 @@ const mean=green.reduce((sum,value)=>sum+value,0)/green.length/255;
 assert(Math.abs(mean-.4965)<.001,'physical cap retains its original opacity');
 assert.equal(Math.min(...green),Math.round(.20*255));
 assert.equal(Math.max(...green),Math.round(.85*255));
-assert.equal(u.hobunjiWetMask.value.image.data[1],Math.round(.90*255),'unloaded mask uses independent actor-tint fallback');
+assert.equal(u.hobunjiWetMask.value.image.data[1],Math.round(.75*255),'unloaded mask uses independent actor-tint fallback');
 const originalMask=bakedMask.image.data.slice();
 sourceMask=bakedMask;
 scope.end();scope=prepare();assert(scope);
 const privateMask=u.hobunjiWetMask.value;
 const tintedGreen=privateMask.image.data.filter((_,i)=>i%4===1);
 const tintMean=tintedGreen.reduce((sum,value)=>sum+value,0)/tintedGreen.length/255;
-assert(Math.abs(tintMean-.90)<.01,'private actor tint averages 90%');
-assert.equal(Math.min(...tintedGreen),Math.round(.82*255));
-assert.equal(Math.max(...tintedGreen),255);
+assert(Math.abs(tintMean-.71966)<.001,'double-blended actual mask averages about 72%');
+for(let i=0;i<green.length;i++){
+  const expected=Math.round(255*(1-(1-green[i]/255)**2));
+  assert.equal(tintedGreen[i],expected,'each texel uses the actual cap alpha twice');
+}
+assert.equal(Math.min(...tintedGreen),92);
+assert.equal(Math.max(...tintedGreen),249);
 assert.deepEqual(bakedMask.image.data,originalMask,'shared physical cap remains untouched');
 const maskVersion=privateMask.version;
 scope.end();scope=prepare();assert(scope);
 assert.equal(privateMask.version,maskVersion,'stationary frames do not remap or upload the mask');
 sourceMask=null;
 scope.end();scope=prepare();assert(scope);
-assert.equal(privateMask.image.data[1],Math.round(.90*255),'removed source resets independent fallback');
+assert.equal(privateMask.image.data[1],Math.round(.75*255),'removed source resets independent fallback');
 bakedMask.dispose();
 const data=u.hobunjiWetHeights.value.image.data;
 const {width,height}=u.hobunjiWetHeights.value.image;

@@ -10,8 +10,7 @@
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
   const WATER_TINT_GAIN = 1.75; // Preserve ordinary water tint in both shader backends.
-  const SLUSH_TINT_RANGE = Object.freeze([0.82, 1.00]); // Per-pixel actor tint only; about 90% mean on the authored macro mask.
-  const SLUSH_FALLBACK_ALPHA = Math.round(0.90 * 255); // Per-pixel actor tint while the physical cap mask loads.
+  const SLUSH_FALLBACK_ALPHA = Math.round(255 * (1 - (1 - 0.50) ** 2)); // Two blends of the physical cap's 50% fallback.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -113,17 +112,14 @@
 
   // Reuse the private atlas mask texture: remap once when the authored mask
   // changes, never modify the shared cap texture or add fragment math.
-  function copySlushTintMask(source, target, range) {
+  function copySlushTintMask(source, target) {
     if (!source || source.length!==target.length) {
       target.fill(SLUSH_FALLBACK_ALPHA);
       return;
     }
-    const low=range?.[0]??0.20, high=range?.[1]??0.85; // Source coverage endpoints, supplied by the cap owner.
-    const span=high-low;
     for(let i=0;i<target.length;i+=4){
-      const alpha=source[i+1]/255; // Green is the cap's physical opacity.
-      const blend=span>0?Math.max(0,Math.min(1,(alpha-low)/span)):0.5;
-      const value=alpha===0?0:Math.round(255*(SLUSH_TINT_RANGE[0]+(SLUSH_TINT_RANGE[1]-SLUSH_TINT_RANGE[0])*blend));
+      const alpha=source[i+1]/255; // Green is the cap's actual physical opacity.
+      const value=Math.round(255*(1-(1-alpha)**2)); // Equivalent coverage of two identical alpha blends.
       target[i]=target[i+1]=target[i+2]=value;
       target[i+3]=255;
     }
@@ -150,7 +146,7 @@
     const sourceMask=source?.mask || null;
     if (sourceMask!==lastSourceMask) {
       lastSourceMask=sourceMask;
-      copySlushTintMask(sourceMask?.image?.data,mask.image.data,source?.alphaRange);
+      copySlushTintMask(sourceMask?.image?.data,mask.image.data);
       mask.needsUpdate=true;
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
     }

@@ -1192,7 +1192,7 @@
   // Once per experimental main draw, never from an individual fragment or limb.
   function slushFragmentSource(scene) {
     if (activeMode !== 'slush' || !root || root.parent !== scene || !hasCameraSurface()) return null;
-    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask, alphaRange: SLUSH_ALPHA_RANGE };
+    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask };
   }
 
   function bindGroundProjection(object) {

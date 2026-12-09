@@ -730,7 +730,7 @@ Water and slush are actual 3D meshes, not screen rectangles. The scissor is only
 
 ### Submerged tint strength
 
-The per-pixel material experiment retains the 1.75× gain for ordinary water, clamped to [0,1] before the existing 0.012-unit waterline transition. The physical slush cap retains its original 0.20–0.85 mask (49.65% mean, 50% fallback), including Full replay. Only Per-pixel actor tint remaps a copy of this mask to 0.82–1.00 (about 90.2% mean, 90% fallback). The cap owner exposes its source range so the existing private texture is remapped only when the source mask changes; zero coverage remains zero. No shared material is changed. Both GLSL and TSL consume the same private texture. No depth, atlas dimensions, sampling count or draw ordering changes.
+The per-pixel material experiment retains the 1.75× gain for ordinary water, clamped to [0,1] before the existing 0.012-unit waterline transition. The physical slush cap retains its original 0.20–0.85 mask (49.65% mean, 50% fallback), including Full replay. Only Per-pixel actor tint converts each actual 8-bit cap alpha to two-blend coverage, `1 - (1 - alpha)^2` (about 71.97% mean, 36.08–97.65% stored range, 75% fallback). The existing private texture is converted only when the source mask changes; zero coverage remains zero. This approximates two blends with one texture lookup (bilinear interpolation of preconverted texels, rather than conversion after interpolation). No shared material is changed. Both GLSL and TSL consume the same private texture. No depth, atlas dimensions, sampling count or draw ordering changes.
 
 ### Submersion color without extra ink
 
