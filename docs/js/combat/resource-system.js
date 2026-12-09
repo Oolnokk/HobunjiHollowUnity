@@ -899,10 +899,15 @@
   // healthRegen, healthRegenInCombat, staminaRegen, footingRegen.
   const statModifierProviders = new Set(); // Used by getEffectiveMax/tick to compose every registered stat source multiplicatively.
 
-  function registerStatModifierProvider(provider) {
+  const groupedStatProviders = new Map(); // Opt-in grouping for sources whose overlapping channels add internally.
+  function registerStatModifierProvider(provider, groupedProvider) {
     if (typeof provider !== "function") return () => {};
     statModifierProviders.add(provider);
-    return () => statModifierProviders.delete(provider);
+    if (typeof groupedProvider === "function") groupedStatProviders.set(provider, groupedProvider);
+    return () => {
+      groupedStatProviders.delete(provider);
+      return statModifierProviders.delete(provider);
+    };
   }
 
   function statModifier(entity, key) {
@@ -911,6 +916,28 @@
       let value = 1;
       try { value = Number(provider(entity, key)); } catch (_) { value = 1; }
       if (Number.isFinite(value) && value > 0) mul *= value;
+    }
+    return mul;
+  }
+
+  // Group conditional trinket channels additively, but preserve multiplication
+  // between distinct systems (clothing, spouse buffs, companion training, etc.).
+  function combinedStatModifier(entity, keys, sampled) {
+    let mul = 1; // Product of the independent stat sources.
+    for (const provider of statModifierProviders) {
+      const group = groupedStatProviders.get(provider);
+      try {
+        if (group) {
+          const value = Number(group(entity, keys, sampled));
+          if (Number.isFinite(value) && value > 0) mul *= value;
+        } else {
+          for (const key of keys) {
+            if (sampled && Object.prototype.hasOwnProperty.call(sampled, key)) continue;
+            const value = Number(provider(entity, key));
+            if (Number.isFinite(value) && value > 0) mul *= value;
+          }
+        }
+      } catch (_) {}
     }
     return mul;
   }
@@ -1232,7 +1259,7 @@
       const attacking = !dodge && (/^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|rangedWeaponLoad|rangedWeaponFire|combatWeaponAttack)$/.test(actionKind) || (!actionKind && /attack|swing|strike|breaker|flurry|quick|jab|stab|shot|reload|heavy/i.test(label)));
       const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry');
       if (dodge) amount *= statModifier(entity, 'dodgeStaminaCost');
-      if (attacking) amount *= statModifier(entity, 'attackStaminaCost') * (heavy ? statModifier(entity, 'heavyAttackStaminaCost') : 1);
+      if (attacking) amount *= heavy ? combinedStatModifier(entity, ['attackStaminaCost', 'heavyAttackStaminaCost']) : statModifier(entity, 'attackStaminaCost');
       amount *= window.AlchemySystem?.getStaminaSpendMultiplier?.() || 1;
       amount *= 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'reduceStaminaUse') || 0) * 0.08);
     } else if (actionKind !== 'combatNpcMelee') {
@@ -1649,17 +1676,17 @@
     const rest = getRestInfo(entity, cfg);
     const mul = rest.rested ? 2 : 1;
     const isPlayer = entity === window.Combat?.deps?.player; // Used to apply the consumer's central regeneration modifiers.
-    const staminaRegenMultiplier = statModifier(entity, "staminaRegen") * timedDebuffModifier(entity, "staminaRegen"); // Used by both ordinary and Exhausted Stamina recovery so Sapped cannot be bypassed by entering black Stamina.
-    const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * statModifier(entity, 'ordinaryStaminaRegen'); // Death's Momentum reduces ordinary Stamina regen only, without unintentionally slowing black-Stamina debt recovery.
+    const staminaRegenMultiplier = timedDebuffModifier(entity, "staminaRegen"); // Sapped remains an independent multiplier for both ordinary and Exhausted Stamina.
+    const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Death's Momentum reduces ordinary Stamina regen only, without unintentionally slowing black-Stamina debt recovery.
     const healthRecoveryBlocked = opts.healthRecoveryBlocked === true; // Used by the shared combat-recovery policy to suppress automatic current-Health gains without disabling the rest of ResourceSystem maintenance.
     const healthRate = healthRecoveryBlocked ? 0 : (opts.healthRegenPerSec ?? cfg.healthRegenPerSec) * (isPlayer ? window.AlchemySystem?.getHealthRegenMultiplier?.() || 1 : 1)
-      * statModifier(entity, "healthRegen") * timedDebuffModifier(entity, "healthRegen") * (rest.rested ? 1 : statModifier(entity, "healthRegenInCombat")); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
+      * (rest.rested ? statModifier(entity, "healthRegen") : combinedStatModifier(entity, ["healthRegen", "healthRegenInCombat"])) * timedDebuffModifier(entity, "healthRegen"); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
     const staminaRegenBlocked = isStaminaRegenBlocked(entity); // Used to pause both ordinary and Exhausted Stamina regeneration while any held-action blocker is active.
 
     if (entity.exhaustion.active) {
       entity.stamina = 0; // Black Stamina recovery owns the stamina channel until the debt is completely cleared.
       if (!staminaRegenBlocked) {
-        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * statModifier(entity, 'exhaustionRecovery') * mul * dt, 0, 100));
+        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'exhaustionRecovery']) * mul * dt, 0, 100));
       }
       clearExhaustedIfFull(entity);
     } else if (!staminaRegenBlocked) {
@@ -1844,6 +1871,7 @@
     planarAmountMultiplier,
     registerStatModifierProvider,
     statModifier,
+    combinedStatModifier,
     afflictionBonusesForTag,
     config: resourceSystemConfig,
     initEntity,
