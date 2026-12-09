@@ -271,7 +271,7 @@
       this.queue.delete(key);
       const bounds = this.boundsFor(cx, cz);
       const group = this.createChunkGroup(cx, cz);
-      const ctx = { mapId: this.mapId, key, cx, cz, bounds, group, payload: null };
+      const ctx = { mapId: this.mapId, key, cx, cz, bounds, group, payload: null, forceSynchronous: false }; // Stages must bypass async work when a current chunk is promoted.
       try {
         this.staged = { key, cx, cz, bounds, group, ctx, iterator: this.buildChunkStages(ctx), workMs: 0, steps: 0 };
       } catch (error) {
@@ -286,6 +286,8 @@
       const staged = this.staged;
       if (!staged) return null;
       const callStart = performance.now();
+      const forceSynchronous = budgetMs === Infinity; // The current-chunk load path cannot await a browser task or GPU error scope.
+      staged.ctx.forceSynchronous = forceSynchronous;
       try {
         for (;;) {
           const stepStart = performance.now();
@@ -293,13 +295,19 @@
           const stepEnd=performance.now(),stepMs=stepEnd-stepStart;
           staged.workMs += stepMs;
           staged.steps++;
-          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
+          const nextFrame = !result.done && result.value?.nextFrame === true; // Explicit scheduler boundary; ordinary string checkpoints still share the CPU budget.
+          const checkpoint = typeof result.value==='string'?result.value:result.done?'build complete':nextFrame&&typeof result.value.checkpoint==='string'?result.value.checkpoint:'feature boundary';
+          this.lastStage={checkpoint,ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
           this.maxStageMs=Math.max(this.maxStageMs,stepMs);
           if (result.done) {
             this.staged = null;
             const record=this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
             const endMs=performance.now();this.lastIntegration={key:staged.key,startMs:stepEnd,endMs,ms:endMs-stepEnd};
             return record;
+          }
+          if (nextFrame) {
+            if (forceSynchronous) throw new Error('Chunk stage must bypass next-frame waits during synchronous completion');
+            return null; // Do not spin on an unresolved asynchronous result within this frame's remaining budget.
           }
           if (performance.now() - callStart >= budgetMs) return null;
         }
