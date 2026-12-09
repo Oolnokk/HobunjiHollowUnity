@@ -230,7 +230,11 @@
     return sourceFrac + ((t-targetFrac)/(1-2*targetFrac))*(1-2*sourceFrac);
   }
 
-  function analyzeGeometry(mesh) {
+  const UV_SLICE_OPS=256; // Scheduler checkpoints in the expensive UV loops, not a second frame budget.
+  let stagedUvEnabled=true; // Independent streamed UV A/B control.
+  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0}; // Mobile and benchmark diagnostics.
+  function* analyzeGeometry(mesh,paced) {
+    let work=0;
     const geometry = mesh.geometry;
     const position = geometry?.attributes?.position;
     const uv = geometry?.attributes?.uv;
@@ -252,6 +256,7 @@
       let id=positionIds.get(key);
       if(id===undefined){id=positionIds.size;positionIds.set(key,id);}
       pKeys[vi]=id;
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: intern vertices';
     }
     const positionIdCount=Math.max(1,positionIds.size);
 
@@ -267,28 +272,44 @@
       const eligible=materialEligible(materialAt(mesh,mi));
       const tri={e,ia,ib,ic,mi,eligible,component:-1};
       const ti=triangles.length;triangles.push(tri);
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: triangle topology';
       if(!eligible)continue;
       const ka=pKeys[ia],kb=pKeys[ib],kc=pKeys[ic];
       addEdgeOwner(mi,ka,kb,ti);addEdgeOwner(mi,kb,kc,ti);addEdgeOwner(mi,kc,ka,ti);
     }
 
-    const neighbors=Array.from({length:triangles.length},()=>[]);
-    for(const owners of edgeOwners.values()) if(owners.length>1){
+    const neighbors=[];
+    for(let i=0;i<triangles.length;i++){
+      neighbors.push([]);
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: adjacency allocation';
+    }
+    for(const owners of edgeOwners.values()){
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: adjacency edges';
       for(let i=0;i<owners.length;i++)for(let j=i+1;j<owners.length;j++){
         neighbors[owners[i]].push(owners[j]);neighbors[owners[j]].push(owners[i]);
+        if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: adjacency pairs';
       }
     }
     const components=[];
     for(let ti=0;ti<triangles.length;ti++){
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: island discovery';
       if(!triangles[ti].eligible||triangles[ti].component>=0)continue;
       const id=components.length, stack=[ti], list=[];triangles[ti].component=id;
-      while(stack.length){const q=stack.pop(),t=triangles[q];list.push(q);for(const n of neighbors[q])if(triangles[n].component<0){triangles[n].component=id;stack.push(n);}}
+      while(stack.length){
+        const q=stack.pop();list.push(q);
+        if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: island traversal';
+        for(const n of neighbors[q]){
+          if(triangles[n].component<0){triangles[n].component=id;stack.push(n);}
+          if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: island adjacency';
+        }
+      }
       components.push({id,triangles:list,materialIndex:triangles[ti].mi});
     }
     return { geometry, position, uv, index, elementCount, pKeys, positionIdCount, triangles, components };
   }
 
-  function componentData(analysis, comp, settings) {
+  function* componentData(analysis, comp, settings,paced) {
+    let work=0;
     const {position,pKeys,triangles,positionIdCount}=analysis;
     const pa=position.array,ps=position.itemSize;
     const logical=new Map();
@@ -320,31 +341,44 @@
       const bx=vs[2].x-vs[0].x,by=vs[2].y-vs[0].y,bz=vs[2].z-vs[0].z;
       const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,w=Math.hypot(nx,ny,nz);
       if(w>1e-9){normalAbsY+=Math.abs(ny);normalWeight+=w;}
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: island geometry';
     }
     const wallLike = normalWeight>0 ? (normalAbsY/normalWeight)<0.55 : false;
-    const vertices=[...logical.values()];
+    const vertices=[];
+    for(const v of logical.values()){vertices.push(v);if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: logical vertices';}
     const boundaryEdges=[];
-    for(const rec of edgeCounts.values())if(rec.count===1){rec.a.boundary=true;rec.b.boundary=true;boundaryEdges.push(rec);}
+    for(const rec of edgeCounts.values()){
+      if(rec.count===1){rec.a.boundary=true;rec.b.boundary=true;boundaryEdges.push(rec);}
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: boundary edges';
+    }
     return {comp,logical,vertices,boundaryEdges,wallLike,minX,maxX,minY,maxY,minZ,maxZ,settings};
   }
 
-  function planarUvs(data, sourceFracU, sourceFracV) {
+  function* planarUvs(data, sourceFracU, sourceFracV,paced) {
+    let work=0;
     const {vertices,minX,maxX,minZ,maxZ,settings}=data;
     const sx=Math.max(1e-6,maxX-minX), sz=Math.max(1e-6,maxZ-minZ);
-    for(const v of vertices){v.baseU=(v.x-minX)/sx;v.baseV=(v.z-minZ)/sz;}
+    for(const v of vertices){v.baseU=(v.x-minX)/sx;v.baseV=(v.z-minZ)/sz;if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: planar coordinates';}
 
     const heap=new MinHeap();
     for(const v of vertices){
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: boundary seeds';
       if(!v.boundary)continue;
       v.dist=0;v.anchor=v;heap.push([0,v.key]);
     }
     while(heap.length){
-      const item=heap.pop();if(!item)break;const[d,key]=item,v=data.logical.get(key);if(!v||d!==v.dist)continue;
-      for(const[nk,w]of v.adj){const n=data.logical.get(nk),nd=d+w;if(nd+1e-8<n.dist){n.dist=nd;n.anchor=v.anchor;heap.push([nd,nk]);}}
+      const item=heap.pop();if(!item)break;const[d,key]=item,v=data.logical.get(key);
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: boundary distance';
+      if(!v||d!==v.dist)continue;
+      for(const[nk,w]of v.adj){
+        const n=data.logical.get(nk),nd=d+w;if(nd+1e-8<n.dist){n.dist=nd;n.anchor=v.anchor;heap.push([nd,nk]);}
+        if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: boundary relaxation';
+      }
     }
 
     const edgeWorld=Math.max(1e-6,Number(settings.edgeWorldWidth)||DEFAULT_EDGE_WORLD);
     for(const v of vertices){
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: protected planar UVs';
       const centerU=sourceFracU+v.baseU*(1-2*sourceFracU);
       const centerV=sourceFracV+v.baseV*(1-2*sourceFracV);
       if(!v.anchor||v.dist>=edgeWorld){v.u=centerU;v.v=centerV;continue;}
@@ -383,24 +417,27 @@
     data.wrapU=roundish;
   }
 
-  function bakeMesh(mesh, options={}) {
+  function* bakeMeshSteps(mesh,options={},paced=false) {
+    let work=0;
     if (!mesh?.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || !mesh.geometry) return null;
     if (mesh.userData?.terrainJigsawBaked && !options.force) return mesh.userData.terrainJigsawStats || null;
-    const analysis=analyzeGeometry(mesh);if(!analysis||!analysis.components.length)return null;
+    const analysis=yield* analyzeGeometry(mesh,paced);if(!analysis||!analysis.components.length)return null;
     const edgePx=Math.max(0,Number(options.edgePx ?? DEFAULT_EDGE_PX));
     const edgeWorldWidth=Math.max(0.01,Number(options.edgeWorldWidth ?? DEFAULT_EDGE_WORLD));
     const componentUv=new Map();
     const wallByMaterial=new Map();
 
     for(const comp of analysis.components){
-      const data=componentData(analysis,comp,{edgeWorldWidth});
+      const data=yield* componentData(analysis,comp,{edgeWorldWidth},paced);
       const mat=materialAt(mesh,comp.materialIndex),size=imageSize(mat?.map);
       const fracU=Math.min(0.24,edgePx/Math.max(1,size.width));
       const fracV=Math.min(0.24,edgePx/Math.max(1,size.height));
-      if(data.wallLike)wallUvs(data,fracU,fracV);else planarUvs(data,fracU,fracV);
-      const byKey=new Map();for(const v of data.vertices)byKey.set(v.key,[v.u,v.v]);
+      if(data.wallLike){if(paced)yield 'jigsaw: wall solve boundary';wallUvs(data,fracU,fracV);}
+      else yield* planarUvs(data,fracU,fracV,paced);
+      const byKey=new Map();for(const v of data.vertices){byKey.set(v.key,[v.u,v.v]);if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: UV lookup';}
       componentUv.set(comp.id,{data,byKey});
       if(data.wallLike)wallByMaterial.set(comp.materialIndex,true);
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: islands finished';
     }
 
     const source=analysis.geometry;
@@ -408,7 +445,9 @@
     const attrEntries=Object.entries(attrs); // Hoisted: the per-vertex loop below used to rebuild this list for every emitted vertex.
     const outAttrs={};for(const [name]of attrEntries)outAttrs[name]=[];
     const outIndex=[];const remap=new Map();const vertexCount=analysis.position.count;
+    let eligibleTriangles=0; // Avoid a final full-array filter after output construction.
     for(const tri of analysis.triangles){
+      if(tri.component>=0)eligibleTriangles++;
       let wrapShift=[0,0,0];
       if(tri.component>=0){
         const cu=componentUv.get(tri.component),vals=[tri.ia,tri.ib,tri.ic].map(vi=>cu.byKey.get(analysis.pKeys[vi])?.[0]??0);
@@ -433,28 +472,104 @@
         }
         outIndex.push(ni);
       }
+      if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: remap triangle attributes';
     }
 
+    if(paced)yield 'jigsaw: output buffer allocation';
     const next=new THREE.BufferGeometry();
     for(const [name,a]of Object.entries(attrs)){
       const Ctor=a.array.constructor,arr=new Ctor(outAttrs[name]);
       next.setAttribute(name,new THREE.BufferAttribute(arr,a.itemSize,a.normalized));
+      if(paced)yield 'jigsaw: output attribute';
     }
     const IndexCtor=remap.size>65535?Uint32Array:Uint16Array;next.setIndex(new THREE.BufferAttribute(new IndexCtor(outIndex),1));
     for(const g of source.groups||[])next.addGroup(g.start,g.count,g.materialIndex);
     next.setDrawRange(source.drawRange?.start??0,source.drawRange?.count??Infinity);
     next.userData=Object.assign({},source.userData,{terrainJigsawBaked:true});
-    next.computeBoundingBox();next.computeBoundingSphere();
+    if(paced)yield 'jigsaw: output bounds';
+    next.computeBoundingBox();
+    if(paced)yield 'jigsaw: output sphere';
+    next.computeBoundingSphere();
+    if(paced)yield 'jigsaw: publish buffers';
 
     const mats=Array.isArray(mesh.material)?mesh.material.slice():[mesh.material];
     for(let i=0;i<mats.length;i++)if(materialEligible(mats[i]))mats[i]=cloneJigsawMaterial(mats[i],!!wallByMaterial.get(i), options.shareChunkTexture === true, mesh.userData?.hobunjiFarmTile === true);
     const oldGeo=mesh.geometry;mesh.geometry=next;mesh.material=Array.isArray(mesh.material)?mats:mats[0];
     mesh.userData.terrainGeometryRevision=(Number(mesh.userData.terrainGeometryRevision)||0)+1;
     if(options.disposeSource!==false){try{oldGeo.dispose?.();}catch(_){}}
-    const stats={islands:analysis.components.length,triangles:analysis.triangles.filter(t=>t.component>=0).length,verticesBefore:analysis.position.count,verticesAfter:remap.size,edgePx,edgeWorldWidth};
+    const stats={islands:analysis.components.length,triangles:eligibleTriangles,verticesBefore:analysis.position.count,verticesAfter:remap.size,edgePx,edgeWorldWidth};
     mesh.userData=Object.assign({},mesh.userData,{terrainJigsawBaked:true,terrainJigsawStats:stats});
     jigsawMeshesBaked++;jigsawIslandsBaked+=stats.islands;jigsawTrianglesBaked+=stats.triangles;
     return stats;
+  }
+
+  function bakeMesh(mesh,options={}) {
+    const steps=bakeMeshSteps(mesh,options); // Same implementation, no cooperative yields for immediate callers.
+    let result;do{result=steps.next();}while(!result.done);
+    return result.value;
+  }
+
+  function captureUvInputs(mesh) {
+    const geometry=mesh?.geometry,material=mesh?.material,map=material?.map,parent=mesh?.parent;
+    const size=imageSize(map); // Stable ready ordinary chunk floor only; other surfaces retain legacy behavior.
+    if(!stagedUvEnabled||!parent?.userData?.wildernessChunk||!mesh.userData?.wildernessChunkOwnsGeometry||
+      mesh.userData.terrainJigsawBaked||mesh.userData.terrainJigsawIgnore||mesh.userData.naturalSurface||mesh.userData.naturalSurfaceCliffSlot!=null||
+      mesh.userData.cameraObstacle||Array.isArray(material)||!materialEligible(material)||material.userData?.naturalSurface||
+      material.userData?.hobunjiTerrainTextureStatus!=='ready'||!material.userData?.hobunjiBaseGrassTerrainMaterial||
+      triangleCount(geometry)<UV_SLICE_OPS||!geometry?.attributes?.uv)return null;
+    const entries=Object.entries(geometry.attributes); // Certify every copied input, not just position.
+    if(entries.some(([,a])=>!a.array||a.isInterleavedBufferAttribute||!Number.isSafeInteger(a.version)))return null;
+    const index=geometry.index;
+    if(index&&!Number.isSafeInteger(index.version))return null;
+    const fields=a=>[a,a.array,a.version,a.count,a.itemSize,a.normalized]; // Captures buffer identity and mutation epochs.
+    return {geometry,material,map,parent,fields,attrs:entries.map(([k,a])=>[k,fields(a)]),index:index?fields(index):null,
+      groups:JSON.stringify(geometry.groups),range:JSON.stringify(geometry.drawRange),version:material.version,mapVersion:map.version,
+      image:map.image,width:size.width,height:size.height,revision:mesh.userData.terrainGeometryRevision};
+  }
+
+  function uvInputsMatch(mesh,c) {
+    const g=mesh.geometry,m=mesh.material,size=imageSize(m?.map);
+    const same=(a,values)=>!!a&&c.fields(a).every((v,i)=>v===values[i]); // No array contents are copied by the certificate.
+    return stagedUvEnabled&&mesh.parent===c.parent&&g===c.geometry&&m===c.material&&m.map===c.map&&m.version===c.version&&
+      m.map.version===c.mapVersion&&m.map.image===c.image&&size.width===c.width&&size.height===c.height&&materialEligible(m)&&
+      m.userData?.hobunjiTerrainTextureStatus==='ready'&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
+      !mesh.userData?.terrainJigsawIgnore&&!mesh.userData?.terrainJigsawBaked&&!mesh.userData?.cameraObstacle&&
+      mesh.userData?.naturalSurfaceCliffSlot==null&&mesh.userData.terrainGeometryRevision===c.revision&&
+      Object.keys(g.attributes).length===c.attrs.length&&c.attrs.every(([k,a])=>same(g.attributes[k],a))&&
+      (c.index?same(g.index,c.index):!g.index)&&JSON.stringify(g.groups)===c.groups&&JSON.stringify(g.drawRange)===c.range;
+  }
+
+  function* bakeMeshStaged(mesh,options={}) {
+    const c=captureUvInputs(mesh);
+    if(!c||options.force)return bakeMeshManually(mesh,options);
+    preparationStats.manualJigsawCalls++;
+    uvStageStats.started++;
+    const steps=bakeMeshSteps(mesh,options,true); // Owns scratch only; no clone/texture lease exists before the final step.
+    let finished=false,disposed=false;
+    const onDispose=()=>{disposed=true;}; // Never publish against an explicitly disposed source.
+    c.geometry.addEventListener('dispose',onDispose);
+    try{
+      for(;;){
+        if(disposed||mesh.parent!==c.parent||!c.parent.parent)return null;
+        if(!uvInputsMatch(mesh,c)){
+          steps.return();uvStageStats.restarted++;finished=true;
+          const result=bakeMesh(mesh,options); // A changed texture or attribute uses the current inputs, not stale UVs.
+          if(result)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+          return result;
+        }
+        const step=steps.next();
+        if(step.done){
+          finished=true;uvStageStats.completed++;
+          if(step.value)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+          return step.value;
+        }
+        uvStageStats.checkpoints++;
+        yield step.value; // Existing wilderness streaming controller owns scheduling and cancellation.
+      }
+    }finally{
+      c.geometry.removeEventListener('dispose',onDispose);
+      if(!finished){steps.return();uvStageStats.cancelled++;}
+    }
   }
 
   function isLikelyTerrainMesh(mesh) {
@@ -927,7 +1042,7 @@
     }
   }
 
-  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
+  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,bakeMeshStaged, setStagedEnabled(on){stagedUvEnabled=on!==false;return stagedUvEnabled;},scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,stagedUvEnabled,stagedUv:{...uvStageStats},edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
   const chunkApi={installed:true,scanScene:scanChunkScene,snapshot(){return{sourceMeshesChunked,chunksCreated,sourceTrianglesChunked,chunkTiles:CHUNK_TILES,chunkWorldSize:CHUNK_WORLD,chunkCoordinateUnits:'tiles',rejectedTooFewBuckets,rejectedTooManyBuckets};}};
 
   window.TerrainRenderChunks = chunkApi;
