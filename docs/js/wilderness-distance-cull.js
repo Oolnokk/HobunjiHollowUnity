@@ -27,7 +27,7 @@
   let rootScans=0,rootReuses=0,revalidatedCandidates=0,fullScans=0;
   const worldBoxes = new WeakMap(); // Last known local geometry and world-matrix bounds for static candidate meshes.
   const geometryBoxes=new WeakMap(); // One ordinary shared geometry bounds calculation per position identity/version, not once per mesh.
-  let geometryBoxBuilds=0,geometryBoxReuses=0;
+  let geometryBoxBuilds=0,geometryBoxReuses=0,propPreparedBoxReuses=0; // Never undo a staged merge by rescanning its just-published vertices.
   let instanceSphere = null; // Reused target for the existing authoritative InstancedMeshBounds registry.
   let hiddenHistory = new WeakMap(); // Per-mesh hysteresis, independent of logical Object3D.visible.
   let enabled = true; // Mobile A/B setting through setEnabled; defaults on in outdoor wilderness.
@@ -261,7 +261,9 @@
     // back to whole-zone bounds, making distant terrain impossible to cull.
     const preserveSpatialBucket = mesh.userData?.terrainRenderChunk === true
       && !!geometry.boundingBox && !record;
-    if (changedGeometry && !preserveSpatialBucket && typeof geometry.computeBoundingBox === 'function') {
+    const preservePropBox = changedGeometry && mesh.userData?.hobunjiZonePropBatch===true && window.ZonePropRenderBatches?.hasPreparedBounds?.(geometry); // Exact certificate checks identity/version/box.
+    if (preservePropBox) propPreparedBoxReuses++;
+    if (changedGeometry && !preserveSpatialBucket && !preservePropBox && typeof geometry.computeBoundingBox === 'function') {
       // A later buffer version change invalidates even a spatial bucket's
       // authored bounds; fall back to the full conservative box until rebuilt.
       const spatialBucket=mesh.userData?.terrainRenderChunk===true;
@@ -494,7 +496,7 @@
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,noteSceneTopology,
-    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes,propBatchRefreshes,propBatchRefreshMs, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,propPreparedBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes,propBatchRefreshes,propBatchRefreshMs, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.
