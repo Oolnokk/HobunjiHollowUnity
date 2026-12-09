@@ -30,10 +30,11 @@
     const lowHealth = Number(player?.health) > 0 && Number(player.health) / maxHealth < 0.35; // Checked when the hit lands, not before the attack starts.
     const sampledRangedDamage = Number(options?.rangedTrinketDamageMultiplier); // Ranged projectiles carry the wearer's Gambler power at launch alongside their slowed launch velocity.
     const rangedPower = options?.ranged === true ? (Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0 ? sampledRangedDamage : modifier('rangedDamage')) : 1;
-    const health = modifier('outgoingHealthDamage')
-      * (lowHealth ? modifier('lowHealthDamage') : 1)
-      * (target?.prone ? modifier('proneTargetDamage') : 1)
-      * rangedPower;
+    // These bonuses all originate from accessories: add their excess over baseline once.
+    const health = Math.max(0.1, modifier('outgoingHealthDamage')
+      + (lowHealth ? modifier('lowHealthDamage') - 1 : 0)
+      + (target?.prone ? modifier('proneTargetDamage') - 1 : 0)
+      + rangedPower - 1);
     const footing = modifier('outgoingFootingDamage')
       * (options?.heavy === true ? modifier('heavyFootingDamage') : 1);
     const affliction = modifier('outgoingAffliction');

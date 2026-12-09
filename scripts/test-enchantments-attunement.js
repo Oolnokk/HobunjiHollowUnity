@@ -1779,7 +1779,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
   assert.equal(ES.equipBase('sword',0,'burning',{level:5,deferSave:true}),true);
   assert.equal(ES.setFlourish('sword','tap1','sicced',{level:3,deferSave:true}),true);
   assert.equal(ES.levelMultiplier('sword','burning'),3);
-  assert.equal(ES.levelMultiplier('sword','sicced','tap1'),2);
+  assert.equal(ES.levelMultiplier('sword','sicced','tap1'),1.25);
   const snapshot=ES.serialize();
   ES.load(snapshot);
   assert.equal(ES.appliedLevel('sword','burning'),5);

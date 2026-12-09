@@ -62,15 +62,15 @@ close(R.statModifier(player,'outgoingFootingDamage'),1.55,'30% + 25% Footing bon
 close(R.statModifier(player,'incomingFootingDamage'),1.25,'the drawback must still apply');
 unwear(stackA);unwear(stackB);
 stackA=wear('falseCourage');stackB=wear('defendersBrooch');
-close(R.statModifier(player,'incomingHealthDamage'),0.48,'40% + 12% damage reduction must add to 52%');
+close(R.statModifier(player,'incomingHealthDamage'),66/119,'mitigation stacks as effective health');
 player.health=100;R.applyDamage(player,10);
-close(player.health,95.2,'additive defensive stacking changes real incoming damage');
+close(player.health,94.5,'effective-health stacking changes real incoming damage');
 const stackC=wear('falseCourage');
-close(R.statModifier(player,'incomingHealthDamage'),0.1,'excess defensive reductions hit the nonzero safety floor');
+close(R.statModifier(player,'incomingHealthDamage'),66/163,'repeat mitigation adds finite effective health');
 unwear(stackC);unwear(stackA);unwear(stackB);
 stackA=wear('engravedWhistle');stackB=wear('engravedWhistle');
-close(T.companionModifiers().damage,1.6,'two 30% companion bonuses add to 60%');
-close(T.companionModifiers().affliction,1.8,'two 40% companion bonuses add to 80%');
+close(T.companionModifiers().damage,1.45,'second companion damage bonus contributes half');
+close(T.companionModifiers().affliction,1.6,'second companion affliction bonus contributes half');
 unwear(stackA);unwear(stackB);
 
 // Enemy trinkets are compiled once from these same definitions and never borrow the player's build.
