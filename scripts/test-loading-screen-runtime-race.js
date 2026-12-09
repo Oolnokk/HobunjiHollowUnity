@@ -173,9 +173,14 @@ async function settle(promise) {
   const third = runtime.show();
   for (let i = 0; i < 10; i++) await Promise.resolve();
   assert.equal(runtime.coversWorld(), true, 'the opaque loading screen covers the world while visible');
+  assert.equal(runtime.areaPreparationGeneration(),runtime.getDebug().generation,'real opaque map loader enables preparation');
+  assert.equal(runtime.areaDestinationReady(runtime.getDebug().generation),false,'overlay alone does not signal destination readiness');
+  assert.equal(runtime.markAreaPrepared(runtime.getDebug().generation),false,'cannot publish warmup before destination completion');
+  assert.equal(runtime.markAreaPrepared(runtime.getDebug().generation-1),false,'stale generation cannot publish warmup');
   documentStub.documentElement = makeEl();
   documentStub.documentElement.classList.add('hobunji-preworld-sky-active');
   assert.equal(runtime.coversWorld(), false, 'the transparent pre-world-sky variant leaves the world visible');
+  assert.equal(runtime.areaPreparationGeneration(),0,'transparent pre-world scene cannot suspend gameplay');
   delete documentStub.documentElement;
   await runtime.hide();
   await settle(third);
