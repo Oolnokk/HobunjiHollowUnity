@@ -115,6 +115,9 @@
   // Do not infer membership from arbitrary ownership: projectiles, farm stock and NPC pets
   // must remain independent of the player's movement between instances.
   function followingPlayer(entity) {
+    // Family walkers are the real render/interaction entities, not the private navigation proxy.
+    const childOwner = entity?.rec || entity?._familyBabyFollower ? window.RomanceFamily?.feyFollowingPlayer?.(entity) : null;
+    if (childOwner && playerMeta.has(childOwner)) return childOwner;
     if (entity?.isCompanion !== true || entity._deathTransitionStarted || !playerMeta.has(entity.master)) return null;
     const role = entity.stableRole; // Existing active stable slot, not a generic owned animal.
     return role === 'companion' || role === 'shoulderPet' || role === 'mount' ? entity.master : null;
