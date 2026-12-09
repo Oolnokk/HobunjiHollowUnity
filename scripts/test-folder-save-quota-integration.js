@@ -221,7 +221,8 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   small.window.FolderSavePrimary.markFolderAlreadyApplied();
   assert.equal(small.sessionStorage.getItem('hobunjiFolderPrimarySkipOnce'), 'applied', 'native browser saves keep the ordinary reload handoff');
   small.window.FolderSavePrimary.markFolderAlreadyApplied('folder-loaded-in-settings');
-  assert.equal(await small.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder-already-applied');
+  assert.equal(await small.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder');
+  assert.equal(small.window.LocalSaveFolder.getStatus().autoSyncArmed, true, 'Settings reload revalidates the folder and rearms autosaving');
   assert.equal(small.sessionStorage.getItem('hobunjiFolderPrimarySkipOnce'), null, 'native reload handoff is consumed exactly once');
   await small.window.LocalSaveFolder.forget();
   small.storage.limit = 1;

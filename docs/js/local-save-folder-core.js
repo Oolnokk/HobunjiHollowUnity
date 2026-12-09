@@ -849,11 +849,23 @@
     if (!snapshot.farmLayouts || typeof snapshot.farmLayouts !== 'object' || Array.isArray(snapshot.farmLayouts)) {
       throw new Error('Save snapshot farm layouts are invalid.');
     }
-    for (const [label, entities] of [['character', snapshot.meta.characters], ['world', snapshot.meta.worlds]]) {
+    for (const [label, entities, nameField] of [['character', snapshot.meta.characters, 'nickname'], ['world', snapshot.meta.worlds, 'label']]) {
       const ids = new Set(); // Validate every canonical filename identity before creating a transaction marker.
+      const filenames = new Set(); // Windows native folders may be case-insensitive.
+      const layoutFilenames = new Set(); // World IDs are sanitized into layout filenames separately.
       for (const entity of entities) {
         if (typeof entity?.id !== 'string' || !entity.id || /[<>:"/\\|?*\u0000-\u001f]/.test(entity.id) || ids.has(entity.id)) throw new Error('Save snapshot has an invalid or duplicate ' + label + ' id.');
         ids.add(entity.id);
+        const filename = (slugify(entity[nameField]) + '-' + entity.id + '.json').toLowerCase();
+        if (filenames.has(filename)) throw new Error('Save snapshot has colliding ' + label + ' filenames.');
+        filenames.add(filename);
+        if (label === 'world' && Object.prototype.hasOwnProperty.call(snapshot.farmLayouts, entity.id)) {
+          const layout = snapshot.farmLayouts[entity.id];
+          if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('Save snapshot has an invalid farm layout for ' + entity.id);
+          const layoutName = farmLayoutFilename(entity.id).toLowerCase();
+          if (layoutFilenames.has(layoutName)) throw new Error('Save snapshot has colliding farm-layout filenames.');
+          layoutFilenames.add(layoutName);
+        }
       }
     }
     return snapshot;
@@ -1983,7 +1995,7 @@
     status: () => getStatus(),
     inspect: async () => {
       try {
-        const folder = await inspectConnectedFolder();
+        const folder = _state === 'ready' && _handle ? await readFolderSnapshot() : null; // Diagnostics never adopt an external save as the trusted write baseline.
         const recovery = await readRecoveryCheckpoints(); // Folder recovery slots are included so mobile diagnosis can confirm they exist without DevTools.
         return { status: getStatus(), folder, recovery };
       } catch (error) {

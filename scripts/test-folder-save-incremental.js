@@ -496,6 +496,15 @@ async function main() {
   assert.equal((await window.LocalSaveFolder.loadFromFolder()).ok, true);
   assert.equal(localStorage.getItem('hobunji_farm_layout_v3:world'), null, 'portable import removes an omitted world layout');
 
+  // Invalid canonical payloads cannot create a marker or damage a healthy folder.
+  const invalidLayout = { snapshotVersion: 1, meta: noLayout.meta, farmLayouts: { world: null } };
+  const writesBeforeInvalid = counters.writes.length;
+  assert.match((await window.LocalSaveFolder.syncSnapshot(invalidLayout, { force: true, recoveryKind: 'restore' })).lastError, /invalid farm layout/i);
+  assert.equal(counters.writes.length, writesBeforeInvalid);
+  const collidingMeta = { ...noLayout.meta, worlds: [{ id: 'world', label: 'Farm' }, { id: 'WORLD', label: 'Farm' }] };
+  assert.match((await window.LocalSaveFolder.syncSnapshot({ snapshotVersion: 1, meta: collidingMeta, farmLayouts: {} }, { force: true, recoveryKind: 'restore' })).lastError, /colliding world filenames/i);
+  assert.equal(counters.writes.length, writesBeforeInvalid);
+
   // A stale pinned save queued behind a live import must not publish after it.
   window.__hobunjiGameStarted = true;
   window.HobunjiRuntimeSave = { isReady: () => true };

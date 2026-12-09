@@ -23,6 +23,10 @@ const vm = require('node:vm');
     JSON: instrumentedJson,
     localStorage: {
       getItem(key) { return cache.get(key) ?? null; },
+      setItem(key,value) { cache.set(key,String(value)); },
+      removeItem(key) { cache.delete(key); },
+      get length() { return cache.size; },
+      key(index) { return [...cache.keys()][index] ?? null; },
     },
   }, { filename: 'save-snapshot-core.js' });
   const observe = () => cacheWindow.HobunjiSaveSnapshot.browserCacheParts(); // Shared fast poll consumed by cloud autosync.
@@ -45,5 +49,10 @@ const vm = require('node:vm');
   assert.equal(Object.keys(captured).includes('browserBaselineParts'),false,'guard is not serialized into saves');
   cache.set('hobunji_farm_layout_v3:z',JSON.stringify({tiles:[9]}));
   assert.notDeepEqual(observe(),captured.browserBaselineParts,'newer browser edits still invalidate the pinned baseline');
+  const beforeApply = parses;
+  cacheWindow.HobunjiSaveSnapshot.apply({ meta: captured.meta, farmLayouts: { w: captured.farmLayouts.w } });
+  assert.equal(cache.get('hobunji_farm_layout_v3:z'), undefined, 'exact mirror removes an omitted layout of a surviving world');
+  observe();
+  assert.equal(parses, beforeApply, 'mirror reuses cached previous IDs and seeds next IDs without full metadata parses');
 }
 console.log('save snapshot cache-parts regression passed');
