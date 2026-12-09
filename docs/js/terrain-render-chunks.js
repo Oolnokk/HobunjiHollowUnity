@@ -40,6 +40,7 @@
     spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0, spatialBucketScratchAllocations: 0,
     spatialPlanAttempts: 0, spatialPlanRejectedCacheHits: 0, spatialPlanRejectedCached: 0, spatialPlanRejectedInvalidations: 0,
     producerGroundAttempts: 0, producerGroundBakes: 0, producerGroundChunks: 0, producerGroundNotifications: 0, producerGroundDeferred: 0, producerGroundErrors: 0,
+    producerBorderAttempts: 0, producerBorderBakes: 0, producerBorderChunks: 0, producerBorderNotifications: 0, producerBorderDeferred: 0, producerBorderErrors: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
@@ -672,13 +673,15 @@
     return 1;
   }
 
-  // A local zone entry owns the completed, stable global route ground. Do not
-  // prepare streamed, remote-only, late-textured or natural cliff meshes here.
-  // Keep the generic render hook as the compatibility path for every other root.
-  function prepareZoneGround(scene, mesh) {
-    if(!scene?.isScene || mesh?.parent!==scene || mesh.userData?.wildernessGlobalPathGround!==true
+  // The local entry runs after all synchronous zone-builder wrappers. Only the
+  // explicitly identified route and exterior grass roots are safe here.
+  // Natural cliff, streamed, late-textured and remote-only work stays render-owned.
+  function prepareGroundRoot(scene, mesh, border = false) {
+    const tag = border ? 'hobunjiZoneBorderGrass' : 'wildernessGlobalPathGround'; // Authoritative producer identity.
+    if(!scene?.isScene || mesh?.parent!==scene || mesh.userData?.[tag]!==true
       || mesh.userData?.terrainRenderChunkSource || mesh.userData?.terrainRenderChunk) return 0;
-    preparationStats.producerGroundAttempts++;
+    const stat = border ? 'producerBorder' : 'producerGround'; // Separate mobile counters without duplicating preparation logic.
+    preparationStats[stat+'Attempts']++;
     const material=mesh.material; // A ready ordinary grass material cannot be awaiting the natural cliff UV microtasks.
     const image=material?.map?.image || material?.map?.source?.data;
     if(scene.userData?.terrainJigsawDisableAuto || !isEligibleTerrainMesh(mesh)
@@ -688,33 +691,44 @@
       || (material.userData.hobunjiTerrainTextureStatus && material.userData.hobunjiTerrainTextureStatus!=='ready')
       || !materialEligible(material) || !(Number(image?.naturalWidth || image?.videoWidth || image?.width)>0)
       || !(Number(image?.naturalHeight || image?.videoHeight || image?.height)>0)) {
-      preparationStats.producerGroundDeferred++;
+      preparationStats[stat+'Deferred']++;
       return 0;
     }
-    const perf=window.PerfProfiler?.begin('terrain producer: zone route ground'); // Outside world-render timing, visible in hitch recordings.
+    const perf=window.PerfProfiler?.begin(border ? 'terrain producer: zone border grass' : 'terrain producer: zone route ground'); // Outside world-render timing, visible in hitch recordings.
     try {
       if(isLikelyTerrainMesh(mesh)) {
-        if(!bakeMesh(mesh)) { preparationStats.producerGroundDeferred++; return 0; }
+        if(!bakeMesh(mesh)) { preparationStats[stat+'Deferred']++; return 0; }
         preparationStats.jigsawMutations++;
-        preparationStats.producerGroundBakes++;
+        preparationStats[stat+'Bakes']++;
         pendingSceneRepair.add(scene); // Preserve the old full-scene safety net after all remaining roots have baked.
         window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
       }
       const chunks=isEligibleTerrainMesh(mesh)?chunkMesh(mesh):0; // Recheck after the UV repair may have replaced buffers.
-      if(!chunks) { preparationStats.producerGroundDeferred++; return 0; }
+      if(!chunks) { preparationStats[stat+'Deferred']++; return 0; }
       preparationStats.chunkMutations+=chunks;
-      preparationStats.producerGroundChunks+=chunks;
+      preparationStats[stat+'Chunks']+=chunks;
       const notices=publishGeometryOwner(mesh,mesh.userData.onTerrainGeometryReady);
-      preparationStats.producerGroundNotifications+=notices;
+      preparationStats[stat+'Notifications']+=notices;
       preparationStats.terrainGeometryNotifications+=notices;
       return chunks;
     } catch(error) {
-      preparationStats.producerGroundErrors++;
-      console.warn('[terrain producer] route ground preparation failed; retaining render fallback',error);
+      preparationStats[stat+'Errors']++;
+      console.warn('[terrain producer] '+(border?'border grass':'route ground')+' preparation failed; retaining render fallback',error);
       return 0;
     } finally {
       window.PerfProfiler?.end(perf);
     }
+  }
+
+  // Existing local enterZone hook. Enumerate roots only at entry, never on
+  // movement frames; no long-lived reference to a removed border is retained.
+  function prepareZoneGround(scene, mesh) {
+    if (!scene?.isScene) return 0;
+    let chunks = prepareGroundRoot(scene, mesh); // Preserve route handoff even if no exterior grass root exists.
+    for (const root of scene.children.slice()) {
+      if (root !== mesh && root.userData?.hobunjiZoneBorderGrass === true) chunks += prepareGroundRoot(scene, root, true);
+    }
+    return chunks;
   }
 
   function bakeMeshManually(mesh, options) {
