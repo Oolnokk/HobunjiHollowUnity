@@ -272,4 +272,12 @@ assert.equal(phases.close(another), true);
 assert.equal(phases.join(occurrence, local), false, 'stale async occurrence cannot reactivate');
 assert.equal(phases.isExperimentalEnabled(), false, 'production behavior remains disabled pending full isolation');
 assert.equal(phases.suspendForRender({ scene: phaseScene, area: 'town' }), null);
+// Accompanying family walkers use the registered owner, not an independent NPC phase.
+const toddlerWalker = { rec: { id: 'toddler-test' } };
+ctx.window.RomanceFamily = { feyFollowingPlayer: actor => actor === toddlerWalker ? local : null };
+reg.setInstance(local, 'fey:family');
+assert.equal(reg.instanceOf(toddlerWalker), 'fey:family');
+assert.equal(reg.instanceOf({ rec: { id: 'unrelated' } }), reg.WORLD_INSTANCE);
+reg.setInstance(local);
+assert.equal(reg.instanceOf(toddlerWalker), reg.WORLD_INSTANCE);
 console.log('multiplayer foundation tests passed');
