@@ -139,6 +139,12 @@
     return true;
   }
   const sameInstance = (a, b) => instanceOf(a) === instanceOf(b);
+  // A projectile/hazard can capture its source phase at creation; live melee uses the current attacker.
+  function canHitInstance(target,opts){
+    if(!target)return false;
+    if(typeof opts?.sourceInstanceId==='string')return instanceOf(target)===opts.sourceInstanceId;
+    return !opts?.attacker||sameInstance(opts.attacker,target);
+  }
 
   const isAlive = p => Number(p?.health) > 0 && !p._downed && !p._inCutscene; // A player watching a shared cutscene is not a target.
 
@@ -229,7 +235,7 @@
 
   window.ActorRegistry = {
     MAX_PLAYERS, WORLD_INSTANCE,
-    instanceOf, setInstance, sameInstance, instanceVersion: () => instanceVersion,
+    instanceOf, setInstance, sameInstance, canHitInstance, instanceVersion: () => instanceVersion,
     assignId, idOf, getById,
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,
