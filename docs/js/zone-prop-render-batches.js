@@ -739,7 +739,7 @@
   function releaseScene(scene) {
     const record=records.get(scene); // Explicit zone eviction; never leave a partial GPU job or strong render-object owner behind.
     if(!record)return false;
-    if(activeMerge?.record===record)cancelActiveMerge(false);
+    if(activeMerge?.record===record){cancelActiveMerge(false);stats.stagedPending=0;}
     records.delete(scene);
     record.pending.clear();record.oversize.clear();record.gpuUploadFailed.clear();
     for(const [key,batch] of record.batches)retireStagedBatch(scene,record,key,batch);
@@ -820,8 +820,9 @@
       || mesh.parent!==record.holder || !mesh.visible || mesh.material!==drawnMaterial(first)
       || mesh.layers.mask!==first.layers.mask || mesh.castShadow!==first.castShadow
       || mesh.receiveShadow!==first.receiveShadow || mesh.renderOrder!==first.renderOrder
-      || vertexLayoutKey(mesh.geometry)!==vertexLayoutKey(first.geometry)
-      || !previous.members.every(member=>members.includes(member)))return false;
+      || vertexLayoutKey(mesh.geometry)!==vertexLayoutKey(first.geometry))return false;
+    const nextMembers=new Set(members); // Linear membership proof, only during a candidate publication.
+    if(!previous.members.every(member=>nextMembers.has(member)))return false;
     const oldData=mesh.userData,newData=carriedUserData(members,owner);
     if(Object.keys(oldData).some(key=>oldData[key]!==newData[key])||Object.keys(newData).some(key=>oldData[key]!==newData[key]))return false;
     const next=preparedGeometry||mergeWorldGeometry(window.THREE,members);
