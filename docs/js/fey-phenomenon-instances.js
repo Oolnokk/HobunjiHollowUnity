@@ -5,6 +5,9 @@
   let sequence = 0; // Never reuse an occurrence id within a running session.
   let experimental = false; // Activation stays opt-in until every gameplay and effect path is scoped.
   let lastEvent = 'idle'; // Copyable developer diagnostics.
+  let blurStrength = 0; // Local visual transition only; host membership remains immediate.
+  let lastVisualAt = null, lastVisualArea = null; // Wall-clock easing resets on physical map changes.
+  const blurState = { strength:0, near:7, far:11 }; // Reused snapshot for the compositor, units are tiles.
   let lastHidden = 0; // Root count from the latest view scope, not a per-frame history.
   const reg = () => window.ActorRegistry;
   const live = record => !!record && occurrences.get(record.id) === record;
@@ -102,17 +105,27 @@
       for (let i = hidden.length - 1; i >= 0; i--) hidden[i][0].visible = hidden[i][1];
     } : null;
   }
+  function visualState(now,area) {
+    const registry=reg(),player=registry?.getLocalPlayer();
+    const on=!!player&&registry.instanceOf(player)!==registry.WORLD_INSTANCE&&registry.areaOf(player)===area;
+    if(lastVisualArea!==area){blurStrength=0;lastVisualAt=now;lastVisualArea=area;}
+    const dt=lastVisualAt==null?0:Math.max(0,Math.min(.1,(now-lastVisualAt)/1000));
+    lastVisualAt=now;
+    blurStrength=Math.max(0,Math.min(1,blurStrength+(on?1:-1)*dt/.45));
+    blurState.strength=blurStrength*blurStrength*(3-2*blurStrength); // Smoothstep entry and exit over 450ms.
+    return blurState;
+  }
   function setExperimentalEnabled(on) {
     if (occurrences.size && on !== true) return false; // Finish/abort the encounter before disabling.
     experimental = on === true;
     return true;
   }
   function debugSnapshot() {
-    return { experimental, lastEvent, lastHidden, occurrences: Array.from(occurrences.values(), record => ({
+    return { experimental, lastEvent, lastHidden, blurStrength:blurState.strength, sharpRadius:blurState.near, fullBlurRadius:blurState.far, occurrences: Array.from(occurrences.values(), record => ({
       id: record.id, area: record.area, players: participants(record).map(p => reg().idOf(p)), actors: record.actors.size, roots: record.roots.size,
     })) };
   }
-  window.FeyPhenomenonInstances = Object.freeze({ open, join, leave, participants, adopt, releaseActor, trackRoot, untrackRoot, close, pruneDeparted, suspendForRender,
+  window.FeyPhenomenonInstances = Object.freeze({ open, join, leave, participants, adopt, releaseActor, trackRoot, untrackRoot, close, pruneDeparted, suspendForRender, visualState,
     isExperimentalEnabled: () => experimental, setExperimentalEnabled, debugSnapshot });
   window.DevCompanion?.registerStateProvider?.('feyPhenomenonInstances', debugSnapshot);
 })();
