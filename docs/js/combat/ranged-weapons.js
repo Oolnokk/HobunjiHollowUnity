@@ -1247,6 +1247,7 @@
       trailPoints: [{ x: spawnX / deps.TILE, y: worldY, z: spawnY / deps.TILE }],
       trailMeshes: createProjectileTrails(scene, trailColors, def.projectileRadiusPx),
     };
+    window.ActorRegistry?.setInstance?.(p,window.ActorRegistry.instanceOf(owner || (team==='player'?deps.player:null))); // Immutable launch phase; never inherit a moving shooter.
     projectiles.push(p);
     if (p.dungeonFire) window.DungeonFire?.attachProjectile?.(p); // Visual and collision zone are owned by this projectile until disposal.
     if (p.embedOnTerrain) enforceEmbeddedProjectileCap(p, true); // "More than three fired": reserve a visual slot at launch, fading the oldest embedded copy immediately when needed.
@@ -1551,7 +1552,7 @@
     if (!deps?.hostileObjects) return null;
     const candidates = [];
     for (const hostile of deps.hostileObjects) {
-      if (hostile.health <= 0 || hostile.areaId !== deps.getCurrentArea() || hostile._denHidden) continue;
+      if (hostile.health <= 0 || hostile.areaId !== deps.getCurrentArea() || hostile._denHidden || window.ActorRegistry?.sameInstance?.(deps.player,hostile)===false) continue;
       const hitbox = actorHitbox(hostile);
       if (hitbox) candidates.push({ type: 'hostile', id: hostile.id || hostile.name || hostile.def?.id, data: hostile, hitbox });
     }
@@ -1591,7 +1592,7 @@
       const rayEnd = cameraRay.origin.clone().addScaledVector(cameraRay.direction, rayDistance);
       let nearest = null;
       for (const hostile of deps.hostileObjects) {
-        if (hostile.health <= 0 || hostile.areaId !== deps.getCurrentArea() || hostile._denHidden) continue;
+        if (hostile.health <= 0 || hostile.areaId !== deps.getCurrentArea() || hostile._denHidden || window.ActorRegistry?.sameInstance?.(deps.player,hostile)===false) continue;
         const interval = segmentHitboxInterval(cameraRay.origin, rayEnd, actorHitbox(hostile), aimRadius);
         if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
         nearest = { hostile, interval };
@@ -1701,16 +1702,17 @@
 
   // A staged duel shot (js/combat/npc-duel-staging.js) tests its one intended
   // target instead of sweeping every hostile in the area each flight frame.
-  function stagedTargetHit(target, start, end, projectileRadius, areaId) {
+  function stagedTargetHit(target, start, end, projectileRadius, areaId, projectile) {
+    if(window.ActorRegistry?.sameInstance?.(projectile,target)===false)return null;
     if (!target || target.health <= 0 || (target.areaId && target.areaId !== areaId) || target._denHidden) return null;
     const interval = segmentHitboxInterval(start, end, actorHitbox(target), projectileRadius);
     return interval ? { creature: target, interval } : null;
   }
 
-  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null) {
+  function nearestHostileHit(start, end, projectileRadius, areaId, exclude = null, projectile = null) {
     let nearest = null;
     for (const c of deps.hostileObjects) {
-      if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden) continue;
+      if (c === exclude || (exclude && c.id != null && c.id === exclude.id) || c.health <= 0 || (c.areaId && c.areaId !== areaId) || c._denHidden || (projectile&&window.ActorRegistry?.sameInstance?.(projectile,c)===false)) continue;
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
       if (!interval || (nearest && interval.enter >= nearest.interval.enter)) continue;
       nearest = { creature: c, interval };
@@ -1718,14 +1720,14 @@
     return nearest;
   }
 
-  function nearestPlayerCompanionHit(start, end, projectileRadius, areaId) {
+  function nearestPlayerCompanionHit(start, end, projectileRadius, areaId, projectile = null) {
     let nearest = null; // Finds the first player-owned ground companion crossed by this enemy projectile.
     const combatDeps = window.Combat?.deps; // Shared combat state owns the player and his pets, even if ranged injection omitted them.
     const companions = deps.companionObjects || combatDeps?.companionObjects; // Reuse the live roster instead of allocating a projectile-specific list.
     const player = deps.player || combatDeps?.player; // Distinguishes player-owned ground companions from NPC-owned hounds.
     for (const c of companions || []) {
       if (c.stableRole !== 'companion' || c.isCompanion !== true || c.banditCompanion ||
-          (c.master && c.master !== player) ||
+          (c.master && c.master !== player && !window.ActorRegistry?.isPlayer?.(c.master)) || (projectile&&window.ActorRegistry?.sameInstance?.(projectile,c)===false) ||
           c._downed || c._deathTransitionStarted || c.health <= 0 ||
           (c.areaId && c.areaId !== areaId)) continue; // Shoulder pets, mounts, NPC hounds, downed pets and enemy allies cannot intercept shots.
       const interval = segmentHitboxInterval(start, end, actorHitbox(c), projectileRadius);
@@ -1778,7 +1780,7 @@
       : Math.max(1, scaledDamage);
     const knockbackPxS = p.def.knockbackPxS * p.knockbackMul * falloff;
     if (p.team === 'player') {
-      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId);
+      let nearest = nearestHostileHit(start, end, projectileRadius, p.areaId, null, p);
       if (nearest && nearest.interval.enter > segmentLimit + AIM_EPSILON) nearest = null;
       const fireLimit = Math.min(segmentLimit, coverHit?.t ?? segmentLimit, shatterHit?.t ?? segmentLimit, nearest?.interval.enter ?? segmentLimit);
       window.DungeonFire?.contactProjectile?.(p, start, end, fireLimit, projectileRadius); // Fire-reactive mechanisms obey the same swept, occlusion-capped projectile path.
@@ -1803,7 +1805,7 @@
       playProjectileImpactSfx(p, nearest.interval.enter);
       // RangedWeapons.init receives separate deps from Combat.init. Use the live Combat damage adapter for player shots so wearable combat modifiers, skill/mastery interceptors, and damage attribution see the same hit. Enemy friendly-fire remains on the original independent callback.
       const playerDamageCreature = window.Combat?.deps?.damageCreature || deps.damageCreature; // Live player-shot damage route; the bare callback is a safe fallback during isolated module tests.
-      const applyPlayerHit = () => playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: deps.player, rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
+      const applyPlayerHit = () => playerDamageCreature(c, damage, p.prevX, p.prevY, knockbackPxS, { tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId, attacker: p.owner||deps.player, sourceInstanceId: window.ActorRegistry?.instanceOf?.(p), rangedTrinketDamageMultiplier: p.rangedTrinketDamageMultiplier, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyPlayerHit); else applyPlayerHit();
       window.EnchantmentSystem?.applyRangedSpiritHeal?.(p.owner || deps.player, c, p.itemKey, Math.max(0, healthBefore - Math.max(0, Number(c?.health) || 0))); // Use the actual projectile source and resolved Health loss, even after a weapon swap.
       applySpecialAmmoDebuff(c, p.specialAmmoId);
@@ -1818,17 +1820,17 @@
     // Remote players are skipped when known to be in another area (the local one never is: single-player behaviour is unchanged).
     let playerInterval = null, struckPlayer = deps.player;
     for (const pl of deps.players || window.ActorRegistry?.getPlayers?.() || [deps.player]) {
-      if (!pl || pl === p.owner) continue;
+      if (!pl || pl === p.owner || window.ActorRegistry?.sameInstance?.(p,pl)===false) continue;
       if (pl !== deps.player && p.areaId != null && window.ActorRegistry?.areaOf?.(pl) != null && window.ActorRegistry.areaOf(pl) !== p.areaId) continue;
       const iv = segmentHitboxInterval(start, end, actorHitbox(pl), projectileRadius);
       if (iv && iv.enter <= segmentLimit + AIM_EPSILON && (!playerInterval || iv.enter < playerInterval.enter)) { playerInterval = iv; struckPlayer = pl; }
     }
     let friendly = p.stagedTarget
-      ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId)
-      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner);
+      ? stagedTargetHit(p.stagedTarget, start, end, projectileRadius, p.areaId,p)
+      : nearestHostileHit(start, end, projectileRadius, p.areaId, p.owner,p);
     if (friendly && friendly.interval.enter > segmentLimit + AIM_EPSILON) friendly = null;
     let nearest = playerInterval ? { kind: 'player', interval: playerInterval, actor: struckPlayer } : null;
-    const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId); // Ground companions are separate actors, not part of the player hitbox.
+    const petHit = nearestPlayerCompanionHit(start, end, projectileRadius, p.areaId,p); // Ground companions are separate actors, not part of the player hitbox.
     if (petHit && petHit.interval.enter <= segmentLimit + AIM_EPSILON &&
         (!nearest || petHit.interval.enter < nearest.interval.enter)) {
       nearest = { kind: 'companion', interval: petHit.interval, actor: petHit.creature };
@@ -1854,7 +1856,7 @@
       if (friendlyFire) friendlyFireHits++;
       const applyActorHit = () => deps.damageCreature(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, {
         tag: 'sharp', ranged: true, rangedItemKey: p.itemKey, ammoId: p.ammoId,
-        friendlyFire, attacker: p.owner || undefined, afflictionBonuses: p.afflictionBonuses,
+        friendlyFire, attacker: p.owner || undefined, sourceInstanceId: window.ActorRegistry?.instanceOf?.(p), afflictionBonuses: p.afflictionBonuses,
         attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier,
       });
       if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyActorHit); else applyActorHit();
@@ -1863,7 +1865,7 @@
       else lastEvent = `enemy-pet-hit:${p.owner?.id || 'enemy'}->${nearest.actor.id || nearest.actor.name || 'creature'}`; // Separate mobile-readable proof of hits on the player's ground pet.
       return { kind: 'actor', t: nearest.interval.enter, actor: nearest.actor };
     }
-    const playerHitOpts = { tag: 'sharp', ranged: true, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null };
+    const playerHitOpts = { tag: 'sharp', ranged: true, afflictionBonuses: p.afflictionBonuses, attackPower: Number(p.def?.attackPower) || 12, footingDamageMultiplier: p.footingDamageMultiplier, attacker: p.owner || null, sourceInstanceId: window.ActorRegistry?.instanceOf?.(p) };
     const applyRangedPlayerHit = () => window.DamageAuthority ? window.DamageAuthority.hit(nearest.actor, damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts) : deps.damagePlayer(damage, p.prevX, p.prevY, knockbackPxS, playerHitOpts); // Actual victim's damage authority.
     if (p.attackOutcomeGroup && window.ResourceSystem?.withAttackOutcome) window.ResourceSystem.withAttackOutcome(p.attackOutcomeGroup.outcome, applyRangedPlayerHit); else applyRangedPlayerHit();
     applySpecialAmmoDebuff(nearest.actor, p.specialAmmoId);
@@ -2244,6 +2246,7 @@
     return computeBanditLos(observer,target,{projectileRadiusPx:0,losTerrainStepTiles:.25,ignoreActors:true}).clear===true;
   }
   function hasLineOfSight(observer, target, forceRefresh = false) {
+    if(observer&&target&&window.ActorRegistry?.sameInstance?.(observer,target)===false)return false;
     if (!deps || !observer || !target) return true; // Missing optional runtime dependencies must not make every hostile blind.
     const now = performance.now();
     const area = deps.getCurrentArea?.() ?? null;
