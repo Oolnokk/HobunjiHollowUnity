@@ -138,17 +138,18 @@
   function propCandidatesFor(scene, now) {
     const version = Number(scene.userData?.hobunjiZonePropBatchRevision || 0); // Published synchronously by the earlier prop render scope.
     const previous = propCandidates.get(scene);
-    if (previous?.version === version && now - previous.checkedAt < RESCAN_IDLE_MS && (!previous.holder || previous.holder.parent === scene)) return previous.candidates; // Keep the ordinary idle safety net for external topology/flag changes.
+    if (previous?.version === version && now - previous.checkedAt < RESCAN_IDLE_MS && (!previous.holder || previous.holder.parent === scene)) return previous; // Keep the ordinary idle safety net for external topology/flag changes.
     const started = performance.now();
     const holder = scene.children.find(root => root.userData?.hobunjiZonePropBatchHolder === true); // The producer owns one direct holder.
     const candidates = [];
     if (holder && !scene.userData?.hobunjiNeverDistanceCull && !scene.userData?.hobunjiDistanceCullNever) {
       advanceTraversal(scene, traversal(holder,candidates,true));
     }
-    propCandidates.set(scene,{version,holder,candidates,checkedAt:now});
+    const record = {version,holder,candidates,checkedAt:now}; // Holder presence also distinguishes legacy direct-root publishers.
+    propCandidates.set(scene,record);
     propBatchRefreshes++;
     propBatchRefreshMs += Math.max(0,performance.now()-started);
-    return candidates;
+    return record;
   }
 
   function noteSceneTopology(scene,parent,method,args){
@@ -197,6 +198,7 @@
       // meshes still use the current player/camera each frame.
       const job=traversal(scene,candidates);
       job.version=residencyVersion(scene);
+      job.batchVersion=Number(scene.userData?.hobunjiZonePropBatchRevision||0); // Legacy direct-root publisher fallback.
       pendingScans.set(scene,job);
       return continueFallbackScan(scene,now,previous);
     }else{
@@ -224,7 +226,7 @@
     stats.scans++;
     stats.scanMs=Math.max(0,(typeof performance!=='undefined'?performance.now():now)-now);
     records.set(scene,{candidates,cachedTopology:cacheAllowed,lastScanAt:now,lastFullScanAt:full?now:previous.lastFullScanAt,
-      version:residencyVersion(scene)});
+      version:residencyVersion(scene),batchVersion:Number(scene.userData?.hobunjiZonePropBatchRevision||0)});
     return candidates;
   }
 
@@ -240,7 +242,7 @@
     pendingScans.delete(scene);
     fullScans++;stats.scans++;
     records.set(scene,{candidates:job.candidates,cachedTopology:false,lastScanAt:now,lastFullScanAt:now,
-      version:job.version});
+      version:job.version,batchVersion:job.batchVersion});
     return job.candidates;
   }
 
@@ -338,8 +340,11 @@
     return Number.isFinite(v) ? v : null;
   }
 
-  function needsRescan(record, now, scene) {
+  function needsRescan(record, now, scene, props) {
     if (!record) return true;
+    // Standalone/legacy publishers without the authoritative holder may add a
+    // direct scene root. Preserve the previous immediate discovery contract.
+    if (!props.holder && record.batchVersion !== props.version) return true;
     const age = now - record.lastScanAt;
     const version = residencyVersion(scene);
     if (version === null) return age >= RESCAN_MS;
@@ -378,9 +383,10 @@
     try {
       const record = records.get(scene);
       const oldSlices=scanSlices,oldScans=stats.scans,oldPropRefreshes=propBatchRefreshes,oldPropMs=propBatchRefreshMs; // Count partial discovery slices as real profiling work.
-      candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
+      const propRecord = propCandidatesFor(scene, now); // New proxies enter culling even while unrelated fallback traversal is incomplete.
+      props = propRecord.candidates;
+      candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene, propRecord) ? scan(scene, now) : record.candidates;
       if (profile && (scanSlices!==oldSlices||stats.scans!==oldScans)) { measured.scans++; measured.scanMs += stats.scanMs; }
-      props = propCandidatesFor(scene, now); // New proxies enter culling even while an unrelated fallback traversal is incomplete.
       if (profile && propBatchRefreshes!==oldPropRefreshes) { measured.scans++; measured.scanMs += propBatchRefreshMs-oldPropMs; }
       stats.frames++;
       stats.candidates = candidates.length + props.length;
