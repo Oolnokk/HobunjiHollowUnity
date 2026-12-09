@@ -438,13 +438,14 @@
         if (typeof previous !== 'function' || previous.__hobunjiStructureEpochWrapped) continue;
         const wrapped = function structureEpochWrapped(...args) {
           const scene = owningScene(this); // Read before remove()/clear() detach children.
+          const previousRootCount = this === scene ? scene.children.length : undefined; // Detect missed direct root edits before this observed mutation.
           const result = previous.apply(this, args);
           if (scene) {
             sceneStructureEpochs.set(scene, sceneStructureEpoch(scene) + 1);
             // The static wall owner retires an enrolled root/leaf on structural edits.
             window.DenseForestWallBatches?.noteStaticTopologyChange?.(this);
             window.WildernessDistanceCull?.noteSceneTopology?.(scene,this,method,args); // Reuse this same topology observer for candidate-root invalidation.
-            if (this === scene) window.TerrainRenderChunks?.noteSceneTopology?.(scene,this,method,args); // Only root attachments can change terrain geometry owners.
+            if (this === scene) window.TerrainRenderChunks?.noteSceneTopology?.(scene,this,method,args,previousRootCount); // Only root attachments can change terrain geometry owners.
             // Share the existing topology notification with instanced bounds; no second Object3D.add wrapper.
             if (method === 'add' && typeof window !== 'undefined') window.InstancedMeshBounds?.noteSceneAttachment?.(scene, args);
             if (method === 'add' && worldTextCandidates.has(scene)) {

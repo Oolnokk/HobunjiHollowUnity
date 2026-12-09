@@ -175,5 +175,6 @@ if (three) {
   assert(repairs === 1 && window.TerrainRenderChunks.preparationSnapshot().manualJigsawCalls === 1);
 }
 
+assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe exposes terrain owner work counters');
 assert(post.includes("mapper.mapGeometry(combined, { label: \`\${label}:touching-mesh-batch\` });"), 'cross-mesh plateau UVs use the central mapper');
 console.log('Terrain preparation hook, repair ordering and geometry publication passed' + (three ? ' with real Three.js' : ' (Three.js dependency unavailable)'));

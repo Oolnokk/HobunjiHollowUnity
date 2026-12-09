@@ -526,7 +526,7 @@
     }
   }
 
-  function noteSceneTopology(scene, parent, method, objects) {
+  function noteSceneTopology(scene, parent, method, objects, previousRootCount) {
     if (parent !== scene) return; // Nested mesh/chunk edits do not change the root owner roster.
     const record = geometryOwners.get(scene);
     if (!record) return;
@@ -541,11 +541,13 @@
       // Preserve roots added by a synchronous removal listener during clear().
       for (const mesh of record.owners) if (mesh.parent !== scene) record.owners.delete(mesh);
     }
+    // An unobserved edit before this ordinary operation must not be hidden by updating the count.
+    if (previousRootCount != null && record.rootCount !== previousRootCount) record.needsReconcile = true;
     record.rootCount = scene.children.length;
     preparationStats.geometryOwnerTopologyUpdates++;
   }
 
-  function ownerCandidates(scene, now) {
+  function ownerCandidates(scene, now, forceReconcile) {
     const observed = window.OutlineRenderPerformance?.terrainOwnerTopologyNotifications?.() === true;
     let record = geometryOwners.get(scene);
     // Legacy/editor hosts retain the original full notification scan cadence.
@@ -556,7 +558,7 @@
       preparationStats.geometryOwnerRootsVisited += scene.children.length;
       return scene.children;
     }
-    if (!record || record.rootCount !== scene.children.length || now - record.scannedAt >= SCAN_INTERVAL_MS) {
+    if (forceReconcile || !record || record.needsReconcile || record.rootCount !== scene.children.length || now - record.scannedAt >= SCAN_INTERVAL_MS) {
       const owners = new Set(); // Rebuilt only on first use, missed topology, or compatibility reconciliation.
       for (const mesh of scene.children) if (isGeometryOwner(mesh)) owners.add(mesh);
       record = { owners, rootCount: scene.children.length, scannedAt: now, dirty: false };
@@ -570,10 +572,10 @@
     return record.owners;
   }
 
-  function notifyTerrainGeometryReady(scene, now){
+  function notifyTerrainGeometryReady(scene, now, forceReconcile){
     if(!scene?.isScene)return 0;
     let notified=0;
-    const candidates = ownerCandidates(scene, now);
+    const candidates = ownerCandidates(scene, now, forceReconcile);
     for(const mesh of candidates){
       preparationStats.geometryOwnerChecks++;
       if (candidates instanceof Set && mesh.parent !== scene) {
@@ -581,7 +583,10 @@
         continue;
       }
       const callback=mesh?.userData?.onTerrainGeometryReady;
-      if(typeof callback!=='function')continue;
+      if(typeof callback!=='function') {
+        if (candidates instanceof Set) candidates.delete(mesh);
+        continue;
+      }
       const revision=Number(mesh.userData.terrainGeometryRevision)||0; // Detects jigsaw replacement and spatial index reordering.
       if(mesh.userData.terrainGeometryReadyRevision===revision)continue;
       const renderedChunk=mesh.children?.find?.(child=>child.userData?.terrainRenderChunk); // Owns the shared GPU-facing index after spatial splitting.
@@ -618,11 +623,12 @@
     window.PerfProfiler?.end(splitPerf);
     preparationStats.chunkMutations += chunks;
     const last = lastGeometryNoticeAt.get(scene); // A mutation bypasses the ordinary notification interval.
-    if (baked || chunks || geometryOwners.get(scene)?.dirty || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
+    const roster = geometryOwners.get(scene); // A missed direct attachment must reconcile before geometry is drawn.
+    if (baked || chunks || roster?.dirty || roster?.needsReconcile || (roster && roster.rootCount !== scene.children.length) || last == null || now - last >= GEOMETRY_NOTICE_INTERVAL_MS) {
       lastGeometryNoticeAt.set(scene, now);
       preparationStats.geometryNoticeScans++;
       const ownerPerf = window.PerfProfiler?.begin('terrain prep: geometry-owner notifications');
-      preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene, now);
+      preparationStats.terrainGeometryNotifications += notifyTerrainGeometryReady(scene, now, !!(baked || chunks)); // Reconcile on actual geometry changes, including callbacks added by legacy producers.
       window.PerfProfiler?.end(ownerPerf);
     } else {
       preparationStats.geometryNoticeScansAvoided++;
