@@ -240,8 +240,9 @@
   const PROP_UPLOAD_MIN_BYTES = 256 * 1024; // Small proxies are cheaper to publish normally.
   function createPropUpload(renderer, geometry) {
     const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
+    const device = backend?.device; // A job is tied to this exact device and native manager generation.
     if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
-      || !backend?.isWebGPUBackend || !backend.device || renderer._isDeviceLost || renderer.hobunjiDisposed
+      || !backend?.isWebGPUBackend || !device || typeof device.pushErrorScope !== 'function' || typeof device.popErrorScope !== 'function' || renderer._isDeviceLost || renderer.hobunjiDisposed
       || typeof geometries?.initGeometry !== 'function' || typeof geometries.has !== 'function'
       || typeof attributes?.update !== 'function' || typeof attributes.has !== 'function'
       || typeof attributes.delete !== 'function' || typeof attributes.data?.delete !== 'function'
@@ -257,20 +258,24 @@
     const bytes = entries.reduce((sum,e)=>sum+e.attr.array.byteLength,0);
     if(bytes<PROP_UPLOAD_MIN_BYTES) return null;
     const current = () => renderer._initialized===true && !renderer._isDeviceLost && !renderer.hobunjiDisposed
-      && renderer.backend===backend && renderer._geometries===geometries && renderer._attributes===attributes
+      && renderer.backend===backend && backend.device===device && renderer._geometries===geometries && renderer._attributes===attributes
       && (!renderer.hobunjiDeviceState || renderer.hobunjiDeviceState.status==='ok');
     if(!current())return null;
     // Registration installs Three's geometry dispose listener for *all* attributes,
     // including ones pre-uploaded but never drawn.
     geometries.initGeometry(geometry);
-    let cursor=0;
+    let cursor=0, pending=null, failure=null; // Error-scope results are observed on later renders; callbacks never publish or retain the scene.
     return {
       bytes, current,
       step() {
         if(!current())return {cancelled:true};
+        if(failure)throw failure;
+        if(pending)return {waiting:true,bytes:0};
         if(cursor>=entries.length)return {done:true,bytes:0};
         const {attr,type}=entries[cursor];
+        const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
         try {
+          for(const filter of ['out-of-memory','internal','validation']) { device.pushErrorScope(filter); scopes.push(filter); }
           attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
         } catch(error) {
           // r187 Attributes.update creates a cache entry *before* allocating the
@@ -282,9 +287,15 @@
             renderer.info?.destroyAttribute?.(attr);
           }
           throw error;
+        } finally {
+          const results=[];
+          while(scopes.length){scopes.pop();try{results.push(device.popErrorScope());}catch(error){failure=error;}}
+          if(results.length){
+            pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{pending=null;});
+          }
         }
         cursor++;
-        return {done:cursor===entries.length,bytes:attr.array.byteLength};
+        return {done:false,bytes:attr.array.byteLength}; // Final publication waits for the last attribute's error-scope result.
       },
     };
   }
