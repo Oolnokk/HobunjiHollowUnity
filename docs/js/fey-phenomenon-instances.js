@@ -74,7 +74,7 @@
     lastHidden = 0;
     if (!viewer || !ctx?.scene) return null;
     const view = r.instanceOf(viewer);
-    if (view === r.WORLD_INSTANCE && occurrences.size === 0) return null; // No character scan or allocation in ordinary play.
+    if (view === r.WORLD_INSTANCE && occurrences.size === 0 && !r.getPlayers().some(p => r.instanceOf(p) !== r.WORLD_INSTANCE)) return null; // No character scan or allocation in ordinary play.
     const hidden = []; // Only roots that actually changed visibility need restoration.
     function hide(root) {
       if (!root?.parent || root.visible === false) return;
@@ -86,7 +86,8 @@
     }
     try {
       window.CharacterVisuals?.forEachCharacter?.(ctx.area, (_kind, root, actor) => {
-        if (actor && r.instanceOf(actor) !== view) hide(root);
+        const entity = window.RemotePlayerAvatar?.playerForWalker?.(actor) || actor; // A remote walker is a presentation proxy, not an ordinary NPC.
+        if (entity && r.instanceOf(entity) !== view) hide(root);
       });
       for (const record of occurrences.values()) {
         if (record.area !== ctx.area || record.id === view) continue;
