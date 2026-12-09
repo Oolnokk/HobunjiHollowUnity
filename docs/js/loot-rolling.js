@@ -63,11 +63,11 @@
     const entity = context.entity; // A character enemy's melee weapon controls blunt versus sharp; liches instead use their theme family.
     const weaponType = context.damageType || (entity && !entity.isHarlyaoLich ? deps?.weaponDamageTypeForTool?.(entity.def?.weaponKey) || entity.def?.attackTag : null); // Reuse the canonical tool definition lookup, with the combat definition as a fallback.
     const type = ['sharp', 'blunt'].includes(weaponType) ? weaponType : random() < 0.5 ? 'sharp' : 'blunt'; // Containers and non-weapon creatures can supply either damage type.
-    const options = config.effects?.[rank]?.[type] || []; // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
+    const options = (config.effects?.[rank]?.[type] || []).filter(id => !window.CombatProgression?.isRetiredMasteryEffect?.(id)); // No cross-pool fallback: a source never silently awards another activity's exclusive effect.
     const bias = config.effectBiasBySource?.[context.sourcePoolId]; // Optional source-specific access to an existing registered lesson without changing its canonical pool.
     const effectRoll = random(); // Reuse the existing effect draw so seeded rolls and other loot remain stable.
     let effectId;
-    if (bias?.type === type && bias.ranks?.includes(rank) && bias.effectId && Number(bias.chance) > 0) {
+    if (bias?.type === type && bias.ranks?.includes(rank) && bias.effectId && !window.CombatProgression?.isRetiredMasteryEffect?.(bias.effectId) && Number(bias.chance) > 0) {
       const chance = Math.min(1, Number(bias.chance)); // Used to split the effect draw between the favored lesson and the ordinary options.
       const others = options.filter(id => id !== bias.effectId); // Keep every other lesson at equal weight within the remaining probability.
       effectId = effectRoll >= 1 - chance || !others.length

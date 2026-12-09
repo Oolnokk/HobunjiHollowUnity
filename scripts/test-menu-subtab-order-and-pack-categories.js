@@ -64,7 +64,8 @@ const masterySource = fs.readFileSync('docs/js/combat/combat-progression.js', 'u
 const techniqueSource = fs.readFileSync('docs/js/combat/technique-scrolls.js', 'utf8'); // Production technique scroll/manual registration under test.
 const archSource = fs.readFileSync('docs/js/item-arch-category-colors.js', 'utf8'); // Uses the item arch's own classifier, not a duplicate.
 const registeredItems = { ITEM_DEFS: itemDefs, inventoryItems: [], inventory: {} }; // Shared live-style item catalog exercises all three literature families.
-const masteryRegistration = between(masterySource, '  function itemKey(', '  function readMasteryItem(');
+const retiredIdentity = between(masterySource, '  const RETIRED_MASTERY_ID =', '  const isRetiredMasteryEffect'); // Include the real identity used by retired literature registration.
+const masteryRegistration = retiredIdentity + between(masterySource, '  function itemKey(', '  function readMasteryItem(');
 const masteryAPI = vm.runInNewContext(masteryRegistration + '\n({ itemKey, registerItems })', {
   itemDeps: {},
   unlockKey: (type, rank, id) => `${type}:${rank}:${id}`, // Mimics only the canonical key serializer required by registerItems.
@@ -84,7 +85,14 @@ const techniqueAPI = vm.runInNewContext(techniqueRegistration + '\nregisterItems
 });
 techniqueAPI(registeredItems);
 const literatureKeys = Object.keys(itemDefs).filter(key => /^mastery(?:Tablet|Scroll):/.test(key)).concat('techniqueScrollTier1', 'combatManualQuick'); // Captures all generated ranks/types plus both secondary literature classes.
-assert.equal(literatureKeys.length, 22, 'five ranks, two forms and two damage types plus technique scroll and combat manual are registered');
+const retiredKeys = literatureKeys.filter(key => key.startsWith('mastery') && !itemDefs[key].masteryUnlock); // Legacy literature stays in the Pack but does not teach a lesson.
+assert.equal(literatureKeys.length, 32, '22 active literature items plus ten retired blunt tablets/scrolls');
+assert.equal(retiredKeys.length, 10, 'five retired ranks in both forms');
+for (const key of retiredKeys) {
+  assert.ok(key.endsWith(':debuff_durationS_1_id_knockdown'));
+  assert.equal(itemDefs[key].masteryUnlock, undefined);
+  assert.ok(itemDefs[key].sellPrice > 0, 'retired literature remains sellable');
+}
 for (const key of literatureKeys) {
   assert.equal(itemDefs[key].cat, key.startsWith('masteryTablet:') ? 'tablet' : 'scroll', `registered ${key} retains its actual scroll/tablet form`);
   assert(matches('plans', key), `Pack Plans & Scrolls includes ${key}`);
@@ -105,7 +113,10 @@ assert.equal(getInventoryStackKeys('other').some(key => literatureKeys.includes(
 
 const archClassifierSource = archSource.slice(archSource.indexOf('  const CATEGORY_STYLES ='), archSource.indexOf('  function injectStyles() {')); // Includes the real classification helpers and their constants.
 const archCategoryFor = vm.runInNewContext(archClassifierSource + '\ncategoryForDefinition');
-for (const key of literatureKeys) assert.equal(archCategoryFor(key, itemDefs[key]), 'technique', `item arch groups ${key} with Combat Lessons`);
+for (const key of literatureKeys) {
+  const expected = retiredKeys.includes(key) ? 'other' : 'technique'; // Only active, learnable literature belongs in Combat Lessons.
+  assert.equal(archCategoryFor(key, itemDefs[key]), expected, `item arch categorizes ${key} as ${expected}`);
+}
 
 const itemArchJumpSource = between(archSource, '  function nextCategoryIndex(', '  function currentRuntimeOwnedKeys() {'); // Executes the real live-item category jump algorithm.
 const jumpDefinitions = { // A rotated grouped inventory tests the wrap seam and both shortcut directions.

@@ -135,7 +135,7 @@
     ['js/combat/ranged-dual-role-anim-style.js?v=20260918throwables1', () => Number(window.HobunjiDualRoleRangedAnimStyle?.version) >= 2],
     ['js/drunk-prone-composition-bridge.js?v=20261202rigHostile1', () => !!window.HobunjiDrunkProneCompositionBridge],
     ['js/prone-motion-exclusivity.js?v=20261105perchAudit3', () => !!window.HobunjiProneMotionExclusivity],
-    ['js/footing-damage-recovery-bridge.js?v=20261126planarRebase1', () => !!window.HobunjiFootingDamageRecovery],
+    ['js/footing-damage-recovery-bridge.js?v=20261209proneTiming2', () => !!window.HobunjiFootingDamageRecovery],
     ['js/combat/combat-grehlr-burrow.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrBurrow],
     ['js/combat/combat-grehlr-stink.js?v=20261207quickFinish8', () => !!window.HobunjiGrehlrStink],
     ['js/combat/combat-corroded-health.js?v=20261207dotPrecision2', () => !!window.HobunjiCorrodedHealth],

@@ -231,7 +231,7 @@
     levels.className = 'loadout-levels';
     for (let level = 1; level <= 5; level++) {
       const state = window.CombatProgression.getLevelState(toolKey, abilityId, level);
-      const cost = window.CombatProgression.moteCostForLevel(level);
+      const cost = window.CombatProgression.selectionCost?.(toolKey, abilityId, level) ?? window.CombatProgression.moteCostForLevel(level);
       const box = document.createElement('button');
       box.type = 'button';
       box.id = `mastery-${toolKey}-${abilityId}-${level}`;
@@ -244,7 +244,7 @@
 
       if (state === 'chosen') {
         box.className = 'loadout-level chosen';
-        labelSpan.textContent = window.CombatProgression.getChosenOption(toolKey, abilityId, level)?.label || '';
+        labelSpan.textContent = window.CombatProgression.getChosenOption(toolKey, abilityId, level)?.label || (window.CombatProgression.isRetiredSelection?.(toolKey, abilityId, level) ? 'Choose replacement · Free' : '');
         box.title = `Click to change (${cost} mote${cost === 1 ? '' : 's'})`;
       } else if (state === 'available') {
         const affordable = motes >= cost;
@@ -331,7 +331,7 @@
 
     if (expandedFor && expandedFor.abilityId === abilityId) {
       const options = tree[expandedFor.level - 1];
-      const cost = window.CombatProgression.moteCostForLevel(expandedFor.level);
+      const cost = window.CombatProgression.selectionCost?.(toolKey, abilityId, expandedFor.level) ?? window.CombatProgression.moteCostForLevel(expandedFor.level);
       const state = window.CombatProgression.getLevelState(toolKey, abilityId, expandedFor.level); // Inspection does not bypass mastery or sequential-rank prerequisites.
       const panel = document.createElement('div');
       panel.className = 'loadout-options';

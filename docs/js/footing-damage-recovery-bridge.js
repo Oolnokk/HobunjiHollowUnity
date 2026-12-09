@@ -13,10 +13,17 @@
   const FOOTING_DAMAGE_MULTIPLIER = 2;
   const FOOTING_RECOVERY_DELAY_S = 1.5;
   const FOOTING_FULL_RECOVERY_S = 3; // Used to derive the baseline recovery rate from each entity's maximum Footing.
-  const PRONE_FOOTING_RECOVERY_MULTIPLIER = 2; // Used by delayedFootingRecoveryTick so prone actors refill Footing at twice their otherwise-current rate.
+  const PRONE_FULL_RECOVERY_S = 2; // Baseline prone refill after the one-second prone delay.
+  const PRONE_FOOTING_RECOVERY_MULTIPLIER = FOOTING_FULL_RECOVERY_S / PRONE_FULL_RECOVERY_S; // Preserve relative encounter-specific recovery rates.
   const nowMs = () => performance.now();
 
+  function proneRecoveryDelaySeconds() {
+    const configured = Number(window.SCRATCHBONES_CONFIG?.game?.combat?.resourceSystem?.proneRecoveryDelayS); // Matches ResourceSystem's prone-only delay.
+    return configured > 0 ? configured : 1;
+  }
+
   function recoveryDelayRemaining(entity) {
+    if (entity?.prone) return Math.max(0, proneRecoveryDelaySeconds() - (Number(entity.proneT) || 0));
     const lastDamageAt = Number(entity?.lastFootingDamageAt);
     if (!Number.isFinite(lastDamageAt)) return 0;
     const elapsedS = Math.max(0, (nowMs() - lastDamageAt) / 1000);
@@ -45,7 +52,7 @@
 
   const previousTick = RS.tick.bind(RS);
   RS.tick = function delayedFootingRecoveryTick(entity, dt, options = {}) {
-    const delayActive = recoveryDelayRemaining(entity) > 0; // Used below to preserve the no-regen grace period after the latest standing Footing loss.
+    const delayActive = !entity?.prone && recoveryDelayRemaining(entity) > 0; // Standing grace stays unchanged; ResourceSystem owns the prone-only delay.
     const explicitRate = Number(options.footingRegenPerSec); // Used below so an explicitly supplied encounter-specific rate can still override the baseline three-second rate.
     const baseFootingRegenPerSec = Number.isFinite(explicitRate) ? Math.max(0, explicitRate) : defaultFootingRegenPerSec(entity); // Used below before the prone-only acceleration so encounter-specific rates retain their relative tuning.
     const footingRegenPerSec = delayActive
@@ -62,6 +69,8 @@
     recoveryDelaySeconds: FOOTING_RECOVERY_DELAY_S,
     fullRecoverySeconds: FOOTING_FULL_RECOVERY_S,
     proneRecoveryMultiplier: PRONE_FOOTING_RECOVERY_MULTIPLIER,
+    proneFullRecoverySeconds: PRONE_FULL_RECOVERY_S,
+    proneRecoveryDelaySeconds,
     recoveryDelayRemaining,
     defaultFootingRegenPerSec,
     getDebug(entity = window.Combat?.deps?.player) {
@@ -70,6 +79,8 @@
         recoveryDelaySeconds: FOOTING_RECOVERY_DELAY_S,
         fullRecoverySeconds: FOOTING_FULL_RECOVERY_S,
         proneRecoveryMultiplier: PRONE_FOOTING_RECOVERY_MULTIPLIER,
+        proneRecoveryDelaySeconds: proneRecoveryDelaySeconds(),
+        proneFullRecoverySeconds: PRONE_FULL_RECOVERY_S,
         defaultFootingRegenPerSec: defaultFootingRegenPerSec(entity),
         recoveryDelayRemaining: recoveryDelayRemaining(entity),
         lastFootingDamageAt: Number.isFinite(Number(entity?.lastFootingDamageAt))
