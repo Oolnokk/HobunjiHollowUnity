@@ -291,6 +291,7 @@
       const job = obj.getJob && obj.getJob();
       layout.furniture.push({ key: obj.furnitureKey, col: obj.col, row: obj.row, rotYDeg: obj.rotYDeg || 0, ...(job ? { job } : {}) });
     });
+    const wallPlacements = window.WallOrnamentPlacement?.getAllPlayerPlacements?.(); // One detached world-sidecar snapshot for the entire decor serialization.
     deps.interiorFurnitureObjects.forEach(obj => {
       if (obj.derivedLinkedWindow) return; // Opposite-side farmhouse windows are runtime derivatives; only the inventory-backed primary belongs in the authoritative decor save.
       layout.decor.push({ id: obj.id, key: obj.key, col: obj.col, row: obj.row, area: obj.area,
@@ -302,7 +303,7 @@
         rugLayer: obj.key === 'rug' ? Math.max(0, Math.min(32, Number(obj.rugLayer) || 0)) : null, // Rug stack layer survives reloads independently of its size.
         localCol: Number.isFinite(obj.localCol) ? obj.localCol : null,
         localRow: Number.isFinite(obj.localRow) ? obj.localRow : null,
-        wallPlacement: window.WallOrnamentPlacement?.getPlayerPlacement?.(obj.id) || null }); // Primary wall-space link is sufficient to deterministically regenerate the opposite-side peer after rebuild.
+        wallPlacement: (wallPlacements ? (Object.hasOwn(wallPlacements, obj.id) ? wallPlacements[obj.id] : null) : window.WallOrnamentPlacement?.getPlayerPlacement?.(obj.id)) || null }); // Primary wall-space link is sufficient to deterministically regenerate the opposite-side peer after rebuild.
     });
     // Movable buildings — every house piece (starter + built/foundation
     // deeds) and every barn (foundation or built). Added as extra fields
