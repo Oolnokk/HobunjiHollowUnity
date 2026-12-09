@@ -158,16 +158,18 @@
   // Only physical edges and actual claim callbacks are measured, never held-input frames.
   function traceInputCallback(label, callback) {
     const recorder = window.GameplayHitchRecorder; // Existing opt-in interval recorder; no new scheduler.
-    if (!recorder?.isEnabled?.()) return callback();
-    const token = recorder.beginActivity?.(label);
+    let token = null;
+    try { token = recorder?.beginActivity?.(label); } catch (_) { /* Diagnostics cannot block input. */ }
     try { return callback(); }
-    finally { recorder.endActivity?.(token); }
+    finally { try { recorder?.endActivity?.(token); } catch (_) { /* Preserve callback result/error. */ } }
   }
 
-  function runPhysicalExecutor(press, phase, detail) {
+  function runPhysicalExecutor(press, phase, detail, asMethod = false) {
+    const executor = press.executor; // Preserve the original direct-call receiver on press/error-cancel and method receiver on release.
     const recorder = window.GameplayHitchRecorder; // Avoid labels and closure allocation when tracing is disabled.
-    if (!recorder?.isEnabled?.()) return press.executor(press.actionId, phase, detail);
-    return traceInputCallback(`input: ${press.source} ${phase} -> ${press.actionId}`, () => press.executor(press.actionId, phase, detail));
+    if (!recorder?.isEnabled?.()) return asMethod ? press.executor(press.actionId, phase, detail) : executor(press.actionId, phase, detail);
+    return traceInputCallback(`input: ${press.source} ${phase} -> ${press.actionId}`, () =>
+      asMethod ? press.executor(press.actionId, phase, detail) : executor(press.actionId, phase, detail));
   }
 
   function routePhysical(actionId, phase, detail, executor) {
@@ -194,7 +196,7 @@
     if (!owned) return false; // An unmatched/duplicate release must never start or commit gameplay.
     detachPhysical(owned);
     lastPhysical = { source, actionId: owned.actionId, phase };
-    runPhysicalExecutor(owned, phase, detail);
+    runPhysicalExecutor(owned, phase, detail, true);
     return true;
   }
 
