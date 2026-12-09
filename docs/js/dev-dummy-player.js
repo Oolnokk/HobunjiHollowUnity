@@ -77,6 +77,7 @@
     walkTo(x, y) { goal = { x, y }; following = false; },
     follow(on = true) { following = on === true; if (!following) goal = null; },
     setArea(areaId) { if (dummy) dummy.areaId = areaId; },
+    setInstance(instanceId = window.ActorRegistry.WORLD_INSTANCE) { return !!dummy && window.ActorRegistry.setInstance(dummy, instanceId); }, // Dev-only phase membership; no movement or map reload.
     // Time rules (js/time-consensus.js), driven from the console. A winning skip advances the clock via the dev hour-advance.
     sleep(minutes = 600) { return dummy && window.TimeConsensus?.requestRest(dummy, timeSkip('sleep', minutes)); },
     knockOut(minutes = 120) { return dummy && window.TimeConsensus?.knockOut(dummy, timeSkip('blackout', minutes)); },

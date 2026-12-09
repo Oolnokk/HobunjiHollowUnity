@@ -21,6 +21,7 @@
   const attackSight = new WeakMap(); // Per-actor short geometry lease; full LOS is queried only at attack readiness, never during cooldown.
   const sightStats = { checks: 0, reuses: 0 }; // Mobile-readable operation counts.
   function canAttackThroughTerrain(companion, target) {
+    if(window.ActorRegistry?.sameInstance?.(companion,target)===false)return false;
     if (!window.RangedWeapons?.hasLineOfSight) return true;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const cached = attackSight.get(companion);
@@ -86,16 +87,17 @@
     if (descentChanged) companion._companionDecisionNextAt = 0;
     const target = companion._companionCombatTarget; // Live current target is validated without any roster scan.
     const radius = Math.max(0, Number(alertPx) || 0);
-    const lostTarget = !!target && (!validEnemy(target, areaId) ||
+    const lostTarget = !!target && (!validEnemy(target, areaId) || window.ActorRegistry?.sameInstance?.(companion,target)===false ||
       (Math.hypot(target.x - master.x, target.y - master.y) > radius &&
         !((target.targetCreature === companion || target.targetPlayer === companion) &&
           Math.hypot(target.x - companion.x, target.y - companion.y) <= radius * 0.5)));
     const changed = companion._companionDecisionMaster !== master ||
-      companion._companionDecisionArea !== areaId || companion._companionDecisionRadius !== radius;
+      companion._companionDecisionArea !== areaId || companion._companionDecisionRadius !== radius || companion._companionDecisionInstanceVersion !== (window.ActorRegistry?.instanceVersion?.()??0);
     if (!lostTarget && !changed && nowMs < (companion._companionDecisionNextAt || 0)) return false;
     companion._companionDecisionMaster = master;
     companion._companionDecisionArea = areaId;
     companion._companionDecisionRadius = radius;
+    companion._companionDecisionInstanceVersion = window.ActorRegistry?.instanceVersion?.()??0;
     companion._companionDecisionNextAt = nowMs + TARGET_DECISION_INTERVAL_MS;
     return true;
   }
@@ -119,7 +121,7 @@
     const current = companion._companionCombatTarget; // Current committed enemy is retained unless it becomes invalid or an urgent threat supersedes it.
     for (const enemy of enemies || []) {
       if (enemy === current) currentSeen = true;
-      if (enemy === companion || enemy === master || !validEnemy(enemy, areaId)) continue;
+      if (enemy === companion || enemy === master || !validEnemy(enemy, areaId) || window.ActorRegistry?.sameInstance?.(companion,enemy)===false) continue;
       const ownerDistance = Math.hypot(enemy.x - master.x, enemy.y - master.y); // Owner alert range normally anchors companion fights.
       const petDistance = Math.hypot(enemy.x - companion.x, enemy.y - companion.y); // A pet must still defend itself from nearby attacks outside that range.
       const attackingPet = enemy.targetCreature === companion || enemy.targetPlayer === companion;
@@ -127,7 +129,7 @@
       const priority = score(companion, master, enemy);
       if (priority < chosenScore) { chosenScore = priority; chosen = enemy; }
     }
-    const currentEligible = currentSeen && validEnemy(current, areaId) &&
+    const currentEligible = currentSeen && validEnemy(current, areaId) && window.ActorRegistry?.sameInstance?.(companion,current)!==false &&
       (Math.hypot(current.x - master.x, current.y - master.y) <= radius ||
         ((current.targetCreature === companion || current.targetPlayer === companion)
          && Math.hypot(current.x - companion.x, current.y - companion.y) <= radius * 0.5));
@@ -154,7 +156,7 @@
   }
 
   function isRescuing(companion, rescueHost) {
-    if (companion?._followOwnerDownCliff || !rescueHost || !(rescueHost.health > 0)) return false;
+    if (companion?._followOwnerDownCliff || !rescueHost || !(rescueHost.health > 0) || window.ActorRegistry?.sameInstance?.(companion,rescueHost)===false) return false;
     return !!window.Combat?.attach?.attachersOf?.(rescueHost)?.some(attacker =>
       window.Combat.attach.isAttached(attacker) && attacker.creatureKey === 'honeyfuzzle'); // A rescue never supersedes following an escaping owner.
   }

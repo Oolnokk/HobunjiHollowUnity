@@ -463,6 +463,9 @@
     scopes.sort((a, b) => a.order - b.order);
   }
   // Built-in scopes (same order and arguments game.js used to hard-code).
+  // Fey actor visibility is a view scope, never a simulation or scene teardown.
+  registerRenderScope({ id: 'fey-instance-visibility', owner: 'fey-phenomenon-instances.js', order: 50,
+    suspend: ctx => window.FeyPhenomenonInstances?.suspendForRender?.(ctx) });
   // The farm's ~1,000 per-tile ground meshes draw as merged 8x8-tile batches
   // (js/farm-tile-render-batches.js); the tiles stay the authority for edits
   // and raycasts. Outside zones the same scope merges tagged static groups

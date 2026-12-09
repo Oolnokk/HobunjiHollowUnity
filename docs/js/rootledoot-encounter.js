@@ -5,6 +5,9 @@
   const ZONES = new Set(['map_northern_cliffs','map_southern_cloud_forest']); // Only these wilderness zones contain Rootledoot sites.
   const BASE_CHANCE = 0.005; // Per eligible chunk per in-game day; tune without touching spawn/AI.
   const CHECK_SECONDS = 0.5; // Dormant work is throttled; active wave completion uses owned actors only.
+  const ENTRY_TILES = 10; // Euclidean distance from the outer edge of the 3x3 footprint.
+  const EXIT_TILES = 12; // Two-tile hysteresis prevents boundary flicker.
+  const SPROUT_SECONDS = .65; // Quick cartoon overshoot, then settle at the authored root position.
   const WAVE_DELAY = 1.5; // Breathing room between waves.
   const WAVES = Object.freeze([['grunt','grunt'],['grunt','lieutenant','grunt'],['captain']]); // Final wave has exactly one Big Rootledoot.
   const ROOT_COLOR = '#AAA07C'; // Sampled ingredient color shared by ordinary Heftroot and extremities.
@@ -13,6 +16,8 @@
   const runtime=window.WildernessEncounterRuntime; // Shared terrain, scheduling, reward and portrait helpers.
   let deps = null; // Narrow game-owned adapters; no independent AI, combat or save loop.
   let active = null; // The one live locale, from bait through reward; each has its own async generation identity.
+  const siteCache = new Map(); // Only successful/failed footprint lookups for nearby chunks during the current day.
+  let siteCacheStamp = null; // Invalidates bounded lookup cache on zone/day/world changes.
   let lastZone=null; // Reset partial decision time on direct exterior transitions too.
   const clock=runtime.createInterval(CHECK_SECONDS); // Throttles only this encounter's own decisions.
   const journal=runtime.createJournal({getStamp:stamp,validReward:reward=>ZONES.has(reward?.zone)&&Number.isInteger(reward.site?.c)&&Number.isInteger(reward.site?.r)&&
@@ -38,6 +43,7 @@
   // places it here). Single-player: exactly [deps.player], so every check below reduces to the old local-player test.
   function playersHere() {
     const reg=window.ActorRegistry;
+    if(active?.instance)return window.FeyPhenomenonInstances.participants(active.instance);
     if(!reg||reg.playerCount()<2)return [deps.player];
     const zone=area();
     return reg.getPlayers().filter(p=>p===deps.player||reg.areaOf(p)===zone);
@@ -61,6 +67,44 @@
     return runtime.siteInChunk({chunk,size:chunkSize(),cols:grid?.[0]?.length||0,rows:grid?.length||0,
       seed:journal.stamp+':'+keyFor(zone,chunk.c,chunk.r),eligible:flatFootprint});
   }
+  function footprintDistance(site,x,z) {
+    return Math.hypot(Math.max(0,Math.abs(x-site.c-.5)-1.5),Math.max(0,Math.abs(z-site.r-.5)-1.5));
+  }
+  function isAccompanyingChild(actor) {
+    return !!window.RomanceFamily?.feyFollowingPlayer?.(actor);
+  }
+  function humanoidNear(zone,centerX,centerZ,radius,site=null) {
+    const registry=window.ActorRegistry;
+    for(const p of runtime.peopleInArea({zone,walkers:deps.getNpcWalkers?.(),actors:[deps.hostiles,deps.companions],tileSize:deps.TILE,exclude:c=>!!c.rootledoot||registry?.isPlayer?.(c)||isAccompanyingChild(c)})){
+      if(registry&&registry.instanceOf(p.actor)!==registry.WORLD_INSTANCE)continue;
+      if((site?footprintDistance(site,p.x,p.z):Math.hypot(p.x-centerX,p.z-centerZ))<=radius)return true;
+    }
+    return false;
+  }
+  function withinEntry(site,p) {return footprintDistance(site,p.x/deps.TILE,p.y/deps.TILE)<=ENTRY_TILES;}
+  function canEnter(site,p,zone) {
+    return standing(p)&&withinEntry(site,p)&&!humanoidNear(zone,0,0,ENTRY_TILES,site)&&!humanoidNear(zone,p.x/deps.TILE,p.y/deps.TILE,ENTRY_TILES);
+  }
+  function canExit(site,p,zone) {
+    return standing(p)&&footprintDistance(site,p.x/deps.TILE,p.y/deps.TILE)>EXIT_TILES&&!humanoidNear(zone,p.x/deps.TILE,p.y/deps.TILE,ENTRY_TILES);
+  }
+  function sproutCue(rec) {
+    window.AudioSystem?.playObjectSfxKeyAt?.('cartoonySprout',rec.site.c+.5,rec.site.r+.5,rec.zone,deps.surfaceY(rec.site.c+.5,rec.site.r+.5),{earshotTiles:32});
+  }
+  function sproutPose(t) {
+    const x=Math.max(0,Math.min(1,t)); // Back-out easing creates a brief overshoot before settling.
+    const a=x-1, rise=1+2.70158*a*a*a+1.70158*a*a;
+    return {rise,squash:1+.20*Math.sin(Math.PI*x)*Math.sin(Math.PI*2*x)};
+  }
+  function updateSprout(rec,dt) {
+    if(!rec?.sprout||!rec.mesh)return;
+    const a=rec.sprout;
+    a.elapsed=Math.min(SPROUT_SECONDS,a.elapsed+Math.max(0,Number(dt)||0));
+    const t=a.elapsed/SPROUT_SECONDS,pose=sproutPose(t);
+    rec.mesh.position.y=a.y-(1-pose.rise)*a.h*1.3;
+    rec.mesh.scale.set(a.w/pose.squash,a.h*pose.squash,1);
+    if(t>=1){rec.mesh.position.y=a.y;rec.mesh.scale.set(a.w,a.h,1);rec.sprout=null;}
+  }
   function npcInChunk(zone,chunk) {
     for(const p of runtime.peopleInArea({zone,walkers:deps.getNpcWalkers?.(),actors:[deps.hostiles,deps.companions],tileSize:deps.TILE,exclude:c=>!!c.rootledoot})){
       if(sameChunk(p.x,p.z,chunk))return true;
@@ -72,12 +116,12 @@
     canvas.rootledootOpaqueHeightFraction=runtime.paintPortrait(canvas,crop,{mirror:behind}); // Boss reward uses actual visible height.
   }
   function removeRoot(rec) {
-    if(!rec?.mesh)return;rec.mesh.parent?.remove(rec.mesh);rec.mesh.material?.dispose();rec.mesh=null;
+    if(!rec?.mesh)return;rec.sprout=null;if(rec.instance)window.FeyPhenomenonInstances.untrackRoot(rec.instance,rec.mesh);rec.mesh.parent?.remove(rec.mesh);rec.mesh.material?.dispose();rec.mesh=null;
   }
   async function showRoot(rec,large=false) {
     const {raw,crop}=await loadArt();
     if(!ownsScene(rec))return false;
-    if(!large&&(deps.canActivate?.()===false||!anyInChunk(rec.chunk)||!flatFootprint(rec.site.c,rec.site.r)||npcInChunk(rec.zone,rec.chunk))){reset('bait suppressed during artwork load');return false;} // Recheck asynchronous activation without spending the successful daily roll.
+    if(!large&&(rec.instance?(!playersHere().length||!flatFootprint(rec.site.c,rec.site.r)):(deps.canActivate?.()===false||!anyInChunk(rec.chunk)||!flatFootprint(rec.site.c,rec.site.r)||npcInChunk(rec.zone,rec.chunk)))){reset('bait suppressed during artwork load');return false;} // Recheck asynchronous activation without spending the successful daily roll.
     const THREE=window.THREE;if(!THREE)return false;
     const art=large?crop:raw; // The bait preserves the farm PNG's authored padding; only NPC portraits and the boss reward use the opaque crop.
     if(!rootTextures.has(art)){const texture=new THREE.CanvasTexture(art);texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;if(THREE.sRGBEncoding!==undefined)texture.encoding=THREE.sRGBEncoding;rootTextures.set(art,texture);}
@@ -88,7 +132,13 @@
     // A centered sprite at soil level is half buried, like a ripe farm Heftroot.
     root.position.set(rec.site.c+.5,deps.surfaceY(rec.site.c+.5,rec.site.r+.5)+.01,rec.site.r+.5);
     root.userData.noOutline=true;root.name=large?'fey_heftroot_reward':'heftroot_bait';
-    rec.scene.add(root);rec.mesh=root;return true;
+    rec.scene.add(root);rec.mesh=root;if(rec.instance)window.FeyPhenomenonInstances.trackRoot(rec.instance,root);
+    if(rec.instance&&!large){
+      rec.sprout={elapsed:0,y:root.position.y,h:height,w:height*art.width/art.height};
+      updateSprout(rec,0);
+      if(window.ActorRegistry?.instanceOf(deps.player)===rec.instance.id)sproutCue(rec);
+    }
+    return true;
   }
   function disposeActor(c) {
     const live = deps.hostiles.has(c) || deps.corpses?.has(c) || c.avatarRef?.group?.parent; // World teardown may already have disposed this actor.
@@ -104,20 +154,59 @@
     const rec=active;active=null;defeat.reset();
     if(!rec)return;removeRoot(rec);
     for(const c of rec.actors)disposeActor(c);
-    rec.actors.clear();if(rec.boss)window.BanditCaptainArmaments?.discard?.(rec.boss);
+    rec.actors.clear();if(rec.instance)window.FeyPhenomenonInstances.close(rec.instance,reason);if(rec.boss)window.BanditCaptainArmaments?.discard?.(rec.boss);
     log(reason);
   }
   function syncWorld() { journal.sync(()=>reset('world/shift changed')); }
-  function activate(zone,chunk,site,key) {
+  function activate(zone,chunk,site,key,entrant=null) {
     const scene=deps.getScene?.();if(!scene)return;
     const rec={zone,chunk,site,key,scene,phase:'bait',actors:new Set(),wave:0,delay:0,mesh:null,boss:null,building:false};
+    if(entrant){
+      const instances=window.FeyPhenomenonInstances;
+      const occurrence=instances.open('rootledoot',zone);
+      if(!occurrence||!instances.join(occurrence,entrant)){if(occurrence)instances.close(occurrence,'entry rejected');return false;}
+      rec.instance=occurrence;rec.entrySite={...site}; // Boss harvest relocation must not move the phase boundary.
+    }
     active=rec;
     void showRoot(rec).then(ok=>{if(!ok&&active===rec)failBait(rec,'bait unavailable');}).catch(error=>{if(active===rec)failBait(rec,'bait failed: '+error.message);});
     log('bait activated at '+zone+' '+site.c+','+site.r);
+    return true;
   }
   function failBait(rec,reason){
     ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:false}); // Missing art or invalidated terrain must not create a retry storm every half-second.
     reset(reason);
+  }
+  function tryProximity(who) {
+    const zone=area(),size=chunkSize(),p=playerTile(who),day=Math.floor(Number(deps.day?.())||0);
+    const cacheStamp=journal.stamp+':'+zone+':'+day;
+    if(cacheStamp!==siteCacheStamp){siteCache.clear();siteCacheStamp=cacheStamp;}
+    const reach=ENTRY_TILES+2; // Conservative chunk range includes the footprint across chunk boundaries.
+    const minC=Math.max(0,Math.floor((p.c-reach)/size)),maxC=Math.floor((p.c+reach)/size);
+    const minR=Math.max(0,Math.floor((p.r-reach)/size)),maxR=Math.floor((p.r+reach)/size);
+    const candidates=[]; // At most the few chunks intersecting the ten-tile search disk.
+    for(let r=minR;r<=maxR;r++)for(let c=minC;c<=maxC;c++){
+      const chunk={c,r},key=keyFor(zone,c,r);
+      if(journal.blocked(key,day))continue;
+      if(!siteCache.has(key)){
+        if(siteCache.size>=128)siteCache.clear();
+        siteCache.set(key,siteInChunk(zone,chunk));
+      }
+      let site=siteCache.get(key);
+      if(site&&withinEntry(site,who))candidates.push({chunk,key,site,d:footprintDistance(site,who.x/deps.TILE,who.y/deps.TILE)});
+    }
+    candidates.sort((a,b)=>a.d-b.d||a.chunk.r-b.chunk.r||a.chunk.c-b.chunk.c);
+    for(const {chunk,key,site} of candidates){
+      if(deps.canActivate?.()===false||!canEnter(site,who,zone))continue;
+      if(!flatFootprint(site.c,site.r)){siteCache.delete(key);continue;}
+      const previous=ledger.get(key);
+      if(previous?.day!==day){
+        ledger.set(key,{day,cleared:false,ready:false});
+        if(rand()>=(window.CookingSystem?.feyEncounterChance?.(BASE_CHANCE)??BASE_CHANCE))continue;
+        ledger.set(key,{day,cleared:false,ready:true});
+      }
+      if(ledger.get(key)?.ready&&activate(zone,chunk,site,key,who))return true;
+    }
+    return false;
   }
   function tryActivate(who=deps.player) {
     const zone=area(),p=playerTile(who),chunk=chunkOf(p.c,p.r),key=keyFor(zone,chunk.c,chunk.r);
@@ -134,15 +223,21 @@
     if(rand()>=chance)return;
     const site=siteInChunk(zone,chunk);if(site){ledger.set(key,{day,cleared:false,ready:true});activate(zone,chunk,site,key);}
   }
-  function resumeReward(zone,chunk) {
+  function resumeReward(zone,chunk,who=null) {
     if(!pendingRewards.size)return false;
     for(const [key,saved] of pendingRewards) {
-      if(saved.zone!==zone||!sameChunk(saved.site.c,saved.site.r,chunk)||!journal.canRetry(key))continue;
+      if(saved.zone!==zone||!journal.canRetry(key)||(who?!canEnter(saved.site,who,zone):!sameChunk(saved.site.c,saved.site.r,chunk)))continue;
       if(deps.canActivate?.()===false)return false; // Avoid scanning combat for rewards in distant chunks.
       if(!tileEligible(saved.site.c,saved.site.r))continue; // Keep the reward data if the scene is not yet available.
       const scene=deps.getScene?.();if(!scene)return false;
       const rec={zone,chunk,site:{...saved.site},key,scene,phase:'reward',actors:new Set(),wave:WAVES.length,delay:0,mesh:null,
         boss:{_banditCaptainArmament:saved.armament},bossRootHeight:saved.height,building:false};
+      if(who){
+        const instances=window.FeyPhenomenonInstances;
+        const occurrence=instances.open('rootledoot',zone);
+        if(!occurrence||!instances.join(occurrence,who)){if(occurrence)instances.close(occurrence,'reward entry rejected');continue;}
+        rec.instance=occurrence;rec.entrySite={...saved.site};
+      }
       active=rec;
       revealReward(rec);
       log('unclaimed boss harvest restored');
@@ -200,7 +295,7 @@
         return makeCombatant(cfg,rank,tier,x,y,{zoneId:rec.zone});
       },
       validate:(actor,rank,point)=>tileEligible(point.c,point.r)&&(rank!=='captain'||!!actor._banditCaptainArmament),
-      adopt(actor){rec.actors.add(actor);deps.hostiles.add(actor);},
+      adopt(actor){if(rec.instance)window.FeyPhenomenonInstances.adopt(rec.instance,actor);rec.actors.add(actor);deps.hostiles.add(actor);},
       onAdopted:(_actor,_rank,point)=>deps.dirt?.(point.c,point.r),
       dispose:disposeActor,random:rand,
       onSuppressed:()=>cancelInitialAmbush(rec),
@@ -209,7 +304,8 @@
     });
   }
   function canBeginAmbush(rec){
-    return anyStandingInChunk(rec.chunk)&&deps.canActivate?.()!==false&&!npcInChunk(rec.zone,rec.chunk);
+    if(rec.instance)return playersHere().some(p=>standing(p)&&withinEntry(rec.entrySite||rec.site,p));
+    return anyStandingInChunk(rec.chunk)&&deps.canActivate?.()!==false&&!npcInChunk(rec.zone,rec.chunk); // Ordinary inhabitants cannot suppress an already phased fight.
   }
   function cancelInitialAmbush(rec){
     ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:true}); // No actor was adopted; the ambush may reappear after the NPC leaves.
@@ -218,7 +314,7 @@
   function onDeath(c) {
     const rec=active;
     if(!c?.rootledoot||!rec||!rec.actors.has(c))return false;
-    rec.actors.delete(c);
+    rec.actors.delete(c);if(rec.instance)window.FeyPhenomenonInstances.releaseActor(rec.instance,c);
     if(c.rootledootBig) {
       // Retain only the weapon record; the real combat avatar is removed immediately.
       rec.boss={_banditCaptainArmament:c._banditCaptainArmament};
@@ -233,6 +329,7 @@
   }
   function eligibleTarget(c,r) {
     const rec=active;if(!rec?.mesh||!ownsScene(rec)||!['bait','reward'].includes(rec.phase)||window.HarlyaoNightMarch?.suppressesExterior?.(area()))return false;
+    if(rec.instance&&(window.ActorRegistry?.instanceOf(deps.player)!==rec.instance.id||rec.sprout))return false;
     if(c!==rec.site.c||r!==rec.site.r||Math.hypot(deps.player.x/deps.TILE-c-.5,deps.player.y/deps.TILE-r-.5)>2.5)return false;
     return deps.player.health>0&&!window.PlayerDowned?.isDowned?.()&&deps.canActivate?.()!==false&&!deps.isInCombat?.(); // Combat scans only for a genuinely aimed and reachable root.
   }
@@ -273,9 +370,10 @@
   function noteDown(attacker,damageBeyondHealth){defeat.noteDown(attacker,damageBeyondHealth);}
   function noteDownedHit(attacker,damage){defeat.noteHit(attacker,damage);}
   function handleDefeat() {
-    const rec=active;if(!rec||rec.phase!=='combat')return false;
+    const rec=active;if(!rec||rec.phase!=='combat'||(rec.instance&&window.ActorRegistry?.instanceOf(deps.player)!==rec.instance.id))return false;
     const {attributed:rootDefeat,deficit}=defeat.snapshot(); // Preserve before reset invalidates all actor and wave state.
     ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:false}); // A fight crossing midnight still cannot reroll on its actual defeat day.
+    if(rec.instance)window.FeyPhenomenonInstances.leave(rec.instance,deps.player);
     if(!playersHere().some(p=>p!==deps.player&&standing(p)))reset('defeat: locale reset, all actors despawned'); // Another standing participant keeps the fight going.
     window.CookingSystem?.grantFeySight?.(1);
     if(rootDefeat&&window.HobunjiAlcohol?.triggerFeyBlackout){
@@ -288,6 +386,7 @@
   function tick(dt) {
     const zone=area();
     if(!deps)return;
+    if(active&&ownsScene(active))updateSprout(active,dt);
     if(window.HarlyaoNightMarch?.suppressesExterior?.(zone)){if(active)reset('spectral march');clock.reset();return;}
     if(lastZone!==zone){lastZone=zone;clock.reset();}
     if(!active&&!ZONES.has(zone)){clock.reset();return;}
@@ -297,16 +396,33 @@
     syncWorld(); // World/cycle strings and ledger maintenance are throttled too.
     const rec=active;
     if(!rec){
-      for(const who of playersHere()){if(!standing(who))continue;const p=playerTile(who);if(resumeReward(zone,chunkOf(p.c,p.r)))break;tryActivate(who);if(active)break;}
+      for(const who of playersHere()){
+        if(!standing(who))continue;
+        const p=playerTile(who),phased=window.FeyPhenomenonInstances?.isExperimentalEnabled()===true;
+        if(resumeReward(zone,chunkOf(p.c,p.r),phased?who:null))break;
+        if(phased)tryProximity(who);else tryActivate(who);
+        if(active)break;
+      }
       return;
     }
-    if(rec.phase==='combat'&&!allDown()&&playersHere().every(p=>Math.hypot(p.x/deps.TILE-rec.site.c-.5,p.y/deps.TILE-rec.site.r-.5)>chunkSize()*2)){reset('player escaped locale');return;} // Abandoned only when every participant has left.
+    if(rec.instance){
+      const instances=window.FeyPhenomenonInstances;
+      instances.pruneDeparted(rec.instance);
+      for(const p of playersHere())if(canExit(rec.entrySite||rec.site,p,zone))instances.leave(rec.instance,p);
+      if(!playersHere().length){reset('all participants left the Fey instance');return;}
+      const registry=window.ActorRegistry; // Each eligible ordinary player may cross independently; already phased players are ignored.
+      for(const p of registry.playersInArea(zone,{instanceId:registry.WORLD_INSTANCE})){
+        if(!canEnter(rec.entrySite||rec.site,p,zone))continue;
+        if(instances.join(rec.instance,p)&&p===deps.player&&rec.mesh&&rec.phase==='bait')sproutCue(rec);
+      }
+    }
+    if(!rec.instance&&rec.phase==='combat'&&!allDown()&&playersHere().every(p=>Math.hypot(p.x/deps.TILE-rec.site.c-.5,p.y/deps.TILE-rec.site.r-.5)>chunkSize()*2)){reset('player escaped locale');return;} // Abandoned only when every participant has left.
     if(rec.phase==='bait'){
-      if(!anyInChunk(rec.chunk)||npcInChunk(zone,rec.chunk)||!flatFootprint(rec.site.c,rec.site.r))reset('bait dormant');
+      if(!rec.instance&&(!anyInChunk(rec.chunk)||npcInChunk(zone,rec.chunk)||!flatFootprint(rec.site.c,rec.site.r)))reset('bait dormant');
       return;
     }
     if(rec.phase==='reward'){
-      if(!anyInChunk(chunkOf(rec.site.c,rec.site.r)))reset('unclaimed harvest dormant');
+      if(!rec.instance&&!anyInChunk(chunkOf(rec.site.c,rec.site.r)))reset('unclaimed harvest dormant');
       return;
     }
     if(rec.phase!=='combat'||rec.building||allDown())return;
@@ -320,9 +436,9 @@
     if(rec.delay>=WAVE_DELAY){rec.delay=0;void spawnWave(rec);}
   }
   function serialize(){return journal.serialize();}
-  function restore(raw){reset('restore');journal.restore(raw);clock.reset();}
+  function restore(raw){reset('restore');siteCache.clear();siteCacheStamp=null;journal.restore(raw);clock.reset();}
   window.Rootledoots=Object.freeze({init,tick,action,pick,onDeath,noteDown,noteDownedHit,handleDefeat,paintPortrait,makeCombatant,serialize,restore,reset,
-    debugSnapshot:()=>({lastEvent,worldStamp:journal.stamp,checkedChunks:ledger.size,pendingRewards:pendingRewards.size,active:active&&{zone:active.zone,site:active.site,phase:active.phase,wave:active.wave,actors:active.actors.size},downedByRoot:defeat.snapshot().attributed,overkill:defeat.snapshot().deficit}),
-    __test:Object.freeze({chunkOf,siteInChunk,npcInChunk,connectedSpawnTiles,BASE_CHANCE,WAVES})});
+    debugSnapshot:()=>({lastEvent,worldStamp:journal.stamp,checkedChunks:ledger.size,pendingRewards:pendingRewards.size,active:active&&{zone:active.zone,site:active.site,phase:active.phase,wave:active.wave,actors:active.actors.size,instanceId:active.instance?.id||null,entrySite:active.entrySite||null,sprouting:!!active.sprout},downedByRoot:defeat.snapshot().attributed,overkill:defeat.snapshot().deficit}),
+    __test:Object.freeze({chunkOf,siteInChunk,npcInChunk,connectedSpawnTiles,footprintDistance,sproutPose,ENTRY_TILES,EXIT_TILES,BASE_CHANCE,WAVES})});
   window.DevCompanion?.registerStateProvider?.('rootledoots',window.Rootledoots.debugSnapshot);
 })();

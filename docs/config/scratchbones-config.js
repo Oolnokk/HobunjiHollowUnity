@@ -3752,6 +3752,13 @@ window.SCRATCHBONES_CONFIG = {
             "volume": 0.95,
             "preload": true
           },
+          "cartoonySprout": { // Fey root emergence, directional at the hidden locale rather than a UI cue.
+            "url": "assets/audio/sfx/sfx_cartoonysprout.mp3",
+            "volume": 1,
+            "gainBoost": 1.5,
+            "earshotTiles": 32,
+            "preload": true
+          },
           "witchBombBlast": { // Used by HronalWitchBombs for the dedicated lowblast detonation sound.
             "url": "assets/audio/sfx/sfx_lowblast.mp3",
             "volume": 0.95,

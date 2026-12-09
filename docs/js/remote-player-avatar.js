@@ -27,8 +27,10 @@
   const SCHEDULER_ID = 'RemotePlayerAvatar';
 
   let deps = null;
+  const actorByWalker = new WeakMap(); // CharacterVisuals exposes walkers; render scopes need their actual player identity.
   const bodies = new Map();         // player entity -> { walker, area, building, failedAt, speedTiles, last }
   let lastSyncMs = -Infinity;
+  let lastInstanceVersion = -1; // Reconcile phase changes on the next frame rather than waiting for the area poll.
   let registered = false;
 
   function init(injected) {
@@ -79,7 +81,9 @@
     window.NpcPathfinding?.decorateWalkerCollision?.(walker);
     const root = walker.root;
     if (!root.parent) { const sc = deps.getActiveScene?.(); if (sc) { sc.add(root); root._npcScene = sc; } }
+    actorByWalker.set(walker, player);
     body.walker = walker; body.area = area; body.last = null; body.speedTiles = 0;
+    updateInstanceVisibility(player, body); // Even an async build completed after a phase change must not flash into the wrong view.
     return walker;
   }
 
@@ -87,7 +91,28 @@
     const body = bodies.get(player);
     if (!body) return;
     bodies.delete(player);
-    if (body.walker) { try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
+    if (body.walker) { actorByWalker.delete(body.walker); try { window.NpcHeldEquipment?.detachCutsceneWalker?.(body.walker); } catch (_) {} deps.despawnWalker(body.walker, true); }
+  }
+
+  function updateInstanceVisibility(player, body) {
+    const root = body.walker?.root;
+    if (!root) return false;
+    const reg = window.ActorRegistry; // Instance is separate from area; do not dispose a warm same-map body.
+    const same = reg?.sameInstance?.(player, reg.getLocalPlayer()) !== false;
+    if (!same) {
+      if (!body.hiddenByInstance) { body.visibleBeforeInstance = root.visible; body.hiddenByInstance = true; }
+      if (root.visible !== false) root.visible = false;
+      return false; // Also suppress remote footstep sounds and equipment presentation.
+    }
+    if (body.hiddenByInstance) {
+      body.hiddenByInstance = false;
+      root.visible = body.visibleBeforeInstance;
+      body.visibleBeforeInstance = undefined;
+      root.position.x = player.x / tile(); // Snap to live simulation position rather than animate stale hidden movement.
+      root.position.z = player.y / tile();
+      body.speedTiles = 0;
+    }
+    return true;
   }
 
   // Which remote players should have a body right now, and create/remove accordingly.
@@ -106,7 +131,8 @@
     const now = performance.now();
     for (const p of wanted) {
       let body = bodies.get(p);
-      if (body?.building || body?.walker) continue;
+      if (body?.walker) { updateInstanceVisibility(p, body); continue; }
+      if (body?.building || reg.sameInstance?.(p, reg.getLocalPlayer()) === false) continue; // No new portrait work for an invisible remote player.
       if (body?.failedAt && now - body.failedAt < RETRY_MS) continue;
       body = { walker: null, area: null, building: true, failedAt: 0 };
       bodies.set(p, body);
@@ -149,8 +175,9 @@
   function update(dt) {
     if (!deps) return;
     const now = performance.now();
-    if (now - lastSyncMs >= SYNC_INTERVAL_MS) { lastSyncMs = now; sync(); }
-    for (const [player, body] of bodies) if (body.walker) drive(player, body, dt);
+    const version = window.ActorRegistry?.instanceVersion?.() ?? 0; // Cheap scalar in the ordinary frame loop.
+    if (now - lastSyncMs >= SYNC_INTERVAL_MS || version !== lastInstanceVersion) { lastSyncMs = now; lastInstanceVersion = version; sync(); }
+    for (const [player, body] of bodies) if (body.walker && updateInstanceVisibility(player, body)) drive(player, body, dt);
   }
 
   function disposeAll() { for (const p of Array.from(bodies.keys())) dispose(p); }
@@ -159,6 +186,7 @@
     init, update, sync, disposeAll,
     has: player => !!bodies.get(player)?.walker,
     getWalker: player => bodies.get(player)?.walker || null,
-    debug: () => Array.from(bodies, ([p, b]) => ({ id: window.ActorRegistry?.idOf(p) || null, built: !!b.walker, building: b.building, area: b.area, speedTiles: +(b.speedTiles || 0).toFixed(2), visible: !!b.walker?.root?.parent })),
+    playerForWalker: walker => actorByWalker.get(walker) || null,
+    debug: () => Array.from(bodies, ([p, b]) => ({ id: window.ActorRegistry?.idOf(p) || null, built: !!b.walker, building: b.building, area: b.area, speedTiles: +(b.speedTiles || 0).toFixed(2), visible: !!b.walker?.root?.parent && b.walker.root.visible !== false })),
   };
 })();

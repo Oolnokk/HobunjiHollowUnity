@@ -150,7 +150,7 @@
   }
 
   function targetInsideAttackCone(attacker, target, facing = attacker?.facing || 0, halfConeRad = attackAlignmentHalfConeRad()) {
-    if (!attacker || !target || target.health <= 0) return false;
+    if (!attacker || !target || target.health <= 0 || window.ActorRegistry?.sameInstance?.(attacker,target)===false) return false;
     return Math.abs(attackAlignmentSolution(attacker, target, facing).deltaRad) <= halfConeRad;
   }
 
@@ -180,7 +180,7 @@
     const solution = attackAlignmentSolution(attacker, target, facing);
     const { desiredFacing, deltaRad } = solution;
     const halfConeRad = Number(options.halfConeRad) || attackAlignmentHalfConeRad(); // Optional override retained for diagnostics and future attacks.
-    if (!attacker || !target || target.health <= 0 || Math.abs(deltaRad) > halfConeRad) {
+    if (!attacker || !target || target.health <= 0 || window.ActorRegistry?.sameInstance?.(attacker,target)===false || Math.abs(deltaRad) > halfConeRad) {
       return {
         eligible: false, aligned: false, desiredFacing, nextFacing: facing, deltaRad,
         reticleOverTarget: solution.reticleOverTarget,
@@ -412,6 +412,7 @@
   // A target is hit when its portrait Box3 intersects the pitched, vertically
   // extruded pie piece described above.
   function meleeHit(attacker, target, opts = {}) {
+    if(attacker&&target&&!target.__targetableHitbox&&window.ActorRegistry?.sameInstance?.(attacker,target)===false)return false; // Geometry-only furniture stand-ins remain shared terrain.
     if(window.FestivalDuels?.canHit?.(attacker,target,opts)===false)return false; // Only the arena's assigned fighters may exchange melee hits.
     // meleeHit's probes copy the solution into meleeColliderScratch and keep nothing.
     const solution = (opts.debug === false && meleeProbeSolution(attacker, opts)) || meleeSolutionForOptions(attacker, opts);

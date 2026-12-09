@@ -18,6 +18,9 @@
   // into save data, JSON snapshots or structured clones.
 
   const MAX_PLAYERS = 4;
+  const WORLD_INSTANCE = 'world'; // Ordinary inhabitants share this instance, independently of the terrain area.
+  const instances = new WeakMap(); // Explicit runtime membership; no terrain cloning or save-object mutation.
+  let instanceVersion = 0; // Lets view consumers detect changes without polling the whole world.
 
   const ids = new WeakMap();            // entity -> stable id string
   const byId = new Map();               // id -> WeakRef(entity) | entity (no WeakRef)
@@ -79,6 +82,7 @@
     if (i < 0) return false;
     players.splice(i, 1); // splice, never reassign: callers hold this array by reference
     playerMeta.delete(entity);
+    setInstance(entity, WORLD_INSTANCE); // A disconnected/re-registered player must not inherit a previous encounter.
     if (localPlayer === entity) localPlayer = null;
     notify('remove', entity);
     return true;
@@ -105,6 +109,43 @@
     return entity.areaId ?? null;
   }
 
+  // The host/encounter owner assigns the same unique id to participants and encounter actors.
+  // Only the three active stable roles follow their registered player master. This matches
+  // makeCreatureEntity/syncCompanionFromWhistle and mount-system's canonical spawn fields.
+  // Do not infer membership from arbitrary ownership: projectiles, farm stock and NPC pets
+  // must remain independent of the player's movement between instances.
+  function followingPlayer(entity) {
+    // Family walkers are the real render/interaction entities, not the private navigation proxy.
+    const childOwner = entity?.rec || entity?._familyBabyFollower ? window.RomanceFamily?.feyFollowingPlayer?.(entity) : null;
+    if (childOwner && playerMeta.has(childOwner)) return childOwner;
+    if (entity?.isCompanion !== true || entity._deathTransitionStarted || !playerMeta.has(entity.master)) return null;
+    const role = entity.stableRole; // Existing active stable slot, not a generic owned animal.
+    return role === 'companion' || role === 'shoulderPet' || role === 'mount' ? entity.master : null;
+  }
+  function instanceOf(entity) {
+    const master = followingPlayer(entity); // Read live ownership so active and newly summoned followers cross atomically.
+    return instances.get(master || entity) || WORLD_INSTANCE;
+  }
+  function setInstance(entity, instanceId = WORLD_INSTANCE) {
+    if (!entity || (typeof entity !== 'object' && typeof entity !== 'function')) return false;
+    if (typeof instanceId !== 'string' || !instanceId.trim()) return false;
+    const next = instanceId.trim(); // Canonical id compared by combat, view and selection consumers.
+    const master = followingPlayer(entity); // An active follower cannot be independently assigned a different instance.
+    if (master) return instanceOf(master) === next;
+    if (instanceOf(entity) === next) return true;
+    if (next === WORLD_INSTANCE) instances.delete(entity);
+    else instances.set(entity, next);
+    instanceVersion++;
+    return true;
+  }
+  const sameInstance = (a, b) => instanceOf(a) === instanceOf(b);
+  // A projectile/hazard can capture its source phase at creation; live melee uses the current attacker.
+  function canHitInstance(target,opts){
+    if(!target)return false;
+    if(typeof opts?.sourceInstanceId==='string')return instanceOf(target)===opts.sourceInstanceId;
+    return !opts?.attacker||sameInstance(opts.attacker,target);
+  }
+
   const isAlive = p => Number(p?.health) > 0 && !p._downed && !p._inCutscene; // A player watching a shared cutscene is not a target.
 
   // Players that are in `areaId` (all of them when areaId is nullish).
@@ -112,6 +153,7 @@
     const out = [];
     for (const p of players) {
       if (opts.aliveOnly && !isAlive(p)) continue;
+      if (opts.instanceId != null && instanceOf(p) !== opts.instanceId) continue; // Optional instance scope; map occupancy stays unfiltered.
       if (areaId != null) { const a = areaOf(p); if (a != null && a !== areaId) continue; }
       out.push(p);
     }
@@ -122,8 +164,10 @@
   // area, or no `areaId` is never "elsewhere" (stay conservative). Attacks use this so a co-op guest on another map
   // is not struck just because their x/y coincide with the attacker's map; the local avatar resolves to the live
   // area, so single player never trips it.
-  function isElsewhere(entity, areaId) {
-    if (areaId == null || !entity || !playerMeta.has(entity)) return false;
+  function isElsewhere(entity, areaId, instanceId = null) {
+    if (!entity || !playerMeta.has(entity)) return false;
+    if (instanceId != null && instanceOf(entity) !== instanceId) return true;
+    if (areaId == null) return false;
     const a = areaOf(entity);
     return a != null && a !== areaId;
   }
@@ -134,10 +178,11 @@
   // to the old unfiltered behaviour. Flip callers to `strict: true` once a
   // second player can actually be in a different zone.
   function nearestPlayer(x, y, opts = {}) {
-    const { areaId = null, strict = false, aliveOnly = false, filter = null } = opts;
+    const { areaId = null, strict = false, aliveOnly = false, filter = null, instanceId = null } = opts;
     let best = null, bestD = Infinity, fallback = null, fallbackD = Infinity;
     for (const p of players) {
       if (aliveOnly && !isAlive(p)) continue;
+      if (instanceId != null && instanceOf(p) !== instanceId) continue; // Never fall back across an instance, even with non-strict area matching.
       if (filter && !filter(p)) continue;
       const d = Math.hypot(p.x - x, p.y - y);
       const a = areaId != null ? areaOf(p) : null;
@@ -184,12 +229,13 @@
   function getDebug() {
     return {
       max: MAX_PLAYERS,
-      players: players.map(p => ({ id: idOf(p), local: p === localPlayer, area: areaOf(p), x: Math.round(p.x), y: Math.round(p.y), health: p.health })),
+      players: players.map(p => ({ id: idOf(p), local: p === localPlayer, area: areaOf(p), instanceId: instanceOf(p), x: Math.round(p.x), y: Math.round(p.y), health: p.health })),
     };
   }
 
   window.ActorRegistry = {
-    MAX_PLAYERS,
+    MAX_PLAYERS, WORLD_INSTANCE,
+    instanceOf, setInstance, sameInstance, canHitInstance, instanceVersion: () => instanceVersion,
     assignId, idOf, getById,
     registerPlayer, unregisterPlayer, onPlayersChanged,
     getPlayers, getLocalPlayer, isPlayer, isLocalPlayer, playerCount,

@@ -496,3 +496,22 @@ process per player). What a client needs beyond simulating its own player:
    `syncCompanionFromWhistle(theirOwnPlayerObject)`; an NPC-owned companion
    just needs an NPC-shaped master adapter and a call site, whenever that
    feature is wanted.
+
+
+## Fey phenomenon instances (foundation)
+
+Map/area identity and encounter instance identity are independent. Keep the terrain scene, coordinates, chunk residency, weather and world clock shared. `ActorRegistry.WORLD_INSTANCE` is the default; encounter owners assign a stable, host-issued id to each participating player and encounter actor through `setInstance`. An id identifies a particular occurrence, not just the type of phenomenon. Membership is runtime-only; explicit entry/exit and restore validation belong to the eventual encounter controller. Do not change `currentArea` to phase a player.
+
+- `getPlayers()`, `occupiedAreas()`, and unscoped map queries still include both planes; ordinary simulation remains independent of the local view. `playersInArea`, `nearestPlayer`, `distanceToNearestPlayer`, and `isElsewhere` accept explicit instance scoping. A nearest-player search never falls back to another instance when scoped.
+- Active player-owned stable companions, shoulder pets and summoned/ridden mounts inherit their registered master's instance automatically, including newly spawned or downed followers. NPC-owned companions, farm livestock and arbitrary owned objects do not follow. Projectiles must capture their launch instance explicitly; terminal follower death must capture its final phase before corpse creation (pending encounter/death integration).
+- Remote player portraits are hidden without disposing warm same-map bodies, and unhidden at their current position on re-entry. Ordinary damage with an explicit attacker is rejected across instance boundaries by DamageAuthority. Attacker-less and legacy direct damage routes are not yet scoped.
+- Debug: ActorRegistry.getDebug() includes each player's instance; DevDummyPlayer.setInstance(id) changes the dummy's runtime membership.
+- Deliberately not activated by Fey encounters yet: this is the foundation, not an encounter implementation. Before activation, scope hostile/NPC/companion targeting, perception, contact/collision, interaction, loot, legacy damage, projectiles (capture launch instance), particles, audio and all actor render passes. Keep regular NPC/animal simulation alive for ordinary-instance observers. Scope Rootledoot participants and Boney Shinjimi ownership, and clear membership on defeat, exit, disconnect, world load and teardown. Test simultaneous observers in both planes.
+- Visual follow-up: player-centered world-space focus radius, smooth feathered blur transition using existing render targets (no extra terrain render), no blur on HUD. Measure WebGL and WebGPU performance and held-item/water/outline parity before enabling.
+
+
+### Experimental Rootledoot lifecycle
+
+`FeyPhenomenonInstances` owns occurrence IDs, participants, tagged wave actors and reward roots. With the experimental gate enabled, approaching a viable hidden Rootledoot locale within ten tiles of its 3×3 footprint enters its occurrence before bait interaction. The root springs from underground with a positional cue. Exit uses a twelve-tile footprint distance and a ten-tile clear ordinary-humanoid radius around the player. Player-owned accompanying children are exempt and inherit membership. Bait picking only begins combat. Victory retains membership for the harvest; reward collection, failed wave, defeat, abandoned encounter, restore or scene reset release it. Ordinary same-map players are not participants. The old one-live-Rootledoot-locale/scene owner is still a limitation for cross-map hosting. Shared terrain is not rebuilt. The existing render-scope pipeline temporarily hides other-instance character roots and tracked encounter props, then restores their real visibility. Enemy sight, pet aggro and scent targeting reject cross-instance candidates before geometry work.
+
+**Not production-ready**: the experimental gate is off by default. Hostile-loop fallback/stale targeting, direct damage, collisions, interaction, projectile/effects/audio isolation, blur, complete remote family ownership and host-independent lifetime remain follow-up work. Do not enable for ordinary play until these are covered.
