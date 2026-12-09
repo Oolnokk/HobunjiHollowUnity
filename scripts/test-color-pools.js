@@ -239,11 +239,16 @@ const bakeProbe = vm.runInNewContext(`
 `, { environment: bakeEnvironment });
 const frameStub = { width: 8, height: 8 }, patternStub = [{ motifUrl: 'motif:test' }]; // Identical frame and motif inputs used by concurrent animal requests.
 const firstBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test');
-let joinedPriority = 0; // The joining consumer becomes urgent while the shared bake is still waiting.
-const secondBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test', null, 'woven-motif', { pixelPriority: () => joinedPriority });
+let joinedPriority = 0, sourceListener = null, motifPromotions = 0; // Observe promotion and cleanup of a shared in-flight motif dependency.
+const joinedSource = () => joinedPriority;
+joinedSource.onPromote = listener => { sourceListener = listener; return () => { sourceListener = null; }; };
+observedBakePriority.onPromote(() => { motifPromotions++; });
+const secondBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test', null, 'woven-motif', { pixelPriority: joinedSource });
 assert.equal(observedBakePriority(), 0);
 joinedPriority = 3;
+sourceListener();
 assert.equal(observedBakePriority(), 3, 'the existing raster sees a late joining pet promotion');
+assert.equal(motifPromotions, 1, 'a pending motif dependency receives the inherited promotion');
 assert.equal(rasterCount, 1, 'two simultaneous equivalent requests launch exactly one expensive raster bake');
 assert.equal(bakeProbe.joinCount(), 1, 'duplicate requests are recorded by performance diagnostics');
 finishRaster(frameStub);
@@ -251,6 +256,7 @@ Promise.all([firstBake, secondBake]).then(frames => {
   assert.equal(frames[0], frameStub, 'first caller receives the baked frame');
   assert.equal(frames[1], frameStub, 'second caller receives that same baked frame');
   assert.equal(bakeEnvironment.pendingPatternStackCanvases.size, 0, 'successful bakes release their in-flight entry');
+  assert.equal(sourceListener,null,'successful bakes detach upstream promotion listeners');
 }).catch(error => { console.error('Fused-pattern pending bake regression:', error); process.exitCode = 1; });
 
 

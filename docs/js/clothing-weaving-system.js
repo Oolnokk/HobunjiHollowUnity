@@ -2780,9 +2780,13 @@
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.crossOrigin = 'anonymous';
-      if ((typeof priority === 'function' ? priority() : priority) === 3 && 'fetchPriority' in image) image.fetchPriority = 'high';
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`));
+      const promote = () => {
+        if ((typeof priority === 'function' ? priority() : priority) === 3 && 'fetchPriority' in image) image.fetchPriority = 'high';
+      };
+      const unsubscribe = priority?.onPromote?.(promote); // Absolute motif requests can be promoted while already downloading.
+      promote();
+      image.onload = () => { unsubscribe?.(); resolve(image); };
+      image.onerror = () => { unsubscribe?.(); reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`)); };
       image.src = resolvedValue;
     });
   }
@@ -3102,10 +3106,12 @@
     const pending = pendingPatternStackCanvases.get(key);
     if (pending) {
       patternStackJoinCount++;
-      pending.priorities.add(options.pixelPriority ?? 0); // Joining urgent consumer inherits existing work.
+      pending.addPriority(options.pixelPriority ?? 0); // Joining urgent consumer inherits existing work and pending motif requests.
       return pending.task;
     }
-    const priorities = new Set([options.pixelPriority ?? 0]); // Live sources stay out of the cache key and expire with the bake.
+    const priorities = new Set(); // Live sources stay out of the cache key and expire with the bake.
+    const listeners = new Set(); // Pending motif loads subscribe to the bake's priority changes.
+    const subscriptions = []; // Release upstream priority listeners as soon as the bake settles.
     const pixelPriority = () => {
       let rank = 0;
       for (const source of priorities) {
@@ -3115,11 +3121,30 @@
       }
       return rank;
     };
+    const notify = () => {
+      if (pixelPriority() !== 3) return;
+      for (const listener of listeners) { try { listener(); } catch (_) { /* Fetch hints are advisory. */ } }
+    };
+    pixelPriority.onPromote = listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const addPriority = source => {
+      if (priorities.has(source)) return;
+      priorities.add(source);
+      if (typeof source?.onPromote === 'function') subscriptions.push(source.onPromote(notify));
+      notify();
+    };
+    addPriority(options.pixelPriority ?? 0);
     const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, { ...options, pixelPriority });
-    const entry = { task, priorities };
+    const entry = { task, addPriority };
     pendingPatternStackCanvases.set(key, entry);
     try { return await task; }
-    finally { if (pendingPatternStackCanvases.get(key) === entry) pendingPatternStackCanvases.delete(key); }
+    finally {
+      if (pendingPatternStackCanvases.get(key) === entry) pendingPatternStackCanvases.delete(key);
+      for (const unsubscribe of subscriptions) unsubscribe?.();
+      listeners.clear();
+    }
   }
 
   async function composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif', options = {}) {

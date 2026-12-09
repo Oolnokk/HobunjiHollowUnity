@@ -675,6 +675,11 @@
   const COMPOSE_PET_BURST = 4; // One lower-priority job after four pet jobs prevents indefinite starvation.
   let activeComposePriority = 0; // Forward the single active animal composition's priority to its serialized raster jobs.
   const composePixelPriority = () => activeComposePriority; // Queued dependencies see promotions that arrive after enqueue.
+  const activePriorityListeners = new Set(); // In-flight motif downloads subscribe only until their shared bake settles.
+  composePixelPriority.onPromote = listener => {
+    activePriorityListeners.add(listener);
+    return () => activePriorityListeners.delete(listener);
+  };
   const activeImageUrls = new Set(); // Exact image dependencies of the running composition, not unrelated prewarm requests.
   async function loadComposeImage(url) {
     const resolved = docsUrl(url);
@@ -689,12 +694,14 @@
       const image = pendingImages.get(url);
       if (image && 'fetchPriority' in image) image.fetchPriority = 'high';
     }
+    for (const listener of activePriorityListeners) { try { listener(); } catch (_) { /* Advisory network priority must not strand composition. */ } }
   }
   let composePending = 0, composeActive = 0; // Existing mobile cache counters include queued and active jobs.
   let composeFailures = 0, lastComposeFailure = null; // Incomplete frames reject and retry, never become cached plain sprites.
   let composeDrainScheduled = false, composePetStreak = 0; // At most one active queue drain.
   let composePetStarts = 0, composePromotions = 0;
   let activeComposeJob = null; // Primitive queue/service timings for the current animal artwork.
+  let runningComposeRequest = null; // Original request identity for consumers joining an already-running composition.
   const recentPetComposes = []; // Only the last eight owned-pet compositions, not every wildlife frame. // Visible performance counters, no per-frame inspection.
 
   function composePriority(options) {
@@ -720,7 +727,22 @@
   function promoteFrame(kind, frame, signature, blinkShut = false, options = 'pet') {
     const key = composeRequestKey(kind, frame, signature, blinkShut); // Existing wild request may become a player-pet request.
     const priority = composePriority(options);
-    let promoted = false; // Whether queued work was reordered, for the shared texture owner and debug snapshot.
+    let promoted = false; // Whether queued or active work inherited a nearer consumer's priority.
+    const running = runningComposeRequest;
+    if (running?.key === key) {
+      const distanceSquared = composeDistance(options);
+      const oldPriority = running.priority;
+      if (oldPriority < priority || running.distanceSquared > distanceSquared) {
+        running.priority = Math.max(oldPriority, priority);
+        running.distanceSquared = Math.min(running.distanceSquared, distanceSquared);
+        if (oldPriority < 2 && running.priority >= 2) composePetStarts++;
+        if (activeComposeJob) activeComposeJob.priority = running.priority;
+        if (running.priority >= 2.5) boostActiveCompose();
+        if ((oldPriority < 2 && running.priority >= 2) || (oldPriority < 2.5 && running.priority >= 2.5)) safePrefetchPlayerPetFrameAssets(running.kind, running.frame, running.genotype, running.blinkShut, running.priority >= 2.5);
+        composePromotions++;
+        promoted = true;
+      }
+    }
     for (const job of composeQueue) {
       if (job.key !== key) continue;
       const distanceSquared = composeDistance(options);
@@ -753,7 +775,9 @@
       if (fairnessTurn) pick = 0;
       const job = composeQueue.splice(pick, 1)[0]; // No mutation of an active genotype composition.
       composeActive++;
+      runningComposeRequest = job;
       activeComposePriority = rasterPriority(job.priority);
+      if (activeComposePriority !== 3 && composeQueue.some(waiting => waiting.priority >= 2.5)) boostActiveCompose(); // Fairness turns are still serial dependencies of initial pet art.
       const startedAt = Date.now();
       activeComposeJob = {kind:job.kind,frame:job.frame,priority:job.priority,queuedMs:Math.max(0,startedAt-job.queuedAt),startedAt};
       let succeeded=false;
@@ -775,6 +799,7 @@
           window.__farmLog?.(`[pet art] ${row.kind}/${row.frame}: queue ${row.queuedMs}ms, compose ${row.serviceMs}ms, ${succeeded?'ready':'failed'}`, 'wildlife');
         }
         activeComposeJob=null;
+        runningComposeRequest=null;
         activeComposePriority = 0;
         composeActive--;
         composePending--;
