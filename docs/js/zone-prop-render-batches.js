@@ -350,7 +350,7 @@
   }
 
   function isCurrent(batch, members) {
-    if (!batch.mesh || batch.members.length !== members.length) return false;
+    if (!batch.mesh?.parent || !batch.mesh.visible || batch.members.length !== members.length) return false; // An externally detached/hidden proxy cannot replace its sources.
     for (let i = 0; i < members.length; i++) {
       const mesh = members[i];
       if (batch.members[i] !== mesh) return false;
@@ -439,16 +439,21 @@
     const furnitureKey = owner.kind === 'furniture' ? furnitureMaterialKey(first) : null;
     const geometry = mergeWorldGeometry(THREE, members);
     if (!batch.mesh) {
-      const material = furnitureKey ? drawnMaterial(first).clone() : drawnMaterial(first);
-      if (furnitureKey) material.transparent = false; // Original source never changes.
-      batch.furnitureKey = furnitureKey;
-      batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first)) : null;
-      batch.mesh = new THREE.Mesh(geometry, material);
-      batch.mesh.name = 'zone_prop_render_batch';
-      batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
-      batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
-      batch.mesh.userData = carriedUserData(members, owner); // Before add(): add-time classifiers read it.
-      record.holder.add(batch.mesh);
+      let material; // Own the clone only until construction succeeds.
+      try {
+        material = furnitureKey ? drawnMaterial(first).clone() : drawnMaterial(first);
+        if (furnitureKey) material.transparent = false; // Original source never changes.
+        batch.furnitureKey = furnitureKey;
+        batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first)) : null;
+        batch.mesh = new THREE.Mesh(geometry, material);
+        batch.mesh.name = 'zone_prop_render_batch';
+        batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
+        batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
+      } catch (error) {
+        geometry.dispose();
+        if (furnitureKey) material?.dispose();
+        throw error;
+      }
     } else {
       batch.mesh.geometry.dispose();
       batch.mesh.geometry = geometry;
@@ -459,9 +464,12 @@
     mesh.castShadow = first.castShadow;
     mesh.receiveShadow = first.receiveShadow;
     mesh.renderOrder = first.renderOrder;
-    mesh.userData = carriedUserData(members, owner);
+    mesh.userData = carriedUserData(members, owner); // All render state and the proxy marker are final before add-time classifiers run.
     batch.members = members.slice();
     batch.builtAt = t;
+    mesh.visible = true;
+    if (mesh.parent !== record.holder) record.holder.add(mesh);
+    if (mesh.parent !== record.holder || !mesh.visible) throw new Error('Prop proxy attachment did not survive publication');
     markBatchMembershipChanged(record.holder.parent); // New/rebuilt mesh must enter distance culling immediately.
     stats.rebuilds++;
   }
@@ -508,7 +516,15 @@
     let sources = 0;
     const owners = new Map(); // Shared nearest-owner lookups during this collection.
     const stack = [];
-    for (const root of record.roots) if (visibleInScene(root, scene)) stack.push(root);
+    const cachedRoots = new Set(record.roots); // Cached owner roots may become nested before the next timed root rescan.
+    for (const root of record.roots) {
+      if (!visibleInScene(root, scene)) continue;
+      let covered = false;
+      for (let parent = root.parent; parent && parent !== scene; parent = parent.parent) {
+        if (cachedRoots.has(parent)) { covered = true; break; }
+      }
+      if (!covered) stack.push(root);
+    }
     while (stack.length) {
       const object = stack.pop();
       if (object.visible === false) continue; // A hidden subtree draws nothing.
@@ -580,10 +596,7 @@
       owner ||= candidateOwner;
       members.push(member);
     }
-    record.holder.remove(batch.mesh);
-    disposeBatch(batch);
-    record.batches.delete(key);
-    markBatchMembershipChanged(scene);
+    retireStagedBatch(scene, record, key, batch);
     stats.repairedGroups++;
     if (defer) {
       if (members.length >= 2) record.pending.set(key, { owner, members });
@@ -611,7 +624,7 @@
     // iteration would otherwise revisit the replacement in the same frame.
     const dirty = [];
     for (const [key, batch] of record.batches) {
-      let valid = !!batch.mesh && batch.members.length >= 2;
+      let valid = batch.mesh?.parent === record.holder && batch.mesh.visible && batch.members.length >= 2;
       if (valid) for (const member of batch.members) {
         if (!settledMemberMatches(member, batch, scene, t)) { valid = false; break; }
       }
@@ -642,10 +655,13 @@
   }
 
   function retireStagedBatch(scene, record, key, batch) {
-    record.holder.remove(batch.mesh);
-    disposeBatch(batch);
-    record.batches.delete(key);
-    markBatchMembershipChanged(scene);
+    record.batches.delete(key); // A disposal callback must never leave a detached proxy authoritative.
+    try {
+      batch.mesh.parent?.remove(batch.mesh); // Also remove an externally reparented render-only proxy.
+      disposeBatch(batch);
+    } finally {
+      markBatchMembershipChanged(scene);
+    }
   }
 
   function refreshStagedGroups(scene, record, t) {
@@ -680,9 +696,11 @@
     record.pending.delete(key);
     const owners = new Map(); // Revalidate queued source ownership and current render state, not yesterday's group snapshot.
     const members = [];
+    const seen = new Set(); // Defensively prevent duplicate triangles even from a stale queued membership list.
     let owner = null;
     for (const member of group.members) {
-      if (!visibleInScene(member, scene)) continue;
+      if (seen.has(member) || !visibleInScene(member, scene)) continue;
+      seen.add(member);
       const candidateOwner = ownerOf(member, owners);
       if (!candidateOwner) continue;
       currentKind = candidateOwner.kind;
@@ -692,7 +710,7 @@
     }
     // Never publish overlapping proxies, even if a queued member migrated
     // between discovery ticks without changing its world matrix.
-    const candidates = new Set(members);
+    const candidates = seen; // Reuse the membership set; only validated members are considered below.
     for (const [otherKey, other] of record.batches) {
       if (otherKey === key) continue;
       for (const member of other.members) candidates.delete(member);
@@ -710,7 +728,7 @@
       record.batches.set(key, replacement); // Atomic within the synchronous render scope, before any originals are hidden.
       stats.stagedBuilds++;
     } catch (error) {
-      if (replacement.mesh) { record.holder.remove(replacement.mesh); disposeBatch(replacement); markBatchMembershipChanged(scene); }
+      if (replacement.mesh) { replacement.mesh.parent?.remove(replacement.mesh); disposeBatch(replacement); markBatchMembershipChanged(scene); }
       stats.stagedErrors++;
       console.warn('[zone prop batches] staged group failed; originals or valid old proxy retained', error);
     } finally {
@@ -725,8 +743,11 @@
       (sinceCollect >= STABLE_COLLECT_MS && record.framesSinceCollect >= STABLE_COLLECT_MIN_FRAMES);
     const dirty = []; // Invalid proxies must be removed before publication or visibility swapping.
     for (const [key, batch] of record.batches) {
-      if (!batch.mesh || batch.members.length < 2 || batch.members.some(member => !settledMemberMatches(member, batch, scene, t)
-          || motion.get(member)?.stillSince > batch.builtAt)) dirty.push([key, batch]);
+      let valid = batch.mesh?.parent === record.holder && batch.mesh.visible && batch.members.length >= 2;
+      if (valid) for (const member of batch.members) {
+        if (!settledMemberMatches(member, batch, scene, t) || motion.get(member)?.stillSince > batch.builtAt) { valid = false; break; }
+      }
+      if (!valid) dirty.push([key, batch]);
     }
     for (const [key, batch] of dirty) repairSettledBatch(scene, record, key, batch, t, true);
     if (dirty.length) stats.partialRepairFrames++;
