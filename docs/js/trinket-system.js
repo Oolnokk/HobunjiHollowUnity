@@ -480,6 +480,27 @@
 
   // ── Effect channels ──────────────────────────────────────────────
   const MIN_STACKED_MULTIPLIER = 0.1; // Prevents additive reductions from removing all incoming damage, recovery or Stamina cost.
+  const PERK_CHANNEL_RATES = Object.freeze({
+    increaseHealth: .08, increaseStamina: .08, empowerRawDamage: .08,
+    reduceStaminaUse: -.08, increaseFootingResistance: -.08, increaseFootingDamage: .10,
+    increaseAoe: .10, increaseLungeDistance: .12, empowerQuickAttacks: .08,
+    empowerDefensiveAttacks: .08, empowerHeavyAttacks: .08,
+    empowerControlEffects: .12, empowerDamageEffects: .12,
+    empowerOffensiveDebuffs: .12, empowerDefensiveDebuffs: .12,
+  }); // Synthetic perk:<id> channels translate equipment ranks into the same percentage budget as direct effects.
+  function perkRankDelta(perkId, ranks) {
+    const delta = (PERK_CHANNEL_RATES[perkId] || 0) * Math.max(0, Number(ranks) || 0);
+    return Math.max(-0.6, delta); // Preserve the perk-specific reduction cap before combining with direct gear.
+  }
+
+  function damagePerkChannels(options = {}) {
+    const keys = ['perk:empowerRawDamage']; // Raw attack perks have historically affected both Health and Footing.
+    if (options?.category === 'quickAttack') keys.push('perk:empowerQuickAttacks');
+    if (options?.category === 'defensiveHold') keys.push('perk:empowerDefensiveAttacks');
+    if (options?.heavy) keys.push('perk:empowerHeavyAttacks');
+    return keys;
+  }
+
   function statMultiplier(entity, key) {
     if (!entity) return 1;
     if (entity !== player()) return entity._enemyTrinketStats?.[key] ?? 1; // Enemies use spawn-cached definitions; unassigned NPCs remain unchanged.
@@ -503,6 +524,11 @@
         if (Number.isFinite(value) && value > 0) delta += value - 1;
       } else if (!entries) {
         delta += entity._enemyTrinketDeltas?.[key] ?? ((entity._enemyTrinketStats?.[key] ?? 1) - 1);
+      } else if (key.startsWith('perk:')) {
+        const perkId = key.slice(5); // Only equipped ranks contribute here, never purchased ranks.
+        let ranks = 0;
+        for (const entry of entries) ranks += Math.max(0, Number(entry.def?.effects?.perkRanks?.[perkId]) || 0);
+        delta += perkRankDelta(perkId, ranks);
       } else {
         for (const entry of entries) {
           const value = Number(entry.def?.effects?.stats?.[key]);
@@ -790,6 +816,8 @@
     claimLoot,
     statMultiplier,
     combinedStatMultiplier,
+    damagePerkChannels,
+    perkRankDelta,
     MIN_STACKED_MULTIPLIER,
     configureEnemy,
     rollEnemyLoadout,
