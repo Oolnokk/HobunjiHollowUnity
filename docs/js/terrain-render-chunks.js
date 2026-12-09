@@ -232,7 +232,7 @@
 
   const UV_SLICE_OPS=256; // Scheduler checkpoints in the expensive UV loops, not a second frame budget.
   let stagedUvEnabled=true; // Independent streamed UV A/B control.
-  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0}; // Mobile and benchmark diagnostics.
+  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0}; // Mobile and benchmark diagnostics.
   function* analyzeGeometry(mesh,paced) {
     let work=0;
     const geometry = mesh.geometry;
@@ -259,6 +259,7 @@
       if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: intern vertices';
     }
     const positionIdCount=Math.max(1,positionIds.size);
+    positionIds.clear(); // Only the integer IDs survive vertex interning.
 
     const triangles=[];
     const edgeOwners=new Map();
@@ -290,6 +291,7 @@
         if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: adjacency pairs';
       }
     }
+    edgeOwners.clear(); // The adjacency roster now owns connectivity; do not retain edge maps across island traversal.
     const components=[];
     for(let ti=0;ti<triangles.length;ti++){
       if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: island discovery';
@@ -320,7 +322,7 @@
     function ensure(vi){
       const key=pKeys[vi];let v=logical.get(key);if(v)return v;
       const x=pa[vi*ps],y=pa[vi*ps+1],z=pa[vi*ps+2];
-      v={key,x,y,z,source:new Set(),adj:new Map(),boundary:false,dist:Infinity,anchor:null,baseU:0,baseV:0,u:0,v:0};
+      v={key,x,y,z,adj:new Map(),boundary:false,dist:Infinity,anchor:null,baseU:0,baseV:0,u:0,v:0};
       logical.set(key,v);minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);return v;
     }
     function countEdge(a,b){
@@ -334,7 +336,6 @@
 
     for(const ti of comp.triangles){
       const t=triangles[ti], vs=[ensure(t.ia),ensure(t.ib),ensure(t.ic)];
-      vs[0].source.add(t.ia);vs[1].source.add(t.ib);vs[2].source.add(t.ic);
       connect(vs[0],vs[1]);connect(vs[1],vs[2]);connect(vs[2],vs[0]);
       countEdge(vs[0],vs[1]);countEdge(vs[1],vs[2]);countEdge(vs[2],vs[0]);
       const ax=vs[1].x-vs[0].x,ay=vs[1].y-vs[0].y,az=vs[1].z-vs[0].z;
@@ -346,12 +347,11 @@
     const wallLike = normalWeight>0 ? (normalAbsY/normalWeight)<0.55 : false;
     const vertices=[];
     for(const v of logical.values()){vertices.push(v);if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: logical vertices';}
-    const boundaryEdges=[];
     for(const rec of edgeCounts.values()){
-      if(rec.count===1){rec.a.boundary=true;rec.b.boundary=true;boundaryEdges.push(rec);}
+      if(rec.count===1){rec.a.boundary=true;rec.b.boundary=true;}
       if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: boundary edges';
     }
-    return {comp,logical,vertices,boundaryEdges,wallLike,minX,maxX,minY,maxY,minZ,maxZ,settings};
+    return {logical,vertices,wallLike,minX,maxX,minY,maxY,minZ,maxZ,settings};
   }
 
   function* planarUvs(data, sourceFracU, sourceFracV,paced) {
@@ -435,7 +435,7 @@
       if(data.wallLike){if(paced)yield 'jigsaw: wall solve boundary';wallUvs(data,fracU,fracV);}
       else yield* planarUvs(data,fracU,fracV,paced);
       const byKey=new Map();for(const v of data.vertices){byKey.set(v.key,[v.u,v.v]);if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: UV lookup';}
-      componentUv.set(comp.id,{data,byKey});
+      componentUv.set(comp.id,{wrapU:!!data.wrapU,byKey}); // Retain final coordinates only, not the entire solved adjacency graph.
       if(data.wallLike)wallByMaterial.set(comp.materialIndex,true);
       if(paced&&++work%UV_SLICE_OPS===0)yield 'jigsaw: islands finished';
     }
@@ -451,7 +451,7 @@
       let wrapShift=[0,0,0];
       if(tri.component>=0){
         const cu=componentUv.get(tri.component),vals=[tri.ia,tri.ib,tri.ic].map(vi=>cu.byKey.get(analysis.pKeys[vi])?.[0]??0);
-        if(cu.data.wrapU&&Math.max(...vals)-Math.min(...vals)>0.5)wrapShift=vals.map(u=>u<0.5?1:0);
+        if(cu.wrapU&&Math.max(...vals)-Math.min(...vals)>0.5)wrapShift=vals.map(u=>u<0.5?1:0);
       }
       const vis=[tri.ia,tri.ib,tri.ic];
       for(let k=0;k<3;k++){
@@ -480,9 +480,11 @@
     for(const [name,a]of Object.entries(attrs)){
       const Ctor=a.array.constructor,arr=new Ctor(outAttrs[name]);
       next.setAttribute(name,new THREE.BufferAttribute(arr,a.itemSize,a.normalized));
+      delete outAttrs[name]; // Release JS-array scratch after its typed buffer is constructed.
       if(paced)yield 'jigsaw: output attribute';
     }
     const IndexCtor=remap.size>65535?Uint32Array:Uint16Array;next.setIndex(new THREE.BufferAttribute(new IndexCtor(outIndex),1));
+    outIndex.length=0;componentUv.clear(); // No remapping scratch is needed during bounds/publication checkpoints.
     for(const g of source.groups||[])next.addGroup(g.start,g.count,g.materialIndex);
     next.setDrawRange(source.drawRange?.start??0,source.drawRange?.count??Infinity);
     next.userData=Object.assign({},source.userData,{terrainJigsawBaked:true});
@@ -511,64 +513,85 @@
 
   function captureUvInputs(mesh) {
     const geometry=mesh?.geometry,material=mesh?.material,map=material?.map,parent=mesh?.parent;
-    const size=imageSize(map); // Stable ready ordinary chunk floor only; other surfaces retain legacy behavior.
-    if(!stagedUvEnabled||!parent?.userData?.wildernessChunk||!mesh.userData?.wildernessChunkOwnsGeometry||
+    const size=imageSize(map),image=map?.image||map?.source?.data; // Ready ordinary chunk floor only.
+    if(!stagedUvEnabled||!parent?.userData?.wildernessChunk||!parent.parent?.isScene||!mesh.userData?.wildernessChunkOwnsGeometry||
       mesh.userData.terrainJigsawBaked||mesh.userData.terrainJigsawIgnore||mesh.userData.naturalSurface||mesh.userData.naturalSurfaceCliffSlot!=null||
       mesh.userData.cameraObstacle||Array.isArray(material)||!materialEligible(material)||material.userData?.naturalSurface||
       material.userData?.hobunjiTerrainTextureStatus!=='ready'||!material.userData?.hobunjiBaseGrassTerrainMaterial||
-      triangleCount(geometry)<UV_SLICE_OPS||!geometry?.attributes?.uv)return null;
+      !image||!(Number(image.naturalWidth||image.videoWidth||image.width)>0)||!(Number(image.naturalHeight||image.videoHeight||image.height)>0)||
+      triangleCount(geometry)<UV_SLICE_OPS||!geometry?.attributes?.position||!geometry.attributes.uv)return null;
     const entries=Object.entries(geometry.attributes); // Certify every copied input, not just position.
     if(entries.some(([,a])=>!a.array||a.isInterleavedBufferAttribute||!Number.isSafeInteger(a.version)))return null;
     const index=geometry.index;
     if(index&&!Number.isSafeInteger(index.version))return null;
     const fields=a=>[a,a.array,a.version,a.count,a.itemSize,a.normalized]; // Captures buffer identity and mutation epochs.
-    return {geometry,material,map,parent,fields,attrs:entries.map(([k,a])=>[k,fields(a)]),index:index?fields(index):null,
-      groups:JSON.stringify(geometry.groups),range:JSON.stringify(geometry.drawRange),version:material.version,mapVersion:map.version,
-      image:map.image,width:size.width,height:size.height,revision:mesh.userData.terrainGeometryRevision};
+    return {geometry,material,map,parent,scene:parent.parent,attrs:entries.map(([k,a])=>[k,fields(a)]),index:index?fields(index):null,
+      groups:geometry.groups.map(g=>[g.start,g.count,g.materialIndex]),start:geometry.drawRange.start,count:geometry.drawRange.count,version:material.version,mapVersion:map.version,
+      source:map.source,sourceVersion:map.source?.version,image,width:size.width,height:size.height,revision:mesh.userData.terrainGeometryRevision};
   }
 
   function uvInputsMatch(mesh,c) {
     const g=mesh.geometry,m=mesh.material,size=imageSize(m?.map);
-    const same=(a,values)=>!!a&&c.fields(a).every((v,i)=>v===values[i]); // No array contents are copied by the certificate.
-    return stagedUvEnabled&&mesh.parent===c.parent&&g===c.geometry&&m===c.material&&m.map===c.map&&m.version===c.version&&
-      m.map.version===c.mapVersion&&m.map.image===c.image&&size.width===c.width&&size.height===c.height&&materialEligible(m)&&
-      m.userData?.hobunjiTerrainTextureStatus==='ready'&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
+    const same=(a,v)=>!!a&&a===v[0]&&a.array===v[1]&&a.version===v[2]&&a.count===v[3]&&a.itemSize===v[4]&&a.normalized===v[5]; // No per-attribute allocation at checkpoints.
+    return stagedUvEnabled&&mesh.parent===c.parent&&c.parent.parent===c.scene&&c.parent.userData?.wildernessChunk&&mesh.userData?.wildernessChunkOwnsGeometry&&g===c.geometry&&m===c.material&&m.map===c.map&&m.version===c.version&&
+      m.map.version===c.mapVersion&&m.map.source===c.source&&m.map.source?.version===c.sourceVersion&&(m.map.image||m.map.source?.data)===c.image&&size.width===c.width&&size.height===c.height&&materialEligible(m)&&
+      m.userData?.hobunjiTerrainTextureStatus==='ready'&&m.userData?.hobunjiBaseGrassTerrainMaterial&&!m.userData?.naturalSurface&&!mesh.userData?.naturalSurface&&
       !mesh.userData?.terrainJigsawIgnore&&!mesh.userData?.terrainJigsawBaked&&!mesh.userData?.cameraObstacle&&
       mesh.userData?.naturalSurfaceCliffSlot==null&&mesh.userData.terrainGeometryRevision===c.revision&&
       Object.keys(g.attributes).length===c.attrs.length&&c.attrs.every(([k,a])=>same(g.attributes[k],a))&&
-      (c.index?same(g.index,c.index):!g.index)&&JSON.stringify(g.groups)===c.groups&&JSON.stringify(g.drawRange)===c.range;
+      (c.index?same(g.index,c.index):!g.index)&&g.groups.length===c.groups.length&&c.groups.every((v,i)=>{const x=g.groups[i];return x.start===v[0]&&x.count===v[1]&&x.materialIndex===v[2];})&&g.drawRange.start===c.start&&g.drawRange.count===c.count;
   }
 
   function* bakeMeshStaged(mesh,options={}) {
-    const c=captureUvInputs(mesh);
+    let c=captureUvInputs(mesh);
     if(!c||options.force)return bakeMeshManually(mesh,options);
     preparationStats.manualJigsawCalls++;
     uvStageStats.started++;
-    const steps=bakeMeshSteps(mesh,options,true); // Owns scratch only; no clone/texture lease exists before the final step.
-    let finished=false,disposed=false;
-    const onDispose=()=>{disposed=true;}; // Never publish against an explicitly disposed source.
-    c.geometry.addEventListener('dispose',onDispose);
+    let steps=null,finished=false,retries=0; // Bounded retries preserve eventual progress for continuously changing sources.
+    const initialParent=c.parent,initialScene=c.scene; // Reparenting never transfers a job to another chunk/scene.
+    let disposed=false,detached=false;
+    const onDispose=()=>{disposed=true;};
+    const onDetach=()=>{detached=true;};
+    mesh.addEventListener('removed',onDetach);initialParent.addEventListener('removed',onDetach);
     try{
       for(;;){
-        if(disposed||mesh.parent!==c.parent||!c.parent.parent)return null;
-        if(!uvInputsMatch(mesh,c)){
-          steps.return();uvStageStats.restarted++;finished=true;
-          const result=bakeMesh(mesh,options); // A changed texture or attribute uses the current inputs, not stale UVs.
-          if(result)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
-          return result;
+        disposed=false;c.geometry.addEventListener('dispose',onDispose);
+        steps=bakeMeshSteps(mesh,options,true);
+        try{
+          for(;;){
+            if(disposed||detached||mesh.parent!==initialParent||initialParent.parent!==initialScene)return null;
+            if(!uvInputsMatch(mesh,c))break;
+            const step=steps.next();
+            if(step.done){
+              finished=true;uvStageStats.completed++;
+              if(step.value)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+              return step.value;
+            }
+            uvStageStats.checkpoints++;
+            yield step.value; // Existing streaming scheduler owns the frame budget.
+          }
+        }finally{
+          c.geometry.removeEventListener('dispose',onDispose);
+          steps.return();steps=null;
         }
-        const step=steps.next();
-        if(step.done){
-          finished=true;uvStageStats.completed++;
-          if(step.value)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
-          return step.value;
+        if(mesh.userData.terrainJigsawBaked){finished=true;return mesh.userData.terrainJigsawStats||null;}
+        if(mesh.userData.terrainJigsawIgnore||mesh.userData.naturalSurface||mesh.material?.userData?.naturalSurface||mesh.userData.naturalSurfaceCliffSlot!=null||mesh.userData.cameraObstacle||!mesh.userData.wildernessChunkOwnsGeometry){
+          // A newly authoritative surface must not be overwritten or marked chunk-owned by a stale grass job.
+          uvStageStats.ownershipChanges++;finished=true;return null;
         }
-        uvStageStats.checkpoints++;
-        yield step.value; // Existing wilderness streaming controller owns scheduling and cancellation.
+        uvStageStats.restarted++;
+        const next=captureUvInputs(mesh);
+        if(next&&retries++<2){c=next;continue;} // Next generator checkpoint returns to the existing budget.
+        // Preserve the immediate compatibility path for unsupported inputs, explicit A/B off,
+        // or repeatedly changing inputs. Never publish the abandoned scratch.
+        uvStageStats.immediateFallbacks++;finished=true;
+        const result=bakeMesh(mesh,options);
+        if(result)window.NaturalSurfaceStretchPostJigsaw?.inspectMesh(mesh);
+        return result;
       }
     }finally{
-      c.geometry.removeEventListener('dispose',onDispose);
-      if(!finished){steps.return();uvStageStats.cancelled++;}
+      mesh.removeEventListener('removed',onDetach);initialParent.removeEventListener('removed',onDetach);
+      if(!finished)uvStageStats.cancelled++;
     }
   }
 
