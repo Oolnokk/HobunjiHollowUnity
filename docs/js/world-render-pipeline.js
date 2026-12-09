@@ -768,7 +768,7 @@
       renderer.autoClear = false;
       scene.background = null;
       renderer.clear(true, true, true);
-      scene.overrideMaterial = shellMaskMaterial;
+      scene.overrideMaterial = window.WetSurfaceFragmentTint?.outlineMaterial?.(shellMaskMaterial,scene,renderer) || shellMaskMaterial;
       camera.layers.set(SHELL_LAYER);
       withMainPassMatrices(scene, () => renderer.render(scene, camera));
     } finally {
@@ -906,7 +906,7 @@
       // Selective shell outline pass (SHELL_OUTLINE objects only).
       pass('shell');
       const rpShellPerf = PerfProfiler?.begin('render: shell outline');
-      activeScene.overrideMaterial = shellOutlineMat;
+      activeScene.overrideMaterial = window.WetSurfaceFragmentTint?.outlineMaterial?.(shellOutlineMat,activeScene,renderer) || shellOutlineMat;
       camera.layers.set(SHELL_LAYER);
       const endShellPrune = window.AuxPassRootPrune?.beginPass?.(activeScene, 1 << SHELL_LAYER); // Roots with no shell-tagged descendant.
       try { withMainPassMatrices(activeScene, () => renderer.render(activeScene, camera)); }

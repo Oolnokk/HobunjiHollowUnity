@@ -69,7 +69,7 @@ assert.match(shader.vertexShader,/modelMatrix \* vec4\(transformed,1\.0\)/);
 assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
 assert.match(shader.fragmentShader,/hobunjiWetWorld\.y >= kinds\.z/,'GLSL exits for dry upper pixels before detailed reads');
 assert.match(shader.fragmentShader,/clamp\(tint\.a\*1\.75,0\.0,1\.0\)\*smoothstep/,'strengthen bounded opacity before applying the unchanged wet boundary');
-assert.match(shader.fragmentShader,/float submergedDepth=surfaceY-hobunjiWetWorld\.y/);
+assert.match(shader.fragmentShader,/submergedDepth=surfaceY-hobunjiWetWorld\.y/);
 assert.match(shader.fragmentShader,/smoothstep\(0\.0,0\.003,submergedDepth\)/,'ink starts only below the waterline');
 assert.match(shader.fragmentShader,/1\.0-smoothstep\(0\.012,0\.02,submergedDepth\)/,'ink vanishes in deeper submerged art');
 assert.match(shader.fragmentShader,/smoothstep\(0\.0,0\.15,tint\.a\)/,'ink fades at weak wet coverage');
@@ -128,6 +128,32 @@ assert.match(wgsl,/smoothstep\( 0\.0, 0\.003/,'WebGPU includes the submerged ink
 assert.match(wgsl,/smoothstep\( 0\.012, 0\.02/,'WebGPU includes the submerged ink falloff');
 assert.equal((wgsl.match(/textureLoad\(/g)||[]).length,4,'topology, slush heights, water heights and water color lookups');
 assert.equal((wgsl.match(/textureSample\(/g)||[]).length,1,'one authored mask sample');
+const outlineOriginal=new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.FrontSide});
+outlineOriginal.userData.hobunjiScreenOutlineMask=true;
+const otherScene=new THREE.Scene();
+assert.equal(tint.outlineMaterial(outlineOriginal,otherScene,renderer),outlineOriginal,'no atlas leakage to other scenes');
+const otherRenderer={};
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,otherRenderer),outlineOriginal,'no atlas leakage to other renderers');
+scope.end();
+const outlineVariant=tint.outlineMaterial(outlineOriginal,scene,renderer);
+assert(outlineVariant!==outlineOriginal);
+assert.equal(outlineVariant.userData.hobunjiScreenOutlineMask,true);
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineVariant,'one cached variant');
+const outlineWGSL=compile(new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(outlineVariant)));
+assert.match(outlineWGSL,/discard/,'wet outline mask discards submerged fragments');
+assert.match(outlineWGSL,/v_positionWorld\.y/);
+load('docs/js/outline-node-materials.js');
+const shell=context.OutlineNodeMaterials.shell(THREE);
+const wetShell=tint.outlineMaterial(shell,scene,renderer);
+assert(wetShell!==shell);
+assert.equal(wetShell.uniforms,shell.uniforms,'shell thickness/fog remain shared with pose parity');
+assert.equal(wetShell.vertexNode,shell.vertexNode,'no change to extrusion');
+assert.match(compile(new THREE.Mesh(mesh.geometry,wetShell)),/discard/);
+tint.setEnabled(false);
+assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOriginal,'other modes use original outline');
+tint.setEnabled(true);
+scope=prepare();assert(scope);
+
 // Original PNG coverage must precede new RGB-only wet ink. Exercise the
 // actual shipped basic shader and the portrait material's real callback.
 const portraitUtils=read('docs/js/portrait-utils.js');

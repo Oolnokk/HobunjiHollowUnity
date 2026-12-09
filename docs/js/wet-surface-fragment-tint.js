@@ -25,6 +25,8 @@
   let frames = 0, materialCount = 0, lastMaterials = 0, lastReason = 'disabled';
   const patched = new WeakSet(); // Material lifetime stays with the owning avatar.
   let gpuNodes = null;
+  let outlineScene = null, outlineRenderer = null; // Successful main preparation, consumed by the existing outline passes.
+  const outlineVariants = new WeakMap(); // One lazy wet variant per original override material.
   let slushTiles = 0, waterTiles = 0; // Counts in the current atlas for Pixel Probe.
   let atlasWater = []; // Mesh and geometry identities used to detect water rebuilds and visibility changes.
 
@@ -138,7 +140,7 @@
     return lastWetTiles>0;
   }
 
-  const glsl = `
+  const glslSample = `
     uniform float hobunjiWetActive;
     uniform sampler2D hobunjiWetHeights;
     uniform sampler2D hobunjiWetMask;
@@ -154,19 +156,20 @@
       return h.x*(1.0-max(t.x,t.y))+h.w*min(t.x,t.y)
         +(t.y>=t.x?h.z:h.y)*abs(t.x-t.y);
     }
-    vec3 hobunjiWetTint(vec3 rgb) {
-      if (hobunjiWetActive < 0.5) return rgb;
+    bool hobunjiWetSample(out float submergedDepth, out vec4 tint) {
+      submergedDepth=0.0;
+      tint=vec4(0.0);
+      if (hobunjiWetActive < 0.5) return false;
       vec2 tile=floor(hobunjiWetWorld.xz)-hobunjiWetOrigin;
-      if (any(lessThan(tile,vec2(0.0))) || any(greaterThanEqual(tile,vec2(${TILES}.0)))) return rgb;
+      if (any(lessThan(tile,vec2(0.0))) || any(greaterThanEqual(tile,vec2(${TILES}.0)))) return false;
       vec2 base=tile*vec2(5.0,4.0), size=vec2(${WIDTH}.0,${HEIGHT}.0);
       vec2 header=base+vec2(4.5,0.5);
       vec3 kinds=texture2D(hobunjiWetHeights,header/size).rgb;
       // A triangle cannot rise higher than its highest vertex. Dry tiles and
       // dry upper-body pixels need no further texture fetch or tint math.
-      if ((kinds.x < 3.5 && kinds.y < 0.5) || hobunjiWetWorld.y >= kinds.z) return rgb;
+      if ((kinds.x < 3.5 && kinds.y < 0.5) || hobunjiWetWorld.y >= kinds.z) return false;
       vec2 f=fract(hobunjiWetWorld.xz);
       float slushY=-1e6;
-      vec4 tint=vec4(0.0);
       if (kinds.x > 3.5) {
         float n=kinds.x;
         vec2 q=vec2(hobunjiWetAxis(f.x,n),hobunjiWetAxis(f.y,n));
@@ -183,7 +186,15 @@
           tint=texture2D(hobunjiWetHeights,(header+vec2(0.0,2.0))/size);
         }
       }
-      float submergedDepth=surfaceY-hobunjiWetWorld.y;
+      submergedDepth=surfaceY-hobunjiWetWorld.y;
+      return submergedDepth>0.0;
+    }
+  `;
+  const glsl = glslSample + `
+    vec3 hobunjiWetTint(vec3 rgb) {
+      float submergedDepth;
+      vec4 tint;
+      if (!hobunjiWetSample(submergedDepth,tint)) return rgb;
       vec3 wetRgb=mix(rgb,tint.rgb,clamp(tint.a*${SUBMERGED_OPACITY_GAIN},0.0,1.0)*smoothstep(0.0,0.012,submergedDepth));
       // Black authored-style ink, antialiased within a narrow submerged band.
       // The original sprite alpha is untouched; no ink in transparent holes.
@@ -194,10 +205,11 @@
     }
   `;
 
-  function nodeTint(builder, base) {
-    base();
-    const { uniform, renderGroup, texture, positionWorld, diffuseColor, floor, fract, vec2, vec4, float, min, max,
-      abs, select, smoothstep, mix, If }=THREE.TSL;
+  // Shared sampling graph. The color and outline paths use the identical
+  // surface triangulation, highest wet layer and opacity coverage.
+  function withWetSample(activeNode, visit) {
+    const { uniform, renderGroup, texture, positionWorld, floor, fract, vec2, vec4, float, min, max,
+      abs, select, If }=THREE.TSL;
     if (!gpuNodes) {
       // Static converted materials may refresh only render-scoped bindings.
       // The scope flag must still reach those draws when a mode/pass changes.
@@ -216,7 +228,7 @@
         select(p.lessThan(0.78),p.sub(0.22).div(0.56).add(1),p.sub(0.78).div(0.22).add(2)),
         select(p.lessThan(0.5),p.sub(0.22).div(0.28).add(1),
           select(p.lessThan(0.78),p.sub(0.5).div(0.28).add(2),p.sub(0.78).div(0.22).add(3)))));
-    If(n.active.greaterThan(0.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
+    If((activeNode||n.active).greaterThan(0.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
       .and(tile.x.lessThan(TILES)).and(tile.y.lessThan(TILES)),()=>{
       const base=tile.mul(vec2(5,4)),size=vec2(WIDTH,HEIGHT);
       const header=base.add(vec2(4.5,0.5));
@@ -242,13 +254,122 @@
         });
       });
       const submergedDepth=surfaceY.sub(positionWorld.y).toVar(); // Reused by tint and ink, no additional surface sampling.
+      visit(submergedDepth,tint);
+      });
+    });
+  }
+
+  function nodeTint(builder, base) {
+    base();
+    const { diffuseColor, smoothstep, min, max, mix }=THREE.TSL;
+    withWetSample(null,(submergedDepth,tint)=>{
       const amount=smoothstep(0,0.012,submergedDepth).mul(min(max(tint.a.mul(SUBMERGED_OPACITY_GAIN),0),1));
       const ink=smoothstep(0,INK_EDGE,submergedDepth)
         .mul(smoothstep(INK_CORE,INK_END,submergedDepth).oneMinus())
         .mul(smoothstep(0,INK_COVERAGE,tint.a));
       diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount).mul(ink.oneMinus()));
-      });
     });
+  }
+
+  // Only the generated limb contour is clipped. PNG ink, terrain, trees and
+  // target highlights never use these variants. No new pass or render target.
+  function isLimbOutline(object) {
+    const data=object?.userData;
+    return data?.hobunjiProceduralHand===true || data?.hobunjiProceduralFoot===true;
+  }
+  const outlineClipGLSL=glslSample+`
+    void hobunjiClipWetOutline() {
+      float depth; vec4 tint;
+      if (hobunjiWetSample(depth,tint) && tint.a>0.0) discard;
+    }
+  `;
+  const worldVarying='varying vec3 hobunjiWetWorld;';
+  const worldPositionGLSL=`
+      vec4 wetPosition=vec4(transformed,1.0);
+      #ifdef USE_INSTANCING
+        wetPosition=instanceMatrix*wetPosition;
+      #endif
+      hobunjiWetWorld=(modelMatrix*wetPosition).xyz;
+  `;
+  function outlineUniforms(uniforms) {
+    return Object.assign(uniforms,{hobunjiWetActive:{value:0},hobunjiWetHeights:atlasUniform,
+      hobunjiWetMask:maskUniform,hobunjiWetOrigin:originUniform,hobunjiWetColor:colorUniform});
+  }
+  function nodeClipOutline() {
+    const { If, Discard }=THREE.TSL;
+    const limb=window.HobunjiNodePorts.fromDrawn(0,frame=>isLimbOutline(frame.object)?1:0);
+    withWetSample(limb,(depth,tint)=>{
+      If(depth.greaterThan(0).and(tint.a.greaterThan(0)),()=>{Discard();});
+    });
+  }
+  function createWetOutline(original,renderer) {
+    const shell=original.userData?.hobunjiGeneratedShellOutline===true;
+    const screen=original.userData?.hobunjiScreenOutlineMask===true;
+    if(!shell&&!screen)return original;
+    let variant;
+    if(renderer.isWebGPURenderer && THREE.TSL && window.HobunjiNodePorts?.enabled()){
+      variant=original.clone();
+      if(shell){
+        // Keep the original thickness/fog slots and extruded vertex graph,
+        // including the limb parity owner's temporary thickness edits.
+        variant.uniforms=original.uniforms;
+        variant.vertexNode=original.vertexNode;
+        const colorNode=original.fragmentNode;
+        variant.fragmentNode=THREE.TSL.Fn(()=>{nodeClipOutline();return colorNode;})();
+      }else{
+        window.HobunjiNodePorts.extend(variant,'setupDiffuseColor','wet-limb-outline-mask-v1',(builder,base)=>{
+          base();nodeClipOutline();
+        });
+      }
+    }else{
+      if(shell){
+        variant=original.clone();
+        variant.uniforms=outlineUniforms({...original.uniforms});
+        variant.vertexShader=original.vertexShader.replace('varying float vFogDepth;',worldVarying+'\\nvarying float vFogDepth;')
+          .replace('vec4 viewPos = mvMatrix * vec4(transformed, 1.0);',worldPositionGLSL+'\\nvec4 viewPos = mvMatrix * vec4(transformed, 1.0);');
+        variant.fragmentShader=outlineClipGLSL+original.fragmentShader.replace('void main() {','void main() { hobunjiClipWetOutline();');
+      }else{
+        // ShaderMaterial provides a true per-draw uniformsNeedUpdate path
+        // even for consecutive draws of the same override. The unexpanded
+        // position is the standard basic-material morph/skin/project chain.
+        variant=new THREE.ShaderMaterial({
+          side:original.side,depthWrite:original.depthWrite,depthTest:original.depthTest,depthFunc:original.depthFunc,
+          skinning:true,morphTargets:true,
+          uniforms:outlineUniforms({}),
+          vertexShader:`
+            ${worldVarying}
+            #include <common>
+            #include <morphtarget_pars_vertex>
+            #include <skinning_pars_vertex>
+            void main() {
+              #include <begin_vertex>
+              #include <morphtarget_vertex>
+              #include <skinbase_vertex>
+              #include <skinning_vertex>
+              ${worldPositionGLSL}
+              #include <project_vertex>
+            }
+          `,
+          fragmentShader:outlineClipGLSL+'\\nvoid main(){hobunjiClipWetOutline();gl_FragColor=vec4(1.0);}',
+        });
+      }
+      variant.onBeforeRender=function(renderer,scene,camera,geometry,object){
+        this.uniforms.hobunjiWetActive.value=isLimbOutline(object)?1:0;
+        this.uniformsNeedUpdate=true;
+      };
+    }
+    variant.name=(original.name||'generated-outline')+'-wet-limbs';
+    variant.userData={...original.userData}; // Preserve secondary-pass recognition and pose parity.
+    return variant;
+  }
+  function outlineMaterial(original,scene,renderer) {
+    if(!original||!enabled||outlineScene!==scene||outlineRenderer!==renderer||!lastWetTiles)return original;
+    let variant=outlineVariants.get(original);
+    if(!variant){
+      variant=createWetOutline(original,renderer);
+      outlineVariants.set(original,variant);
+    }
+    return variant;
   }
 
   function patch(material) {
@@ -287,6 +408,7 @@
     value=value===true;
     if (value===enabled) return;
     enabled=value;scopeOpen=false;setScopeActive(false);
+    outlineScene=outlineRenderer=null;
     lastScene=null;revision=-1;
     atlasWater=[];
     lastPortraitTargets=lastPortraitPatched=lastEarlyCovers=0;
@@ -323,6 +445,7 @@
 
   function prepare(renderer,scene,player,portraits,getParts,getCovers) {
     if (!enabled || scopeOpen) return null;
+    outlineScene=outlineRenderer=null; // A failed/dry preparation cannot reuse last frame's outline atlas.
     lastPortraitTargets=lastPortraitPatched=lastEarlyCovers=0;
     if (scene!==lastScene) {lastScene=null;revision=-1;} // Do not retain an evicted scene when entering a dry or unsupported zone.
     if (!player || !renderer?.setTransparentSort) {
@@ -375,6 +498,7 @@
         if(!portraitTargets.has(mesh)&&isPlayerPart(mesh)) patchMesh(mesh);
     }
     lastMaterials=materials.size;
+    if(hasWetTiles&&materials.size>0){outlineScene=scene;outlineRenderer=renderer;}
     scopeOpen=true;
     setScopeActive(hasWetTiles&&materials.size>0);
     frames++;
@@ -478,5 +602,5 @@
   }
 
   function snapshot(){return {enabled,active:scopeActive,uploads,frames,materialCount,lastMaterials,portraitTargets:lastPortraitTargets,portraitPatched:lastPortraitPatched,earlyCovers:lastEarlyCovers,wetTiles:lastWetTiles,waterTiles,slushTiles,origin:[origin.x,origin.y],reason:lastReason};}
-  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot,beginDrawTrace,formatTrace};
+  window.WetSurfaceFragmentTint={setEnabled,prepare,snapshot,beginDrawTrace,formatTrace,outlineMaterial};
 })();
