@@ -244,7 +244,8 @@
       || !backend?.isWebGPUBackend || !backend.device || renderer._isDeviceLost || renderer.hobunjiDisposed
       || typeof geometries?.initGeometry !== 'function' || typeof geometries.has !== 'function'
       || typeof attributes?.update !== 'function' || typeof attributes.has !== 'function'
-      || typeof attributes.delete !== 'function' || typeof backend.getBufferAttribute !== 'function'
+      || typeof attributes.delete !== 'function' || typeof attributes.data?.delete !== 'function'
+      || typeof backend.getBufferAttribute !== 'function' || typeof backend.has !== 'function' || typeof backend.get !== 'function' || typeof backend.delete !== 'function'
       || !geometry?.isBufferGeometry || geometries.has(geometry)) return null;
     const entries = Object.values(geometry.attributes).map(attr => ({attr,type:1})); // r187 AttributeType.VERTEX.
     if (geometry.index) entries.push({attr:geometry.index,type:2}); // r187 AttributeType.INDEX.
@@ -269,7 +270,19 @@
         if(!current())return {cancelled:true};
         if(cursor>=entries.length)return {done:true,bytes:0};
         const {attr,type}=entries[cursor];
-        attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+        try {
+          attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+        } catch(error) {
+          // r187 Attributes.update creates a cache entry *before* allocating the
+          // buffer. A failed allocation leaves an incomplete entry that would
+          // otherwise throw during geometry.dispose and skip remaining buffers.
+          if (attributes.has(attr) && attributes.get(attr).version===undefined) {
+            attributes.data.delete(attr);
+            if (backend.has(attr)) { try { backend.get(attr).buffer?.destroy(); } finally { backend.delete(attr); } }
+            renderer.info?.destroyAttribute?.(attr);
+          }
+          throw error;
+        }
         cursor++;
         return {done:cursor===entries.length,bytes:attr.array.byteLength};
       },
