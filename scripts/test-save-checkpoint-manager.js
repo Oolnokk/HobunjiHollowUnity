@@ -614,7 +614,9 @@ const vm = require('node:vm');
     for (const slot of ['manual', 'campfire', 'auto', 'autoPrevious', 'mapChange', 'preRestore']) {
       legacy.set(key(slot), JSON.stringify({ checkpointVersion: 1, kind: slot, savedAt: 100, snapshot: makeSnapshot(slot) }));
     }
-    let failCommit = true, current = makeSnapshot('current'), applied = 0;
+    let failCommit = true, current = makeSnapshot('current'), applied = 0, failApply = false;
+    let migrationProtected = false, now = 1_000_000;
+    class RecoveryDate extends Date { static now() { return now; } }
     const storage = {
       getItem: k => legacy.get(k) ?? null,
       setItem() { throw Object.assign(new Error('localStorage quota exceeded'), { name: 'QuotaExceededError' }); },
@@ -628,7 +630,7 @@ const vm = require('node:vm');
           request.result = {
             objectStoreNames: { contains: () => true },
             close() {},
-            transaction() {
+            transaction(_name, mode) {
               const tx = {}, draft = new Map(persisted), requests = [];
               let aborted = false;
               tx.abort = () => { aborted = true; };
@@ -640,7 +642,7 @@ const vm = require('node:vm');
               tx.objectStore = () => store;
               queueMicrotask(() => {
                 requests.forEach(run => run());
-                if (aborted || failCommit) { tx.error = new Error('simulated transaction abort'); tx.onabort?.(); return; }
+                if (aborted || (failCommit && mode === 'readwrite')) { tx.error = new Error('simulated transaction abort'); tx.onabort?.(); return; }
                 persisted.clear(); for (const [k, v] of draft) persisted.set(k, v);
                 tx.oncomplete?.();
               });
@@ -654,15 +656,20 @@ const vm = require('node:vm');
     };
     const boot = () => {
       const window = {
+        __hobunjiGameStarted: true,
+        __hobunjiPlayerProfile: { characterId: 'farmer', worldId: 'world' },
+        HobunjiRuntimeSave: { isReady: () => true, flushNow: () => ({ ok: true }) },
+        HobunjiStorageQuota: { protectRecoveryMigration() { migrationProtected = true; }, finishRecoveryMigration() { migrationProtected = false; } },
         HobunjiSaveSnapshot: {
           validate(snapshot) { if (!snapshot?.meta) throw new Error('invalid'); },
           summary: () => ({}),
+          fingerprint: snapshot => JSON.stringify(snapshot),
           capture: () => JSON.parse(JSON.stringify(current)),
-          apply(snapshot) { current = JSON.parse(JSON.stringify(snapshot)); applied++; },
+          apply(snapshot) { current = JSON.parse(JSON.stringify(snapshot)); applied++; if (failApply) { failApply = false; throw new Error('partial canonical apply'); } },
         },
       };
       const document = { addEventListener() {}, querySelector() { return null; } };
-      const context = vm.createContext({ window, document, localStorage: storage, indexedDB, setTimeout, clearTimeout,
+      const context = vm.createContext({ window, document, localStorage: storage, indexedDB, setTimeout, clearTimeout, Date: RecoveryDate,
         location: { reload() {} }, console });
       vm.runInContext(source, context);
       return window.HobunjiSaveCheckpoints;
@@ -670,6 +677,7 @@ const vm = require('node:vm');
     let api = boot();
     let choices = await api.listRecoveryChoices();
     assert.equal(legacy.size, 6, 'failed migration retains all legacy checkpoints');
+    assert.equal(migrationProtected, true, 'quota eviction stays disabled after failed migration');
     assert.equal(persisted.size, 0, 'aborted migration cannot publish partial records');
     assert.ok(choices.choices.some(choice => choice.slot === 'auto' && choice.available));
     assert.equal((await api.restoreLatestAuto()).ok, false, 'restore requires a durable safety copy');
@@ -679,6 +687,7 @@ const vm = require('node:vm');
     api = boot();
     choices = await api.listRecoveryChoices();
     assert.equal(legacy.size, 0, 'legacy copies released only after successful transaction');
+    assert.equal(migrationProtected, false, 'successful migration releases the quota protection');
     assert.equal(persisted.size, 6, 'all six history slots survive migration');
     assert.ok(choices.choices.some(choice => choice.slot === 'autoPrevious' && choice.available));
 
@@ -688,6 +697,9 @@ const vm = require('node:vm');
     assert.equal(JSON.parse(persisted.get(key('preRestore'))).snapshot.meta.worlds[0].marker, 'preRestore');
 
     failCommit = false;
+    failApply = true;
+    assert.equal((await api.restoreLatestAuto()).ok, false, 'partial browser apply reports failure');
+    assert.equal(current.meta.worlds[0].marker, 'current', 'partial browser apply rolls back to its durable safety copy');
     const restored = await api.restoreLatestAuto();
     assert.equal(restored.ok, true, restored.error || 'recovery works despite full localStorage checkpoint quota');
     assert.equal(current.meta.worlds[0].marker, 'auto');
@@ -698,6 +710,25 @@ const vm = require('node:vm');
     assert.equal(api.getStatus().preRestore.snapshot.meta.worlds[0].marker, 'current', 'safety checkpoint survives page reload');
     assert.equal((await api.restorePreRestore()).ok, true);
     assert.equal(current.meta.worlds[0].marker, 'current');
+    api = boot(); await api.listRecoveryChoices();
+    await api.saveAuto({ reason: 'visibility-hidden' }); // Establish the hydration timestamp.
+    now += 400_000;
+    current = makeSnapshot('new auto');
+    const beforeRotation = new Map(persisted);
+    failCommit = true;
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, false);
+    assert.equal(persisted.get(key('auto')), beforeRotation.get(key('auto')));
+    assert.equal(persisted.get(key('autoPrevious')), beforeRotation.get(key('autoPrevious')), 'rotation failure cannot partially update history');
+    failCommit = false;
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, true);
+    assert.equal(JSON.parse(persisted.get(key('auto'))).snapshot.meta.worlds[0].marker, 'new auto');
+    // A second loaded page sees the committed history when it opens recovery.
+    const other = boot(); await other.listRecoveryChoices();
+    now += 400_000; current = makeSnapshot('newer auto');
+    assert.equal((await api.saveAuto({ reason: 'visibility-hidden' })).ok, true);
+    await other.listRecoveryChoices();
+    assert.equal(other.getStatus().auto.snapshot.meta.worlds[0].marker, 'newer auto');
+    assert.equal(other.getStatus().autoPrevious.snapshot.meta.worlds[0].marker, 'new auto');
   }
   await indexedDbRecoveryRegression(source);
 
