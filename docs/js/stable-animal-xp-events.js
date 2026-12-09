@@ -303,7 +303,17 @@
 
   function patchDenNestSystem(api) {
     if (!api || api.__stableAnimalXpEventsWrapped || typeof api.updateNestInteraction !== 'function') return api;
-    const originalUpdate = api.updateNestInteraction;
+    // Production already emits nest_stolen after the durable pickup commits.
+    // Subscribe once instead of running a second nest layout + aim query every frame.
+    if (typeof window.HobunjiActivityEvents?.on === 'function') {
+      window.HobunjiActivityEvents.on(event => {
+        if (event?.type === 'nest_stolen') awardRole('companion', XP.nestTheft, event.liveBirth ? 'stole den baby' : 'stole den egg');
+      });
+      api.__stableAnimalXpEventsWrapped = true;
+      debug.hooks.nestTheft = true;
+      return api;
+    }
+    const originalUpdate = api.updateNestInteraction; // Compatibility for isolated tools without the activity bus.
     api.updateNestInteraction = function stableAnimalXpNestUpdate(...args) {
       const nest = api.currentAimedNest?.() || null;
       const before = Number(nest?.remaining);
