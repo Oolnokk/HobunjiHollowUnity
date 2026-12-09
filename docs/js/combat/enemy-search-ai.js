@@ -34,6 +34,7 @@
   }
 
   function enemyCanSeeTarget(c, target, maxDistancePx = Infinity) {
+    if(window.ActorRegistry?.sameInstance?.(c,target)===false)return false; // Before cached sight or geometry work.
     const rangedRadiusPx = window.RangedWeapons?.rangedAttackRadiusPx?.(c) || 0; // Ranged actors may acquire targets across their weapon's true projectile reach, independently of their home leash.
     const acquisitionRadiusPx = Math.max(maxDistancePx, rangedRadiusPx);
     if (!target || target.health <= 0 || Math.hypot(target.x - c.x, target.y - c.y) > acquisitionRadiusPx) return false;
