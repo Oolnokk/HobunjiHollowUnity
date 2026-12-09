@@ -963,12 +963,12 @@
     const player = window.Combat?.deps?.player; // Used to apply maximum-resource potion/perk buffs only to their consumer.
     const isPlayer = entity === player;
     if (key === "stamina") {
-      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + purchasedCombatRank('increaseStamina') * 0.08) : 1) * combinedStatModifier(entity, ["maxStamina", "perk:increaseStamina"]); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
+      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + purchasedCombatRank('increaseStamina') * 0.08) : 1) * (isPlayer ? combinedStatModifier(entity, ["maxStamina", "perk:increaseStamina"]) : statModifier(entity, "maxStamina")); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
       const full = (entity.maxStamina || 0) * staminaMul; // Shared capacity and clamp ceiling.
       return clamp(full - getAffliction(entity, "windedStamina"), 0, full);
     }
     if (key === "health") {
-      const healthMul = (isPlayer ? 1 + purchasedCombatRank('increaseHealth') * 0.08 : 1) * combinedStatModifier(entity, ["maxHealth", "perk:increaseHealth"]); // Only Health queries need Increase Health / trinkets.
+      const healthMul = (isPlayer ? 1 + purchasedCombatRank('increaseHealth') * 0.08 : 1) * (isPlayer ? combinedStatModifier(entity, ["maxHealth", "perk:increaseHealth"]) : statModifier(entity, "maxHealth")); // Only Health queries need Increase Health / trinkets.
       const fullHealthMax = Math.max(0, (entity.maxHealth || 0) * healthMul); // Used to keep capacity afflictions nonlethal without inventing Health on entities whose authored maximum is zero.
       const rentHealth = Math.max(0, getAffliction(entity, "rentHealth")); // Persistent Wyrm-witch capacity loss; cleared only by shared sacred-ground detection.
       const afflictedHealthMax = clamp(fullHealthMax - getAffliction(entity, "congealedHealth") - rentHealth, 0, fullHealthMax); // Used as the raw Congealed-Health-reduced capacity before the living-target floor.
