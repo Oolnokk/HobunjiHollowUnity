@@ -366,6 +366,28 @@
     return true;
   }
 
+  function captureMergeCertificate(mesh,t) {
+    const entry={matrix:new Float64Array(16)}; // Immutable job-only snapshot, never mutated by ordinary stillness tracking.
+    captureMotion(entry,mesh,t);
+    const attrs=mesh.geometry.attributes;
+    entry.buffers=[attrs.position,attrs.normal,attrs.uv,attrs.color,mesh.geometry.index].map(attr=>attr ? {array:attr.array,count:attr.count,itemSize:attr.itemSize,normalized:attr.normalized} : null);
+    return entry;
+  }
+
+  function mergeCertificateMatches(entry,mesh) {
+    if (!sameMotion(entry,mesh)) return false;
+    // Detect replaced backing arrays or layout without needing a version bump.
+    // Raw writes into an unchanged array still require Three's needsUpdate.
+    const attrs=mesh.geometry.attributes;
+    const buffers=entry.buffers;
+    for(let i=0;i<5;i++){
+      const attr=i===0?attrs.position:i===1?attrs.normal:i===2?attrs.uv:i===3?attrs.color:mesh.geometry.index;
+      const cert=buffers[i];
+      if (attr && (!cert || attr.array!==cert.array || attr.count!==cert.count || attr.itemSize!==cert.itemSize || attr.normalized!==cert.normalized)) return false;
+    }
+    return true;
+  }
+
   // Both synchronous rollback and sliced jobs share exactly one merge implementation.
   // Yield at bounded vertex/triangle blocks, including the bounding-sphere pass.
   function* mergeWorldGeometrySteps(THREE, members, certificates, maxBytes = Infinity) {
@@ -390,7 +412,7 @@
     let v = 0, ix = 0;
     for (let memberIndex = 0; memberIndex < members.length; memberIndex++) {
       const mesh = members[memberIndex];
-      const valid = () => !certificates || sameMotion(certificates[memberIndex], mesh); // Check immediately before reading each resumed block.
+      const valid = () => !certificates || mergeCertificateMatches(certificates[memberIndex], mesh); // Check immediately before reading each resumed block.
       if (!valid()) return {cancelled:true};
       const g = mesh.geometry, a = g.attributes, e = mesh.matrixWorld.elements;
       const p = a.position;
@@ -781,7 +803,7 @@
     }
     for (let i=0; i<job.members.length; i++) {
       const member=job.members[i];
-      if (!visibleInScene(member,scene) || !sameMotion(job.certificates[i],member)) return null;
+      if (!visibleInScene(member,scene) || !mergeCertificateMatches(job.certificates[i],member)) return null;
       const owner=ownerOf(member,owners);
       if (!owner) return null;
       currentKind=owner.kind;
@@ -860,7 +882,7 @@
     const started = now();
     try {
       if (!slicedEnabled) { publishStagedGeometry(scene,record,key,ready,owner,t); return; }
-      const certificates = ready.map(member=>{const entry={matrix:new Float64Array(16)};captureMotion(entry,member,t);return entry;}); // Immutable buffer identities, versions and matrices for the lifetime of the job.
+      const certificates = ready.map(member=>captureMergeCertificate(member,t)); // Immutable buffer identities, versions and matrices for the lifetime of the job.
       activeMerge = {record,key,members:ready,certificates,steps:mergeWorldGeometrySteps(window.THREE,ready,certificates,MERGE_MAX_BYTES)};
       stats.slicedJobs++;
       advanceMergeSlice(scene,record,t);
