@@ -46,6 +46,7 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let stagedProp = true; // Independent staged prop group scheduling rollback.
 let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
 let opaqueWaterNoReplays = false; // Standalone renderer initially uses legacy mode; game settings enable opaque mode at startup.
 let staticWallMatrices = false; // Independent experimental matrix branch owner.
@@ -62,7 +63,7 @@ const win = {
     getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
     getDepthOutlineWobble:()=>wobble,setDepthOutlineWobble:v=>wobble=v===true},
   DenseForestWallBatches: { staticMatrixSnapshot:()=>({enabled:staticWallMatrices}), setStaticMatrixEnabled:v=>{staticWallMatrices=log('staticWallMatrices',v===true);return staticWallMatrices;} },
-  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; } },
+  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn, stagedEnabled: stagedProp }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; }, setStagedEnabled: v => stagedProp = log('stagedProp', v !== false) },
   HeldObjectRenderOrder: {
     isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
     setOpaqueWaterNoReplays: v => opaqueWaterNoReplays = log('opaqueWaterNoReplays',v === true),
@@ -122,6 +123,12 @@ const input = id => document.getElementById('settingRenderOpt_' + id);
 for (const id of ['propBatches', 'denStateMemo', 'wheelListCrossFrame', 'leanDualWieldSync', 'gearParticlesOnce', 'npcWeaponsBasePass', 'replayScissor', 'frameScopedHooks', 'treeInstancing', 'facetedRocks', 'rainSheets', 'skyClouds']) assert.ok(input(id), id + ' has a toggle');
 for (const id of ['farmTileBatches', 'grassChunks', 'wildernessDistanceCull', 'hideFadedTrees', 'replayCull']) assert.equal(input(id), null, id + ': no owner here, no row');
 assert.equal(input('propBatches').checked, false, 'reflects the applied stored value');
+assert.equal(input('stagedPropBatches').checked,true,'staging on by default');
+input('stagedPropBatches').checked=false;input('stagedPropBatches').dispatch('change');
+assert.equal(stagedProp,false,'staging can be rolled back independently');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropBatches,false);
+stagedProp=true;S.applyStored();assert.equal(stagedProp,false,'stored rollback applies on reload');
+assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropBatches'),'staging participates in automatic A/B testing');
 assert.equal(opaqueWaterNoReplays,true,'game startup enables opaque water without a stored override');
 assert.equal(input('opaqueWaterNoReplays').checked,true);
 assert.ok(S.benchmarkOptIns().some(t => t.id === 'opaqueWaterNoReplays'),'default-on opaque mode remains available for A/B');
@@ -216,6 +223,7 @@ assert.equal(input('gearParticlesOnce').checked, true);
 // Set to Defaults: every switch at its shipped value, storage cleared.
 document.getElementById('settingRenderOptResetDefaults').dispatch('click');
 assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, false, true, 0, true, true, true]);
+assert.equal(stagedProp,true,'reset restores staged group scheduling');
 assert.equal(storage.has('hobunjiRenderOptimizations'), false);
 assert.equal(outlineMode,'screen');
 assert.equal(outlineSelect.value,'screen');
