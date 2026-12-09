@@ -177,8 +177,6 @@ assert(weaving.includes('function fuseSampledPatternMasks('), 'shared mask combi
 
 assert.match(weaving, /PATTERNED_CANVAS_CACHE_LIMIT = 96/, 'raster cache has an entry bound');
 assert.match(weaving, /PATTERNED_CANVAS_CACHE_BYTES = 48 \* 1024 \* 1024/, 'raster cache caps retained RGBA memory at 48 MiB');
-assert.match(weaving, /pendingPatternStackCanvases\.set\(key, task\)/, 'identical concurrent frame requests share one in-flight bake');
-assert.match(weaving, /finally \{ if \(pendingPatternStackCanvases\.get\(key\) === task\) pendingPatternStackCanvases\.delete\(key\); \}/, 'completed and failed bakes release their pending cache entries');
 assert.match(weaving, /compactPatternCacheKey\(JSON\.stringify\(renderable\)\)/, 'long embedded motif data URLs are hashed instead of retained as cache keys');
 assert.match(weaving, /\|\$\{debugLabel\}\|/, 'the cache key separates clothing and animal outlining semantics');
 assert.match(weaving, /const renderableSlots = patterns\.flatMap\(/, 'source-slot identity is preserved even if some motif image references are absent');
@@ -227,8 +225,8 @@ const bakeWrapperStart = weaving.indexOf('  async function applyPatternStackToTi
 const bakeWrapperEnd = weaving.indexOf('  async function composePatternStackToTintedImage(', bakeWrapperStart);
 assert(bakeWrapperStart > 0 && bakeWrapperEnd > bakeWrapperStart, 'async bake wrapper exists separately from the expensive raster builder');
 const bakeWrapper = weaving.slice(bakeWrapperStart, bakeWrapperEnd);
-let rasterCount = 0, finishRaster = null, observedBakePriority = null;
-const renderGate = new Promise(resolve => { finishRaster = resolve; }); // Holds one fake bake open so two concurrent requests must join it.
+let rasterCount = 0, finishRaster = null, rejectRaster = null, observedBakePriority = null;
+let renderGate = new Promise(resolve => { finishRaster = resolve; }); // Holds one fake bake open so two concurrent requests must join it.
 const bakeEnvironment = { normalizePatternStack: patterns => patterns, cachedPatternedCanvas: () => null, pendingPatternStackCanvases: new Map(),
   patternStackRenderKey: () => 'same-baked-frame', composePatternStackToTintedImage: (...args) => { rasterCount++; observedBakePriority = args[6].pixelPriority; return renderGate; } }; // Exercises the production concurrency wrapper without needing a browser canvas.
 const bakeProbe = vm.runInNewContext(`
@@ -252,11 +250,22 @@ assert.equal(motifPromotions, 1, 'a pending motif dependency receives the inheri
 assert.equal(rasterCount, 1, 'two simultaneous equivalent requests launch exactly one expensive raster bake');
 assert.equal(bakeProbe.joinCount(), 1, 'duplicate requests are recorded by performance diagnostics');
 finishRaster(frameStub);
-Promise.all([firstBake, secondBake]).then(frames => {
+Promise.all([firstBake, secondBake]).then(async frames => {
   assert.equal(frames[0], frameStub, 'first caller receives the baked frame');
   assert.equal(frames[1], frameStub, 'second caller receives that same baked frame');
   assert.equal(bakeEnvironment.pendingPatternStackCanvases.size, 0, 'successful bakes release their in-flight entry');
   assert.equal(sourceListener,null,'successful bakes detach upstream promotion listeners');
+  renderGate = new Promise((resolve, reject) => { finishRaster = resolve; rejectRaster = reject; });
+  const failedBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test', null, 'woven-motif', { pixelPriority: joinedSource });
+  rejectRaster(new Error('raster failed'));
+  await assert.rejects(failedBake, /raster failed/);
+  assert.equal(bakeEnvironment.pendingPatternStackCanvases.size, 0, 'failed bakes release their in-flight entry');
+  assert.equal(sourceListener, null, 'failed bakes detach upstream promotion listeners');
+  renderGate = new Promise(resolve => { finishRaster = resolve; });
+  const retryBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test');
+  assert.equal(rasterCount, 3, 'a failed bake can be retried');
+  finishRaster(frameStub);
+  assert.equal(await retryBake, frameStub, 'retry returns the newly baked frame');
 }).catch(error => { console.error('Fused-pattern pending bake regression:', error); process.exitCode = 1; });
 
 
