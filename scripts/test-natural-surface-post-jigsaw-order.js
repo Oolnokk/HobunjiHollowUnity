@@ -539,6 +539,7 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   Object.assign(mat.userData,{hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:'ready'});
   const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(16,16,40,40).rotateX(-Math.PI/2),mat);m.userData.wildernessChunkOwnsGeometry=true;group.add(m);return m;};
   let canWait=true,current=true,mode='normal',registrations=0,disposals=0,submitted=0,prepared=null,source=null;
+  let knownFailure=null; // Simulates a driver error resolving before the caller can poll it.
   window.__hobunjiGameRenderer={};
   window.WildernessChunks={canWaitForGpu:g=>g===group&&canWait};
   window.HobunjiRenderer={createPropUpload(renderer,geometry){
@@ -546,7 +547,8 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
     assert(geometry!==source&&Object.values(geometry.attributes).every(a=>!Object.values(source.attributes).includes(a))&&geometry.index!==source.index,'never stage shared live attributes');
     registrations++;prepared=geometry;geometry.addEventListener('dispose',()=>disposals++);
     let cursor=0;
-    return {current:()=>current,step(){
+    return {current:()=>current,failure:()=>knownFailure,step(){
+      if(mode==='defer'&&cursor>0)return {deferred:true,bytes:0};
       if(mode==='fail')throw Error('injected native allocation failure');
       if(mode==='wait'&&cursor>0)return {waiting:true};
       if(cursor===2)return {done:true};
@@ -578,6 +580,18 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   const detached=start();group.remove(detached.mesh);assert(detached.job.next().done&&disposals===9&&detached.mesh.geometry===detached.old,'detached source releases its pending GPU output');
   const last=api.snapshot().stagedUv;
   assert(last.gpuUploadCompleted===initial.gpuUploadCompleted+1&&last.gpuUploadFallbacks===initial.gpuUploadFallbacks+3&&last.gpuUploadTimeouts===initial.gpuUploadTimeouts+1&&last.gpuUploadErrors===initial.gpuUploadErrors+1&&last.gpuUploadCancelled===initial.gpuUploadCancelled+3,'upload counters distinguish completion, rollback, failure and cancellation');
+  // A long admission delay is not a failed GPU allocation or a scope timeout.
+  mode='normal';const deferred=start();mode='defer';now+=5100;
+  const admission=deferred.job.next();assert(!admission.done&&admission.value.checkpoint==='jigsaw: shared GPU budget'&&api.snapshot().stagedUv.gpuUploadTimeouts===last.gpuUploadTimeouts,'shared budget denial never becomes a timeout');
+  deferred.job.return();mode='normal';
+  const cleanupWarn=context.console.warn;context.console.warn=()=>{};
+  try{
+    const known=start();knownFailure=Error('already resolved native error');canWait=false;
+    assert(known.job.next().done&&known.mesh.geometry===known.old&&!known.mesh.userData.terrainJigsawBaked,'urgent promotion cannot retry a known GPU allocation failure');knownFailure=null;canWait=true;
+    const cleanup=start();prepared.addEventListener('dispose',()=>{throw Error('injected native disposal failure');});canWait=false;
+    assert(cleanup.job.next().done&&cleanup.mesh.geometry===cleanup.old&&!cleanup.mesh.userData.terrainJigsawBaked,'cleanup failure retains drawable original without failing the chunk');canWait=true;
+    assert(api.snapshot().stagedUv.gpuUploadCleanupErrors===last.gpuUploadCleanupErrors+1,'cleanup failure is observable');
+  }finally{context.console.warn=cleanupWarn;}
   delete window.HobunjiRenderer;delete window.WildernessChunks;delete window.__hobunjiGameRenderer;
 }
 // Compare the actual sliced finalization helpers with native typed-array conversion
