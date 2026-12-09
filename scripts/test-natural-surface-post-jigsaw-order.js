@@ -513,6 +513,7 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   for(const m of [a,b,changed,disabled])m.material.dispose();
   assert(api.snapshot().sharedChunkTextureRefs===baseline.sharedChunkTextureRefs,'cleanup balances shared leases');
 }
+assert(post.includes('Terrain finalization: enabled='),'mobile report exposes buffer and publication diagnostics');
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
 assert(post.includes('Terrain zone-entry producer: attempts='), 'mobile report prints producer and fallback counts');
