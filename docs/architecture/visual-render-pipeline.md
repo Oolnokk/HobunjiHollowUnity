@@ -63,6 +63,10 @@ Outlines off: `main` straight to the canvas, `actorProbes`, `target`,
 (80 of them the main pass); most of the extra draws are the held-object
 replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
 
+### Held item replay quality
+
+Settings → Render optimizations → Held item replay has four live, device-local modes. Full (default) respects the existing actor X-ray switches. Water only reuses the all-actor-off path, including physical wet gear/feet and the configured submerged-portrait tint. No replay keeps ordinary held material invariants and paired portrait ordering, but skips all corrective held/water draws and water registry collection; visual depth artifacts are an accepted trade-off. Per-pixel water and slush uses the wet surface atlas to tint submerged player fragments in the main draw. Individual actor preferences are preserved when changing modes. The snapshot reports `replayMode`; defaults restore Full. Base cost A/B uses the same live owner to measure Water only, No replay and Per-pixel water and slush against the starting mode; it restores the starting mode without changing saved settings and omits variants already selected. Adaptive actor X-ray changes stand down during this benchmark and when the master mode is not Full. Pixel Probe reports the selected mode and bypass/water-only frame counters.
+
 ### Shoulder-pet paired color ordering
 
 The shoulder pet stays upright with its grip on the authored perch. It switches between two poses 180° apart, with independent head glances. The existing post-head composer hook pins the grip and resolves the heading against the final owner pose in the same frame. Both poses keep the original directional coverage: viewed from the front, the inward pet covers the owner portrait and the outward pet peeks out from behind it. The rear view reverses that order.

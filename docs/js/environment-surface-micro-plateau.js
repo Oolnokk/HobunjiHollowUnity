@@ -50,6 +50,7 @@
   let activeScene = null;
   let activeArea = null;
   let activeMode = 'none';
+  let slushFragmentRevision = 0; // Invalidates the local shader atlas only on actual cap changes.
   let activeDepth = 0; // Actual snow/slush cap thickness in the latest built mesh; used by projections, camera and rebuild decisions.
   let root = null;
   let cameraSurfaceState = null; // Built tile vertex heights used only by the camera's terrain solver.
@@ -415,6 +416,7 @@
 
   function disposeRoot() {
     cameraSurfaceState = null;
+    slushFragmentRevision++;
     if (!root) return;
     root.parent?.remove(root);
     root.traverse?.(node => node.geometry?.dispose?.());
@@ -829,6 +831,7 @@
 
     activeDepth = state.depth;
     cameraSurfaceState = state;
+    slushFragmentRevision++;
     buildCount++;
     lastBuildStartMs = started; lastBuildEndMs = now(); lastBuildArea = activeArea;
     lastBuildMs = lastBuildEndMs - started;
@@ -976,6 +979,7 @@
     state.surfaceCache[key] = undefined;
     for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
     tileEditCount++;
+    slushFragmentRevision++;
     lastTileEditChunks = dirty.size;
     lastReason = `terrain edit c${col},r${row}: ${heightChanged ? 'repositioned' : covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
     return true;
@@ -1019,6 +1023,7 @@
       if (activeMode === 'slush') cells += refreshSlushFootprint(cameraSurfaceState, buffer.mesh, depth);
     }
     activeDepth = depth;
+    slushFragmentRevision++;
     snowDepthUpdates++;
     lastDepthStartMs = started; lastDepthEndMs = now(); lastDepthArea = activeArea;
     lastDepthVertices = vertices; lastDepthFootprintCells = cells;
@@ -1136,7 +1141,11 @@
     const tileIndex = row * state.width + col - state.minCol; // Shared by the tile's height samples and depth mask.
     const heights = state.cameraHeights[tileIndex]; // Water and uncovered tiles have no camera surface.
     if (!heights) return null;
-    const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
+    return interpolateCapHeight(heights, state.cameraMasks[tileIndex], activeDepth - state.depth, x-col, z-row);
+  }
+
+  // Also used by the local fragment atlas; samples the actual mesh triangles.
+  function interpolateCapHeight(heights, mask, delta, u, v) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH)); // Matches the geometry builder's axis spacing.
     const width = heights.length === 25 ? 5 : 4;
     const i = u < inset ? 0 : width === 5 && u < 0.5 ? 1 : u < 1-inset ? width-3 : width-2;
@@ -1155,13 +1164,30 @@
     const weightFar = Math.min(a, b);
     const weightSide = Math.abs(a - b);
     const height = heights[base] * weightBase + heights[far] * weightFar + heights[side] * weightSide;
-    const delta = activeDepth - state.depth;
-    if (delta === 0) return height;
-    const mask = state.cameraMasks[tileIndex]; // Grounded lip vertices do not rise with the snow cap.
+    if (delta === 0) return height; // Grounded lip vertices do not rise with the snow cap.
     if (mask === (width === 5 ? 0x1ffffff : 0xffff)) return height + delta;
     const extraHeight = delta * (((mask >> base) & 1) * weightBase
       + ((mask >> far) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
     return height + extraHeight;
+  }
+
+  function sampleSlushFragmentTile(col, row, out) {
+    const state = cameraSurfaceState;
+    if (!state || col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return 0;
+    const index = row * state.width + col - state.minCol;
+    const heights = state.cameraHeights[index];
+    if (!heights || (heights.length !== 16 && heights.length !== 25)) return 0;
+    const delta = activeDepth - state.depth, mask = state.cameraMasks[index];
+    for (let i=0; i<heights.length; i++) {
+      out[i] = heights[i] + ((mask >> i) & 1) * delta;
+      if (!Number.isFinite(out[i])) return 0;
+    }
+    return heights.length === 25 ? 5 : 4; // Preserve original triangle diagonals, including rooted lips and contour tiles.
+  }
+  // Once per experimental main draw, never from an individual fragment or limb.
+  function slushFragmentSource(scene) {
+    if (activeMode !== 'slush' || !root || root.parent !== scene || !hasCameraSurface()) return null;
+    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask };
   }
 
   function bindGroundProjection(object) {
@@ -1248,7 +1274,7 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt, slushFragmentSource }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

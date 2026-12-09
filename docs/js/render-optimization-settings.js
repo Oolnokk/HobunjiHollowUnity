@@ -316,6 +316,12 @@
     const toggle = byId.get(id);
     if (!toggle || !toggle.available()) return null;
     on = on !== false;
+    if (id === 'opaqueWaterNoReplays' && held()?.setReplayMode) {
+      // Compatibility for callers of the old settings API, not a second setting.
+      const current = held().getReplayMode();
+      setHeldReplayMode(on ? 'opaque' : current === 'opaque' ? 'full' : current);
+      return get(id);
+    }
     toggle.write(on);
     heldMemo = null; // Read back the value the owner actually kept.
     if (!toggle.ownsPersistence) {
@@ -358,10 +364,36 @@
     return actual;
   }
 
+  function setHeldReplayMode(mode) {
+    const actual = held()?.setReplayMode?.(mode);
+    if (!actual) return null;
+    const stored = loadStored();
+    delete stored.opaqueWaterNoReplays; // Migrate the old checkbox to one authoritative mode key.
+    if (actual === 'opaque') delete stored.heldReplayMode; else stored.heldReplayMode = actual;
+    saveStored(stored);
+    refreshInputs();
+    return actual;
+  }
+
   function applyStored() {
     const stored = loadStored();
+    const modeOwner = held();
+    const unified = typeof modeOwner?.setReplayMode === 'function';
+    if (unified) {
+      // Old explicit false meant translucent Full. Old true took precedence
+      // over any experimental selection. Otherwise preserve a stored mode.
+      const mode = stored.opaqueWaterNoReplays === true ? 'opaque'
+        : ['full','water','none','material','depth','opaque'].includes(stored.heldReplayMode) ? stored.heldReplayMode
+        : stored.opaqueWaterNoReplays === false ? 'full' : 'opaque';
+      modeOwner.setReplayMode(mode);
+      if (Object.hasOwn(stored, 'opaqueWaterNoReplays')) {
+        delete stored.opaqueWaterNoReplays;
+        if (mode === 'opaque') delete stored.heldReplayMode; else stored.heldReplayMode = mode;
+        saveStored(stored);
+      }
+    }
     for (const toggle of settingsToggles) {
-      if (!toggle.applyDefaultAtStartup || typeof stored[toggle.id] === 'boolean' || !toggle.available()) continue;
+      if ((unified && toggle.id === 'opaqueWaterNoReplays') || !toggle.applyDefaultAtStartup || typeof stored[toggle.id] === 'boolean' || !toggle.available()) continue;
       try { toggle.write(toggle.on); } catch (error) { window.__farmLog?.(`[RenderOptimizationSettings] ${toggle.id}: ${error?.message || error}`, 'warn'); }
     }
     if (['shell','screen','none'].includes(stored.generatedOutlineMode)) window.WorldRenderPipeline?.setGeneratedOutlineMode?.(stored.generatedOutlineMode);
@@ -372,13 +404,14 @@
     }
     for (const [id, on] of Object.entries(stored)) {
       const toggle = byId.get(id);
-      if (!toggle || toggle.ownsPersistence || typeof on !== 'boolean' || !toggle.available()) continue;
+      if ((unified && id === 'opaqueWaterNoReplays') || !toggle || toggle.ownsPersistence || typeof on !== 'boolean' || !toggle.available()) continue;
       try { toggle.write(on); } catch (error) { window.__farmLog?.(`[RenderOptimizationSettings] ${id}: ${error?.message || error}`, 'warn'); }
     }
     refreshInputs();
   }
 
   function reset() {
+    held()?.setReplayMode?.('opaque');
     window.WorldRenderPipeline?.setGeneratedOutlineMode?.(window.WorldRenderPipeline.defaultGeneratedOutlineMode || 'screen');
     for (const toggle of settingsToggles) if (toggle.available() && get(toggle.id) !== toggle.on) set(toggle.id, toggle.on);
     for (const toggle of settingsToggles) if (toggle.slider && toggle.available()) toggle.slider.write(toggle.slider.default);
@@ -388,6 +421,9 @@
 
   const inputId = id => byId.get(id)?.input || 'settingRenderOpt_' + id;
   function refreshInputs() {
+    const replaySelect = document.getElementById('settingRenderOpt_heldReplayMode'); // Live owner value, not a cached checkbox snapshot.
+    const replayMode = held()?.getReplayMode?.();
+    if (replaySelect && replayMode && replaySelect.value !== replayMode) replaySelect.value = replayMode;
     const outlineSelect = document.getElementById('settingRenderOpt_generatedOutlineMode');
     const outlineMode = window.WorldRenderPipeline?.getGeneratedOutlineMode?.();
     if (outlineSelect && outlineMode && outlineSelect.value !== outlineMode) outlineSelect.value = outlineMode;
@@ -446,9 +482,23 @@
       select.addEventListener('change', () => setGeneratedOutlineMode(select.value));
       row.append(label,select); section.appendChild(row);
     }
+    if (held()?.setReplayMode) {
+      const row = el('label', 'settings-row');
+      const label = el('div', 'settings-label');
+      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Opaque water / slush uses ordinary depth with opaque wet surfaces and no replays. Swimming height is independent of this choice. Full uses your actor X-ray settings. Water only stamps submerged portraits and wet equipment in one colorless mask, then corrects water/slush using existing world depth. No equipment color replay or ground rebuild. No replay uses ordinary depth. Per-pixel water and slush (experimental) tints the submerged parts of your character and held items using the rendered surface height. Uses one world draw without corrective redraws. Late wet depth uses real wet surfaces and reuses existing mist portrait depth silhouettes before the water, with no added draws. Dry art without a depth silhouette or with genuinely foreground water can still overlap; Per-pixel water and slush tests physical world-space submersion.'));
+      const select = el('select');
+      select.id = 'settingRenderOpt_heldReplayMode';
+      select.style.cssText = 'max-width:45%;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);color:var(--text);align-self:center';
+      for (const [value, name] of [['opaque','Opaque water / slush (default)'],['full','Full replay'],['water','Water only'],['none','No replay'],['material','Per-pixel water and slush (experimental)'],['depth','Late wet depth (experimental)']]) {
+        const option = el('option', null, name); option.value = value; select.appendChild(option);
+      }
+      select.value = held().getReplayMode();
+      select.addEventListener('change', () => setHeldReplayMode(select.value));
+      row.append(label, select); section.appendChild(row);
+    }
     let group = null;
     for (const toggle of TOGGLES) {
-      if (!toggle.available()) continue;
+      if ((toggle.id === 'opaqueWaterNoReplays' && held()?.setReplayMode) || !toggle.available()) continue;
       if (toggle.group !== group) {
         group = toggle.group;
         const heading = el('div', 'settings-desc', group);
@@ -530,6 +580,7 @@
     setSliderValue,
     reset,
     setGeneratedOutlineMode,
+    setHeldReplayMode,
     applyStored,
     refresh: refreshInputs,
   });
