@@ -756,6 +756,9 @@
     // Keep base-pass slush behind portraits; shared wet replay handles foreground fragments.
     mesh.renderOrder = mode === 'snow' ? 2.2 : 0;
     mesh.receiveShadow = false;
+    // XZ bounds stay fixed after construction; seasonal depth uploads change Y only.
+    // Invalidate before publishing so the render scope cannot reuse the previous cohort.
+    if (mode === 'slush') root.userData.slushXZRevision++;
     root.add(mesh);
     if (raisedPositions) state.depthBuffers[state.depthBuffers.length - 1].mesh = mesh; // Retire the buffer with its edited chunk.
     return mesh;
@@ -786,6 +789,7 @@
     root.userData.environmentSurfaceRuntime = true;
     root.userData.environmentSurfaceMicroPlateau = true;
     root.userData.environmentSurfaceMode = mode;
+    if (mode === 'slush') root.userData.slushXZRevision = 0; // Producer-owned XZ membership generation.
     scene.add(root);
 
     builtTiles = 0;
@@ -899,6 +903,7 @@
   function rebuildEditedChunk(state, chunk, tiles, mode) {
     const oldMesh = chunk.mesh;
     if (oldMesh) {
+      if (mode === 'slush') root.userData.slushXZRevision++;
       root.remove(oldMesh);
       oldMesh.geometry.dispose();
       const bufferIndex = state.depthBuffers.findIndex(entry => entry.mesh === oldMesh); // Snow-only upload buffer.
@@ -1248,7 +1253,12 @@
     };
   }
 
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  // Only the producer's current root owns this static XZ contract.
+  function slushXZRevision(candidate) {
+    return candidate === root && root?.userData?.environmentSurfaceMode === 'slush'
+      ? root.userData.slushXZRevision : null;
+  }
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone
