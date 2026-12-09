@@ -38,6 +38,7 @@
   // places it here). Single-player: exactly [deps.player], so every check below reduces to the old local-player test.
   function playersHere() {
     const reg=window.ActorRegistry;
+    if(active?.instance)return window.FeyPhenomenonInstances.participants(active.instance);
     if(!reg||reg.playerCount()<2)return [deps.player];
     const zone=area();
     return reg.getPlayers().filter(p=>p===deps.player||reg.areaOf(p)===zone);
@@ -72,7 +73,7 @@
     canvas.rootledootOpaqueHeightFraction=runtime.paintPortrait(canvas,crop,{mirror:behind}); // Boss reward uses actual visible height.
   }
   function removeRoot(rec) {
-    if(!rec?.mesh)return;rec.mesh.parent?.remove(rec.mesh);rec.mesh.material?.dispose();rec.mesh=null;
+    if(!rec?.mesh)return;if(rec.instance)window.FeyPhenomenonInstances.untrackRoot(rec.instance,rec.mesh);rec.mesh.parent?.remove(rec.mesh);rec.mesh.material?.dispose();rec.mesh=null;
   }
   async function showRoot(rec,large=false) {
     const {raw,crop}=await loadArt();
@@ -88,7 +89,7 @@
     // A centered sprite at soil level is half buried, like a ripe farm Heftroot.
     root.position.set(rec.site.c+.5,deps.surfaceY(rec.site.c+.5,rec.site.r+.5)+.01,rec.site.r+.5);
     root.userData.noOutline=true;root.name=large?'fey_heftroot_reward':'heftroot_bait';
-    rec.scene.add(root);rec.mesh=root;return true;
+    rec.scene.add(root);rec.mesh=root;if(rec.instance)window.FeyPhenomenonInstances.trackRoot(rec.instance,root);return true;
   }
   function disposeActor(c) {
     const live = deps.hostiles.has(c) || deps.corpses?.has(c) || c.avatarRef?.group?.parent; // World teardown may already have disposed this actor.
@@ -104,7 +105,7 @@
     const rec=active;active=null;defeat.reset();
     if(!rec)return;removeRoot(rec);
     for(const c of rec.actors)disposeActor(c);
-    rec.actors.clear();if(rec.boss)window.BanditCaptainArmaments?.discard?.(rec.boss);
+    rec.actors.clear();if(rec.instance)window.FeyPhenomenonInstances.close(rec.instance,reason);if(rec.boss)window.BanditCaptainArmaments?.discard?.(rec.boss);
     log(reason);
   }
   function syncWorld() { journal.sync(()=>reset('world/shift changed')); }
@@ -200,7 +201,7 @@
         return makeCombatant(cfg,rank,tier,x,y,{zoneId:rec.zone});
       },
       validate:(actor,rank,point)=>tileEligible(point.c,point.r)&&(rank!=='captain'||!!actor._banditCaptainArmament),
-      adopt(actor){rec.actors.add(actor);deps.hostiles.add(actor);},
+      adopt(actor){if(rec.instance)window.FeyPhenomenonInstances.adopt(rec.instance,actor);rec.actors.add(actor);deps.hostiles.add(actor);},
       onAdopted:(_actor,_rank,point)=>deps.dirt?.(point.c,point.r),
       dispose:disposeActor,random:rand,
       onSuppressed:()=>cancelInitialAmbush(rec),
@@ -209,7 +210,7 @@
     });
   }
   function canBeginAmbush(rec){
-    return anyStandingInChunk(rec.chunk)&&deps.canActivate?.()!==false&&!npcInChunk(rec.zone,rec.chunk);
+    return anyStandingInChunk(rec.chunk)&&(rec.instance||deps.canActivate?.()!==false&&!npcInChunk(rec.zone,rec.chunk)); // Ordinary inhabitants cannot suppress an already phased fight.
   }
   function cancelInitialAmbush(rec){
     ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:true}); // No actor was adopted; the ambush may reappear after the NPC leaves.
@@ -218,7 +219,7 @@
   function onDeath(c) {
     const rec=active;
     if(!c?.rootledoot||!rec||!rec.actors.has(c))return false;
-    rec.actors.delete(c);
+    rec.actors.delete(c);if(rec.instance)window.FeyPhenomenonInstances.releaseActor(rec.instance,c);
     if(c.rootledootBig) {
       // Retain only the weapon record; the real combat avatar is removed immediately.
       rec.boss={_banditCaptainArmament:c._banditCaptainArmament};
@@ -233,6 +234,7 @@
   }
   function eligibleTarget(c,r) {
     const rec=active;if(!rec?.mesh||!ownsScene(rec)||!['bait','reward'].includes(rec.phase)||window.HarlyaoNightMarch?.suppressesExterior?.(area()))return false;
+    if(rec.instance&&window.ActorRegistry?.instanceOf(deps.player)!==rec.instance.id)return false;
     if(c!==rec.site.c||r!==rec.site.r||Math.hypot(deps.player.x/deps.TILE-c-.5,deps.player.y/deps.TILE-r-.5)>2.5)return false;
     return deps.player.health>0&&!window.PlayerDowned?.isDowned?.()&&deps.canActivate?.()!==false&&!deps.isInCombat?.(); // Combat scans only for a genuinely aimed and reachable root.
   }
@@ -246,6 +248,12 @@
     const rec=active;
     if(rec.phase==='bait'){
       if(!canBeginAmbush(rec)||!flatFootprint(rec.site.c,rec.site.r)){reset('bait suppressed before interaction');return false;}
+      const instances=window.FeyPhenomenonInstances; // Experimental entry only; no production activation yet.
+      if(instances?.isExperimentalEnabled()){
+        const occurrence=instances.open('rootledoot',rec.zone);
+        if(!occurrence||!instances.join(occurrence,deps.player)){if(occurrence)instances.close(occurrence,'entry rejected');return false;}
+        rec.instance=occurrence;
+      }
       ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:false}); // A triggered ambush is not rerolled again today after defeat or escape.
       removeRoot(rec);rec.phase='combat';rec.delay=0;void spawnWave(rec);return true;
     }
@@ -273,9 +281,10 @@
   function noteDown(attacker,damageBeyondHealth){defeat.noteDown(attacker,damageBeyondHealth);}
   function noteDownedHit(attacker,damage){defeat.noteHit(attacker,damage);}
   function handleDefeat() {
-    const rec=active;if(!rec||rec.phase!=='combat')return false;
+    const rec=active;if(!rec||rec.phase!=='combat'||(rec.instance&&window.ActorRegistry?.instanceOf(deps.player)!==rec.instance.id))return false;
     const {attributed:rootDefeat,deficit}=defeat.snapshot(); // Preserve before reset invalidates all actor and wave state.
     ledger.set(rec.key,{day:Math.floor(Number(deps.day?.())||0),cleared:false,ready:false}); // A fight crossing midnight still cannot reroll on its actual defeat day.
+    if(rec.instance)window.FeyPhenomenonInstances.leave(rec.instance,deps.player);
     if(!playersHere().some(p=>p!==deps.player&&standing(p)))reset('defeat: locale reset, all actors despawned'); // Another standing participant keeps the fight going.
     window.CookingSystem?.grantFeySight?.(1);
     if(rootDefeat&&window.HobunjiAlcohol?.triggerFeyBlackout){
@@ -300,6 +309,12 @@
       for(const who of playersHere()){if(!standing(who))continue;const p=playerTile(who);if(resumeReward(zone,chunkOf(p.c,p.r)))break;tryActivate(who);if(active)break;}
       return;
     }
+    if(rec.instance){
+      const instances=window.FeyPhenomenonInstances;
+      instances.pruneDeparted(rec.instance);
+      for(const p of playersHere())if(standing(p)&&Math.hypot(p.x/deps.TILE-rec.site.c-.5,p.y/deps.TILE-rec.site.r-.5)>chunkSize()*2)instances.leave(rec.instance,p);
+      if(!playersHere().length){reset('all participants left the Fey instance');return;}
+    }
     if(rec.phase==='combat'&&!allDown()&&playersHere().every(p=>Math.hypot(p.x/deps.TILE-rec.site.c-.5,p.y/deps.TILE-rec.site.r-.5)>chunkSize()*2)){reset('player escaped locale');return;} // Abandoned only when every participant has left.
     if(rec.phase==='bait'){
       if(!anyInChunk(rec.chunk)||npcInChunk(zone,rec.chunk)||!flatFootprint(rec.site.c,rec.site.r))reset('bait dormant');
@@ -322,7 +337,7 @@
   function serialize(){return journal.serialize();}
   function restore(raw){reset('restore');journal.restore(raw);clock.reset();}
   window.Rootledoots=Object.freeze({init,tick,action,pick,onDeath,noteDown,noteDownedHit,handleDefeat,paintPortrait,makeCombatant,serialize,restore,reset,
-    debugSnapshot:()=>({lastEvent,worldStamp:journal.stamp,checkedChunks:ledger.size,pendingRewards:pendingRewards.size,active:active&&{zone:active.zone,site:active.site,phase:active.phase,wave:active.wave,actors:active.actors.size},downedByRoot:defeat.snapshot().attributed,overkill:defeat.snapshot().deficit}),
+    debugSnapshot:()=>({lastEvent,worldStamp:journal.stamp,checkedChunks:ledger.size,pendingRewards:pendingRewards.size,active:active&&{zone:active.zone,site:active.site,phase:active.phase,wave:active.wave,actors:active.actors.size,instanceId:active.instance?.id||null},downedByRoot:defeat.snapshot().attributed,overkill:defeat.snapshot().deficit}),
     __test:Object.freeze({chunkOf,siteInChunk,npcInChunk,connectedSpawnTiles,BASE_CHANCE,WAVES})});
   window.DevCompanion?.registerStateProvider?.('rootledoots',window.Rootledoots.debugSnapshot);
 })();
