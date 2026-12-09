@@ -83,14 +83,15 @@ function testSpecialFinishers() {
   let damage = []; // Per-target outgoing damage and flags from the production combo executor.
   let sfx = 0; // Counts special-finisher confirmation cues, independently of ordinary weapon impacts.
   const bleedoutRequests = []; // Captures finisher instant-effect strength for comparison with the Quick Attack baseline.
-  const debuffRequests = []; // Captures timed-debuff power, including knockdown's duration multiplier.
+  const debuffRequests = []; // Captures timed-debuff power, including ordinary stackable debuff severity.
   const lungeStops = []; // Checks that special reach cannot stop movement on an unqualified bystander.
   const target = id => ({ id, def: { label: id }, x: 10, y: 0, health: 500, areaId: 'test' });
   const a = target('a'), b = target('b'), player = { x: 0, y: 0, angle: 0 };
   let weapon = 'hatchet'; // Weapon ownership can change between combo taps.
   const abilities = {};
   const profile = { characterId: 'test' }; // Real mastery state belongs to the character.
-  const runtime = { console, performance: { now: () => now * 1000 }, document: { addEventListener() {} },
+  const profileListeners = {}; // Capture the real load callback to exercise a saved pre-retirement finisher.
+  const runtime = { console, performance: { now: () => now * 1000 }, document: { addEventListener(name, listener) { profileListeners[name] = listener; } },
     localStorage: { getItem: () => null }, CustomEvent: class {}, };
   runtime.window = runtime;
   runtime.__hobunjiPlayerProfile = profile;
@@ -203,20 +204,37 @@ function testSpecialFinishers() {
   assert.equal(damage.at(-1).special, true, 'the thrusting combo also has a condition-qualified special finisher');
   assert.equal(runtime.Combat.comboData.lastSpecialFinisher.comboId, 'pokeCombo');
   assert.equal(runtime.Combat.comboData.lastSpecialFinisher.specialProcs, 1, 'the in-game mobile diagnostic exposes the earned proc');
-  // Preview a blunt mastery unlock without modifying the saved character; Knockdown's "power" scales its duration.
-  weapon = 'warhammer'; // Selects the blunt weapon tree for the next three strikes.
-  const bluntTree = progression.getTree('swingComboFinisher', 'blunt'); // Reuses Quick Attack's existing blunt-only knockdown option.
-  const knockdownIndex = bluntTree[0].findIndex(o => o.quickBonusDebuff?.id === 'knockdown');
-  assert.ok(knockdownIndex >= 0);
-  const knockdownPreview = progression.beginPreview(weapon, 'swingComboFinisher', 1, knockdownIndex, { demonstration: true });
-  assert.ok(knockdownPreview);
+  // A previously purchased blunt Knockdown finisher remains a paid rank,
+  // but cannot appear in previews or produce a timed debuff on a real hit.
+  weapon = 'warhammer';
+  const retiredId = 'debuff_durationS_1_id_knockdown'; // Stable identity for legacy literature and saved choices.
+  const bluntTree = progression.getTree('swingComboFinisher', 'blunt');
+  assert.ok(bluntTree.every(row => row.every(o => o.effectId !== retiredId)));
+  const retiredScroll = progression.itemKey('blunt', 1, retiredId, 'scroll');
+  items.inventory[retiredScroll] = 1;
+  assert.equal(progression.readMasteryItem(retiredScroll), false);
+  assert.equal(items.inventory[retiredScroll], 1, 'obsolete scroll is not consumed');
+  profile.abilityProgression.warhammer = { swingComboFinisher: { 1: 2, 2: 1 } }; // Rank 1 slot 2 was Knockdown; rank 2 slot 1 is Forceful Swings.
+  profileListeners.hobunjiPlayerReady({ detail: profile });
+  assert.equal(progression.isRetiredSelection(weapon, 'swingComboFinisher', 1), true);
+  assert.equal(progression.getUnlockedLevel(weapon, 'swingComboFinisher'), 2);
+  assert.equal(progression.getEffects(weapon, 'swingComboFinisher').stats.knockbackMul, .15);
+  const priorDebuffs = debuffRequests.length;
   reset();
   tap('swingCombo', [a], 1023);
   tap('swingCombo', [a], 1023.5);
   tap('swingCombo', [a], 1024);
-  assert.equal(debuffRequests.at(-1).id, 'knockdown');
-  assert.equal(debuffRequests.at(-1).power, 0.5, 'finisher knockdown lasts half as long as the same Quick Attack bonus');
-  progression.endPreview(knockdownPreview);
+  assert.equal(damage.at(-1).special, true, 'retirement does not break combo qualification');
+  assert.equal(debuffRequests.length, priorDebuffs, 'legacy Knockdown does not proc on a qualified hit');
+  // Preview the replacement independently of the persisted legacy slot.
+  const preview = progression.beginPreview(weapon, 'swingComboFinisher', 1, 0, { demonstration: true });
+  assert.ok(preview);
+  assert.equal(progression.getEffects(weapon, 'swingComboFinisher').quickBonusAfflictions.bruisedHealth, .75);
+  progression.endPreview(preview);
+  assert.equal(progression.isRetiredSelection(weapon, 'swingComboFinisher', 1), true, 'preview leaves the saved build alone');
+  assert.equal(progression.selectionCost(weapon, 'swingComboFinisher', 1), 0);
+  assert.equal(progression.choose(weapon, 'swingComboFinisher', 1, 0), true);
+  assert.equal(progression.getChosenOption(weapon, 'swingComboFinisher', 2).stat.knockbackMul, .15);
   weapon = 'hatchet'; // Restores the original weapon before the cancellation/re-entry checks.
   // The production Combat.beginStagedAction may synchronously cancel a player action
   // when CharacterActionLocks reports tools/actions locked. Such cancellations
