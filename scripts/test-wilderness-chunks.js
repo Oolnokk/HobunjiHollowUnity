@@ -380,3 +380,19 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   context.WildernessChunks.setLungePriorityEnabled(true);
   context.WildernessChunks.destroyZone('lunge-route');
 }
+
+ // An asynchronous stage boundary must return even when the entire CPU budget remains.
+{
+  const api=context.WildernessChunks,ctl=api.createZone({mapId:'gpu-boundary',scene:new Group(),cols:200,rows:200,
+    buildChunk:()=>({}),buildChunkStages:function*(ctx){
+      yield {frameBoundary:true,label:'GPU prepare'};
+      if(!ctx.forceImmediate)yield {frameBoundary:true,label:'GPU waiting'};
+      return {urgent:ctx.forceImmediate};
+    }
+  });
+  ctl.beginStaged(3,3);assert.strictEqual(ctl.stepStaged(10000),null);assert.strictEqual(ctl.snapshot().lastStage.checkpoint,'GPU prepare');
+  assert.strictEqual(ctl.stepStaged(10000),null);assert.strictEqual(ctl.snapshot().lastStage.checkpoint,'GPU waiting');
+  assert.strictEqual(ctl.load(3,3).payload.urgent,true,'urgent promotion drains stages without a promise wait');
+  ctl.beginStaged(4,3);assert.strictEqual(ctl.stepStaged(10000),null);assert.strictEqual(ctl.load(4,3).payload.urgent,true,'urgent promotion bypasses the next wait entirely');
+  api.destroyZone('gpu-boundary');
+}

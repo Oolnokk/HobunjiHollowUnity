@@ -235,6 +235,9 @@
 
   const UV_SLICE_OPS=256; // Scheduler checkpoints in the expensive UV loops, not a second frame budget.
   let stagedUvEnabled=true; // Independent streamed UV A/B control.
+  let terrainGpuUploadEnabled=true; // Native pre-upload of exclusively owned baked geometry, never shared spatial wrappers.
+  const TERRAIN_GPU_WAIT_MS=5000; // Bound unresolved driver scopes before retaining the original terrain.
+  const terrainGpuStats={jobs:0,steps:0,bytes:0,peakBytes:0,pendingBytes:0,completed:0,cancelled:0,errors:0,timeouts:0,waitFrames:0,urgentFallbacks:0,maxStepMs:0};
   const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0}; // Mobile and benchmark diagnostics.
   function* analyzeGeometry(mesh,paced) {
     let work=0;
@@ -462,6 +465,50 @@
     geometry.boundingBox=box;geometry.boundingSphere=sphere;
   }
 
+  function* stageTerrainGpu(geometry,options) {
+    // Only the existing streaming scheduler can honor an actual frame boundary.
+    if(!terrainGpuUploadEnabled||!options.allowGpuUpload?.())return true;
+    const renderer=window.__hobunjiGameRenderer;
+    let upload=null,keep=false,registered=false; // Own only the replacement's native resources until transfer to mesh.
+    try{
+      upload=window.HobunjiRenderer?.createGeometryUpload?.(renderer,geometry);
+      if(!upload)return true; // Small/unsupported geometry follows the ordinary native draw path.
+      registered=true;terrainGpuStats.jobs++;terrainGpuStats.pendingBytes+=upload.bytes;
+      let progress=performance.now();
+      yield {frameBoundary:true,label:'jigsaw: GPU prepare'}; // Never upload on the CPU completion tick.
+      for(;;){
+        if(!terrainGpuUploadEnabled||!options.allowGpuUpload?.()){
+          terrainGpuStats.urgentFallbacks++;
+          // Synchronous promotion must never spin on a pending promise. Retain the CPU geometry,
+          // release its unpublished native registration, then let the required draw upload normally.
+          geometry.dispose();registered=false;keep=true;return true;
+        }
+        if(renderer!==window.__hobunjiGameRenderer||!upload.current())return false;
+        const start=performance.now();
+        let result;
+        try{result=upload.step();}finally{terrainGpuStats.maxStepMs=Math.max(terrainGpuStats.maxStepMs,performance.now()-start);}
+        if(result.cancelled)return false;
+        if(result.waiting){
+          terrainGpuStats.waitFrames++;
+          if(performance.now()-progress>=TERRAIN_GPU_WAIT_MS){terrainGpuStats.timeouts++;return false;}
+        }else{
+          progress=performance.now();
+          const bytes=result.bytes||0;
+          if(bytes){terrainGpuStats.steps++;terrainGpuStats.bytes+=bytes;terrainGpuStats.peakBytes=Math.max(terrainGpuStats.peakBytes,bytes);}
+          if(result.done){keep=true;terrainGpuStats.completed++;return true;}
+        }
+        yield {frameBoundary:true,label:result.waiting?'jigsaw: GPU wait':'jigsaw: GPU attribute'};
+      }
+    }catch(error){
+      terrainGpuStats.errors++;
+      console.warn('[terrain GPU] pre-upload failed; retaining original geometry',error);
+      return false;
+    }finally{
+      if(upload)terrainGpuStats.pendingBytes-=upload.bytes;
+      if(registered&&!keep)terrainGpuStats.cancelled++; // Outer bake owns disposal, including registration failures.
+    }
+  }
+
   function* bakeMeshSteps(mesh,options={},paced=false) {
     let work=0;
     if (!mesh?.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || !mesh.geometry) return null;
@@ -539,16 +586,22 @@
     if(paced)yield 'jigsaw: output bounds';
     yield* computeOutputBounds(next,sliceOutput);
     if(paced)yield 'jigsaw: publish buffers';
+    // The output owns independent attributes. An aborted generator releases its registered GPU buffers;
+    // only the synchronous final commit may transfer them to the visible mesh.
+    let published=false;
+    try{
+      if(paced&&!(yield* stageTerrainGpu(next,options)))return null;
 
     const mats=Array.isArray(mesh.material)?mesh.material.slice():[mesh.material];
     for(let i=0;i<mats.length;i++)if(materialEligible(mats[i]))mats[i]=cloneJigsawMaterial(mats[i],!!wallByMaterial.get(i), options.shareChunkTexture === true, mesh.userData?.hobunjiFarmTile === true);
-    const oldGeo=mesh.geometry;mesh.geometry=next;mesh.material=Array.isArray(mesh.material)?mats:mats[0];
+    const oldGeo=mesh.geometry;mesh.geometry=next;mesh.material=Array.isArray(mesh.material)?mats:mats[0];published=true;
     mesh.userData.terrainGeometryRevision=(Number(mesh.userData.terrainGeometryRevision)||0)+1;
     if(options.disposeSource!==false){try{oldGeo.dispose?.();}catch(_){}}
     const stats={islands,triangles:eligibleTriangles,verticesBefore,verticesAfter,edgePx,edgeWorldWidth};
     mesh.userData=Object.assign({},mesh.userData,{terrainJigsawBaked:true,terrainJigsawStats:stats});
     jigsawMeshesBaked++;jigsawIslandsBaked+=stats.islands;jigsawTrianglesBaked+=stats.triangles;
     return stats;
+    }finally{if(!published)next.dispose();} // Also covers a material clone/publication failure after a successful upload.
   }
 
   function bakeMesh(mesh,options={}) {
@@ -1157,7 +1210,7 @@
     }
   }
 
-  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,bakeMeshStaged, setStagedEnabled(on){stagedUvEnabled=on!==false;return stagedUvEnabled;},scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,stagedUvEnabled,stagedUv:{...uvStageStats},edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
+  const jigsawApi={installed:true,bakeMesh:bakeMeshManually,bakeMeshStaged,setTerrainGpuUploadEnabled(on){terrainGpuUploadEnabled=on!==false;return terrainGpuUploadEnabled;}, setStagedEnabled(on){stagedUvEnabled=on!==false;return stagedUvEnabled;},scanScene:scanJigsawScene,defaults:{edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD},snapshot(){return{meshesBaked:jigsawMeshesBaked,islandsBaked:jigsawIslandsBaked,trianglesBaked:jigsawTrianglesBaked,sharedChunkTextures:chunkJigsawTextureCount,sharedChunkTextureRefs:chunkJigsawTextureRefs,sharedJigsawMaterialReuses:jigsawMaterialReuses,stagedUvEnabled,stagedUv:{...uvStageStats},terrainGpuUploadEnabled,terrainGpu:{...terrainGpuStats},edgePx:DEFAULT_EDGE_PX,edgeWorldWidth:DEFAULT_EDGE_WORLD};}};
   const chunkApi={installed:true,scanScene:scanChunkScene,snapshot(){return{sourceMeshesChunked,chunksCreated,sourceTrianglesChunked,chunkTiles:CHUNK_TILES,chunkWorldSize:CHUNK_WORLD,chunkCoordinateUnits:'tiles',rejectedTooFewBuckets,rejectedTooManyBuckets};}};
 
   window.TerrainRenderChunks = chunkApi;

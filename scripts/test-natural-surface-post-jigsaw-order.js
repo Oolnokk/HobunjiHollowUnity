@@ -555,6 +555,7 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
     assert(result.steps===18&&g.boundingBox.equals(h.boundingBox)&&g.boundingSphere.equals(h.boundingSphere),Ctor.name+' exact native bounds');
   }
 }
+assert(post.includes('Terrain GPU staging: enabled='),'mobile report exposes GPU staging work and waits');
 assert(post.includes('Terrain finalization: enabled='),'mobile report exposes buffer and publication diagnostics');
 assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
@@ -563,3 +564,44 @@ assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe 
 assert(post.includes('Terrain partition: centroidsAvoided='), 'mobile Pixel Probe exposes spatial partition work and scratch counters');
 assert(post.includes("mapper.mapGeometry(combined, { label: \`\${label}:touching-mesh-batch\` });"), 'cross-mesh plateau UVs use the central mapper');
 console.log('Terrain preparation hook, repair ordering and geometry publication passed' + (' with real Three.js r'+three.REVISION));
+
+ // B.6: the real native adapter, a controllable error-scope device, and real Three geometry.
+(async()=>{
+  const T=three,api=window.TerrainJigsawUV,scene=new T.Scene(),group=new T.Group();group.userData.wildernessChunk=true;scene.add(group);
+  const mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});Object.assign(mat.userData,{hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:'ready'});
+  const make=(n=100)=>{const mesh=new T.Mesh(new T.PlaneGeometry(16,16,n,n).rotateX(-Math.PI/2),mat);mesh.userData.wildernessChunkOwnsGeometry=true;group.add(mesh);return mesh;};
+  const realThree=window.THREE;window.THREE={...realThree,REVISION:'187'}; // Native-manager contract is specifically r187; geometry fixtures may use npm Three.
+  vm.runInContext(source('renderer-backend.js'),context);window.THREE=realThree;
+  const registered=new Set(),uploaded=new Map(),backendData=new Map(),scopes=[];
+  let uploads=0,hold=null,asyncError=null,fail=false;
+  const attributes={data:uploaded,has:a=>uploaded.has(a),get:a=>uploaded.get(a),delete(a){uploaded.delete(a);backendData.delete(a);},update(a,type){if(uploaded.has(a))return;uploaded.set(a,{});if(fail){backendData.set(a,{});throw Error('injected allocation failure');}uploaded.set(a,{version:a.version,type});backendData.set(a,{buffer:{destroy(){}}});uploads++;}};
+  const device={pushErrorScope(x){scopes.push(x);},popErrorScope(){assert(scopes.length,'error scope balanced');const type=scopes.pop();return hold||Promise.resolve(type==='validation'?asyncError:null);}};
+  const backend={isWebGPUBackend:true,device,getBufferAttribute:a=>a,has:a=>backendData.has(a),get:a=>backendData.get(a),delete:a=>backendData.delete(a)};
+  const geometries={has:g=>registered.has(g),initGeometry(g){assert(!registered.has(g),'one registration');registered.add(g);const dispose=()=>{for(const a of Object.values(g.attributes))attributes.delete(a);if(g.index)attributes.delete(g.index);registered.delete(g);g.removeEventListener('dispose',dispose);};g.addEventListener('dispose',dispose);}};
+  const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attributes,_geometries:geometries,hobunjiDeviceState:{status:'ok'}};
+  window.__hobunjiGameRenderer=renderer;
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+  const prepare=(mesh,allowed=()=>true)=>{const job=api.bakeMeshStaged(mesh,{shareChunkTexture:true,allowGpuUpload:allowed});let step;do{step=job.next();}while(!step.done&&!step.value?.frameBoundary);assert(!step.done&&step.value.label==='jigsaw: GPU prepare','large output enters native preparation');return job;};
+  const a=make(),original=a.geometry,n=uploads,job=prepare(a);
+  assert(uploads===n&&a.geometry===original,'CPU completion never uploads or publishes');
+  for(let i=0;i<4;i++){const step=job.next();assert(step.value?.frameBoundary&&a.geometry===original&&uploads===n+i+1,'one native attribute per tick');assert(scopes.length===0,'no scope spans rendering');await flush();}
+  assert(job.next().done&&a.geometry!==original&&registered.has(a.geometry)&&uploaded.size===4,'validated output published');
+  for(const x of Object.values(a.geometry.attributes))attributes.update(x,1);attributes.update(a.geometry.index,2);
+  assert(uploads===n+4,'first draw reuses staged native buffers');
+  a.geometry.dispose();a.material.dispose();assert(uploaded.size===0&&registered.size===0,'published geometry owns disposal');
+  const b=make(),oldB=b.geometry,abort=prepare(b);abort.next();abort.return();
+  assert(b.geometry===oldB&&uploaded.size===0&&registered.size===0,'generator cancellation disposes exclusive GPU resources');
+  let allow=true;const c=make(),urgent=prepare(c,()=>allow);let resolveHold;hold=new Promise(resolve=>{resolveHold=resolve;});urgent.next();assert(uploaded.size===1);
+  assert(urgent.next().value.label==='jigsaw: GPU wait','unresolved scope waits without reupload');
+  allow=false;assert(urgent.next().done&&c.userData.terrainJigsawBaked&&uploaded.size===0&&registered.size===0,'urgent arrival cannot deadlock on driver scope');resolveHold(null);hold=null;await flush();c.material.dispose();
+  const d=make(),oldD=d.geometry,loss=prepare(d);loss.next();renderer.hobunjiDeviceState.status='recovering';assert(loss.next().done&&d.geometry===oldD&&uploaded.size===0,'device loss retains original');renderer.hobunjiDeviceState.status='ok';await flush();
+  const e=make(),oldE=e.geometry,reject=prepare(e);asyncError={message:'injected asynchronous validation failure'};reject.next();await flush();asyncError=null;
+  const warn=context.console.warn;context.console.warn=()=>{};try{assert(reject.next().done&&e.geometry===oldE&&uploaded.size===0&&registered.size===0,'driver failure retains original and cleans native cache');}finally{context.console.warn=warn;}
+  const g=make(),oldG=g.geometry,stalled=prepare(g);let resolveStall;hold=new Promise(resolve=>{resolveStall=resolve;});stalled.next();now+=5100;
+  assert(stalled.next().done&&g.geometry===oldG&&uploaded.size===0&&api.snapshot().terrainGpu.timeouts>0,'driver timeout retains original');resolveStall(null);hold=null;await flush();
+  const h=make(),oldH=h.geometry,mutated=prepare(h);mutated.next();oldH.attributes.uv.needsUpdate=true;let step=mutated.next();assert(uploaded.size===0&&h.geometry===oldH,'source revision cancels uploaded replacement before restart');mutated.return();await flush();
+  assert(api.snapshot().terrainGpu.pendingBytes===0&&registered.size===0,'all job ownership balanced');
+  api.setTerrainGpuUploadEnabled(false);const off=make(),offJob=api.bakeMeshStaged(off,{shareChunkTexture:true,allowGpuUpload:()=>true});let x;do{x=offJob.next();assert(!x.value?.frameBoundary,'A/B off bypasses native staging');}while(!x.done);off.material.dispose();api.setTerrainGpuUploadEnabled(true);
+  delete window.__hobunjiGameRenderer;delete window.HobunjiRenderer;
+  console.log('terrain native upload ownership, scope waits, urgent fallback and cancellation passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});
