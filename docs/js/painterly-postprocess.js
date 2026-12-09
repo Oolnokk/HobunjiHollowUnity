@@ -588,7 +588,9 @@
     const source = String(material.fragmentShader || '');
     const colorLine = 'vec3 color = texture2D(tColor, vUv).rgb;';
     const varyingLine = 'varying vec2 vUv;';
-    const finalCompositeLine = 'gl_FragColor = vec4(mix(color, vec3(0.0), edge), 1.0);';
+    const feyCompositeLine = 'gl_FragColor = vec4(feyBlur(mix(color, vec3(0.0), edge)), 1.0);';
+    const hasFey=source.includes(feyCompositeLine); // Keep old tool preview materials compatible.
+    const finalCompositeLine = hasFey?feyCompositeLine:'gl_FragColor = vec4(mix(color, vec3(0.0), edge), 1.0);';
     if (!source.includes(colorLine) || !source.includes(varyingLine) || !source.includes(finalCompositeLine)) {
       lastError = 'Paint shader patch skipped: outline composite signature changed.';
       updateStatus();
@@ -602,7 +604,7 @@
     material.fragmentShader = source
       .replace(varyingLine, `${varyingLine}\n${FINAL_GLSL_HELPERS}`)
       .replace(colorLine, 'vec3 color = hobunjiFinishReferenceStack(vUv);')
-      .replace(finalCompositeLine, 'gl_FragColor = vec4(hobunjiPainterlyCompositeEdge(color, edge), 1.0);');
+      .replace(finalCompositeLine, hasFey?'gl_FragColor = vec4(feyBlur(hobunjiPainterlyCompositeEdge(color, edge)), 1.0);':'gl_FragColor = vec4(hobunjiPainterlyCompositeEdge(color, edge), 1.0);');
 
     material.userData ||= {};
     material.userData.hobunjiPainterlyPatched = true;
