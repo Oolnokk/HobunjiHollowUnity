@@ -549,7 +549,7 @@
       holder.visible = false; // Shown only inside renderWorldPasses.
       holder.matrixAutoUpdate = false;
       holder.userData.hobunjiZonePropBatchHolder = true;
-      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), oversize: new Set(), stagingEpoch }; // Pending groups own no geometry or GPU resources.
+      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), oversize: new Set(), gpuUploadFailed:false, stagingEpoch }; // Pending groups own no geometry or GPU resources.
       records.set(scene, record);
     }
     if (record.holder.parent !== scene) scene.add(record.holder);
@@ -834,7 +834,7 @@
       activeMerge=null;job.geometry=null;stats.gpuUploadPendingBytes=0;stats.slicedBytes=0;
       if(publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)){stats.gpuUploadCompleted++;stats.slicedCompleted++;}
     }catch(error){
-      stats.gpuUploadErrors++;
+      stats.gpuUploadErrors++; record.gpuUploadFailed=true; // Fall back for this scene until a setting epoch changes.
       cancelActiveMerge(false); // Dispose native GPU buffers via Three, originals remain visible.
       console.warn('[zone prop batches] staged GPU upload failed',error);
     }finally{stats.gpuUploadStepMsMax=Math.max(stats.gpuUploadStepMsMax,now()-started);}
@@ -858,7 +858,11 @@
       completedGeometry = outcome.geometry;
       const owner = validateCompletedMerge(job, scene, t);
       if (!owner) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
-      const upload = gpuUploadEnabled ? window.HobunjiRenderer?.createPropUpload?.(window.__hobunjiGameRenderer,completedGeometry) : null;
+      let upload=null; // Unsupported renderer or small proxy keeps ordinary first-draw behavior.
+      if(gpuUploadEnabled && !record.gpuUploadFailed) {
+        try { upload=window.HobunjiRenderer?.createPropUpload?.(window.__hobunjiGameRenderer,completedGeometry); }
+        catch(error){record.gpuUploadFailed=true;stats.gpuUploadErrors++;console.warn('[zone prop batches] GPU preparation registration failed',error);stats.slicedCancelled++;stats.stagedCancelled++;return;}
+      }
       if(upload) {
         job.geometry=completedGeometry;job.upload=upload;job.steps=null;
         activeMerge=job;completedGeometry=null;stats.gpuUploadJobs++;stats.gpuUploadPendingBytes=upload.bytes;stats.slicedBytes=upload.bytes;
@@ -976,6 +980,7 @@
     record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
     if (record.stagingEpoch !== stagingEpoch) {
       stats.stagedCancelled += record.pending.size;
+      record.gpuUploadFailed=false; // A/B change permits another attempt after a prior allocation failure.
       record.oversize.clear(); // Mode changes also reset size refusals.
       record.pending.clear(); // No queued work survives a disable/rollback, even in cached scenes.
       record.stagingEpoch = stagingEpoch;
