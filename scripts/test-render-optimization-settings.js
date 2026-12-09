@@ -46,6 +46,7 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let gpuUpload = true; // C.3 independent rollback.
 let slicedProp = true; // C.2 independent rollback.
 let stagedProp = true; // Independent staged prop group scheduling rollback.
 let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
@@ -64,7 +65,7 @@ const win = {
     getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
     getDepthOutlineWobble:()=>wobble,setDepthOutlineWobble:v=>wobble=v===true},
   DenseForestWallBatches: { staticMatrixSnapshot:()=>({enabled:staticWallMatrices}), setStaticMatrixEnabled:v=>{staticWallMatrices=log('staticWallMatrices',v===true);return staticWallMatrices;} },
-  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn, stagedEnabled: stagedProp, slicedEnabled: slicedProp }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; }, setStagedEnabled: v => stagedProp = log('stagedProp', v !== false), setSlicedEnabled: v => slicedProp = log('slicedProp',v!==false) },
+  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn, stagedEnabled: stagedProp, slicedEnabled: slicedProp, gpuUploadEnabled:gpuUpload }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; }, setStagedEnabled: v => stagedProp = log('stagedProp', v !== false), setSlicedEnabled: v => slicedProp = log('slicedProp',v!==false),setGpuUploadEnabled:v=>gpuUpload=log('gpuUpload',v!==false) },
   HeldObjectRenderOrder: {
     isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
     setOpaqueWaterNoReplays: v => opaqueWaterNoReplays = log('opaqueWaterNoReplays',v === true),
@@ -136,6 +137,11 @@ assert.equal(slicedProp,false);
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).slicedPropBatches,false);
 slicedProp=true;S.applyStored();assert.equal(slicedProp,false);
 assert.ok(S.benchmarkOptIns().some(t=>t.id==='slicedPropBatches'));
+assert.equal(input('stagedPropGpuUpload').checked,true);
+input('stagedPropGpuUpload').checked=false;input('stagedPropGpuUpload').dispatch('change');assert.equal(gpuUpload,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropGpuUpload,false);
+gpuUpload=true;S.applyStored();assert.equal(gpuUpload,false);
+assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropGpuUpload'));
 assert.equal(opaqueWaterNoReplays,true,'game startup enables opaque water without a stored override');
 assert.equal(input('opaqueWaterNoReplays').checked,true);
 assert.ok(S.benchmarkOptIns().some(t => t.id === 'opaqueWaterNoReplays'),'default-on opaque mode remains available for A/B');
@@ -232,6 +238,7 @@ document.getElementById('settingRenderOptResetDefaults').dispatch('click');
 assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, false, true, 0, true, true, true]);
 assert.equal(stagedProp,true,'reset restores staged group scheduling');
 assert.equal(slicedProp,true,'reset restores sliced geometry scheduling');
+assert.equal(gpuUpload,true,'reset restores staged GPU upload');
 assert.equal(storage.has('hobunjiRenderOptimizations'), false);
 assert.equal(outlineMode,'screen');
 assert.equal(outlineSelect.value,'screen');
