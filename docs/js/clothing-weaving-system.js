@@ -3155,7 +3155,7 @@
       }catch(_){shadeCanvas=null;}
     }
     const sharedPixelWork=window.PixelWorkYield;
-    const pixelPriority=options.pixelPriority===3?3:0; // Scheduling only: never part of the generated texture identity.
+    const pixelPriority=options.pixelPriority??0; // Dynamic scheduling only; never part of the generated texture identity.
     const pixelWork=sharedPixelWork&&pixelPriority?{
       ...sharedPixelWork,
       maybeYield:()=>sharedPixelWork.maybeYield?.(pixelPriority),
@@ -3238,6 +3238,7 @@
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
   const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
   let weavingRasterActive=false, weavingRasterStreak=0;
+  const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority; // Late animal dependency promotions affect pending raster selection.
   function queueWeavingRaster(compose,priority){
     return new Promise((resolve,reject)=>{
       weavingRasterQueue.push({compose,priority,resolve,reject});
@@ -3247,11 +3248,11 @@
   async function drainWeavingRaster(){
     try{
       while(weavingRasterQueue.length){
-        const urgent=weavingRasterQueue.findIndex(job=>job.priority===3);
-        const ordinary=weavingRasterQueue.findIndex(job=>job.priority!==3);
+        const urgent=weavingRasterQueue.findIndex(job=>weavingPriority(job)===3);
+        const ordinary=weavingRasterQueue.findIndex(job=>weavingPriority(job)!==3);
         const pick=urgent>=0&&(weavingRasterStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
         const job=weavingRasterQueue.splice(pick,1)[0];
-        weavingRasterStreak=job.priority===3?weavingRasterStreak+1:0;
+        weavingRasterStreak=weavingPriority(job)===3?weavingRasterStreak+1:0;
         try{job.resolve(await job.compose());}catch(error){job.reject(error);}
       }
     }finally{weavingRasterActive=false;}

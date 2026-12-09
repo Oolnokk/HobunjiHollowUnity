@@ -211,7 +211,7 @@
         : (blinkShut ? spec.eyes.blink : spec.eyes.open); // Exact selected state; no unnecessary closed-eye upload.
       urls.add(eye);
     }
-    for (const url of urls) if (url) loadImage(url).catch(() => null); // Network I/O overlaps older queued pixel work; no unhandled preload failure.
+    for (const url of urls) if (url) loadImage(url, true).catch(() => null); // Network I/O overlaps older queued pixel work; no unhandled preload failure.
     if (!spec.fullBaseRecolor && !spec.preferSourceKeyRecolor) loadBaseMasks().catch(() => null); // Mask JSON overlaps source PNG downloads.
     petSpritePrefetches++;
   }
@@ -231,9 +231,14 @@
   }
 
   const _imageCache = new Map(); // url -> Promise<HTMLImageElement>
-  function loadImage(url) {
+  const pendingImages = new Map(); // Retain only unfinished elements so a pet can promote an existing download.
+  function loadImage(url, urgent = false) {
     const resolvedUrl = docsUrl(url); // Nested Character Studio and ordinary game pages now share one authoritative creature compositor.
-    if (_imageCache.has(resolvedUrl)) return _imageCache.get(resolvedUrl);
+    if (_imageCache.has(resolvedUrl)) {
+      const pending = pendingImages.get(resolvedUrl);
+      if ((urgent || activeComposePriority === 3) && pending && 'fetchPriority' in pending) pending.fetchPriority = 'high';
+      return _imageCache.get(resolvedUrl);
+    }
     const p = new Promise((resolve, reject) => {
       const img = new Image();
       // Without this, an image served from a different origin than the page
@@ -246,8 +251,10 @@
       // server send back Access-Control-Allow-Origin, which raw file CDNs
       // already do for exactly this reason.
       img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Failed to load ' + resolvedUrl));
+      if ((urgent || activeComposePriority === 3) && 'fetchPriority' in img) img.fetchPriority = 'high';
+      pendingImages.set(resolvedUrl, img);
+      img.onload = () => { pendingImages.delete(resolvedUrl); resolve(img); };
+      img.onerror = () => { pendingImages.delete(resolvedUrl); reject(new Error('Failed to load ' + resolvedUrl)); };
       img.src = resolvedUrl;
     });
     _imageCache.set(resolvedUrl, p);
@@ -305,7 +312,7 @@
     await budget.processPixels('shade-fill', px, {
       targetRgb, mask, sourceKey: sourceKey ? { ...sourceKey } : null,
       shadeReference: authoredShadeReference(sourceReferenceHex), config, debugLabel,
-    }, fallback, { priority: activeComposePriority });
+    }, fallback, { priority: composePixelPriority });
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
@@ -362,7 +369,7 @@
     if (!masks) _sourceKeyPaintMasks.set(image, masks = new Map());
     const key = [sourceKey.hex, sourceKey.hueTolerance, sourceKey.minSaturationRatio, sourceKey.minValue].join('|'); // Distinguishes source-key rules for cached sprites.
     if (masks.has(key)) return masks.get(key);
-    await window.PixelWorkYield?.maybeYield(activeComposePriority);
+    await window.PixelWorkYield?.maybeYield(composePixelPriority);
     const width = image.naturalWidth, height = image.naturalHeight;
     const canvas = makeCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -377,7 +384,7 @@
   async function artworkAlphaMask(url) {
     const image = await loadImage(url);
     if (_artworkAlphaMasks.has(image)) return _artworkAlphaMasks.get(image);
-    await window.PixelWorkYield?.maybeYield(activeComposePriority);
+    await window.PixelWorkYield?.maybeYield(composePixelPriority);
     const width = image.naturalWidth, height = image.naturalHeight;
     const canvas = makeCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -432,20 +439,20 @@
       const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0);
       const data = ctx.getImageData(0, 0, c.width, c.height);
-      await window.PixelWorkYield?.maybeYield(activeComposePriority);
+      await window.PixelWorkYield?.maybeYield(composePixelPriority);
       await recolorPixelsAsync(data.data, targetRgb, options);
-      await window.PixelWorkYield?.maybeYield(activeComposePriority);
+      await window.PixelWorkYield?.maybeYield(composePixelPriority);
       ctx.putImageData(data, 0, 0);
       return c;
     };
-    return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job, activeComposePriority) : job();
+    return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job, composePixelPriority) : job();
   }
   async function recoloredBase(url, color, mask, allowUnmasked = false, sourceReferenceHex = null, kind = '', sourceKey = null) {
     const key = `base|${url}|${color}|ref:${sourceReferenceHex || 'auto'}|full:${allowUnmasked}|key:${sourceKey?.hex || ''}`;
     if (_recolorCache.has(key)) return cachedRecolor(key);
     const promise = (async () => {
       const img = await loadImage(url);
-      await window.PixelWorkYield?.maybeYield(activeComposePriority); // Lets a frame present between queued recolor passes (see pixel-work-yield.js).
+      await window.PixelWorkYield?.maybeYield(composePixelPriority); // Lets a frame present between queued recolor passes (see pixel-work-yield.js).
       mask = fitMaskToImage(mask, img.naturalWidth, img.naturalHeight);
       const maskMatches = !!mask && mask.width === img.naturalWidth && mask.height === img.naturalHeight; // Used to choose authored-region recolor versus an explicitly allowed full-sprite recolor.
       if (!maskMatches && !allowUnmasked && !sourceKey) return img;
@@ -465,7 +472,7 @@
     if (_recolorCache.has(key)) return cachedRecolor(key);
     const promise = (async () => {
       const img = await loadImage(url);
-      await window.PixelWorkYield?.maybeYield(activeComposePriority);
+      await window.PixelWorkYield?.maybeYield(composePixelPriority);
       return paintRecolor(img, hexToRgb(color), sourceKey // Keyed: preserve non-coat detail present in Moot's overcoat PNG.
         ? { sourceKey, sourceReferenceHex, debugLabel: `animal-pattern:${url}` }
         : {});
@@ -626,9 +633,9 @@
         setPatternPaintDebug(regionId, { ...debugBase, status: 'failed', reason: 'weaving stack compositor unavailable', motifRefs });
         return null;
       }
-      if (regionMask) await window.PixelWorkYield?.maybeYield(activeComposePriority);
+      if (regionMask) await window.PixelWorkYield?.maybeYield(composePixelPriority);
       const clippedSource = regionMask ? maskedRegionCanvas(imageOrCanvas, regionMask) : imageOrCanvas;
-      const rendered = await compositor(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern', { ...(compositorOptions || {}), fusedPrimaryCount, pixelPriority: activeComposePriority }); // Same-layer masks are unioned; a distinct overpass still retains its clearance and secondary ink.
+      const rendered = await compositor(clippedSource, patterns, dyeHex, cachePrefix, null, 'animal-surface-pattern', { ...(compositorOptions || {}), fusedPrimaryCount, pixelPriority: composePixelPriority }); // Same-layer masks are unioned; a distinct overpass still retains its clearance and secondary ink.
       const applied = !!rendered && rendered !== clippedSource;
       setPatternPaintDebug(regionId, {
         ...debugBase,
@@ -667,6 +674,7 @@
   const composeQueue = []; // Pending whole-appearance jobs (fur, inherited patterns, Color Pools motifs and eyes).
   const COMPOSE_PET_BURST = 4; // One lower-priority job after four pet jobs prevents indefinite starvation.
   let activeComposePriority = 0; // Forward the single active animal composition's priority to its serialized raster jobs.
+  const composePixelPriority = () => activeComposePriority; // Queued dependencies see promotions that arrive after enqueue.
   let composePending = 0, composeActive = 0; // Existing mobile cache counters include queued and active jobs.
   let composeFailures = 0, lastComposeFailure = null; // Incomplete frames reject and retry, never become cached plain sprites.
   let composeDrainScheduled = false, composePetStreak = 0; // At most one active queue drain.
@@ -776,8 +784,12 @@
     });
   }
 
+  function markComposeStage(stage) {
+    if(activeComposeJob){activeComposeJob.stage=stage;activeComposeJob.stageStartedAt=Date.now();}
+  }
   async function composeFrameNow(kind, frame, genotype, blinkShut = false) {
     const t0 = performance.now();
+    markComposeStage('masks');
     lastPatternPaintDebug = { kind, frame, layers: {} }; // Reset per composite so Character Studio status reflects this exact preview frame.
     const spec = SPECIES[kind];
     genotype = effectiveGenotype(kind, genotype); // Supports permanent-shell rendering on old saves.
@@ -788,6 +800,7 @@
     const baseUrl = spec.base[frame] || spec.base.idle;
     const masks = spec.fullBaseRecolor || spec.preferSourceKeyRecolor ? null : await loadBaseMasks(); // Mint Grehlr and full-recolor species bypass legacy gray masks; hue-selected coats must not tint unrelated anatomy.
     const tMasks = performance.now();
+    markComposeStage('base recolor');
     const mask = masks?.[kind]?.[frame];
     const baseColor = genotype?.base?.color; // Primary body pigment always colors the base.
     const fullBaseRecolor = spec.fullBaseRecolor === true; // Used by species whose base sprite itself is the recolorable coat instead of requiring a separate region mask.
@@ -804,6 +817,7 @@
       ? await recoloredBase(baseUrl, baseColor, mask, fullBaseRecolor, spec.baseShadeReferenceHex || null, kind, sourceKey)
       : await loadImage(baseUrl);
     const tBase = performance.now();
+    markComposeStage('coat patterns');
     const bw = baseSource.naturalWidth || baseSource.width, bh = baseSource.naturalHeight || baseSource.height;
     const c = makeCanvas(bw, bh), ctx = c.getContext('2d');
     const drawnPatterns = []; // Shared diagnostics include anatomical underlays as well as ordinary optional overlays.
@@ -941,6 +955,7 @@
       } else if (!painted) ctx.drawImage(overlay.image, 0, 0, c.width, c.height); // Ordinary unpainted creatures draw their authored beard once, after the belly.
       drawnPatterns.push(overlay.id + '(default)'); // Anatomical overlay remains non-genetic and unselectable in Color Pools.
     }
+    markComposeStage('eyes');
     const eyeSkinColor = eyeSkinTintColor(kind, genotype, baseColor); // Nelk spectacles color overrides its base coat only when the pattern is expressed.
     if (spec.eyes) {
       const eyeUrl = spec.eyes.mode === 'cycle'
@@ -957,6 +972,7 @@
         incompleteLayers.push('eyes');
       }
     }
+    markComposeStage('finish');
     if (typeof spec.finishComposite === 'function') {
       // Species-owned last pass over the finished card (e.g. Skeeri marker eyes
       // recolored to their dye with a baked glow). Its inputs must be covered
@@ -1037,7 +1053,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority === 3).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt)} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);

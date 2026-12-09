@@ -23,10 +23,10 @@ self.onmessage=async event=>{
       self.ColorFill.shadeFillPixels(data,args.targetRgb,{applyMask:mask,sampleMask:mask,shadeReference:args.shadeReference||null,debugLabel:args.debugLabel||null});
       shadeFill=self.ColorFill.debugSnapshot().lastShadeFill;
     }else if(kind==='weaving-motif'){
-      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261208pixelQueue6');
+      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261208petLatency1');
       self.WeavingPixelMath.prepareWeavingMotifBuffer(data,args);
     }else if(kind==='weaving-compose'){
-      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261208pixelQueue6');
+      if(!self.WeavingPixelMath)importScripts('clothing-weaving-system.js?v=20261208petLatency1');
       const sequence=self.ColorFill.debugSnapshot().shadeFillSequence;
       await self.WeavingPixelMath.composeWeavingPixels(data,args);
       const debug=self.ColorFill.debugSnapshot();

@@ -64,6 +64,47 @@ const api = sandbox.PixelWorkYield;
   assert.equal(outcomes[4].status,'rejected');
   assert.equal(api.getDebug().active,0);
   assert.equal(api.getDebug().queued,0);
+  // A wildlife composition already waiting on the raster queue becomes an urgent dependency.
+  let dynamicPriority=0, unblock, enter;
+  const enteredDynamic=new Promise(resolve=>{enter=resolve;});
+  const dynamicOrder=[];
+  const holding=api.runCanvasJob(async()=>{enter();await new Promise(resolve=>{unblock=resolve;});});
+  await enteredDynamic;
+  const ordinaryJob=api.runCanvasJob(()=>dynamicOrder.push('ordinary'));
+  const promotedJob=api.runCanvasJob(()=>dynamicOrder.push('promoted'),()=>dynamicPriority);
+  dynamicPriority=3;
+  unblock();
+  await Promise.all([holding,ordinaryJob,promotedJob]);
+  assert.deepEqual(dynamicOrder,['promoted','ordinary'],'queued raster dependency sees late priority promotion');
+
+  // Simulate an already-occupied pixel worker, ordinary queued art and a late-promoted pet.
+  const dispatches=[], workerJobs=[];
+  class HeldWorker {
+    postMessage(message){dispatches.push(message.kind);workerJobs.push(()=>this.onmessage({data:{id:message.id,buffer:message.buffer,ms:1}}));}
+    terminate(){}
+  }
+  const workerSandbox={performance:{now:()=>0},document:{currentScript:{src:'https://example.test/js/pixel-work-yield.js'}},URL,Worker:HeldWorker,setTimeout,clearTimeout,ArrayBuffer,Uint8ClampedArray};
+  workerSandbox.window=workerSandbox;
+  vm.runInNewContext(source,workerSandbox);
+  const workerApi=workerSandbox.PixelWorkYield;
+  const submit=(kind,priority=0)=>workerApi.processPixels(kind,new Uint8ClampedArray(4),{},()=>{throw Error('unexpected fallback');},{priority});
+  const firstWorker=submit('active');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const ordinaryWorker=submit('ordinary');
+  let latePriority=0;
+  const petWorker=submit('pet',()=>latePriority);
+  latePriority=3;
+  const extraWorker=submit('extra');
+  for(let j=0;j<4;j++){
+    assert.equal(workerJobs.length,1,'only one worker dispatch is active');
+    workerJobs.shift()();
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  await Promise.all([firstWorker,ordinaryWorker,petWorker,extraWorker]);
+  assert.deepEqual(dispatches,['active','pet','ordinary','extra'],'late pet promotion overtakes older ordinary pixel jobs');
+  assert.equal(workerApi.getDebug().workerPriorityGrants,1);
+  assert.equal(workerApi.getDebug().waitingWorkerJobs,0);
+
   // Fake native task scheduler: initial-pet slices receive user-visible priority, not a larger budget.
   let priorityClock=0;
   const posted=[], resumed=[];
