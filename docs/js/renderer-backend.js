@@ -293,7 +293,7 @@
     geometries.initGeometry(geometry);
     let cursor=0, pending=null, failure=null; // Error-scope results are observed on later renders; callbacks never publish or retain the scene.
     return {
-      bytes, current,
+      bytes, current, failure:()=>failure, // Read-only status for urgent fallback; never submits work.
       step() {
         if(!current())return {cancelled:true};
         if(failure)throw failure;
