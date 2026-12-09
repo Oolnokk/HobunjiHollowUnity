@@ -44,7 +44,7 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x817c70, opacity: 0.50, transparent: true, textured: true, depthWrite: false }),
+    slush: Object.freeze({ color: 0x817c70, opacity: 0.90, transparent: true, textured: true, depthWrite: false }),
   });
 
   let activeScene = null;
@@ -73,7 +73,7 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.82, 1.00]); // Wet mud through ice-rich snow; fixed mask averages about 90% opacity.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
   const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
@@ -274,7 +274,7 @@
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
       const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
-      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 90% mean opacity.
       const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
       const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
       pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
@@ -1252,7 +1252,7 @@
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
-      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]) : null,
       slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
       slushTextureState,
       slushUvMapRuns,

@@ -9,7 +9,8 @@
   // heights and its color/opacity in rows 1 and 2 of each tile.
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
-  const SUBMERGED_OPACITY_GAIN = 1.75; // Strengthens actor tint in both shader backends, not the world surface or wetness boundary.
+  const WATER_TINT_GAIN = 1.75; // Preserve existing ordinary water tint; slush uses its authored 90% mask without gain.
+  const SLUSH_FALLBACK_ALPHA = Math.round(0.90 * 255); // Matches the untextured Coldmuck cap until its mask is ready.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -36,7 +37,7 @@
     atlas.flipY = false;
     atlasUniform.value = atlas;
     // Keep texture bindings stable even when the cap's asynchronous mask loads.
-    mask = new THREE.DataTexture(new Uint8Array(MASK_SIZE * MASK_SIZE * 4).fill(128),
+    mask = new THREE.DataTexture(new Uint8Array(MASK_SIZE * MASK_SIZE * 4).fill(SLUSH_FALLBACK_ALPHA),
       MASK_SIZE, MASK_SIZE, THREE.RGBAFormat);
     mask.minFilter = mask.magFilter = THREE.LinearFilter;
     mask.wrapS = mask.wrapT = THREE.RepeatWrapping;
@@ -131,7 +132,7 @@
     if (sourceMask!==lastSourceMask) {
       lastSourceMask=sourceMask;
       if(sourceMask?.image?.data?.length===mask.image.data.length) mask.image.data.set(sourceMask.image.data);
-      else mask.image.data.fill(128); // A newly loading/unavailable cap must not inherit the previous scene's mask.
+      else mask.image.data.fill(SLUSH_FALLBACK_ALPHA); // Match the cap fallback rather than inheriting the previous scene's mask.
       mask.needsUpdate=true;
       if (renderer.isWebGPURenderer && renderer.hasInitialized?.()) renderer.initTexture(mask);
     }
@@ -182,6 +183,7 @@
         if (waterY >= slushY) {
           surfaceY=waterY;
           tint=texture2D(hobunjiWetHeights,(header+vec2(0.0,2.0))/size);
+          tint.a=clamp(tint.a*${WATER_TINT_GAIN},0.0,1.0);
         }
       }
       submergedDepth=surfaceY-hobunjiWetWorld.y;
@@ -194,7 +196,7 @@
       vec4 tint;
       if (!hobunjiWetSample(submergedDepth,tint)) return rgb;
       // Tint only; existing outline passes own the contour.
-      return mix(rgb,tint.rgb,clamp(tint.a*${SUBMERGED_OPACITY_GAIN},0.0,1.0)*smoothstep(0.0,0.012,submergedDepth));
+      return mix(rgb,tint.rgb,tint.a*smoothstep(0.0,0.012,submergedDepth));
     }
   `;
 
@@ -244,6 +246,7 @@
         If(waterY.greaterThanEqual(surfaceY),()=>{
           surfaceY.assign(waterY);
           tint.assign(n.atlas.sample(header.add(vec2(0,2)).div(size)));
+          tint.a.assign(min(max(tint.a.mul(WATER_TINT_GAIN),0),1));
         });
       });
       const submergedDepth=surfaceY.sub(positionWorld.y).toVar(); // Shared by the tint and outline clipping paths.
@@ -254,9 +257,9 @@
 
   function nodeTint(builder, base) {
     base();
-    const { diffuseColor, smoothstep, min, max, mix }=THREE.TSL;
+    const { diffuseColor, smoothstep, mix }=THREE.TSL;
     withWetSample(null,(submergedDepth,tint)=>{
-      const amount=smoothstep(0,0.012,submergedDepth).mul(min(max(tint.a.mul(SUBMERGED_OPACITY_GAIN),0),1));
+      const amount=smoothstep(0,0.012,submergedDepth).mul(tint.a);
       diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount));
     });
   }
@@ -391,9 +394,9 @@
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <specularmap_fragment>','diffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);\n#include <specularmap_fragment>'); // After authored ink/alpha policy, before outgoing RGB is calculated.
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v7',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v8',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v7';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v8';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;
