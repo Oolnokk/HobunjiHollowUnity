@@ -41,7 +41,7 @@ const stripGenerator = (text, header, until) => {
   assert.ok(to > from, `end marker for ${header}`);
   return text.slice(0, from) + text.slice(to);
 };
-let scrubbed = stripGenerator(body, 'function* buildRuntimeChunkStages(ctx) {', 'const buildRuntimeChunk = ctx =>'); // The streamed-chunk stages (their own scheduler).
+let scrubbed = stripGenerator(body, 'function* buildRuntimeChunkStages(ctx, paced = true) {', 'const buildRuntimeChunk = ctx =>'); // The streamed-chunk stages (their own scheduler).
 scrubbed = stripGenerator(scrubbed, 'function* disposeRuntimeChunkStages(record) {', 'const disposeRuntimeChunk = '); // The streamed-chunk disposal stages (same scheduler as the build stages).
 scrubbed = stripGenerator(scrubbed, 'function* phaseBreak()', 'beginPhase();\n'); // The one suspension point itself.
 const yieldTokens = [...scrubbed.matchAll(/\byield\b\*?(?: phaseBreak\(\))?/g)].map(match => ({ at: match.index, text: match[0] }));
