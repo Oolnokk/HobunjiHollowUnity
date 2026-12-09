@@ -521,7 +521,7 @@
         batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
         batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
       } catch (error) {
-        geometry.dispose();
+        if (!preparedGeometry) geometry.dispose(); // Prepared geometry stays owned by the publication caller until attachment.
         if (furnitureKey) material?.dispose();
         throw error;
       }
@@ -817,6 +817,7 @@
     // No furniture clones or material/state transitions: Three's native cache
     // key stays identical for these plain triangle-list meshes with the same layout.
     if(!reuseProxyEnabled || !mesh || previous.furnitureKey || owner.kind==='furniture'
+      || isCustomShader(mesh.material) || mesh.material.wireframe // Custom programs and generated wireframe index state retain replacement semantics.
       || mesh.parent!==record.holder || !mesh.visible || mesh.material!==drawnMaterial(first)
       || mesh.layers.mask!==first.layers.mask || mesh.castShadow!==first.castShadow
       || mesh.receiveShadow!==first.receiveShadow || mesh.renderOrder!==first.renderOrder
@@ -825,10 +826,11 @@
     if(!previous.members.every(member=>nextMembers.has(member)))return false;
     const oldData=mesh.userData,newData=carriedUserData(members,owner);
     if(Object.keys(oldData).some(key=>oldData[key]!==newData[key])||Object.keys(newData).some(key=>oldData[key]!==newData[key]))return false;
+    const membership=members.slice(); // Allocate the new membership before transferring geometry ownership.
     const next=preparedGeometry||mergeWorldGeometry(window.THREE,members);
     const old=mesh.geometry; // Transfer ownership only after every fallible preparation succeeds.
     mesh.geometry=next;
-    previous.members=members.slice();previous.builtAt=t;
+    previous.members=membership;previous.builtAt=t;
     // The native RenderObject's geometry-dispose listener sees its old geometry,
     // clears attribute/vertex state and rebinds to next on the next draw.
     try {old.dispose();}
@@ -850,6 +852,10 @@
       return true;
     } catch (error) {
       if (replacement.mesh) { replacement.mesh.parent?.remove(replacement.mesh); disposeBatch(replacement); markBatchMembershipChanged(scene); }
+      else if (geometry && previous?.mesh?.geometry !== geometry) {
+        // A failure before construction or reuse transferred ownership must release the unpublished CPU/GPU buffers once.
+        try { geometry.dispose(); } catch(disposalError) { stats.proxyReleaseErrors++; console.warn('[zone prop batches] unpublished geometry release failed',disposalError); }
+      }
       stats.stagedErrors++;
       console.warn('[zone prop batches] staged group failed; originals or valid old proxy retained', error);
       return false;
