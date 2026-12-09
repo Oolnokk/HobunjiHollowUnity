@@ -93,14 +93,15 @@
   }
 
   function traversal(root,candidates) {
-    return {nodeStack:[root],chunkStack:[false],candidates,visited:0}; // Parallel stacks avoid allocating one record per scene node.
+    return {nodeStack:[root],chunkStack:[false],parentStack:[root.parent],candidates,visited:0}; // Parallel stacks avoid allocating one record per scene node.
   }
   function advanceTraversal(scene,job,limit=Infinity,deadline=Infinity) {
-    const {nodeStack,chunkStack,candidates}=job;
+    const {nodeStack,chunkStack,parentStack,candidates}=job;
     let visited=0;
     while (nodeStack.length && visited<limit) {
-      if (visited && visited%64===0 && performance.now()>=deadline) break;
-      const node = nodeStack.pop(), chunk = chunkStack.pop();visited++;job.visited++;
+      if (deadline!==Infinity && visited && visited%64===0 && performance.now()>=deadline) break;
+      const node = nodeStack.pop(), chunk = chunkStack.pop(), expectedParent=parentStack.pop();visited++;job.visited++;
+      if(node.parent!==expectedParent)continue; // A queued node may have been removed/reparented between slices.
       const data = node.userData || {};
       const isChunk = chunk || data.wildernessChunk === true;
       const isBatch = data.hobunjiZonePropBatch === true && !EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
@@ -121,7 +122,7 @@
         candidates.push({ mesh: node, kind: isBatch ? 'batch' : isChunk ? 'chunk' : 'scenery' });
       }
       const kids = node.children;
-      if (kids) for (let i = 0; i < kids.length; i++) { nodeStack.push(kids[i]); chunkStack.push(isChunk); }
+      if (kids) for (let i = 0; i < kids.length; i++) { nodeStack.push(kids[i]); chunkStack.push(isChunk); parentStack.push(node); }
     }
     return visited;
   }
@@ -133,7 +134,7 @@
 
   function noteSceneTopology(scene,parent,method,args){
     // Detached roots can be modified without a scene notification; discard their prior candidates on every attachment/removal.
-    if(!records.has(scene))return;
+    if(!records.has(scene)&&!pendingScans.has(scene))return;
     if(parent===scene){
       if(method==='clear'){records.delete(scene);pendingScans.delete(scene);return;}
       for(const root of args||[])if(root&&typeof root==='object')chunkCandidates.delete(root);
@@ -288,6 +289,23 @@
     return false;
   }
 
+  // Only distant meshes about to be hidden need this extra protection against
+  // a reparent or eligibility edit between incremental discovery slices.
+  function stillCullable(mesh,scene) {
+    let chunk=false;
+    for(let node=mesh;node&&node!==scene;node=node.parent){
+      const data=node.userData||{};
+      if(data.hobunjiNeverDistanceCull===true||data.hobunjiDistanceCullNever===true)return false;
+      const structural=data.wildernessChunk===true||data.terrainRenderChunkSource===true;
+      if(!structural&&prohibited(node))return false;
+      if(data.wildernessChunk===true)chunk=true;
+    }
+    const data=mesh.userData||{};
+    const batch=data.hobunjiZonePropBatch===true&&!EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
+    const tagged=batch||data.terrainRenderChunk===true||data.hobunjiInstanceBounds===true||data.hobunjiWildernessDistanceCull===true||(!chunk&&WORLD_NAME.test(String(mesh.name||'')));
+    return scene.userData?.hobunjiNeverDistanceCull!==true&&scene.userData?.hobunjiDistanceCullNever!==true&&meshEligible(mesh,chunk,tagged);
+  }
+
   function nearestXZ(box, x, z) {
     const dx = Math.max(box.min.x - x, 0, x - box.max.x);
     const dz = Math.max(box.min.z - z, 0, z - box.max.z);
@@ -402,7 +420,7 @@
             else group.camera = Math.min(group.camera, margin);
           } else measured.fallbackCandidates++;
         }
-        if (!hide) continue;
+        if (!hide || !stillCullable(mesh,scene)) continue;
         if (profile) start = performance.now();
         mesh.visible = false;
         changed.push(mesh);
