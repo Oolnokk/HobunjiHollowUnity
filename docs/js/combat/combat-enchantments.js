@@ -19,7 +19,8 @@
     FLURRY_FLOURISH_PROC_CHANCE,
     ENCHANTMENT_POWER_PER_IMMUNDANITY,
     FORMULA_LEVEL_STEP:0.25, // Ordinary non-affliction numerical benefits gain 25% per extra formula.
-    AFFLICTION_FORMULA_LEVEL_STEP:0.50, // Affliction buildup, reserve grants and Sicced power gain 50% per extra formula.
+    AFFLICTION_FORMULA_LEVEL_STEP:0.50, // Affliction buildup and reserve grants gain 50% per extra formula.
+    SICCED_FORMULA_LEVEL_STEP:0.125, // All-channel companion amplification has a narrower rank curve.
     MASTERY_POWER_LOSS_PER_IMMUNDANITY,
 
     SICCED_DURATION_S: 8, // Used as the transient target-lock lifetime for Sicced.
@@ -368,7 +369,7 @@
   }
   function rankMultiplier(rank,id){
     if (!Number.isInteger(rank) || rank < 2 || rank > 5) return 1;
-    const step = AFFLICTION_RANK_IDS.has(id) ? TUNING.AFFLICTION_FORMULA_LEVEL_STEP : TUNING.FORMULA_LEVEL_STEP; // Applied once per eligible attack or preview.
+    const step = id === 'sicced' ? TUNING.SICCED_FORMULA_LEVEL_STEP : AFFLICTION_RANK_IDS.has(id) ? TUNING.AFFLICTION_FORMULA_LEVEL_STEP : TUNING.FORMULA_LEVEL_STEP; // Applied once per eligible attack or preview.
     return 1 + (rank - 1) * step;
   }
   function writeLevel(state,key,rank){

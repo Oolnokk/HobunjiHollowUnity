@@ -480,15 +480,32 @@
 
   // ── Effect channels ──────────────────────────────────────────────
   const MIN_STACKED_MULTIPLIER = 0.1; // Prevents additive reductions from removing all incoming damage, recovery or Stamina cost.
+  // Repeat offensive accessories grant half the previous copy's bonus; drawbacks stay intact.
+  const DIMINISHING_HEALTH_BONUSES = new Set(['outgoingHealthDamage', 'lowHealthDamage', 'proneTargetDamage', 'rangedDamage']);
+  function copyBonusScale(seen, id) {
+    const scale = seen[id] ?? 1;
+    seen[id] = scale * 0.5;
+    return scale;
+  }
+
+  // Mitigation stacks in effective-health space, so each item adds finite survivability.
+  function healthDamageMultiplier(resistance, vulnerability) {
+    return Math.max(MIN_STACKED_MULTIPLIER, 1 / (1 + resistance) + vulnerability);
+  }
+
   function statMultiplier(entity, key) {
     if (!entity) return 1;
     if (entity !== player()) return entity._enemyTrinketStats?.[key] ?? 1; // Enemies use spawn-cached definitions; unassigned NPCs remain unchanged.
-    let delta = 0; // Each trinket adds its percentage relative to baseline, not to the result of previous trinkets.
+    let delta = 0; // Baseline-relative bonuses and full drawbacks.
+    let resistance = 0; // Incoming-health mitigation expressed as added effective health.
+    const seen = DIMINISHING_HEALTH_BONUSES.has(key) ? Object.create(null) : null; // Per-ID repeat weights for this damage channel.
     for (const entry of equippedEntries()) {
       const value = Number(entry.def?.effects?.stats?.[key]);
-      if (Number.isFinite(value) && value > 0) delta += value - 1;
+      if (!Number.isFinite(value) || value <= 0) continue;
+      if (key === 'incomingHealthDamage' && value < 1) resistance += 1 / value - 1;
+      else delta += (value - 1) * (seen && value > 1 ? copyBonusScale(seen, entry.id) : 1);
     }
-    return Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
+    return key === 'incomingHealthDamage' ? healthDamageMultiplier(resistance, delta) : Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
   }
 
   function scaleEnemyHit(entity, amount, options = {}) {
@@ -507,6 +524,7 @@
     if (!entity || entity === player()) return [];
     const selected = []; // Exact physical trinket ids on this enemy, available to combat diagnostics.
     const byStat = Object.create(null); // Spawn-time stat deltas; the per-frame modifier provider only performs a property lookup.
+    let healthResistance = 0; // Same mitigation rule as player accessories.
     let spent = 0; // Enemies use the base 8-point budget, never the player's Lich-heart expansion.
     for (const id of Array.isArray(ids) ? ids : []) {
       const def = DEFINITIONS[id], cost = costOf(id);
@@ -515,12 +533,16 @@
       selected.push(id);
       for (const [key, raw] of Object.entries(def.effects.stats)) {
         const value = Number(raw);
-        if (Number.isFinite(value) && value > 0) byStat[key] = (byStat[key] || 0) + value - 1;
+        if (!Number.isFinite(value) || value <= 0) continue;
+        if (key === 'incomingHealthDamage' && value < 1) {
+          healthResistance += 1 / value - 1;
+          byStat[key] ??= 0;
+        } else byStat[key] = (byStat[key] || 0) + value - 1;
       }
     }
     entity.enemyTrinketIds = selected;
     entity._enemyTrinketStats = Object.freeze(Object.fromEntries(
-      Object.entries(byStat).map(([key, delta]) => [key, Math.max(MIN_STACKED_MULTIPLIER, 1 + delta)])
+      Object.entries(byStat).map(([key, delta]) => [key, key === 'incomingHealthDamage' ? healthDamageMultiplier(healthResistance, delta) : Math.max(MIN_STACKED_MULTIPLIER, 1 + delta)])
     ));
     return selected;
   }
@@ -558,12 +580,14 @@
 
   function companionModifiers() {
     const out = { damage: 1, footing: 1, affliction: 1 };
+    const seen = Object.create(null); // Repeat companion trinket weights across all three channels.
     for (const entry of equippedEntries()) {
       const c = entry.def?.effects?.companion;
       if (!c) continue;
+      const scale = copyBonusScale(seen, entry.id);
       for (const channel of Object.keys(out)) {
         const value = Number(c[channel]);
-        if (Number.isFinite(value) && value > 0) out[channel] += value - 1;
+        if (Number.isFinite(value) && value > 0) out[channel] += (value - 1) * (value > 1 ? scale : 1);
       }
     }
     for (const channel of Object.keys(out)) out[channel] = Math.max(MIN_STACKED_MULTIPLIER, out[channel]);
