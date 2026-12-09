@@ -42,7 +42,7 @@
   // ownsPause: true for remote players, whose NPC freeze this module applies and releases. The
   // local player's game.js sets/clears walker.pause itself.
   function begin(player, walker, { ownsPause = false } = {}) {
-    if (!player || !walker) return { ok: false, by: null };
+    if (!player || !walker || registry()?.sameInstance?.(player,walker)===false) return { ok: false, by: null };
     watchSession();
     const holder = speakerOf(walker);
     if (holder && holder !== player) return { ok: false, by: holder };
