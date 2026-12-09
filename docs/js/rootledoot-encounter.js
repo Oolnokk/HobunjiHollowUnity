@@ -223,15 +223,21 @@
     if(rand()>=chance)return;
     const site=siteInChunk(zone,chunk);if(site){ledger.set(key,{day,cleared:false,ready:true});activate(zone,chunk,site,key);}
   }
-  function resumeReward(zone,chunk) {
+  function resumeReward(zone,chunk,who=null) {
     if(!pendingRewards.size)return false;
     for(const [key,saved] of pendingRewards) {
-      if(saved.zone!==zone||!sameChunk(saved.site.c,saved.site.r,chunk)||!journal.canRetry(key))continue;
+      if(saved.zone!==zone||!journal.canRetry(key)||(who?!canEnter(saved.site,who,zone):!sameChunk(saved.site.c,saved.site.r,chunk)))continue;
       if(deps.canActivate?.()===false)return false; // Avoid scanning combat for rewards in distant chunks.
       if(!tileEligible(saved.site.c,saved.site.r))continue; // Keep the reward data if the scene is not yet available.
       const scene=deps.getScene?.();if(!scene)return false;
       const rec={zone,chunk,site:{...saved.site},key,scene,phase:'reward',actors:new Set(),wave:WAVES.length,delay:0,mesh:null,
         boss:{_banditCaptainArmament:saved.armament},bossRootHeight:saved.height,building:false};
+      if(who){
+        const instances=window.FeyPhenomenonInstances;
+        const occurrence=instances.open('rootledoot',zone);
+        if(!occurrence||!instances.join(occurrence,who)){if(occurrence)instances.close(occurrence,'reward entry rejected');continue;}
+        rec.instance=occurrence;rec.entrySite={...saved.site};
+      }
       active=rec;
       revealReward(rec);
       log('unclaimed boss harvest restored');
@@ -298,7 +304,7 @@
     });
   }
   function canBeginAmbush(rec){
-    if(rec.instance)return playersHere().some(p=>standing(p)&&withinEntry(rec.site,p));
+    if(rec.instance)return playersHere().some(p=>standing(p)&&withinEntry(rec.entrySite||rec.site,p));
     return anyStandingInChunk(rec.chunk)&&deps.canActivate?.()!==false&&!npcInChunk(rec.zone,rec.chunk); // Ordinary inhabitants cannot suppress an already phased fight.
   }
   function cancelInitialAmbush(rec){
@@ -390,7 +396,13 @@
     syncWorld(); // World/cycle strings and ledger maintenance are throttled too.
     const rec=active;
     if(!rec){
-      for(const who of playersHere()){if(!standing(who))continue;const p=playerTile(who);if(resumeReward(zone,chunkOf(p.c,p.r)))break;if(window.FeyPhenomenonInstances?.isExperimentalEnabled())tryProximity(who);else tryActivate(who);if(active)break;}
+      for(const who of playersHere()){
+        if(!standing(who))continue;
+        const p=playerTile(who),phased=window.FeyPhenomenonInstances?.isExperimentalEnabled()===true;
+        if(resumeReward(zone,chunkOf(p.c,p.r),phased?who:null))break;
+        if(phased)tryProximity(who);else tryActivate(who);
+        if(active)break;
+      }
       return;
     }
     if(rec.instance){
@@ -401,7 +413,7 @@
       const registry=window.ActorRegistry; // Each eligible ordinary player may cross independently; already phased players are ignored.
       for(const p of registry.playersInArea(zone,{instanceId:registry.WORLD_INSTANCE})){
         if(!canEnter(rec.entrySite||rec.site,p,zone))continue;
-        if(instances.join(rec.instance,p)&&p===deps.player&&rec.mesh&&!rec.sprout)sproutCue(rec);
+        if(instances.join(rec.instance,p)&&p===deps.player&&rec.mesh&&rec.phase==='bait')sproutCue(rec);
       }
     }
     if(!rec.instance&&rec.phase==='combat'&&!allDown()&&playersHere().every(p=>Math.hypot(p.x/deps.TILE-rec.site.c-.5,p.y/deps.TILE-rec.site.r-.5)>chunkSize()*2)){reset('player escaped locale');return;} // Abandoned only when every participant has left.
@@ -424,7 +436,7 @@
     if(rec.delay>=WAVE_DELAY){rec.delay=0;void spawnWave(rec);}
   }
   function serialize(){return journal.serialize();}
-  function restore(raw){reset('restore');journal.restore(raw);clock.reset();}
+  function restore(raw){reset('restore');siteCache.clear();siteCacheStamp=null;journal.restore(raw);clock.reset();}
   window.Rootledoots=Object.freeze({init,tick,action,pick,onDeath,noteDown,noteDownedHit,handleDefeat,paintPortrait,makeCombatant,serialize,restore,reset,
     debugSnapshot:()=>({lastEvent,worldStamp:journal.stamp,checkedChunks:ledger.size,pendingRewards:pendingRewards.size,active:active&&{zone:active.zone,site:active.site,phase:active.phase,wave:active.wave,actors:active.actors.size,instanceId:active.instance?.id||null,entrySite:active.entrySite||null,sprouting:!!active.sprout},downedByRoot:defeat.snapshot().attributed,overkill:defeat.snapshot().deficit}),
     __test:Object.freeze({chunkOf,siteInChunk,npcInChunk,connectedSpawnTiles,footprintDistance,sproutPose,ENTRY_TILES,EXIT_TILES,BASE_CHANCE,WAVES})});
