@@ -31,6 +31,8 @@ gameLoop (game.js)
  └─ 2D overlays, lighting overlay, HUD (canvas, not WebGL)
 ```
 
+The experimental Fey occurrence scope (order 50, `js/fey-phenomenon-instances.js`) runs before batching and all native world passes. It enumerates the shared CharacterVisuals providers and occurrence-owned props only when someone is phased or an occurrence exists. It hides other-instance roots, resolves remote walker proxies to their registered players, and restores prior visibility on frame completion. This is presentation only; gameplay isolation and detached particles/overlays must be handled by their respective owners before enabling the experiment for normal play. Terrain and render targets are unchanged.
+
 Everything between steps 1 and 5 is **render-only**: by the time `renderFrame`
 returns, every visibility toggle, merged batch, composed pose and swapped
 material is back to its gameplay state. Gameplay, raycasts, saves and the next
