@@ -168,12 +168,21 @@ player.footing=100;R.spendFooting(player,20);assert.equal(player.footing,75);
 const unstableHit=hit(); // Verify the final Footing routed into game.js before ResourceSystem protection.
 assert.equal(realHitResources(unstableHit.amount,unstableHit.options).footing,12.5);
 unwear(u);
-u=wear('glassFang');let h=hit({afflictionBonuses:{bruisedHealth:.4}});
+u=wear('glassFang');let h=hit({attacker:player,attackPower:10,afflictionBonuses:{bleedingHealth:.4}});
 assert.equal(h.amount,14);assert(Math.abs(h.options.footingDamageMultiplier-1/1.4)<1e-8);
-assert(Math.abs(h.options.afflictionBonuses.bruisedHealth-.4/1.4)<1e-8);
+close(h.options.afflictionBonuses.bleedingHealth,.4,'Health bonuses must not alter independent Attack Power coefficients');
 assert.equal(realHitResources(h.amount,h.options).health,14,'Glass Fang boosts actual direct Health');
 assert.equal(realHitResources(h.amount,h.options).footing,10,'Glass Fang must not boost actual Footing');
-assert(Math.abs(h.amount*h.options.afflictionBonuses.bruisedHealth-4)<1e-8,'Glass Fang must not boost actual affliction buildup');
+const makeStatusTarget=()=>{const target={health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100};R.initEntity(target);return target;}; // Exercise the actual accepted hit, not the obsolete damage-based buildup formula.
+const glassTarget=makeStatusTarget();
+R.applyDamage(glassTarget,h.amount,h.options);
+close(R.getAffliction(glassTarget,'bleedingHealth'),4,'Glass Fang must neither raise nor lower actual buildup');
+const venomStack=wear('venomousBlood');
+const combinedHit=hit({attacker:player,attackPower:10,afflictionBonuses:{bleedingHealth:.4}});
+const combinedTarget=makeStatusTarget();
+R.applyDamage(combinedTarget,combinedHit.amount,combinedHit.options);
+close(R.getAffliction(combinedTarget,'bleedingHealth'),6.4,'Health and buildup bonuses remain independent when stacked');
+unwear(venomStack);
 player.health=100;R.applyDamage(player,10);assert.equal(player.health,87);
 assert.equal(hit({environmentalImpact:true}).amount,10,'Environmental collision damage must not inherit wearer bonuses');
 unwear(u);
