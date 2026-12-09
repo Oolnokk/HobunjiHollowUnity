@@ -1,6 +1,7 @@
 // Shared-terrain Fey occurrence membership and render-only isolation.
 (() => {
   'use strict';
+  const effects = new Map(); // Detached visual roots tracked by their producer's lifetime, not scene traversal.
   const occurrences = new Map(); // Live occurrence records; closed records release their actor/root references.
   let sequence = 0; // Never reuse an occurrence id within a running session.
   let experimental = false; // Activation stays opt-in until every gameplay and effect path is scoped.
@@ -72,12 +73,25 @@
       if (reg().instanceOf(player) === record.id && reg().areaOf(player) !== record.area) leave(record, player);
     }
   }
+  function trackEffect(root,actor=null,ownerRoot=null){
+    if(root&&(actor||ownerRoot))effects.set(root,{actor,ownerRoot});
+  }
+  function untrackEffect(root){effects.delete(root);}
+  function visibleToLocal(actor){
+    const r=reg(),viewer=r?.getLocalPlayer();
+    return !actor||!viewer||r.sameInstance(viewer,window.RemotePlayerAvatar?.playerForWalker?.(actor)||actor);
+  }
   function suspendForRender(ctx) {
     const r = reg(), viewer = r?.getLocalPlayer();
     lastHidden = 0;
     if (!viewer || !ctx?.scene) return null;
     const view = r.instanceOf(viewer);
-    if (view === r.WORLD_INSTANCE && occurrences.size === 0 && !r.getPlayers().some(p => r.instanceOf(p) !== r.WORLD_INSTANCE)) return null; // No character scan or allocation in ordinary play.
+    if (view === r.WORLD_INSTANCE && occurrences.size === 0 && !r.getPlayers().some(p => r.instanceOf(p) !== r.WORLD_INSTANCE)) {
+      // A projectile can outlive its occurrence; only inspect registered detached effects in that case.
+      let hasForeignEffect=false;
+      for(const entry of effects.values())if(entry.actor&&r.instanceOf(entry.actor)!==view){hasForeignEffect=true;break;}
+      if(!hasForeignEffect)return null;
+    } // No character scan or allocation in ordinary play.
     const hidden = []; // Only roots that actually changed visibility need restoration.
     function hide(root) {
       if (!root?.parent || root.visible === false) return;
@@ -92,6 +106,13 @@
         const entity = window.RemotePlayerAvatar?.playerForWalker?.(actor) || actor; // A remote walker is a presentation proxy, not an ordinary NPC.
         if (entity && r.instanceOf(entity) !== view) hide(root);
       });
+      for(const [root,entry] of effects){
+        if(entry.actor&&r.instanceOf(entry.actor)!==view){hide(root);continue;}
+        // Attached owner roots may be nested. Walk only the producer's short ancestry, not its descendants.
+        for(let owner=entry.ownerRoot;owner&&owner!==ctx.scene;owner=owner.parent){
+          if(owner.visible===false){hide(root);break;}
+        }
+      }
       for (const record of occurrences.values()) {
         if (record.area !== ctx.area || record.id === view) continue;
         for (const root of record.roots) hide(root);
@@ -121,11 +142,11 @@
     return true;
   }
   function debugSnapshot() {
-    return { experimental, lastEvent, lastHidden, blurStrength:blurState.strength, sharpRadius:blurState.near, fullBlurRadius:blurState.far, occurrences: Array.from(occurrences.values(), record => ({
+    return { experimental, lastEvent, lastHidden, detachedEffects:effects.size, blurStrength:blurState.strength, sharpRadius:blurState.near, fullBlurRadius:blurState.far, occurrences: Array.from(occurrences.values(), record => ({
       id: record.id, area: record.area, players: participants(record).map(p => reg().idOf(p)), actors: record.actors.size, roots: record.roots.size,
     })) };
   }
-  window.FeyPhenomenonInstances = Object.freeze({ open, join, leave, participants, adopt, releaseActor, trackRoot, untrackRoot, close, pruneDeparted, suspendForRender, visualState,
+  window.FeyPhenomenonInstances = Object.freeze({ open, join, leave, participants, adopt, releaseActor, trackRoot, untrackRoot, close, pruneDeparted, suspendForRender, visualState, trackEffect, untrackEffect, visibleToLocal,
     isExperimentalEnabled: () => experimental, setExperimentalEnabled, debugSnapshot });
   window.DevCompanion?.registerStateProvider?.('feyPhenomenonInstances', debugSnapshot);
 })();
