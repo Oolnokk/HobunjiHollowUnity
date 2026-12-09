@@ -122,7 +122,8 @@
   // without a shared spatial index, but remote/rear enemies never need their
   // hierarchy, terrain, condition, cooldown graphics, or matrix evaluated.
   function nearbyCandidates(deps, reachPx, rearOnly = false, rearReach = 0) {
-    if (!(Math.max(reachPx, rearReach) > 0)) return { candidates: [], rearThreat: false };
+    const maxReach = Math.max(reachPx, rearReach);
+    if (!(maxReach > 0) || !Number.isFinite(maxReach)) return { candidates: [], rearThreat: false };
     const area = deps.getCurrentArea?.(); // Current loaded area limits the scan.
     const px = Number(deps.player?.x) || 0, py = Number(deps.player?.y) || 0; // Actor position in gameplay pixels.
     const aim = deps.getPlayerMeleeAimDirection?.(); // The camera-authored lunge's direction takes precedence over avatar facing.

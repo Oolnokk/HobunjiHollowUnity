@@ -88,6 +88,8 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
     console,
     performance: { now: () => 1000 },
     window: { Combat, ResourceSystem,
+      Mounts: scenario.mounted ? {rideState:'mounted'} : undefined,
+      PlayerLunge: scenario.denyAerial ? {canMidairLunge:()=>false} : undefined,
       CombatProgression: withMastery ? {
         getSecondaryCondition: () => secondary,
         getEffects: () => ({ stats: {}, afflictions: {}, quickBonusAfflictions: { bleedingHealth: 0.5 },
@@ -234,3 +236,13 @@ const donorOnly = runBackstabScenario(0, null, 'rearEnemy', true, {rearDonor:tru
 assert.equal(donorOnly.aimCalls.length,0,'secondary donor never turns the attacker');
 assert.equal(donorOnly.player.angle,0);
 assert.equal(donorOnly.Combat.quickAttackData.lastResolution.conditionScales[0].scale,2);
+
+const mountedReversal = runBackstabScenario(0, null, null, false, {id:'reversalStrike',mounted:true});
+assert.equal(mountedReversal.player.stamina,100,'unsupported mounted reversal spends no stamina');
+assert.equal(mountedReversal.aimCalls.length,0);
+assert.equal(mountedReversal.lungeCalls.length,0);
+const deniedAerialReversal = runBackstabScenario(0, null, null, false, {id:'reversalStrike',denyAerial:true});
+assert.equal(deniedAerialReversal.player.stamina,100,'denied aerial reversal does not spend or turn');
+assert.equal(deniedAerialReversal.aimCalls.length,0);
+assert.equal(deniedAerialReversal.lungeCalls.length,0);
+console.log('Mounted and denied aerial reversals reject before payment or camera mutation');

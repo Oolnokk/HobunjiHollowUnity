@@ -32400,6 +32400,7 @@
         snapRearQuickAttackAim,
         canTargetRearQuickAttack,
         canStartRearQuickAttack,
+        clearRearQuickAttackAim: () => { if (meleeAttackFacingCommit?.rearAimPoint) meleeAttackFacingCommit = null; }, // Release only this ability's camera on cancellation.
         inCone,
         damageCreature,
         damagePlayer,

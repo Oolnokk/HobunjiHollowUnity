@@ -53,3 +53,35 @@ window.Combat.loadout = {getSlot: () => 'reversalStrike'};
 deps.TILE = 32;
 assert.equal(qa.additionalConditions(deps, close).rearEnemy, true, 'unfiltered condition calls support training');
 console.log('Rear opportunity fresh sight, nearest selection, mobility, mounted gating and unfiltered training passed');
+
+
+// Exercise native eligibility against controlled height, hostility and sight inputs.
+const gameSource = fs.readFileSync('docs/game.js','utf8');
+const nativeStart = gameSource.indexOf('function canStartRearQuickAttack()');
+const nativeEnd = gameSource.indexOf('function snapRearQuickAttackAim(', nativeStart);
+assert(nativeStart >= 0 && nativeEnd > nativeStart);
+const nativePlayer = {x:0,y:0,lungeHeightUnits:1};
+let sightFresh = null;
+const nativeContext = {
+  player:nativePlayer, TILE:32, playerMesh:{position:{y:0}}, _playerGroundY:()=>0,
+  rearQuickAimScratch:{}, autoTargetCandidateValid:(target, reach)=>target.health>0 && Math.hypot(target.x,target.y)<=reach,
+  autoTargetVisible:(_target,fresh)=>{sightFresh=fresh;return true;},
+  resolveAutoTargetAimPoint:target=>({x:target.x/32,y:target.height??0.55,z:target.y/32}),
+  menuOpen:false,dialogueOpen:false,sitInteraction:false,farmEditMode:false,characterViewMode:{enabled:false},
+  window:{RangedWeapons:{actorHitbox:()=>({center:{x:0,y:.55,z:0}})},Combat:{
+    meleeLungeProfile(reach,pitch){return {distancePx:pitch>=0 ? reach*(1-pitch/Math.PI)*Math.cos(pitch) : reach*(1-Math.abs(pitch)/(Math.PI/2))};}
+  }},
+};
+vm.createContext(nativeContext);
+vm.runInContext(gameSource.slice(nativeStart,nativeEnd),nativeContext);
+const enemy = {x:-90,y:0,health:100,state:'chase',targetPlayer:nativePlayer};
+assert.equal(nativeContext.canTargetRearQuickAttack(enemy,100,true),true);
+assert.equal(sightFresh,true);
+assert.equal(nativeContext.canTargetRearQuickAttack({...enemy,height:4},100),false,'upward projection excludes unreachable elevated enemies');
+assert.equal(nativeContext.canTargetRearQuickAttack({...enemy,height:-3},100),false,'downward projection excludes unreachable lower enemies');
+assert.equal(nativeContext.canTargetRearQuickAttack({...enemy,state:'idle'},100),false,'passive wildlife cannot trigger a reversal');
+assert.equal(nativeContext.canTargetRearQuickAttack({...enemy,targetPlayer:{}},100),false,'enemy pursuing another player is not a rear threat');
+assert.equal(nativeContext.canStartRearQuickAttack(),true);
+nativeContext.window.DevInspectTools={ownsCamera:()=>true};
+assert.equal(nativeContext.canStartRearQuickAttack(),false,'developer camera ownership prevents activation');
+console.log('Native rear-target eligibility and camera ownership passed');

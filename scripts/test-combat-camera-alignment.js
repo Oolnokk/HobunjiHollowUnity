@@ -379,3 +379,19 @@ for (const mobility of [2, 0.5]) {
   assert(Math.abs(player.lungeVerticalTravelUnits - 2 * mobility * expectedUpwardDistanceScale * Math.sin(expectedPitch)) < 1e-9);
 }
 console.log('Shared perspective-point movement/combat alignment checks passed.');
+
+
+// Explicit rear endpoint overrides the camera's still-forward ray.
+windowStub.ResourceSystem = null;
+player.lunging = false;
+const reverseEndpoint = { point: {x: -2, y: .8, z: 3}, source: 'reversal-strike', targetId: 'rear-enemy' };
+windowStub.Combat.deps.beginCombatLunge(128, .4, 0, {rangePx:96, explicitReticleTarget: reverseEndpoint});
+assert.equal(player.lungeDirX, -1);
+assert.equal(player.lungeDirY, 0);
+assert.equal(player.lungeDistancePx, 128);
+const reversedDebug = windowStub.HobunjiCombatCameraAlignment.debugSnapshot();
+assert.equal(reversedDebug.lastLunge.targetSource, 'reversal-strike');
+assertVector(reversedDebug.lastLunge.targetPoint, {x:-2,y:.8,z:3}, 'explicit endpoint reaches the camera bridge');
+reverseEndpoint.point.x = 99;
+assertVector(windowStub.HobunjiCombatCameraAlignment.debugSnapshot().lastLunge.targetPoint, {x:-2,y:.8,z:3}, 'caller mutation cannot change the committed endpoint');
+console.log('Explicit reversal endpoint overrides camera and remains frozen');

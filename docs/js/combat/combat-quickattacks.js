@@ -284,6 +284,7 @@
 
   function resetBonusEffectCooldowns() {
     bonusCooldowns.clear();
+    if (window.Combat.quickAttackData) window.Combat.quickAttackData.lastReversal = null; // Do not retain another character's activation evidence.
   }
 
   if (typeof document !== 'undefined') document.addEventListener('hobunjiPlayerReady', resetBonusEffectCooldowns); // Character/profile changes must not inherit another runtime character's five-second Quick Attack cooldown.
@@ -614,7 +615,7 @@
           deps.debugLog?.(`[quick-attack] ${def.label} hits=${hits} conditions=${conditionalHits} bonusProcs=${bonusEffectProcs} cooldownEnemies=${procTargets.length} debuffs=${appliedDebuffs.map(entry => `${entry.id}x${entry.stacks || 1}`).join(',') || '-'} instant=${appliedInstantEffects.map(entry => `${entry.id}:${entry.consumed || entry.damage || 0}`).join(',') || '-'} cost=${actualCost} refund=${refunded} lungeTiles=${LUNGE_TILE_MUL}`, 'combat');
         },
         onComplete: () => { if (mounted) window.Mounts?.clearMountedCombatWindupBoost?.(quickWindupOwner); busyAction = null; },
-        onCancel: () => { if (mounted) window.Mounts?.clearMountedCombatWindupBoost?.(quickWindupOwner); busyAction = null; },
+        onCancel: () => { if (mounted) window.Mounts?.clearMountedCombatWindupBoost?.(quickWindupOwner); if (isReversal) deps.clearRearQuickAttackAim?.(); busyAction = null; },
         data: {
           meleeThreat: window.Combat.playerMeleeThreat(rangePx, halfConeRad, {
             yaw: deps.player.angle,
