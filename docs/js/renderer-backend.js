@@ -239,7 +239,33 @@
   // Register disposal before uploading anything; never allocate a parallel
   // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
   const PROP_UPLOAD_MIN_BYTES = 256 * 1024; // Small proxies are cheaper to publish normally.
-  function createPropUpload(renderer, geometry) {
+  // One admission per lane per gameplay browser frame, shared between terrain
+  // and props. Reserve the next frame for a denied owner to prevent starvation.
+  const preparationLanes = new WeakMap(); // Renderer lifetime owns both gates; no retained scene or geometry.
+  function claimPreparationFrame(renderer,lane,owner) {
+    const frame=window.RuntimeFrameScheduler?.frameId?.(); // The existing browser-frame clock, not render-pass count.
+    if(!renderer||!Number.isSafeInteger(frame)||frame<=0)return true;
+    let gates=preparationLanes.get(renderer);
+    if(!gates){gates={};preparationLanes.set(renderer,gates);}
+    let gate=gates[lane];
+    if(!gate)gate=gates[lane]={frame:-1,used:null,reserved:null,next:null};
+    if(gate.frame!==frame){
+      gate.reserved=gate.frame===frame-1?gate.next:null;
+      gate.frame=frame;gate.used=null;gate.next=null;
+    }
+    if(gate.used||(gate.reserved&&gate.reserved!==owner)){
+      if(gate.used!==owner)gate.next=owner;
+      return false;
+    }
+    gate.used=owner;
+    return true;
+  }
+
+  function claimRenderPreparation(owner) {
+    return claimPreparationFrame(window.__hobunjiGameRenderer,'cpu',owner);
+  }
+
+  function createPropUpload(renderer, geometry, owner='prop') {
     const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
     const device = backend?.device; // A job is tied to this exact device and native manager generation.
     if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
@@ -273,6 +299,7 @@
         if(failure)throw failure;
         if(pending)return {waiting:true,bytes:0};
         if(cursor>=entries.length)return {done:true,bytes:0};
+        if(!claimPreparationFrame(renderer,'gpu',owner))return {deferred:true,bytes:0}; // Admission delay is not a driver error-scope wait.
         const {attr,type}=entries[cursor];
         const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
         try {
@@ -301,5 +328,5 @@
     };
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createPropUpload };
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createPropUpload, claimRenderPreparation };
 })();
