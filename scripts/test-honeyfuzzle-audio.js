@@ -173,6 +173,8 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
     x: (11 + (i >= 7 && i <= 9 ? 7 : i)) * 40, y: 10 * 40, state: 'idle',
   });
   advance(400); advance(1000);
+  assert.equal(audio.debugSnapshot().activeVoices, 2, 'native voice creation is limited per tick after fading the old house');
+  advance(100); advance(100); advance(100);
   let snap = audio.debugSnapshot();
   assert.equal(snap.candidateCount, 12);
   assert.equal(snap.clippedByBudget, 4);
@@ -191,6 +193,8 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   assert.equal(startCount, previousStarts, 'new graph creation is deferred during fade');
   assert.ok(snap.budgetDeferred > 0);
   advance(1000);
+  assert.equal(audio.debugSnapshot().activeVoices, 2, 'replacement starts are spread over ticks');
+  advance(100); advance(100); advance(100);
   snap = audio.debugSnapshot();
   assert.equal(snap.activeVoices, 8);
   assert.equal(snap.peakVoices, 8);
@@ -206,7 +210,12 @@ assert.equal(audio.debugSnapshot().candidateCount, 2, 'standing hive + nearby wi
   assert.equal(audio.debugSnapshot().activeVoices, 0, 'invalid listener releases every graph');
   deps.player = world.player;
   advance(100);
-  assert.equal(audio.debugSnapshot().activeVoices, 7, 'restored listener rescans current living sources');
+  assert.equal(audio.debugSnapshot().activeVoices, 2, 'restored listener starts a bounded subset of living sources');
+  advance(100); advance(100); advance(100);
+  assert.equal(audio.debugSnapshot().activeVoices, 7, 'remaining living sources start over subsequent ticks');
+  assert.ok(audio.debugSnapshot().deferredStarts > 0);
+  assert.ok(audio.debugSnapshot().phases['source discovery'].calls > 0);
+  assert.ok(audio.debugSnapshot().phases['new voices'].calls > 0);
   audio.silence();
   assert.equal(audio.debugSnapshot().activeVoices, 0, 'intro silence clears every active emitter');
   audio.dispose();
