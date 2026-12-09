@@ -392,10 +392,13 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
     buildChunkStages:function*(ctx){
       try {
         events.push('cpu');
+        assert.strictEqual(api.canWaitForGpu(ctx.group),!ctx.forceSynchronous,'only active paced context can wait');
         while(!ready&&!ctx.forceSynchronous){
+          assert.strictEqual(api.canWaitForGpu(ctx.group),true);
           events.push('wait');
           yield {checkpoint:'gpu wait',nextFrame:true};
         }
+        assert.strictEqual(api.canWaitForGpu(ctx.group),!ctx.forceSynchronous);
         events.push(ctx.forceSynchronous?'sync fallback':'gpu ready');
         yield 'finish CPU';
         return {completed:true};
@@ -407,12 +410,14 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   assert.strictEqual(events.join(','),'cpu,wait','one async checkpoint despite generous budget');
   assert.strictEqual(ctl.lastStage.checkpoint,'gpu wait');
   assert.strictEqual(ctl.loaded.size,0);
+  assert.strictEqual(api.canWaitForGpu(new Group()),false,'unrelated group cannot wait');
   assert.strictEqual(ctl.stepStaged(10000),null);
   assert.strictEqual(events.join(','),'cpu,wait,wait','one poll per scheduler invocation');
   ready=true;
   assert.strictEqual(ctl.stepStaged(10000).payload.completed,true);
   assert.strictEqual(events.join(','),'cpu,wait,wait,gpu ready');
   assert.strictEqual(finalized,1);
+  assert.strictEqual(api.canWaitForGpu(ctl.loaded.get('2,2').group),false,'published chunk no longer owns a staged context');
   ready=false;
   ctl.beginStaged(2,3);
   ctl.stepStaged(10000);
