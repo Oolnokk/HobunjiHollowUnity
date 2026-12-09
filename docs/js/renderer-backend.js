@@ -75,6 +75,7 @@
     installDrawHookOnlySkip(renderer);
     const ready = renderer.init().then(() => {
       window.RendererBuildCounters?.install?.(renderer); // First-use shader/pipeline build counters for Pixel Probe.
+      renderer.hobunjiDeviceListeners?.add?.(event=>{if(event.type==='restored')window.RendererBuildCounters?.install?.(renderer);}); // Recovery creates fresh managers on the same renderer.
       console.info(`[HobunjiRenderer] WebGPURenderer ready (${renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend)`);
       return renderer;
     }, error => {
