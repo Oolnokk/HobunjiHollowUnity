@@ -36,6 +36,7 @@
     jigsawMutations: 0, chunkMutations: 0, terrainGeometryNotifications: 0, manualJigsawCalls: 0,
     geometryOwnerRootScans: 0, geometryOwnerRootsVisited: 0, geometryOwnerChecks: 0,
     geometryOwnerCacheHits: 0, geometryOwnerTopologyUpdates: 0,
+    spatialCentroidRecomputationsAvoided: 0, spatialBucketScratchBytesPeak: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
@@ -487,12 +488,30 @@
   function spatialPlan(geometry) {
     const position=geometry.attributes.position,p=position.array,stride=position.itemSize,sourceIndex=geometry.index||null;
     const elementCount=Math.floor((sourceIndex?.count??position.count)/3)*3,buckets=new Map();
+    const byId=[]; // Stable discovery order, independent of the final spatial sort.
+    const triangleBuckets=new Uint16Array(elementCount/3); // One bounded bucket ID per triangle; avoids a second centroid and string-key lookup.
     const vertex=(vi,c)=>p[vi*stride+c];
-    for(let i=0;i<elementCount;i+=3){const ia=sourceIndexAt(sourceIndex,i),ib=sourceIndexAt(sourceIndex,i+1),ic=sourceIndexAt(sourceIndex,i+2);const ax=vertex(ia,0),ay=vertex(ia,1),az=vertex(ia,2),bx=vertex(ib,0),by=vertex(ib,1),bz=vertex(ib,2),cx=vertex(ic,0),cy=vertex(ic,1),cz=vertex(ic,2);const b=getOrCreateBucket(buckets,Math.floor(((ax+bx+cx)/3)/CHUNK_WORLD),Math.floor(((az+bz+cz)/3)/CHUNK_WORLD));b.count+=3;expandBounds(b,ax,ay,az);expandBounds(b,bx,by,bz);expandBounds(b,cx,cy,cz);}
-    if(buckets.size<2){rejectedTooFewBuckets++;return null;}if(buckets.size>MAX_SPATIAL_BUCKETS){rejectedTooManyBuckets++;return null;}
-    const ordered=[...buckets.values()].sort((a,b)=>(a.gz-b.gz)||(a.gx-b.gx));let cursor=0;for(const b of ordered){b.start=cursor;b.write=cursor;cursor+=b.count;}
+    for(let i=0;i<elementCount;i+=3){
+      const ia=sourceIndexAt(sourceIndex,i),ib=sourceIndexAt(sourceIndex,i+1),ic=sourceIndexAt(sourceIndex,i+2);
+      const ax=vertex(ia,0),ay=vertex(ia,1),az=vertex(ia,2),bx=vertex(ib,0),by=vertex(ib,1),bz=vertex(ib,2),cx=vertex(ic,0),cy=vertex(ic,1),cz=vertex(ic,2);
+      const b=getOrCreateBucket(buckets,Math.floor(((ax+bx+cx)/3)/CHUNK_WORLD),Math.floor(((az+bz+cz)/3)/CHUNK_WORLD));
+      if(b.id===undefined){
+        if(byId.length>=MAX_SPATIAL_BUCKETS){rejectedTooManyBuckets++;return null;}
+        b.id=byId.length;byId.push(b);
+      }
+      triangleBuckets[i/3]=b.id;
+      b.count+=3;expandBounds(b,ax,ay,az);expandBounds(b,bx,by,bz);expandBounds(b,cx,cy,cz);
+    }
+    if(byId.length<2){rejectedTooFewBuckets++;return null;}
+    const ordered=byId.slice().sort((a,b)=>(a.gz-b.gz)||(a.gx-b.gx));
+    let cursor=0;for(const b of ordered){b.start=cursor;b.write=cursor;cursor+=b.count;}
     const SourceArray=sourceIndex?.array?.constructor||(position.count>65535?Uint32Array:Uint16Array),reordered=new SourceArray(elementCount);
-    for(let i=0;i<elementCount;i+=3){const ia=sourceIndexAt(sourceIndex,i),ib=sourceIndexAt(sourceIndex,i+1),ic=sourceIndexAt(sourceIndex,i+2);const b=buckets.get(bucketKey(Math.floor(((vertex(ia,0)+vertex(ib,0)+vertex(ic,0))/3)/CHUNK_WORLD),Math.floor(((vertex(ia,2)+vertex(ib,2)+vertex(ic,2))/3)/CHUNK_WORLD)));let w=b.write;reordered[w++]=ia;reordered[w++]=ib;reordered[w++]=ic;b.write=w;}
+    for(let i=0;i<elementCount;i+=3){
+      const b=byId[triangleBuckets[i/3]]; // Reuse exactly the first-pass assignment, including negative cell boundaries.
+      let w=b.write;reordered[w++]=sourceIndexAt(sourceIndex,i);reordered[w++]=sourceIndexAt(sourceIndex,i+1);reordered[w++]=sourceIndexAt(sourceIndex,i+2);b.write=w;
+    }
+    preparationStats.spatialCentroidRecomputationsAvoided+=elementCount/3;
+    preparationStats.spatialBucketScratchBytesPeak=Math.max(preparationStats.spatialBucketScratchBytesPeak,triangleBuckets.byteLength);
     return{buckets:ordered,reordered,sourceIndex};
   }
 

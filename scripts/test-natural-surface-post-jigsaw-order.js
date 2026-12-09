@@ -141,6 +141,59 @@ draw(crowded,[crowded]);
 assert(events[0][1]===fallbackRoot.geometry && events[1]==='draw','legacy hosts retain the original scan path when observer support is absent');
 delete window.OutlineRenderPerformance;
 
+// Partition parity and work-count regression, independent of an installed Three.js dependency.
+{
+  const plannerSource = source('terrain-render-chunks.js').replace('  window.TerrainRenderChunks = chunkApi;', '  chunkApi.testSpatialPlan = spatialPlan; window.TerrainRenderChunks = chunkApi;');
+  const plannerWindow = { THREE: {BufferGeometry:class {},Mesh:class {}} };
+  vm.runInNewContext(plannerSource, {window:plannerWindow});
+  const planner=plannerWindow.TerrainRenderChunks;
+  const normalize = plan => plan && JSON.stringify({buckets:plan.buckets.map(({id,...b})=>b),reordered:Array.from(plan.reordered),type:plan.reordered.constructor.name});
+  // Independent reference: stable groups by centroid, each keeping input triangle order.
+  function reference(geometry) {
+    const p=geometry.attributes.position.array, stride=geometry.attributes.position.itemSize;
+    const index=geometry.index?.array, count=Math.floor((geometry.index?.count??geometry.attributes.position.count)/3)*3;
+    const cells=new Map();
+    for(let i=0;i<count;i+=3){
+      const tri=[0,1,2].map(k=>index?index[i+k]:i+k);
+      const xyz=tri.map(v=>[p[v*stride],p[v*stride+1],p[v*stride+2]]);
+      const gx=Math.floor((xyz[0][0]+xyz[1][0]+xyz[2][0])/3/24),gz=Math.floor((xyz[0][2]+xyz[1][2]+xyz[2][2])/3/24);
+      const key=gx+','+gz;
+      if(!cells.has(key))cells.set(key,{key,gx,gz,count:0,start:0,write:0,minX:Infinity,minY:Infinity,minZ:Infinity,maxX:-Infinity,maxY:-Infinity,maxZ:-Infinity,triangles:[]});
+      const b=cells.get(key);b.triangles.push(...tri);b.count+=3;
+      for(const [x,y,z] of xyz){b.minX=Math.min(b.minX,x);b.minY=Math.min(b.minY,y);b.minZ=Math.min(b.minZ,z);b.maxX=Math.max(b.maxX,x);b.maxY=Math.max(b.maxY,y);b.maxZ=Math.max(b.maxZ,z);}
+    }
+    if(cells.size<2||cells.size>400)return null;
+    const buckets=[...cells.values()].sort((a,b)=>a.gz-b.gz||a.gx-b.gx),reordered=[];
+    for(const b of buckets){b.start=reordered.length;reordered.push(...b.triangles);b.write=reordered.length;delete b.triangles;}
+    const C=index?.constructor||(geometry.attributes.position.count>65535?Uint32Array:Uint16Array);
+    return {buckets,reordered:new C(reordered)};
+  }
+  function geometryFor(cells,indexType,stride=3){
+    const data=[];for(const [x,z,y=0] of cells){for(const [dx,dz,dy] of [[-.25,0,-1],[.25,-.25,2],[0,.25,0]]){data.push(x+dx,y+dy,z+dz);if(stride===4)data.push(999);}}
+    const count=data.length/stride;
+    const position={array:new Float32Array(data),itemSize:stride,count};
+    const indices=Array.from({length:count},(_,i)=>i);
+    if(indexType){for(let i=0;i<count;i+=3){const j=indices[i];indices[i]=indices[i+2];indices[i+2]=j;}}
+    return {attributes:{position},index:indexType?{array:new indexType(indices),count}:null};
+  }
+  const cells=Array.from({length:12000},(_,i)=>[((i*17)%11-5)*24,((i*23)%7-3)*24,(i%9)-4]);
+  for(const [label,g] of [['indexed',geometryFor(cells,Uint16Array)],['wide indices',geometryFor(cells,Uint32Array)],['non-indexed',geometryFor(cells,null,4)],['large non-indexed',geometryFor(cells.concat(cells),null)],['400 cells',geometryFor(Array.from({length:400},(_,i)=>[i*24,0]),Uint16Array)],['401 cells',geometryFor(Array.from({length:401},(_,i)=>[i*24,0]),Uint16Array)],['single cell',geometryFor([[1,1],[2,2]],null)],['empty',geometryFor([],null)]]){
+    const expected=normalize(reference(g));
+    const original=g.index&&Array.from(g.index.array);
+    const stats=planner.preparationSnapshot();
+    let reads=0;const p=g.attributes.position;
+    p.array=new Proxy(p.array,{get(target,key){if(typeof key==='string'&&/^\d+$/.test(key))reads++;return target[key];}});
+    const result=planner.testSpatialPlan(g);
+    assert(normalize(result)===expected,label+': exact ordered indices, bounds and draw ranges');
+    assert(!original||JSON.stringify(original)===JSON.stringify(Array.from(g.index.array)),label+': no premature mutation');
+    if(result){const triangles=Math.floor((g.index?.count??p.count)/3);
+      assert(reads===triangles*9,label+': no second coordinate scan');
+      assert(planner.preparationSnapshot().spatialCentroidRecomputationsAvoided-stats.spatialCentroidRecomputationsAvoided===triangles,label+': work counter');
+      assert(result.sourceIndex===g.index,label+': retains the shared source index identity');
+    }
+  }
+}
+
 let three;
 try { three = require('three'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
 if (three) {
