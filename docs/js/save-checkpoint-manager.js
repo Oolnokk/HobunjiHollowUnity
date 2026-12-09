@@ -199,6 +199,14 @@
   const recoveryDbRecords = new Map(); // Synchronous integrity checks reuse only committed records.
   let recoveryDbReady = false, recoveryDbError = ''; // Visible in the recovery panel and debug snapshot.
   let recoveryDbInit = null; // All async save/restore operations join one migration.
+  let checkpointQueue = Promise.resolve(); // Serializes browser writes and rolling rotation within this page.
+  let restoreInProgress = false; // Prevents concurrent recovery and newly scheduled checkpoint saves.
+  const hiddenFolderSlots = new Set(); // Stale mirrors must not be offered when the authoritative folder has no slot.
+  function queueCheckpoint(operation) {
+    const next = checkpointQueue.then(operation);
+    checkpointQueue = next.catch(() => {});
+    return next;
+  }
   const RECOVERY_DB = 'hobunjiSaveCheckpoints';
   const RECOVERY_STORE = 'records';
 
@@ -237,6 +245,7 @@
   function ensureRecoveryDb() {
     if (!recoveryDbFactory) return Promise.resolve(false);
     if (recoveryDbInit) return recoveryDbInit;
+    window.HobunjiStorageQuota?.protectRecoveryMigration?.(); // Prevent quota eviction until legacy records are safely copied.
     // Capture legacy bytes now, before any other save writer can evict them.
     const legacy = new Map(); // Exact raw bytes allow safe conditional removal after commit.
     for (const key of Object.values(SLOT_KEYS)) {
@@ -269,6 +278,7 @@
           if (localStorage.getItem(key) === old.raw) localStorage.removeItem(key);
         } catch {} // A redundant legacy copy is harmless; never delete uncommitted history.
       }
+      window.HobunjiStorageQuota?.finishRecoveryMigration?.();
       return true;
     }).catch(error => {
       recoveryDbError = String(error?.message || error);
@@ -279,6 +289,23 @@
 
   async function requireRecoveryDb() {
     if (!await ensureRecoveryDb()) throw new Error('Recovery database unavailable: ' + (recoveryDbError || 'IndexedDB not available'));
+  }
+
+  async function refreshRecoveryDb() {
+    if (!recoveryDbFactory || !await ensureRecoveryDb()) return;
+    await queueCheckpoint(async () => {
+      const fresh = new Map(); // A complete read transaction replaces the cache only after it succeeds.
+      await recoveryDbTransaction('readonly', store => {
+        for (const key of Object.values(SLOT_KEYS)) {
+          const request = store.get(key);
+          request.onsuccess = () => {
+            try { const record = safeValidateRecord(JSON.parse(request.result || 'null')); if (record) fresh.set(key, record); } catch {}
+          };
+        }
+      });
+      recoveryDbRecords.clear();
+      for (const [key, record] of fresh) recoveryDbRecords.set(key, record);
+    });
   }
 
   function readRecord(key) {
@@ -301,13 +328,11 @@
     const raw = committedRaw ?? JSON.stringify(record); // Freeze the exact bytes before async I/O.
     if (recoveryDbFactory) {
       await requireRecoveryDb();
-      const legacyRaw = localStorage.getItem(key); // Do not delete an older-build tab's concurrent update.
-      await recoveryDbTransaction('readwrite', store => store.put(raw, key));
-      recoveryDbRecords.set(key, JSON.parse(raw));
-      browserRecordCache.delete(key);
-      // Old pinned builds can leave a legacy mirror behind; the committed DB copy now supersedes it.
-      try { if (localStorage.getItem(key) === legacyRaw) localStorage.removeItem(key); } catch {}
-      return;
+      return queueCheckpoint(async () => {
+        await recoveryDbTransaction('readwrite', store => store.put(raw, key));
+        recoveryDbRecords.set(key, JSON.parse(raw));
+        browserRecordCache.delete(key);
+      }); // Never delete a legacy entry created by an older build after migration.
     }
     localStorage.setItem(key, raw);
     browserRecordCache.set(key, { raw, record });
@@ -315,6 +340,7 @@
 
   function readSlot(slot) {
     const key = SLOT_KEYS[slot]; // Shared slot names keep browser fallback aligned with folder recovery filenames.
+    if (!emergencyRecoveryImportActive && folderRecoveryAvailable() && hiddenFolderSlots.has(slot)) return null;
     const browserRecord = key ? readRecord(key) : null; // Browser fallback stays independent when the folder is disconnected or imports are active.
     if (recoveryDbFactory && !emergencyRecoveryImportActive && folderRecoveryAvailable() && folderOnlyRecords.has(slot)) return folderOnlyRecords.get(slot); // Disk-only fallback can be newer than a failed DB mirror.
     if (browserRecord) return browserRecord;
@@ -326,6 +352,7 @@
     if (!key) throw new Error(`Unknown checkpoint slot: ${String(slot)}`);
     await writeRecord(key, record, committedRaw);
     folderOnlyRecords.delete(slot);
+    hiddenFolderSlots.delete(slot);
     return recoveryDbFactory ? recoveryDbRecords.get(key) : record;
   }
 
@@ -337,6 +364,7 @@
     } catch (error) {
       if (!recoveryDbFactory && !window.HobunjiStorageQuota?.isQuotaError?.(error)) throw error;
       if (!recoveryDbFactory) localStorage.removeItem(SLOT_KEYS[slot]); // An outdated browser mirror must not hide the newer disk-backed record.
+      hiddenFolderSlots.delete(slot);
       folderOnlyRecords.set(slot, record);
       browserMirrorsSkipped++;
       lastBrowserMirrorWarning = 'Browser recovery storage is unavailable. Recovery checkpoints are saved in the Primary Save Folder; some browser copies were skipped.';
@@ -363,8 +391,10 @@
     if (key) {
       if (recoveryDbFactory) {
         await requireRecoveryDb();
-        await recoveryDbTransaction('readwrite', store => store.delete(key));
-        recoveryDbRecords.delete(key);
+        await queueCheckpoint(async () => {
+          await recoveryDbTransaction('readwrite', store => store.delete(key));
+          recoveryDbRecords.delete(key);
+        });
       }
       localStorage.removeItem(key);
       browserRecordCache.delete(key);
@@ -512,7 +542,9 @@
   }
 
   function evaluateSnapshotForFolderWrite(snapshot, { recoveryKind = 'auto', force = false, automatic = false } = {}) {
-    if (force || recoveryKind === 'restore') return { ok: true };
+    if (recoveryKind === 'restore') return { ok: true };
+    if (restoreInProgress) return { ok: false, deferred: true, warning: 'Recovery is in progress.' };
+    if (force) return { ok: true };
     if (recoveryDbFactory && !recoveryDbReady && !recoveryDbError) return { ok: false, deferred: true, warning: 'Recovery database is still opening.' };
     if (automatic && !isHydrated()) {
       lastAction = 'folder-write-deferred-hydration';
@@ -540,6 +572,43 @@
   }
 
   async function promoteAutosave(snapshot, { reason = 'folder-sync', savedAt = Date.now(), writeFolder = false, fingerprint = null, browserStats = null } = {}) {
+    if (!writeFolder && recoveryDbFactory) {
+      await requireRecoveryDb();
+      const record = createRecord('autosave', snapshot, reason, savedAt, browserStats);
+      const raw = JSON.stringify(record);
+      return queueCheckpoint(async () => {
+        let committedCurrent = null, committedPrevious = null, rotated = false, superseded = false;
+        await recoveryDbTransaction('readwrite', store => {
+          const currentRequest = store.get(AUTO_KEY), previousRequest = store.get(AUTO_PREVIOUS_KEY);
+          let completed = 0;
+          const read = request => { try { return safeValidateRecord(JSON.parse(request.result || 'null')); } catch { return null; } };
+          const finish = () => {
+            if (++completed !== 2) return;
+            committedCurrent = read(currentRequest);
+            committedPrevious = read(previousRequest);
+            if (committedCurrent && committedCurrent.savedAt > savedAt) { superseded = true; return; }
+            if (committedCurrent && (!committedPrevious || committedCurrent.savedAt - committedPrevious.savedAt >= AUTO_PREVIOUS_MIN_AGE_MS)) {
+              store.put(currentRequest.result, AUTO_PREVIOUS_KEY);
+              rotated = true;
+            }
+            store.put(raw, AUTO_KEY);
+          };
+          currentRequest.onsuccess = finish;
+          previousRequest.onsuccess = finish;
+        });
+        if (superseded) return committedCurrent;
+        if (rotated) recoveryDbRecords.set(AUTO_PREVIOUS_KEY, committedCurrent);
+        const durable = JSON.parse(raw);
+        recoveryDbRecords.set(AUTO_KEY, durable);
+        folderOnlyRecords.delete('auto'); folderOnlyRecords.delete('autoPrevious');
+        hiddenFolderSlots.delete('auto'); hiddenFolderSlots.delete('autoPrevious');
+        lastAutosaveFingerprint = fingerprint ?? (snapshotApi()?.fingerprint?.(snapshot) || '');
+        fingerprintRecord = durable;
+        autosavesWritten++;
+        lastIntegrityWarning = ''; lastError = ''; lastAction = 'autosaved';
+        return durable;
+      });
+    }
     const current = writeFolder ? safeValidateRecord(await folderApi().readRecoveryCheckpoint('auto')) : readSlot('auto'); // Disk remains authoritative when quota eviction removed a successful browser mirror.
     const previous = writeFolder ? safeValidateRecord(await folderApi().readRecoveryCheckpoint('autoPrevious')) : readSlot('autoPrevious'); // Rotation must preserve the folder history too.
     if (current && (!previous || current.savedAt - previous.savedAt >= AUTO_PREVIOUS_MIN_AGE_MS)) {
@@ -650,9 +719,12 @@
           }
           const folderRecord = safeValidateRecord(folderRaw);
           if (folderRecord) {
+            hiddenFolderSlots.delete(slot);
             await mirrorFolderRecord(slot, folderRecord); // Valid folder history is the only history mirrored into browser storage once armed.
           } else {
             if (folderRaw) warnings.push(`${slot}: invalid recovery record preserved in folder`);
+            hiddenFolderSlots.add(slot); // Hide immediately even if the durable deletion fails.
+            folderOnlyRecords.delete(slot);
             try { await removeSlot(slot); } // Missing/invalid folder slots do not import browser history from another folder or fallback session.
             catch (error) { warnings.push(slot + ': could not clear stale browser mirror: ' + String(error?.message || error)); }
           }
@@ -684,6 +756,7 @@
   }
 
   async function saveManual({ reason = 'menu-manual-save', force = false } = {}) {
+    if (restoreInProgress) return { ok: false, error: 'Recovery is in progress.' };
     if (festivalCheckpointBlocked()) return { ok: false, error: 'Exit Festival Test before making a manual save.' };
     try {
       await ensureRecoveryDb();
@@ -738,6 +811,7 @@
 
 
   async function saveCampfire({ reason = 'campfire-save', force = false } = {}) {
+    if (restoreInProgress) return { ok: false, error: 'Recovery is in progress.' };
     if (festivalCheckpointBlocked()) return { ok: false, error: 'Exit Festival Test before saving at a campfire.' };
     try {
       await ensureRecoveryDb();
@@ -804,6 +878,7 @@
   }
 
   async function saveAuto({ reason = 'timer', mapChange = false } = {}) {
+    if (restoreInProgress) return { ok: true, skipped: true, reason: 'recovery-in-progress' };
     if (festivalCheckpointBlocked()) return { ok: true, skipped: true, reason: 'festival-test' };
     const generation = ++autoSaveGeneration;
     markHydrated();
@@ -831,11 +906,11 @@
 
     try {
       if (recoveryDbFactory) await ensureRecoveryDb();
-      if (generation !== autoSaveGeneration) return { ok: true, skipped: true, reason: 'superseded' };
+      if (restoreInProgress || generation !== autoSaveGeneration) return { ok: true, skipped: true, reason: 'superseded' };
       const useFolder = folderIsPrimary(); // Capture mode is fixed for this attempt; explicit travel saves still run immediately.
       if (reason === 'timer' && !mapChange && !useFolder) {
         await waitForIdle(); // Defer the live flush, snapshot capture, and JSON work, not just the final localStorage write.
-        if (generation !== autoSaveGeneration) {
+        if (restoreInProgress || generation !== autoSaveGeneration) {
           autosavesSkipped++;
           lastAction = 'autosave-skipped-superseded';
           return { ok: true, skipped: true, reason: 'superseded' };
@@ -989,10 +1064,15 @@
   }
 
   async function applyRecord(record) {
-    await ensureRecoveryDb();
+    if (restoreInProgress) return { ok: false, error: 'Recovery is already in progress.' };
     if (festivalCheckpointBlocked()) return { ok: false, error: 'Exit Festival Test before loading a recovery save.' };
+    restoreInProgress = true;
+    ++autoSaveGeneration; // Cancel idle autosaves scheduled before the recovery.
     let preRestore = null;
+    let completed = false;
     try {
+      await ensureRecoveryDb();
+      await checkpointQueue;
       if (!record?.snapshot) throw new Error('That recovery checkpoint is unavailable.');
       const restoredSnapshot = sanitizeRecoverySnapshot(record.snapshot); // Used for both browser apply and folder write so legacy runtime-only mesh payloads cannot re-enter persistence.
 
@@ -1010,6 +1090,7 @@
         restoresApplied++;
         lastAction = `restored-imported-${record.kind || 'checkpoint'}`;
         lastError = '';
+        completed = true;
         setTimeout(() => location.reload(), 0);
         return { ok: true, browserOnly: true };
       }
@@ -1048,12 +1129,15 @@
       lastAction = `restored-${record.kind || 'checkpoint'}`;
       lastError = '';
       window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('recovery-restore'); // The pre-restore live game must not flush itself back over the restored save while the page unloads.
+      completed = true;
       setTimeout(() => location.reload(), 0);
       return { ok: true };
     } catch (error) {
       lastError = String(error?.message || error);
       lastAction = 'restore-error';
       return { ok: false, error: lastError };
+    } finally {
+      if (!completed || !recoveryDbFactory) restoreInProgress = false; // Successful restores stay locked until the page reloads.
     }
   }
 
@@ -1077,6 +1161,7 @@
 
   async function recoveryChoices() {
     await ensureRecoveryDb();
+    try { await refreshRecoveryDb(); } catch (error) { recoveryDbError = String(error?.message || error); }
     if (emergencyRecoveryImportActive) {
       return {
         choices: [
@@ -1346,6 +1431,7 @@
   // rule as openRecoveryModal); it falls back to the browser mirrors instead.
   async function listRecoveryChoices() {
     await ensureRecoveryDb();
+    try { await refreshRecoveryDb(); } catch (error) { recoveryDbError = String(error?.message || error); }
     const needsReselect = recoveryHandleNeedsReselect();
     const recovery = needsReselect
       ? {
@@ -1381,6 +1467,7 @@
 
   async function restoreChoice(slot) {
     await ensureRecoveryDb();
+    try { await refreshRecoveryDb(); } catch (error) { return { ok: false, error: String(error?.message || error) }; }
     if (slot === 'current') return { ok: false, error: 'The current folder save is already the live save.' };
     if (!SLOT_KEYS[slot]) return { ok: false, error: `Unknown recovery slot "${slot}".` };
     let record = readSlot(slot);
@@ -1390,6 +1477,12 @@
     if (!record) return { ok: false, error: 'That recovery checkpoint is unavailable.' };
     const result = await applyRecord(record);
     return { ...result, active: record.active || null };
+  }
+
+  async function restoreBrowserSlot(slot) {
+    await ensureRecoveryDb();
+    try { await refreshRecoveryDb(); } catch (error) { return { ok: false, error: String(error?.message || error) }; }
+    return applyRecord(readSlot(slot));
   }
 
   function installMenuButtons() {
@@ -1479,11 +1572,11 @@
     onFolderSnapshotWritten,
     syncRecoveryMirrorsFromFolder,
     importRecoveryFiles,
-    restoreManual: async () => { await ensureRecoveryDb(); return applyRecord(readSlot('manual')); },
-    restoreCampfire: async () => { await ensureRecoveryDb(); return applyRecord(readSlot('campfire')); },
-    restoreLatestAuto: async () => { await ensureRecoveryDb(); return applyRecord(readSlot('auto')); },
-    restorePreviousAuto: async () => { await ensureRecoveryDb(); return applyRecord(readSlot('autoPrevious')); },
-    restorePreRestore: async () => { await ensureRecoveryDb(); return applyRecord(readSlot('preRestore')); },
+    restoreManual: () => restoreBrowserSlot('manual'),
+    restoreCampfire: () => restoreBrowserSlot('campfire'),
+    restoreLatestAuto: () => restoreBrowserSlot('auto'),
+    restorePreviousAuto: () => restoreBrowserSlot('autoPrevious'),
+    restorePreRestore: () => restoreBrowserSlot('preRestore'),
     listRecoveryChoices,
     restoreChoice,
     getStatus: () => ({
