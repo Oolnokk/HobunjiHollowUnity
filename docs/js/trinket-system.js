@@ -491,6 +491,27 @@
     return Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
   }
 
+  // Combine overlapping conditional channels before applying the safety floor.
+  // A sampled channel (ranged projectiles) replaces its live equipment delta.
+  function combinedStatMultiplier(entity, keys, sampled) {
+    if (!entity) return 1;
+    let delta = 0; // One equipment multiplier for the actual outcome, not one per condition.
+    for (const key of keys) {
+      if (sampled && Object.prototype.hasOwnProperty.call(sampled, key)) {
+        const value = Number(sampled[key]);
+        if (Number.isFinite(value) && value > 0) delta += value - 1;
+      } else if (entity !== player()) {
+        delta += entity._enemyTrinketDeltas?.[key] ?? ((entity._enemyTrinketStats?.[key] ?? 1) - 1);
+      } else {
+        for (const entry of equippedEntries()) {
+          const value = Number(entry.def?.effects?.stats?.[key]);
+          if (Number.isFinite(value) && value > 0) delta += value - 1;
+        }
+      }
+    }
+    return Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
+  }
+
   function scaleEnemyHit(entity, amount, options = {}) {
     if (!entity?._enemyTrinketStats || entity === player()) return null;
     const health = statMultiplier(entity, 'outgoingHealthDamage'); // Combat damage uses the identical additive bonus as the player's stat provider.
@@ -519,6 +540,7 @@
       }
     }
     entity.enemyTrinketIds = selected;
+    entity._enemyTrinketDeltas = Object.freeze(byStat); // Preserve unclamped deltas for overlapping conditional channels.
     entity._enemyTrinketStats = Object.freeze(Object.fromEntries(
       Object.entries(byStat).map(([key, delta]) => [key, Math.max(MIN_STACKED_MULTIPLIER, 1 + delta)])
     ));
@@ -744,7 +766,7 @@
         return { ok: !!grant(value, 'dev') };
       },
     });
-    window.ResourceSystem?.registerStatModifierProvider?.(statMultiplier);
+    window.ResourceSystem?.registerStatModifierProvider?.(statMultiplier, combinedStatMultiplier);
     window.PerkSystem?.registerBonusRankProvider?.(perkBonusRanks);
     window.CompanionOffense?.registerProvider?.('trinkets', () => companionModifiers());
   }
@@ -766,6 +788,8 @@
     grant,
     claimLoot,
     statMultiplier,
+    combinedStatMultiplier,
+    MIN_STACKED_MULTIPLIER,
     configureEnemy,
     rollEnemyLoadout,
     scaleEnemyHit,
