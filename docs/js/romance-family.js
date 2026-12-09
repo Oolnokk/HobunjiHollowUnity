@@ -1346,6 +1346,7 @@
   }
 
   function feyFollowingPlayer(actor) {
+    if(!H?.rawDay)return null; // The registry can query during boot before family state is initialized.
     const id=actor?.rec?.id || (actor?._familyBabyFollower ? actor.id : null);
     if(!id)return null;
     const child=fam.children.find(c=>c.id===id); // Family list is small; never query the global NPC roster.
