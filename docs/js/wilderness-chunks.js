@@ -842,6 +842,11 @@
         ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
       );
     }
+    const uvUpload=window.TerrainJigsawUV?.snapshot?.(); // Mobile diagnostics for the same counters used by the hitch recorder.
+    if(uvUpload?.stagedUv){
+      const u=uvUpload.stagedUv;
+      lines.push('terrain GPU: '+(uvUpload.stagedUvGpuUploadEnabled?'ON':'OFF')+' jobs='+u.gpuUploadJobs+' done='+u.gpuUploadCompleted+' steps='+u.gpuUploadSteps+' bytes='+u.gpuUploadBytes+' wait='+u.gpuUploadWaitFrames+' fallback='+u.gpuUploadFallbacks+' cancel='+u.gpuUploadCancelled+' timeout='+u.gpuUploadTimeouts+' error='+u.gpuUploadErrors+' peakMs='+Number(u.gpuUploadStepMsMax||0).toFixed(2));
+    }
     const slushPrediction = window.SlushDistanceLimit?.snapshot?.(); // Mobile-visible proof diagnostics.
     if (slushPrediction) lines.push('slush certificates: ' + (slushPrediction.predictiveEnabled ? 'on' : 'off') +
       ' reuse=' + slushPrediction.predictiveReuses + ' decisions avoided=' + slushPrediction.predictiveChecksAvoided +
@@ -921,7 +926,14 @@
     refreshDebugText(true);
   }
 
+  // Exact active staged context only; old cached loaders and manually baked groups cannot wait.
+  function canWaitForGpu(group) {
+    const staged=zones.get(group?.userData?.wildernessChunkMapId)?.staged; // No scene scan or additional queue.
+    return !!staged&&staged.group===group&&staged.ctx.forceSynchronous!==true;
+  }
+
   window.WildernessChunks = {
+    canWaitForGpu,
     setLungePriorityEnabled(value) { lungePriorityEnabled = value !== false; return lungePriorityEnabled; },
     isLungePriorityEnabled: () => lungePriorityEnabled,
     init,
