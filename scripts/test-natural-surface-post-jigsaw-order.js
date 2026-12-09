@@ -420,8 +420,46 @@ assert(post.includes('Terrain border producer: attempts='),'mobile report distin
   const p=g.attributes.position;
   for(let i=0;i<p.count;i++)if(p.getX(i)>12)p.setX(i,p.getX(i)+48);
   p.needsUpdate=true;now+=600;draw(s,[s]);
-  assert(m.children.length>1,'real Three position update permits the next spatial split');
+  assert(!m.children.length,'runtime plan does not publish a partial split');
+  for(let i=0;i<100&&!m.children.length;i++){now+=16;draw(s,[s]);}
+  assert(m.children.length>1,'real Three position update permits a completed sliced split');
 }
+// B.3: runtime roots added after the initial draw keep their original
+// buffers until publication, and match the synchronous result exactly.
+{
+  const api=window.TerrainRenderChunks,T=three;
+  const make=()=>{const m=new T.Mesh(new T.PlaneGeometry(70,60,100,65).rotateX(-Math.PI/2),new T.MeshBasicMaterial());Object.assign(m.userData,{terrainRenderChunkEligible:true,terrainJigsawIgnore:true});return m;};
+  const s=new T.Scene(),legacy=new T.Scene();now+=600;draw(s,[s]);
+  const m=make(),ref=make();s.add(m);legacy.add(ref);
+  const g=m.geometry,index=g.index,original=JSON.stringify(Array.from(index.array));
+  const before=api.preparationSnapshot();now+=600;draw(s,[s,s,s]);
+  const pending=api.preparationSnapshot();
+  assert(pending.runtimePending===1&&pending.runtimeSteps===before.runtimeSteps+1,'only one slice per world frame, not per replay');
+  assert(m.geometry===g&&!m.children.length&&JSON.stringify(Array.from(index.array))===original,'live source untouched while planning');
+  for(let i=0;i<100&&!m.children.length;i++){now+=16;draw(s,[s]);}
+  assert(m.children.length>1&&api.preparationSnapshot().runtimePending===0,'runtime plan publishes to the original root');
+  assert(api.preparationSnapshot().runtimeTrianglesPeak<=api.preparationSnapshot().runtimeTriangleBudget,'deterministic per-frame triangle budget');
+  now+=600;draw(legacy,[legacy]);
+  const serial=mesh=>JSON.stringify(mesh.children.map(c=>[c.userData.terrainRenderChunkCellX,c.userData.terrainRenderChunkCellZ,c.geometry.drawRange,Array.from(c.geometry.index.array.slice(c.geometry.drawRange.start,c.geometry.drawRange.start+c.geometry.drawRange.count)),c.geometry.boundingBox.min.toArray(),c.geometry.boundingBox.max.toArray()]));
+  assert(serial(m)===serial(ref),'sliced and synchronous plans have identical cell bounds, ranges, and triangle order');
+  assert(m.children.every(c=>c.geometry.index===index&&c.geometry.attributes.position===g.attributes.position),'publication preserves shared index and position identities');
+  const edited=make();s.add(edited);now+=600;draw(s,[s]);const cancellations=api.preparationSnapshot().runtimeCancelled;
+  edited.geometry.attributes.position.needsUpdate=true;now+=16;draw(s,[s]);
+  assert(api.preparationSnapshot().runtimeCancelled===cancellations+1&&!edited.children.length,'version edit invalidates an in-flight plan');
+  api.invalidateSpatialPlan(edited);assert(api.preparationSnapshot().runtimePending===0,'explicit invalidation releases unfinished work');
+  now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===1);
+  s.remove(edited);now+=16;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===0&&!edited.children.length,'removed source cannot publish');
+  const owner=make();s.add(owner);now+=600;draw(s,[s]);let notice;
+  owner.userData.onTerrainGeometryReady=x=>{notice=x;};now+=16;draw(s,[s]);
+  assert(owner.children.length>1&&notice===owner.children[0].geometry,'late owner callback returns to immediate shared-index path');
+  const interrupted=make();s.add(interrupted);now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===1);
+  now+=16;draw(legacy,[legacy]);assert(api.preparationSnapshot().runtimePending===0&&!interrupted.children.length,'scene change cancels unfinished work');
+  now+=600;draw(s,[s]);assert(api.preparationSnapshot().runtimePending===1);
+  api.setRuntimeSlicingEnabled(false);assert(api.preparationSnapshot().runtimePending===0);
+  now+=16;draw(s,[s]);assert(interrupted.children.length>1,'A/B rollback resumes immediate planning');
+  api.setRuntimeSlicingEnabled(true);
+}
+assert(post.includes('Terrain runtime slicing: jobs='),'mobile report exposes runtime work and cancellation');
 assert(post.includes('Terrain rejected plans: attempts='),'mobile Pixel Probe reports rejected-plan cache behavior');
 assert(post.includes('Terrain zone-entry producer: attempts='), 'mobile report prints producer and fallback counts');
 assert(post.includes('Terrain owner registry: rootScans='), 'mobile Pixel Probe exposes terrain owner work counters');
