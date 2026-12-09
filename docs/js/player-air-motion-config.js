@@ -19,5 +19,28 @@
   const bounded=(value,fallback)=>Number.isFinite(Number(value))?Math.max(.05,Number(value)):fallback;
   const jumpLaunchSpeed=()=>BASE.jumpLaunchSpeed*Math.sqrt(bounded(multipliers.jumpHeight,1));
   const gravityMultiplier=()=>bounded(multipliers.slowFall,1);
-  return Object.freeze({BASE,multipliers,jumpLaunchSpeed,gravityMultiplier});
+  // Native committed endpoint of this actor, not a walking-speed or species estimate.
+  // Presentation hint only: caller owns scratch; collision remains authoritative.
+  function remainingLungePath(actor,tileSize,out){
+    if(!actor?.lunging||!out||!(tileSize>0)||!Number.isFinite(tileSize))return false;
+    const {x,y,lungeStartX,lungeStartY,lungeDirX,lungeDirY,lungeDistancePx,lungeT}=actor;
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(lungeStartX)||!Number.isFinite(lungeStartY)||
+       !Number.isFinite(lungeDirX)||!Number.isFinite(lungeDirY)||!Number.isFinite(lungeDistancePx)||
+       !(lungeDistancePx>0)||!Number.isFinite(lungeT)||!(lungeT>0))return false;
+    const endX=lungeStartX+lungeDirX*lungeDistancePx,endZ=lungeStartY+lungeDirY*lungeDistancePx; // Effective committed horizontal endpoint.
+    if(!Number.isFinite(endX)||!Number.isFinite(endZ)||!((endX-x)*lungeDirX+(endZ-y)*lungeDirY>0))return false;
+    out.x=x/tileSize;out.z=y/tileSize;out.endX=endX/tileSize;out.endZ=endZ/tileSize;
+    return Number.isFinite(out.x)&&Number.isFinite(out.z)&&Number.isFinite(out.endX)&&Number.isFinite(out.endZ);
+  }
+  // Earliest inclusive finite segment entry into a tile-space AABB; Infinity on miss.
+  function segmentBoxEntry(path,minX,minZ,maxX,maxZ){
+    let enter=0,exit=1;
+    const dx=path.endX-path.x,dz=path.endZ-path.z;
+    if(dx===0){if(path.x<minX||path.x>maxX)return Infinity;}
+    else{const a=(minX-path.x)/dx,b=(maxX-path.x)/dx;enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));}
+    if(dz===0){if(path.z<minZ||path.z>maxZ)return Infinity;}
+    else{const a=(minZ-path.z)/dz,b=(maxZ-path.z)/dz;enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));}
+    return enter<=exit?enter:Infinity;
+  }
+  return Object.freeze({BASE,multipliers,jumpLaunchSpeed,gravityMultiplier,remainingLungePath,segmentBoxEntry});
 });

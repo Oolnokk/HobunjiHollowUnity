@@ -84,6 +84,7 @@ const context = {
 };
 context.window = context;
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('docs/js/player-air-motion-config.js', 'utf8'), context);
 vm.runInContext(fs.readFileSync('docs/js/wilderness-chunks.js', 'utf8'), context);
 
 let currentArea = 'map_northern_cliffs';
@@ -338,4 +339,44 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   assert.ok(ctl.loaded.has('9,9'),'current chunk finishes ahead of old retirement');
   assert.ok(ctl.retiring.length>0,'retirement still pending when current terrain becomes available');
   api.destroyZone('retire-priority');
+}
+
+{
+  const motion=context.PlayerAirMotionConfig, path={};
+  const actor={x:55*TILE,y:56*TILE,lunging:true,lungeStartX:55*TILE,lungeStartY:56*TILE,
+    lungeDirX:1,lungeDirY:0,lungeDistancePx:4*TILE,lungeT:.3};
+  assert.strictEqual(motion.remainingLungePath(actor,TILE,path),true);
+  assert.strictEqual(path.endX,59);
+  assert.strictEqual(motion.segmentBoxEntry(path,64,48,80,64),Infinity);
+  actor.lungeDistancePx=30*TILE;actor.x=60*TILE;
+  assert.strictEqual(motion.remainingLungePath(actor,TILE,path),true);
+  assert.strictEqual(path.endX,85);assert.strictEqual(path.x,60);
+  assert.strictEqual(motion.segmentBoxEntry(path,64,48,80,64),4/25);
+  assert.strictEqual(motion.segmentBoxEntry(path,48,64,64,80),Infinity);
+  actor.lungeDirX=-1;actor.x=55*TILE;actor.lungeDistancePx=20*TILE;
+  assert.strictEqual(motion.remainingLungePath(actor,TILE,path),true);
+  assert.strictEqual(path.endX,35);
+  actor.lungeDistancePx=0;
+  assert.strictEqual(motion.remainingLungePath(actor,TILE,path),false);
+  actor.lungeDistancePx=20*TILE;actor.lunging=false;
+  assert.strictEqual(motion.remainingLungePath(actor,TILE,path),false);
+  const other={...actor,lunging:true,lungeDirX:1,lungeDistancePx:2*TILE};
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),true);
+  assert.strictEqual(path.endX,57,'independent actor uses its own shorter distance');
+  other.lungeT=NaN;
+  assert.strictEqual(motion.remainingLungePath(other,TILE,path),false,'unknown active timer fails back to normal ordering');
+
+  const route=context.WildernessChunks.createZone({mapId:'lunge-route',scene:new Group(),cols:200,rows:200,
+    focusCol:55,focusRow:56,buildChunk:()=>({})});
+  actor.x=55*TILE;actor.y=56*TILE;actor.lunging=true;actor.lungeDirX=1;actor.lungeDistancePx=30*TILE;
+  const before=route.snapshot();
+  route.updateActive(55,56,.2,actor,TILE);
+  assert.strictEqual(route.loaded.has('4,3'),true,'next forward chunk before unrelated queued scenery');
+  assert.strictEqual(route.snapshot().queued,before.queued-1,'no extra requests');
+  assert.strictEqual(route.snapshot().lungePrioritizedBuilds,1);
+  context.WildernessChunks.setLungePriorityEnabled(false);
+  route.updateActive(55,56,.2,actor,TILE);
+  assert.strictEqual(route.loaded.has('2,2'),true,'disabled returns to legacy ordering');
+  context.WildernessChunks.setLungePriorityEnabled(true);
+  context.WildernessChunks.destroyZone('lunge-route');
 }
