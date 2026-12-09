@@ -380,6 +380,14 @@ childUndo();
   for(let i=0;i<6;i++){clock+=16;undo=step();assert(pendingRoot.children[0].visible,'moving queued source remains visible');undo?.();}
   assert(h().children.includes(first)&&first.geometry===firstGeometry,'unrelated valid proxy retained');
   assert.strictEqual(Batches.snapshot().stagedPending,0,'queue drains without starvation');
+  // Expanding a valid existing group must keep its old geometry until replacement.
+  const oldRoot=roots.find(r=>r.parent===s&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)<4);
+  const extra=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),mat);extra.position.x=.9;oldRoot.add(extra);
+  clock+=1100;undo=step();undo?.(); // Discover new member; its stillness starts now.
+  clock+=1100;undo=step();
+  assert(!oldRoot.children.slice(0,3).some(m=>m.visible),'published old sources still draw exactly once during expansion');
+  if(extra.visible) assert(h().children.includes(first),'valid old batch survives pending expansion');
+  undo?.();
   // Dirty several groups together; all invalid originals draw immediately, not stale copies.
   const live=roots.filter(r=>r.parent===s);
   live.forEach(r=>r.children[1].position.y+=2);
