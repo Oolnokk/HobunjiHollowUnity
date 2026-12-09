@@ -1,0 +1,30 @@
+'use strict';
+const assert=require('node:assert/strict');
+const M=require('../docs/tools/combat-balance-editor/solver.js');
+const d=require('../docs/architecture/combat-build-values.json');
+const s=require('../docs/architecture/combat-build-support-values.json');
+const p=require('../docs/tools/combat-balance-editor/foundry-pairs.json');
+const opts={budget:11,duplicates:true,stock:{},lowHealth:true,prone:true,ranged:true,heavy:false,quick:false,defensive:false,rank:5,lessons:true,conditionStacks:2,targetPronePower:1,immundanity:0,marked:true,formulaRank:5,companionLevel:30,ownerDowned:false,species:'gar-wolf',attack:'pounce',metal:'all',reforge:22,allReforges:false,modular:true,perkBudget:40}; // Pinned baseline scenarios.
+const gear=(id,settings=opts,data=d)=>M.searchTrinkets(data,settings,M.trinketMetrics(data,settings).find(m=>m.id===id));
+assert.equal(gear('health').max.value,10.08);
+assert.equal(gear('ehp').max.value,14.5);
+assert.equal(gear('footing',{...opts,heavy:true}).max.value,10.4);
+assert.equal(gear('health',{...opts,budget:0}).max.value,1);
+assert(gear('health',{...opts,duplicates:false,stock:{shatterheart:11}}).max.picks.every(x=>x.count<=1));
+assert.equal(M.companionRanges(d,s,{...opts,immundanity:6}).rows[1].max.value,27.936);
+const g=d.masteryGroups.find(x=>x.owner==='player'&&x.attack==='balanceBreaker'&&x.type==='blunt');
+const knock=(settings,overrides={})=>M.masteryRanges(d,g,settings,overrides).rows.find(r=>r.id==='knockdown:secondsAdded').max.value;
+assert.equal(knock(opts),10);
+assert.equal(knock({...opts,conditionStacks:4}),20);
+assert.equal(knock({...opts,rank:1}),2);
+const id=g.ranks[0].options.find(id=>d.masteryOptions[id].quickBonusDebuff?.id==='knockdown');
+assert.equal(knock(opts,{[g.owner+'/'+g.attack+'/'+g.type+'/1/'+id]:{quickBonusDebuff:{durationS:.25}}}),8.5);
+assert.equal(M.weaponRanges(d,p.pairs,opts).count,p.pairs.length*Object.keys(d.metalProfiles).length);
+const joint=M.combinedHealth(d,p.pairs,d.masteryGroups.find(x=>x.owner==='player'&&x.attack==='swingCombo'&&x.type==='sharp'),opts);
+assert(joint.rows[0].max.value>joint.rows[0].min.value);
+const changed=JSON.parse(JSON.stringify(d)); // Verify edits affect extrema rather than the baseline data.
+changed.trinketDefinitions.engravedWhistle.effects.companion.damage=1;
+assert(M.companionRanges(changed,s,opts).rows[0].max.value<M.companionRanges(d,s,opts).rows[0].max.value);
+assert.equal(M.perkRanges(d,{...opts,perkBudget:10}).find(r=>r.id==='increaseFootingDamage').max.value,0);
+assert.equal(M.perkRanges(d,{...opts,perkBudget:11}).find(r=>r.id==='increaseFootingDamage').max.value,1);
+console.log('Combat balance editor mathematical regression checks passed.');

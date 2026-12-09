@@ -101,6 +101,10 @@ The raw [combat-build-values.json](combat-build-values.json) and [combat-build-s
 
 ## 5. Scope boundaries
 
-No gameplay balancing, simulator installation, test thresholds, or proposed Footing costs are part of this PR. The three files are reviewable data, not a live settings registry. Do not automatically import or treat their values as an additional source of truth. The current game remains the authority; these records describe one pinned revision.
+No gameplay balancing, combat simulator, or proposed Footing costs are part of this PR. The data files are reviewable snapshots, not a live settings registry. Do not automatically import or treat their values as an additional source of truth. The current game remains the authority; these records describe one pinned revision.
 
 The list covers the known and suspected balance mechanisms identified so far. It does not establish that every imbalance has been found. Conditions such as item availability, actual attack timing, native damage routing and enemy behavior must be measured before declaring whole-build parity.
+
+## 6. Standalone balance editor
+
+[Open the balance editor](../tools/combat-balance-editor/index.html). Edit numeric values as an isolated draft, compare baseline and draft extrema with the same availability constraints, and export the draft as JSON. Rank-specific mastery overrides are separate from shared option changes. The solver includes per-channel trinket enumeration, rank-by-rank mastery extrema (including actual additive knockdown duration on qualifying procs), compatibility-checked modular weapon combinations, legal perk-point prerequisites, conditional companion offense and a normalized combined player melee direct-hit index. It does not simulate combat, guarantee item acquisition, or calculate all cross-system outcomes. Other authored fields are available for data entry only. No changes are applied to game data or saves.

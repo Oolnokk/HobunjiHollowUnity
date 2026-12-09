@@ -1,0 +1,895 @@
+{
+  "baseline": "ce112c2ce523e8c52d44903a84840aec90e7feca",
+  "assumption": "All donors unlocked; pairs admitted by production isDisallowed and editorOnly checks",
+  "pairs": [
+    {
+      "shaft": "bshuakauitl",
+      "head": "dagger-sword",
+      "shaftShape": "bshuakauitl",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "dagger",
+      "shaftShape": "bshuakauitl",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "fishing-mace",
+      "shaftShape": "bshuakauitl",
+      "headShape": "fishingmace",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "fishing-spear",
+      "shaftShape": "bshuakauitl",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "harlyao-broadsword",
+      "shaftShape": "bshuakauitl",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "harlyao-longsword",
+      "shaftShape": "bshuakauitl",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "hatchet",
+      "shaftShape": "bshuakauitl",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "hoe",
+      "shaftShape": "bshuakauitl",
+      "headShape": "hoe",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "pick-shovel-pick",
+      "shaftShape": "bshuakauitl",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "pickshovel-scoop",
+      "shaftShape": "bshuakauitl",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "plains-blade",
+      "shaftShape": "bshuakauitl",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "bshuakauitl",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "war-cleaver",
+      "shaftShape": "bshuakauitl",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "warhammer",
+      "shaftShape": "bshuakauitl",
+      "headShape": "warhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "bshuakauitl",
+      "head": "work-hammer",
+      "shaftShape": "bshuakauitl",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "dagger",
+      "head": "dagger-sword",
+      "shaftShape": "dagger",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "fishing-spear",
+      "shaftShape": "dagger",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "harlyao-broadsword",
+      "shaftShape": "dagger",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "harlyao-longsword",
+      "shaftShape": "dagger",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "pick-shovel-pick",
+      "shaftShape": "dagger",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "pickshovel-scoop",
+      "shaftShape": "dagger",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "dagger",
+      "head": "plains-blade",
+      "shaftShape": "dagger",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "dagger",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "dagger",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "dagger-sword",
+      "shaftShape": "fishingmace",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "dagger",
+      "shaftShape": "fishingmace",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "fishing-spear",
+      "shaftShape": "fishingmace",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "harlyao-broadsword",
+      "shaftShape": "fishingmace",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "harlyao-longsword",
+      "shaftShape": "fishingmace",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "hatchet",
+      "shaftShape": "fishingmace",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "hoe",
+      "shaftShape": "fishingmace",
+      "headShape": "hoe",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "pick-shovel-pick",
+      "shaftShape": "fishingmace",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "pickshovel-scoop",
+      "shaftShape": "fishingmace",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "plains-blade",
+      "shaftShape": "fishingmace",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "fishingmace",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "war-cleaver",
+      "shaftShape": "fishingmace",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "warhammer",
+      "shaftShape": "fishingmace",
+      "headShape": "warhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "fishing-mace",
+      "head": "work-hammer",
+      "shaftShape": "fishingmace",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "dagger-sword",
+      "shaftShape": "fishingspear",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "dagger",
+      "shaftShape": "fishingspear",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "harlyao-broadsword",
+      "shaftShape": "fishingspear",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "harlyao-longsword",
+      "shaftShape": "fishingspear",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "pick-shovel-pick",
+      "shaftShape": "fishingspear",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "pickshovel-scoop",
+      "shaftShape": "fishingspear",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "plains-blade",
+      "shaftShape": "fishingspear",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "fishing-spear",
+      "head": "war-cleaver",
+      "shaftShape": "fishingspear",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "dagger-sword",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "dagger",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "fishing-spear",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "pick-shovel-pick",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "plains-blade",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-broadsword",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "harlyaoBroadsword",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "dagger-sword",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "dagger",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "fishing-spear",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "pick-shovel-pick",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "plains-blade",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "harlyao-longsword",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "harlyaoLongsword",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "dagger-sword",
+      "shaftShape": "warCleaver",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "dagger",
+      "shaftShape": "warCleaver",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "harlyao-broadsword",
+      "shaftShape": "warCleaver",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "harlyao-longsword",
+      "shaftShape": "warCleaver",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "pick-shovel-pick",
+      "shaftShape": "warCleaver",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "war-cleaver",
+      "head": "plains-blade",
+      "shaftShape": "warCleaver",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "dagger-sword",
+      "shaftShape": "warhammer",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "dagger",
+      "shaftShape": "warhammer",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "fishing-mace",
+      "shaftShape": "warhammer",
+      "headShape": "fishingmace",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "fishing-spear",
+      "shaftShape": "warhammer",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "harlyao-broadsword",
+      "shaftShape": "warhammer",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "harlyao-longsword",
+      "shaftShape": "warhammer",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "hatchet",
+      "shaftShape": "warhammer",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "hoe",
+      "shaftShape": "warhammer",
+      "headShape": "hoe",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "pick-shovel-pick",
+      "shaftShape": "warhammer",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "pickshovel-scoop",
+      "shaftShape": "warhammer",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "plains-blade",
+      "shaftShape": "warhammer",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "warhammer",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "war-cleaver",
+      "shaftShape": "warhammer",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "warhammer",
+      "head": "work-hammer",
+      "shaftShape": "warhammer",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "kylie",
+      "head": "dagger-sword",
+      "shaftShape": "kylie",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "dagger",
+      "shaftShape": "kylie",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "fishing-mace",
+      "shaftShape": "kylie",
+      "headShape": "fishingmace",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "kylie",
+      "head": "fishing-spear",
+      "shaftShape": "kylie",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "harlyao-broadsword",
+      "shaftShape": "kylie",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "harlyao-longsword",
+      "shaftShape": "kylie",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "hatchet",
+      "shaftShape": "kylie",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "pick-shovel-pick",
+      "shaftShape": "kylie",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "pickshovel-scoop",
+      "shaftShape": "kylie",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "kylie",
+      "head": "plains-blade",
+      "shaftShape": "kylie",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "war-cleaver",
+      "shaftShape": "kylie",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "kylie",
+      "head": "warhammer",
+      "shaftShape": "kylie",
+      "headShape": "warhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "kylie",
+      "head": "work-hammer",
+      "shaftShape": "kylie",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "dagger-sword",
+      "shaftShape": "pickshovel",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "dagger",
+      "shaftShape": "pickshovel",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "fishing-mace",
+      "shaftShape": "pickshovel",
+      "headShape": "fishingmace",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "fishing-spear",
+      "shaftShape": "pickshovel",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "harlyao-broadsword",
+      "shaftShape": "pickshovel",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "harlyao-longsword",
+      "shaftShape": "pickshovel",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "hatchet",
+      "shaftShape": "pickshovel",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "hoe",
+      "shaftShape": "pickshovel",
+      "headShape": "hoe",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "plains-blade",
+      "shaftShape": "pickshovel",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "pickshovel",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "war-cleaver",
+      "shaftShape": "pickshovel",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "warhammer",
+      "shaftShape": "pickshovel",
+      "headShape": "warhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "pick-shovel",
+      "head": "work-hammer",
+      "shaftShape": "pickshovel",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "dagger-sword",
+      "shaftShape": "plainsSword",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "dagger",
+      "shaftShape": "plainsSword",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "fishing-spear",
+      "shaftShape": "plainsSword",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "harlyao-broadsword",
+      "shaftShape": "plainsSword",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "harlyao-longsword",
+      "shaftShape": "plainsSword",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "pick-shovel-pick",
+      "shaftShape": "plainsSword",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "pickshovel-scoop",
+      "shaftShape": "plainsSword",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "plainsSword",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "plains-sword",
+      "head": "war-cleaver",
+      "shaftShape": "plainsSword",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "dagger-sword",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "daggerSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "dagger",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "dagger",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "fishing-mace",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "fishingmace",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "fishing-spear",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "fishingspear",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "harlyao-broadsword",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "harlyaoBroadsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "harlyao-longsword",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "harlyaoLongsword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "hatchet",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "hatchet",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "hoe",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "hoe",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "pick-shovel-pick",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "pickshovel",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "pickshovel-scoop",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "pickshovel",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "plains-blade",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "plainsSword",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "porakaneki-greatclub",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "porakanekiGreatclub",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "war-cleaver",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "warCleaver",
+      "tag": "sharp"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "warhammer",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "warhammer",
+      "tag": "blunt"
+    },
+    {
+      "shaft": "hachutuTorchStaff",
+      "head": "work-hammer",
+      "shaftShape": "hachutuTorchStaff",
+      "headShape": "workhammer",
+      "tag": "blunt"
+    }
+  ]
+}
