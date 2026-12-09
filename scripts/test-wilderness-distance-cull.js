@@ -214,6 +214,37 @@ assert.equal(terrainChunk.visible, true, 'updated shared position buffer falls b
 assert.equal(terrainChunk.geometry.computed, 1, 'position version change recomputes the box once');
 release?.();
 
+// Large fallback scenes must yield across frames without hiding undiscovered
+// geometry or postponing wake-up of previously culled objects.
+const largeScene = Object.assign(group('large wilderness'), {isScene:true});
+const lateFar = attach(largeScene, mesh('rock', 210)); // First child, visited last by the stack.
+for(let i=0;i<1300;i++) attach(largeScene, group('empty scenery '+i));
+const firstFar=attach(largeScene,mesh('rock',200)); // Last child, visited first.
+const scansBefore=api.snapshot().scans;
+const slicesBefore=api.snapshot().scanSlices;
+release=render(largeScene);
+assert.equal(firstFar.visible,false,'already discovered far geometry is culled');
+assert.equal(lateFar.visible,true,'unknown geometry fails open during discovery');
+assert.equal(api.snapshot().scans,scansBefore,'large scan not completed in one tick');
+release?.();
+camera.matrixWorld=matrixAt(200);
+release=render(largeScene);
+assert.equal(firstFar.visible,true,'camera wakes known distant geometry during pending scan');
+release?.();
+camera.matrixWorld=matrixAt(0);
+release=render(largeScene);
+assert.equal(lateFar.visible,false,'later slice discovers the remaining far mesh');
+assert.equal(api.snapshot().scans,scansBefore+1);
+assert.equal(api.snapshot().scanSlices,slicesBefore+3);
+release?.();
+clock.now+=800;
+release=render(largeScene);release?.(); // Starts incremental refresh while previous candidate list is usable.
+firstFar.userData.hobunjiNeverDistanceCull=true;
+release=render(largeScene);
+assert.equal(firstFar.visible,true,'new no-cull flag is honored even during a refresh');
+release?.();
+release=render(largeScene);release?.();
+
 const loader = fs.readFileSync('docs/js/bootstrap/classic-groups/render.js', 'utf8'); // Ordered parser loader must install the module before game.js.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Actual renderWorldPasses must wrap ALL outline/replay passes.
 assert(loader.includes('js/wilderness-distance-cull.js?v='), 'classic rendering bootstrap includes the module');
