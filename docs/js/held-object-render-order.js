@@ -3680,7 +3680,21 @@
   // Physical water selection is independent of actor X-ray settings. Promote
   // nearby ordinary parts before the base draw; the shared ordinary-depth
   // transaction draws each once, then applies foreground cover alpha once.
-  function selectWaterOnlyFeet(scene, covers, others, feet, held = null) {
+  function isWaterStampCandidate(mesh) {
+    // Opaque art already draws before translucent water. Stamping it again
+    // would double-tint it. Reject mixed or invisible material groups too.
+    const materials = Array.isArray(mesh?.material) ? mesh.material : [mesh?.material];
+    let hasColor = false;
+    for (const material of materials) {
+      if (!material || material.visible === false) continue;
+      if (Number(material.opacity) <= 0 || material.transparent !== true ||
+          material.depthTest === false || material.colorWrite === false) return false;
+      hasColor = true;
+    }
+    return hasColor;
+  }
+
+  function selectWaterOnlyFeet(scene, covers, others, feet, held = null, stampTargets = null) {
     if (!covers.length || !others.length) return;
     // The selection precedes the native world draw. On the first frame after
     // entering a scene, or a moving flood, cover matrices can still be stale.
@@ -3694,17 +3708,32 @@
       const data = mesh.userData;
       const lowerBody = data?.hobunjiProceduralFoot === true || data?.hobunjiPantsGarment === true || data?.hobunjiWaterOccludedBySurface === true;
       const gear = !!held && (data?.hobunjiHeldObjectPlane === true || data?.hobunjiProceduralHand === true || data?.hobunjiWeaponAssemblyPart === true);
-      if ((!lowerBody && !gear) || (nearPlayer && !nearPlayer(mesh))) { others[write++] = mesh; continue; }
-      mesh.updateWorldMatrix?.(true, false); // Refresh rigid geometry before choosing the base-pass participants.
+      if ((!lowerBody && !gear) || (nearPlayer && !nearPlayer(mesh)) ||
+          (stampTargets && !isWaterStampCandidate(mesh))) { others[write++] = mesh; continue; }
+      // The independent water stamp selects AFTER the base draw, which has
+      // already resolved world matrices. Full's pre-base selection is unchanged.
+      if (!stampTargets) mesh.updateWorldMatrix?.(true, false);
       const world = mesh.matrixWorld?.elements; // Ownerless parts can still use their own world tile.
       const scope = actorXrayScope(mesh, scene, scopes) || (Number.isFinite(world?.[12]) && Number.isFinite(world?.[14])
         ? { col: Math.floor(world[12]), row: Math.floor(world[14]), root: mesh } : null);
       if (!scope) { others[write++] = mesh; continue; }
       if (!wetCovers.has(scope)) wetCovers.set(scope, covers.filter(cover => tintCoverNearActor(cover, [scope], boundsCache)));
-      const wet = wetCovers.get(scope).some(cover => {
-        if (data.hobunjiPantsGarment === true || data.hobunjiProceduralHand === true || mesh.isSkinnedMesh || mesh.__hobunjiXrayBoundParity) return true; // Draw-time poses may differ; let GPU depth decide.
+      const candidates = wetCovers.get(scope);
+      const overlaps = cover => {
+        // Post-base rigid pants/hands can use resolved bounds. Keep genuinely
+        // uncertain alternate poses, skinning and morphing conservative.
+        if (stampTargets ? (mesh.isSkinnedMesh || mesh.isInstancedMesh ||
+            mesh.geometry?.morphAttributes?.position?.length || hasAlternateReplayPose(mesh))
+          : (data.hobunjiPantsGarment === true || data.hobunjiProceduralHand === true || mesh.isSkinnedMesh || mesh.__hobunjiXrayBoundParity)) return true;
         return meshOverlapsWaterVolume(mesh, cover, true, boundsCache);
-      });
+      };
+      let wet = false;
+      if (stampTargets) {
+        for (const cover of candidates) if (overlaps(cover)) {
+          wet = true; stampTargets.touchingCovers.add(cover);
+        }
+        if (wet) stampTargets.scopes.push(scope);
+      } else wet = candidates.some(overlaps);
       if (wet) (lowerBody ? feet : held).push(mesh);
       else others[write++] = mesh;
     }
@@ -4318,6 +4347,7 @@
     lastHeldFullscreenReason = allowWater ? 'all-actor-xray-disabled' : replayMode === 'material' ? 'held-replay-wet-surface-fragments'
       : replayMode === 'depth' ? 'held-replay-late-wet-depth' : 'held-replay-none';
     renderWithoutActorXray.depthWetCoverCount = 0; // Last base-world diagnostic, reset on dry frames and mode changes.
+    renderWithoutActorXray.waterStampParts = 0; // Last independent water mask's gear/limb count.
     lastReplayCulledCount = lastReplayKeptCount = lastReplayInstancedCulled = lastReplayInstancedKept = lastReplayInertCount = 0;
     lastReplayScissorCoverage = 0;
     lastOtherWeaponXrayActors = lastWaterPortraits = lastDryGearWaterSkips = 0;
@@ -4329,6 +4359,11 @@
     if (maskedHands.size) updateFrontPlaneHands(held, scene, camera, 'off');
     const player = window.PlayerBodyTransformComposer?.getPlayerMesh?.();
     const covers = allowWater && lastBaseStencilBits >= 1 && tintCoverRegistry.all.size ? collectVisible(tintCoverRegistry, scene) : [];
+    const stampOnly = replayMode === 'water'; // Separate water correction from the equipment compositor.
+    // Keep ALL covers for the replay's exclusion transaction. Only horizontal
+    // covers on the current camera layer can be selected for correction.
+    const stampCoverList = stampOnly ? covers.filter(mesh =>
+      isDepthWetCover(mesh) && (!mesh.layers || (mesh.layers.mask & camera.layers.mask) !== 0)) : [];
     const tintPossible = covers.length > 0 && xrayRule('portrait.waterTint') !== 'off'
       && (waterPortraitRegistry.all.size > 0 || !!previouslyPresentedPet?.avatarRef);
     const portraits = player || tintPossible ? collectVisible(waterPortraitRegistry, scene) : [];
@@ -4350,12 +4385,43 @@
     // No lower-body registry walk, material changes, extra shader variants or
     // added silhouette draws. Existing mist cutouts are advanced by the sort.
     const lateCover = depthCoverSet ? item => lateWetSortPhase(item, depthCoverSet) : null;
+    // Early horizontal cover color avoids re-tinting transparent actor pixels
+    // that were already colored by a late surface in the base draw.
+    const stampCovers = stampCoverList.length && this?.setTransparentSort ? new Set(stampCoverList) : null;
+    const stampFirst = stampCovers ? item => stampCovers.has(item.object) &&
+      item.material?.transparent === true && item.material.depthWrite === false && item.material.depthTest !== false : null;
     const renderBase = () => {
       try {
         return withPortraitDrawOrder(this, portraitOrder, () => originalRender.call(this, scene, camera),
-          true, fragmentScope?.surfaceFirst || lateCover);
+          true, fragmentScope?.surfaceFirst || lateCover || stampFirst);
       } finally { fragmentScope?.end(); }
     };
+    if (stampOnly) {
+      const result = renderBase();
+      if (!stampCovers) return result; // No horizontal wet cover or sort support: no private draws.
+      const baseRenderEndedAt = performance.now();
+      const bodyTint = tintPossible ? submergedPortraits(camera, stampCoverList, portraits, scene)
+        : { portraits: [], scopes: [], touchingCovers: new Set() };
+      bodyTint.portraits = bodyTint.portraits.filter(isWaterStampCandidate);
+      lastWaterPortraits = bodyTint.portraits.length;
+      const parts = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])];
+      const wetFeet = [], wetHeld = [];
+      selectWaterOnlyFeet(scene, stampCoverList, parts, wetFeet, wetHeld, bodyTint);
+      const visibleParts = filterOffscreenReplayMeshes(camera, [...wetFeet, ...wetHeld]);
+      const stampMeshes = [...new Set([...bodyTint.portraits, ...visibleParts])];
+      renderWithoutActorXray.waterStampParts = visibleParts.length;
+      if (!stampMeshes.length) return result;
+      actorXrayWaterOnlyFrames++;
+      // Reuse the silhouette-only branch. Empty gear and ground groups make
+      // color overlays, ground rebuilds, and gear particle replays unreachable.
+      // Pass all covers so excluded curtains/other surfaces are hidden by the
+      // shared transaction rather than accidentally drawn on its private layer.
+      bodyTint.portraits = stampMeshes;
+      replaySelectiveHeldOverlay(this, scene, camera, [], [], [], [], covers,
+        Number(camera.layers.mask) >>> 0, bodyTint, portraitOrder);
+      window.OutlineRenderPerformance?.markSceneMatricesCurrent?.(this, scene, baseRenderEndedAt);
+      return result;
+    }
     if (covers.length) {
       replayCameraPosition = camera.matrixWorld?.elements ? { x: camera.matrixWorld.elements[12], y: camera.matrixWorld.elements[13], z: camera.matrixWorld.elements[14] } : null;
       const others = [...new Set([...held, ...collectVisible(waterOccludedRegistry, scene)])]; // Dry path never reads the lower-body registry.
@@ -4539,6 +4605,7 @@
       enabled,
       replayMode, // Selected master mode, independent of per-category preferences.
       depthWetCovers: replayMode === 'depth' ? renderWithoutActorXray.depthWetCoverCount || 0 : 0,
+      waterStampParts: replayMode === 'water' ? renderWithoutActorXray.waterStampParts || 0 : 0,
       actorXrayEnabled: { ...actorXrayEnabled }, // Included in the existing x-ray diagnostics.
       allActorXrayDisabled, actorXrayBypassFrames, actorXrayWaterOnlyFrames, // All-off fast-path counters for mobile diagnostics.
       waterOnlyBranchPruneEnabled, waterOnlyPrunedFrames, waterOnlyPrunedBranches, waterOnlyPruneFallbacks,

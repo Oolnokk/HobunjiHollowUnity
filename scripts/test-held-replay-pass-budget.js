@@ -165,12 +165,13 @@ const disabled = new Function('assert', [
   block('  function restoreFrontPlaneHand(', '  const handToPlane'),
   block('  function updateFrontPlaneHands(', '  function portraitStencilOwner('),
   block('  function setActorXrayEnabled(', '  // Non-player weapon x-ray budget'),
+  block('  function isWaterStampCandidate(', '  function selectWaterOnlyFeet('),
   block('  function resetBaseReplayDiagnostics(', '  wrappedRender.__hobunjiHeldRenderOrderWrapped'),
   `
     const counts = { renders:0, scans:0, flushes:0, water:0, sorted:0, shoulder:0, repaired:0 };
     const collections = []; // Only ordinary held/portrait/water registries may be read.
     const scene = {isScene:true}, camera = {isCamera:true,layers:{mask:1}};
-    const held = {}, portrait = {}, cover = {userData:{mergedWaterStatKey:'water',hobunjiWaterTileFootprint:{}},material:{transparent:true,depthWrite:false,depthTest:true}};
+    const held = {material:{transparent:true,depthTest:true}}, portrait = {material:{transparent:true,depthTest:true}}, cover = {userData:{mergedWaterStatKey:'water',hobunjiWaterTileFootprint:{}},material:{transparent:true,depthWrite:false,depthTest:true}};
     const heldRegistry = {}, waterPortraitRegistry = {all:new Set([portrait])};
     const waterOccludedRegistry = {}, groundRegistry = {}, topFaceGroundRegistry = {};
     const tintCoverRegistry = {all:new Set(),byScene:new Map(),pending:new Set(),has:o=>tintCoverRegistry.all.has(o)};
@@ -218,15 +219,15 @@ const disabled = new Function('assert', [
     const withPortraitDrawOrder=(_r,o,draw,protect,smooth)=>{assert.equal(o.count,1);assert.equal(protect,true);counts.sorted++;smoothDraws.push(smooth);return draw();};
     const originalRender=()=>{counts.renders++;if(fault==='base')throw Error('base fault');return 42;};
     const submergedPortraits=()=>({portraits:wet?[portrait]:[],scopes:[],touchingCovers:new Set([cover])});
-    const selectWaterOnlyFeet=(_s,_covers,others,feet,gear)=>{if(wetParts)gear.push(others.shift());};
+    const selectWaterOnlyFeet=(_s,_covers,others,feet,gear,stamp)=>{if(wetParts)gear.push(others.shift()); if(stamp&&wetParts)stamp.touchingCovers.add(cover);};
     let baseWorldRenderCount=0, emptyHeldReplayTransactionsAvoided=0, replayCameraPosition;
     const beginGearParticles=()=>null,endGearParticles=()=>cleanupEvents.push('particles'),suppressDraws=()=>new Map(),restoreDraws=()=>cleanupEvents.push('layers');
     const filterOffscreenReplayMeshes=(_c,parts)=>parts,gearParticlesOf=()=>[],releaseUnreplayedGearParticles=()=>{};
     const enforceGroundMesh=()=>{};
     const replaySelectiveHeldOverlay=(_r,_s,_c,gear,feet,ground,top,covers,mask,body)=>{
-      assert.deepEqual([gear,feet,ground,top],[wetParts?[held]:[],[],[],[]]);
+      assert.deepEqual([gear,feet,ground,top],[replayMode==='water'?[]:wetParts?[held]:[],[],[],[]]);
       assert.deepEqual(covers,[cover]);assert.equal(mask,1);
-      assert.deepEqual(body.portraits,wet?[portrait]:[]);counts.water++;
+      assert.deepEqual(body.portraits,[...(wet?[portrait]:[]),...(replayMode==='water'&&wetParts?[held]:[])]);counts.water++;
       if(fault==='replay')throw Error('replay fault');
     };
     let lastBaseStencilBits;
@@ -234,7 +235,7 @@ const disabled = new Function('assert', [
     let lastOtherWeaponXrayActors,lastWaterPortraits,lastDryGearWaterSkips,lastFrontPortraitMaskCount,lastFrontPortraitGearCandidates;
     let lastFrontPortraitMaskedGear,lastFrontPortraitMaskReason,lastRankedPortraitActors,lastHeldFullscreenReason;
     let ${diagnosticNames.map(name=>name+'=4').join(',')};
-    return {counts,collections,scene,camera,heldRegistry,waterPortraitRegistry,tintCoverRegistry,
+    return {counts,collections,scene,camera,heldRegistry,waterPortraitRegistry,tintCoverRegistry,waterOccludedRegistry,
       draw:()=>wrappedRender.call({setTransparentSort(){}},scene,camera), shell:()=>wrappedRender({isScene:true,overrideMaterial:{}},camera),
       advance:()=>{time+=1000;}, added:()=>{classificationScheduled=true;},
       water:(submerged,parts=false)=>{tintCoverRegistry.all.add(cover);tintCoverRegistry.byScene.set(scene,tintCoverRegistry.all);wet=submerged;wetParts=parts;},
@@ -302,8 +303,13 @@ assert.equal(disabled.alreadyHiddenWing.visible,false,'does not reveal a wing hi
 disabled.startSpread(); disabled.scan();
 assert.equal(disabled.hasSpread(),false,'reduced mode drops an obsolete spread job');
 const beforeWater=disabled.counts.water;
+const beforeStampCollections=disabled.collections.length, beforeStampDraws=disabled.counts.renders;
 disabled.water(true,true); disabled.draw();
-assert.equal(disabled.counts.water,beforeWater+1,'water-only mode keeps wet gear/portraits even with player X-ray preference on');
+assert.equal(disabled.counts.water,beforeWater+1,'water-only mode stamps gear and portraits together');
+assert.equal(disabled.counts.renders,beforeStampDraws+1,'only one base color draw');
+assert.deepEqual(disabled.collections.slice(beforeStampCollections),[disabled.heldRegistry,disabled.tintCoverRegistry,disabled.waterPortraitRegistry,disabled.waterOccludedRegistry],'water-only never collects ground or extra depth registries');
+assert.equal(disabled.smoothDraws.at(-1)({object:disabled.cover,material:disabled.cover.material}),true,'horizontal wet surfaces draw before actor color');
+assert.equal(disabled.smoothDraws.at(-1)({object:{},material:disabled.cover.material}),false,'unrelated art stays in normal sort');
 assert.equal(disabled.setReplayMode('none'),'none');
 const beforeNone=disabled.collections.length;
 const beforeNoneDraws=disabled.counts.renders;
