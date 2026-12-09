@@ -42,6 +42,10 @@
     producerGroundAttempts: 0, producerGroundBakes: 0, producerGroundChunks: 0, producerGroundNotifications: 0, producerGroundDeferred: 0, producerGroundErrors: 0,
     producerBorderAttempts: 0, producerBorderBakes: 0, producerBorderChunks: 0, producerBorderNotifications: 0, producerBorderDeferred: 0, producerBorderErrors: 0,
   }; // Exposed through the terrain preparation snapshot and Pixel Probe.
+  let runtimeSlicingEnabled = true; // Independent rollback for runtime-only spatial planning.
+  let runtimeJob = null; // One unpublished plan, never changes a live geometry until completion.
+  const RUNTIME_BLOCK = 256, RUNTIME_TRIANGLES_PER_FRAME = 2048, RUNTIME_MS_PER_FRAME = 2; // Cooperative CPU deadline and deterministic triangle cap.
+  Object.assign(preparationStats,{runtimeJobs:0,runtimeSteps:0,runtimeTriangles:0,runtimeTrianglesPeak:0,runtimeStepMsMax:0,runtimeCompleted:0,runtimeCancelled:0,runtimeErrors:0,runtimeDeferred:0});
   const MAX_SPATIAL_BUCKETS = 400;
   const POS_QUANT = 10000;
   const DEFAULT_EDGE_PX = 16;
@@ -50,6 +54,7 @@
 
   const rejectedSpatialPlans = new WeakMap(); // Geometry-local certificates; obsolete geometry and its buffers can be collected.
   const lastChunkScanAt = new WeakMap();
+  const chunkScannedScenes = new WeakSet(); // Cancellation forces rediscovery without treating gameplay as a first-ever draw.
   const lastJigsawScanAt = new WeakMap();
   let sourceMeshesChunked = 0;
   let chunksCreated = 0;
@@ -490,7 +495,7 @@
   function getOrCreateBucket(buckets,gx,gz){const key=bucketKey(gx,gz);let b=buckets.get(key);if(b)return b;b={key,gx,gz,count:0,start:0,write:0,minX:Infinity,minY:Infinity,minZ:Infinity,maxX:-Infinity,maxY:-Infinity,maxZ:-Infinity};buckets.set(key,b);return b;}
   function expandBounds(b,x,y,z){if(x<b.minX)b.minX=x;if(x>b.maxX)b.maxX=x;if(y<b.minY)b.minY=y;if(y>b.maxY)b.maxY=y;if(z<b.minZ)b.minZ=z;if(z>b.maxZ)b.maxZ=z;}
 
-  function spatialPlan(geometry) {
+  function* spatialPlanSteps(geometry) {
     const position=geometry.attributes.position,p=position.array,stride=position.itemSize,sourceIndex=geometry.index||null;
     const elementCount=Math.floor((sourceIndex?.count??position.count)/3)*3,buckets=new Map();
     const byId=[]; // Stable discovery order, independent of the final spatial sort.
@@ -511,6 +516,7 @@
       }
       if(b.id!==0)triangleBuckets[i/3]=b.id; // Fresh typed arrays already contain every first-cell assignment.
       b.count+=3;expandBounds(b,ax,ay,az);expandBounds(b,bx,by,bz);expandBounds(b,cx,cy,cz);
+      if ((i/3+1)%RUNTIME_BLOCK===0 || i+3===elementCount) yield ((i/3)%RUNTIME_BLOCK)+1; // Bound centroid and bounds work.
     }
     if(byId.length<2){rejectedTooFewBuckets++;return null;}
     const ordered=byId.slice().sort((a,b)=>(a.gz-b.gz)||(a.gx-b.gx));
@@ -519,62 +525,169 @@
     for(let i=0;i<elementCount;i+=3){
       const b=byId[triangleBuckets[i/3]]; // Reuse exactly the first-pass assignment, including negative cell boundaries.
       let w=b.write;reordered[w++]=sourceIndexAt(sourceIndex,i);reordered[w++]=sourceIndexAt(sourceIndex,i+1);reordered[w++]=sourceIndexAt(sourceIndex,i+2);b.write=w;
+      if ((i/3+1)%RUNTIME_BLOCK===0 || i+3===elementCount) yield ((i/3)%RUNTIME_BLOCK)+1; // Bound index reorder work too.
     }
     preparationStats.spatialCentroidRecomputationsAvoided+=elementCount/3;
     return{buckets:ordered,reordered,sourceIndex};
+  }
+
+  function spatialPlan(geometry) {
+    const steps=spatialPlanSteps(geometry); // Entry, owner and editor paths use exactly the same algorithm synchronously.
+    let result;
+    do { result=steps.next(); } while(!result.done);
+    return result.value;
   }
 
   // Failed plans depend only on local triangle positions and topology, not on
   // the camera, world transform, UVs or material. Real Three BufferAttributes
   // increment version on needsUpdate; producers with raw unversioned edits
   // must invalidate explicitly. Legacy unversioned attributes never cache.
-  function spatialPlanForMesh(mesh) {
-    const geometry = mesh.geometry; // Weak key avoids retaining replaced terrain geometry.
-    const position = geometry.attributes.position, index = geometry.index || null; // Planner inputs.
-    const revision = Number(mesh.userData?.terrainGeometryRevision) || 0; // Producer-owned geometry epoch.
-    const versioned = Number.isSafeInteger(position.version) && (!index || Number.isSafeInteger(index.version)); // Unknown attribute implementations retain the old retry behavior.
-    const previous = rejectedSpatialPlans.get(geometry); // A rejected result never owns a GPU resource.
-    if (previous) {
-      if (versioned && previous.revision === revision &&
-          previous.position === position && previous.positionArray === position.array &&
-          previous.positionVersion === position.version && previous.positionCount === position.count &&
-          previous.positionStride === position.itemSize &&
-          previous.index === index && previous.indexArray === index?.array &&
-          previous.indexVersion === index?.version && previous.indexCount === index?.count) {
-        preparationStats.spatialPlanRejectedCacheHits++;
-        return null;
-      }
-      rejectedSpatialPlans.delete(geometry);
-      preparationStats.spatialPlanRejectedInvalidations++;
+  function captureSpatialInputs(mesh) {
+    const geometry=mesh.geometry, position=geometry.attributes.position,index=geometry.index||null;
+    if(!Number.isSafeInteger(position.version)||index&&!Number.isSafeInteger(index.version))return null;
+    return {geometry,revision:Number(mesh.userData?.terrainGeometryRevision)||0,
+      position,positionArray:position.array,positionVersion:position.version,positionCount:position.count,positionStride:position.itemSize,
+      index,indexArray:index?.array,indexVersion:index?.version,indexCount:index?.count}; // Shared rejection and in-flight input certificate.
+  }
+
+  function spatialInputsMatch(mesh,c) {
+    const geometry=mesh.geometry,p=geometry?.attributes?.position,i=geometry?.index||null;
+    return !!c && geometry===c.geometry && p===c.position && p.array===c.positionArray &&
+      p.version===c.positionVersion && p.count===c.positionCount && p.itemSize===c.positionStride &&
+      i===c.index && i?.array===c.indexArray && i?.version===c.indexVersion && i?.count===c.indexCount &&
+      (Number(mesh.userData?.terrainGeometryRevision)||0)===c.revision;
+  }
+
+  function rejectedPlanStillValid(mesh) {
+    const previous=rejectedSpatialPlans.get(mesh.geometry);
+    if(!previous)return false;
+    if(spatialInputsMatch(mesh,previous)){
+      preparationStats.spatialPlanRejectedCacheHits++;return true;
     }
-    preparationStats.spatialPlanAttempts++;
-    const plan = spatialPlan(geometry); // Successful plans retain the existing immediate mutation path.
-    if (!plan && versioned) {
-      rejectedSpatialPlans.set(geometry, {
-        revision, position, positionArray: position.array, positionVersion: position.version,
-        positionCount: position.count, positionStride: position.itemSize,
-        index, indexArray: index?.array, indexVersion: index?.version, indexCount: index?.count,
-      });
+    rejectedSpatialPlans.delete(mesh.geometry);
+    preparationStats.spatialPlanRejectedInvalidations++;
+    return false;
+  }
+
+  function rememberRejectedPlan(mesh,certificate) {
+    if(certificate&&spatialInputsMatch(mesh,certificate)){
+      rejectedSpatialPlans.set(mesh.geometry,certificate);
       preparationStats.spatialPlanRejectedCached++;
     }
+  }
+
+  function spatialPlanForMesh(mesh) {
+    if(rejectedPlanStillValid(mesh))return null;
+    const certificate=captureSpatialInputs(mesh);
+    preparationStats.spatialPlanAttempts++;
+    const plan=spatialPlan(mesh.geometry);
+    if(!plan)rememberRejectedPlan(mesh,certificate);
     return plan;
   }
 
+  function cancelRuntimeJob() {
+    const job=runtimeJob; // Release partial buffers and the scene reference immediately.
+    if(!job)return;
+    runtimeJob=null;
+    job.steps.return();
+    lastChunkScanAt.delete(job.scene); // The next render can reconsider changed inputs or a cancelled scene.
+    preparationStats.runtimeCancelled++;
+  }
+
   function invalidateSpatialPlan(mesh) {
-    // For producers that intentionally edit raw arrays without needsUpdate.
-    if (mesh?.geometry && rejectedSpatialPlans.delete(mesh.geometry)) preparationStats.spatialPlanRejectedInvalidations++;
+    if(runtimeJob?.mesh===mesh)cancelRuntimeJob();
+    if(mesh?.geometry&&rejectedSpatialPlans.delete(mesh.geometry))preparationStats.spatialPlanRejectedInvalidations++;
+  }
+
+  function runtimeEligible(mesh) {
+    // Explicitly opted-in render roots only; callback owners, unbaked textured
+    // surfaces and unversioned extensions keep their immediate legacy path.
+    return isEligibleTerrainMesh(mesh) && mesh.userData?.terrainRenderChunkEligible===true &&
+      !isGeometryOwner(mesh) && (mesh.userData.terrainJigsawIgnore || mesh.userData.terrainJigsawBaked || !mesh.material?.map) &&
+      !mesh.userData.naturalSurface && !mesh.material?.userData?.naturalSurface &&
+      !mesh.userData.cameraObstacle && !mesh.geometry.attributes.position.isInterleavedBufferAttribute;
+  }
+
+  function startRuntimeJob(scene,mesh) {
+    if(rejectedPlanStillValid(mesh))return;
+    const certificate=captureSpatialInputs(mesh);
+    if(!certificate)return;
+    runtimeJob={scene,mesh,certificate,steps:spatialPlanSteps(mesh.geometry)};
+    preparationStats.runtimeJobs++;
+    preparationStats.spatialPlanAttempts++;
+  }
+
+  function runtimeJobValid(scene) {
+    const job=runtimeJob;
+    return !!job && job.scene===scene && job.mesh.parent===scene &&
+      runtimeEligible(job.mesh) && spatialInputsMatch(job.mesh,job.certificate);
+  }
+
+  function advanceRuntimeJob(scene) {
+    if(!runtimeJob)return 0;
+    if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
+    const job=runtimeJob,started=performance.now(); // Same clock used by the render scanner.
+    let work=0;
+    try {
+      let result;
+      do {
+        result=job.steps.next();
+        if(!result.done)work+=result.value;
+      } while(!result.done && work<=RUNTIME_TRIANGLES_PER_FRAME-RUNTIME_BLOCK && performance.now()-started<RUNTIME_MS_PER_FRAME);
+      if(!result.done)return 0;
+      if(!runtimeJobValid(scene)){cancelRuntimeJob();return 0;}
+      runtimeJob=null;
+      if(!result.value){rememberRejectedPlan(job.mesh,job.certificate);return 0;}
+      const count=publishSpatialPlan(job.mesh,result.value); // Only this final synchronous commit mutates the source.
+      preparationStats.runtimeCompleted++;
+      return count;
+    } catch(error) {
+      if(runtimeJob===job)cancelRuntimeJob();
+      preparationStats.runtimeErrors++;
+      console.warn('[terrain runtime] spatial preparation failed',error);
+      return 0;
+    } finally {
+      preparationStats.runtimeSteps++;
+      preparationStats.runtimeTriangles+=work;
+      preparationStats.runtimeTrianglesPeak=Math.max(preparationStats.runtimeTrianglesPeak,work);
+      preparationStats.runtimeStepMsMax=Math.max(preparationStats.runtimeStepMsMax,performance.now()-started);
+    }
+  }
+
+  function setRuntimeSlicingEnabled(value) {
+    const next=value!==false;
+    if(next!==runtimeSlicingEnabled){cancelRuntimeJob();runtimeSlicingEnabled=next;}
+    return runtimeSlicingEnabled;
   }
 
   function boundsForBucket(b){const box=new THREE.Box3(new THREE.Vector3(b.minX,b.minY,b.minZ),new THREE.Vector3(b.maxX,b.maxY,b.maxZ)),center=box.getCenter(new THREE.Vector3()),dx=b.maxX-b.minX,dy=b.maxY-b.minY,dz=b.maxZ-b.minZ;return{box,sphere:new THREE.Sphere(center,.5*Math.sqrt(dx*dx+dy*dy+dz*dz))};}
   function wrapperGeometry(source,sharedIndex,bucket,reuse){const g=reuse?source:new THREE.BufferGeometry();if(!reuse){for(const[name,a]of Object.entries(source.attributes||{}))g.setAttribute(name,a);for(const[name,a]of Object.entries(source.morphAttributes||{}))g.morphAttributes[name]=a;g.morphTargetsRelative=!!source.morphTargetsRelative;}g.setIndex(sharedIndex);g.setDrawRange(bucket.start,bucket.count);const b=boundsForBucket(bucket);g.boundingBox=b.box;g.boundingSphere=b.sphere;return g;}
   function makeChunkMesh(source,g,b,index){const c=new THREE.Mesh(g,source.material);c.name=`${source.name||'zone_floor'}__spatial_chunk_${b.gx}_${b.gz}`;c.matrixAutoUpdate=false; // Identity local transform: source parent owns every terrain movement.
     c.layers.mask=source.layers.mask;c.castShadow=source.castShadow;c.receiveShadow=source.receiveShadow;c.frustumCulled=true;c.renderOrder=source.renderOrder;c.visible=source.visible;c.onBeforeRender=source.onBeforeRender;c.onAfterRender=source.onAfterRender;c.customDepthMaterial=source.customDepthMaterial;c.customDistanceMaterial=source.customDistanceMaterial;c.userData=Object.assign({},source.userData,{terrainRenderChunk:true,terrainRenderChunkIndex:index,terrainRenderChunkCellX:b.gx,terrainRenderChunkCellZ:b.gz});return c;}
-  function chunkMesh(mesh){const source=mesh.geometry,total=triangleCount(source),plan=spatialPlanForMesh(mesh);if(!plan)return 0;let sharedIndex;if(plan.sourceIndex){plan.sourceIndex.array.set(plan.reordered);plan.sourceIndex.needsUpdate=true;sharedIndex=plan.sourceIndex;}else sharedIndex=new THREE.BufferAttribute(plan.reordered,1);const chunks=[];for(let i=0;i<plan.buckets.length;i++)chunks.push(makeChunkMesh(mesh,wrapperGeometry(source,sharedIndex,plan.buckets[i],i===0),plan.buckets[i],i));mesh.geometry=new THREE.BufferGeometry();mesh.userData=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});for(const c of chunks)mesh.add(c);sourceMeshesChunked++;chunksCreated+=chunks.length;sourceTrianglesChunked+=total;return chunks.length;}
+  function chunkMesh(mesh){const plan=spatialPlanForMesh(mesh);return plan?publishSpatialPlan(mesh,plan):0;}
+  function publishSpatialPlan(mesh,plan){const source=mesh.geometry,total=triangleCount(source);let sharedIndex;if(plan.sourceIndex){plan.sourceIndex.array.set(plan.reordered);plan.sourceIndex.needsUpdate=true;sharedIndex=plan.sourceIndex;}else sharedIndex=new THREE.BufferAttribute(plan.reordered,1);const chunks=[];for(let i=0;i<plan.buckets.length;i++)chunks.push(makeChunkMesh(mesh,wrapperGeometry(source,sharedIndex,plan.buckets[i],i===0),plan.buckets[i],i));mesh.geometry=new THREE.BufferGeometry();mesh.userData=Object.assign({},mesh.userData,{terrainRenderChunkSource:true,terrainRenderChunkCount:chunks.length,terrainRenderChunkTriangles:total,terrainRenderChunkWorldSize:CHUNK_WORLD,terrainRenderChunkCoordinateUnits:'tiles',terrainGeometryRevision:(Number(mesh.userData.terrainGeometryRevision)||0)+1});for(const c of chunks)mesh.add(c);sourceMeshesChunked++;chunksCreated+=chunks.length;sourceTrianglesChunked+=total;return chunks.length;}
   function compactNumber(v){if(v>=1e6)return`${(v/1e6).toFixed(v>=1e7?0:1)}m`;if(v>=1e3)return`${(v/1e3).toFixed(v>=1e4?0:1)}k`;return String(Math.round(v));}
 
-  function scanChunkScene(scene,now=performance.now()){
-    if(!scene?.isScene)return 0;const last=lastChunkScanAt.get(scene)??-Infinity;if(now-last<SCAN_INTERVAL_MS)return 0;lastChunkScanAt.set(scene,now);
-    const candidates=scene.children.filter(isEligibleTerrainMesh);if(!candidates.length)return 0;let made=0,tris=0,sources=0;for(const mesh of candidates){const st=triangleCount(mesh.geometry),count=chunkMesh(mesh);if(!count)continue;made+=count;tris+=st;sources++;}
+  function scanChunkScene(scene,now=performance.now(),allowRuntime=false){
+    if(!scene?.isScene)return 0;
+    const previous=lastChunkScanAt.get(scene);
+    if(now-(previous??-Infinity)<SCAN_INTERVAL_MS)return 0;
+    lastChunkScanAt.set(scene,now);
+    const runtime=allowRuntime&&runtimeSlicingEnabled&&chunkScannedScenes.has(scene);
+    chunkScannedScenes.add(scene);
+    const candidates=scene.children.filter(isEligibleTerrainMesh);
+    let made=0,tris=0,sources=0;
+    for(const mesh of candidates){
+      if(runtime&&runtimeEligible(mesh)&&captureSpatialInputs(mesh)){
+        if(!runtimeJob)startRuntimeJob(scene,mesh);
+        else if(runtimeJob.mesh!==mesh)preparationStats.runtimeDeferred++;
+        continue;
+      }
+      if(runtimeJob?.mesh===mesh)cancelRuntimeJob();
+      const st=triangleCount(mesh.geometry),count=chunkMesh(mesh);
+      if(!count)continue;
+      made+=count;tris+=st;sources++;
+    }
     if(made){const msg=`[terrain-perf] spatial split ${sources} whole-zone seam mesh(es), ${compactNumber(tris)} tri into ${made} real ${CHUNK_TILES}x${CHUNK_TILES}-tile cell(s) (tile-space)`;if(typeof window.__farmLog==='function')window.__farmLog(msg,'render');else console.debug(msg);}return made;
   }
 
@@ -597,6 +710,7 @@
 
   function noteSceneTopology(scene, parent, method, objects, previousRootCount) {
     if (parent !== scene) return; // Nested mesh/chunk edits do not change the root owner roster.
+    if(runtimeJob?.scene===scene&&runtimeJob.mesh.parent!==scene)cancelRuntimeJob(); // Removal or clear invalidates unpublished work even without an owner roster.
     const record = geometryOwners.get(scene);
     if (!record) return;
     if (method === 'add') {
@@ -738,7 +852,7 @@
     return result;
   }
 
-  function prepareScene(scene) {
+  function prepareScene(scene,allowRuntime=false) {
     const now = performance.now(); // All terrain preparation stages share the same timestamp.
     preparationStats.renderPasses++;
     const jigsawPerf = window.PerfProfiler?.begin('terrain prep: Jigsaw UV scan');
@@ -752,7 +866,8 @@
       window.PerfProfiler?.end(repairPerf);
     }
     const splitPerf = window.PerfProfiler?.begin('terrain prep: spatial split');
-    const chunks = scanChunkScene(scene, now); // Geometry notifications must see the shared chunk index.
+    if(runtimeJob&&!runtimeJobValid(scene))cancelRuntimeJob(); // Recheck even between discovery scans, including scene switches.
+    const chunks = scanChunkScene(scene, now, allowRuntime) + (allowRuntime&&runtimeSlicingEnabled?advanceRuntimeJob(scene):0); // Geometry notifications must see the shared chunk index.
     window.PerfProfiler?.end(splitPerf);
     preparationStats.chunkMutations += chunks;
     const last = lastGeometryNoticeAt.get(scene); // A mutation bypasses the ordinary notification interval.
@@ -773,7 +888,8 @@
 
   window.TerrainRenderChunks = chunkApi;
   window.TerrainJigsawUV = jigsawApi;
-  chunkApi.preparationSnapshot = () => ({ ...preparationStats });
+  chunkApi.preparationSnapshot = () => ({ ...preparationStats,runtimeSlicingEnabled,runtimePending:runtimeJob?1:0,runtimeTriangleBudget:RUNTIME_TRIANGLES_PER_FRAME,runtimeTimeBudgetMs:RUNTIME_MS_PER_FRAME });
+  chunkApi.setRuntimeSlicingEnabled=setRuntimeSlicingEnabled;
   chunkApi.noteGeometryOwner = noteGeometryOwner;
   chunkApi.noteSceneTopology = noteSceneTopology;
   chunkApi.prepareZoneGround = prepareZoneGround;
@@ -785,6 +901,6 @@
     order: window.RenderHooks.ORDER.TERRAIN_SURFACE_PREPARATION,
     scope: 'frame',
     appliesTo: ctx => ctx.scene?.isScene && (!ctx.frame || ctx.worldScene) && !window.HeldObjectRenderOrder?.replayingDepth,
-    before: ctx => prepareScene(ctx.scene),
+    before: ctx => prepareScene(ctx.scene,!!ctx.frame),
   });
 })();
