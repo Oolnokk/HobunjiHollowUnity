@@ -29,6 +29,8 @@ vm.runInContext(threeSource, win, { filename: 'three.min.js' });
 vm.runInContext(fs.readFileSync('docs/js/zone-prop-render-batches.js', 'utf8'), win, { filename: 'zone-prop-render-batches.js' });
 const THREE = win.THREE, Batches = win.ZonePropRenderBatches;
 assert(Batches, 'module installed');
+assert.strictEqual(Batches.snapshot().stagedEnabled,true,'staging is the shipped default');
+Batches.setStagedEnabled(false); // Existing tests exercise exact legacy synchronous semantics; staged path has dedicated cases below.
 // Add-time surface passes (natural-surface-stretch-runtime.js wraps Object3D.add) must see a batch already marked as a render proxy.
 const batchFlagsAtAdd = [];
 const plainAdd = THREE.Object3D.prototype.add;
@@ -351,5 +353,47 @@ childUndo();
   assert(slow >= 4, `the 1 s ceiling still rediscovers props at low frame rates (${slow})`);
   const fast = run(16, 60); // ~60 fps for ~1 s: the 300 ms cadence is unchanged.
   assert(fast >= 2 && fast <= 4, `ordinary frame rates keep the 300 ms discovery cadence (${fast} in 60 frames)`);
+}
+// C.1: bound construction across independent groups, never hide pending sources.
+{
+  Batches.setStagedEnabled(true);
+  const s=new THREE.Scene(), mat=new THREE.MeshLambertMaterial({color:0x667755});
+  function addGroup(x) {
+    const root=new THREE.Group();root.userData.projectileCoverKind='tent';root.position.x=x;
+    for(let i=0;i<3;i++){const m=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),mat);m.position.x=i*.3;root.add(m);}
+    s.add(root);return root;
+  }
+  const roots=[0,16,32,48,64,80].map(addGroup);
+  const step=()=>{s.updateMatrixWorld(true);const before=Batches.snapshot().rebuilds;const undo=Batches.suspendForRender(s,{isZone:true});assert(Batches.snapshot().rebuilds-before<=1,'at most one build per world render');return undo;};
+  const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  assert.strictEqual(step(),null);
+  clock+=1000;
+  let undo=step();assert(undo);assert.strictEqual(h().children.length,1);
+  assert.strictEqual(roots.filter(r=>r.children.every(m=>!m.visible)).length,1,'only published group hidden');
+  assert.strictEqual(Batches.snapshot().stagedPending,5);
+  const first=h().children[0],firstGeometry=first.geometry;
+  undo();assert(roots.every(r=>r.children.every(m=>m.visible))&&!h().visible,'restore is complete');
+  // Mutate a pending group before its turn: the queued old group must not publish stale vertices.
+  const pendingRoot=roots.find(r=>r.children.every(m=>m.visible)&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)>4);
+  pendingRoot.children[0].position.y+=1;
+  s.remove(roots.find(r=>r!==pendingRoot&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)>4));
+  for(let i=0;i<6;i++){clock+=16;undo=step();assert(pendingRoot.children[0].visible,'moving queued source remains visible');undo?.();}
+  assert(h().children.includes(first)&&first.geometry===firstGeometry,'unrelated valid proxy retained');
+  assert.strictEqual(Batches.snapshot().stagedPending,0,'queue drains without starvation');
+  // Dirty several groups together; all invalid originals draw immediately, not stale copies.
+  const live=roots.filter(r=>r.parent===s);
+  live.forEach(r=>r.children[1].position.y+=2);
+  clock+=16;undo=step();
+  assert(live.every(r=>r.children[1].visible),'every dirty source is immediately visible');
+  undo?.();
+  assert(live.every(r=>r.children.every(m=>m.visible))&&!h().visible,'dirty repair restores original visibility');
+  // Turning off batching invalidates waiting work; switching back on discovers anew.
+  Batches.setEnabled(false);assert.strictEqual(step(),null);
+  Batches.setEnabled(true);clock+=16;undo=step();undo?.();
+  assert(Batches.snapshot().stagedBuildsPerFramePeak===1,'mobile diagnostics expose bounded publication');
+  Batches.setStagedEnabled(false);
+  clock+=1100;s.updateMatrixWorld(true);undo=Batches.suspendForRender(s,{isZone:true});undo?.();
+  assert.strictEqual(Batches.snapshot().stagedEnabled,false,'legacy A/B rollback');
+  Batches.setStagedEnabled(true);
 }
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
