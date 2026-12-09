@@ -645,6 +645,8 @@
     window.DynamicSurfaces?.runBeforeRender?.(activeScene, camera); // Apply mechanisms once before visibility scopes and all world draws.
     const isZone = deps.isZoneArea(area);
     deps.getPlayerTile(playerTile);
+    const feyVisual = window.FeyPhenomenonInstances?.visualState?.(now,area); // View-only effect; no extra world draws.
+    if(_postMat.uniforms.uFeyBlurStrength)_postMat.uniforms.uFeyBlurStrength.value=0; // Early ink resolve must never blur twice.
     scopeCtx.scene = activeScene; scopeCtx.camera = camera; scopeCtx.isZone = isZone;
     scopeCtx.walkers = deps.npcWalkers; scopeCtx.renderer = renderer; scopeCtx.area = area;
     const outlines = !!deps.settings.outlines();
@@ -687,8 +689,8 @@
         const activeScores = window.PuzzleCaveEntrances?.activeScoreMeshes?.(area, activeScene); // Authoritative plate state, both render modes.
         finishWorldText = overlayOwner.prepareWorldTextOverlay(renderer, activeScene, camera, activeScores);
       }
-      if (outlines) screenInkBeforeAtmosphere = renderOutlinedPasses(renderer, camera, activeScene, seamOn, area);
-      else renderDirectPasses(renderer, camera, activeScene, area, !!finishWorldText);
+      if (outlines) screenInkBeforeAtmosphere = renderOutlinedPasses(renderer, camera, activeScene, seamOn, area,feyVisual);
+      else renderDirectPasses(renderer, camera, activeScene, area, !!finishWorldText,feyVisual);
       pass('worldText');
       finishWorldText?.(true); // The final color writer, after painterly and Perception Mode.
       completed = true;
@@ -821,6 +823,18 @@
   // Resolve ink offscreen to avoid sampling the main framebuffer while writing
   // to it. Copy color only back to mainRT, retaining its real world depth for
   // mist and Kanthic glyph occlusion. No extra world geometry draws.
+  function configureFeyComposite(camera,visual) {
+    const u=_postMat.uniforms;
+    if(!u.uFeyBlurStrength)return; // Standalone render harnesses can omit the new shader uniforms.
+    const strength=Number(visual?.strength)||0;
+    u.uFeyBlurStrength.value=strength;
+    if(strength<=0.001)return;
+    if(!outlineClipToWorld)outlineClipToWorld=new THREE.Matrix4();
+    outlineClipToWorld.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
+    u.uOutlineClipToWorld.value=outlineClipToWorld;
+    u.uFeyFocus.value.set(playerTile.x,playerTile.z);
+    u.uFeyBlurRadii.value.set(visual.near,visual.far);
+  }
   function compositeScreenInkBeforeAtmosphere(renderer) {
     if (!atmosphereInkRT) atmosphereInkRT = new THREE.WebGLRenderTarget(_mainRT.width, _mainRT.height, {
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
@@ -872,7 +886,7 @@
     }
   }
 
-  function renderOutlinedPasses(renderer, camera, activeScene, seamOn, area) {
+  function renderOutlinedPasses(renderer, camera, activeScene, seamOn, area,feyVisual) {
     const PerfProfiler = window.PerfProfiler;
     // Colour + depth into an offscreen target so the composite can read real
     // per-pixel depth — rendering straight to the canvas would lose that
@@ -975,6 +989,7 @@
     renderer.setRenderTarget(null);
     _postMat.uniforms.uSeamOutlinesOn.value = seamOn ? 1 : 0;
     _postMat.uniforms.uDepthOutlinesOn.value = screenInkBeforeAtmosphere ? 0 : (generatedOutlineMode === 'screen' && shellMaskRT ? 1 : 0);
+    configureFeyComposite(camera,feyVisual);
     _postMat.userData||={};
     _postMat.userData.hobunjiScreenInkBeforeAtmosphere=screenInkBeforeAtmosphere; // Painterly diagnostics must recognize ink already baked into tColor.
     try {
@@ -990,7 +1005,8 @@
     return screenInkBeforeAtmosphere;
   }
 
-  function renderDirectPasses(renderer, camera, activeScene, area, worldTextManaged) {
+  function renderDirectPasses(renderer, camera, activeScene, area, worldTextManaged,feyVisual) {
+    const feyActive=(feyVisual?.strength||0)>0.001; // The ordinary master-off path still draws directly to canvas.
     const PerfProfiler = window.PerfProfiler;
     const scoreMeshes = worldTextManaged ? null : window.PuzzleCaveEntrances?.activeScoreMeshes?.(area, activeScene); // Compatibility for hosts without the explicit overlay API.
     const finishScore = worldTextManaged ? null : window.OutlineRenderPerformance?.prepareDirectScoreOverlay?.(renderer, activeScene, camera, scoreMeshes);
@@ -998,7 +1014,7 @@
     try {
       window.PngPlaneOutlineOccluder.prune(); // Outlines off skips the pass that otherwise compacts this registry every frame.
       pass('main');
-      renderer.setRenderTarget(null);
+      renderer.setRenderTarget(feyActive?_mainRT:null);
       try { renderer.render(activeScene, camera); mainPassMatricesFresh = activeScene; }
       finally { window.MinionCombat?.finishRuinFrontOcclusion?.(); }
       pass('actorProbes');
@@ -1014,7 +1030,19 @@
         renderer.autoClearDepth = true;
       }
       pass('kanthicEngraving');
-      window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene,true);
+      window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene,!feyActive);
+      if(feyActive){
+        // Reuse the already allocated color/depth target with all outline and painterly effects disabled.
+        prepareCompositeInputs(camera,activeScene,false);
+        const u=_postMat.uniforms;
+        u.uDepthOutlinesOn.value=0;u.uSeamOutlinesOn.value=0;
+        const previousPaint=u.uHobunjiPaintMode?.value;
+        if(u.uHobunjiPaintMode)u.uHobunjiPaintMode.value=0;
+        configureFeyComposite(camera,feyVisual);
+        pass('composite');
+        renderer.setRenderTarget(null);
+        try{renderer.render(_postScene,_postCamera);}finally{if(u.uHobunjiPaintMode)u.uHobunjiPaintMode.value=previousPaint;}
+      }
       worldPresented = true;
     } finally {
       finishScore?.(worldPresented);
