@@ -10,8 +10,6 @@
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
   const SUBMERGED_OPACITY_GAIN = 1.75; // Strengthens actor tint in both shader backends, not the world surface or wetness boundary.
-  const INK_EDGE = 0.003, INK_CORE = 0.012, INK_END = 0.020; // World-unit waterline ink band, used by both shaders; entirely below the surface.
-  const INK_COVERAGE = 0.15; // Fade ink on very faint wet fringes, not fully transparent surfaces.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.
@@ -195,13 +193,8 @@
       float submergedDepth;
       vec4 tint;
       if (!hobunjiWetSample(submergedDepth,tint)) return rgb;
-      vec3 wetRgb=mix(rgb,tint.rgb,clamp(tint.a*${SUBMERGED_OPACITY_GAIN},0.0,1.0)*smoothstep(0.0,0.012,submergedDepth));
-      // Black authored-style ink, antialiased within a narrow submerged band.
-      // The original sprite alpha is untouched; no ink in transparent holes.
-      float ink=smoothstep(0.0,${INK_EDGE},submergedDepth)
-        *(1.0-smoothstep(${INK_CORE},${INK_END},submergedDepth))
-        *smoothstep(0.0,${INK_COVERAGE},tint.a);
-      return wetRgb*(1.0-ink);
+      // Tint only; existing outline passes own the contour.
+      return mix(rgb,tint.rgb,clamp(tint.a*${SUBMERGED_OPACITY_GAIN},0.0,1.0)*smoothstep(0.0,0.012,submergedDepth));
     }
   `;
 
@@ -253,7 +246,7 @@
           tint.assign(n.atlas.sample(header.add(vec2(0,2)).div(size)));
         });
       });
-      const submergedDepth=surfaceY.sub(positionWorld.y).toVar(); // Reused by tint and ink, no additional surface sampling.
+      const submergedDepth=surfaceY.sub(positionWorld.y).toVar(); // Shared by the tint and outline clipping paths.
       visit(submergedDepth,tint);
       });
     });
@@ -264,10 +257,7 @@
     const { diffuseColor, smoothstep, min, max, mix }=THREE.TSL;
     withWetSample(null,(submergedDepth,tint)=>{
       const amount=smoothstep(0,0.012,submergedDepth).mul(min(max(tint.a.mul(SUBMERGED_OPACITY_GAIN),0),1));
-      const ink=smoothstep(0,INK_EDGE,submergedDepth)
-        .mul(smoothstep(INK_CORE,INK_END,submergedDepth).oneMinus())
-        .mul(smoothstep(0,INK_COVERAGE,tint.a));
-      diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount).mul(ink.oneMinus()));
+      diffuseColor.rgb.assign(mix(diffuseColor.rgb,tint.rgb,amount));
     });
   }
 
@@ -401,9 +391,9 @@
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+glsl)
         .replace('#include <specularmap_fragment>','diffuseColor.rgb = hobunjiWetTint(diffuseColor.rgb);\n#include <specularmap_fragment>'); // After authored ink/alpha policy, before outgoing RGB is calculated.
     };
-    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v6',nodeTint);
+    window.HobunjiNodePorts?.extend(material,'setupDiffuseColor','wet-surface-fragment-v7',nodeTint);
     const key=material.customProgramCacheKey;
-    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v6';};
+    material.customProgramCacheKey=function(){return originalKey+'|'+(key?.call(this)||'')+'|wet-surface-fragment-v7';};
     material.needsUpdate=true;
     patched.add(material);
     materialCount++;

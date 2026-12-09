@@ -70,18 +70,9 @@ assert.match(shader.fragmentShader,/surfaceY-hobunjiWetWorld\.y/);
 assert.match(shader.fragmentShader,/hobunjiWetWorld\.y >= kinds\.z/,'GLSL exits for dry upper pixels before detailed reads');
 assert.match(shader.fragmentShader,/clamp\(tint\.a\*1\.75,0\.0,1\.0\)\*smoothstep/,'strengthen bounded opacity before applying the unchanged wet boundary');
 assert.match(shader.fragmentShader,/submergedDepth=surfaceY-hobunjiWetWorld\.y/);
-assert.match(shader.fragmentShader,/smoothstep\(0\.0,0\.003,submergedDepth\)/,'ink starts only below the waterline');
-assert.match(shader.fragmentShader,/1\.0-smoothstep\(0\.012,0\.02,submergedDepth\)/,'ink vanishes in deeper submerged art');
-assert.match(shader.fragmentShader,/smoothstep\(0\.0,0\.15,tint\.a\)/,'ink fades at weak wet coverage');
-assert.match(shader.fragmentShader,/return wetRgb\*\(1\.0-ink\)/,'black ink multiplies RGB only');
+assert.match(shader.fragmentShader,/return mix\(rgb,tint\.rgb,clamp\(tint\.a\*1\.75,0\.0,1\.0\)\*smoothstep\(0\.0,0\.012,submergedDepth\)\);/,'wet RGB is only a color blend');
+assert.doesNotMatch(shader.fragmentShader,/float ink|wetRgb\*|smoothstep\(0\.0,0\.003|smoothstep\(0\.012,0\.02/,'no separate waterline ink band');
 assert.doesNotMatch(shader.fragmentShader,/diffuseColor\.a\s*=/,'preserve authored sprite alpha');
-const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
-const inkAt=(d,a)=>smooth(0,.003,d)*(1-smooth(.012,.02,d))*smooth(0,.15,a);
-for(const d of [-1,-.01,0,.02,.03,1])assert.equal(inkAt(d,.65),0,'dry and deeply submerged fragments have no ink');
-assert.equal(inkAt(.008,.65),1,'solid black ink in the core');
-assert.equal(inkAt(.008,0),0,'no ink on zero-opacity wet surfaces');
-assert(inkAt(.008,.075)>0&&inkAt(.008,.075)<1,'faint coverage has faint ink');
-assert(inkAt(.0015,.65)>0&&inkAt(.016,.65)<1,'soft edges on both sides of the core');
 assert.doesNotMatch(shader.fragmentShader,/discard|alphaHash/,'the new shader does not add stochastic rejection');
 const u=shader.uniforms;
 const data=u.hobunjiWetHeights.value.image.data;
@@ -124,8 +115,7 @@ function compile(part=new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial
 const wgsl=compile();
 assert.match(wgsl,/v_positionWorld\.y/,'uses actual animated fragment height, not standing elevation');
 assert.match(wgsl,/smoothstep\( 0\.0, 0\.012/);
-assert.match(wgsl,/smoothstep\( 0\.0, 0\.003/,'WebGPU includes the submerged ink rise');
-assert.match(wgsl,/smoothstep\( 0\.012, 0\.02/,'WebGPU includes the submerged ink falloff');
+assert.doesNotMatch(wgsl,/smoothstep\( 0\.0, 0\.003|smoothstep\( 0\.012, 0\.02/,'WebGPU has no separate waterline ink band');
 assert.equal((wgsl.match(/textureLoad\(/g)||[]).length,4,'topology, slush heights, water heights and water color lookups');
 assert.equal((wgsl.match(/textureSample\(/g)||[]).length,1,'one authored mask sample');
 const outlineOriginal=new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.FrontSide});
@@ -154,7 +144,7 @@ assert.equal(tint.outlineMaterial(outlineOriginal,scene,renderer),outlineOrigina
 delete context.HeldObjectRenderOrder;
 scope=prepare();assert(scope);
 
-// Original PNG coverage must precede new RGB-only wet ink. Exercise the
+// Original PNG coverage must precede RGB-only wet tint. Exercise the
 // actual shipped basic shader and the portrait material's real callback.
 const portraitUtils=read('docs/js/portrait-utils.js');
 const inkStart=portraitUtils.indexOf('function installSpritePngInkCoverage(');
@@ -175,8 +165,8 @@ const wetColor=realShader.fragmentShader.indexOf('diffuseColor.rgb = hobunjiWetT
 const outgoing=realShader.fragmentShader.indexOf('reflectedLight.indirectDiffuse *= diffuseColor.rgb;');
 assert(authoredAlpha>=0&&wetColor>authoredAlpha&&outgoing>wetColor,'original PNG coverage precedes wet RGB on the shipped WebGL shader');
 const pngWGSL=compile(new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(pngMat)));
-assert.match(pngWGSL,/smoothstep\( 0\.0, 0\.003/);
-assert.match(pngWGSL,/smoothstep\( 0\.012, 0\.02/);
+assert.match(pngWGSL,/smoothstep\( 0\.0, 0\.012/,'PNG retains the wet tint transition');
+assert.doesNotMatch(pngWGSL,/smoothstep\( 0\.0, 0\.003|smoothstep\( 0\.012, 0\.02/,'PNG receives no added waterline ink');
 const countReads=(src,pattern)=>(src.match(pattern)||[]).length;
 assert.equal(countReads(pngWGSL,/textureLoad\(/g)-countReads(pngBaseline,/textureLoad\(/g),4,'only existing wet atlas reads');
 assert.equal(countReads(pngWGSL,/textureSample\(/g)-countReads(pngBaseline,/textureSample\(/g),1,'only existing wet mask sample');
