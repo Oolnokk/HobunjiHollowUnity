@@ -533,7 +533,7 @@ childUndo();
   assert(undo&&holder(oversized).children.length===1,'shrinking group can batch after settling');undo();
 }
 // C.3: exercise the actual renderer adapter with a native-manager contract fake.
-{
+(async()=>{
   const realThree=win.THREE; // CI may supply r128; only the adapter's revision gate is simulated here.
   win.THREE={...realThree,REVISION:'187'};
   vm.runInContext(fs.readFileSync('docs/js/renderer-backend.js','utf8'),win);
@@ -546,7 +546,9 @@ childUndo();
     uploaded.set(a,{});if(fail){backendData.set(a,{});throw Error('injected allocation failure');}
     uploaded.set(a,{version:a.version,type});backendData.set(a,{buffer:{destroy(){destroys++;}}});uploads++;
   }};
-  const backend={isWebGPUBackend:true,device:{},getBufferAttribute:a=>a,has:a=>backendData.has(a),get:a=>backendData.get(a),delete:a=>backendData.delete(a)};
+  const scopes=[];let asyncError=null,holdScope=null;
+  const device={pushErrorScope(filter){scopes.push(filter);},popErrorScope(){assert(scopes.length,'scope stack balanced');const filter=scopes.pop();const error=filter==='validation'?asyncError:null;return holdScope||Promise.resolve(error);}};
+  const backend={isWebGPUBackend:true,device,getBufferAttribute:a=>a,has:a=>backendData.has(a),get:a=>backendData.get(a),delete:a=>backendData.delete(a)};
   const geometries={has:g=>registered.has(g),initGeometry(g){assert(!registered.has(g),'native geometry registered once');registered.add(g);g.addEventListener('dispose',()=>{for(const a of Object.values(g.attributes))attributes.delete(a);if(g.index)attributes.delete(g.index);registered.delete(g);});}};
   const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attributes,_geometries:geometries,hobunjiDeviceState:{status:'ok'}};
   win.__hobunjiGameRenderer=renderer;
@@ -557,9 +559,11 @@ childUndo();
   }
   const holder=x=>x.s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
   const frame=x=>{x.s.updateMatrixWorld(true);const n=uploads;const undo=Batches.suspendForRender(x.s,{isZone:true});assert(uploads-n<=1,'at most one native attribute upload per invocation');return undo;};
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();}; // Advance only promise callbacks, no wall-clock timer.
   const waitGpu=x=>{frame(x)?.();clock+=1100;for(let i=0;i<100&&!Batches.snapshot().gpuUploadPendingBytes;i++){frame(x)?.();clock+=16;}assert(Batches.snapshot().gpuUploadPendingBytes>0,'large merge enters unpublished GPU phase');};
   const a=fixture(), before=uploads;waitGpu(a);assert.strictEqual(uploads,before,'CPU completion frame does not upload');assert.strictEqual(holder(a).children.length,0);
-  let undo;for(let i=0;i<4;i++){clock+=16;undo=frame(a);if(i<3)assert(a.a.visible&&a.b.visible&&!holder(a).children.length,'originals draw until final buffer');undo?.();}
+  let undo;for(let i=0;i<4;i++){clock+=16;undo=frame(a);assert(a.a.visible&&a.b.visible&&!holder(a).children.length,'originals draw until final buffer validation');assert.strictEqual(scopes.length,0,'no error scope spans a render');undo?.();await flush();}
+  clock+=16;undo=frame(a);assert(undo);undo();
   assert.strictEqual(uploads-before,4,'position, normal, UV and index uploaded separately');
   assert.strictEqual(holder(a).children.length,1);assert.strictEqual(Batches.snapshot().gpuUploadPendingBytes,0);
   const geo=holder(a).children[0].geometry;assert(registered.has(geo));
@@ -574,13 +578,21 @@ childUndo();
   const c=fixture();waitGpu(c);clock+=16;frame(c)?.();renderer.hobunjiDeviceState.status='recovering';clock+=16;frame(c)?.();
   assert.strictEqual(uploaded.size,0,'device loss disposes partial upload');assert(c.a.visible&&c.b.visible&&!holder(c).children.length);
   renderer.hobunjiDeviceState.status='ok';
-  const e=fixture();waitGpu(e);clock+=16;frame(e)?.();fail=true;clock+=16;frame(e)?.();fail=false;
+  const e=fixture();waitGpu(e);clock+=16;frame(e)?.();await flush();fail=true;clock+=16;frame(e)?.();fail=false;
   assert.strictEqual(uploaded.size,0,'allocation failure cleans incomplete manager entry and earlier buffers');assert.strictEqual(backendData.size,0);assert.strictEqual(registered.size,0);assert(e.a.visible&&e.b.visible);
   clock+=1100;for(let i=0;i<100&&!holder(e).children.length;i++){frame(e)?.();clock+=16;}
   assert(holder(e).children.length===1,'failed pre-upload scene falls back to ordinary publication');
+  // Unresolved scope must not upload again or publish; async validation failure cancels.
+  const rejected=fixture();waitGpu(rejected);let resolveScope;holdScope=new Promise(resolve=>{resolveScope=resolve;});clock+=16;frame(rejected)?.();const count=uploads;
+  clock+=16;frame(rejected)?.();assert.strictEqual(uploads,count,'pending scope does not repeat upload');assert.strictEqual(holder(rejected).children.length,0);
+  resolveScope({message:'injected asynchronous validation failure'});holdScope=null;await flush();clock+=16;frame(rejected)?.();
+  assert.strictEqual(uploaded.size,0,'async failure releases native buffers');assert.strictEqual(registered.size,0);assert(rejected.a.visible&&rejected.b.visible);
+  // Replacement renderer identity, even with the same old managers still alive.
+  const replaced=fixture();waitGpu(replaced);clock+=16;frame(replaced)?.();await flush();win.__hobunjiGameRenderer={...renderer};clock+=16;frame(replaced)?.();
+  assert.strictEqual(uploaded.size,0,'renderer replacement cancels old-device job');win.__hobunjiGameRenderer=renderer;
   // Unsupported actual backend and small geometry keep first-draw path.
   const tiny=fixture(2);assert.strictEqual(R.createPropUpload(renderer,tiny.a.geometry),null);
   assert.strictEqual(R.createPropUpload({...renderer,backend:{gl:{}}},new THREE.PlaneGeometry(2,2,150,150)),null);
   delete win.__hobunjiGameRenderer;delete win.HobunjiRenderer;
-}
-console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
+  console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
+})().catch(error=>{console.error(error);process.exitCode=1;});
