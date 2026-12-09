@@ -46,6 +46,7 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let sliceUv=true; // Streamed UV independent rollback.
 let sliceTerrain = true; // B.3 runtime terrain planning rollback.
 let reuseProxy = true; // C.4 compatible render-object reuse.
 let gpuUpload = true; // C.3 independent rollback.
@@ -63,6 +64,7 @@ rain.parent = scene;
 let outlineMode = 'screen'; // Fake pipeline owner for the experimental selector.
 let taper = false, wobble = false; // Independent screen ink experiments.
 const win = {
+  TerrainJigsawUV:{snapshot:()=>({stagedUvEnabled:sliceUv}),setStagedEnabled:v=>sliceUv=log('sliceUv',v!==false)},
   TerrainRenderChunks:{preparationSnapshot:()=>({runtimeSlicingEnabled:sliceTerrain}),setRuntimeSlicingEnabled:v=>sliceTerrain=log('sliceTerrain',v!==false)},
   WorldRenderPipeline:{defaultGeneratedOutlineMode:'screen',getGeneratedOutlineMode:()=>outlineMode,setGeneratedOutlineMode:v=>outlineMode=v,
     getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
@@ -145,6 +147,8 @@ input('stagedPropGpuUpload').checked=false;input('stagedPropGpuUpload').dispatch
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropGpuUpload,false);
 gpuUpload=true;S.applyStored();assert.equal(gpuUpload,false);
 assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropGpuUpload'));
+assert.equal(input('sliceStreamedUv').checked,true);input('sliceStreamedUv').checked=false;input('sliceStreamedUv').dispatch('change');assert.equal(sliceUv,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceStreamedUv,false);sliceUv=true;S.applyStored();assert.equal(sliceUv,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceStreamedUv'));
 assert.equal(input('sliceRuntimeTerrain').checked,true);input('sliceRuntimeTerrain').checked=false;input('sliceRuntimeTerrain').dispatch('change');assert.equal(sliceTerrain,false);
 assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceRuntimeTerrain,false);sliceTerrain=true;S.applyStored();assert.equal(sliceTerrain,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceRuntimeTerrain'));
 assert.equal(input('reusePropProxy').checked,true);input('reusePropProxy').checked=false;input('reusePropProxy').dispatch('change');assert.equal(reuseProxy,false);
@@ -248,6 +252,7 @@ assert.equal(slicedProp,true,'reset restores sliced geometry scheduling');
 assert.equal(gpuUpload,true,'reset restores staged GPU upload');
 assert.equal(reuseProxy,true,'reset restores compatible proxy reuse');
 assert.equal(sliceTerrain,true,'reset restores runtime terrain slicing');
+assert.equal(sliceUv,true,'reset restores streamed UV slicing');
 assert.equal(storage.has('hobunjiRenderOptimizations'), false);
 assert.equal(outlineMode,'screen');
 assert.equal(outlineSelect.value,'screen');
