@@ -2529,6 +2529,7 @@
   // init() runs, which happens well after this module's own script loads.
   function banditPlayerCollisionRadiusPx() { return deps.PLAYER_RADIUS + deps.TILE * 0.32; }
   function enforceBanditPlayerCollision(c, targetPlayer) {
+    if(!targetPlayer||window.ActorRegistry?.sameInstance?.(c,targetPlayer)===false)return;
     // Also constrained through the brief inter-step gap of an active
     // combo (comboIdx > 0, both this step's lunge and its staged action
     // already finished, but the next step is about to fire within
