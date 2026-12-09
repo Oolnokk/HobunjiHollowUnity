@@ -504,6 +504,7 @@
   function statMultiplier(entity, key) {
     if (!entity) return 1;
     if (entity !== player()) return entity._enemyTrinketStats?.[key] ?? 1; // Enemies use spawn-cached definitions; unassigned NPCs remain unchanged.
+    if (typeof key === 'string' && key.startsWith('perk:')) return Math.max(MIN_STACKED_MULTIPLIER, 1 + perkRankDelta(key.slice(5), perkBonusRanks('combat', key.slice(5)))); // Keep single-channel and grouped readers consistent.
     let delta = 0; // Each trinket adds its percentage relative to baseline, not to the result of previous trinkets.
     for (const entry of equippedEntries()) {
       const value = Number(entry.def?.effects?.stats?.[key]);
