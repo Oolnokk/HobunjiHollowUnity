@@ -1345,7 +1345,18 @@
     };
   }
 
+  function feyFollowingPlayer(actor) {
+    const id=actor?.rec?.id || (actor?._familyBabyFollower ? actor.id : null);
+    if(!id)return null;
+    const child=fam.children.find(c=>c.id===id); // Family list is small; never query the global NPC roster.
+    if(!child)return null;
+    const phase=phaseOf(child);
+    if(!['basket','toddler','child'].includes(phase))return null;
+    if(child.carryBy!=='player'&&!(child.followPlayer&&!child.carryBy))return null;
+    return window.ActorRegistry?.getLocalPlayer?.()||null; // Current family owner is local; future remote family records must supply their owner.
+  }
   const api = {
+    feyFollowingPlayer,
     init, tick, serialize, restore, snapshot, setVatWorkerPose, clearVatWorkerPose, retargetVatAssignments,
     spouseTargetOverride, commandOptionsFor, spouseHoldingEgg, isBasketBaby, isCarryFollowing, isProtectedFamilyChild, isFamilyWorkUnavailable, releaseCarryFollow, babyAmbientSound, voiceAgePhase,
     careContext: () => ({ family: fam, helpers: H, romance: R, phaseOf, walkerFor, basketObject, persist: () => H.persist() }), // One source of family state for childcare.
