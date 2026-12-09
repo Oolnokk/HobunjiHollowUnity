@@ -190,5 +190,27 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.getDebug().yields,1);
   assert.equal(delayedApi.getDebug().backgroundEscalations,1);
   assert.equal(cancelled,1);
+  // A background slice already posted before a nearby pet arrives must be
+  // promoted immediately, without waiting for its ordinary 100ms timeout.
+  let rank=0, promoteListener=null, unsubscribed=0;
+  const dependency=()=>rank;
+  dependency.onPromote=listener=>{promoteListener=listener;return()=>{promoteListener=null;unsubscribed++;};};
+  delayedClock+=100;
+  const promotedSlice=delayedApi.maybeYield(dependency);
+  await Promise.resolve();
+  assert.equal(delayedTask.signal.priority,'background');
+  rank=3;promoteListener();
+  assert.equal(delayedTask.signal.priority,'user-visible','already posted slice inherits new dependency priority');
+  promotionTimer();
+  assert.equal(promoted,2,'watchdog cannot promote the same task twice');
+  delayedTask.run();
+  await promotedSlice;
+  assert.equal(unsubscribed,1,'completed task removes its promotion subscription');
+  assert.equal(promoteListener,null);
+  assert.equal(delayedApi.hitchContext().dependencyEscalations,1);
+  assert.equal(delayedApi.hitchContext().backgroundEscalations,1);
+  assert.equal(delayedApi.getDebug().yields,2);
+  assert.equal(cancelled,2);
+  assert.ok(workerApi.hitchContext().workerTiming.computeMs>=4,'hitch export separates worker-reported compute from elapsed queue/transfer stages');
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });
