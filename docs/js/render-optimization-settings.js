@@ -84,7 +84,7 @@
       desc: 'Tents, camp furniture, berry bushes, herbs, totems, nests and ore-rock stones that stand still are drawn as one merged mesh per 8×8 tiles.',
       available: () => typeof window.ZonePropRenderBatches?.setEnabled === 'function',
       read: () => window.ZonePropRenderBatches.snapshot?.().enabled, write: on => window.ZonePropRenderBatches.setEnabled(on) },
-    { group: 'Batching (fewer draw calls)', id: 'stagedPropBatches', name: 'Stage wilderness prop batch rebuilds', on: true,
+    { group: 'Batching (fewer draw calls)', id: 'stagedPropBatches', name: 'Stage wilderness prop batch rebuilds', on: true, benchmarkDefaultOn: true,
       desc: 'Construct at most one merged prop group per world render. Pending or invalid groups draw their original meshes; switch off to compare the previous synchronous rebuild path.',
       available: () => typeof window.ZonePropRenderBatches?.setStagedEnabled === 'function',
       read: () => window.ZonePropRenderBatches.snapshot().stagedEnabled, write: on => window.ZonePropRenderBatches.setStagedEnabled(on) },
