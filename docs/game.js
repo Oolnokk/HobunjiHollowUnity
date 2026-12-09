@@ -20098,7 +20098,9 @@
       // Co-op: every UI hold that sets `paused` (menus, the appearance editor, town proposals, the pause button) holds only
       // the LOCAL player; the world keeps running for everyone else. `paused` therefore means "the local player is held";
       // worldPaused() means "the whole world is stopped", which only happens in single-player. World-simulation readers use it.
-      const worldPaused = () => paused && window.TimeConsensus?.shouldGate() !== true;
+      const areaLoadingGeneration = () => window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true
+        ? (window.LoadingScreenRuntime?.areaPreparationGeneration?.() || 0) : 0; // Opaque local area transitions; never freeze a co-op world.
+      const worldPaused = () => (paused || !!areaLoadingGeneration()) && window.TimeConsensus?.shouldGate() !== true;
 
       // Area scope (co-op, stage 1 of ticking more than one area; see MULTIPLAYER.md "Ticking more than one area").
       // The active grid/scene lookups are pure functions of `currentArea`, so a simulation tick for an area nobody local is in
@@ -27999,6 +28001,48 @@
         updateCameraPosition();
       });
 
+      let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
+      function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
+        updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
+        const loader = window.LoadingScreenRuntime;
+        if (generation !== areaLoadingGeneration() || !loader?.areaDestinationReady?.(generation) || sceneTransDir !== 0 || sceneTransPending) return;
+        if (_isBuildingArea(currentArea) && !_buildingScenes.get(currentArea)) return;
+        if (now - _lastCoveredWorldRenderAt < COVERED_WORLD_RENDER_INTERVAL_MS) return;
+        _lastCoveredWorldRenderAt = now;
+        if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
+          syncCompanionFromWhistle(); // No companion AI tick.
+          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+            window.WildlifeSpawn?.prepareArrival?.();
+          preparedLoadingGeneration = generation;
+          preparedLoadingArea = currentArea;
+        }
+        window.WildlifeVisualLod.beginFrame();
+        window.OffscreenRigLod.beginFrame(camera);
+        const nearby = []; // Loading-only nearest-first rig promotion.
+        const radius = window.WildlifeVisualLod.wakeRadius() * TILE;
+        for (const c of hostileObjects) {
+          if (c.areaId !== currentArea || c.health <= 0 || !c.streamVisuals || c._denHidden) continue;
+          const dx=c.x-player.x,dy=c.y-player.y,d2=dx*dx+dy*dy;
+          if (d2 < radius*radius) nearby.push({c,d2});
+        }
+        nearby.sort((a,b)=>a.d2-b.d2);
+        let rigsPending = false;
+        for (const {c,d2} of nearby) {
+          const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
+          if (hidden && c._wildlifeVisualsReleased) rigsPending=true;
+          if (!hidden && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        }
+        let shoulder = null;
+        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && c.master===player) { shoulder=c; break; }
+        updatePetLayering(!!shoulder,shoulder);
+        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && c.master===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        updatePlayerMesh(0); // Arrival pose without advancing animation time.
+        updateCameraPosition();
+        window.RuntimeFrameScheduler.checkpoint('pre-render');
+        renderWorldPasses(now);
+        if (!rigsPending) loader.markAreaPrepared?.(generation);
+      }
+
       function gameLoop(now) {
         if (window.MobileRenderBudget?.shouldSuspend()) { lastTime = now; return; }
         // Brackets the ENTIRE function so 'frame ms' (measured independently by
@@ -28019,6 +28063,12 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        const loadingGeneration = areaLoadingGeneration(); // Dedicated path, independent of menu pause.
+        if (gameStarted && loadingGeneration) {
+          try { prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration); }
+          finally { window.PerfProfiler?.end(gameLoopTotalPerf); }
+          return;
+        }
         window.FestivalSystem?.update?.();
         window.CombatTutorial?.update?.(); // Simulation and scene cleanup share the existing gameLoop cadence.
 
