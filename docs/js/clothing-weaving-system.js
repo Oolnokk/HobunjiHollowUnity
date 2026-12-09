@@ -113,7 +113,7 @@
   let patternedCanvasBytes = 0; // Updated on insert/eviction and shown in the mobile diagnostics.
   let patternedCanvasEvictions = 0; // Counts evictions to reveal cache thrashing.
   let patternedCanvasEpoch = 0; // Cache generation invalidates late async raster results after appearance changes.
-  const pendingPatternStackCanvases = new Map(); // Joins identical simultaneous raster bakes.
+  const pendingPatternStackCanvases = new Map(); // Key -> shared bake promise and live priority sources.
   let patternStackJoinCount = 0; // Counts duplicate builds avoided for mobile diagnostics.
   function forgetPatternedCanvas(key) {
     patternedCanvasBytes -= patternedCanvasBytesByKey.get(key) || 0;
@@ -2771,7 +2771,7 @@
     return canvas;
   }
 
-  function loadImageUrl(url) {
+  function loadImageUrl(url, priority = 0) {
     if (!url) return Promise.resolve(null);
     const value = String(url);
     const isAbsoluteOrBlob = /^(?:https?:|blob:|data:|\/\/)/i.test(value); // RepoPatternLibrary emits absolute motifUrl values on raw.githack/CDN builds; never feed those through game-relative loadImg path normalization.
@@ -2780,6 +2780,7 @@
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.crossOrigin = 'anonymous';
+      if ((typeof priority === 'function' ? priority() : priority) === 3 && 'fetchPriority' in image) image.fetchPriority = 'high';
       image.onload = () => resolve(image);
       image.onerror = () => reject(new Error(`Failed to load pattern/clothing image ${resolvedValue}`));
       image.src = resolvedValue;
@@ -3099,11 +3100,26 @@
     const cached = cachedPatternedCanvas(key);
     if (cached) return cached;
     const pending = pendingPatternStackCanvases.get(key);
-    if (pending) { patternStackJoinCount++; return pending; } // A second preview/render reuses the first frame's asynchronous raster work.
-    const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, options);
-    pendingPatternStackCanvases.set(key, task);
+    if (pending) {
+      patternStackJoinCount++;
+      pending.priorities.add(options.pixelPriority ?? 0); // Joining urgent consumer inherits existing work.
+      return pending.task;
+    }
+    const priorities = new Set([options.pixelPriority ?? 0]); // Live sources stay out of the cache key and expire with the bake.
+    const pixelPriority = () => {
+      let rank = 0;
+      for (const source of priorities) {
+        const value = typeof source === 'function' ? source() : source;
+        if (value === 3) return 3;
+        if (value === 2) rank = 2;
+      }
+      return rank;
+    };
+    const task = composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix, shadingSource, debugLabel, { ...options, pixelPriority });
+    const entry = { task, priorities };
+    pendingPatternStackCanvases.set(key, entry);
     try { return await task; }
-    finally { if (pendingPatternStackCanvases.get(key) === task) pendingPatternStackCanvases.delete(key); }
+    finally { if (pendingPatternStackCanvases.get(key) === entry) pendingPatternStackCanvases.delete(key); }
   }
 
   async function composePatternStackToTintedImage(imageOrCanvas, rawPatterns, colorHex, cachePrefix = '', shadingSource = null, debugLabel = 'woven-motif', options = {}) {
@@ -3130,7 +3146,7 @@
     const motifUrls = await Promise.all(renderable.map(async pattern =>
       pattern.motifDataUrl || pattern.motifUrl || await window.MotifStore?.loadMotif?.(pattern.customMotifId)
     )); // Used by primary + optional overpass without changing either reusable pattern definition.
-    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url) : Promise.resolve(null)));
+    const loaded = await Promise.all(motifUrls.map(url => url ? loadImageUrl(url, options.pixelPriority) : Promise.resolve(null)));
     const active = renderableSlots.map((entry, index) => ({ ...entry, motif: loaded[index] })).filter(entry => !!entry.motif).slice(0, maxEntries); // Original sourceIndex is retained through loading and filtering.
     if (!active.length) return imageOrCanvas;
     const overpassIndex = active.findIndex((entry, index) => index > 0 && entry.sourceIndex >= requestedFusedCount); // Normal slot 2 still creates a clearance; same-ink additions never do.

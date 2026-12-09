@@ -227,10 +227,10 @@ const bakeWrapperStart = weaving.indexOf('  async function applyPatternStackToTi
 const bakeWrapperEnd = weaving.indexOf('  async function composePatternStackToTintedImage(', bakeWrapperStart);
 assert(bakeWrapperStart > 0 && bakeWrapperEnd > bakeWrapperStart, 'async bake wrapper exists separately from the expensive raster builder');
 const bakeWrapper = weaving.slice(bakeWrapperStart, bakeWrapperEnd);
-let rasterCount = 0, finishRaster = null;
+let rasterCount = 0, finishRaster = null, observedBakePriority = null;
 const renderGate = new Promise(resolve => { finishRaster = resolve; }); // Holds one fake bake open so two concurrent requests must join it.
 const bakeEnvironment = { normalizePatternStack: patterns => patterns, cachedPatternedCanvas: () => null, pendingPatternStackCanvases: new Map(),
-  patternStackRenderKey: () => 'same-baked-frame', composePatternStackToTintedImage: () => { rasterCount++; return renderGate; } }; // Exercises the production concurrency wrapper without needing a browser canvas.
+  patternStackRenderKey: () => 'same-baked-frame', composePatternStackToTintedImage: (...args) => { rasterCount++; observedBakePriority = args[6].pixelPriority; return renderGate; } }; // Exercises the production concurrency wrapper without needing a browser canvas.
 const bakeProbe = vm.runInNewContext(`
   const { normalizePatternStack, cachedPatternedCanvas, pendingPatternStackCanvases, patternStackRenderKey, composePatternStackToTintedImage } = environment;
   let patternStackJoinCount = 0;
@@ -239,7 +239,11 @@ const bakeProbe = vm.runInNewContext(`
 `, { environment: bakeEnvironment });
 const frameStub = { width: 8, height: 8 }, patternStub = [{ motifUrl: 'motif:test' }]; // Identical frame and motif inputs used by concurrent animal requests.
 const firstBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test');
-const secondBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test');
+let joinedPriority = 0; // The joining consumer becomes urgent while the shared bake is still waiting.
+const secondBake = bakeProbe.render(frameStub, patternStub, '#ffffff', 'animal:test', null, 'woven-motif', { pixelPriority: () => joinedPriority });
+assert.equal(observedBakePriority(), 0);
+joinedPriority = 3;
+assert.equal(observedBakePriority(), 3, 'the existing raster sees a late joining pet promotion');
 assert.equal(rasterCount, 1, 'two simultaneous equivalent requests launch exactly one expensive raster bake');
 assert.equal(bakeProbe.joinCount(), 1, 'duplicate requests are recorded by performance diagnostics');
 finishRaster(frameStub);
