@@ -68,6 +68,7 @@
 
   let enabled = true;
   let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
+  const GPU_UPLOAD_WAIT_MAX_MS=5000; // Never let an unresolved driver error scope monopolize the single build slot indefinitely.
   let gpuUploadEnabled = true; // C.3 pre-upload large completed proxies one native attribute at a time.
   let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
   const MERGE_SLICE_MS = 2, MERGE_SLICE_OPS = 8192, MERGE_BLOCK = 256; // Cooperative deadline plus deterministic work cap for each render invocation.
@@ -80,7 +81,7 @@
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
   Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
   Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0 }); // Existing mobile snapshot and hitch recording.
-  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
+  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0}); // Copyable Pixel Probe/hitch snapshot.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -549,7 +550,7 @@
       holder.visible = false; // Shown only inside renderWorldPasses.
       holder.matrixAutoUpdate = false;
       holder.userData.hobunjiZonePropBatchHolder = true;
-      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), oversize: new Set(), gpuUploadFailed:false, stagingEpoch }; // Pending groups own no geometry or GPU resources.
+      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), oversize: new Set(), gpuUploadFailed:new Map(), stagingEpoch }; // Pending groups own no geometry or GPU resources.
       records.set(scene, record);
     }
     if (record.holder.parent !== scene) scene.add(record.holder);
@@ -766,12 +767,14 @@
       const desiredSet = desired?.length >= 2 ? new Set(desired) : null;
       if (!desiredSet || batch.members.some(member => !desiredSet.has(member))) retireStagedBatch(scene, record, key, batch);
     }
+    for(const key of record.gpuUploadFailed.keys())if((groups.get(key)?.members.length||0)<2)record.gpuUploadFailed.delete(key);
     for (const key of record.oversize) if ((groups.get(key)?.members.length||0)<2) record.oversize.delete(key);
     for (const key of record.pending.keys()) {
       if ((groups.get(key)?.members.length || 0) < 2) { record.pending.delete(key); stats.stagedCancelled++; }
     }
     for (const [key, group] of groups) {
       if (group.members.length < 2) continue;
+      if (gpuUploadEnabled && slicedEnabled && rejectedGpuGroup(record,key,group.members)) {record.pending.delete(key);stats.gpuUploadRejectedSkips++;continue;}
       if (slicedEnabled && record.oversize.has(key)) {
         if (mergeSize(group.members).bytes>MERGE_MAX_BYTES) { record.pending.delete(key); stats.slicedOversizeSkips++; continue; }
         record.oversize.delete(key); // Membership/geometry shrank; eligible for a fresh job.
@@ -817,6 +820,19 @@
     return ownerOf(job.members[0],owners);
   }
 
+  function rejectedGpuGroup(record,key,members) {
+    const rejected=record.gpuUploadFailed.get(key); // Only a failed group, on the same live backend, is suppressed.
+    if(!rejected)return false;
+    const renderer=window.__hobunjiGameRenderer;
+    if(rejected.renderer!==renderer || rejected.backend!==renderer?.backend || mergeSize(members).bytes<rejected.bytes){record.gpuUploadFailed.delete(key);return false;}
+    return true;
+  }
+
+  function rejectGpuGroup(record,job) {
+    const renderer=job.renderer||window.__hobunjiGameRenderer;
+    record.gpuUploadFailed.set(job.key,{renderer,backend:renderer?.backend,bytes:job.upload?.bytes||mergeSize(job.members).bytes});
+  }
+
   function advanceGpuUpload(scene,record,t) {
     const job=activeMerge; // Completed CPU geometry still belongs solely to this unpublished job.
     const started=now();
@@ -825,7 +841,12 @@
       if (job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()) { cancelActiveMerge(false); return; }
       const result=job.upload.step();
       if(result.cancelled){cancelActiveMerge(false);return;}
-      if(result.waiting){stats.gpuUploadWaitFrames++;return;} // No repeated group validation while the GPU error scope is unresolved.
+      if(result.waiting){
+        stats.gpuUploadWaitFrames++;
+        if(t-job.uploadProgressAt>=GPU_UPLOAD_WAIT_MAX_MS){stats.gpuUploadTimeouts++;rejectGpuGroup(record,job);cancelActiveMerge(false);}
+        return;
+      } // No repeated group validation while the GPU error scope is unresolved.
+      job.uploadProgressAt=t;
       if(result.bytes>0)stats.gpuUploadSteps++;
       stats.gpuUploadBytes+=result.bytes;
       stats.gpuUploadStepBytesPeak=Math.max(stats.gpuUploadStepBytesPeak,result.bytes);
@@ -836,7 +857,7 @@
       activeMerge=null;job.geometry=null;stats.gpuUploadPendingBytes=0;stats.slicedBytes=0;
       if(publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)){stats.gpuUploadCompleted++;stats.slicedCompleted++;}
     }catch(error){
-      stats.gpuUploadErrors++; record.gpuUploadFailed=true; // Fall back for this scene until a setting epoch changes.
+      stats.gpuUploadErrors++; rejectGpuGroup(record,job); // Do not repeat a failed large allocation in the first draw.
       cancelActiveMerge(false); // Dispose native GPU buffers via Three, originals remain visible.
       console.warn('[zone prop batches] staged GPU upload failed',error);
     }finally{stats.gpuUploadStepMsMax=Math.max(stats.gpuUploadStepMsMax,now()-started);}
@@ -861,12 +882,12 @@
       const owner = validateCompletedMerge(job, scene, t);
       if (!owner) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
       let upload=null; // Unsupported renderer or small proxy keeps ordinary first-draw behavior.
-      if(gpuUploadEnabled && !record.gpuUploadFailed) {
+      if(gpuUploadEnabled) {
         try { upload=window.HobunjiRenderer?.createPropUpload?.(window.__hobunjiGameRenderer,completedGeometry); }
-        catch(error){record.gpuUploadFailed=true;stats.gpuUploadErrors++;console.warn('[zone prop batches] GPU preparation registration failed',error);stats.slicedCancelled++;stats.stagedCancelled++;return;}
+        catch(error){rejectGpuGroup(record,job);stats.gpuUploadErrors++;console.warn('[zone prop batches] GPU preparation registration failed',error);stats.slicedCancelled++;stats.stagedCancelled++;return;}
       }
       if(upload) {
-        job.geometry=completedGeometry;job.upload=upload;job.renderer=window.__hobunjiGameRenderer;job.steps=null;
+        job.geometry=completedGeometry;job.upload=upload;job.renderer=window.__hobunjiGameRenderer;job.uploadProgressAt=t;job.steps=null;
         activeMerge=job;completedGeometry=null;stats.gpuUploadJobs++;stats.gpuUploadPendingBytes=upload.bytes;stats.slicedBytes=upload.bytes;
         return; // No GPU upload in the frame that finished CPU construction.
       }
@@ -916,6 +937,7 @@
     }
     const ready = members.filter(member => candidates.has(member));
     if (ready.length < 2) { stats.stagedCancelled++; return; }
+    if(gpuUploadEnabled && slicedEnabled && rejectedGpuGroup(record,key,ready)){stats.gpuUploadRejectedSkips++;return;}
     owner = ownerOf(ready[0], owners); // Use the actual first surviving member's replay flags after overlap filtering.
     const previous = record.batches.get(key);
     if (previous && isCurrent(previous, ready)) return;
@@ -982,7 +1004,7 @@
     record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
     if (record.stagingEpoch !== stagingEpoch) {
       stats.stagedCancelled += record.pending.size;
-      record.gpuUploadFailed=false; // A/B change permits another attempt after a prior allocation failure.
+      record.gpuUploadFailed.clear(); // A/B change permits another attempt after a prior allocation failure.
       record.oversize.clear(); // Mode changes also reset size refusals.
       record.pending.clear(); // No queued work survives a disable/rollback, even in cached scenes.
       record.stagingEpoch = stagingEpoch;
