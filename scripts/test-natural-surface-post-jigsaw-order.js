@@ -357,6 +357,54 @@ assert(three?.BufferGeometry&&three?.Mesh,'real Three geometry dependency must b
   assert(api.prepareZoneGround(new T.Scene(),natural)===0,'foreign scenes cannot prepare another owner');
 }
 
+// B.2: use the real exterior builder, including its anonymous grass root.
+// Local entry prepares it only after construction and leaves every other root alone.
+{
+  const T=three;
+  const builderWindow={}; // Isolate builder globals while using actual Three geometry.
+  vm.runInNewContext(source('border-terrain.js'),{window:builderWindow,THREE:T,console});
+  const builder=builderWindow.BorderTerrain;
+  function zone(status='ready'){
+    const s=new T.Scene(),mat=new T.MeshBasicMaterial({map:new T.Texture({width:256,height:256})});
+    Object.assign(mat.userData,{terrainKey:'grass',hobunjiBaseGrassTerrainMaterial:true,hobunjiTerrainTextureStatus:status});
+    builder.init({NORMAL_TOP:0,PLATEAU_UNIT:1,TileType:{GRASS:'grass'},resolveTileMat:()=>mat,resolveCliffMat:()=>new T.MeshBasicMaterial()});
+    builder.buildZoneBorderTerrain(s,28,25,'map_test_border',0,null);
+    const roots=s.children.filter(o=>o.userData.hobunjiZoneBorderGrass===true);
+    assert(roots.length===1,'real producer tags precisely the exterior grass root');
+    return {s,m:roots[0]};
+  }
+  const a=zone(),b=zone(),api=window.TerrainRenderChunks;
+  const unrelated=new T.Mesh(a.m.geometry.clone(),a.m.material); // Same geometry and material, no producer identity.
+  Object.assign(unrelated.userData,{terrainRenderChunkEligible:true,hobunjiGroundSurface:true});
+  a.s.add(unrelated);
+  // A remote construction alone must not bake, split or publish the border.
+  assert(!a.m.children.length&&!b.m.children.length&&!a.m.userData.terrainJigsawBaked,'building a zone does not prepare its border');
+  window.NaturalSurfaceStretchRuntime.inspectObject=()=>{};
+  const before=api.preparationSnapshot();
+  const count=api.prepareZoneGround(a.s,undefined);
+  const prepared=api.preparationSnapshot();
+  assert(count>1&&a.m.children.length===count,'border-only local zone is prepared without route ground');
+  assert(prepared.renderPasses===before.renderPasses&&prepared.producerBorderAttempts===before.producerBorderAttempts+1&&prepared.producerBorderChunks===before.producerBorderChunks+count,'border counters attribute work outside rendering');
+  assert(!unrelated.children.length&&!unrelated.userData.terrainJigsawBaked,'untagged grass is left to normal rendering');
+  assert(api.prepareZoneGround(a.s,undefined)===0,'repeated entry is idempotent');
+  a.s.remove(unrelated);
+  now+=600;draw(a.s,[a.s,a.s]);
+  assert(api.preparationSnapshot().producerBorderChunks===prepared.producerBorderChunks,'first draw does not repeat producer splitting');
+  now+=600;draw(b.s,[b.s]);
+  function serialize(mesh){return JSON.stringify(mesh.children.map(c=>({cell:[c.userData.terrainRenderChunkCellX,c.userData.terrainRenderChunkCellZ],range:c.geometry.drawRange,index:Array.from(c.geometry.index.array.slice(c.geometry.drawRange.start,c.geometry.drawRange.start+c.geometry.drawRange.count)),bounds:[c.geometry.boundingBox.min.toArray(),c.geometry.boundingBox.max.toArray()],uv:Array.from(c.geometry.attributes.uv.array)})));}
+  assert(serialize(a.m)===serialize(b.m),'actual border builder producer and legacy render yield identical UV, indices, ranges and bounds');
+  const loading=zone('loading'),original=loading.m.geometry;
+  assert(api.prepareZoneGround(loading.s,undefined)===0&&loading.m.geometry===original,'loading border texture defers to render');
+  loading.m.material.userData.hobunjiTerrainTextureStatus='ready';
+  now+=600;draw(loading.s,[loading.s]);
+  assert(loading.m.children.length>1,'late border texture retains render fallback');
+  const natural=zone();natural.m.material.userData.naturalSurface='cliffs';
+  assert(api.prepareZoneGround(natural.s,undefined)===0&&!natural.m.children.length,'natural cliff material is never prepared early');
+  const removed=zone();removed.s.remove(removed.m);
+  assert(api.prepareZoneGround(removed.s,undefined)===0&&!removed.m.children.length,'removed border is never retained or prepared');
+}
+assert(post.includes('Terrain border producer: attempts='),'mobile report distinguishes border producer work');
+
 // Exercise the actual periodic render scanner and real Three versions, not just the planner.
 {
   const s=new three.Scene(), g=new three.PlaneGeometry(8,8,100,65).rotateX(-Math.PI/2).translate(12,0,12);
