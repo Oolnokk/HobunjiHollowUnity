@@ -490,7 +490,7 @@
   }); // Synthetic perk:<id> channels translate equipment ranks into the same percentage budget as direct effects.
   function perkRankDelta(perkId, ranks) {
     const delta = (PERK_CHANNEL_RATES[perkId] || 0) * Math.max(0, Number(ranks) || 0);
-    return Math.max(-0.6, delta); // Preserve the perk-specific reduction cap before combining with direct gear.
+    return delta; // Equipment has one safety floor, applied only after every eligible bonus and drawback is summed.
   }
 
   function damagePerkChannels(options = {}) {
