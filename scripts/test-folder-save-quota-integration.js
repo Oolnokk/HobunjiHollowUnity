@@ -50,7 +50,10 @@ function directory(name, disk) {
   };
 }
 
+const recoveryDatabases = new WeakMap(); // IndexedDB recovery records survive a browser reload with the same origin storage.
 async function boot(folder, nativeData, sessionData = new Map()) {
+  if (!recoveryDatabases.has(nativeData)) recoveryDatabases.set(nativeData, new Map());
+  const recoveryRecords = recoveryDatabases.get(nativeData);
   const nativeAttempts = []; // Proves direct capture does not attempt browser writes before the folder commit.
   class Storage { // Fresh prototype per browser session, with a quota shared by its native values.
     constructor() { this.limit = Infinity; }
@@ -75,7 +78,31 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   const navigator = {}; // Tests can enable Web Locks after exercising the fallback queue.
   const actions = { reloads: 0, suppressed: [], alerts: [] }; // Records real reload/error decisions made by production modules.
   const indexedDB = { // Minimal async IndexedDB adapter for the folder core's handle bookkeeping.
-    open() {
+    open(name) {
+      if (name === 'hobunjiSaveCheckpoints') {
+        const request = { result: {
+          close() {},
+          transaction(_store, mode) {
+            const tx = {}, pending = [], draft = new Map(recoveryRecords);
+            let aborted = false;
+            tx.abort = () => { aborted = true; };
+            tx.objectStore = () => ({
+              get(key) { const read = {}; pending.push(() => { read.result = draft.get(key); read.onsuccess?.(); }); return read; },
+              put(value, key) { draft.set(key, value); },
+              delete(key) { draft.delete(key); },
+            });
+            queueMicrotask(() => {
+              pending.forEach(run => run());
+              if (aborted) { tx.onabort?.(); return; }
+              if (mode === 'readwrite') { recoveryRecords.clear(); for (const [k, v] of draft) recoveryRecords.set(k, v); }
+              tx.oncomplete?.();
+            });
+            return tx;
+          },
+        } };
+        queueMicrotask(() => request.onsuccess?.());
+        return request;
+      }
       const request = {}; // Core assigns onsuccess before the microtask runs.
       request.result = {
         transaction() {
@@ -197,7 +224,7 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(reloaded.meta.characters[0].skillExperience.combat, 8, 'combat XP survives folder-only capture under browser quota');
   assert.equal(reloaded.farmLayouts.hollow.decor[0].key, 'simpleWindow', 'linked windows survive alongside the pie');
 
-  const third = await boot(folder, nativeData, sessionData); // Real pre-onboarding owner must reread disk rather than trust the stale native copy.
+  let third = await boot(folder, nativeData, sessionData); // Real pre-onboarding owner must reread disk rather than trust the stale native copy.
   third.storage.limit = first.storage.limit;
   assert.equal(await third.window.FolderSavePrimary.prepareBeforeOnboarding(), 'folder');
   assert.equal(third.window.HobunjiSaveSnapshot.capture().meta.worlds[0].members.farmer.nonGearInventory.cookedPie, 1);
@@ -207,14 +234,17 @@ async function boot(folder, nativeData, sessionData = new Map()) {
   assert.equal(restored.ok, true, JSON.stringify(restored));
   assert.equal(third.actions.reloads, 1, 'successful folder-backed recovery reloads after durable disk write');
 
+  // A successful restore locks the old page until reload; emulate that reload before the next recovery.
+  third = await boot(folder, nativeData, sessionData);
   third.storage.limit = Infinity;
+  await third.window.FolderSavePrimary.prepareBeforeOnboarding();
   const imported = await third.window.LocalSaveFolder.readRecoveryCheckpoint('manual'); // Import while browser space is available, then fill it before applying.
   await third.window.HobunjiSaveCheckpoints.importRecoveryFiles([{ name: 'manual.json', text: async () => JSON.stringify(imported) }]);
   third.storage.limit = first.storage.limit;
   const failedEmergency = await third.window.HobunjiSaveCheckpoints.restoreManual(); // Emergency import promises browser persistence and disconnects its folder only after a durable apply.
   assert.equal(failedEmergency.ok, false);
   assert.match(failedEmergency.error, /quota/);
-  assert.equal(third.actions.reloads, 1, 'failed browser-only recovery never reloads and loses its transient data');
+  assert.equal(third.actions.reloads, 0, 'failed browser-only recovery never reloads and loses its transient data');
   assert.equal(third.window.LocalSaveFolder.getStatus().folderName, 'Primary Save', 'failed browser-only recovery keeps the existing folder connected');
 
   const small = await boot(folder, new Map([['hobunjiSaveMeta', JSON.stringify(initial)]])); // Native persistence still supports the original skip-once optimization.
