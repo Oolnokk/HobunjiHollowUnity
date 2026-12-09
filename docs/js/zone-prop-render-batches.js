@@ -71,6 +71,7 @@
   let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
   const MERGE_SLICE_MS = 2, MERGE_SLICE_OPS = 8192, MERGE_BLOCK = 256; // Cooperative deadline plus deterministic work cap for each render invocation.
   const MERGE_MAX_BYTES = 32 * 1024 * 1024; // At most one incomplete batch; leave exceptional oversized groups as originals.
+  const preparedBounds = new WeakMap(); // Exact full-geometry bounds certificates for the downstream distance culler.
   let activeMerge = null; // One partial CPU-only merge across all scenes, released on scene switch or toggle.
   let stagingEpoch = 0; // Invalidates dormant scene queues on either toggle without retaining the scenes.
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
@@ -298,8 +299,8 @@
   // wrote 27 scratch slots and resolved five WeakMap attribute IDs on every
   // settled member, only to discover that none of those values changed.
   function sameMotion(entry, mesh) {
-    const g = mesh.geometry, a = g.attributes;
-    if (entry.geometry !== g || entry.position !== a.position || entry.normal !== a.normal
+    const g = mesh.geometry, a = g?.attributes;
+    if (!a?.position || entry.geometry !== g || entry.position !== a.position || entry.normal !== a.normal
       || entry.uv !== a.uv || entry.color !== a.color || entry.index !== g.index
       || entry.positionVersion !== a.position.version || entry.normalVersion !== a.normal?.version
       || entry.uvVersion !== a.uv?.version || entry.colorVersion !== a.color?.version
@@ -450,7 +451,14 @@
     geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, ix), 1));
     geometry.boundingBox = box;
     geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(maxRadiusSq));
+    const attr = geometry.attributes.position; // Certify only the actual completed position buffer and its exact full box.
+    preparedBounds.set(geometry,{attr,array:attr.array,version:attr.version,count:attr.count,box});
     return {geometry};
+  }
+
+  function hasPreparedBounds(geometry) {
+    const cert = preparedBounds.get(geometry), attr = geometry?.attributes?.position;
+    return !!cert && !!attr && cert.attr===attr && cert.array===attr.array && cert.version===attr.version && cert.count===attr.count && cert.box===geometry.boundingBox && !geometry.morphAttributes?.position?.length;
   }
 
   function mergeWorldGeometry(THREE, members) {
@@ -785,7 +793,7 @@
   function advanceMergeSlice(scene, record, t) {
     const job = activeMerge; // Only one job can own temporary buffers.
     const started = now();
-    let ops = 0;
+    let ops = 0, completedGeometry = null; // Owned here until the final validation transfers it to publication.
     try {
       let result;
       do {
@@ -797,17 +805,23 @@
       activeMerge = null; stats.slicedBytes = 0;
       if (outcome.oversize) { stats.slicedOversize++; stats.stagedCancelled++; return; }
       if (outcome.cancelled) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
+      completedGeometry = outcome.geometry;
       const owner = validateCompletedMerge(job, scene, t);
-      if (!owner) { outcome.geometry.dispose(); stats.slicedCancelled++; stats.stagedCancelled++; return; }
-      if (publishStagedGeometry(scene,record,job.key,job.members,owner,t,outcome.geometry)) stats.slicedCompleted++;
+      if (!owner) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
+      const geometry = completedGeometry;
+      completedGeometry = null; // Publication takes ownership, even if attachment fails.
+      if (publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)) stats.slicedCompleted++;
     } catch(error) {
       cancelActiveMerge(false);
       stats.stagedErrors++;
       console.warn('[zone prop batches] sliced merge failed; retaining originals',error);
     } finally {
+      completedGeometry?.dispose();
       stats.slicedSteps++; stats.slicedOps += ops;
       stats.slicedOpsPeak = Math.max(stats.slicedOpsPeak, ops);
-      stats.slicedStepMsMax = Math.max(stats.slicedStepMsMax, now()-started);
+      const elapsed = now()-started;
+      stats.slicedStepMsMax = Math.max(stats.slicedStepMsMax, elapsed);
+      stats.stagedBuildMsMax = Math.max(stats.stagedBuildMsMax, elapsed);
     }
   }
 
@@ -872,7 +886,7 @@
     if (dirty.length) stats.partialRepairFrames++;
     if (due) refreshStagedGroups(scene, record, t);
     else if (!dirty.length) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
-    stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size);
+    stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size + (activeMerge?.record===record ? 1 : 0));
     const buildsBefore = stats.rebuilds; // Measure actual successful constructions, rather than a configured allowance.
     advanceStagedGroup(scene, record, t);
     stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, stats.rebuilds - buildsBefore);
@@ -975,6 +989,7 @@
     setEnabled,
     setStagedEnabled,
     setSlicedEnabled,
+    hasPreparedBounds,
     snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
