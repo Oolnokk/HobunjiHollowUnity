@@ -22,6 +22,9 @@
         uDepthOutlineWobble: { value: 0 }, // Experimental, screen ink only.
         // Valid identity even before the first enabled frame; the pipeline supplies clip-to-world.
         uOutlineClipToWorld: { value: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]) },
+        uFeyBlurStrength: { value: 0 }, // Smooth local phase-transition progress; zero bypasses all extra samples.
+        uFeyFocus: { value: new THREE.Vector2(0, 0) }, // Player's horizontal world position in tiles.
+        uFeyBlurRadii: { value: new THREE.Vector2(7, 11) }, // Sharp inner disk, fully blurred beyond outer radius.
         uDepthFogMode: { value: 0 },
         uDepthFogColor: { value: new THREE.Color(0) },
         uDepthFogNear: { value: 0 }, uDepthFogFar: { value: 1 }, uDepthFogDensity: { value: 0 },
@@ -46,6 +49,8 @@
         uniform float uDepthOutlinesOn, uOrthographic, uDepthFogMode;
         uniform float uDepthOutlineDistanceTaper, uDepthOutlineWobble;
         uniform highp mat4 uOutlineClipToWorld;
+        uniform float uFeyBlurStrength;
+        uniform vec2 uFeyFocus, uFeyBlurRadii;
         uniform vec3 uDepthFogColor;
         uniform float uDepthFogNear, uDepthFogFar, uDepthFogDensity;
         uniform float uSeamColorDistThresh, uSeamOcclusionTolerance;
@@ -159,16 +164,36 @@
           else if (uDepthFogMode > 0.5) fog = smoothstep(uDepthFogNear, uDepthFogFar, centerDepth);
           return mix(color, uDepthFogColor * fog, edge);
         }
+        vec3 feyBlur(vec3 sharpColor) {
+          if (uFeyBlurStrength <= 0.001) return sharpColor;
+          float raw = texture2D(tSceneDepth, vUv).r;
+          highp vec4 p = uOutlineClipToWorld * vec4(vUv * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0);
+          highp vec2 worldXZ = p.xz / p.w;
+          float blur = smoothstep(uFeyBlurRadii.x, uFeyBlurRadii.y, length(worldXZ-uFeyFocus)) * uFeyBlurStrength;
+          if (blur <= 0.001) return sharpColor;
+          // Eight symmetric taps on the existing world target, only outside the sharp disk.
+          vec2 stride = uTexel * (18.0 * blur);
+          vec3 sum = sharpColor * 2.0;
+          sum += texture2D(tColor, vUv+vec2(stride.x,0.0)).rgb;
+          sum += texture2D(tColor, vUv-vec2(stride.x,0.0)).rgb;
+          sum += texture2D(tColor, vUv+vec2(0.0,stride.y)).rgb;
+          sum += texture2D(tColor, vUv-vec2(0.0,stride.y)).rgb;
+          sum += texture2D(tColor, vUv+stride*0.7071068).rgb;
+          sum += texture2D(tColor, vUv-stride*0.7071068).rgb;
+          sum += texture2D(tColor, vUv+vec2(stride.x,-stride.y)*0.7071068).rgb;
+          sum += texture2D(tColor, vUv+vec2(-stride.x,stride.y)*0.7071068).rgb;
+          return mix(sharpColor,sum*0.1,blur);
+        }
         void main() {
           vec3 color = texture2D(tColor, vUv).rgb;
           if (uDepthOutlinesOn > 0.5) color = applyScreenOutline(color);
           // Seam outlines are off by default. A uniform branch is coherent
           // across the whole draw, so every pixel then pays one texture
           // read instead of seven in this full-screen pass.
-          if (uSeamOutlinesOn < 0.5) { gl_FragColor = vec4(color, 1.0); return; }
+          if (uSeamOutlinesOn < 0.5) { gl_FragColor = vec4(feyBlur(color), 1.0); return; }
 
           vec4 id0 = texture2D(tEdgeId, vUv);
-          if (id0.a <= 0.5) { gl_FragColor = vec4(color, 1.0); return; }
+          if (id0.a <= 0.5) { gl_FragColor = vec4(feyBlur(color), 1.0); return; }
           vec4 idL = texture2D(tEdgeId, vUv - vec2(uTexel.x, 0.0));
           vec4 idR = texture2D(tEdgeId, vUv + vec2(uTexel.x, 0.0));
           vec4 idU = texture2D(tEdgeId, vUv + vec2(0.0, uTexel.y));
@@ -179,7 +204,7 @@
           idEdge = max(idEdge, (id0.a > 0.5 && idU.a > 0.5 && distance(id0.rgb, idU.rgb) > uSeamColorDistThresh) ? 1.0 : 0.0);
           idEdge = max(idEdge, (id0.a > 0.5 && idD.a > 0.5 && distance(id0.rgb, idD.rgb) > uSeamColorDistThresh) ? 1.0 : 0.0);
 
-          if (idEdge <= 0.0) { gl_FragColor = vec4(color, 1.0); return; }
+          if (idEdge <= 0.0) { gl_FragColor = vec4(feyBlur(color), 1.0); return; }
 
           // Occlusion test — the ID buffer was rendered with only the
           // tagged objects in view, so it has no idea a wall or other
@@ -191,7 +216,7 @@
           idEdge *= step(idDepth, sceneDepth + uSeamOcclusionTolerance) * uSeamOutlinesOn;
 
           float edge = idEdge;
-          gl_FragColor = vec4(mix(color, vec3(0.0), edge), 1.0);
+          gl_FragColor = vec4(feyBlur(mix(color, vec3(0.0), edge)), 1.0);
         }
       `,
     });
@@ -233,6 +258,7 @@
       uSeamOutlinesOn: uniform(0), uDepthOutlinesOn: uniform(0), uOrthographic: uniform(0),
       uDepthOutlineDistanceTaper: uniform(0), uDepthOutlineWobble: uniform(0),
       uOutlineClipToWorld: uniform(new THREE.Matrix4()),
+      uFeyBlurStrength: uniform(0), uFeyFocus: uniform(new THREE.Vector2(0,0)), uFeyBlurRadii: uniform(new THREE.Vector2(7,11)),
       uDepthFogMode: uniform(0), uDepthFogColor: uniform(new THREE.Color(0)),
       uDepthFogNear: uniform(0), uDepthFogFar: uniform(1), uDepthFogDensity: uniform(0),
       uSeamColorDistThresh: uniform(0.1), uSeamOcclusionTolerance: uniform(0.05),
@@ -333,6 +359,19 @@
           const edge = idEdge.mul(step(idDepth, sceneDepth.add(u.uSeamOcclusionTolerance))).mul(u.uSeamOutlinesOn).toVar();
           // hobunjiPainterlyCompositeEdge: painted frames stain the seam instead of inking it black.
           color.assign(select(painted, mix(color, color.mul(0.24), edge.mul(0.58)), mix(color, vec3(0), edge)));
+        });
+      });
+      If(u.uFeyBlurStrength.greaterThan(0.001), () => {
+        const raw=depthAt(u.tSceneDepth,texUv);
+        const p=u.uOutlineClipToWorld.mul(vec4(vUv.mul(2).sub(1),zeroToOneDepth?raw:raw.mul(2).sub(1),1));
+        const blur=smoothstep(u.uFeyBlurRadii.x,u.uFeyBlurRadii.y,distance(p.xz.div(p.w),u.uFeyFocus)).mul(u.uFeyBlurStrength).toVar();
+        If(blur.greaterThan(0.001),()=>{
+          const stride=u.uTexel.mul(blur.mul(18));
+          const sum=color.mul(2).toVar();
+          for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1],[.7071068,.7071068],[-.7071068,-.7071068],[.7071068,-.7071068],[-.7071068,.7071068]]){
+            sum.addAssign(u.tColor.node.sample(texUv.add(stride.mul(vec2(x,y)))).rgb);
+          }
+          color.assign(mix(color,sum.mul(.1),blur));
         });
       });
       return vec4(color, 1);
