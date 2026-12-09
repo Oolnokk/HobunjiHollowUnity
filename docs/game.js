@@ -10282,9 +10282,10 @@
       let queuedLootMemberSave = false; // Shares one idle task across loot pickups and vegetation strikes.
       function saveMemberWorldData(saveClock = false) {
         try {
-          const meta = JSON.parse(localStorage.getItem('hobunjiSaveMeta') || 'null'); // Existing canonical metadata receives the shared live serialization.
+          const raw = localStorage.getItem('hobunjiSaveMeta'); // Exact baseline for exceptional queued-mutation recovery.
+          const meta = JSON.parse(raw || 'null'); // Existing canonical metadata receives the shared live serialization.
           if (!meta) return false;
-          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock));
+          if (window.CharacterMetaSave?.commitWithPending) window.CharacterMetaSave.commitWithPending(meta, value => captureMemberWorldData(value, saveClock), { baselineRaw: raw });
           else localStorage.setItem('hobunjiSaveMeta', JSON.stringify(captureMemberWorldData(meta, saveClock)));
           window.BanditCamps?.memberSaveCommitted?.(_tothalWorldId()); // Clear a pending camp receipt only after the canonical write succeeds.
           pendingLootMemberSave = false; // An ordinary explicit save also satisfies a pending member write.

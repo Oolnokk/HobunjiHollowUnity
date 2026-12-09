@@ -189,6 +189,7 @@
       farmLayoutReady: typeof saveFarmLayout === 'function',
       flushCount,
       captureCount, scopedMetadataCopies, fullMetadataCopies, reusedCaptureBaselines,
+      characterMeta: window.CharacterMetaSave?.diagnostics?.() || null, // Exceptional batch and storage failure counters.
       directCaptureReady: typeof captureMemberWorldData === 'function' && typeof window.FarmEditor?.captureFarmLayout === 'function',
       latestChange: 'Folder saves capture live member and farm-layout data directly; browser backups are no longer required before disk writes.',
       livestockInventoryFlushCount,

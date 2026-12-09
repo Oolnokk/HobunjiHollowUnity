@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 let saved = JSON.stringify({ characters: [{ id: 'a' }, { id: 'b' }], worlds: [{ id: 'farm' }] }); // Shared metadata updated by the real writer.
-let writes = 0; // Counts synchronous storage writes.
+let writes = 0; // Counts successful synchronous storage writes.
+let attempts = 0; // Counts all writes, including storage failures.
 let failWrite = false; // Simulates a transient localStorage failure before the next flush.
 const __timers = new Map(); let __tid = 0; // Quiet-period timers (js/character-meta-save.js) advanced explicitly before the idle write.
 const runTimers = () => { for (const [id, fn] of [...__timers]) { __timers.delete(id); fn(); } };
@@ -23,6 +24,7 @@ const localStorage = {
   getItem() { return saved; },
   setItem(key, value) {
     assert.equal(key, 'hobunjiSaveMeta');
+    attempts++;
     if (failWrite) throw new Error('temporarily unavailable');
     saved = value;
     writes++;
@@ -56,8 +58,10 @@ saves.schedule({ skillExperience: { combat: 70 } });
 window.__hobunjiPlayerProfile = { characterId: 'b' };
 saves.schedule({ skillExperience: { combat: 10 } });
 failWrite = true;
+const beforeFailure = attempts;
 runTimers(); idle.shift()();
 assert.equal(writes, 2);
+assert.equal(attempts, beforeFailure + 1, 'storage failure must not multiply full writes by queued characters');
 failWrite = false;
 listeners.get('pagehide')();
 assert.equal(writes, 3, 'pagehide retries both characters in one atomic write after failed idle flush');
@@ -91,3 +95,29 @@ window.__hobunjiPlayerProfile={characterId:'a'};
 saves.stageMutation('bad',c=>{c.repaired=true;});
 saves.flush();
 assert.equal(JSON.parse(saved).characters[0].repaired,true,'failed mutation was retained for retry');
+
+// A broken mutation can partially edit both character and world before throwing.
+window.__hobunjiPlayerProfile={characterId:'a'};
+saves.stageMutation('bad',(c,m)=>{c.partial=true;m.worlds[0].partial=true;throw Error('broken');});
+window.__hobunjiPlayerProfile={characterId:'b'};
+saves.schedule({skillExperience:{combat:101}});
+const raw = saved;
+const beforeCanonical = writes;
+let captures = 0;
+saves.commitWithPending(JSON.parse(raw), value=>{captures++;value.worlds[0].inventory=['reward'];return value;}, {baselineRaw:raw});
+assert.equal(captures,1,'canonical serializer runs only once');
+assert.equal(writes,beforeCanonical+1,'canonical save writes once even with a malformed queued mutation');
+assert.equal(JSON.parse(saved).characters[0].partial,undefined,'partial character mutation rolled back');
+assert.equal(JSON.parse(saved).worlds[0].partial,undefined,'partial world mutation rolled back');
+assert.equal(JSON.parse(saved).characters[1].skillExperience.combat,101);
+assert.deepEqual(JSON.parse(saved).worlds[0].inventory,['reward']);
+assert.equal(saves.hasPending(),true,'rejected mutation remains pending');
+const onlyBroken=attempts;
+saves.flush();
+assert.equal(attempts,onlyBroken,'idle flush with only a broken mutation does not write unchanged data');
+assert.equal(saves.diagnostics().failedFlushes,1);
+window.__hobunjiPlayerProfile={characterId:'a'};
+saves.stageMutation('bad',c=>{c.repairedAgain=true;});
+saves.flush();
+assert.equal(JSON.parse(saved).characters[0].repairedAgain,true);
+assert.equal(saves.hasPending(),false);
