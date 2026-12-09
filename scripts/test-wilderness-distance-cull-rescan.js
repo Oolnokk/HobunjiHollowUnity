@@ -125,4 +125,5 @@ console.log('PASS wilderness distance cull rescan: residency-driven, batch inval
   const before=api.snapshot().propPreparedBoxReuses;run();
   assert.equal(computes,0,'fresh certified bounds are used directly');assert.equal(api.snapshot().propPreparedBoxReuses,before+1);
   attr.version++;run();assert.equal(computes,1,'position mutation falls back to ordinary conservative bounds');
+  attr.array=new Float32Array(3);run();assert.equal(computes,2,'backing-array replacement invalidates cached world bounds');
 }
