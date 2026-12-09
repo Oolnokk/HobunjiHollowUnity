@@ -414,8 +414,164 @@
     return materials[mode];
   }
 
+  // Wet-ground presentation belongs to the existing cap's exact tile coverage,
+  // not seasonal vegetation or the actor tint. One byte per channel per tile,
+  // updated on cap builds/edits only; no additional geometry or render passes.
+  const TERRAIN_WET_DARKEN = 0.35, TERRAIN_WET_DESAT = 0.40;
+  const terrainWetMaterials = new WeakSet(); // Shader enrollment follows the terrain material lifetime.
+  const terrainWetActive = {value:0}, terrainWetMap = {value:null};
+  const terrainWetOrigin = {value:null}, terrainWetSize = {value:null};
+  let terrainWetState = null, terrainWetNodes = null;
+  let terrainWetPatched = 0, terrainWetUploads = 0; // Mobile diagnostics; counts material enrollments and coverage changes.
+  const terrainWetRendererUploads = new WeakMap(); // Explicit WebGPU upload only when texture identity/version changes.
+
+  function refreshTerrainWetCoverage(state) {
+    const THREE=window.THREE;
+    if (!window.RenderHooks || !THREE?.DataTexture || !THREE?.Vector2 || state.width<=0 || state.rows<=0) return;
+    let texture=terrainWetMap.value;
+    if(!texture || texture.image.width!==state.width || texture.image.height!==state.rows){
+      const old=texture;
+      texture=new THREE.DataTexture(new Uint8Array(state.width*state.rows*4),state.width,state.rows,THREE.RGBAFormat);
+      texture.minFilter=texture.magFilter=THREE.NearestFilter;
+      texture.generateMipmaps=false;
+      texture.flipY=false;
+      terrainWetMap.value=texture;
+      if(terrainWetNodes)terrainWetNodes.map.value=texture;
+      old?.dispose?.();
+    }
+    if(!terrainWetOrigin.value){
+      terrainWetOrigin.value=new THREE.Vector2();
+      terrainWetSize.value=new THREE.Vector2();
+    }
+    terrainWetOrigin.value.set(state.minCol,0);
+    terrainWetSize.value.set(state.width,state.rows);
+    const pixels=texture.image.data;
+    pixels.fill(0);
+    for(let key=0;key<state.cameraHeights.length;key++)pixels[key*4]=state.cameraHeights[key]?255:0;
+    texture.needsUpdate=true;
+    terrainWetState=state;
+    terrainWetUploads++;
+  }
+
+  function refreshTerrainWetTile(state,key) {
+    if(terrainWetState!==state)return;
+    const texture=terrainWetMap.value;
+    const value=state.cameraHeights[key]?255:0;
+    if(texture.image.data[key*4]===value)return; // Depth-only edits do not upload coverage.
+    texture.image.data[key*4]=value;
+    texture.needsUpdate=true;
+    terrainWetUploads++;
+  }
+
+  function setTerrainWetActive(value) {
+    terrainWetActive.value=value;
+    if(terrainWetNodes)terrainWetNodes.active.value=value;
+  }
+
+  function terrainWetApplies(ctx) {
+    return !!(terrainWetState && terrainWetState===cameraSurfaceState &&
+      activeMode==='slush' && ctx.scene===activeScene && root?.parent===ctx.scene &&
+      root.visible!==false && !ctx.scene.overrideMaterial &&
+      window.HeldObjectRenderOrder?.getReplayMode?.()!=='opaque');
+  }
+
+  function beginTerrainWetDraw(ctx) {
+    const previous=terrainWetActive.value;
+    const on=terrainWetApplies(ctx);
+    if(on && ctx.renderer?.isWebGPURenderer && ctx.renderer.hasInitialized?.()){
+      const texture=terrainWetMap.value;
+      const cached=terrainWetRendererUploads.get(ctx.renderer);
+      if(!cached || cached.texture!==texture || cached.version!==texture.version){
+        ctx.renderer.initTexture(texture);
+        terrainWetRendererUploads.set(ctx.renderer,{texture,version:texture.version});
+      }
+    }
+    setTerrainWetActive(on?1:0);
+    return previous;
+  }
+
+  function terrainWetLightingNode(builder,base) {
+    const {uniform,renderGroup,texture,positionWorld,floor,vec3,dot,mix,If}=window.THREE.TSL;
+    if(!terrainWetNodes){
+      terrainWetNodes={
+        active:uniform(terrainWetActive.value).setGroup(renderGroup),
+        origin:uniform(terrainWetOrigin.value).setGroup(renderGroup),
+        size:uniform(terrainWetSize.value).setGroup(renderGroup),
+        map:texture(terrainWetMap.value).setGroup(renderGroup)
+      };
+    }
+    const n=terrainWetNodes,rgb=base().toVar(); // Includes Lambert lighting/emissive, before fog.
+    const tile=floor(positionWorld.xz).sub(n.origin);
+    If(n.active.greaterThan(.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
+      .and(tile.x.lessThan(n.size.x)).and(tile.y.lessThan(n.size.y)),()=>{
+      If(n.map.sample(tile.add(.5).div(n.size)).r.greaterThan(.5),()=>{
+        const gray=dot(rgb,vec3(.2126,.7152,.0722));
+        rgb.assign(mix(rgb,vec3(gray),TERRAIN_WET_DESAT).mul(1-TERRAIN_WET_DARKEN));
+      });
+    });
+    return rgb;
+  }
+
+  function patchTerrainWetMaterial(material) {
+    if(!terrainWetMap.value || !material || terrainWetMaterials.has(material) ||
+      (!material.isMeshBasicMaterial && !material.isMeshLambertMaterial) ||
+      material.transparent===true || material.depthWrite===false ||
+      material.userData?.environmentSurfaceMicroPlateauMaterial)return false;
+    const previous=material.onBeforeCompile, previousKey=material.customProgramCacheKey;
+    const originalKey=previousKey?.call(material)||'';
+    material.onBeforeCompile=function(shader,renderer){
+      previous?.call(this,shader,renderer);
+      shader.uniforms.hobunjiTerrainWetActive=terrainWetActive;
+      shader.uniforms.hobunjiTerrainWetMap=terrainWetMap;
+      shader.uniforms.hobunjiTerrainWetOrigin=terrainWetOrigin;
+      shader.uniforms.hobunjiTerrainWetSize=terrainWetSize;
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 hobunjiTerrainWetXZ;')
+        .replace('#include <project_vertex>',[
+          'vec4 hobunjiTerrainWetPosition=vec4(transformed,1.0);',
+          '#ifdef USE_INSTANCING',
+          'hobunjiTerrainWetPosition=instanceMatrix*hobunjiTerrainWetPosition;',
+          '#endif',
+          'hobunjiTerrainWetXZ=(modelMatrix*hobunjiTerrainWetPosition).xz;',
+          '#include <project_vertex>'
+        ].join('\n'));
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>',[
+        '#include <common>','varying vec2 hobunjiTerrainWetXZ;',
+        'uniform float hobunjiTerrainWetActive;',
+        'uniform sampler2D hobunjiTerrainWetMap;',
+        'uniform vec2 hobunjiTerrainWetOrigin, hobunjiTerrainWetSize;'
+      ].join('\n')).replace('#include <tonemapping_fragment>',[
+        'if(hobunjiTerrainWetActive>0.5){',
+        ' vec2 tile=floor(hobunjiTerrainWetXZ)-hobunjiTerrainWetOrigin;',
+        ' if(all(greaterThanEqual(tile,vec2(0.0))) && all(lessThan(tile,hobunjiTerrainWetSize))){',
+        '  if(texture2D(hobunjiTerrainWetMap,(tile+0.5)/hobunjiTerrainWetSize).r>0.5){',
+        '   float gray=dot(gl_FragColor.rgb,vec3(0.2126,0.7152,0.0722));',
+        '   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(gray),'+TERRAIN_WET_DESAT+')*'+(1-TERRAIN_WET_DARKEN)+';',
+        '  }',' }','}',
+        '#include <tonemapping_fragment>'
+      ].join('\n'));
+    };
+    material.customProgramCacheKey=function(){return originalKey+'|'+(previousKey?.call(this)||'')+'|slush-ground-wet-v1';};
+    window.HobunjiNodePorts?.extend(material,'setupLighting','slush-ground-wet-v1',terrainWetLightingNode);
+    material.needsUpdate=true;
+    terrainWetMaterials.add(material);
+    terrainWetPatched++;
+    return true;
+  }
+
+  function enrollWetTerrain(node) {
+    const data=node?.userData;
+    const layer=window.HobunjiRenderLayers?.MATERIAL_SEAM_ID??3;
+    if(!node?.isMesh || !(data?.hobunjiFarmTile || data?.hobunjiFarmTileBatch ||
+      data?.terrainRenderChunk || (node.layers?.mask&(1<<layer))))return;
+    // The slush cap and transparent props never become ground materials.
+    if(data?.environmentSurfaceRuntime || data?.isBillboard || data?.hobunjiHeldObjectPlane)return;
+    if(Array.isArray(node.material)){for(const material of node.material)patchTerrainWetMaterial(material);}
+    else patchTerrainWetMaterial(node.material);
+  }
+
   function disposeRoot() {
     cameraSurfaceState = null;
+    terrainWetState = null;
     slushFragmentRevision++;
     if (!root) return;
     root.parent?.remove(root);
@@ -433,6 +589,7 @@
     const started = now(); // Diagnostic only when this existing rare traversal executes.
     scene.traverse(node => {
       const data = node?.userData;
+      if(hidden && activeMode==='slush' && terrainWetState)enrollWetTerrain(node); // Reuse existing low-frequency surface sweep.
       if (!data?.isWildernessGrassChunkGroup && !data?.isRichFoliageBillboard) return;
       if (hidden) {
         if (data.environmentSurfaceMicroPlateauPrevVisible === undefined) data.environmentSurfaceMicroPlateauPrevVisible = node.visible;
@@ -835,6 +992,7 @@
 
     activeDepth = state.depth;
     cameraSurfaceState = state;
+    if(mode==='slush')refreshTerrainWetCoverage(state);
     slushFragmentRevision++;
     buildCount++;
     lastBuildStartMs = started; lastBuildEndMs = now(); lastBuildArea = activeArea;
@@ -983,6 +1141,7 @@
     }
     state.surfaceCache[key] = undefined;
     for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
+    refreshTerrainWetTile(state,key);
     tileEditCount++;
     slushFragmentRevision++;
     lastTileEditChunks = dirty.size;
@@ -1254,6 +1413,8 @@
       materialOpacity: materials[mode]?.opacity ?? null,
       slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]) : null,
       slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
+      wetGround: terrainWetState===cameraSurfaceState && !!terrainWetState && activeMode==='slush',
+      wetGroundMaterials: terrainWetPatched, wetGroundUploads: terrainWetUploads,
       slushTextureState,
       slushUvMapRuns,
       slushIndexedChunks: activeMode === 'slush' ? (root?.children?.length || 0) : 0, // Mobile QA: one footprint per emitted chunk.
@@ -1285,6 +1446,13 @@
       ? root.userData.slushXZRevision : null;
   }
   window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt, slushFragmentSource }); // Decorative snow consumers opt into the lazy shared texture.
+  // Scope shared terrain material uniforms to the current cap's scene, including nested/auxiliary draws.
+  window.RenderHooks?.register({
+    id:'slush-ground-wetness', owner:'EnvironmentSurfaceMicroPlateau',
+    order:window.RenderHooks.ORDER.TERRAIN_SURFACE_PREPARATION+1, scope:'render',
+    appliesTo:ctx=>terrainWetActive.value!==0 || terrainWetApplies(ctx),
+    before:beginTerrainWetDraw, after:(_ctx,previous)=>setTerrainWetActive(previous)
+  });
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

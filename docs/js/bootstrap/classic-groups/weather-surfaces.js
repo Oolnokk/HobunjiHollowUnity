@@ -18,8 +18,8 @@
   // yet.
   const scriptUrls = [
     "js/rain-planes.js?v=20261208coldmuckHitch1",
-    "js/environment-surface-micro-plateau.js?v=20261209slushDoubleBlend1",
-    "js/environment-surface-pixel-probe.js?v=20261209wetProbeTiming1"
+    "js/environment-surface-micro-plateau.js?v=20261209slushGroundWet1",
+    "js/environment-surface-pixel-probe.js?v=20261209slushGroundWet1"
   ]; // Versioned game modules owned by this group.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // A single write guarantees blocking, ordered execution before the next source index.html tag.

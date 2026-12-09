@@ -1,0 +1,61 @@
+'use strict';
+// Production coverage, scope, and both native shader-generation paths.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx={console,navigator:{},self:{}};
+ctx.window=ctx;vm.createContext(ctx);
+function load(path){vm.runInContext(fs.readFileSync(path,'utf8'),ctx,{filename:path});}
+load('docs/vendor/three/three.webgpu.global.min.js');
+ctx.HobunjiRenderer={nodeMaterials:true};ctx.RenderHooks={};load('docs/js/node-material-ports.js');
+const THREE=ctx.THREE;
+const source=fs.readFileSync('docs/js/environment-surface-micro-plateau.js','utf8');
+const start=source.indexOf('  // Wet-ground presentation belongs'),end=source.indexOf('  function disposeRoot()',start);
+assert(start>=0&&end>start);
+const scene=new THREE.Scene(),other=new THREE.Scene(),root=new THREE.Group();scene.add(root);
+const state={width:3,rows:2,minCol:-1,cameraHeights:[[0],null,[0],null,[0],null]};
+const api=new Function('window','activeScene','root','cameraSurfaceState','activeMode',
+  source.slice(start,end)+'\nreturn {refreshTerrainWetCoverage,refreshTerrainWetTile,patchTerrainWetMaterial,enrollWetTerrain,terrainWetApplies,beginTerrainWetDraw,setTerrainWetActive,terrainWetActive,terrainWetMap,terrainWetOrigin,terrainWetSize};')(ctx,scene,root,state,'slush');
+api.refreshTerrainWetCoverage(state);
+const texture=api.terrainWetMap.value;
+assert.deepEqual(Array.from(texture.image.data.filter((_,i)=>i%4===0)),[255,0,255,0,255,0]);
+assert.equal(api.terrainWetOrigin.value.x,-1);
+assert.equal(api.terrainWetSize.value.x,3);
+const version=texture.version;
+api.refreshTerrainWetTile(state,0);assert.equal(texture.version,version);
+state.cameraHeights[0]=null;api.refreshTerrainWetTile(state,0);
+assert.equal(texture.image.data[0],0);assert.equal(texture.version,version+1);
+state.cameraHeights[1]=[0];api.refreshTerrainWetTile(state,1);assert.equal(texture.image.data[4],255);
+const renderer=new THREE.WebGPURenderer({canvas:{width:32,height:32,style:{},addEventListener(){},removeEventListener(){},getContext(){return null;}}});
+renderer._bindings={getSharedBindGroup:g=>g};renderer.hasFeature=()=>false;
+const camera=new THREE.PerspectiveCamera(50,1,.1,100);
+assert.equal(api.terrainWetApplies({scene}),true);
+const prev=api.beginTerrainWetDraw({scene,renderer});
+assert.equal(api.terrainWetActive.value,1);
+const nested=api.beginTerrainWetDraw({scene:other,renderer});
+assert.equal(api.terrainWetActive.value,0);api.setTerrainWetActive(nested);assert.equal(api.terrainWetActive.value,1);
+api.setTerrainWetActive(prev);assert.equal(api.terrainWetActive.value,0);
+ctx.HeldObjectRenderOrder={getReplayMode:()=>'opaque'};assert.equal(api.terrainWetApplies({scene}),false);
+delete ctx.HeldObjectRenderOrder;
+scene.overrideMaterial=new THREE.MeshBasicMaterial();assert.equal(api.terrainWetApplies({scene}),false);scene.overrideMaterial=null;
+const material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);
+mesh.layers.enable(3);scene.add(mesh);api.enrollWetTerrain(mesh);assert(material.hobunjiNodePort);
+const transparent=new THREE.MeshBasicMaterial({transparent:true});assert.equal(api.patchTerrainWetMaterial(transparent),false);
+const gl={uniforms:{},vertexShader:THREE.ShaderLib.basic.vertexShader,fragmentShader:THREE.ShaderLib.basic.fragmentShader};
+material.onBeforeCompile(gl,renderer);
+assert.match(gl.vertexShader,/hobunjiTerrainWetXZ=\(modelMatrix/);
+assert.match(gl.fragmentShader,/texture2D\(hobunjiTerrainWetMap/);
+assert.match(gl.fragmentShader,/gl_FragColor\.rgb=mix\(gl_FragColor\.rgb,vec3\(gray\),0\.4\)\*0\.65/);
+assert(gl.fragmentShader.indexOf('gl_FragColor.rgb=mix')<gl.fragmentShader.indexOf('#include <tonemapping_fragment>'));
+function compile(m){
+  const part=new THREE.Mesh(mesh.geometry,renderer.library.fromMaterial(m));scene.add(part);
+  const builder=new THREE.WGSLNodeBuilder(part,renderer);builder.camera=camera;builder.scene=scene;builder.build();scene.remove(part);
+  return builder.fragmentShader;
+}
+const wgsl=compile(material);
+assert.match(wgsl,/v_positionWorld/);
+assert.match(wgsl,/textureLoad\(/);
+assert.match(wgsl,/0\.65/);
+assert.match(wgsl,/0\.4/);
+const lambert=new THREE.MeshLambertMaterial({emissive:0x333333});
+assert(api.patchTerrainWetMaterial(lambert));
+assert.match(compile(lambert),/0\.65/);
+console.log('Slush substrate coverage, tile edits, draw scope and shader generation passed.');
