@@ -237,7 +237,7 @@
   let stagedUvEnabled=true; // Independent streamed UV A/B control.
   let stagedUvGpuUploadEnabled=true; // Independent native GPU upload rollback for detached streamed output.
   const UV_GPU_WAIT_MAX_MS=5000; // Bound unresolved error-scope waits without delaying urgent terrain.
-  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0,gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadFallbacks:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadErrors:0,gpuUploadBudgetDeferrals:0}; // Mobile and benchmark diagnostics.
+  const uvStageStats={started:0,completed:0,cancelled:0,restarted:0,checkpoints:0,immediateFallbacks:0,ownershipChanges:0,outputValues:0,boundsVisits:0,gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadFallbacks:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadErrors:0,gpuUploadCleanupErrors:0,gpuUploadBudgetDeferrals:0}; // Mobile and benchmark diagnostics.
   function* analyzeGeometry(mesh,paced) {
     let work=0;
     const geometry = mesh.geometry;
@@ -475,18 +475,20 @@
     try {
       registered=true; // Registration may throw after installing a native dispose listener.
       const upload=createUpload(renderer,geometry,'terrain');
-      if(!upload){registered=false;outcome='ordinary';return outcome;}
+      if(!upload){registered=false;return 'ordinary';}
       uvStageStats.gpuUploadJobs++;
       let progressAt=performance.now(); // Timeout is measured since the last completed upload submission.
       for(;;){
         if(!canWait()||window.__hobunjiGameRenderer!==renderer||!upload.current()){
-          uvStageStats.gpuUploadFallbacks++;outcome='ordinary';return outcome;
+          const failure=upload.failure?.(); // Promotion must not retry a known resolved native error.
+          if(failure)throw failure;
+          uvStageStats.gpuUploadFallbacks++;outcome='ordinary';break;
         }
         const start=performance.now(); // Measure only the native manager call, not asynchronous waiting.
         let result;
         try{result=upload.step();}
         finally{uvStageStats.gpuUploadStepMsMax=Math.max(uvStageStats.gpuUploadStepMsMax,performance.now()-start);}
-        if(result.cancelled){uvStageStats.gpuUploadFallbacks++;outcome='ordinary';return outcome;}
+        if(result.cancelled){uvStageStats.gpuUploadFallbacks++;outcome='ordinary';break;}
         if(result.deferred){
           uvStageStats.gpuUploadBudgetDeferrals++;
           progressAt=performance.now(); // No pending driver scope; never count admission as a timeout.
@@ -496,7 +498,7 @@
         if(result.waiting){
           uvStageStats.gpuUploadWaitFrames++;
           if(performance.now()-progressAt>=UV_GPU_WAIT_MAX_MS){
-            uvStageStats.gpuUploadTimeouts++;outcome='rejected';return outcome;
+            uvStageStats.gpuUploadTimeouts++;outcome='rejected';break;
           }
         }else{
           progressAt=performance.now();
@@ -504,20 +506,25 @@
             uvStageStats.gpuUploadSteps++;uvStageStats.gpuUploadBytes+=result.bytes;
             uvStageStats.gpuUploadStepBytesPeak=Math.max(uvStageStats.gpuUploadStepBytesPeak,result.bytes);
           }
-          if(result.done){uvStageStats.gpuUploadCompleted++;outcome='ready';return outcome;}
+          if(result.done){uvStageStats.gpuUploadCompleted++;outcome='ready';break;}
         }
         yield {checkpoint:result.waiting?'jigsaw: GPU error scope':'jigsaw: GPU attribute upload',nextFrame:true};
       }
     }catch(error){
       uvStageStats.gpuUploadErrors++;outcome='rejected';
       console.warn('[terrain jigsaw] staged GPU upload failed',error);
-      return outcome; // Keep the already drawable original rather than retrying a known failed allocation.
     }finally{
       if(registered&&outcome!=='ready'){
         if(outcome==='cancelled')uvStageStats.gpuUploadCancelled++;
-        geometry.dispose(); // Native listener removes only the detached output's buffers. CPU arrays remain usable for urgent/device-change fallback.
+        try{geometry.dispose();} // Release detached native registration before any CPU fallback publication.
+        catch(error){
+          uvStageStats.gpuUploadCleanupErrors++;
+          if(outcome==='ordinary')outcome='rejected'; // Unknown native ownership: keep the drawable original instead.
+          console.warn('[terrain jigsaw] detached GPU cleanup failed',error);
+        }
       }
     }
+    return outcome;
   }
 
   function* bakeMeshSteps(mesh,options={},paced=false) {
