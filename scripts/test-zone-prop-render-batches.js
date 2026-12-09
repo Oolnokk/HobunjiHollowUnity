@@ -532,4 +532,55 @@ childUndo();
   sourceAttr.count=realCount;clock+=1100;step(oversized)?.();clock+=1100;undo=step(oversized);
   assert(undo&&holder(oversized).children.length===1,'shrinking group can batch after settling');undo();
 }
+// C.3: exercise the actual renderer adapter with a native-manager contract fake.
+{
+  const realThree=win.THREE; // CI may supply r128; only the adapter's revision gate is simulated here.
+  win.THREE={...realThree,REVISION:'187'};
+  vm.runInContext(fs.readFileSync('docs/js/renderer-backend.js','utf8'),win);
+  win.THREE=realThree;
+  const R=win.HobunjiRenderer;
+  const uploaded=new Map(), registered=new Set();let uploads=0,destroys=0,fail=false;
+  const backendData=new Map();
+  const attributes={data:uploaded,has:a=>uploaded.has(a),get:a=>uploaded.get(a),delete(a){if(uploaded.delete(a)){destroys++;backendData.delete(a);}},update(a,type){
+    if(uploaded.has(a))return; // First-use native cache contract.
+    uploaded.set(a,{});if(fail){backendData.set(a,{});throw Error('injected allocation failure');}
+    uploaded.set(a,{version:a.version,type});backendData.set(a,{buffer:{destroy(){destroys++;}}});uploads++;
+  }};
+  const backend={isWebGPUBackend:true,device:{},getBufferAttribute:a=>a,has:a=>backendData.has(a),get:a=>backendData.get(a),delete:a=>backendData.delete(a)};
+  const geometries={has:g=>registered.has(g),initGeometry(g){assert(!registered.has(g),'native geometry registered once');registered.add(g);g.addEventListener('dispose',()=>{for(const a of Object.values(g.attributes))attributes.delete(a);if(g.index)attributes.delete(g.index);registered.delete(g);});}};
+  const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attributes,_geometries:geometries,hobunjiDeviceState:{status:'ok'}};
+  win.__hobunjiGameRenderer=renderer;
+  function fixture(n=70){
+    const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+    const material=new THREE.MeshLambertMaterial(),a=new THREE.Mesh(new THREE.PlaneGeometry(2,2,n,n),material),b=new THREE.Mesh(a.geometry.clone(),material);
+    a.position.set(2,0,2);b.position.set(4,0,2);owner.add(a,b);return{s,owner,a,b};
+  }
+  const holder=x=>x.s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  const frame=x=>{x.s.updateMatrixWorld(true);const n=uploads;const undo=Batches.suspendForRender(x.s,{isZone:true});assert(uploads-n<=1,'at most one native attribute upload per invocation');return undo;};
+  const waitGpu=x=>{frame(x)?.();clock+=1100;for(let i=0;i<100&&!Batches.snapshot().gpuUploadPendingBytes;i++){frame(x)?.();clock+=16;}assert(Batches.snapshot().gpuUploadPendingBytes>0,'large merge enters unpublished GPU phase');};
+  const a=fixture(), before=uploads;waitGpu(a);assert.strictEqual(uploads,before,'CPU completion frame does not upload');assert.strictEqual(holder(a).children.length,0);
+  let undo;for(let i=0;i<4;i++){clock+=16;undo=frame(a);if(i<3)assert(a.a.visible&&a.b.visible&&!holder(a).children.length,'originals draw until final buffer');undo?.();}
+  assert.strictEqual(uploads-before,4,'position, normal, UV and index uploaded separately');
+  assert.strictEqual(holder(a).children.length,1);assert.strictEqual(Batches.snapshot().gpuUploadPendingBytes,0);
+  const geo=holder(a).children[0].geometry;assert(registered.has(geo));
+  for(const attr of Object.values(geo.attributes))assert.strictEqual(uploaded.get(attr).type,1);
+  assert.strictEqual(uploaded.get(geo.index).type,2);
+  const firstDraw=uploads;for(const attr of Object.values(geo.attributes))attributes.update(attr,1);attributes.update(geo.index,2);assert.strictEqual(uploads,firstDraw,'ordinary first draw uses native cached buffers');
+  geo.dispose();assert.strictEqual(uploaded.size,0,'published geometry disposal releases its native buffers');
+  // Cancel after one attribute, no visible proxy or leaked native registration.
+  const b=fixture();waitGpu(b);clock+=16;frame(b)?.();assert.strictEqual(uploaded.size,1);
+  const d=destroys;Batches.setGpuUploadEnabled(false);assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);assert.strictEqual(destroys,d+1);assert(b.a.visible&&b.b.visible);
+  Batches.setGpuUploadEnabled(true);
+  const c=fixture();waitGpu(c);clock+=16;frame(c)?.();renderer.hobunjiDeviceState.status='recovering';clock+=16;frame(c)?.();
+  assert.strictEqual(uploaded.size,0,'device loss disposes partial upload');assert(c.a.visible&&c.b.visible&&!holder(c).children.length);
+  renderer.hobunjiDeviceState.status='ok';
+  const e=fixture();waitGpu(e);clock+=16;frame(e)?.();fail=true;clock+=16;frame(e)?.();fail=false;
+  assert.strictEqual(uploaded.size,0,'allocation failure cleans incomplete manager entry and earlier buffers');assert.strictEqual(backendData.size,0);assert.strictEqual(registered.size,0);assert(e.a.visible&&e.b.visible);
+  clock+=1100;for(let i=0;i<100&&!holder(e).children.length;i++){frame(e)?.();clock+=16;}
+  assert(holder(e).children.length===1,'failed pre-upload scene falls back to ordinary publication');
+  // Unsupported actual backend and small geometry keep first-draw path.
+  const tiny=fixture(2);assert.strictEqual(R.createPropUpload(renderer,tiny.a.geometry),null);
+  assert.strictEqual(R.createPropUpload({...renderer,backend:{gl:{}}},new THREE.PlaneGeometry(2,2,150,150)),null);
+  delete win.__hobunjiGameRenderer;delete win.HobunjiRenderer;
+}
 console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
