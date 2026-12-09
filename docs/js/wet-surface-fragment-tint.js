@@ -10,7 +10,7 @@
   const TILES = 12, CELLS = 4, STRIDE = 5, WIDTH = TILES * STRIDE, HEIGHT = TILES * CELLS;
   const INVALID = -1e6;
   const WATER_TINT_GAIN = 1.75; // Preserve ordinary water tint in both shader backends.
-  const SLUSH_FALLBACK_ALPHA = Math.round(255 * (1 - (1 - 0.50) ** 2)); // Two blends of the physical cap's 50% fallback.
+  const SLUSH_FALLBACK_ALPHA = Math.round(255 * (1 - (1 - Math.round(0.50 * 255) / 255) ** 2)); // Match two blends of the 8-bit uniform physical alpha.
   const heightData = new Float32Array(WIDTH * HEIGHT * 4);
   const tileSamples = new Float32Array(25);
   const MASK_SIZE = 128; // Matches the cap renderer's macro opacity texture.

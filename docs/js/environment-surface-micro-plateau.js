@@ -73,7 +73,7 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Preserve physical coverage independently of color.
+  const SLUSH_ALPHA_RANGE = Object.freeze([0.50, 0.50]); // Uniform physical opacity; only ice composition varies spatially.
   const SLUSH_MUD_RGB = Object.freeze([0.10, 0.075, 0.05]); // Linear wet-mud color for cap and actor tint.
   const SLUSH_ICE_RGB = Object.freeze([0.55, 0.53, 0.50]); // Approximate authored ice grain for the actor atlas.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
@@ -273,13 +273,13 @@
   function bakeSlushAlphaMask(THREE) {
     const size = SLUSH_MASK_SIZE; // RGBA data texture keeps WebGL1/2 channel handling consistent.
     const pixels = new Uint8Array(size * size * 4);
+    const value = Math.round(255 * SLUSH_ALPHA_RANGE[0]); // Same alpha for every texel, independent of ice.
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
       const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
-      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
-      const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft mud-to-ice color patches.
       const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
-      pixels[i] = Math.round(255 * ice); // Red stores mud-to-ice composition; green retains the original alpha.
+      pixels[i] = Math.round(255 * ice); // Red stores mud-to-ice composition; green is uniform alpha.
       pixels[i + 1] = pixels[i + 2] = value;
       pixels[i + 3] = 255;
     }

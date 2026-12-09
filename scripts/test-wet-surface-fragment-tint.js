@@ -86,25 +86,30 @@ const sizeDecl=cap.match(/const SLUSH_MASK_SIZE = \d+;/)[0];
 const bakedMask=new Function('THREE',rangeDecl+'\n'+sizeDecl+'\n'+cap.slice(maskStart,maskEnd)+'\nreturn bakeSlushAlphaMask(THREE);')(THREE);
 const green=bakedMask.image.data.filter((_,i)=>i%4===1);
 const mean=green.reduce((sum,value)=>sum+value,0)/green.length/255;
-assert(Math.abs(mean-.4965)<.001,'physical cap retains its original opacity');
-assert.equal(Math.min(...green),Math.round(.20*255));
-assert.equal(Math.max(...green),Math.round(.85*255));
-assert.equal(u.hobunjiWetMask.value.image.data[3],Math.round(.75*255),'unloaded mask uses independent actor-tint fallback');
+const physicalByte=Math.round(.50*255);
+const doubleByte=Math.round(255*(1-(1-physicalByte/255)**2));
+assert.equal(Math.min(...green),physicalByte,'mud-rich patches retain global alpha');
+assert.equal(Math.max(...green),physicalByte,'ice-rich patches retain the same global alpha');
+assert.equal(mean,physicalByte/255);
+const composition=bakedMask.image.data.filter((_,i)=>i%4===0);
+assert.equal(Math.min(...composition),0);
+assert.equal(Math.max(...composition),255);
+assert.equal(u.hobunjiWetMask.value.image.data[3],doubleByte,'unloaded mask uses independent actor-tint fallback');
 const originalMask=bakedMask.image.data.slice();
 sourceMask=bakedMask;
 scope.end();scope=prepare();assert(scope);
 const privateMask=u.hobunjiWetMask.value;
 const tintedGreen=privateMask.image.data.filter((_,i)=>i%4===3); // Private coverage lives in A.
 const tintMean=tintedGreen.reduce((sum,value)=>sum+value,0)/tintedGreen.length/255;
-assert(Math.abs(tintMean-.71966)<.001,'double-blended actual mask averages about 72%');
+assert.equal(tintMean,doubleByte/255,'uniform double-blended actor tint');
 for(let i=0;i<green.length;i++){
   const expected=Math.round(255*(1-(1-green[i]/255)**2));
   assert.equal(tintedGreen[i],expected,'each texel uses the actual cap alpha twice');
   const fraction=originalMask[i*4]/255;
   for(let c=0;c<3;c++)assert.equal(privateMask.image.data[i*4+c],Math.round(255*(mudRGB[c]+(iceRGB[c]-mudRGB[c])*fraction)),'actor tint matches local mud-to-ice composition');
 }
-assert.equal(Math.min(...tintedGreen),92);
-assert.equal(Math.max(...tintedGreen),249);
+assert.equal(Math.min(...tintedGreen),doubleByte);
+assert.equal(Math.max(...tintedGreen),doubleByte);
 assert.deepEqual(bakedMask.image.data,originalMask,'shared physical cap remains untouched');
 // Compile physical cap shaders, including opaque color-only variant.
 const capMaskStart=cap.indexOf('  function compileSlushMask(');
@@ -134,7 +139,7 @@ scope.end();scope=prepare();assert(scope);
 assert.equal(privateMask.version,maskVersion,'stationary frames do not remap or upload the mask');
 sourceMask=null;
 scope.end();scope=prepare();assert(scope);
-assert.equal(privateMask.image.data[3],Math.round(.75*255),'removed source resets independent fallback');
+assert.equal(privateMask.image.data[3],doubleByte,'removed source resets independent fallback');
 bakedMask.dispose();
 const data=u.hobunjiWetHeights.value.image.data;
 const {width,height}=u.hobunjiWetHeights.value.image;
