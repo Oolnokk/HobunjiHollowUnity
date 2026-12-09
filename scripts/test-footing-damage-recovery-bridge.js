@@ -77,13 +77,14 @@ assert.strictEqual(player.footing, 73);
 assert.strictEqual(lastTickOptions.footingRegenPerSec, 3);
 assert.strictEqual(lastTickOptions.staminaRegenPerSec, 9);
 
-// Prone recovery uses the same authored/override rate at exactly 2x speed.
+// Prone recovery uses the same authored/override rate at 1.5x standing speed.
 player.prone = true;
 player.footing = 40;
 ResourceSystem.tick(player, 0.5, { footingRegenPerSec: 10 });
-assert.strictEqual(player.footing, 50);
-assert.strictEqual(lastTickOptions.footingRegenPerSec, 20);
-assert.strictEqual(context.window.HobunjiFootingDamageRecovery.proneRecoveryMultiplier, 2);
+assert.strictEqual(player.footing, 47.5);
+assert.strictEqual(lastTickOptions.footingRegenPerSec, 15);
+player.proneT = 1;
+assert.strictEqual(context.window.HobunjiFootingDamageRecovery.proneRecoveryMultiplier, 1.5);
 
 // A hit while prone cannot refresh an already-expired recovery timer.
 player.prone = true;
@@ -104,7 +105,9 @@ const debug = context.window.HobunjiFootingDamageRecovery.getDebug(player);
 assert.strictEqual(debug.damageMultiplier, 2);
 assert.strictEqual(debug.recoveryDelaySeconds, 1.5);
 assert.strictEqual(debug.fullRecoverySeconds, 3);
-assert.strictEqual(debug.proneRecoveryMultiplier, 2);
+assert.strictEqual(debug.proneRecoveryMultiplier, 1.5);
+assert.strictEqual(debug.proneRecoveryDelaySeconds, 1);
+assert.strictEqual(debug.proneFullRecoverySeconds, 2);
 assert.strictEqual(debug.defaultFootingRegenPerSec, 100 / 3);
 assert.strictEqual(debug.lastFootingDamageAt, null);
 
@@ -162,3 +165,31 @@ console.log('Footing timing checks passed.');
   assert.strictEqual(halted.footingCost, 0);
 }
 console.log('Real wind Footing resistance, shield conversion and recovery gate checks passed.');
+
+
+// Real resource + bridge: a fresh Footing break waits one second then fills
+// in two seconds at the unmodified in-combat baseline, even at high FPS.
+// The player's existing get-up animation is separate.
+{
+  const live = {Combat:{deps:{}},dispatchEvent(){},SCRATCHBONES_CONFIG:{game:{combat:{resourceSystem:{proneRecoveryDelayS:1,quietSeconds:999}}}}};
+  const ctx = vm.createContext({window:live,performance:{now:()=>now},console});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'..','docs','js','combat','resource-system.js'),'utf8'),ctx);
+  vm.runInContext(source,ctx);
+  const rs=live.ResourceSystem;
+  for(const fps of [20,60,144,240]){
+    now=1000;
+    const actor=rs.initEntity({health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100});
+    rs.spendFooting(actor,100,'hit');
+    actor.prone=true;actor.proneT=0;actor.lastAttackReceivedAt=now;
+    let time=0;
+    while(time<4 && actor.footing<100){
+      time+=1/fps;now=1000+time*1000;
+      rs.tick(actor,1/fps,{healthRecoveryBlocked:true});
+      if(time<1-1e-8)assert.strictEqual(actor.footing,0,'prone delay at '+fps+' FPS');
+      if(time<1.5&&time>1.1)assert.ok(actor.footing>0,'standing hit delay cannot also block prone refill');
+    }
+    assert.equal(actor.footing,100);
+    assert.ok(Math.abs(time-3)<=1/fps+1e-7,'one-second delay plus two-second refill at '+fps+' FPS: '+time);
+  }
+}
+console.log('Prone recovery timing passed.');

@@ -647,6 +647,7 @@
   });
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
   const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
+  const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function recoverAfflictionNaturally(entity, id, amount) {
@@ -707,20 +708,16 @@
       pukeChancePerSec: cfg.pukeChancePerSec ?? 0.16,
       footingMax: Number(cfg.footingMax) || 100,
       footingRegenPerSec: Number(cfg.footingRegenPerSec) || 6,
-      // How long a prone entity holds at 0 Footing (ragdoll settle + stun
-      // hold, see impact-ragdoll-playback.js) before Footing starts
-      // regenerating again — mirrors the authored impact clips' own
-      // recoveryDelay (~1.35s) so the number reads as intentional rather
-      // than arbitrary. Regen resuming is what eventually lets game.js's
-      // updateProneState trigger the automatic in-place somersault recovery;
-      // prone itself only clears when that recovery arc completes.
-      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1.5,
+      // Prone-only delay; standing post-hit recovery is owned by the Footing bridge.
+      // Full refill still gates the normal get-up arc in game.js.
+      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1,
     };
   }
 
   function initEntity(entity) {
     if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
+    proneFootingRemainders.delete(entity); // A new life must not inherit a prior prone refill fraction.
     recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
     dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
@@ -1671,11 +1668,22 @@
 
     if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt);
 
-    entity.proneT = entity.prone ? (entity.proneT || 0) + dt : 0;
-    const footingRegenGated = entity.prone && entity.proneT < cfg.proneRecoveryDelayS;
-    if (!footingRegenGated && Number.isFinite(entity.footing)) {
+    const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
+    entity.proneT = entity.prone ? previousProneT + dt : 0;
+    if (!entity.prone && previousProneT > 0) proneFootingRemainders.delete(entity);
+    const footingRegenDt = entity.prone ? clamp(entity.proneT - cfg.proneRecoveryDelayS, 0, dt) : dt;
+    if (footingRegenDt > 0 && Number.isFinite(entity.footing)) {
       const footingRate = (opts.footingRegenPerSec ?? cfg.footingRegenPerSec) * statModifier(entity, "footingRegen") * timedDebuffModifier(entity, "footingRegen");
-      entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, getEffectiveMax(entity, "footing")));
+      const footingMax = getEffectiveMax(entity, "footing");
+      if (entity.prone) {
+        const accrued = (proneFootingRemainders.get(entity) || 0) + footingRate * mul * footingRegenDt; // Keep the sub-tenth remainder between prone ticks.
+        const whole = Math.floor(accrued * 10 + 1e-7) / 10;
+        entity.footing = round1(clamp(entity.footing + whole, 0, footingMax));
+        if (entity.footing >= footingMax) proneFootingRemainders.delete(entity);
+        else proneFootingRemainders.set(entity, Math.max(0, accrued - whole));
+      } else {
+        entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, footingMax)); // Preserve existing standing recovery.
+      }
     }
 
     resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked);

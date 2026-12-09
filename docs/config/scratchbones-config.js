@@ -441,7 +441,7 @@ window.SCRATCHBONES_CONFIG = {
         "pukeChancePerSec": 0.16,
         "footingMax": 100,
         "footingRegenPerSec": 6,
-        "proneRecoveryDelayS": 1.5
+        "proneRecoveryDelayS": 1
       },
       // Every landed, non-lethal hit causes a full interrupt and stagger.
       // The lockout is normally only baseDurationSeconds, then approaches
