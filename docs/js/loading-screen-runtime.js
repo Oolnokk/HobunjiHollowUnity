@@ -14,7 +14,8 @@
   // A world-map loader stays up after the area is built until its queued background work (sprite/portrait/metal art,
   // fetches, three.js assets, shader compiles) has been quiet for SETTLE_QUIET_MS, at most SETTLE_MAX_MS. Without it
   // the screen lifted on a half-settled area and that art then ran in 50-100 ms chunks during play (often combat).
-  const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
+  const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready|npc-area-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
+  const AREA_PREPARATION_RE = /^(?:map-change|world-map-transition|npc-area-placement)$/; // Real area loaders only; boot and introductions retain their existing contract.
   const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
   const SETTLE_MAX_MS = 20000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
   const SETTLE_POLL_MS = 120;
@@ -290,6 +291,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     return [
       `visible=${state.visible} generation=${state.generation}`,
       `reason=${state.reason} area=${area ?? 'unknown'}`,
+      `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
+      `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
       `context=${state.contextText || '(none)'}`,
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
       `requests=${state.requestCompleted}/${state.requestStarted}`,
@@ -659,6 +662,10 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     state.requestStarted = 0;
     state.requestCompleted = 0;
     state.reason = reason;
+    state.areaPreparation = AREA_PREPARATION_RE.test(reason); // Immutable mode for the generation.
+    state.destinationReady = false;
+    state.areaPrepared = false;
+    state.settlePromise = null;
     state.contextText = String(contextText || '').trim(); // Carries a caller-authored destination label only for this loading generation.
     state.activeTip = '';
     state.activeTipTitle = '';
@@ -741,8 +748,12 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       const poll = () => {
         if (generation !== state.generation || state.finalHiddenGeneration === generation || state.introduction) { finish('superseded'); return; }
         const t = nowMs(), pending = backgroundWorkPending(), nextCompiles = shaderCompileCount();
-        state.settle.polls++; state.settle.lastPending = pending;
-        if (pending || nextCompiles !== compiles) quietSince = null;
+        const needsWarmup = areaPreparationGeneration() === generation && window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true; // No dedicated driver dependency during boot or co-op.
+        const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
+        const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
+        const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
+        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;
+        if (pending || initialArt || campPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
@@ -759,11 +770,22 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     if (state.introduction) return Promise.resolve(); // Ordinary map completion cannot dismiss a staged introduction.
     if (!state.generation) return Promise.resolve();
     const generation = state.generation; // Used to make a delayed five-second hide harmless if a newer world transition starts first.
-    if (SETTLE_REASON_RE.test(reason) && typeof setTimeout === 'function' && state.settleGeneration !== generation) {
-      state.settleGeneration = generation; // One settle wait per loader; the follow-up hide() below goes straight through.
+    if (state.finalHiddenGeneration === generation) return Promise.resolve();
+    if (SETTLE_REASON_RE.test(reason) && typeof setTimeout === 'function') {
+      if (state.areaPreparation) state.destinationReady = true; // Transition callback has completed.
+      if (state.settlePromise) return state.settlePromise; // A duplicate completion cannot bypass the readiness barrier.
+      state.settleGeneration = generation;
       state.reason = 'settling-background-work';
-      return waitForBackgroundSettle(generation).then(() => (generation === state.generation ? hide(reason) : undefined));
+      state.settlePromise = waitForBackgroundSettle(generation).then(() => {
+        if (generation !== state.generation || state.finalHiddenGeneration === generation) return;
+        return finishHide(reason,generation);
+      });
+      return state.settlePromise;
     }
+    return finishHide(reason,generation);
+  }
+
+  function finishHide(reason,generation) {
     state.reason = reason;
     setProgress(100, 'map-ready');
     const wait = Math.max(0, state.minimumVisibleMs - (nowMs() - state.visibleSince));
@@ -1098,6 +1120,15 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     return !(htmlClasses?.contains('hobunji-preworld-sky-active') || htmlClasses?.contains('hobunji-onboarding-foreground'));
   }
 
+  function areaPreparationGeneration() {
+    return state.areaPreparation && !state.introduction && coversWorld() ? state.generation : 0;
+  }
+  function markAreaPrepared(generation) {
+    if (!generation || generation !== areaPreparationGeneration() || !state.destinationReady) return false;
+    state.areaPrepared = true; // Completed hidden destination render with arrival rigs prepared.
+    return true;
+  }
+
   window.LoadingScreenRuntime = Object.freeze({
     installed: true,
     show,
@@ -1108,6 +1139,9 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       return () => hiddenListeners.delete(listener);
     }, // Completed-loading event for HUD arrivals, rather than a guessed delay.
     coversWorld,
+    areaPreparationGeneration,
+    areaDestinationReady: generation => generation === areaPreparationGeneration() && generation !== 0 && state.destinationReady,
+    markAreaPrepared,
     pendingRequestCount() { return pendingFetches.size; }, // O(1) indicator edge check, even while hundreds of requests are in flight.
     pendingRequestNames() { return [...pendingFetches.values()]; }, // Snapshot is created only when the live loading UI asks.
     onPendingRequestsChanged(listener) {
@@ -1126,6 +1160,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       introduction: state.introduction?.getDebug() || null,
       generation: state.generation,
       reason: state.reason,
+      areaPreparation: !!areaPreparationGeneration(), destinationReady: !!state.destinationReady, areaPrepared: !!state.areaPrepared,
       progress: state.progress,
       progressSource: state.progressSource,
       requestStarted: state.requestStarted,
