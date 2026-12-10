@@ -521,6 +521,8 @@ const Defense={create:options=>({
   assert.equal(controls.length,0,'short fire-source braziers must not claim an action input');
   assert.equal(challenge.fireSource.children.filter(child=>child.userData?.fireHazard===true).length,1,
     'the low bowl has one precise flame-height torch contact rather than an overbroad particle bounding box');
+  assert(Math.hypot(challenge.fireSource.position.x-challenge.fireSeal.position.x,challenge.fireSource.position.z-challenge.fireSeal.position.z)>=8,
+    'the permanent source should require crossing the room to reach the seal');
   assert.notEqual(challenge.fireSource.userData.fireHazard,true,
     'the decorative bowl group must not make distant particles count as torch contact');
   currentY=0;
