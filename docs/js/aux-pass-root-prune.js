@@ -34,26 +34,32 @@
   }
 
   // The OR of every descendant's (and the root's) layer mask, plus the node count scanned.
-  function layerUnion(object) {
+  const unionStack=[]; // Shared synchronous traversal scratch; clear even if a malformed node throws.
+  function layerUnion(object, result = {}) {
     let mask = 0, nodes = 0;
-    const stack = [object];
-    while (stack.length) {
-      const node = stack.pop();
-      nodes++;
-      mask |= (node.layers?.mask | 0);
-      const children = node.children;
-      for (let i = 0; i < children.length; i++) stack.push(children[i]);
-    }
-    return { mask: mask >>> 0, nodes };
+    const stack = unionStack;
+    stack.push(object);
+    try {
+      while (stack.length) {
+        const node = stack.pop();
+        nodes++;
+        mask |= (node.layers?.mask | 0);
+        const children = node.children;
+        for (let i = 0; i < children.length; i++) stack.push(children[i]);
+      }
+      result.mask=mask>>>0;
+      result.nodes=nodes;
+      return result;
+    } finally { stack.length=0; }
   }
 
   let enabled = true;
   const unions = new WeakMap(); // root -> { mask, childCount }
   const cursors = new WeakMap(); // scene -> next child index to revalidate
-  const stats = { frames: 0, passes: 0, prunedRoots: 0, prunedPasses: 0, revalidatedNodes: 0, childCountFailOpen: 0, unknownFailOpen: 0, childIdentityFailOpen: 0 };
+  const stats = { frames: 0, passes: 0, prunedRoots: 0, prunedPasses: 0, revalidatedNodes: 0, childCountFailOpen: 0, unknownFailOpen: 0, childIdentityFailOpen: 0, unionRecordsCreated:0, unionRecordsReused:0 }; // Mobile counters quantify eliminated per-root allocations.
   const measured = { profiledFrames: 0, profiledPasses: 0, unionMs: 0, rootCheckMs: 0, rootsTested: 0, rootsHidden: 0, representedDescendants: 0 };
   function measuring() { return root.ProbePerformanceCapture?.active || root.PerfProfiler?.isEnabled?.(); }
-  let lastPrune = { roots: 0 };
+  let lastPrunedRoots=0; // Primitive avoids an object allocation per auxiliary submission.
 
   function revalidate(scene, budget = REVALIDATE_NODE_BUDGET) {
     const children = scene?.children;
@@ -67,9 +73,15 @@
       visited++;
       if (!isStaticSceneryRoot(child)) continue;
       const start = profile ? performance.now() : 0;
-      const union = layerUnion(child);
+      let union=unions.get(child); // Reuse the record and identity buffer; every descendant is still revalidated on the original cadence.
+      if(union){stats.unionRecordsReused++;unions.delete(child);} // Fail open if traversal cannot finish.
+      else{union={mask:0,nodes:0,childCount:0,refs:[]};stats.unionRecordsCreated++;}
+      layerUnion(child,union);
+      const kids=child.children;
+      union.childCount=kids.length;union.refs.length=kids.length;
+      for(let i=0;i<kids.length;i++)union.refs[i]=kids[i];
+      unions.set(child,union);
       if (profile) measured.unionMs += performance.now() - start;
-      unions.set(child, { mask: union.mask, nodes: union.nodes, childCount: child.children.length, refs: child.children.slice() }); // refs: identity check before pruning on cached data.
       const nodes = union.nodes;
       spent += nodes;
     }
@@ -119,7 +131,7 @@
       measured.rootCheckMs += performance.now() - start;
       measured.rootsHidden += hidden.length;
     }
-    lastPrune = { roots: hidden.length };
+    lastPrunedRoots=hidden.length;
     if (hidden.length) { stats.prunedPasses++; stats.prunedRoots += hidden.length; }
     return restore;
   }
@@ -132,7 +144,7 @@
     setEnabled(value) { enabled = value !== false; if (!enabled) restore(); return enabled; },
     isEnabled: () => enabled,
     passActive: () => hidden.length > 0, // Callers that may run inside another pruned pass must not nest (beginPass restores first).
-    snapshot: () => ({ enabled, ...stats, lastPassPrunedRoots: lastPrune.roots, nodeBudget: REVALIDATE_NODE_BUDGET }),
+    snapshot: () => ({ enabled, ...stats, lastPassPrunedRoots: lastPrunedRoots, nodeBudget: REVALIDATE_NODE_BUDGET }),
     // Exposed for tests.
     _isStaticSceneryRoot: isStaticSceneryRoot,
     _layerUnion: layerUnion,
