@@ -265,7 +265,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261206skeeriMammal2"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261206skeeriMammal2"></script>
-  <script src="js/animal-attack-mastery.js?v=20261210conditionMasteries2"></script>
+  <script src="js/animal-attack-mastery.js?v=20261210wildGuardAudit4"></script>
   <script src="js/veteran-wildlife.js?v=20261208ambientHunt2"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -419,7 +419,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261210worldLoot1"></script>
+  <script src="js/enemy-tier-progression.js?v=20261210wildGuardAudit4"></script>
   <script src="js/bounty-board.js?v=20261207rootNames1"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -723,7 +723,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/wildlife-spawn.js?v=20261210smoothstrideMerge1"></script>
+  <script src="js/wildlife-spawn.js?v=20261210wildGuardAudit3"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -823,7 +823,7 @@
   <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
-  <script src="js/wildlife-debug-panel.js?v=20261130sharedFlight2"></script>
+  <script src="js/wildlife-debug-panel.js?v=20261210wildGuardAudit3"></script>
   <script src="js/wildlife-behavior-map.js?v=20261010hb5092df"></script>
   <!-- Shipping tab (player bag <-> shipping-box transfer UI, window.
        ShippingPanel) — pure DOM/state, no other window.* system reads;
@@ -3090,7 +3090,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210targetVitals1"></script>
+  <script src="game.js?v=20261210wildGuardAudit3"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
