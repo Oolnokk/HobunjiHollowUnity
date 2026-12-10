@@ -818,6 +818,14 @@
     if (ruin.blockSlide || !face) return false;
     const {block,localStep} = pusher;
     const worldStep = pusher.worldStep??localStep*RUIN_TILE_SCALE;
+    const broodBounds=block.userData?.broodPushBounds; // Only nest stones need a permanent player-width approach behind each wall-facing side.
+    if(broodBounds){
+      const endX=face.x+face.sx*worldStep,endZ=face.z+face.sz*worldStep;
+      if(endX<broodBounds.minX-1e-5||endX>broodBounds.maxX+1e-5||endZ<broodBounds.minZ-1e-5||endZ>broodBounds.maxZ+1e-5){
+        if(manual)deps.showToast?.('Leave room to push the nest stone back from the wall.',false);
+        return false;
+      }
+    }
     const radius = Math.max(.02,Math.max(face.halfX,face.halfZ)-.035); // Small clearance keeps a V50 cube from scraping the walls of a one-cell route.
     const options = {radius, actorHeight:face.height, y:face.y, worldY:face.y+.1,
       ignoreRuinSource:block.userData.__devRuinOccupancySource};
