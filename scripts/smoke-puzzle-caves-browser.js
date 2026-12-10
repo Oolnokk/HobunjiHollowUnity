@@ -73,6 +73,22 @@ async function main(){
       const rebuiltMouth=await buildMouth(caveScene);
       if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
       for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.parent?.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
+      // Measure the actual authored cup/altar geometry against the real carved room.
+      const colorLocale=await window.CavernGenerator.loadLocaleCavernDefinition('map_i_color_pools');
+      const colorMap=window.CavernGenerator.synthesizeLocaleCavernMapData(colorLocale);
+      if(colorMap.furniture.length!==4)throw Error('Color Pools missing fixtures');
+      for(const fixture of colorMap.furniture){
+        const object=colorLocale.objects.find(o=>o.id===fixture.id);
+        const recipe=await window.AuthoredFurniture.load(object.key);
+        if(!recipe)throw Error('Missing authored fixture '+object.key);
+        const model=window.AuthoredFurniture.buildGroup(recipe,0x808080);
+        model.position.set(fixture.col+object.w/2,colorMap.floorSurfaceByTile[fixture.col+','+fixture.row],fixture.row+object.h/2);
+        const report=window.InteriorSceneBuilder.seatCavernFurniture(THREE,model,fixture,colorMap);
+        const actualBottom=new THREE.Box3().setFromObject(model).min.y;
+        if(!report||Math.abs(actualBottom-report.bottomY)>1e-6||actualBottom>report.floorMinY||report.floorMaxY-actualBottom>.025)
+          throw Error('Color Pools fixture floating or buried: '+fixture.id);
+        model.traverse(node=>node.geometry?.dispose?.());
+      }
       const group=new THREE.Group(); // Detached 3D test scene never interferes with the saved player's world.
       const caveShell=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0x514c44}));
       caveShell.userData.interiorCavernMaterialParity='farm-cliffs'; // Model the already-built native shell as the authoritative wall texture.
