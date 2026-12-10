@@ -390,20 +390,29 @@
     return Number.isFinite(cost) && cost > 0 ? Math.floor(maximumCapacity() / cost) : 0;
   }
   function packCount(id) {
-    return Math.max(0, Math.floor(Number(packDeps?.inventory?.[LOOT_KEY_PREFIX + id]) || 0));
+    const value = Number(packDeps?.inventory?.[LOOT_KEY_PREFIX + id]); // Reject corrupt non-finite stack counts.
+    return Number.isSafeInteger(Math.floor(value)) ? Math.max(0, Math.floor(value)) : 0;
   }
   function collectionStatus(id) {
     const owned = gear().trinkets.reduce((n, entry) => n + Number(entry.id === id), 0); // Includes equipped copies.
     const limit = collectionLimit(id), packed = packCount(id); // Shared registration, detail and loot counts.
     return { owned, limit, packed, remaining: Math.max(0, limit - owned), over: Math.max(0, owned - limit) };
   }
-  function lootWeight(id) {
-    const { owned, limit, packed } = collectionStatus(id);
-    return owned + packed < limit ? UNDER_CAP_WEIGHT : 1;
+  function lootWeights() {
+    const counts = new Map(); // One collection scan per loot selection, rather than repeatedly normalizing Gear for every candidate.
+    for (const entry of gear().trinkets) counts.set(entry.id, (counts.get(entry.id) || 0) + 1);
+    const maximum = maximumCapacity();
+    return id => {
+      const cost = costOf(id);
+      const limit = Number.isFinite(cost) && cost > 0 ? Math.floor(maximum / cost) : 0;
+      return (counts.get(id) || 0) + packCount(id) < limit ? UNDER_CAP_WEIGHT : 1;
+    };
   }
+  function lootWeight(id) { return lootWeights()(id); }
   function pickWeighted(entries, idOf, weightOf, random = Math.random) {
     if (!entries.length) return null;
-    const weights = entries.map(entry => Math.max(0, Number(weightOf(entry)) || 0) * lootWeight(idOf(entry))); // Preserve authored relative rarity.
+    const preference = lootWeights(); // Snapshot once per selection.
+    const weights = entries.map(entry => { const base = Number(weightOf(entry)); return Number.isFinite(base) && base > 0 ? base * preference(idOf(entry)) : 0; }); // Preserve authored relative rarity.
     const total = weights.reduce((sum, weight) => sum + weight, 0);
     if (!(total > 0)) return null;
     let pick = Math.max(0, Math.min(.999999999, Number(random()) || 0)) * total;
@@ -411,7 +420,7 @@
       pick -= weights[i];
       if (pick < 0) return entries[i];
     }
-    return entries[entries.length - 1];
+    return entries[weights.findLastIndex(weight => weight > 0)]; // Rounding fallback cannot return a disabled entry.
   }
   function bindInventory(deps) {
     packDeps = deps;
@@ -528,8 +537,12 @@
       return { ok: true, uid: entry.uid };
     }});
     if (result?.ok) {
-      afterChange();
-      packDeps.refresh?.(key);
+      // The durable transaction has committed. Presentation exceptions must never turn it into an apparent failed transfer.
+      try {
+        window.CompendiumDiscovery?.gearChanged?.(gear());
+        afterChange();
+        packDeps.refresh?.(key);
+      } catch (error) { window.__farmLog?.('[trinket] registered; refresh failed: ' + String(error?.message || error), 'warn'); }
     }
     return result || { ok: false, reason: 'save' };
   }
@@ -736,6 +749,8 @@
     }
 
     const owned = ownedEntries();
+    const counts = new Map(); // Collection totals are shared by equipped and available rows.
+    for (const entry of owned) counts.set(entry.id, (counts.get(entry.id) || 0) + 1);
     if (!owned.length) {
       const empty = document.createElement('div');
       empty.className = 'inv-equip-empty';
@@ -796,6 +811,7 @@
         <span style="flex:1 1 100px;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere;line-height:1.2;">
           <span style="font-size:var(--inv-font-xs,11px);font-weight:600">${esc(def?.displayName || entry.id)}${count > 1 ? ` <strong class="trinket-stack-count" title="${count} unequipped copies" style="color:var(--accent,#f9e28a);white-space:nowrap">×${count}</strong>` : ''} <span title="Attunement cost" style="opacity:.8;white-space:nowrap">${pips(cost)} ${cost}</span></span>
           <span style="font-size:11px;opacity:.8">${esc(def?.description || 'Unknown trinket (kept for save compatibility).')}</span>
+          ${def ? `<span style="font-size:11px;opacity:.8">Collection: ${counts.get(entry.id)}/${collectionLimit(entry.id)}${counts.get(entry.id) > collectionLimit(entry.id) ? ' (excess retained)' : ''}</span>` : ''}
           ${!equipped && check && !check.ok && check.reason === 'insufficient-attunement' ? `<span style="font-size:11px;color:#ff8080">Insufficient Attunement — needs ${cost}, ${check.free} free</span>` : ''}
         </span>`;
       const button = document.createElement('button');
@@ -894,6 +910,7 @@
     collectionLimit,
     collectionStatus,
     lootWeight,
+    lootWeights,
     pickWeighted,
     bindInventory,
     registerFromPack,

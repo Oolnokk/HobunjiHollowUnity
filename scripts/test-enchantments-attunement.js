@@ -903,6 +903,9 @@ assert.equal(ES.stateFor('sword').base[0], 'burning');
 const trinkets = companionPanels.get('trinket-grants'); // Registered by the real trinket module.
 const choice = trinkets.render().actions[0].options.find(option => option.value); // Uses authored dropdown options rather than a copied definition.
 assert.equal(trinkets.onAction('grant', { value: choice.value }).ok, true);
+assert.equal(TS.ownedEntries().length, 0, 'developer grants also start in Pack');
+assert.equal(trinketPack['trinket_' + choice.value], 1);
+assert.equal(TS.registerFromPack(choice.value).ok, true);
 assert.equal(TS.ownedEntries().length, 1);
 assert.equal(trinkets.onAction('grant', { value: 'invalid' }).ok, false);
 assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);

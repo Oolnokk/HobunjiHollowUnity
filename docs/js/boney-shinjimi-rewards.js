@@ -114,11 +114,13 @@
     }
     if (kind === 'milk') return null; // Never silently replace the promised milk-for-weapon exchange with a trinket.
     const id = chooseTrinket(rng); // All Fey enchantments learned: prefer trinkets with unfilled collection capacity.
-    const uid = id && window.TrinketSystem?.grant?.(id, 'boney-shinjimi');
-    if (!uid) return null;
+    const key = id && window.TrinketSystem?.grant?.(id, 'boney-shinjimi');
+    if (!key) return null;
+    deps.saveMemberWorldData?.();
+    deps.buildInventoryGrid?.();
     const label = window.TrinketSystem?.DEFINITIONS?.[id]?.displayName || id;
     deps.showToast?.('Boney Shinjimi gave you ' + label + '.', true);
-    return { kind: 'trinket', id, uid, label };
+    return { kind: 'trinket', id, key, label };
   }
 
   window.BoneyShinjimiRewards = Object.freeze({

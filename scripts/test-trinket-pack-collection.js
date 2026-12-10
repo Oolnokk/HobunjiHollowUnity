@@ -42,4 +42,12 @@ saveOK=true;
 assert.equal(t.registerFromPack('wanderersAnklet').ok,true);
 assert.equal(bag.trinket_wanderersAnklet,undefined);
 assert.equal(t.usedAttunement(),0);
+// A future capacity reduction never deletes legacy collection copies or permits extra registration.
+window.LichHeartSystem = { HEARTS: {}, count: () => 0 };
+assert.equal(t.maximumCapacity(),8);
+assert.equal(t.collectionLimit(id),4);
+assert.equal(t.collectionStatus(id).over,2);
+assert.equal(t.registerFromPack(id).reason,'collection-full');
+assert.equal(gear.trinkets.filter(entry=>entry.id===id).length,6);
+assert.equal(t.pickWeighted([id,'wanderersAnklet'],x=>x,x=>x===id?0:1,()=>.999999),'wanderersAnklet');
 console.log('Trinket Pack, caps, legacy excess, loot bias and rollback passed');
