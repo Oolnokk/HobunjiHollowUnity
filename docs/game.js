@@ -29856,8 +29856,9 @@
           const touchSlot = archLayout.slots.indexOf(b); // Used to project the logical interaction onto the current touch button.
           const worldInput = worldInputForButton(b, touchSlot) || '';
           if (el.dataset.worldInput !== worldInput) el.dataset.worldInput = worldInput;
-          const keyBadge = isDesktop && !worldInput && originalIdx >= 0 && originalIdx < DESK_KEYS.length
-            ? `<span class="abt-key">[${DESK_KEYS[originalIdx]}]</span>` : '';
+          const keyLabel = b.controlState==='rope' ? window.ActionPromptUI.actionPromptGlyph(b.inputAction,null,'desktop') : DESK_KEYS[originalIdx]; // Rope has a sparse, remappable physical slot rather than a list index.
+          const keyBadge = isDesktop && !worldInput && keyLabel
+            ? `<span class="abt-key">[${keyLabel}]</span>` : '';
           const swigBadge = b.swigFraction
             ? `<span class="alcohol-swig-badge">${b.swigFraction}</span>` : '';
           const markup = keyBadge + // Compare the last base markup because icon decorators intentionally modify the live children.
@@ -29999,7 +30000,8 @@
                   else _seatedPressExecutor = () => true; // Stale/blocked DOM still consumes the gesture without a commit.
                   _pressedArchAction = id;
                 }
-                return; // No weapon, drag, or world action beneath the seated slot.
+                else _seatedPressExecutor = () => true; // A stale item-slot touch also consumes its entire gesture.
+                return; // No weapon, drag, or world action beneath the seated/rope slot.
               }
               if (!window.TribalGreatCamps?.isSafeRoom?.(currentArea) && window.AdventuringTools?.isHoldingTorch?.() && ((el.id === 'btnAction1' && act !== 'torch_swing') || (el.id === 'btnAction2' && act !== 'torch_throw'))) return; // Do not begin a stale contextual hold.
               _pressedArchAction = act; // Retain the original action throughout this pointer's press/release pair.
@@ -30988,7 +30990,7 @@
       }
 
       function dispatchWorldInputClaim(actionId, phase = 'press', source = 'gameplay') {
-        if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
+        if (phase === 'press' && (ridingRopeControl() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.())) return false; // Stale world claims cannot run during a rope ride; terminal edges still clean up.
         const consumed=window.GameplayInputRouter?.route?.(actionId,phase,{source}); // One shared input router arbitrates world claims for keyboard, mouse, touch and controller.
         if(consumed&&actionId==='action1')actionHeldDown=false;
         return consumed===true;
