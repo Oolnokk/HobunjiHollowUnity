@@ -136,6 +136,19 @@ for (const key of ['benchLong', 'benchLongFurniture']) {
   clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = key;
   assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction()?.action, 'temple_pray', 'all long pew seats including handed-off NPC seats retain Pray');
 }
+// Exercise the actual transformed-seat registry rather than assuming every NPC handoff returns a literal key.
+clockWindow.FarmEditor = { init() {} };
+clockWindow.AuthoredFurniture = { peek: key => key === 'bench' ? bench : null, load: async () => null };
+vm.runInNewContext(fs.readFileSync(path.join(root, 'docs/js/seat-surface-placement-transform.js'), 'utf8'), clockContext);
+clockWindow.FarmEditor.init({ DECORATIVE_FURNITURE_DEFS: { bench: { itemKey: 'benchFurniture', sit: true }, benchLong: { itemKey: 'benchLongFurniture', sit: true }, chairSimple: { itemKey: 'chairSimpleFurniture', sit: true } } });
+for (const itemKey of ['benchFurniture', 'benchLongFurniture', 'chairSimpleFurniture']) {
+  const piece = { id: 'handoff', itemKey, col: 1, row: 1, postSZ: .75 };
+  const transformed = clockWindow.SeatSurfacePlacementTransform.transformEffectiveMap({ id: 'map_i_temple', furniture: [piece], npcStations: [{ sourceFurnitureId: piece.id, furnitureKey: itemKey, pose: 'sit' }] });
+  const handoffKey = transformed.npcStations[0].furnitureKey;
+  assert.match(handoffKey, /^__seat_surface_xform_/);
+  clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = handoffKey;
+  assert.equal(!!clockWindow.TemplePrayerRestBlessings.getPrayerAction(), itemKey !== 'chairSimpleFurniture', 'only transformed bench handoffs retain Pray');
+}
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = 'chairSimple';
 assert.equal(clockWindow.TemplePrayerRestBlessings.getPrayerAction(), null, 'an ordinary chair is not a temple pew');
 clockWindow.__hobunjiFurnitureDebug.sitState.furnitureKey = bench.key;
