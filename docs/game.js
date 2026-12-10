@@ -24662,7 +24662,7 @@
       // cached and invalidated by PlayerTileEvents (plus map identity/size and a 1s safety TTL for in-place edits).
       const _senseOreCache = { map: null, area: null, radius: NaN, size: -1, at: -Infinity, rocks: [] };
       const _senseOreWork = { sparseScans: 0, denseScans: 0, keysVisited: 0, tileLookups: 0 }; // On-demand mobile diagnostic counts; no timers.
-      window.PlayerTileEvents?.subscribe?.(() => { _senseOreCache.at = -Infinity; });
+      window.PlayerTileEvents?.subscribe?.(function invalidateSenseOreCache() { _senseOreCache.at = -Infinity; });
       function _nearbyOreRocksForSense() {
         const indexed = _zoneMineableRockMeshes.get(currentArea);
         if (!indexed?.size) { _senseOreCache.map = null; _senseOreCache.rocks = []; return _senseOreCache.rocks; }
@@ -24726,7 +24726,7 @@
               ...(_zoneTreasureObjects.get(zone)?.values() || []),
             ]
             : currentArea === 'farm' ? [...new Set(worldObjects.values())] : [];
-          const nearbyOreRocks = _nearbyOreRocksForSense(); // Per-tile cached sweep of scene-owned mineable rocks (see PlayerTileEvents).
+          const nearbyOreRocks = window.PerfProfiler?.measure ? window.PerfProfiler.measure('tile work: sense ore candidates', _nearbyOreRocksForSense) : _nearbyOreRocksForSense(); // Exact tile window; passive capture measures the query.
           const crops = [];
           if (currentArea === 'farm') {
             const cropMeshes = window.VegetationCropRendering?.cropMeshes || [];
