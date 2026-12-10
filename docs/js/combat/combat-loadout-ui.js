@@ -274,7 +274,7 @@
       description.className = 'loadout-option-desc';
       const rankFive = (window.Combat.deps?.toolMasteryLevel?.(toolKey) ?? 0) >= 5;
       description.textContent = rankFive
-        ? 'Optional secondary condition: primary mastery remains at full strength. Both conditions enable separately purchased secondary mastery effects.'
+        ? 'Optional secondary condition: one matching condition grants half of its own mastery effects; both matching conditions grant both tracks in full.'
         : 'Secondary condition unlocks at weapon Mastery 5.';
       const difficulty = window.Combat.quickAttackData?.conditionMasteryStacks;
       const primaryKey = window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey;
@@ -331,7 +331,7 @@
         if (progression.getSecondaryQuickAttack(toolKey, abilityId)) {
           const title = document.createElement('div');
           title.className = 'loadout-option-desc';
-          title.textContent = 'Secondary Mastery · five separate ranks; effects require both conditions.';
+          title.textContent = 'Secondary Mastery · five separate ranks; half strength alone, full when both conditions match.';
           secondaryPanel.appendChild(title);
           const row = document.createElement('div');
           row.className = 'loadout-levels';

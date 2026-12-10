@@ -147,8 +147,8 @@
        createInitialGrid(), before loading any saved farm layout) and
        window.FarmEditor.loadFarmLayout()/etc. immediately after. -->
   <script src="js/planar-surfaces.js?v=20261202planar1"></script> <!-- Shared ice/icicle/lava builders for ruin lich traditions and planar mine bands. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="farm"></script> <!-- Ordered farm editor, plot and farmwork UI modules; their cache versions live in farm.js. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="world-surface"></script> <!-- Terrain geometry, grass/crop rendering and active-area accessors extracted from game.js -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="farm"></script> <!-- Ordered farm editor, plot and farmwork UI modules; their cache versions live in farm.js. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="world-surface"></script> <!-- Terrain geometry, grass/crop rendering and active-area accessors extracted from game.js -->
   <!-- Small self-registering lookup for furniture/lantern-mask point lights
        (game.js's makeFurniturePointLight and a few inline PointLight sites
        in bandit-camps.js/porakaneki-camps-runtime.js/deadzone-billboard.js).
@@ -265,7 +265,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261206skeeriMammal2"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261206skeeriMammal2"></script>
-  <script src="js/animal-attack-mastery.js?v=20261210fineDebuffStacks1"></script>
+  <script src="js/animal-attack-mastery.js?v=20261210conditionMasteries2"></script>
   <script src="js/veteran-wildlife.js?v=20261208ambientHunt2"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -321,7 +321,7 @@
   <script src="js/den-cliff-placement.js?v=20261201placement3"></script>
   <script src="js/wilderness-archipelago.js?v=20261020islandatlas1"></script>
   <!-- Shared seclusion scorer, procedural generation and terrain-aware authored locales. Script versions live in the feature manifest, with parser-blocking ordering. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="wilderness-generation"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="wilderness-generation"></script>
   <script src="js/foliage-furniture-renderer.js?v=20261208lungeStream1"></script>
   <script src="js/foliage-furniture-runtime.js?v=20261207trunkAnchorAudit2"></script>
   <!-- Generic post-generation locale placement (window.TemporaryLocales) —
@@ -377,7 +377,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261201discoveryDeepAudit2"></script>
-  <script src="js/combat/resource-system.js?v=20261210fineDebuffStacks2"></script>
+  <script src="js/combat/resource-system.js?v=20261210conditionMasteries2"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261207quickConditions2"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -395,7 +395,7 @@
   <script src="js/weapon-sprite-assemblies.js?v=20261205he61184a"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="combat-main"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
   <script src="js/nearby-volume-collision.js?v=20261207clearance2"></script>
@@ -408,7 +408,7 @@
   <!-- Sub-stepped sliding move extracted out of game.js; must load before game.js. -->
   <script src="js/swept-move.js?v=20260927footprints1"></script>
   <!-- Ranged combat and HUD reticles, bandits, ghouls, minions, maskbound guardians and liches. Edit js/bootstrap/classic-groups/combat-enemies.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="combat-enemies"></script> <!-- Named Azgarlu/Nanahi/Imlao guardian phases and their key-stone encounters. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="combat-enemies"></script> <!-- Named Azgarlu/Nanahi/Imlao guardian phases and their key-stone encounters. -->
   <!-- Bandit camps (zone adapter, tent props, camp lifecycle, companion
        perception, corpse loot) — window.BanditCamps. Calls
        window.BanditCombat.makeEntity/loadGangConfig/loadCampLocaleDefs, so
@@ -423,7 +423,7 @@
   <script src="js/bounty-board.js?v=20261207rootNames1"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="combat-config"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="combat-config"></script>
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
@@ -437,14 +437,14 @@
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261209additivePerkTrinkets2"></script>
   <script src="js/cooking-data.js?v=20261124rootledoot1"></script>
   <script src="js/food-processing.js?v=20261115terminalFood3"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="cooking-runtime"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="cooking-runtime"></script>
   <script src="js/key-item-system.js?v=20261205mail1"></script>
   <!-- Alchemy (reagent/effect defs, potion brewing, shared timed effects) —
        window.AlchemySystem. Self-contained aside from deps injected via
        init(), so load order relative to the other systems above doesn't
        matter; must load before game.js, which calls
        window.AlchemySystem.init(...) during its own setup. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="alchemy-runtime"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="alchemy-runtime"></script>
   <!-- Banubu's Tea Grinder delegates trait legality/targeting to AlchemySystem
        but outputs cooking Tea Blends, so it must load after both systems. -->
   <script src="js/tea-grinder.js?v=20261109craftHours1"></script>
@@ -476,7 +476,7 @@
        must load before game.js, which calls window.WildTreasure.init(...)
        during its own setup. -->
   <!-- The controller/touch chest lock and buried rewards are parser-loaded together by wilderness-treasure. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="wilderness-treasure"></script> <!-- Buried treasure code and cache versions live in its own manifest. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="wilderness-treasure"></script> <!-- Buried treasure code and cache versions live in its own manifest. -->
   <!-- Farm livestock: barn AI, animal factories, harvest interaction,
        breeding (window.FarmAnimals) — self-contained aside from deps
        injected via init(), and reads window.DewVats at call time (already
@@ -489,7 +489,7 @@
   <script src="js/world-meta-store.js?v=20261130retirementAudit2"></script>
   <script src="js/farm-animals.js?v=20261208perfIntegration2"></script>
   <script src="js/pixel-probe-reports.js?v=20261204probeReports"></script> <!-- Shared report providers register as their owning modules load. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="farm-buildings"></script> <!-- Farm construction, barn troughs and modular house. -->
   <!-- Death ragdoll → lootable corpse (window.CreatureDeath) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -634,13 +634,13 @@
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
   <script src="js/ruin-layer-defense.js?v=20261122keyghost1"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
   <!-- Wilderness fog-of-war, discovered-locale tracking, and map rendering
        (window.WildernessMap) — reads window.BanditCamps/window.BountyBoard
        at draw time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildernessMap.init(...) during its own setup. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="wilderness-navigation"></script> <!-- Fog/discovery maps must load before the navigation compass and game.js. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="wilderness-navigation"></script> <!-- Fog/discovery maps must load before the navigation compass and game.js. -->
   <!-- Dead-zone rotation math shared by player/NPC/creature PNG-plane
        avatars (window.PerpRotation) — self-contained aside from deps
        injected via init(), so load order relative to the other systems
@@ -796,7 +796,7 @@
   <!-- Farmhouse windows mirror one ordinary inventory-owned wall object across the exterior/interior 2x coordinate systems and expose their silhouettes to both wall builders. -->
   <script src="js/house-window-linkage.js?v=20261101interiorfixture1"></script>
   <script src="js/daylight-window-overlay-scheduler.js?v=20260926rebase1"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="weather-surfaces"></script> <!-- Rain sheets (which load the sky dome) and outdoor snow/slush surfaces -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="weather-surfaces"></script> <!-- Rain sheets (which load the sky dome) and outdoor snow/slush surfaces -->
   <!-- Shared Cloud Forest mist cylinders: always in the forest, and wind-driven
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
@@ -929,7 +929,7 @@
        window.ZoneDenTotemFeatures.init(...) alongside its sibling systems
        and its build*(...) functions lazily, from buildZoneScene, never
        synchronously during initial boot. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="cave-sites"></script> <!-- Wilderness cave sites, cliff-mounted puzzle cave entrances and cave traps -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="cave-sites"></script> <!-- Wilderness cave sites, cliff-mounted puzzle cave entrances and cave traps -->
   <!-- Two-necked Shattercask runtime. Loaded after Combat/DevSpawner/CaveSiteSystem so their
        hooks bind before game.js initializes the subsystems; also handles touch prompts. -->
   <!-- Capability/event substrate (window.WorldEvents, window.Targetables): pure registries with no
@@ -957,7 +957,7 @@
   <script src="js/key-statue-figures.js?v=20261122keyghostAudit2"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
   <script src="js/dungeon-fire.js?v=20261128kanthicTorchesCeilings1"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
   <script src="js/zone-den-totem-features.js?v=20261207arenaLighting1"></script>
   <script src="js/transition-markers.js?v=20261004h46d3bfb"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
@@ -2911,10 +2911,10 @@
 
   <!-- Feature-owned pre-game startup manifests, preserving the original parser order.
        Each group owns its own module cache versions; keep individual URLs out of index.html. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="pre-game-render"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="pre-game-item-art"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="pre-game-services"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="pre-game-diagnostics"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="pre-game-render"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="pre-game-item-art"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="pre-game-services"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="pre-game-diagnostics"></script>
   <!-- NPC dialogue CONTENT (window.DialogueContent) — text/token
        resolution, tree/pool selection, typewriter, portrait rendering,
        choice buttons. Must load before game.js, which calls
@@ -2923,13 +2923,13 @@
        game.js and call into this module. -->
   <!-- Authored world-space dialogue/cutscene cameras. Must load before DialogueContent/game.js. -->
   <!-- Cinematic and dialogue cameras, authored dialogue content, rich text and voice ownership. Edit js/bootstrap/classic-groups/dialogue.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="dialogue"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="dialogue"></script>
   <script src="js/combat/combat-tutorial-content.js?v=20261014ha823029"></script>
   <script src="js/combat/combat-tutorial-mastery.js?v=20261016h85f4532"></script>
   <script src="js/combat/combat-tutorial-partner.js?v=20261207quickAudit6"></script>
   <script src="js/combat/combat-tutorial.js?v=20261206fightClub1"></script>
   <!-- Festival scripts are maintained in their manifest. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="festival"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="festival"></script>
   <script src="js/tutorial-unlock-visits.js?v=20260930doorstep1"></script>
   <script src="js/farmhouse-login-spawn.js?v=20260930doorstep1"></script>
   <script src="js/banubu-questline.js?v=20261203startupLifecycle1"></script>
@@ -2942,7 +2942,7 @@
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261210conditionMasteries1"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261210conditionMasteries2"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
@@ -2981,7 +2981,7 @@
        npc-scheduling.js's resolveNpcScheduleTarget bridge and before
        game.js, which calls each one's init(...) during its own setup. -->
   <!-- NPC scheduling, social policy, and pathing scripts are maintained in their manifest. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="npc-schedule"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="npc-schedule"></script>
   <!-- Cutscene Director "Preview in game" one-shot handoff — must run
        BEFORE game.js so window.__hobunjiPlayerProfile is already set when
        game.js's own synchronous boot check reads it. Consumed once (the
@@ -3025,7 +3025,7 @@
   <script src="js/utility-spyglass.js?v=20261204inputPolicy1"></script>
   <!-- Dev-only Random Test Ruin runtime; injects nothing unless Dev Mode is on. -->
   <script src="js/ruin-objective-tracker.js?v=20261108tracker1"></script> <!-- Top-left dungeon checklist while inside a generated ruin. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="ruin-runtime"></script> <!-- Full ruin runtime bootstrap owned by a feature manifest. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="ruin-runtime"></script> <!-- Full ruin runtime bootstrap owned by a feature manifest. -->
   <!-- Dev Testing Switchbox: dev-only performance kill switches (audio,
        NPC/creature AI, water sim, low-poly foliage). Must load after
        audio-system.js/water-system.js/foliage-generator.js (wraps their
@@ -3059,8 +3059,8 @@
   <script src="js/npc-following.js?v=20261127h0f1f7dc"></script>
   <!-- Shared spouse kiss motion/height solver. Loads before RomanceSystem.init but after the player render/leg APIs. -->
   <script src="js/spouse-kiss-motion.js?v=20261129h956e12f"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="spouse-social"></script> <!-- Independently versioned, useful spouse dialogue and in-law relations. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="romance-runtime"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="spouse-social"></script> <!-- Independently versioned, useful spouse dialogue and in-law relations. -->
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="romance-runtime"></script>
   <script src="js/npc-command-wheel.js?v=20261204had7f404"></script>
   <script src="js/npc-seat-request.js?v=20261021a"></script>
   <!-- Tool mastery XP/level/award helpers extracted out of game.js; must
@@ -3069,11 +3069,11 @@
   <script src="js/farm-access.js?v=20261206worldSkillsAudit2"></script>
   <!-- Parser-ordered feature groups; edit their manifests rather than this shared entrypoint.
        See architecture/classic-script-groups.md. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="qol"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="guild"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="qol"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="guild"></script>
   <script src="js/bed-lie-pose.js?v=20261202rigBed1"></script> <!-- Scheduled NPC mattress presentation; before game.js. -->
   <script src="js/lunge-targeting.js?v=20261201rebound1"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries1" data-classic-group="render"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210conditionMasteries2" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>

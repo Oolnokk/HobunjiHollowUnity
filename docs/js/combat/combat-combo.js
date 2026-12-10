@@ -326,7 +326,7 @@
             });
             if (specialProc && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
               window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                stacks: debuff.id === 'knockdown' ? 1 : 4, // Four severity stacks preserve the former single-stack finisher; duration-only Knockdown is unchanged.
+                stacks: debuff.id === 'knockdown' ? 1 : 8, // Half the standard 16-stack Quick Attack grant; duration-only Knockdown is unchanged.
                 power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? FINISHER_MASTERY_SCALE : bonusPower) * pronePower, // Knockdown scales duration via power, rather than using the regular debuff severity multiplier.
                 fromX: deps.player.x, fromY: deps.player.y,
                 source: 'Combo: Special Finisher',

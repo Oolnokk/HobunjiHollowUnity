@@ -182,22 +182,25 @@ const sharedCondition = runBackstabScenario(0, () => ({ behind: false })); // Sh
 assert.strictEqual(sharedCondition.damageCalls[0].options.conditionBonusUsed, false, 'strike honors the same public condition verdict as the floating cue');
 assert.strictEqual(sharedCondition.Combat.quickAttackData.lastResolution.bonusEffectProcs, 0, 'shared false verdict cannot consume the bonus cooldown');
 
-for (const [primary, secondary, expected] of [[false, false, 0], [false, true, 0], [true, false, 5/8], [true, true, 5/8]]) {
+for (const [primary, secondary, pf, sf] of [[false,false,0,0],[false,true,0,0.5],[true,false,0.5,0],[true,true,1,1]]) {
   const scenario = runBackstabScenario(0, () => ({ behind: primary, exhausted: secondary }), 'exhausted');
   const resolution = scenario.Combat.quickAttackData.lastResolution;
-  assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), expected);
+  assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), 5/8 * pf);
   assert.equal(resolution.bonusEffectProcs, primary ? 1 : 0);
-  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, expected + (primary && secondary ? 0.5 * 9/8 : 0));
-  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), expected ? [5, 2, ...(secondary ? [9] : [])] : []);
-  assert.deepEqual(scenario.bleedout, expected ? [12 * expected, ...(secondary ? [4 * 9/8] : [])] : []);
-  assert.equal(resolution.conditionScales[0]?.scale || 0, expected);
+  assert.equal(resolution.refunded, primary ? 30 : 0);
+  assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, 5/8 * pf + 0.5 * 9/8 * sf);
+  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), [...(pf ? [10*pf,2*pf] : []), ...(sf ? [18*sf] : [])]);
+  assert.deepEqual(scenario.bleedout, [...(pf ? [7.5*pf] : []), ...(sf ? [4.5*sf] : [])]);
+  assert.equal(resolution.conditionScales[0]?.scale || 0, 5/8 * pf);
+  assert.equal(resolution.cooldownTargets.length, pf || sf ? 1 : 0);
+  assert.equal(scenario.damageCalls[0].damage, primary ? 45 : 6);
 }
 assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 5/8);
-console.log('Secondary condition: primary gate, independent buildup, integer stacks, knockdown, and Bleedout passed.');
+console.log('Independent conditional tracks: zero, half, full, secondary-only and native primary rewards passed.');
 
 const normalMastery = runBackstabScenario(0, () => ({ behind: true }), null, true);
 assert.equal(normalMastery.damageCalls[0].options.afflictionBonuses.bleedingHealth, 5/8);
-assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [5, 2], 'Backstab grants five severity stacks and unchanged duration units');
+assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [10, 2], 'Backstab grants ten severity stacks and unchanged duration units');
 assert.deepEqual(normalMastery.bleedout, [7.5]);
 const mixed = runBackstabScenario(0, (_deps, target) => ({ behind: true, exhausted: target.stamina === 0 }), 'exhausted');
 mixed.Combat.quickAttackData.resetBonusEffectCooldowns();
@@ -206,9 +209,9 @@ mixed.player.stamina = 100;
 const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second target in the same swing.
 mixed.Combat.deps.hostileObjects.push(dualTarget);
 mixed.backstab.onTap();
-assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [5/8, 5/8 + 0.5 * 9/8]);
-assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [5, 2, 5, 2, 9]);
-assert.deepEqual(mixed.bleedout, [7.5, 7.5, 4.5]);
+assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [5/16, 5/8 + 0.5 * 9/8]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [5, 1, 10, 2, 18]);
+assert.deepEqual(mixed.bleedout, [3.75, 7.5, 4.5]);
 assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
 mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;
 mixed.backstab.onTap();
@@ -220,5 +223,5 @@ console.log('Unconfigured, mixed cleave, and per-target cooldown scaling passed.
 
 const weights = behind.Combat.quickAttackData.CONDITION_MASTERY_STACKS;
 assert.equal(Object.keys(weights).length, 12);
-assert(Object.values(weights).every(value => Number.isInteger(value) && value >= 5 && value <= 12));
+assert(Object.values(weights).every(value => Number.isInteger(value) && value % 2 === 0 && value >= 10 && value <= 24));
 assert(weights.crushingCorner > weights.behind && weights.bloodiedResolve > weights.lowHealth);

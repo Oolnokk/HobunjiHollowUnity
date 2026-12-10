@@ -148,7 +148,7 @@ assert.deepEqual(humanoidCue.anchor, { x: 0.25, y: 0.4, z: -0.1 });
 assert.equal(dualState.readyTargets.find(entry => entry.target === forward).paintedBodyAnchor, false);
 delete context.PNGPlaneAvatar;
 assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 5/8);
-assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 5/8);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 5/16);
 assert.equal(dualState.readyTargets.find(entry => entry.target === near).secondaryMatched, true);
 assert.equal(dualState.readyTargets.find(entry => entry.target === forward).secondaryMatched, false);
 scheduledFrame({ timestamp: 1016.1 });
