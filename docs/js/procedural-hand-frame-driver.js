@@ -470,7 +470,31 @@
   // Translate the rigid weapon as one unit; a two-handed weapon is never
   // split or resized. This is a correction to the existing sampled orbit,
   // not another animation clock or independent per-frame movement system.
-  function fitWeaponGripReach(record, holder, primaryGrip, secondaryGrip, visual, liveBake) {
+  function fitWeaponGripReach(record,holder,primaryGrip,secondaryGrip,visual,liveBake) {
+    const calibration=modelCalibrationForRecord(record); // Same selected GLB as the actual placement.
+    let moved=false, x=0,y=0,z=0, rightBefore=0,leftBefore=null, floorConflict=false,feasible=true;
+    // Moving a palm changes its final anatomical hinge direction. Re-evaluate
+    // only corrected poses; ordinary reachable samples pay for one query.
+    for(let pass=0;pass<4;pass++){
+      const changed=fitWeaponGripReachOnce(record,holder,primaryGrip,secondaryGrip,visual,liveBake,calibration,pass<3);
+      const d=record.weaponReachScratch?.debug;
+      if(!d)break;
+      if(pass===0){rightBefore=d.rightBefore;leftBefore=d.leftBefore;}
+      floorConflict||=d.floorConflict;feasible&&=d.feasible;
+      if(!changed)break;
+      moved=true;x+=d.offsetWorld[0];y+=d.offsetWorld[1];z+=d.offsetWorld[2];
+    }
+    const d=record.weaponReachScratch?.debug;
+    if(d){
+      d.rightBefore=rightBefore;d.leftBefore=leftBefore;d.floorConflict=floorConflict;
+      d.offsetWorld[0]=x;d.offsetWorld[1]=y;d.offsetWorld[2]=z;
+      d.residual=Math.max(0,d.rightAfter-d.rightLimit,(d.leftAfter??0)-(d.leftLimit??0));
+      d.feasible=feasible&&d.residual<=.001;
+    }
+    return moved;
+  }
+
+  function fitWeaponGripReachOnce(record, holder, primaryGrip, secondaryGrip, visual, liveBake, calibration, allowCorrection) {
     const fit = global.HobunjiSpeciesPoseScale?.fitGripTranslation;
     const rig = record.rig, parent = rig?.parent;
     if (!fit || !parent?.matrixWorld || !holder?.parent || !rig.shoulderPositionLocal ||
@@ -478,9 +502,9 @@
     const V = record.THREE.Vector3;
     const s = record.weaponReachScratch ||= { a:new V(), b:new V(), shoulder:new V(), delta:new V(),
       world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
-      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(),
+      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(), wrist:new V(),
       debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
-        rightLimit:0,leftLimit:null,offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
+        rightLimit:0,leftLimit:null,residual:0,endpoint:'calibrated-glb-wrist-cap',offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
     const d = s.debug;
     d.feasible=true;d.floorConflict=false;d.leftBefore=d.leftAfter=d.leftLimit=null;d.offsetWorld.fill(0);
     parent.updateWorldMatrix?.(true,false);
@@ -489,7 +513,8 @@
     const right = handSocketAfterGripMode(record,toolSocketWorld(record,holder,primaryGrip,basis,liveBake));
     const ra = Number(rig.armLengthForSide('right'));
     if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
-    s.a.copy(s.shoulder).sub(parent.worldToLocal(right.position));
+    const rightWrist=rig.predictWristLocal?.('right',right.position,right.quaternion,calibration,1,s.wrist,s.shoulder)||parent.worldToLocal(right.position);
+    s.a.copy(s.shoulder).sub(rightWrist);
     d.rightLimit=ra;d.rightBefore=d.rightAfter=s.a.length();
     let rb=0, second=null, leftWeight=1; // A blended hand translates by its grip weight.
     if(secondaryGrip?.position && !ensureFallbackState(record).overridden?.left){
@@ -498,21 +523,24 @@
       if(rb>0 && rig.shoulderPositionLocal('left',s.shoulder)){
         const gripWeight=Number(secondaryGrip.influence);
         const influence=Number.isFinite(gripWeight)?Math.max(0,Math.min(1,gripWeight)):1;
-        const local=parent.worldToLocal(left.position);
+        const blended=influence<.9999&&!!rig.copyLeftIdlePosition?.(s.idle);
+        leftWeight=blended?influence:1;
         d.leftLimit=rb;
-        if(influence<.9999&&rig.copyLeftIdlePosition?.(s.idle)){
-          if(influence>1e-4){
-            leftWeight=influence;local.multiplyScalar(influence).addScaledVector(s.idle,1-influence);
-            s.b.copy(s.shoulder).sub(local);d.leftBefore=d.leftAfter=s.b.length();
-            s.b.multiplyScalar(1/influence);rb/=influence;second=s.b;
+        if(leftWeight>1e-4){
+          let local=rig.predictWristLocal?.('left',left.position,left.quaternion,calibration,influence,s.wrist,s.shoulder);
+          if(!local){
+            local=parent.worldToLocal(left.position);
+            if(blended)local.multiplyScalar(leftWeight).addScaledVector(s.idle,1-leftWeight);
           }
-        }else{
-          s.b.copy(s.shoulder).sub(local);second=s.b;d.leftBefore=d.leftAfter=s.b.length();
+          s.b.copy(s.shoulder).sub(local);d.leftBefore=d.leftAfter=s.b.length();
+          // The actual blended wrist moves by the grip's translation weight.
+          s.b.multiplyScalar(1/leftWeight);rb/=leftWeight;second=s.b;
         }
       }
     }
+    if(!allowCorrection)return false; // Last pass reports the real post-fit wrist, not the idealized linear projection.
     d.feasible=fit(s.delta,s.a,ra,second,rb);
-    if(s.delta.lengthSq()<1e-16)return false;
+    if(s.delta.lengthSq()<1e-10)return false;
     parent.localToWorld(s.origin.set(0,0,0));
     parent.localToWorld(s.world.copy(s.delta)).sub(s.origin);
     // Do not undo a fitted weapon's ground clearance when a reachable
@@ -772,7 +800,9 @@
     holder.updateWorldMatrix(true, false);
     parent.updateWorldMatrix?.(true, false);
     hierarchyWorldQuaternion(record, holder, scratch.holderQuat);
-    const mode = gripModeTransformForRecord(record)?.position || {};
+    const gripMode=gripModeTransformForRecord(record);
+    const mode=gripMode?.position||{};
+    const calibration=modelCalibrationForRecord(record); // Carry lift uses the same anatomical wrist as weapon reach.
     let lift = 0;
     let allowableLift = Infinity;
     let validHands = 0;
@@ -800,7 +830,10 @@
       scratch.reachGripOffset.set(Number(mode.x) || 0, Number(mode.y) || 0, Number(mode.z) || 0)
         .applyQuaternion(scratch.reachQuaternion);
       scratch.reachGrip.add(scratch.reachGripOffset);
-      parent.worldToLocal(scratch.reachGrip);
+      scratch.reachQuaternion.multiply(quaternionFromDeg(record,gripMode?.rotationDeg||{}));
+      if(!rig.predictWristLocal?.(side,scratch.reachGrip,scratch.reachQuaternion,calibration,1,scratch.reachGripOffset,shoulder))
+        parent.worldToLocal(scratch.reachGrip);
+      else scratch.reachGrip.copy(scratch.reachGripOffset);
       const dx = scratch.reachGrip.x - shoulder.x;
       const dz = scratch.reachGrip.z - shoulder.z;
       const lateralSquared = dx * dx + dz * dz;
@@ -1001,12 +1034,12 @@
         primary.position.lerp(handPosition, weight); // Smoothly releases/grabs the normal grip at animation boundaries.
         primary.quaternion.slerp(handRotation, weight);
       }
+      const modelCalibration = modelCalibrationForRecord(record);
       if (dualWield) {
         const dualPrimarySocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'right', primarySocket, dualSolve) || primarySocket;
         primary = handSocketAfterGripMode(record, dualPrimarySocket); // Dual Wield alone remaps the same canonical grip onto the lagged main-hand weapon copy.
-        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'right',primary,dualSolve); // Only translate the copy if its actual wrist cannot reach.
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'right',primary,dualSolve,modelCalibration,1); // Only translate the copy if its actual wrist cannot reach.
       }
-      const modelCalibration = modelCalibrationForRecord(record);
       record.rig.placeHandWorld?.('right', primary.position, primary.quaternion, modelCalibration);
       const owners = ensureFallbackState(record).owners;
       owners.right = freeHand?.influence > 0.0001 ? 'avatar-local-free-right-hand' : 'primary-grip'; // Mobile-visible ownership exposes independent pluck mode.
@@ -1026,7 +1059,7 @@
         // Reflected pairs use the anatomical mirror of the raw main grip, before either wrist is constrained.
         // Preserve the existing offhand position and the non-reflected authoring/legacy socket path.
         global.HobunjiDualWieldWeaponVisuals?.mirrorPairedWristOrientation?.(record, dualSolve, primary.quaternion, secondary.quaternion);
-        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',secondary,dualSolve); // Same independent reach rule for the other fixed shoulder.
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',secondary,dualSolve,modelCalibration,dualWield.influence); // Same independent reach rule for the other fixed shoulder.
         record.rig.placeHandWorld?.('left', secondary.position, secondary.quaternion, modelCalibration, dualWield.influence);
         record.secondaryActive = true;
         ensureFallbackState(record).owners.left = 'dual-wield-offhand-grip';
@@ -1046,7 +1079,7 @@
           if (offhandSocket && offhandSocket !== offhandBaseSocket && offhandSocket.dualWield) {
             applyFallbackSide(record, 'left'); // The fallback is the other end of the blend: the invisible tool takes over as its weight rises.
             const idleHand = handSocketAfterGripMode(record, offhandSocket);
-            global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',idleHand,dualSolve); // Only the invisible offhand is moved; the authored visible stance is untouched.
+            global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',idleHand,dualSolve,modelCalibration,offhandIdle.blend); // Only the invisible offhand is moved; the authored visible stance is untouched.
             record.rig.placeHandWorld?.('left', idleHand.position, idleHand.quaternion, modelCalibration, offhandIdle.blend);
             record.secondaryActive = true;
             ensureFallbackState(record).owners.left = 'offhand-idle-pose';
