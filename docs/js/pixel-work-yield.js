@@ -22,7 +22,7 @@
   let canvasOwner=null,canvasDependencyPromotions=0; // Only the running raster dependency may inherit a queued pet's priority.
   let pending=null; // At most one transferred pixel job is outstanding.
   const canvasReadback={started:0,workerJobs:0,fallbackJobs:0,bytes:0,bitmapElapsedMs:0,workerElapsedMs:0,lastFailure:null}; // Large weaving snapshot readback diagnostics.
-  let canvasReadbackDisabled=false; // Fail this optional transport independently of ordinary pixel math.
+  let canvasReadbackDisabled=typeof URLSearchParams==='function'&&new URLSearchParams(globalThis.location?.search||'').get('weavingReadback')==='local'; // Explicit page-local A/B; optional transport can also disable itself on failure.
   const weaving={motif:{started:0,workerJobs:0,fallbackJobs:0},compose:{started:0,workerJobs:0,fallbackJobs:0}}; // Bounded per-stage counts for mobile hitch exports.
   const workerTiming={slotWaitMs:0,maxSlotWaitMs:0,prepareElapsedMs:0,roundTripElapsedMs:0,replyCopyElapsedMs:0,canvasQueueWaitMs:0,maxCanvasQueueWaitMs:0}; // Wall-clock wait/transfer counters; workerMs is measured inside the worker.
   let workerSlotKind=null; // Includes transfer preparation and reply copying, not just worker execution.
@@ -175,6 +175,11 @@
       scheduleCanvasDrain();
     });
   }
+  function rejectReadback(error){
+    const p=pending; // A failed optional bitmap transfer does not imply an unusable compute worker.
+    if(!p?.readback)return;
+    pending=null;clearTimeout(p.timer);p.reject(error instanceof Error?error:new Error(String(error)));
+  }
   function failWorker(error) {
     workerDisabled=true;stats.workerFailures++;stats.lastFailure=String(error?.message||error).slice(0,160);
     const p=pending;pending=null;
@@ -190,10 +195,14 @@
         const m=event.data,p=pending;
         if(!p||m?.id!==p.id)return;
         if(m.error){
-          if(p.readback){pending=null;clearTimeout(p.timer);p.reject(new Error(m.error));return;}
+          if(p.readback){rejectReadback(new Error(m.error));return;}
           failWorker(new Error(m.error));return;
         }
-        if(!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength!==p.bytes){failWorker(new Error('Invalid pixel worker reply'));return;}
+        if(!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength!==p.bytes){
+          const error=new Error('Invalid pixel worker reply');
+          if(p.readback)rejectReadback(error);else failWorker(error);
+          return;
+        }
         pending=null;clearTimeout(p.timer);
         stats.workerMs+=Number(m.ms)||0;
         if(m.fish)stats.workerFish=m.fish;
@@ -333,21 +342,36 @@
   }
   // Transfer an immutable private canvas snapshot, never a live gameplay surface.
   // The reply owns its RGBA storage, so no dummy input or full reply copy is needed.
+  const BITMAP_PREPARE_TIMEOUT_MS=10000; // Bound slot ownership even if the browser never resolves createImageBitmap.
+  function prepareReadbackBitmap(canvas){
+    return new Promise((resolve,reject)=>{
+      let expired=false; // Close a late bitmap instead of leaking its native backing store.
+      const timer=setTimeout(()=>{expired=true;reject(new Error('Pixel bitmap preparation timed out'));},BITMAP_PREPARE_TIMEOUT_MS);
+      Promise.resolve().then(()=>measureMainStep('weaving bitmap request',()=>window.createImageBitmap(canvas,{colorSpaceConversion:'none'}))).then(bitmap=>{
+        clearTimeout(timer);
+        if(expired){bitmap?.close();return;}
+        resolve(bitmap);
+      },error=>{clearTimeout(timer);if(!expired)reject(error);});
+    });
+  }
   async function readCanvasPixels(canvas,fallback,options={}){
     const priority=options.priority??0; // Use the same worker priority and donation as composition.
     const width=canvas.width,height=canvas.height,bytes=width*height*4; // Expected exact RGBA reply size.
     canvasReadback.started++;
     if(!canvasReadbackDisabled&&bytes>=128*1024&&typeof window.createImageBitmap==='function'&&
        typeof window.OffscreenCanvas==='function'&&typeof window.ImageData==='function'&&ensureWorker()){
+      const queuedAt=now(); // Include optional reads in shared worker queue latency.
       const release=await acquireWorkerSlot('weaving-readback',priority);
+      const waited=Math.max(0,now()-queuedAt);workerTiming.slotWaitMs+=waited;workerTiming.maxSlotWaitMs=Math.max(workerTiming.maxSlotWaitMs,waited);
       let bitmap=null; // Transfer ownership to the worker only after dispatch succeeds.
+      if(canvasReadbackDisabled){release();canvasReadback.fallbackJobs++;await maybeYield(priority);return fallback();} // A prior queued read may have disabled this transport.
       try{
         const w=ensureWorker();
         if(!w)throw new Error('Pixel worker unavailable after readback queue wait');
         workerSlotPhase='prepare';
         await maybeYield(release.priority);
         const start=now();
-        bitmap=await measureMainStep('weaving bitmap request',()=>window.createImageBitmap(canvas,{colorSpaceConversion:'none'}));
+        bitmap=await prepareReadbackBitmap(canvas);
         canvasReadback.bitmapElapsedMs+=Math.max(0,now()-start);
         if(workerDisabled||worker!==w)throw new Error('Pixel worker unavailable before bitmap dispatch');
         workerSlotPhase='compute-or-reply';
@@ -355,7 +379,7 @@
         const reply=await new Promise((resolve,reject)=>{
           pending={id,bytes,readback:true,resolve,reject,timer:setTimeout(()=>failWorker(new Error('Pixel worker readback timed out')),30000)};
           try{w.postMessage({id,kind:'weaving-readback',bitmap,width,height},[bitmap]);bitmap=null;}
-          catch(error){failWorker(error);}
+          catch(error){rejectReadback(error);} // DataCloneError can be specific to ImageBitmap.
         });
         canvasReadback.workerElapsedMs+=Math.max(0,now()-dispatchedAt);
         workerSlotPhase='reply-copy'; // No pixel copy: ImageData wraps the transferred buffer.
@@ -367,7 +391,7 @@
         canvasReadbackDisabled=true;
         canvasReadback.lastFailure=String(error?.message||error).slice(0,160);
       }finally{
-        try{bitmap?.close();}finally{release();}
+        try{bitmap?.close();}catch(_){}finally{release();} // Cleanup cannot suppress the cooperative fallback.
       }
     }
     canvasReadback.fallbackJobs++;

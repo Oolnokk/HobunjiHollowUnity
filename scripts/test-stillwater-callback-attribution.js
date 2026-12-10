@@ -38,6 +38,18 @@ assert.equal(g.callbackOverlapMs,18);
 assert.equal(g.namedCallbackOverlapMs,18);
 assert.equal(g.identifiedWorkOverlapMs,21);
 assert.equal(g.notCoveredByIdentifiedWorkMs,29);
+const evidence=gapEvidenceByReport.get(report);
+report.browser={'long-animation-frame':{supported:true}};
+evidence.entries.push({type:'long-animation-frame',startMs:35,durationMs:20,gapScripts:[
+  {source:'unattributed',functionName:null,startMs:35,durationMs:10},
+  {source:'actual.js',functionName:'tick',startMs:45,durationMs:10}
+]});
+const attributed=summarizeFrameGaps(report).gaps[0];
+assert.equal(attributed.scriptOverlapMs,20);
+assert.equal(attributed.namedScriptOverlapMs,10);
+assert.equal(attributed.identifiedWorkOverlapMs,31);
+assert.equal(attributed.notCoveredByIdentifiedWorkMs,19);
+assert.equal(attributed.notCoveredByMeasuredTaskScriptProducerOrCallbackMs,9);
 for(let i=0;i<50;i++)root.setTimeout(()=>{},0);
 assert.equal(stackCalls,12);
 hitchEnabled=false;callbackTimeoutRestore();
