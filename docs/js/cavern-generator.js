@@ -204,7 +204,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261210exitLocale1'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261210exitAudit3'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -316,7 +316,7 @@
 
     // Use a local vertical rock envelope, not the height of a distant tall
     // ruin chamber. Roof/floor remain the original sculpted surfaces.
-    const cells = [...recess].map(key => key.split(',').map(Number)); // Non-walkable vestibule cells only.
+    const cells = footprint; // Only the connected recess belonging to the selected mouth.
     const x0 = Math.min(...cells.map(cell=>cell[0]))-1, x1 = Math.max(...cells.map(cell=>cell[0]))+2;
     const z0 = Math.min(...cells.map(cell=>cell[1]))-1, z1 = Math.max(...cells.map(cell=>cell[1]))+2;
     let bottom = Infinity, top = -Infinity;
@@ -342,7 +342,7 @@
       exteriorMouth.rockReturns++;
     };
     for (const [c,r] of cells) for (const [dc,dr] of MOUTH_NEIGHBORS) {
-      if (recess.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
+      if (visited.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
       if (dc) {
         const x=c+(dc>0?1:0)-dc*inset; // Vertical return stays on the non-walkable side of its tile boundary.
         appendFace(x,r-inset,x,r+1+inset);
