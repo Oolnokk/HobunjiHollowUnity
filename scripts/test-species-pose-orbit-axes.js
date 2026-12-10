@@ -197,3 +197,23 @@ for (const opts of [
 }
 
 console.log('species pose orbit axes ok');
+
+// Actual grip reach, not holder-origin reach.
+
+{
+ const vec=(x,y,z=0)=>({x,y,z,set(a,b,c){Object.assign(this,{x:a,y:b,z:c});return this;}});
+ const out=vec(0,0),fit=api.fitGripTranslation;
+ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+ assert.equal(fit(out,vec(.4,0),.5),true);near(out.x,0,'reachable pose untouched');
+ assert.equal(fit(out,vec(3,0),1),true);near(out.x,2,'single grip');
+ const a=vec(2,1),b=vec(2,-1);
+ assert.equal(fit(out,a,1.5,b,1.5),true);
+ near(out.x,2-Math.sqrt(1.25),'closest point both spheres');near(out.y,0,'symmetry');
+ near(distance(out,a),1.5,'right');near(distance(out,b),1.5,'left');
+ assert.equal(fit(out,vec(4,0),1,vec(0,0),1),false);near(out.x,2,'impossible span minimax');
+ for(let i=0;i<200;i++){
+  const c=vec(Math.sin(i)*2,Math.cos(i)*2,Math.sin(3*i)),p=vec(c.x+.3,c.y-.2,c.z+.1);
+  assert.equal(fit(out,c,.8,p,.6),true);
+  assert(distance(out,c)<=.8+1e-8&&distance(out,p)<=.6+1e-8);
+ }
+}
