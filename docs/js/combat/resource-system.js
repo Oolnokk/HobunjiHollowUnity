@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 300% of available speed on the ground and 450% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Naturally fades."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 300% of available speed on the ground and 450% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Tothal storms build it in gusts; fire and interiors accelerate recovery."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -877,7 +877,11 @@
     return converted;
   }
 
-  function addAffliction(entity, id, amount, refreshWind = true) {
+  function addAffliction(entity, id, amount) {
+    return applyAfflictionAmount(entity, id, amount, true); // Preserve the existing public three-argument contract and hit wrappers.
+  }
+
+  function applyAfflictionAmount(entity, id, amount, refreshWind) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
@@ -1907,13 +1911,13 @@
     const deps = window.Combat?.deps; // Live area scope and terrain adapter, including multiplayer area ticks.
     const current = deps?.getCurrentArea?.();
     if (!current || !(dt > 0) || !Number.isFinite(dt) || !(entity.health > 0)) { stormWindExposure.delete(entity); return false; }
+    const indoor = current === 'interior' || current.startsWith('map_i_'); // Matches game.js's authoritative building classification without allocating an acoustics object.
+    const intensity = indoor ? 0 : clamp(Number(window.TothalBlizzard?.stormIntensityFor?.(current)) || 0, 0, 1);
+    const wind = hasWindblown(entity);
+    if (!wind && !intensity) { stormWindExposure.delete(entity); return false; } // Clear weather/unafflicted fast path, before actor or fire queries.
     const area = entity === deps.player ? (window.ActorRegistry?.areaOf?.(entity) || current)
       : (window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area);
     if (area !== current) { stormWindExposure.delete(entity); return false; } // Never apply the listener's weather to an off-area actor.
-    const indoor = area === 'interior' || /^map_i_/.test(area) || window.Music?.weatherAcousticsForArea?.(area)?.indoors === true;
-    const intensity = indoor ? 0 : clamp(Number(window.TothalBlizzard?.stormIntensityFor?.(area)) || 0, 0, 1);
-    const wind = hasWindblown(entity);
-    if (!wind && !intensity) { stormWindExposure.delete(entity); return false; } // Clear weather/unafflicted fast path.
     const recover = seconds => recoverAfflictionNaturally(entity, "windblownStamina",
       cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested) * seconds);
     if (indoor || nearWindClearingFire(entity, deps, area)) {
@@ -1928,7 +1932,7 @@
       stormWindExposure.set(entity, state);
     }
     const cycle = STORM_WIND.gustS + STORM_WIND.lullS;
-    let left = Math.min(dt, 10); // Bound catch-up after suspension; normal gameplay uses the shared simulation delta.
+    let left = dt; // Native player and creature ticks already bound catch-up after suspension.
     while (left > 1e-8) {
       const gust = state.phase < STORM_WIND.gustS;
       const span = Math.min(left, (gust ? STORM_WIND.gustS : cycle) - state.phase);
@@ -1938,7 +1942,7 @@
         state.carry = Math.max(0, accrued - amount);
         if (amount > 0) {
           // Environmental grants use the same central stat/cap transaction without attack-only faction guards.
-          addAffliction(entity, "windblownStamina", amount, !state.applied);
+          applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied);
           state.applied = true;
         }
       } else recover(span);
