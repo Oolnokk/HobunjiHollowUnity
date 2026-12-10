@@ -61,6 +61,12 @@
     return sample.strength;
   }
 
+  // World X/Z direction of air travel (not a screen-space precipitation lean).
+  // Keep this one atmospheric direction authority available to other consumers.
+  function directionForArea(area, seconds = currentSeconds()) {
+    const phase = profileForArea(area).phase;
+    return Math.PI * 0.25 + 0.28 * Math.sin(seconds * 0.11 + phase);
+  }
   function vegetationSwayForArea(area, calendar = weatherCalendar(), seconds = currentSeconds()) {
     // Existing grass/foliage shader uniforms expect roughly 0.03 in normal weather,
     // 0.06 in rain and 0.10 in storms. Keep that scale; don't use raw 0..1 wind.
@@ -82,7 +88,7 @@
   }
 
   window.WeatherWind = Object.freeze({
-    profileForArea, gustForArea, strengthForArea, vegetationSwayForArea, getDebugState,
+    profileForArea, gustForArea, strengthForArea, directionForArea, vegetationSwayForArea, getDebugState,
     getStrengthForArea: strengthForArea, // Stable public getter for scene- and audio-facing consumers.
   });
 })();

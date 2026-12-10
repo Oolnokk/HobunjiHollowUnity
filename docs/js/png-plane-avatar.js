@@ -89,7 +89,9 @@
 
   function makeSpriteMaterial(THREE, texture, debugName) {
     if (spritePngSurface?.makeMaterial) {
-      return spritePngSurface.makeMaterial(THREE, texture, debugName);
+      const material = spritePngSurface.makeMaterial(THREE, texture, debugName);
+      // Only assembled humanoid portraits carry the wind-map binding; other sprite materials stay untouched.
+      return window.HobunjiPortraitWindShader?.install(THREE, material) || material;
     }
     return new THREE.MeshBasicMaterial({
       name: debugName, map: texture, transparent: true,
@@ -152,10 +154,13 @@
   function buildTextureSet(THREE, image, backImage) {
     const rearSource = backImage || image;
     const rearOptions = backImage ? { flipX: true } : { flipX: true, blackSilhouette: true };
-    return {
+    const textures = {
       frontOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(image), 'npc_avatar_front_texture'), 'front'),
       backForOriginal: trackPortraitTexture(THREE, makeTextureFromCanvas(THREE, makeVariantCanvas(rearSource, rearOptions), backImage ? 'npc_avatar_back_assembled_texture' : 'npc_avatar_back_silhouette_texture'), 'back'),
     };
+    window.HobunjiPortraitWindShader?.syncTexture(THREE, textures.frontOriginal, image, false);
+    window.HobunjiPortraitWindShader?.syncTexture(THREE, textures.backForOriginal, rearSource, true);
+    return textures;
   }
 
 
@@ -2269,6 +2274,9 @@
     root.userData.sourceCanvas = nextSource;
     drawVariantCanvas(root.userData.frontTexture.image, nextSource);
     root.userData.frontTexture.needsUpdate = true;
+    const windShader = window.HobunjiPortraitWindShader; // Updates only when the cached rigidity canvas changes.
+    const windTHREE = portraitThreeByRoot.get(root);
+    windShader?.syncTexture(windTHREE, root.userData.frontTexture, nextSource, false);
     syncPortraitGlow(portraitThreeByRoot.get(root), root, nextSource);
 
     const nextBack = options.backCanvas || options.backImage || root.userData.backCanvas;
@@ -2276,10 +2284,12 @@
       root.userData.backCanvas = nextBack;
       drawVariantCanvas(root.userData.backTexture.image, nextBack, { flipX: true });
       root.userData.backTexture.needsUpdate = true;
+      windShader?.syncTexture(windTHREE, root.userData.backTexture, nextBack, true);
       root.userData.backTextureUsesSilhouette = false;
     } else if (options.refreshSilhouette && root.userData.backTexture && root.userData.backTextureUsesSilhouette) {
       drawVariantCanvas(root.userData.backTexture.image, nextSource, { flipX: true, blackSilhouette: true });
       root.userData.backTexture.needsUpdate = true;
+      windShader?.syncTexture(windTHREE, root.userData.backTexture, nextSource, true);
     }
     return true;
   }
