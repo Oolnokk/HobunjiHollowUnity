@@ -492,6 +492,11 @@
       gap: .14dvh;
       transition: none;
     }
+    /* Each lower resource track is 90% as long as the one above it. */
+    #targetVitalsBar .vb-row { margin-inline: auto; }
+    #targetVitalsBar #tvbHealthRow { width: 100%; }
+    #targetVitalsBar #tvbStaminaRow { width: 90%; }
+    #targetVitalsBar #tvbFootingRow { width: 81%; }
     #targetVitalsBar .vb-track {
       height: max(8px, 1.38dvh);
       min-height: 8px;
