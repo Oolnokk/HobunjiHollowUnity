@@ -1757,20 +1757,24 @@
       detail.renderPhaseMs = detail.preRenderMs === null ? null : duration - detail.preRenderMs;
       detail.styleToEndMs = layout > 0 && layout >= start && layout <= end ? end - layout : null;
       let scriptMs = 0;
-      const top = []; // Keep only five largest script records; never retain browser entry objects.
+      const top = [], gapScripts=[]; // Preserve trigger's top five and up to 48 script spans for gap attribution.
+      let omittedGapScripts=0;
       for (const script of entry.scripts || []) {
         const ms = Math.max(0, numeric(script.duration) || 0);
         scriptMs += ms;
-        if (top.length >= 5 && ms <= top[top.length - 1].durationMs) continue;
-        top.push({ source: hitchSource(script.sourceURL), functionName: scalar(script.sourceFunctionName),
+        const row={ source: hitchSource(script.sourceURL), functionName: scalar(script.sourceFunctionName),
           invokerType: scalar(script.invokerType), durationMs: ms, forcedLayoutMs: numeric(script.forcedStyleAndLayoutDuration),
-          startMs: numeric(script.startTime), sourceCharPosition: numeric(script.sourceCharPosition) });
+          startMs: numeric(script.startTime), sourceCharPosition: numeric(script.sourceCharPosition) };
+        if(gapScripts.length<48)gapScripts.push(row);else omittedGapScripts++;
+        if (top.length >= 5 && ms <= top[top.length - 1].durationMs) continue;
+        top.push(row);
         top.sort((a, b) => b.durationMs - a.durationMs);
         if (top.length > 5) top.pop();
       }
       detail.scriptMs = scriptMs;
       detail.unattributedMs = Math.max(0, duration - scriptMs);
       detail.scripts = top;
+      detail.gapScripts=gapScripts;detail.omittedGapScripts=omittedGapScripts;
     }
     return detail;
   }
@@ -1786,7 +1790,8 @@
     bucket.count++;
     if (bucket.entries.length >= HITCH_BROWSER_REPORT_LIMIT &&
         overlapMs <= bucket.entries[bucket.entries.length - 1].overlapMs) return;
-    bucket.entries.push({ ...detail, overlapMs });
+    const {gapScripts,omittedGapScripts,...summary}=detail; // Keep legacy trigger export compact; full evidence is exported once below.
+    bucket.entries.push({ ...summary, overlapMs });
     bucket.entries.sort((a,b) => b.overlapMs - a.overlapMs);
     if (bucket.entries.length > HITCH_BROWSER_REPORT_LIMIT) bucket.entries.pop();
   }
@@ -1841,7 +1846,7 @@
       if(next.frameId!==previous.frameId+1||previous.area!==next.area||!previous.driverCompleted||!next.driverCompleted)continue;
       const lo=previous.schedulerEndMs,hi=next.schedulerStartMs;
       if(hi<lo)continue;
-      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],bySource=new Map();
+      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],bySource=new Map(),byProducer=new Map();
       const clip=(a,b)=>clippedInterval(a,b,lo,hi);
       for(const entry of entries){
         const end=entry.startMs+entry.durationMs,span=clip(entry.startMs,end);
@@ -1850,7 +1855,7 @@
         loafs.push(span);
         if(Number.isFinite(entry.styleToEndMs))layout.push(clip(end-entry.styleToEndMs,end));
         if(Number.isFinite(entry.renderPhaseMs))render.push(clip(end-entry.renderPhaseMs,end));
-        for(const script of entry.scripts||[]){
+        for(const script of entry.gapScripts||entry.scripts||[]){
           if(!Number.isFinite(script.startMs))continue;
           const part=clip(script.startMs,script.startMs+script.durationMs);
           if(!part)continue;
@@ -1861,11 +1866,12 @@
         }
       }
       for(const event of activities){
-        const part=clip(event.startMs,event.endMs);if(part)producers.push(part);
+        const part=clip(event.startMs,event.endMs);if(part){producers.push(part);if(!byProducer.has(event.label))byProducer.set(event.label,[]);byProducer.get(event.label).push(part);}
       }
       const recorder=Number.isFinite(next.previousRecorderTailMs)?clip(lo,lo+next.previousRecorderTailMs):null;
       const browserEnvelopeMs=unionIntervalMs([...tasks,...loafs]);
       const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,recorder]);
+      const taskOrScriptMs=unionIntervalMs([...tasks,...scripts,...producers,recorder]); // LoAF coverage alone does not identify work.
       gaps.push({previousFrameId:previous.frameId,nextFrameId:next.frameId,startMs:lo,endMs:hi,gapMs:hi-lo,
         recorderTailMs:recorder?recorder[1]-recorder[0]:Number.isFinite(next.previousRecorderTailMs)?0:null,
         longTaskOverlapMs:report.browser?.longtask?.supported?unionIntervalMs(tasks):null,
@@ -1875,10 +1881,16 @@
         styleToEndOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(layout):null,
         producerActivityOverlapMs:unionIntervalMs(producers),
         browserEnvelopeMs,uncoveredByReportedIntervalsMs:Math.max(0,hi-lo-measuredEnvelopeMs),
+        taskScriptOrProducerOverlapMs:taskOrScriptMs,notCoveredByTaskScriptOrProducerMs:Math.max(0,hi-lo-taskOrScriptMs),
+        nextRafCallbackDelayMs:Number.isFinite(next.rafTimestamp)?hi-next.rafTimestamp:null,
+        rafTimestampDeltaMs:Number.isFinite(next.rafTimestamp)&&Number.isFinite(previous.rafTimestamp)?next.rafTimestamp-previous.rafTimestamp:null,
+        producerSources:[...byProducer].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,8),
         scriptSources:[...bySource].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,5)});
     }
     return {gaps,evidenceEntries:entries.length,evidenceMayBeTruncated:!!evidence?.truncated,
-      note:'Adjacent completed same-area frames only. Browser intervals, scripts, producer activity and recorder tail may overlap; do not add their columns. LoAF envelopes/render phases are not pure CPU or GPU time. Script overlap uses up to five reported scripts per LoAF; short tasks, GC, pacing, GPU/OS and missing entries remain possible. Uncovered time is outside retained reported intervals, not a diagnosis.'};
+      omittedBrowserScripts:entries.reduce((sum,e)=>sum+(e.omittedGapScripts||0),0),
+      evidence:entries, // Raw bounded spans permit independent reanalysis of gaps and cross-report deduplication.
+      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByTaskScriptOrProducerMs, not just uncoveredByReportedIntervalsMs. RAF timestamp differences describe browser callback timing, not GPU latency. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
   }
   function exportHitchHistory() {
     drainHitchBrowser();
@@ -2146,7 +2158,12 @@
     const preFrames=hitchTimingSlots.filter(f=>f.id!==null && f.area===area && f.id<frameId && f.endMs>0).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame);
     const previous=preFrames.at(-1)?.frameId===frameId-1 ? preFrames.at(-1) : previousHitchTiming(frameId);
     const activities=hitchActivities.filter(e=>e.area===area && e.endMs>=intervalStart-5000 && e.startMs<=ts);
+    const renderer=root.__hobunjiGameRenderer; // Capture actual renderer/settings and commit URL without arbitrary query values.
     const report = {
+      captureBuild:{commit:typeof location!=='undefined'?(location.pathname||'').match(/(?:^|\/)([a-f0-9]{40})(?:\/|$)/i)?.[1]||null:null,
+        renderer:renderer?.isWebGPURenderer?'webgpu-renderer':renderer?.isWebGLRenderer?'webgl-renderer':null,
+        backend:scalar(renderer?.backend?.constructor?.name),pixelRatio:numeric(renderer?.getPixelRatio?.()),
+        fullResidency:root.WildernessChunks?.isFullMode?.()??null,profilerEnabled,gpuSyncDiagnosticEnabled},
       intervalStartMs: intervalStart, intervalEndMs: ts,
       intervalBreakdown:hitchIntervalBreakdown(intervalStart,ts,area,frameId),
       browser: hitchBrowserReport(ts - dt),
@@ -2315,6 +2332,7 @@
   root.GameplayHitchRecorder = Object.freeze({
     isEnabled: () => hitchEnabled, isCapturingFrame: () => !!hitchTimingFrame && hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
     setMode:setRecorderMode, notePlayerLunge, noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
+    noteMeasuredSpan(label,start,end){if(hitchEnabled&&end-start>=2)appendHitchActivity(label,null,start,end,null,null,null);}, // Synchronous producer spans; never mark async waits as CPU.
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: exportHitchHistory,
   });
