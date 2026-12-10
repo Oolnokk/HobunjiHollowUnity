@@ -83,7 +83,7 @@ const {chromium}=require('playwright');
     });
     assert.deepEqual(ink.first,[18]);assert.deepEqual(ink.middle,[18]);assert.deepEqual(ink.last,[18]);assert.equal(ink.debug.bakedBytes,32*8*4);assert.equal(ink.debug.lastGrowth.frames,1);assert.deepEqual(ink.off,[]);assert.equal(ink.debug.lastError,'');assert.deepEqual(errors,[]);
     const editor=await browser.newPage({viewport:{width:430,height:880},hasTouch:true});
-    const editorErrors=[];editor.on('pageerror',e=>editorErrors.push(String(e)));
+    const editorErrors=[],editorRequests=[];editor.on('pageerror',e=>editorErrors.push(e.stack||String(e)));editor.on('request',r=>editorRequests.push(r.url()));
     await editor.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',route=>route.fulfill({path:require.resolve('three/build/three.min.js'),contentType:'text/javascript'}));
     await editor.route('https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js',route=>route.fulfill({path:require.resolve('three/examples/js/controls/OrbitControls.js'),contentType:'text/javascript'}));
     await editor.goto('http://127.0.0.1:'+server.address().port+'/docs/tools/particle-compositor/index.html',{waitUntil:'domcontentloaded'});
@@ -100,6 +100,6 @@ const {chromium}=require('playwright');
     await editor.waitForFunction(()=>{const s=window.ParticleCompositorEditor?.debugSnapshot();return s?.npc&&!s.npcLoading&&s.recipe==='status-frostbittenStamina'&&s.live>0;},null,{timeout:120000});
     const anatomy=await editor.evaluate(()=>window.ParticleCompositorEditor.debugSnapshot());
     for(const id of ['head','leftHand','rightHand','leftFoot','rightFoot','leftKnee','rightKnee','ground'])assert.ok(anatomy.anchors.includes(id),id+' missing: '+JSON.stringify(anatomy));
-    assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);await editor.close();
+    assert.equal(anatomy.error,'');assert.deepEqual(editorErrors,[]);assert.ok(editorRequests.some(url=>url.includes('/procedural-hand-frame-driver.js')));assert.ok(!editorRequests.some(url=>/\/(weapon-idle-body-yaw-runtime|weapon-stance-drop-runtime)\.js(?:[?#]|$)/.test(url)),'standalone particle editor must not request game-only pose owners');await editor.close();
   }finally{await browser.close();server.close();}
 })().catch(e=>{server.close();console.error(e);process.exitCode=1;});
