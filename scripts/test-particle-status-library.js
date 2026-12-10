@@ -44,7 +44,7 @@ for(const entry of manifest.entries){
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
-for(const id of ['bruisedHealth','congealedHealth','woundedHealth','enfeebled','inhibited']){
+for(const id of ['bruisedHealth','congealedHealth','enfeebled','inhibited']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
   assert.ok(recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be paint-only');
 }
@@ -53,7 +53,14 @@ for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown'
   assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must have neither particles nor paint');
 }
 const blood=JSON.parse(read(base+'afflictions/bleedingHealth.json'));
-assert.equal(blood.layers[0].opacity,.8);assert.equal(blood.layers[0].rate,5);assert.equal(blood.surfaces[0].opacity,.78);
+assert.equal(blood.layers[0].opacity,.8);assert.equal(blood.layers[0].rate,5);
+// The individual-status variant never paints the former wound/fissure recipes.
+for(const id of ['bleedingHealth','woundedStamina','woundedHealth','rentHealth','veilmarkedHealth','brittle']){
+  const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
+  assert.ok(!recipe.surfaces?.length,id+' must not paint cuts');
+}
+const statusSource=read('docs/js/status-vfx.js');
+assert.doesNotMatch(statusSource,/HobunjiCharacterSpine|setInjury|updatePosture|fullPortraitCuts|bodySpaceCuts/);
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
 
 
@@ -67,7 +74,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
     RuntimeFrameScheduler:{register(_id,fn){tick=fn;},setEnabled(_id,value){enabled=value;}},
     Combat:{deps:{player,getPlayerMesh:()=>root}},WorldRenderPipeline:{getActiveScene:()=>scene},
     ParticleAnatomy:{create:()=>({})},
-    ParticleCompositor:{load:id=>Promise.resolve(defs.get(id)),capacityFor:window.ParticleCompositor.capacityFor,playAtAnchor(id,_root,options){plays++;lastOptions=options;const instance={disposed:false,spriteCapacity:window.ParticleCompositor.capacityFor(defs.get(id)).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;}},
+    ParticleCompositor:{load:id=>Promise.resolve(defs.get(id)),capacityFor:window.ParticleCompositor.capacityFor,playAtAnchor(id,_root,options){if(id.endsWith('-burst')){lastOptions=id;return null;}plays++;lastOptions=options;const instance={disposed:false,spriteCapacity:window.ParticleCompositor.capacityFor(defs.get(id)).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;}},
     ActorSurfaceEffects:{apply(){applies++;return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false,setBuildup(){}}
   };
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
@@ -75,6 +82,9 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown'])live.StatusVfx.changed({health:100},id,99);
   assert.equal(enabled,false,'animation-only conditions never schedule the VFX owner');
   assert.equal(live.StatusVfx.debugSnapshot().actors,0);
+  live.StatusVfx.changed(player,'woundedHealth',30);assert.equal(enabled,false,'burst-only wounds never allocate persistent effects');
+  live.StatusVfx.trigger(player,'woundedHealth');assert.equal(lastOptions,'status-woundedHealth-burst');
+  live.StatusVfx.trigger(player,'bruisedHealth');assert.equal(lastOptions,'status-woundedHealth-burst','un-authored bursts are ignored');
   live.StatusVfx.initialize(player);assert.ok(enabled);await advance();await advance();
   assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are paint-only or intentionally silent');
   assert.equal(applies,1);assert.equal(lastOptions.requireComplete,true);

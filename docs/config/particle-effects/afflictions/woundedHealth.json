@@ -74,42 +74,5 @@
       "enabled": false
     }
   ],
-  "effectMode": "cycle",
-  "surfaces": [
-    {
-      "name": "Deep cuts",
-      "mode": "reveal",
-      "shape": "strips",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#a82b35",
-      "ink": "#21090d",
-      "opacity": 0.95,
-      "strips": [
-        {
-          "x": 0.31,
-          "y": 0.56,
-          "length": 0.26,
-          "width": 0.015,
-          "angle": -36
-        },
-        {
-          "x": 0.66,
-          "y": 0.7,
-          "length": 0.23,
-          "width": 0.013,
-          "angle": -30
-        },
-        {
-          "x": 0.48,
-          "y": 0.82,
-          "length": 0.15,
-          "width": 0.011,
-          "angle": 22
-        }
-      ]
-    }
-  ]
+  "effectMode": "cycle"
 }

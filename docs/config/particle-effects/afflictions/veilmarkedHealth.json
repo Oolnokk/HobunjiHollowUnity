@@ -73,35 +73,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Exposed spirit cross-mark",
-      "mode": "reveal",
-      "shape": "strips",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#d7b6ee",
-      "ink": "#61477f",
-      "opacity": 0.85,
-      "strips": [
-        {
-          "x": 0.5,
-          "y": 0.66,
-          "length": 0.27,
-          "width": 0.012,
-          "angle": 42
-        },
-        {
-          "x": 0.5,
-          "y": 0.66,
-          "length": 0.27,
-          "width": 0.012,
-          "angle": -42
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

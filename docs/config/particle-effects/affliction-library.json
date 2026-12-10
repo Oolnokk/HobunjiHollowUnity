@@ -15,7 +15,7 @@
       "category": "affliction",
       "recipe": "status-woundedStamina",
       "path": "afflictions/woundedStamina.json",
-      "metaphor": "Strained wound cuts; Occasional sharp exertion-pain rays",
+      "metaphor": "Occasional sharp exertion-pain rays; action-triggered blood burst",
       "instantPath": "afflictions/woundedStamina-burst.json",
       "instantRecipe": "status-woundedStamina-burst"
     },
@@ -25,7 +25,7 @@
       "category": "affliction",
       "recipe": "status-bleedingHealth",
       "path": "afflictions/bleedingHealth.json",
-      "metaphor": "Fresh blood runs; Heavy blood drips from torso"
+      "metaphor": "Heavy blood drips from torso"
     },
     {
       "id": "congealedHealth",
@@ -41,7 +41,7 @@
       "category": "affliction",
       "recipe": "status-rentHealth",
       "path": "afflictions/rentHealth.json",
-      "metaphor": "Rended soul fissures; Rare fragments of rended life"
+      "metaphor": "Rare fragments of rended life"
     },
     {
       "id": "infectedStamina",
@@ -207,7 +207,7 @@
       "category": "affliction",
       "recipe": "status-veilmarkedHealth",
       "path": "afflictions/veilmarkedHealth.json",
-      "metaphor": "Exposed spirit cross-mark; Rare sharp pale veil glint"
+      "metaphor": "Rare sharp pale veil glint"
     },
     {
       "id": "currentStamina",
@@ -319,7 +319,7 @@
       "category": "debuff",
       "recipe": "status-brittle",
       "path": "afflictions/brittle.json",
-      "metaphor": "Fine chalk fissures on feet; Rare little chalk fracture sparks"
+      "metaphor": "Rare little chalk fracture sparks"
     },
     {
       "id": "taxed",
@@ -431,7 +431,7 @@
       "category": "affliction",
       "recipe": "status-woundedHealth",
       "path": "afflictions/woundedHealth.json",
-      "metaphor": "Deep cuts",
+      "metaphor": "Action-triggered blood burst only; no persistent wound marks",
       "instantPath": "afflictions/woundedHealth-burst.json",
       "instantRecipe": "status-woundedHealth-burst"
     },

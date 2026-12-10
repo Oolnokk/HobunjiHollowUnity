@@ -2,7 +2,9 @@
 (function(global){
 'use strict';
 const ID='status-vfx',actors=new Map(),recipes=new Map(),pending=new Set(),MAX_CYCLE_SPRITES=112; // Reserve headroom for immediate combat effects.
-const SILENT_STATUS_IDS=new Set(['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','exhausted']); // Animation-only states do not create visual owners or load recipes.
+const SILENT_STATUS_IDS=new Set(['drunkenFooting','drunkenHealth','shamblingFooting','toddlingFooting','toddlingHealth','shamblingHealth','knockdown','exhausted','woundedHealth']); // Animation-only states and burst-only Wounded Health do not allocate persistent VFX.
+const INSTANT_STATUS_IDS=new Set(['woundedHealth','woundedStamina','infectedStamina','shatteredStamina','frostbittenStamina']); // Only authored punishment bursts may be played.
+const burstCooldowns=new WeakMap(); // Per-actor burst throttling also works without a persistent recipe.
 let registered=false,enabled=false,elapsed=0,lastError='';
 function ensure(){
  if(!registered&&global.RuntimeFrameScheduler?.register){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'StatusVfx',enabled:false});registered=true;}
@@ -11,7 +13,7 @@ function ensure(){
 function cleanup(state){for(const i of state.loops.values())i?.dispose();state.loops.clear();if(state.root)global.ActorSurfaceEffects?.clear(state.root);state.root=null;state.anatomy=null;state.surfaceKey='';state.surfaceRetryAt=0;state.surfaceCheckAt=0;state.surfacePending=null;}
 function changed(entity,id,amount){
  if(!entity||entity.stableRole==='shoulderPet'||(SILENT_STATUS_IDS.has(id)&&id!=='exhausted'))return;let state=actors.get(entity);if(!state&&!(amount>0))return;
- if(!state){state={amounts:Object.create(null),loops:new Map(),root:null,anatomy:null,surfaceKey:'',missing:0,cooldowns:Object.create(null)};actors.set(entity,state);}
+ if(!state){state={amounts:Object.create(null),loops:new Map(),root:null,anatomy:null,surfaceKey:'',missing:0};actors.set(entity,state);}
  if(amount>0)state.amounts[id]=amount;else{delete state.amounts[id];state.loops.get(id)?.dispose();state.loops.delete(id);}
  ensure();
 }
@@ -21,11 +23,12 @@ function rootFor(entity){if(entity===global.Combat?.deps?.player)return global.P
 function inScene(root,scene){for(let p=root;p;p=p.parent)if(p===scene)return true;return false;}
 function request(id){if(recipes.has(id)||pending.has(id))return;pending.add(id);global.ParticleCompositor.load(id).then(def=>recipes.set(id,def)).catch(e=>{lastError=String(e.message||e);recipes.set(id,null);}).finally(()=>pending.delete(id));}
 function trigger(entity,id){
- if(SILENT_STATUS_IDS.has(id))return;
+ if(!entity||!INSTANT_STATUS_IDS.has(id)||global.Combat?.shouldPresentCombatVfx?.(entity)===false)return;
  try{const scene=global.WorldRenderPipeline?.getActiveScene?.(),root=rootFor(entity);if(!scene||!root?.getWorldPosition||!inScene(root,scene))return;
  const key='status-'+id+'-burst',state=actors.get(entity),now=global.performance?.now?.()||Date.now();
- if(state&&(state.cooldowns[id]||-Infinity)+100>now)return;
- if(state)state.cooldowns[id]=now;
+ let clocks=burstCooldowns.get(entity);if(!clocks){clocks=new Map();burstCooldowns.set(entity,clocks);}
+ if(now-(clocks.get(id)??-Infinity)<100)return;
+ clocks.set(id,now);
  global.ParticleCompositor.playAtAnchor(key,root,{scene,anatomy:state?.root===root?state.anatomy:anatomyFor(entity,root)});
  }catch(e){lastError=String(e.message||e);}
 }
@@ -39,8 +42,9 @@ function frame({deltaMs}){
    const ids=Object.keys(state.amounts).filter(id=>!SILENT_STATUS_IDS.has(id)).sort(); // Stable mask composition order for identical sets of conditions.
    if(!ids.length||entity.health<=0){cleanup(state);actors.delete(entity);continue;}
    const root=rootFor(entity);if(!root?.getWorldPosition||!inScene(root,scene)){
-     if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;
+     if(state.root)cleanup(state);state.missing+=delta;if(state.missing>5000&&!root?.parent&&entity!==global.Combat?.deps?.player)actors.delete(entity);continue;
    }state.missing=0;
+   if(global.Combat?.shouldPresentCombatVfx?.(entity)===false){if(state.root)cleanup(state);continue;}
    if(state.root!==root){cleanup(state);state.root=root;state.anatomy=anatomyFor(entity,root);}
    const surfaces=[];
    for(const id of ids){
