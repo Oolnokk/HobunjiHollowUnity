@@ -158,4 +158,64 @@ new Function(animalElevationSource);
     'surface diagnostics identify the corrected outdoor livestock entity');
 }
 
+
+// Furniture shares the terrain material-seam layer but must never inherit
+// terrain vertex displacement, either on initial sync or late scene.add.
+{
+  const microtasks = []; // Explicitly flush the actual late-add hook after tagging.
+  const grid = Array.from({length: 5}, () => Array.from({length: 5}, () => ({elevTier: 0})));
+  class Vector {
+    set(x,y,z) { Object.assign(this,{x,y,z}); return this; }
+    copy(v) { return this.set(v.x,v.y,v.z); }
+    applyMatrix4(m) { return this.set(this.x+m.x,this.y+m.y,this.z+m.z); }
+  }
+  const matrix = (x=0,y=0,z=0) => ({
+    x,y,z, clone() { return matrix(this.x,this.y,this.z); },
+    invert() { this.x=-this.x; this.y=-this.y; this.z=-this.z; return this; },
+  });
+  function geometry(y=0) {
+    const positions = { count: 1, getX: () => .2, getY: () => y, getZ: () => 0,
+      setXYZ(_x,nextY,_z) { y=nextY; } };
+    return { attributes: {position:positions}, clone() { return geometry(y); } };
+  }
+  function mesh(terrain=false) {
+    return {
+      isMesh:true, layers:{mask:9}, geometry:geometry(), userData:terrain ? {hobunjiTerrainEdgeIdColor:{}} : {},
+      matrixWorld:matrix(2.5,0,2.5), updateMatrixWorld() {},
+      getWorldPosition(out) { return out.set(2.5,0,2.5); },
+    };
+  }
+  const group = (...children) => ({ traverse(fn) { fn(this); children.forEach(fn); } });
+  const floor = mesh(true), processorPart = mesh(), decorPart = mesh();
+  const objects = [floor, group(processorPart), group(decorPart)];
+  const scene = {
+    add(...roots) { objects.push(...roots); return this; },
+    updateMatrixWorld() {},
+    traverse(fn) { for (const root of objects) root.traverse ? root.traverse(fn) : fn(root); },
+  };
+  const window = {
+    BuildingSubtleElevation: {rebuildMapVisualHeights(map) { map.visualHeights = {'2,2':.4}; }},
+    TerrainPreview: {sampleVisualHeight(_heights,x) { return .4+(x-2.5)*.1; }},
+  };
+  const source = fs.readFileSync('docs/js/player-house-elevation.js','utf8');
+  vm.runInNewContext(source,{window,THREE:{Vector3:Vector},queueMicrotask:fn=>microtasks.push(fn)});
+  const controller = window.PlayerHouseElevation.create({cols:5,rows:5,scene,getGrid:()=>grid,getPieces:()=>[{col:2,row:2,w:1,h:1}]});
+  const processorGeometry = processorPart.geometry, decorGeometry = decorPart.geometry;
+  controller.sync();
+  assert.ok(Math.abs(floor.geometry.attributes.position.getY(0)-.42)<1e-9,'terrain still bends along the slope');
+  assert.equal(processorPart.geometry,processorGeometry,'processor geometry remains authored');
+  assert.equal(decorPart.geometry,decorGeometry,'ordinary furniture is protected too');
+  assert.equal(processorPart.userData.playerHouseElevationStamp,undefined,'processor never receives terrain mutation stamp');
+  const lateFloor=mesh(), latePart=mesh(), lateGeometry=latePart.geometry;
+  scene.add(lateFloor,group(latePart));
+  lateFloor.userData.hobunjiTerrainEdgeIdColor={}; // Actual game stamps after scene.add.
+  microtasks.splice(0).forEach(fn=>fn());
+  assert.ok(Math.abs(lateFloor.geometry.attributes.position.getY(0)-.42)<1e-9,'late terrain receives the slope');
+  assert.equal(latePart.geometry,lateGeometry,'late processor remains unmodified');
+  controller.sync(true);
+  assert.ok(Math.abs(floor.geometry.attributes.position.getY(0)-.42)<1e-9,'same stamp does not accumulate terrain lift');
+  assert.equal(processorPart.geometry,processorGeometry,'forced refresh cannot distort furniture');
+  controller.dispose();
+}
+
 console.log('farm animal subtle-elevation regression checks passed');
