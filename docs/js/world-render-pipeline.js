@@ -678,7 +678,9 @@
       occlusionFrame.walkers = deps.npcWalkers; occlusionFrame.hostiles = deps.hostileObjects; occlusionFrame.area = area;
       window.ActorRenderOcclusion?.beginFrame?.(occlusionFrame);
       window.CloudForestFog?.prepareDungeonMistFrame?.(now,deps.settings.cloudForestFog()); // Independent of the legacy cloud-forest update toggle.
-      window.CloudForestFog?.prepareKanthicGlyphFrame?.(activeScene,now,camera); // Hide base-pass glow; only the occupied region receives depth-tested emission.
+      const piercingPreparePerf = renderPassPerf ? PerfProfiler.begin('render: darkness piercing preparation') : null; // Includes ghost proxy traversal when the march is visible.
+      try { window.CloudForestFog?.prepareKanthicGlyphFrame?.(activeScene,now,camera); }
+      finally { PerfProfiler?.end(piercingPreparePerf); } // Hide base-pass glow; only the occupied region receives depth-tested emission.
       const overlayOwner = window.OutlineRenderPerformance;
       if (overlayOwner?.prepareWorldTextOverlay) {
         const activeScores = window.PuzzleCaveEntrances?.activeScoreMeshes?.(area, activeScene); // Authoritative plate state, both render modes.
@@ -943,7 +945,9 @@
       PerfProfiler?.end(rpMistPerf);
     }
     pass('kanthicEngraving');
-    window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene); // World depth is still intact in mainRT.
+    const piercingPerf = PerfProfiler?.begin('render: darkness piercing replay');
+    try { window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene); } // World depth is still intact in mainRT.
+    finally { PerfProfiler?.end(piercingPerf); }
     renderer.autoClearColor = true;
     renderer.autoClearDepth = true;
 
@@ -1011,7 +1015,9 @@
         renderer.autoClearDepth = true;
       }
       pass('kanthicEngraving');
-      window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene,true);
+      const piercingPerf = PerfProfiler?.begin('render: darkness piercing replay');
+      try { window.CloudForestFog?.renderKanthicGlyphFrame?.(renderer,camera,activeScene,true); }
+      finally { PerfProfiler?.end(piercingPerf); }
       worldPresented = true;
     } finally {
       finishScore?.(worldPresented);

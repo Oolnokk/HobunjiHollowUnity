@@ -419,7 +419,12 @@ function loadImg(relPath) {
   // repo-root layout when that request actually fails; racing both candidates
   // made every successful portrait emit a spurious fallback 404.
   const promise = uniqueCandidates.reduce(
-    (chain, url) => chain.catch(() => tryLoadUrl(url)),
+    (chain, url) => chain.catch(() => {
+      // Keep the raw image request block intact: commit-pinned Animation Author
+      // installs its bounded mirror fallback there. Shared hits need no request.
+      const shared=globalThis.FullPreloadRuntime?.getDecodedImage?.(url);
+      return shared || tryLoadUrl(url);
+    }),
     Promise.reject()
   ).catch(() => {
     const error = new Error(`Failed to load portrait asset "${relPath}"`);

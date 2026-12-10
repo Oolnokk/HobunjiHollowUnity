@@ -7,10 +7,10 @@ const end=game.indexOf('      async function prepareCutsceneAssets(',start);
 assert(start>=0&&end>start);
 const make=new Function('deps', 'const {window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,syncCompanionFromWhistle,fullBootArtPins,_genotypeTextureResidency,_genotypeTexCache,_genotypeTexPending,_getGenotypeTextures}=deps;\n'+game.slice(start,end)+'\nreturn prepareFullBootCreatureArt;');
 
-function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
+function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null,artBudgetBytes}={}){
   let active=true; // Generation lifetime controlled by the fake loader.
   const calls=[],events=[],released=[]; // Observable order and ownership.
-  const cache={front:new Map()},pending=new Map(),pins=new Map(),held=new Map();
+  const cache={front:new Map()},pending=new Map(),pins=new Map(),held=new Map(),warm=new Set();
   const player={x:0,y:0},currentArea='local';
   const actor=(id,areaId,x,extras={})=>({creatureKey:'wolf',genotype:{sig:id},health:1,areaId,x,y:0,def:{sprites:{idle:'idle.png',run:['run.png']}},...extras});
   const shoulder=actor('shoulder','local',0,{stableRole:'shoulderPet',master:player});
@@ -30,14 +30,14 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
   const renderer={SPECIES:{wolf:{},nelk:{}},genotypeSignature:(_kind,g)=>g.sig,eyeStateKey,
     eyeStatesForKind:kind=>kind==='nelk'?['A','B','C','D']:[false,true]};
   const window={CreatureGenetics:{SPECIES_ALIAS:{}},CreatureGeneticsRender:renderer,
-    FullPreloadRuntime:{isActive:g=>g===1&&active},
+    FullPreloadRuntime:{isActive:g=>g===1&&active,artBudgetBytes},
     PlayerBodyAttachmentBridge:{prepareArrivalAppearance:c=>events.push('shoulder:'+c.genotype.sig)}};
   if(existingKey)cache.front.set(existingKey,{});
   const deps={window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,
     syncCompanionFromWhistle(){events.push('sync');shoulderPetObjects.add(shoulder);companionObjects.add(companion);},
     fullBootArtPins:pins,_genotypeTexCache:cache,_genotypeTexPending:pending,
     _genotypeTextureResidency:{snapshot:()=>({estimatedBytes:cache.front.size*cost}),
-      retain:(pin,key)=>held.set(pin,key),release:pin=>{released.push(held.get(pin));held.delete(pin);}},
+      retain:(pin,key)=>held.set(pin,key),release:pin=>{if(held.has(pin))released.push(held.get(pin));held.delete(pin);},releaseWarm:pin=>{warm.add(held.get(pin));held.delete(pin);}},
     _getGenotypeTextures(kind,frame,g,eye,priority){
       const key=kind+'|'+frame+'|'+g.sig+'|'+eyeStateKey(eye);
       calls.push({key,priority});assert([...held.values()].includes(key),'reserve before composition');
@@ -46,7 +46,7 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
         if(key!==failKey)cache.front.set(key,{});
       }));
     }};
-  return {run:()=>make(deps)(1),calls,events,pins,held,released,cache};
+  return {run:()=>make(deps)(1),calls,events,pins,held,released,cache,warm};
 }
 
 (async()=>{
@@ -57,7 +57,7 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
   assert.equal(all.calls[0].priority,'shoulder-initial');
   assert.equal(all.calls[1].priority,'pet-initial');
   assert.equal(result.firstPrepared,expected.length);
-  assert.equal(result.prepared,all.pins.size);
+  assert.equal(result.prepared,all.warm.size);assert.equal(all.pins.size,0);assert.equal(all.held.size,0,'successful preload retains no permanent live pins');
   assert.equal(result.failed,0);
   assert.equal(new Set(all.calls.map(c=>c.key)).size,all.calls.length,'deduplicate exact texture keys');
   assert(!all.calls.some(c=>/\|(?:dead|humanoid|swarm|veteran)\|/.test(c.key)),'skip dead/non-sprite actors and use veteran render genotype');
@@ -67,17 +67,23 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
   assert.deepEqual(tight.calls.map(c=>c.key),expected,'limited budget pays for first appearances before extras');
   assert.equal(limited.firstSkipped,0);assert.equal(limited.extraPrepared,0);assert(limited.extraSkipped>0);
 
+  const roomy=fixture({cost:64*1024*1024,artBudgetBytes:768*1024*1024});
+  const roomyResult=await roomy.run();
+  assert.equal(roomyResult.budgetBytes,768*1024*1024);
+  assert.equal(roomyResult.firstSkipped,0);
+  assert(roomyResult.extraPrepared>0,'desktop budget retains more animation variants');
+
   const missing=fixture({failKey:expected[2]});const failed=await missing.run();
   assert.equal(failed.firstFailed,1);assert.equal(failed.failed,1);
-  assert(missing.released.includes(expected[2]));assert(!missing.pins.has(expected[2]));
-  assert(missing.pins.has(expected[3]),'failure does not strand following animals');
+  assert(missing.released.includes(expected[2]));assert(!missing.warm.has(expected[2]));
+  assert(missing.warm.has(expected[3]),'failure does not strand following animals');
 
   const cancelled=fixture({cancelKey:expected[1]});await cancelled.run();
   assert.deepEqual(cancelled.calls.map(c=>c.key),expected.slice(0,2));
   assert.deepEqual(cancelled.released,[expected[1]],'in-flight cancellation releases its pin');
-  assert.equal(cancelled.held.size,1,'already completed pins remain owned by the existing full boot cache');
+  assert.equal(cancelled.held.size,0,'cancelled generation retains no reservations');assert(cancelled.warm.has(expected[0]),'completed art remains evictable');
 
   const cached=fixture({existingKey:expected[0]});const reused=await cached.run();
-  assert.equal(reused.cached,1);assert(cached.pins.has(expected[0]));
+  assert.equal(reused.cached,1);assert(cached.warm.has(expected[0]));
   console.log('Full boot animal art: actual pet synchronization, first-frame priority, genotype identity, budget, deduplication and cancellation passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
