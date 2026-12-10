@@ -166,6 +166,10 @@ for (const combo of ['pokeCombo', 'swingCombo']) for (const id of Object.keys(Co
   const expected = runtime.AttackPoseTemplates.poseFor(runtime.AttackPoseTemplates.quickTemplateId(id, combo));
   assert.equal(JSON.stringify(visualCall.opts.pose), JSON.stringify(expected), id + ' selects the base technique pose');
   assert.equal(JSON.stringify(bandit._banditSwingPose), JSON.stringify(expected), id + ' enemy selects the same base technique pose');
+  assert.equal(visualCall.opts.anim, expected.style, id + ' player uses the right sprite basis');
+  assert.equal(bandit._banditSwingAnim, expected.style, id + ' enemy uses the right sprite basis');
+  assert.equal(visualCall.opts.dirSign, expected.dirSign, id + ' player mirrors the correct forms');
+  assert.equal(bandit._banditSwingDirSign, expected.dirSign, id + ' enemy mirrors the correct forms');
   const {windup, strike} = expected;
   paths.add([windup.x, windup.y, windup.z, strike.x, strike.y, strike.z].join(','));
   assertSameSwing(`quick ${id}`, visualCall.opts, bandit);

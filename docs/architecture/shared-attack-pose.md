@@ -118,7 +118,11 @@ stamina, cone, lunge, strike time, grip, and stance behavior are unchanged.
 The attack editor lists both forms (the second as **Variant**) under **Quick /
 held attacks**; original export IDs remain valid.
 
-The primary forms retain the first authored turns, roll, sink and path mode.
+The Hatchet art has a low head and a right-facing blade edge. Sweeps use the
+same -90° in-plane basis as the Hatchet combo, letting the cutting edge lead
+the torso turn. Backhands reflect the whole holder. Thrusts keep the normal
+PNG basis, limit torso turn and drive forward with the tip aimed into travel.
+The forms retain each technique’s high/low accents and body sink.
 XYZ keyframes use the older melee envelope: the mirrored Pick-Shovel holders
 for lateral travel, Pick-Shovel and Counter Shield for forward reach, and the
 Bronze Hoe for height. These are authored offsets before shared spacing,
