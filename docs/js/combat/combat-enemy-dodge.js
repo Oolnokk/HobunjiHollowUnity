@@ -167,6 +167,7 @@
   }
 
   function finishDodge(entity) {
+    window.FeyIllusions?.endDodge?.(entity); // Native completion and cancellation both release the contact ledger.
     entity.dodging = false;
     entity.dodgeT = 0;
     entity.vx = 0;
@@ -205,6 +206,7 @@
     if(entity.ruinSkeletonTheme==='kanthic')window.MinionCombat?.trailMovement?.(entity,entity.x,entity.y,swept.x,swept.y,'dodge',deps.TILE);
     entity.x = swept.x;
     entity.y = swept.y;
+    if (window.FeyIllusions?.isPanickedRolling?.(entity)) window.FeyIllusions.onDodgeStep(entity,swept.x-actualX,swept.y-actualY,swept.x,swept.y);
     entity.vx = travelDt > 0 ? actualX / travelDt : 0;
     entity.vy = travelDt > 0 ? actualY / travelDt : 0;
     if (motion?.wind) window.ResourceSystem?.commitMovement?.(entity, motion, Math.min(1, stepPx / Math.max(.00001, Math.hypot(dx, dy))), window.Combat?.deps?.movementFootingDepleted);

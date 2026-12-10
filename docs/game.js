@@ -20607,6 +20607,7 @@
           const dodgeSwept = sweptMove(player.x, player.y, desiredX, desiredY, canPlayerDodgeOccupy); // Raised-support dodges use the same physical foot height as jumps, without altering native dodge timing or panicked-impact callbacks.
           player.x = dodgeSwept.x; player.y = dodgeSwept.y; // Commit physical contact before the impact can cause a lethal/respawn transition.
           window.AdventuringJug?.dodgeStep?.(player,dodgeStartX,dodgeStartY,player.x,player.y);
+          if (window.FeyIllusions?.isPanickedRolling?.(player)) window.FeyIllusions.onDodgeStep(player,dodgeStartX,dodgeStartY,player.x,player.y); // Reuse the accepted native sweep, including the final partial frame.
           if ((dodgeSwept.blockedX || dodgeSwept.blockedY) && window.FeyIllusions?.isPanickedRolling?.(player)) {
             const struck = dodgeSwept.blockedAt || { x: desiredX, y: desiredY }; // Real first rejected sweep center, not a slowdown heuristic.
             const descriptor = knockbackCollisionDescriptorAt(struck.x, struck.y, PLAYER_RADIUS * 0.72, player.dodgeDirX, player.dodgeDirY);
@@ -20614,6 +20615,7 @@
               descriptor, hooks: knockbackImpactHooks(player, descriptor, player.dodgeDirX, player.dodgeDirY),
               remainingPx: DODGE_SPEED_PX * Math.max(0, player.dodgeT) * heavyDistanceMul,
             })) {
+              window.FeyIllusions?.endDodge?.(player);
               player.dodging = false; player.dodgeT = 0;
               player.vx = 0; player.vy = 0;
               return; // The physical impact owner may already have killed/respawned the actor; do not overwrite that state.
@@ -20624,6 +20626,7 @@
           commitComposedMovement(player, dodgeMotion, Math.hypot(dodgeDx, dodgeDy), Math.hypot(player.x - dodgeStartX, player.y - dodgeStartY));
           if (player.prone) return; // The normal depletion path cancelled the action.
           if (player.dodgeT <= 0) {
+            window.FeyIllusions?.endDodge?.(player);
             player.dodging = false;
             player.vx = 0; player.vy = 0;
             window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));

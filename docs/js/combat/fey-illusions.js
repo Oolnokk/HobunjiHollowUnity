@@ -116,12 +116,12 @@
       activeTurns.set(entity, state);
     }
     window.FeyHypedAttacks?.onStaminaSpent?.(entity, payment, transaction); // Dedicated staged-attack owner consumes Hyped only for actually completed weapon actions.
+    if (transaction.dodge) panicRolls.delete(entity); // Each accepted dodge owns its own reserve and contact ledger; abandoned rolls cannot leak.
     if (finite(payment.panicSpent) > 0 && transaction.dodge) {
       const panicSpent = finite(payment.panicSpent);
       panicRolls.set(entity, {
         spent: panicSpent, multiplier: panicReach(panicSpent), boosted: false,
-        x: finite(entity.x), y: finite(entity.y), lastX: finite(entity.x), lastY: finite(entity.y),
-        traveled: 0, peakStep: 0, stalledS: 0, elapsedS: 0, collided: false, hitAllies: new WeakSet(),
+        traveled: 0, collided: false, hitAllies: new WeakSet(), contactWindow: null, // Allocated only for an actual panic payment.
       }); // The next ordinary roll spends every Panicked point once, including its bonus cost.
       lastEffect = { id: 'panickedDodge', label: 'Panicked dodge', spent: panicSpent, reachMultiplier: panicReach(panicSpent) };
     }
@@ -172,44 +172,65 @@
     return true;
   }
 
-  function updatePanicRoll(entity, dt) {
-    const roll = panicRolls.get(entity);
-    if (!roll) return;
-    if (!entity.dodging) { panicRolls.delete(entity); return; }
-    onDodgeStarted(entity); // Safe fallback for older callers that don't report an explicit dodge start.
-    const nextX = finite(entity.x), nextY = finite(entity.y), step = Math.hypot(nextX - roll.lastX, nextY - roll.lastY);
-    roll.elapsedS += dt;
-    roll.traveled += step;
-    roll.peakStep = Math.max(roll.peakStep, step);
+  // Broadphase is rebuilt only when an accepted movement segment leaves its local
+  // window, not on every ResourceSystem tick. Narrowphase reads current actor
+  // coordinates; the padded window permits nearby moving allies to enter the path.
+  // This contact owner can also handle an instantaneous swept hop.
+  function sweptContactCandidates(entity, roll, ax, ay, bx, by, radius) {
     const deps = window.Combat?.deps;
-    const tilePx = Math.max(1, finite(deps?.TILE, 64));
-    if (step > 0.01) {
-      const playerSide = entity === player() || (entity.isCompanion && !entity.banditCompanion); // Choose the correct faction's pool, not every creature called a companion.
-      const area = entity === player() ? deps?.getCurrentArea?.() : entity.areaId; // Preloaded remote areas are not physical collision candidates.
-      const radius = tilePx * 0.48; // Cheap bounds reject distant actors before faction or segment checks.
-      const minX = Math.min(roll.lastX, nextX) - radius, maxX = Math.max(roll.lastX, nextX) + radius;
-      const minY = Math.min(roll.lastY, nextY) - radius, maxY = Math.max(roll.lastY, nextY) + radius;
-      function collideWith(candidates) {
-        for (const ally of candidates || []) {
-          if (!ally || ally === entity || ally.health <= 0 || roll.hitAllies.has(ally) || (area && ally.areaId && ally.areaId !== area)) continue;
-          const x = finite(ally.x), y = finite(ally.y);
-          if (x < minX || x > maxX || y < minY || y > maxY) continue;
-          const sameSide = window.Combat?.attach?.isRescueAlly?.(entity, ally)
-            ?? (playerSide && ally.isCompanion !== false && !ally.banditCompanion);
-          if (!sameSide || pointSegmentDistance(x, y, roll.lastX, roll.lastY, nextX, nextY) > radius) continue;
-          roll.hitAllies.add(ally);
-          rs()?.spendFooting?.(ally, roll.spent, 'panicked roll collision');
-          if (typeof deps?.applyKnockback === 'function') deps.applyKnockback(ally, nextX, nextY, roll.spent * 8, { source: 'fey-panicked-roll', attacker: entity });
-          lastEffect = { id: 'panicAllyCollision', ally: ally.name || ally.id || 'companion', panicSpent: roll.spent };
-        }
+    const tile = Math.max(1, finite(deps?.TILE, 64));
+    const area = window.ActorRegistry?.areaOf?.(entity) ?? (entity === player() ? deps?.getCurrentArea?.() : entity.areaId);
+    const minX = Math.min(ax,bx), maxX = Math.max(ax,bx), minY = Math.min(ay,by), maxY = Math.max(ay,by);
+    let w = roll.contactWindow; // Cached nearby actor references for this one movement action.
+    if (w && w.area === area && minX >= w.minX && maxX <= w.maxX && minY >= w.minY && maxY <= w.maxY) return w.actors;
+    const cell = tile * 2; // Refresh at coarse movement-cell boundaries, rather than once per rendered frame.
+    w = { area, minX: Math.floor(minX/cell)*cell, maxX: (Math.floor(maxX/cell)+1)*cell,
+      minY: Math.floor(minY/cell)*cell, maxY: (Math.floor(maxY/cell)+1)*cell, actors: [] };
+    const pad = tile * 4 + radius; // Conservative neighborhood for actors moving toward the next swept segment.
+    const playerSide = entity === player() || (entity.isCompanion && !entity.banditCompanion);
+    function collect(roster) {
+      for (const ally of roster || []) {
+        if (!ally || ally === entity || ally.health <= 0 || roll.hitAllies.has(ally)) continue;
+        const allyArea = window.ActorRegistry?.areaOf?.(ally) ?? ally.areaId;
+        if (area && allyArea && area !== allyArea) continue;
+        const x = finite(ally.x), y = finite(ally.y);
+        if (x < w.minX-pad || x > w.maxX+pad || y < w.minY-pad || y > w.maxY+pad) continue;
+        const sameSide = window.Combat?.attach?.isRescueAlly?.(entity, ally)
+          ?? (playerSide && ally.isCompanion !== false && !ally.banditCompanion);
+        if (sameSide) w.actors.push(ally);
       }
-      if (!playerSide) collideWith(deps?.hostileObjects);
-      collideWith(deps?.companionObjects); // No concatenated roster allocation on a long panicked roll.
     }
-    // Blocked movement is reported synchronously by the authoritative swept
-    // collision owner. A slow roll or an animation pause is not a wall impact.
-    roll.lastX = nextX;
-    roll.lastY = nextY;
+    if (!playerSide) collect(deps?.hostileObjects);
+    collect(deps?.companionObjects);
+    roll.contactWindow = w;
+    return w.actors;
+  }
+
+  function onDodgeStep(entity, ax, ay, bx, by) {
+    const roll = panicRolls.get(entity);
+    if (!roll || roll.collided) return false;
+    const dx = bx-ax, dy = by-ay;
+    if (dx*dx+dy*dy <= .0001) return false; // No movement, no contact search.
+    roll.traveled += Math.hypot(dx,dy);
+    const deps = window.Combat?.deps;
+    const radius = Math.max(1, finite(deps?.TILE,64))*.48;
+    const candidates = sweptContactCandidates(entity,roll,ax,ay,bx,by,radius);
+    const area = roll.contactWindow.area;
+    const minX = Math.min(ax,bx)-radius, maxX = Math.max(ax,bx)+radius;
+    const minY = Math.min(ay,by)-radius, maxY = Math.max(ay,by)+radius;
+    for (const ally of candidates) {
+      if (ally.health <= 0 || ally._downed || ally._denHidden || roll.hitAllies.has(ally)) continue;
+      const x = finite(ally.x), y = finite(ally.y);
+      if (x<minX || x>maxX || y<minY || y>maxY) continue;
+      const allyArea = window.ActorRegistry?.areaOf?.(ally) ?? ally.areaId;
+      if (area && allyArea && area !== allyArea) continue;
+      if (pointSegmentDistance(x,y,ax,ay,bx,by)>radius) continue;
+      roll.hitAllies.add(ally);
+      rs()?.spendFooting?.(ally,roll.spent,'panicked roll collision');
+      deps?.applyKnockback?.(ally,bx,by,roll.spent*8,{source:'fey-panicked-roll',attacker:entity});
+      lastEffect={id:'panicAllyCollision',ally:ally.name||ally.id||'companion',panicSpent:roll.spent};
+    }
+    return true;
   }
 
   function update(dt, entity = player()) {
@@ -244,7 +265,7 @@
     const reversedS = falseBearing.get(entity) || 0; // Decays only on simulated time, never during a tab pause.
     if (reversedS > deltaS) falseBearing.set(entity, reversedS - deltaS);
     else if (reversedS) falseBearing.delete(entity);
-    updatePanicRoll(entity, deltaS);
+    // Physical contacts are now owned by native movement sweeps, never resource ticks.
   }
 
   function movementRotationRad(entity) {
@@ -279,13 +300,15 @@
 
   window.FeyIllusions = Object.freeze({
     EFFECTS, apply, potency, playerSymptoms, ensureBuffProvider,
-    onStaminaSpent, onDodgeStarted, setActionDuration, onDodgeBlocked, update,
+    onStaminaSpent, onDodgeStarted, setActionDuration, onDodgeBlocked, onDodgeStep, update,
+    dodgeTravelMultiplier: entity => panicRolls.get(entity)?.multiplier || 1, // One-shot movement budget for instant dodges.
+    endDodge: entity => panicRolls.delete(entity),
     clearHeldCharge: entity => heldChargeSigns.delete(entity), // Hold owner resets this at each start/release/cancellation.
     clearRuntime(entity) { activeTurns.delete(entity); perceivedYaw.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
     movementRotationRad, cameraYawDeg,
-    isPanickedRolling: entity => !!entity && panicRolls.has(entity), // Allows game.js to skip obstacle classification during entirely ordinary dodges.
-    hasRuntime: entity => !!entity && (activeTurns.has(entity) || panicRolls.has(entity) || falseBearing.has(entity)
-      || (Math.abs(finite(perceivedYaw.get(entity))) > 0.00001)), // Used by ResourceSystem.tick to skip unmodified actors.
+    isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
+    hasRuntime: entity => !!entity && (activeTurns.has(entity) || falseBearing.has(entity)
+      || (Math.abs(finite(perceivedYaw.get(entity))) > 0.00001 && !(rs()?.getAffliction?.(entity,'dementedStamina') > 0))), // Used by ResourceSystem.tick to skip unmodified actors.
     debugSnapshot: () => ({
       registered, lastEffect, hype: window.FeyHypedAttacks?.debugSnapshot?.() || null,
       playerTurnRadiansRemaining: activeTurns.get(player())?.remainingRad || 0,
