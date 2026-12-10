@@ -28002,6 +28002,7 @@
         const loader = window.LoadingScreenRuntime;
         if (generation !== areaLoadingGeneration() || !loader?.areaDestinationReady?.(generation) || sceneTransDir !== 0 || sceneTransPending) return;
         if (_isBuildingArea(currentArea) && !_buildingScenes.get(currentArea)) return;
+        const staticReady = window.WildernessChunks?.prepareArrival?.(currentArea,generation,player.x/TILE,player.y/TILE,renderer) !== false;
         if (now - _lastCoveredWorldRenderAt < COVERED_WORLD_RENDER_INTERVAL_MS) return;
         _lastCoveredWorldRenderAt = now;
         if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
@@ -28035,7 +28036,7 @@
         updateCameraPosition();
         window.RuntimeFrameScheduler.checkpoint('pre-render');
         renderWorldPasses(now);
-        if (!rigsPending) loader.markAreaPrepared?.(generation);
+        if (!rigsPending && staticReady) loader.markAreaPrepared?.(generation);
       }
 
       function gameLoop(now) {
