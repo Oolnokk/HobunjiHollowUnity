@@ -5,11 +5,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const files = ['render-optimization-settings', 'render-ab-benchmark'].map(name => fs.readFileSync('docs/js/' + name + '.js', 'utf8'));
-function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {}) {
+function fixture({ initialSlush = false, saved = null, opaqueOwner = false, unifiedOwner = false } = {}) {
   let observer, stamp = 0, area = 'map_southern_cloud_forest', governor = true, outline = 'screen';
   let trees = true, slush = initialSlush, slushDraws = 0, visual = false;
   let mixed = false, mixedFrames = 0; // Synthetic mixed-water traversal.
-  let opaque = false; // Optional game-owned no-replay mode.
+  let opaque = false, replayMode = 'full'; // Optional master mode owner, initially standalone Full.
   let wet = 0, rejected = 0, proofMs = 0, rejectSlush = false, dry = false, missingCounters = false; // Synthetic wet transactions and eligibility counters.
   let compareWet = false, sparseSide = null, sparseRenders = 0, frameWet = true;
   const changes = [], storageWrites = [], listeners = new Map();
@@ -21,7 +21,7 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   };
   const pipeline = {
     getGeneratedOutlineMode: () => outline, renderFrame() {
-      if (dry || opaque || (compareWet && !frameWet)) return;
+      if (dry || opaque || ['material','none','depth'].includes(replayMode) || (compareWet && !frameWet)) return;
       wet++;
       if (mixed) mixedFrames++;
       if (slush) { proofMs += 0.125; if (rejectSlush) rejected++; else slushDraws++; }
@@ -40,7 +40,11 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
       setEnabled(v, { persist }) { trees = v; changes.push(['trees', v]); if (persist) storageWrites.push(v); },
     },
     HeldObjectRenderOrder: {
-      ...(opaqueOwner ? { isOpaqueWaterNoReplays: () => opaque, setOpaqueWaterNoReplays: v => { opaque = v; } } : {}),
+      ...(opaqueOwner || unifiedOwner ? { isOpaqueWaterNoReplays: () => opaque, setOpaqueWaterNoReplays: v => { opaque = v; } } : {}),
+      ...(unifiedOwner ? {
+        getReplayMode: () => opaque ? 'opaque' : replayMode,
+        setReplayMode: mode => { opaque=mode==='opaque'; replayMode=opaque?'full':mode; return mode; },
+      } : {}),
       snapshot: () => ({ slushSinglePassEnabled: slush, mixedWaterBranchPruneEnabled: mixed }),
       setMixedWaterBranchPruneEnabled(v) { mixed = v; },
       setSlushSinglePassEnabled(v) { slush = v; changes.push(['slush', v]); },
@@ -105,7 +109,9 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   assert.equal(savedOff.window.RenderOptimizationSettings.get('slushSinglePass'), false);
   savedOff.window.RenderOptimizationSettings.reset();
   assert.equal(savedOff.window.RenderOptimizationSettings.get('slushSinglePass'), true);
-  const opaqueFixture = fixture({initialSlush:true,opaqueOwner:true});
+  const legacyDefault = fixture({initialSlush:true,opaqueOwner:true});
+  assert.equal(legacyDefault.window.RenderOptimizationSettings.get('opaqueWaterNoReplays'),false,'legacy-only owner follows the new non-opaque default');
+  const opaqueFixture = fixture({initialSlush:true,opaqueOwner:true,saved:{opaqueWaterNoReplays:true}});
   assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('opaqueWaterNoReplays'),true);
   const skippedWet = await opaqueFixture.pump(opaqueFixture.window.RenderABBenchmark.runOptIns({ids:['slushSinglePass','mixedWaterPrune'],framesPerWindow:12,warmupFrames:4}));
   assert.equal(skippedWet.aborted,null);
@@ -113,6 +119,16 @@ function fixture({ initialSlush = false, saved = null, opaqueOwner = false } = {
   for (const id of ['slushSinglePass','mixedWaterPrune']) assert(skippedWet.skipped.some(row=>row.id===id && row.reason.includes('Opaque water')));
   assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('opaqueWaterNoReplays'),true);
   assert.equal(opaqueFixture.window.RenderOptimizationSettings.get('slushSinglePass'),true);
+  for(const mode of ['material','none','depth','opaque']) {
+    const bench=fixture({initialSlush:true,unifiedOwner:true,saved:mode==='material'?null:{heldReplayMode:mode}});
+    assert.equal(bench.window.HeldObjectRenderOrder.getReplayMode(),mode);
+    const report=await bench.pump(bench.window.RenderABBenchmark.runOptIns({ids:['slushSinglePass','mixedWaterPrune'],framesPerWindow:12,warmupFrames:4}));
+    assert.equal(report.aborted,null);
+    assert.equal(report.rows.length,0,'wet replay pilots must not run in '+mode);
+    for(const id of ['slushSinglePass','mixedWaterPrune'])assert(report.skipped.some(row=>row.id===id&&row.reason.includes('bypasses wet replay')));
+    assert.equal(bench.window.HeldObjectRenderOrder.getReplayMode(),mode,'benchmark preserves master mode');
+    assert.equal(bench.window.RenderOptimizationSettings.get('slushSinglePass'),true);
+  }
   const f = fixture();
   assert(f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'slushSinglePass'));
   assert(!f.window.RenderOptimizationSettings.benchmarkOptIns().some(t => t.id === 'propBatches'));
