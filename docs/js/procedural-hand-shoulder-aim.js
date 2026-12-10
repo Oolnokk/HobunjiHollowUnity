@@ -448,7 +448,11 @@
     }
 
     const cachedArmLengthForSide=rig.armLengthForSide?.bind(rig); // Legacy profiles without explicit shoulder anchors retain their original fallback.
+    const referenceReachCache={left:{frame:null,length:0},right:{frame:null,length:0}}; // Reuse anatomical measurements across the game's same-frame reach/aim/render calls; editors always resolve live.
     rig.armLengthForSide=side=>{
+      const frame=global.RuntimeFrameScheduler?.frameId?.();
+      const cached=referenceReachCache[side];
+      if(cached&&Number.isFinite(frame)&&cached.frame===frame)return cached.length;
       // Measure the reference anatomical wrist, not a posed or bent arm.
       // Live authoring, instance overrides and portrait placement must use
       // the same resolved shoulder/posterior frame as the free-hand rig.
@@ -462,7 +466,7 @@
         referenceWristOffset.set(0,0,0);
         rig.copyNeutralWristOffsetLocal?.(side,referenceWristOffset);
         const length=Math.hypot(referenceWristOffset.x,y-palmY-referenceWristOffset.y,z-referenceWristOffset.z);
-        if(Number.isFinite(length)&&length>1e-6)return length;
+        if(Number.isFinite(length)&&length>1e-6){if(cached&&Number.isFinite(frame)){cached.frame=frame;cached.length=length;}return length;}
       }
       return cachedArmLengthForSide?.(side)||armGuideLength(side);
     };
@@ -720,6 +724,7 @@
       for(let pass=0;pass<2;pass++){
         const elbowSolve=resolveElbowInParent(side,shoulder,elbowTarget,out,armReach);
         if(!solveWristOrientation(side,shoulder,out,rotation,predictedBasis,true,weights,elbowSolve,orientation))break;
+        if(pass===0&&Math.abs(orientation.dot(rotation))>1-1e-12)break; // No hinge correction means the existing predicted cap is already exact.
         if(!rig.copyWristOffsetLocal?.(side,out,orientation,calibration)){out.copy(position);break;}
         out.add(position);
       }
@@ -779,6 +784,7 @@
         for(let pass=0;pass<2;pass++){
           const nextElbow=resolveElbowInParent(side,shoulder,guideElbow,actualWrist,armReach);
           if(!solveWristOrientation(side,shoulder,actualWrist,authoredQuaternion,wristBasis,!freeSide[side],weights,nextElbow,outputQuaternion))break;
+          if(pass===0&&Math.abs(outputQuaternion.dot(authoredQuaternion))>1-1e-12)break;
           if(!rig.copyWristOffsetLocal?.(side,actualWrist,outputQuaternion,calibration)){actualWrist.copy(socket.position);break;}
           actualWrist.add(socket.position);
         }
