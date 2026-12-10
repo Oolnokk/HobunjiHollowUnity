@@ -48,6 +48,18 @@ vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cave-tripwire-traps.js'
 vm.runInContext(source, context, { filename: 'cave-site-system.js' });
 const Cave = context.CaveSiteSystem;
 assert(Cave, 'CaveSiteSystem exports');
+{
+  const progSource = fs.readFileSync(path.join(root,'docs/js/enemy-tier-progression.js'),'utf8');
+  let townValue=0; context.TownMine={getTownValue:()=>townValue};
+  vm.runInContext(progSource,context);
+  const fresh={signature:'world-level-fresh-cave'}, late={signature:'world-level-late-cave'};
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2);
+  townValue=12;
+  assert.equal(Cave.puzzleDifficultyFor(late,'interior',.52),4);
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'interior',.52),2,'cached cave difficulty cannot change on re-entry');
+  assert.equal(Cave.puzzleDifficultyFor(fresh,'exterior',.52),4,'exterior and interior are separately fixed');
+  delete context.EnemyTierProgression; delete context.TownMine; // Preserve legacy geometry fixtures below.
+}
 
 // Exercise the production roof sampler on a sloping vault and a raised floor.
 function pillarFixture(withRoof = true) {
