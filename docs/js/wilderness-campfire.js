@@ -342,7 +342,8 @@
     hold.timer = setTimeout(() => {
       hold.timer = null;
       if (interactionHold !== hold) return;
-      if (!withinInteractionRange() || !window._desktopSelectionArc?.openEntries) {
+      if (!withinInteractionRange() || !window._desktopSelectionArc?.openEntries || window._desktopSelectionArc?.currentMode?.()
+        || (window.ControllerInput?.owner && window.ControllerInput.owner !== 'gameplay')) { // A delayed hold must not replace another arch or modal.
         endInteractionHold(owner, true);
         return;
       }
