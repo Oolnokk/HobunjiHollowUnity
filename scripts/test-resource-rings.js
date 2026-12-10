@@ -317,6 +317,8 @@ assert.equal(congealedCapEntity.health, 1, 'cap enforcement cannot turn a full C
 assert.equal(ResourceSystem.applyDamage(congealedCapEntity, 1, { reason: 'direct-hit-regression' }), 1, 'ordinary direct damage remains lethal at the affliction floor');
 assert.equal(congealedCapEntity.health, 0, 'the 1 HP floor belongs to afflictions, not to direct damage');
 
+const punishmentVoices = []; // Capture consequence-only audio independently of ordinary Health events.
+context.CombatVocalizations = { playAfflictionPunishment: (entity, amount, cause) => punishmentVoices.push({ entity, amount, cause }) };
 const woundedStaminaTriggerEntity = {
   health: 5, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -333,9 +335,12 @@ assert.equal(ResourceSystem.getAffliction(woundedStaminaTriggerEntity, 'woundedS
   assert.equal(fullWoundedStaminaBox.widthPoints, 100, 'full Wounded Stamina visibly spans the entire Stamina ring');
   assert.equal(fullWoundedStaminaBox.max, 100, 'full Wounded Stamina uses the complete Stamina-ring capacity');
 }
+assert.equal(punishmentVoices.length, 0, 'applying Wounded Stamina is silent');
 ResourceSystem.spendStamina(woundedStaminaTriggerEntity, 100, 'full wounded stamina trigger regression');
 assert.equal(woundedStaminaTriggerEntity.health, 0, 'spending already-applied Wounded Stamina may deal lethal Health damage');
 
+assert.equal(punishmentVoices.length, 1, 'Wounded expenditure cues one pain utterance even when lethal');
+assert.equal(punishmentVoices[0].entity, woundedStaminaTriggerEntity);
 const infectedStaminaTriggerEntity = {
   health: 5, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -347,6 +352,7 @@ assert.equal(infectedStaminaTriggerEntity.health, 5, 'Infected Stamina applicati
 ResourceSystem.spendStamina(infectedStaminaTriggerEntity, 100, 'full infected stamina trigger regression');
 assert.equal(infectedStaminaTriggerEntity.health, 0, 'spending already-applied Infected Stamina may deal lethal Health damage');
 
+assert.equal(punishmentVoices.length, 2, 'Infected expenditure cues one pain utterance');
 const shatteredStaminaTriggerEntity = {
   health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
   footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 },
@@ -358,6 +364,49 @@ assert.equal(shatteredStaminaTriggerEntity.health, 100, 'Shattered Stamina appli
 ResourceSystem.spendStamina(shatteredStaminaTriggerEntity, 100, 'full shattered stamina trigger regression');
 assert.equal(shatteredStaminaTriggerEntity.health, 100, 'spending Shattered Stamina converts its consequence into Bleeding without immediate Health damage');
 assert.equal(ResourceSystem.getAffliction(shatteredStaminaTriggerEntity, 'bleedingHealth'), 100, 'Shattered Stamina may convert the resulting Bleeding up to the full Health bar');
+
+assert.equal(punishmentVoices.length, 3, 'Shattered expenditure cues pain despite no immediate Health loss');
+const frostVoiceEntity = { health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 };
+ResourceSystem.initEntity(frostVoiceEntity);
+ResourceSystem.addAffliction(frostVoiceEntity, 'frostbittenStamina', 50);
+ResourceSystem.spendStamina(frostVoiceEntity, 10, 'safe expenditure');
+assert.equal(punishmentVoices.length, 3, 'spending outside the afflicted band is silent');
+ResourceSystem.spendStamina(frostVoiceEntity, 90, 'frost expenditure');
+assert.equal(punishmentVoices.length, 4, 'Frostbitten Footing damage cues pain');
+assert.equal(punishmentVoices[3].entity, frostVoiceEntity);
+const makePunishmentTarget = () => ResourceSystem.initEntity({ health: 100, maxHealth: 100, stamina: 100, maxStamina: 100, footing: 100, maxFooting: 100 }); // Fresh independent resource fixture.
+const shieldedVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(shieldedVoiceEntity, 'woundedStamina', 10);
+ResourceSystem.addAffliction(shieldedVoiceEntity, 'guardianHealth', 10);
+ResourceSystem.spendStamina(shieldedVoiceEntity, 100, 'shielded wound expenditure');
+assert.equal(shieldedVoiceEntity.health, 100, 'Guardian Health fully absorbs Wounded expenditure');
+assert.equal(punishmentVoices.length, 4, 'fully absorbed damage does not cause a pain cry');
+const proneVoiceEntity = makePunishmentTarget();
+proneVoiceEntity.prone = true;
+ResourceSystem.addAffliction(proneVoiceEntity, 'frostbittenStamina', 10);
+ResourceSystem.spendStamina(proneVoiceEntity, 100, 'prone frost expenditure');
+assert.equal(proneVoiceEntity.footing, 100);
+assert.equal(punishmentVoices.length, 4, 'no cry when the prone actor cannot take additional Footing damage');
+const stackedVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(stackedVoiceEntity, 'woundedStamina', 10);
+ResourceSystem.addAffliction(stackedVoiceEntity, 'shatteredStamina', 10);
+ResourceSystem.addAffliction(stackedVoiceEntity, 'frostbittenStamina', 10);
+ResourceSystem.spendStamina(stackedVoiceEntity, 100, 'stacked affliction expenditure');
+assert.equal(punishmentVoices.length, 5, 'multiple actual penalties within one debit yield one cry');
+assert.equal(punishmentVoices[4].amount, 36, 'the aggregated cue reflects actual Health loss, new Bleeding and Footing loss');
+const windVoiceEntity = makePunishmentTarget();
+ResourceSystem.addAffliction(windVoiceEntity, 'windblownStamina', 50);
+const windMotion = { wind: true, footingCost: 5, windX: 1, windY: 0 }; // Simulates a committed, aligned movement transaction.
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 0);
+assert.equal(punishmentVoices.length, 5, 'uncommitted movement is silent');
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 1);
+assert.equal(punishmentVoices.length, 6, 'committed Windblown Footing damage cues pain');
+assert.equal(punishmentVoices[5].cause, 'windblownStamina');
+assert.equal(punishmentVoices[5].amount, 5);
+ResourceSystem.addAffliction(windVoiceEntity, 'resoluteFooting', 10);
+ResourceSystem.commitMovement(windVoiceEntity, windMotion, 1);
+assert.equal(punishmentVoices.length, 6, 'Windblown movement fully absorbed by enhanced Footing is silent');
+delete context.CombatVocalizations;
 
 const afflictedEntity = {
   health: 100, maxHealth: 100, stamina: 47, maxStamina: 100,
