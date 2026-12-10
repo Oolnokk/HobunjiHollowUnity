@@ -32,13 +32,14 @@
   let lastDebugRefreshAt = 0; // Throttles DOM diagnostic updates.
   let lungePriorityEnabled = true; // Device-local switch for ordering existing paced requests.
   const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
-  const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu', 'full']; // Developer-only, applied during the next covered wilderness entry.
+  const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu', 'full', 'adaptive']; // Developer-only, applied during the next covered wilderness entry.
   const RESIDENCY_MAX_MS = 5 * 60 * 1000; // Per-map covered preparation cap; fall back only on failure or timeout.
   const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
   const FULL_WORLD_CPU_BYTES = (LOW_MEMORY_STREAMING ? 384 : 1536) * 1024 * 1024; // Aggregate unique chunk-buffer estimate, separate from per-map and texture budgets.
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
   const RESIDENCY_PREFERENCE_KEY = 'hobunjiWildernessResidencyV2'; // Records explicit selections under the new adaptive-default policy.
-  const DEFAULT_RESIDENCY = LOW_MEMORY_STREAMING ? 'streamed' : 'full'; // Keep small/coarse-pointer devices streaming; desktop (including 8 GB) preloads at login.
+  const DEFAULT_RESIDENCY = LOW_MEMORY_STREAMING ? 'streamed' : 'adaptive'; // Desktop prepares a playable neighborhood, not the whole world.
+  const ADAPTIVE_TERRAIN_BUDGET_MS = 1; // Shared soft deadline for staged terrain construction and retirement during gameplay.
   let requestedResidency = DEFAULT_RESIDENCY;
   try {
     const explicit = localStorage.getItem(RESIDENCY_PREFERENCE_KEY);
@@ -479,7 +480,7 @@
       return this;
     }
 
-    updateActive(col, row, dt = 0, actor = null, tileSize = 0) {
+    updateActive(col, row, dt = 0, actor = null, tileSize = 0, terrainDeadline = null) {
       this.inactiveSeconds = 0;
       if(this.preparation?.status==='preparing')abandonPreparation(this,'loading cover ended');
       if(this.residencyMode!=='streamed'&&this.failedUntil.size){ // A failed gameplay edit cannot leave a permanent hole in resident terrain.
@@ -492,7 +493,8 @@
       const elapsed = Math.max(0, Number(dt) || 0); // Used to count down the low-memory allocation interval without tying it to frame rate.
       this.streamCooldownSeconds = Math.max(0, this.streamCooldownSeconds - elapsed);
       if(!this.retiring.length&&!this.staged&&!this.queue.size)return;
-      let budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Shared retirement and construction budget.
+      const deadline=terrainDeadline ?? (start+STAGED_BUILD_FRAME_BUDGET_MS); // Both build and retire draw from the same deadline.
+      let budget=deadline-performance.now();
       const currentKey=chunkKey(this.centerCx,this.centerCz);
       const needsCurrent=!this.loaded.has(currentKey)&&(this.staged?.key===currentKey||this.queue.has(currentKey)); // Arrival terrain takes precedence over disposal backlog.
       if(needsCurrent&&this.staged&&this.staged.key!==currentKey){
@@ -501,9 +503,10 @@
         const distance=chebyshev(old.cx,old.cz,this.centerCx,this.centerCz);
         if(this.residencyMode!=='streamed'||distance<=LOAD_RADIUS)this.enqueue(old.cx,old.cz,distance);
       }
+      if(terrainDeadline!==null&&budget<=0&&!needsCurrent)return; // Never start optional work after the shared allowance is exhausted.
       if(this.retiring.length&&!needsCurrent){
         if(budget>0)this.stepRetiring(budget);
-        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+        budget=deadline-performance.now();
         if(this.retiring.length||budget<=0)return;
       }
       if(this.disposeChunkStages&&budget<=0)return;
@@ -539,22 +542,23 @@
       }
       if (this.buildChunkStages) {
         this.beginStaged(next.cx, next.cz);
-        budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
-        if(this.disposeChunkStages&&budget<=0)return;
+        budget=deadline-performance.now();
+        if((this.disposeChunkStages||terrainDeadline!==null&&!needsCurrent)&&budget<=0)return;
         if (this.stepStaged(Math.max(0,budget))) this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
         return;
       }
+      if(terrainDeadline!==null&&budget<=0&&!needsCurrent)return; // Unstaged compatibility builders may overrun, but must still make progress.
       this.load(next.cx, next.cz);
       this.streamCooldownSeconds = STREAM_BUILD_INTERVAL_S;
     }
 
-    updateInactive(dt) {
+    updateInactive(dt, terrainDeadline = null) {
       if (requestedResidency==='full' && this.residencyMode==='full' && this.preparation?.status==='ready') return; // Initial world preload retains inactive chunks without ticking them.
       const start=performance.now();
       if(this.preparation?.status==='preparing')abandonPreparation(this,'area left');
       this.inactiveSeconds += Math.max(0, Number(dt) || 0);
       if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll(!!this.disposeChunkStages);
-      const budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
+      const budget=(terrainDeadline ?? (start+STAGED_BUILD_FRAME_BUDGET_MS))-performance.now();
       if(this.retiring.length&&budget>0)this.stepRetiring(budget);
     }
 
@@ -730,12 +734,21 @@
         if(other.preparation?.status==='preparing')abandonPreparation(other,'area replaced');
         other.unloadAll(true);
       }
-      controller.residencyMode=requestedResidency;
+      const adaptive=requestedResidency==='adaptive'; // Covered local-neighborhood preparation uses the ordinary streamed lifetime.
+      controller.residencyMode=adaptive?'streamed':requestedResidency;
       controller.setCenter(col,row);
+      if(adaptive)controller.unloadOutside(controller.centerCx,controller.centerCz,true);
+      const requiredKeys=adaptive?new Set():null; // Only the arrival neighborhood gates Adaptive; retained outlying chunks do not satisfy it.
+      if(requiredKeys)for(let dz=-LOAD_RADIUS;dz<=LOAD_RADIUS;dz++)for(let dx=-LOAD_RADIUS;dx<=LOAD_RADIUS;dx++){
+        const cx=controller.centerCx+dx,cz=controller.centerCz+dz;
+        if(controller.validChunk(cx,cz))requiredKeys.add(chunkKey(cx,cz));
+      }
+      const loaded=requiredKeys?[...requiredKeys].filter(key=>controller.loaded.has(key)).length:controller.loaded.size;
       job=controller.preparation={mapId,generation,mode:requestedResidency,status:'preparing',startedAt:performance.now(),
-        total:(controller.maxCx+1)*(controller.maxCz+1),loaded:controller.loaded.size,bytes:0, measuredVersion:-1,gpuVersion:-1,
+        requiredKeys,total:requiredKeys?requiredKeys.size:(controller.maxCx+1)*(controller.maxCz+1),loaded,bytes:0, measuredVersion:-1,gpuVersion:-1,
         buffers:new WeakSet(),measured:new WeakSet(),geometries:new Set(),warmGeometries:new Set(),gpuDone:0,gpuTotal:0,gpuSkipped:0,gpuIterator:null};
-      for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
+      if(requiredKeys)controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
+      else for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
         controller.enqueue(cx,cz,chebyshev(cx,cz,controller.centerCx,controller.centerCz));
     }
     if(job.status!=='preparing'){
@@ -759,7 +772,8 @@
       }
       if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
       if(job.mode==='full' && job.bytes + [...zones.values()].reduce((sum,other)=>sum+(other!==controller&&other.residencyMode==='full'&&other.preparation?.status==='ready'?other.preparation.bytes:0),0)>FULL_WORLD_CPU_BYTES) throw Error('aggregate full-world geometry budget exceeded');
-      if(controller.loaded.size<job.total){
+      const requiredLoaded=()=>job.requiredKeys?[...job.requiredKeys].filter(key=>controller.loaded.has(key)).length:controller.loaded.size; // Called only by covered preparation.
+      if(requiredLoaded()<job.total){
         if(!controller.staged){
           let next=null;
           for(const request of controller.queue.values())if(comesFirst(request,next))next=request;
@@ -768,10 +782,10 @@
           else controller.load(next.cx,next.cz);
         }
         if(controller.staged)controller.stepStaged(Math.max(0,12-(performance.now()-start)));
-        job.loaded=controller.loaded.size;
+        job.loaded=requiredLoaded();
         return false;
       }
-      job.loaded=controller.loaded.size;
+      job.loaded=requiredLoaded();
       if(job.mode==='gpu'){
         if(!job.gpuIterator){
           const warm=window.HobunjiRenderer?.warmStaticGeometry;
@@ -820,6 +834,7 @@
   }
   function isFullyResident(mapId){const c=zones.get(mapId);return requestedResidency==='full'&&c?.residencyMode==='full'&&c.preparation?.status==='ready'&&c.loaded.size===c.preparation.total&&!c.failedUntil.size;}
   function isFullMode(){return requestedResidency==='full';}
+  function getResidencyMode(){return requestedResidency;} // Cheap diagnostic read; no per-zone snapshots.
   function wantsFullArrival(mapId){return requestedResidency!=='streamed'&&zones.has(mapId)&&!cinematicRegions.has(mapId);}
   function gpuWarmupActive(mapId,generation){const job=zones.get(mapId)?.preparation;return job?.generation===generation&&job.status==='preparing'&&!!job.gpuIterator;}
 
@@ -889,15 +904,13 @@
     globalThis.PlayerTileEvents?.update(area, player?.x, player?.y, deps.TILE); // One authoritative tile observation per game frame, including interiors/area transitions.
     const validPlayerPosition = !!player && Number.isFinite(player.x) && Number.isFinite(player.y)
       && Number.isFinite(deps.TILE) && deps.TILE > 0; // Protects static residency against transient invalid coordinates during transitions.
-    for (const controller of zones.values()) {
-      if (controller === active && player) {
-        const region = cinematicRegions.get(controller.mapId); // Scripted loading/playback has priority over gameplay coordinates.
-        if (region || !validPlayerPosition) controller.inactiveSeconds = 0; // Preserve resident chunks during cinematic pins or invalid-position frames.
-        else controller.updateActive(player.x / deps.TILE, player.y / deps.TILE, dt, player, deps.TILE);
-      } else {
-        controller.updateInactive(dt);
-      }
+    const terrainDeadline=requestedResidency==='adaptive'?performance.now()+ADAPTIVE_TERRAIN_BUDGET_MS:null; // Active terrain first; inactive disposal uses only remaining time.
+    if(active&&player){
+      const region=cinematicRegions.get(active.mapId);
+      if(region||!validPlayerPosition)active.inactiveSeconds=0;
+      else active.updateActive(player.x/deps.TILE,player.y/deps.TILE,dt,player,deps.TILE,terrainDeadline);
     }
+    for(const controller of zones.values())if(controller!==active||!player)controller.updateInactive(dt,terrainDeadline);
     refreshDebugText(false);
   }
 
@@ -913,7 +926,7 @@
       lowMemoryStreaming: LOW_MEMORY_STREAMING,
       streamBuildIntervalMs: Math.round(STREAM_BUILD_INTERVAL_S * 1000),
       debugVisible,
-      requestedResidency,lastPreparation,
+      requestedResidency,lastPreparation,adaptiveTerrainBudgetMs:ADAPTIVE_TERRAIN_BUDGET_MS,
       lungePriorityEnabled,
       activeArea: deps?.getCurrentArea?.() || null,
       lastResidencyAudit,
@@ -1037,7 +1050,7 @@
         ' load=' + LOAD_RADIUS + ' unload=' + UNLOAD_RADIUS +
         ' pace=' + data.streamBuildIntervalMs + 'ms',
     ];
-    lines.push('next entry: '+data.requestedResidency+'; last: '+JSON.stringify(data.lastPreparation));
+    lines.push('next entry: '+data.requestedResidency+'; adaptive terrain budget='+data.adaptiveTerrainBudgetMs+'ms; last: '+JSON.stringify(data.lastPreparation));
     const activePrep=data.zones.find(z=>z.mapId===data.activeArea)?.preparation;
     if(activePrep)lines.push('preparation: '+JSON.stringify(activePrep));
     const distance = window.WildernessDistanceCull?.snapshot?.(); // Copyable A/B counts from the render-only non-vegetation distance culler.
@@ -1163,7 +1176,7 @@
     createZone,
     destroyZone,
     primeZone,
-    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,cancelGeneration,wantsFullArrival,gpuWarmupActive,isFullMode,isFullyResident,
+    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,cancelGeneration,wantsFullArrival,gpuWarmupActive,isFullMode,getResidencyMode,isFullyResident,
     pinCinematicRegion,
     rebuildZone,
     rebuildZoneTiles,

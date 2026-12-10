@@ -419,6 +419,39 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
 console.log('PASS whole-zone residency, edit, next-entry rollback and cancellation');
 
 {
+  const api=context.WildernessChunks,area='adaptive-arrival';
+  api.setResidencyMode('adaptive');
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:200,rows:200,focusCol:80,focusRow:80,buildChunk:()=>({}),buildChunkStages:function*(){yield 'terrain';return {};}});
+  for(let i=0;i<100&&!api.prepareArrival(area,119,80,80,null);i++){}
+  assert.equal(api.arrivalStatus(area,119).status,'ready');
+  assert.equal(api.arrivalStatus(area,119).total,9,'low-memory local arrival requires only the 3x3 neighborhood');
+  assert.equal(ctl.loaded.size,9);
+  assert.equal(ctl.residencyMode,'streamed','ordinary distance-based retention continues after arrival');
+  assert.equal(api.isFullMode(),false);
+  api.cancelGeneration(119,'loader closed');
+  assert.equal(api.arrivalStatus(area,119).status,'ready');
+  const before=ctl.builds;
+  ctl.updateActive(96,80,1,null,0,0);
+  assert.equal(ctl.builds,before,'optional terrain does not run past shared deadline');
+  assert(ctl.queue.size>0,'forward neighborhood is queued');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+  const desktopContext={...context,navigator:{deviceMemory:8},matchMedia:()=>({matches:false})};
+  desktopContext.window=desktopContext;vm.createContext(desktopContext);
+  vm.runInContext(fs.readFileSync('docs/js/wilderness-chunks.js','utf8'),desktopContext);
+  const desktopApi=desktopContext.WildernessChunks;
+  assert.equal(desktopApi.getResidencyMode(),'adaptive');
+  const desktop=desktopApi.createZone({mapId:area,scene:new Group(),cols:200,rows:200,focusCol:80,focusRow:80,buildChunk:()=>({}),buildChunkStages:function*(){yield 'terrain';return {};}});
+  for(let i=0;i<100&&!desktopApi.prepareArrival(area,120,80,80,null);i++){}
+  assert.equal(desktopApi.arrivalStatus(area,120).status,'ready');
+  assert.equal(desktop.loaded.size,25,'desktop arrival prepares only 5x5 local chunks');
+  desktop.updateActive(96,80,1,null,0,now+1000);
+  for(let i=0;i<10;i++)desktop.updateActive(96,80,1,null,0,now+1000);
+  assert(desktop.loaded.has('7,5'),'budgeted movement continues building ahead');
+  desktopApi.destroyZone(area);
+  console.log('PASS adaptive local covered arrival, desktop neighborhood and expired optional terrain allowance');
+}
+
+{
   const api=context.WildernessChunks;
   api.setResidencyMode('full');
   const ids=['boot-map-a','boot-map-b'];
@@ -453,21 +486,21 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
   const source=fs.readFileSync('docs/js/wilderness-chunks.js','utf8');
   const legacyKey='hobunjiWildernessResidency', explicitKey='hobunjiWildernessResidencyV2'; // Keys for old and new policy.
   const cases=[
-    [8,false,'',null,null,'full'],
-    [undefined,false,'',null,null,'full'],
+    [8,false,'',null,null,'adaptive'],
+    [undefined,false,'',null,null,'adaptive'],
     [4,false,'',null,null,'streamed'],
     [8,true,'',null,null,'streamed'],
-    [8,false,'','streamed',null,'full'],
+    [8,false,'','streamed',null,'adaptive'],
     [4,false,'','streamed',null,'streamed'],
     [8,false,'','gpu',null,'gpu'],
     [8,false,'','prebuilt',null,'prebuilt'],
     [4,true,'','full',null,'full'],
     [8,false,'','gpu','streamed','streamed'],
     [8,false,'','streamed','prebuilt','prebuilt'],
-    [8,false,'','streamed','invalid','full'],
+    [8,false,'','streamed','invalid','adaptive'],
     [8,false,'?residency=streamed','streamed',null,'streamed'],
     [4,true,'?renderer=webgpu&residency=full','streamed',null,'full'],
-    [8,false,'?residency=invalid','streamed',null,'full'],
+    [8,false,'?residency=invalid','streamed',null,'adaptive'],
     [8,false,'?residency=prebuilt','gpu','streamed','prebuilt'],
   ]; // RAM, pointer, URL, legacy choice, explicit choice, expected.
   const boot=(memory,coarse,search,storage)=>{
@@ -488,7 +521,7 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
     assert.equal(boot(memory,coarse,'',storage).snapshot().requestedResidency,'streamed','explicit choice survives reload');
   }
   const blocked={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}}; // Private mode or quota failures.
-  assert.equal(boot(8,false,'',blocked).isFullMode(),true);
+  assert.equal(boot(8,false,'',blocked).getResidencyMode(),'adaptive');
   assert.equal(boot(4,false,'',blocked).isFullMode(),false);
   assert.equal(boot(8,false,'?residency=streamed',blocked).isFullMode(),false);
   console.log('PASS adaptive residency defaults, legacy migration, explicit persistence and URL precedence');

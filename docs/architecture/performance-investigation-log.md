@@ -3837,3 +3837,10 @@ The first full regression run passed 1,614 of 1,615 tests. Animation Author's co
 #### Desktop full-residency default
 
 The dd086da lunge capture reported fullResidency=false because the actual requested-mode initializer still defaulted to streamed. Desktop now defaults to full, while the existing low-memory/coarse-pointer guard retains streaming. Versioned explicit preferences override the adaptive default; legacy non-streamed modes are preserved, while legacy streamed is treated as unset (old default and old explicit streamed choices cannot be distinguished). Launch overrides remain session-local. Added initialization/reload tests covering both device classes, saved settings, denied storage, and diagnostic/boot gate agreement. Updated stale startup asset-path assertion to require sequential fallback with the shared source lookup; the previous CI run passed 1,614/1,615 including Animation Author.
+
+
+#### Adaptive terrain streaming foundation
+
+Based on AAA-style spatial streaming and separate activation budgets, add an Adaptive residency mode. Desktop default now prepares only the existing local chunk neighborhood behind cover (5x5 desktop / 3x3 low memory); ordinary streamed hysteresis and lunge prediction continue in gameplay. Staged chunk construction and retirement share a 1 ms soft deadline, active first. Urgent missing current terrain may exceed it, and indivisible stages, boundary detaches, GPU uploads and other asset pipelines are not yet governed by it. Full mode remains selectable, and explicit V2 settings are preserved. This is phase one, not a finished universal streaming scheduler.
+
+Adaptive compatibility review: an unstaged legacy builder can still make progress when allowance remains, but is not interruptible. Added a desktop 5x5 arrival and forward streaming fixture. Longer loading is not expected to improve sustained render throughput; investigate render geometry and draw-call ownership separately.
