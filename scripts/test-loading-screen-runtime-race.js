@@ -173,9 +173,14 @@ async function settle(promise) {
   const third = runtime.show();
   for (let i = 0; i < 10; i++) await Promise.resolve();
   assert.equal(runtime.coversWorld(), true, 'the opaque loading screen covers the world while visible');
+  assert.equal(runtime.areaPreparationGeneration(),runtime.getDebug().generation,'real opaque map loader enables preparation');
+  assert.equal(runtime.areaDestinationReady(runtime.getDebug().generation),false,'overlay alone does not signal destination readiness');
+  assert.equal(runtime.markAreaPrepared(runtime.getDebug().generation),false,'cannot publish warmup before destination completion');
+  assert.equal(runtime.markAreaPrepared(runtime.getDebug().generation-1),false,'stale generation cannot publish warmup');
   documentStub.documentElement = makeEl();
   documentStub.documentElement.classList.add('hobunji-preworld-sky-active');
   assert.equal(runtime.coversWorld(), false, 'the transparent pre-world-sky variant leaves the world visible');
+  assert.equal(runtime.areaPreparationGeneration(),0,'transparent pre-world scene cannot suspend gameplay');
   delete documentStub.documentElement;
   await runtime.hide();
   await settle(third);
@@ -200,5 +205,92 @@ async function settle(promise) {
   assert.equal(loadEvents, 4, 'start and completion each notify exactly once for success and failure');
   unsubscribe();
 
+  // Real timer path: a requested full-residency job may not have started
+  // when the initial settle timer fires.
+  let clock=0,nextTimer=0;
+  const timers=new Map();
+  windowStub.performance.now=()=>clock;
+  windowStub.setTimeout=(cb,ms)=>{const id=++nextTimer;timers.set(id,{cb,at:clock+ms});return id;};
+  windowStub.clearTimeout=id=>timers.delete(id);
+  const advance=async ms=>{
+    clock+=ms;
+    const due=[...timers].filter(([,timer])=>timer.at<=clock);
+    for(const [id,timer] of due)if(timers.delete(id))timer.cb();
+    for(let i=0;i<10;i++)await Promise.resolve();
+  };
+  windowStub.__hobunjiGameStarted=true;
+  const audioGates=[]; // Observe the generation-owned audio sleep transitions.
+  windowStub.HobunjiAudioMix={setAreaLoading:g=>audioGates.push(g)};
+  let surfaceReady=false;
+  windowStub.EnvironmentSurfaceMicroPlateau={prepareArrival:()=>surfaceReady};
+  let residency=null,cancelled=[];
+  windowStub.WildernessChunks={wantsFullArrival:()=>true,arrivalStatus:()=>residency,cancelGeneration:(g,r)=>cancelled.push([g,r])};
+  await settle(runtime.show({reason:'npc-area-placement'}));
+  const gen=runtime.getDebug().generation;
+  const waiting=runtime.hide('npc-area-ready');
+  assert.equal(runtime.hide('npc-area-ready'),waiting,'duplicate ready signal shares the settle barrier');
+  await advance(21000);
+  assert.equal(runtime.isVisible(),true,'full residency not yet started stays covered');
+  residency={status:'preparing',loaded:5,total:9};
+  await advance(30000);
+  assert.equal(runtime.isVisible(),true,'active residency keeps loader open');
+  residency={status:'ready',loaded:9,total:9};
+  assert.equal(runtime.markAreaPrepared(gen),true);
+  assert.equal(audioGates.at(-1),gen,'opaque arrival puts audio to sleep');
+  await advance(120);
+  await advance(1000);
+  assert.equal(runtime.isVisible(),true,'unfinished snow/slush blocks dismissal even when terrain is resident');
+  surfaceReady=true;
+  await advance(120);
+  await advance(1000);
+  await waiting;
+  assert.equal(audioGates.at(-1),0,'only completion wakes audio');
+  assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
+  assert.equal(documentStub.body.querySelector('#hlsPreloadStatus').textContent,'Finishing arrival preparation…','ordinary arrival retains its own completion label');
+  assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
+  // Art has a separate one-minute deadline even when geometry took time.
+  residency={status:'preparing',loaded:1,total:9};
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({queuedInitialPets:1})};
+  await settle(runtime.show({reason:'map-change'}));
+  const artGen=runtime.getDebug().generation;
+  const artWait=runtime.hide('map-ready');
+  await advance(50000);
+  residency={status:'ready',loaded:9,total:9};
+  assert.equal(runtime.markAreaPrepared(artGen),true);
+  await advance(120);
+  await advance(59000);
+  assert.equal(runtime.isVisible(),true,'pending arrival art gets almost a full minute after geometry completion');
+  await advance(1000);
+  await artWait;
+  assert.equal(runtime.isVisible(),false,'stuck arrival art cannot block entry beyond the one-minute budget');
+  // A full startup job may take much longer than ordinary arrival settling.
+  let fullJob={status:'preparing',generation:0,stage:'building maps',fraction:.5};
+  windowStub.FullPreloadRuntime={snapshot:()=>fullJob};
+  windowStub.WildernessChunks.wantsFullArrival=()=>false;
+  windowStub.WildernessChunks.arrivalStatus=()=>null;
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({})};
+  await settle(runtime.show({reason:'map-change',contextText:'Authored destination'}));
+  fullJob.generation=runtime.getDebug().generation;
+  const bootWait=runtime.hide('map-ready');
+  await advance(180000);
+  assert.equal(runtime.isVisible(),true,'full boot is allowed to exceed ordinary 60s arrival timeout');
+  const preloadLabel=documentStub.body.querySelector('#hlsPreloadStatus'); // Separate from the authored title and nested under the Compendium tip.
+  assert.match(source, /<div id="hlsLoreBlock"><div id="hlsLoreHeader"><\/div><div id="hlsLore"><\/div><div id="hlsPreloadStatus"><\/div><\/div>/);
+  assert.match(source, /#hlsPreloadStatus\{[^}]*font-size:\.68em/);
+  assert.equal(preloadLabel.style.display,'block');
+  assert.match(preloadLabel.textContent,/Full preload: building maps/);
+  assert.equal(documentStub.body.querySelector('#hlsContext').textContent,'Authored destination');
+  fullJob={...fullJob,status:'ready',fraction:1};
+  await advance(120);
+  assert.equal(runtime.isVisible(),true,'terminal boot still waits for the covered destination frame');
+  assert.equal(runtime.markAreaPrepared(fullJob.generation),true);
+  await advance(120);
+  await advance(1000);
+  await bootWait;
+  assert.equal(runtime.isVisible(),false);
+  assert.equal(preloadLabel.textContent,'Finishing startup preparation…');
+  await settle(runtime.show({reason:'npc-area-placement'}));
+  assert.equal(preloadLabel.style.display,'none','new loading generation clears old startup status');
+  assert.equal(preloadLabel.textContent,'');
   console.log('Loading screen map/building timing, Tankan spacing, race, and progress guard passed.');
 })().catch(err => { console.error(err); process.exit(1); });

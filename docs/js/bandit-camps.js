@@ -1647,7 +1647,7 @@
   }
 
   async function seedBanditCampsForZone(zoneId) {
-    const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs()]);
+    const [cfg, loadedLocaleDefs] = await Promise.all([window.BanditCombat.loadGangConfig(), window.BanditCombat.loadCampLocaleDefs(),window.BanditCombat.prepareAppearanceSources?.()]);
     const localeDefs = loadedLocaleDefs || [];
     if (!cfg) return; // No configuration: do not replace existing registered hideouts.
     if (!_banditCampInstances.has(zoneId)) _banditCampInstances.set(zoneId, []);
@@ -1777,6 +1777,24 @@
   }
 
   let campsEnabled = true;
+  function arrivalGuardPending(zoneId){
+    if(window.TothalBlizzard?.isShelteringFor?.(zoneId)||window.HarlyaoNightMarch?.suppressesExterior?.(zoneId))return false;
+    return (_banditCampInstances.get(zoneId)||[]).some(rec=>rec.initialGuardSpawnInFlight||
+      (rec.initialGuardsPending>0&&(rec.reserveByRank?.grunt||0)>0&&!simpleHydraAllTentsBurning(rec)&&!rec.fireEscapeQueue?.length&&!rec.fireEscapeInFlight));
+  }
+  function prepareArrivalGuards(){
+    if(!campsEnabled||!deps)return;
+    const zoneId=deps.getCurrentArea();
+    if(_banditZoneWorkInFlight.has(zoneId)||!arrivalGuardPending(zoneId))return;
+    const rec=(_banditCampInstances.get(zoneId)||[]).find(rec=>rec.initialGuardsPending>0&&!rec.initialGuardSpawnInFlight&&(rec.reserveByRank?.grunt||0)>0&&!simpleHydraAllTentsBurning(rec)&&!rec.fireEscapeQueue?.length&&!rec.fireEscapeInFlight);
+    if(!rec)return;
+    const now=window.performance?.now?.()??Date.now();
+    if(now<(rec.initialGuardNextAtMs||0))return;
+    rec.initialGuardNextAtMs=now+850;rec.initialGuardSpawnInFlight=true;
+    void spawnSimpleHydraBandit(rec,'grunt',undefined,true).then(guard=>{
+      if(guard)rec.initialGuardsPending=Math.max(0,rec.initialGuardsPending-1);
+    }).catch(e=>deps.debugLog('Bandits: arrival guard failed: '+e.message,'warn')).finally(()=>{rec.initialGuardSpawnInFlight=false;});
+  }
 
   function ensureCurrentZoneBanditCamps() {
     if (!campsEnabled) return;
@@ -2254,6 +2272,8 @@
     chestObjectAt,
     makeCorpseWorldObject: makeBanditCorpseWorldObject,
     markZoneEntered: (zoneId) => _banditZoneEntryPending.add(zoneId),
+    prepareArrivalGuards,
+    isZonePreparing: zoneId => _banditZoneWorkInFlight.has(zoneId)||arrivalGuardPending(zoneId), // Includes awaited initial guard portrait work.
     get tentInteractionDebug() { return { focus: { ..._lastTentFocus } }; },
     get lastEnemyLootMs() { return lastEnemyLootMs; }, // Exposed for mobile performance reports.
     get campInstances() { return _banditCampInstances; },

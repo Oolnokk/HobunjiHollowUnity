@@ -647,6 +647,7 @@
   });
   const getAfflictionNaturalRecoveryScale = id => PASSIVE_RECOVERY_SCALES[id] ?? 1;
   const recoveryRemainders = new WeakMap(); // Fractional tenths carried by time-based affliction removal, including damage-over-time.
+  const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
   function recoverAfflictionNaturally(entity, id, amount) {
@@ -707,20 +708,16 @@
       pukeChancePerSec: cfg.pukeChancePerSec ?? 0.16,
       footingMax: Number(cfg.footingMax) || 100,
       footingRegenPerSec: Number(cfg.footingRegenPerSec) || 6,
-      // How long a prone entity holds at 0 Footing (ragdoll settle + stun
-      // hold, see impact-ragdoll-playback.js) before Footing starts
-      // regenerating again — mirrors the authored impact clips' own
-      // recoveryDelay (~1.35s) so the number reads as intentional rather
-      // than arbitrary. Regen resuming is what eventually lets game.js's
-      // updateProneState trigger the automatic in-place somersault recovery;
-      // prone itself only clears when that recovery arc completes.
-      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1.5,
+      // Prone-only delay; standing post-hit recovery is owned by the Footing bridge.
+      // Full refill still gates the normal get-up arc in game.js.
+      proneRecoveryDelayS: Number(cfg.proneRecoveryDelayS) || 1,
     };
   }
 
   function initEntity(entity) {
     if (entity?.stableRole === 'shoulderPet') return entity; // Presentation-only attachments do not own combat resources.
     window.PlayerDowned?.clearTeamParticipation?.(entity); // Fresh/reused spawn state cannot inherit a previous life’s kill eligibility.
+    proneFootingRemainders.delete(entity); // A new life must not inherit a prior prone refill fraction.
     recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
     dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
@@ -902,10 +899,15 @@
   // healthRegen, healthRegenInCombat, staminaRegen, footingRegen.
   const statModifierProviders = new Set(); // Used by getEffectiveMax/tick to compose every registered stat source multiplicatively.
 
-  function registerStatModifierProvider(provider) {
+  const groupedStatProviders = new Map(); // Opt-in grouping for sources whose overlapping channels add internally.
+  function registerStatModifierProvider(provider, groupedProvider) {
     if (typeof provider !== "function") return () => {};
     statModifierProviders.add(provider);
-    return () => statModifierProviders.delete(provider);
+    if (typeof groupedProvider === "function") groupedStatProviders.set(provider, groupedProvider);
+    return () => {
+      groupedStatProviders.delete(provider);
+      return statModifierProviders.delete(provider);
+    };
   }
 
   function statModifier(entity, key) {
@@ -916,6 +918,39 @@
       if (Number.isFinite(value) && value > 0) mul *= value;
     }
     return mul;
+  }
+
+  // Group conditional trinket channels additively, but preserve multiplication
+  // between distinct systems (clothing, spouse buffs, companion training, etc.).
+  function combinedStatModifier(entity, keys, sampled) {
+    let mul = 1; // Product of the independent stat sources.
+    for (const provider of statModifierProviders) {
+      const group = groupedStatProviders.get(provider);
+      try {
+        if (group) {
+          const value = Number(group(entity, keys, sampled));
+          if (Number.isFinite(value) && value > 0) mul *= value;
+        } else {
+          for (const key of keys) {
+            if (key.startsWith('perk:')) continue; // Synthetic equipment-only channels are not external stat keys.
+            let value = 1;
+            try { value = Number(provider(entity, key)); } catch (_) {} // One unsupported channel must not hide the provider's other valid effects.
+            if (Number.isFinite(value) && value > 0) mul *= value; // The launch snapshot replaces only the grouped equipment source.
+          }
+        }
+      } catch (_) {}
+    }
+    return mul;
+  }
+
+  function purchasedCombatRank(id) {
+    const perks = window.PerkSystem; // Rank() remains a UI/legacy effective-rank read; runtime formulas use purchased points only.
+    return perks?.purchasedRank?.('combat', id) ?? perks?.rank?.('combat', id) ?? 0;
+  }
+
+  function playerStaminaCostMultiplier(entity, keys = []) {
+    const purchased = 1 - Math.min(0.6, purchasedCombatRank('reduceStaminaUse') * .08);
+    return purchased * combinedStatModifier(entity, ['perk:reduceStaminaUse', ...keys]); // All eligible equipment discounts and taxes add first.
   }
 
   function getProneRecoveryFootingTarget(entity) {
@@ -929,12 +964,12 @@
     const player = window.Combat?.deps?.player; // Used to apply maximum-resource potion/perk buffs only to their consumer.
     const isPlayer = entity === player;
     if (key === "stamina") {
-      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseStamina') || 0) * 0.08) : 1) * statModifier(entity, "maxStamina"); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
+      const staminaMul = (isPlayer ? (window.AlchemySystem?.getMaxStaminaMultiplier?.() || 1) * (1 + purchasedCombatRank('increaseStamina') * 0.08) : 1) * (isPlayer ? combinedStatModifier(entity, ["maxStamina", "perk:increaseStamina"]) : statModifier(entity, "maxStamina")); // Only Stamina queries need Endurance / Increase Stamina / trinkets.
       const full = (entity.maxStamina || 0) * staminaMul; // Shared capacity and clamp ceiling.
       return clamp(full - getAffliction(entity, "windedStamina"), 0, full);
     }
     if (key === "health") {
-      const healthMul = (isPlayer ? 1 + (window.PerkSystem?.rank('combat', 'increaseHealth') || 0) * 0.08 : 1) * statModifier(entity, "maxHealth"); // Only Health queries need Increase Health / trinkets.
+      const healthMul = (isPlayer ? 1 + purchasedCombatRank('increaseHealth') * 0.08 : 1) * (isPlayer ? combinedStatModifier(entity, ["maxHealth", "perk:increaseHealth"]) : statModifier(entity, "maxHealth")); // Only Health queries need Increase Health / trinkets.
       const fullHealthMax = Math.max(0, (entity.maxHealth || 0) * healthMul); // Used to keep capacity afflictions nonlethal without inventing Health on entities whose authored maximum is zero.
       const rentHealth = Math.max(0, getAffliction(entity, "rentHealth")); // Persistent Wyrm-witch capacity loss; cleared only by shared sacred-ground detection.
       const afflictedHealthMax = clamp(fullHealthMax - getAffliction(entity, "congealedHealth") - rentHealth, 0, fullHealthMax); // Used as the raw Congealed-Health-reduced capacity before the living-target floor.
@@ -987,14 +1022,17 @@
       : getEffectiveMax(entity, "health")) || 0);
   }
 
-  function applyHealthRecovery(entity, amount) {
+  function applyHealthRecovery(entity, amount, regenerationKeys) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(entity?.health > 0)) return 0;
     const before = Number(entity.health) || 0; // Used to keep resource-tick recovery from resurrecting dead actors or rounding tiny living Health to zero.
     const effectiveMax = getLiveEffectiveHealthMax(entity); // Used so recovery and cap maintenance honor every installed maximum-Health reducer.
     const livingFloor = Math.min(before, effectiveMax); // Used to allow a lowered max-Health cap to reduce current Health while never reducing it further merely because recovery is rounded to tenths.
-    const lowHealthThreshold = Math.max(0, getLiveEffectiveHealthMax(entity)) * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
-    const lowHealthHealMultiplier = before < lowHealthThreshold ? statModifier(entity, 'lowHealthHealing') : 1; // Multiplies the existing Inhibited healing penalty without changing Health capacity.
+    const lowHealthThreshold = effectiveMax * 0.35; // Berserker's Bargain tests current Health before healing, preventing a potion from dodging its penalty when it crosses the threshold.
+    const lowHealth = before < lowHealthThreshold; // Evaluated before the recovery transaction.
+    const lowHealthHealMultiplier = regenerationKeys
+      ? combinedStatModifier(entity, lowHealth ? [...regenerationKeys, 'lowHealthHealing'] : regenerationKeys)
+      : (lowHealth ? statModifier(entity, 'lowHealthHealing') : 1); // Passive healing groups its applicable equipment deltas; direct healing has only the low-Health channel.
     const recoveryAmount = Math.max(0, Number(amount) || 0) * timedDebuffModifier(entity, "healingReceived") * lowHealthHealMultiplier; // Inhibited scales recovery percentage without altering Health-affliction state.
     const target = clamp(before + recoveryAmount, 0, effectiveMax); // Used as the unrounded recovery target before the living floor is reapplied.
     entity.health = clamp(round1(target), livingFloor, effectiveMax);
@@ -1234,10 +1272,9 @@
     if (entity === window.Combat?.deps?.player) {
       const attacking = !dodge && (/^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|rangedWeaponLoad|rangedWeaponFire|combatWeaponAttack)$/.test(actionKind) || (!actionKind && /attack|swing|strike|breaker|flurry|quick|jab|stab|shot|reload|heavy/i.test(label)));
       const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry');
-      if (dodge) amount *= statModifier(entity, 'dodgeStaminaCost');
-      if (attacking) amount *= statModifier(entity, 'attackStaminaCost') * (heavy ? statModifier(entity, 'heavyAttackStaminaCost') : 1);
+      const keys = dodge ? ['dodgeStaminaCost'] : attacking ? (heavy ? ['attackStaminaCost', 'heavyAttackStaminaCost'] : ['attackStaminaCost']) : [];
+      amount *= playerStaminaCostMultiplier(entity, keys);
       amount *= window.AlchemySystem?.getStaminaSpendMultiplier?.() || 1;
-      amount *= 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'reduceStaminaUse') || 0) * 0.08);
     } else if (actionKind !== 'combatNpcMelee') {
       amount *= entity?.def?.combatPerkModifiers?.staminaCost ?? 1; // Melee's definition already includes this discount; dodge/throws and other actions do not.
     }
@@ -1286,8 +1323,10 @@
   // comment) rather than anything tracked in here. A prone entity is immune
   // to further loss until it recovers, per the feature's own rule.
   function footingLossMultiplier(entity) {
-    const resistance = entity === window.Combat?.deps?.player ? 1 - Math.min(0.6, (window.PerkSystem?.rank('combat', 'increaseFootingResistance') || 0) * 0.08) : (entity?.def?.combatPerkModifiers?.footingResistance ?? 1); // Same resistance for every ordinary Footing loss.
-    return timedDebuffModifier(entity, "footingDamageTaken") * statModifier(entity, 'incomingFootingDamage') * resistance;
+    const isPlayer = entity === window.Combat?.deps?.player;
+    const resistance = isPlayer ? 1 - Math.min(0.6, purchasedCombatRank('increaseFootingResistance') * 0.08) : (entity?.def?.combatPerkModifiers?.footingResistance ?? 1); // Purchased perk or the enemy's own profile is a separate source.
+    const gear = isPlayer ? combinedStatModifier(entity, ['incomingFootingDamage', 'perk:increaseFootingResistance']) : statModifier(entity, 'incomingFootingDamage');
+    return timedDebuffModifier(entity, "footingDamageTaken") * gear * resistance;
   }
 
   function spendFooting(entity, amount, reason = "hit", options = {}) {
@@ -1481,8 +1520,17 @@
         const aliasScale = actualId !== id ? Math.max(1, Number(definition.rangedScale) || 1) : 1; // Converts authored alias into the real affliction exactly once.
         const perkId = FAMILY_PERK[AFFLICTIONS[actualId].family];
         const player = window.Combat?.deps?.player; // Legacy anonymous player hits on creatures retain their old behavior; known NPCs use their own ranks.
-        const attackerRank = opts.attacker ? (opts.attacker === player ? window.PerkSystem?.rank('combat', perkId) : opts.attacker.def?.combatPerks?.[perkId]) : (!Object.hasOwn(opts, 'attacker') && entity !== player ? window.PerkSystem?.rank('combat', perkId) : 0); // Explicit null/undefined sources are not attributed to the player.
-        const familyMul = perkId ? 1 + (attackerRank || 0) * 0.12 : 1;
+        const playerSource = opts.attacker ? opts.attacker === player : !Object.hasOwn(opts, 'attacker') && entity !== player; // Preserve explicit NPC/null source isolation.
+        const attackerRank = playerSource ? purchasedCombatRank(perkId) : opts.attacker?.def?.combatPerks?.[perkId] || 0;
+        let familyMul = perkId ? 1 + attackerRank * 0.12 : 1;
+        if (perkId && playerSource) {
+          const trinkets = window.TrinketSystem;
+          const direct = Number(opts.trinketAfflictionMultiplier); // Already applied by the weapon adapter, so only apply the incremental grouped factor.
+          const hasDirect = Number.isFinite(direct) && direct > 0;
+          const keys = hasDirect ? ['outgoingAffliction', 'perk:' + perkId] : ['perk:' + perkId];
+          const gear = trinkets?.combinedStatMultiplier?.(player, keys, hasDirect ? { outgoingAffliction: direct } : undefined) ?? 1;
+          familyMul *= gear / (hasDirect ? direct : 1);
+        }
         addAttackAffliction(entity, actualId, buildupAttackPower * mul * aliasScale * familyMul, opts); // Status buildup follows Attack Power, not the dart/club's Health damage.
       }
     }
@@ -1652,30 +1700,41 @@
     const rest = getRestInfo(entity, cfg);
     const mul = rest.rested ? 2 : 1;
     const isPlayer = entity === window.Combat?.deps?.player; // Used to apply the consumer's central regeneration modifiers.
-    const staminaRegenMultiplier = statModifier(entity, "staminaRegen") * timedDebuffModifier(entity, "staminaRegen"); // Used by both ordinary and Exhausted Stamina recovery so Sapped cannot be bypassed by entering black Stamina.
-    const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * statModifier(entity, 'ordinaryStaminaRegen'); // Death's Momentum reduces ordinary Stamina regen only, without unintentionally slowing black-Stamina debt recovery.
+    const staminaRegenMultiplier = timedDebuffModifier(entity, "staminaRegen"); // Sapped remains an independent multiplier for both ordinary and Exhausted Stamina.
     const healthRecoveryBlocked = opts.healthRecoveryBlocked === true; // Used by the shared combat-recovery policy to suppress automatic current-Health gains without disabling the rest of ResourceSystem maintenance.
     const healthRate = healthRecoveryBlocked ? 0 : (opts.healthRegenPerSec ?? cfg.healthRegenPerSec) * (isPlayer ? window.AlchemySystem?.getHealthRegenMultiplier?.() || 1 : 1)
-      * statModifier(entity, "healthRegen") * timedDebuffModifier(entity, "healthRegen") * (rest.rested ? 1 : statModifier(entity, "healthRegenInCombat")); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
+      * timedDebuffModifier(entity, "healthRegen"); // In-combat = not yet rested (the same quietSeconds rule that doubles out-of-combat regen).
     const staminaRegenBlocked = isStaminaRegenBlocked(entity); // Used to pause both ordinary and Exhausted Stamina regeneration while any held-action blocker is active.
 
     if (entity.exhaustion.active) {
       entity.stamina = 0; // Black Stamina recovery owns the stamina channel until the debt is completely cleared.
       if (!staminaRegenBlocked) {
-        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * statModifier(entity, 'exhaustionRecovery') * mul * dt, 0, 100));
+        entity.exhaustion.blackStamina = round1(clamp(entity.exhaustion.blackStamina + cfg.exhaustionRegenPerSec * STAMINA_RECOVERY_MULTIPLIER * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'exhaustionRecovery']) * mul * dt, 0, 100));
       }
       clearExhaustedIfFull(entity);
     } else if (!staminaRegenBlocked) {
+      const staminaRate = (opts.staminaRegenPerSec ?? cfg.staminaRegenPerSec) * STAMINA_RECOVERY_MULTIPLIER * (isPlayer ? window.AlchemySystem?.getStaminaRegenMultiplier?.() || 1 : 1) * staminaRegenMultiplier * combinedStatModifier(entity, ['staminaRegen', 'ordinaryStaminaRegen']); // Only ordinary recovery uses Death's Momentum.
       entity.stamina = round1(clamp(entity.stamina + staminaRate * mul * dt, 0, getEffectiveMax(entity, "stamina")));
     }
 
-    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt);
+    if (entity.health > 0) applyHealthRecovery(entity, healthRate * mul * dt, rest.rested ? ["healthRegen"] : ["healthRegen", "healthRegenInCombat"]);
 
-    entity.proneT = entity.prone ? (entity.proneT || 0) + dt : 0;
-    const footingRegenGated = entity.prone && entity.proneT < cfg.proneRecoveryDelayS;
-    if (!footingRegenGated && Number.isFinite(entity.footing)) {
+    const previousProneT = entity.proneT || 0; // Used to integrate only the part of the current tick after the prone recovery delay.
+    entity.proneT = entity.prone ? previousProneT + dt : 0;
+    if (!entity.prone && previousProneT > 0) proneFootingRemainders.delete(entity);
+    const footingRegenDt = entity.prone ? clamp(entity.proneT - cfg.proneRecoveryDelayS, 0, dt) : dt;
+    if (footingRegenDt > 0 && Number.isFinite(entity.footing)) {
       const footingRate = (opts.footingRegenPerSec ?? cfg.footingRegenPerSec) * statModifier(entity, "footingRegen") * timedDebuffModifier(entity, "footingRegen");
-      entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, getEffectiveMax(entity, "footing")));
+      const footingMax = getEffectiveMax(entity, "footing");
+      if (entity.prone) {
+        const accrued = (proneFootingRemainders.get(entity) || 0) + footingRate * mul * footingRegenDt; // Keep the sub-tenth remainder between prone ticks.
+        const whole = Math.floor(accrued * 10 + 1e-7) / 10;
+        entity.footing = round1(clamp(entity.footing + whole, 0, footingMax));
+        if (entity.footing >= footingMax) proneFootingRemainders.delete(entity);
+        else proneFootingRemainders.set(entity, Math.max(0, accrued - whole));
+      } else {
+        entity.footing = round1(clamp(entity.footing + footingRate * mul * dt, 0, footingMax)); // Preserve existing standing recovery.
+      }
     }
 
     resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked);
@@ -1836,6 +1895,8 @@
     planarAmountMultiplier,
     registerStatModifierProvider,
     statModifier,
+    combinedStatModifier,
+    playerStaminaCostMultiplier,
     afflictionBonusesForTag,
     config: resourceSystemConfig,
     initEntity,

@@ -172,7 +172,7 @@
     const ctx = getMusicAudioCtx();
     if (!resolved || !ctx?.decodeAudioData) return Promise.reject(new Error('Web Audio decoding unavailable'));
     if (_gaplessMusicBuffers.has(resolved)) return _gaplessMusicBuffers.get(resolved);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(response => {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.arrayBuffer();
@@ -608,7 +608,7 @@
     if (_musicLoudnessPending.has(resolved)) return _musicLoudnessPending.get(resolved);
     const ctx = getMusicAudioCtx();
     if (!ctx) return Promise.resolve(1);
-    const promise = fetch(resolved)
+    const promise = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(res => res.arrayBuffer())
       .then(buf => ctx.decodeAudioData(buf))
       .then(audioBuf => {
@@ -761,6 +761,7 @@
   }
 
   function playGameplayCue(key) {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return null;
     const audioCfg = window.AudioSystem?.gameAudioConfig?.() || {}; // Supplies the authored gameplay-cue registry and shared BGM level.
     const cue = audioCfg.gameplayCues?.[key]; // Resolves semantic gameplay cues without leaking asset paths into gameplay modules.
     if (audioCfg.enabled === false || !cue?.url || audioUrlFailed(cue.url)) return null;
@@ -910,6 +911,7 @@
   }
 
   function unlockGameAudio(reason = 'user gesture') {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     // Create/resume the shared music context while we still have a trusted
     // gesture. Otherwise the first >100% song might create it much later,
     // outside user activation, then route itself into a suspended/silent graph.
@@ -1117,6 +1119,7 @@
     return !!(window.MusicMinigame?.state?.active || window.MusicMinigame?.ambientActive);
   }
   function updateLyreDucking() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const shouldDuck = isLyreMusicPlaying();
     if (shouldDuck === _lyreDucked) return;
     _lyreDucked = shouldDuck;
@@ -1798,6 +1801,7 @@
   }
 
   function updateExteriorBgs() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     if (audioCfg.enabled === false) {
@@ -1858,6 +1862,7 @@
   }
 
   function updateRainAudio() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     const bgs = audioCfg.bgs || {};
@@ -1922,6 +1927,7 @@
   }
 
   function updateFurnitureSfxSources() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     if (audioCfg.enabled === false) {
@@ -1963,6 +1969,7 @@
   // window so that work only happens right before it's actually used.
   let _lastDiagTickRun = -Infinity;
   function logAudioTickDiagnostics() {
+    if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const now = performance.now();
     if (now - _lastDiagTickRun < 5000) return;
     _lastDiagTickRun = now;
@@ -2019,11 +2026,32 @@
     );
   }
 
-  function beginQuietLoading() {
+  function beginQuietLoading({ areaLoad = false } = {}) {
     quietLoading = true;
-    const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Restore only transports that were already playing, preserving their playheads.
+    const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Preserve only already-active transports.
     for (const audio of _gameAudioElements) audio.pause?.();
-    return () => { quietLoading = false; for (const audio of playing) if (!audio._musicRetired && window.AudioSystem?.gameAudioConfig?.()?.enabled !== false) { audio._refreshMusicTarget?.(0); requestGameAudioPlay(audio).catch(() => {}); } };
+    const hadGameplayDuck = areaLoad && _gameplayCueDuckOwners.size > 0; // Restore soundtrack duck ownership after stale stings are discarded.
+    if (areaLoad) for (const audio of [..._gameAudioElements]) {
+      if (!audio._gameplayCueKey) continue;
+      retireMusicTrack(audio);
+      _gameplayCueDuckOwners.delete(audio);
+    }
+    return () => {
+      quietLoading = false;
+      if (hadGameplayDuck) setGameplayCueBackgroundDuck(false, 0);
+      const area = deps?.getCurrentArea?.();
+      for (const audio of playing) {
+        if (audio._musicRetired || window.AudioSystem?.gameAudioConfig?.()?.enabled === false) continue;
+        if (areaLoad && !(
+          (audio === _ambientCueState.currentBgm && areaBgmIncludesTrack(area, audio)) ||
+          (audio === _ambientCueState.currentCue && areaCueIncludesTrack(area, audio)) ||
+          (audio === _ambientCueState.currentCombatBgm && isCombatMusicRequested()) ||
+          (audio === _startupBgm && !window.__hobunjiGameStarted)
+        )) continue; // Normal destination ticks restart weather/furniture only when appropriate.
+        audio._refreshMusicTarget?.(0);
+        requestGameAudioPlay(audio).catch(() => {});
+      }
+    };
   }
 
   function getMusicDebugState() {

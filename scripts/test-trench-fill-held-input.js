@@ -42,6 +42,7 @@ const makeFixture = Function('buttons', 'allowed', 'chargeable', [
   "const heldMode = 'tool', flaskActionPresses = new Set(), visibleWeaponContextPresses = new Set(), heldItemActionPresses = new Set(), torchThrowActionPresses = new Set();", // The isolated fixture supplies all production release ownership sets.
   "const window = {}, campfireActionPresses = new Set(), furniturePlacementActionPresses = new Set(), ordinaryThrownPresses = new Set();",
   "const toolSelectPress = {down:false}, potionAction3Press = {down:false}, rangedAmmoAction2Press = {down:false};",
+  "function areaLoadingGeneration() { return 0; }",
   "function dispatchWorldInputClaim() { return false; }",
   "function weaponActionSlot() { return null; }",
   "function actionButtonForPhysicalSlot(index) { return buttons[index] || null; }",

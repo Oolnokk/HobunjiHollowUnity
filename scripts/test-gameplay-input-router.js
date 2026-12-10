@@ -296,6 +296,8 @@ window.InputBindings.init({
 });
 const worldTargets = new Map(); // Supplies live candidate availability at the physical edge.
 const edges = []; // Records the original owner even if a later binding changes.
+let loadingGeneration = 0; // Simulates an opaque area loader in the isolated production input adapter.
+context.areaLoadingGeneration = () => loadingGeneration;
 context.heldOverflowSelection = null;
 context.prepareWorldInput = id => worldTargets.get(id) || null;
 context.routePreparedWorldInput = (id, _target, source) => router.routePhysical(id, 'press', {source}, (actionId, phase) => {
@@ -307,6 +309,10 @@ context.routeGameplayInput = (id, phase, source) => router.routePhysical(id, pha
 vm.runInContext(boundPress, context);
 const press = (device, input, source, worldOnly = false) => context.routeBoundGameplayPress(device, input, source, null, null, worldOnly);
 const release = source => router.routePhysical(null, 'release', {source});
+loadingGeneration = 1;
+assert.equal(press('desktop', 'Mouse0', 'mouse:0'), true, 'covered loader consumes gameplay press');
+assert.equal(edges.length, 0, 'covered loader dispatches no action');
+loadingGeneration = 0;
 assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), false, 'ordinary E can open the tool arch');
 worldTargets.set('interactA', { action: 'corpse_hold_loot' });
 assert.equal(press('desktop', 'KeyE', 'keyboard:KeyE', true), true);

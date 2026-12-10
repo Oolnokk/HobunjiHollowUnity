@@ -105,3 +105,56 @@ assert.match(loadoutSource,/\['companion','Companion'\]/);
 assert.match(loadoutSource,/appendAttackMasteries\?\.\(pane, entry\)/);
 assert.match(loadoutSource,/activeEntryForRole\?\.\('companion'\)/);
 console.log('Animal attack mastery policy passed');
+
+// Use the real mastery catalog and a serialized pre-retirement Stable build.
+// The retired rank is inert, later ranks still work, and replacement is free.
+{
+  const live={Combat:{deps:{}},StableAnimalProgression:{},dispatchEvent(){}};
+  const context=vm.createContext({window:live,document:{createElement:tag=>new Element(tag),addEventListener(){}},performance:{now:()=>5000}});
+  vm.runInContext(fs.readFileSync('docs/js/animal-attack-mastery.js','utf8'),context);
+  vm.runInContext(fs.readFileSync('docs/js/combat/combat-progression.js','utf8'),context);
+  const mastery=live.AnimalAttackMastery, progression=live.CombatProgression;
+  const retiredId='debuff_durationS_1_id_knockdown'; // Persisted legacy effect identity.
+  const rows=Array.from({length:5},(_,i)=>mastery.row('blunt','guardCharge',i+1));
+  const choices=rows.map(row=>row[0]); // Always available without a learned lesson.
+  const saved=JSON.parse(JSON.stringify({kind:'uumkaoii',level:30,companionMasteries:{guardCharge:{1:retiredId,2:choices[1].effectId,3:retiredId,4:choices[3].effectId,5:choices[4].effectId}}}));
+  live.StableAnimalProgression.findStableEntry=()=>saved;
+  const actor={creatureKey:saved.kind,stableId:'legacy',stableRole:'companion',isCompanion:true,def:{attackDamage:10}};
+  const effectSnapshot=()=>JSON.parse(JSON.stringify(mastery.effects(actor,'guardCharge')));
+  const expected={stats:{},afflictions:{},quick:{},debuffs:[],instant:[]};
+  function addChoice(option){
+    for(const [field,values] of [['stats',option.stat],['afflictions',option.afflictions],['quick',option.quickBonusAfflictions]])
+      for(const [key,value] of Object.entries(values||{}))expected[field][key]=(expected[field][key]||0)+value;
+    if(option.quickBonusDebuff)expected.debuffs.push(JSON.parse(JSON.stringify(option.quickBonusDebuff)));
+    if(option.quickBonusInstantEffect)expected.instant.push(JSON.parse(JSON.stringify(option.quickBonusInstantEffect)));
+  }
+  [choices[1],choices[3],choices[4]].forEach(addChoice);
+  assert.deepEqual(effectSnapshot(),expected,'retired ranks do not grant Knockdown or erase later ranks');
+  assert(rows.every(row=>row.every(o=>o.effectId!==retiredId)));
+  const inventory={ITEM_DEFS:{},inventoryItems:[]};
+  progression.registerItems(inventory);
+  for(let rank=1;rank<=5;rank++){
+    const key='companionTrainingManual:companion-blunt:'+rank+':'+retiredId;
+    assert.equal(mastery.validLesson('companion-blunt',rank,retiredId),false);
+    assert.equal(inventory.ITEM_DEFS[key].masteryUnlock,undefined);
+    assert.ok(inventory.ITEM_DEFS[key].sellPrice>0);
+  }
+  const panel=new Element('div');panel.id='legacyCompanion';
+  let saves=0;
+  mastery.appendUI(panel,saved,[{id:'guardCharge',label:'Guard Charge'}],{saveStable(){saves++;}},{});
+  const controls=panel.children[0].children.filter(el=>el.tag==='select');
+  assert(controls.every(el=>!el.disabled),'retired ranks do not lock later purchased ranks');
+  assert.equal(controls[0].value,'');
+  assert.equal(controls[2].value,'');
+  assert(panel.children[0].children.some(el=>el.textContent==='Retired mastery — choose a replacement.'));
+  controls[0].value=choices[0].effectId;controls[0].listeners.change();
+  controls[2].value=choices[2].effectId;controls[2].listeners.change();
+  assert.equal(saves,2);
+  assert.deepEqual(Object.values(saved.companionMasteries.guardCharge),choices.map(o=>o.effectId),'replacement preserves all later selections');
+  // Compare against a separately saved complete build so additive ordering is identical.
+  const complete=effectSnapshot();
+  assert(!complete.debuffs.some(d=>d.id==='knockdown'));
+  live.StableAnimalProgression.findStableEntry=()=>JSON.parse(JSON.stringify(saved));
+  assert.deepEqual(effectSnapshot(),complete,'reloading the repaired build preserves effects');
+}
+console.log('Retired companion mastery migration passed.');

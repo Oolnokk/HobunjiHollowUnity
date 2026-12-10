@@ -38,7 +38,8 @@
       const effect = {stats:{},afflictions:{},quickBonusAfflictions:{}}; // Shared catalog, no player save mutations.
       const merge = (dest, values) => { for (const [key,value] of Object.entries(values || {})) dest[key]=(dest[key] || 0)+value; };
       choices.forEach((choice,i) => {
-        const node = Number.isInteger(choice) && rows?.[i]?.[choice];
+        const progression = window.CombatProgression; // NPC numeric choices retain the original persisted index identities.
+        const node = Number.isInteger(choice) && (progression?.getOptionBySavedIndex ? progression.getOptionBySavedIndex(ability,tag,i+1,choice) : rows?.[i]?.[choice]);
         if (!node) throw Error('Invalid NPC mastery choice: '+ability+' rank '+(i+1));
         if (node.quickBonusDebuff || node.quickBonusInstantEffect || Object.keys(node.stat || {}).some(key => !statKeys.includes(key) || (ability==='counterShield' && !['damageMul','rangeMul','knockbackMul'].includes(key)))) throw Error('NPC AI cannot execute this mastery: '+ability+' rank '+(i+1));
         merge(effect.stats,node.stat); merge(effect.afflictions,node.afflictions); merge(effect.quickBonusAfflictions,node.quickBonusAfflictions);

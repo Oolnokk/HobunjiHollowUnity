@@ -243,12 +243,30 @@
   }
 
   // ── Combat helper consumed directly by game.js's damageCreature ──────
-  function combatDamageMultiplier(dmgOpts = {}, readRank = id => rank('combat', id)) {
+  function combatDamageMultiplier(dmgOpts = {}, readRank) {
+    const explicitReader = typeof readRank === 'function'; // NPC profiles supply their own rank reader; never borrow the local loadout.
+    if (!explicitReader) readRank = id => purchasedRank('combat', id);
     let mul = 1 + readRank('empowerRawDamage') * 0.08;
     if (dmgOpts?.category === 'quickAttack') mul *= 1 + readRank('empowerQuickAttacks') * 0.08;
     if (dmgOpts?.category === 'defensiveHold') mul *= 1 + readRank('empowerDefensiveAttacks') * 0.08;
     if (dmgOpts?.heavy) mul *= 1 + readRank('empowerHeavyAttacks') * 0.08;
+    if (!explicitReader && !dmgOpts?.trinketAttackPerksApplied) {
+      const trinkets = window.TrinketSystem; // Direct-hit adapter may have already grouped these ranks with direct trinkets.
+      const keys = trinkets?.damagePerkChannels?.(dmgOpts);
+      if (keys) mul *= trinkets.combinedStatMultiplier(window.Combat?.deps?.player, keys);
+    }
     return mul;
+  }
+
+  function footingDamageMultiplier(dmgOpts = {}) {
+    const purchased = 1 + purchasedRank('combat', 'increaseFootingDamage') * .10;
+    if (dmgOpts?.trinketAttackPerksApplied) return purchased; // The hit already carries its complete additive equipment Footing factor.
+    const trinkets = window.TrinketSystem;
+    const keys = trinkets?.damagePerkChannels?.(dmgOpts);
+    if (!keys) return purchased;
+    const player = window.Combat?.deps?.player;
+    const healthGear = trinkets.combinedStatMultiplier(player, keys); // Unwrapped hits already inherited this part through combatDamageMultiplier.
+    return purchased * trinkets.combinedStatMultiplier(player, [...keys, 'perk:increaseFootingDamage']) / healthGear;
   }
 
 
@@ -540,7 +558,7 @@
     rank, purchasedRank, bonusRank, registerBonusRankProvider, totalRankCapacity, maxPointsForSkill, pointEntitlementAtLevel, pointsGrantedAtLevel,
     pointsEarned, pointsSpent, pointsAvailable,
     increase, decrease, resetTree,
-    combatDamageMultiplier,
+    combatDamageMultiplier, footingDamageMultiplier,
     ENEMY_COMBAT_CLASSES, enemyCombatLevel, enemyCombatRandom, rollEnemyCombatClass, enemyQuickAttack, enemyHeldAttack, buildEnemyCombatProfile, scaleEnemyCombatHit,
     render,
   };

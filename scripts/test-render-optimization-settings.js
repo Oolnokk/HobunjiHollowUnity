@@ -46,6 +46,14 @@ const document = {
 const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
+let terrainGpuUpload=true; // Streamed terrain GPU upload independent rollback.
+let sliceFinalization=true; // Terrain output and detached wrapper rollback.
+let sliceUv=true; // Streamed UV independent rollback.
+let sliceTerrain = true; // B.3 runtime terrain planning rollback.
+let reuseProxy = true; // C.4 compatible render-object reuse.
+let gpuUpload = true; // C.3 independent rollback.
+let slicedProp = true; // C.2 independent rollback.
+let stagedProp = true; // Independent staged prop group scheduling rollback.
 let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
 let opaqueWaterNoReplays = false; // Standalone renderer initially uses legacy mode; game settings select the default master mode at startup.
 let staticWallMatrices = false; // Independent experimental matrix branch owner.
@@ -59,11 +67,13 @@ let outlineMode = 'screen'; // Fake pipeline owner for the experimental selector
 let replayMode = 'full'; // Fake held replay owner for persistent mode testing.
 let taper = false, wobble = false; // Independent screen ink experiments.
 const win = {
+  TerrainJigsawUV:{snapshot:()=>({stagedUvEnabled:sliceUv,stagedUvGpuUploadEnabled:terrainGpuUpload}),setStagedEnabled:v=>sliceUv=log('sliceUv',v!==false),setStagedGpuUploadEnabled:v=>terrainGpuUpload=log('terrainGpuUpload',v!==false)},
+  TerrainRenderChunks:{preparationSnapshot:()=>({runtimeSlicingEnabled:sliceTerrain,finalizationSlicingEnabled:sliceFinalization}),setRuntimeSlicingEnabled:v=>sliceTerrain=log('sliceTerrain',v!==false),setFinalizationSlicingEnabled:v=>sliceFinalization=log('sliceFinalization',v!==false)},
   WorldRenderPipeline:{defaultGeneratedOutlineMode:'screen',getGeneratedOutlineMode:()=>outlineMode,setGeneratedOutlineMode:v=>outlineMode=v,
     getDepthOutlineDistanceTaper:()=>taper,setDepthOutlineDistanceTaper:v=>taper=v===true,
     getDepthOutlineWobble:()=>wobble,setDepthOutlineWobble:v=>wobble=v===true},
   DenseForestWallBatches: { staticMatrixSnapshot:()=>({enabled:staticWallMatrices}), setStaticMatrixEnabled:v=>{staticWallMatrices=log('staticWallMatrices',v===true);return staticWallMatrices;} },
-  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; } },
+  ZonePropRenderBatches: { snapshot: () => ({ enabled: propOn, stagedEnabled: stagedProp, slicedEnabled: slicedProp, gpuUploadEnabled:gpuUpload, reuseProxyEnabled:reuseProxy }), setEnabled: v => { propOn = log('prop', v !== false); return propOn; }, setStagedEnabled: v => stagedProp = log('stagedProp', v !== false), setSlicedEnabled: v => slicedProp = log('slicedProp',v!==false),setGpuUploadEnabled:v=>gpuUpload=log('gpuUpload',v!==false),setReuseProxyEnabled:v=>reuseProxy=log('reuseProxy',v!==false) },
   HeldObjectRenderOrder: {
     isOpaqueWaterNoReplays: () => opaqueWaterNoReplays,
     setOpaqueWaterNoReplays: v => opaqueWaterNoReplays = log('opaqueWaterNoReplays',v === true),
@@ -132,6 +142,33 @@ const input = id => document.getElementById('settingRenderOpt_' + id);
 for (const id of ['propBatches', 'denStateMemo', 'wheelListCrossFrame', 'leanDualWieldSync', 'gearParticlesOnce', 'npcWeaponsBasePass', 'replayScissor', 'frameScopedHooks', 'treeInstancing', 'facetedRocks', 'rainSheets', 'skyClouds']) assert.ok(input(id), id + ' has a toggle');
 for (const id of ['farmTileBatches', 'grassChunks', 'wildernessDistanceCull', 'hideFadedTrees', 'replayCull']) assert.equal(input(id), null, id + ': no owner here, no row');
 assert.equal(input('propBatches').checked, false, 'reflects the applied stored value');
+assert.equal(input('stagedPropBatches').checked,true,'staging on by default');
+input('stagedPropBatches').checked=false;input('stagedPropBatches').dispatch('change');
+assert.equal(stagedProp,false,'staging can be rolled back independently');
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropBatches,false);
+stagedProp=true;S.applyStored();assert.equal(stagedProp,false,'stored rollback applies on reload');
+assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropBatches'),'staging participates in automatic A/B testing');
+assert.equal(input('slicedPropBatches').checked,true,'slice scheduling on by default');
+input('slicedPropBatches').checked=false;input('slicedPropBatches').dispatch('change');
+assert.equal(slicedProp,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).slicedPropBatches,false);
+slicedProp=true;S.applyStored();assert.equal(slicedProp,false);
+assert.ok(S.benchmarkOptIns().some(t=>t.id==='slicedPropBatches'));
+assert.equal(input('stagedPropGpuUpload').checked,true);
+input('stagedPropGpuUpload').checked=false;input('stagedPropGpuUpload').dispatch('change');assert.equal(gpuUpload,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedPropGpuUpload,false);
+gpuUpload=true;S.applyStored();assert.equal(gpuUpload,false);
+assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedPropGpuUpload'));
+assert.equal(input('stagedTerrainGpuUpload').checked,true);input('stagedTerrainGpuUpload').checked=false;input('stagedTerrainGpuUpload').dispatch('change');assert.equal(terrainGpuUpload,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).stagedTerrainGpuUpload,false);terrainGpuUpload=true;S.applyStored();assert.equal(terrainGpuUpload,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='stagedTerrainGpuUpload'));
+assert.equal(input('sliceTerrainFinalization').checked,true);input('sliceTerrainFinalization').checked=false;input('sliceTerrainFinalization').dispatch('change');assert.equal(sliceFinalization,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceTerrainFinalization,false);sliceFinalization=true;S.applyStored();assert.equal(sliceFinalization,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceTerrainFinalization'));
+assert.equal(input('sliceStreamedUv').checked,true);input('sliceStreamedUv').checked=false;input('sliceStreamedUv').dispatch('change');assert.equal(sliceUv,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceStreamedUv,false);sliceUv=true;S.applyStored();assert.equal(sliceUv,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceStreamedUv'));
+assert.equal(input('sliceRuntimeTerrain').checked,true);input('sliceRuntimeTerrain').checked=false;input('sliceRuntimeTerrain').dispatch('change');assert.equal(sliceTerrain,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).sliceRuntimeTerrain,false);sliceTerrain=true;S.applyStored();assert.equal(sliceTerrain,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='sliceRuntimeTerrain'));
+assert.equal(input('reusePropProxy').checked,true);input('reusePropProxy').checked=false;input('reusePropProxy').dispatch('change');assert.equal(reuseProxy,false);
+assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).reusePropProxy,false);reuseProxy=true;S.applyStored();assert.equal(reuseProxy,false);assert.ok(S.benchmarkOptIns().some(t=>t.id==='reusePropProxy'));
 assert.equal(opaqueWaterNoReplays,false,'game startup uses translucent Per-pixel without a stored override');
 assert.equal(input('opaqueWaterNoReplays'),null,'legacy checkbox is not rendered');
 assert.ok(S.benchmarkOptIns().some(t => t.id === 'opaqueWaterNoReplays'),'legacy A/B remains available');
@@ -261,6 +298,13 @@ assert.equal(input('gearParticlesOnce').checked, true);
 // Set to Defaults: every switch at its shipped value, storage cleared.
 document.getElementById('settingRenderOptResetDefaults').dispatch('click');
 assert.deepEqual([propOn, gearOnce, ownerLink, weaponLimit, frameScope, treeOn, faceted, registered.length, leanSync, wheelCross, denMemo], [true, true, true, 0, true, false, true, 0, true, true, true]);
+assert.equal(stagedProp,true,'reset restores staged group scheduling');
+assert.equal(slicedProp,true,'reset restores sliced geometry scheduling');
+assert.equal(gpuUpload,true,'reset restores staged GPU upload');
+assert.equal(reuseProxy,true,'reset restores compatible proxy reuse');
+assert.equal(sliceTerrain,true,'reset restores runtime terrain slicing');
+assert.equal(sliceUv,true,'reset restores streamed UV slicing');
+assert.equal(sliceFinalization,true,'reset restores finalization slicing');
 assert.equal(storage.has('hobunjiRenderOptimizations'), false);
 assert.equal(outlineMode,'screen');
 assert.equal(outlineSelect.value,'screen');

@@ -92,6 +92,24 @@ assert.equal(Q.getSaveMetaRevision(), revisionBeforeClear + 1);
 assert.equal(localStorage.getItem('hobunjiSaveMeta'), null);
 assert.equal(Q.hasStagedValues(), false, 'clearing localStorage also clears its staged canonical values');
 
+// Migration must protect the only copies, even if canonical storage is full.
+localStorage._limit = 400;
+localStorage.setItem(manual, fill(60));
+localStorage.setItem(auto, fill(60));
+localStorage.setItem('hobunjiSaveMeta', fill(80));
+Q.protectRecoveryMigration();
+assert.throws(() => localStorage.setItem('hobunjiSaveMeta', fill(260)), /quota/);
+assert.equal(localStorage.getItem(manual), fill(60));
+assert.equal(localStorage.getItem(auto), fill(60));
+assert.equal(localStorage.getItem('hobunjiSaveMeta'), fill(80));
+assert.equal(Q.debugSnapshot().recoveryMigrationProtected, true);
+Q.finishRecoveryMigration();
+localStorage.setItem('hobunjiSaveMeta', fill(260));
+assert.equal(localStorage.getItem('hobunjiSaveMeta'), fill(260));
+assert.equal(localStorage.getItem(auto), null);
+assert.equal(Q.debugSnapshot().recoveryMigrationProtected, false);
+localStorage.clear();
+
 win.localStorage = { getItem: () => null }; // Preview mode uses isolated Map-backed storage methods.
 assert.equal(Q.getSaveMetaRevision(), undefined, 'virtual storage must use the unguarded read path');
 win.localStorage = localStorage;

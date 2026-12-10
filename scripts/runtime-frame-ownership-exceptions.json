@@ -24,7 +24,7 @@
     "function": "runMove",
     "reason": "Steps a previewed cutscene actor toward its move target every frame and stops rescheduling once advanceActorToward reports arrival or the preview's running flag clears.",
     "migrationStage": "not-planned",
-    "line": 36808
+    "line": 36970
   },
   {
     "file": "docs/game.js",
@@ -33,7 +33,7 @@
     "function": "runFade",
     "reason": "Defers writing the fade element's target opacity to the next paint so the CSS transition actually animates instead of jumping instantly; runs once per fade stage.",
     "migrationStage": "not-planned",
-    "line": 36964
+    "line": 37124
   },
   {
     "file": "docs/game.js",
@@ -42,7 +42,7 @@
     "function": "runZoom",
     "reason": "Eases the preview camera's zoom toward a target percentage over the stage's authored duration and stops once t reaches 1.",
     "migrationStage": "not-planned",
-    "line": 36983
+    "line": 37143
   },
   {
     "file": "docs/game.js",
@@ -51,7 +51,7 @@
     "function": "cutsceneRotationTick",
     "reason": "Eases previewed actors' facing every frame for the scene's lifetime, gated on the same running flag every other preview RAF loop checks, so stopping the preview stops it too.",
     "migrationStage": "not-planned",
-    "line": 37074
+    "line": 37234
   },
   {
     "file": "docs/js/action-arc-ui.js",
@@ -213,7 +213,7 @@
     "function": "fallbackTick",
     "reason": "Migrated to RuntimeFrameScheduler: tick() (throttled to ~16ms, rebuilding/maintaining the snow/slush micro-plateau surface mesh) registers as 'environment-surface-micro-plateau-tick' with no ordering dependency on the default phase. This module is also loaded directly by the standalone Wilderness Generation Lab and docs/snow-runtime-test.html tool pages, neither of which load RuntimeFrameScheduler, so the original self-recursive RAF loop remains as a fallback for those isolated contexts only.",
     "migrationStage": "migrated",
-    "line": 1476
+    "line": 1535
   },
   {
     "file": "docs/js/farm-menu-layout.js",
@@ -375,7 +375,7 @@
     "function": "motionTick",
     "reason": "Self-perpetuating RAF loop driving the loading-screen's corner-pan/script-scroll motion; it stops re-arming as soon as state.visible goes false, and showImmediate()/show() explicitly cancelAnimationFrame it before restarting, so it only runs for the bounded duration the loading overlay is shown.",
     "migrationStage": "not-planned",
-    "line": 581
+    "line": 624
   },
   {
     "file": "docs/js/loading-screen-runtime.js",
@@ -384,7 +384,7 @@
     "function": "show (double-RAF paint wait)",
     "reason": "A nested requestAnimationFrame(() => requestAnimationFrame(resolve)) used only to defer a Promise resolution to two paints later so the browser has a chance to render the shown overlay; not a recurring loop.",
     "migrationStage": "not-planned",
-    "line": 666
+    "line": 721
   },
   {
     "file": "docs/js/music-minigame.js",
@@ -402,7 +402,7 @@
     "function": "step (fadeVolume)",
     "reason": "Self-perpetuating RAF loop that ramps an HTMLMediaElement's volume from start to target over `dur` ms; it stops re-arming once t>=1 (fade complete) or once a newer fade token invalidates it, so it runs only for the bounded duration of one fade.",
     "migrationStage": "not-planned",
-    "line": 556
+    "line": 575
   },
   {
     "file": "docs/js/onboarding-character-creation-camera-composition.js",

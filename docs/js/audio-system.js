@@ -11,6 +11,7 @@
   let deps = null;
   const activeSfx = new Set(); // Intro audio cleanup stops one-shots and pooled voices already in flight.
   const activeSfxEndListeners = new WeakSet(); // Each pooled native audio element installs one reusable ended handler, not one per interrupted wingbeat.
+  const areaAudioSleeping = () => window.HobunjiAudioMix?.isAreaLoading?.() === true; // Cheap playback/scheduler gate during covered arrivals.
   let introductionMix = null; // Single owner restores audio settings after success/cancellation.
   const objectSfxPreloads = new Map(); // Retains eagerly loaded tool cues for low-latency clones in playObjectSfx.
   let metronomeSfxVoice = null; // Native fallback owns one voice; decoded stonebeats use independent scheduled Web Audio sources.
@@ -326,6 +327,7 @@
   }
 
   function unlockFootstepAudio(reason = 'user gesture') {
+    if (areaAudioSleeping()) return;
     const ctx = window._footstepAudioCtx;
     if (ctx?.state === 'suspended') ctx.resume?.().catch(error => recordFootstepPlayFailure('(AudioContext)', error, 'prime'));
     let primed = 0;
@@ -671,6 +673,7 @@
   // Snow, open water, and authored furniture contacts retain their own sound.
   // A slush recording already includes splash, so rain never adds a third voice.
   function playFootstepSfx(area, tile, volumeScale = 1, pan = 0, opts = {}) {
+    if (areaAudioSleeping()) return;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false) return;
     const footstepCfg = audioCfg.footsteps || {};
@@ -812,6 +815,7 @@
   }
 
   function playWingflapSfx(actor, volumeScale = 1) {
+    if (areaAudioSleeping()) return false;
     wingflapAttempts++;
     const audioCfg = gameAudioConfig();
     if (!deps?.player || !actor || !(actor.health > 0) || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)
@@ -956,6 +960,7 @@
   }
 
   function resumeCombatPositionalContext() {
+    if (areaAudioSleeping()) return;
     const ctx = combatPositionalContext;
     if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
       try { ctx.resume?.().catch?.(error => { combatSpatialLastError = String(error?.message || error); }); }
@@ -976,7 +981,7 @@
       combatDecodeInFlight++;
       entry.state = 'loading';
       entry.attempts = (entry.attempts || 0) + 1;
-      Promise.resolve().then(() => fetch(entry.url))
+      Promise.resolve().then(() => (window.FullPreloadRuntime?.fetchAsset || fetch)(entry.url))
         .then(response => { if (!response.ok) throw new Error('combat audio HTTP ' + response.status); return response.arrayBuffer(); })
         .then(bytes => ctx.decodeAudioData(bytes))
         .then(buffer => {
@@ -1008,6 +1013,17 @@
     if (priority) combatDecodeQueue.unshift(entry);
     else combatDecodeQueue.push(entry);
     pumpCombatDecodeQueue();
+  }
+
+  async function preloadFullSfx(url, isActive = () => true) {
+    prepareCombatPositionalClip(url);
+    while(isActive()){
+      const entry=combatDecodedByUrl.get(url);
+      if(!entry||entry.state==='failed'||entry.state==='unsupported')return false;
+      if(entry.state==='ready')return !!entry.buffer;
+      await new Promise(resolve=>setTimeout(resolve,20)); // Same bounded two-job decode queue as real combat/object playback.
+    }
+    return false;
   }
 
   let soursapRenderedSource = null; // The decoded splat source associated with our independently shifted, time-stretched cached recording.
@@ -1103,6 +1119,7 @@
   }
 
   function updateCombatDirectionalRoutes(frame = {}) {
+    if (areaAudioSleeping()) return;
     const now = Number.isFinite(frame.timestamp) ? frame.timestamp : performance.now();
     if (now - lastDirectionalRouteUpdateMs < 80) return;
     lastDirectionalRouteUpdateMs = now;
@@ -1191,6 +1208,7 @@
   }
 
   function playDecodedCombatSfx(cfgEntry, volume, rate, spatial, bufferOverride = null, startAt = null) {
+    if (areaAudioSleeping()) return null;
     const entry = combatDecodedByUrl.get(cfgEntry.url);
     const ctx = combatPositionalContext;
     const playbackBuffer = bufferOverride || entry?.buffer; // Only independently rendered splats replace a clip; all other combat SFX use their cached original.
@@ -1325,6 +1343,7 @@
   // simpler than playFootstepSfx since these always have a real audio
   // file staged (no procedural WebAudio fallback needed).
   function playOneShotSfx(cfgEntry, volumeScale = 1, pitch = 1, spatial = null, transposeNative = false) {
+    if (areaAudioSleeping()) return null;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false || !cfgEntry?.url) return null;
     if (combatSfxConfig().enabled === false) return null;
@@ -1413,7 +1432,7 @@
     const context = ensureCombatPositionalContext(); // Reverse playback uses the same HRTF listener and environmental wet bus as forward object sounds.
     if (!context || typeof fetch !== 'function') return null;
     const decoded = combatDecodedByUrl.get(url)?.buffer; // A preloaded original saves an extra network/decode request.
-    const promise = (decoded ? Promise.resolve(decoded) : fetch(url).then(response => {
+    const promise = (decoded ? Promise.resolve(decoded) : (window.FullPreloadRuntime?.fetchAsset || fetch)(url).then(response => {
       if (!response.ok) throw new Error('reversed object audio HTTP ' + response.status);
       return response.arrayBuffer();
     }).then(bytes => context.decodeAudioData(bytes))).then(buffer => {
@@ -1505,6 +1524,7 @@
   }
 
   function playObjectSfx(cfgEntry, volumeScale = 1, pitch = 1, metronomeLimitSeconds = null, source = null) {
+    if (areaAudioSleeping()) return;
     const audioCfg = gameAudioConfig();
     if (audioCfg.enabled === false || !cfgEntry) return;
     if (objectSfxConfig().enabled === false) return;
@@ -1593,6 +1613,7 @@
   }
 
   function playObjectSfxKeyIndependentPitch(key, pitch = 1, volumeScale = 1, source = null) {
+    if (areaAudioSleeping()) return false;
     const cfgEntry = objectSfxConfig()[key]; // The same configured stone recording and mixer as ordinary object SFX.
     const audioCfg = gameAudioConfig();
     if (!cfgEntry || audioCfg.enabled === false || objectSfxConfig().enabled === false) return false;
@@ -1629,6 +1650,7 @@
   }
 
   function playGeneratedStoneKchunk(volume = 1, source = null) {
+    if (areaAudioSleeping()) return;
     const AudioCtx=window.AudioContext||window.webkitAudioContext; // Temporary procedural completion cue; intended to be replaced by a recorded stone kchunk asset later.
     if(!AudioCtx)return false;
     try{
@@ -1755,6 +1777,7 @@
   }
 
   function playObjectSfxKeyMetronome(volumeScale = 1, beatIndex = 0, whenMs = null, pitchSemitones = 0) {
+    if (areaAudioSleeping()) return false;
     const beat = Number.isFinite(beatIndex) ? ((Math.trunc(beatIndex) % 4 + 4) % 4) + 1 : 1;
     const key = 'stoneBeat' + beat;
     const semitones = Number.isFinite(pitchSemitones) ? Math.max(-24,Math.min(24,pitchSemitones)) : 0; // A separate +9-stonebeat percussion hit uses the same recorder and scheduler.
@@ -2056,6 +2079,7 @@
   // means and when each utterance is due; AudioSystem resolves the asset,
   // distance mix, tempo/pitch playback, and browser Audio lifecycle.
   function playAnimalVoiceUtterance(c, opts = {}) {
+    if (areaAudioSleeping()) return false;
     if (animalVoiceSpeciesKey(c) === 'honeyfuzzle') return false; // Direct callers also cannot trigger honeyfuzzle utterances; buzzing is handled separately.
     const pool = animalVoicePool(c, opts); // Authored species must pass the native preparation gate before independent tempo/pitch playback can start.
     if (!pool?.length || !deps || c?.areaId !== deps.getCurrentArea()) return false;
@@ -2368,6 +2392,16 @@
     return audio;
   }
 
+  function stopWorldAudioForLoading() {
+    cancelObjectSfxMetronome();
+    for (const entry of stoneBeatScheduled) { try { entry.source.stop(); } catch (_) {} }
+    stoneBeatScheduled.clear();
+    for (const playing of [...liveWingflapPlays]) releaseWingflapPlay(playing, true);
+    for (const audio of activeSfx) audio.pause?.();
+    activeSfx.clear();
+    for (const source of [...activePositionalCombat]) source.pause();
+  }
+
   function beginIntroductionMix() {
     introductionMix?.finish();
     const config = gameAudioConfig(), hadEnabled = Object.prototype.hasOwnProperty.call(config, 'enabled'), enabled = config.enabled; // Restore the user's exact master preference/property on cleanup.
@@ -2417,6 +2451,8 @@
 
   window.AudioSystem = {
     beginIntroductionMix,
+    stopWorldAudioForLoading,
+    preloadFullSfx,
     init(injectedDeps) {
       init(injectedDeps);
       initDerivedConstants();

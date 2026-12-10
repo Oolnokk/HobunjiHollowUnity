@@ -129,6 +129,7 @@ const doorWindow = {
   DevRandomRuinInteractions:{getDoorActionButtons:()=>[]},
 };
 const dc = vm.createContext({
+  areaLoadingGeneration: () => 0,
   window:doorWindow, console, performance:{now:()=>0},
   currentArea:'farm', player:{x:16,y:16}, TILE:32, activeTool:'adventuring', heldMode:'tool',
   menuOpen:false, dialogueOpen:false, paused:false, farmEditMode:false, sceneTransDir:0, sitInteraction:null,

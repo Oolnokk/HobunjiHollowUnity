@@ -14,9 +14,10 @@
   // A world-map loader stays up after the area is built until its queued background work (sprite/portrait/metal art,
   // fetches, three.js assets, shader compiles) has been quiet for SETTLE_QUIET_MS, at most SETTLE_MAX_MS. Without it
   // the screen lifted on a half-settled area and that art then ran in 50-100 ms chunks during play (often combat).
-  const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
+  const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready|npc-area-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
+  const AREA_PREPARATION_RE = /^(?:map-change|world-map-transition|npc-area-placement)$/; // Real area loaders only; boot and introductions retain their existing contract.
   const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
-  const SETTLE_MAX_MS = 20000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
+  const SETTLE_MAX_MS = 60000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
   const SETTLE_POLL_MS = 120;
   const TIP_ROTATE_MS = 10000; // Used by startTipRotation() so long loading screens show a fresh tip every ten seconds.
   const BUILDING_AREA_RE = /^(?:interior|map_i_)/i; // Used only as a fallback until the canonical building-area accessor is initialized.
@@ -219,6 +220,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 #hlsLoreBlock{position:absolute;left:50%;bottom:max(5.5vh,28px);transform:translateX(-50%);width:min(78vw,980px);text-align:center;color:#fff;font-family:"KhymeryyanRoman",serif;text-shadow:0 2px 8px rgba(0,0,0,.9)}
 #hlsLoreHeader{margin:0 0 .42em;font-size:15px;line-height:1.05;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8fd0ff;text-wrap:balance}
 #hlsLore{line-height:1.24;text-wrap:balance}
+#hlsPreloadStatus{display:none;margin-top:.45em;font-size:.68em;line-height:1.25;font-weight:400;color:#ddd;text-wrap:balance}
 #hlsPercent{position:absolute;right:max(4vw,24px);bottom:max(5.5vh,28px);color:#fff;font-family:"KhymeryyanRoman",serif;font-size:18px;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,.9);pointer-events:auto;user-select:none}
 #hlsDebug{display:none;position:absolute;right:max(4vw,24px);bottom:max(9vh,58px);max-width:min(84vw,440px);padding:9px 11px;border:1px solid rgba(255,255,255,.35);border-radius:7px;background:rgba(0,0,0,.82);color:#eee;font:11px/1.35 monospace;white-space:pre-wrap;text-align:left;text-shadow:none}
 #hlsDebug.visible{display:block}
@@ -245,7 +247,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 <img id="hlsImage" alt="" />
 <div id="hlsScriptViewport"><div id="hlsScriptFloat"><div id="hlsScriptWords"></div></div></div>
 <div id="hlsContext"></div>
-<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div></div>
+<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div><div id="hlsPreloadStatus"></div></div>
 <div id="hlsPercent"></div>
 <div id="hlsDebug"></div>
 `;
@@ -262,6 +264,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       loreBlock: root.querySelector('#hlsLoreBlock'),
       loreHeader: root.querySelector('#hlsLoreHeader'),
       lore: root.querySelector('#hlsLore'),
+      preloadStatus: root.querySelector('#hlsPreloadStatus'), // Secondary startup progress immediately below the rotating tip.
       percent: root.querySelector('#hlsPercent'),
       debug: root.querySelector('#hlsDebug'),
     };
@@ -290,6 +293,11 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     return [
       `visible=${state.visible} generation=${state.generation}`,
       `reason=${state.reason} area=${area ?? 'unknown'}`,
+      `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
+      `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} exactArt=${state.settle?.exactArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
+      `residency=${JSON.stringify(state.settle?.residency||null)}`,
+      `fullPreload=${JSON.stringify(window.FullPreloadRuntime?.snapshot?.()||null)}`,
+      `surfaceReady=${state.settle?.surfaceReady ?? '-'} audio=${JSON.stringify(window.HobunjiAudioMix?.debug?.()||null)}`,
       `context=${state.contextText || '(none)'}`,
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
       `requests=${state.requestCompleted}/${state.requestStarted}`,
@@ -523,7 +531,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     const hasImage = !!entry.image;
     els.image.style.display = hasImage ? '' : 'none';
     if (hasImage && els.image.src !== entry.image) els.image.src = entry.image;
-    els.lore.style.fontSize = `${settings.loreSize}px`;
+    els.loreBlock.style.fontSize = `${settings.loreSize}px`;
     renderActiveTip(els, state.activeTip || pickTip());
     renderScript(els, settings, entry.script || 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = settings.scriptSide === 'right' ? '75%' : '25%';
@@ -543,12 +551,14 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   function noteRequestStart() {
     if (!state.visible) return;
     state.requestStarted += 1;
+    if(window.FullPreloadRuntime?.isActive?.(state.generation))return; // Explicit inventory progress owns the bar during full startup.
     setProgress(Math.min(82, 18 + state.requestCompleted * 6), 'network-active');
   }
 
   function noteRequestComplete() {
     if (!state.visible) return;
     state.requestCompleted += 1;
+    if(window.FullPreloadRuntime?.isActive?.(state.generation))return;
     const total = Math.max(1, state.requestStarted);
     const ratio = clamp(state.requestCompleted / total, 0, 1);
     const eventDrivenProgress = 22 + Math.min(62, state.requestCompleted * 5.5);
@@ -634,6 +644,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     const suppress = preworld && onboardingPresent;
     state.suppressedByOnboarding = suppress;
     root.classList.toggle('suppressed-by-onboarding', suppress);
+    window.HobunjiAudioMix?.setAreaLoading?.(areaPreparationGeneration()); // Opaque travel only; authored title and introduction remain audible.
     return suppress;
   }
 
@@ -649,16 +660,25 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     if (state.hideTimer && typeof clearTimeout === 'function') clearTimeout(state.hideTimer);
     state.hideTimer = null;
     stopTipRotation();
-    if (previousGeneration) resolveHideWaiters(previousGeneration);
+    if (previousGeneration) {
+      window.WildernessChunks?.cancelGeneration?.(previousGeneration,'loader superseded');
+      window.FullPreloadRuntime?.cancel?.(previousGeneration);
+      resolveHideWaiters(previousGeneration);
+    }
 
     const myGeneration = ++state.generation;
     state.finalHiddenGeneration = 0;
     state.visible = true;
     state.visibleSince = nowMs();
-    state.minimumVisibleMs = reason === 'npc-area-placement' ? 350 : MIN_VISIBLE_MS;
+    state.minimumVisibleMs = reason === 'npc-area-placement' || (window.WildernessChunks?.isFullMode?.() && window.FullPreloadRuntime?.snapshot?.()?.status==='ready') ? 350 : MIN_VISIBLE_MS;
     state.requestStarted = 0;
     state.requestCompleted = 0;
     state.reason = reason;
+    state.areaPreparation = AREA_PREPARATION_RE.test(reason); // Immutable mode for the generation.
+    state.destinationReady = false;
+    state.areaPrepared = false;
+    state.settlePromise = null;
+    state.settle = null; // Never expose a previous generation's completion as the new one.
     state.contextText = String(contextText || '').trim(); // Carries a caller-authored destination label only for this loading generation.
     state.activeTip = '';
     state.activeTipTitle = '';
@@ -666,11 +686,14 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     els.root.classList.add('visible');
     els.context.textContent = state.contextText;
     els.context.style.display = state.contextText ? 'block' : 'none';
+    if(els.preloadStatus){els.preloadStatus.textContent='';els.preloadStatus.style.display='none';}
     syncOnboardingForeground();
     renderScript(els, DEFAULT_SETTINGS, 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = '25%';
     els.scriptViewport.style.top = '46%';
-    els.lore.style.fontSize = `${DEFAULT_SETTINGS.loreSize}px`;
+    els.loreBlock.style.fontSize = `${DEFAULT_SETTINGS.loreSize}px`;
+    els.preloadStatus.textContent = '';
+    els.preloadStatus.style.display = 'none';
     renderActiveTip(els, pickTip());
     startTipRotation(myGeneration);
     setProgress(0, 'session-start', true);
@@ -708,8 +731,11 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       resolveHideWaiters(generation);
       return;
     }
+    window.WildernessChunks?.cancelGeneration?.(generation,'loader closed'); // Only cancels unfinished preparation.
     state.finalHiddenGeneration = generation;
     state.visible = false;
+    window.FullPreloadRuntime?.cancel?.(generation); // Stop abandoned startup work before uncovering gameplay.
+    window.HobunjiAudioMix?.setAreaLoading?.(0); // Only the winning loader generation may wake gameplay audio.
     stopTipRotation();
     if (state.motionRaf) { cancelAnimationFrame(state.motionRaf); state.motionRaf = null; }
     state.els?.root.classList.remove('visible');
@@ -731,7 +757,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   // Resolves once the area's background work has been quiet long enough, the cap elapses, or a newer loader replaces this one.
   function waitForBackgroundSettle(generation) {
     const started = nowMs();
-    let quietSince = null, compiles = shaderCompileCount();
+    let quietSince = null, compiles = shaderCompileCount(), residencyFinishedAt = null; // Give post-residency art/render settling its own bounded window.
     state.settle = { generation, started, polls: 0, lastPending: backgroundWorkPending(), outcome: 'waiting' };
     return new Promise(resolve => {
       const finish = outcome => {
@@ -741,14 +767,55 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       const poll = () => {
         if (generation !== state.generation || state.finalHiddenGeneration === generation || state.introduction) { finish('superseded'); return; }
         const t = nowMs(), pending = backgroundWorkPending(), nextCompiles = shaderCompileCount();
-        state.settle.polls++; state.settle.lastPending = pending;
-        if (pending || nextCompiles !== compiles) quietSince = null;
+        const needsWarmup = areaPreparationGeneration() === generation && window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true; // No dedicated driver dependency during boot or co-op.
+        const fullJob = window.FullPreloadRuntime?.snapshot?.(); // Explicit boot task, not merely a quiet background queue.
+        const fullPending = needsWarmup && fullJob?.generation===generation && fullJob.status==='preparing';
+        if(fullPending){
+          state.settle.fullPreload=fullJob;
+          quietSince=null;
+          setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload',true);
+          if(state.els?.preloadStatus){state.els.preloadStatus.style.display='block';state.els.preloadStatus.textContent=`Full preload: ${String(fullJob.stage||'starting').replace(/[-_]/g,' ')} · assets ${fullJob.completed||0}/${fullJob.total||0}${fullJob.shortAudio?' · sound effects '+fullJob.shortAudio.ready+'/'+fullJob.shortAudio.total:''}`;}
+          setTimeout(poll,SETTLE_POLL_MS);return; // Runtime owns its longer bounded startup deadline.
+        }
+        if(fullJob?.generation===generation&&state.settle.fullPreload?.status==='preparing'){
+          residencyFinishedAt=t;
+          if(state.els?.preloadStatus)state.els.preloadStatus.textContent='Finishing startup preparation…';
+        } // A lengthy boot gets a fresh post-preload settling window.
+        if(fullJob?.generation===generation)state.settle.fullPreload=fullJob;
+        const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
+        const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
+        const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
+        const residency = needsWarmup ? window.WildernessChunks?.arrivalStatus?.(safeCurrentArea(),generation) : null; // Explicit static readiness, not just background quiet.
+        const expectsResidency = needsWarmup && window.WildernessChunks?.wantsFullArrival?.(safeCurrentArea()) === true; // Covers the interval before the first preparation frame.
+        const residencyPending = residency?.status==='preparing' || (expectsResidency&&!residency);
+        const surfaceReady = !needsWarmup || residencyPending || !state.destinationReady || window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(safeCurrentArea(),generation) !== false; // Wait for destination snow/slush geometry and its texture bake after terrain residency.
+        const exactArt=needsWarmup?window.SelectiveArrivalPreparation?.snapshot?.():null;
+        const exactPending=exactArt?.generation===generation?exactArt.pending:0;
+        if(needsWarmup&&state.els?.preloadStatus){
+          const label=state.els.preloadStatus;
+          label.style.display='block';
+          const finishingLabel = state.settle.fullPreload?.generation === generation ? 'Finishing startup preparation…' : 'Finishing arrival preparation…'; // Keep startup and ordinary arrival distinct after detailed preparation completes.
+          label.textContent=residencyPending?'Preparing terrain…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':finishingLabel;
+        }
+        state.settle.surfaceReady = surfaceReady;
+        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.exactArt=exactPending; state.settle.campPending=campPending;state.settle.residency=residency;
+        if (pending || initialArt || exactPending || campPending || residencyPending || !surfaceReady || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
-        setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
+        if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
+        const settleElapsed = residencyFinishedAt===null ? elapsed : t-residencyFinishedAt; // Art gets its own full minute after static preparation.
+        if(residencyPending){
+          const fraction=residency?.total?Math.min(1,residency.loaded/residency.total):0; // Actual completed chunks; GPU warmup retains the final progress band.
+          const gpuFraction=residency?.gpuGeometryTotal?Math.min(1,(residency.gpuGeometryCount+residency.gpuSkipped)/residency.gpuGeometryTotal):0;
+          setProgress(84+10*fraction+4*gpuFraction,'preparing-static-residency');
+        }else setProgress(90 + 9 * Math.min(1, settleElapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
-        if (elapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
+        if(residencyPending){
+          if(settleElapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
+          window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
+        }
+        if (settleElapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
         setTimeout(poll, SETTLE_POLL_MS);
       };
       poll();
@@ -759,11 +826,22 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     if (state.introduction) return Promise.resolve(); // Ordinary map completion cannot dismiss a staged introduction.
     if (!state.generation) return Promise.resolve();
     const generation = state.generation; // Used to make a delayed five-second hide harmless if a newer world transition starts first.
-    if (SETTLE_REASON_RE.test(reason) && typeof setTimeout === 'function' && state.settleGeneration !== generation) {
-      state.settleGeneration = generation; // One settle wait per loader; the follow-up hide() below goes straight through.
+    if (state.finalHiddenGeneration === generation) return Promise.resolve();
+    if (SETTLE_REASON_RE.test(reason) && typeof setTimeout === 'function') {
+      if (state.areaPreparation) state.destinationReady = true; // Transition callback has completed.
+      if (state.settlePromise) return state.settlePromise; // A duplicate completion cannot bypass the readiness barrier.
+      state.settleGeneration = generation;
       state.reason = 'settling-background-work';
-      return waitForBackgroundSettle(generation).then(() => (generation === state.generation ? hide(reason) : undefined));
+      state.settlePromise = waitForBackgroundSettle(generation).then(() => {
+        if (generation !== state.generation || state.finalHiddenGeneration === generation) return;
+        return finishHide(reason,generation);
+      });
+      return state.settlePromise;
     }
+    return finishHide(reason,generation);
+  }
+
+  function finishHide(reason,generation) {
     state.reason = reason;
     setProgress(100, 'map-ready');
     const wait = Math.max(0, state.minimumVisibleMs - (nowMs() - state.visibleSince));
@@ -802,6 +880,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     root.append(stageText, percentText, continueButton);
     document.body.appendChild(root);
     document.body.classList?.add('introduction-loading');
+    window.HobunjiAudioMix?.setAreaLoading?.(0); // Authored intro wind is not ordinary gameplay audio.
     const introAudio = window.AudioSystem?.beginIntroductionMix?.(); // Foreground text owns the exclusive wind mix and releases it with the same session.
     const inputLock = window.CharacterActionLocks?.acquire?.({ owner: 'introduction-loading', participants: [{ id: 'player', channels: ['movement', 'tools', 'actions'] }] }); // Covers stage one before the Director obtains its own action lock.
     let stages = [], startedAt = 0, stageIndex = -1, pageIndex = 0, ready = false, cancelled = false; // Stage/page clocks and input gate never reuse old input.
@@ -988,7 +1067,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   function wrapStartSceneTransition(original) {
     if (typeof original !== 'function' || original.__hobunjiLoadingScreenWrapped) return original;
     const wrapped = function loadingScreenSceneTransition(callback, ...args) {
-      const useLoader = shouldLoadForTransition(callback); // Used to distinguish world-map travel from ordinary building entry/exit.
+      const prepared=args[0]?.preparedDestination;
+      const useLoader = !window.WildernessChunks?.isFullyResident?.(prepared) && shouldLoadForTransition(callback); // Used to distinguish world-map travel from ordinary building entry/exit.
       if (!useLoader) return original.call(this, callback, ...args);
 
       show({ reason: 'world-map-transition' });
@@ -1079,7 +1159,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     }
     installOnboardingPresenceObserver();
     show({ reason: 'initial-boot' });
-    const completeBoot = () => hide('initial-boot-ready'); // Used by the browser load boundary so boot reaches 100 only when page resources are done.
+    const bootGeneration=state.generation; // The browser load event must not close a newer arrival loader.
+    const completeBoot = () => {if(bootGeneration===state.generation)hide('initial-boot-ready');}; // Used by the browser load boundary so boot reaches 100 only when page resources are done.
     if (document.readyState === 'complete') completeBoot();
     else window.addEventListener?.('load', completeBoot, { once: true });
   }
@@ -1098,6 +1179,15 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     return !(htmlClasses?.contains('hobunji-preworld-sky-active') || htmlClasses?.contains('hobunji-onboarding-foreground'));
   }
 
+  function areaPreparationGeneration() {
+    return state.areaPreparation && !state.introduction && coversWorld() ? state.generation : 0;
+  }
+  function markAreaPrepared(generation) {
+    if (!generation || generation !== areaPreparationGeneration() || !state.destinationReady) return false;
+    state.areaPrepared = true; // Completed hidden destination render with arrival rigs prepared.
+    return true;
+  }
+
   window.LoadingScreenRuntime = Object.freeze({
     installed: true,
     show,
@@ -1108,6 +1198,10 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       return () => hiddenListeners.delete(listener);
     }, // Completed-loading event for HUD arrivals, rather than a guessed delay.
     coversWorld,
+    isVisible:()=>state.visible, // Existing consumers need the actual overlay state, including non-area loaders.
+    areaPreparationGeneration,
+    areaDestinationReady: generation => generation === areaPreparationGeneration() && generation !== 0 && state.destinationReady,
+    markAreaPrepared,
     pendingRequestCount() { return pendingFetches.size; }, // O(1) indicator edge check, even while hundreds of requests are in flight.
     pendingRequestNames() { return [...pendingFetches.values()]; }, // Snapshot is created only when the live loading UI asks.
     onPendingRequestsChanged(listener) {
@@ -1126,6 +1220,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       introduction: state.introduction?.getDebug() || null,
       generation: state.generation,
       reason: state.reason,
+      areaPreparation: !!areaPreparationGeneration(), destinationReady: !!state.destinationReady, areaPrepared: !!state.areaPrepared,
       progress: state.progress,
       progressSource: state.progressSource,
       requestStarted: state.requestStarted,

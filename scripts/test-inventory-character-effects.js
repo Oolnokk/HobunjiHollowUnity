@@ -211,14 +211,14 @@ const equippedTrinkets = [
   { id: 'naoung1', def: { displayName: 'Nao', attunementCost: 3, effects: { stats: { maxHealth: 1.25, healthRegenInCombat: 2.5 } } } },
   { id: 'naoung2', def: { displayName: 'Nao', attunementCost: 3, effects: { stats: { maxHealth: 1.25 } } } },
   { id: 'bloodrush', def: { displayName: 'Bloodrush', attunementCost: 2, effects: { stats: { attackSpeed: 1.35, attackStaminaCost: 1.35 }, perkRanks: { increaseAoe: 2 }, companion: { damage: 1.3, affliction: 1.4 } } } },
-]; // Duplicate stats multiply, perk ranks add, and companion channels stay independent.
+]; // Duplicate stats and perk ranks add, and companion channels stay independent.
 const equippedSummary = api.__test.composeTrinketEffects(
   { equippedEntries: () => equippedTrinkets, capacity: () => 8 },
   { TREES: { combat: [{ id: 'increaseAoe', name: 'Increase AoE' }] } },
 );
 const effectsByLabel = Object.fromEntries(equippedSummary.rows.map(row => [row.label, row])); // Compare exact UI strings rather than merely testing internal multipliers.
 assert.equal(equippedSummary.used, 8, 'Trinket heading reflects combined Attunement');
-assert.equal(effectsByLabel['Max Health'].value, '+56.3%', 'two +25% trinkets multiply rather than add');
+assert.equal(effectsByLabel['Max Health'].value, '+50%', 'two +25% trinkets add');
 assert.equal(effectsByLabel['Health regen (combat)'].value, '+150%', 'combat-only regeneration is not mislabeled as universal recovery');
 assert.equal(effectsByLabel['Weapon attack speed'].value, '+35%', 'conditional Bloodrush modifier is included');
 assert.equal(effectsByLabel['Attack Stamina cost'].value, '+35%', 'drawbacks appear alongside benefits');
@@ -227,6 +227,9 @@ assert.equal(effectsByLabel['Perk: Increase AoE'].value, '+2 ranks', 'combat per
 assert.equal(effectsByLabel['Companion Health damage'].value, '+30%', 'companions are summarized independently');
 assert.equal(effectsByLabel['Companion affliction buildup'].value, '+40%');
 assert.equal(effectsByLabel['Companion Footing damage'], undefined, 'missing channels are not invented');
+const companionStack = api.__test.composeTrinketEffects({equippedEntries:()=>[equippedTrinkets[2],equippedTrinkets[2]]});
+assert.equal(companionStack.rows.find(row=>row.label==='Companion Health damage').value,'+60%','duplicate companion trinkets add');
+assert.equal(companionStack.rows.find(row=>row.label==='Companion affliction buildup').value,'+80%');
 
 const stackedTradeoffs = api.__test.composeTrinketEffects({
   equippedEntries: () => [
@@ -238,13 +241,13 @@ const stackedTradeoffs = api.__test.composeTrinketEffects({
   capacity: () => 8,
 });
 const tradeoffs = Object.fromEntries(stackedTradeoffs.rows.map(row => [row.label, row])); // Ensures user-facing stacking remains legible under two simultaneous tradeoff trinkets.
-assert.equal(tradeoffs['Knockback received'].value, '-72%');
+assert.equal(tradeoffs['Knockback received'].value, '-90%');
 assert.equal(tradeoffs['Knockback received'].tone, 'bonus', 'less knockback is beneficial');
-assert.equal(tradeoffs['Max Health'].value, '0%', 'exactly cancelling modifiers are visible');
-assert.equal(tradeoffs['Max Health'].tone, 'neutral');
+assert.equal(tradeoffs['Max Health'].value, '+5%', 'positive and negative equipment deltas offset additively');
+assert.equal(tradeoffs['Max Health'].tone, 'bonus');
 assert.equal(tradeoffs['Health damage taken'].tone, 'penalty', 'more incoming Health damage is a drawback');
 assert.equal(tradeoffs['Stamina restored on kill'].value, '+40% max / kill', 'kill refund is never mislabeled as passive regen');
-assert.equal(tradeoffs['Weapon attack speed'].value, '+82.3%', 'two Bloodrush-style buffs compose multiplicatively');
+assert.equal(tradeoffs['Weapon attack speed'].value, '+70%', 'two Bloodrush-style buffs add');
 assert.equal(tradeoffs['Perk: increase Aoe'].value, '+5 ranks', 'perk ranks stack even without a named perk tree');
 
 console.log('Inventory character effects tests passed');

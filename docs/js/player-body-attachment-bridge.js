@@ -696,6 +696,23 @@
 
   window.PlayerBodyAttachmentBridge = {
     ownsCreatureFrame, // Invoked by game.js before any ordinary run/blink texture changes.
+    prepareArrivalAppearance(companion) {
+      const combatDeps=window.Combat?.deps;
+      if(!companion?.avatarRef||!combatDeps)return false;
+      if(!ownsCreatureFrame(companion))return true;
+      ensureShoulderPetPresentationFrame(companion,combatDeps); // Reuse authored split/head/ordinary path.
+      const rest=effectiveShoulderRest(companion,combatDeps);
+      if(rest?.splitFrame&&(rest.authored||authoredShoulderRestFor(companion,combatDeps)))
+        return companion.__hobunjiShoulderSplitKey===splitFrameKey(companion,combatDeps,rest)&&!!companion.__hobunjiShoulderSplitUrl&&!!companion.__hobunjiShoulderSplitLeftCanvas;
+      if(needsSmallPetHead(companion,combatDeps)){
+        const request=smallPetHeadFrameCache.get(companion);
+        return !!request?.url&&!request.pending;
+      }
+      const kind=shoulderIdleFrame(companion,combatDeps).genotypeKind;
+      const renderer=window.CreatureGeneticsRender;
+      if(!companion.genotype||!renderer?.SPECIES?.[kind])return true;
+      return companion._shoulderPresentedAvatar===companion.avatarRef&&companion._shoulderPresentedSignature===renderer.genotypeSignature(kind,companion.genotype)&&shoulderFrameMap(companion.avatarRef.frontPlane)?.isCanvasTexture===true;
+    },
     getDebug() {
       const handDebug = window.ProceduralHandAttachments?.getActiveDebug?.().find(entry => entry?.speciesId) || null;
       const petObjects = window.Combat?.deps?.shoulderPetObjects || window.Combat?.deps?.companionObjects; // Legacy test/preview fallback.

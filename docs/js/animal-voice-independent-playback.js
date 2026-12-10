@@ -183,7 +183,7 @@
     const resolved = absoluteUrl(url);
     if (!resolved) return Promise.reject(new Error('Animal voice URL is empty'));
     if (decodedByUrl.has(resolved)) return decodedByUrl.get(resolved);
-    const pending = fetch(resolved)
+    const pending = (window.FullPreloadRuntime?.fetchAsset || fetch)(resolved)
       .then(response => {
         if (!response.ok) throw new Error(`Animal voice fetch ${response.status}: ${resolved}`);
         return response.arrayBuffer();
@@ -1015,6 +1015,7 @@
   }
 
   window.AnimalVoiceIndependentPlayback = {
+    async preloadSource(url) { const ctx=ensureContext();return ctx?!!(await decodeUrl(url,ctx)):false; }, // Decode into the actual shared voice cache without waking playback.
     play,
     playIndependent,
     renderDecodedIndependentBuffer,
