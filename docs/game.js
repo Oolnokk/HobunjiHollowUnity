@@ -1289,7 +1289,7 @@
         const nextY = c.y + (Number(c.proneThrowVY) || 0) * dt;
         const throwVX = Number(c.proneThrowVX) || 0, throwVY = Number(c.proneThrowVY) || 0; // Preserved until the shared collision resolver has measured the lost travel.
         const pitStartX=c.x,pitStartY=c.y; // Last supported throw origin for loot recovery.
-        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyAt(x, y, TILE * 0.32));
+        const swept = sweepKnockbackMotion(c, nextX, nextY, TILE * 0.32, throwVX, throwVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
         c.x = swept.x; c.y = swept.y;
         if(checkCreaturePitDeath(c,pitStartX,pitStartY))return true;
         if (swept.blockedX || swept.blockedY) {
@@ -3700,7 +3700,7 @@
               if (!(forward > TILE * 0.12) || lateral > TILE * 1.5) continue; // Landing must truly be beyond the crossed cliff edge and near the horizontal knockback line.
               const surfaceY = knockbackLedgeCandidateSurface(col, row);
               if (!Number.isFinite(surfaceY) || !(surfaceY < originSurfaceY - KNOCKBACK_LEDGE_HEIGHT_EPSILON)) continue;
-              if (!canOccupyAt(x, y, radiusPx)) continue;
+              if (!canOccupyCreatureGround(x, y, radiusPx)) continue;
               const distance = Math.hypot(x - targetX, y - targetY);
               if (!best || distance < best.distance) best = { x, y, col, row, surfaceY, distance };
             }
@@ -3721,9 +3721,20 @@
         return Number.isFinite(top) ? top : null;
       }
 
+      function canOccupyCreatureGround(wx, wy, radiusPx) {
+        if (!canOccupyAt(wx, wy, radiusPx)) return false;
+        const mesa = window.ZonePlateauMesa;
+        if (!mesa?.hasTerrain?.(currentArea)) return true;
+        const x = wx / TILE, z = wy / TILE;
+        const top = mesa.footprintTop(currentArea, x, z, radiusPx / TILE);
+        return top == null || top <= activeSurfaceYAtWorld(x, z) + KNOCKBACK_LEDGE_HEIGHT_EPSILON;
+      }
+
       function knockbackAirborneCanOccupyAt(wx, wy, radiusPx, air) {
         const originSurfaceY = air?.originSurfaceY;
         const half = radiusPx / TILE; // Airborne ledge transit holds its original feet elevation until horizontal travel finishes.
+        const shellTop = window.ZonePlateauMesa?.footprintTop?.(currentArea, wx / TILE, wy / TILE, half);
+        if (shellTop != null && shellTop > originSurfaceY + KNOCKBACK_LEDGE_HEIGHT_EPSILON) return false;
         const centerY = originSurfaceY + half + .055;
         if (window.WorldCollision) {
           if (window.WorldCollision.declaredBodyBlocks(currentArea,wx / TILE,wy / TILE,half,originSurfaceY,1.25)
@@ -3741,9 +3752,10 @@
           const tile = window.GridTileAccessors.getActiveGrid()?.[row]?.[col];
           if (!tile) return false;
           if (tile?.incline) {
-            const firstLedgeDistance = Math.hypot(sx - air.ledgeX, sy - air.ledgeY); // Only the cliff just crossed is unconditionally transparent to the horizontal shove.
-            if (firstLedgeDistance <= TILE * 1.5) continue;
+            const firstLedgeDistance = Math.hypot(sx - air.ledgeX, sy - air.ledgeY);
             const inclineTopY = knockbackInclineTopSurface(col, row);
+            // Clear the departure lip from above, including its finite tile width.
+            if (firstLedgeDistance <= TILE * 1.5 && inclineTopY <= originSurfaceY + KNOCKBACK_LEDGE_HEIGHT_EPSILON) continue;
             if (Number.isFinite(inclineTopY) && inclineTopY >= originSurfaceY - KNOCKBACK_LEDGE_HEIGHT_EPSILON) return false;
             continue;
           }
@@ -3763,7 +3775,9 @@
         const blockedAt = swept?.blockedAt || { x: entity.x, y: entity.y };
         const descriptor = knockbackCollisionDescriptorAt(blockedAt.x, blockedAt.y, radiusPx, dirX, dirY);
         if (descriptor?.label !== 'Cliff side') return false;
-        const originSurfaceY = knockbackSurfaceAtPixel(entity.x, entity.y);
+        const originSurfaceY = window.ZonePlateauMesa?.hasTerrain?.(currentArea)
+          ? activeSurfaceYAtWorld(entity.x / TILE, entity.y / TILE)
+          : knockbackSurfaceAtPixel(entity.x, entity.y);
         if (!Number.isFinite(originSurfaceY)) return false;
         const impactState = entity._knockbackCollisionImpact;
         const traveledPx = impactState ? Math.hypot(entity.x - impactState.startX, entity.y - impactState.startY) : 0;
@@ -3778,13 +3792,15 @@
           });
           return false;
         }
-        entity._knockbackLedgeAir = { // Persists the original ledge height while horizontal knockback travels over lower terrain.
+        const transit = { // Persists the original ledge height while horizontal knockback travels over lower terrain.
           originSurfaceY,
           ledgeX: blockedAt.x, ledgeY: blockedAt.y,
           dirX, dirY, radiusPx, popupCredit: impactState?.popupCredit === true, // Retain ownership if a later wall impact consumes the horizontal state.
           preflightLandingX: landing.x, preflightLandingY: landing.y,
           preflightLandingSurfaceY: landing.surfaceY,
         };
+        if (!knockbackAirborneCanOccupyAt(blockedAt.x, blockedAt.y, radiusPx, transit)) return false;
+        entity._knockbackLedgeAir = transit;
         setKnockbackLedgeDebug(entity, 'airborne', {
           originSurfaceY, ledgeX: blockedAt.x, ledgeY: blockedAt.y,
           landingX: landing.x, landingY: landing.y,
@@ -6045,7 +6061,7 @@
             c.targetCreature = targetIsPlayer ? null : retaliator;
             c.attackCooldownT = 0; // Retaliate promptly after the knockback/stagger completes.
             window.__farmLog?.('[voorg-kick] wild animal retaliating before fleeing', 'wildlife');
-          } else {
+          } else if (!window.WildlifeThreatResponse?.fleeAttacker?.(c, retaliator)) {
             c.state = 'fleeing-low-health';
             c.targetCreature = null;
             c._voorgRearKickThreat = null;
@@ -7788,7 +7804,7 @@
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
-        const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt, moveCreatureToward, companions: companionObjects, ambientHuntGate: window.WildlifeFoodWeb?.ambientHuntGateEnabled === true && _areaScopeDepth === 0 && !!EXTERIOR_ZONES[currentArea] && !window.Spyglass?.isAiming?.() }; // Shared across the actor batch to avoid per-animal allocation.
+        const foodWebCtx = { zoneId: currentArea, tile: TILE, canOccupyAt: canOccupyCreatureGround, moveCreatureToward, companions: companionObjects, ambientHuntGate: window.WildlifeFoodWeb?.ambientHuntGateEnabled === true && _areaScopeDepth === 0 && !!EXTERIOR_ZONES[currentArea] && !window.Spyglass?.isAiming?.() }; // Shared across the actor batch to avoid per-animal allocation.
         if (_areaScopeDepth === 0) { // Per-frame bookkeeping for the LOCAL area only; a remote-area tick must not reset it or release this scene's textures.
           window.OffscreenRigLod.beginFrame(camera); // One frustum per frame for the behind-camera rig skip in updateCreatureMesh.
           window.WildlifeVisualLod.beginFrame(); // Caps calm character-rig promotions during an entry burst; combatants always wake immediately.
@@ -8125,7 +8141,7 @@
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
             const nkx = c.x + knockbackVX * entityDt, nky = c.y + knockbackVY * entityDt;
             const pitStartX=c.x,pitStartY=c.y; // Last supported knockback origin.
-            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyAt(x, y, TILE * 0.32));
+            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
             c.x = ckSwept.x; c.y = ckSwept.y;
             if(checkCreaturePitDeath(c,pitStartX,pitStartY))continue;
             if (ckSwept.blockedX || ckSwept.blockedY) {
@@ -9751,7 +9767,7 @@
             c.knockbackT = Math.max(0, c.knockbackT - dt);
             const knockbackVX = c.knockbackVX, knockbackVY = c.knockbackVY; // Preserved until collision deficit/profile resolution completes.
             const nkx = c.x + knockbackVX * dt, nky = c.y + knockbackVY * dt;
-            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyAt(x, y, TILE * 0.32));
+            const ckSwept = sweepKnockbackMotion(c, nkx, nky, TILE * 0.32, knockbackVX, knockbackVY, (x, y) => canOccupyCreatureGround(x, y, TILE * 0.32));
             c.x = ckSwept.x; c.y = ckSwept.y;
             if (ckSwept.blockedX || ckSwept.blockedY) {
               const impact = resolveKnockbackCollision(c, ckSwept, TILE * 0.32, knockbackVX, knockbackVY);
@@ -34592,6 +34608,7 @@
       });
 
       window.WildlifeSpawn?.init({
+        canSpawnHerdAt: canOccupyCreatureGround,
         beginTzatzulDrop, // Transfers talon height to the native ledge-fall simulation.
         companionObjects, // Tzatzuls hunt companions through the same target collection as wildlife.
         worldSurfaceY: (x, y) => activeSurfaceYAtWorld(x / TILE, y / TILE), // Flight hitboxes/carry height use the actual current terrain elevation.
