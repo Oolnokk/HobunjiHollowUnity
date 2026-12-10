@@ -77,6 +77,19 @@ const api = sandbox.PixelWorkYield;
   await Promise.all([holding,ordinaryJob,promotedJob]);
   assert.deepEqual(dynamicOrder,['promoted','ordinary'],'queued raster dependency sees late priority promotion');
 
+  // A queued pet inherits the active shared canvas owner, not unrelated jobs.
+  let unblockCanvas,activeCanvasRank,canvasNotifications=0;
+  const canvasOwner=api.runCanvasJob(async rank=>{activeCanvasRank=rank;rank.onPromote(()=>canvasNotifications++);await new Promise(resolve=>{unblockCanvas=resolve;});});
+  while(!unblockCanvas)await Promise.resolve();
+  const waitingCanvas=api.runCanvasJob(rank=>assert.equal(rank(),2),2);
+  assert.equal(activeCanvasRank(),2);
+  assert.equal(canvasNotifications,1);
+  assert.equal(api.hitchContext().canvasSlotPriority,2);
+  unblockCanvas();
+  await Promise.all([canvasOwner,waitingCanvas]);
+  assert.equal(api.hitchContext().canvasSlotPriority,null);
+  assert(api.hitchContext().canvasDependencyPromotions>0);
+
   // Simulate an already-occupied pixel worker, ordinary queued art and a late-promoted pet.
   const dispatches=[], workerJobs=[];
   class HeldWorker {
