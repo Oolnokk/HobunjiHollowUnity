@@ -36,6 +36,7 @@
   const stats = { quotaHits: 0, evicted: [], unresolved: 0, lastKey: '' };
   const folderStaging = new Map(); // Canonical values that no longer fit in the browser, read by the existing folder snapshot pipeline.
   let importingFolder = false; // Allows a validated folder import to stage before autosync is armed.
+  let recoveryMigrationProtected = false; // Legacy recovery copies cannot be evicted before IndexedDB confirms migration.
   let browserPersistenceRequired = false; // Browser-only restores must not report transient folder staging as durable storage.
 
   function canStageForFolder(key) {
@@ -54,6 +55,7 @@
   }
 
   function evictionCandidates(key) {
+    if (recoveryMigrationProtected) return []; // A failed migration must not sacrifice the only surviving recovery history.
     const rank = CHECKPOINT_EVICTION_ORDER.indexOf(String(key));
     return rank < 0 ? CHECKPOINT_EVICTION_ORDER : CHECKPOINT_EVICTION_ORDER.slice(0, rank);
   }
@@ -198,6 +200,8 @@
   window.HobunjiStorageQuota = {
     install,
     isQuotaError,
+    protectRecoveryMigration() { recoveryMigrationProtected = true; },
+    finishRecoveryMigration() { recoveryMigrationProtected = false; },
     CHECKPOINT_EVICTION_ORDER,
     hasStagedValues: () => folderStaging.size > 0,
     getSaveMetaRevision() {
@@ -224,7 +228,7 @@
       try { return callback(); } finally { importingFolder = previous; }
     },
     debugSnapshot: () => ({
-      ...stats, evicted: stats.evicted.slice(-10), stagedKeys: [...folderStaging.keys()],
+      ...stats, recoveryMigrationProtected, evicted: stats.evicted.slice(-10), stagedKeys: [...folderStaging.keys()],
       latestChange: 'Canonical saves that exceed browser quota remain readable for the armed Primary Save Folder; disk writes still determine save success.',
     }),
   };
