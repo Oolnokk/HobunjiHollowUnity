@@ -1,7 +1,5 @@
-// Cavern mouths are world-space daylight apertures, not permanent floor
-// decals or point lights. The sculptor already cuts a non-walkable vestibule
-// beyond the transition: an opaque recessed pane seals its throat, leaving
-// only a short natural rock lip visible from the playable cave.
+// Runtime-bound authored exit locale: the procedural rock shell owns the
+// vestibule, the existing wilderness cave arch frames a spherical daylight source.
 (() => {
   'use strict';
 
@@ -106,29 +104,61 @@
     bottom -= ROCK_OVERLAP; top += ROCK_OVERLAP;
     const tangentCenter = (left + right) / 2;
     return { x: dx ? plane : tangentCenter, z: dz ? plane : tangentCenter,
-      y: (bottom + top) / 2, width: right - left, height: top - bottom, yaw };
+      y: (bottom + top) / 2, width: right - left, height: top - bottom, yaw, floor, dx, dz, edge, boundaryTiles };
   }
 
-  function build({ THREE, scene, entranceTiles, surfaceYAt, mapData }) {
-    if (!THREE || !scene || !entranceTiles?.size || !mapData) return null;
-    const runtime = window.DaylightWindowRuntime; // Existing shared source registry is the only lighting owner.
-    if (!runtime?.registerCavernEntrance) return null;
-    const existing = runtime.getCavernEntrance?.(scene); // Idempotent scene-local construction; detached apertures may be rebuilt.
-    if (existing) return existing.mesh;
+  function exitPlan(entranceTiles, mapData, surfaceYAt) {
     const bounds = mouthBounds(entranceTiles, mapData, surfaceYAt);
     if (!bounds) return null;
-    const material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthWrite: true }); // The opaque seal cannot disappear if the camera crosses the pane.
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bounds.width, bounds.height), material);
+    const {dx,dz,edge,yaw,floor,boundaryTiles} = bounds;
+    const floorKeys = new Set((mapData.floor || []).map(tile => tile.join(',')));
+    const footprint = mapData.mesh?.exteriorMouth?.footprint ??
+      boundaryTiles.flatMap(([c,r]) => [1,2].map(n => [c+dx*n,r+dz*n]));
+    const cells = footprint.filter(tile => !floorKeys.has(tile.join(',')));
+    if (!cells.length) return null;
+    const minX=Math.min(...cells.map(t=>t[0])), maxX=Math.max(...cells.map(t=>t[0]))+1;
+    const minZ=Math.min(...cells.map(t=>t[1])), maxZ=Math.max(...cells.map(t=>t[1]))+1;
+    const x=(minX+maxX)/2, z=(minZ+maxZ)/2; // Center of the actual authored exit footprint.
+    return { x,z,floor,yaw,footprint:cells,width:dx?maxZ-minZ:maxX-minX,
+      depth:dx?maxX-minX:maxZ-minZ,height:bounds.height,
+      frontX:dx?edge+dx*.06:x, frontZ:dz?edge+dz*.06:z };
+  }
+
+  async function build({ THREE, scene, entranceTiles, surfaceYAt, mapData, ensureCurrent }) {
+    if (!THREE || !scene || !entranceTiles?.size || !mapData) return null;
+    const runtime = window.DaylightWindowRuntime;
+    if (!runtime?.registerCavernEntrance) return null;
+    const existing = runtime.getCavernEntrance?.(scene);
+    if (existing) return existing.mesh;
+    const plan = exitPlan(entranceTiles,mapData,surfaceYAt);
+    if (!plan) return null;
+    const features = window.ZoneDenTotemFeatures;
+    const locale = await features?.loadCavernExitLocale?.();
+    ensureCurrent?.();
+    const oldFacade = scene.getObjectByName?.('CavernExitFacade');
+    const facade = oldFacade || await features?.buildInteriorCaveFacade?.(plan,locale);
+    ensureCurrent?.();
+    const concurrent = runtime.getCavernEntrance?.(scene);
+    if (concurrent) {
+      if (facade && !oldFacade) facade.geometry?.dispose?.();
+      return concurrent.mesh;
+    }
+    const light = locale?.meta?.cavernExit?.light || {};
+    const radius = Math.max(.2, Math.min(plan.depth*.48, Math.max(plan.width,plan.depth)*.5*(Number(light.radiusScale)||.9)));
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius,24,16),
+      new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,depthWrite:true}));
     mesh.name = 'CavernExteriorDaylight';
-    mesh.position.set(bounds.x, bounds.y, bounds.z);
-    mesh.rotation.y = bounds.yaw;
-    mesh.raycast = () => {}; // The existing transition and rock collision remain authoritative; this is a visual aperture, never an interaction blocker.
+    mesh.position.set(plan.x,plan.floor+Math.max(radius,Number(light.height)||1.15),plan.z);
+    mesh.raycast = () => {};
     mesh.userData.cavernExteriorDaylight = true;
+    if (facade && !oldFacade) scene.add(facade);
     scene.add(mesh);
-    const paneGlowRadius = Math.max(0.55, Math.min(2, Math.hypot(bounds.width, bounds.height) / 2)); // Scale the existing small moonlit pane reveal to the mouth silhouette, bounded to avoid a second large light pool.
-    runtime.registerCavernEntrance(scene, mesh, RADIUS_TILES, paneGlowRadius);
+    runtime.registerCavernEntrance(scene,mesh,Number(light.radiusTiles)||RADIUS_TILES,radius);
+    scene.userData.cavernExitLocale = { localeId:'locale_cavern_exit',footprint:plan.footprint,
+      center:[mesh.position.x,mesh.position.y,mesh.position.z],radius,facadeReady:!!facade };
+    window.__farmLog?.('[cavern exit] '+JSON.stringify(scene.userData.cavernExitLocale),facade?'info':'warn');
     return mesh;
   }
 
-  window.CavernEntranceLight = Object.freeze({ installed: true, build, __test: Object.freeze({ mouthBounds }) });
+  window.CavernEntranceLight = Object.freeze({ installed: true, build, __test: Object.freeze({ mouthBounds, exitPlan }) });
 })();
