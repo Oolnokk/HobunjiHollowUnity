@@ -1953,7 +1953,11 @@
           if (hitchBrowserObservers.get(type) !== observer) return;
           const began = performance.now(); // Measure observer overhead separately from game work.
           try { ingestHitchBrowser(type, list.getEntries()); }
-          finally { hitchObserverMs += Math.max(0, performance.now() - began); }
+          finally {
+            const ended=performance.now(); // Preserve observer self-cost rather than attributing it to game code.
+            hitchObserverMs+=Math.max(0,ended-began);
+            if(ended-began>=2)appendHitchActivity('recorder: browser observer',null,began,ended,null,null,null);
+          }
         });
         observer.observe({ type, buffered: false });
         hitchBrowserObservers.set(type, observer);
