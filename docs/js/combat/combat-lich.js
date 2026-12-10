@@ -1252,7 +1252,7 @@
       return;
     }
     const rate = (!moved || obeying) ? ENTRANCED_FAST_RECOVERY_PER_S : ENTRANCED_BASE_RECOVERY_PER_S;
-    RS?.removeAffliction?.(target, 'entrancedHealth', rate * dt);
+    RS?.recoverAfflictionNaturally?.(target, 'entrancedHealth', rate * dt);
   }
 
   function updateEntrancedTarget(target, dt) {
@@ -1269,7 +1269,7 @@
       return;
     }
     if (!state?.source || !isLiveActor(state.source)) {
-      RS?.removeAffliction?.(target, 'entrancedHealth', ENTRANCED_FAST_RECOVERY_PER_S * dt); // A dead former controller cannot command, but buildup may naturally clear while another Kanthic still exists.
+      RS?.recoverAfflictionNaturally?.(target, 'entrancedHealth', ENTRANCED_FAST_RECOVERY_PER_S * dt); // A dead former controller cannot command, but buildup may naturally clear while another Kanthic still exists.
       return;
     }
     const source = state.source;

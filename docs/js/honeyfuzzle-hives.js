@@ -34,6 +34,7 @@
 
   let deps = null;
   const hiveCache = new WeakMap(); // layout -> [{col,row}] — scanned once per generated layout.
+  const observedDeaths = new WeakSet(); // Each dead actor can start at most one respawn timer, even if its corpse survives a replacement.
   const defeatedAt = new Map(); // hiveKey -> monotonic timestamp when its active defender was defeated.
   const spawnedOnce = new Set(); // hiveKey -> true once a swarm has existed (session scope).
   const unloadedKeys = new Set(); // hiveKeys whose swarm vanished without a recorded death (zone change, culling): they wait like a defeat but are NOT defended/provoked and still follow the morning-only rule.
@@ -77,28 +78,39 @@
   function clockMs() { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); }
 
   function recordDefeat(c) {
-    if (!c?.hiveKey || c.health > 0 || defeatedAt.has(c.hiveKey)) return false;
+    if (!c?.hiveKey || !(c.health <= 0) || observedDeaths.has(c)) return false;
+    observedDeaths.add(c);
+    if (defeatedAt.has(c.hiveKey) && !unloadedKeys.has(c.hiveKey)) return false;
+    unloadedKeys.delete(c.hiveKey);
     defeatedAt.set(c.hiveKey, clockMs()); // Only the first death observation starts the 15-second countdown.
     return true;
   }
 
   function liveSwarmIndex() {
     const active = new Map(); // Hive key -> living defender, built once per spawn scan or diagnostic census.
-    const fallen = new Map(); // Hive key -> corpse, used only if no living replacement protects that hive.
+    const fallen = []; // Only previously unobserved dead actors, not every retained corpse.
     for (const c of deps.hostileObjects) {
       if (!c?.hiveKey) continue;
       if (c.health > 0 && !c._deathTransitionStarted) {
         if (!active.has(c.hiveKey)) active.set(c.hiveKey, c);
-      } else if (!fallen.has(c.hiveKey)) fallen.set(c.hiveKey, c);
+      } else if (c.health <= 0 && !observedDeaths.has(c)) fallen.push(c);
     }
-    for (const [key, corpse] of fallen) {
-      if (!active.has(key)) recordDefeat(corpse); // A stale corpse must never reset the living replacement's respawn clock.
+    for (const corpse of fallen) {
+      if (active.has(corpse.hiveKey)) observedDeaths.add(corpse); // A stale corpse must never reset a living replacement's clock, even after that replacement unloads.
+      else recordDefeat(corpse);
     }
     return active;
   }
 
-  function swarmFor(hiveKey) { // Rare single-hive interactions also use the same source-of-truth roster.
-    return liveSwarmIndex().get(hiveKey) || null;
+  function swarmFor(hiveKey, observeDeath = false) { // Single-hive lookup avoids allocating a full index.
+    let fallen = null; // Rare fallback for a lethal hit whose resource event has not been observed yet.
+    for (const c of deps.hostileObjects) {
+      if (c?.hiveKey !== hiveKey) continue;
+      if (c.health > 0 && !c._deathTransitionStarted) return c;
+      if (observeDeath && c.health <= 0 && !observedDeaths.has(c)) fallen = c;
+    }
+    if (fallen) recordDefeat(fallen);
+    return null;
   }
 
   // ---- A. swarm lifecycle ---------------------------------------------------
@@ -134,6 +146,8 @@
     if (!c) return null;
     deps.hostileObjects.add(c);
     spawnedOnce.add(hive.key);
+    defeatedAt.delete(hive.key); // Every successful spawn (including a nocturnal wake) consumes prior lifecycle state.
+    unloadedKeys.delete(hive.key);
     return c;
   }
 
@@ -148,12 +162,12 @@
     const active = liveSwarmIndex(); // One hostile-set traversal for all hive stumps, not one traversal per stump.
     const T = deps.TILE, px = deps.player.x, py = deps.player.y, nowMs = clockMs();
     const spawnRadiusSq = (SPAWN_RADIUS_TILES * T) ** 2; // Squared range avoids repeated square roots across distant stumps.
+    const night = isNight(); // One calendar/audio query per spawn scan, not per hive.
     for (const h of hives) {
+      const dx = (h.col + 0.5) * T - px, dy = (h.row + 0.5) * T - py;
+      if (dx * dx + dy * dy > spawnRadiusSq || !isLiveHiveTile(grid, h.col, h.row)) continue;
       const hive = { col: h.col, row: h.row, key: hiveKeyFor(zoneId, h.col, h.row) };
-      if (!isLiveHiveTile(grid, hive.col, hive.row)) continue; // Collapsed: the swarm is homeless until it regrows.
       if (active.has(hive.key)) continue;
-      const dx = (hive.col + 0.5) * T - px, dy = (hive.row + 0.5) * T - py;
-      if (dx * dx + dy * dy > spawnRadiusSq) continue;
       if (!defeatedAt.has(hive.key) && spawnedOnce.has(hive.key)) {
         defeatedAt.set(hive.key, nowMs); // A despawned/missing defender also waits before being replaced...
         unloadedKeys.add(hive.key); // ...but it was never killed (deaths are recorded as they happen), e.g. the zone was left and re-entered.
@@ -162,13 +176,11 @@
       const diedAt = defeatedAt.get(hive.key);
       if (diedAt != null && nowMs - diedAt < RESPAWN_DELAY_MS) continue;
       const defeated = diedAt != null && !unloadedKeys.has(hive.key); // Only a swarm that was really beaten returns to the fight.
-      if (isNight() && !defeated) continue; // Fresh wild swarms (and ones that were merely unloaded) still emerge in the morning only.
+      if (night && !defeated) continue; // Fresh wild swarms (and ones that were merely unloaded) still emerge in the morning only.
       const replacement = spawnSwarm(zoneId, hive);
       if (replacement) {
         active.set(hive.key, replacement); // Guards duplicate entries in legacy/generated hive lists.
-        defeatedAt.delete(hive.key);
-        unloadedKeys.delete(hive.key);
-        if (isNight()) provokeDefender(replacement); // A recently defeated night defender returns to the fight.
+        if (night) provokeDefender(replacement); // A recently defeated night defender returns to the fight.
       }
     }
   }
@@ -199,7 +211,7 @@
     if (!night) return false;
     if (c.state === 'chase' || c.state === 'searching' || c.state === 'fleeing-low-health' || c.knockbackT > 0) return false; // Defending itself beats going to bed.
     const dx = c.homeX - c.x, dy = c.homeY - c.y;
-    if (Math.hypot(dx, dy) <= T * TUCK_DISTANCE_TILES) {
+    if (dx * dx + dy * dy <= (T * TUCK_DISTANCE_TILES) ** 2) {
       c._hiveTucked = true; c.vx = 0; c.vy = 0; c.state = 'idle';
       if (c.avatarRef?.group) c.avatarRef.group.visible = false;
       if (c.groundShadow) c.groundShadow.visible = false;
@@ -226,9 +238,15 @@
   }
 
   function onHarvestAttempt(zoneId, col, row) {
-    if (!isNight() || zoneId !== deps.getCurrentArea() || !isLiveHiveTile(deps.getGrid(), col, row)) return false;
+    if (!deps || !isNight() || zoneId !== deps.getCurrentArea() || !deps.isZoneArea(zoneId) || !isLiveHiveTile(deps.getGrid(), col, row)) return false;
     const hive = { zoneId, col, row, key: hiveKeyFor(zoneId, col, row) };
-    const defender = swarmFor(hive.key) || spawnSwarm(zoneId, hive); // Ignore daytime-only spawn and defeated cooldown for an attempted nighttime theft.
+    let defender = swarmFor(hive.key, true);
+    if (!defender) {
+      const diedAt = defeatedAt.get(hive.key);
+      // A slain defender must receive the same 15-second recovery at night; otherwise a fresh press can instantly undo a victory.
+      if (diedAt != null && !unloadedKeys.has(hive.key) && clockMs() - diedAt < RESPAWN_DELAY_MS) return false;
+      defender = spawnSwarm(zoneId, hive); // A sleeping/unloaded colony can still be awakened immediately.
+    }
     return provokeDefender(defender); // No duplicates when a defender is returning, tucked or already in combat.
   }
 
@@ -249,18 +267,19 @@
   }
 
   function collapseHive(zoneId, col, row) {
+    const key = hiveKeyFor(zoneId, col, row); // Shared identity for lifecycle cleanup and the orphaned defender.
     const tile = deps.getGrid()?.[row]?.[col];
     if (tile) { tile.type = deps.TileType.GRASS; tile.water = 0; } // floraKind stays so the same stump regrows later.
-    defeatedAt.delete(hiveKeyFor(zoneId, col, row)); // A collapsed stump cannot produce delayed replacements.
-    spawnedOnce.delete(hiveKeyFor(zoneId, col, row));
-    unloadedKeys.delete(hiveKeyFor(zoneId, col, row));
+    defeatedAt.delete(key); // A collapsed stump cannot produce delayed replacements.
+    spawnedOnce.delete(key);
+    unloadedKeys.delete(key);
     const entries = deps.felledPersist.get(zoneId) || [];
     entries.push({ col, row, feltDay: deps.calendar.day, regrowDays: HIVE_REGROW_DAYS, hive: true });
     deps.felledPersist.set(zoneId, entries);
     const updated = deps.removeZoneVegetationVisual(zoneId, col, row);
     if (!updated) window.ZoneRegrowth?.refreshZoneGroundVisuals?.(zoneId);
     for (const c of deps.hostileObjects) { // Its swarm loses its home: no more night return until a new stump grows.
-      if (c.hiveKey === hiveKeyFor(zoneId, col, row)) {
+      if (c.hiveKey === key) {
         c.hiveKey = null; c._hiveTucked = false;
         if (c.avatarRef?.group) c.avatarRef.group.visible = true;
         if (c.groundShadow) c.groundShadow.visible = true;
@@ -269,8 +288,11 @@
   }
 
   function harvest(zoneId, col, row) {
+    if (!deps || zoneId !== deps.getCurrentArea() || !deps.isZoneArea(zoneId)) return { ok: false, message: 'This hive is no longer nearby.' };
     const grid = deps.getGrid();
     if (!isLiveHiveTile(grid, col, row)) return { ok: false, message: 'This stump has already collapsed.' };
+    const dx = (col + 0.5) * deps.TILE - deps.player.x, dy = (row + 0.5) * deps.TILE - deps.player.y;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx * dx + dy * dy > (REACH_TILES * deps.TILE) ** 2) return { ok: false, message: 'This hive is out of reach.' };
     const { queens, honey } = rollHarvest(deps.rnd);
     const queenRoom = Math.max(0, (window.InventoryStacks?.MAX_TOTAL ?? 99) - (Number(deps.inventory[QUEEN_ITEM]) || 0));
     if (queenRoom < queens) return { ok: false, message: 'No room in your bag for a Honeyfuzzle Queen.' };
@@ -292,18 +314,20 @@
   // The standing stump nearest the reticle tile (within one tile of it, like the
   // corpse hold lookup) that the player is also close enough to reach, or null.
   function getAimedHive(col, row) {
-    if (!deps) return null;
+    if (!deps || !Number.isInteger(col) || !Number.isInteger(row)) return null;
     const zoneId = deps.getCurrentArea();
     if (!deps.isZoneArea(zoneId)) return null;
     const grid = deps.getGrid();
-    const T = deps.TILE;
-    let best = null, bestDist = Infinity;
+    const T = deps.TILE, reachSq = (REACH_TILES * T) ** 2;
+    let best = null, bestDist = Infinity, bestAim = Infinity; // Reticle accuracy wins; player distance only breaks ties.
     for (let r = row - 1; r <= row + 1; r++) {
       for (let c = col - 1; c <= col + 1; c++) {
         if (!isLiveHiveTile(grid, c, r)) continue;
-        const dist = Math.hypot((c + 0.5) * T - deps.player.x, (r + 0.5) * T - deps.player.y);
-        if (dist > REACH_TILES * T || dist >= bestDist) continue;
-        best = { zoneId, col: c, row: r }; bestDist = dist;
+        const dx = (c + 0.5) * T - deps.player.x, dy = (r + 0.5) * T - deps.player.y;
+        const dist = dx * dx + dy * dy;
+        const aim = (c - col) ** 2 + (r - row) ** 2;
+        if (!Number.isFinite(dist) || dist > reachSq || aim > bestAim || (aim === bestAim && dist >= bestDist)) continue;
+        best = { zoneId, col: c, row: r }; bestDist = dist; bestAim = aim;
       }
     }
     if (!best) return null;
@@ -313,7 +337,7 @@
   }
 
   // Shaped like the world object corpse-hold-loot.js drives: it calls
-  // onAction('obj_loot_corpse') once holdSeconds have elapsed.
+  // onAction('hive_harvest') once holdSeconds have elapsed.
   function getHoldTarget(col, row) {
     const hive = getAimedHive(col, row);
     if (!hive) return null;

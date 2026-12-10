@@ -103,6 +103,70 @@ for (const [id, rate] of [
   approx(tiny.health, 99.9, .00001);
 }
 
+// New timed masteries scale the existing conversion clock, not direct damage.
+for (const fps of [15, 60, 144, 240]) {
+  const target = actor();
+  rs.applyTimedDebuff(target, 'lingering', 12, { stacks: 40 });
+  rs.addAffliction(target, 'bruisedHealth', 30);
+  rs.addAffliction(target, 'congealedHealth', 30);
+  for (let i = 0; i < fps * 2; i++) rs.tick(target, 1 / fps, { healthRegenPerSec: 0 });
+  approx(30 - rs.getAffliction(target, 'bruisedHealth'), .9, .11);
+  approx(30 - rs.getAffliction(target, 'congealedHealth'), 2.88, .11);
+  approx(rs.getAfflictionRecoveryMultiplier(target, 'bruisedHealth'), .125, .00001);
+  for (const [id, rate] of [
+    ['bleedingHealth', rs.config().bleedTickPerSec],
+    ['burningHealth', rs.config().burnTickPerSec],
+    ['poisonedHealth', rs.config().poisonTickPerSec],
+    ['kindlingHealth', .75],
+  ]) {
+    const victim = actor();
+    rs.applyTimedDebuff(victim, 'lingering', 12, { stacks: 40 });
+    rs.applyTimedDebuff(victim, 'aggravated', 12, { stacks: 40 });
+    rs.addAffliction(victim, id, 30);
+    for (let i = 0; i < fps * 2; i++) rs.tick(victim, 1 / fps, { healthRegenPerSec: 0 });
+    approx(30 - rs.getAffliction(victim, id), Math.min(30, rate * 4), .00001);
+    approx(100 - victim.health, Math.min(30, rate * 4), .00001);
+    rs.tick(victim, 100, { healthRegenPerSec: 0 });
+    approx(victim.health, 70, .00001);
+  }
+}
+const restedBleed = actor();
+restedBleed.health = 80;
+restedBleed.lastAttackAttemptAt = restedBleed.lastAttackReceivedAt = -10000;
+rs.applyTimedDebuff(restedBleed, 'aggravated', 12, { stacks: 40 });
+rs.addAffliction(restedBleed, 'bleedingHealth', 20);
+rs.tick(restedBleed, 1, { healthRegenPerSec: 0 });
+approx(restedBleed.health, 85, .00001);
+approx(rs.getAffliction(restedBleed, 'bleedingHealth'), 15, .00001);
+const stacking = actor();
+rs.applyTimedDebuff(stacking, 'lingering', 12, { stacks: 8 });
+rs.applyTimedDebuff(stacking, 'lingering', 12, { stacks: 4 });
+approx(rs.timedDebuffModifier(stacking, 'afflictionRecoveryRate'), .85, .00001);
+rs.applyTimedDebuff(stacking, 'aggravated', 12, { stacks: 100 });
+assert.equal(rs.getTimedDebuff(stacking, 'aggravated').stacks, 40);
+approx(rs.timedDebuffModifier(stacking, 'dotDepletionRate'), 2, .00001);
+rs.clearTimedDebuff(stacking, 'lingering');
+assert.equal(rs.timedDebuffModifier(stacking, 'afflictionRecoveryRate'), 1);
+
+// No affliction is created and direct damage is unchanged by Aggravated.
+const cleanTarget = actor();
+rs.applyTimedDebuff(cleanTarget, 'aggravated', 12, { stacks: 40 });
+rs.tick(cleanTarget, 1, { healthRegenPerSec: 0 });
+assert.equal(cleanTarget.health, 100);
+approx(rs.applyDamage(cleanTarget, 5), 5, .00001);
+const enhanced = actor();
+rs.applyTimedDebuff(enhanced, 'lingering', 12, { stacks: 40 });
+rs.addAffliction(enhanced, 'weightlessStamina', 20);
+rs.tick(enhanced, 1, { healthRegenPerSec: 0 });
+approx(20 - rs.getAffliction(enhanced, 'weightlessStamina'), 4.5, .11);
+const expiring = actor();
+rs.applyTimedDebuff(expiring, 'lingering', 1, { stacks: 40 });
+rs.applyTimedDebuff(expiring, 'aggravated', 1, { stacks: 40 });
+ctx.performance.now = () => 1001;
+assert.equal(rs.timedDebuffModifier(expiring, 'afflictionRecoveryRate'), 1);
+assert.equal(rs.timedDebuffModifier(expiring, 'dotDepletionRate'), 1);
+ctx.performance.now = () => 0;
+
 // A cleanse or reinitialization cannot transfer old sub-tenth progress to a fresh affliction.
 for (const reset of [
   target => { rs.removeAffliction(target, 'poisonedHealth', 99); rs.addAffliction(target, 'poisonedHealth', 1); },

@@ -183,13 +183,25 @@ assert.equal(router.isAttackBlocked(), true, 'other device contextual press rema
 assert.equal(router.endContextPress('mouse:2'), true);
 assert.equal(router.isAttackBlocked(), false, 'last physical release restores attack permission');
 assert.equal(router.endContextPress('touch:17'), false, 'duplicate release has no effect');
+router.beginContextPress('hive-attack', 'action1', 'hive_harvest');
+assert.equal(router.hasWorldContextPress('hive_harvest'), false);
+router.beginContextPress('hive-world', 'interactB', 'hive_harvest', 'stump-1');
+assert.equal(router.hasWorldContextPress('hive_harvest'), true);
+const hivePress = router.getWorldContextPress('hive_harvest');
+assert.equal(hivePress.holdTargetId, 'stump-1');
+router.beginContextPress('hive-world','interactB','hive_harvest','stump-2');
+assert.equal(router.getWorldContextPress('hive_harvest'),hivePress,'repeat cannot retarget an existing press');
+router.endContextPress('hive-world'); router.beginContextPress('hive-world','interactB','hive_harvest','stump-2');
+assert.notEqual(router.getWorldContextPress('hive_harvest'),hivePress,'a new press has a new identity');
+router.endContextPress('hive-world'); router.endContextPress('hive-attack');
+assert.equal(router.hasWorldContextPress('hive_harvest'), false);
 
 router.beginContextPress('keyboard:action1', 'action1', 'Inspect statue');
 for (const listener of listenerMap.get('blur') || []) listener();
 assert.equal(router.isAttackBlocked(), false, 'blur clears stale contextual ownership');
 assert.equal(router.snapshot().contextPresses.length, 0);
 
-for (const action of ['bandit_tent_interact', 'corpse_hold_loot', 'nest_take']) {
+for (const action of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take']) {
   combatActive = true;
   assert.equal(router.canOfferWorldAction(action), false, action + ' cannot override weapon buttons during combat');
   combatActive = false;
@@ -233,7 +245,7 @@ assert.equal(context.eligibleWorldButtons(combatButtons).map(button => button.ac
 combatActive = false;
 assert.equal(context.eligibleWorldButtons(combatButtons).length, combatButtons.length, 'hold interactions return outside combat');
 
-for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'nest_take', 'other_hold_interaction']) {
+for (const kind of ['bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest', 'nest_take', 'other_hold_interaction']) {
   combatActive = true;
   assert.equal(router.canContinueHold(kind, true), false, kind + ' cannot start in combat');
   combatActive = false;
@@ -399,6 +411,47 @@ context.routePreparedWorldInput = originalRoute;
   assert.equal(router.resolveEquipmentButton(1,normal[1],equipment,isWorld),equipment[0],'independent equipment remains available');
   const third = {action:'obj_extra',worldInput:null};
   assert.equal(router.resolveEquipmentButton(3,third,equipment,isWorld),third,'additional world controls retain intentional third slot');
+}
+{
+  // Exercise the actual gameplay adapters, not a duplicated hold/route implementation.
+  const getCode = (start,end) => {
+    const a = game.indexOf(start), b = game.indexOf(end,a);
+    assert(a >= 0 && b > a, 'production world hold integration exists');
+    return game.slice(a,b);
+  };
+  const isolated = {}; // No previous fixture claims can affect this real router and timer.
+  new Function('window',fs.readFileSync('docs/js/world-action-input-claims.js','utf8'))(isolated);
+  new Function('window',fs.readFileSync('docs/js/corpse-hold-loot.js','utf8'))(isolated);
+  const R=isolated.GameplayInputRouter, timer=isolated.CorpseHoldLoot;
+  let rewards=0; // Counts completion, not button dispatch.
+  const aim={id:'hive-a',holdSeconds:5,onAction(){rewards++;return {ok:true}}};
+  const adapter=new Function('window','aim','timer',[
+    "let heldChargeInputId=null,actionHeldDown=false,activeAction='slash';const campfireActionPresses=new Set(),heldItemActionPresses=new Set();",
+    "function executeActionButton(b){activeAction=b.action}function prepareWorldInput(){return null}function dispatchWorldInputClaim(){return false}function beginHeldItemActionDescriptor(){return false}",
+    getCode('      let heldWorldInputSource = null;','      function dispatchWorldInputClaim('),
+    getCode('      function beginRoutedWorldHold(','      function physicalGameplayExecutor('),
+    "timer.init({getActionHeldDown:()=>actionHeldDown,getActiveAction:()=>activeAction,getAimedHoldHive:aim,getAimedHoldCorpse:()=>null});",
+    "return {routePreparedWorldInput,beginRoutedWorldHold,finishOverflowWorldHold,state:()=>({heldWorldInputSource,actionHeldDown})};"
+  ].join('\n'))(isolated,()=>aim,timer);
+  const target={action:'hive_harvest',requiresHold:true,holdTargetId:'hive-a'};
+  assert.equal(adapter.routePreparedWorldInput('interactA',target,'keyboard:E',null),true);
+  assert.equal(R.getWorldContextPress('hive_harvest').holdTargetId,'hive-a');
+  timer.update(4);
+  assert.equal(adapter.beginRoutedWorldHold(target,'interactB','touch:1'),false,'a competing device cannot replace the captured hold');
+  R.routePhysical(null,'release',{source:'keyboard:E'});
+  assert.equal(R.getWorldContextPress('hive_harvest'),null);
+  assert.equal(adapter.state().heldWorldInputSource,null);
+  assert.equal(adapter.beginRoutedWorldHold(target,'interactB','touch:1'),true,'touch uses the same contextual owner');
+  timer.update(1);
+  assert.equal(timer.debugSnapshot().holdT,1,'touch never inherits keyboard progress');
+  adapter.finishOverflowWorldHold('interactB','touch:1','cancel');
+  timer.update(5);
+  assert.equal(rewards,0,'canceled touch cannot harvest');
+  assert.equal(adapter.routePreparedWorldInput('interactA',target,'controller:X',null),true);
+  timer.update(5);
+  assert.equal(rewards,1,'controller can complete the same routed hold');
+  R.routePhysical(null,'cancel',{source:'controller:X'});
+  assert.equal(R.getWorldContextPress('hive_harvest'),null);
 }
 assert.ok(fs.readFileSync('docs/index.html', 'utf8').includes('world-action-input-claims.js?v='), 'the canonical input router must load in the game');
 console.log('gameplay input router: input priority, tap/hold, context changes, combat holds and Attack 1/2 suppression passed');

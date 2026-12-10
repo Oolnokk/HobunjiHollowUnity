@@ -283,7 +283,7 @@
   function effectTheme(option) {
     const keys = Object.keys(option.afflictions || option.quickBonusAfflictions || option.stat || {}).join(' ') + ' ' + (option.quickBonusDebuff?.id || option.quickBonusInstantEffect?.id || ''); // Existing gameplay payload determines the thematic family, independently of cosmetic labels.
     if (/range|lunge|zip|walkSpeed|cooldown|invuln|winded|shattered|unsteady|reeling|sluggish/i.test(keys)) return 'tothal';
-    if (/bleeding|wounded|poisoned|infected|sapped|taxed|enfeebled|inhibited|heavy|bleedout/i.test(keys)) return 'kanthic';
+    if (/bleeding|wounded|poisoned|infected|sapped|taxed|enfeebled|inhibited|heavy|bleedout|lingering|aggravated/i.test(keys)) return 'kanthic';
     return 'hronal';
   }
 
@@ -305,6 +305,21 @@
       for (const row of rows) {
         const seen = new Set(row.map(effectId)); // Preserve all legacy indexes, then append previously unavailable bonuses.
         for (const option of options) if (!seen.has(option.effectId)) { row.push(option); seen.add(option.effectId); }
+      }
+      // Append only after legacy expansion, preserving every historical selection index.
+      if (options.some(option => option.quickBonusDebuff?.id === 'exposed')) {
+        const isCombo = tree === TREES.swingComboFinisher || tree === TREES.pokeComboFinisher; // Combo grants half of the ordinary stack package.
+        const prefix = isCombo ? 'Adds eight stacks of' : 'Adds condition-weighted stacks of'; // The existing condition/finisher resolver determines actual stack counts.
+        const additions = [
+          quickDebuff('lingering', 'Lingering Wounds', prefix + ' Lingering: harmful non-DoT afflictions recover more slowly. Stacks up to 40 for 12 seconds.'),
+          quickDebuff('aggravated', 'Aggravate Wounds', prefix + ' Aggravated: existing damaging Health afflictions deplete faster. Stacks up to 40 for 12 seconds.'),
+        ];
+        for (const option of additions) {
+          const id = option.effectId = effectId(option); // Same stable lesson ID across ranks and weapon damage types.
+          if (!effectCatalog.has(id)) effectCatalog.set(id, { id, label: option.label, desc: option.desc, theme: effectTheme(option), types: [] });
+          if (!effectCatalog.get(id).types.includes(type)) effectCatalog.get(id).types.push(type);
+          for (const row of rows) row.push(option);
+        }
       }
     }
   }
