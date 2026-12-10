@@ -29,6 +29,9 @@ vm.runInContext(source('docs/js/trinket-system.js'), context, { filename: 'trink
 vm.runInContext(source('docs/js/combat/double-edged-combat-trinkets.js'), context, { filename: 'double-edged-combat-trinkets.js' });
 
 const trinkets = windowObject.TrinketSystem; // Real award/equip/save/unequip logic, including the Attunement budget.
+const pack = {}; // World-member stacks must be consumed before combat bonuses apply.
+trinkets.bindInventory({ inventory: pack, ITEM_DEFS: {}, inventoryItems: [] });
+windowObject.GearMemberTransaction = { run({mutate}) { const result = mutate(); if (result.ok) saved.push(true); return result; } };
 const resource = windowObject.ResourceSystem; // Effective player stats as seen by live combat and resource systems.
 const effects = [
   ['wanderersAnklet', 'staminaRegen', 1.25, 1],
@@ -51,6 +54,9 @@ for (const [id, stat, expected, cost] of effects) {
   const labels = trinkets.claimLoot(claim, 'buried-treasure');
   assert.equal(Object.keys(claim).length, 0, 'claimLoot consumes the gear-trinket key before ordinary inventory handling');
   assert.equal(labels.length, 1, id + ' displays its actual owned trinket name');
+  assert.equal(pack['trinket_' + id], 1, 'loot starts in Pack');
+  assert(!trinkets.ownedEntries().some(entry => entry.id === id), 'loot is not yet registered');
+  assert(trinkets.registerFromPack(id).ok, 'register physical copy');
   const owned = trinkets.ownedEntries().find(entry => entry.id === id); // Real character-scope trinket record.
   assert(owned, id + ' was added to character gear');
   assert.equal(trinkets.costOf(id), cost, id + ' costs the intended Attunement');
@@ -77,7 +83,7 @@ const damageDeps = {
 }; // Live combat initialization inserts the double-edged hit wrapper over the real damage callback.
 windowObject.Combat.init(damageDeps);
 const fire = options => damageDeps.damageCreature({ health: 100 }, 10, 0, 0, 0, { attacker: player, ...options }); // Simulates one wearer-authored hit.
-const wear = id => { const uid = trinkets.grant(id, 'test'); assert(trinkets.equip(uid).ok); return uid; }; // Equips through the real Attunement and stat channels.
+const wear = id => { const uid = trinkets._grantRegistered(id, 'test'); assert(trinkets.equip(uid).ok); return uid; }; // Equips through the real Attunement and stat channels.
 let uid = wear('brawlersRing');
 let hit = fire({});
 assert.equal(hit.amount, 10, 'Brawler Ring must not raise Health damage');
@@ -122,7 +128,7 @@ vm.runInContext(source('docs/js/trinket-system.js'), live, { filename: 'trinket-
 vm.runInContext(source('docs/js/combat/double-edged-combat-trinkets.js'), live, { filename: 'double-edged-combat-trinkets.js live' });
 const liveTrinkets = live.TrinketSystem; // Real bonus registration, ownership and equipped-effect lifecycles.
 const liveWear = id => {
-  const uid = liveTrinkets.grant(id, 'buried-treasure'); // Exercises real grant instead of injecting an unowned effect.
+  const uid = liveTrinkets._grantRegistered(id, 'buried-treasure'); // Exercises real grant instead of injecting an unowned effect.
   assert(uid && liveTrinkets.equip(uid).ok, id + ' must equip through Attunement');
   return uid;
 };

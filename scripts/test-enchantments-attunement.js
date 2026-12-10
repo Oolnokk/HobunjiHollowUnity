@@ -624,7 +624,7 @@ a.health = 80;
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 const siccedOnly = CO.getModifiers(companion, a);
 assert.ok(siccedOnly.damage > 1 && siccedOnly.footing === siccedOnly.damage && siccedOnly.affliction === siccedOnly.damage, 'Sicced scales the complete offensive output');
-const uid = TS.grant('engravedWhistle');
+const uid = TS._grantRegistered('engravedWhistle');
 assert.equal(TS.equip(uid).ok, true);
 const both = CO.getModifiers(companion, a);
 assert.ok(Math.abs(both.damage - siccedOnly.damage * 1.3) < 1e-9, '25. Whistle × Sicced damage stack multiplicatively');
@@ -651,27 +651,27 @@ assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 1, 'invalid mar
 reset();
 const ids = ['harlyaoReachShard', 'harlyaoStridingBone'];
 const ones = [];
-for (let i = 0; i < 8; i++) ones.push(TS.grant(ids[i % 2]));
+for (let i = 0; i < 8; i++) ones.push(TS._grantRegistered(ids[i % 2]));
 for (const u of ones) assert.equal(TS.equip(u).ok, true);
 assert.equal(TS.usedAttunement(), 8, '22. eight 1-point trinkets are legal');
-const extra = TS.grant('harlyaoReachShard');
+const extra = TS._grantRegistered('harlyaoReachShard');
 const rejected = TS.equip(extra);
 assert.equal(rejected.ok, false);
 assert.equal(rejected.reason, 'insufficient-attunement');
 assert.equal(TS.equippedEntries().length, 8, '23. rejection unequips nothing');
 reset();
-const n1 = TS.grant('iconNaoung'), n2 = TS.grant('iconNarShangBo'), n3 = TS.grant('iconKruurenShai');
+const n1 = TS._grantRegistered('iconNaoung'), n2 = TS._grantRegistered('iconNarShangBo'), n3 = TS._grantRegistered('iconKruurenShai');
 assert.equal(TS.equip(n1).ok, true);
 assert.equal(TS.equip(n2).ok, true);
 assert.equal(TS.equip(n3).ok, false, 'three Icons (9) exceed the 8 budget');
 same(TS.equippedEntries().map(e => e.id), ['iconNaoung', 'iconNarShangBo']);
 reset();
-const crown = TS.grant('harlyaoWarCrown'), bead = TS.grant('harlyaoTirelessBead'), knuckle = TS.grant('harlyaoTopplingKnuckle');
+const crown = TS._grantRegistered('harlyaoWarCrown'), bead = TS._grantRegistered('harlyaoTirelessBead'), knuckle = TS._grantRegistered('harlyaoTopplingKnuckle');
 assert.equal(TS.equip(crown).ok, true);
 assert.equal(TS.equip(bead).ok, true, '5 + 3 = 8 is legal');
 assert.equal(TS.equip(knuckle).ok, false, '5 + 3 + 2 rejected');
 reset();
-const crown2 = TS.grant('harlyaoWarCrown'), bead2 = TS.grant('harlyaoTirelessBead'), bone = TS.grant('harlyaoStridingBone');
+const crown2 = TS._grantRegistered('harlyaoWarCrown'), bead2 = TS._grantRegistered('harlyaoTirelessBead'), bone = TS._grantRegistered('harlyaoStridingBone');
 assert.equal(TS.equip(crown2).ok, true);
 assert.equal(TS.equip(bone).ok, true);
 assert.equal(TS.equip(bead2).ok, false, '5 + 4 (War Crown + Striding Bone + Tireless Bead = 9) is rejected');
@@ -679,7 +679,7 @@ assert.equal(TS.usedAttunement(), 6);
 
 // 24. Town Icons modify their intended stats through ResourceSystem.
 reset();
-const naoung = TS.grant('iconNaoung');
+const naoung = TS._grantRegistered('iconNaoung');
 const baseMaxHealth = RS.getEffectiveMax(player, 'health');
 TS.equip(naoung);
 assert.ok(Math.abs(RS.getEffectiveMax(player, 'health') - baseMaxHealth * 1.25) < 1e-9, '24. Nao\'ung raises Max Health');
@@ -692,7 +692,7 @@ RS.tick(player, 1, { healthRegenPerSec: 1 });
 const inCombatGain = player.health - 50;
 assert.ok(Math.abs(inCombatGain - 2.5) < 0.11, '24. in-combat regen uses the in-combat bonus');
 TS.unequip(naoung);
-const nar = TS.grant('iconNarShangBo'), kru = TS.grant('iconKruurenShai');
+const nar = TS._grantRegistered('iconNarShangBo'), kru = TS._grantRegistered('iconKruurenShai');
 TS.equip(nar); TS.equip(kru);
 assert.equal(RS.statModifier(player, 'maxStamina'), 1.25);
 assert.equal(RS.statModifier(player, 'staminaRegen'), 1.35);
@@ -702,21 +702,27 @@ assert.equal(RS.statModifier(player, 'footingRegen'), 1.5);
 // Harlyao trinkets reuse the Combat perk vocabulary (bonus ranks).
 reset();
 const lungeBefore = context.CombatProgression.getEffects('sword', 'swingCombo').stats.lungeMul;
-TS.equip(TS.grant('harlyaoStridingBone'));
+TS.equip(TS._grantRegistered('harlyaoStridingBone'));
 assert.equal(PerkSystem.rank('combat', 'increaseLungeDistance'), 2, 'bonus ranks show through rank()');
 assert.equal(PerkSystem.purchasedRank('combat', 'increaseLungeDistance'), 0, 'bonus ranks are not spent points');
 assert.ok(Math.abs(context.CombatProgression.getEffects('sword', 'swingCombo').stats.lungeMul - lungeBefore - 0.24) < 1e-9, 'Striding Bone reaches ability lunge through the perk path');
+const trinketPack = {}; // Real acquisition and explicit registration.
+TS.bindInventory({ inventory: trinketPack, ITEM_DEFS: {}, inventoryItems: [] });
+context.GearMemberTransaction = { run: ({mutate}) => mutate() };
 const lootBundle = { gold: 5, trinket_harlyaoQuickFang: 1 };
 const parts = TS.claimLoot(lootBundle, 'harlyaoRuin');
 same(Object.keys(lootBundle), ['gold'], 'trinket loot never reaches the inventory grant');
 assert.equal(parts.length, 1);
+assert.equal(trinketPack.trinket_harlyaoQuickFang, 1);
+assert.ok(!TS.ownedEntries().some(e => e.id === 'harlyaoQuickFang'));
+assert.equal(TS.registerFromPack('harlyaoQuickFang').ok, true);
 assert.ok(TS.ownedEntries().some(e => e.id === 'harlyaoQuickFang'));
 
 // ── 26-27: Save round-trip and old saves ──────────────────────────
 reset();
 ES.addBase('sword', 'burning');
 ES.setFlourish('sword', 'hold2', 'resolve');
-const saveUid = TS.grant('iconNaoung');
+const saveUid = TS._grantRegistered('iconNaoung');
 TS.equip(saveUid);
 const saved = JSON.parse(JSON.stringify(gear)); // gearInventory is what saveGearInventory writes.
 gear = saved;
@@ -897,6 +903,9 @@ assert.equal(ES.stateFor('sword').base[0], 'burning');
 const trinkets = companionPanels.get('trinket-grants'); // Registered by the real trinket module.
 const choice = trinkets.render().actions[0].options.find(option => option.value); // Uses authored dropdown options rather than a copied definition.
 assert.equal(trinkets.onAction('grant', { value: choice.value }).ok, true);
+assert.equal(TS.ownedEntries().length, 0, 'developer grants also start in Pack');
+assert.equal(trinketPack['trinket_' + choice.value], 1);
+assert.equal(TS.registerFromPack(choice.value).ok, true);
 assert.equal(TS.ownedEntries().length, 1);
 assert.equal(trinkets.onAction('grant', { value: 'invalid' }).ok, false);
 assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);

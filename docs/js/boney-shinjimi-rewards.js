@@ -65,6 +65,7 @@
     const trinkets = window.TrinketSystem;
     const catalog = trinkets?.DEFINITIONS || {};
     const all = Object.keys(catalog);
+    if (trinkets?.pickWeighted) return trinkets.pickWeighted(all, id => id, () => 1, rng);
     const owned = new Set((trinkets?.ownedEntries?.() || []).map(entry => entry.id));
     return pick(all.filter(id => !owned.has(id)).length ? all.filter(id => !owned.has(id)) : all, rng);
   }
@@ -112,12 +113,14 @@
       return null; // Never swap an ungrantable weapon for some accidental second prize.
     }
     if (kind === 'milk') return null; // Never silently replace the promised milk-for-weapon exchange with a trinket.
-    const id = chooseTrinket(rng); // All Fey enchantments learned: unowned trinket, or any trinket when all are owned.
-    const uid = id && window.TrinketSystem?.grant?.(id, 'boney-shinjimi');
-    if (!uid) return null;
+    const id = chooseTrinket(rng); // All Fey enchantments learned: prefer trinkets with unfilled collection capacity.
+    const key = id && window.TrinketSystem?.grant?.(id, 'boney-shinjimi');
+    if (!key) return null;
+    deps.saveMemberWorldData?.();
+    deps.buildInventoryGrid?.();
     const label = window.TrinketSystem?.DEFINITIONS?.[id]?.displayName || id;
     deps.showToast?.('Boney Shinjimi gave you ' + label + '.', true);
-    return { kind: 'trinket', id, uid, label };
+    return { kind: 'trinket', id, key, label };
   }
 
   window.BoneyShinjimiRewards = Object.freeze({

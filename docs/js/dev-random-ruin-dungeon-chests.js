@@ -209,6 +209,8 @@
     }
     if(!choices.length)choices=Object.values(definitions).filter(item=>item.source==='harlyaoRuin').map(item=>({key:'trinket_'+item.id,weight:1}));
     if (!choices.length) return null;
+    const selected = window.TrinketSystem?.pickWeighted?.(choices, entry => entry.key.slice(8), entry => entry.weight, random);
+    if (selected) return selected.key;
     let pick = random() * choices.reduce((sum, entry) => sum + entry.weight, 0);
     for (const entry of choices) {
       pick -= entry.weight;
@@ -277,7 +279,7 @@
     const relicParts = chest.culture === 'hachutu'
       ? (chest.boss ? window.HachutuRelics?.grantBossWeapon?.() || [] : [])
       : grantChestEquipment(chest, gained);
-    const trinketParts = window.TrinketSystem?.claimLoot?.(gained, chest.culture==='hachutu'?'hachutuRuin':'harlyaoRuin') || []; // Claim at most one equipment trinket, never an inventory stack.
+    const trinketParts = window.TrinketSystem?.claimLoot?.(gained, chest.culture==='hachutu'?'hachutuRuin':'harlyaoRuin') || []; // Claim at most one equipment trinket into Pack.
     for (const [key, quantity] of Object.entries(earned)) gained[key] = (Number(gained[key]) || 0) + quantity;
     const parts = [...(deps?.grantLoot?.(gained, earned) || []), ...trinketParts, ...relicParts];
     chest.bonusLoot = earned; // Mobile chest snapshot distinguishes earned from ordinary rolls.

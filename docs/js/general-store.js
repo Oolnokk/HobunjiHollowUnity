@@ -194,12 +194,12 @@
       return;
     }
     if (item.givesTrinket) {
-      // Trinkets are character gear (js/trinket-system.js), not world stacks.
+      // Trinkets are physical Pack stacks until explicitly registered.
       if (!window.TrinketSystem?.DEFINITIONS?.[item.givesTrinket]) { deps.showToast('That trinket is not available.', false); return; }
+      if (!window.TrinketSystem.grant(item.givesTrinket, 'shop')) { deps.showToast('Could not add that trinket to your Pack.', false); return; }
       deps.inventory.gold = gold - (Number(item.price) || 0);
       for (const [key, qty] of Object.entries(item.tradeCost || {})) deps.inventory[key] = Math.max(0, (Number(deps.inventory[key]) || 0) - (Number(qty) || 0));
-      window.TrinketSystem.grant(item.givesTrinket, 'shop');
-      deps.showToast(`Got ${item.name}! Equip it from Inventory → Trinkets.`, true);
+      deps.showToast(`Got ${item.name}! Transfer it to Gear from your Pack.`, true);
       renderGeneralStorePage();
       deps.buildInventoryGrid();
       deps.saveMemberWorldData();

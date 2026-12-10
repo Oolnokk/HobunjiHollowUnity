@@ -19195,6 +19195,13 @@
 
       // The item wheel's list (owned, wheel-eligible stacks) and its cross-frame cache now live in js/inventory-wheel-list.js.
       function getInventoryStackItems() { return window.InventoryWheelList.getStackItems(); }
+      window.TrinketSystem?.bindInventory?.({
+        inventory, ITEM_DEFS, inventoryItems, scheduleSave: () => scheduleLootMemberSave(),
+        refresh: key => {
+          if (!(inventory[key] > 0) && getManualHeldItem()?.kind === 'bagItem' && getManualHeldItem()?.key === key) setManualHeldItem(null);
+          buildInventoryGrid(); window.HudUpdate.refreshItemScroll(); refreshActionBar();
+        },
+      }); // Physical Pack trinkets are registered into character Gear through an atomic transaction.
       window.InventoryWheelList.init({ inventory, ITEM_DEFS, inventoryItems, getInventoryStackKeys,
         getManualHeldItem: () => manualHeldItem, getFrameSerial: () => gameFrameSerial });
 
@@ -19517,6 +19524,10 @@
           : (stack?.stars ? `${starGlyphs(stack.stars)} ${QUALITY_DESCRIPTORS[stack.stars]}` : qualityDisplayForItem(key, def)));
         set('iiTags',  def.tags.map(t => `<span class="ii-tag">${t}</span>`).join(''));
         if (isHide) set('iiDesc', [itemDescriptionWithFlavor(key, def), window.AnimalHides.describe(hideRecord)].filter(Boolean).join(' · ')); // Mobile Pack details expose the actual fur colors/patterns.
+        else if (def.trinketId && window.TrinketSystem) {
+          const status = window.TrinketSystem.collectionStatus(def.trinketId); // Includes equipped and grandfathered copies.
+          set('iiDesc', `${def.desc} Attunement cost: ${window.TrinketSystem.costOf(def.trinketId)}. Collection: ${status.owned}/${status.limit}.${status.over ? ' Existing excess copies are retained.' : ''}`);
+        }
         else set('iiDesc', itemDescriptionWithFlavor(key, def)); // All non-hide items retain their established cooking-buff-aware description path.
 
         const actEl = document.getElementById('iiActions');
@@ -19587,6 +19598,14 @@
               buildInventoryGrid(); window.HudUpdate.refreshItemScroll(); refreshActionBar();
               saveMemberWorldData();
             });
+          }
+          if (def.trinketId && window.TrinketSystem) {
+            const status = window.TrinketSystem.collectionStatus(def.trinketId); // Rechecked at transfer time.
+            if (status.remaining > 0) mkBtn('Transfer to Gear', 'equip', () => {
+              const result = window.TrinketSystem.registerFromPack(def.trinketId);
+              showToast(result.ok ? `${def.label} added to collection.` : result.reason === 'collection-full' ? 'Trinket collection is full for this item.' : 'Could not transfer trinket. Nothing was spent.', result.ok);
+            });
+            else mkBtn('Collection full (extra copy)', '', () => showToast('Collection full for this trinket. You can keep or sell extra copies.', false));
           }
           // Tool items in pack: offer Transfer to Gear (can't equip directly from pack)
           const toolDef = TOOL_ITEM_DEFS[key];

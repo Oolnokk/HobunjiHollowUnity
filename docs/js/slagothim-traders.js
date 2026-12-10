@@ -1250,7 +1250,7 @@
       savedByClothingGrant = true;
       window.EquipmentPanel?.buildPackClothingSection?.();
     } else if (entry.kind === 'trinket') {
-      if (!window.TrinketSystem?.grant?.(entry.trinketId, 'slagothim')) { deps.showToast?.('That trinket is not available.', false); return { ok: false, reason: 'trinket' }; }
+      if (!window.TrinketSystem?.grant?.(entry.trinketId, 'slagothim', quantity)) { deps.showToast?.('That trinket is not available.', false); return { ok: false, reason: 'trinket' }; }
     } else if (entry.kind === 'relic') {
       if (!window.HarlyaoRelics?.grantBoundRelic?.(entry.relic)) { deps.showToast?.('That blade is not available.', false); return { ok: false, reason: 'relic' }; }
     }

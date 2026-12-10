@@ -152,12 +152,14 @@
         (desiredTier == null || entry.tier == null || Number(entry.tier) === desiredTier) &&
         Number(entry.weight ?? 1) > 0 && (poolId !== 'puzzleCave' || !!definitions[String(entry.itemKey).replace(/^trinket_/, '')]));
       if (!entries.length) return {};
-      const totalWeight = entries.reduce((sum,entry) => sum+Number(entry.weight ?? 1),0); // Stable configured probability mass.
+      const preference = window.TrinketSystem?.lootWeights?.() || (id => window.TrinketSystem?.lootWeight?.(id) ?? 1); // Snapshot the collection once per exclusive draw.
+      const weight = entry => Number(entry.weight ?? 1) * (String(entry.itemKey).startsWith('trinket_') ? preference(entry.itemKey.slice(8)) : 1); // Collection preference within authored tiers.
+      const totalWeight = entries.reduce((sum,entry) => sum+weight(entry),0);
       const random = typeof context.random === 'function' ? context.random :
         () => window.GameRandom?.random?.() ?? Math.random();
       let pick = Math.max(0,Math.min(.999999999,Number(random()) || 0))*totalWeight;
       for(const entry of entries){
-        pick-=Number(entry.weight ?? 1);
+        pick-=weight(entry);
         if(pick<0)return {[entry.itemKey]:1};
       }
       return {[entries[entries.length-1].itemKey]:1};
@@ -224,7 +226,23 @@
       const chance = Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0)); // Preserve disabled drops and guarantees.
       return { ...entry, chance: Math.min(1, chance * (1 + banditChestProgress * Math.min(2, cost - 1))) };
     }) : candidates;
-    const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates, world); // Ruin chests select their single equipment reward separately.
+    const bonusCandidates = context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates;
+    const trinketCandidates = bonusCandidates.filter(entry => String(entry.itemKey || '').startsWith('trinket_') && Number(entry.chance ?? 1) > 0 && Number(entry.chance ?? 1) < 1 && window.ConditionRegistry?.entryEligible?.(entry, world) !== false); // Eligible non-guaranteed trinkets only.
+    const preference = trinketCandidates.length ? window.TrinketSystem?.lootWeights?.() || (id => window.TrinketSystem?.lootWeight?.(id) ?? 1) : () => 1; // No collection scan for ordinary non-trinket loot.
+    const weights = new Map(trinketCandidates.map(entry => [entry, preference(entry.itemKey.slice(8))]));
+    const originalMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance), 0);
+    const weightedMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance) * weights.get(entry), 0);
+    // Saturated chances cannot absorb further mass. Redistribute the remainder among unsaturated candidates so the expected number of drops is conserved.
+    const probabilities = new Map(); // Used only by independent trinket loot rolls.
+    let remaining = originalMass, mass = weightedMass, pending = trinketCandidates.slice();
+    while (pending.length && mass > 0) {
+      const saturated = pending.filter(entry => Number(entry.chance) * weights.get(entry) * remaining / mass >= 1);
+      if (!saturated.length) { for (const entry of pending) probabilities.set(entry, Number(entry.chance) * weights.get(entry) * remaining / mass); break; }
+      for (const entry of saturated) { probabilities.set(entry, 1); remaining -= 1; mass -= Number(entry.chance) * weights.get(entry); }
+      pending = pending.filter(entry => !probabilities.has(entry));
+    }
+    const biased = probabilities.size ? bonusCandidates.map(entry => probabilities.has(entry) ? { ...entry, chance: Math.max(0, Math.min(1, probabilities.get(entry))) } : entry) : bonusCandidates; // Reallocate expected drops, preserving non-trinket and guaranteed entries.
+    const eligible = window.ConditionRegistry.rollIndependentEligible(biased, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {

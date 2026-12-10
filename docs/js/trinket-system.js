@@ -25,7 +25,7 @@
   'use strict';
 
   const ATTUNEMENT_CAPACITY = 8; // Shared budget for every equipped trinket.
-  const LOOT_KEY_PREFIX = 'trinket_'; // Loot-pool itemKeys of the form trinket_<id> grant a gear trinket instead of an inventory stack.
+  const LOOT_KEY_PREFIX = 'trinket_'; // Physical Pack stacks use the same stable key as loot pools.
 
   // attunementCost reflects broad usefulness: general-purpose power is
   // expensive, narrow/gimmicky effects are cheap. A meaningful drawback
@@ -330,6 +330,8 @@
 
   let fallbackGear = null; // Isolated tests/tools without game.js.
   let initialized = false;
+  let packDeps = null; // Live world-member inventory and catalog, bound during bootstrap.
+  const UNDER_CAP_WEIGHT = 4; // Relative loot preference for trinkets with unfilled collection capacity.
 
   function gear() {
     const g = window.Combat?.deps?.getGearInventory?.() || fallbackGear || (fallbackGear = {});
@@ -377,6 +379,59 @@
 
   function capacity() {
     return ATTUNEMENT_CAPACITY + Math.max(0, Number(window.LichHeartSystem?.count?.()) || 0); // Each distinct character-owned Lich-heart permanently extends the shared trinket budget by one.
+  }
+
+  function maximumCapacity() {
+    // Include every authored heart, even before the player acquires it.
+    return ATTUNEMENT_CAPACITY + Object.keys(window.LichHeartSystem?.HEARTS || { hronal: 1, tothal: 1, kanthic: 1 }).length;
+  }
+  function collectionLimit(id) {
+    const cost = costOf(id); // Invalid definitions cannot be registered.
+    return Number.isFinite(cost) && cost > 0 ? Math.floor(maximumCapacity() / cost) : 0;
+  }
+  function packCount(id) {
+    const value = Number(packDeps?.inventory?.[LOOT_KEY_PREFIX + id]); // Reject corrupt non-finite stack counts.
+    return Number.isSafeInteger(Math.floor(value)) ? Math.max(0, Math.floor(value)) : 0;
+  }
+  function collectionStatus(id) {
+    const owned = gear().trinkets.reduce((n, entry) => n + Number(entry.id === id), 0); // Includes equipped copies.
+    const limit = collectionLimit(id), packed = packCount(id); // Shared registration, detail and loot counts.
+    return { owned, limit, packed, remaining: Math.max(0, limit - owned), over: Math.max(0, owned - limit) };
+  }
+  function lootWeights() {
+    const counts = new Map(); // One collection scan per loot selection, rather than repeatedly normalizing Gear for every candidate.
+    for (const entry of gear().trinkets) counts.set(entry.id, (counts.get(entry.id) || 0) + 1);
+    const maximum = maximumCapacity();
+    return id => {
+      const cost = costOf(id);
+      const limit = Number.isFinite(cost) && cost > 0 ? Math.floor(maximum / cost) : 0;
+      return (counts.get(id) || 0) + packCount(id) < limit ? UNDER_CAP_WEIGHT : 1;
+    };
+  }
+  function lootWeight(id) { return lootWeights()(id); }
+  function pickWeighted(entries, idOf, weightOf, random = Math.random) {
+    if (!entries.length) return null;
+    const preference = lootWeights(); // Snapshot once per selection.
+    const weights = entries.map(entry => { const base = Number(weightOf(entry)); return Number.isFinite(base) && base > 0 ? base * preference(idOf(entry)) : 0; }); // Preserve authored relative rarity.
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    if (!(total > 0)) return null;
+    let pick = Math.max(0, Math.min(.999999999, Number(random()) || 0)) * total;
+    for (let i = 0; i < entries.length; i++) {
+      pick -= weights[i];
+      if (pick < 0) return entries[i];
+    }
+    return entries[weights.findLastIndex(weight => weight > 0)]; // Rounding fallback cannot return a disabled entry.
+  }
+  function bindInventory(deps) {
+    packDeps = deps;
+    if (!deps?.ITEM_DEFS || !Array.isArray(deps.inventoryItems)) return false;
+    for (const def of Object.values(DEFINITIONS)) {
+      const key = LOOT_KEY_PREFIX + def.id; // Normal inventory persistence, stacking and sale.
+      deps.ITEM_DEFS[key] = { icon: def.icon, label: def.displayName, cat: 'trinket', tags: ['Trinket'],
+        desc: def.description, sellPrice: Math.max(1, Math.floor((def.price || def.attunementCost * 100) / 4)), trinketId: def.id };
+      if (!deps.inventoryItems.some(item => item.key === key)) deps.inventoryItems.push({ key, icon: def.icon, label: def.displayName, max: 999 });
+    }
+    return true;
   }
 
   function ownedEntries() {
@@ -443,8 +498,9 @@
     return true;
   }
 
-  function grant(id, source = 'grant') {
-    if (!DEFINITIONS[id]) return null;
+  // Explicit registered fixture helper; gameplay acquisition always uses grant().
+  function grantRegistered(id, source = 'test') {
+    if (!DEFINITIONS[id] || collectionStatus(id).remaining <= 0) return null;
     const entry = { uid: newUid(), id, source };
     gear().trinkets.push(entry);
     save();
@@ -452,19 +508,57 @@
     return entry.uid;
   }
 
-  // Loot-pool bundles ({itemKey: qty}) may contain trinket_<id> keys. They
-  // become gear trinkets here and are removed from the bundle so the normal
-  // inventory grant never sees them. Returns display parts.
+  function grant(id, source = 'grant', quantity = 1) {
+    const key = LOOT_KEY_PREFIX + id;
+    const qty = Math.floor(Number(quantity) || 0);
+    if (!DEFINITIONS[id] || !packDeps?.inventory || !packDeps.ITEM_DEFS?.[key] || !Number.isSafeInteger(qty) || qty <= 0) return null;
+    const before = packCount(id);
+    if (!Number.isSafeInteger(before + qty)) return null;
+    packDeps.inventory[key] = before + qty;
+    packDeps.scheduleSave?.(); // Coalesce world-member loot saves; callers may also persist their own mutations.
+    return key;
+  }
+
+  function registerFromPack(id) {
+    if (!DEFINITIONS[id] || !packDeps?.inventory) return { ok: false, reason: 'unavailable' };
+    const status = collectionStatus(id);
+    if (!status.packed) return { ok: false, reason: 'not-in-pack' };
+    if (!status.remaining) return { ok: false, reason: 'collection-full' };
+    const key = LOOT_KEY_PREFIX + id; // Atomic transfer consumes exactly one physical copy.
+    const transaction = window.GearMemberTransaction;
+    if (!transaction?.run) return { ok: false, reason: 'unavailable' };
+    const result = transaction.run({ inventoryKeys: [key], mutate: () => {
+      const current = collectionStatus(id);
+      if (!current.packed || !current.remaining) return { ok: false, reason: 'collection-full-or-missing' };
+      const entry = { uid: newUid(), id, source: 'pack' };
+      gear().trinkets.push(entry);
+      if (current.packed === 1) delete packDeps.inventory[key];
+      else packDeps.inventory[key] = current.packed - 1;
+      return { ok: true, uid: entry.uid };
+    }});
+    if (result?.ok) {
+      // The durable transaction has committed. Presentation exceptions must never turn it into an apparent failed transfer.
+      try {
+        window.CompendiumDiscovery?.gearChanged?.(gear());
+        afterChange();
+        packDeps.refresh?.(key);
+      } catch (error) { window.__farmLog?.('[trinket] registered; refresh failed: ' + String(error?.message || error), 'warn'); }
+    }
+    return result || { ok: false, reason: 'save' };
+  }
+
+  // Existing loot side channel consumes the bundle keys to avoid a second grant.
   function claimLoot(gained, source = 'loot') {
     const parts = [];
     for (const key of Object.keys(gained || {})) {
       if (!key.startsWith(LOOT_KEY_PREFIX)) continue;
       const id = key.slice(LOOT_KEY_PREFIX.length);
       const qty = Math.max(0, Math.floor(Number(gained[key]) || 0));
+      if (DEFINITIONS[id] && qty > 0) {
+        if (!grant(id, source, qty)) throw new Error('Trinket Pack inventory unavailable: ' + id);
+        parts.push(`${DEFINITIONS[id].icon} ${DEFINITIONS[id].displayName}${qty > 1 ? ' ×' + qty : ''} (Pack)`);
+      }
       delete gained[key];
-      if (!DEFINITIONS[id]) continue;
-      for (let i = 0; i < qty; i++) grant(id, source);
-      if (qty > 0) parts.push(`${DEFINITIONS[id].icon} ${DEFINITIONS[id].displayName}${qty > 1 ? ' ×' + qty : ''} (trinket)`);
     }
     return parts;
   }
@@ -655,10 +749,12 @@
     }
 
     const owned = ownedEntries();
+    const counts = new Map(); // Collection totals are shared by equipped and available rows.
+    for (const entry of owned) counts.set(entry.id, (counts.get(entry.id) || 0) + 1);
     if (!owned.length) {
       const empty = document.createElement('div');
       empty.className = 'inv-equip-empty';
-      empty.textContent = 'No trinkets yet. Icons are sold in town; Harlyao ruins and Porakaneki traders hold others.';
+      empty.textContent = 'No registered trinkets yet. Transfer found trinkets from your Pack to Gear.';
       group.appendChild(empty);
       return;
     }
@@ -715,6 +811,7 @@
         <span style="flex:1 1 100px;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere;line-height:1.2;">
           <span style="font-size:var(--inv-font-xs,11px);font-weight:600">${esc(def?.displayName || entry.id)}${count > 1 ? ` <strong class="trinket-stack-count" title="${count} unequipped copies" style="color:var(--accent,#f9e28a);white-space:nowrap">×${count}</strong>` : ''} <span title="Attunement cost" style="opacity:.8;white-space:nowrap">${pips(cost)} ${cost}</span></span>
           <span style="font-size:11px;opacity:.8">${esc(def?.description || 'Unknown trinket (kept for save compatibility).')}</span>
+          ${def ? `<span style="font-size:11px;opacity:.8">Collection: ${counts.get(entry.id)}/${collectionLimit(entry.id)}${counts.get(entry.id) > collectionLimit(entry.id) ? ' (excess retained)' : ''}</span>` : ''}
           ${!equipped && check && !check.ok && check.reason === 'insufficient-attunement' ? `<span style="font-size:11px;color:#ff8080">Insufficient Attunement — needs ${cost}, ${check.free} free</span>` : ''}
         </span>`;
       const button = document.createElement('button');
@@ -746,7 +843,11 @@
   function debugLines() {
     const equipped = equippedEntries();
     const p = player();
-    const lines = [`Attunement: ${usedAttunement()} / ${capacity()}`];
+    const lines = [`Attunement: ${usedAttunement()} / ${capacity()}`, `Maximum possible Attunement: ${maximumCapacity()}`];
+    for (const id of new Set([...ownedEntries().map(entry => entry.id), ...Object.keys(DEFINITIONS).filter(id => packCount(id) > 0)])) {
+      const status = collectionStatus(id); // Mobile registration and legacy excess diagnostics.
+      lines.push(`${DEFINITIONS[id]?.displayName || id}: collection ${status.owned}/${status.limit}, Pack ${status.packed}${status.over ? " (legacy excess retained)" : ""}, loot weight ×${lootWeight(id)}`);
+    }
     for (const entry of equipped) lines.push(`• ${entry.def?.displayName || entry.id} — ${costOf(entry.id)}`);
     if (!equipped.length) lines.push('• (no trinkets equipped)');
     if (p) {
@@ -805,6 +906,15 @@
     DEFINITIONS,
     init,
     capacity,
+    maximumCapacity,
+    collectionLimit,
+    collectionStatus,
+    lootWeight,
+    lootWeights,
+    pickWeighted,
+    bindInventory,
+    registerFromPack,
+    _grantRegistered: grantRegistered,
     costOf,
     usedAttunement,
     ownedEntries,
