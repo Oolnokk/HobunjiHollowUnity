@@ -420,13 +420,6 @@
     return result;
   }
 
-  // Swing-twist decomposition about world Y: discard the horizontal-axis
-  // walking lean without introducing Euler yaw drift from combined pitch/roll.
-  function uprightMirrorYaw(quaternion) {
-    return Math.abs(quaternion.w)+Math.abs(quaternion.y)>1e-8
-      ? 2*Math.atan2(quaternion.y,quaternion.w) : 0;
-  }
-
   // The source holder already uses the character's mean measured arm reach.
   // Only correct the residual left-arm difference; scaling the reflected
   // weapon again by the species orbit would double-apply its anatomy.
@@ -453,9 +446,23 @@
     s.offShoulder.applyMatrix4(rig.parent.matrixWorld);
     s.reflectedGrip.copy(s.primaryGripLocal).applyMatrix4(current.mainMesh.matrixWorld).applyMatrix4(s.reflection);
     offsetReflectedGrip(s.offhandOffset, s.reflectedGrip, s.offShoulder, ratio, current.influence);
+    if (current.key === PLAYER_KEY && s.offhandOffset.y < 0) {
+      // The reflected main copy already cleared its contact hull. Do not move
+      // a longer offhand back below that floor just to satisfy its reach.
+      s.offhandOffset.y = global.HeldGroundPose?.limitReflectedOffsetY?.(
+        current.plane, s.mirrorLocal.copy(s.reflection).multiply(current.mainMesh.matrixWorld), s.offhandOffset.y
+      ) ?? s.offhandOffset.y;
+    }
     const e = s.reflection.elements; // World-space translation is added before conversion back to the hidden plane.
     e[12] += s.offhandOffset.x; e[13] += s.offhandOffset.y; e[14] += s.offhandOffset.z;
     current.offhandReachRatio = ratio;
+  }
+
+  // Swing-twist decomposition about world Y: discard the horizontal-axis
+  // walking lean without introducing Euler yaw drift from combined pitch/roll.
+  function uprightMirrorYaw(quaternion) {
+    return Math.abs(quaternion.w)+Math.abs(quaternion.y)>1e-8
+      ? 2*Math.atan2(quaternion.y,quaternion.w) : 0;
   }
 
   function mirrorSolvedWeapon(current) {
@@ -602,7 +609,7 @@
     }
   }
 
-  function syncNow(record = null, sourceGripWorld = null) {
+  function syncNow(record = null) {
     stats.syncs++;
     const key = keyFor(record);
     const context = key === PLAYER_KEY ? currentContext() : actorContext(record);
@@ -645,10 +652,6 @@
       try { current.holder?.updateMatrixWorld?.(true); } finally { holderPassSkipsCopies = false; }
     } else current.holder?.updateMatrixWorld?.(true);
     const scratch = frameScratch(current);
-    if (sourceGripWorld) {
-      scratch.primaryGripLocal.copy(sourceGripWorld).applyMatrix4(scratch.inversePlaneWorld.copy(current.plane.matrixWorld).invert());
-      current.primaryGripReady = true; // Reuse the canonical plane-local socket on scheduler syncs between hand solves.
-    }
     // Authoring the offhand stance: the gizmo/Neutral sliders move the offhand weapon directly (it stays
     // on the holder), and the main-hand copy is placed from its saved stance instead.
     const authoringOffhand = editorOffhandAuthoring && inAttackEditor() && current.idleBlend > ACTIVE_EPSILON;
@@ -667,6 +670,7 @@
       current.mainRoot.quaternion.identity();
       current.mainRoot.scale.set(1, 1, 1);
       current.history.length = 0;
+      current.primaryGripReady = false;
     }
     if (active && authoringOffhand) {
       const poses = idleStancePoses();
@@ -716,7 +720,7 @@
       current = solve.dualWieldState;
       stats.solveReuses++;
     } else {
-      current = syncNow(record, side === 'right' ? socketFrame?.position : null);
+      current = syncNow(record);
       if (solve) { solve.dualWieldSynced = true; solve.dualWieldRecord = record; solve.dualWieldState = current; }
     }
     if (!current || current.influence <= ACTIVE_EPSILON || !socketFrame?.position || !socketFrame?.quaternion) return socketFrame;
@@ -733,6 +737,18 @@
     const planeLocalPosition = socketFrame.position.clone().applyMatrix4(inversePlaneWorld);
     const position = planeLocalPosition.clone().applyMatrix4(weapon.matrixWorld);
     if(side==='right'&&solve&&current.mirrorOffhand)solve.mirrorSourceGrip=planeLocalPosition;
+    if (side === 'right' && current.mirrorOffhand && current.frameScratch &&
+        Math.abs(offhandReachRatio(record?.rig?.avatarRoot?.userData) - 1) > 1e-8) {
+      // The ground-pose owner may have already synced both copies before the
+      // primary socket was sampled. Capture that socket here without a second
+      // holder sync. Rebuild just the reflected root if its local grip changed.
+      const s = current.frameScratch;
+      if (!current.primaryGripReady || s.primaryGripLocal.distanceToSquared(planeLocalPosition) > 1e-12) {
+        s.primaryGripLocal.copy(planeLocalPosition);
+        current.primaryGripReady = true;
+        mirrorSolvedWeapon(current);
+      }
+    }
     if(side==='left'&&current.mirrorOffhand&&solve?.mirrorSourceGrip)position.copy(solve.mirrorSourceGrip).applyMatrix4(weapon.matrixWorld);
 
     const Quaternion = weapon.quaternion.constructor;
