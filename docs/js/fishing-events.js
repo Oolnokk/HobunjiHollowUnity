@@ -1,6 +1,6 @@
 // Wilderness fishing frenzies + Gullet Fish treasure encounters.
-// Loaded before fishing-minigame.js; wraps the existing public Fishing/WildTreasure
-// seams instead of duplicating either subsystem's core state.
+// Loaded before fishing-minigame.js; uses the public Fishing and WildTreasure
+// APIs instead of duplicating either subsystem's core state.
 (() => {
   'use strict';
 
@@ -553,7 +553,10 @@
     const reward = discovery?.rollSource?.('gulletFish'); // Used to append a successfully granted weapon to the catch summary.
     if (reward) parts.push(reward.label || reward.shapeKey);
     lastGulletDiscovery = reward ? `Received ${reward.label || reward.shapeKey}` : discovery ? 'No new weapon (already owned or roll missed)' : 'Weapon reward system unavailable';
-    if (window.Fishing?.state) window.Fishing.state.gulletRewards = parts.length ? parts.slice() : ['Nothing this time'];
+    if (window.Fishing?.state) {
+      window.Fishing.state.gulletRewards = parts.length ? parts.slice() : ['Nothing this time'];
+      window.Fishing.state.gulletTierLabel = gulletTierLabel(); // Catch screen retains the tier after encounter teardown.
+    }
     window.Fishing?.refreshCatchRewards?.(); // A late surface retrieval also updates an already-open catch view.
     fishingDeps?.showToast?.(`${gulletTierLabel()}: ${parts.length ? parts.join(', ') : 'nothing this time'}`, true);
     window.__farmLog?.(`[fishing-events] Gullet treasure granted: ${parts.join(', ')}`, 'fish');
