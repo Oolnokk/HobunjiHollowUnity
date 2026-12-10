@@ -156,6 +156,7 @@
     let startedAt = -1;
     let startedMounted = false; // Tracks whether this hold began on a mount so dismounts cannot turn its release into an on-foot lunge.
     let paidChargeCost = 0; // Actual ordinary/enhanced/debt Stamina consumed, used for diagnostics only.
+    let hypedChargeCommitted = false; // Full-charge funding must be checked before its first tiny hold debit.
     let paidChargeBaseline = 0; // Cumulative pre-ResourceSystem cost committed, independent of perk and trinket multipliers.
     let staminaRegenBlocked = false; // Tracks ownership of this hold's composable regeneration blocker.
     let furiousTempo = 1; // Snapshot at hold start; charge timing and release use the same reserve level.
@@ -184,10 +185,13 @@
       debugState.staminaCostTarget = target;
       const delta = Math.max(0, target - paidChargeBaseline); // Never compare a pre-tax target against an already-discounted actual payment.
       if (!(delta > 1e-6)) return null;
+      const hypedMinimumCost = hypedChargeCommitted ? delta : chargeCostForPose(1, progressionMultiplier, mounted) / efficiency
+        * (mounted ? (window.Mounts?.mountedMeleeStaminaMultiplier?.() || 1) : 1); // Reserve against maximum charge before spending any partial frame cost.
       const payment = window.ResourceSystem?.spendStamina?.(
         window.Combat.deps.player, delta, reason,
-        { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', durationS }, // The paid hold slice rotates perceived direction over its actual frame duration.
+        { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', durationS, hypedMinimumCost }, // The paid hold slice rotates perceived direction over its actual frame duration.
       ) || null;
+      if (payment?.consumed?.some(entry => entry.id === 'hypedStamina')) hypedChargeCommitted = true;
       paidChargeBaseline = target;
       paidChargeCost += payment
         ? Math.max(0, (Number(payment.enhancedPaid) || 0) + (Number(payment.spent) || 0) + (Number(payment.excess) || 0))
@@ -198,10 +202,13 @@
     }
 
     function onHoldStart() {
+      window.FeyHypedAttacks?.clearCredit?.(window.Combat.deps?.player, 'chargedBreaker'); // A new hold cannot reuse an abandoned payment.
+      window.FeyIllusions?.clearHeldCharge?.(window.Combat.deps?.player);
       startedAt = now();
       startedMounted = window.Mounts?.rideState === 'mounted';
       paidChargeCost = 0;
       paidChargeBaseline = 0;
+      hypedChargeCommitted = false;
       furiousTempo = window.ResourceSystem?.attackTempoMultiplier?.(window.Combat.deps?.player, 'offensiveHeldCharge') ?? 1;
       window.Combat.setWindupProgressTransform?.(FURIOUS_PROGRESS_OWNER, raw => raw * furiousTempo);
       resetChargeGlowMilestones();
@@ -280,6 +287,7 @@
       const mounted = window.Mounts?.rideState === 'mounted'; // This release's movement is either a mount burst or the normal player lunge, never both.
       if (!forced) commitStaminaCostToPose(poseCharge, effects, 'Charged Breaker'); // Settle only a final unprocessed pose slice, without surcharge.
 
+      window.FeyIllusions?.clearHeldCharge?.(deps.player); // Last payment used the same rotation sign; a later hold starts fresh.
       // This slices the live authored pose at poseCharge and starts Strike
       // directly from there. No hidden remainder of the windup plays after
       // the player releases the button.
@@ -486,6 +494,7 @@
       setHoldStaminaRegenBlocked(false); // Cancellation releases only this action's blocker.
       window.Combat.setWindupProgressTransform?.(FURIOUS_PROGRESS_OWNER, null);
       clearGlow();
+      window.FeyIllusions?.clearHeldCharge?.(window.Combat.deps?.player);
       window.FeyHypedAttacks?.clearCredit?.(window.Combat.deps?.player, 'chargedBreaker'); // Stagger, dismount and input cancellation abandon the paid attack.
       window.Combat.deps.cancelWeaponSwingHold();
     }

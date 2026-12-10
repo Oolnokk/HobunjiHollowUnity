@@ -14,7 +14,7 @@
       text: 'Terror waits in your legs for the next desperate dodge.',
     }),
     feyTurnabout: Object.freeze({
-      label: 'False Bearing', chance: 0.10,
+      label: 'False Bearing', chance: 0.50,
       text: 'A false sensation of turning spins the victim halfway around.',
     }),
     feyHypedPulse: Object.freeze({
@@ -30,10 +30,16 @@
   const ICONS = Object.freeze({
     dementedStamina: '🌀', panickedStamina: '⚡', hypedStamina: '✦',
   }); // Used by the existing shared EffectBuffBar provider.
-  const DEG_TO_RAD = Math.PI / 180; // Used by the one-degree-per-Stamina disorientation rule.
+  const DEG_TO_RAD = Math.PI / 180; // Converts the stronger disorientation and camera yaw.
+  const DEMENTED_DEG_PER_POINT = 8; // Stamina expenditure produces a conspicuous spin rather than a slight camera nudge.
+  const PANIC_REACH_PER_POINT = .35; // Panic launches the actor a substantial distance per reserved point.
+  const MAX_PANIC_REACH = 12; // Bound extreme swept travel without suppressing dramatic rolls.
+  const panicReach = points => Math.min(MAX_PANIC_REACH, 1 + PANIC_REACH_PER_POINT * points);
   const DEFAULT_ACTION_S = 0.22; // Easing fallback for stamina spends with no authored action duration.
-  const activeTurns = new WeakMap(); // Actor -> uncommitted angular drift, advanced by ResourceSystem.tick.
-  const perceivedYaw = new WeakMap(); // Player -> accumulated camera and movement-basis offset without rewriting the user's own camera controls.
+  const heldChargeSigns = new WeakMap(); // A continuously paid charge turns consistently instead of cancelling itself with random per-frame signs.
+  const activeTurns = new WeakMap(); // Analytic angular envelopes, evaluated by the shared movement compositor.
+  const falseBearing = new WeakMap(); // Expiration on the shared simulation timeline.
+  const clock = () => rs()?.movementClockSeconds?.() ?? 0; // One paused/hit-stop-aware world clock.
   const panicRolls = new WeakMap(); // Actor -> one in-flight roll, including its collision/ally hit deduplication.
   let registered = false; // Prevents multiple providers in tool previews.
   let lastEffect = null; // Most recent actual illusion or triggered response for mobile diagnostics.
@@ -59,25 +65,52 @@
 
   function turnTargetAround(target) {
     if (!target || target.health <= 0) return false;
-    const base = finite(target.facing, finite(target.angle, 0)); // Existing enemy AI reads facing; the player movement owner reads angle.
-    const angle = Math.atan2(Math.sin(base + Math.PI), Math.cos(base + Math.PI));
-    target.facing = angle;
-    if ('angle' in target) target.angle = angle;
-    if (target === player()) window.Combat?.deps?.setFacingAngle?.(angle);
+    falseBearing.set(target, clock() + .6); // Reverse steering, then release over .2 seconds, without overwriting native aim.
     return true;
+  }
+
+  function turnProgress(state, now) {
+    return Math.max(0, Math.min(1, (now - state.start) / Math.max(.001, state.end - state.start)));
+  }
+
+  function dementedYaw(state, now) {
+    if (!state) return 0;
+    const yaw = state.base + state.delta * turnProgress(state, now);
+    const fadeS = state.clearAt == null ? 0 : Math.max(0, now - Math.max(state.clearAt, state.end));
+    const result = fadeS ? yaw * Math.exp(-5 * fadeS) : yaw;
+    return Math.abs(result) <= .00001 ? 0 : result;
+  }
+
+  function rebaseTurn(entity, extra, duration, now = clock()) {
+    const previous = activeTurns.get(entity);
+    const pending = previous ? previous.delta * (1 - turnProgress(previous, now)) : 0; // Keep unearned angular travel on a subsequent payment.
+    const base = dementedYaw(previous, now);
+    const remaining = previous ? Math.max(0, previous.end - now) : 0;
+    activeTurns.set(entity, { base, delta: pending + extra, start: now,
+      end: now + Math.max(.001, duration, remaining),
+      clearAt: rs()?.getAffliction?.(entity, 'dementedStamina') > 0 ? null : now });
+  }
+
+  function onDementedChanged(entity, before, after) {
+    const state = activeTurns.get(entity);
+    if (!state || (before > 0) === (after > 0)) return;
+    const now = clock();
+    if (after > 0) rebaseTurn(entity, 0, Math.max(.001, state.end - now), now);
+    else state.clearAt = now; // Capture the clear event, not a per-frame countdown.
   }
 
   function apply(id, target, options = {}) {
     const effect = EFFECTS[id];
     const resource = rs();
     const power = Math.max(0, finite(options.effectMultiplier, 1)); // A Hyped echo scales both illusion buildup and the probability of a sensory turn.
-    if (!effect || !target || !(finite(target.health) > 0) || !resource || !potency(options.weaponKey) || !power) return false;
+    if (!effect || !target || !resource || !potency(options.weaponKey) || !power) return false;
+    const recipient = effect.grant ? (options.attacker || target) : target; // A self-grant survives a qualifying killing blow, but not a dead wielder.
+    if (!(finite(recipient.health) > 0) || (!effect.grant && !(finite(target.health) > 0)) || (effect.grant && !(finite(target.health) > 0) && !(finite(options.actualDamage) > 0))) return false;
     ensureBuffProvider();
     let applied = false;
     if (effect.chance != null) {
-      applied = rng() < Math.min(1, effect.chance * power) && turnTargetAround(target); // Independent seeded 10% roll, scaled by the second attack's Hyped power.
+      applied = rng() < Math.min(1, effect.chance * power) && turnTargetAround(target); // Independent seeded 50% roll, scaled by the second attack's Hyped power.
     } else {
-      const recipient = effect.grant ? (options.attacker || target) : target;
       const idToApply = effect.grant || effect.affliction;
       const amount = effect.grant
         ? resource.addEnhancedResource?.(recipient, idToApply, effect.buildup * power, { reason: 'Fey: ' + id })
@@ -95,22 +128,24 @@
   function onStaminaSpent(entity, payment, transaction = {}) {
     if (!entity) return;
     const used = Math.max(0, finite(payment.spent) + finite(payment.excess) + finite(payment.enhancedPaid)); // Actual action cost, including enhanced and black Stamina.
-    if (used > 0 && finite(rs()?.getAffliction?.(entity, 'dementedStamina')) > 0) {
-      const drift = used * DEG_TO_RAD * (rng() < 0.5 ? -1 : 1);
-      const state = activeTurns.get(entity) || { remainingRad: 0, remainingS: 0 };
-      state.remainingRad += drift; // Stamina points add signed angles even when an earlier rotation is still lerping.
-      state.remainingS = Math.max(state.remainingS, finite(transaction.durationS, DEFAULT_ACTION_S), 0.001);
-      activeTurns.set(entity, state);
+    if (used > 0 && finite(payment.dementedBefore, finite(rs()?.getAffliction?.(entity, 'dementedStamina'))) > 0) {
+      let sign = transaction.actionKind === 'offensiveHeldCharge' ? heldChargeSigns.get(entity) : null; // Preserve one direction across the same held action.
+      if (!sign) {
+        sign = rng() < 0.5 ? -1 : 1;
+        if (transaction.actionKind === 'offensiveHeldCharge') heldChargeSigns.set(entity, sign);
+      }
+      const drift = used * DEMENTED_DEG_PER_POINT * DEG_TO_RAD * sign;
+      rebaseTurn(entity, drift, finite(transaction.durationS, DEFAULT_ACTION_S)); // One event adds signed angular travel.
     }
     window.FeyHypedAttacks?.onStaminaSpent?.(entity, payment, transaction); // Dedicated staged-attack owner consumes Hyped only for actually completed weapon actions.
+    if (transaction.dodge) panicRolls.delete(entity); // Each accepted dodge owns its own reserve and contact ledger; abandoned rolls cannot leak.
     if (finite(payment.panicSpent) > 0 && transaction.dodge) {
       const panicSpent = finite(payment.panicSpent);
       panicRolls.set(entity, {
-        spent: panicSpent, multiplier: 1 + 0.1 * panicSpent, boosted: false,
-        x: finite(entity.x), y: finite(entity.y), lastX: finite(entity.x), lastY: finite(entity.y),
-        traveled: 0, peakStep: 0, stalledS: 0, elapsedS: 0, collided: false, hitAllies: new WeakSet(),
+        spent: panicSpent, multiplier: panicReach(panicSpent), boosted: false,
+        traveled: 0, collided: false, hitAllies: new WeakSet(), contactWindow: null, // Allocated only for an actual panic payment.
       }); // The next ordinary roll spends every Panicked point once, including its bonus cost.
-      lastEffect = { id: 'panickedDodge', label: 'Panicked dodge', spent: panicSpent, reachMultiplier: 1 + 0.1 * panicSpent };
+      lastEffect = { id: 'panickedDodge', label: 'Panicked dodge', spent: panicSpent, reachMultiplier: panicReach(panicSpent) };
     }
   }
 
@@ -126,7 +161,7 @@
     roll.collided = true;
     const tilePx = Math.max(1, finite(window.Combat?.deps?.TILE, 64)); // Existing resource collision owner expects an impact deficit in tile units.
     const strengthTiles = collision.remainingPx > 0
-      ? collision.remainingPx / tilePx : roll.spent * 0.1; // Missing caller metadata retains the documented legacy test fallback.
+      ? collision.remainingPx / tilePx : panicReach(roll.spent) - 1; // Missing caller metadata retains the documented legacy test fallback.
     const descriptor = collision.descriptor || { kind: 'stone', label: 'Panicked roll blocked by terrain' }; // A real sweep can identify wood, stone or fire.
     window.KnockbackCollisionImpact?.resolveStrength?.(
       entity, descriptor, strengthTiles, tilePx, collision.hooks || {}, { mode: 'fey-panicked-roll' }
@@ -142,13 +177,20 @@
     const turn = entity && activeTurns.get(entity); // Only active hallucinated rotation needs its actual combat action timeline.
     const actualS = finite(durationS);
     if (!turn || !(actualS > 0)) return false;
-    turn.remainingS = Math.max(0.001, actualS); // Replaces the .22s fallback with the exact authored windup/strike duration.
+    const now = clock(); // Retiming preserves the already earned portion.
+    const pending = turn.delta * (1 - turnProgress(turn, now));
+    if (Math.abs(pending) <= 1e-8) return false; // A later unrelated action cannot postpone the decay of a completed turn.
+    turn.base = dementedYaw(turn, now);
+    turn.delta = pending;
+    turn.start = now;
+    turn.end = now + Math.max(.001, actualS);
     return true;
   }
 
   function onDodgeStarted(entity) {
     const roll = entity && panicRolls.get(entity); // Pending panic is created by the real ResourceSystem stamina payment.
-    if (!roll || !entity.dodging || roll.boosted) return false;
+    if (!entity?.dodging || roll?.boosted) return false;
+    if (!roll) { setActionDuration(entity, entity.dodgeT); return false; } // Ordinary dodges also use their authored angular duration.
     entity.dodgeT = Math.max(0, finite(entity.dodgeT)) * roll.multiplier; // Scale the full authored duration BEFORE any movement step, not after the first frame.
     if (entity._enemyDodge) {
       entity._enemyDodge.durationS *= roll.multiplier; // AI dodge owns its remaining swept movement clock separately.
@@ -159,73 +201,77 @@
     return true;
   }
 
-  function updatePanicRoll(entity, dt) {
-    const roll = panicRolls.get(entity);
-    if (!roll) return;
-    if (!entity.dodging) { panicRolls.delete(entity); return; }
-    onDodgeStarted(entity); // Safe fallback for older callers that don't report an explicit dodge start.
-    const nextX = finite(entity.x), nextY = finite(entity.y), step = Math.hypot(nextX - roll.lastX, nextY - roll.lastY);
-    roll.elapsedS += dt;
-    roll.traveled += step;
-    roll.peakStep = Math.max(roll.peakStep, step);
+  // Broadphase is rebuilt only when an accepted movement segment leaves its local
+  // window, not on every ResourceSystem tick. Narrowphase reads current actor
+  // coordinates; the padded window permits nearby moving allies to enter the path.
+  // This contact owner can also handle an instantaneous swept hop.
+  function sweptContactCandidates(entity, roll, ax, ay, bx, by, radius) {
     const deps = window.Combat?.deps;
-    const tilePx = Math.max(1, finite(deps?.TILE, 64));
-    if (step > 0.01) {
-      const playerSide = entity === player() || (entity.isCompanion && !entity.banditCompanion); // Choose the correct faction's pool, not every creature called a companion.
-      const candidates = playerSide ? (deps?.companionObjects || [])
-        : [...(deps?.hostileObjects || []), ...(deps?.companionObjects || [])]; // Enemy campmates and their owned pets can also be struck by friendly panic.
-      for (const ally of candidates) {
+    const tile = Math.max(1, finite(deps?.TILE, 64));
+    const area = window.ActorRegistry?.areaOf?.(entity) ?? (entity === player() ? deps?.getCurrentArea?.() : entity.areaId);
+    const minX = Math.min(ax,bx), maxX = Math.max(ax,bx), minY = Math.min(ay,by), maxY = Math.max(ay,by);
+    let w = roll.contactWindow; // Cached nearby actor references for this one movement action.
+    if (w && w.area === area && minX >= w.minX && maxX <= w.maxX && minY >= w.minY && maxY <= w.maxY) return w.actors;
+    const cell = tile * 2; // Refresh at coarse movement-cell boundaries, rather than once per rendered frame.
+    w = { area, minX: Math.floor(minX/cell)*cell, maxX: (Math.floor(maxX/cell)+1)*cell,
+      minY: Math.floor(minY/cell)*cell, maxY: (Math.floor(maxY/cell)+1)*cell, actors: [] };
+    const pad = tile * 4 + radius; // Conservative neighborhood for actors moving toward the next swept segment.
+    const playerSide = entity === player() || (entity.isCompanion && !entity.banditCompanion);
+    function collect(roster) {
+      for (const ally of roster || []) {
         if (!ally || ally === entity || ally.health <= 0 || roll.hitAllies.has(ally)) continue;
+        const allyArea = window.ActorRegistry?.areaOf?.(ally) ?? ally.areaId;
+        if (area && allyArea && area !== allyArea) continue;
+        const x = finite(ally.x), y = finite(ally.y);
+        if (x < w.minX-pad || x > w.maxX+pad || y < w.minY-pad || y > w.maxY+pad) continue;
         const sameSide = window.Combat?.attach?.isRescueAlly?.(entity, ally)
-          ?? (playerSide && ally.isCompanion !== false && !ally.banditCompanion); // Use the existing swarm-rescue faction policy when available.
-        if (!sameSide) continue; // Panicked foes must never strike the player's pets as though they were their own allies.
-        if (pointSegmentDistance(finite(ally.x), finite(ally.y), roll.lastX, roll.lastY, nextX, nextY) > tilePx * 0.48) continue;
-        roll.hitAllies.add(ally);
-        rs()?.spendFooting?.(ally, roll.spent, 'panicked roll collision'); // Real instability follows physical contact, not illusory direct damage.
-        if (typeof deps?.applyKnockback === 'function') deps.applyKnockback(ally, nextX, nextY, roll.spent * 8, { source: 'fey-panicked-roll', attacker: entity });
-        lastEffect = { id: 'panicAllyCollision', ally: ally.name || ally.id || 'companion', panicSpent: roll.spent };
+          ?? (playerSide && ally.isCompanion !== false && !ally.banditCompanion);
+        if (sameSide) w.actors.push(ally);
       }
     }
-    // Blocked movement is reported synchronously by the authoritative swept
-    // collision owner. A slow roll or an animation pause is not a wall impact.
-    roll.lastX = nextX;
-    roll.lastY = nextY;
+    if (!playerSide) collect(deps?.hostileObjects);
+    collect(deps?.companionObjects);
+    roll.contactWindow = w;
+    return w.actors;
   }
 
-  function update(dt, entity = player()) {
-    const deltaS = Math.max(0, Math.min(0.25, finite(dt))); // A long tab pause must not teleport facing or create false collision ticks.
-    if (!entity || !(deltaS > 0)) return;
+  function onDodgeStep(entity, ax, ay, bx, by) {
+    const roll = panicRolls.get(entity);
+    if (!roll || roll.collided) return false;
+    const dx = bx-ax, dy = by-ay;
+    if (dx*dx+dy*dy <= .0001) return false; // No movement, no contact search.
+    roll.traveled += Math.hypot(dx,dy);
+    const deps = window.Combat?.deps;
+    const radius = Math.max(1, finite(deps?.TILE,64))*.48;
+    const candidates = sweptContactCandidates(entity,roll,ax,ay,bx,by,radius);
+    const area = roll.contactWindow.area;
+    const minX = Math.min(ax,bx)-radius, maxX = Math.max(ax,bx)+radius;
+    const minY = Math.min(ay,by)-radius, maxY = Math.max(ay,by)+radius;
+    for (const ally of candidates) {
+      if (ally.health <= 0 || ally._downed || ally._denHidden || roll.hitAllies.has(ally)) continue;
+      const x = finite(ally.x), y = finite(ally.y);
+      if (x<minX || x>maxX || y<minY || y>maxY) continue;
+      const allyArea = window.ActorRegistry?.areaOf?.(ally) ?? ally.areaId;
+      if (area && allyArea && area !== allyArea) continue;
+      if (pointSegmentDistance(x,y,ax,ay,bx,by)>radius) continue;
+      roll.hitAllies.add(ally);
+      rs()?.spendFooting?.(ally,roll.spent,'panicked roll collision');
+      deps?.applyKnockback?.(ally,bx,by,roll.spent*8,{source:'fey-panicked-roll',attacker:entity});
+      lastEffect={id:'panicAllyCollision',ally:ally.name||ally.id||'companion',panicSpent:roll.spent};
+    }
+    return true;
+  }
+
+  function movementRotationRad(entity, sampleTime) {
     const state = activeTurns.get(entity);
-    if (state) {
-      const fraction = Math.min(1, deltaS / Math.max(0.001, state.remainingS));
-      const delta = state.remainingRad * fraction; // Linear interpolation distributes each earned degree across the action.
-      state.remainingRad -= delta;
-      state.remainingS = Math.max(0, state.remainingS - deltaS);
-      if (entity === player()) {
-        perceivedYaw.set(entity, finite(perceivedYaw.get(entity)) + delta); // Camera and compositor consume the same perceived steering yaw.
-      } else {
-        perceivedYaw.set(entity, finite(perceivedYaw.get(entity)) + delta); // AI navigation intent is world-space; the shared compositor applies this yaw once.
-        const angle = finite(entity.angle, finite(entity.facing, 0)) + delta;
-        entity.angle = angle;
-        if ('facing' in entity) entity.facing = angle;
-      }
-      if (state.remainingS <= 0.001) activeTurns.delete(entity);
-    }
-    // Perceptual distortion fades smoothly after the hallucination clears;
-    // it never changes or permanently overwrites the player's camera setting.
-    if (!activeTurns.has(entity) && !(finite(rs()?.getAffliction?.(entity, 'dementedStamina')) > 0)) {
-      const currentYaw = finite(perceivedYaw.get(entity));
-      if (Math.abs(currentYaw) > 0.00001) {
-        const nextYaw = currentYaw * Math.exp(-deltaS * 5);
-        if (Math.abs(nextYaw) <= 0.00001) perceivedYaw.delete(entity);
-        else perceivedYaw.set(entity, nextYaw);
-      }
-    }
-    updatePanicRoll(entity, deltaS);
-  }
-
-  function movementRotationRad(entity) {
-    return finite(perceivedYaw.get(entity)); // Shared compositor rotates player and AI world-space steering; committed attack rays retain their aim.
+    const until = falseBearing.get(entity);
+    if (!state && until == null) return 0; // No clock sampling or trigonometry for unaffected actors.
+    const futureSample = Number.isFinite(sampleTime); // Integration samples never mutate effect lifetimes.
+    const now = futureSample ? sampleTime : clock();
+    const yaw = dementedYaw(state, now);
+    if (!futureSample && state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity);
+    if (!futureSample && until != null && now >= until) falseBearing.delete(entity);
+    return yaw + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
   }
 
   function cameraYawDeg(entity) {
@@ -256,14 +302,18 @@
 
   window.FeyIllusions = Object.freeze({
     EFFECTS, apply, potency, playerSymptoms, ensureBuffProvider,
-    onStaminaSpent, onDodgeStarted, setActionDuration, onDodgeBlocked, update,
+    onStaminaSpent, onDementedChanged, onDodgeStarted, setActionDuration, onDodgeBlocked, onDodgeStep,
+    dodgeTravelMultiplier: entity => panicRolls.get(entity)?.multiplier || 1, // One-shot movement budget for instant dodges.
+    endDodge: entity => panicRolls.delete(entity),
+    clearHeldCharge: entity => heldChargeSigns.delete(entity), // Hold owner resets this at each start/release/cancellation.
+    clearRuntime(entity) { activeTurns.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
     movementRotationRad, cameraYawDeg,
-    isPanickedRolling: entity => !!entity && panicRolls.has(entity), // Allows game.js to skip obstacle classification during entirely ordinary dodges.
-    hasRuntime: entity => !!entity && (activeTurns.has(entity) || panicRolls.has(entity)
-      || (Math.abs(finite(perceivedYaw.get(entity))) > 0.00001)), // Used by ResourceSystem.tick to skip unmodified actors.
+    hasRotationEnvelope: entity => !!entity && (activeTurns.has(entity) || falseBearing.has(entity)), // Fast gate for integrated travel.
+    isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
+    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock() || (falseBearing.get(entity) ?? 0) > clock()), // Prediction and diagnostics; no actor update.
     debugSnapshot: () => ({
       registered, lastEffect, hype: window.FeyHypedAttacks?.debugSnapshot?.() || null,
-      playerTurnRadiansRemaining: activeTurns.get(player())?.remainingRad || 0,
+      playerTurnRadiansRemaining: (() => { const state = activeTurns.get(player()); return state ? state.delta * (1 - turnProgress(state, clock())) : 0; })(),
       cameraMovementYawDeg: cameraYawDeg(player()), // Mobile probe confirms the actual additive gameplay-camera and locomotion basis.
       activePanicRoll: panicRolls.get(player()) ? {
         spent: panicRolls.get(player()).spent, multiplier: panicRolls.get(player()).multiplier,

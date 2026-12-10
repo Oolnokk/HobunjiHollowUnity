@@ -15,7 +15,7 @@ assert.match(index, /combat-voorg-ass-rear-kick\.js/, 'index loads the named kic
 assert.ok(index.indexOf('combat-animal-attacks.js') < index.indexOf('combat-voorg-ass-rear-kick.js'), 'named-attack registry loads first');
 assert.ok(index.indexOf('combat-voorg-ass-rear-kick.js') < index.indexOf('src="game.js'), 'kick is registered before game starts');
 assert.match(game, /_voorgRearKickThreat = retaliator/, 'a struck wild Voorg-Ass targets its aggressor');
-assert.match(game, /animalAttacks\?\.start\(c, 'rearKick', \{ target: prey \}\)/, 'wildlife-vs-wildlife retaliations invoke the named kick');
+assert.match(game, /const attackCtx = window\.Combat\.animalAttacks\.fundSpecialBase\(c,\s*'rearKick',\s*\{\s*target:\s*prey\s*\},\s*def\.attackStaminaCost,\s*'rear kick'\);[^\n]*\n\s*c\.attackCooldownT = [^\n]*\n\s*if \(window\.Combat\?\.animalAttacks\?\.start\(c, 'rearKick', attackCtx\)\)/, 'wildlife retaliation funds the named kick against its actual prey and passes the same context to dispatch');
 assert.match(game, /window\.VoorgAssRearKick\.canUse\(c\) \? 'rearKick' : 'guardCharge'/, 'companion kicks respect their own cooldown');
 assert.match(game, /_voorgRearKickSpent = false/, 'wild kick re-arms after returning home');
 assert.match(game, /VoorgAssRearKick\?\.isHoldingKickPose\?\.\(c\)/, 'companion keeps a fired kick pose even after the target is defeated or disappears');

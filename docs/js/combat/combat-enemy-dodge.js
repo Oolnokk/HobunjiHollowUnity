@@ -142,6 +142,7 @@
     window.KnockbackCollisionImpact?.coolBurningOnDodge?.(entity);
     entity.dodging = true;
     entity.dodgeT = durationS;
+    entity._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(entity) ?? 0; // Preview already applied yaw.
     entity.dodgeDirX = direction.x;
     entity.dodgeDirY = direction.y;
     entity.invulnUntil = performance.now() + tuning.iframeMs * efficacy;
@@ -167,6 +168,7 @@
   }
 
   function finishDodge(entity) {
+    window.FeyIllusions?.endDodge?.(entity); // Native completion and cancellation both release the contact ledger.
     entity.dodging = false;
     entity.dodgeT = 0;
     entity.vx = 0;
@@ -196,7 +198,7 @@
     entity.dodgeT = state.remainingS;
     const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(entity, 'dodgeLungeDistance') ?? 1; // Same Heavy distance percentage used when this dodge direction was chosen.
     const dodgeSpeedPxS = tuning.speedPxS * heavyDistanceMul; // Reduced speed over the unchanged dodge duration produces the intended shorter total dodge.
-    const motion = window.ResourceSystem?.composeMovement?.(entity, entity.dodgeDirX * dodgeSpeedPxS * travelDt, entity.dodgeDirY * dodgeSpeedPxS * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: dodgeSpeedPxS * travelDt, dt: travelDt });
+    const motion = window.ResourceSystem?.composeMovement?.(entity, entity.dodgeDirX * dodgeSpeedPxS * travelDt, entity.dodgeDirY * dodgeSpeedPxS * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: entity._dodgeRotationBaseline, rotationIntervalS: travelDt, reference: dodgeSpeedPxS * travelDt, dt: travelDt });
     const dx = motion?.x ?? entity.dodgeDirX * dodgeSpeedPxS * travelDt, dy = motion?.y ?? entity.dodgeDirY * dodgeSpeedPxS * travelDt;
     const desiredX = entity.x + dx, desiredY = entity.y + dy;
     const swept = deps.sweptMove(entity.x, entity.y, desiredX, desiredY, (x, y) => deps.canOccupyAt(x, y, deps.TILE * 0.32));
@@ -205,6 +207,7 @@
     if(entity.ruinSkeletonTheme==='kanthic')window.MinionCombat?.trailMovement?.(entity,entity.x,entity.y,swept.x,swept.y,'dodge',deps.TILE);
     entity.x = swept.x;
     entity.y = swept.y;
+    if (window.FeyIllusions?.isPanickedRolling?.(entity)) window.FeyIllusions.onDodgeStep(entity,swept.x-actualX,swept.y-actualY,swept.x,swept.y);
     entity.vx = travelDt > 0 ? actualX / travelDt : 0;
     entity.vy = travelDt > 0 ? actualY / travelDt : 0;
     if (motion?.wind) window.ResourceSystem?.commitMovement?.(entity, motion, Math.min(1, stepPx / Math.max(.00001, Math.hypot(dx, dy))), window.Combat?.deps?.movementFootingDepleted);

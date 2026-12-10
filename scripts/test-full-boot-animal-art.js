@@ -7,7 +7,7 @@ const end=game.indexOf('      async function prepareCutsceneAssets(',start);
 assert(start>=0&&end>start);
 const make=new Function('deps', 'const {window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,syncCompanionFromWhistle,fullBootArtPins,_genotypeTextureResidency,_genotypeTexCache,_genotypeTexPending,_getGenotypeTextures}=deps;\n'+game.slice(start,end)+'\nreturn prepareFullBootCreatureArt;');
 
-function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
+function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null,artBudgetBytes}={}){
   let active=true; // Generation lifetime controlled by the fake loader.
   const calls=[],events=[],released=[]; // Observable order and ownership.
   const cache={front:new Map()},pending=new Map(),pins=new Map(),held=new Map();
@@ -30,7 +30,7 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
   const renderer={SPECIES:{wolf:{},nelk:{}},genotypeSignature:(_kind,g)=>g.sig,eyeStateKey,
     eyeStatesForKind:kind=>kind==='nelk'?['A','B','C','D']:[false,true]};
   const window={CreatureGenetics:{SPECIES_ALIAS:{}},CreatureGeneticsRender:renderer,
-    FullPreloadRuntime:{isActive:g=>g===1&&active},
+    FullPreloadRuntime:{isActive:g=>g===1&&active,artBudgetBytes},
     PlayerBodyAttachmentBridge:{prepareArrivalAppearance:c=>events.push('shoulder:'+c.genotype.sig)}};
   if(existingKey)cache.front.set(existingKey,{});
   const deps={window,player,currentArea,shoulderPetObjects,companionObjects,hostileObjects,
@@ -66,6 +66,12 @@ function fixture({cost=0,failKey=null,cancelKey=null,existingKey=null}={}){
   const tight=fixture({cost:64*1024*1024});const limited=await tight.run();
   assert.deepEqual(tight.calls.map(c=>c.key),expected,'limited budget pays for first appearances before extras');
   assert.equal(limited.firstSkipped,0);assert.equal(limited.extraPrepared,0);assert(limited.extraSkipped>0);
+
+  const roomy=fixture({cost:64*1024*1024,artBudgetBytes:768*1024*1024});
+  const roomyResult=await roomy.run();
+  assert.equal(roomyResult.budgetBytes,768*1024*1024);
+  assert.equal(roomyResult.firstSkipped,0);
+  assert(roomyResult.extraPrepared>0,'desktop budget retains more animation variants');
 
   const missing=fixture({failKey:expected[2]});const failed=await missing.run();
   assert.equal(failed.firstFailed,1);assert.equal(failed.failed,1);

@@ -17,6 +17,7 @@
   let creatureReplayCount = 0; // Counts accepted secondary impacts from named wild and companion creature specials.
   let lastCreatureEcho = null; // Most recent creature-special replay, cancellation or invalidated target for mobile diagnostics.
   let lastNpcEcho = null; // On-phone diagnostics for NPC double-strike hit, miss, cancellation and stamina spend.
+  let lastPlayerPayment = null; // Mobile diagnostics for attempted offensive payments, including insufficient reserves.
   let lastEcho = null; // Last real second-strike result, including cancelled/missed outcomes.
   let bridgeInstalled = false; // True once Combat.beginStagedAction uses the one-time optional feature adapter.
 
@@ -30,10 +31,11 @@
     if (!actor || !isOffensive(transaction)) return;
     const used = (payment?.consumed || []).reduce((sum, line) =>
       sum + (line.id === 'hypedStamina' ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
-    if (!(used > 0)) return;
     const abilityId = String(transaction.abilityId || ''); // Prevents a canceled heavy charge from being inherited by an unrelated quick attack.
     const old = credits.get(actor);
-    const reuse = old && old.abilityId === abilityId && old.expiresAt >= now();
+    const reuse = (transaction.actionKind === 'offensiveHeldCharge' || (transaction.actionKind === 'combatCreatureSpecial' && transaction.hypedContinuation === true)) && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a held charge or an explicitly identified special top-up may accumulate an earlier payment.
+    if (actor === window.Combat?.deps?.player && (used > 0 || old || window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') > 0)) lastPlayerPayment = { abilityId, used, remaining: window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') || 0, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
+    if (!(used > 0)) { if (!reuse) credits.delete(actor); return; } // A later unfunded attack cannot inherit stale credit.
     credits.set(actor, {
       used: used + (reuse ? old.used : 0),
       abilityId, expiresAt: now() + MAX_CREDIT_AGE_MS,
@@ -191,11 +193,14 @@
 
   function prepare(context) {
     const actor = context?.attacker;
+    if (!actor || actor !== window.Combat?.deps?.player) return; // NPC/animal attacks use their explicit claim paths.
     const credit = actor && credits.get(actor);
     if (!credit || credit.expiresAt < now()) return;
     if (credit.abilityId && context.abilityId && credit.abilityId !== context.abilityId) return;
     if (!(context?.rangePx > 0) || !(context?.halfConeRad > 0)) return; // Only melee weapon actions use this staged melee executor.
     credits.delete(actor); // One paid action gets one follow-up, never a stack of free future attacks.
+    const previousPending = pendingByActor.get(actor); // A discarded prepare cannot attach to the new action or retain its target ledger.
+    if (previousPending) attacks.delete(previousPending.id);
     for (const [id, previous] of attacks) {
       if (now() - previous.createdAt > MAX_CREDIT_AGE_MS) attacks.delete(id); // A canceled pre-stage attack cannot leave strong target refs behind forever.
     }
@@ -220,6 +225,8 @@
 
   function attackValid(attack, deps) {
     return !attack.cancelled && actorAlive(attack.actor)
+      && !attack.actor._downed && !attack.actor.prone
+      && (!attack.context.metadata?.mounted || window.Mounts?.rideState === 'mounted')
       && !!deps && (!attack.area || deps.getCurrentArea?.() === attack.area)
       && (!deps.currentWeaponKey || deps.currentWeaponKey() === attack.context.weaponKey);
   }
@@ -255,7 +262,7 @@
       if (window.EnchantmentSystem?.hasBase?.(id, attack.context.weaponKey)) {
         window.FeyIllusions?.apply?.(id, target, {
           weaponKey: attack.context.weaponKey, attacker: attack.actor, effectMultiplier: ratio*(window.EnchantmentSystem?.levelMultiplier?.(attack.context.weaponKey,id)||1),
-        }); // Secondary illusion buildup and the 10% turning chance both scale by the echo's power.
+        }); // Secondary illusion buildup and the 50% turning chance both scale by the echo's power.
       }
     }
     replayCount++;
@@ -272,7 +279,8 @@
     const context = attack.context;
     const ratio = Math.max(0, attack.used * 0.02); // The authored uncapped 2% of the first effect per Hyped Stamina point.
     const duration = Math.max(MIN_SECOND_S, numeric(firstAction?.totalS, 0.22) / (attack.primaryAccelerated ? 1 : 2)); // Both swings run at 2x normal speed; legacy untimed owners get a double-speed echo fallback.
-    const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / 2));
+    const tempoDivisor = attack.primaryAccelerated ? 1 : 2; // The second impact must align with the same authored strike phase as the first.
+    const lead = Math.min(duration, Math.max(0, numeric(firstAction?.windupS) / tempoDivisor));
     const last = attack.presentation;
     replayingActors.add(attack.actor); // A consecutive double-speed second strike keeps the original player input locked until its recovery completes.
     const visual = last?.options || {
@@ -282,9 +290,10 @@
       coneRangePx: context.rangePx, coneHalfConeRad: context.halfConeRad,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
     };
-    deps.triggerWeaponSwingVisual?.(duration, {
+    const visualDuration = Math.max(MIN_SECOND_S, numeric(last?.duration, duration * tempoDivisor) / tempoDivisor); // Preserve an authored return tail without shifting the physical impact time.
+    deps.triggerWeaponSwingVisual?.(visualDuration, {
       ...visual,
-      holdS: Math.max(0, numeric(visual.holdS)) / 2,
+      holdS: Math.max(0, numeric(visual.holdS)) / tempoDivisor,
       coneAngle: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)),
       afflictions: window.CombatAttackEvents?.scaleAfflictions?.(context.afflictionBonuses, ratio) || {},
     }); // Same authored pose, duration halved: a visibly complete second attack at 2x speed.
@@ -295,7 +304,7 @@
 
     nativeStaged.call(combat, {
       windupS: lead, strikeS: Math.max(0, duration - lead), recoverS: 0,
-      data: { feyHypedReplay: true, attacker: attack.actor, silentSfx: true,
+      data: { feyHypedReplay: true, attacker: attack.actor, // Audible second physical strike.
         meleeThreat: combat.playerMeleeThreat?.(context.rangePx, context.halfConeRad, {
           yaw: numeric(context.metadata?.attackAngle, numeric(attack.actor.angle)), source: 'Hyped second strike',
         }) },
@@ -340,7 +349,7 @@
         lastEcho = { id: attack.id, skipped: 'prepared stage expired' };
         return nativeStaged.call(this, opts);
       }
-      if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay) return nativeStaged.call(this, opts);
+      if (!attack || opts?.data?.isBandit || opts?.data?.feyHypedReplay || (opts?.data?.attacker && opts.data.attacker !== actor) || (opts.attackContext && opts.attackContext !== attack.context)) return nativeStaged.call(this, opts); // Never attach a paid echo to another actor or context.
       pendingByActor.delete(actor); // Binds exactly the first matching stage after CombatAttackEvents.prepare.
       attack.bound = true;
       const originalComplete = opts.onComplete, originalCancel = opts.onCancel;
@@ -387,9 +396,10 @@
     onStaminaSpent, prepare, onHit, clearCredit, claimNpcMelee, npcDamagePayload, beginNpcMelee,
     claimCreatureSpecial, creatureEffectRatio, creatureDamagePayload, noteCreatureEcho,
     speedMultiplierForNextAction, installCombatBridge,
+    resetActor(actor) { credits.delete(actor); const pending = pendingByActor.get(actor); if (pending) attacks.delete(pending.id); pendingByActor.delete(actor); if (replayingActors.has(actor) || actor === window.Combat?.deps?.player) { for (const [id, attack] of attacks) if (attack.actor === actor) { attack.cancelled = true; attacks.delete(id); } } replayingActors.delete(actor); },
     isReplaying: actor => !!actor && replayingActors.has(actor), // Central CombatInput gate prevents other player attacks interrupting the paid two-strike sequence.
     debugSnapshot: () => ({
-      bridgeInstalled, replayCount, lastEcho, npcReplayCount, lastNpcEcho, creatureReplayCount, lastCreatureEcho, activeHypedAttacks: attacks.size,
+      bridgeInstalled, replayCount, lastEcho, lastPlayerPayment, npcReplayCount, lastNpcEcho, creatureReplayCount, lastCreatureEcho, activeHypedAttacks: attacks.size,
       playerPending: !!pendingByActor.get(window.Combat?.deps?.player),
     }),
   });

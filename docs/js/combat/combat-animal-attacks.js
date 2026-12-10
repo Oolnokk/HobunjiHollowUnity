@@ -146,22 +146,41 @@
     return true;
   }
 
+  function specialAdditionalCost(c, id, ctx, deps) {
+    return Math.max(0, Number(ATTACKS[id]?.additionalStaminaCost?.(c, ctx, deps)) || 0) * (window.AnimalAttackMastery?.stat(c,id,'staminaCostMul') ?? 1);
+  }
+
+  // The generic and authored extra debit are one attack for Hyped eligibility.
+  // Snapshot their cost once at commitment; no extra work during animation.
+  function fundSpecialBase(c, id, ctx, baseCost, reason = 'creature attack') {
+    const additionalCost = specialAdditionalCost(c,id,ctx,window.Combat.deps);
+    const payment = window.ResourceSystem?.spendStamina(c,baseCost,reason,{
+      actionKind:'combatCreatureSpecial',abilityId:'creatureSpecial',
+      hypedMinimumCost: Math.max(0,Number(baseCost)||0)+additionalCost,
+    });
+    const hypedPaid = !!payment?.consumed?.some(entry=>entry.id==='hypedStamina');
+    return {...ctx, specialPayment: {id,additionalCost,hypedPaid,baseCost}}; // Used only by the matching special's synchronous top-up.
+  }
+
   // ctx: { target } — the creature/player object this attack was aimed at
   // when triggered (player for a hostile, nearest hostile for a companion).
   function start(c, id, ctx) {
     const def = ATTACKS[id];
     if (!def || !c || c._animalAttack || (Number.isFinite(c.health) && c.health <= 0)) return false;
     const deps = window.Combat.deps;
-    const additionalStaminaCost = Math.max(0, Number(def.additionalStaminaCost?.(c, ctx, deps)) || 0) * (window.AnimalAttackMastery?.stat(c,id,'staminaCostMul') ?? 1);
+    const plan = ctx?.specialPayment?.id === id ? ctx.specialPayment : null; // A fallback Guard Charge must not inherit a rejected Pounce's top-up.
+    const additionalStaminaCost = plan ? plan.additionalCost : specialAdditionalCost(c,id,ctx,deps);
     if (additionalStaminaCost > 0 && !ctx?.furiousSpecial) {
       const taxed = Number(window.ResourceSystem?.timedDebuffModifier?.(c, 'staminaCost') ?? 1);
       const required = additionalStaminaCost * (Number.isFinite(taxed) && taxed >= 0 ? taxed : 1);
-      if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + 0.0001 < required) {
+      const remainingHyped = plan?.hypedPaid ? (window.ResourceSystem?.getAffliction?.(c,'hypedStamina') || 0) : 0; // A fully funded special may finish paying from the same eligible reserve.
+      if (c.isCompanion && !c.banditCompanion && Number.isFinite(c.stamina) && c.stamina + remainingHyped + 0.0001 < required) {
         window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected top-up cannot give a later unpaid special a stale echo.
         return false;
       }
       window.ResourceSystem?.spendStamina(c, additionalStaminaCost, def.label || id, {
-        actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial',
+        actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial', hypedContinuation: true,
+        hypedDisabled: !!(plan && plan.baseCost > 0 && !plan.hypedPaid), // An underfunded reserve cannot become eligible midway through this same attack.
       }); // Pounce's actual top-up may also spend Hyped; the entire paid amount funds one double attack.
     }
     ctx = {...ctx, animalMasteryId:id}; // Committed attack identity for native and approach lunge geometry.
@@ -291,10 +310,11 @@
     let remaining = Math.min(Math.max(0, Number(dt) || 0), 0.2) * state.lungeSpeedPxS;
     remaining = Math.min(remaining, Math.max(0, state.lungeMaxDistancePx - state.lungeTraveledPx));
     const maxStep = Math.max(1, (deps.TILE || 32) * 0.2); // Substeps prevent skipping thin targets or running through walls on slow frames.
+    let rotationOffsetS = 0; // Offset of each native substep in this update's trajectory.
     while (remaining > 0.0001) {
       const step = Math.min(remaining, maxStep);
       const rs = window.ResourceSystem; // Composes each bounded terrain substep, preserving contact tests along the actual drifted route.
-      const motion = rs?.composeMovement?.(c, Math.cos(state.lungeAngle) * step, Math.sin(state.lungeAngle) * step, { mode: 'lunge', scalarApplied: true, rotationApplied: true, reference: step, airborne: state.airborne === true, dt: step / Math.max(.001, state.lungeSpeedPxS) });
+      const motion = rs?.composeMovement?.(c, Math.cos(state.lungeAngle) * step, Math.sin(state.lungeAngle) * step, { mode: 'lunge', scalarApplied: true, rotationIntervalS: step / Math.max(.001, state.lungeSpeedPxS), rotationStartOffsetS: rotationOffsetS, reference: step, airborne: state.airborne === true, dt: step / Math.max(.001, state.lungeSpeedPxS) });
       const dx = motion?.x ?? Math.cos(state.lungeAngle) * step, dy = motion?.y ?? Math.sin(state.lungeAngle) * step;
       // Wind can enlarge an airborne substep by up to three quarters; subdivide the composed path
       // again so the original maximum collision interval remains authoritative.
@@ -318,6 +338,7 @@
       if (motion?.wind) rs.commitMovement?.(c, motion, 1, window.Combat?.deps?.movementFootingDepleted);
       if (c.prone) return 'range';
       remaining -= step;
+      rotationOffsetS += step / Math.max(.001, state.lungeSpeedPxS);
       const contact = coneLungeContact(c, state, deps);
       if (contact) { state.lungeContact = contact; return 'target'; }
     }
@@ -387,7 +408,7 @@
   }
 
   window.Combat.animalAttacks = {
-    register, start, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
+    register, start, fundSpecialBase, update, isBusy, isStriking, isWindingUp, cancel, finishAnimalStrike,
     mostExpensiveCompanionSpecial, startFuriousSpecial,
     hypedDebug: c => ({ active: !!c?._animalAttack?.hyped, last: c?._lastHypedCreatureAttack || null }), // Pixel Probe and mobile creature diagnostics without a new widget.
     furiousDebug: c => ({ active: !!c?._furiousSpecial, threshold: mostExpensiveCompanionSpecial(c, { target: c })?.cost ?? null, last: c?._lastFuriousSpecial || null }),

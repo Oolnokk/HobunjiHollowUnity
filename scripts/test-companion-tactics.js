@@ -170,14 +170,24 @@ const start = game.indexOf('              const st = c._stage ||', game.indexOf(
 const end = game.indexOf('\n            }\n          } else if (rescueActive)', start); // Rescue is now a separate post-combat branch; extract only the actual attack decision. // The complete active/backing-up state block.
 assert(start >= 0 && end > start);
 let dispatch = null; // Records the actual selected action reaching the modular creature attack dispatcher.
-context.Combat.animalAttacks = { start(c, id) { dispatch = id; return true; } };
-context.ResourceSystem = { spendStamina(c, amount) { c.stamina -= amount; } };
+// Load the production funding helper; stub only the animation dispatch and debit boundary.
+vm.runInContext(fs.readFileSync('docs/js/combat/combat-animal-attacks.js', 'utf8'), context, { filename: 'combat-animal-attacks.js' });
+let fundingOptions = null; // Captures the full-action Hyped threshold passed to ResourceSystem.
+let dispatchedContext = null; // Confirms the funded plan reaches the selected special.
+context.Combat.animalAttacks.start = (c, id, ctx) => { dispatch = id; dispatchedContext = ctx; return true; };
+context.ResourceSystem = { spendStamina(c, amount, reason, opts) { fundingOptions = opts; c.stamina -= amount; } };
 Object.assign(context, { c: actor, def: actor.def, dt: 0.1, target: { x: 0, y: 0 }, dist: 0, aimAngle: 0, moving: false,
   TILE: 32, STAGE_BACKUP_S: 2, rnd: () => 0, isCreatureSwimming: () => false, moveCreatureToward: () => false,
   companionTempo: tactics.combatTempo(actor), BITE_TELEGRAPH_WINDUP_S: 0.1, BITE_TELEGRAPH_STRIKE_S: 0.1 });
 actor._stage = null; actor.stamina = 100; actor.attackCooldownT = 0;
 vm.runInContext('{ ' + game.slice(start, end) + ' }', context);
 assert.equal(dispatch, 'pounce');
+assert.equal(dispatchedContext.target, context.target, 'the committed target survives the funding step');
+assert.equal(dispatchedContext.specialPayment.id, 'pounce');
+assert.equal(dispatchedContext.specialPayment.baseCost, 13);
+assert.equal(dispatchedContext.specialPayment.additionalCost, 8, 'Pounce adds its authored minimum cost beyond the species base');
+assert.equal(fundingOptions.hypedMinimumCost, 21, 'Hyped eligibility uses the tempo-adjusted base plus the named extra cost');
+assert.equal(fundingOptions.actionKind, 'combatCreatureSpecial');
 assert.equal(actor.stamina, 87, 'relentless cost is paid through the real Stamina route');
 assert.equal(actor.attackCooldownT, 1.5, 'relentless shortens the actual cooldown');
 assert.equal(actor._stage.mode, 'backingUp');

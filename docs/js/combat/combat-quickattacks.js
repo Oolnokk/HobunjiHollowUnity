@@ -58,6 +58,11 @@
         const speed = 3 * distance * remaining * remaining / (duration * duration * duration); // Exact derivative of the existing ease-out.
         vx = speed * (Number(playerLunge ? target.lungeDirX : target._banditLungeDirX) || 0);
         vy = speed * (Number(playerLunge ? target.lungeDirY : target._banditLungeDirY) || 0);
+        const rs = window.ResourceSystem; // Rapid approach must read the same instantaneous velocity as the native lunge, not its old straight aim.
+        if (rs?.hasWindblown?.(target) || window.FeyIllusions?.hasRuntime?.(target) || (playerLunge && target._lungeRotationBaseline)) {
+          const motion = rs?.composeMovement?.(target, vx, vy, { mode: 'lunge', scalarApplied: true, rotationApplied: !!playerLunge, rotationBaseline: playerLunge ? target._lungeRotationBaseline : undefined, reference: speed, dt: 0 });
+          if (motion) { vx = motion.x; vy = motion.y; } // Pure sample: no extra displacement or Footing payment.
+        }
       }
     }
     const radial = vx * dx + vy * dy;

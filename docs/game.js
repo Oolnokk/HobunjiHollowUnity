@@ -6805,7 +6805,7 @@
       function driftIdleCreature(c, dt, startX, startY) {
         const rs = window.ResourceSystem;
         if (!rs?.hasWindblown?.(c) || rs.windMovementHandled?.(c) || c.x !== startX || c.y !== startY ||
-            c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb?.phase || c.onBranch ||
+            c.prone || c.dodging || c.lunging || c._banditLunging || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb?.phase || c.onBranch ||
             c._denHidden || c._animalSleeping || c.tzatzulCapturedBy || c.health <= 0) return false;
         // Idle ground AI has no native walk request, so resolve its zero-intent wind
         // through exactly the same tile-entry owner as a normal walk.
@@ -6881,9 +6881,12 @@
         const localStep = localRoute ? Math.min(step,localRoute.waypointDistance) : step;
         const desiredX = c.x + (motion?.x ?? (localRoute?.x ?? nx) * localStep), desiredY = c.y + (motion?.y ?? (localRoute?.y ?? ny) * localStep);
         const routeClear = localRoute ? creatureLocalSegmentClear(c,prevX,prevY,desiredX,desiredY) : false; // Swept diagonal detours cannot cut through a wall corner.
-        const canMoveX = localRoute ? routeClear : creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c); // Preserve native axis slide for ordinary travel.
+        // Strong wind can cross multiple collision cells in one native update. Only
+        // oversized composed strides need the existing bounded terrain sweep.
+        const sweepComposed = motion?.wind === true && Math.hypot(motion.x, motion.y) > TILE * .28;
+        const canMoveX = localRoute ? routeClear : sweepComposed ? creatureLocalSegmentClear(c, prevX, prevY, desiredX, prevY) : creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c);
         if (canMoveX) c.x = desiredX;
-        const canMoveY = localRoute ? routeClear : creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c); // A detour is committed only as a complete swept segment.
+        const canMoveY = localRoute ? routeClear : sweepComposed ? creatureLocalSegmentClear(c, c.x, prevY, c.x, desiredY) : creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c);
         if (canMoveY) c.y = desiredY;
         const blockedX = Math.abs(desiredX - prevX) > 0.001 && !canMoveX; // Used below to detect a real collision rather than a zero-length axis request.
         const blockedY = Math.abs(desiredY - prevY) > 0.001 && !canMoveY; // Used with blockedX to distinguish collision stalls from ordinary target arrival.
@@ -8193,10 +8196,9 @@
                   const triggerRangePx = def.attackRangePx || TILE * 0.85;
                   if (pdist <= triggerRangePx && c.attackCooldownT <= 0) {
                     if (defensiveKick && !isCreatureSwimming(c) && c.stamina >= def.attackStaminaCost) {
-                      window.ResourceSystem?.spendStamina(c, def.attackStaminaCost, 'rear kick',
-                        { actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial' }); // Fund the committed Voorg-Ass special from the creature's own Hyped reserve.
+                      const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,'rearKick',{target:prey},def.attackStaminaCost,'rear kick'); // Snapshot the complete named attack's funding threshold.
                       c.attackCooldownT = def.attackCooldownS || 1.0;
-                      if (window.Combat?.animalAttacks?.start(c, 'rearKick', { target: prey })) aimAngle = c.facing;
+                      if (window.Combat?.animalAttacks?.start(c, 'rearKick', attackCtx)) aimAngle = c.facing;
                       else window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial'); // A rejected special cannot buff a later action.
                     } else if (defensiveKick) {
                       c._voorgRearKickSpent = true; // No Stamina or unsuitable water: flee instead of repeatedly trying to kick.
@@ -8282,11 +8284,11 @@
                 }
                 c.facing = alignment.desiredFacing;
                 const creatureSpecialId = def.attacks?.length ? def.attacks[Math.floor(rnd() * def.attacks.length)] : null; // Selection precedes payment so ordinary bites cannot burn Hyped.
-                window.ResourceSystem?.spendStamina(c, def.attackStaminaCost, 'creature attack',
-                  creatureSpecialId ? { actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial' } : {});
+                const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},def.attackStaminaCost) : null; // One shared funding plan for both debits.
+                if (!attackCtx) window.ResourceSystem?.spendStamina(c,def.attackStaminaCost,'creature attack');
                 c.attackCooldownT = def.attackCooldownS;
                 const startedCreatureSpecial = !!(creatureSpecialId && window.Combat?.animalAttacks?.start(
-                  c, creatureSpecialId, { target: targetPlayer }
+                  c, creatureSpecialId, attackCtx
                 ));
                 if (!startedCreatureSpecial) window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial');
                 return startedCreatureSpecial;
@@ -8308,11 +8310,11 @@
                 c.facing = alignment.desiredFacing;
                 const hadNamedAttack = !!def.attacks?.length;
                 const creatureSpecialId = hadNamedAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : null; // Keep the original random selection, now committed before paying its cost.
-                window.ResourceSystem?.spendStamina(c, def.attackStaminaCost, 'creature attack',
-                  creatureSpecialId ? { actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial' } : {});
+                const attackCtx = creatureSpecialId ? window.Combat.animalAttacks.fundSpecialBase(c,creatureSpecialId,{target:targetPlayer},def.attackStaminaCost) : null; // One shared funding plan for both debits.
+                if (!attackCtx) window.ResourceSystem?.spendStamina(c,def.attackStaminaCost,'creature attack');
                 c.attackCooldownT = def.attackCooldownS;
                 const startedModular = creatureSpecialId && window.Combat?.animalAttacks?.start(
-                  c, creatureSpecialId, { target: targetPlayer }
+                  c, creatureSpecialId, attackCtx
                 );
                 if (!startedModular) window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial');
                 if (startedModular) aimAngle = c.facing;
@@ -9812,9 +9814,8 @@
                     const attackId = tacticalAttack?.id || (kickSpecies
                       ? (window.VoorgAssRearKick.canUse(c) ? 'rearKick' : 'guardCharge')
                       : (useRealAttack ? def.attacks[Math.floor(rnd() * def.attacks.length)] : 'guardCharge')); // Legacy cadence remains the fallback for enemy pets or unavailable training.
-                    window.ResourceSystem?.spendStamina(c, companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1), 'creature attack',
-                      { actionKind: 'combatCreatureSpecial', abilityId: 'creatureSpecial' }); // Named companion moves and Guard Charge may spend Hyped only once.
-                    const startedModular = window.Combat?.animalAttacks?.start(c, attackId, { target }) ||
+                    const attackCtx = window.Combat.animalAttacks.fundSpecialBase(c,attackId,{target},companionAttackCost * (window.AnimalAttackMastery?.stat(c,attackId,'staminaCostMul') ?? 1)); // Generic and extra costs share one funding decision.
+                    const startedModular = window.Combat?.animalAttacks?.start(c, attackId, attackCtx) ||
                       (dist > def.attackRangePx && attackId !== 'guardCharge' && window.Combat?.animalAttacks?.start(c, 'guardCharge', { target })); // At lunge range a rejected special needs a real approach, not an out-of-range bite.
                     if (!startedModular) window.FeyHypedAttacks?.clearCredit?.(c, 'creatureSpecial');
                     if (startedModular) {
@@ -11067,8 +11068,9 @@
           const aimAngle = player.angle;
           // A no-input dodge is a forward dodge, matching the direction used
           // to enter a climb instead of unexpectedly zipping backward.
-          dirX = Math.cos(aimAngle);
-          dirY = Math.sin(aimAngle);
+          const intent = window.ResourceSystem?.movementIntent?.(player, Math.cos(aimAngle), Math.sin(aimAngle)); // A forward roll without input still inherits steering afflictions.
+          dirX = intent?.x ?? Math.cos(aimAngle);
+          dirY = intent?.y ?? Math.sin(aimAngle);
         }
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem
@@ -11084,6 +11086,7 @@
         window.AdventuringJug?.beginDodge?.(player); // Only an accepted ordinary moving roll spends belt water.
         player.dodgeT = DODGE_DUR_S;
         window.FeyIllusions?.onDodgeStarted?.(player); // Panic multiplies the full authored roll time before the first swept movement step.
+        player._dodgeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Input already includes the current steering offset.
         player.dodgeDirX = dirX;
         player.dodgeDirY = dirY;
         player.dodgeCooldownT = DODGE_COOLDOWN_S;
@@ -11171,7 +11174,8 @@
         player.lunging = true;
         player.lungeT = durationS;
         player.lungeDur = durationS;
-        player._windLungeIntegrated = false; // Once wind perturbs a lunge, use incremental native sweeps for the rest of that lunge.
+        player._windLungeIntegrated = false; // Preserve accepted incremental travel once any modifier bends the path.
+        player._lungeRotationBaseline = window.ResourceSystem?.movementRotationRad?.(player) ?? 0; // Reticle already inherits camera yaw.
         player.lungeStartX = player.x;
         player.lungeStartY = player.y;
         player.lungeOriginX = player.x; // Immutable record of where this attack's lunge began (lungeStartX/Y are re-seated when a flight freezes); read by hanging ropes to turn lunge distance into swing force.
@@ -20599,7 +20603,7 @@
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const heavyDistanceMul = window.ResourceSystem?.timedDebuffModifier?.(player, 'dodgeLungeDistance') ?? 1; // Heavy reduces dodge travel over the unchanged dodge duration/iframe window.
           const dodgeSpeedPx = DODGE_SPEED_PX * heavyDistanceMul;
-          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
+          const dodgeMotion = window.ResourceSystem?.composeMovement?.(player, player.dodgeDirX * dodgeSpeedPx * travelDt, player.dodgeDirY * dodgeSpeedPx * travelDt, { mode: 'dodge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._dodgeRotationBaseline, rotationIntervalS: travelDt, reference: dodgeSpeedPx * travelDt, dt: travelDt }); // Input direction was already resolved by the compositor.
           const dodgeDx = dodgeMotion?.x ?? player.dodgeDirX * dodgeSpeedPx * travelDt, dodgeDy = dodgeMotion?.y ?? player.dodgeDirY * dodgeSpeedPx * travelDt;
           const dodgeStartX = player.x, dodgeStartY = player.y; // Report and charge the accepted sweep, not unrelated earlier frame movement.
           const desiredX = window.FormatUtils.clamp(player.x + dodgeDx, minX, maxX);
@@ -20607,6 +20611,7 @@
           const dodgeSwept = sweptMove(player.x, player.y, desiredX, desiredY, canPlayerDodgeOccupy); // Raised-support dodges use the same physical foot height as jumps, without altering native dodge timing or panicked-impact callbacks.
           player.x = dodgeSwept.x; player.y = dodgeSwept.y; // Commit physical contact before the impact can cause a lethal/respawn transition.
           window.AdventuringJug?.dodgeStep?.(player,dodgeStartX,dodgeStartY,player.x,player.y);
+          if (window.FeyIllusions?.isPanickedRolling?.(player)) window.FeyIllusions.onDodgeStep(player,dodgeStartX,dodgeStartY,player.x,player.y); // Reuse the accepted native sweep, including the final partial frame.
           if ((dodgeSwept.blockedX || dodgeSwept.blockedY) && window.FeyIllusions?.isPanickedRolling?.(player)) {
             const struck = dodgeSwept.blockedAt || { x: desiredX, y: desiredY }; // Real first rejected sweep center, not a slowdown heuristic.
             const descriptor = knockbackCollisionDescriptorAt(struck.x, struck.y, PLAYER_RADIUS * 0.72, player.dodgeDirX, player.dodgeDirY);
@@ -20614,6 +20619,7 @@
               descriptor, hooks: knockbackImpactHooks(player, descriptor, player.dodgeDirX, player.dodgeDirY),
               remainingPx: DODGE_SPEED_PX * Math.max(0, player.dodgeT) * heavyDistanceMul,
             })) {
+              window.FeyIllusions?.endDodge?.(player);
               player.dodging = false; player.dodgeT = 0;
               player.vx = 0; player.vy = 0;
               return; // The physical impact owner may already have killed/respawned the actor; do not overwrite that state.
@@ -20624,6 +20630,7 @@
           commitComposedMovement(player, dodgeMotion, Math.hypot(dodgeDx, dodgeDy), Math.hypot(player.x - dodgeStartX, player.y - dodgeStartY));
           if (player.prone) return; // The normal depletion path cancelled the action.
           if (player.dodgeT <= 0) {
+            window.FeyIllusions?.endDodge?.(player);
             player.dodging = false;
             player.vx = 0; player.vy = 0;
             window.AudioSystem?.playHeavyLandingSfx(currentArea, window.AudioSystem?.footstepTileAt(currentArea, player.x, player.y, window.GridTileAccessors.getActiveGrid()));
@@ -20673,9 +20680,8 @@
               return;
             }
           }
-          // Lunge direction is intentionally locked to the 3D reticle vector captured by beginCombatLunge.
-          // Targets may stop the attack when its collider reaches them, but neither focused-hostile auto-targeting
-          // nor later camera motion is allowed to bend the displacement away from that committed straight line.
+          // Native aim stays locked to the captured reticle. Only shared movement effects may bend travel;
+          // auto-targeting and ordinary camera movement cannot re-aim the committed attack.
           const committedLungeAngle = Math.atan2(player.lungeDirY, player.lungeDirX);
           facingAngle = committedLungeAngle;
           player.angle = committedLungeAngle;
@@ -20688,8 +20694,8 @@
           const minX = window.GridTileAccessors.getActiveMinCol() * TILE + PLAYER_RADIUS, maxX = window.GridTileAccessors.getActiveCols() * TILE - PLAYER_RADIUS;
           const minY = PLAYER_RADIUS, maxY = window.GridTileAccessors.getActiveRows() * TILE - PLAYER_RADIUS;
           const lungeStep = player.lungeDistancePx * Math.max(0, eased - priorProgress);
-          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
-          if (lungeMotion?.wind) player._windLungeIntegrated = true;
+          const lungeMotion = window.ResourceSystem?.composeMovement?.(player, player.lungeDirX * lungeStep, player.lungeDirY * lungeStep, { mode: 'lunge', scalarApplied: true, rotationApplied: true, rotationBaseline: player._lungeRotationBaseline, rotationIntervalS: travelDt, rotationEaseRemainingS: player.lungeT + travelDt, reference: lungeStep, dt: travelDt }); // A cone-halted lunge has no remaining horizontal budget.
+          if (lungeMotion?.wind || lungeMotion?.rotated) player._windLungeIntegrated = true;
           const desiredX = window.FormatUtils.clamp(player._windLungeIntegrated ? player.x + (lungeMotion?.x ?? player.lungeDirX * lungeStep) : player.lungeStartX + player.lungeDirX * player.lungeDistancePx * eased, minX, maxX);
           const desiredY = window.FormatUtils.clamp(player._windLungeIntegrated ? player.y + (lungeMotion?.y ?? player.lungeDirY * lungeStep) : player.lungeStartY + player.lungeDirY * player.lungeDistancePx * eased, minY, maxY);
           // Swept, not a single endpoint check — this recomputes an absolute
@@ -28359,6 +28365,7 @@
           });
           window.PerfProfiler?.end(miscWaterPerf);
           window.PerfProfiler?.end(miscGameplayPerf);
+          window.ResourceSystem?.advanceMovementClock?.(dt); // Integrate forward from frame start, then publish the shared time once.
         }
 
         window.BandageSystem?.update?.(dt, paused); // Heal after gameplay damage using the same clock/pause state as combat.

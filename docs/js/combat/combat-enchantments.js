@@ -114,7 +114,7 @@
       id: 'stormwake', displayName: 'Windblown', type: 'Base', alignment: 'Tothal',
       icon: '🌊', scalable: Object.freeze({ amount: true }),
       hitAffliction: Object.freeze({ id: 'windblownStamina', amount: 6 }),
-      description: 'Each hit adds Windblown Stamina and changes the world-space wind direction. The wind adds movement up to 50% of available speed on the ground or 75% in midair at 100 points; moving with it costs Footing (50% more in midair), moving against it slows travel. Naturally fades. Values scale with Immundanity.',
+      description: 'Each hit adds Windblown Stamina and changes the world-space wind direction. The wind adds movement up to 300% of available speed on the ground or 450% in midair at 100 points; moving with it costs Footing (50% more in midair), moving against it slows travel. Naturally fades. Values scale with Immundanity.',
     }),
     stonebind: Object.freeze({
       id: 'stonebind', displayName: 'Leadbound', type: 'Base', alignment: 'Hronal',
@@ -161,19 +161,19 @@
     }),
     feyDementedStamina: Object.freeze({
       id: 'feyDementedStamina', displayName: 'Demented Stamina', type: 'Base', alignment: 'Fey',
-      icon: '🌀', description: 'Each hit fills Demented Stamina. While afflicted, every Stamina point spent cumulatively twists perceived movement direction one degree, eased across the action.',
+      icon: '🌀', description: 'Each hit fills Demented Stamina. While afflicted, every Stamina point spent cumulatively twists perceived movement direction eight degrees, eased across the action.',
     }),
     feyPanickedStamina: Object.freeze({
       id: 'feyPanickedStamina', displayName: 'Panicked Stamina', type: 'Base', alignment: 'Fey',
-      icon: '⚡', description: 'Each hit fills Panicked Stamina. The next dodge burns the entire reserve IN ADDITION to its normal cost, gaining 10% travel per point; allies and walls can be struck.',
+      icon: '⚡', description: 'Each hit fills Panicked Stamina. The next dodge burns the entire reserve IN ADDITION to its normal cost, gaining 35% travel per point (up to 12×); allies and walls can be struck.',
     }),
     feyTurnabout: Object.freeze({
       id: 'feyTurnabout', displayName: 'False Bearing', type: 'Base', alignment: 'Fey',
-      icon: '↻', description: 'Every successful hit has a seeded chance to rotate the target 180°.',
+      icon: '↻', description: 'Every successful hit has a 50% seeded chance to rotate the target 180° and briefly reverse steering.',
     }),
     feyHypedPulse: Object.freeze({
       id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
-      icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Spending it on attacks produces a fast second impact worth 2% per Hyped point.',
+      icon: '✦', flurryBehavior: 'proc', description: 'A qualifying hit grants Hyped Stamina to the wielder. Attacks spend it only when it covers the full cost or no other usable Stamina remains; a fast second impact is worth 2% per Hyped point.',
     }),
     feyDreadPulse: Object.freeze({
       id: 'feyDreadPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',
@@ -637,7 +637,7 @@
 
   function applyFeyFlourish(event, def) {
     // Fey deliberately ignores ordinary positive Immundanity boosts. At a hard zero enchantment-power gate, illusions also fail.
-    window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId) });
+    return window.FeyIllusions?.apply?.(def.id, event.target, { weaponKey: event.weaponKey, attacker: event.attacker, actualDamage: event.actualDamage, effectMultiplier: levelMultiplier(event.weaponKey,def.id,event.slotId) }) ?? false;
   }
   // Planar effects share one data-driven application path; resource transactions own their unique behavior.
   function livingActor(actor) {
