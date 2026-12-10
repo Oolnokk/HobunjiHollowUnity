@@ -19,7 +19,8 @@ function fixture(roll = 0.14, poolReady = true) {
     Math: Object.assign(Object.create(Math), { random: () => roll }),
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     document: { getElementById: id => id === 'fishRingWrap' ? {querySelector:()=>ring} : null, createElementNS:element, dispatchEvent() {} },
-    location: { pathname: '/', search: '' }, setInterval() {},
+    location: { pathname: '/', search: '' }, setInterval() {}, requestAnimationFrame() {},
+    Image: class { set src(value) { this.onload?.(); } }, // FishCatalog's presentation assets are incidental to this headless test.
     RuntimeFrameScheduler: { register(id, fn) { callbacks.set(id, fn); } },
     InventoryStacks: { MAX_TOTAL: 999 },
     TownMine: {getTownValue:()=>townValue},
