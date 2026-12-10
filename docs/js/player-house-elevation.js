@@ -25,7 +25,7 @@
     const debugLog = typeof deps.debugLog === 'function' ? deps.debugLog : () => {};
     const scene = deps.scene || null;
     const PLAYER_HOUSE_LOGICAL_HEIGHT = 0.6; // Used when building the runtime subtle-elevation override and reporting debug state.
-    const TERRAIN_EDGE_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Material-ID terrain layer set by game.js; used to identify visible farm ground meshes on Three r128.
+    const TERRAIN_EDGE_LAYER = globalThis.HobunjiRenderLayers?.MATERIAL_SEAM_ID ?? 3; // Shared material-ID layer; terrain ownership additionally requires the explicit terrain stamp.
 
     let visualHeights = {}; // Current shared-algorithm center samples, used when deforming farm terrain meshes.
     let footprintFingerprint = ''; // Union-of-module footprint signature; skips terrain work for roof/feature-only rebuilds.
@@ -162,7 +162,10 @@
 
     function _terrainMeshWorldAnchor(obj) {
       if (!obj?.isMesh || obj.isInstancedMesh || !obj.geometry?.attributes?.position) return null;
-      if (!_hasTerrainEdgeLayer(obj)) return null;
+      // Material seam IDs are also assigned to furniture parts. Only the
+      // explicit terrain stamp from game.js identifies geometry we may bend;
+      // furniture is grounded by its root, never by rewriting its vertices.
+      if (obj.userData?.hobunjiTerrainEdgeIdColor == null || !_hasTerrainEdgeLayer(obj)) return null;
       if (obj.userData?.isBillboard || obj.userData?.terrainRenderChunkSource) return null;
       obj.updateMatrixWorld?.(true);
       const anchor = new THREE.Vector3(); // World-space tile center allows terrain nested under renderer groups to match the footprint.
@@ -236,7 +239,7 @@
       scene.add = function (...objects) {
         const result = sceneAddOriginal.apply(this, objects);
         // _markTerrainEdgeId runs immediately after scene.add in game.js, so
-        // defer one microtask before checking layer 3. Traverse each added root
+        // defer one microtask before checking the explicit terrain stamp. Traverse each added root
         // because terrain may now be nested under renderer wrapper groups.
         queueMicrotask(() => {
           for (const root of objects) {
