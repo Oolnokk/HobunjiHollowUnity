@@ -21,7 +21,7 @@ assert.equal(canUseAction('harpoon', 'fish', 5, 0), false, 'outside the grid is 
 assert.equal(canUseAction('hoe', 'fish', 2, 0), false, 'other tools do not gain fish action');
 
 const frenzySource = fs.readFileSync('docs/js/fishing-events.js', 'utf8'); // Live water-edge and bonus owner.
-const hook = '  hookWildTreasureInit();'; // Existing end-of-module setup, used to expose private helpers only in this fixture.
+const hook = '  hookFishingAssignment();'; // Existing end-of-module setup, used to expose private helpers only in this fixture.
 assert(frenzySource.includes(hook));
 const instrumented = frenzySource.replace(hook,
   '  window.__waterfallTest = { isWaterEdgeTile, frenzyAtReticle, frenzyState };\n' + hook);
@@ -56,9 +56,18 @@ fixture.frenzyState.event = {
   remainingHours: 1, ageRealSeconds: 0,
 }; // One live Frenzy marker at the crest.
 assert.equal(fixture.frenzyAtReticle(), true, 'crest marker is detected by the reticle');
+game.FishingFeatureDebug.forceGullet();
 assert.equal(game.Fishing.beginCast(), true, 'original cast still runs');
 assert.equal(game.Fishing.state.frenzyActive, true, 'waterfall cast gets the frenzy bonus');
+assert.equal(game.FishingFeatureDebug.status().gulletPending, true, 'a forced Gullet is eligible on an actual frenzy tile');
 assert(Math.abs(game.Fishing.state.biteAt - 1.8) < 1e-9, 'frenzy bite timer is reduced');
 aim = { col: 3, row: 3 };
 assert.equal(fixture.frenzyAtReticle(), false, 'unmarked neighboring water gets no bonus');
+game.FishingFeatureDebug.forceGullet();
+game.Fishing.beginCast();
+assert.equal(game.FishingFeatureDebug.status().gulletPending, false, 'even a forced Gullet cannot appear on ordinary water');
+assert.equal(game.FishingFeatureDebug.status().gulletTier, null, 'new cast clears the previous tier');
+aim = { col: 2, row: 3 };
+game.Fishing.beginCast();
+assert.equal(game.FishingFeatureDebug.status().gulletPending, true, 'forcing remains armed until the next successful frenzy cast');
 console.log('waterfall fishing and Frenzy integration passed');
