@@ -257,7 +257,7 @@ const contextualStart = gameSource.indexOf("        let rightStickOwner = 'camer
 const contextualEnd = gameSource.indexOf('        const heldControllerArch =', contextualStart);
 assert(contextualStart >= 0 && contextualEnd > contextualStart);
 const contextualSource = gameSource.slice(contextualStart, contextualEnd);
-function testContextualArch(kind, hand, move, look, grace = false, entries = true) {
+function testContextualArch(kind, hand, move, look, grace = false, entries = true, openerDown = true) {
   const calls = [];
   const makeHold = active => ({held:active, selectionStick:hand, lastScrollAt:0});
   const stick = values => ({x:values[0], y:values[1], rawMagnitude:Math.hypot(...values)});
@@ -266,10 +266,11 @@ function testContextualArch(kind, hand, move, look, grace = false, entries = tru
     window: {_desktopSelectionArc:{
       entryMenuOpen:()=>entries,
       entryControllerStick:()=>kind==='world'?hand:null,
+      entryControllerSource:()=>kind==='world'?'controller:Button2':null,
       scrollEntries:dir=>calls.push(['entries',dir]),
       scrollAmmo:dir=>calls.push(['ammo',dir]),
       scrollTool:dir=>calls.push(['tool',dir]),
-    }, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
+    }, ControllerInput:{frame:()=>({isDown:()=>openerDown})}, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
     rangedAmmoAction2Press:makeHold(kind==='ammo'),
     potionAction3Press:makeHold(kind==='potion'),
     toolSelectPress:makeHold(kind==='tool'),
@@ -292,6 +293,9 @@ for (const kind of ['ammo','potion','tool','overflow','world']) {
 }
 assert.deepEqual(testContextualArch('world','right',[1,0],[0,1]).movement,[0,0],'held world arch prevents movement out of interaction range even when right stick navigates');
 assert.deepEqual(testContextualArch('world','left',[0,1],[1,0]).camera,[0,0],'held world arch prevents camera rotation while browsing');
+assert.deepEqual(testContextualArch('world','left',[1,0],[0,0],false,true,false).calls,[],'the release frame cannot advance the highlighted destination');
+assert.match(selectorSource,/entryControllerStick\?\.\(\)[\s\S]{0,240}return;/,'dedicated equipment selector cannot steal the world arch');
+assert.match(gameSource,/hasPhysical\(source\)[\s\S]{0,260}entryControllerStick\?\.\(\)/,'existing physical release ownership is preserved and fresh gameplay presses are blocked');
 const quickBandage = testContextualArch('potion','left',[1,0],[0,-1],true);
 assert.deepEqual(quickBandage,{calls:[],movement:[1,0],camera:[0,-1]},'quick-bandage grace preserves movement and camera');
 assert.deepEqual(testContextualArch('none','left',[0,0],[1,0]).calls,[['entries',1]],'a generic unheld entries arch still defaults to right stick');
