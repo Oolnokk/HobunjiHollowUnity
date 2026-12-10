@@ -64,6 +64,18 @@ editor.setAnim({ sequence: 'attack', windupFrac: 0.2, strikeFrac: 0.4, holdFrac:
 assert.deepEqual(editor.poseAt(0.5).pose.secondaryGrip, { enabled: true }, 'hold phase keeps the strike pose object (grip fields)');
 assert.equal(editor.poseAt(0.5).phase, 'hold');
 
+
+for(const style of ['sweep','thrust']){
+ editor.setAnim({weaponIdle:true,style,sequence:'attack',windupFrac:0,strikeFrac:.4,holdFrac:.6,poses:authored});
+ for(const t of [0,.1,.4,.5,.8,1]){
+  const sample=editor.poseAt(t);
+  assert.equal(sample.phase,'neutral');
+  assert.deepEqual({...sample.pose},authored.neutral);
+ }
+}
+assert.ok(html.includes('if(anim.weaponIdle) neutralWeight=1'));
+assert.ok(html.includes('fitWeaponReach?.(toolHolder,currentToolKey,true)'));
+
 // Backhand mirroring negates exactly the game's mirrored channels.
 const flipped = editor.flipPose({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 });
 for (const key of SAP.POSE_KEYS) assert.equal(flipped[key], SAP.MIRRORED_POSE_KEYS[key] ? -({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 })[key] : ({ x: 1, y: 2, z: 3, pitch: 4, yaw: 5, bodyYaw: 6, roll: 7 })[key], `flip ${key}`);
