@@ -30,8 +30,8 @@
     "js/combat/combat-charged-breaker.js?v=20261210hypedFeyAudit2",
     "js/combat/combat-flurry.js?v=20261210hypedFeyAudit3",
     "js/combat/combat-loadout-ui.js?v=20261210conditionMasteriesAudit1",
-    "js/combat/combat-enchantments.js?v=20261210enchantBalance1",
-    "js/combat/fey-illusions.js?v=20261210enchantBalance1",
+    "js/combat/combat-enchantments.js?v=20261210enchantBalance3",
+    "js/combat/fey-illusions.js?v=20261210enchantBalance3",
     "js/combat/fey-hyped-attacks.js?v=20261210hypedFeyAudit5",
     "js/combat/weapon-enchantment-vfx.js?v=20261207hbe9b743",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
