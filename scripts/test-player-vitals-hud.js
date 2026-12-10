@@ -42,11 +42,19 @@ for (const resource of ['Health', 'Stamina', 'Footing']) {
     elements.set(id, element(id));
   }
 }
+elements.set('targetVitalsBar', element('targetVitalsBar'));
+for (const resource of ['Health', 'Stamina', 'Footing']) {
+  for (const part of ['Row', 'Fill', 'Segments', 'Normal', 'Cap']) {
+    const id = 'tvb' + resource + part;
+    elements.set(id, element(id));
+  }
+}
+let hudNow = 0; // Drives the target renderer's presentation-only rate limit.
 const storage = new Map(); // Stands in for localStorage so the preferences can be toggled and re-read.
 const context = {
   console,
   localStorage: { getItem: key => (storage.has(key) ? storage.get(key) : null), setItem: (key, value) => storage.set(key, String(value)) },
-  performance: { now: () => 0 },
+  performance: { now: () => hudNow },
   document: {
     getElementById: id => elements.get(id) || null,
     createElement: tag => element(tag),
@@ -72,7 +80,8 @@ const player = {
   exhaustion: { active: false, blackStamina: 100 },
   afflictions: {},
 }; // The local player injected into PlayerVitals and used by ResourceSystem capacity logic.
-context.Combat = { deps: { player } };
+let lockedEnemy = null; // Represents the actual combat lock, never the availability preview.
+context.Combat = { deps: { player, findAutoTarget: () => lockedEnemy } };
 context.ResourceSystem.initEntity(player);
 context.PlayerVitals.init({ player });
 const refresh = () => context.PlayerVitals.refreshVitalsHud(); // Invokes the game's actual DOM renderer without ticking time.
@@ -468,4 +477,60 @@ for (const [id, def] of Object.entries(context.ResourceSystem.AFFLICTIONS)) {
 for (const key of Object.keys(player.afflictions)) player.afflictions[key] = 0;
 player.health = 100; player.stamina = 100; player.footing = 100;
 refresh();
-console.log('player vitals HUD tests passed');
+// Locked enemy view runs the exact same renderer with its own DOM and state.
+assert.equal(shown('targetVitalsBar'), false, 'no actual target: no target HUD');
+const makeEnemy = id => ({ id, health: 100, maxHealth: 100, stamina: 100, maxStamina: 100,
+  footing: 100, maxFooting: 100, exhaustion: { active: false, blackStamina: 100 }, afflictions: {} });
+const enemy = makeEnemy('enemy-1');
+context.ResourceSystem.initEntity(enemy);
+lockedEnemy = enemy;
+refresh();
+assert.equal(shown('targetVitalsBar'), true);
+assert.equal(shown('vitalsBar'), false, 'enemy HUD does not reveal the fully recovered player HUD');
+for (const resource of ['Health', 'Stamina', 'Footing']) {
+  assert.equal(shown('tvb' + resource + 'Row'), true, 'all target pools show even when full');
+  assert.equal(elements.get('tvb' + resource + 'Fill').style.width, '100%');
+}
+enemy.health = 80;
+enemy.afflictions.bleedingHealth = 20;
+enemy.afflictions.windedStamina = 25;
+enemy.stamina = 75;
+enemy.footing = 50;
+hudNow += 40;
+refresh();
+assert.equal(elements.get('tvbHealthFill').style.width, '80%');
+assert.equal(elements.get('tvbHealthNormal').children[0].style.width, '60.0%');
+const enemyBleed = elements.get('tvbHealthSegments').children[0];
+assert.equal(enemyBleed.style.color, context.HOBUNJI_CONFIG.resourceRings.afflictionColors.bleedingHealth);
+assert.equal(enemyBleed.children[0].animationsPaused, true, 'enemy morphs stay static to keep the secondary HUD cheap');
+assert.equal(elements.get('tvbStaminaCap').hidden, false);
+assert.equal(pieceLabel(capPieces(elements.get('tvbStaminaCap'))[0]), 'Winded');
+assert.equal(elements.get('tvbFootingFill').style.width, '50%');
+assert.equal(context.PlayerVitals.getDebug().targetHud.target, 'enemy-1');
+assert.equal(player.health, 100, 'presentation must never mutate either actor');
+enemy.exhaustion.active = true;
+enemy.exhaustion.blackStamina = 42;
+hudNow += 40;
+refresh();
+assert.equal(elements.get('tvbStaminaFill').style.width, '42%');
+assert.equal(elements.get('tvbStaminaCap').hidden, true);
+const nextEnemy = makeEnemy('enemy-2');
+context.ResourceSystem.initEntity(nextEnemy);
+lockedEnemy = nextEnemy;
+refresh(); // No elapsed time: switching bypasses the steady-target throttle.
+assert.equal(elements.get('tvbHealthFill').style.width, '100%');
+assert.equal(elements.get('tvbHealthSegments').children.length, 0, 'old target afflictions disappear immediately');
+assert.equal(elements.get('tvbStaminaFill').style.width, '100%');
+assert.equal(context.PlayerVitals.getDebug().targetHud.target, 'enemy-2');
+nextEnemy.health = 0;
+refresh();
+assert.equal(shown('targetVitalsBar'), false, 'a dead target hides immediately even inside the throttle interval');
+lockedEnemy = enemy;
+refresh();
+lockedEnemy = null;
+refresh();
+assert.equal(shown('targetVitalsBar'), false, 'unlock clears the HUD immediately');
+assert.equal(context.PlayerVitals.getDebug().targetHud.target, null);
+assert.match(html, /id="navigationCompass"[\s\S]*?<div id="targetVitalsBar"/, 'target HUD follows the compass in the actual page');
+assert.match(css, /#targetVitalsBar \{\s*top: calc\(var\(--oy\) \+ 2 \* var\(--row\) \+ 40px\)/, 'target HUD is positioned below the compass');
+console.log('player and locked-target vitals HUD tests passed');
