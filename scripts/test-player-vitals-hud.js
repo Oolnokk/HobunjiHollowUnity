@@ -81,10 +81,13 @@ const player = {
   afflictions: {},
 }; // The local player injected into PlayerVitals and used by ResourceSystem capacity logic.
 let lockedEnemy = null; // Represents the actual combat lock, never the availability preview.
-context.Combat = { deps: { player, findAutoTarget: () => lockedEnemy } };
+context.Combat = { deps: { player, findAutoTarget: () => { throw new Error('HUD must not initiate target acquisition'); } } };
 context.ResourceSystem.initEntity(player);
 context.PlayerVitals.init({ player });
-const refresh = () => context.PlayerVitals.refreshVitalsHud(); // Invokes the game's actual DOM renderer without ticking time.
+const refresh = () => { // Simulate the two existing game owners without ticking time.
+  context.PlayerVitals.refreshVitalsHud();
+  context.PlayerVitals.refreshTargetVitalsHud(lockedEnemy);
+};
 const shown = id => elements.get(id).classList.contains('is-active'); // Checks per-resource HUD visibility.
 const bar = id => elements.get('vb' + id + 'Fill'); // Reads displayed width from the actual row fill.
 const capPieces = cap => cap.children.filter(child => child.className === 'vb-cap-piece'); // The lost-capacity cap holds one piece per capacity reducer.
@@ -492,6 +495,8 @@ for (const resource of ['Health', 'Stamina', 'Footing']) {
   assert.equal(elements.get('tvb' + resource + 'Fill').style.width, '100%');
 }
 enemy.health = 80;
+refresh();
+assert.equal(elements.get('tvbHealthFill').style.width, '100%', 'unchanged lock is throttled');
 enemy.afflictions.bleedingHealth = 20;
 enemy.afflictions.windedStamina = 25;
 enemy.stamina = 75;
@@ -503,6 +508,13 @@ assert.equal(elements.get('tvbHealthNormal').children[0].style.width, '60.0%');
 const enemyBleed = elements.get('tvbHealthSegments').children[0];
 assert.equal(enemyBleed.style.color, context.HOBUNJI_CONFIG.resourceRings.afflictionColors.bleedingHealth);
 assert.equal(enemyBleed.children[0].animationsPaused, true, 'enemy morphs stay static to keep the secondary HUD cheap');
+context.PlayerVitals.setAnimationsEnabled(true);
+assert.equal(enemyBleed.children[0].animationsPaused, true, 'player animation preference never animates the enemy HUD');
+context.PlayerVitals.setNamesEnabled(false);
+assert.equal(elements.get('targetVitalsBar').classList.contains('vb-fx-names'), false);
+context.PlayerVitals.setNamesEnabled(true);
+assert.equal(elements.get('targetVitalsBar').classList.contains('vb-fx-names'), true);
+context.PlayerVitals.setAnimationsEnabled(false);
 assert.equal(elements.get('tvbStaminaCap').hidden, false);
 assert.equal(pieceLabel(capPieces(elements.get('tvbStaminaCap'))[0]), 'Winded');
 assert.equal(elements.get('tvbFootingFill').style.width, '50%');
@@ -531,6 +543,25 @@ lockedEnemy = null;
 refresh();
 assert.equal(shown('targetVitalsBar'), false, 'unlock clears the HUD immediately');
 assert.equal(context.PlayerVitals.getDebug().targetHud.target, null);
+assert.equal(context.PlayerVitals.getDebug().targetHud.rows.health, '', 'unlocked diagnostics contain no stale enemy data');
+lockedEnemy = player;
+refresh();
+assert.equal(shown('targetVitalsBar'), false, 'the player cannot appear in the enemy HUD');
+lockedEnemy = { ...enemy, isCompanion: true };
+refresh();
+assert.equal(shown('targetVitalsBar'), false, 'companions cannot appear in the enemy HUD');
+lockedEnemy = enemy;
+refresh();
+assert.equal(shown('targetVitalsBar'), true);
+context.PlayerVitals.refreshTargetVitalsHud(null);
+assert.equal(shown('targetVitalsBar'), false, 'paused camera owner can hide the target HUD without ticking resources');
 assert.match(html, /id="navigationCompass"[\s\S]*?<div id="targetVitalsBar"/, 'target HUD follows the compass in the actual page');
 assert.match(css, /#targetVitalsBar \{\s*top: calc\(var\(--oy\) \+ 2 \* var\(--row\) \+ 40px\)/, 'target HUD is positioned below the compass');
+// Static layout contract; this unit harness has no CSS layout engine.
+assert.match(css, /#targetVitalsBar #tvbHealthRow \{ width: 100%; \}/);
+assert.match(css, /#targetVitalsBar #tvbStaminaRow \{ width: 90%; \}/);
+assert.match(css, /#targetVitalsBar #tvbFootingRow \{ width: 81%; \}/);
+assert.match(css, /#targetVitalsBar \.vb-row \{ margin-inline: auto; \}/);
+assert.match(css, /#targetVitalsBar \{[^}]*width: clamp\(270px, 34\.5vw, 630px\);[^}]*gap: \.14dvh;/);
+assert.match(css, /#targetVitalsBar \.vb-affliction-segment:is\([^)]*\.vb-effect-drip[^)]*\) \{ border: 0; \}/);
 console.log('player and locked-target vitals HUD tests passed');
