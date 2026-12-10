@@ -142,5 +142,8 @@ function testLateSkeeriAudio(){
 testLateSkeeriAudio();
 
 const wildlifeSource=fs.readFileSync(path.join(__dirname,'../docs/js/wildlife-spawn.js'),'utf8');
-const wildlifeTick=wildlifeSource.slice(wildlifeSource.indexOf('  function updateHostileSpawning(dt)'));
+const start=wildlifeSource.indexOf('  function updateHostileSpawning(');
+assert(start>=0,'wildlife tick must exist');
+const wildlifeTick=wildlifeSource.slice(start,wildlifeSource.indexOf('  function onZoneEntered(',start));
+assert(/if \(!arrivalOnly\) \{[\s\S]*?window\.SkeeriRuins\?\.update\?\.\(dt\)[\s\S]*?window\.TzatzulLiveVisuals\?\.tick\?\.\(dt, currentArea\)[\s\S]*?\n    \}/.test(wildlifeTick),'arrival preparation must not advance the flight or audio simulation');
 assert(wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')>=0 && wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')<wildlifeTick.indexOf('window.TzatzulLiveVisuals?.tick?.(dt, currentArea)'), 'Ruin flight state advances before its shared audio tick');
