@@ -589,7 +589,7 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
       const read = (x, z) => pixels[((31 - Math.floor(z * 4)) * 256 + Math.floor(x * 4)) * 4 + 3];
       try {
         draw();
-        const fallback = read(5.125, 3.125); // Before image load, fallback is still 50%.
+        const fallback = read(5.125, 3.125); // Before image load, fallback is the uniform 75%.
         const source = document.createElement('canvas');
         source.width = source.height = 4;
         const ctx = source.getContext('2d');
@@ -608,14 +608,19 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         };
         const compare = hole => {
           draw();
-          let maxError = 0, lo = 255, hi = 0;
+          let maxError = 0, lo = 255, hi = 0, colorLo = 255, colorHi = 0;
           for (let z = .125; z < 8; z += .25) for (let x = .125; x < 64; x += .25) {
             const actual = read(x,z);
             const value = hole && Math.floor(x) === 16 && Math.floor(z) === 3 ? 0 : expected(x,z);
             maxError = Math.max(maxError, Math.abs(actual-value));
-            if (value > 0) { lo = Math.min(lo, actual); hi = Math.max(hi, actual); }
+            if (value > 0) {
+              lo = Math.min(lo, actual); hi = Math.max(hi, actual);
+              const offset = ((31 - Math.floor(z * 4)) * 256 + Math.floor(x * 4)) * 4;
+              const red = pixels[offset]; // Premultiplied readback, comparable because alpha is constant.
+              colorLo = Math.min(colorLo, red); colorHi = Math.max(colorHi, red);
+            }
           }
-          return {maxError, lo, hi};
+          return {maxError, lo, hi, colorLo, colorHi};
         };
         const initial = compare(false); // All pixels, including X=16/32/48 chunk boundaries and the texture repeat.
         const repeatDelta = Math.abs(read(1.125, 3.125) - read(49.125, 3.125));
@@ -648,11 +653,12 @@ const pageErrors = []; // Captured so CI failures also have mobile-readable diag
         target.dispose(); renderer.dispose();
       }
     });
-    assert.ok(Math.abs(slushPixels.fallback-128) <= 1, 'slush fallback alpha before texture arrival');
+    assert.ok(Math.abs(slushPixels.fallback-191) <= 1, 'slush fallback alpha before texture arrival');
     for (const phase of ['initial','afterDig','afterFill','reentered']) {
       const result = slushPixels[phase]; // Compare actual GPU alpha against independent CPU bilinear reference.
       assert.ok(result.maxError <= 3, phase + ' world-space mask mismatch: ' + JSON.stringify(result));
-      assert.ok(result.hi-result.lo > 90, phase + ' has visible broad opacity variation');
+      assert.ok(Math.abs(result.lo-191)<=1 && Math.abs(result.hi-191)<=1, phase + ' has constant 75% alpha: ' + JSON.stringify(result));
+      assert.ok(result.colorHi-result.colorLo > 10, phase + ' retains visible mud-to-ice color variation: ' + JSON.stringify(result));
     }
     assert.ok(slushPixels.repeatDelta <= 1, '48-tile repeat is stable in real WebGL');
     assert.ok(slushPixels.dug && slushPixels.filled && slushPixels.inactive && slushPixels.dormantPollSkipped && slushPixels.reused,

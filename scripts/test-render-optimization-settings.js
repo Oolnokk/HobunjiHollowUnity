@@ -47,7 +47,7 @@ const calls = [];
 const log = (name, v) => { calls.push(name + ':' + v); return v; };
 let denMemo = true, wheelCross = true, leanSync = true, propOn = true, gearOnce = true, ownerLink = true, weaponLimit = 0, frameScope = true, treeOn = false, faceted = true;
 let mixedWaterPrune = false, replayRegistryMemo = false, slowClassificationFallback = false; // Independent replay pilots.
-let opaqueWaterNoReplays = false; // Standalone renderer initially uses legacy mode; game settings enable opaque mode at startup.
+let opaqueWaterNoReplays = false; // Standalone renderer initially uses legacy mode; game settings select the default master mode at startup.
 let staticWallMatrices = false; // Independent experimental matrix branch owner.
 let localRing = true, realTimeShadows = false; // Owner state for the two new performance policies.
 const registered = [];
@@ -116,7 +116,7 @@ assert.equal(JSON.parse(storage.get('hobunjiRenderOptimizations')).generatedOutl
 outlineSelect.value='none'; outlineSelect.dispatch('change');
 assert.equal(outlineMode,'none');
 replayMode='none'; S.applyStored();
-assert.equal(win.HeldObjectRenderOrder.getReplayMode(),'opaque','missing stored mode restores main’s shipped default');
+assert.equal(win.HeldObjectRenderOrder.getReplayMode(),'material','missing stored mode selects Per-pixel by default');
 
 // Stored choices were applied at load (unknown ids ignored).
 assert.equal(propOn, false, 'stored propBatches:false applied');
@@ -132,11 +132,12 @@ const input = id => document.getElementById('settingRenderOpt_' + id);
 for (const id of ['propBatches', 'denStateMemo', 'wheelListCrossFrame', 'leanDualWieldSync', 'gearParticlesOnce', 'npcWeaponsBasePass', 'replayScissor', 'frameScopedHooks', 'treeInstancing', 'facetedRocks', 'rainSheets', 'skyClouds']) assert.ok(input(id), id + ' has a toggle');
 for (const id of ['farmTileBatches', 'grassChunks', 'wildernessDistanceCull', 'hideFadedTrees', 'replayCull']) assert.equal(input(id), null, id + ': no owner here, no row');
 assert.equal(input('propBatches').checked, false, 'reflects the applied stored value');
-assert.equal(opaqueWaterNoReplays,true,'game startup enables opaque water without a stored override');
+assert.equal(opaqueWaterNoReplays,false,'game startup uses translucent Per-pixel without a stored override');
 assert.equal(input('opaqueWaterNoReplays'),null,'legacy checkbox is not rendered');
 assert.ok(S.benchmarkOptIns().some(t => t.id === 'opaqueWaterNoReplays'),'legacy A/B remains available');
 const replaySelect = document.getElementById('settingRenderOpt_heldReplayMode');
-assert.equal(replaySelect.value,'opaque');
+assert.equal(replaySelect.value,'material');
+assert.equal(replaySelect.children.find(o=>o.value==='material').textContent,'Per-pixel water and slush (default)');
 assert.deepEqual(replaySelect.children.map(o=>o.value),['opaque','full','water','none','material','depth']);
 const storageKey='hobunjiRenderOptimizations';
 const initialStored=JSON.parse(storage.get(storageKey));
@@ -144,20 +145,26 @@ for (const [legacy,expected] of [
   [{opaqueWaterNoReplays:false},'full'],
   [{opaqueWaterNoReplays:true,heldReplayMode:'material'},'opaque'],
   [{opaqueWaterNoReplays:false,heldReplayMode:'depth'},'depth'],
-  [{heldReplayMode:'water'},'water']
+  [{heldReplayMode:'water'},'water'],
+  [{heldReplayMode:'opaque'},'opaque'],
+  [{heldReplayMode:'material'},'material'],
+  [{heldReplayMode:'invalid'},'material']
 ]){
   storage.set(storageKey,JSON.stringify({...initialStored,...legacy}));
   S.applyStored();
   assert.equal(replaySelect.value,expected,'legacy preference migrated');
   assert.equal(opaqueWaterNoReplays,expected==='opaque');
-  assert.equal(JSON.parse(storage.get(storageKey)).opaqueWaterNoReplays,undefined);
+  const migrated=JSON.parse(storage.get(storageKey));
+  assert.equal(migrated.opaqueWaterNoReplays,undefined);
+  if(legacy.opaqueWaterNoReplays===true)assert.equal(migrated.heldReplayMode,'opaque','explicit legacy opaque survives the new default');
+  S.applyStored();assert.equal(replaySelect.value,expected,'migration survives reload');
 }
 for(const mode of ['full','water','none','material','depth','opaque']){
   replaySelect.value=mode;replaySelect.dispatch('change');
   assert.equal(win.HeldObjectRenderOrder.getReplayMode(),mode);
   assert.equal(opaqueWaterNoReplays,mode==='opaque');
   const saved=JSON.parse(storage.get(storageKey));
-  assert.equal(saved.heldReplayMode,mode==='opaque'?undefined:mode);
+  assert.equal(saved.heldReplayMode,mode==='material'?undefined:mode);
   assert.equal(saved.opaqueWaterNoReplays,undefined);
   opaqueWaterNoReplays=!opaqueWaterNoReplays;replayMode='full';S.applyStored();
   assert.equal(replaySelect.value,mode,'reload restores '+mode);
@@ -262,8 +269,8 @@ assert.equal(input('depthOutlineDistanceTaper').checked,false);
 assert.equal(input('depthOutlineWobble').checked,false);
 assert.equal(localRing,true); assert.equal(realTimeShadows,false);
 assert.equal(staticWallMatrices,false,'reset disables static wall experiment');
-assert.equal(opaqueWaterNoReplays,true,'reset re-enables opaque water');
-assert.equal(replaySelect.value,'opaque');
+assert.equal(opaqueWaterNoReplays,false,'reset restores translucent mode');
+assert.equal(replaySelect.value,'material');
 assert.equal(mixedWaterPrune,false);assert.equal(replayRegistryMemo,false);assert.equal(slowClassificationFallback,false);
 assert.deepEqual(actorXray, actorXrayDefaults);
 assert.deepEqual([animalXray.checked, enemyXray.checked, playerXray.checked], [true, false, true]);

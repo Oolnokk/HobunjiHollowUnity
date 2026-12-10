@@ -20,6 +20,7 @@
   if (window.RenderOptimizationSettings) return;
 
   const STORAGE_KEY = 'hobunjiRenderOptimizations';
+  const DEFAULT_HELD_REPLAY_MODE = 'material'; // Startup, reset and preference persistence share this default.
   const SECTION_ID = 'settingsSectionRenderOptimizations';
   const held = () => window.HeldObjectRenderOrder;
   let heldMemo = null, heldMemoAt = -Infinity;
@@ -162,7 +163,7 @@
       available: () => typeof window.ZoneVegetationCull?.setHideFadedOut === 'function',
       read: () => window.ZoneVegetationCull.snapshot?.().hideFadedOut, write: on => window.ZoneVegetationCull.setHideFadedOut(on) },
 
-    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: true,
+    { group: 'Held items and x-ray replays', id: 'opaqueWaterNoReplays', name: 'Opaque water / slush — disable replays', on: DEFAULT_HELD_REPLAY_MODE === 'opaque',
       applyDefaultAtStartup: true, benchmarkDefaultOn: true, // Game settings own the startup default; standalone replay tests keep the original renderer contract.
       desc: 'Temporary performance mode: water and slush write opaque depth; no held-item, actor X-ray or wet tint replays. Swimming height is independent of this switch. Restores your other replay settings when off.',
       available: () => typeof held()?.setOpaqueWaterNoReplays === 'function',
@@ -377,7 +378,7 @@
     if (!actual) return null;
     const stored = loadStored();
     delete stored.opaqueWaterNoReplays; // Migrate the old checkbox to one authoritative mode key.
-    if (actual === 'opaque') delete stored.heldReplayMode; else stored.heldReplayMode = actual;
+    if (actual === DEFAULT_HELD_REPLAY_MODE) delete stored.heldReplayMode; else stored.heldReplayMode = actual;
     saveStored(stored);
     refreshInputs();
     return actual;
@@ -392,11 +393,11 @@
       // over any experimental selection. Otherwise preserve a stored mode.
       const mode = stored.opaqueWaterNoReplays === true ? 'opaque'
         : ['full','water','none','material','depth','opaque'].includes(stored.heldReplayMode) ? stored.heldReplayMode
-        : stored.opaqueWaterNoReplays === false ? 'full' : 'opaque';
+        : stored.opaqueWaterNoReplays === false ? 'full' : DEFAULT_HELD_REPLAY_MODE;
       modeOwner.setReplayMode(mode);
       if (Object.hasOwn(stored, 'opaqueWaterNoReplays')) {
         delete stored.opaqueWaterNoReplays;
-        if (mode === 'opaque') delete stored.heldReplayMode; else stored.heldReplayMode = mode;
+        if (mode === DEFAULT_HELD_REPLAY_MODE) delete stored.heldReplayMode; else stored.heldReplayMode = mode;
         saveStored(stored);
       }
     }
@@ -419,7 +420,7 @@
   }
 
   function reset() {
-    held()?.setReplayMode?.('opaque');
+    held()?.setReplayMode?.(DEFAULT_HELD_REPLAY_MODE);
     window.WorldRenderPipeline?.setGeneratedOutlineMode?.(window.WorldRenderPipeline.defaultGeneratedOutlineMode || 'screen');
     for (const toggle of settingsToggles) if (toggle.available() && get(toggle.id) !== toggle.on) set(toggle.id, toggle.on);
     for (const toggle of settingsToggles) if (toggle.slider && toggle.available()) toggle.slider.write(toggle.slider.default);
@@ -493,11 +494,11 @@
     if (held()?.setReplayMode) {
       const row = el('label', 'settings-row');
       const label = el('div', 'settings-label');
-      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Opaque water / slush uses ordinary depth with opaque wet surfaces and no replays. Swimming height is independent of this choice. Full uses your actor X-ray settings. Water only stamps submerged portraits and wet equipment in one colorless mask, then corrects water/slush using existing world depth. No equipment color replay or ground rebuild. No replay uses ordinary depth. Per-pixel water and slush (experimental) tints the submerged parts of your character and held items using the rendered surface height. Uses one world draw without corrective redraws. Late wet depth uses real wet surfaces and reuses existing mist portrait depth silhouettes before the water, with no added draws. Dry art without a depth silhouette or with genuinely foreground water can still overlap; Per-pixel water and slush tests physical world-space submersion.'));
+      label.append(el('div', 'settings-name', 'Held item replay'), el('div', 'settings-desc', 'Opaque water / slush uses ordinary depth with opaque wet surfaces and no replays. Swimming height is independent of this choice. Full uses your actor X-ray settings. Water only stamps submerged portraits and wet equipment in one colorless mask, then corrects water/slush using existing world depth. No equipment color replay or ground rebuild. No replay uses ordinary depth. Per-pixel water and slush (default) tints the submerged parts of your character and held items using the rendered surface height. Uses one world draw without corrective redraws. Late wet depth uses real wet surfaces and reuses existing mist portrait depth silhouettes before the water, with no added draws. Dry art without a depth silhouette or with genuinely foreground water can still overlap; Per-pixel water and slush tests physical world-space submersion.'));
       const select = el('select');
       select.id = 'settingRenderOpt_heldReplayMode';
       select.style.cssText = 'max-width:45%;background:rgba(255,255,255,.06);border:1px solid var(--border-bright);color:var(--text);align-self:center';
-      for (const [value, name] of [['opaque','Opaque water / slush (default)'],['full','Full replay'],['water','Water only'],['none','No replay'],['material','Per-pixel water and slush (experimental)'],['depth','Late wet depth (experimental)']]) {
+      for (const [value, name] of [['opaque','Opaque water / slush'],['full','Full replay'],['water','Water only'],['none','No replay'],['material','Per-pixel water and slush (default)'],['depth','Late wet depth (experimental)']]) {
         const option = el('option', null, name); option.value = value; select.appendChild(option);
       }
       select.value = held().getReplayMode();
