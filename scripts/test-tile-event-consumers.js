@@ -8,6 +8,8 @@ const vm = require('node:vm');
 let listeners = new Set();
 let worldLookups = 0, now = 0;
 let metadataReads = 0, sceneryChecks = 0; // Count actual storage reads and static scene revalidation calls.
+let failMetaWrite = false; // Simulated failed discovery persistence.
+const toasts = []; // Only canonical successful discoveries may appear here.
 let worldId = 'w', year = 1, activeArea = 'zone'; // Exercise scope changes even when the player remains on the same tile.
 const layouts = new Map([['zone', { cols: 40, rows: 40, tiles: [], localeInstances: [] }],
   ['other', { cols: 40, rows: 40, tiles: [], localeInstances: [{ localeId:'other-landmark', name:'Other', category:'misc', x:5, y:5 }] }]]);
@@ -17,7 +19,7 @@ const player = { x: 5, y: 5 };
 const ctx = {
   console, Map, Set, Math, Number, Object, Array, Uint8Array, JSON,
   btoa: v => Buffer.from(v, 'binary').toString('base64'), atob: v => Buffer.from(v, 'base64').toString('binary'),
-  localStorage: { getItem: k => { if (k === 'hobunjiSaveMeta') metadataReads++; return store.get(k) ?? null; }, setItem: (k, v) => store.set(k, v) },
+  localStorage: { getItem: k => { if (k === 'hobunjiSaveMeta') metadataReads++; return store.get(k) ?? null; }, setItem: (k, v) => { if (k === 'hobunjiSaveMeta' && failMetaWrite) throw Error('fixture write failure'); store.set(k, v); } },
   WildernessLandmarkScenery: { update: () => { sceneryChecks++; } },
   document: { getElementById: () => null },
   DevCompanion: { registerStateProvider: (key, provider) => providers.set(key, provider) },
@@ -32,7 +34,7 @@ vm.runInContext(fs.readFileSync('docs/js/wilderness-map.js', 'utf8'), ctx);
 const mapDeps = {
   _zoneLayouts: layouts,
   tothalWorldId: () => { worldLookups++; return worldId; }, currentTothalYear: () => year,
-  _isZoneArea: a => layouts.has(a), getCurrentArea: () => activeArea, showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {},
+  _isZoneArea: a => layouts.has(a), getCurrentArea: () => activeArea, showToast(message) { toasts.push(message); }, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {},
 };
 ctx.WildernessMap.init(mapDeps);
 assert.equal(listeners.size, 1, 'fog reveal subscribes to PlayerTileEvents');
@@ -47,7 +49,7 @@ assert.equal(worldLookups, afterFirst, 'standing still does no lookups between e
 player.x = 6; for (const l of listeners) l({});
 ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > afterFirst, 'a tile event triggers a reveal pass');
-assert.equal(sceneryChecks, 1, 'moving across a tile does not revalidate static scenery inside its cadence');
+assert.equal(sceneryChecks, 2, 'the scenery owner must check its scene/layout identity on a tile event, even within one second');
 const workAfterEvent = providers.get('wildernessFogWork')();
 const secondEncoding = providers.get('wildernessFogEncoding')();
 assert.equal(secondEncoding.blocksEncoded - firstEncoding.blocksEncoded, 1, 'frontier dirties only its first encoding block');
@@ -110,7 +112,7 @@ assert.equal(counters().full,full+1,'reinitialization drops previous frontier pr
 // Known locales use the storage guard's live revision; unguarded hosts retain storage reads.
 store.set('hobunjiSaveMeta', JSON.stringify({worlds:[{id:'w2',discoveredLocales:{'other-landmark':{name:'Other'}}}]}));
 let revision = 1; // Simulates the guard tracking locale metadata writes.
-ctx.HobunjiStorageQuota = { getSaveMetaLocaleRevision: () => revision };
+ctx.HobunjiStorageQuota = { getSaveMetaLocaleRevision: () => revision, getSaveMetaRevision: () => revision };
 player.x=5; player.y=5; const beforeKnown=metadataReads;
 for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPlayer();
 assert.equal(metadataReads,beforeKnown+1,'first guarded discovery reads metadata');
@@ -118,6 +120,31 @@ player.x=6; for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPl
 assert.equal(metadataReads,beforeKnown+1,'repeated movement past a known locale reuses guarded metadata');
 revision++; player.x=7; for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPlayer();
 assert.equal(metadataReads,beforeKnown+2,'changed metadata revision forces a new read');
+// A cross-tab write can be visible before its storage event has been delivered.
+// A discovery must merge only its delta, not overwrite the newer canonical record.
+const newLayout = layouts.get('other');
+newLayout.localeInstances.push({localeId:'new-landmark',name:'New',category:'misc',x:7,y:5});
+const fresh = JSON.parse(store.get('hobunjiSaveMeta'));
+fresh.worlds[0].discoveredLocales.external = {name:'External',firstDiscoveredYear:1};
+store.set('hobunjiSaveMeta',JSON.stringify(fresh)); // Revision intentionally unchanged.
+const beforeWrite = toasts.length;
+failMetaWrite=true; player.x=8; for(const l of listeners)l({}); ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(toasts.length,beforeWrite,'failed discovery must not announce success');
+assert.equal(JSON.parse(store.get('hobunjiSaveMeta')).worlds[0].discoveredLocales['new-landmark'],undefined);
+failMetaWrite=false; now+=1001; ctx.WildernessMap.updateFogAroundPlayer();
+const persisted=JSON.parse(store.get('hobunjiSaveMeta')).worlds[0].discoveredLocales;
+assert.equal(persisted.external.name,'External','newer canonical records survive a stale cached discovery');
+assert.equal(persisted['new-landmark'].name,'New','stationary retry succeeds without another tile crossing');
+assert.equal(toasts.length,beforeWrite+1,'successful retry announces exactly once');
+now+=1001; ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(toasts.length,beforeWrite+1,'idle recheck must not announce duplicates');
+// Same area, dimensions and tile, but the layout itself has been replaced.
+layouts.set('other',{...newLayout,localeInstances:[...newLayout.localeInstances,{localeId:'replacement-landmark',name:'Replacement',category:'misc',x:8,y:5}]});
+const previousSceneryChecks=sceneryChecks, previousPasses=counters().passes;
+now+=1001; ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(sceneryChecks,previousSceneryChecks+1,'same-area replacement revalidates collision-owning scenery');
+assert.equal(counters().passes,previousPasses,'same-tile layout replacement does not re-reveal unchanged fog bits');
+assert.equal(JSON.parse(store.get('hobunjiSaveMeta')).worlds[0].discoveredLocales['replacement-landmark'].name,'Replacement','same-tile replacement discovers a newly placed locale');
 ctx.WildernessMap.init({ ...{}, _zoneLayouts: new Map(), tothalWorldId: () => 'w', currentTothalYear: () => 1, _isZoneArea: () => false, getCurrentArea: () => 'x', showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {} });
 assert.equal(listeners.size, 1, 're-init replaces rather than stacks the subscription');
 assert.equal(providers.size, 2, 're-init replaces both mobile fog providers');
