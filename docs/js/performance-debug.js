@@ -757,6 +757,76 @@
     return 'unknown call site';
   }
 
+  // Lunge-only attribution reuses the existing wrappers, not the live profiler.
+  const CALLBACK_MIN_MS=2, CALLBACK_LIMIT=256, CALLBACK_STACKS_PER_SECOND=12;
+  const callbackRecent=[],callbackLabels=new WeakMap(); // Bounded spans; weak callback identity labels.
+  let callbackEvictedThrough=-Infinity,callbackEpoch=0,callbackStackWindow=-Infinity,callbackStacks=0;
+  let callbackTimeoutRestore=null; // One-shot timer hook is installed only while armed.
+  function callbackRecording(){return hitchEnabled&&hitchMode==='lunge'&&hitch.area!==null&&!hitchSuspended();}
+  function callbackLabel(callback){
+    const cached=callbackLabels.get(callback);
+    if(cached!==undefined)return cached;
+    const now=performance.now();
+    if(now-callbackStackWindow>=1000){callbackStackWindow=now;callbackStacks=0;}
+    if(callbackStacks>=CALLBACK_STACKS_PER_SECOND)return callback.name?'function '+callback.name:'unattributed closure (stack budget)';
+    callbackStacks++;
+    const label=callSiteLabel();
+    const end=performance.now();
+    if(end-now>=CALLBACK_MIN_MS)recordCallbackSpan('recorder: callback label',now,end);
+    callbackLabels.set(callback,label);
+    return label;
+  }
+  function resetCallbackEvidence(){
+    callbackRecent.length=0;callbackEvictedThrough=-Infinity;callbackEpoch++;
+    callbackStackWindow=-Infinity;callbackStacks=0;
+  }
+  function attachCallbackSpan(report,span){
+    const evidence=gapEvidenceByReport.get(report);
+    if(!evidence||report.captureBuild?.callbackAttribution!==true)return;
+    const end=report.timeline.recoveryEnded==='pending'?Math.max(evidence.end,span.endMs):evidence.end;
+    if(span.startMs>=end||span.endMs<=evidence.start)return;
+    if(evidence.callbacks.length>=CALLBACK_LIMIT){evidence.callbackTruncated=true;return;}
+    evidence.callbacks.push(span);
+  }
+  function recordCallbackSpan(label,start,end){
+    if(!callbackRecording()||end-start<CALLBACK_MIN_MS)return;
+    const span={label:String(label).slice(0,160),startMs:start,endMs:end}; // No retained closures, arguments or DOM nodes.
+    callbackRecent.push(span);
+    if(callbackRecent.length>CALLBACK_LIMIT){
+      const removed=callbackRecent.shift();
+      callbackEvictedThrough=Math.max(callbackEvictedThrough,removed.endMs);
+    }
+    for(const report of hitchHistory)if(report.area===hitch.area)attachCallbackSpan(report,span);
+  }
+  function runProfiledCallback(kind,label,callback,self,args){
+    const profile=profilerEnabled,record=callbackRecording();
+    if(!profile&&!record)return callback.apply(self,args);
+    const epoch=callbackEpoch,previous=hitchTimingPrevious,start=performance.now();
+    try{return callback.apply(self,args);}
+    finally{
+      const end=performance.now();
+      try{
+        if(profile)recordSubsystem(kind+': '+label,end-start);
+        // Main scheduler RAF is already measured by its exclusive observer.
+        if(record&&epoch===callbackEpoch&&!(kind==='rAF'&&previous!==hitchTimingPrevious))
+          recordCallbackSpan(kind+': '+label,start,end);
+      }catch(_){} // Never replace a callback's exception with a diagnostic error.
+    }
+  }
+  function installCallbackTimeout(){
+    if(callbackTimeoutRestore||typeof root.setTimeout!=='function')return;
+    const native=root.setTimeout;
+    function profiledTimeout(callback,delay,...args){
+      if(typeof callback!=='function'||!callbackRecording())return native.call(root,callback,delay,...args);
+      const label=callbackLabel(callback);
+      return native.call(root,function hobunjiTimedTimeout(...cbArgs){
+        return runProfiledCallback('setTimeout',label,callback,this,cbArgs);
+      },delay,...args);
+    }
+    root.setTimeout=profiledTimeout;
+    callbackTimeoutRestore=()=>{if(root.setTimeout===profiledTimeout)root.setTimeout=native;callbackTimeoutRestore=null;};
+  }
+
   function installRafProfiler() {
     const nativeRaf = root.requestAnimationFrame;
     if (typeof nativeRaf !== 'function' || nativeRaf.__hobunjiRafProfiled) return;
@@ -781,17 +851,14 @@
     const rafLabelCache = new WeakMap();
     function profiledRequestAnimationFrame(callback) {
       if (typeof callback !== 'function') return boundNativeRaf(callback);
-      if (!profilerEnabled) return boundNativeRaf(callback);
+      if (!profilerEnabled && !callbackRecording()) return boundNativeRaf(callback);
       let label = rafLabelCache.get(callback);
       if (label === undefined) {
-        label = callSiteLabel(); // Captured HERE (scheduling time), not inside the callback below (run time) -- the stack only shows the real caller before requestAnimationFrame returns.
-        rafLabelCache.set(callback, label);
+        label = profilerEnabled ? callSiteLabel() : callbackLabel(callback); // Lunge-only closures share a capped stack budget.
+        if(profilerEnabled||callbackLabels.has(callback))rafLabelCache.set(callback,label);
       }
       return boundNativeRaf(function hobunjiTimedRafCallback(...args) {
-        const start = performance.now();
-        const result = callback.apply(this, args);
-        recordSubsystem('rAF: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('rAF',label,callback,this,args);
       });
     }
     profiledRequestAnimationFrame.__hobunjiRafProfiled = true;
@@ -820,11 +887,7 @@
       if (typeof callback !== 'function') return new NativeMutationObserver(callback);
       const label = callSiteLabel(); // Captured at construction time -- stable for this observer's entire lifetime, unlike the per-call rAF label.
       return new NativeMutationObserver(function hobunjiTimedMutationCallback(...args) {
-        if (!profilerEnabled) return callback.apply(this, args);
-        const start = performance.now();
-        const result = callback.apply(this, args);
-        recordSubsystem('MutationObserver: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('MutationObserver',label,callback,this,args);
       });
     }
     ProfiledMutationObserver.prototype = NativeMutationObserver.prototype;
@@ -854,11 +917,7 @@
       if (typeof callback !== 'function') return boundNativeSetInterval(callback, delay, ...args);
       const label = callSiteLabel();
       return boundNativeSetInterval(function hobunjiTimedIntervalCallback(...cbArgs) {
-        if (!profilerEnabled) return callback.apply(this, cbArgs);
-        const start = performance.now();
-        const result = callback.apply(this, cbArgs);
-        recordSubsystem('setInterval: ' + label, performance.now() - start);
-        return result;
+        return runProfiledCallback('setInterval',label,callback,this,cbArgs);
       }, delay, ...args);
     }
     profiledSetInterval.__hobunjiIntervalProfiled = true;
@@ -1725,6 +1784,7 @@
     clearHitchTimeline('baseline reset'); hitchActivities.length=0;
     hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
     gapBrowserRecent.length=0;gapBrowserEvictedThrough=-Infinity;
+    resetCallbackEvidence();
   }
 
   function updateLagSnapshotStatusUI() {
@@ -1812,8 +1872,9 @@
   }
   function beginGapEvidence(report,now) {
     const frames=timelineFrames(report),start=frames[0]?.schedulerStartMs??report.intervalStartMs;
-    const evidence={start,end:Math.max(now,frames.at(-1)?.schedulerEndMs??now),entries:[],truncated:gapBrowserEvictedThrough>start};
+    const evidence={start,end:Math.max(now,frames.at(-1)?.schedulerEndMs??now),entries:[],truncated:gapBrowserEvictedThrough>start,callbacks:[],callbackTruncated:callbackEvictedThrough>start};
     gapEvidenceByReport.set(report,evidence);
+    for(const span of callbackRecent)attachCallbackSpan(report,span);
     for(const item of gapBrowserRecent){
       if(item.startMs>=evidence.end||item.startMs+item.durationMs<=start||!report.browser?.[item.type]?.supported)continue;
       item.detail ||= hitchBrowserDetail(item.type,item.entry,item.startMs,item.durationMs);
@@ -1840,13 +1901,13 @@
   }
   function summarizeFrameGaps(report) {
     const evidence=gapEvidenceByReport.get(report),frames=timelineFrames(report),gaps=[];
-    const entries=evidence?.entries||[],activities=[...(report.timeline?.activities||[]),...(report.timeline?.recoveryActivities||[])];
+    const entries=evidence?.entries||[],callbacks=evidence?.callbacks||[],activities=[...(report.timeline?.activities||[]),...(report.timeline?.recoveryActivities||[])];
     for(let i=1;i<frames.length;i++){
       const previous=frames[i-1],next=frames[i];
       if(next.frameId!==previous.frameId+1||previous.area!==next.area||!previous.driverCompleted||!next.driverCompleted)continue;
       const lo=previous.schedulerEndMs,hi=next.schedulerStartMs;
       if(hi<lo)continue;
-      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],bySource=new Map(),byProducer=new Map();
+      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],callbackSpans=[],namedCallbacks=[],bySource=new Map(),byProducer=new Map(),byCallback=new Map();
       const clip=(a,b)=>clippedInterval(a,b,lo,hi);
       for(const entry of entries){
         const end=entry.startMs+entry.durationMs,span=clip(entry.startMs,end);
@@ -1868,10 +1929,18 @@
       for(const event of activities){
         const part=clip(event.startMs,event.endMs);if(part){producers.push(part);if(!byProducer.has(event.label))byProducer.set(event.label,[]);byProducer.get(event.label).push(part);}
       }
+      for(const event of callbacks){
+        const part=clip(event.startMs,event.endMs);if(!part)continue;
+        callbackSpans.push(part);
+        if(!event.label.includes('unattributed closure')&&!event.label.includes('unknown call site')&&!event.label.includes(': function '))namedCallbacks.push(part);
+        if(!byCallback.has(event.label))byCallback.set(event.label,[]);byCallback.get(event.label).push(part);
+      }
       const recorder=Number.isFinite(next.previousRecorderTailMs)?clip(lo,lo+next.previousRecorderTailMs):null;
       const browserEnvelopeMs=unionIntervalMs([...tasks,...loafs]);
-      const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,recorder]);
+      const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,...callbackSpans,recorder]);
       const taskOrScriptMs=unionIntervalMs([...tasks,...scripts,...producers,recorder]); // LoAF coverage alone does not identify work.
+      const identifiedMs=unionIntervalMs([...scripts,...producers,...namedCallbacks,recorder]); // Unknown long-task envelopes alone are not named work.
+      const allMeasuredMs=unionIntervalMs([...tasks,...scripts,...producers,...callbackSpans,recorder]);
       gaps.push({previousFrameId:previous.frameId,nextFrameId:next.frameId,startMs:lo,endMs:hi,gapMs:hi-lo,
         recorderTailMs:recorder?recorder[1]-recorder[0]:Number.isFinite(next.previousRecorderTailMs)?0:null,
         longTaskOverlapMs:report.browser?.longtask?.supported?unionIntervalMs(tasks):null,
@@ -1880,6 +1949,10 @@
         renderPhaseOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(render):null,
         styleToEndOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(layout):null,
         producerActivityOverlapMs:unionIntervalMs(producers),
+        callbackOverlapMs:unionIntervalMs(callbackSpans),namedCallbackOverlapMs:unionIntervalMs(namedCallbacks),
+        identifiedWorkOverlapMs:identifiedMs,notCoveredByIdentifiedWorkMs:Math.max(0,hi-lo-identifiedMs),
+        notCoveredByMeasuredTaskScriptProducerOrCallbackMs:Math.max(0,hi-lo-allMeasuredMs),
+        callbackSources:[...byCallback].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,8),
         browserEnvelopeMs,uncoveredByReportedIntervalsMs:Math.max(0,hi-lo-measuredEnvelopeMs),
         taskScriptOrProducerOverlapMs:taskOrScriptMs,notCoveredByTaskScriptOrProducerMs:Math.max(0,hi-lo-taskOrScriptMs),
         nextRafCallbackDelayMs:Number.isFinite(next.rafTimestamp)?hi-next.rafTimestamp:null,
@@ -1889,8 +1962,9 @@
     }
     return {gaps,evidenceEntries:entries.length,evidenceMayBeTruncated:!!evidence?.truncated,
       omittedBrowserScripts:entries.reduce((sum,e)=>sum+(e.omittedGapScripts||0),0),
-      evidence:entries, // Raw bounded spans permit independent reanalysis of gaps and cross-report deduplication.
-      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByTaskScriptOrProducerMs, not just uncoveredByReportedIntervalsMs. RAF timestamp differences describe browser callback timing, not GPU latency. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
+      callbackAttribution:{enabled:report.captureBuild?.callbackAttribution===true,minimumMs:CALLBACK_MIN_MS,stackBudgetPerSecond:CALLBACK_STACKS_PER_SECOND,entries:callbacks,mayBeTruncated:!!evidence?.callbackTruncated},
+       evidence:entries, // Raw bounded spans permit independent reanalysis of gaps and cross-report deduplication.
+      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByTaskScriptOrProducerMs, not just uncoveredByReportedIntervalsMs. RAF timestamp differences describe browser callback timing, not GPU latency. Callback spans are inclusive synchronous wall time, not additive. Timers scheduled before arming, early registered callbacks, promises, events and sub-2ms callbacks are incompletely observed. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
   }
   function exportHitchHistory() {
     drainHitchBrowser();
@@ -2167,7 +2241,7 @@
       captureBuild:{commit:typeof location!=='undefined'?(location.pathname||'').match(/(?:^|\/)([a-f0-9]{40})(?:\/|$)/i)?.[1]||null:null,
         renderer:renderer?.isWebGPURenderer?'webgpu-renderer':renderer?.isWebGLRenderer?'webgl-renderer':null,
         backend:scalar(renderer?.backend?.constructor?.name),pixelRatio:numeric(renderer?.getPixelRatio?.()),
-        fullResidency:root.WildernessChunks?.isFullMode?.()??null,profilerEnabled,gpuSyncDiagnosticEnabled},
+        fullResidency:root.WildernessChunks?.isFullMode?.()??null,profilerEnabled,gpuSyncDiagnosticEnabled,callbackAttribution:hitchMode==='lunge'},
       intervalStartMs: intervalStart, intervalEndMs: ts,
       intervalBreakdown:hitchIntervalBreakdown(intervalStart,ts,area,frameId),
       browser: hitchBrowserReport(ts - dt),
@@ -2304,6 +2378,7 @@
     if (enabled === hitchEnabled) return;
     if (!enabled) { drainHitchBrowser(); stopHitchBrowser(); stopHitchTimings(); }
     hitchEnabled = enabled;
+    if(enabled&&hitchMode==='lunge')installCallbackTimeout();else callbackTimeoutRestore?.();
     hitchMenu = enabled ? document.getElementById('menuPanel') : null;
     resetHitchBaseline();
     if (hitchEnabled && !hitchRegistered) {
