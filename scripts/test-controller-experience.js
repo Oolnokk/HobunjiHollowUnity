@@ -223,6 +223,11 @@ function testArchHand(action, code, expected) {
     now += elapsed;
     subscriber({ pad: { index: 0, axes }, now, pressed: new Set(fresh ? [code] : []), isDown: key => held && key === code });
   };
+  w._desktopSelectionArc={entryControllerStick:()=> 'left'};
+  tick([0,0,0,0], true, true);
+  assert.equal(w.ControllerSelectionUI.getDebug().pendingAction,null,'a held world arch blocks a newly pressed independent selector');
+  assert.equal(w.ControllerSelectionUI.getDebug().activeAction,null,'a held world arch cannot be replaced by an equipment selector');
+  delete w._desktopSelectionArc;
   tick([0,0,0,0], true, true);
   tick([0,0,0,0], true, false, 400);
   assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, expected);
