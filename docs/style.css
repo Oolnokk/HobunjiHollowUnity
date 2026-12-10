@@ -512,6 +512,8 @@
       border-bottom-width: max(1px, .28dvh);
       transition: none;
     }
+    /* SVG silhouettes own their outline; do not draw a straight rim across them. */
+    #targetVitalsBar .vb-affliction-segment:is(.vb-effect-drip, .vb-effect-brittle, .vb-effect-starved, .vb-effect-balloon, .vb-effect-crenellated) { border: 0; }
     #targetVitalsBar .vb-fill { transition: none; }
     #targetVitalsBar .vb-shape-svg path { stroke-width: max(1px, .28dvh); }
     #navigationCompass:not(.show) + #targetVitalsBar,
