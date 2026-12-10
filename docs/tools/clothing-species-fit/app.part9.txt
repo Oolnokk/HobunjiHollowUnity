@@ -39,7 +39,7 @@ async function withThreePreviewDeadline(promise,timeoutMs,step){
   }finally{clearTimeout(timer)}
 } // A slow third-party 3D dependency cannot leave the preview in an infinite loading state.
 async function updateThreePreview(){
-  if(!R.body)return;
+  if(!R.body||document.body.dataset.fitWorkspace==='wind')return;
   if(!startOptionalThreePreview()){
     if(E.match3D.checked)E.match3DStatus.textContent='3D is not available yet; displaying raw sprite art. Use Retry runtime if it does not load.';
     return;
@@ -159,6 +159,7 @@ async function updateThreePreview(){
 }
 function scheduleThreePreview(delay=90){
   clearTimeout(R.three.buildTimer);
+  if(document.body.dataset.fitWorkspace==='wind')return;
   R.three.buildTimer=setTimeout(()=>updateThreePreview(),delay);
 }
 function render(scheduleRig=true){

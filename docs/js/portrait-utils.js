@@ -1647,6 +1647,9 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // hatOverflowPad logical px on every side so pixels past the 200x200 portrait square survive at the same scale.
   const hatOverflowPad = Math.max(0, Number(renderOptions?.hatOverflowPad) || 0);
   const hatOnly = hatOverflowPad > 0 || renderOptions?.hatOnly === true;
+  const windRuntime = window.HobunjiPortraitWindRuntime; // Shared native-mask compositor; disabled for partial or mutable authoring bakes.
+  const windFullPortrait = !hatOnly && !onlyTorsoSprite && !onlyHeadSprite && !headCosmeticsOnly && !omitHeadSpriteAndCosmetics && !layerImageOverrides;
+  if(!windFullPortrait)windRuntime?.clear(canvas);
   const breathingComposer   = renderOptions?.breathingComposer ?? window.portraitBreathingComposer ?? null;
   const breathingPhaseOffset = Number(renderOptions?.breathingPhaseOffsetMs) || 0;
   const seatId = renderOptions?.seatId ?? null;
@@ -1908,7 +1911,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         if (!entry?.metalState || !entry?.layer?.url || window.MetalArmorSystem?.isMetalPortraitLayer?.(entry.layer, entry.metalState) === false) continue; // Dyeable textile panels must never be baked into a metal tint or stripped of their cloth tint.
         try {
           const prepared = await window.MetalArmorSystem.preparePortraitLayers([entry.layer], entry.metalState);
-          if (prepared?.[0]) entry.layer = prepared[0];
+          if (prepared?.[0]) {
+            entry.windSourcePath = entry.layer.url; // Authored mask identity survives a generated metal/recolor URL.
+            entry.layer = prepared[0];
+          }
           entry.tint = { mode: 'none' }; // ToolMetalRecolor already baked alloy color, patina, plating, and authored removal into the pixels.
         } catch (error) {
           console.warn('[portrait] metal armor preparation failed; using ordinary cosmetic tint fallback', error);
@@ -2037,6 +2043,54 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
       sx: layer?.sx ?? 1,
       sy: layer?.sy ?? 1,
     };
+
+  // Native masks use exactly the portrait layer rectangle and rear orientation.
+  // Default body/clothing masks are generated lazily; authored records override them.
+  const finishWindRigidity = () => {
+    if(!windFullPortrait||!windRuntime)return;
+    const maskAPI=window.HobunjiPortraitWindMask;
+    if(!maskAPI)return;
+    const layers=[];
+    const note=(path,xform,warp=false,clip=null,sourcePath=path,hardness=100)=>{
+      const image=imgMap.get(path);
+      if(image)layers.push({path:sourcePath,image,xform,warp,clip,hardness});
+    };
+    const hardnessFor=(entry,body=false)=>maskAPI.defaultHardness({
+      body,slot:entry.group?.slot,materialKind:entry.layer?.materialKind,materialTag:entry.group?.materialTag,
+      metal:!!entry.metalState?.blueprintId
+    });
+    const noteList=(list,warp=false,body=false)=>{
+      for(const entry of list)note(entry.layer.url,resolveXform(entry.layer),warp,null,entry.windSourcePath||entry.layer.url,hardnessFor(entry,body));
+    };
+    for(const list of [baseLeftArmLayers,baseTorsoLayers,baseRightArmLayers])noteList(list,true,true);
+    for(const list of [torsoClothingLayers,overwearLayers,hoodBackLayers])noteList(list,true);
+    for(const list of [preBackLayers,sideLeftLayers,rightSideHairLayers,frontHairLayers,hatUnderLayers,hatOverLayers,pauldronLayers,maskLayers])noteList(list);
+    if(renderBehindView){
+      const rearTrim=_isFurLinedHood(hood)&&hoodLayers[0]?.layer?.paletteColorKey==='B'?hoodLayers[0]:null;
+      for(const entry of hoodLayers){
+        const xf=resolveXform(entry.layer);
+        if(entry===rearTrim){
+          const cropTop=PORTRAIT_CH/2-xf.ax*PORTRAIT_L-PORTRAIT_L*xf.sy*.30;
+          note(entry.layer.url,xf,true,[0,cropTop,PORTRAIT_CW,PORTRAIT_CH],entry.windSourcePath||entry.layer.url,hardnessFor(entry));
+        }else note(entry.layer.url,xf,true,null,entry.windSourcePath||entry.layer.url,hardnessFor(entry));
+      }
+      noteList(behindSnowgogglesLayers);
+    }else{
+      noteList(hoodLayers,true);
+      for(const list of [facialHairLayers,eyesLayers,upperFaceLayers,elevatedEyeAccessoryLayers])noteList(list);
+    }
+    const headPreset=getPortraitXformPreset('B');
+    const headXform=renderBehindView?{...headPreset,sx:-headPreset.sx}:headPreset;
+    if(headUrl&&!skipHeadSprite)note(headUrl,headXform,false,null,headUrl,95);
+    for(const layer of renderBehindView?behindUrLayers:urLayerSource)note(layer.url,headXform,false,null,layer.url,95);
+    windRuntime.compose(canvas,layers,PORTRAIT_CW,PORTRAIT_CH,staticDeform,(destination,mask,layer)=>{
+      // Permanent mesh deformation is shared with body art. Transient expression
+      // and breathing are intentionally not wind-mask cache keys.
+      if(layer.warp&&staticDeform)
+        drawPortraitLayerWarped(destination,mask,layer.xform,'none',null,speciesId,gender,nowMs,0,null,staticDeform,layer.path,image=>image);
+      else drawPortraitLayer(destination,mask,layer.xform,'none',layer.path,image=>image);
+    });
+  };
 
   // Pre-compute emote overlay deformation for this portrait (null when no emote is active).
   const emoteDeformedPts = hatOnly ? null : (breathingComposer?.getOverlayOnlyPoints(nowMs, seatId) ?? null); // The emote mesh warp uses an absolute setTransform, which would discard the overflow translate.
@@ -2258,6 +2312,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     for (const key of (renderOptions?.behindLayerOrder || DEFAULT_BEHIND_LAYER_ORDER)) {
       _behindDraw[key]?.();
     }
+    finishWindRigidity();
     if (_needsScale) ctx.restore();
     return;
   }
@@ -2490,6 +2545,7 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     if (img) drawLayerWithEmote(img, getPortraitXformPreset('B'), 'none', 1, activeUrl);
   }
   drawEmoteLayers(hatOverLayers);
+  finishWindRigidity();
   if (_needsScale) ctx.restore();
 }
 
@@ -2988,7 +3044,8 @@ window.portraitSpeciesLoadSnapshot = () => ({ ...portraitSpeciesLoadStatus, figh
  */
 async function loadPortraitCosmetics(configBase) {
   const indexBaseUrl = new URL(configBase + 'cosmetics/index.json', window.location.href).toString();
-  const data = await fetchPortraitJson(indexBaseUrl);
+  const [data] = await Promise.all([fetchPortraitJson(indexBaseUrl),
+    window.HobunjiPortraitWindRuntime?.loadCatalog(new URL(configBase + 'portrait-wind-masks.json', window.location.href).toString(), fetchPortraitJson)]); // Optional, fail-open wind authoring data.
 
   const allEntries = (data.entries || []).filter(e => e.id && (e.id.startsWith('appearance::') || !e.id.includes('::')));
   const pathToEntries = new Map();

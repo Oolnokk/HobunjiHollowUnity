@@ -268,7 +268,8 @@ function ensureThreePreview(){
   R.three.scene=scene;R.three.camera=camera;R.three.renderer=renderer;R.three.group=group;R.three.ready=true;
 
   function resize(){
-    const w=Math.max(1,E.threeHost.clientWidth),h=Math.max(1,E.threeHost.clientHeight);
+    if(!E.threeHost.clientWidth||!E.threeHost.clientHeight)return; // Preserve viewport while hidden.
+    const w=E.threeHost.clientWidth,h=E.threeHost.clientHeight;
     renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(E.threeHost);resize();
@@ -289,7 +290,7 @@ function ensureThreePreview(){
     R.three.zoom=Math.max(1.1,Math.min(8,R.three.zoom+Math.sign(e.deltaY)*0.2));
     camera.position.z=R.three.zoom;e.preventDefault();
   },{passive:false});
-  (function loop(){requestAnimationFrame(loop);renderer.render(scene,camera)})();
+  (function loop(){requestAnimationFrame(loop);if(document.body.dataset.fitWorkspace!=='wind')renderer.render(scene,camera)})();
   E.threeStatus.textContent='3D scene ready; loading runtime rig…';
   return true;
 }

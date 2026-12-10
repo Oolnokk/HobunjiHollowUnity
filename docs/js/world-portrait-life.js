@@ -147,6 +147,9 @@
     const ctx = target.getContext('2d'); // Full-canvas copy keeps clothing, dyes, face, and current authored portrait composition intact.
     ctx.clearRect(0, 0, target.width, target.height);
     ctx.drawImage(source, 0, 0, target.width, target.height);
+    // Detached expression canvases carry the same immutable appearance mask.
+    // Transfer that cached metadata with the pixels, not a second raster bake.
+    if(window.HobunjiPortraitWindRuntime)target.hobunjiPortraitWindRigidity=source.hobunjiPortraitWindRigidity||null;
     return true;
   }
 

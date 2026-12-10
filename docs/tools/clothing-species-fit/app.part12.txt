@@ -735,5 +735,41 @@ if(!['transform','body','fit','quad','hole','pin','preview','protect','headband'
 window.addEventListener('hobunji-clothing-fit-three-ready',()=>{
   if(startOptionalThreePreview()&&R.body)scheduleThreePreview(0);
 }); // The CDN can load after the 2D editor has already initialized.
+// Wind masks work on original PNGs, not the fitting grid or normalized preview canvas.
+window.HobunjiWindMaskEditor?.mount({
+  repoBase:base,
+  fetchCatalog:()=>fetchJson('config/portrait-wind-masks.json'),
+  loadAsset:path=>loadImage(assetUrl(path)),
+  selectionControls:[E.species,E.gender,E.sourceSpecies,E.sourceGender,E.garment,E.fitRegion,E.repo],
+  getAssets:()=>{
+    const assets=[],maskAPI=window.HobunjiPortraitWindMask;
+    const garment=garmentRecord(),cfg=garment?.cfg;
+    const materialTag=cfg?.material||(cfg?.tags||cfg?.meta?.tags||[]).find(tag=>typeof tag==='string'&&tag.toLowerCase().startsWith('material:'))?.split(':')[1]; // Mirrors the runtime cosmetic material classification.
+    for(const [label,species,gender] of [['Target',E.species.value,E.gender.value],['Source',E.sourceSpecies.value,E.sourceGender.value]]){
+      for(const layer of bodyLayers(species,gender))assets.push({path:layer.path,label:label+' body '+layer.id,hardness:95});
+      const head=R.speciesCfg.get(species)?.[gender]?.headSprite;
+      if(head)assets.push({path:head,label:label+' head',hardness:95});
+    }
+    for(const [label,canvas,species,gender] of [['Target clothing',R.authoredTargetCloth,E.species.value,E.gender.value],['Source clothing',R.cloth,E.sourceSpecies.value,E.sourceGender.value]]){
+      const variant=cfg?.speciesVariants?.[species+'_'+gender];
+      for(const layer of canvas?._layers||[])if(layer.url){
+        const nodePath=layer.path?.at(-1)==='behindImage'?layer.path.slice(0,-1):layer.path;
+        const node=patchNodeAtPath(variant,nodePath)||patchNodeAtPath(cfg,nodePath);
+        const hardness=maskAPI?.defaultHardness({slot:garment?.slot,materialKind:node?.materialKind,materialTag})??95;
+        assets.push({path:layer.url,label:label+' '+layer.name,hardness});
+      }
+    }
+    return assets;
+  }
+});
+window.ClothingFitWorkspaces=window.HobunjiFitWorkspaces?.mount({
+  getRegion:fitRegion,getMode:()=>mode,
+  setRegion:region=>{E.fitRegion.value=region;E.fitRegion.dispatchEvent(new Event('change'));},
+  setMode:next=>{const button=E.modeBtns.find(item=>item.dataset.mode===next);if(button&&!button.disabled)button.onclick();},
+  onWorkspaceChange:key=>{
+    if(key==='wind'){clearTimeout(R.three.buildTimer);R.three.buildGeneration++;}
+    else if(R.body)render();
+  }
+});
 syncHistory();refreshHelp();updateExtendedStatus();startOptionalThreePreview();syncMaskTransformControls();loadRepositoryData();
 })();

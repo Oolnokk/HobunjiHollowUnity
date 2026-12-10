@@ -207,12 +207,15 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261210residency3"></script>
+  <script src="js/portrait-wind-mask.js?v=20261210windSeams"></script>
+  <script src="js/portrait-wind-runtime.js?v=20261210inkMask"></script>
+  <script src="js/portrait-wind-shader.js?v=20261210inkMask"></script>
+  <script src="js/portrait-utils.js?v=20261210windRigidity"></script>
   <script src="js/portrait-breathing.js?v=20260831syllable4"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261124hatOverflow3"></script>
-  <script src="js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
+  <script src="js/png-plane-avatar.js?v=20261210portraitWind1"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261115shoulders3"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -789,7 +792,7 @@
        before game.js, which calls window.WeatherFX.init(...) during its
        own setup. -->
   <script src="js/weather-fx.js?v=20261206devloss1"></script>
-  <script src="js/weather-wind.js?v=20261119katabaticWind2Tothal1127"></script> <!-- Authoritative per-zone wind strength shared by fog, foliage and BGS. -->
+  <script src="js/weather-wind.js?v=20261210portraitWind1"></script> <!-- Authoritative per-zone wind strength shared by fog, foliage and BGS. -->
   <script src="js/emissive-light-orbs.js?v=20261128kanthicAudit5"></script> <!-- Blizzard-style glow circles above darkness/fog for emissive fake lights (mask eyes). -->
   <!-- Load after WeatherFX exists, but before game.js calls WeatherFX.init(), so daylight windows always capture the real overlay dependencies. -->
   <script src="js/daylight-window-runtime.js?v=20261130caveMouth2"></script>
@@ -987,7 +990,7 @@
   <script src="js/perception-mask-renderer.js?v=20261205h81d49ca"></script>
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261208tileFollowup1"></script>
-  <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
+  <script src="js/world-portrait-life.js?v=20261210portraitWind3"></script>
 </head>
 <body>
   <!-- Game world -->
