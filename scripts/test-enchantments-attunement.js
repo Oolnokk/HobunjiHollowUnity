@@ -219,7 +219,7 @@ assert.ok(moralized() > 0, '8. near-hit dodge triggers the Defensive Flourish');
 // ── Quick Attack stackable percentage debuffs + Bleedout ──────────
 const quickSharpTree = context.CombatProgression.getTree('opportunistJab', 'sharp'); // Level-three options preserve the first cooldown-debuff indexes and append the broader pool.
 const quickDebuffIds = quickSharpTree[2].filter(option => option.quickBonusDebuff?.id).map(option => option.quickBonusDebuff.id); // Used to prove every authored percentage debuff is selectable.
-same(quickDebuffIds, ['exposed', 'sapped', 'unsteady', 'reeling', 'heavy', 'sluggish', 'brittle', 'taxed', 'enfeebled', 'inhibited'], 'Quick Attack level 3 exposes the complete stackable debuff pool with the original first three indexes preserved');
+same(quickDebuffIds, ['exposed', 'sapped', 'unsteady', 'reeling', 'heavy', 'sluggish', 'brittle', 'taxed', 'enfeebled', 'inhibited', 'lingering', 'aggravated'], 'Quick Attack level 3 exposes the complete stackable debuff pool with the original first three indexes preserved');
 const bleedoutChoice = quickSharpTree[2].find(option => option.quickBonusInstantEffect?.id === 'bleedout'); // Used to verify the one-shot alternative lives beside timed choices.
 assert.equal(bleedoutChoice?.quickBonusInstantEffect?.amount, 6, 'Bleedout authors six base points so the default 2× Quick bonus power realizes 12');
 
