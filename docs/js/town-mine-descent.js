@@ -55,11 +55,11 @@
     const pose = new THREE.Object3D(); // Scratch transform reused for the static ring.
     for (let i = 0; i < count; i++) {
       const angle = i * Math.PI * 2 / count; // Even distribution around the open center.
-      const radius = 0.39 + 0.012 * Math.sin(i * 2.4); // Slightly irregular perimeter, without changing the transition tile.
-      const size = 0.22 + 0.035 * Math.cos(i * 2.4); // Vary the miniature rock dimensions deterministically.
+      const radius = 0.35 + 0.008 * Math.sin(i * 2.4); // Slightly irregular perimeter inside the original descent tile.
+      const size = 0.18 + 0.02 * Math.cos(i * 2.4); // A unit rock's half-diagonal times this scale plus radius stays below half a tile.
       pose.position.set(Math.cos(angle) * radius, 0.115, Math.sin(angle) * radius);
       pose.rotation.y = -angle + i * 1.7;
-      pose.scale.set(size, 0.24 + 0.04 * Math.sin(i * 1.9), size);
+      pose.scale.set(size, 0.22 + 0.03 * Math.sin(i * 1.9), size);
       pose.updateMatrix();
       rim.setMatrixAt(i, pose.matrix);
     }
