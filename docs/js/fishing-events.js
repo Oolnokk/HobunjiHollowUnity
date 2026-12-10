@@ -561,7 +561,7 @@
       window.Fishing.state.gulletRewards = parts.length ? parts.slice() : ['Nothing this time'];
       window.Fishing.state.gulletTierLabel = gulletTierLabel(); // Catch screen retains the tier after encounter teardown.
     }
-    window.Fishing?.refreshCatchRewards?.(); // A late surface retrieval also updates an already-open catch view.
+    // The core catch view reads this cast's rewards when it opens; no second UI rebuild is needed.
     fishingDeps?.showToast?.(`${gulletTierLabel()}: ${parts.length ? parts.join(', ') : 'nothing this time'}`, true);
     window.__farmLog?.(`[fishing-events] Gullet treasure granted: ${parts.join(', ')}`, 'fish');
     // Ordinary catch XP can save before the Gullet bundle exists. Capture the complete
@@ -604,9 +604,19 @@
   function retrieveGulletAfterMainCatch(cast) {
     // Called synchronously from the successful catch owner, before the catch view opens.
     if (!cast || cast !== window.Fishing?.state || cast !== gulletState.ownerCast || !cast.frenzyActive || !currentCastFrenzy || cast.phase !== 'active') return false;
-    if (gulletState.mode !== 'surface' || gulletState.surfaceElapsed >= GULLET_CONFIG.escapeSeconds) return false;
+    if (gulletState.mode !== 'surface' || gulletState.surfaceElapsed >= GULLET_CONFIG.escapeSeconds) {
+      removeGulletRingDom();removeSurfaceSprite();gulletState.pendingForCast=false;gulletState.mode='escaped';
+      return false;
+    }
     gulletState.mode = 'retrieved';
-    return !!playGulletHandRetrieval();
+    try { return !!playGulletHandRetrieval(); }
+    catch (error) {
+      // Keep the ordinary caught fish and its view usable even if an optional
+      // treasure callback or presentation asset is broken. Do not retry a partial grant.
+      window.__farmLog?.('[fishing-events] Gullet retrieval failed: ' + String(error?.message || error), 'warn');
+      fishingDeps?.showToast?.('Gullet retrieval encountered an error. Check Fishing Diagnostics.', false);
+      return false;
+    }
   }
 
   function updateGullet(dt, fishingState) {
