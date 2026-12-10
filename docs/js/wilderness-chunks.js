@@ -38,6 +38,11 @@
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
   let requestedResidency = 'streamed';
   try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
+  // Launch-link override wins over the stored preference for this page only.
+  try {
+    const mode = new URLSearchParams(window.location.search).get('residency');
+    if (RESIDENCY_MODES.includes(mode)) requestedResidency = mode;
+  } catch (_) {}
   let lastPreparation = null; // Mobile-visible completed/failed experiment, retained across area exits.
   let lastResidencyAudit = null; // Stores the latest button-driven orphan/out-of-radius chunk scan for mobile copy/reporting.
 
