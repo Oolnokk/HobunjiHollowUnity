@@ -187,7 +187,7 @@ assert.equal(action(byId('gear-trinket-stack-removed-old-trinket')).disabled, tr
 action(byId('gear-trinket-equipped-legacy1')).click();
 assert.match(byId('gear-trinket-stack-removed-old-trinket').innerHTML, /×2/);
 assert(byId('gear-trinket-stack-another-removed-trinket'), 'different unknown IDs never coalesce');
-trinkets.grant('glassFang', 'dev');
+trinkets._grantRegistered('glassFang', 'dev');
 assert.match(availableFang().innerHTML, /×2/, 'new grants join an existing available stack');
 assert.equal(legacyGear.trinkets.length, 5);
 assert.equal(legacyGear.trinkets.find(entry => entry.uid === 'known').source, 'loot', 'per-copy metadata survives grouping');

@@ -29,7 +29,7 @@ for(const id of all){
   assert(['dungeonChest_tier2','dungeonChest_tier3','dungeonChest_tier4'].some(t=>
     loot.pools[t].entries.some(e=>e.itemKey==='trinket_'+id)),id+' must drop in real chests');
 }
-const equip=id=>{const uid=ts.grant(id,'test');assert(ts.equip(uid).ok);return uid;};
+const equip=id=>{const uid=ts._grantRegistered(id,'test');assert(ts.equip(uid).ok);return uid;};
 const restore=uid=>assert(ts.unequip(uid));
 const recoveryBase=rs.getAfflictionRecoveryMultiplier(player,'bruisedHealth');
 const rapid=equip('rapidRecovery');

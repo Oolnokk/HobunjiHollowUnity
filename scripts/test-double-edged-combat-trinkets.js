@@ -53,7 +53,7 @@ for(const [risk,clean] of discountedPairs){
   assert(T.DEFINITIONS[risk].attunementCost<T.DEFINITIONS[clean].attunementCost,
     risk+' must cost less Attunement than clean '+clean);
 }
-const wear=id=>{const uid=T.grant(id,'dev');assert(T.equip(uid).ok);return uid;};
+const wear=id=>{const uid=T._grantRegistered(id,'dev');assert(T.equip(uid).ok);return uid;};
 const unwear=id=>assert(T.unequip(id));
 
 // All equipment percentages add against the base value, not against one another.
