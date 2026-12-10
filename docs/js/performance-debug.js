@@ -1315,14 +1315,18 @@
     clearTimedBtnRow.append(clearTimedBtnLabel, clearTimedBtn);
     box.appendChild(clearTimedBtnRow);
 
-    const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled,
+    const hitchToggle = makeCheckboxRow('settingGameplayHitchRecorder', 'Record exceptional FPS drops', hitchEnabled&&hitchMode==='hitch',
       'Opt-in, session-only deep recorder. Captures up to 16 preceding scheduler frames and six recovery frames, movement, camera, render counters, terrain/save events and browser attribution. Profiling adds overhead only while enabled; no cache or storage scans.');
-    hitchToggle.input.addEventListener('change', () => setHitchEnabled(hitchToggle.input.checked));
+    hitchToggle.input.addEventListener('change', () => setRecorderMode(hitchToggle.input.checked?'hitch':'off'));
     box.appendChild(hitchToggle.row);
+    const lungeToggle=makeCheckboxRow('settingLungeRecorder','Record every player lunge',hitchEnabled&&hitchMode==='lunge',
+      'Uses the hitch recorder timing lease; captures physical input, accepted lunge, preceding frames and recovery, regardless of FPS.');
+    lungeToggle.input.addEventListener('change',()=>setRecorderMode(lungeToggle.input.checked?'lunge':'off'));
+    box.appendChild(lungeToggle.row);
     const lagBtnRow = document.createElement('div');
     lagBtnRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0';
     const lagBtnLabel = document.createElement('span');
-    lagBtnLabel.textContent = 'Copy gameplay hitch history';
+    lagBtnLabel.textContent = 'Copy hitch / lunge history';
     lagBtnLabel.style.fontSize = '12px';
     lagBtnLabel.title = 'Copies bounded gameplay hitch history with baseline, browser timing and script attribution, enemy, attack and activity context.';
     const lagBtn = document.createElement('button');
@@ -1529,6 +1533,10 @@
   const hitchActivities = []; // Primitive, bounded producer events; no retained save payloads.
   let hitchObserverMs = 0; // Browser callback processing cost in the current interval.
   let hitchEnabled = false; // Session-only; benchmarks and normal gameplay incur no capture work by default.
+  let hitchMode='hitch'; // One shared timing observer; lunge and relative modes are mutually exclusive.
+  const LUNGE_LIMIT=24, LUNGE_MAX_FRAMES=90; // Bounded reports and long-duration captures.
+  const lungePending=[], lungeRecoveries=[], lungeHeld=new Map(); // Primitive input and accepted-movement records only.
+  let lungeInput=null, lungeSequence=0, lungeDropped=0; // Current physical callback and capture sequence.
   let hitchRegistered = false;
   let hitchMenu = null; // Cached menu element; its open state throttles world rendering.
   const hitchHistory = [], hitchEvents = []; // Primitive-only records; no actor or scene references retained.
@@ -1548,6 +1556,8 @@
   function clearHitchTimeline(reason) {
     if (hitchRecovery) hitchRecovery.timeline.recoveryEnded = reason;
     hitchRecovery = null;
+    for(const report of lungeRecoveries)report.timeline.recoveryEnded=reason;
+    lungeRecoveries.length=0;lungePending.length=0;lungeHeld.clear();lungeInput=null;
     hitchTimingFrame = hitchTimingPrevious = null;
     for (const frame of hitchTimingSlots) { frame.id=null; frame.subsystems.clear(); frame.subscribers.clear(); frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; }
   }
@@ -1560,7 +1570,7 @@
       height:numeric(player.heightAboveGround), airborne:scalar(jump?.phase), airborneVx:numeric(jump?.vx),
       airborneVy:numeric(jump?.vy), airborneVz:numeric(jump?.vz), dodging:!!player.dodging,
       attack:scalar(root.Combat?.currentPlayerMeleeThreat?.()?.source) || attackName(player._banditAction?.data),
-      actionPhase:scalar(player._banditAction?.phase) };
+      actionPhase:scalar(player._banditAction?.phase), lunging:!!player.lunging, lungeRemainingS:numeric(player.lungeT), lungeDistancePx:numeric(player.lungeDistancePx), lungePitch:numeric(player.lungeAimPitch) };
   }
 
   function noteHitchRender(camera, area, draws, completed, nativeDiagnostics = null, memory = null) {
@@ -1579,6 +1589,10 @@
     if (event.area !== hitch.area) return;
     hitchActivities.push(event);
     if (hitchActivities.length>HITCH_ACTIVITY_LIMIT) hitchActivities.shift();
+    for(const report of lungeRecoveries)if(event.area===report.area&&event.endMs>=report.lunge.committedAtMs){
+      const rows=report.timeline.recoveryActivities;
+      if(rows.length<HITCH_ACTIVITY_LIMIT)rows.push(event);else report.timeline.omittedRecoveryActivities++;
+    }
     if (hitchRecovery && event.area===hitchRecovery.area && event.endMs>=hitchRecovery.intervalEndMs) {
       const events=hitchRecovery.timeline.recoveryActivities;
       if (events.length<HITCH_ACTIVITY_LIMIT) events.push(event);
@@ -1586,13 +1600,36 @@
     }
   }
 
-  function beginHitchActivity(label) {
+  function beginHitchActivity(label,eventTimestamp) {
     if (!hitchEnabled || hitchSuspended()) return null;
-    return {label,start:performance.now(),area:root.Combat?.deps?.getCurrentArea?.()};
+    const token={label,start:performance.now(),area:root.Combat?.deps?.getCurrentArea?.()};
+    if(hitchMode==='lunge'){
+      const edge=/^input: (.+) (press|release|cancel) -> (.+)$/.exec(label);
+      if(edge){
+        const [,source,phase,action]=edge;
+        const eventAt=Number(eventTimestamp); // DOM timestamp shares performance.now() origin in modern browsers.
+        const at=Number.isFinite(eventAt)&&eventAt>0&&eventAt<=token.start&&token.start-eventAt<60000?eventAt:token.start;
+        const input={source,phase,action,atMs:at,dispatchAtMs:token.start,area:token.area,frameId:hitchTimingFrame?.id??null,before:compactPlayer(),preFrames:[]};
+        // Snapshot the ring only on actual physical edges, not on held-input ticks.
+        input.preFrames=completedLungeFrames(input.area,input.atMs);
+        token.input=input;token.previousInput=lungeInput;lungeInput=input;
+        if(phase==='press'&&/^(?:action[123]|attack|tap[12]|hold[12])$/i.test(action)){
+          if(lungeHeld.size>=16)lungeHeld.delete(lungeHeld.keys().next().value);
+          lungeHeld.set(source,input);
+        }else if(phase!=='press'){
+          input.press=lungeHeld.get(source)||null;
+          lungeHeld.delete(source);
+        }
+      }
+    }
+    return token;
   }
 
   function endHitchActivity(token,count=null) {
-    if (token) appendHitchActivity(token.label,token.area,token.start,performance.now(),count);
+    if (!token)return;
+    const end=performance.now();
+    if(token.input){token.input.endMs=end;lungeInput=token.previousInput||null;}
+    appendHitchActivity(token.label,token.area,token.start,end,count);
   }
 
   function noteHitchActivity(label,area,count=null,col=null,row=null) {
@@ -1630,6 +1667,22 @@
         try { f.counters.autosave=root.HobunjiAutosaveScheduler?.getStatus?.() || null; } catch (_) {}
         f.recorderEndSampleMs=performance.now()-f.endMs;
         hitchTimingPrevious=f; hitchTimingFrame=null;
+        if(lungeRecoveries.length){
+          const matching=lungeRecoveries.filter(r=>r.area===f.area&&f.id>=r.timeline.triggerFrameId);
+          if(matching.length){
+            const row=serializeHitchFrame(f);
+            for(const report of matching){
+              const rows=report.timeline.recoveryFrames;
+              rows.push(row);report.intervalEndMs=Math.max(report.intervalEndMs,f.endMs);
+              if(!f.after?.lunging)report.timeline.framesAfterLunge=(report.timeline.framesAfterLunge||0)+1;
+              else report.timeline.framesAfterLunge=0;
+              if(report.timeline.framesAfterLunge>=HITCH_POST_FRAMES||rows.length>=LUNGE_MAX_FRAMES){
+                report.timeline.recoveryEnded=rows.length>=LUNGE_MAX_FRAMES?'frame limit':'complete';
+                lungeRecoveries.splice(lungeRecoveries.indexOf(report),1);
+              }
+            }
+          }
+        }
         if (hitchRecovery && f.area===hitchRecovery.area && f.id>=hitchRecovery.timeline.triggerFrameId) {
           const rows=hitchRecovery.timeline.recoveryFrames;
           if (rows.length<HITCH_POST_FRAMES) rows.push(serializeHitchFrame(f));
@@ -1670,6 +1723,7 @@
     if (!el) return;
     const last = hitchHistory[hitchHistory.length - 1];
     el.textContent = !hitchEnabled ? 'Recorder off · manual cache snapshots still available.'
+      : hitchMode==='lunge' ? 'Lunge recorder armed · '+hitchHistory.filter(r=>r.kind==='player-lunge').length+' retained · '+lungeRecoveries.length+' recording · '+lungeDropped+' dropped pending.'
       : last ? 'Last hitch: ' + last.triggerFps.toFixed(1) + ' FPS (baseline ' + last.baselineFps.toFixed(1) + ') · ' + last.area + ' · ' + hitchHistory.length + ' retained · browser attribution: ' + HITCH_BROWSER_TYPES.filter(type => hitchBrowserSupported[type]).length + '/2 APIs.'
       : hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20 ? 'Armed · waiting for an exceptional drop.' : 'Learning local frame-time baseline; waiting for an exceptional drop.';
   }
@@ -1888,7 +1942,7 @@
   }
 
   function hitchSuspended() { // Keep opt-in diagnostic work out of other benchmark captures and paused menus.
-    return document.hidden || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
+    return document.hidden || (hitchMode==='lunge'&&root.LoadingScreenRuntime?.coversWorld?.()) || hitchMenu?.classList?.contains('open') || root.ProbePerformanceCapture?.active ||
       root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.();
   }
 
@@ -1930,7 +1984,24 @@
       event.startMs<end && event.endMs>start;
   }
 
-  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval, frameId) {
+  function completedLungeFrames(area,at){
+    return hitchTimingSlots.filter(f=>f.id!==null&&f.area===area&&f.endMs>0&&f.endMs<=at).sort((a,b)=>a.id-b.id).slice(-HITCH_PRE_FRAMES).map(serializeHitchFrame);
+  }
+  function notePlayerLunge(player){
+    if(!hitchEnabled||hitchMode!=='lunge'||hitchSuspended()||player!==root.Combat?.deps?.player)return;
+    try{
+      const observedAt=performance.now(),nativeAt=Number(player.lungeOriginMs);
+      const at=Number.isFinite(nativeAt)&&nativeAt>0&&nativeAt<=observedAt?nativeAt:observedAt,area=root.Combat.deps.getCurrentArea?.();
+      const held=Array.from(lungeHeld.values()).filter(x=>x.area===area);
+      const input=lungeInput?.area===area?lungeInput:held.length===1?held[0]:null;
+      if(lungePending.length>=LUNGE_LIMIT){lungePending.shift();lungeDropped++;}
+      lungePending.push({sequence:++lungeSequence,committedAtMs:at,area,frameId:hitchTimingFrame?.id??null,
+        input,inputMatch:lungeInput===input&&input?'same physical callback':input?'single held combat input (correlated)':'no attributable physical edge',
+        committed:compactPlayer(),serial:numeric(player._lungeSerial),observedAtMs:observedAt});
+    }catch(_){} // Never let optional diagnostics change combat.
+  }
+
+  function captureGameplayHitch(ts, dt, baseline, deps, area, observedSpeed, rafInterval, frameId, lunge=null) {
     const start = performance.now(); // Self-cost is included in the report and excluded from the following sample.
     const player = deps.player;
     function collect(collection) {
@@ -1990,10 +2061,32 @@
         attachHitchBrowser(report, item.detail || hitchBrowserDetail(item.type, item.entry, item.startMs, item.durationMs));
       }
     }
+    if(lunge){
+      const input=lunge.input;
+      report.kind='player-lunge';
+      report.lunge={sequence:lunge.sequence,serial:lunge.serial,committedAtMs:lunge.committedAtMs,observedAtMs:lunge.observedAtMs,inputMatch:lunge.inputMatch,
+        input:input?{source:input.source,phase:input.phase,action:input.action,atMs:input.atMs,dispatchAtMs:input.dispatchAtMs,dispatchDelayMs:input.dispatchAtMs-input.atMs,endMs:input.endMs??null,frameId:input.frameId,before:input.before,pressAtMs:input.press?.atMs??null}:null,
+        inputToCommitMs:input?lunge.committedAtMs-input.atMs:null,dispatchToCommitMs:input?lunge.committedAtMs-input.dispatchAtMs:null,committed:lunge.committed,droppedPending:lungeDropped};
+      report.timeline.inputPreFrames=input?.preFrames||completedLungeFrames(area,lunge.committedAtMs);
+      report.timeline.inputFrameId=input?.frameId??null;
+      report.timeline.triggerFrameId=lunge.frameId??frameId;
+      report.timeline.note='Physical-edge snapshot and completed pre-input frames; recovery includes the committed movement frame through six non-lunging frames (bounded). CPU timings are inclusive, not GPU time.';
+      // A lunge committed in the previous driver must not lose its actual movement frame.
+      report.timeline.recoveryFrames=preFrames.filter(f=>f.frameId>=report.timeline.triggerFrameId);
+      report.timeline.framesAfterLunge=0;
+      report.intervalStartMs=Math.min(report.intervalStartMs,input?.atMs??lunge.committedAtMs);
+      report.timeline.activities=hitchActivities.filter(e=>e.area===area&&e.endMs>=report.intervalStartMs-5000&&e.startMs<=ts);
+      if(Number.isInteger(frameId)&&hitchTimingFrame)lungeRecoveries.push(report);
+      else report.timeline.recoveryEnded='scheduler observer unavailable';
+    }else report.kind='relative-hitch';
     hitchHistory.push(report);
-    if (hitchHistory.length > HITCH_LIMIT) hitchHistory.shift();
-    if (Number.isInteger(frameId) && hitchTimingFrame) { if(hitchRecovery) hitchRecovery.timeline.recoveryEnded='superseded'; hitchRecovery=report; }
-    else report.timeline.recoveryEnded='scheduler observer unavailable';
+    const limit=hitchMode==='lunge'?LUNGE_LIMIT:HITCH_LIMIT;
+    if(hitchHistory.length>limit){
+      const removed=hitchHistory.shift(),index=lungeRecoveries.indexOf(removed);
+      if(index>=0)lungeRecoveries.splice(index,1);
+    }
+    if (!lunge && Number.isInteger(frameId) && hitchTimingFrame) { if(hitchRecovery) hitchRecovery.timeline.recoveryEnded='superseded'; hitchRecovery=report; }
+    else if(!lunge)report.timeline.recoveryEnded='scheduler observer unavailable';
     updateLagSnapshotStatusUI();
     report.captureCpuMs = performance.now() - start;
   }
@@ -2025,7 +2118,8 @@
     startHitchBrowser();
     startHitchTimings(); // Reacquire after a higher-priority diagnostic releases its observer.
     if (hitch.area !== area || hitch.last === null || ts < hitch.last) {
-      resetHitchBaseline(); hitch.area = area; hitch.last = ts;
+      const pending=hitchMode==='lunge'?lungePending.filter(p=>p.area===area):[]; // Preserve a first input before the first baseline sample.
+      resetHitchBaseline(); lungePending.push(...pending); hitch.area = area; hitch.last = ts;
       hitchBrowserFloor = ts; hitchPreAt = ts;
       hitch.x = numeric(deps.player.x); hitch.y = numeric(deps.player.y); return;
     }
@@ -2036,13 +2130,19 @@
     const x = numeric(deps.player.x), y = numeric(deps.player.y);
     const previousX = hitch.x, previousY = hitch.y;
     hitch.x = x; hitch.y = y;
-    if (hitch.skip) { hitch.skip--; advanceHitchInterval(ts); return; } // Ignore the interval containing capture/UI overhead itself.
+    if (hitch.skip && hitchMode==='hitch') { hitch.skip--; advanceHitchInterval(ts); return; } // Ignore the interval containing capture/UI overhead itself.
     if (!hitch.mean) hitch.mean = dt;
     const baseline = hitch.mean;
     const ready = hitch.warm >= HITCH_WARMUP_MS && hitch.samples >= 20;
-    if (!ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitchBrowserFloor = ts; hitchPreAt = ts; hitch.x = x; hitch.y = y; return; }
+    if (hitchMode==='hitch' && !ready && dt > 5000) { resetHitchBaseline(); hitch.area = area; hitch.last = ts; hitchBrowserFloor = ts; hitchPreAt = ts; hitch.x = x; hitch.y = y; return; }
     if (dt <= baseline * 1.4) hitch.armed = true; // Require recovery before reporting another sustained slowdown.
-    if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
+    if(hitchMode==='lunge'){
+      const pending=lungePending.splice(0);
+      for(const lunge of pending)if(lunge.area===area){
+        const speed=x!==null&&y!==null&&previousX!==null&&previousY!==null?Math.hypot(x-previousX,y-previousY)*1000/dt:null;
+        try{captureGameplayHitch(ts,dt,baseline,deps,area,speed,numeric(frameContext?.deltaMs),frameContext?.frameId,lunge);}catch(_){}
+      }
+    }else if (ready && hitch.armed && dt >= baseline * 1.8 && dt - baseline >= 20 && ts - hitch.lastCapture >= HITCH_COOLDOWN_MS) {
       hitch.lastCapture = ts; hitch.armed = false;
       hitch.skip = 1;
       const observedSpeed = x !== null && y !== null && previousX !== null && previousY !== null
@@ -2081,13 +2181,21 @@
       root.RuntimeFrameScheduler.setEnabled(HITCH_POST_ID, hitchEnabled);
     }
     const input = document.getElementById('settingGameplayHitchRecorder');
-    if (input) input.checked = hitchEnabled;
+    if (input) input.checked = hitchEnabled&&hitchMode==='hitch';
+    const lungeToggle=document.getElementById('settingLungeRecorder');if(lungeToggle)lungeToggle.checked=hitchEnabled&&hitchMode==='lunge';
     updateLagSnapshotStatusUI();
+  }
+
+  function setRecorderMode(mode){
+    if(mode==='off'){setHitchEnabled(false);return;}
+    if(!['hitch','lunge'].includes(mode))return;
+    if(hitchEnabled&&hitchMode!==mode)setHitchEnabled(false);
+    hitchMode=mode;setHitchEnabled(true);
   }
 
   root.GameplayHitchRecorder = Object.freeze({
     isEnabled: () => hitchEnabled, isCapturingFrame: () => !!hitchTimingFrame && hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
-    noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
+    setMode:setRecorderMode, notePlayerLunge, noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
   });
@@ -2109,6 +2217,7 @@
     setForceHiddenPanelsEnabled(forceHiddenPanelsEnabled);
     setGpuSyncDiagnosticEnabled(gpuSyncDiagnosticEnabled);
     setTimeout(checkBakedTreeHealth, 4000);
+    try{if(new URLSearchParams(location.search).get('recordLunges')==='1')setRecorderMode('lunge');}catch(_){} // Test-link opt-in.
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true });
