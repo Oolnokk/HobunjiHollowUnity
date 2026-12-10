@@ -294,7 +294,17 @@ assert(game.includes("stonePedestal: { itemKey: 'colorPoolsAltarFurniture'"), 'C
 assert(game.includes("colorPoolsAltarFurniture: () => window.ColorPoolsSystem?.makeAltarInteractable"), 'the authored altar opens the Color Pools workflow');
 const buildingButtons = game.slice(game.indexOf('// Building interior: spot transitions require explicit input'), game.indexOf('// Procedural mine floors are building interiors'));
 assert(buildingButtons.indexOf('if (bInteractable) return bInteractable.getButtons()') < buildingButtons.indexOf("heldMode === 'tool'"), 'altar prompt takes priority over cavern tool actions');
-assert(game.includes('window.ColorPoolsSystem?.decorateScene?.({ THREE, scene: bScene, mapData })'), 'Color Pools feature metadata decorates the generated cave');
+assert(!colorPoolsSource.includes('function decorateScene('), 'No independently placed water planes remain');
+for (const pool of pools) {
+  const object = colorLocale.objects.find(o => o.id === pool.objectId);
+  assert(object && object.kind === 'furniture');
+  const recipe = require('../docs/config/furniture-authored/' + object.key + '.json');
+  const stone = recipe.parts.find(p => p.kind === 'cup'), liquid = recipe.parts.find(p => p.kind === 'disc');
+  assert(stone && stone.materialTexture === 'carved_smooth.png');
+  assert(liquid && liquid.color === pool.color && liquid.transform.y > 0 && liquid.transform.y < stone.transform.y + stone.transform.sy/2);
+  assert(game.includes(object.itemKey), 'The normal interior furniture loader owns each basin');
+  assert(furniture.includes('CATALOG.' + object.key), 'Every authored cup has a fallback');
+}
 assert(game.includes('window.ColorPoolsSystem?.init({'), 'Color Pools receives the ordinary game movement/input lock');
 assert(index.includes('js/color-pools-system.js'), 'Color Pools system loads before game.js');
 
