@@ -33,6 +33,8 @@ const { liftHeldItemIntoReach, restoreHeldItemReach } = vm.runInNewContext(
   {
     HELD_LARGE_EDGE_MARGIN: 0.02,
     gripModeTransformForRecord: () => ({ position: { x: 0, y: 0, z: 0 } }),
+    modelCalibrationForRecord: () => null,
+    quaternionFromDeg: () => new Quaternion(),
     hierarchyWorldQuaternion: (_record, _holder, output) => output,
     inAttackEditor: () => editing,
   },
@@ -139,6 +141,8 @@ const close = (actual, expected, label) => assert(Math.abs(actual - expected) < 
       publishHandSolvedBases() {},
       HELD_LARGE_EDGE_MARGIN: 0.02,
       gripModeTransformForRecord: () => ({ position: { x: 0, y: 0, z: 0 } }),
+    modelCalibrationForRecord: () => null,
+    quaternionFromDeg: () => new Quaternion(),
       hierarchyWorldQuaternion: (_record, _holder, output) => output,
       inAttackEditor: () => false,
     },
