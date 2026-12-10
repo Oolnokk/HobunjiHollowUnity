@@ -475,6 +475,146 @@
     try { const r = localStorage.getItem(SAVE_META_KEY); return r ? JSON.parse(r) : null; } catch (_) { return null; }
   }
 
+
+  // Inspect the working copy without writing, migrating or deleting any of its records.
+  function inspectSaveSelection(raw, readLayout = () => null) {
+    const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+    const validId = id => typeof id === 'string' && id.trim() !== '' && !['__proto__', 'constructor', 'prototype', 'new'].includes(id);
+    const textField = value => value == null || typeof value === 'string';
+    const optionalObject = value => value == null || record(value);
+    const optionalArray = value => value == null || Array.isArray(value);
+    const objects = value => value == null || (Array.isArray(value) && value.every(record));
+    const report = { raw, meta: makeSaveMeta(), damaged: [], rootInvalid: false }; // Read-only menu model; never persisted automatically.
+    if (raw == null) return report;
+    let meta;
+    try { meta = JSON.parse(raw); }
+    catch (_) { report.rootInvalid = true; report.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Unreadable JSON' }); return report; }
+    if (!record(meta) || !Array.isArray(meta.characters) || !Array.isArray(meta.worlds)) {
+      report.rootInvalid = true;
+      report.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Character or world list is missing or invalid' });
+      return report;
+    }
+    const validateFields = (item, fields, predicate) => fields.find(key => !predicate(item[key]));
+    function partition(items, kind, validate) {
+      const counts = new Map(); // Duplicate identities are ambiguous; neither copy may be selected.
+      for (const item of items) if (validId(item?.id)) counts.set(item.id, (counts.get(item.id) || 0) + 1);
+      return items.filter((item, i) => {
+        let reason = !record(item) || !validId(item.id) ? 'Invalid record or ID' : counts.get(item.id) > 1 ? 'Duplicate ID' : validate(item);
+        if (!reason) return true;
+        const name = kind === 'Farmer' ? item?.nickname : item?.label;
+        report.damaged.push({ kind, label: typeof name === 'string' && name ? name : validId(item?.id) ? item.id : '#' + (i + 1), reason });
+        return false;
+      });
+    }
+    const characters = partition(meta.characters, 'Farmer', c => {
+      const bad = validateFields(c, ['nickname'], textField)
+        || validateFields(c, ['appearance','appliedDyes','stats','gearInventory','equipmentSlots','skillLevels','skillExperience'], optionalObject)
+        || validateFields(c, ['equippedCosmetics','combatTechniqueUnlocks'], optionalArray)
+        || validateFields(c, ['stable'], objects);
+      if (bad) return 'Invalid ' + bad;
+      if (c.gearInventory && (!optionalObject(c.gearInventory.tools) || !optionalObject(c.gearInventory.clothing))) return 'Invalid gear inventory';
+      if (c.appearance && (!textField(c.appearance.speciesId) || !textField(c.appearance.gender))) return 'Invalid appearance';
+      return null;
+    });
+    const worlds = partition(meta.worlds, 'World', w => {
+      const bad = validateFields(w, ['label','lastSeason','ownerCharacterId','characterId'], textField)
+        || validateFields(w, ['farmhands','livestock','breedingPairs'], objects)
+        || validateFields(w, ['members','storage'], optionalObject);
+      if (bad) return 'Invalid ' + bad;
+      if ([w.ownerCharacterId,w.characterId].some(id => id != null && !validId(id))) return 'Invalid owner ID';
+      if ((w.farmhands || []).some(f => !validId(f.characterId) || !optionalObject(f.permissions))) return 'Invalid farmhand grant';
+      if ((w.livestock || []).some(a => !textField(a.kind) || !textField(a.name) || !optionalObject(a.genotype))) return 'Invalid livestock record';
+      if (Object.entries(w.members || {}).some(([id,m]) => !validId(id) || !record(m)
+        || validateFields(m, ['packClothing','alchemyKnownRecipes','alchemyActiveEffects','knownFurnitureBlueprints'], optionalArray))) return 'Invalid world membership';
+      try {
+        const layout = readLayout(w.id);
+        if (layout != null) { const value = JSON.parse(layout); if (!value || typeof value !== 'object') return 'Invalid farm layout'; }
+      } catch (_) { return 'Unreadable farm layout'; }
+      return null;
+    });
+    // Preserve all unrelated metadata fields and all healthy records, including legacy records.
+    report.meta = { ...meta, characters, worlds };
+    return report;
+  }
+
+  function showDamagedSaveSelection(report) {
+    _flowStep = 'save-damaged'; // Normal save-select callbacks must not write the filtered display model.
+    _saveMeta = null;
+    _selCharId = null; _selWorldId = null;
+    if (!_el?.isConnected) _el = mountOnboardingOverlay();
+    const healthy = [...report.meta.characters.map(c => ['Farmer', c.nickname || c.id]), ...report.meta.worlds.map(w => ['World', w.label || w.id])];
+    const rows = report.damaged.map(d => '<li><strong>' + esc(d.kind + ': ' + d.label) + '</strong> — ' + esc(d.reason) + '</li>').join('');
+    const available = healthy.map(([kind,label]) => '<li>' + esc(kind + ': ' + label) + '</li>').join('');
+    _el.innerHTML = '<div class="ob-card sl-card"><div class="ob-title">Hobunji Hollow</div>'
+      + '<div class="sl-section"><div class="sl-section-label">Damaged saves detected</div>'
+      + '<p>Nothing has been deleted or repaired. These entries cannot be loaded safely.</p><ul style="padding-left:22px;color:#ffd39a;overflow-wrap:anywhere">' + rows + '</ul></div>'
+      + '<div class="sl-section"><div class="sl-section-label">Available saves</div>'
+      + (available ? '<ul style="padding-left:22px;overflow-wrap:anywhere">' + available + '</ul>' : '<p>No independently validated saves found.</p>') + '</div>'
+      + '<div class="sl-section"><p>Open Save Recovery, or isolate damaged entries into a separate backup before continuing with the healthy browser saves. Isolation disconnects any primary folder without modifying its files.</p>'
+      + '<button type="button" class="ob-start-btn" id="slDamagedRecovery">Save Recovery</button>'
+      + (report.rootInvalid || !healthy.length ? '' : '<button type="button" class="ob-start-btn" id="slIsolateDamaged">Archive damaged saves &amp; continue</button>')
+      + '<button type="button" class="ob-tab" id="slDownloadDamaged">Download original browser save</button>'
+      + '<p id="slDamagedStatus" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p></div></div>';
+    const status = _el.querySelector('#slDamagedStatus');
+    const recovery = window.HobunjiSaveCheckpoints; // Existing recovery owner supplies archive and download tools.
+    _el.querySelector('#slDamagedRecovery')?.addEventListener('click', () => {
+      if (recovery?.openRecoveryModal) recovery.openRecoveryModal();
+      else status.textContent = 'Save Recovery is unavailable. Download the original data before retrying.';
+    });
+    _el.querySelector('#slDownloadDamaged')?.addEventListener('click', () => {
+      try { recovery.downloadDamagedBrowserSave(captureDamagedBrowserSave(report.raw)); }
+      catch (error) { status.textContent = String(error?.message || error); }
+    });
+    const isolate = _el.querySelector('#slIsolateDamaged');
+    isolate?.addEventListener('click', async () => {
+      if (!confirm('Archive the exact original browser save, disconnect the primary save folder (if any), and continue using only the healthy browser records? No folder files will be changed.')) return;
+      isolate.disabled = true;
+      status.textContent = 'Archiving original save in recovery storage…';
+      try {
+        await isolateDamagedSaveSelection(report);
+        status.textContent = 'Original saved in recovery storage. Reloading healthy browser saves…';
+        window.HobunjiSessionPersistenceStartupGuard?.suppressExitFlush?.('damaged-save-isolation');
+        location.reload();
+      } catch (error) {
+        status.textContent = 'Isolation stopped: ' + String(error?.message || error);
+        isolate.disabled = false;
+      }
+    });
+  }
+
+  function captureDamagedBrowserSave(raw) {
+    if (localStorage.getItem(SAVE_META_KEY) !== raw) throw new Error('Browser save changed. Reload and inspect it again.');
+    const layoutRaws = Object.create(null); // Preserve exact strings, even for malformed or orphaned layouts.
+    const prefix = 'hobunji_farm_layout_v3:';
+    const keys = new Set();
+    for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); if (key?.startsWith(prefix)) keys.add(key); }
+    try { for (const w of JSON.parse(raw)?.worlds || []) if (typeof w?.id === 'string') keys.add(prefix + w.id); } catch (_) {}
+    for (const key of keys) { const value = localStorage.getItem(key); if (value != null) layoutRaws[key] = value; }
+    return { format: 'hobunji-damaged-browser-save-v1', savedAt: Date.now(), metaRaw: raw, profileRaw: localStorage.getItem(STORAGE_KEY), layoutRaws };
+  }
+
+  async function isolateDamagedSaveSelection(report) {
+    if (report.rootInvalid || !report.damaged.length || !(report.meta.characters.length || report.meta.worlds.length)) throw new Error('No independently validated save can be isolated.');
+    const original = captureDamagedBrowserSave(report.raw);
+    const recovery = window.HobunjiSaveCheckpoints;
+    if (!recovery?.archiveDamagedBrowserSave) throw new Error('Recovery archive unavailable. Original browser save has not been changed.');
+    await recovery.archiveDamagedBrowserSave(original); // Resolve only after IndexedDB transaction commits.
+    if (localStorage.getItem(SAVE_META_KEY) !== report.raw) throw new Error('Browser save changed during archive. Reload before continuing.');
+    const folder = window.LocalSaveFolder;
+    const folderState = folder?.getStatus?.();
+    if (folderState?.folderName || folderState?.state === 'ready' || folderState?.autoSyncArmed) {
+      if (!folder.forget) throw new Error('Cannot safely disconnect the primary folder.');
+      const disconnected = await folder.forget();
+      if (disconnected?.folderName || disconnected?.state === 'ready' || disconnected?.autoSyncArmed) throw new Error('Primary folder is still connected.');
+    }
+    if (localStorage.getItem(SAVE_META_KEY) !== report.raw) throw new Error('Browser save changed during folder disconnect. Reload before continuing.');
+    const next = JSON.stringify(report.meta);
+    const write = () => localStorage.setItem(SAVE_META_KEY, next);
+    if (window.HobunjiStorageQuota?.requireBrowserPersistence) window.HobunjiStorageQuota.requireBrowserPersistence(write);
+    else write();
+    if (localStorage.getItem(SAVE_META_KEY) !== next) throw new Error('Healthy browser save could not be verified.');
+  }
+
   function saveSaveMeta(m) {
     try { localStorage.setItem(SAVE_META_KEY, JSON.stringify(m)); } catch (_) {}
   }
@@ -901,9 +1041,8 @@
     const wornHat = gearInventory?.clothing?.hat; // Only the currently equipped physical reward belongs on the save-select portrait.
     if (wornHat?.prizeCosmeticId === FIVE_BLOSSOM_CROWN_ID || wornHat?.cosmeticId === FIVE_BLOSSOM_CROWN_ID) previewCosmetics.push(FIVE_BLOSSOM_CROWN_ID);
     _state = { appearance: appearance || {}, equippedCosmetics: previewCosmetics, appliedDyes: appliedDyes || {} };
-    const profile = buildPreviewProfile();
-    _state = prev;
-    return profile;
+    try { return buildPreviewProfile(); }
+    finally { _state = prev; }
   }
 
   // ── Save Select Screen ─────────────────────────────────────────────────
@@ -1200,12 +1339,14 @@
   function _renderSaveSelectPortraits() {
     if (!_el || !_saveMeta || !_cosmetics) return;
     (_saveMeta.characters || []).forEach(char => {
-      const canvas = _el.querySelector(`[data-char-id="${esc(char.id)}"]`);
-      if (!canvas) return;
-      const profile = buildPreviewProfileFromAppearance(char.appearance, char.equippedCosmetics, char.appliedDyes, char.gearInventory);
-      if (!profile) return;
-      const renderFn = window.renderPortraitProfile || window.renderProfile;
-      if (renderFn) { try { renderFn(canvas, profile).catch(() => {}); } catch (_) {} }
+      try {
+        const canvas = Array.from(_el.querySelectorAll('[data-char-id]')).find(node => node.dataset.charId === char.id);
+        if (!canvas) return;
+        const profile = buildPreviewProfileFromAppearance(char.appearance, char.equippedCosmetics, char.appliedDyes, char.gearInventory);
+        if (!profile) return;
+        const renderFn = window.renderPortraitProfile || window.renderProfile;
+        if (renderFn) Promise.resolve(renderFn(canvas, profile)).catch(() => {});
+      } catch (_) { /* One damaged portrait must never block the remaining save cards. */ }
     });
   }
 
@@ -2014,9 +2155,23 @@
     window.LocalSaveFolder?.onChange(() => { if (_flowStep === 'save-select') rerenderSaveSelect(); });
     if (!options?.resetProfile) {
       // New multi-save system: show save select if any characters exist
-      const meta = loadSaveMeta();
+      let raw;
+      try { raw = localStorage.getItem(SAVE_META_KEY); }
+      catch (error) {
+        window.FolderSaveOnboarding?.showStartupFailure?.('Browser save could not be read: ' + String(error?.message || error));
+        return;
+      }
+      const inspected = inspectSaveSelection(raw, id => localStorage.getItem('hobunji_farm_layout_v3:' + id));
+      if (inspected.damaged.length) { showDamagedSaveSelection(inspected); return; }
+      const meta = raw == null ? null : inspected.meta;
       if (meta && (meta.characters || []).length > 0) {
-        migrateSaveMeta(meta);
+        try { migrateSaveMeta(meta); }
+        catch (error) {
+          inspected.rootInvalid = true;
+          inspected.damaged.push({ kind: 'Save metadata', label: 'Browser save', reason: 'Migration failed: ' + String(error?.message || error) });
+          showDamagedSaveSelection(inspected);
+          return;
+        }
         _saveMeta   = meta;
         // Auto-select: most recently played character + their most recent world
         const sortedChars = [...(meta.characters || [])].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
@@ -2042,7 +2197,7 @@
       }
 
       // Legacy migration: old single-profile key exists, no save meta yet
-      const saved = loadProfile();
+      const saved = raw == null ? loadProfile() : null; // A present metadata save must never be replaced by legacy migration.
       if (saved) {
         _saveMeta = makeSaveMeta();
         const charId = uid('char');
