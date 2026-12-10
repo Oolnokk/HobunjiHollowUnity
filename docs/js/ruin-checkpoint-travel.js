@@ -277,13 +277,13 @@
       return entries;
     }
     function holdAction(record,onTap,onHold){
-      let pressedAt=null,timer=null,wheelOpen=false; // Per-fixture input ownership protects against stale release after a reroll.
+      let pressedAt=null,timer=null,wheelOpen=false,openerSource=null; // Per-fixture input ownership protects against stale release after a reroll.
       function openTravelWheel(){
         timer=null;
         if(pressedAt===null||disposed||record.kind!=='shaft'||!unlockedShaftIds.has(record.id)
           ||!closeEnough(player(),record.at,2.1)||typeof root._desktopSelectionArc?.openEntries!=='function')return;
         if(activeTravelWheel&&activeTravelWheel!==record.id)return;
-        root._desktopSelectionArc.openEntries('ruin-shaft-travel',travelEntries(record)); // Reuse keyboard/controller/touch held-selection arch, not a second radial menu.
+        root._desktopSelectionArc.openEntries('ruin-shaft-travel',travelEntries(record),{openerSource}); // Reuse keyboard/controller/touch held-selection arch, not a second radial menu.
         wheelOpen=true;activeTravelWheel=record.id;
         const doc=root.document; // Pointer events from mobile Action 1 remain captured by its original button after the arch opens.
         if(doc?.addEventListener){
@@ -301,9 +301,9 @@
         inputAction:'action1',range:1.8,priority:35,touchIcon:'✦',
         label:()=>record.kind==='shaft'?'Tap: checkpoint · Hold: shaft travel':'Hold: return to shaft',
         ...(record.doorGated?{available:()=>record.lit&&root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.()===true}:{}),
-        onHoldStart:()=>{
+        onHoldStart:detail=>{
           if(record.doorGated&&(!record.lit||!root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.()))return;
-          pressedAt=now();
+          pressedAt=now();openerSource=detail?.source??null; // Capture the actual remapped physical press before the hold timer runs.
           if(timer!==null)clearTimeout(timer);
           wheelOpen=false;
           if(record.kind==='shaft'&&unlockedShaftIds.has(record.id)&&root._desktopSelectionArc?.openEntries)
@@ -311,7 +311,7 @@
         },
         onHoldEnd:(detail)=>{
           if(pressedAt===null)return;
-          const held=now()-pressedAt;pressedAt=null;
+          const held=now()-pressedAt;pressedAt=null;openerSource=null;
           if(timer!==null){clearTimeout(timer);timer=null;}
           const valid=!disposed&&!detail?.canceled&&!detail?.cancelled&&(!record.doorGated||record.lit&&root.DevRandomRuinSanctum?.isGreatDoorUnlocked?.())&&closeEnough(player(),record.at,2.1);
           if(wheelOpen){
