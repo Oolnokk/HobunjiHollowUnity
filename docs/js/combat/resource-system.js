@@ -840,6 +840,7 @@
     if (entity.prone === undefined) entity.prone = false;
     entity._temporaryKnockdownProne = false; // Spawn/profile initialization resets session-only prone-source metadata.
     entity.staggered = { active: false, direction: null, endsAt: 0, ...(entity.staggered || {}) };
+    window.StatusVfx?.initialize?.(entity);
     return entity;
   }
 
@@ -873,6 +874,7 @@
       const next = precise || amount <= 0 ? amount : previousAmount + round1(amount - previousAmount);
       entity.afflictions[id] = preciseHealthShield(clamp(next, 0, cap));
     } else entity.afflictions[id] = round1(clamp(amount, 0, cap));
+    if (id === 'bleedingHealth' && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.StatusVfx?.changed?.(entity,id,entity.afflictions[id]); // Only presentation start/stop, not every bleed tick.
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
@@ -1232,12 +1234,14 @@
     const debt = Math.max(excessCost, MIN_EXHAUSTION_DEBT);
     entity.exhaustion.blackStamina = round1(clamp(100 - debt, 0, 100));
     entity.stamina = 0;
+    window.StatusVfx?.changed?.(entity,'exhausted',99);
   }
 
   function clearExhaustedIfFull(entity) {
     if (!entity.exhaustion.active || entity.exhaustion.blackStamina < 100) return false;
     entity.exhaustion.active = false;
     entity.exhaustion.blackStamina = 100;
+    window.StatusVfx?.changed?.(entity,'exhausted',0);
     entity.stamina = 0; // Clearing black-Stamina debt re-enables ordinary Stamina recovery from empty instead of refilling the bar.
     return true;
   }
@@ -1399,6 +1403,7 @@
     const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
     const finish = result => {
       const payment = { ...result, panicSpent, dementedBefore }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      if ((payment.spent>0||payment.enhancedPaid>0||payment.excess>0)&&getAffliction(entity,'woundedHealth')>0) window.StatusVfx?.trigger?.(entity,'woundedHealth');
       window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
       return payment;
     };
@@ -1467,15 +1472,19 @@
   function resolveSpentAfflictions(entity, spendEnd, spendStart) {
     const woundedOverlap = consumeZeroBasedSpend(entity, "woundedStamina", spendEnd, spendStart);
     const woundedLoss = woundedOverlap > 0 ? applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
+    if (woundedLoss > 0) window.StatusVfx?.trigger?.(entity,'woundedStamina');
 
     const infectedOverlap = consumeZeroBasedSpend(entity, "infectedStamina", spendEnd, spendStart);
     const infectedLoss = infectedOverlap > 0 ? applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
+    if (infectedLoss > 0) window.StatusVfx?.trigger?.(entity,'infectedStamina');
 
     const shatteredOverlap = consumeZeroBasedSpend(entity, "shatteredStamina", spendEnd, spendStart);
     const bleedingAdded = shatteredOverlap > 0 ? addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6) : 0; // Actual new Bleeding, excluding already capped buildup.
+    if (bleedingAdded > 0) window.StatusVfx?.trigger?.(entity,'shatteredStamina');
 
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
     const footingLost = frostbittenOverlap > 0 ? spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina") : 0; // Actual unabsorbed Footing damage.
+    if (footingLost > 0) window.StatusVfx?.trigger?.(entity,'frostbittenStamina');
     consumeZeroBasedSpend(entity, "weightlessStamina", spendEnd, spendStart); // Last ordinary Stamina band, after all expenditure punishments.
     const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
     if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');

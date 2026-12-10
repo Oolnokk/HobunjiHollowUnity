@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "id": "status-hypedStamina",
+  "name": "Hyped Stamina",
+  "seed": 1009734850,
+  "layers": [
+    {
+      "name": "First bright attack-ready flash",
+      "type": "magic",
+      "magicId": "fey-fireflies",
+      "anchor": "leftHand",
+      "anchors": [
+        "leftHand",
+        "rightHand"
+      ],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0,
+      "duration": 1.35,
+      "burst": 1,
+      "rate": 0,
+      "life": 0.21,
+      "lifeRandom": 0,
+      "size": 0.067,
+      "sizeRandom": 0.15,
+      "speed": 0.23,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#ffef9b",
+      "colorB": "#f7d65e",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.95,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.3,
+        1,
+        0.8,
+        0.6,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    },
+    {
+      "name": "Rapid second flash",
+      "type": "magic",
+      "magicId": "fey-fireflies",
+      "anchor": "leftHand",
+      "anchors": [
+        "leftHand",
+        "rightHand"
+      ],
+      "distribution": "point",
+      "radius": 0,
+      "space": "released",
+      "start": 0.15,
+      "duration": 1.35,
+      "burst": 1,
+      "rate": 0,
+      "life": 0.21,
+      "lifeRandom": 0,
+      "size": 0.067,
+      "sizeRandom": 0.15,
+      "speed": 0.23,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#f6f3c8",
+      "colorB": "#f6df8b",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.95,
+      "opacityCurve": [
+        0.2,
+        1,
+        0.85,
+        0.55,
+        0
+      ],
+      "sizeCurve": [
+        0.3,
+        1,
+        0.8,
+        0.6,
+        0
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "velocity",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}

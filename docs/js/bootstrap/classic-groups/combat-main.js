@@ -33,7 +33,7 @@
     "js/combat/combat-enchantments.js?v=20261210enchantBalance3",
     "js/combat/fey-illusions.js?v=20261210enchantBalance3",
     "js/combat/fey-hyped-attacks.js?v=20261210hypedFeyAudit5",
-    "js/combat/weapon-enchantment-vfx.js?v=20261207hbe9b743",
+    "js/combat/weapon-enchantment-vfx.js?v=20261210statusVfxAudit3",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');

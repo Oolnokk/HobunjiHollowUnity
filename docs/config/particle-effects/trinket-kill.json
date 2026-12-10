@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "trinket-kill",
+  "name": "trinket kill",
+  "seed": 71,
+  "layers": [
+    {
+      "name": "Impact ring",
+      "type": "ring",
+      "magicId": "dead-light-orb",
+      "burst": 1,
+      "life": 0.5,
+      "lifeRandom": 0,
+      "size": 0.65,
+      "sizeRandom": 0,
+      "speed": 0,
+      "gravity": 0,
+      "spin": 0,
+      "radius": 0,
+      "offset": [
+        0,
+        0.12,
+        0
+      ],
+      "colorA": "#7fe7b7",
+      "colorB": "#7fe7b7",
+      "blend": "additive",
+      "glow": 0.35,
+      "sizeCurve": [
+        0.15,
+        0.65,
+        1.2,
+        1.65,
+        2.2
+      ],
+      "opacityCurve": [
+        0.7,
+        1,
+        0.7,
+        0.25,
+        0
+      ]
+    },
+    {
+      "name": "spirit-wisp",
+      "type": "magic",
+      "magicId": "spirit-wisp",
+      "burst": 14,
+      "life": 0.95,
+      "size": 0.19,
+      "speed": 0.85,
+      "gravity": 0,
+      "distribution": "sphere",
+      "radius": 0.22,
+      "offset": [
+        0,
+        0.38,
+        0
+      ],
+      "colorA": "#9bffd4",
+      "colorB": "#9bffd4",
+      "blend": "additive",
+      "glow": 0.5,
+      "motion": "authored",
+      "opacityCurve": [
+        0.2,
+        1,
+        1,
+        0.6,
+        0
+      ],
+      "anchor": "source",
+      "space": "attached"
+    }
+  ]
+}

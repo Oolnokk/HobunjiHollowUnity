@@ -408,6 +408,7 @@
   const isAttackEditor = /\/tools\/attack-animation-editor\/(?:index\.html)?$/.test(location.pathname);
   const isEnemyLoadoutEditor = /\/tools\/enemy-loadout-editor\/(?:index\.html)?$/.test(location.pathname);
   const isAnimationAuthor = /\/tools\/animation-author\/(?:index\.html)?$/.test(location.pathname);
+  const isParticleEditor = /\/tools\/particle-compositor\/(?:index\.html)?$/.test(location.pathname); // Standalone NPC previews have no gameplay pose scheduler.
 
   // Combat and the Attack Animation Editor read the shared authored poses directly.
 
@@ -430,7 +431,7 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261208coatQueue1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261201h86132ce', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261210statusVfxAudit3', docsBase).href,
     new URL('js/procedural-hand-frame-driver.js?v=20261206h762d343', docsBase).href,
   ];
   if (isAttackEditor) {
@@ -447,7 +448,7 @@
     handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261019h611c43d', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.
-  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor) {
+  } else if (!isAnimationAuthor && !isEnemyLoadoutEditor && !isParticleEditor) {
     handScripts.push(new URL('js/procedural-hand-grip-runtime.js?v=20260918throwcharge3', docsBase).href);
     handScripts.push(new URL('js/weapon-idle-body-yaw-runtime.js?v=20261115hposelease05', docsBase).href);
     handScripts.push(new URL('js/weapon-stance-drop-runtime.js?v=20261115hposelease06', docsBase).href);

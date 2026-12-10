@@ -15,6 +15,7 @@ const TESTS = Object.freeze({
     clothing: { file: 'scripts/test-clothing-fit-runtime-browser.js', tags: ['appearance'] },
     music: { file: 'scripts/music-lab-arpeggio-meter-browser.js', tags: ['music'] },
     camera: { file: 'scripts/test-camera-occlusion-bounded-rays.js', tags: ['camera'] },
+    particle_compositor: { file: 'scripts/test-particle-compositor-browser.js', tags: [] },
     depth_ink: { file: 'scripts/test-depth-outline-experiments-browser.js', tags: [] }, // Shared renderer changes and literal shader dependency select real WebGL coverage.
     interior: { file: 'scripts/test-interior-editor-exit-browser.js', tags: ['interior'] },
     foliage: { file: 'scripts/test-surface-foliage-styles-browser.js', tags: ['foliage'] },
