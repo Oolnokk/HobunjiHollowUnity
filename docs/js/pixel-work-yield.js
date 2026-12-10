@@ -234,7 +234,7 @@
     workerSlotBusy=true;workerSlotKind=kind;workerSlotPhase='reserved';
     const owner={source,rank:priorityValue(source),listeners:new Set()};
     workerOwner=owner;
-    const priority=()=>owner.rank;
+    const priority=()=>Math.max(owner.rank,priorityValue(source));
     priority.onPromote=listener=>{owner.listeners.add(listener);return()=>owner.listeners.delete(listener);};
     const unsubscribe=source?.onPromote?.(notifyWorkerPriority);
     notifyWorkerPriority();
