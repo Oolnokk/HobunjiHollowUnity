@@ -806,12 +806,12 @@ assert.match(shoulderAimSource, /localWristProximalAxis = new THREE\.Vector3\(0,
 assert.match(shoulderAimSource, /localGripAxis = new THREE\.Vector3\(1, 0, 0\)/, 'the across-grip local X axis must be the first allowed shoulder hinge');
 assert.match(shoulderAimSource, /localPalmNormalAxis = new THREE\.Vector3\(0, 0, -1\)/, 'the directed palm-normal hinge must follow the authored away-from-camera local -Z normal');
 assert.match(shoulderAimSource, /palmNormal:\s*Math\.atan2\(x, y\)/, 'the -Z palm-normal hinge must use the matching positive-X angle equation rather than the old +Z sign');
-assert.match(shoulderAimSource, /targetDirection\.copy\(elbow\)\.sub\(socket\.position\)/, 'hand targeting must solve from the wrist socket\/origin back toward the resolved elbow');
+assert.match(shoulderAimSource, /targetDirection\.copy\(elbow\)\.sub\(wrist\)/, 'hand targeting must solve from the calibrated GLB wrist toward the resolved elbow');
 assert.match(shoulderAimSource, /localTargetDirection\.copy\(targetDirection\)\.applyQuaternion\(inverseAuthoredQuaternion\)/, 'target direction must be solved in the authored hand-local basis');
-assert.match(shoulderAimSource, /outputQuaternion\.copy\(authoredQuaternion\)\.multiply\(localCorrectionQuaternion\)/, 'local hinge correction must right-multiply the authored hand frame');
+assert.match(shoulderAimSource, /out\.copy\(base\)\.multiply\(localCorrectionQuaternion\)/, 'shared hinge correction must right-multiply the authored hand frame');
 assert.match(shoulderAimSource, /!freeSide\[side\].*copyGripWristBasis\?\.\(side, wristBasis\)/, 'both gripped hands must measure the rendered anatomical basis');
-assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(wristBasis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
-assert.match(shoulderAimSource, /const gripWeight = !freeSide\[side\] \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
+assert.match(shoulderAimSource, /localCorrectionQuaternion\.premultiply\(basis\)\.multiply\(inverseWristBasis\)/, 'anatomical wrist correction must return to the grip socket without editing the visual child');
+assert.match(shoulderAimSource, /const gripWeight = held \|\| elbowSolve\?\.source === 'pose-authored' \? weights\.grip : 0/, 'shoulder-only gripped hands must honor the same enabled hinges as elbow-targeted grips');
 assert.match(shoulderAimSource, /targetFeature: 'elbow'/, 'hand diagnostics must expose the elbow as the proximal aim target');
 assert.match(shoulderAimSource, /componentSpace: 'hand-local'/, 'shoulder diagnostics must expose the hand-local hinge space');
 assert.doesNotMatch(shoulderAimSource, /weights\.yaw|localYawAxis|rotationVector/, 'the retired third shoulder hinge and parent-space rotation-vector gating must stay removed');
@@ -837,7 +837,7 @@ assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\
 assert.match(shoulderAimSource, /upperArmLength/, 'diagnostics retain the resolved upper arm length');
 assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics expose the resolved forearm length');
 assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics retain per-side rigger-derived reach');
-assert.match(shoulderAimSource, /limitAuthoredElbow\(target,shoulder,socket\.position,diagnosticArmLength\)/, 'only an overlong authored elbow path is limited at runtime');
+assert.match(shoulderAimSource, /limitAuthoredElbow\(target,shoulder,wrist,diagnosticArmLength\)/, 'only an overlong authored elbow path to the actual wrist is limited at runtime');
 assert.doesNotMatch(shoulderAimSource, /authored \* \(modelHeight \/ 0\.9\)/, 'concrete arm reach must not be scaled by model height a second time');
 
 assert.match(shoulderControlsSource, /const PHASES = \['neutral', 'windup', 'strike'\]/, 'Attack Editor must expose all three pose phases');
