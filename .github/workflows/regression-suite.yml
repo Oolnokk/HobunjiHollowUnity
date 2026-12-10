@@ -153,14 +153,20 @@ jobs:
 
       - name: Omgurku hybrid calibration browser smoke
         if: steps.select.outputs.omgurku_cal == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-calibration-browser.js
 
       - name: Omgurku NPC gameplay browser smoke
         if: steps.select.outputs.omgurku_game == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-gameplay-browser.js
 
       - name: Omgurku enemy tribe browser smoke
         if: steps.select.outputs.omgurku_tribe == 'true'
+        env:
+          HOBUNJI_THREE_TEST_ROOT: ${{ github.workspace }}/node_modules/three
         run: node scripts/test-omgurku-tribe-browser.js
 
       - name: Render pass budget (native renders, draws, triangles and nodes per frame)
