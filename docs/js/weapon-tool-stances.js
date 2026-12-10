@@ -30,6 +30,7 @@
   // that needs the pose actually rendered this frame (e.g. the procedural
   // hand socket sync) can read it without triggering that recompute.
   let lastBakedHolderMatrixWorld = null;
+  let lastBakedIdlePose = null; // Exact authored pose behind the most recent temporary holder bake; borrowed by the invisible offhand.
 
   const STANCE_CONFIG_URL = 'config/combat/weapon-idle-stances.json?v=20261127dualPommel1';
   const STANCE_LOCAL_STORAGE_KEY = 'hobunji.weaponIdleStances.v1';
@@ -621,6 +622,7 @@
         } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
+        lastBakedIdlePose = stanceApplied ? targetPose : null; // Never mistake a recently finished swing or the Light fit-reference for the live idle pose.
       } finally {
         if (savedPlaneRotationZ != null && toolPlane) {
           toolPlane.rotation.z = savedPlaneRotationZ;
@@ -806,7 +808,8 @@
     getRuntimeState,
     debugSnapshot,
     lastHolderMatrixWorld: () => lastBakedHolderMatrixWorld ? lastBakedHolderMatrixWorld.clone() : null,
-    invalidateHolderMatrixWorld: () => { lastBakedHolderMatrixWorld = null; }, // Map/cinematic handoffs discard world-space sockets from the outgoing scene.
+    lastBakedIdlePose: () => lastBakedIdlePose, // Read-only until the next holder bake; no extra pose allocation.
+    invalidateHolderMatrixWorld: () => { lastBakedHolderMatrixWorld = null; lastBakedIdlePose = null; }, // Map/cinematic handoffs discard world-space sockets from the outgoing scene.
     poses: idleStances,
   };
 })();
