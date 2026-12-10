@@ -481,6 +481,7 @@
     const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
     const validId = id => typeof id === 'string' && id.trim() !== '' && !['__proto__', 'constructor', 'prototype', 'new'].includes(id);
     const textField = value => value == null || typeof value === 'string';
+    const numericField = value => value == null || ((typeof value === 'number' || typeof value === 'string') && Number.isFinite(Number(value)));
     const optionalObject = value => value == null || record(value);
     const optionalArray = value => value == null || Array.isArray(value);
     const objects = value => value == null || (Array.isArray(value) && value.every(record));
@@ -508,6 +509,7 @@
     }
     const characters = partition(meta.characters, 'Farmer', c => {
       const bad = validateFields(c, ['nickname'], textField)
+        || validateFields(c, ['lastPlayed'], numericField)
         || validateFields(c, ['appearance','appliedDyes','stats','gearInventory','equipmentSlots','skillLevels','skillExperience'], optionalObject)
         || validateFields(c, ['equippedCosmetics','combatTechniqueUnlocks'], optionalArray)
         || validateFields(c, ['stable'], objects);
@@ -516,12 +518,16 @@
       if (c.appearance && (!textField(c.appearance.speciesId) || !textField(c.appearance.gender))) return 'Invalid appearance';
       return null;
     });
+    const healthyCharacterIds = new Set(characters.map(c => c.id)); // A world depending on a known damaged owner cannot safely be played.
+    const damagedCharacterIds = new Set(meta.characters.filter(c => validId(c?.id) && !healthyCharacterIds.has(c.id)).map(c => c.id));
     const worlds = partition(meta.worlds, 'World', w => {
       const bad = validateFields(w, ['label','lastSeason','ownerCharacterId','characterId'], textField)
+        || validateFields(w, ['lastPlayed','lastDay'], numericField)
         || validateFields(w, ['farmhands','livestock','breedingPairs'], objects)
         || validateFields(w, ['members','storage'], optionalObject);
       if (bad) return 'Invalid ' + bad;
       if ([w.ownerCharacterId,w.characterId].some(id => id != null && !validId(id))) return 'Invalid owner ID';
+      if (damagedCharacterIds.has(w.ownerCharacterId || w.characterId)) return 'Owner save is damaged';
       if ((w.farmhands || []).some(f => !validId(f.characterId) || !optionalObject(f.permissions))) return 'Invalid farmhand grant';
       if ((w.livestock || []).some(a => !textField(a.kind) || !textField(a.name) || !optionalObject(a.genotype))) return 'Invalid livestock record';
       if (Object.entries(w.members || {}).some(([id,m]) => !validId(id) || !record(m)
@@ -2153,6 +2159,7 @@
     // rerenderSaveSelect and would otherwise stack a fresh subscription
     // each time).
     window.LocalSaveFolder?.onChange(() => { if (_flowStep === 'save-select') rerenderSaveSelect(); });
+    let existingEmptyMeta = null; // Preserve world-only/empty metadata instead of replacing its unrelated fields during creation.
     if (!options?.resetProfile) {
       // New multi-save system: show save select if any characters exist
       let raw;
@@ -2164,7 +2171,8 @@
       const inspected = inspectSaveSelection(raw, id => localStorage.getItem('hobunji_farm_layout_v3:' + id));
       if (inspected.damaged.length) { showDamagedSaveSelection(inspected); return; }
       const meta = raw == null ? null : inspected.meta;
-      if (meta && (meta.characters || []).length > 0) {
+      existingEmptyMeta = meta;
+      if (meta && (meta.characters.length || meta.worlds.length)) {
         try { migrateSaveMeta(meta); }
         catch (error) {
           inspected.rootInvalid = true;
@@ -2197,7 +2205,23 @@
       }
 
       // Legacy migration: old single-profile key exists, no save meta yet
-      const saved = raw == null ? loadProfile() : null; // A present metadata save must never be replaced by legacy migration.
+      let saved = null;
+      if (raw == null) { // A present metadata save must never be replaced by legacy migration.
+        try {
+          const legacyRaw = localStorage.getItem(STORAGE_KEY);
+          if (legacyRaw != null) {
+            saved = JSON.parse(legacyRaw);
+            if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid legacy profile');
+            const legacy = inspectSaveSelection(JSON.stringify({ characters: [{ ...saved, id: 'legacy-profile' }], worlds: [] }));
+            if (legacy.damaged.length) throw new Error(legacy.damaged[0].reason);
+          }
+        } catch (error) {
+          inspected.rootInvalid = true;
+          inspected.damaged.push({ kind: 'Legacy profile', label: 'Browser save', reason: String(error?.message || error) });
+          showDamagedSaveSelection(inspected);
+          return;
+        }
+      }
       if (saved) {
         _saveMeta = makeSaveMeta();
         const charId = uid('char');
@@ -2232,7 +2256,7 @@
     }
 
     // Fresh start: no saves — go straight to character creation
-    _saveMeta  = makeSaveMeta();
+    _saveMeta  = existingEmptyMeta || makeSaveMeta();
     _flowStep  = 'char-create';
     _state     = makeDefaultState('mao-ao', 'male');
     _activeTab = 'appearance';
@@ -2347,5 +2371,6 @@
     _saveFlowStep = null;
   }
 
-  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo };
+  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo,
+    hasDamagedSaveSelection: () => _flowStep === 'save-damaged' }; // Folder writer must not publish a read-only damaged-save session.
 })();

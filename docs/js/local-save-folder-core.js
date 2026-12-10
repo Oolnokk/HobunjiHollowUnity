@@ -1207,6 +1207,14 @@
       if (_handle?.assertDriveUnchanged && !automatic) { _lastError = 'Google Drive is not connected. Reconnect before saving.'; _lastAction = 'save-error'; notify(); }
       return getStatus();
     }
+    if (window.HobunjiOnboarding?.hasDamagedSaveSelection?.() && !(force && recoveryKind === 'restore')) {
+      if (!automatic) {
+        _lastError = 'Damaged browser saves require recovery or explicit isolation before writing the primary folder.';
+        _lastAction = 'save-blocked-damaged-selection';
+        notify({ refreshRecovery: false });
+      }
+      return getStatus();
+    }
     if (_restorePendingReload && !(force && recoveryKind === 'restore')) {
       _lastError = 'Reload the restored game before saving again.';
       _lastAction = 'save-blocked-restore-reload';

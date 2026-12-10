@@ -19,6 +19,10 @@ async function main(){
   assert.equal(inspectSaveSelection(null).damaged.length,0);
   assert.equal(inspectSaveSelection('{').rootInvalid,true);
   assert.equal(inspectSaveSelection('null').rootInvalid,true);
+  assert.equal(inspectSaveSelection(JSON.stringify({characters:[{id:'ok'}],worlds:[{id:'legacy',characterId:'ok'}]})).damaged.length,0);
+  const dependency=inspectSaveSelection(JSON.stringify({characters:[{id:'owner',stable:{}},{id:'guest'}],worlds:[{id:'owned',ownerCharacterId:'owner'},{id:'guest-farm',ownerCharacterId:'guest'}]}));
+  assert.deepEqual(plain(dependency.meta.worlds.map(w=>w.id)),['guest-farm']);
+  assert.equal(dependency.damaged[1].reason,'Owner save is damaged');
   assert.equal(inspectSaveSelection('{"characters":{},"worlds":[]}').rootInvalid,true);
   raw=JSON.stringify(fixture);
   const original=raw;
@@ -42,6 +46,26 @@ async function main(){
   assert.deepEqual(JSON.parse(raw).characters,[fixture.characters[0]]);
   assert.deepEqual(JSON.parse(raw).worlds,[fixture.worlds[0]]);
   await assert.rejects(isolateDamagedSaveSelection(report),/changed/);
+
+  // Exercise the real init path, including the point before any migration or save writer runs.
+  const initSource=source.slice(source.indexOf('  function init(options) {'),source.indexOf('  // ── In-game creator sessions'));
+  let shown=null, migrated=0, mounted=0, selected=0;
+  const initContext={...context, inspectSaveSelection,
+    showDamagedSaveSelection: report=>{shown=report;}, migrateSaveMeta:()=>{migrated++;},
+    loadProfile:()=>null, mountOnboardingOverlay:()=>{mounted++;return {};}, _showSaveSelect:()=>{selected++;},
+    _flowStep:null,_saveMeta:null,_selCharId:null,_selWorldId:null,_el:null,
+    worldsForCharacter:()=>[], window:{LocalSaveFolder:{onChange(){}},HobunjiQuickSave:{}},
+  };
+  const runInit=vm.runInNewContext(initSource+'\ninit',initContext);
+  raw=original;calls=[];
+  runInit();
+  assert(shown && shown.damaged.length);
+  assert.equal(migrated,0);assert.equal(mounted,0);assert.equal(selected,0);assert.deepEqual(calls,[]);
+  raw=JSON.stringify({characters:[],worlds:[{id:'world-only'}]});
+  shown=null;runInit();
+  assert.equal(shown,null);assert.equal(migrated,1);assert.equal(mounted,1);assert.equal(selected,1);
+  assert.deepEqual(plain(initContext._saveMeta.worlds),[{id:'world-only'}]);
+
   console.log('Damaged save isolation: read-only inspection, archive-first commit, disconnect, and failure guards passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
