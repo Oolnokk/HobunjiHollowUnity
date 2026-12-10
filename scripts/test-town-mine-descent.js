@@ -97,7 +97,11 @@ vm.runInContext(fs.readFileSync('docs/js/town-mine.js', 'utf8'), context);
   assert.ok(floorTwoB, 'A repeat visit should synthesize a complete replacement floor');
 
   mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [1], townValue: 1 });
-  const shortcutFloor = await mine.synthesizeFloorMapData(mine.mapIdForFloor(11));
+  const shortcutDestination = (await mine.ladderRows())[0].targetFloor; // Exercise the actual purchased destination, not the former Floor 11.
+  const shortcutFloor = await mine.synthesizeFloorMapData(mine.mapIdForFloor(shortcutDestination));
+  assert.strictEqual(shortcutFloor.mineFloor, 10);
+  assert.ok(shortcutFloor.mineKeystoneChamber, 'A shortcut destination must contain its Great Door chamber');
+  assert.strictEqual(shortcutFloor.mineCanDescend, false, 'The shortcut cannot bypass the Great Door via a descent hole');
   assert.strictEqual(shortcutFloor.exits.length, 0, 'A shortcut destination should not provide a return exit');
   assert.strictEqual(shortcutFloor.mineReturnLadder, null, 'Shortcut destinations should rely on the utility-menu escape');
   const shortcutRockTiles = new Set(shortcutFloor.oreRocks.map(rock => `${rock.col},${rock.row}`)); // Used to guard the shared geometry-safe placement pool against rock/enemy overlap.
