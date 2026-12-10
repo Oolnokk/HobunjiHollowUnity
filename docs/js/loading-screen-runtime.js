@@ -794,7 +794,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         if(needsWarmup&&state.els?.preloadStatus){
           const label=state.els.preloadStatus;
           label.style.display='block';
-          label.textContent=residencyPending?'Preparing terrain…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':'Finishing arrival preparation…';
+          const finishingLabel = state.settle.fullPreload?.generation === generation ? 'Finishing startup preparation…' : 'Finishing arrival preparation…'; // Keep startup and ordinary arrival distinct after detailed preparation completes.
+          label.textContent=residencyPending?'Preparing terrain…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':finishingLabel;
         }
         state.settle.surfaceReady = surfaceReady;
         state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.exactArt=exactPending; state.settle.campPending=campPending;state.settle.residency=residency;
