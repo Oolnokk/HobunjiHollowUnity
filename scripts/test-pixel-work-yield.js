@@ -225,25 +225,32 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.hitchContext().backgroundEscalations,1);
   assert.equal(delayedApi.getDebug().yields,2);
   assert.equal(cancelled,2);
-  // SW-01D: reproduce the 46-waiter backlog and the already-posted ordinary turn.
-  delayedClock+=100;
-  const order46=[];
-  const background=Array.from({length:46},(_,i)=>delayedApi.maybeYield(0).then(()=>order46.push('ordinary'+i)));
+  // SW-01D: reproduce the 46-waiter backlog using an independent native-task fixture.
+  let backlogClock=0;
+  const backlogTasks=[],order46=[];
+  const backlogSandbox={performance:{now:()=>backlogClock},TaskController:FakeTaskController,
+    setTimeout:()=>1,clearTimeout(){},
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>backlogTasks.push({opts,run:()=>{fn();resolve();}}));}}};
+  backlogSandbox.window=backlogSandbox;
+  vm.runInNewContext(source,backlogSandbox);
+  const backlogApi=backlogSandbox.PixelWorkYield;
+  backlogClock=100;
+  const background=Array.from({length:46},(_,i)=>backlogApi.maybeYield(0).then(()=>order46.push('ordinary'+i)));
   await Promise.resolve();
-  assert.equal(delayedTask.signal.priority,'background');
-  const animation=delayedApi.maybeYield(2).then(()=>order46.push('animation'));
-  assert.equal(delayedTask.signal.priority,'user-visible','late owned animation promotes a posted background turn');
-  const initial=delayedApi.maybeYield(3).then(()=>order46.push('initial'));
+  assert.equal(backlogTasks[0].opts.signal.priority,'background');
+  const animation=backlogApi.maybeYield(2).then(()=>order46.push('animation'));
+  assert.equal(backlogTasks[0].opts.signal.priority,'user-visible','late owned animation promotes a posted background turn');
+  const initial=backlogApi.maybeYield(3).then(()=>order46.push('initial'));
   for(let i=0;i<48;i++){
-    const current=delayedTask;current.run();
-    for(let j=0;j<12;j++)await Promise.resolve();
-    if(i<47)assert.notEqual(delayedTask,current,'each grant needs a fresh browser turn');
+    for(let j=0;j<50&&!backlogTasks.length;j++)await Promise.resolve();
+    assert.equal(backlogTasks.length,1,'one fresh browser turn per grant');
+    backlogTasks.shift().run();
   }
   await Promise.all([...background,animation,initial]);
   assert.deepEqual(order46.slice(0,2),['initial','animation']);
   assert.equal(order46.length,48);
-  assert.equal(delayedApi.hitchContext().yieldRanks[2].grants,1);
-  assert.equal(delayedApi.hitchContext().waitingYields,0);
+  assert.equal(backlogApi.hitchContext().yieldRanks[2].grants,1);
+  assert.equal(backlogApi.hitchContext().waitingYields,0);
 
   // A worker's ordinary active transfer is a dependency of a queued animation.
   const heldOrdinary=submit('ordinary-owner');
