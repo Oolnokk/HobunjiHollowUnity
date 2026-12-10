@@ -429,10 +429,10 @@
   function reachScratch(current) {
     if (current.reachScratch) return current.reachScratch;
     const V=current.plane.position.constructor,M=current.plane.matrixWorld.constructor;
-    const side=()=>({ready:false,gripLocal:new V(),offsetWorld:new V(),before:0,after:0,limit:0,floorConflict:false});
+    const side=()=>({ready:false,gripLocal:new V(),offsetWorld:new V(),weight:1,before:0,after:0,limit:0,floorConflict:false}); // Cached wrist in copy-local coordinates, not the palm grip.
     return current.reachScratch={right:side(),left:side(),shoulder:new V(),baseWorld:new V(),baseLocal:new V(),
       target:new V(),normal:new V(),tangent:new V(),shoulderWorld:new V(),offset:new V(),change:new V(),
-      localChange:new V(),cachePoint:new V(),cachedWorld:new V(),inverse:new M(),baseMatrix:new M()}; // Reused by both hands and pre-render.
+      localChange:new V(),cachePoint:new V(),cachedWorld:new V(),predictedLocal:new V(),predictedWorld:new V(),idle:new V(),inverse:new M(),baseMatrix:new M()}; // Reused by both hands and pre-render.
   }
 
   function shiftCopyWorld(current, side, delta, s) {
@@ -452,10 +452,10 @@
     root.updateMatrixWorld(true);
   }
 
-  function applyCopyReach(current,side,gripWorld,s) {
+  function applyCopyReach(current,side,gripWorld,s,weight=1) {
     const entry=s[side],rig=current.record?.rig,parent=rig?.parent;
     const previous=entry.offsetWorld; // This copy may already be corrected by the pre-render cached solve.
-    const base=s.baseWorld.copy(gripWorld).sub(previous);
+    const base=s.baseWorld.copy(gripWorld).addScaledVector(previous,-weight); // A partly blended wrist follows only its weighted share of copy translation.
     const reach=Number(rig?.armLengthForSide?.(side));
     const shoulder=Number.isFinite(reach)&&reach>0?rig?.shoulderPositionLocal?.(side,s.shoulder):null;
     s.offset.set(0,0,0);
@@ -468,7 +468,7 @@
       entry.limit=reach;entry.before=entry.after=Math.sqrt(lengthSq);
       if(Number.isFinite(lengthSq)&&lengthSq>reach*reach+1e-12){
         target.multiplyScalar(reach/entry.before).add(shoulder);
-        s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base);
+        s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base).multiplyScalar(1/weight);
         if(!current.invisible&&current.key===PLAYER_KEY&&s.offset.y<0){
           const weapon=side==='right'?current.mainMesh:current.offMesh;
           const baseline=s.baseMatrix.copy(weapon.matrixWorld);
@@ -481,7 +481,7 @@
             const normal=s.normal.set(e[1],e[5],e[9]),n=normal.length();
             if(n>1e-10){
               normal.multiplyScalar(1/n);
-              const h=(base.y+allowed-s.shoulderWorld.copy(shoulder).applyMatrix4(parent.matrixWorld).y)/n;
+              const h=(base.y+allowed*weight-s.shoulderWorld.copy(shoulder).applyMatrix4(parent.matrixWorld).y)/n;
               if(h<=reach){
                 const height=Math.max(-reach,h),tangent=s.tangent.copy(local).sub(shoulder);
                 tangent.addScaledVector(normal,-tangent.dot(normal));
@@ -493,7 +493,7 @@
                 // wins; choose the highest reachable point and expose this.
                 target.copy(shoulder).addScaledVector(normal,reach);entry.floorConflict=true;
               }
-              s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base);
+              s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base).multiplyScalar(1/weight);
             }
           }
         }
@@ -502,7 +502,7 @@
     }
     s.change.copy(s.offset).sub(previous);
     shiftCopyWorld(current,side,s.change,s);
-    gripWorld.add(s.change); // The real hand and its visible weapon move together.
+    gripWorld.addScaledVector(s.change,weight); // The anatomical wrist follows the grip's blend weight.
     previous.copy(s.offset);
   }
 
@@ -512,26 +512,50 @@
     for(const side of ['right','left']){
       const entry=s[side];entry.offsetWorld.set(0,0,0); // Both roots have just been rebuilt from their uncorrected pose.
       if(!(current.mirrorOffhand||(current.invisible&&side==='left'))||!entry.ready){entry.ready=false;entry.before=entry.after=entry.limit=0;entry.floorConflict=false;continue;}
+      // A partial grip also depends on the free-hand endpoint and cannot
+      // be faithfully replayed as a rigid point on the weapon.
+      if(entry.weight<.9999)continue;
       const weapon=side==='right'?current.mainMesh:current.offMesh;
       s.cachedWorld.copy(entry.gripLocal).applyMatrix4(weapon.matrixWorld);
       applyCopyReach(current,side,s.cachedWorld,s);
     }
   }
 
-  // The existing synchronous hand driver calls this after composing the real
-  // grip-mode position, not the raw weapon centre. Cache its copy-local point
-  // so later pre-render syncs reproduce the same correction without drift.
-  function constrainSocketReach(record,side,socket,solve) {
+  // Predict the calibrated wrist from the same hand solver used for drawing.
+  // The raw palm socket moves only with its weapon copy, never independently.
+  function constrainSocketReach(record,side,socket,solve,calibration=null,influence=1) {
     const current=solve?.dualWieldState;
     if(!current||!(current.mirrorOffhand||(current.invisible&&side==='left'))||solve.dualWieldRecord!==record||
        !socket?.position||!record?.rig?.armLengthForSide||!record.rig.shoulderPositionLocal)return socket;
     const s=reachScratch(current),entry=s[side];
     if(!entry)return socket;
     const weapon=side==='right'?current.mainMesh:current.offMesh;
-    const local=s.cachePoint.copy(socket.position).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
-    if(entry.ready&&entry.gripLocal.distanceToSquared(local)<1e-14)return socket; // Cached correction was applied during syncNow.
-    entry.gripLocal.copy(local);entry.ready=true;
-    applyCopyReach(current,side,socket.position,s);
+    const rig=record.rig,parent=rig.parent;
+    const gripWeight=Number(influence);
+    const weight=side==='left'&&rig.copyLeftIdlePosition?.(s.idle)&&Number.isFinite(gripWeight)
+      ? Math.max(0,Math.min(1,gripWeight)):1;
+    if(weight<=1e-4){entry.ready=false;entry.weight=weight;return socket;}
+    entry.weight=weight;
+    // Rotating around the palm can move the wrist after a translation. Only
+    // retry a corrected pose, with a strict bound on extra work.
+    for(let pass=0;pass<4;pass++){
+      const shoulder=rig.shoulderPositionLocal(side,s.shoulder);
+      if(!shoulder)break;
+      const predicted=rig.predictWristLocal?.(side,socket.position,socket.quaternion,calibration,influence,s.predictedLocal,shoulder);
+      const wristWorld=predicted?parent.localToWorld(s.predictedWorld.copy(predicted)):s.predictedWorld.copy(socket.position);
+      const local=s.cachePoint.copy(wristWorld).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
+      const reach=Number(rig.armLengthForSide(side));
+      const distance=predicted?predicted.distanceTo(shoulder):s.predictedLocal.copy(wristWorld).applyMatrix4(s.inverse.copy(parent.matrixWorld).invert()).distanceTo(shoulder);
+      if(pass===0&&entry.ready&&weight>=.9999&&entry.gripLocal.distanceToSquared(local)<1e-14&&distance<=reach+.0001){
+        entry.after=distance;return socket;
+      }
+      entry.gripLocal.copy(local);entry.ready=true;
+      if(pass===3){entry.after=distance;break;} // Report the measured endpoint after the last allowed correction.
+      if(pass>0&&distance<=reach+.0001){entry.after=distance;break;}
+      applyCopyReach(current,side,wristWorld,s,weight);
+      socket.position.add(s.change); // Keep the palm and visible weapon locked together.
+      if(s.change.lengthSq()<1e-10){entry.after=distance;break;}
+    }
     return socket;
   }
 
@@ -920,7 +944,7 @@
       halfZSeparation: HALF_Z_SEPARATION,
       mainHandLagMs: MAIN_HAND_LAG_MS,
       armReach: (state?.mirrorOffhand || state?.invisible) && state.reachScratch ? Object.fromEntries(['right','left'].map(side=>{
-        const e=state.reachScratch[side];return [side,{limit:e.limit,before:e.before,after:e.after,offsetWorld:e.offsetWorld.toArray(),floorConflict:e.floorConflict}];
+        const e=state.reachScratch[side];return [side,{limit:e.limit,before:e.before,after:e.after,offsetWorld:e.offsetWorld.toArray(),floorConflict:e.floorConflict,endpoint:'calibrated-glb-wrist-cap',weight:e.weight,residual:Math.max(0,e.after-e.limit)}];
       })) : null, // Mobile diagnostics for each fixed shoulder and translation-only reach solve.
       offhandDisplacementAxes: state?.holder ? global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(state.holder.position) || null : null, // Pixel Probe: the original holder's exact linear anatomy mapping.
       historySamples: state?.history?.length || 0,
