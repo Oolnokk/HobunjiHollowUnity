@@ -446,12 +446,28 @@
       return Number.isFinite(authored) ? -modelHeight * authored / 100 : 0;
     }
 
+    const cachedArmLengthForSide=rig.armLengthForSide?.bind(rig); // Legacy profiles without explicit shoulder anchors retain their original fallback.
+    rig.armLengthForSide=side=>{
+      // Measure the reference anatomical wrist, not a posed or bent arm.
+      // Live authoring, instance overrides and portrait placement must use
+      // the same resolved shoulder/posterior frame as the free-hand rig.
+      const shoulder=profileShoulderInParent(side);
+      if(shoulder){
+        const y=shoulder.y,z=shoulder.z;
+        const wristY=posteriorYInParent()+armLengthOffsetY();
+        const length=Math.hypot(y-wristY,z);
+        if(Number.isFinite(length)&&length>1e-6)return length;
+      }
+      return cachedArmLengthForSide?.(side)||armGuideLength(side);
+    };
+
     function alignFreeHandToFallbackAnchor(side, fallbackPose = null) {
       const socket = socketFor(side); // Free-hand socket whose idle position follows shoulder X and posterior Y.
       const shoulder = shoulderInParent(side); // Resolved rig/manual/scanned shoulder point in the socket parent's local space.
       if (!socket || !shoulder) return false;
       socket.position.x = shoulder.x + (Number(fallbackPose?.position?.x) || 0); // Walk/idle poses author x = 0; gameplay poses (crawl) may reach sideways.
       socket.position.y = posteriorYInParent() + armLengthOffsetY() + (Number(fallbackPose?.position?.y) || 0);
+      socket.position.z = Number(fallbackPose?.position?.z)||0; // Refresh from the authored rest target, never from a previously corrected palm.
       neutralWristAnchored[side]=!fallbackPose?.overridden; // Explicit gameplay contact poses are grip-space and must not be moved.
       if(neutralWristAnchored[side]){
         global.HeldGroundPose?.constrainFreeHand?.(parent,socket,shoulder,rig.armLengthForSide?.(side),modelHeight);
@@ -649,7 +665,9 @@
     function solveWristOrientation(side, shoulder, wrist, base, basis, held, weights, elbowSolve, out) {
       const elbow=elbowSolve?.elbow||shoulder;
       targetDirection.copy(elbow).sub(wrist);
-      if(targetDirection.lengthSq()<1e-10){out.copy(base);return false;}
+      if(targetDirection.lengthSq()<1e-10){
+        out.copy(base);solvedAim.gripAngle=solvedAim.palmNormalAngle=solvedAim.appliedGripAngle=solvedAim.appliedPalmNormalAngle=0;return false;
+      }
       targetDirection.normalize();
 
       inverseWristBasis.copy(basis).invert();
@@ -715,7 +733,8 @@
         predictedPosition.lerp(leftIdlePosition,1-w);
         predictedRotation.slerp(leftIdleQuaternion,1-w);
       }
-      const weights=poseRuntime?.currentWeights?.(side,avatarRoot,true)||{grip:1,palmNormal:1};
+      const rawWeights=poseRuntime?.currentWeights?.(side,avatarRoot,true)||{grip:1,palmNormal:1};
+      const weights={grip:clamp01(rawWeights.grip),palmNormal:clamp01(rawWeights.palmNormal)};
       return predictWristForGrip(side,predictedPosition,predictedRotation,calibration,shoulder,weights,out,predictedOutput,predictedElbow);
     };
 
@@ -895,8 +914,8 @@
         freeSide[side] = true;
         alignFreeHandToFallbackAnchor(side, fallbackPose);
         captureAuthoredBase(side);
+        if (side === 'left') captureLeftIdleBase(); // Capture raw matching position/quaternion before either is solved.
         aimSide(side);
-        if (side === 'left') captureLeftIdleBase();
         return result;
       };
     }
@@ -911,8 +930,8 @@
         alignFreeHandToFallbackAnchor('right', fallbackPoses?.right || null);
         captureAuthoredBase('left');
         captureAuthoredBase('right');
-        aimAll();
         captureLeftIdleBase();
+        aimAll();
         return result;
       };
     }
@@ -971,6 +990,7 @@
             shoulderSurfaceSource[side] === 'live-skinned-pixel' ? { ...shoulderPixels[side] } : null])),
           idlePositionRule: 'authored wrist = shoulder-x + posterior-y + fallback-y-offset; grip derived from measured GLB cap',
           armEndpoint: 'calibrated-glb-wrist-cap',
+          referenceArmLength: {left:rig.armLengthForSide('left'),right:rig.armLengthForSide('right')},
           resolvedPosteriorY: posteriorYInParent(),
           sides: { left: aimDebugForSide('left'), right: aimDebugForSide('right') },
         },
