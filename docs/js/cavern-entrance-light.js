@@ -114,7 +114,13 @@
     const floorKeys = new Set((mapData.floor || []).map(tile => tile.join(',')));
     const footprint = mapData.mesh?.exteriorMouth?.footprint ??
       boundaryTiles.flatMap(([c,r]) => [1,2].map(n => [c+dx*n,r+dz*n]));
-    const cells = footprint.filter(tile => !floorKeys.has(tile.join(',')));
+    const recess = new Set(footprint.filter(tile => !floorKeys.has(tile.join(','))).map(tile=>tile.join(','))); // Real carved cells, excluding all playable neighbors.
+    const cells = []; // A rectangle extending straight outward from the selected throat, not a lopsided recess bounding box.
+    for (let step=1; ; step++) {
+      const strip = boundaryTiles.map(([c,r])=>[c+dx*step,r+dz*step]);
+      if (!strip.every(tile=>recess.has(tile.join(',')))) break;
+      cells.push(...strip);
+    }
     if (!cells.length) return null;
     const minX=Math.min(...cells.map(t=>t[0])), maxX=Math.max(...cells.map(t=>t[0]))+1;
     const minZ=Math.min(...cells.map(t=>t[1])), maxZ=Math.max(...cells.map(t=>t[1]))+1;
@@ -137,7 +143,11 @@
     ensureCurrent?.();
     const oldFacade = scene.getObjectByName?.('CavernExitFacade');
     const facade = oldFacade || await features?.buildInteriorCaveFacade?.(plan,locale);
-    ensureCurrent?.();
+    try { ensureCurrent?.(); }
+    catch (error) {
+      if (facade && !oldFacade) facade.geometry?.dispose?.(); // A cancelled build never handed this private clone to the room owner.
+      throw error;
+    }
     const concurrent = runtime.getCavernEntrance?.(scene);
     if (concurrent) {
       if (facade && !oldFacade) facade.geometry?.dispose?.();
