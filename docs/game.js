@@ -28266,10 +28266,19 @@
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
+              const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
+              const perceptionTiming = spawnTrace?.begin('spawn: companion perception');
               window.BanditCamps.updateCompanionPerception(dt);
+              spawnTrace?.end(perceptionTiming);
+              const encounterTiming = spawnTrace?.begin('spawn: random encounters');
               window.BanditCamps.updateRandomEncounters(dt);
+              spawnTrace?.end(encounterTiming);
+              const bannerTiming = spawnTrace?.begin('spawn: camp banners and retirement');
               window.BanditCamps.updateCampBanners(dt);
+              spawnTrace?.end(bannerTiming);
+              const wildlifeTiming = spawnTrace?.begin('spawn: wildlife and cave runtime');
               window.WildlifeSpawn.updateHostileSpawning(dt);
+              spawnTrace?.end(wildlifeTiming);
               window.PerfProfiler?.end(spawnPerf);
               const hostilePerf = window.PerfProfiler?.begin('hostiles'); // Measures the complete current-area hostile AI and visual synchronization pass.
               updateHostiles(dt);

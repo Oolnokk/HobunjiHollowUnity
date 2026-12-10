@@ -327,6 +327,14 @@
     if (behaviorAccumS < BEHAVIOR_STEP_S && debugAccumS < DEBUG_STEP_S && rosterAccumS < ROSTER_STEP_S) return; // Near-zero idle-frame cost: three adds + one branch.
 
     const currentArea = deps.getCurrentArea(); // Resolved once per throttled tick, never once per creature.
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(currentArea)) {
+      const hadRoster = rosterArea !== null; // Clear stale diagnostic rows once and force a fresh roster on return.
+      territorialRoster.length = 0;
+      rosterArea = null;
+      behaviorAccumS = debugAccumS = rosterAccumS = 0;
+      if (hadRoster) updateDebug(currentArea);
+      return; // No native territorial warning, targeting or offscreen roster work in the sheltered region.
+    }
     if (rosterArea !== currentArea || rosterAccumS >= ROSTER_STEP_S) refreshTerritorialRoster(currentArea);
 
     if (behaviorAccumS >= BEHAVIOR_STEP_S) {
