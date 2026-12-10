@@ -869,9 +869,9 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   RS.spendStamina(victim,10,'ordinary exertion',{durationS:.22});
   assert.equal(RS.getAffliction(victim,'panickedStamina'),9,'other stamina goes first');
   fey.update(.11,victim);
-  assert(victim.angle>0 && victim.angle<10*Math.PI/180,'direction interpolates across action');
+  assert(victim.angle>0 && victim.angle<80*Math.PI/180,'direction interpolates across action');
   fey.update(.11,victim);
-  assert(Math.abs(victim.angle-10*Math.PI/180)<.00001,'10 stamina causes exactly 10° of rotation');
+  assert(Math.abs(victim.angle-80*Math.PI/180)<.00001,'10 stamina causes exactly 80° of rotation');
   RS.spendStamina(victim,4,'ordinary exertion');
   assert.equal(RS.getAffliction(victim,'panickedStamina'),9,'ordinary exertion does not immediately spend panic reserve');
   victim.dodging=true;victim.dodgeT=.2;
@@ -879,26 +879,29 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(payment.panicSpent,9,'dodge burns full panic reserve as a surcharge');
   assert.equal(RS.getAffliction(victim,'panickedStamina'),0,'no double spending of panic');
   fey.update(.016,victim);
-  assert(victim.dodgeT>.35,'panic adds 10% roll duration per panic point');
+  assert(Math.abs(victim.dodgeT-.83)<1e-6,'panic adds 35% roll duration per panic point');
   victim.isCompanion=true;victim.master=player; // Models a real player-side actor rather than assuming an unaffiliated enemy can friendly-fire the player's pets.
   const ally=makeEntity({name:'Roll-path companion',x:32,y:0,footing:100,isCompanion:true,master:player}); // Existing companion roster resolves panic collisions by swept path.
-  companionObjects.push(ally);
+  const remoteAlly=makeEntity({name:'Remote-zone companion',areaId:'remote-zone',x:32,y:0,footing:100,isCompanion:true,master:player});
+  companionObjects.push(ally, remoteAlly);
   victim.x=64;fey.update(.016,victim);
   assert(ally.footing<100,'panic roll damages an intersected ally’s Footing');
   assert(knockbacks.some(k=>k.target===ally&&k.meta?.source==='fey-panicked-roll'),'panic roll uses the shared ally knockback seam');
-  companionObjects.pop();
+  assert.equal(remoteAlly.footing,100,'preloaded remote companions cannot be struck by a local panic roll');
+  companionObjects.pop(); companionObjects.pop();
   const wallImpacts=[];
   context.KnockbackCollisionImpact={resolveStrength:(actor,desc,strength)=>{wallImpacts.push({actor,desc,strength});}};
   assert.equal(fey.onDodgeBlocked(victim),true,'blocked panic rolls resolve through knockback collision owner');
   assert.equal(fey.onDodgeBlocked(victim),false,'one blocked dodge gets only one wall impact');
   assert.equal(wallImpacts.length,1);
-  assert.equal(wallImpacts[0].strength,.9,'wall impact strength is proportional to Panicked Stamina');
+  assert(Math.abs(wallImpacts[0].strength-3.15)<1e-6,'wall impact strength is proportional to Panicked Stamina');
   victim.dodging=false;fey.update(.016,victim);
   randomQueue=[0];
   assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),true);
   assert(Math.abs(Math.abs(victim.facing-victim.angle))<.000001,'turn proc changes both facing sources');
+  assert(fey.hasRuntime(victim), 'False Bearing retains a brief reversed movement basis');
   randomQueue=[.99];
-  assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),false,'90% proc miss does nothing');
+  assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),false,'50% proc miss does nothing');
   const originalES=context.EnchantmentSystem;
   context.EnchantmentSystem={...originalES,getEnchantmentPowerMultiplier:()=>0};
   assert.equal(fey.apply('feyDementedStamina',victim,{weaponKey:'fey-testing-blade'}),false,'explicit 0% gate suppresses Fey');
@@ -912,6 +915,51 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert(RS.getAffliction(feyImpactTarget,'panickedStamina')>9,'Flourish adds panic beyond Base');
   assert.equal(feyImpactTarget.health,77,'Fey magical component cannot directly injure');
   assert.equal(feyImpactTarget.footing,55,'Fey magical component cannot directly remove footing');
+
+  // Hyped is all-or-nothing while any other eligible Stamina is available.
+  {
+    const actor = makeEntity({ stamina: 60 });
+    const tx = { actionKind: 'combatNpcMelee', abilityId: 'npcMelee' };
+    RS.addEnhancedResource(actor, 'hypedStamina', 5);
+    const underfunded = RS.spendStamina(actor, 8, 'melee', tx);
+    assert.equal(underfunded.enhancedPaid, 0, 'partial Hyped is preserved');
+    assert.equal(RS.getAffliction(actor, 'hypedStamina'), 5);
+    assert.equal(actor.stamina, 52);
+    assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor), null);
+    RS.addEnhancedResource(actor, 'hypedStamina', 3);
+    const funded = RS.spendStamina(actor, 8, 'melee', tx);
+    assert.equal(funded.enhancedPaid, 8);
+    assert.equal(actor.stamina, 52);
+    assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 8);
+    RS.addEnhancedResource(actor, 'hypedStamina', 5);
+    actor.stamina = 0;
+    const exhausted = RS.spendStamina(actor, 8, 'melee', tx);
+    assert.equal(exhausted.enhancedPaid, 5, 'partial reserve is usable with no other Stamina');
+    assert.equal(exhausted.excess, 3);
+    assert.equal(context.FeyHypedAttacks.claimNpcMelee(actor).used, 5);
+    const charging = makeEntity({ stamina: 80 });
+    RS.addEnhancedResource(charging, 'hypedStamina', 5);
+    const slice = RS.spendStamina(charging, 1, 'charging', { actionKind: 'offensiveHeldCharge', abilityId: 'chargedBreaker', hypedMinimumCost: 10 });
+    assert.equal(slice.enhancedPaid, 0, 'one tiny charge slice cannot bypass full-cost threshold');
+    assert.equal(RS.getAffliction(charging, 'hypedStamina'), 5);
+    const rounded = makeEntity({ stamina: 50 });
+    RS.addEnhancedResource(rounded, 'hypedStamina', 8);
+    assert.equal(RS.spendStamina(rounded, 8.04, 'melee', tx).enhancedPaid, 8, 'threshold follows actual tenths-resolution cost');
+    const deadTarget = makeEntity({health:0});
+    const wielder = makeEntity();
+    assert.equal(fey.apply('feyHypedPulse',deadTarget,{attacker:wielder,weaponKey:'fey-testing-blade',actualDamage:10}),true,'a qualifying lethal hit still grants Hyped to the living attacker');
+    assert.equal(RS.getAffliction(wielder,'hypedStamina'),12);
+    const chargeTurn = makeEntity({angle:0,facing:0});
+    RS.addAffliction(chargeTurn,'dementedStamina',9);
+    randomQueue=[.99,0];
+    RS.spendStamina(chargeTurn,1,'charge',{actionKind:'offensiveHeldCharge',durationS:.1});
+    fey.update(.1,chargeTurn);
+    RS.spendStamina(chargeTurn,1,'charge',{actionKind:'offensiveHeldCharge',durationS:.1});
+    fey.update(.1,chargeTurn);
+    assert(Math.abs(chargeTurn.angle-16*Math.PI/180)<1e-6,'held charge slices turn consistently, not alternating with random signs');
+    fey.clearHeldCharge(chargeTurn);
+    randomQueue=[];
+  }
 
   // Hyped pays through central stamina owner, then arms one scaled echo impact.
   assert.equal(fey.apply('feyHypedPulse',player,{weaponKey:'fey-testing-blade',attacker:player}),true);
@@ -965,18 +1013,18 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   RS.spendStamina(player,4,'normal movement',{durationS:.2});
   fey.update(.1,player);
   const yaw=fey.movementRotationRad(player);
-  assert(Math.abs(Math.abs(yaw)-2*Math.PI/180)<.0001,'half action rotates the gameplay movement basis by half its 4° total');
+  assert(Math.abs(Math.abs(yaw)-16*Math.PI/180)<.0001,'half action rotates the gameplay movement basis by half its 32° total');
   assert(Math.abs(fey.cameraYawDeg(player)+yaw*180/Math.PI)<.0001,'camera and movement use one additive yaw with correct camera azimuth sign');
   assert.equal(player.angle,playerAngleBefore,'Demented illusion cannot overwrite the player body facing/camera settings');
   fey.update(.1,player);
-  assert(Math.abs(Math.abs(fey.movementRotationRad(player))-4*Math.PI/180)<.0001,'full movement-camera interpolation ends at precisely 4°');
+  assert(Math.abs(Math.abs(fey.movementRotationRad(player))-32*Math.PI/180)<.0001,'full movement-camera interpolation ends at precisely 32°');
   const yawBeforeTimedSpend=fey.movementRotationRad(player);
   randomQueue=[.99]; // Deterministically choose one direction for this second, independently timed exertion.
   RS.spendStamina(player,2,'timed movement',{durationS:.22});
   assert.equal(fey.setActionDuration(player,.4),true,'actual authored action time replaces the 220ms fallback');
   fey.update(.2,player);
-  assert(Math.abs(Math.abs(fey.movementRotationRad(player)-yawBeforeTimedSpend)-Math.PI/180)<.0001,
-    'halfway through a 400ms action, 2 spent stamina produce exactly 1° of the 2° turn');
+  assert(Math.abs(Math.abs(fey.movementRotationRad(player)-yawBeforeTimedSpend)-8*Math.PI/180)<.0001,
+    'halfway through a 400ms action, 2 spent stamina produce exactly 8° of the 16° turn');
   fey.update(.2,player);
   const gameFeyHooks=fs.readFileSync('docs/game.js','utf8'); // Uses real closure-owned gameplay seam, not a duplicate mock camera.
   assert(gameFeyHooks.includes('window.FeyIllusions?.cameraYawDeg?.(player)'), 'real gameplay camera azimuth consumes Fey yaw');
@@ -1009,6 +1057,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   CAE.hit(accelerated,{target:echoTarget,actualDamage:0,metadata:{feyPrimaryDamage:40,feyPrimaryKnockback:200}}); // Deliberately differs from context's weaker base 15/50.
   acceleratedStage.onComplete(acceleratedStage);
   const equallyFastEcho=hypedStages.at(-1);
+  assert(Math.abs(equallyFastEcho.windupS-.1)<1e-6,'accelerated echo retains the first strike phase');
   assert(Math.abs(equallyFastEcho.totalS-.15)<1e-6,'second staged swing is also 2x normal speed, not an accidental 4x');
   assert(Math.abs(hypedVisuals.at(-1).duration-.15)<1e-6,'second authored visual retains the accelerated first duration');
   secondary=null;
@@ -1019,7 +1068,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   for(const file of ['combat-combo.js','combat-quickattacks.js','combat-flurry.js','combat-charged-breaker.js']) {
     const source=fs.readFileSync('docs/js/combat/'+file,'utf8'); // Tests each actual ability's stage-tempo integration, not only a mocked combat facade.
     assert(source.includes('hypedAttackTempo') && source.includes('speedMultiplierForNextAction'),file+' must accelerate its initial paid swing');
-    assert(source.includes('setActionDuration') || source.includes('durationS },'),file+' must ease Demented rotation over the real action length');
+    assert(source.includes('setActionDuration') || source.includes('durationS, hypedMinimumCost },'),file+' must ease Demented rotation over the real action length');
   }
 
   RS.addEnhancedResource(player,'hypedStamina',2);
@@ -1330,32 +1379,32 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     RS.addAffliction(target, 'windblownStamina', 100);
     const opts = { mode: 'walk', reference: 100, dt: 1 };
     const east = RS.composeMovement(target, 100, 0, opts);
-    close(east.x, 150); close(east.y, 0); close(east.footingCost, 10);
+    close(east.x, 400); close(east.y, 0); close(east.footingCost, 10);
     const west = RS.composeMovement(target, -100, 0, opts);
-    close(west.x, -50); close(west.footingCost, 0);
+    close(west.x, 200); close(west.footingCost, 0);
     const north = RS.composeMovement(target, 0, 100, opts);
-    close(north.x, 50); close(north.y, 100); close(north.footingCost, 0);
+    close(north.x, 300); close(north.y, 100); close(north.footingCost, 0);
     const idle = RS.composeMovement(target, 0, 0, opts);
-    close(idle.x, 50); close(idle.footingCost, 0);
+    close(idle.x, 300); close(idle.footingCost, 0);
     const airOpts = { ...opts, airborne: true }; // One tuning value governs every native airborne caller.
     const airEast = RS.composeMovement(target, 100, 0, airOpts);
-    close(airEast.x, 175); close(airEast.footingCost, 15);
+    close(airEast.x, 550); close(airEast.footingCost, 15);
     const airWest = RS.composeMovement(target, -100, 0, airOpts);
-    close(airWest.x, -25); close(airWest.footingCost, 0);
+    close(airWest.x, 350); close(airWest.footingCost, 0);
     const airIdle = RS.composeMovement(target, 0, 0, airOpts);
-    close(airIdle.x, 75); close(airIdle.footingCost, 0);
+    close(airIdle.x, 450); close(airIdle.footingCost, 0);
     target._freeJump = { phase: 'air' };
-    close(RS.composeMovement(target, 100, 0, opts).x, 175);
+    close(RS.composeMovement(target, 100, 0, opts).x, 550);
     target._freeJump.phase = 'supported';
-    close(RS.composeMovement(target, 100, 0, opts).x, 150);
+    close(RS.composeMovement(target, 100, 0, opts).x, 400);
     delete target._freeJump;
     target.lunging = true; target.lungeHopUnits = .5;
-    close(RS.composeMovement(target, 100, 0, { ...opts, mode: 'lunge' }).x, 175);
+    close(RS.composeMovement(target, 100, 0, { ...opts, mode: 'lunge' }).x, 550);
     delete target.lunging; delete target.lungeHopUnits;
     const carrier = makeEntity();
     RS.addAffliction(carrier, 'windblownStamina', 100);
     const airPair = RS.composeMountedMovement(target, carrier, 100, 0, airOpts);
-    close(airPair.x, 250);
+    close(airPair.x, 1000);
     close(airPair.riderMotion.footingCost, 15); close(airPair.carrierMotion.footingCost, 15);
     target.footing = 100;
     RS.beginMovementFrame(target);
@@ -1374,22 +1423,22 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     context.GameRandom.random = () => .25; // Northward wind, even at maximum stack.
     RS.addAffliction(target, 'windblownStamina', 1);
     const changed = RS.composeMovement(target, 100, 0, opts);
-    close(changed.x, 100); close(changed.y, 50);
+    close(changed.x, 100); close(changed.y, 300);
     context.FeyIllusions = { movementRotationRad: () => Math.PI / 2 };
     const combined = RS.composeMovement(target, 100, 0, opts);
-    close(combined.x, 0); close(combined.y, 150); close(combined.footingCost, 10);
+    close(combined.x, 0); close(combined.y, 400); close(combined.footingCost, 10);
     const alreadyRotated = RS.composeMovement(target, 0, 100, { ...opts, rotationApplied: true });
     close(alreadyRotated.x, combined.x); close(alreadyRotated.y, combined.y);
     const dodge = RS.composeMovement(target, 0, -100, { ...opts, mode: 'dodge', rotationApplied: true });
-    close(dodge.y, -50); close(dodge.footingCost, 0);
+    close(dodge.y, 200); close(dodge.footingCost, 0);
     const lunge = RS.composeMovement(target, 0, 100, { ...opts, mode: 'lunge', rotationApplied: true });
-    close(lunge.y, 150); close(lunge.footingCost, 10);
+    close(lunge.y, 400); close(lunge.footingCost, 10);
     RS.addAffliction(target, 'weightlessStamina', 25);
     RS.addAffliction(target, 'leadboundStamina', 50);
     RS.applyTimedDebuff(target, 'heavy', 12, { power: 2 });
     const speed = 100 * 1.5 * .625 * .85;
     const all = RS.composeMovement(target, 100, 0, { reference: speed, dt: 1 });
-    close(all.x, 0); close(all.y, speed * 1.5);
+    close(all.x, 0); close(all.y, speed * 4);
     clear(target, 'weightlessStamina'); clear(target, 'leadboundStamina');
     RS.clearTimedDebuff(target, 'heavy');
     context.FeyIllusions = oldFey;

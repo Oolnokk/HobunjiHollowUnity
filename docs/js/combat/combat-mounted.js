@@ -27,11 +27,18 @@
     const stats = window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 };
     const effects = window.CombatProgression?.getEffects?.(weaponKey, comboId) || { afflictions: {}, stats: {} }; // Original combo mastery, not a separate mounted progression tree.
     const bonuses = effects.stats || {}; // Mounted opening swing's unlocked damage/range/cost bonuses.
+    const staminaCost = firstStep.staminaCost * (1 + (bonuses.staminaCostMul || 0)) /
+      Math.max(0.05, Number(stats.efficiency) || 1) * (window.Mounts?.mountedMeleeStaminaMultiplier?.() || 1);
+    window.ResourceSystem?.spendStamina?.(deps.player, staminaCost, 'Mounted Strike', {
+      actionKind: 'combatCombo', abilityId: comboId, heavy: false,
+    });
+    const hypedAttackTempo = window.FeyHypedAttacks?.speedMultiplierForNextAction?.(deps.player, comboId) || 1; // Pay before preparing or timing the mounted strike.
     const speed = Math.max(0.1, (window.ResourceSystem?.getExhaustionSpeed?.(deps.player) ?? 1) *
-      (Number(stats.speed) || 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1));
+      (Number(stats.speed) || 1) * (window.DoubleEdgedCombatTrinkets?.attackSpeed?.() || 1) * hypedAttackTempo);
     const windupS = firstStep.windupS / speed;
     const strikeS = firstStep.strikeS / speed;
     const totalS = windupS + strikeS;
+    window.FeyIllusions?.setActionDuration?.(deps.player, totalS);
     const base = deps.weaponAbility('cut') || { damage: 14, rangePx: deps.TILE * 1.05, knockbackPxS: 360 }; // Existing weapon cut stats remain authoritative.
     const rangePx = base.rangePx * firstStep.rangeMul * (combat.comboData.RANGE_SCALE || 1) *
       (1 + (bonuses.rangeMul || 0)) * (Number(stats.range) || 1);
@@ -48,11 +55,6 @@
     let afflictions = window.CombatAttackEvents?.scaleAfflictions?.(
       attackContext.afflictionBonuses || effects.afflictions, attackContext.modifiers?.affliction || 1,
     ) || effects.afflictions;
-    const staminaCost = firstStep.staminaCost * (1 + (bonuses.staminaCostMul || 0)) /
-      Math.max(0.05, Number(stats.efficiency) || 1) * (window.Mounts?.mountedMeleeStaminaMultiplier?.() || 1);
-    window.ResourceSystem?.spendStamina?.(deps.player, staminaCost, 'Mounted Strike', {
-      actionKind: 'combatCombo', abilityId: comboId, heavy: false,
-    });
     deps.setCombatSwingCone?.(rangePx, halfConeRad, deps.player.angle);
     deps.triggerWeaponSwingVisual?.(totalS, {
       anim: firstStep.anim, dirSign: firstStep.dirSign,
@@ -95,6 +97,7 @@
           window.CombatAttackEvents?.hit?.(attackContext, {
             target, actualDamage: Math.max(0, before - (Number(target.health) || 0)),
             afflictionBonuses: afflictions, comboStep: 1, comboFinisher: false,
+            metadata: { feyPrimaryDamage: damage, feyPrimaryKnockback: knockback }, // Echo uses the actually mounted, momentum-scaled first hit.
           });
           deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), target.x, target.y, target.areaId, undefined, 'medium');
           hits++;

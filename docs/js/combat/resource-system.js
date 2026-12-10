@@ -199,7 +199,7 @@
     windblownStamina: {
       name: "Windblown Stamina", resource: "stamina", extend: "currentBack", priority: 91, recovers: true,
       family: "control", tags: ["tothal", "wind"],
-      desc: "Each application changes the world-space wind direction. Additive movement reaches 50% of available speed on the ground and 75% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Naturally fades."
+      desc: "Each application changes the world-space wind direction. Additive movement reaches 300% of available speed on the ground and 450% in midair at 100 points; voluntary movement with the wind costs Footing (also 50% stronger in midair). Naturally fades."
     },
     leadboundStamina: {
       name: "Leadbound Stamina", resource: "stamina", extend: "currentBack", priority: 96, recovers: true,
@@ -239,17 +239,17 @@
     dementedStamina: {
       name: "Demented Stamina", resource: "stamina", extend: "currentBack", priority: 32, recovers: true,
       family: "control", tags: ["fey", "illusion", "vertigo"],
-      desc: "Each point of Stamina spent rotates perceived movement/facing one degree in a random direction, eased across the action."
+      desc: "Each point of Stamina spent rotates perceived movement/facing eight degrees in a random direction, eased across the action."
     },
     panickedStamina: {
       name: "Panicked Stamina", resource: "stamina", extend: "currentBack", priority: 33, recovers: true,
       family: "control", tags: ["fey", "illusion", "panic"],
-      desc: "Spared during normal exertion. The next dodge spends all of it on top of its normal cost, gaining 10% reach per point and potentially colliding with allies or walls."
+      desc: "Spared during normal exertion. The next dodge spends all of it on top of its normal cost, gaining 35% reach per point (up to 12× travel) and potentially colliding with allies or walls."
     },
     hypedStamina: {
       name: "Hyped Stamina", resource: "stamina", extend: "currentBack", priority: 37, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "fey", "illusion", "hype"],
-      desc: "Enhanced Stamina spent on an attack triggers a rapid second strike, whose effect scales by 2% per point used."
+      desc: "An attack can spend this reserve only if it covers the full cost, or no other usable Stamina remains. Triggers a rapid second strike at 2% power per point spent."
     }
   };
 
@@ -543,7 +543,7 @@
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
     const reference = Math.max(0, Number.isFinite(suppliedReference) ? suppliedReference : Math.hypot(baseX, baseY)); // In the same units as the caller's vector (velocity or displacement).
     const airMultiplier = windAirMultiplier(entity, options.airborne); // Only wind changes, never authored steering or vertical physics.
-    const strength = reference * amount * .005 * airMultiplier;
+    const strength = reference * amount * .03 * airMultiplier; // Strong directional drift, up to 3x native speed on the ground.
     const voluntary = options.voluntary === false ? 0 : Math.hypot(baseX, baseY);
     const dot = voluntary > 1e-8 ? (baseX * direction.x + baseY * direction.y) / voluntary : 0;
     const alignment = Math.max(0, Math.min(1, dot));
@@ -721,6 +721,7 @@
     recoveryRemainders.delete(entity); // Reused actors must not inherit fractional recovery or damage from a previous life.
     dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
+    window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
@@ -1205,9 +1206,13 @@
     const consumed = []; // Detailed raw/effective contributions used by debug and offensive-Held tempo calculations.
     const tempoSnapshot = resourceKey === "stamina" ? attackTempoMultiplier(entity, transaction.tempoActionKind || transaction.actionKind) : 1; // Read before any payment mutates the reserve.
 
-    for (const entry of getEnhancedResources(entity, resourceKey, transaction)) {
+    const pools = getEnhancedResources(entity, resourceKey, transaction); // Snapshot usable reserves before any payment mutates them.
+    const hypedRequired = round1(Math.max(requested, Number(transaction.hypedMinimumCost) || 0)); // Held charge supplies its full funding threshold rather than its tiny frame debit.
+    const otherStamina = resourceKey === "stamina" && (!entity?.exhaustion?.active && (Number(entity?.stamina) || 0) > 0 || pools.some(pool => pool.id !== "hypedStamina" && (!pool.def.requiresBeneficialTransaction || pool.benefitsTransaction))); // Only eligible reserves count as other Stamina.
+    for (const entry of pools) {
       if (!(remaining > 0)) break;
       if (entry.def.requiresBeneficialTransaction && !entry.benefitsTransaction) continue; // Protects authored action-conditional enhancements until their eligible action.
+      if (entry.id === "hypedStamina" && otherStamina && entry.amount + 1e-8 < hypedRequired) continue; // Never chip away at an underfunded Hyped reserve while other Stamina is available.
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);
@@ -1268,7 +1273,9 @@
     const actionKind = String(transaction?.actionKind || ''); // Structured action kind shared by resource-specific stamina spending.
     const label = String(reason || ''); // Legacy reason labels preserve dodge detection for untyped actions.
     const dodge = isDodgeTransaction({ actionKind, reason: label }); // Legacy somersaults still qualify; passive Blink upkeep does not.
-    amount = Math.max(0, Number(amount) || 0) * timedDebuffModifier(entity, "staminaCost");
+    const baseAmount = Math.max(0, Number(amount) || 0); // Pre-modifier cost used to scale the full held-charge funding threshold consistently.
+    const dementedBefore = getAffliction(entity, "dementedStamina"); // A spend that clears the final affliction still triggers its direction change.
+    amount = baseAmount * timedDebuffModifier(entity, "staminaCost");
     if (entity === window.Combat?.deps?.player) {
       const attacking = !dodge && (/^(combatCombo|combatQuickAttack|offensiveHeldCharge|offensiveHeldFlurry|rangedWeaponLoad|rangedWeaponFire|combatWeaponAttack)$/.test(actionKind) || (!actionKind && /attack|swing|strike|breaker|flurry|quick|jab|stab|shot|reload|heavy/i.test(label)));
       const heavy = transaction?.heavy === true || (actionKind === 'offensiveHeldCharge' && transaction?.abilityId === 'chargedBreaker') || (actionKind === 'offensiveHeldFlurry' && transaction?.abilityId === 'acceleratingFlurry');
@@ -1283,13 +1290,14 @@
     // the ENTIRE panic reserve as an additional cost, never a substitute.
     const panicSpent = dodge ? removeAffliction(entity, "panickedStamina", getAffliction(entity, "panickedStamina")) : 0;
     const finish = result => {
-      const payment = { ...result, panicSpent }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
+      const payment = { ...result, panicSpent, dementedBefore }; // Shared with FeyIllusions's direction, roll and ally-impact reactions.
       window.FeyIllusions?.onStaminaSpent?.(entity, payment, { ...transaction, actionKind, reason, dodge });
       return payment;
     };
     if (!(amount > 0) && !(panicSpent > 0)) return finish({ spent: 0, excess: 0, enhancedPaid: 0, consumed: [], tempoMultiplier: 1 });
     recordPunishedAction(entity, "staminaSpend");
-    const enhanced = resolveEnhancedResourceTransaction(entity, "stamina", amount, { ...transaction, reason });
+    const hypedMinimumCost = baseAmount > 0 ? Math.max(0, Number(transaction.hypedMinimumCost) || 0) * amount / baseAmount : 0; // Same effective discounts/taxes as the actual debit.
+    const enhanced = resolveEnhancedResourceTransaction(entity, "stamina", amount, { ...transaction, hypedMinimumCost, reason });
     const ordinaryCost = enhanced.ordinaryRemaining + panicSpent; // Enhanced points do not cover the panic surcharge.
     if (entity.exhaustion.active) {
       entity.stamina = 0;
