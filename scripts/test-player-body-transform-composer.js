@@ -184,7 +184,8 @@ console.log('Player body transform composer ownership checks passed.');
   const ledger=context.window.ActorRigCompositor;
   const K={PLAYER:'player',NPC:'npc',ENEMY:'enemy',CREATURE:'creature',COMPANION:'companion',MOUNT:'mount',FARM_ANIMAL:'farmAnimal',CORPSE:'corpse',SHOULDER_PET:'shoulderPet'};
   const entries=[];
-  context.window.CharacterVisuals={KINDS:K,forEachCharacter(area,visit){assert.equal(area,'farm');for(const args of entries)visit(...args);}};
+  let scans=0; // Count how often the compositor asks the shared character catalogue for live rigs.
+  context.window.CharacterVisuals={KINDS:K,forEachCharacter(area,visit){scans++;assert.equal(area,'farm');for(const args of entries)visit(...args);}};
   const targets=[];
   for(const kind of [K.NPC,K.ENEMY,K.CREATURE,K.COMPANION,K.MOUNT,K.FARM_ANIMAL]){
     const parent=node(scene,yaw(1.25)),root=node(parent,yaw(-.8));
@@ -222,8 +223,47 @@ console.log('Player body transform composer ownership checks passed.');
   for(const {entity} of targets)entity.wind=null;
   entries.length=targets.length;
   const cleared=[], clearedDebug={};
+  const scanCount=scans;
+  context.window.ResourceSystem.hasOtherWindblown=()=>false;
   api.composeOtherWindblownTilts(scene,cleared,clearedDebug);
+  assert.equal(scans,scanCount,'calm scenes skip even calling the character enumerator');
   assert.equal(cleared.length,0,'recovery leaves no transforms to undo');
   assert.equal(clearedDebug.windblownOtherActors,0);
   console.log('Windblown shared compositor: actor kinds, world direction, absolute ownership, 120 frame rollback and nested renders PASS');
+}
+
+// Exercise the resource owner's actual wind eligibility and full-gust writes.
+{
+  const vm = require('node:vm');
+  const player = {health:100,maxHealth:100,stamina:100,maxStamina:100,areaId:'farm'};
+  const other = {...player,areaId:'forest'};
+  let directionRolls = 0; // Compare gust applications without depending on the chosen heading.
+  const context = {performance:{now:()=>1000}, console};
+  context.window = {
+    Combat:{deps:{player,getCurrentArea:()=> 'forest'}},
+    TothalBlizzard:{stormIntensityFor:()=>1},
+  };
+  vm.runInNewContext(read('docs/js/combat/resource-system.js'),context);
+  context.window.GameRandom.random = () => ++directionRolls / 10;
+  const rs = context.window.ResourceSystem;
+  rs.initEntity(player);
+  rs.initEntity(other);
+  assert.equal(rs.hasOtherWindblown('forest'),false);
+  rs.addAffliction(player,'windblownStamina',10);
+  assert.equal(rs.hasOtherWindblown('farm'),false,'the local player has a separate tilt channel');
+  rs.addAffliction(other,'windblownStamina',100);
+  assert.equal(rs.hasOtherWindblown('farm'),false,'remote areas cannot trigger a character scan');
+  assert.equal(rs.hasOtherWindblown('forest'),true);
+  let writes = 0, balance = 100; // Count material writes while a full gust is already active.
+  Object.defineProperty(other.afflictions,'windblownStamina',{
+    get:()=>balance,set(value){writes++;balance=value;},enumerable:true,configurable:true,
+  });
+  const beforeGust = directionRolls;
+  for(let i=0;i<30;i++)rs.tick(other,.125);
+  assert.equal(writes,1,'only the first capped gust grant writes the resource');
+  assert.equal(directionRolls,beforeGust+1,'the first capped gust still changes direction');
+  rs.tick(other,1);
+  assert.equal(directionRolls,beforeGust+2,'lull and next gust pick a fresh direction');
+  rs.removeAffliction(other,'windblownStamina',100);
+  assert.equal(rs.hasOtherWindblown('forest'),false,'cleansing removes the need for enumeration immediately');
 }

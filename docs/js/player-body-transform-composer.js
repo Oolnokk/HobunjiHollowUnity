@@ -84,7 +84,8 @@
     renderDebug.windblownOtherSkipped = 0;
     const area = window.GridTileAccessors?.getCurrentArea?.();
     if (!playerMesh || !scene?.isScene || area == null || !visuals?.forEachCharacter ||
-        !ledger?.captureRenderTransforms || !window.ResourceSystem?.sampleWindblown) return;
+        !ledger?.captureRenderTransforms || !window.ResourceSystem?.sampleWindblown ||
+        window.ResourceSystem.hasOtherWindblown?.(area) === false) return;
     const kinds = visuals.KINDS;
     let applied = 0, skipped = 0; // Existing mobile compositor report records coverage and ownership conflicts.
     visuals.forEachCharacter(area, (kind, root, entity) => {

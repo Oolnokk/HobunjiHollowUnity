@@ -169,7 +169,7 @@
        refresh, extracted out of game.js. Must load before game.js, which
        calls window.PlayerVitals.init(...) alongside the other
        window.*.init(...) calls. -->
-  <script src="js/player-vitals.js?v=20261210targetVitals2"></script>
+  <script src="js/player-vitals.js?v=20261210he4c3786"></script>
   <!-- Processing-station recipe resolution, berry/dew/alcohol key & color
        derivation, and item-wheel eligibility, extracted out of game.js.
        Must load before game.js, which calls window.ItemProcessing.init(...)
@@ -377,7 +377,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261210enchantBalance1"></script>
-  <script src="js/combat/resource-system.js?v=20261210h84c4192"></script>
+  <script src="js/combat/resource-system.js?v=20261210h228a634"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261207quickConditions2"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -435,7 +435,7 @@
   <script src="js/particle-anatomy.js?v=20261210statusVfxAudit4"></script>
   <script src="js/particle-compositor.js?v=20261210statusVfxAudit4"></script>
   <script src="js/status-vfx-recipes.js?v=20261210statusVfxAudit4"></script> <!-- Seven tiny canonical recipes; no combat-time network requests. -->
-  <script src="js/status-vfx.js?v=20261210statusVfxAudit4"></script> <!-- Only active blood/puffs and punishment bursts. -->
+  <script src="js/status-vfx.js?v=20261210h01e2077"></script> <!-- Only active blood/puffs and punishment bursts. -->
   <!-- Wearer-only trinket hooks: imported from PR #1421 and child #1426, before Combat.init in game.js. -->
   <script src="js/combat/specialized-combat-trinket-hooks.js?v=20261209additiveTrinkets1"></script>
   <script src="js/combat/double-edged-combat-trinkets.js?v=20261209additivePerkTrinkets2"></script>
@@ -913,7 +913,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261210hce7f20b"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261210hb4f069f"></script>
   <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -2959,7 +2959,7 @@
        helper at module evaluation time, so it belongs here rather than in the
        earlier combat-definition block. It still loads before game.js and
        registers in RuntimeFrameScheduler's pre-game phase. -->
-  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261210conditionMasteriesAudit1"></script>
+  <script src="js/combat/quick-attack-bonus-indicator.js?v=20261210hd1631ee"></script>
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->

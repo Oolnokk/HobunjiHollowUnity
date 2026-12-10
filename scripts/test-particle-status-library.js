@@ -121,6 +121,19 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   first.root.parent=scene;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2);
   first.root.visible=false;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0);
   first.root.visible=true;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2);
+  let cameraX=0; // Move the view around a stationary NPC to check loop admission and release.
+  live.THREE={
+    Matrix4:class { multiplyMatrices(){return this;} },
+    Frustum:class { setFromProjectionMatrix(){} intersectsSphere({center,radius}){return Math.abs(center.x-cameraX)<=7+radius;} },
+    Sphere:class { constructor(){this.center={x:0,y:0,z:0};} },
+  };
+  live.WorldRenderPipeline.camera={projectionMatrix:{},matrixWorldInverse:{}};
+  first.root.getWorldPosition=out=>Object.assign(out,{x:20,y:0,z:0});
+  await advance();
+  assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0,'off-camera NPC releases particle pools');
+  assert.equal(live.StatusVfx.debugSnapshot().culledActors,1);
+  cameraX=18;await advance();
+  assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2,'the same NPC resumes both effects in view');
   first.health=0;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0);assert.equal(enabled,false);
   console.log('Status runtime: no painting, exact live recipes, crowd budget, stream reattachment, visibility and cleanup verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

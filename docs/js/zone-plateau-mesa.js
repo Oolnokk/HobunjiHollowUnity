@@ -365,9 +365,10 @@
         }
       }
     }
-    return (x, z) => {
+    function topAt(x, z, triangles) {
+      if (!triangles) return null;
       let top = null; // Highest actual shell surface at the movement probe.
-      for (const { a, b, c, determinant } of cells.get(Math.floor(x) + ',' + Math.floor(z)) || []) {
+      for (const { a, b, c, determinant } of triangles) {
         const dx = x - a[0], dz = z - a[2]; // Probe relative to the triangle origin.
         const u = (dx * (c[2] - a[2]) - dz * (c[0] - a[0])) / determinant; // First barycentric coordinate.
         const v = ((b[0] - a[0]) * dz - (b[2] - a[2]) * dx) / determinant; // Second barycentric coordinate.
@@ -376,7 +377,24 @@
         if (top == null || y > top) top = y;
       }
       return top;
+    }
+    const cellAt = (col, row) => cells.get(col + ',' + row); // Shares the spatial index with centered and footprint probes.
+    const sample = (x, z) => topAt(x, z, cellAt(Math.floor(x), Math.floor(z)));
+    sample.footprintTop = (x, z, radius) => {
+      const col = Math.floor(x), row = Math.floor(z); // Reuse the center bucket whenever an offset stays in the same cell.
+      const center = cellAt(col, row);
+      const leftCol = Math.floor(x - radius), rightCol = Math.floor(x + radius);
+      const nearRow = Math.floor(z - radius), farRow = Math.floor(z + radius);
+      const left = leftCol === col ? center : cellAt(leftCol, row);
+      const right = rightCol === col ? center : cellAt(rightCol, row);
+      const near = nearRow === row ? center : cellAt(col, nearRow);
+      const far = farRow === row ? center : cellAt(col, farRow);
+      if (!center && !left && !right && !near && !far) return null; // Open ground needs no triangle probes.
+      const top = Math.max(topAt(x, z, center) ?? -Infinity, topAt(x - radius, z, left) ?? -Infinity,
+        topAt(x + radius, z, right) ?? -Infinity, topAt(x, z - radius, near) ?? -Infinity, topAt(x, z + radius, far) ?? -Infinity);
+      return Number.isFinite(top) ? top : null;
     };
+    return sample;
   }
 
   function surfaceYAt(area, x, z) {
@@ -384,11 +402,7 @@
   }
 
   function footprintTop(area, x, z, radius) {
-    const sample = terrainSamplers.get(area);
-    if (!sample) return null;
-    const top = Math.max(sample(x, z) ?? -Infinity, sample(x - radius, z) ?? -Infinity,
-      sample(x + radius, z) ?? -Infinity, sample(x, z - radius) ?? -Infinity, sample(x, z + radius) ?? -Infinity);
-    return Number.isFinite(top) ? top : null;
+    return terrainSamplers.get(area)?.footprintTop(x, z, radius) ?? null;
   }
 
   function cliffObstacles(mapId) {
