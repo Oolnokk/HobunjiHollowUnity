@@ -5224,15 +5224,33 @@
       // and the farm's worldObjects registration (see placeDecorativeFurniture/
       // registerSitWorldObject) — same onAction shape either call site expects.
       function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null) {
+        function availableSeatIndex() {
+          const count = window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture.peek(furnitureKey)) || 1; // Inspect only this aimed piece, not every seat in the room.
+          let best = null, bestDistance = Infinity;
+          for (let seatIndex = 0; seatIndex < count; seatIndex++) {
+            const target = { furnitureKey, col, row, seatIndex, furnitureId }; // Canonical reservation identity for each independent anchor.
+            if (window.FurnitureTableSystem?.isSeatTaken(currentArea, target, 'player')) continue;
+            const seat = window.FurnitureTableSystem?.seatTransform(currentArea, target)
+              || (!furnitureId ? resolveSeatWorldTransform(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex) : null);
+            if (!seat) continue;
+            const distance = (seat.x * TILE - player.x) ** 2 + (seat.z * TILE - player.y) ** 2;
+            if (distance < bestDistance) { best = seatIndex; bestDistance = distance; }
+          }
+          return best;
+        }
         return {
           interactIcon: '💺',
           interactLabel: 'Sit',
+          availableSeatIndex,
           getButtons() {
-            return [{ icon: '💺', label: 'Sit', action: 'obj_sit', style: 'primary', allowed: !sitInteraction }];
+            const available = availableSeatIndex() !== null;
+            return [{ icon: '💺', label: available ? 'Sit' : 'Occupied', action: 'obj_sit', style: 'primary', allowed: !sitInteraction && available, showWhenUnavailable: !available }];
           },
           onAction(action) {
             if (action !== 'obj_sit' && action !== 'obj_interact') return { ok: false, message: 'Unknown action.' };
-            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, 0, furnitureId);
+            const seatIndex = availableSeatIndex(); // Recheck at the input edge because NPC reservations may have changed.
+            if (seatIndex === null) return { ok: false, message: 'Someone has already taken this seat.' };
+            return beginSitInteraction(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex, furnitureId);
           },
         };
       }
