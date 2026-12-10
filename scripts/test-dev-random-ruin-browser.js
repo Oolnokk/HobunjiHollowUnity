@@ -230,6 +230,12 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
         const push=pushes[i],block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
         const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
         const expected=brood.floorY+[.82,1.64][i];
+        if(i===0){
+          const bounds=block.userData.broodPushBounds;
+          const outward= Math.abs(before.x-bounds.minX)<.01?-1:1; // The short stone starts at one lateral safety margin.
+          api.setPlayerWorldPoint({x:before.x-outward*.65,z:before.z,y:brood.floorY},{grounded:true,snapCamera:false});
+          result.wallPushDenied=push.onPress()===false&&!api.isSlidingPushBlock(block)&&Math.abs(position().x-before.x)<.01;
+        }
         api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
         const belowDenied=!nest().available;
         const pushStarted=push.onPress()===true;
@@ -257,7 +263,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       player.angle=original.angle;
     }
   });
-  assert(broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
+  assert(broodAccess.wallPushDenied&&broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
     s.registered&&s.belowDenied&&s.pushStarted&&s.finished&&Math.abs(s.pushDistance-.5)<.05&&s.noClimb&&s.surfaceNoClimb
     &&Math.abs(s.blockSupport-s.expected)<.08&&s.blockDenied)
     &&Math.abs(broodAccess.shelfSupport-broodAccess.expectedShelf)<.08&&broodAccess.shelfAvailable,
