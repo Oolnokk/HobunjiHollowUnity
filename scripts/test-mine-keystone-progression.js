@@ -46,6 +46,55 @@ const mine = ctx.window.TownMine;
   assert.deepEqual([...mine.serialize().learnedKeystoneRecipes], ['nickel'], 'malformed recipe entries are dropped');
   assert.equal(mine.serialize().unlockedMineTier, 2, 'tier round-trips through the save');
 
+  // ── Explicit developer permission reset (no automatic migration) ────────
+  mine.restore({ deepestFloor: 37, unlockedShortcutTiers: [1, 2, 3], townValue: 3,
+    improvements: ['foundry'], discoveredOreKeys: ['copper'], learnedKeystoneRecipes: ['nickel'] });
+  const beforeReset = JSON.parse(JSON.stringify(mine.serialize()));
+  const inventoryBeforeReset = { ...inventory, keystone_nickel: 2 };
+  Object.assign(inventory, inventoryBeforeReset);
+  let savedReset = null, saveMode = 'ok', resetWrites = 0;
+  mine.init({ inventory, getCurrentArea: () => area, save: () => {
+    resetWrites++;
+    if (saveMode === 'throw') throw new Error('test write failure');
+    if (saveMode === 'false') return false;
+    savedReset = JSON.parse(JSON.stringify(mine.serialize()));
+    return true;
+  }, travelToFloor: f => { travelled = f; } });
+  area = 'farm';
+  assert.equal(mine.resetTierPermissions().ok, false, 'cannot reset before gameplay starts');
+  ctx.window.__hobunjiGameStarted = true;
+  for (const floorNo of [10, 37]) {
+    area = mine.mapIdForFloor(floorNo);
+    assert.equal(mine.resetTierPermissions().ok, false, 'leave the live numbered floor before reset');
+  }
+  assert.equal(resetWrites, 0);
+  area = mine.SAFE_ROOM_ID;
+  for (const mode of ['false', 'throw']) {
+    saveMode = mode;
+    assert.equal(mine.resetTierPermissions().ok, false, 'failed persistence must not report success');
+    assert.deepEqual(JSON.parse(JSON.stringify(mine.serialize())), beforeReset);
+  }
+  saveMode = 'ok';
+  assert.equal(mine.resetTierPermissions().ok, true);
+  assert.deepEqual(savedReset, { ...beforeReset, unlockedMineTier: 1 }, 'only permission changes');
+  assert.deepEqual(inventory, inventoryBeforeReset, 'no item or key is removed or refunded');
+  mine.restore(savedReset);
+  assert.equal(mine.unlockedMineTier(), 1, 'legacy depth and ladders cannot re-grandfather the explicit reset');
+  assert.equal(mine.canEnterFloor(10), true);
+  assert.equal(mine.canEnterFloor(11), false);
+  assert.equal(mine.useKeystone(1).needsKeystone, true, 'floor 10 requires its keystone again');
+  const resetRows = await mine.ladderRows();
+  assert.equal(resetRows[0].unlocked, true, 'purchased first shortcut remains');
+  assert.equal(resetRows[1].unlocked, true, 'purchased deeper shortcut remains owned');
+  assert.equal(mine.canEnterFloor(resetRows[1].targetFloor), false, 'deeper shortcut cannot bypass reset');
+  const writesBeforeNoop = resetWrites;
+  assert.equal(mine.resetTierPermissions().ok, true);
+  assert.equal(resetWrites, writesBeforeNoop, 'already reset does not write again');
+  delete inventory.keystone_nickel;
+  delete ctx.window.__hobunjiGameStarted;
+  area = null;
+  mine.init({ inventory, save: () => saves++, refreshInventory() {}, getCurrentArea: () => area, travelToFloor: f => { travelled = f; } });
+
   // ── Access authority ───────────────────────────────────────────────────
   mine.restore({ deepestFloor: 10, unlockedShortcutTiers: [], unlockedMineTier: 1 });
   assert.equal(mine.canEnterFloor(10), true);

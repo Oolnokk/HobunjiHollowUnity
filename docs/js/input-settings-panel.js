@@ -109,6 +109,18 @@
     setProgressionResetStatus('Reset complete: Motes of Prowess are now 0.');
   }
 
+  function resetMineTierPermissions() {
+    if (!document.getElementById('settingDevMode')?.checked) return;
+    const mine = window.TownMine; // Existing world-member mine progression and save authority.
+    if (window.__hobunjiGameStarted !== true || typeof mine?.resetTierPermissions !== 'function') {
+      setProgressionResetStatus('Load a world before resetting mine permissions.', true);
+      return;
+    }
+    if (typeof window.confirm !== 'function' || !window.confirm('Reset this character’s mine tier permissions in the current world to Floors 1–10? This relocks Great Doors, including any already opened with keystones. Your ladders, deepest floor, recipes and items remain. Leave numbered mine floors first.')) return;
+    const result = mine.resetTierPermissions(); // The mine owns validation, persistence and rollback.
+    setProgressionResetStatus(result.message, !result.ok);
+  }
+
   function installProgressionResetControls() {
     if (document.getElementById('progressionResetSettingsTitle')) return;
     const modeShiftList = document.getElementById('modeShiftList'); // Used to anchor the new progression section directly after the existing Input settings.
@@ -130,6 +142,10 @@
     moteRow.className = 'settings-row';
     moteRow.innerHTML = '<div class="settings-label"><div class="settings-name">Reset Motes of Prowess</div><div class="settings-desc">Clears your current character\'s Motes of Prowess back to 0.</div></div><button type="button" class="settings-small-btn" id="resetMotesOfProwessBtn">Reset</button>';
 
+    const mineRow = document.createElement('div'); // Used for the opt-in, current-world mine permission reset.
+    mineRow.className = 'settings-row';
+    mineRow.innerHTML = '<div class="settings-label"><div class="settings-name">Reset Mine Tier Permissions</div><div class="settings-desc">Relocks Great Doors; preserves ladders, deepest floor, recipes and items. Leave numbered mine floors first.</div></div><button type="button" class="settings-small-btn" id="resetMineTierPermissionsBtn">Reset</button>';
+
     const status = document.createElement('div'); // Used as an in-game debug/result readout so resets can be verified on mobile.
     status.id = 'progressionResetStatus';
     status.className = 'settings-desc';
@@ -138,10 +154,11 @@
     status.style.margin = '4px 0 8px';
     status.hidden = true;
 
-    for (const node of [skillRow, moteRow, status]) node.setAttribute('data-dev-only', '');
-    anchorRow.after(title, skillRow, moteRow, status);
+    for (const node of [skillRow, moteRow, mineRow, status]) node.setAttribute('data-dev-only', '');
+    anchorRow.after(title, skillRow, moteRow, mineRow, status);
     document.getElementById('resetSkillProgressBtn')?.addEventListener('click', resetSkillLevelsAndPerks);
     document.getElementById('resetMotesOfProwessBtn')?.addEventListener('click', resetMotesOfProwess);
+    document.getElementById('resetMineTierPermissionsBtn')?.addEventListener('click', resetMineTierPermissions);
   }
 
   function init(injectedDeps) {
