@@ -27996,6 +27996,7 @@
         updateCameraPosition();
       });
 
+      let bootResidencyPending = false; // One-shot saved-wilderness resume, after the normal onboarding foreground releases.
       let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
       function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
         updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
@@ -28003,10 +28004,12 @@
         if (generation !== areaLoadingGeneration() || !loader?.areaDestinationReady?.(generation) || sceneTransDir !== 0 || sceneTransPending) return;
         if (_isBuildingArea(currentArea) && !_buildingScenes.get(currentArea)) return;
         const staticReady = window.WildernessChunks?.prepareArrival?.(currentArea,generation,player.x/TILE,player.y/TILE,renderer) !== false;
+        if(window.WildernessChunks?.gpuWarmupActive?.(currentArea,generation))return; // No world render can race native attribute initialization/error scopes.
         if (now - _lastCoveredWorldRenderAt < COVERED_WORLD_RENDER_INTERVAL_MS) return;
         _lastCoveredWorldRenderAt = now;
         if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
           syncCompanionFromWhistle(); // No companion AI tick.
+          releasePreviousAreaCreatureTextures(); // Free old wildlife art and schedule normal zone cache maintenance.
           if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior)
             window.WildlifeSpawn?.prepareArrival?.();
           preparedLoadingGeneration = generation;
@@ -28029,9 +28032,9 @@
           if (!hidden && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
         }
         let shoulder = null;
-        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && c.master===player) { shoulder=c; break; }
+        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && (c.master||player)===player) { shoulder=c; break; }
         updatePetLayering(!!shoulder,shoulder);
-        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && c.master===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && (c.master||player)===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
         updatePlayerMesh(0); // Arrival pose without advancing animation time.
         updateCameraPosition();
         window.RuntimeFrameScheduler.checkpoint('pre-render');
@@ -28059,6 +28062,19 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        if(bootResidencyPending&&gameStarted){
+          const loader=window.LoadingScreenRuntime;
+          const foreground=document.documentElement?.classList;
+          if(!window.WildernessChunks?.wantsFullArrival?.(currentArea)||window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive)bootResidencyPending=false;
+          else if(!foreground?.contains('hobunji-preworld-sky-active')&&!foreground?.contains('hobunji-onboarding-foreground')){
+            if(areaLoadingGeneration())bootResidencyPending=false; // Existing arrival loader owns preparation.
+            else if(loader&&!loader.isVisible?.()){
+              bootResidencyPending=false;
+              void loader.show({reason:'map-change'}).catch(error=>debugLog('resume loader: '+error.message,'warn'));
+              void loader.hide('map-ready'); // Destination already placed by spawnPlayerAvatar.
+            }
+          }
+        }
         const loadingGeneration = areaLoadingGeneration(); // Dedicated path, independent of menu pause.
         if (gameStarted && loadingGeneration) {
           try { prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration); }
@@ -35945,6 +35961,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        bootResidencyPending = !window.__hobunjiCutscenePreview && _isZoneArea(currentArea);
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
