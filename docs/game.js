@@ -30811,14 +30811,14 @@
         return window.GameplayInputRouter.resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, el,
           window.AdventuringJug?.held?.(), window.AdventuringTools?.isHoldingTorch?.());
       }
-      function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
+      function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`, source = null) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
         if (worldInputForButton(btn, slotIndex - 1)) return; // Logical A/B rows must never fire from displaced equipment bindings.
-        executeActionButton(btn, inputActionId);
+        executeActionButton(btn, inputActionId, source);
       }
-      function executeActionButton(btn, inputActionId) {
+      function executeActionButton(btn, inputActionId, source = null) {
         if(areaLoadingGeneration())return false;
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
@@ -30826,7 +30826,7 @@
           return; // Action 2 press starts a held windup, never an immediate projectile.
         }
         if (btn.action === 'campfire_menu') {
-          if (window.WildernessCampfire?.beginInteractionHold?.(inputActionId)) campfireActionPresses.add(inputActionId);
+          if (window.WildernessCampfire?.beginInteractionHold?.(inputActionId, source)) campfireActionPresses.add(inputActionId);
           return; // Holding the button opens a menu; a tap does not save, cook, or brew.
         }
         const startsCharge = wouldStartCharge(activeTool, activeAction); // Every physical action slot can own its displayed tool's held charge.
@@ -30964,7 +30964,7 @@
             actionHeldDown = true;
           }
           if (target.holdToCommit && beginHeldItemActionDescriptor(target.action)) heldItemActionPresses.add(actionId);
-          else executeActionButton(target, actionId);
+          else executeActionButton(target, actionId, source);
         });
       }
 
@@ -31104,7 +31104,7 @@
         heldWorldInputSource=source;
         actionHeldDown=true;
         if(choice.holdToCommit&&beginHeldItemActionDescriptor(choice.action))heldItemActionPresses.add(id);
-        else executeActionButton(choice,id);
+        else executeActionButton(choice,id,source);
         return true;
       }
       function finishOverflowWorldHold(id,source,phase) {
@@ -31180,12 +31180,12 @@
         if (phase==='press'&&['action1','action2','action3'].includes(actionId)&&window.AdventuringJug?.held?.()
           &&!menuOpen&&!dialogueOpen&&!paused&&!farmEditMode&&!window.__mapEditorGizmoActive&&!window._desktopSelectionArc?.toolMenuOpen?.()&&!window._desktopSelectionArc?.entryMenuOpen?.()){
           if (actionId === 'action3' && dispatchWorldInputClaim(actionId, phase, source)) return;
-          runActionButtonAtSlot(Number(actionId.slice(-1)),actionId);return;
+          runActionButtonAtSlot(Number(actionId.slice(-1)),actionId,source);return;
         }
         if (phase === 'press' && (actionId === 'action1' || actionId === 'action2') && window.AdventuringTools?.isHoldingTorch?.()
           && !menuOpen && !dialogueOpen && !paused && !farmEditMode && !window.__mapEditorGizmoActive
           && !window._desktopSelectionArc?.toolMenuOpen?.() && !window._desktopSelectionArc?.entryMenuOpen?.()) {
-          runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId);
+          runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId, source);
           return; // In ordinary gameplay no context claim or placement override may take the two held torch slots.
         }
         if (phase === 'press' && window.FarmworkUI?.isPlanning?.()) {
@@ -31357,16 +31357,16 @@
             if (actionId === 'action1') actionHeldDown = true;
             const started = beginHeldItemActionDescriptor(btn.action);
             if (started) heldItemActionPresses.add(actionId);
-            else if (slot <= 3) executeActionButton(btn, actionId);
-            else runActionButtonAtSlot(slot); // A failed hold can still take the existing immediate path.
+            else if (slot <= 3) executeActionButton(btn, actionId, source);
+            else runActionButtonAtSlot(slot, actionId, source); // A failed hold can still take the existing immediate path.
             return;
           }
           const thrownBridge=window.HobunjiRangedWeaponArchetypes;
           const isThrown=btn?.action==='shoot' && thrownBridge?.isThrown?.(window.RangedWeapons?.equippedRangedKey?.());
           if(isThrown && thrownBridge.ownsThrownInput?.())return; // Another device owns the charge.
           if (slot <= 3) {
-            if (btn && btn.allowed !== false && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) executeActionButton(btn, actionId);
-          } else runActionButtonAtSlot(slot);
+            if (btn && btn.allowed !== false && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) executeActionButton(btn, actionId, source);
+          } else runActionButtonAtSlot(slot, actionId, source);
           if(isThrown && thrownBridge.ownsThrownInput?.())ordinaryThrownPresses.add(source);
           return;
         }
@@ -31542,13 +31542,17 @@
             window._desktopSelectionArc?.scrollEntries((Math.abs(stick.x)>=Math.abs(stick.y)?stick.x:stick.y)<0?-1:1);
           }
         }
+        const heldWorldArchStick = window._desktopSelectionArc?.entryControllerStick?.(); // Set only by a physically opened held entry arch, not generic entry menus.
         if (!heldOverflowSelection && window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held && !toolSelectPress.held) {
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const selectionStick = heldWorldArchStick === 'left' ? move : look; // Reuse the ordinary opposite-hand rule; unheld entries still use right stick.
+          controllerCameraX = 0; controllerCameraY = 0;
+          if (heldWorldArchStick) input.x = input.y = 0; // Held world selection must not move out of interaction range.
+          rightStickOwner = heldWorldArchStick ? 'held selection (' + heldWorldArchStick + ')' : 'selection';
+          if (selectionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - (pollControllerInput._selectionArchMovedAt || 0) >= 220) {
               pollControllerInput._selectionArchMovedAt = now;
-              const axis = Math.abs(rx) >= Math.abs(ry) ? rx : ry; // Dominant right-stick direction advances the shared arch.
+              const axis = Math.abs(selectionStick.x) >= Math.abs(selectionStick.y) ? selectionStick.x : selectionStick.y;
               window._desktopSelectionArc.scrollEntries(axis < 0 ? -1 : 1);
             }
           }
@@ -31595,7 +31599,7 @@
             }
           }
         }
-        const heldControllerArch = !!heldOverflowSelection || rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
+        const heldControllerArch = !!heldWorldArchStick || !!heldOverflowSelection || rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
         const down = new Set();
         pad.buttons.forEach((button, index) => { if (button?.pressed) down.add(`Button${index}`); });
         if ((pad.buttons[6]?.value || 0) >= INPUT_DEFAULTS.axisPressThreshold) down.add('LeftTrigger');
