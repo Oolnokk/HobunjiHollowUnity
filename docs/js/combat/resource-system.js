@@ -1212,7 +1212,7 @@
     for (const entry of pools) {
       if (!(remaining > 0)) break;
       if (entry.def.requiresBeneficialTransaction && !entry.benefitsTransaction) continue; // Protects authored action-conditional enhancements until their eligible action.
-      if (entry.id === "hypedStamina" && otherStamina && entry.amount + 1e-8 < hypedRequired) continue; // Never chip away at an underfunded Hyped reserve while other Stamina is available.
+      if (entry.id === "hypedStamina" && (transaction.hypedDisabled === true || (otherStamina && entry.amount + 1e-8 < hypedRequired))) continue; // Never chip away at an underfunded Hyped reserve while other Stamina is available.
       const rate = Math.max(0.0001, Number(entry.def.conversionRate) || 1);
       const effectiveAvailable = entry.amount * rate;
       const effectivePaid = Math.min(remaining, effectiveAvailable);

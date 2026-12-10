@@ -33,7 +33,7 @@
       sum + (line.id === 'hypedStamina' ? Math.max(0, numeric(line.rawConsumed)) : 0), 0);
     const abilityId = String(transaction.abilityId || ''); // Prevents a canceled heavy charge from being inherited by an unrelated quick attack.
     const old = credits.get(actor);
-    const reuse = transaction.actionKind === 'offensiveHeldCharge' && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a single held charge can accumulate multiple paid slices.
+    const reuse = (transaction.actionKind === 'offensiveHeldCharge' || (transaction.actionKind === 'combatCreatureSpecial' && transaction.hypedContinuation === true)) && old && old.abilityId === abilityId && old.expiresAt >= now(); // Only a held charge or an explicitly identified special top-up may accumulate an earlier payment.
     if (actor === window.Combat?.deps?.player && (used > 0 || old || window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') > 0)) lastPlayerPayment = { abilityId, used, remaining: window.ResourceSystem?.getAffliction?.(actor, 'hypedStamina') || 0, cost: numeric(payment?.spent) + numeric(payment?.excess) + numeric(payment?.enhancedPaid) };
     if (!(used > 0)) { if (!reuse) credits.delete(actor); return; } // A later unfunded attack cannot inherit stale credit.
     credits.set(actor, {
