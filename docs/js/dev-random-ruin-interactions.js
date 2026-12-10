@@ -725,8 +725,10 @@
       }
       return [];
     }
-    prepareSemanticObjects();
-    const rows=currentRows();
+    // Exclusive rope controls use the action arch, never the independently refreshed ruin popup.
+    const riding=!!window.DevRandomRuinSimplePuzzles?.getRidingRope?.(); // No geometry scan while the pendulum owns input.
+    if (!riding) prepareSemanticObjects();
+    const rows=riding?[]:currentRows();
     const signature=rowSignature(rows);
     const changed=signature!==lastRowsSignature;
     const hadRows=lastRows.length>0;
@@ -784,7 +786,7 @@
       return actionButtonsFromRows(rows.filter(row => row.navigationAction));
     },
     invokeFocusedControl(kind, owner) {
-      if (!inRuin() || !owner) return false;
+      if (!inRuin() || !owner || window.DevRandomRuinSimplePuzzles?.getRidingRope?.()) return false;
       const row = currentRows().find(entry => entry.kind === kind && entry.owner === owner);
       if (row?.navigationAction || typeof row?.onPress !== 'function') return false;
       row.onPress();
