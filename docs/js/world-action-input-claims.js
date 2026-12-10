@@ -451,15 +451,17 @@
   }
 
   function createRopeControlExecutor(ride, getRide, getButton, brake) {
+    const rideEpoch = ride.rideEpoch; // Each catch, including a re-catch of the same rope, has its own press lifetime.
+    const stillRiding = () => getRide()===ride && ride.rideEpoch===rideEpoch;
     let braking = false; // Captured press owns only its original ride's brake.
     return (actionId,phase) => {
       if (phase === 'press') {
         const button=getButton(actionId);
-        if (getRide()===ride && button?.allowed !== false && button?.action==='rope_brake') {
+        if (stillRiding() && button?.allowed !== false && button?.action==='rope_brake') {
           braking=brake(ride,true)===true;
         }
       } else if (braking) {
-        if (getRide()===ride) brake(ride,false,phase==='cancel');
+        if (stillRiding()) brake(ride,false,phase==='cancel');
         braking=false;
       }
       return true; // Empty slots also consume input rather than attack.
