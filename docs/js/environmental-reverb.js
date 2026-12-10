@@ -27,6 +27,7 @@
   const IMPULSE_CACHE_LIMIT = 8;
   const BUSES_PER_CONTEXT = 3;
   let prewarmScheduled = false;
+  let prewarmFailures = null; // Allocate a weak set only after a room prewarm fails.
   let impulseBuilds = 0, busBuilds = 0, prewarmedBuses = 0;
   const activeWetSources = new Set();
   let areaResolver = null;
@@ -51,6 +52,7 @@
     const next = String(area);
     if (next === lastKnownArea) return;
     lastKnownArea = next;
+    prewarmFailures = null;
     if (knownContexts.size) schedulePrewarm(); // New room shape: build its buses before the next sound needs them.
   }
   function setArea(area) {
@@ -194,14 +196,29 @@
     if (prewarmScheduled || !enabled()) return;
     prewarmScheduled = true;
     const run = () => {
-      prewarmScheduled = false;
       let profile;
-      try { profile = profileForArea(currentArea()); } catch (_) { return; }
+      try { if (enabled()) profile = profileForArea(currentArea()); } catch (_) {}
+      prewarmScheduled = false;
+      if (!profile) return;
       const signature = profileSignature(profile);
-      for (const context of liveContexts()) {
-        if (contextBusByContext.get(context)?.has(signature)) continue;
-        try { ensureBus(context, profile); prewarmedBuses++; } catch (error) { lastError = error; }
-        if (liveContexts().some(other => !contextBusByContext.get(other)?.has(signature))) schedulePrewarm(); // One bus per idle slice.
+      const contexts = liveContexts();
+      for (let i = 0; i < contexts.length; i++) {
+        const context = contexts[i];
+        if (prewarmFailures?.has(context) || contextBusByContext.get(context)?.has(signature)) continue;
+        try { ensureBus(context, profile); prewarmedBuses++; }
+        catch (error) {
+          lastError = error;
+          (prewarmFailures ||= new WeakSet()).add(context);
+        }
+        // Earlier contexts were already ready or excluded. Keep at most one
+        // build attempt per idle callback, including when a context fails.
+        for (let j = i + 1; j < contexts.length; j++) {
+          const other = contexts[j];
+          if (!prewarmFailures?.has(other) && !contextBusByContext.get(other)?.has(signature)) {
+            schedulePrewarm();
+            break;
+          }
+        }
         return;
       }
     };

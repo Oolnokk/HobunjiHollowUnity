@@ -8,7 +8,7 @@
     "js/audio-system.js?v=20261210hed8435b",
     "js/honeyfuzzle-audio.js?v=20261210fullBoot3",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
-    "js/animal-vocalizations.js?v=20261210h1a9249a",
+    "js/animal-vocalizations.js?v=20261210hb94dea3",
     "js/music-system.js?v=20261210h3e5ec00",
     "js/audio-track-gain-settings.js?v=20260920trackgain2"
   ]; // Cache versions are owned by this feature area, rather than the shared index page.
