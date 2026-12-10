@@ -318,7 +318,7 @@
     out.x = poseChannel('x', true, pose, progress, wf, sf, hf, sign, power, sequence);
     out.y = poseChannel('y', false, pose, progress, wf, sf, hf, sign, power, sequence);
     out.z = poseChannel('z', false, pose, progress, wf, sf, hf, sign, power, sequence);
-    if (!out.headRelative && isStrikePath(pose.strike?.path) && sequence === 'attack' && progress > wf && progress < sf) {
+    if (styleNeutral !== STYLE_NEUTRAL_POSE.ranged && !out.headRelative && isStrikePath(pose.strike?.path) && sequence === 'attack' && progress > wf && progress < sf) {
       const w = pose.windup, s = pose.strike;
       const x = _neutral.x, y = _neutral.y, z = _neutral.z, p = _neutral.pitch, ya = _neutral.yaw, r = _neutral.roll;
       applyStrikePath(out, s.path, sequence, progress, wf, sf,

@@ -79,7 +79,7 @@ Tests: `node scripts/run-tests.js shared-attack-pose player-pose-golden attack-e
 
 ## Calculated overhead strike travel
 
-Attack Editor → **Timing keyframes → Strike path → Calculated overhead arc**
+Attack Editor → **Timing keyframes → Strike path → Overhead arc**
 writes `poses.strike.path: "overhead"` to the animation export. The single hint
 selects the upper path; the two poses and a pitch change cannot distinguish an
 overhead strike from a low or straight strike on their own. The shared sampler

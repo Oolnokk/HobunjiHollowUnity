@@ -158,3 +158,8 @@ for (let i = 0; i < 320; i++) {
 }
 assert(checked > 18000);
 console.log('calculated paths preserve torso clearance across ' + checked + ' deterministic samples');
+const rangedAttack = { ...bodyAware, neutral: SAP.STYLE_NEUTRAL_POSE.ranged, strike: { ...bodyAware.strike, path: 'body-clear' } };
+editor.setAnim({ style: 'ranged', sequence: 'attack', windupFrac: 0.2, strikeFrac: 0.6, holdFrac: 0.72, poses: rangedAttack });
+const rangedSample = SAP.samplePose(SAP.createSample(), rangedAttack, SAP.STYLE_NEUTRAL_POSE.ranged, 0.4, 0.2, 0.6, 0.72, 1, 1, 'attack', 0.25, 0, 0.15);
+assert(Math.abs(rangedSample.x - 0.25) < 1e-9, 'ranged Attack timeline bypasses even an imported body-clear hint');
+assert(Math.abs(editor.poseAt(0.4).pose.x - rangedSample.x) < 1e-9);

@@ -343,7 +343,7 @@ canvas{display:block;width:100%;height:100%}
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261210hd505dbc"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261115h01bf772"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -1541,7 +1541,7 @@ renderActivePosePanel();
 // for clarity/export inspection but no longer form an independent editing path.
 function syncStrikePathUi() {
   $('strikePath').value = SharedAttackPose.isStrikePath(anim.poses.strike.path) ? anim.poses.strike.path : '';
-  $('strikePath').disabled = anim.sequence !== 'attack' || anim.headRelative === true;
+  $('strikePath').disabled = anim.style === 'ranged' || anim.sequence !== 'attack' || anim.headRelative === true;
 }
 $('strikePath').addEventListener('change', () => {
   if (SharedAttackPose.isStrikePath($('strikePath').value)) anim.poses.strike.path = $('strikePath').value;
@@ -1927,7 +1927,7 @@ function poseChannelsAt(t) {
   const channel = key => SharedAttackPose.sequencedPoseLerp(anim.sequence, t, wf, sf, hf, windup[key] || 0, strike[key] || 0, neutral[key] || 0, neutral[key] || 0);
   const k = SharedAttackPose.POSE_KEYS;
   const pose = defaultPose(channel(k[0]), channel(k[1]), channel(k[2]), channel(k[3]), channel(k[4]), channel(k[5]), channel(k[6]));
-  if (!anim.headRelative && SharedAttackPose.isStrikePath(strike.path) && phase === 'strike') {
+  if (anim.style !== 'ranged' && !anim.headRelative && SharedAttackPose.isStrikePath(strike.path) && phase === 'strike') {
     const centerX = strike.path === SharedAttackPose.OVERHEAD_STRIKE_ARC ? 0 : -toolBaseSideX();
     SharedAttackPose.applyStrikePath(pose, strike.path, anim.sequence, t, wf, sf,
       windup.x || 0, windup.y || 0, windup.z || 0, windup.pitch || 0, windup.yaw || 0, windup.roll || 0,
