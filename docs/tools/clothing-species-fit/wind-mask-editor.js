@@ -161,7 +161,7 @@ function mount(options){
   $('windSimEnabled')?.addEventListener('change',draw);
   $('windRandomCharacter').addEventListener('click',async()=>{
     if(!catalogReady||!options.randomPortrait)return;
-    persist();const ticket=++randomTicket;randomMode=true;randomResult=null;sim?.setSource(null,null);sync();
+    persist();const ticket=++randomTicket;randomMode=true;randomResult=null;sim?.setSource(null,null);ctx.clearRect(0,0,stage.width,stage.height);sync();
     $('windRandomCharacter').disabled=true;message('Generating player-legal portrait…');
     try{
       const result=await options.randomPortrait(API.normalizeCatalog(catalog));
@@ -171,7 +171,7 @@ function mount(options){
       $('windSimEnabled').checked=true;draw();
       message('Random player: '+result.label);
       $('windMaskCount').textContent='Combined game portrait mask · source editing paused';
-    }catch(error){if(ticket===randomTicket)message('Random portrait: '+error.message);}
+    }catch(error){if(ticket===randomTicket){randomMode=false;randomResult=null;await loadSelected();message('Random portrait: '+error.message);}}
     finally{if(ticket===randomTicket)sync();}
   });
   $('windReturnSprite').addEventListener('click',()=>{randomMode=false;randomResult=null;randomTicket++;loadSelected();});
