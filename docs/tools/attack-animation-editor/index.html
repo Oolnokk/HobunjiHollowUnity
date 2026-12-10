@@ -2068,6 +2068,7 @@ function applyPoseToRig(pose) {
     toolHolder.getWorldPosition(poseWorldDebugScratch);
     lastScaledWorldPose.x = poseWorldDebugScratch.x; lastScaledWorldPose.y = poseWorldDebugScratch.y; lastScaledWorldPose.z = poseWorldDebugScratch.z;
     lastScaledRigPose.x = toolBase.position.x + toolHolder.position.x; lastScaledRigPose.y = toolBase.position.y + toolHolder.position.y; lastScaledRigPose.z = toolBase.position.z + toolHolder.position.z;
+    window.HobunjiSpeciesPoseScale?.recordPoseDisplacementAxes?.(toolHolder.position, 1, 1, 1); // Mouth-relative poses bypass the normal anatomical orbit.
     window.HeldGroundPose?.skip?.('head-relative-preview');
     return;
   }
@@ -2076,6 +2077,7 @@ function applyPoseToRig(pose) {
     speciesId: currentSpeciesId, gender: currentGender,
     modelHeight: currentAvatarModelHeight,
     armLength: currentArmLength, poseOrbitScale: currentPoseOrbitScale,
+    displacementTarget: toolHolder.position, // Offhand uses the exact preview orbit applied to poseOrbitScratch.
   }); // Map around the shoulder midpoint with the measured arm-and-shoulder sphere (legacy height mapping only for missing anchors).
   lastScaledRigPose.x = poseOrbitScratch.x; lastScaledRigPose.y = poseOrbitScratch.y; lastScaledRigPose.z = poseOrbitScratch.z;
   toolHolder.position.set(poseOrbitScratch.x - toolBase.position.x, poseOrbitScratch.y - toolBase.position.y, poseOrbitScratch.z - toolBase.position.z);
