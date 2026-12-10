@@ -129,6 +129,14 @@ assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the tak
 assert.equal(forced.broodBlocks.length,2);
 assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
 assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+const [shortStone,tallStone]=forced.broodBlocks;
+assert(Math.abs(shortStone.homeZ-tallStone.homeZ)>=2,'nest stones never spawn side by side');
+assert(Math.hypot(shortStone.homeX-tallStone.homeX,shortStone.homeZ-tallStone.homeZ)>=Math.sqrt(5),'nest stones have separate homes');
+for(const stone of forced.broodBlocks){
+  const bounds=stone.block.userData.broodPushBounds;
+  assert.deepEqual(bounds,{minX:forcedRoom.x+1.25,maxX:forcedRoom.x+forcedRoom.w-1.25,minZ:forcedRoom.z+1.25,maxZ:forcedRoom.z+forcedRoom.d-1.25});
+  assert(stone.homeX>=bounds.minX&&stone.homeX<=bounds.maxX&&stone.homeZ>=bounds.minZ&&stone.homeZ<=bounds.maxZ,'stone starts inside its recoverable wall margin');
+}
 const [reservedCourse]=forced.group.userData.ruinPlacementReservations;
 assert(reservedCourse,'the live brood scene publishes its future push course');
 for(const b of forced.broodBlocks){
@@ -256,7 +264,7 @@ for(const [key,seed] of Object.entries(found)){
    const gate=owner.gate.position;
    const source=owner.ignitionSource;
    const blocked=(point,y=undefined,scope=area)=>AreaFootprintBlockers.blocksBox(scope,point.x,point.z,.15,y);
-   assert(source&&Math.hypot(source.x-owner.firePoint.x,source.z-owner.firePoint.z)>2.5);
+   assert(source&&Math.hypot(source.x-owner.firePoint.x,source.z-owner.firePoint.z)>=Math.max(5,Math.min(room.w,room.d)*.4),'fire source requires a room-scale trip');
    assert.equal(flames,1);
    assert(flameUpdates>0);
    assert(owner.group.children.some(node=>node.children.some(part=>part.userData.fireHazard)),
