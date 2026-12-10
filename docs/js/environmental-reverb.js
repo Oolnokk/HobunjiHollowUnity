@@ -21,7 +21,14 @@
   const MEDIA_DECODE_CACHE_LIMIT = 48;
 
   const decodedByUrl = new Map();
-  const contextBusByContext = new WeakMap();
+  const contextBusByContext = new WeakMap(); // context -> Map(room signature -> bus), see ensureBus.
+  const impulseCache = new Map(); // `${sampleRate}|${signature}` -> shared impulse AudioBuffer.
+  const knownContexts = new Set(); // WeakRefs of contexts that used the wet bus, for idle prewarm.
+  const IMPULSE_CACHE_LIMIT = 8;
+  const BUSES_PER_CONTEXT = 3;
+  let prewarmScheduled = false;
+  let prewarmFailures = null; // Allocate a weak set only after a room prewarm fails.
+  let impulseBuilds = 0, busBuilds = 0, prewarmedBuses = 0;
   const activeWetSources = new Set();
   let areaResolver = null;
   let lastKnownArea = 'map_hobunji_town';
@@ -41,14 +48,21 @@
   function config() { return window.SCRATCHBONES_CONFIG?.game?.audio?.environmentalReverb || {}; }
   function enabled() { return config().enabled !== false; }
   function setAreaResolver(fn) { areaResolver = typeof fn === 'function' ? fn : null; }
+  function noteArea(area) {
+    const next = String(area);
+    if (next === lastKnownArea) return;
+    lastKnownArea = next;
+    prewarmFailures = null;
+    if (knownContexts.size) schedulePrewarm(); // New room shape: build its buses before the next sound needs them.
+  }
   function setArea(area) {
-    if (area != null && String(area).trim()) lastKnownArea = String(area);
+    if (area != null && String(area).trim()) noteArea(area);
     return lastKnownArea;
   }
   function currentArea() {
     try {
       const resolved = areaResolver?.();
-      if (resolved != null && String(resolved).trim()) lastKnownArea = String(resolved);
+      if (resolved != null && String(resolved).trim()) noteArea(resolved);
     } catch (_) {}
     return lastKnownArea;
   }
@@ -113,31 +127,107 @@
     }
     return buffer;
   }
+  function profileSignature(profile) {
+    return [profile.decayS.toFixed(3), profile.preDelayMs.toFixed(1), profile.dampingHz.toFixed(0)].join('|');
+  }
+  // AudioBuffers are not tied to the context that created them, so one impulse
+  // per sample rate and room shape serves every AudioContext and every revisit.
+  function impulseFor(context, profile, signature) {
+    const key = `${context.sampleRate}|${signature}`;
+    let buffer = impulseCache.get(key);
+    if (buffer) { impulseCache.delete(key); impulseCache.set(key, buffer); return buffer; } // LRU refresh.
+    buffer = makeImpulse(context, profile);
+    impulseBuilds++;
+    impulseCache.set(key, buffer);
+    while (impulseCache.size > IMPULSE_CACHE_LIMIT) impulseCache.delete(impulseCache.keys().next().value);
+    return buffer;
+  }
+  // One bus per (context, room shape). Setting ConvolverNode.buffer runs the
+  // impulse FFT synchronously on the main thread, so a bus is never re-pointed
+  // at a new impulse: area changes switch to (or prewarm) another bus instead.
   function ensureBus(context, profile) {
-    let state = contextBusByContext.get(context);
-    if (!state) {
-      const input = context.createGain();
-      const delay = context.createDelay(0.1);
-      const convolver = context.createConvolver();
-      const damping = context.createBiquadFilter();
-      const output = context.createGain();
-      damping.type = 'lowpass';
-      output.gain.value = 1;
-      input.connect(delay).connect(convolver).connect(damping).connect(output).connect(context.destination);
-      state = { input, delay, convolver, damping, output, signature: '' };
-      contextBusByContext.set(context, state);
-    }
-    const signature = [profile.decayS.toFixed(3), profile.preDelayMs.toFixed(1), profile.dampingHz.toFixed(0)].join('|');
-    if (signature !== state.signature) {
-      state.delay.delayTime.value = profile.preDelayMs / 1000;
-      state.damping.frequency.value = profile.dampingHz;
-      state.convolver.buffer = makeImpulse(context, profile);
-      state.signature = signature;
+    let buses = contextBusByContext.get(context);
+    if (!buses) { buses = new Map(); contextBusByContext.set(context, buses); }
+    const signature = profileSignature(profile);
+    let state = buses.get(signature);
+    if (state) { buses.delete(signature); buses.set(signature, state); return state; } // LRU refresh.
+    const input = context.createGain();
+    const delay = context.createDelay(0.1);
+    const convolver = context.createConvolver();
+    const damping = context.createBiquadFilter();
+    const output = context.createGain();
+    damping.type = 'lowpass';
+    output.gain.value = 1;
+    delay.delayTime.value = profile.preDelayMs / 1000;
+    damping.frequency.value = profile.dampingHz;
+    convolver.buffer = impulseFor(context, profile, signature);
+    busBuilds++;
+    input.connect(delay).connect(convolver).connect(damping).connect(output).connect(context.destination);
+    state = { input, delay, convolver, damping, output, signature };
+    buses.set(signature, state);
+    while (buses.size > BUSES_PER_CONTEXT) {
+      const [oldSignature, old] = buses.entries().next().value; // Least recently used room; its tails ended long ago.
+      buses.delete(oldSignature);
+      try { old.output.disconnect(); } catch (_) {}
     }
     return state;
   }
+  function liveContexts() {
+    const out = [];
+    for (const ref of knownContexts) {
+      const context = ref.deref?.() || null;
+      if (!context || context.state === 'closed') { knownContexts.delete(ref); continue; }
+      out.push(context);
+    }
+    return out;
+  }
+  function registerContext(context) {
+    if (!context?.createConvolver || context.state === 'closed') return false;
+    for (const ref of knownContexts) if (ref.deref?.() === context) return false;
+    if (typeof WeakRef !== 'function') return false;
+    knownContexts.add(new WeakRef(context));
+    schedulePrewarm();
+    return true;
+  }
+  // Builds the current room's bus for every known context during idle time,
+  // so the first swing/footstep after entering an area does not pay the
+  // impulse generation and convolver FFT inside a gameplay frame.
+  function schedulePrewarm() {
+    if (prewarmScheduled || !enabled()) return;
+    prewarmScheduled = true;
+    const run = () => {
+      let profile;
+      try { if (enabled()) profile = profileForArea(currentArea()); } catch (_) {}
+      prewarmScheduled = false;
+      if (!profile) return;
+      const signature = profileSignature(profile);
+      const contexts = liveContexts();
+      for (let i = 0; i < contexts.length; i++) {
+        const context = contexts[i];
+        if (prewarmFailures?.has(context) || contextBusByContext.get(context)?.has(signature)) continue;
+        try { ensureBus(context, profile); prewarmedBuses++; }
+        catch (error) {
+          lastError = error;
+          (prewarmFailures ||= new WeakSet()).add(context);
+        }
+        // Earlier contexts were already ready or excluded. Keep at most one
+        // build attempt per idle callback, including when a context fails.
+        for (let j = i + 1; j < contexts.length; j++) {
+          const other = contexts[j];
+          if (!prewarmFailures?.has(other) && !contextBusByContext.get(other)?.has(signature)) {
+            schedulePrewarm();
+            break;
+          }
+        }
+        return;
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 1500 });
+    else setTimeout(run, 50);
+  }
   function connectWetNode(context, node, { volume = 1, wetOverride = null, extraWet = 0, area = null } = {}) {
     if (!enabled() || !context || !node?.connect) return null;
+    registerContext(context);
     const profile = profileForArea(area || currentArea());
     const wet = clamp(wetOverride == null ? profile.wet + finite(extraWet, 0) : finite(wetOverride, 0), 0, MAX_WET);
     if (wet <= 0.0005 || volume <= 0.0005) return null;
@@ -328,6 +418,10 @@
       decodedWetClipCount: decodedByUrl.size,
       activeWetSources: activeWetSources.size,
       wetPlayCount,
+      impulseBuilds, // Impulses generated (shared across contexts and revisits).
+      busBuilds, // Convolver buses built; each costs one synchronous FFT of its impulse.
+      prewarmedBuses, // Of those, built during idle time rather than inside a sound call.
+      knownContexts: knownContexts.size,
       lastWetUrl,
       lastError: lastError ? String(lastError?.message || lastError) : null,
     };
@@ -340,6 +434,7 @@
     currentArea,
     profileForArea,
     connectWetNode,
+    registerContext,
     playWetUrl,
     debugSnapshot,
     stopAll() { for (const handle of [...activeWetSources]) handle.stop(); }, // Cancel world-sound tails when the introduction takes over the mix.

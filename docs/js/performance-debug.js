@@ -1700,6 +1700,25 @@
     appendHitchActivity(label,area,now,now,count,col,row);
   }
 
+  // Major garbage collections are invisible to Long Task / LoAF attribution and
+  // to performance.memory (frozen without a browser flag). A promoted canary
+  // tells us one completed: an object is held strongly for GC_CANARY_PROMOTE_MS
+  // (long enough to survive scavenges into the old generation), then only through
+  // a WeakRef; when that WeakRef reads empty at a frame start, a full (major) GC
+  // ran since the previous frame. Cost: one tiny object every few seconds.
+  const GC_CANARY_PROMOTE_MS = 2000;
+  let gcCanaryStrong = null, gcCanaryStrongAt = 0, gcCanaryWeak = null, gcMajorCount = 0;
+  function sampleMajorGc(nowMs) {
+    if (typeof WeakRef !== 'function') return null;
+    let collected = false;
+    if (gcCanaryWeak && gcCanaryWeak.deref() === undefined) { collected = true; gcCanaryWeak = null; gcMajorCount++; }
+    if (gcCanaryStrong && nowMs - gcCanaryStrongAt >= GC_CANARY_PROMOTE_MS && !gcCanaryWeak) {
+      gcCanaryWeak = new WeakRef(gcCanaryStrong); gcCanaryStrong = null;
+    }
+    if (!gcCanaryStrong && !gcCanaryWeak) { gcCanaryStrong = { canary: true }; gcCanaryStrongAt = nowMs; }
+    return collected;
+  }
+
   function startHitchTimings() {
     if (hitchTimingOff) return;
     const observer = {
@@ -1712,6 +1731,7 @@
         const prior=hitchTimingPrevious; // Carry the full preceding recorder-tail cost into the next serialized row.
         frame.previousRecorderTailMs=prior?.id===id-1&&Number.isFinite(prior.recorderEndAtMs)?Math.max(0,prior.recorderEndAtMs-prior.endMs):null;
         frame.recorderEndAtMs=null;
+        frame.majorGcBefore=sampleMajorGc(frame.startMs); // True: a full GC finished between the previous frame and this one.
         hitchTimingFrame=frame;
       },
       subscriber(id,phase,ms) {
@@ -1773,6 +1793,8 @@
       schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
       preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, nativeRender:f.nativeDiagnostics, counters:f.counters,
       recorderEndSampleMs:numeric(f.recorderEndSampleMs), previousRecorderTailMs:numeric(f.previousRecorderTailMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
+      majorGcBefore:f.majorGcBefore ?? null, majorGcTotal:gcMajorCount, // Canary: a full GC finished during the previous frame or the gap before this one (WeakRefs clear only between tasks). Null where WeakRef is unavailable. A slow previous frame or gap next to true is likely GC, not GPU or script.
+
       note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
   }
 
@@ -2423,6 +2445,7 @@
     noteMeasuredSpan(label,start,end){if(hitchEnabled&&end-start>=2)appendHitchActivity(label,null,start,end,null,null,null);}, // Synchronous producer spans; never mark async waits as CPU.
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
     history: exportHitchHistory,
+    majorGcCount: () => gcMajorCount, // Canary-detected full GCs while the recorder was timing frames.
   });
   document.addEventListener('visibilitychange', () => {
     if (!hitchEnabled) return;
