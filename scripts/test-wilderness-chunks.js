@@ -380,3 +380,31 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   context.WildernessChunks.setLungePriorityEnabled(true);
   context.WildernessChunks.destroyZone('lunge-route');
 }
+
+{
+  const api=context.WildernessChunks;
+  const area='residency-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:48,rows:48,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');
+  for(let i=0;i<20&&!api.prepareArrival(area,99,4,4,null);i++){}
+  assert.equal(ctl.loaded.size,9,'all finite chunks prepared');
+  assert.equal(api.arrivalStatus(area,99).status,'ready');
+  const builds=ctl.builds;
+  ctl.updateActive(40,40,1);
+  assert.equal(ctl.loaded.size,9,'movement retains far chunks');
+  assert.equal(ctl.builds,builds,'movement needs no new terrain');
+  api.rebuildZone(area,40,40);
+  assert.equal(ctl.loaded.size,9,'resident edit restores all affected chunks even on low memory mode');
+  api.setResidencyMode('streamed');
+  api.prepareArrival(area,100,4,4,null);
+  assert.equal(ctl.residencyMode,'streamed','next entry restores legacy streaming');
+  api.destroyZone(area);
+  const big=api.createZone({mapId:area,scene:new Group(),cols:80,rows:80,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');api.prepareArrival(area,101,4,4,null);
+  api.cancelArrival(area,101,'test timeout');
+  assert.equal(big.residencyMode,'streamed');
+  assert.equal(api.arrivalStatus(area,101).status,'fallback');
+  assert.equal(api.prepareArrival(area,101,4,4,null),true,'failed generation does not restart');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
+console.log('PASS whole-zone residency, edit, next-entry rollback and cancellation');
