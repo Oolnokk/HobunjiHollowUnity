@@ -33,6 +33,30 @@
     };
   }
 
+  function buildDescentStoneRim(col, row) {
+    const { stoneGeo, grassGeo } = window.TerrainGeometry.buildRockTileGeo(col, row); // Same irregular mound and UVs as full-size mine ore rocks.
+    grassGeo?.dispose(); // The decorative rim has no grass component.
+    const material = window.OreRockTextures.materialFor(THREE, 'stone', {}); // Reuse the mine's plain stone texture.
+    const count = 12; // One complete ring, rendered in a single draw call.
+    const rim = new THREE.InstancedMesh(stoneGeo, material, count);
+    rim.name = 'mine_descent_stone_rim';
+    rim.frustumCulled = false; // The r128 compatibility sphere ignores instance offsets; avoid angle-dependent disappearance.
+    window.OreRockTextures.fitRockMesh(rim);
+    const pose = new THREE.Object3D(); // Scratch transform reused for the static ring.
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count; // Even distribution around the open center.
+      const radius = 0.39 + 0.012 * Math.sin(i * 2.4); // Slightly irregular perimeter, without changing the transition tile.
+      const size = 0.22 + 0.035 * Math.cos(i * 2.4); // Vary the miniature rock dimensions deterministically.
+      pose.position.set(Math.cos(angle) * radius, 0.115, Math.sin(angle) * radius);
+      pose.rotation.y = -angle + i * 1.7;
+      pose.scale.set(size, 0.24 + 0.04 * Math.sin(i * 1.9), size);
+      pose.updateMatrix();
+      rim.setMatrixAt(i, pose.matrix);
+    }
+    rim.instanceMatrix.needsUpdate = true;
+    return rim;
+  }
+
   function revealMineDescentVisual(mapId, col, row) {
     const info = deps.buildingScenes.get(mapId);
     const floor = window.TownMine?.floorFromMapId?.(mapId);
@@ -45,14 +69,7 @@
       voidDisk.rotation.x = -Math.PI / 2;
       voidDisk.position.y = 0.135;
       hole.add(voidDisk);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.065, 8, 24), new THREE.MeshLambertMaterial({ color: 0x73777b }));
-      rim.rotation.x = Math.PI / 2;
-      rim.position.y = 0.15;
-      hole.add(rim);
-      const innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.025, 6, 20), new THREE.MeshBasicMaterial({ color: 0x25282b }));
-      innerRim.rotation.x = Math.PI / 2;
-      innerRim.position.y = 0.145;
-      hole.add(innerRim);
+      hole.add(buildDescentStoneRim(col, row));
       hole.position.set(col + 0.5, 0, row + 0.5);
       info.scene.add(hole);
       if (!deps.holeMeshes.has(mapId)) deps.holeMeshes.set(mapId, new Map());
