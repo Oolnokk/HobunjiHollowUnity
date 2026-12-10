@@ -104,6 +104,13 @@ const loadoutSource=fs.readFileSync('docs/js/combat/combat-loadout-ui.js','utf8'
 assert.match(loadoutSource,/\['companion','Companion'\]/);
 assert.match(loadoutSource,/appendAttackMasteries\?\.\(pane, entry\)/);
 assert.match(loadoutSource,/activeEntryForRole\?\.\('companion'\)/);
+// Exercise the actual accepted-hit source without involving rendering or a saved build.
+const appliedStacks=[];
+w.ResourceSystem={applyTimedDebuff(_target,id,durationS,options){appliedStacks.push({id,durationS,stacks:options.stacks});}};
+const victim={health:100}, attack={attacker:a,animalMasteryId:'guardCharge',animalMasteryEffects:{afflictions:{},quick:{},debuffs:[{id:'exposed',durationS:12}],instant:[]}};
+m.applyAccepted(victim,attack,10);
+m.applyAccepted(victim,attack,10); // Same target and attack are still on cooldown.
+assert.deepEqual(appliedStacks,[{id:'exposed',durationS:12,stacks:4}]);
 console.log('Animal attack mastery policy passed');
 
 // Use the real mastery catalog and a serialized pre-retirement Stable build.

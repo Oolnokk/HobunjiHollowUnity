@@ -98,7 +98,7 @@ function testSpecialFinishers() {
   runtime.AttackPoseTemplates = { poseFor: () => null };
   runtime.ResourceSystem = { spendStamina() {}, getExhaustionSpeed: () => 1, getProneAttackMultiplier: () => 1,
     bleedOut(_target, amount) { bleedoutRequests.push(amount); return { consumed: 0 }; },
-    applyTimedDebuff(_target, id, durationS, options) { debuffRequests.push({ id, durationS, power: options.power }); return { durationS }; } };
+    applyTimedDebuff(_target, id, durationS, options) { debuffRequests.push({ id, durationS, power: options.power, stacks: options.stacks }); return { durationS }; } };
   runtime.AudioSystem = { playComboFinisherBonusSfx() { sfx++; } };
   runtime.EnchantmentSystem = { getMasteryPowerMultiplier: () => 1 };
   runtime.CombatAttackEvents = { prepare: input => ({ ...input, modifiers: { damage: 1, affliction: 1, footingDamage: 1, knockback: 1, lunge: 1 } }),
@@ -173,6 +173,7 @@ function testSpecialFinishers() {
   delete b.requiredRangePx;
   assert.deepEqual(damage.map(h => [h.target, h.special]), [['a', false],['a', false],['a', true]], 'half-strength special reach is target-qualified rather than a blanket cone enlargement');
   assert.equal(debuffRequests.at(-1).id, 'exposed');
+  assert.equal(debuffRequests.at(-1).stacks, 4, 'finisher grants four finer severity stacks');
   assert.equal(debuffRequests.at(-1).power, 1, 'finisher debuff severity is half the Quick Attack x2 bonus');
   assert.ok(Math.abs(lungeStops.at(-1).rangePx - 69) < 1e-9, 'lunge stopping must use Cleave’s normal reach, not a bonus radius that includes unqualified enemies');
   reset();
