@@ -12,6 +12,7 @@ const adults = new Set(); // The live wild-animal roster shared with Combat.
 const companionPredators = new Set(); // The separate tame-animal roster used by live herd threat scans.
 const cancellations = []; // Records interrupted attacks when herd members sight predators.
 const W = {
+  ActorRegistry: { isPlayer: actor => actor === player },
   __farmLog() {},
   HobunjiActivityEvents: { on(fn) { nestListener = fn; } },
   Combat: {
@@ -223,4 +224,49 @@ const charged = fs.readFileSync('docs/js/combat/combat-animal-attacks.js', 'utf8
 assert(charged.includes('guardChargeDamage'), 'Moot Guard Charge inflicts blunt Health damage instead of just knockback');
 const page = fs.readFileSync('docs/index.html', 'utf8');
 assert(page.indexOf('wildlife-threat-response.js') < page.indexOf('wildlife-food-web.js'), 'threat module loads before food-web adapter');
-console.log('wildlife threat response: ok');
+
+// Exercise the game's creature-vs-creature branch with the target selected
+// by the threat AI, including the existing kick funding and skirmish dispatch.
+const combatStart = game.indexOf("          } else if (c.state === 'patrol-chase') {");
+const combatEnd = game.indexOf("          } else if (c.state === 'searching') {", combatStart);
+assert(combatStart >= 0 && combatEnd > combatStart);
+const runCombat = new vm.Script("if (false) {" + game.slice(combatStart, combatEnd) + "}");
+const strikes = [];
+W.WildlifeSpawn = { applyWildlifeSkirmishDamage: (c, target) => strikes.push([c, target, 'skirmish']) };
+W.VoorgAssRearKick = { isVoorgAss: c => R.speciesOf(c) === 'voorg-ass' };
+Object.assign(W.Combat.animalAttacks, {
+  isBusy: () => false,
+  fundSpecialBase: (_c, _name, attack) => attack,
+  start(c, name, attack) { strikes.push([c, attack.target, name]); return true; },
+});
+for (const kind of ['moot', 'voorg-ass-herd-mother']) {
+  const herd = animal(kind, 0, 0);
+  const blocked = { ...ctx, canOccupyAt: () => false };
+  R.update(herd, .3, [wolf], [], blocked);
+  assert.equal(R.tickPanic(herd, .1, blocked).moving, false);
+  assert.equal(herd.state, 'patrol-chase');
+  assert.equal(herd.targetCreature, wolf);
+  R.update(herd, .3, [wolf], [], blocked);
+  assert.equal(herd.state, 'patrol-chase', 'next predator scan leaves time to strike');
+  herd.stamina = 100;
+  herd.attackCooldownT = 0;
+  runCombat.runInNewContext({
+    window: W, c: herd, def: speciesDefs[kind], distFromHome: 0, TILE: ctx.tile,
+    entityDt: .1, isCreatureSwimming: () => false, moveCreatureToward: () => false,
+    moving: false, aimAngle: 0,
+  });
+  assert.deepEqual(strikes.pop(), [herd, wolf, kind === 'moot' ? 'skirmish' : 'rearKick']);
+  clock += 1300;
+  R.update(herd, .3, [wolf], [], ctx);
+  assert(R.tickPanic(herd, .1, { ...ctx, canOccupyAt: (x, y) => y > 25 }).moving);
+  assert(herd.y > 0, 'newly open side exit takes precedence over fighting');
+}
+const hurt = animal('moot', 0, 0);
+R.fleeAttacker(hurt, player);
+R.tickPanic(hurt, .1, { ...ctx, canOccupyAt: () => false });
+assert.equal(hurt.targetPlayer, player);
+const jumper = animal('moot', 0, 0);
+R.fleeAttacker(jumper, wolf);
+W.CreatureCliffClimb = { tryIntentionalLedgeDrop: () => true };
+assert(R.tickPanic(jumper, .1, { ...ctx, canOccupyAt: () => false }).moving);
+assert.equal(jumper.state, 'herd-panic', 'a planned safe drop is an escape');

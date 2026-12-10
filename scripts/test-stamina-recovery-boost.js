@@ -165,3 +165,84 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   assert(Math.abs(ResourceSystem.spendFooting(actor,10,'hit')-10*incoming)<=.051);
   assert.equal(ResourceSystem.spendFooting(actor,5,'Living Gust self-Footing'),5);
 }
+
+ // Storm exposure is a single directional application per gust, not a new hit on every resource tick.
+{
+  const player = makeEntity({ stamina: 100, x: 64, y: 64 });
+  const enemy = makeEntity({ stamina: 100, x: 64, y: 64, areaId: 'farm' });
+  const remote = makeEntity({ stamina: 100, x: 64, y: 64, areaId: 'town' });
+  const scene = {}; // One shared active scene; fire queries must not scale with the actor count.
+  let area = 'farm', strength = 1, fireSources = [], fireReads = 0, randomCalls = 0, playerApplications = 0;
+  windowStub.Combat = { deps: { player, TILE: 64, getCurrentArea: () => area, getActiveScene: () => scene, worldSurfaceY: () => 0 } };
+  windowStub.TothalBlizzard = { stormIntensityFor: () => strength };
+  windowStub.PersistentGroundFire = { plasmFireSources: () => { fireReads++; return fireSources; } };
+  windowStub.GameRandom = { random: () => (++randomCalls % 8) / 8 };
+  windowStub.Music = { restartWindblownSource: actor => { if (actor === player) playerApplications++; } };
+  const id = 'windblownStamina';
+  const tick = (actor, dt) => ResourceSystem.tick(actor, dt, { staminaRegenPerSec: 0, healthRegenPerSec: 0, footingRegenPerSec: 0 });
+  for (let i = 0; i < 60; i++) tick(player, 1 / 60);
+  assert.equal(ResourceSystem.getAffliction(player, id), 8, 'sub-tenth gust grants accumulate at the authored rate');
+  assert.equal(playerApplications, 1, 'continuous buildup does not restart sound every frame');
+  const direction = ResourceSystem.movementDebug(player).windYawDeg;
+  tick(enemy, 1);
+  assert.equal(ResourceSystem.getAffliction(enemy, id), 8, 'the same storm authority applies to enemies');
+  assert.equal(fireReads, 1, 'nearby actor ticks share one physical-fire snapshot');
+  tick(remote, 1);
+  assert.equal(ResourceSystem.getAffliction(remote, id), 0, 'off-area actors do not inherit local weather');
+  tick(player, 3);
+  assert.equal(ResourceSystem.getAffliction(player, id), 32);
+  assert.equal(ResourceSystem.movementDebug(player).windYawDeg, direction, 'one gust keeps its direction');
+  tick(player, .5);
+  assert.equal(ResourceSystem.getAffliction(player, id), 29.8, 'lull allows normal recovery');
+  assert.equal(playerApplications, 1);
+  tick(player, .5);
+  assert.equal(playerApplications, 2, 'next gust is one fresh application');
+  assert.notEqual(ResourceSystem.movementDebug(player).windYawDeg, direction);
+  ResourceSystem.addAffliction(player, id, 1);
+  assert.equal(playerApplications, 3, 'combat applications still restart immediately during a storm');
+  const beforeFire = ResourceSystem.getAffliction(player, id);
+  fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
+  nowMs += 151;
+  tick(player, 1);
+  assert(Math.abs(ResourceSystem.getAffliction(player, id) - (beforeFire - 13.5)) <= .11, 'nearby fire cancels buildup and triples passive recovery');
+  assert.equal(ResourceSystem.movementDebug(player).stormWindPhaseS, null, 'fire terminates the old gust');
+  const beforeIndoor = ResourceSystem.getAffliction(player, id);
+  area = 'map_i_test';
+  tick(player, 1);
+  assert(Math.abs(ResourceSystem.getAffliction(player, id) - Math.max(0, beforeIndoor - 13.5)) <= .11, 'interior independently accelerates removal even during a storm');
+  area = 'farm'; fireSources = []; nowMs += 151;
+  const previousApplications = playerApplications;
+  tick(player, .5);
+  assert.equal(playerApplications, previousApplications + 1, 'returning outdoors starts a fresh gust');
+  strength = 0;
+  const beforeClear = ResourceSystem.getAffliction(player, id);
+  tick(player, .5);
+  assert(ResourceSystem.getAffliction(player, id) < beforeClear, 'clear weather restores ordinary recovery');
+  strength = 1;
+  const unregister = ResourceSystem.registerStatModifierProvider((_actor, key) => key === 'incomingAffliction' ? 1.27 : 1);
+  const amounts = [];
+  for (const fps of [10, 30, 60, 144]) {
+    const actor = makeEntity({ stamina: 100, x: 64, y: 64 });
+    windowStub.Combat.deps.player = actor;
+    for (let i = 0; i < fps; i++) tick(actor, 1 / fps);
+    amounts.push(ResourceSystem.getAffliction(actor, id));
+  }
+  assert(amounts.every(amount => amount === 10.1), 'incoming affliction modifiers are accumulated before quantization at every tick rate');
+  unregister();
+  windowStub.Combat.deps.player = player;
+  const offFloor = makeEntity({ stamina: 100, x: 64, y: 64, physicalFeetY: 3 });
+  windowStub.Combat.deps.player = offFloor;
+  fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
+  nowMs += 151;
+  tick(offFloor, 1);
+  assert.equal(ResourceSystem.getAffliction(offFloor, id), 8, 'fires on other elevations cannot shelter an actor');
+  fireSources = [];
+  nowMs += 151;
+  ResourceSystem.addAffliction(offFloor, id, 100);
+  const cappedDirection = ResourceSystem.movementDebug(offFloor).windYawDeg;
+  ResourceSystem.addAffliction(offFloor, id, 1);
+  assert.equal(ResourceSystem.getAffliction(offFloor, id), 100, 'Windblown cap is unchanged');
+  assert.notEqual(ResourceSystem.movementDebug(offFloor).windYawDeg, cappedDirection, 'a hit at cap still changes direction');
+  delete windowStub.Combat; delete windowStub.TothalBlizzard; delete windowStub.PersistentGroundFire; delete windowStub.GameRandom; delete windowStub.Music;
+}
+console.log('Tothal storm Windblown exposure, directional gusts and warmth recovery passed');

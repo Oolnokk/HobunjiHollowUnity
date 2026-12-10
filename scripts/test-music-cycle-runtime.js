@@ -223,6 +223,87 @@ async function run() {
   unsupported.window.Music.updateAmbientCues();
   assert.equal(unsupported.window.Music.getMusicDebugState().pool.failed, 14);
   assert.match(unsupported.window.Music.getMusicDebugState().cuePlayback.lastPhaseExit, /no playable cues:.*pool=14 failed=14/);
+
+  const windy = await createRuntime('map_northern_cliffs'); // Real proximity transport with a deterministic media clock.
+  const enemy = { x: 64, y: 64, areaId: windy.live.area, health: 100, wind: 50 };
+  const enemies = new Set([enemy]); // Only actual hostile members can allocate a source.
+  windy.window.Combat = { deps: { hostileObjects: enemies } };
+  windy.window.ResourceSystem = { getAffliction: actor => actor.wind };
+  const music = windy.window.Music;
+  const initialMedia = windy.live.media.length;
+  music.syncWindblownSource({ ...enemy });
+  assert.equal(windy.live.media.length, initialMedia, 'non-enemies cannot allocate wind transports');
+  enemy.x = 64 * 10;
+  music.syncWindblownSource(enemy);
+  assert.equal(windy.live.media.length, initialMedia, 'distant windblown enemies allocate no media');
+  enemy.x = 64;
+  music.syncWindblownSource(enemy);
+  const loop = windy.live.media.at(-1);
+  assert.equal(windy.live.media.length, initialMedia + 1);
+  assert.equal(loop.loop, true);
+  music.syncWindblownSource(enemy);
+  assert.equal(windy.live.media.length, initialMedia + 1, 'resource ticks reuse the same source');
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  const halfVolume = loop.volume;
+  assert(halfVolume > 0 && !loop.paused, 'nearby afflicted enemy plays the existing wind recording');
+  enemy.wind = 100;
+  music.updateFurnitureSfxSources();
+  assert(Math.abs(loop.volume - halfVolume * 2) < .001, 'wind intensity scales with actual affliction amount');
+  enemy.x = 128;
+  music.updateFurnitureSfxSources();
+  assert(loop.volume < halfVolume * 2 && loop.volume > 0, 'wind follows the actor and attenuates with distance');
+  loop.currentTime = 12;
+  music.restartWindblownSource(enemy);
+  windy.live.now += 32;
+  music.updateFurnitureSfxSources();
+  const fadingVolume = loop.volume;
+  assert(fadingVolume > 0 && fadingVolume < halfVolume * 2 && loop.currentTime === 12, 'fade begins before the seek');
+  music.restartWindblownSource(enemy); // A second hit during the short fade cannot indefinitely postpone the pending restart.
+  windy.live.now += 33;
+  music.updateFurnitureSfxSources();
+  assert.equal(loop.volume, 0, 'the seek is silent');
+  assert.equal(loop.currentTime, 0, 'the same media transport restarts from its beginning');
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert(loop.volume > fadingVolume, 'the restarted loop fades back in');
+  assert.equal(windy.live.media.length, initialMedia + 1, 'reapplication never creates a second media element');
+  assert.equal(music.getMusicDebugState().windblownSources.length, 1, 'mobile report exposes the active source');
+  enemy.x = 64 * 8;
+  music.updateFurnitureSfxSources();
+  assert(loop.paused && music.getMusicDebugState().windblownSources.length === 0, 'leaving the audible radius releases the transport');
+  enemy.x = 64;
+  music.syncWindblownSource(enemy);
+  enemy.health = 0;
+  music.updateFurnitureSfxSources();
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'dead enemies retire their source');
+  enemy.health = 100;
+  music.syncWindblownSource(enemy);
+  music.unregisterFurnitureSfxSourcesForArea(enemy.areaId);
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'area teardown removes the actor lease');
+  music.syncWindblownSource(enemy);
+  const resumedLoop = windy.live.media.at(-1);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop._musicTarget > 0, 'autoplay unlock can see the desired audible target');
+  resumedLoop.currentTime = 12;
+  music.restartWindblownSource(enemy);
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert(resumedLoop.volume > 0 && resumedLoop.currentTime === 12, 'a low-FPS frame cannot skip directly to the silent seek');
+  windy.live.now += 150;
+  music.updateFurnitureSfxSources();
+  assert.equal(resumedLoop.currentTime, 0, 'second slow frame completes the fade before the seek');
+  assert.equal(resumedLoop.volume, 0);
+  windy.live.now += 100;
+  music.updateFurnitureSfxSources();
+  const endLoading = music.beginQuietLoading({ areaLoad: true });
+  assert.equal(music.getMusicDebugState().windblownSources.length, 0, 'travel removes actor sources before collecting resume transports');
+  assert(resumedLoop.paused && resumedLoop._musicRetired);
+  endLoading();
+  assert(resumedLoop.paused, 'the loading resume closure cannot resurrect retired sources');
+
+
   console.log('music-cycle-runtime: event ordering, real config/manifests, HTTP recovery, playback reporting, ruin vault BGM handoff, and Western Slope day/night passed');
 }
 

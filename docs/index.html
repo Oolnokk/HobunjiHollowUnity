@@ -169,7 +169,7 @@
        refresh, extracted out of game.js. Must load before game.js, which
        calls window.PlayerVitals.init(...) alongside the other
        window.*.init(...) calls. -->
-  <script src="js/player-vitals.js?v=20261115h1c79fec"></script>
+  <script src="js/player-vitals.js?v=20261210targetVitals2"></script>
   <!-- Processing-station recipe resolution, berry/dew/alcohol key & color
        derivation, and item-wheel eligibility, extracted out of game.js.
        Must load before game.js, which calls window.ItemProcessing.init(...)
@@ -193,7 +193,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261207companionMastery1">
+  <link rel="stylesheet" href="style.css?v=20261210targetVitals4">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -265,7 +265,7 @@
   <script src="js/skeeri-livestock-registration.js?v=20261206skeeriMammal2"></script> <!-- Register live Skeeri babies before the game snapshots livestock item kinds. -->
   <script src="js/moot-registration.js?v=20261123h75e7502"></script> <!-- Moot surface-wildlife and farm-baby registration; config must precede the main game snapshot. -->
   <script src="js/creature-genetics.js?v=20261206skeeriMammal2"></script>
-  <script src="js/animal-attack-mastery.js?v=20261210conditionMasteries2"></script>
+  <script src="js/animal-attack-mastery.js?v=20261210wildGuardAudit4"></script>
   <script src="js/veteran-wildlife.js?v=20261208ambientHunt2"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
@@ -283,7 +283,7 @@
        (game.js) and farm livestock (farm-animals.js). -->
   <script src="js/creature-blink.js?v=20261126pingdortHead1"></script>
   <!-- Species-driven food sources and retaliatory/guard rules share one existing wildlife AI tick. -->
-  <script src="js/wildlife-threat-response.js?v=20261123h48936ff"></script> <!-- Shared predator panic, close-range herd defense and alerted nest adults; consulted by WildlifeFoodWeb. -->
+  <script src="js/wildlife-threat-response.js?v=20261210h17805e5"></script> <!-- Shared predator panic, close-range herd defense and alerted nest adults; consulted by WildlifeFoodWeb. -->
   <script src="js/wildlife-food-web.js?v=20261208ambientHunt2"></script>
   <!-- Procedural foliage / crop geometry -->
   <script src="js/ice-stalagmite-coverage.js?v=20261130spikeDepth1"></script>
@@ -377,7 +377,7 @@
   <script src="js/remote-area-tick.js?v=20261130h7cda69c"></script> <!-- Opt-in (off by default) coarse creature tick for other occupied, already-built zones in co-op. Initialised by game.js. -->
   <script src="js/dev-dummy-player.js?v=20261130hc771377"></script> <!-- Dev-only second-player stand-in (window.DevDummyPlayer). -->
   <script src="js/compendium-discovery.js?v=20261201discoveryDeepAudit2"></script>
-  <script src="js/combat/resource-system.js?v=20261210conditionMasteriesAudit1"></script>
+  <script src="js/combat/resource-system.js?v=20261210stormWindAudit2"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
   <script src="js/combat/knockback-collision-impact.js?v=20261207quickConditions2"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
@@ -419,7 +419,7 @@
        window.BountyBoard. Reads window.BanditCamps/window.BanditCombat
        directly, so must load after both above, and before game.js, which
        calls window.BountyBoard.init(...) during its own setup. -->
-  <script src="js/enemy-tier-progression.js?v=20261210worldLoot1"></script>
+  <script src="js/enemy-tier-progression.js?v=20261210wildGuardAudit4"></script>
   <script src="js/bounty-board.js?v=20261207rootNames1"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
@@ -723,7 +723,7 @@
        at call time (already global by then), so load order relative to the
        other systems above doesn't matter; must load before game.js, which
        calls window.WildlifeSpawn.init(...) during its own setup. -->
-  <script src="js/wildlife-spawn.js?v=20261210smoothstrideMerge1"></script>
+  <script src="js/wildlife-spawn.js?v=20261210h0f56846"></script>
   <!-- Town/zone building mesh spawning + decorative furniture/prop spawning
        (window.TownZoneBuildings) — reads globally-loaded HousePieceGen/
        WallBuilder/BuildingDoor/window.ProceduralFurniture/window.Music at
@@ -823,7 +823,7 @@
   <script src="js/tasks-panel.js?v=20261129captainHideouts2"></script>
   <script src="js/supply-page.js?v=20261029seedblocks2"></script>
   <script src="js/whistle-equip.js?v=20261016hb4b3fe1"></script>
-  <script src="js/wildlife-debug-panel.js?v=20261130sharedFlight2"></script>
+  <script src="js/wildlife-debug-panel.js?v=20261210wildGuardAudit3"></script>
   <script src="js/wildlife-behavior-map.js?v=20261010hb5092df"></script>
   <!-- Shipping tab (player bag <-> shipping-box transfer UI, window.
        ShippingPanel) — pure DOM/state, no other window.* system reads;
@@ -900,7 +900,7 @@
   <script src="js/mine-planar-environment.js?v=20261204nest1"></script>
   <script src="js/mine-skeeri-flock.js?v=20261204nest1"></script> <!-- Planebent mine Skeeri flock: roost/clearance planning and the cave flight adapter. -->
   <script src="js/mine-floor-encounters.js?v=20261204mineProbe1"></script> <!-- Spawns a generated mine floor's Grehlr, Ghouls, planar Mao'ao skeletons and Skeeri flock/nest (extracted from game.js). -->
-  <script src="js/town-mine.js?v=20261205h8c855a4"></script>
+  <script src="js/town-mine.js?v=20261210keystoneLadders2"></script>
   <script src="js/town-mine-descent.js?v=20261202hae3b62d"></script>
   <!-- A wilderness zone's in-bounds elevated plateau/mesa terrain
        (window.ZonePlateauMesa) — pure scene-graph generation, no other
@@ -909,7 +909,7 @@
        window.ZonePlateauMesa.buildPlateauMesa(...) lazily, whenever a
        zone with tiered plateaus is first built or a plateau-top tile
        changes at runtime — never synchronously during initial boot. -->
-  <script src="js/zone-plateau-mesa.js?v=20261208localDig8"></script>
+  <script src="js/zone-plateau-mesa.js?v=20261210hce7f20b"></script>
   <script src="js/wilderness-bedrock.js?v=20261112h1f025e5"></script>
   <!-- One world-UV texture-backed mesh per water surface group. Dynamic
        flood/trench meshes are rebuilt only when the water simulation ticks;
@@ -1036,6 +1036,19 @@
 
   <div id="navigationCompass" role="navigation" aria-label="Navigation compass">
     <div id="navigationCompassLayer"></div>
+  </div>
+
+  <!-- Compact, independent resource bars for the active combat lock. -->
+  <div id="targetVitalsBar" role="group" aria-label="Locked enemy resources">
+    <div class="vb-row" id="tvbHealthRow" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-health" id="tvbHealthFill"></div><div class="vb-normal-segments" id="tvbHealthNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbHealthSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbHealthCap" hidden></div></div>
+    </div>
+    <div class="vb-row" id="tvbStaminaRow" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-stamina" id="tvbStaminaFill"></div><div class="vb-normal-segments" id="tvbStaminaNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbStaminaSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbStaminaCap" hidden></div></div>
+    </div>
+    <div class="vb-row" id="tvbFootingRow" role="progressbar" aria-label="Footing" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-footing" id="tvbFootingFill"></div><div class="vb-normal-segments" id="tvbFootingNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbFootingSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbFootingCap" hidden></div></div>
+    </div>
   </div>
 
   <!-- Bare black-outlined bottom-center resource bars. Labels remain screen-reader-only. -->
@@ -3077,7 +3090,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210hiveAudit3"></script>
+  <script src="game.js?v=20261210hiveRebase1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

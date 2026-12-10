@@ -383,6 +383,14 @@
     return terrainSamplers.get(area)?.(x, z) ?? null;
   }
 
+  function footprintTop(area, x, z, radius) {
+    const sample = terrainSamplers.get(area);
+    if (!sample) return null;
+    const top = Math.max(sample(x, z) ?? -Infinity, sample(x - radius, z) ?? -Infinity,
+      sample(x + radius, z) ?? -Infinity, sample(x, z - radius) ?? -Infinity, sample(x, z + radius) ?? -Infinity);
+    return Number.isFinite(top) ? top : null;
+  }
+
   function cliffObstacles(mapId) {
     const layout = deps._zoneLayouts.get(mapId); // The same layout used by den and locale rendering.
     const rectangles = [];
@@ -1020,7 +1028,7 @@
     mesaBatchSnapshot,
     setLargeMesaSplitEnabled: value => { largeMesaSplitEnabled = value !== false; return largeMesaSplitEnabled; }, // Takes effect when a zone's mesas are next built or rebuilt.
     hasTerrain: area => terrainSamplers.has(area), // Distinguishes empty space from an area with no geometry index.
-    surfaceYAt, makeTerrainHeightSampler, // Shared physical airborne collision query and isolated geometry verification.
+    surfaceYAt, footprintTop, makeTerrainHeightSampler, // Shared physical airborne collision query and isolated geometry verification.
     releaseZone: mapId => { terrainSamplers.delete(mapId); disposeMesaBatches(mapId); }, // Called when a zone scene is torn down or evicted so _mesaBatchesByMap stops pinning it.
     buildRockMoundBumpField,
     sampleRockMoundBump,
