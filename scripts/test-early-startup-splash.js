@@ -16,6 +16,16 @@ assert.equal((html.match(/<\/head>/g) || []).length, 1);
 assert(handoff && runtimePosition > splashPosition && handoff.index > runtimePosition,
   'The handoff must follow the canonical loading runtime');
 
+// Use the same authored face as gameplay, but allow first paint without its download.
+const bootCss = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+const gameCss = fs.readFileSync(path.resolve(__dirname, '../docs/style.css'), 'utf8');
+const face = css => css.match(/@font-face\s*\{\s*font-family:\s*'KhymeryyanRomanLetters\+Numbers';[\s\S]*?\}/)?.[0];
+const declarations = css => face(css).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, '');
+assert.equal(declarations(bootCss), declarations(gameCss), 'early font declaration matches authored gameplay face');
+assert.match(bootCss, /font-display:\s*swap/);
+assert.match(bootCss, /#hobunjiBootSplash\s*\{[^}]*font:[^;]*'KhymeryyanRomanLetters\+Numbers'/);
+assert.match(bootCss, /#hobunjiBootSplash strong\s*\{[^}]*font-family:\s*inherit/);
+
 // Head-time UI observers defer while only the splash shell exists.
 const guarded = [
   "js/folder-save-primary.js",

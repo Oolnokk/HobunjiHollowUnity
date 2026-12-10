@@ -4,16 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Tropical Wet/Dry Trench Farm</title>
-  <!-- Self-contained first paint: no fonts, assets, or game scripts required. -->
+  <!-- First paint is independent of game scripts and assets; the authored font swaps in asynchronously. -->
   <style>
+    /* Same face as style.css, declared early so cold startup can use the authored lettering. */
+    @font-face {
+      font-family: 'KhymeryyanRomanLetters+Numbers';
+      src: url('assets/hud/KhymeryyanRomanLetters+Numbers.otf.ttf') format('truetype');
+      font-weight: normal;
+      font-style: normal;
+      font-display: swap;
+      size-adjust: 115%;
+    }
     #hobunjiBootSplash {
       position: fixed; inset: 0; z-index: 10000;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 16px; padding: 24px; box-sizing: border-box;
       background: #000; color: #f3e6c8; text-align: center;
-      font: 16px/1.4 system-ui, sans-serif;
+      font: 16px/1.4 'KhymeryyanRomanLetters+Numbers', system-ui, sans-serif;
     }
-    #hobunjiBootSplash strong { font: 600 clamp(24px, 5vw, 40px)/1.2 system-ui, sans-serif; }
+    #hobunjiBootSplash strong { font-size: clamp(24px, 5vw, 40px); font-weight: 600; line-height: 1.2; font-family: inherit; }
     #hobunjiBootSplash .boot-spinner {
       width: 28px; height: 28px; box-sizing: border-box;
       border: 3px solid #514b3f; border-top-color: #f3e6c8; border-radius: 50%;
