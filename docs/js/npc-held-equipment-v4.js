@@ -170,12 +170,12 @@
     const gender = avatar?.userData?.gender || walker?.rec?.appearance?.gender || walker?.rec?.gender || 'male';
     const modelHeight = Number(avatar?.userData?.portraitModelHeight) || Number(walker?.avatarHeight) || .9;
     const scaler = window.HobunjiSpeciesPoseScale;
-    const offhandInputScale = holder.userData?.npcWatchmanWeapon ? (state.offhandInputScale ||= { x: 1, y: 1, z: 1 }) : null; // Watchmen reconstruct an authored free-hand pose after this world-space mapping.
+    const offhandInputScale = scaler?.recordPoseDisplacementAxes && holder.userData?.npcWatchmanWeapon ? (state.offhandInputScale ||= { x: 1, y: 1, z: 1 }) : null; // Watchmen reconstruct an authored free-hand pose after this world-space mapping.
     if (offhandInputScale) {
-      const e = sourceParent.matrixWorld.elements;
-      offhandInputScale.x = Math.hypot(e[0], e[1], e[2]);
-      offhandInputScale.y = Math.hypot(e[4], e[5], e[6]);
-      offhandInputScale.z = Math.hypot(e[8], e[9], e[10]);
+      const e = sourceParent.matrixWorld?.elements; // Optional on lightweight scene adapters; their local-to-world mapping is unscaled.
+      offhandInputScale.x = e ? Math.hypot(e[0], e[1], e[2]) : 1;
+      offhandInputScale.y = e ? Math.hypot(e[4], e[5], e[6]) : 1;
+      offhandInputScale.z = e ? Math.hypot(e[8], e[9], e[10]) : 1;
       scaler?.recordPoseDisplacementAxes?.(holder.position, offhandInputScale.x, offhandInputScale.y, offhandInputScale.z); // Identity-orbit path still carries the actual parent scale.
     }
     const orbitAxes = scaler?.axesForPose?.(poseOrbitScale, armLength) ?? { x: 1, y: 1, z: 1 };
