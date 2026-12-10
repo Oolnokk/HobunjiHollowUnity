@@ -211,6 +211,36 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.hitchContext().backgroundEscalations,1);
   assert.equal(delayedApi.getDebug().yields,2);
   assert.equal(cancelled,2);
+  // SW-01D: reproduce the 46-waiter backlog and the already-posted ordinary turn.
+  delayedClock+=100;
+  const order46=[];
+  const background=Array.from({length:46},(_,i)=>delayedApi.maybeYield(0).then(()=>order46.push('ordinary'+i)));
+  await Promise.resolve();
+  assert.equal(delayedTask.signal.priority,'background');
+  const animation=delayedApi.maybeYield(2).then(()=>order46.push('animation'));
+  assert.equal(delayedTask.signal.priority,'user-visible','late owned animation promotes a posted background turn');
+  const initial=delayedApi.maybeYield(3).then(()=>order46.push('initial'));
+  for(let i=0;i<48;i++){
+    const current=delayedTask;current.run();
+    for(let j=0;j<12;j++)await Promise.resolve();
+    if(i<47)assert.notEqual(delayedTask,current,'each grant needs a fresh browser turn');
+  }
+  await Promise.all([...background,animation,initial]);
+  assert.deepEqual(order46.slice(0,2),['initial','animation']);
+  assert.equal(order46.length,48);
+  assert.equal(delayedApi.hitchContext().yieldRanks[2].grants,1);
+  assert.equal(delayedApi.hitchContext().waitingYields,0);
+
+  // A worker's ordinary active transfer is a dependency of a queued animation.
+  const heldOrdinary=submit('ordinary-owner');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const queuedAnimation=submit('animation',2);
+  assert.equal(workerApi.hitchContext().workerSlotPriority,2);
+  assert(workerApi.hitchContext().workerDependencyPromotions>0);
+  workerJobs.shift()();await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(workerApi.hitchContext().workerSlotKind,'animation');
+  workerJobs.shift()();await Promise.all([heldOrdinary,queuedAnimation]);
+  assert.equal(workerApi.hitchContext().workerSlotPriority,null);
   assert.ok(workerApi.hitchContext().workerTiming.computeMs>=4,'hitch export separates worker-reported compute from elapsed queue/transfer stages');
   // Execute the production copy loop against a clock where every atomic copy
   // takes 1 ms and each checkpoint incurs 100 ms of contention. A 9 MiB
