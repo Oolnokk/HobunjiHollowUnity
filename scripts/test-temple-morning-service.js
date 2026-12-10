@@ -8,7 +8,8 @@ const vm = require('node:vm');
 const temple = JSON.parse(fs.readFileSync('docs/config/maps/map_i_temple.json', 'utf8'));
 const bench = JSON.parse(fs.readFileSync('docs/config/furniture-authored/benchLong.json', 'utf8'));
 const pews = temple.npcStations.filter(station => station.roles?.includes('temple_service')); // Real authored physical slots, not synthetic backfill fixtures.
-const stations = new Map(pews.map(station => [station.id, { ...station, area: temple.id, stationId: station.id, c: station.col, r: station.row }]));
+const area = 'map_i_temple'; // Runtime area key differs from the authored interior document id.
+const stations = new Map(pews.map(station => [station.id, { ...station, area, stationId: station.id, c: station.col, r: station.row }]));
 let playerSeat = null; // Simulates taking over an occupied pew during the service.
 const clock = { weekday: 'Anan', hour: 9.5, rawDay: 7 };
 let ordinaryCalls = 0;
@@ -18,7 +19,7 @@ const window = {
     getHour: () => clock.hour,
     timeDebugSnapshot: () => ({ rawDay: clock.rawDay }),
   },
-  FurnitureTableSystem: { isPlayerSeatTaken: (area, target) => area === temple.id && target.stationId === playerSeat },
+  FurnitureTableSystem: { isPlayerSeatTaken: (targetArea, target) => targetArea === area && target.stationId === playerSeat },
   NpcScheduling: {
     stationsById: stations,
     registerNpcStations(list, fallbackArea) {
