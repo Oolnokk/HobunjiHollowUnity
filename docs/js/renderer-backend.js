@@ -272,10 +272,12 @@
         if(cursor>=entries.length)return {done:true,bytes:0};
         const {attr,type}=entries[cursor];
         if (attributes.has(attr)) { cursor++; return {done:false,bytes:0}; } // Previously drawn attributes stay owned by Three.
+        let submittedEntry=null; // Only remove the exact native cache entry created by this submission.
         const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
         try {
           for(const filter of ['out-of-memory','internal','validation']) { device.pushErrorScope(filter); scopes.push(filter); }
           attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+          submittedEntry=attributes.get(attr);
         } catch(error) {
           // r187 Attributes.update creates a cache entry *before* allocating the
           // buffer. A failed allocation leaves an incomplete entry that would
@@ -291,7 +293,7 @@
           while(scopes.length){scopes.pop();try{results.push(device.popErrorScope());}catch(error){failure=error;}}
           if(results.length){
             pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{
-              if(failure&&current()&&attributes.has(attr)){
+              if(failure&&current()&&submittedEntry&&attributes.has(attr)&&attributes.get(attr)===submittedEntry){
                 try { attributes.delete(attr); } catch(error) { console.warn('[residency] failed GPU attribute cleanup',error); }
               }
               pending=null;
@@ -306,11 +308,11 @@
 
   // Run only under the opaque loader. The manager owns the actual geometry's
   // buffers, including disposal on later terrain edits; no parallel buffers.
-  function* warmStaticGeometry(renderer, geometries) {
+  function* warmStaticGeometry(renderer, geometries, allGeometries=geometries) {
     if (backendOf(renderer)!=='webgpu' || String(THREE?.REVISION)!=='187')
       throw Error('GPU warmup requires native Three r187 WebGPU');
     const owners=new Map(), shared=new Set(); // Detect geometry wrappers that share native attributes.
-    for(const geometry of geometries){
+    for(const geometry of allGeometries){
       for(const attr of [geometry.index,...Object.values(geometry.attributes||{})]){
         if(!attr)continue;
         if(owners.has(attr)&&owners.get(attr)!==geometry){shared.add(geometry);shared.add(owners.get(attr));}
