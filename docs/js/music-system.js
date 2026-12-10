@@ -1905,8 +1905,9 @@
     }
     const source = { area, x, z, range: Number(sfx.rangeTiles) || 5, maxVolume: Number(sfx.volume) || 0.7, semitones, audio };
     if(typeof sfx.volumeAt==='function')source.volumeAt=sfx.volumeAt; // Optional source-specific distance policy, ordinary furniture remains unchanged.
+    if (sfx.debugKey) source.debugKey = sfx.debugKey; // Moving sources use a fixed diagnostic key rather than retaining every position.
     _furnitureSfxSources.push(source);
-    audioDebug('registered furniture sfx area=' + area + ' url=' + audio.src + ' pos=' + x.toFixed(2) + ',' + z.toFixed(2) + ' range=' + source.range, 'furn-register-' + area + '-' + x + '-' + z, 0);
+    audioDebug('registered furniture sfx area=' + area + ' url=' + audio.src + ' pos=' + x.toFixed(2) + ',' + z.toFixed(2) + ' range=' + source.range, 'furn-register-' + (source.debugKey || area + '-' + x + '-' + z), source.debugKey ? 3000 : 0);
     return source;
   }
 
@@ -1915,10 +1916,18 @@
     if (source.windEntity && _windblownSources.get(source.windEntity) === source) _windblownSources.delete(source.windEntity); // Area teardown also retires the actor lease.
     const i = _furnitureSfxSources.indexOf(source);
     if (i >= 0) _furnitureSfxSources.splice(i, 1);
+    if (source.windEntity) {
+      source.audio._musicRetired = true; // A quiet-loading resume snapshot must never resurrect a disposed enemy.
+      source.audio.volume = 0;
+    }
     source.audio.pause();
-    source.audio.currentTime = 0;
+    try { source.audio.currentTime = 0; } catch (_) {}
     _gameAudioElements.delete(source.audio);
-    audioDebug('unregistered furniture sfx area=' + source.area + ' pos=' + source.x.toFixed(2) + ',' + source.z.toFixed(2), 'furn-unregister-' + source.area + '-' + source.x + '-' + source.z, 0);
+    if (source.windEntity && source.audio.removeAttribute) {
+      source.audio.removeAttribute('src'); // Abort pending media loading/playback and release native buffers for a retired moving source.
+      try { source.audio.load(); } catch (_) {}
+    }
+    audioDebug('unregistered furniture sfx area=' + source.area + ' pos=' + source.x.toFixed(2) + ',' + source.z.toFixed(2), 'furn-unregister-' + (source.debugKey || source.area + '-' + source.x + '-' + source.z), source.debugKey ? 3000 : 0);
   }
 
   // Tears down every furniture sfx source registered for `area` — used
@@ -1958,7 +1967,7 @@
     const url = cfg?.bgs?.wind2 || cfg?.bgs?.wind1;
     if (!url || cfg.enabled === false || !strength) return;
     const source = registerFurnitureSfxSource(area, entity.x / deps.TILE, entity.y / deps.TILE, {
-      url, rangeTiles: WINDBLOWN_AUDIO.range, volume: WINDBLOWN_AUDIO.maxVolume * strength,
+      url, rangeTiles: WINDBLOWN_AUDIO.range, volume: WINDBLOWN_AUDIO.maxVolume * strength, debugKey: 'windblown',
     }); // Same moving proximity-loop transport as Tothal lich projectiles.
     if (!source) return;
     source.windEntity = entity;
@@ -1976,14 +1985,17 @@
     const source = _windblownSources.get(entity);
     if (!source) return; // A distant/new enemy starts at the beginning when its source becomes audible.
     if (source.windFade?.phase === 'out') return; // Same-frame/mid-fade hits share the pending silent seek; do not prolong the fade.
-    source.windFade = { phase: 'out', at: performance.now(), from: source.audio.volume };
+    const now = performance.now();
+    source.windFade = { phase: 'out', at: now, lastAt: now, elapsed: 0, from: source.audio.volume };
   }
 
   function windRestartVolume(source, target, now) {
     const fade = source.windFade;
     if (!fade) return target;
     if (fade.phase === 'out') {
-      const t = Math.max(0, Math.min(1, (now - fade.at) / WINDBLOWN_AUDIO.fadeOutMs));
+      fade.elapsed += Math.max(0, Math.min(33, now - fade.lastAt)); // At low FPS still sample intermediate gain before the silent seek, never a one-frame cut.
+      fade.lastAt = now;
+      const t = Math.min(1, fade.elapsed / WINDBLOWN_AUDIO.fadeOutMs);
       if (t < 1) return Math.min(target, fade.from * (1 - t));
       source.audio.volume = 0; // Silence before seeking, even if a long frame skipped part of the fade.
       try { source.audio.currentTime = 0; } catch (_) {} // Media not yet seekable will still start from zero.
@@ -2023,7 +2035,7 @@
       return;
     }
     for (const src of _furnitureSfxSources) {
-      const active = src.area === currentArea;
+      const active = src.area === (src.windEntity ? windListenerArea() : currentArea);
       const dx = deps.player.x / deps.TILE - src.x;
       const dz = deps.player.y / deps.TILE - src.z;
       const dist = Math.hypot(dx, dz);
@@ -2036,11 +2048,11 @@
       }
       src.audio.volume = Math.max(0, Math.min(1, mixVolume));
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
-        audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + src.area + '-' + src.x + '-' + src.z, 3000);
-        requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + src.area + '-' + src.x + '-' + src.z, 3000));
+        audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000);
+        requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000));
       }
       if (v <= 0.01 && !src.audio.paused) {
-        audioDebug('stopping furniture sfx area=' + src.area + ' pos=' + src.x.toFixed(2) + ',' + src.z.toFixed(2), 'furn-stop-' + src.area + '-' + src.x + '-' + src.z, 0);
+        audioDebug('stopping furniture sfx area=' + src.area + ' pos=' + src.x.toFixed(2) + ',' + src.z.toFixed(2), 'furn-stop-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), src.debugKey ? 3000 : 0);
         src.audio.pause();
       }
     }
@@ -2119,6 +2131,7 @@
 
   function beginQuietLoading({ areaLoad = false } = {}) {
     quietLoading = true;
+    if (areaLoad) for (const source of _windblownSources.values()) unregisterFurnitureSfxSource(source); // Travel cancels old actor audio before collecting the resume snapshot.
     const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Preserve only already-active transports.
     for (const audio of _gameAudioElements) audio.pause?.();
     const hadGameplayDuck = areaLoad && _gameplayCueDuckOwners.size > 0; // Restore soundtrack duck ownership after stale stings are discarded.
