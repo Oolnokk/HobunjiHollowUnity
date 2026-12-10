@@ -116,12 +116,26 @@ const mine = ctx.window.TownMine;
   assert.equal(sealed.message, 'The passage beyond remains sealed.');
   assert.equal(mine.makeKeystoneTerminalInteractable().onAction('obj_mine_terminal').message, 'The passage beyond remains sealed.');
 
-  // ── Ladder needs the tier opened, not just the floor reached ──────────
-  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 2 });
-  const rows = await mine.ladderRows();
-  assert.equal(rows[1].reached, false, 'ladder 2 locked until tier 3 is opened');
-  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 3 });
-  assert.equal((await mine.ladderRows())[1].reached, true);
+  // ── Ladder returns to the Great Door before its keystone is used ──────
+  for (let tier = 1; tier <= 9; tier++) {
+    const floor = tier * 10; // Expected chamber floor, including the sealed final door.
+    mine.restore({ deepestFloor: floor - 1, unlockedMineTier: tier });
+    assert.equal((await mine.ladderRows())[tier - 1].reached, false, 'one floor short is not enough');
+    mine.recordFloorReached(floor);
+    const rows = await mine.ladderRows();
+    assert.equal(rows[tier - 1].targetFloor, floor, 'shortcut targets its own Great Door floor');
+    assert.equal(rows[tier - 1].reached, true, 'reaching the chamber qualifies before opening the door');
+    assert.equal(config.ladderUpgrades[tier - 1].targetFloor, floor, 'authored destination agrees with chamber progression');
+    assert.equal(mine.canEnterFloor(floor + 1), false, 'ladder eligibility cannot unlock the next mine tier');
+    if (tier < 9) assert.equal(rows[tier].reached, false, 'the next extension is not yet eligible');
+  }
+  mine.restore({ deepestFloor: 20, unlockedShortcutTiers: [1], unlockedMineTier: 2, townValue: 1 });
+  const restoredRows = await mine.ladderRows(); // Existing purchases keep their identities and become chamber shortcuts.
+  assert.equal(restoredRows[0].unlocked, true);
+  assert.equal(restoredRows[0].targetFloor, 10);
+  assert.equal(mine.getTownValue(), 1);
+  mine.restore({ deepestFloor: 90, unlockedMineTier: 2 });
+  assert.equal((await mine.ladderRows())[8].reached, false, 'inconsistent save depth cannot bypass mine access');
 
   // ── Ruin chest upgrade ore ────────────────────────────────────────────
   const src = read('docs/js/dev-random-ruin-dungeon-chests.js');

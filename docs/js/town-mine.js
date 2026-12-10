@@ -642,10 +642,9 @@
     return enemySource ? 0.16 + perkRank * 0.03 : 0.08 + perkRank * 0.015;
   }
 
-  // A ladder into tier t+1 needs floor 10t reached AND tier t+1 opened with its keystone.
-  function completedTier(tier) {
-    const t = Math.max(1, Math.min(9, Number(tier) || 1));
-    return progression.deepestFloor >= t * 10 && unlockedMineTier() >= t + 1;
+  // A shortcut returns to the Great Door floor, not the tier behind that door.
+  function ladderFloorReached(floor) {
+    return isBoundaryFloor(floor) && canEnterFloor(floor) && progression.deepestFloor >= floor;
   }
 
   function woodCount() {
@@ -669,7 +668,8 @@
       const metalKey = config.ladderMetalKeys[upgrade.tier - 1];
       const barKey = deps?.metalBarItemKey?.(metalKey) || `bar_${metalKey}`;
       const unlocked = progression.unlockedShortcutTiers.includes(upgrade.tier);
-      const reached = completedTier(upgrade.tier);
+      const targetFloor = upgrade.tier * 10; // Authoritative chamber destination; also tolerates cached pre-change ladder config.
+      const reached = ladderFloorReached(targetFloor);
       const inventory = deps?.inventory || {};
       const resources = {
         gold: Math.max(0, Number(inventory.gold) || 0),
@@ -678,7 +678,7 @@
         metalBars: Math.max(0, Number(inventory[barKey]) || 0),
       };
       const affordable = Object.keys(resources).every(key => resources[key] >= upgrade[key]);
-      return { ...upgrade, metalKey, barKey, metalLabel: deps?.metalLabel?.(metalKey) || metalKey, unlocked, reached, affordable, resources };
+      return { ...upgrade, targetFloor, metalKey, barKey, metalLabel: deps?.metalLabel?.(metalKey) || metalKey, unlocked, reached, affordable, resources };
     });
   }
 
@@ -687,7 +687,7 @@
     if (!row) return { ok: false, message: 'That ladder extension does not exist.' };
     if (row.unlocked) return { ok: false, message: `The shortcut to Floor ${row.targetFloor} is already built.` };
     if (row.tier > 1 && !progression.unlockedShortcutTiers.includes(row.tier - 1)) return { ok: false, message: 'Build the preceding ladder extension first.' };
-    if (!row.reached) return { ok: false, message: progression.deepestFloor < row.tier * 10 ? `Reach Floor ${row.tier * 10} before extending the ladder.` : `Open tier ${row.tier + 1} with its keystone before extending the ladder.` };
+    if (!row.reached) return { ok: false, message: `Reach Floor ${row.targetFloor} before extending the ladder.` };
     if (!row.affordable) return { ok: false, message: 'You do not have all of the required materials.' };
     deps.inventory.gold -= row.gold;
     deps.inventory.stone -= row.stone;
@@ -721,15 +721,19 @@
     panel.style.display = 'flex';
     const rows = await ladderRows();
     const saleBonusPercent = Math.round((salePriceMultiplier() - 1) * 100); // Shown here because extending the ladder is how Town Value rises.
-    panel.querySelector('[data-summary]').textContent = `Deepest floor: ${progression.deepestFloor} · Town Value: ${getTownValue()}${saleBonusPercent ? ` (sale prices +${saleBonusPercent}%)` : ''}. Completed tiers permit costly permanent shortcuts; a growing town draws Slagothim traders and unlocks larger carpentry plans.`;
+    panel.querySelector('[data-summary]').textContent = `Deepest floor: ${progression.deepestFloor} · Town Value: ${getTownValue()}${saleBonusPercent ? ` (sale prices +${saleBonusPercent}%)` : ''}. Reached Great Door floors permit costly permanent shortcuts; a growing town draws Slagothim traders and unlocks larger carpentry plans.`;
     const shortcuts = panel.querySelector('[data-shortcuts]');
     shortcuts.innerHTML = '<h3>Descend</h3>';
-    const destinations = [{ floor: 1, label: 'Floor 1' }, ...rows.filter(row => row.unlocked).map(row => ({ floor: row.targetFloor, label: `Floor ${row.targetFloor}` }))];
+    const destinations = [{ floor: 1, label: 'Floor 1' }, ...rows.filter(row => row.unlocked && canEnterFloor(row.targetFloor)).map(row => ({ floor: row.targetFloor, label: `Floor ${row.targetFloor}` }))];
     for (const destination of destinations) {
       const button = document.createElement('button');
       button.textContent = `🪜 ${destination.label}`;
       button.style.cssText = 'margin:0 8px 8px 0;padding:9px 13px';
-      button.addEventListener('click', () => { panel.style.display = 'none'; deps?.travelToFloor?.(destination.floor); });
+      button.addEventListener('click', () => {
+        if (!canEnterFloor(destination.floor)) return;
+        panel.style.display = 'none';
+        deps?.travelToFloor?.(destination.floor);
+      });
       shortcuts.appendChild(button);
     }
     const upgrades = panel.querySelector('[data-upgrades]');
@@ -737,7 +741,7 @@
     for (const row of rows) {
       const card = document.createElement('div');
       card.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0;padding:12px;background:#181a1d;border:1px solid #555;border-radius:8px';
-      const status = row.unlocked ? 'Built' : !row.reached ? (progression.deepestFloor < row.tier * 10 ? `Locked — reach Floor ${row.tier * 10}` : `Locked — open tier ${row.tier + 1} with its keystone`) : row.affordable ? 'Ready to build' : 'Missing materials';
+      const status = row.unlocked ? 'Built' : !row.reached ? `Locked — reach Floor ${row.targetFloor}` : row.affordable ? 'Ready to build' : 'Missing materials';
       card.innerHTML = `<div><strong>Tier ${row.tier} → Floor ${row.targetFloor}</strong><div style="color:#bbb;margin-top:5px">${row.gold}g (${row.resources.gold}) · ${row.stone} Stone (${row.resources.stone}) · ${row.wood} raw wood (${row.resources.wood}) · ${row.metalBars} ${row.metalLabel} Bars (${row.resources.metalBars})</div><div style="margin-top:5px">${status}</div></div>`;
       const button = document.createElement('button');
       button.textContent = row.unlocked ? 'Built' : 'Construct';
