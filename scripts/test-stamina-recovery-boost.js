@@ -218,6 +218,31 @@ for (const [black, active, stat, incoming] of [[100,false,1,1],[100,true,1,1],[9
   const beforeClear = ResourceSystem.getAffliction(player, id);
   tick(player, .5);
   assert(ResourceSystem.getAffliction(player, id) < beforeClear, 'clear weather restores ordinary recovery');
+  strength = 1;
+  const unregister = ResourceSystem.registerStatModifierProvider((_actor, key) => key === 'incomingAffliction' ? 1.27 : 1);
+  const amounts = [];
+  for (const fps of [10, 30, 60, 144]) {
+    const actor = makeEntity({ stamina: 100, x: 64, y: 64 });
+    windowStub.Combat.deps.player = actor;
+    for (let i = 0; i < fps; i++) tick(actor, 1 / fps);
+    amounts.push(ResourceSystem.getAffliction(actor, id));
+  }
+  assert(amounts.every(amount => amount === 10.1), 'incoming affliction modifiers are accumulated before quantization at every tick rate');
+  unregister();
+  windowStub.Combat.deps.player = player;
+  const offFloor = makeEntity({ stamina: 100, x: 64, y: 64, physicalFeetY: 3 });
+  windowStub.Combat.deps.player = offFloor;
+  fireSources = [{ x: 1, z: 1, y: 0, radius: 1.5 }];
+  nowMs += 151;
+  tick(offFloor, 1);
+  assert.equal(ResourceSystem.getAffliction(offFloor, id), 8, 'fires on other elevations cannot shelter an actor');
+  fireSources = [];
+  nowMs += 151;
+  ResourceSystem.addAffliction(offFloor, id, 100);
+  const cappedDirection = ResourceSystem.movementDebug(offFloor).windYawDeg;
+  ResourceSystem.addAffliction(offFloor, id, 1);
+  assert.equal(ResourceSystem.getAffliction(offFloor, id), 100, 'Windblown cap is unchanged');
+  assert.notEqual(ResourceSystem.movementDebug(offFloor).windYawDeg, cappedDirection, 'a hit at cap still changes direction');
   delete windowStub.Combat; delete windowStub.TothalBlizzard; delete windowStub.PersistentGroundFire; delete windowStub.GameRandom; delete windowStub.Music;
 }
 console.log('Tothal storm Windblown exposure, directional gusts and warmth recovery passed');
