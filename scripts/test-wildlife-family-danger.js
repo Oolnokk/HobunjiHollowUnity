@@ -32,6 +32,8 @@ assert.equal(herdGuardian.hostile,false,'roaming mother retains prey ecology');
 assert(herdGuardian.guardChargeDamage>0);
 const native=p.wildlifeDefinition({...wolf,attacks:['guardCharge']},{wildlifeTier:4});
 assert.deepEqual(Array.from(native.attacks),['guardCharge'],'no duplicate native charge');
+const lowNative=p.wildlifeDefinition({...wolf,attacks:['guardCharge'],guardChargeDamage:2},{wildlifeTier:4});
+assert.equal(lowNative.guardChargeDamage,3,'authored positive charge damage scales without being overwritten by the generic attack-damage floor');
 assert.equal(p.wildlifeDefinition({...wolf,isFlyingSpecies:true},{wildlifeTier:4}).attacks.includes('guardCharge'),false);
 assert.equal(def.maxHealth,40);assert.equal(herd.lootPool,'wolf');
 console.log('wildlife family danger regression checks passed');
