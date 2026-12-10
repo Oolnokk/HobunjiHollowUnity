@@ -328,7 +328,11 @@
       ? global.AttackIdleStanceEditor?.getConfig?.()?.stances
       : global.WeaponToolStances?.poses;
     let main = stances?.dualWieldMain || stances?.lightWeapon || null;
-    const carried = current?.invisible ? (current.carriedPoseOverride || freshCarriedPose(current.key)) : null;
+    // The runtime stance hook owns the actual idle pose. Prefer its last bake
+    // over a recently finished attack or the generic dual-wield neutral.
+    const bakedIdle = current?.invisible && current.source === 'runtime'
+      ? global.WeaponToolStances?.lastBakedIdlePose?.() : null;
+    const carried = current?.invisible ? (current.carriedPoseOverride || bakedIdle || freshCarriedPose(current.key)) : null;
     if (carried) main = carried;
     let offhand = current?.invisible ? (current.offhandPoseOverride || global.SharedAttackPose?.IDLE_OFFHAND_POSE || stances?.dualWieldOffhand || null) : (stances?.dualWieldOffhand || null); // An invisible tool uses its own default pose; a real Dual Wield offhand weapon keeps its stance.
     if (!offhand && main) {
@@ -478,6 +482,10 @@
       s.bodyPosition.addScaledVector(s.bodyRight.set(e[4],e[5],e[6]),posterior);
       s.bodyQuaternion.setFromAxisAngle(s.axisY,uprightMirrorYaw(s.bodyQuaternion));
     }
+    // Hostile holders are authored in the aim frame, not the offset portrait
+    // facing. Use the same lateral basis for both visible and invisible copies.
+    const poseFrameYaw = Number(current.bodyRoot.userData?.poseFrameYawOffsetRad) || 0;
+    if (poseFrameYaw) s.bodyQuaternion.multiply(s.poseFrameYawQuaternion.setFromAxisAngle(s.axisY, poseFrameYaw));
     s.targetHolderWorld.compose(s.bodyPosition,s.bodyQuaternion,s.unitScale);
     s.reflection.copy(s.targetHolderWorld).multiply(s.mirrorX).multiply(s.inverseHolderWorld.copy(s.targetHolderWorld).invert());
     applyOffhandReachOffset(current, s);
@@ -627,7 +635,18 @@
     if (!found && dual.influence <= ACTIVE_EPSILON && !invisible) return null;
     const current = found || buildState(context, key, record);
     if (!current) return null;
-    if (record?.rig) current.record = record; // Retain the live rig for the pre-render pass, including the local player/editor.
+    if (current.bodyRoot !== context.bodyRoot) {
+      current.bodyRoot = context.bodyRoot;
+      current.record = null;
+      current.primaryGripReady = false; // A replacement avatar cannot inherit the previous rig's grip or history.
+      current.history.length = 0;
+      current.lastHistoryAt = -Infinity;
+      current.lastHistoryFrame = null;
+    }
+    if (record?.rig) {
+      if (current.record?.rig !== record.rig) current.primaryGripReady = false;
+      current.record = record; // Retain the live rig for the pre-render pass, including the local player/editor.
+    }
     current.invisible = invisible;
     current.offhandPoseOverride = invisible ? dual.offhandPose : null;
     current.influence = invisible ? dual.offhandIdle : dual.influence;
