@@ -1071,7 +1071,8 @@
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
-      if (groundT === undefined && y - radiusWorld <= groundY(xPx, zPx) + 0.08) return 'ground';
+      // The projectile cushion is inappropriate for a precise refill just above an authored hill.
+      if (groundT === undefined && y - radiusWorld <= groundY(xPx, zPx) + (liquidSourceTile ? 0 : 0.08)) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
       return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile', null, liquidSourceTile) ? 'solid-tile' : null;
     };
@@ -1118,7 +1119,9 @@
     if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
     if(!first)return null;
     const x=THREE.MathUtils.lerp(start.x,end.x,first.t),z=THREE.MathUtils.lerp(start.z,end.z,first.t),y=THREE.MathUtils.lerp(start.y,end.y,first.t);
-    const surfaceY=liquidImpactSurfaceY(first.kind,{x,y,z},radius,start.y,end.y,deps.getCurrentArea());
+    const surfaceY=first.kind==='ground'&&liquidSourceTile&&deps.liquidSourceGroundY
+      ? deps.liquidSourceGroundY(x*deps.TILE,z*deps.TILE) // Match the exact height actually used to obstruct this refill.
+      : liquidImpactSurfaceY(first.kind,{x,y,z},radius,start.y,end.y,deps.getCurrentArea());
     if(Number.isFinite(surfaceY)){first.y=surfaceY;if(first.kind==='solid-tile')first.kind='floor';}
     else if(first.kind==='floor')first.kind='solid-tile'; // Never wet the top of a ceiling hit from below.
     return first;

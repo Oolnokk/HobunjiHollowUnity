@@ -115,7 +115,8 @@
     const raycaster=new THREE.Raycaster();
     let vy=direction.y*speed;
     const vx=direction.x*speed,vz=direction.z*speed;
-    for(let i=0;i<MAX_STEPS;i++){
+    const steps=sourceTile?Math.ceil(2.7/(speed*STEP)):MAX_STEPS; // Refill-only straight sweep stops at jug reach instead of crossing the zone.
+    for(let i=0;i<steps;i++){
       to.set(from.x+vx*STEP,from.y+vy*STEP-.5*gravity*STEP*STEP,from.z+vz*STEP);
       vy-=gravity*STEP;
       const ground=window.RangedWeapons?.traceLiquidSegment?.(from,to,sourceTile);
@@ -138,7 +139,7 @@
       }
       from.copy(to);points.push({x:from.x,y:from.y,z:from.z});
     }
-    return {points,duration:MAX_STEPS*STEP,tile:null,kind:'miss'};
+    return {points,duration:steps*STEP,tile:null,kind:'miss'};
   }
   // A nearby reticle-aligned surface is a target, not just a launch direction.
   // Solve the initial velocity for a short gravity arc that reaches that surface,
@@ -275,10 +276,15 @@
       const selected=opening.candidate;
       // Filling is an immediate reach interaction, not a thrown projectile. Validate a straight mouth-to-liquid path.
       const source=trace(origin,opening.direction,6,candidates,0,selected.sourceTile);
-      if(source.sourceRoot===selected.root&&source.liquid==='lifeWater')primary=source;
-      else lastTrace={action:'fill',kind:source.kind,point:source.points.at(-1),sourceTile:selected.sourceTile,accepted:false};
+      const point=source.points.at(-1); // Shared debug reports the first actual obstruction or the selected liquid surface.
+      if(source.sourceRoot===selected.root&&source.liquid==='lifeWater'&&Math.hypot(point.x-origin.x,point.y-origin.y,point.z-origin.z)<=2.7)primary=source;
+      else {
+        lastTrace={action:'fill',kind:source.kind,point,sourceTile:selected.sourceTile,accepted:false};
+        deps.toast?.('Cannot reach the Life Totem basin from here.',false);
+        return false; // An intentional but obstructed refill must never accidentally empty the jug.
+      }
     }
-    // Never carry the marker exception into a pour, splash or missed refill.
+    // Never carry the marker exception into a pour or splash.
     if(!primary&&action!=='jug_splash')primary=aimedPour(origin,opening.direction,candidates);
     // Action 1 doubles as fill when the first hit is a liquid source in reach; no charge is spent.
     if(action==='jug_pour'&&primary?.liquid){
