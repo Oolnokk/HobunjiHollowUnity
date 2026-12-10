@@ -409,7 +409,7 @@
     return buttons.flatMap(b=>b===controls[2]?[more]:controls.indexOf(b)>2?[]:[b]);
   }
   function stickForOverflowOpener(source) {
-    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?(?:Button(?:[0-3]|9|11)|RightStick(?:Left|Right|Up|Down))$/.test(source||'')?'left':'right');
+    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right');
   }
   function overflowNeedsHold(b) {
     return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','hive_harvest','bandit_tent_interact','campfire_menu'].includes(b.action));
@@ -442,40 +442,13 @@
     };
   }
 
-  // Exclusive rope controls reserve the arch; the native Dodge owns jump-off.
-  function ropeControlButtons(ride) {
-    if (!ride) return [];
-    return [{icon:'✋',label:ride.shaftRopeId?'Hold to Brake':'Hold to Stop / Adjust Rope',
-      action:'rope_brake',style:'secondary',allowed:true,inputAction:'action2',fixedInput:true,
-      controlState:'rope',worldInput:null,worldInteraction:false,promptRoot:null}];
-  }
-
-  function createRopeControlExecutor(ride, getRide, getButton, brake) {
-    const rideEpoch = ride.rideEpoch; // Each catch, including a re-catch of the same rope, has its own press lifetime.
-    const stillRiding = () => getRide()===ride && ride.rideEpoch===rideEpoch;
-    let braking = false; // Captured press owns only its original ride's brake.
-    return (actionId,phase) => {
-      if (phase === 'press') {
-        const button=getButton(actionId);
-        if (stillRiding() && button?.allowed !== false && button?.action==='rope_brake') {
-          braking=brake(ride,true)===true;
-        }
-      } else if (braking) {
-        if (stillRiding()) brake(ride,false,phase==='cancel');
-        braking=false;
-      }
-      return true; // Empty slots also consume input rather than attack.
-    };
-  }
-
   function createActionArchLayout(buttons, heldMode, sitInteraction) {
     const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
-    const exclusiveState = sitInteraction ? 'seated' : nonClimbBtns.some(button=>button.controlState==='rope') ? 'rope' : null; // Exclusive control states bypass claims and equipment overlays.
-    if (exclusiveState) {
-      const slots = new Array(5);
+    if (sitInteraction) {
+      const slots = new Array(5); // Seated ownership excludes item slots, navigation and opt-in world overlays.
       for (const button of nonClimbBtns) {
         const slot = ARCH_INPUT_IDS.indexOf(button.inputAction);
-        if (button.controlState === exclusiveState && slot >= 0 && slot < 3) slots[slot] = button;
+        if (button.controlState === 'seated' && slot >= 0 && slot < 3) slots[slot] = button;
       }
       return {nonClimbBtns,toolBtns:nonClimbBtns,itemBtns:[],slots};
     }
@@ -644,8 +617,6 @@
     seatedControlsOwned: true, // Legacy DOM interception bridges defer to canonical physical routing.
     seatedControlButtons,
     createSeatedControlExecutor,
-    ropeControlButtons,
-    createRopeControlExecutor,
     canonicalActionId,
     worldInputForSlot,
     assignWorldInputs,

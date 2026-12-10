@@ -34,8 +34,8 @@ assert.deepEqual(names(projected),['obj_stand','calendar_wait','overflow_control
 assert.deepEqual(names(projected[2].overflowChoices),['temple_pray','obj_eat_meal']);
 assert.equal(projected[2].inputAction,'action3');
 assert.equal(projected[2].worldInteraction,false);
-for(const code of ['Button0','Button1','Button2','Button3','Button9','Button11','RightStickLeft','RightStickRight','RightStickUp','RightStickDown'])assert.equal(router.stickForOverflowOpener('controller:'+code),'left');
-for(const code of ['Button4','Button5','Button8','Button10','LeftTrigger','RightTrigger'])assert.equal(router.stickForOverflowOpener('controller:'+code),'right');
+for(const code of ['Button0','Button1','Button2','Button3','Button9'])assert.equal(router.stickForOverflowOpener('controller:'+code),'left');
+for(const code of ['Button4','Button5','Button8','Button10','LeftTrigger','RightTrigger','RightStickLeft'])assert.equal(router.stickForOverflowOpener('controller:'+code),'right');
 assert.equal(router.overflowNeedsHold(row('corpse_hold_loot')),true);
 assert.equal(router.overflowNeedsHold(row('obj_trade')),false);
 assert.equal(router.overflowNeedsHold(row('obj_hold',{holdSeconds:1})),true);

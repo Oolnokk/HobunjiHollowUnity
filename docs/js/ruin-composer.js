@@ -60,7 +60,7 @@
   const archetypes = {
     vaultHall: {
       describe: 'A chamber about one thing: a statue pressed into a plinth while the walls disgorge enemies.',
-      goals: (room, o) => [{ id: 'defend', focal: true, goal: { type: 'defend', at: { x: (room.bounds.minX + room.bounds.maxX) / 2, z: (room.bounds.minZ + room.bounds.maxZ) / 2 }, pressSeconds: o.pressSeconds ?? 60, difficulty: o.difficulty ?? 2 } }],
+      goals: (room, o) => [{ id: 'defend', focal: true, goal: { type: 'defend', at: { x: (room.bounds.minX + room.bounds.maxX) / 2, z: (room.bounds.minZ + room.bounds.maxZ) / 2 }, pressSeconds: o.pressSeconds ?? 36, difficulty: o.difficulty ?? 2 } }],
     },
     chasmHall: {
       describe: 'A room divided by a chasm, crossed with a tool found on the near side.',
@@ -69,7 +69,7 @@
     trialHall: {
       describe: 'A chasm to cross, then a statue to defend on the far side. The defence is the point of the room; the crossing is how you earn it.',
       goals: (room, o) => [
-        { id: 'defend', focal: true, goal: { type: 'defend', at: focus(room, 'far'), pressSeconds: o.pressSeconds ?? 60, difficulty: o.difficulty ?? 2 } },
+        { id: 'defend', focal: true, goal: { type: 'defend', at: focus(room, 'far'), pressSeconds: o.pressSeconds ?? 36, difficulty: o.difficulty ?? 2 } },
         { id: 'cross', goal: { type: 'connect', from: 'near', to: 'far', gap: room.gaps[0].id } },
       ],
     },

@@ -470,18 +470,19 @@
   function dropEnemyBomb(bomb) {
     const enemy=bomb?.enemyCarrier;
     if (!enemy || !bomb.group?.parent) return false;
-    const scene=enemy.scene||currentScene();
-    if (!scene) return false;
     clearEnemyGrip(bomb);
     bomb.group.updateWorldMatrix?.(true,true);
     const p=bomb.group.getWorldPosition(new THREE.Vector3());
+    const q=bomb.group.getWorldQuaternion(new THREE.Quaternion());
+    const scale=bomb.group.getWorldScale(new THREE.Vector3());
+    const scene=enemy.scene||currentScene();
+    if (!scene) return false;
     scene.add(bomb.group);
     bomb.group.position.copy(p);
     bomb.group.quaternion.identity();
     bomb.group.scale.setScalar(1); // Restore the normal world scale after detaching from the enemy's scaled body rig.
     const deps=window.Combat?.deps,TILE=Number(deps?.TILE)||64;
-    const storyY=enemy.surfaceYOverride?.(); // A stacked defense chamber already supplies the carrier's actual floor.
-    const y=Number.isFinite(storyY)?storyY:Number(deps?.getGroundYAtWorld?.(p.x,p.z)??deps?.getGroundY?.(p.x*TILE,p.z*TILE));
+    const y=Number(deps?.getGroundYAtWorld?.(p.x,p.z)??deps?.getGroundY?.(p.x*TILE,p.z*TILE));
     bomb.group.position.y=(Number.isFinite(y)?y:0)+LANDING_CENTER_HEIGHT;
     bomb.carried=false;bomb.enemyCarrier=null;
     bomb.col=Math.floor(p.x);bomb.row=Math.floor(p.z);

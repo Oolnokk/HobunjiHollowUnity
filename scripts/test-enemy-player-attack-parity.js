@@ -150,10 +150,6 @@ for (const comboId of ['swingCombo', 'pokeCombo']) {
 }
 
 // ── Quick attacks: player onTap vs fireBanditQuickAttack ──
-const visualTemplates = runtime.AttackPoseTemplates.QUICK_ATTACKS;
-assert.deepEqual(Object.keys(visualTemplates).sort(), Object.keys(Combat.quickAttackData.TECHNIQUES).sort(),
-  'every registered base technique owns exactly one visual; secondary conditions do not add attacks');
-const paths = new Set();
 Combat.deps.weaponAbility = () => ({ damage: 14, rangePx: 34, knockbackPxS: 360 });
 for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
   visualCall = null;
@@ -162,15 +158,8 @@ for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
   stagedCall?.onComplete?.();
   const bandit = makeBandit();
   assert.equal(banditScope.fireBanditQuickAttack(bandit, bandit.def, { tap2: id }, target), true);
-  const expected = runtime.AttackPoseTemplates.poseFor('quick:' + id);
-  assert.equal(JSON.stringify(visualCall.opts.pose), JSON.stringify(expected), id + ' selects the base technique pose');
-  assert.equal(JSON.stringify(bandit._banditSwingPose), JSON.stringify(expected), id + ' enemy selects the same base technique pose');
-  const {windup, strike} = expected;
-  paths.add([windup.x, windup.y, windup.z, strike.x, strike.y, strike.z].join(','));
   assertSameSwing(`quick ${id}`, visualCall.opts, bandit);
 }
-
-assert.equal(paths.size, Object.keys(visualTemplates).length, 'each technique has a distinct holder trajectory');
 
 // ── sampleSwing picks the same arc the player's updateToolMesh branch would ──
 {

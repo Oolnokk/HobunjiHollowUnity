@@ -103,7 +103,7 @@ assert.match(audio, /renderer\(entry\.buffer, combatPositionalContext/, 'decoded
 assert.match(audio, /tempo: 0\.8, pitchSemitones: -12/, 'the independent WSOLA request uses precisely the requested sound transformation');
 assert.match(config, /"quickAttackBonusSlash"[^\n]+sfx_anime_slash\.wav/);
 assert.match(config, /"soursapSplat"[^\n]+sfx_splat_1\.mp3/, 'Soursap references the Drenkirra pellet splat file');
-assert.match(objects, /playSoursapBurstSfx\?\.\(x\*tileSize\(\),z\*tileSize\(\),fruit\.mapId,y\)/, 'the actual explosion location and mapId own the splat, even when visual scene setup fails');
+assert.match(objects, /playSoursapBurstSfx\?\.\(x\*tileSize\(\),z\*tileSize\(\),fruit\.mapId\)/, 'the actual explosion location and mapId own the splat, even when visual scene setup fails');
 assert.match(audio, /const approximateRate = Math\.sqrt\(pitchRatio \* tempoRatio\)/, 'native first-hit fallback avoids a double application of the 80%-tempo and -12 st factors');
 const burrowCode = fs.readFileSync('docs/js/combat/combat-grehlr-burrow.js', 'utf8'); // Uses the real Burrow exhaustion implementation rather than reimplementing that penalty.
 const startBurrowCost = burrowCode.indexOf('  function applySelfExhaustion(creature) {'); // Isolates the genuine Burrow resource transaction in a lightweight VM.

@@ -379,9 +379,8 @@
     }else if(kind==='dungeonFire'){
       // A short, permanent source brazier ignites the held torch on physical contact.
       // DungeonFire still owns thrown-lit-torch collision with the ice seal and its gate.
-      const sourceX=room.x+Math.min(1.5,room.w*.25),sourceZ=room.z+Math.min(1.5,room.d*.25); // Opposite corner from the seal, away from centered doorways.
-      const source=authored('ruinBlueBrazierBowl',sourceX,y+.16,sourceZ)
-        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,sourceX,y+.28,sourceZ); // Low, wide stone bowl replaces the elevated station.
+      const source=authored('ruinBlueBrazierBowl',cx-2.3,y+.16,cz)
+        ||body('ruin-fire-source-'+id,new THREE.CylinderGeometry(.5,.35,.24,10),stone,cx-2.3,y+.28,cz); // Low, wide stone bowl replaces the elevated station.
       source.userData.devRuinFootprintIgnore=true; // Decorative bowl and particles do not enlarge the fixed ignition hitbox.
       const contact=new THREE.Mesh(new THREE.CylinderGeometry(.52,.44,.84,10),
         new THREE.MeshBasicMaterial({visible:false})); // Flame-height contact reaches torch swings without blocking player movement.
@@ -390,7 +389,7 @@
       source.add(contact);
       const flameRoot=new THREE.Group(); // Reuse the actual campfire emitter, not a separate solid-cone flame.
       flameRoot.name='ruin-fire-flame-'+id;
-      flameRoot.position.set(sourceX,y+.42,sourceZ);group.add(flameRoot);
+      flameRoot.position.set(cx-2.3,y+.42,cz);group.add(flameRoot);
       const flameVisual=(options.puzzleFireVisuals||root.PersistentGroundFire)?.attachCampfireFlame?.(flameRoot,{
         scale:.94,rateScale:.8,kanthicPuzzleBrazier:true,
       }); // AuthoredFurniture loads campfire_fire from the exact campfire furniture JSON.

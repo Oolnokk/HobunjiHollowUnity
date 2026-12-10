@@ -33,10 +33,6 @@
     wardrobeFurniture: [2, 1],
     washTubFurniture: [1, 1],
     statueFurniture: [1, 1],
-    // The three authored stone basins occupy a 2x2 furniture footprint.
-    colorPoolRedFurniture: [2, 2],
-    colorPoolGreenFurniture: [2, 2],
-    colorPoolBlueFurniture: [2, 2],
     counterFurniture: [3, 1],
     alchemyTableFurniture: [1, 1],
     bulletinBoardFurniture: [1, 1],

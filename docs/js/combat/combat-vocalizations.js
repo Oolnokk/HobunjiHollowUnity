@@ -351,16 +351,9 @@
     };
   }
 
-  // Random voice pitch snaps to five fixed steps (-span, -span/2, 0, +span/2, +span).
-  // Every distinct pitch is a separate pitch-preserving render, so a continuous
-  // random value missed the render cache on almost every swing and re-rendered
-  // (and re-allocated) the grunt each time. Same idea as SKELETON_SHRIEK_PITCH_STEPS.
-  const RANDOM_PITCH_STEPS = 2; // Steps per side of zero.
   function randomPitchSemitones(span) {
     const amount = Math.max(0, Number(span) || 0);
-    if (!(amount > 0)) return 0;
-    const step = Math.round((Math.random() * 2 - 1) * RANDOM_PITCH_STEPS); // -2..2
-    return (step / RANDOM_PITCH_STEPS) * amount;
+    return amount > 0 ? (Math.random() * 2 - 1) * amount : 0;
   }
 
   function specialVoiceFor(entity, event) {

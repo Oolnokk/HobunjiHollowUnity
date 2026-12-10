@@ -588,6 +588,41 @@
     };
   }
 
+  function decorateScene({ THREE, scene, mapData } = {}) {
+    if (!THREE || !scene || String(mapData?.id || '') !== MAP_ID || scene.getObjectByName?.('color_pools_water_group')) return null;
+    const pools = mapData?.cavernFeatures?.colorPools || [];
+    if (!Array.isArray(pools) || !pools.length) return null;
+    const group = new THREE.Group();
+    group.name = 'color_pools_water_group';
+    for (const pool of pools) {
+      const tiles = Array.isArray(pool.tiles) ? pool.tiles : [];
+      if (!tiles.length) continue;
+      const cols = tiles.map(tile => Number(tile[0])), rows = tiles.map(tile => Number(tile[1]));
+      const minC = Math.min(...cols), maxC = Math.max(...cols), minR = Math.min(...rows), maxR = Math.max(...rows);
+      const width = maxC - minC + 1, depth = maxR - minR + 1;
+      const material = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(pool.color || '#4f7ea5'),
+        transparent: true,
+        opacity: 0.74,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.94, depth * 0.94), material);
+      water.rotation.x = -Math.PI / 2;
+      water.position.set((minC + maxC + 1) / 2, 0.065, (minR + maxR + 1) / 2);
+      water.name = 'color_pool_' + (pool.id || 'pool');
+      group.add(water);
+      const light = new THREE.PointLight(new THREE.Color(pool.color || '#4f7ea5'), 0.45, 3.5, 2);
+      light.position.set(water.position.x, 0.35, water.position.z);
+      light.userData.intentionalFakeLightSource = true; // Colored pools keep their authored hue as a fake 2D local-light source instead of shading Three.js materials.
+      light.userData.furnitureLightMask = true;
+      window.FurnitureLightRegistry?.register(light);
+      group.add(light);
+    }
+    scene.add(group);
+    return group;
+  }
+
   function debugSnapshot() {
     return window.__colorPoolsDebug || {
       accessKey: ownsAccessKey(),
@@ -609,6 +644,7 @@
     eligibleStableAnimals,
     regionsFor,
     makeAltarInteractable,
+    decorateScene,
     debugSnapshot,
     __test: Object.freeze({ invalidateLiveAnimal, paintPatternStack, setLibraryPattern, addFusedPattern, removeFusedPattern, setFusedPatternPlacement, setOverpassPattern, setOverpassDye, setDye, cleanDraft, previewPrimaryPatternPaint }),
   });

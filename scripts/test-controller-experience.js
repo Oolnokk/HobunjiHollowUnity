@@ -223,11 +223,6 @@ function testArchHand(action, code, expected) {
     now += elapsed;
     subscriber({ pad: { index: 0, axes }, now, pressed: new Set(fresh ? [code] : []), isDown: key => held && key === code });
   };
-  w._desktopSelectionArc={entryControllerStick:()=> 'left'};
-  tick([0,0,0,0], true, true);
-  assert.equal(w.ControllerSelectionUI.getDebug().pendingAction,null,'a held world arch blocks a newly pressed independent selector');
-  assert.equal(w.ControllerSelectionUI.getDebug().activeAction,null,'a held world arch cannot be replaced by an equipment selector');
-  delete w._desktopSelectionArc;
   tick([0,0,0,0], true, true);
   tick([0,0,0,0], true, false, 400);
   assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, expected);
@@ -247,8 +242,8 @@ function testArchHand(action, code, expected) {
   assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, null);
 }
 for (const action of ['toolSelect','itemSelect','utilityMenu']) {
-  for (const code of ['Button0','Button1','Button2','Button3','Button9','Button11','RightStickLeft','RightStickRight','RightStickUp','RightStickDown']) testArchHand(action, code, 'left');
-  for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
+  for (const code of ['Button0','Button1','Button2','Button3','Button9']) testArchHand(action, code, 'left');
+  for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button11','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
 }
 assert.match(gameSource, /potionAction3Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'potion captures the actual physical opener');
 assert.match(gameSource, /rangedAmmoAction2Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'ammo captures the actual physical opener');
@@ -262,7 +257,7 @@ const contextualStart = gameSource.indexOf("        let rightStickOwner = 'camer
 const contextualEnd = gameSource.indexOf('        const heldControllerArch =', contextualStart);
 assert(contextualStart >= 0 && contextualEnd > contextualStart);
 const contextualSource = gameSource.slice(contextualStart, contextualEnd);
-function testContextualArch(kind, hand, move, look, grace = false, entries = true, openerDown = true) {
+function testContextualArch(kind, hand, move, look, grace = false, entries = true) {
   const calls = [];
   const makeHold = active => ({held:active, selectionStick:hand, lastScrollAt:0});
   const stick = values => ({x:values[0], y:values[1], rawMagnitude:Math.hypot(...values)});
@@ -270,12 +265,10 @@ function testContextualArch(kind, hand, move, look, grace = false, entries = tru
     heldOverflowSelection:kind==='overflow'?{stick:hand,lastScrollAt:0}:null,
     window: {_desktopSelectionArc:{
       entryMenuOpen:()=>entries,
-      entryControllerStick:()=>kind==='world'?hand:null,
-      entryControllerSource:()=>kind==='world'?'controller:Button2':null,
       scrollEntries:dir=>calls.push(['entries',dir]),
       scrollAmmo:dir=>calls.push(['ammo',dir]),
       scrollTool:dir=>calls.push(['tool',dir]),
-    }, ControllerInput:{frame:()=>({isDown:()=>openerDown})}, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
+    }, ContextualPotionSelector:{isTapBandageWindowOpen:()=>grace}},
     rangedAmmoAction2Press:makeHold(kind==='ammo'),
     potionAction3Press:makeHold(kind==='potion'),
     toolSelectPress:makeHold(kind==='tool'),
@@ -287,8 +280,8 @@ function testContextualArch(kind, hand, move, look, grace = false, entries = tru
   vm.runInNewContext(contextualSource,scope);
   return {calls, movement:[scope.input.x,scope.input.y], camera:[scope.controllerCameraX,scope.controllerCameraY]};
 }
-for (const kind of ['ammo','potion','tool','overflow','world']) {
-  const target = kind==='potion'||kind==='overflow'||kind==='world'?'entries':kind;
+for (const kind of ['ammo','potion','tool','overflow']) {
+  const target = kind==='potion'||kind==='overflow'?'entries':kind;
   assert.deepEqual(testContextualArch(kind,'left',[0,0],[1,0]).calls, [], kind+' ignores the unassigned right stick even in an entries submenu');
   assert.deepEqual(testContextualArch(kind,'right',[1,0],[0,0]).calls, [], kind+' ignores the unassigned left stick');
   assert.deepEqual(testContextualArch(kind,'left',[-.8,0],[1,0]).calls, [[target,-1]], kind+' left stick wins even against a stronger right stick');
@@ -296,11 +289,6 @@ for (const kind of ['ammo','potion','tool','overflow','world']) {
   assert.deepEqual(testContextualArch(kind,'left',[0,1],[0,-1]).calls, [[target,1]], kind+' preserves the dominant-axis convention');
   assert.deepEqual(testContextualArch(kind,'left',[1,0],[0,0]).movement,[0,0],kind+' consumes left-stick movement');
 }
-assert.deepEqual(testContextualArch('world','right',[1,0],[0,1]).movement,[0,0],'held world arch prevents movement out of interaction range even when right stick navigates');
-assert.deepEqual(testContextualArch('world','left',[0,1],[1,0]).camera,[0,0],'held world arch prevents camera rotation while browsing');
-assert.deepEqual(testContextualArch('world','left',[1,0],[0,0],false,true,false).calls,[],'the release frame cannot advance the highlighted destination');
-assert.match(selectorSource,/entryControllerStick\?\.\(\)[\s\S]{0,240}return;/,'dedicated equipment selector cannot steal the world arch');
-assert.match(gameSource,/hasPhysical\(source\)[\s\S]{0,260}entryControllerStick\?\.\(\)/,'existing physical release ownership is preserved and fresh gameplay presses are blocked');
 const quickBandage = testContextualArch('potion','left',[1,0],[0,-1],true);
 assert.deepEqual(quickBandage,{calls:[],movement:[1,0],camera:[0,-1]},'quick-bandage grace preserves movement and camera');
 assert.deepEqual(testContextualArch('none','left',[0,0],[1,0]).calls,[['entries',1]],'a generic unheld entries arch still defaults to right stick');

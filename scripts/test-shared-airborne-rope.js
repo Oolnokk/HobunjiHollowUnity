@@ -87,19 +87,11 @@ function world() {
   assert.equal(t.player._freeJump?.phase,'rope','jumping toward the rope catches it automatically');
   assert.equal(t.window.HangingRopes.debugSnapshot().activePlayerRope,'outdoor-swing');
   assert(Number.isFinite(t.player.physicalFeetY),'rope rider retains physical elevation');
-  assert.equal(t.window.HangingRopes.getRidingRope(),rope);
-  assert(t.window.HangingRopes.setRiderBrake(rope,true));
-  assert.equal(rope.braking,true);
-  t.step();assert.equal(rope.omega,0,'outdoor brake uses shared pendulum solver');
-  assert(t.window.HangingRopes.setRiderBrake(rope,false));
-  assert.equal(rope.braking,false);
   const before=t.player.physicalFeetY;
   for(let i=0;i<8;i++)t.step();
   assert(Number.isFinite(t.player.physicalFeetY)&&t.player._freeJump?.phase==='rope');
   assert(t.window.HangingRopes.releaseActiveRope(),'releasing a rope produces a normal ballistic jump');
   assert.equal(t.player._freeJump.phase,'air');
-  assert.equal(t.window.HangingRopes.getRidingRope(),null);
-  assert.equal(t.window.HangingRopes.setRiderBrake(rope,true),false,'old rider cannot reclaim brake after release');
   assert(Number.isFinite(t.player._freeJump.vx)&&Number.isFinite(t.player._freeJump.vy));
   assert.equal(t.player._freeJump.ropeId,'outdoor-swing','release excludes the just-dismounted rope from immediate re-catching');
   t.input.x=0;
@@ -237,13 +229,14 @@ function world() {
   for(let i=0;i<20;i++)updateAttachedRope(rope,.016);
   assert(rope.angle<-.1,'the normal rope pendulum continues to pump after automatic catch');
   const swingBeforeBrake=Math.abs(rope.angle); // The authored shaft rider and ordinary ropes use the same held straightener.
-  const controlsStart=ruinSource.indexOf('  function getRidingRope() {');
-  const controlsEnd=ruinSource.indexOf('  function getInteractionControls() {',controlsStart);
-  assert(controlsStart>=0&&controlsEnd>controlsStart,'rope adjust exposes its real control-state owner');
-  const setRiderBrake=new Function('state','inRuin','updateAttachedRope',
-    ruinSource.slice(controlsStart,controlsEnd)+'\nreturn setRiderBrake;')(
-      state,()=>true,updateAttachedRope);
-  const holdAdjust={onHoldStart:()=>assert(setRiderBrake(rope,true)),onHoldEnd:()=>assert(setRiderBrake(rope,false))}; // Exercise the actual provider called by the canonical physical executor.
+  const controlsStart=ruinSource.indexOf('  function getInteractionControls() {');
+  const controlsEnd=ruinSource.indexOf('\n\n  function snapshot() {',controlsStart);
+  assert(controlsStart>=0&&controlsEnd>controlsStart,'rope adjust uses the native held-interaction callbacks');
+  const getControls=new Function('state','inRuin','window','composers','updateAttachedRope',
+    ruinSource.slice(controlsStart,controlsEnd)+'\nreturn getInteractionControls;')(
+      state,()=>true,window,[],updateAttachedRope);
+  const holdAdjust=getControls().find(control=>control.kind==='ropeBrake');
+  assert(holdAdjust?.onHoldStart&&holdAdjust?.onHoldEnd,'holding the existing rope-adjust action is wired');
   holdAdjust.onHoldStart();
   assert.equal(rope.braking,true,'the real held-action starts straightening');
   player.inputX=0;player.inputY=1;

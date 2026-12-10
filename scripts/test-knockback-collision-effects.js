@@ -377,15 +377,15 @@ console.log('Knockback collision + ledge fall + Burning Health regression passed
 // Environmental sound follows actual applied effects, not popup count or attacker.
 {
   const calls = []; // Records semantic sound requests from the real resolver.
-  windowStub.AudioSystem = { captureImpactHeight: actor => actor.height ?? 0, playCollisionImpactSfx(...args) { calls.push(args); } };
-  const hostile = entity({hostile:true,areaId:'farm',x:30,y:40,height:12});
+  windowStub.AudioSystem = { playCollisionImpactSfx(...args) { calls.push(args); } };
+  const hostile = entity({hostile:true,areaId:'farm',x:30,y:40});
   const hooks = {dealHealthDamage: (_target, amount) => ({applied:amount,lethal:false})};
   for (const [descriptor,cue] of [[{kind:'stone'},'blunt'],[{kind:'wood'},'sharp'],[{bladedHazard:true},'sharp'],[{fireHazard:true,bladedHazard:true},'fire']]) {
     const before = calls.length;
     Impact.begin(hostile,TILE,1);
     const result = Impact.resolve(hostile,descriptor,TILE,hooks);
     assert.equal(result.impactSfx,cue);
-    assert.deepEqual(calls.at(-1),[cue,30,40,'farm',12]);
+    assert.deepEqual(calls.at(-1),[cue,30,40,'farm']);
     assert.equal(calls.length,before+1);
     assert.equal(Impact.resolve(hostile,descriptor,TILE,hooks),null);
     assert.equal(calls.length,before+1);
@@ -399,10 +399,10 @@ console.log('Knockback collision + ledge fall + Burning Health regression passed
   assert.equal(calls.length,before,'no effect, companion and unrelated nonhostile collisions stay silent');
   const enemyHound = entity({isCompanion:true,banditCompanion:true,areaId:'farm'}); // Beastmaster pets are enemies, not the player's companions.
   Impact.resolveStrength(enemyHound,{kind:'stone'},1,TILE,hooks);
-  assert.deepEqual(calls.at(-1),['blunt',0,0,'farm',0]);
+  assert.deepEqual(calls.at(-1),['blunt',0,0,'farm']);
   assert.equal(calls.length,before+1);
-  const lethal = entity({hostile:true,areaId:'farm',x:12,y:34,height:12});
-  Impact.resolveStrength(lethal,{kind:'stone'},1,TILE,{dealHealthDamage(target,amount){target.x=999;target.height=0;return {applied:amount,lethal:true};}});
-  assert.deepEqual(calls.at(-1),['blunt',12,34,'farm',12],'lethal collision retains original location');
+  const lethal = entity({hostile:true,areaId:'farm',x:12,y:34});
+  Impact.resolveStrength(lethal,{kind:'stone'},1,TILE,{dealHealthDamage(target,amount){target.x=999;return {applied:amount,lethal:true};}});
+  assert.deepEqual(calls.at(-1),['blunt',12,34,'farm'],'lethal collision retains original location');
   delete windowStub.AudioSystem;
 }

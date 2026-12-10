@@ -1057,24 +1057,22 @@
 
   // The same finite 3D terrain/door sweep is used by the live projectile and the
   // player's hit predictor. Both evaluate the actual shot altitude at every sample.
-  function steppedTerrainImpact(start, end, radiusWorld, liquidSourceTile = null) {
+  function steppedTerrainImpact(start, end, radiusWorld) {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.1)); // Conservative, sub-tile sweeps prevent tunnelling between frames.
     const projectileRadiusPx = radiusWorld * deps.TILE; // Converts the same shot radius for the original world-to-pixel occupancy interface.
     // Solve ordinary ground once; retain native doors, furniture, displaced
     // cliff cover, and custom ground overrides.
-    const groundY = liquidSourceTile && deps.liquidSourceGroundY ? deps.liquidSourceGroundY : deps.worldSurfaceY; // Exact ground only for explicit basin fills.
-    const groundT = !liquidSourceTile && deps.projectileGridGround === true
+    const groundT = deps.projectileGridGround === true
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
     const contact = t => {
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
-      // The projectile cushion is inappropriate for a precise refill just above an authored hill.
-      if (groundT === undefined && y - radiusWorld <= groundY(xPx, zPx) + (liquidSourceTile ? 0 : 0.08)) return 'ground';
+      if (groundT === undefined && y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
-      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile', null, liquidSourceTile) ? 'solid-tile' : null;
+      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
     };
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
@@ -1110,18 +1108,16 @@
   }
 
   // The jug uses the same finite terrain and support sweep as ranged projectiles.
-  function traceLiquidSegment(start,end,liquidSourceTile=null) {
+  function traceLiquidSegment(start,end) {
     if(!deps)return null;
     const radius=.015;
     const shaftT=shaftCoverT(start,end,radius),floorT=dynamicSupportHitT(start,end,radius);
-    let first=steppedTerrainImpact(start,end,radius,liquidSourceTile);
+    let first=steppedTerrainImpact(start,end,radius);
     if(shaftT!==null&&(!first||shaftT<=first.t))first={kind:'solid-tile',t:shaftT};
     if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
     if(!first)return null;
     const x=THREE.MathUtils.lerp(start.x,end.x,first.t),z=THREE.MathUtils.lerp(start.z,end.z,first.t),y=THREE.MathUtils.lerp(start.y,end.y,first.t);
-    const surfaceY=first.kind==='ground'&&liquidSourceTile&&deps.liquidSourceGroundY
-      ? deps.liquidSourceGroundY(x*deps.TILE,z*deps.TILE) // Match the exact height actually used to obstruct this refill.
-      : liquidImpactSurfaceY(first.kind,{x,y,z},radius,start.y,end.y,deps.getCurrentArea());
+    const surfaceY=liquidImpactSurfaceY(first.kind,{x,y,z},radius,start.y,end.y,deps.getCurrentArea());
     if(Number.isFinite(surfaceY)){first.y=surfaceY;if(first.kind==='solid-tile')first.kind='floor';}
     else if(first.kind==='floor')first.kind='solid-tile'; // Never wet the top of a ceiling hit from below.
     return first;
@@ -1756,17 +1752,16 @@
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
-    const worldY = p.prevWorldY + (p.worldY - p.prevWorldY) * t; // Swept contact height, not the ground below the projectile.
     if (hitCover && p.def?.rangedType === 'thrown' && p.def?.dmgType === 'sharp') {
-      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId, worldY); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
+      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
       return;
     }
     if (p.def?.rangedType === 'thrown') {
       // Thrown weapons reuse the melee impact family (sharp/blunt) of the same weapon instead of the arrow-hit cue.
-      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium', false, worldY);
+      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium');
       return;
     }
-    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1, worldY); // Same arrow hit, twice the pitch for darts only.
+    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1); // Same arrow hit, twice the pitch for darts only.
   }
 
   function projectileHit(p, maxSegmentT = 1) {

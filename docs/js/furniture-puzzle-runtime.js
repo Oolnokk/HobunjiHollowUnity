@@ -145,8 +145,6 @@
       object.userData.burdenPlatePayload ||= null;
       object.userData.burdenPlateAnchor ||= null;
       object.userData.burdenPlateComplete = false;
-      object.userData.encounterDrivenPress = record.encounterDrivenPress === true; // Only the encounter-owned defense plinth opts into simulation timing.
-      object.userData.encounterPress = null;
     }
     if(puzzle.behavior==='liquidVessel'){
       object.userData.liquidVesselUnits=0; // Fresh puzzle instance owns its own received volume.
@@ -537,7 +535,6 @@
     const progress = Math.max(0, Math.min(1, Number(object.userData.puzzleProgress) || 0));
     setBurdenPlateOutputs(mapId, id, puzzle, false, false);
     object.userData.burdenPlatePayload = null;
-    object.userData.encounterPress = null; // Cancel the simulation-driven press as well as the ordinary animation.
     object.userData.burdenPlateComplete = false;
     object.userData.puzzleActive = false;
     const reverseSeconds = Math.max(0, Number(puzzle.motion.reversalSeconds) || 0) * progress;
@@ -579,40 +576,14 @@
     object.userData.burdenPlateComplete = false;
     object.userData.puzzleActive = true;
     setBurdenPlateOutputs(mapId, id, puzzle, true, false);
-    const finishPress = () => {
+    animate(object, 1, puzzle.motion.durationSeconds, () => {
       const stillAttached = object.userData.burdenPlatePayload === payload
         && !payload.exploded && payload.group?.parent === attachment;
       if (!stillAttached) { cancelBurdenPlate(mapId, id); return; }
       object.userData.burdenPlateComplete = true;
       setBurdenPlateOutputs(mapId, id, puzzle, true, true);
-    };
-    if (object.userData.encounterDrivenPress) {
-      object.userData.puzzleAnimationRevision = (object.userData.puzzleAnimationRevision || 0) + 1; // Invalidate a previous retrieval's reversal animation.
-      object.userData.encounterPress = { from:0, duration:puzzle.motion.durationSeconds, finish:finishPress }; // Always a fresh full defense, even after a quick retry.
-      applyMechanism(object, 0);
-    } else animate(object, 1, puzzle.motion.durationSeconds, finishPress);
+    });
     return { ok:true, message:(payload.displayName || 'The Burden') + ' is seated on the plinth.' };
-  }
-
-  // RuinEncounters owns elapsed simulation seconds for opted-in defense plinths.
-  // Keep the existing eased authored motion, payload validation and completion channel.
-  function advanceEncounterPress(mapId, id, elapsedSeconds) {
-    const object = maps.get(String(mapId))?.nodes.get(String(id));
-    const data = object?.userData, press = data?.encounterPress;
-    if (!press || !data.encounterDrivenPress || data.burdenPlateComplete) return false;
-    const payload = data.burdenPlatePayload;
-    if (!payload || payload.exploded || !payload.group || payload.group.parent !== data.burdenPlateAnchor) {
-      cancelBurdenPlate(mapId, id);
-      return false;
-    }
-    const t = press.duration > 0 ? Math.max(0, Math.min(1, (Number(elapsedSeconds) || 0) / press.duration)) : 1; // Absolute encounter time also supports a room-exit reset.
-    const progress = press.from + (1 - press.from) * (t * t * (3 - 2 * t));
-    if (data.puzzleProgress !== progress) applyMechanism(object, progress);
-    if (t >= 1) {
-      data.encounterPress = null;
-      press.finish();
-    }
-    return true;
   }
 
   function keyStatueButtons(mapId, id) {
@@ -702,6 +673,6 @@
 
   window.FurniturePuzzleRuntime = Object.freeze({
     getNode, registerMap, registerNode, unregisterNode, clearMap, activate, toggle, setMechanism, toggleMechanism,liquidReceivers,
-    setChannelSource, burdenPlateButtons, interactBurdenPlate, cancelBurdenPlate, advanceEncounterPress, keyStatueButtons, interactKeyStatue, setKeyStatueTaken, applyMechanism, debug,
+    setChannelSource, burdenPlateButtons, interactBurdenPlate, cancelBurdenPlate, keyStatueButtons, interactKeyStatue, setKeyStatueTaken, applyMechanism, debug,
   });
 })();

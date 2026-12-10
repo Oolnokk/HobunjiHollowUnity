@@ -626,14 +626,14 @@
   function liveClaimHandlers(row) {
     let heldRelease = null; // Only a hold that actually began owns a subsequent release.
     return {
-      onPress:detail=>{
+      onPress:()=>{
         if(!inRuin())return;
         if(row.navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)return; // Share the normal gameplay modal/character lock checks.
         const current=currentRows().find(entry=>entry.key===row.key && entry.inputAction===row.inputAction);
         if(!current)return; // Camera/position may have changed since the last 80 ms HUD refresh.
         if(typeof current.onHoldStart==='function'){
           heldRelease=current.onHoldEnd;
-          current.onHoldStart(detail); // Preserve the actual physical opener for delayed held selectors.
+          current.onHoldStart();
         }else current.onPress?.();
       },
       onRelease:detail=>{
@@ -725,10 +725,8 @@
       }
       return [];
     }
-    // Exclusive rope controls use the action arch, never the independently refreshed ruin popup.
-    const riding=!!window.DevRandomRuinSimplePuzzles?.getRidingRope?.(); // No geometry scan while the pendulum owns input.
-    if (!riding) prepareSemanticObjects();
-    const rows=riding?[]:currentRows();
+    prepareSemanticObjects();
+    const rows=currentRows();
     const signature=rowSignature(rows);
     const changed=signature!==lastRowsSignature;
     const hadRows=lastRows.length>0;
@@ -786,7 +784,7 @@
       return actionButtonsFromRows(rows.filter(row => row.navigationAction));
     },
     invokeFocusedControl(kind, owner) {
-      if (!inRuin() || !owner || window.DevRandomRuinSimplePuzzles?.getRidingRope?.()) return false;
+      if (!inRuin() || !owner) return false;
       const row = currentRows().find(entry => entry.kind === kind && entry.owner === owner);
       if (row?.navigationAction || typeof row?.onPress !== 'function') return false;
       row.onPress();
