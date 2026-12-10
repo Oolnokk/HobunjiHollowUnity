@@ -993,6 +993,9 @@
         return Number.isFinite(reach) && reach > 0 ? reach : modelHeight * 0.29;
       },
       copyWristOffsetLocal,
+      copyNeutralWristOffsetLocal(side,out) {
+        return copyWristOffsetLocal(side,out,idleQuaternion,null); // The reference pose is the authored relaxed hand, not any live combat rotation.
+      },
       copyWristLocal(side,out) {
         const rec=sockets[side];
         return rec&&copyWristOffsetLocal(side,out) ? out.add(rec.socket.position) : null;
