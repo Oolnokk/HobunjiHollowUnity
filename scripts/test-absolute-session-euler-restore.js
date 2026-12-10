@@ -119,4 +119,98 @@ function worldYaw(node) {
   assert.equal(dual.debugSnapshot().bodyRootEulerFlipped, true, 'a +/-180 degree X/Z root Euler is reported');
 }
 
+
+ // 3. A measured asymmetric offhand translates the reflected weapon around its
+ // own shoulder on every pose. Run the real clone and socket code, including
+ // the ground-prepared shared solve (which may precede the primary socket).
+{
+  let clock = 1000, influence = 1, idleBlend = 0;
+  const win = { THREE, performance: { now: () => clock } };
+  const scene = new THREE.Scene(), player = new THREE.Group(), holder = new THREE.Group();
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 2), new THREE.MeshBasicMaterial());
+  plane.userData.toolPlane = plane;
+  holder.add(plane); scene.add(player, holder);
+  const avatar = new THREE.Group(); player.add(avatar);
+  avatar.userData.armLengthBySide = { left: 0.6, right: 0.4 };
+  const shoulder = new THREE.Vector3(-0.2, 0.75, 0.1);
+  const rig = { avatarRoot: avatar, parent: player,
+    shoulderPositionLocal: (side, out) => side === 'left' ? out.copy(shoulder) : null };
+  const record = { avatarRoot: avatar, rig };
+  win.HobunjiHandToolGrips = {
+    currentDualWieldAnimationState: () => ({ influence, idleBlend, offhandIdle: influence ? 0 : 1 }),
+  };
+  win.PlayerBodyTransformComposer = { getPlayerMesh: () => player, getPosteriorY: () => 0 };
+  win.ProceduralHandAttachments = { gameDeps: { toolHolder: holder, playerMesh: player, getActiveTool: () => 'weapon' } };
+  win.WeaponToolStances = { getRuntimeState: () => ({ activeSlot: 'weapon' }), poses: {} };
+  load('species-pose-scaling', win);
+  load('dual-wield-weapon-visuals', win);
+  const dual = win.HobunjiDualWieldWeaponVisuals;
+  const scaler = win.HobunjiSpeciesPoseScale;
+  const localGrip = new THREE.Vector3(0.12, -0.4, 0.03);
+  const nearVector = (a, b, msg) => assert.ok(a.distanceTo(b) < 1e-7, msg + ': ' + a.toArray() + ' vs ' + b.toArray());
+
+  function checkPose(yaw, pose, left, right, expectedRatio) {
+    avatar.userData.armLengthBySide = { left, right };
+    player.rotation.y = yaw;
+    holder.position.copy(player.position).add(pose.clone().applyAxisAngle(UP, yaw));
+    holder.quaternion.setFromEuler(new THREE.Euler(.3, yaw + .1, -.2, 'YXZ'));
+    scene.updateMatrixWorld(true); clock += 90;
+    const state = dual.syncNow(record);
+    const solve = { dualWieldSynced: true, dualWieldRecord: record, dualWieldState: state, clearancePrepared: true };
+    const raw = { position: plane.localToWorld(localGrip.clone()), quaternion: plane.getWorldQuaternion(new THREE.Quaternion()) };
+    const syncs = dual.syncStats().syncs;
+    const main = dual.transformSocketForHand(record, 'right', raw, solve);
+    const off = dual.transformSocketForHand(record, 'left', raw, solve);
+    assert.equal(dual.syncStats().syncs, syncs, 'reuse the prepared holder; no additional full dual sync');
+    const side = new THREE.Vector3(1, 0, 0).applyAxisAngle(UP, yaw);
+    const reflected = main.position.clone().addScaledVector(side, -2 * main.position.clone().sub(player.position).dot(side));
+    const shoulderWorld = player.localToWorld(shoulder.clone());
+    const expectedOffset = reflected.clone().sub(shoulderWorld).multiplyScalar(expectedRatio - 1);
+    nearVector(off.position, reflected.clone().add(expectedOffset), 'offhand grip uses its pose-specific anatomical offset');
+    nearVector(new THREE.Vector3(...dual.debugSnapshot().offhandAnatomicalOffsetWorld), expectedOffset, 'mobile diagnostics expose the real offset');
+    const offMesh = state.offMesh;
+    nearVector(offMesh.localToWorld(localGrip.clone()), off.position, 'hand socket remains attached to the translated visible weapon');
+    const mainScale = state.mainMesh.getWorldScale(new THREE.Vector3());
+    const offScale = offMesh.getWorldScale(new THREE.Vector3());
+    nearVector(new THREE.Vector3(Math.abs(offScale.x), Math.abs(offScale.y), Math.abs(offScale.z)),
+      new THREE.Vector3(Math.abs(mainScale.x), Math.abs(mainScale.y), Math.abs(mainScale.z)), 'reach changes translation, never blade size');
+  }
+
+  for (const yaw of [-2.1, 0, 1.4]) {
+    checkPose(yaw, new THREE.Vector3(.4, .4, .3), .6, .4, 1.2);
+    checkPose(yaw, new THREE.Vector3(.3, 1.1, -.2), .4, .6, .8);
+    checkPose(yaw, new THREE.Vector3(.3, .55, .6), .5, .5, 1);
+    checkPose(yaw, new THREE.Vector3(.5, .8, -.4), undefined, .5, 1);
+  }
+  idleBlend = 1;
+  checkPose(.8, new THREE.Vector3(.3, .55, .6), .7, .3, 1.4);
+
+  // Invisible independently authored offhand: remove the *scaled* source
+  // displacement and add the scaled counterpart. Short and tall species,
+  // unequal axis scales and nonzero facing must use the same mathematics.
+  influence = 0;
+  const mainPose = { x: .2, y: .3, z: -.4, pitch: 0, yaw: 0, roll: 0 };
+  const otherPose = { x: -.3, y: -.1, z: .5, pitch: 0, yaw: 0, roll: 0 };
+  win.WeaponToolStances.poses.lightWeapon = mainPose;
+  win.SharedAttackPose = { IDLE_OFFHAND_POSE: otherPose };
+  for (const axes of [{ x: .4, y: .5, z: .6 }, { x: 1.3, y: 1.7, z: .8 }]) {
+    for (const yaw of [0, 1.7, -2.4]) {
+      clock += 90;
+      player.rotation.y = yaw;
+      const base = new THREE.Vector3(.3, .8, .1);
+      const source = base.clone().add(new THREE.Vector3(mainPose.x * axes.x, mainPose.y * axes.y, mainPose.z * axes.z));
+      holder.position.copy(source.applyAxisAngle(UP, yaw)).add(player.position);
+      holder.quaternion.setFromAxisAngle(UP, yaw);
+      scaler.recordPoseDisplacementAxes(holder.position, axes.x, axes.y, axes.z);
+      dual.setCarriedPose(mainPose);
+      scene.updateMatrixWorld(true);
+      const state = dual.syncNow(record);
+      const expected = new THREE.Vector3(-base.x + otherPose.x * axes.x, base.y + otherPose.y * axes.y, base.z + otherPose.z * axes.z).applyAxisAngle(UP, yaw).add(player.position);
+      nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), expected, 'independent offhand stance uses exact source orbit axes');
+      assert.equal(state.offMesh.visible, false, 'socket-only copy stays invisible');
+    }
+  }
+  console.log('offhand anatomical pose offsets: real clone, grip, yaw, asymmetry and independent stance checks passed');
+}
+
 console.log('absolute session Euler restore: body yaw and dual-wield offhand mirror follow turns after a kiss/dance PASS');
