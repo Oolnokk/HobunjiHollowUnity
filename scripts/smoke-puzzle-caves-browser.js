@@ -34,7 +34,27 @@ async function main(){
       localStorage.setItem('hobunjiOpeningStory.v1:puzzle-cave-browser-world','complete');
       localStorage.setItem('hobunjiOpeningStory.v1:puzzle-cave-browser-world:farm-tour','complete');
     });
-    await page.goto(URL,{waitUntil:'domcontentloaded',timeout:30000});
+    let releaseRenderer; // Hold the renderer download to exercise cold startup.
+    const rendererGate=new Promise(resolve=>{releaseRenderer=resolve;});
+    await page.route(/\/vendor\/three\/three(?:\.webgpu)?\.global\.min\.js(?:\?|$)/,async route=>{
+      await rendererGate;
+      await route.continue();
+    });
+    const navigation=page.goto(URL,{waitUntil:'domcontentloaded',timeout:60000});
+    navigation.catch(()=>{}); // Avoid an unhandled rejection while waiting for the splash.
+    try{
+      await page.waitForFunction(()=>{
+        const splash=document.getElementById('hobunjiBootSplash');
+        return splash&&document.body.dataset.hobunjiBootShell==='1'
+          &&getComputedStyle(splash).display==='flex'
+          &&splash.getBoundingClientRect().height>=innerHeight
+          &&performance.getEntriesByName('first-contentful-paint').length>0
+          &&!window.THREE&&!window.LoadingScreenRuntime;
+      },null,{timeout:30000});
+    }finally{releaseRenderer();}
+    await navigation;
+    assert.equal(await page.locator('#hobunjiBootSplash').count(),0,'canonical loader must remove the early splash');
+    assert.equal(await page.evaluate(()=>document.body.dataset.hobunjiBootShell),undefined,'early-body marker must not survive startup');
     await page.waitForFunction(()=>window.__hobunjiGameStarted===true
       &&!!window.RuinLayerChallenges?.compose &&!!window.PuzzleCaveMelody?.generate
       &&!!window.AreaFootprintBlockers?.blocksBox &&!!window.PersistentGroundFire

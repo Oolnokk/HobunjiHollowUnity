@@ -28,6 +28,7 @@
   </style>
 </head>
 <body>
+  <script>document.body.dataset.hobunjiBootShell = "1";</script> <!-- Only the splash exists; defer body-dependent installers to their original DOMContentLoaded boundary. -->
   <!-- Keep this ahead of all parser-blocking resources. The existing scripts
        retain their relative order and still execute while HTML is parsing. -->
   <div id="hobunjiBootSplash">
@@ -89,7 +90,7 @@
   <script src="js/dev-companion-appearance.js?v=20261129perchedAudit1"></script>
   <script src="js/xray-hierarchy.js?v=20261202physicalWater1"></script>
   <script src="js/held-ground-pose.js?v=20261210hdddcfe7"></script>
-  <script src="js/held-ground-pose-trace.js?v=20261127trace1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
+  <script src="js/held-ground-pose-trace.js?v=20261210bootShellAudit1"></script> <!-- Diagnostic only: inert unless ?groundPoseTrace=1. -->
   <script src="js/geometry-quality.js?v=20261208h404f1d5"></script> <!-- Baked GLB quality profiles; source fallback. -->
   <script src="js/geometry-auto-lod.js?v=20261208h82a86f7"></script> <!-- Opt-in render-only idle-time optimization. -->
   <script src="js/instanced-mesh-bounds.js?v=20261206h0735ed9"></script>
@@ -394,7 +395,7 @@
   <script src="config/farm-specializations.js?v=20261114queenPerf1"></script>
   <script src="config/crop-economy.js?v=20261008crop1"></script>
   <script src="js/farm-world-settings.js?v=20261013h4299425"></script>
-  <script src="onboarding.js?v=20261206h3f675fd"></script>
+  <script src="onboarding.js?v=20261210bootShellAudit1"></script>
   <!-- Combat system modules (windup/strike pipeline, loadout, abilities) -->
   <script src="js/sim-clock.js?v=20261124mp1"></script> <!-- Shared gameplay clock; must precede resource-system and combat timers. -->
   <script src="js/actor-registry.js?v=20261130hceb9d52"></script> <!-- Stable actor ids + the players list; must precede game.js. -->
@@ -1024,6 +1025,7 @@
   <script src="js/perception-info-lists.js?v=20261124perceptionSplit2"></script>
   <script src="js/perception-mode.js?v=20261210tileCadence1"></script>
   <script src="js/world-portrait-life.js?v=20261116nearbyExpressions1"></script>
+  <script>delete document.body.dataset.hobunjiBootShell;</script> <!-- Original body boundary. -->
   <!-- Game world -->
   <div id="gameShell">
     <div id="canvasWrap">

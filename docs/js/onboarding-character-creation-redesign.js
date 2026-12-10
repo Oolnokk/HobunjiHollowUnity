@@ -929,7 +929,7 @@
   }
 
   function installObservers() {
-    if (document.body) startObservers();
+    if (document.body && !document.body.dataset?.hobunjiBootShell) startObservers();
     else document.addEventListener('DOMContentLoaded', startObservers, { once: true });
 
     // In-game creator sessions (HobunjiOnboarding.openCreator, e.g. the
