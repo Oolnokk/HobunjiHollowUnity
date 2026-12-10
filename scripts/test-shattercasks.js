@@ -527,7 +527,7 @@ async function arenaScenario() {
   const deps={TILE:64,player,getCurrentArea:()=>currentArea,getActiveScene:()=>activeScene,
     worldSurfaceY:()=>0,hostileObjects:new Set(),showToast(){}};
   const blasts=[]; // Captures the canonical WorldEvents blast origin to check carrier-centered detonation.
-  const game={console,THREE,localStorage,__hobunjiPlayerProfile:{worldId:'arena-regression'},
+  const game={console,THREE,localStorage,performance:{now:()=>1000},__hobunjiPlayerProfile:{worldId:'arena-regression'},
     OreRockTextures:{smallStoneArt:()=>stoneArt},
     WorldEvents:{emit:(type,detail)=>{if(type==='blast')blasts.push(detail);}},
     EnvironmentSurfaceMicroPlateau:{bindGroundProjection(mesh){groundProjectionBinds++;mesh.userData.environmentGroundProjection=true;}},

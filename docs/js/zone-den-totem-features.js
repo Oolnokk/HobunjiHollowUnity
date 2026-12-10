@@ -637,7 +637,33 @@
     return group;
   }
 
-  const api = { init, canonicalRootTotemRecipe, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, denCollisionGeneration, denCollisionDebugSnapshot, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes, updateBanubuVisibility, banubuCaveAlpha };
+  // Reuse the exterior GLB and natural cliff finish, but give the room its own
+  // geometry because building teardown disposes every geometry it owns.
+  async function buildInteriorCaveFacade(plan, locale) {
+    const template = await loadCaveSmallTemplate();
+    if (!template) return null;
+    const visual = locale?.objects?.find(o => o.key === 'cave_small')?.visual || {};
+    const box = template.geometry.boundingBox;
+    if (!box) return null;
+    const factor = (key, fallback) => Math.max(1, Number(visual[key]) || fallback);
+    const sx = plan.width * factor('scaleX', 1.8) / Math.max(.001, box.max.x-box.min.x);
+    const sy = Math.max(2.5, plan.height) * factor('scaleY', 1.25) / Math.max(.001, box.max.y-box.min.y);
+    const sz = plan.depth * factor('scaleZ', 1.8) / Math.max(.001, box.max.z-box.min.z);
+    const mesh = template.clone();
+    applyCaveSurface(mesh, template, visual.surface || 'cliff', denCaveVariantFor(null));
+    mesh.geometry = mesh.geometry.clone();
+    mesh.scale.set(sx,sy,sz);
+    mesh.rotation.set(0,plan.yaw,0);
+    const x = (box.min.x+box.max.x)*.5*sx, z = box.max.z*sz; // Align the inward-facing front, burying all extra depth behind it.
+    const cos = Math.cos(plan.yaw), sin = Math.sin(plan.yaw);
+    mesh.position.set(plan.frontX-cos*x-sin*z, plan.floor-box.min.y*sy-(Number(visual.sink)||.08), plan.frontZ+sin*x-cos*z);
+    mesh.name = 'CavernExitFacade';
+    mesh.userData = { cavernExitFacade: true, localeId: 'locale_cavern_exit' };
+    mesh.raycast = () => {}; // No new collision or interaction authority.
+    return mesh;
+  }
+
+  const api = { init, canonicalRootTotemRecipe, loadCavernExitLocale: () => loadAnimalDenEntranceLocale('locale_cavern_exit'), buildInteriorCaveFacade, denEntranceLocaleFor: den => activeAnimalDenEntranceLocale(den), denCaveVariantFor, denEntranceCollisionFor, denEntranceCollisionState, denCollisionGeneration, denCollisionDebugSnapshot, loadAnimalDenEntranceLocale, loadAnimalDenEntranceLocaleObject, buildAnimalDenMeshes, syncAnimalDenVisual, buildRootTotemMeshes, updateBanubuVisibility, banubuCaveAlpha };
   Object.defineProperty(api, 'CANONICAL_ROOT_TOTEM_RECIPE', { enumerable: true, get: canonicalRootTotemRecipe });
   window.ZoneDenTotemFeatures = api;
   window.WildernessTerrainCleanup?.install?.(); // The terrain provider already loaded, so cleanup can compose both published APIs now.

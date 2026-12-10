@@ -207,7 +207,7 @@
               isFlurry: true,
               flurryHitIndex: strikeIndex,
             });
-            deps.playWeaponHitSfx?.(dmgType, c.x, c.y, c.areaId, undefined, impactSize);
+            deps.playWeaponHitSfx?.(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, c);
             hits++;
             lastName = c.def.label;
           }

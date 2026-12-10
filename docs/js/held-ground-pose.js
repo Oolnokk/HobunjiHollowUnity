@@ -87,8 +87,8 @@
     const requiredY=Math.sqrt(Math.max(0,available*available-spanX*spanX))/lightScale;
     return Math.max(minScale,Math.abs(spanX)/base,Math.min(1,Math.hypot(spanX,requiredY)/base));
   }
-  function originalGeometryFor(geometry){return active?.geometry===geometry?active.source:geometry;}
-  function prepareGeometryUpdate(geometry){if(active?.geometry===geometry)restoreGeometry();}
+  function originalGeometryFor(geometry){return active&&active.geometry===geometry?active.source:geometry;}
+  function prepareGeometryUpdate(geometry){if(active&&active.geometry===geometry)restoreGeometry();}
   function referenceDrop(root,point) {
     const fit=rootFits.get(root),e=fit?.referenceMatrix?.elements;
     return e?e[1]*point.x+e[5]*point.y+e[9]*point.z+e[13]-fit.referenceFloor:null;

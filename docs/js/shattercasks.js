@@ -2147,7 +2147,6 @@
     resetBurstMatrices(fx); // Initial pose must be valid before the renderer sees a recycled mesh.
     targetScene.add(fx.group);targetScene.add(fx.flash);
     burstEffects.push(fx);
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),area(),undefined,'heavy');
   }
   // Offsets and dimensions of the fragments, laid low around a larger central chunk.
   const ROCK_FRAGMENTS=[
@@ -2486,7 +2485,7 @@
     rec?.vases.delete(fruit.id);
     const x=world.x,z=world.z,y=thrownGround(x,z)+.16;
     fruitBurstVisual(rec?.scene||scene(),x,z,y);
-    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
+    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId,y); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
     applyFruitBlast(fruit.mapId,x,z);
     if(rec){
       const col=Math.floor(x),row=Math.floor(z);
@@ -2534,6 +2533,7 @@
     const y=(cask.carried||cask.flying||cask.plinthAttached)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
     if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
     const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.

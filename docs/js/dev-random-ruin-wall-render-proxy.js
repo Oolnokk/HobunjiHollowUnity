@@ -118,7 +118,15 @@
     normalizeDoorAssemblies(resolvedRoot);
     for (const source of collectRenderSources(resolvedRoot)) {
       const mesh = source.mesh;
-      mesh.frustumCulled = true; // Ruins are room-and-hallway interiors; off-camera structural pieces should leave the draw list normally.
+      // V50 explicitly opts its thin structural wall planes out of frustum culling.
+      // Preserve that at the game handoff; only these entrance wall planes are exempt.
+      // Ordinary puzzle pieces keep culling, using all-instance bounds where needed.
+      if (source.kind === 'wall') mesh.frustumCulled = false;
+      else if (mesh.isInstancedMesh) {
+        const bounds = window.InstancedMeshBounds; // Game-realm authority for generator/authored instance batches.
+        if (bounds?.tag) { bounds.tag(mesh, { track:false }); mesh.frustumCulled = true; }
+        else mesh.frustumCulled = false;
+      } else mesh.frustumCulled = true;
       if (!mesh.geometry?.boundingSphere) mesh.geometry?.computeBoundingSphere?.();
       mesh.userData.runtimeRuinRenderRealm = 'game-scene-source';
       mesh.userData.devRuinNativeRenderKind = source.kind;
@@ -144,7 +152,18 @@
     const walls = byKind('wall'), doors = byKind('door'), arches = byKind('doorArch'), activators = byKind('activator');
     const visibleCount = list => list.filter(source => sourceHierarchyVisible(renderedStandIn(source.mesh), root)).length;
     let normalizedDoorAssemblies = 0;
-    root?.traverse?.(object => { if (object.userData?.devRuinDoorAssemblyNormalized) normalizedDoorAssemblies++; });
+    let nativeInstanceMeshes = 0, nativeBoundedInstances = 0, unsafeCulledInstances = 0; // On-demand mobile visibility audit.
+    const inspectInstances = object => {
+      if (!object?.isInstancedMesh) return;
+      nativeInstanceMeshes++;
+      if (object.userData?.hobunjiInstanceBounds === true) nativeBoundedInstances++;
+      else if (object.frustumCulled !== false) unsafeCulledInstances++;
+    };
+    root?.traverse?.(object => {
+      if (object.userData?.devRuinDoorAssemblyNormalized) normalizedDoorAssemblies++;
+      inspectInstances(object);
+    });
+    if (root && scene) inspectInstances(scene.children?.find?.(object => object.name === 'ruin-supported-floor-gap-backing'));
 
     const allMaterials = sources.flatMap(source => sourceMaterials(source.mesh));
     return {
@@ -161,6 +180,8 @@
       normalizedDoorAssemblies,
       nativeSourceMeshCount: sources.length,
       frustumCulledSources: sources.filter(source => source.mesh.frustumCulled !== false).length,
+      wallFrustumExemptSources: walls.filter(source => source.mesh.frustumCulled === false).length,
+      nativeInstanceMeshes, nativeBoundedInstances, unsafeCulledInstances,
       allNativeMainRealmMaterials: sources.filter(source => {
         const materials = sourceMaterials(source.mesh);
         return materials.length > 0 && materials.every(material => material instanceof THREE.Material);

@@ -818,6 +818,14 @@
     if (ruin.blockSlide || !face) return false;
     const {block,localStep} = pusher;
     const worldStep = pusher.worldStep??localStep*RUIN_TILE_SCALE;
+    const broodBounds=block.userData?.broodPushBounds; // Only nest stones need a permanent player-width approach behind each wall-facing side.
+    if(broodBounds){
+      const endX=face.x+face.sx*worldStep,endZ=face.z+face.sz*worldStep;
+      if(endX<broodBounds.minX-1e-5||endX>broodBounds.maxX+1e-5||endZ<broodBounds.minZ-1e-5||endZ>broodBounds.maxZ+1e-5){
+        if(manual)deps.showToast?.('Leave room to push the nest stone back from the wall.',false);
+        return false;
+      }
+    }
     const radius = Math.max(.02,Math.max(face.halfX,face.halfZ)-.035); // Small clearance keeps a V50 cube from scraping the walls of a one-cell route.
     const options = {radius, actorHeight:face.height, y:face.y, worldY:face.y+.1,
       ignoreRuinSource:block.userData.__devRuinOccupancySource};
@@ -1018,6 +1026,16 @@
     let remainingLitMaterials=0,legacyStoneMaterials=0;
     root.traverse(object=>{
       if(!object?.isMesh)return;
+      // V50 creates instance batches in the generator, bypassing WallBuilder's game-side bounds registration.
+      // The compatibility renderer otherwise bounds the entire brick floor by one brick at the origin.
+      // Register after UV/material conversion, once per transferred root (including native upper stories).
+      if(object.isInstancedMesh){
+        const bounds=window.InstancedMeshBounds; // Shared renderer/replay bounds; native Three culls without a second camera-pass registry.
+        if(bounds?.tag){
+          bounds.tag(object,{track:false});
+          bounds.localSphere?.(object); // Prime static instance bounds during generation, not on the first gameplay render.
+        }else object.frustumCulled=false; // Never fall back to the unsafe single-brick bound.
+      }
       for(const material of (Array.isArray(object.material)?object.material:[object.material])){
         if(isLitMaterial(material))remainingLitMaterials++;
         if(isLegacyV50StoneMaterial(material,sourceStoneMaterial) && !object.userData?.devRandomRuinStoneMaterial)legacyStoneMaterials++;
@@ -1878,9 +1896,15 @@
     backing.userData.hobunjiGroundTopFacesOnly=true; // The repair participates in the same-height held-object floor replay.
     backing.userData.devRuinFootprintIgnore=true; // Visual repair cannot create support/collision; DynamicSurfaces and rope-pit cutouts remain authoritative.
     backing.raycast=()=>{};
+    // The backing's instance positions are in world coordinates, far from its origin.
+    // Its cached all-instance sphere refreshes after every puzzle-driven repack.
+    if(window.InstancedMeshBounds?.tag)window.InstancedMeshBounds.tag(backing,{track:false});
+    else backing.frustumCulled=false;
     owner.scene.add(backing);
     owner.floorShellRepair={object:backing,count:0}; // Repacked after creation and when a puzzle cuts new floor holes.
-    return updateRuinFloorShellBacking(owner);
+    const count=updateRuinFloorShellBacking(owner); // Populate the actual instance matrices before priming their bound.
+    window.InstancedMeshBounds?.localSphere?.(backing); // Keep the initial full-cell scan inside the arrival transition.
+    return count;
   }
 
   function enterRuin(canEnter) {

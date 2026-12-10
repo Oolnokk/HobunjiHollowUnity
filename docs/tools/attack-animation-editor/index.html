@@ -104,7 +104,7 @@ canvas{display:block;width:100%;height:100%}
   .compactGrid{grid-template-columns:1fr}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261210residency3"></script>
+<script src="../../js/panel-ui.js?v=20261210h4bd2922"></script>
 <script src="../../config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script>
 <script src="../../js/color-fill.js?v=20261206h8727c70"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
@@ -215,6 +215,11 @@ canvas{display:block;width:100%;height:100%}
         <label>Hold ends at <span id="holdFracVal">68%</span></label>
         <input id="holdFrac" type="range" min="0.03" max="1" step="0.01" value="0.68">
       </div>
+      <div class="field">
+        <label for="strikePath">Strike path</label>
+        <select id="strikePath"><option value="">Straight</option><option value="calculated">Calculated arc</option><option value="body-clear">Body clearance only</option><option value="overhead">Overhead arc</option></select>
+      </div>
+      <div class="help">Calculated arcs use the weapon turn. Body clearance routes even a thrust around the torso. These paths only affect travel between Windup and Strike.</div>
       <div class="help">Attack uses all three poses. Load skips Strike. Fire skips Windup. These controls only determine when the authored key poses are reached.</div>
     </details>
 
@@ -331,14 +336,14 @@ canvas{display:block;width:100%;height:100%}
      in-game character dump use the exact same code/format. -->
 <script src="../../js/transform-dump-utils.js?v=20261017h3ce7f8d"></script>
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
-<script src="../../js/held-ground-pose.js?v=20261127carryClearFast1"></script>
+<script src="../../js/held-ground-pose.js?v=20261210hdddcfe7"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
 <script src="../../js/held-action-animations.js?v=20261210particlePreviewFix1"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
-<script src="../../js/combat/shared-attack-pose.js?v=20261126flailHeadLean1"></script>
+<script src="../../js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
 <script src="../../js/combat/attack-pose-templates.js?v=20261115h01bf772"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
@@ -1534,8 +1539,18 @@ renderActivePosePanel();
 
 // Name/style are derived from the selected gameplay Action. They remain visible
 // for clarity/export inspection but no longer form an independent editing path.
+function syncStrikePathUi() {
+  $('strikePath').value = SharedAttackPose.isStrikePath(anim.poses.strike.path) ? anim.poses.strike.path : '';
+  $('strikePath').disabled = anim.style === 'ranged' || anim.sequence !== 'attack' || anim.headRelative === true;
+}
+$('strikePath').addEventListener('change', () => {
+  if (SharedAttackPose.isStrikePath($('strikePath').value)) anim.poses.strike.path = $('strikePath').value;
+  else delete anim.poses.strike.path;
+  refreshJsonView();
+});
 $('playbackSequence').addEventListener('change', () => {
   anim.sequence = $('playbackSequence').value;
+  syncStrikePathUi();
   updateTimelineSegments();
   refreshJsonView();
 });
@@ -1597,6 +1612,7 @@ function flipPose(p) {
   const flipped = defaultPose(mirrored.x ? -p.x : p.x, mirrored.y ? -p.y : p.y, mirrored.z ? -p.z : p.z, mirrored.pitch ? -p.pitch : p.pitch, mirrored.yaw ? -p.yaw : p.yaw, mirrored.bodyYaw ? -p.bodyYaw : p.bodyYaw, mirrored.roll ? -(p.roll || 0) : (p.roll || 0));
   if (p.scale != null) flipped.scale = p.scale;
   if (p.flailLengthScale != null) flipped.flailLengthScale = SharedAttackPose.validFlailLength(p.flailLengthScale); // Mirroring a strike cannot erase its authored rope/chain reach.
+  if (SharedAttackPose.isStrikePath(p.path)) flipped.path = p.path; // The path is re-derived from the mirrored endpoints.
   if (p.bodySink != null) flipped.bodySink = p.bodySink; // Sinking is symmetric about the midline; Backhand never mirrors it.
   if (p.shoulderAim) flipped.shoulderAim = { ...p.shoulderAim };
   if (p.secondaryGrip) flipped.secondaryGrip = { ...p.secondaryGrip };
@@ -1613,6 +1629,7 @@ function flipPose(p) {
 }
 $('headRelative').onchange = () => {
   anim.headRelative = $('headRelative').checked;
+  syncStrikePathUi();
   for (const pose of Object.values(anim.poses)) pose.headRelative = anim.headRelative;
   refreshJsonView();
   logDebug(`Animation origin: ${anim.headRelative ? 'head (arm scaling bypassed)' : 'hand'}`);
@@ -1715,7 +1732,7 @@ const TOOL_PRESETS = [
     windupFrac: 0.16, strikeFrac: 0.28 },
   { id: 'bronzehoe_swing', label: 'Bronze Hoe — Swing (chop)', style: 'chop', toolKey: 'bronzehoe', still: false,
     neutral: { ...defaultPose(0.03, 0.37, -0.01, -155, -79, 2, -82), secondaryGrip: { enabled: false, percent: 50, primaryPercent: 50 }, dualWield: { enabled: true } },
-    windup: { ...defaultPose(-0.18, 0.41, -0.15, -165, 13, -29, -112), secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 }, dualWield: { enabled: true } }, strike: { ...defaultPose(0, 0, 0.12, 13, -28, 29, -91), secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 }, dualWield: { enabled: true } },
+    windup: { ...SharedAttackPose.BRONZE_HOE_CHOP_POSE.windup, secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 }, dualWield: { enabled: true } }, strike: { ...SharedAttackPose.BRONZE_HOE_CHOP_POSE.strike, secondaryGrip: { enabled: true, percent: 50, primaryPercent: 50 }, dualWield: { enabled: true } },
     windupFrac: 0.16, strikeFrac: 0.28 },
 
   { id: 'fishingspear_idle', label: 'Fishing Spear — Idle (still)', style: 'sweep', toolKey: 'fishingspear', still: true,
@@ -1855,6 +1872,7 @@ function applyPreset(preset) {
   clampFracs();
   $('animStyle').value = anim.style;
   $('playbackSequence').value = anim.sequence;
+  syncStrikePathUi();
   $('windupFrac').value = anim.windupFrac;
   $('strikeFrac').value = anim.strikeFrac;
   $('holdFrac').value = anim.holdFrac;
@@ -1908,8 +1926,16 @@ function poseChannelsAt(t) {
   if (anim.sequence !== 'load' && anim.sequence !== 'fire' && wf <= 0 && t <= 0) return { pose: { ...defaultPose(windup.x || 0, windup.y || 0, windup.z || 0, windup.pitch || 0, windup.yaw || 0, windup.bodyYaw || 0, windup.roll || 0), flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, t, wf, sf, hf, anim.sequence) }, phase };
   const channel = key => SharedAttackPose.sequencedPoseLerp(anim.sequence, t, wf, sf, hf, windup[key] || 0, strike[key] || 0, neutral[key] || 0, neutral[key] || 0);
   const k = SharedAttackPose.POSE_KEYS;
-  return { pose: { ...defaultPose(channel(k[0]), channel(k[1]), channel(k[2]), channel(k[3]), channel(k[4]), channel(k[5]), channel(k[6])),
-    flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, t, wf, sf, hf, anim.sequence) }, phase };
+  const pose = defaultPose(channel(k[0]), channel(k[1]), channel(k[2]), channel(k[3]), channel(k[4]), channel(k[5]), channel(k[6]));
+  if (anim.style !== 'ranged' && !anim.headRelative && SharedAttackPose.isStrikePath(strike.path) && phase === 'strike') {
+    const centerX = strike.path === SharedAttackPose.OVERHEAD_STRIKE_ARC ? 0 : -toolBaseSideX();
+    SharedAttackPose.applyStrikePath(pose, strike.path, anim.sequence, t, wf, sf,
+      windup.x || 0, windup.y || 0, windup.z || 0, windup.pitch || 0, windup.yaw || 0, windup.roll || 0,
+      strike.x || 0, strike.y || 0, strike.z || 0, strike.pitch || 0, strike.yaw || 0, strike.roll || 0,
+      centerX, centerX ? currentPoseCentroidY - editorUnscaledToolBaseY() : 0, Math.abs(centerX) * 0.6);
+  }
+  pose.flailLengthScale = SharedAttackPose.flailLengthScaleAt(anim.poses, t, wf, sf, hf, anim.sequence);
+  return { pose, phase };
 }
 // Sinks the whole previewed body (portrait, hands, tool base) by `pct` of its total height. The leg handle raises its group by the same amount so
 // the soles stay on the floor and folds the two-bone legs at full length (knees bend); update(0) re-skins the pants onto the bent legs.
@@ -2103,6 +2129,7 @@ const ACTION_DEFS = [
   { id: 'swing_forehand', group: 'Melee attacks', label: 'Forehand Swing', statsPath: ['combo','swingCombo',0], templateId: 'hatchet_swing', practical: true },
   { id: 'swing_backhand', group: 'Melee attacks', label: 'Backhand Swing', statsPath: ['combo','swingCombo',1], templateId: 'hatchet_swing', practical: true, mirror: true },
   { id: 'swing_cleave', group: 'Melee attacks', label: 'Cleave', statsPath: ['combo','swingCombo',2], templateId: 'hatchet_swing', practical: true, usePower: true },
+  { id: 'bronze_hoe_overhead', group: 'Tool work animations', label: 'Bronze Hoe — Overhead Chop', templateId: 'bronzehoe_swing', practical: false },
   { id: 'torch_swing', group: 'Melee attacks', label: 'Torch — Forehand Swing', templateId: 'torch_swing', practical: true }, // Uses the existing stationary torch pose template; game.js still owns torch contact and damage.
   { id: 'poke_short', group: 'Melee attacks', label: 'Short Thrust', statsPath: ['combo','pokeCombo',0], templateId: 'pickshovel_swing', practical: true },
   { id: 'poke_step', group: 'Melee attacks', label: 'Step Thrust', statsPath: ['combo','pokeCombo',1], templateId: 'pickshovel_swing', practical: true },
@@ -2776,6 +2803,7 @@ function loadAnimObject(data) {
   anim.poses.neutral = { ...defaultPose(safeNum(n.x, styleNeutral.x), safeNum(n.y, styleNeutral.y), safeNum(n.z, styleNeutral.z), safeNum(n.pitch, styleNeutral.pitch), safeNum(n.yaw, styleNeutral.yaw), safeNum(n.bodyYaw, styleNeutral.bodyYaw), safeNum(n.roll, styleNeutral.roll)), scale: Math.max(0.1, safeNum(n.scale, styleNeutral.scale ?? 1)) };
   anim.poses.windup = defaultPose(safeNum(w.x, 0), safeNum(w.y, 0), safeNum(w.z, 0), safeNum(w.pitch, 0), safeNum(w.yaw, 0), safeNum(w.bodyYaw, 0), safeNum(w.roll, 0));
   anim.poses.strike = defaultPose(safeNum(s.x, 0), safeNum(s.y, 0), safeNum(s.z, 0), safeNum(s.pitch, 0), safeNum(s.yaw, 0), safeNum(s.bodyYaw, 0), safeNum(s.roll, 0));
+  if (SharedAttackPose.isStrikePath(s.path)) anim.poses.strike.path = s.path;
   for (const [phase, raw] of [['neutral', n], ['windup', w], ['strike', s]]) {
     anim.poses[phase].headRelative = anim.headRelative;
     if (raw?.bodySink != null && Number.isFinite(Number(raw.bodySink))) anim.poses[phase].bodySink = Math.max(0, Math.min(SharedAttackPose.MAX_BODY_SINK_PCT, Number(raw.bodySink)));
@@ -2812,6 +2840,7 @@ function loadAnimObject(data) {
   $('animName').value = action.label;
   $('animStyle').value = anim.style;
   $('playbackSequence').value = anim.sequence;
+  syncStrikePathUi();
   $('windupFrac').value = anim.windupFrac;
   $('strikeFrac').value = anim.strikeFrac;
   $('holdFrac').value = anim.holdFrac;
