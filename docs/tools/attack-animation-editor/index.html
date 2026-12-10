@@ -318,7 +318,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261124hatOverflow1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
-<script src="../../js/species-pose-scaling.js?v=20261210gripOrbit2"></script>
+<script src="../../js/species-pose-scaling.js?v=20261210gripOrbit3"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
@@ -334,7 +334,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
 <script src="../../js/held-ground-pose.js?v=20261210offhandPose1"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261210gripOrbit2"></script>
+<script src="../../js/held-action-animations.js?v=20261210gripOrbit3"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -680,7 +680,8 @@ function refreshPreviewDebug() {
     'Hobunji Attack Animation Editor',
     'Pose compositor: PlayerBodyTransformComposer · ' + previewComposer.getDebug().channels.map(channel=>channel.name).join(', '),
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
+    (()=>{const fit=window.ProceduralHandFrameDriver?.getDebug?.()?.find(e=>e.weaponReach)?.weaponReach;const pair=window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.()?.armReach;return 'Actual wrist reach: '+JSON.stringify(pair||fit||'waiting for hands');})(),
+    'Latest: the animation orbit uses actual wrist grip offsets; elbow and floor conflicts are reported in the hand diagnostics.',
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
@@ -2042,6 +2043,7 @@ function updateGroundPreviewStatus(now){
 }
 const editorHolderEuler = new THREE.Euler(0,0,0,'YXZ'); // Reused rotation scratch; same yaw-pitch-roll order as gameplay.
 function applyPoseToRig(pose, sampleT = previewT) {
+  if(anim.weaponIdle)sampleT=0; // Idle never inherits an attack-phase sprite twist, spin or floor gate.
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
   applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), handCalibrationPresentationActive ? 0 : pose.bodyYaw); // Shared whole-body composer places all descendants together.
