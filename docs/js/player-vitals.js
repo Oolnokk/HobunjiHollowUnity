@@ -19,6 +19,14 @@
   ]); // Drives the shared renderer without maintaining three separate HUD algorithms.
   const hudNodes = Object.create(null); // Caches row, fill, segment nodes and cap overlays for lightweight updates.
   let hudRoot = null; // The bottom-center #vitalsBar; resolved after the body exists.
+  const targetHudNodes = Object.create(null); // Independent DOM cache for the currently locked enemy.
+  let targetHudRoot = null; // The compact top-center HUD under the compass.
+  let displayedTarget = null; // Identity of the enemy currently painted, never a second targeting authority.
+  let targetHudUpdatedAt = -Infinity; // Throttles steady-target painting to 30 Hz, not target acquisition or loss.
+  const TARGET_HUD_INTERVAL_MS = 1000 / 30;
+  function setClass(node, name, enabled) {
+    if (node.classList.contains(name) !== enabled) node.classList.toggle(name, enabled);
+  }
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -62,6 +70,7 @@
     if (names !== appliedNames) {
       appliedNames = names;
       hudRoot.classList.toggle('vb-fx-names', names);
+      if (targetHudRoot) setClass(targetHudRoot, 'vb-fx-names', names);
     }
   }
   function setAnimationsEnabled(on) {
@@ -94,20 +103,24 @@
     hudRoot = document.getElementById('vitalsBar');
     if (!hudRoot) return false; // The script loads before <body>; retry on the next tick.
     applyVitalsPrefs();
+    resolveResourceRows(hudNodes, 'vb');
+    return true;
+  }
+
+  function resolveResourceRows(rows, prefix) {
     for (const spec of HUD_RESOURCES) {
-      hudNodes[spec.key] = {
-        row: document.getElementById('vb' + spec.label + 'Row'),
-        fill: document.getElementById('vb' + spec.label + 'Fill'),
-        segments: document.getElementById('vb' + spec.label + 'Segments'),
-        normalSegments: document.getElementById('vb' + spec.label + 'Normal'),
-        cap: document.getElementById('vb' + spec.label + 'Cap'),
+      rows[spec.key] = {
+        row: document.getElementById(prefix + spec.label + 'Row'),
+        fill: document.getElementById(prefix + spec.label + 'Fill'),
+        segments: document.getElementById(prefix + spec.label + 'Segments'),
+        normalSegments: document.getElementById(prefix + spec.label + 'Normal'),
+        cap: document.getElementById(prefix + spec.label + 'Cap'),
         segmentsByKey: new Map(), // Preserve CSS animations between ordinary resource ticks.
         normalByKey: new Map(), // Stable straight-edged ordinary resource bands.
         capPieces: new Map(), // One lost-capacity piece per active capacity reducer, keyed by affliction id.
         fillColor: '', // Tracks the CSS color assigned to the ordinary/exhausted bar across frames.
       };
     }
-    return true;
   }
 
   // The screen HUD can expand past an entity's authored maximum for capacity buffs.
@@ -507,7 +520,7 @@
     nodes.capPieces = next;
   }
 
-  function drawAfflictionSegments(nodes, pieces, denominator, rs) {
+  function drawAfflictionSegments(nodes, pieces, denominator, rs, animated = appliedAnimations) {
     const previous = nodes.segmentsByKey;
     const next = new Map();
     const order = [];
@@ -552,7 +565,7 @@
         segment._vbOutline = buildOutlineOverlay(segment._vbShape);
         segment.appendChild(segment._vbOutline);
       }
-      if (segment._vbSmilFor !== appliedAnimations && segment.querySelector?.('svg')) { applySvgAnimationState(segment, appliedAnimations === true); segment._vbSmilFor = appliedAnimations; } // A shape added after the last preference change picks up the current play/pause state once.
+      if (segment._vbSmilFor !== animated && segment.querySelector?.('svg')) { applySvgAnimationState(segment, animated === true); segment._vbSmilFor = animated; } // A shape added after the last preference change picks up the current play/pause state once.
       next.set(key, segment);
       order.push(segment);
     }
@@ -605,12 +618,16 @@
     if (!deps?.player || !resolveHudNodes()) return;
     const rs = window.ResourceSystem; // Supplies authoritative affliction, capacity and exhausted state.
     if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
-    const player = deps.player; // The stable local player entity injected at initialization.
+    renderResourceHud(hudRoot, hudNodes, deps.player, rs);
+  }
+
+  // The same authoritative bands, caps, and ordinary resources for either actor.
+  function renderResourceHud(root, rows, player, rs, alwaysVisible = false) {
     const colors = window.HOBUNJI_CONFIG?.resourceRings?.colors || {};
     let visibleCount = 0; // Controls container visibility when no resource needs attention.
 
     for (const spec of HUD_RESOURCES) {
-      const nodes = hudNodes[spec.key]; // DOM elements for this resource row.
+      const nodes = rows[spec.key]; // DOM elements for this resource row.
       if (!nodes?.row || !nodes.fill || !nodes.segments || !nodes.normalSegments || !nodes.cap) continue;
       const authoredMax = Math.max(0, Number(player[spec.max]) || 0); // Original resource capacity used for band positions.
       const effectiveMax = Math.max(0, Number(rs.getEffectiveMax(player, spec.key)) || 0); // Buffs, reservations and capacity damage.
@@ -618,8 +635,8 @@
       const exhausted = spec.key === 'stamina' && player.exhaustion?.active === true;
       const activeAfflictions = Object.entries(rs.AFFLICTIONS)
         .filter(([id, def]) => def.resource === spec.key && rs.getAffliction(player, id) > 0); // Same resource-specific active set the rings use.
-      const active = exhausted || activeAfflictions.length > 0 || (effectiveMax > 0 && current < effectiveMax - 0.05);
-      nodes.row.classList.toggle('is-active', active);
+      const active = alwaysVisible || exhausted || activeAfflictions.length > 0 || (effectiveMax > 0 && current < effectiveMax - 0.05);
+      setClass(nodes.row, 'is-active', active);
       if (!active) continue;
       visibleCount++;
 
@@ -632,7 +649,7 @@
       if (nodes.fill.style.width !== desiredWidth) nodes.fill.style.width = desiredWidth;
       const fillColor = exhausted ? (colors.exhausted || '#050608') : (colors[spec.key] || '#ffffff');
       if (nodes.fillColor !== fillColor) { nodes.fillColor = fillColor; nodes.fill.style.backgroundColor = fillColor; }
-      nodes.row.classList.toggle('is-exhausted', exhausted);
+      setClass(nodes.row, 'is-exhausted', exhausted);
 
       const missingCapacity = Math.max(0, authoredMax - effectiveMax); // Hatches capacity removed by afflictions (rather than treating it as spent).
       const capHidden = exhausted || missingCapacity <= 0.05;
@@ -642,7 +659,7 @@
       const capReducers = activeAfflictions.filter(([id, def]) => isCapacityReducer(id, def))
         .sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0)); // Strongest first: it colours the cap.
       const withered = !nodes.cap.hidden && capReducers.length > 0;
-      nodes.cap.classList.toggle('is-withered', withered);
+      setClass(nodes.cap, 'is-withered', withered);
       if (withered) {
         if (nodes.cap.getAttribute('data-anchor') !== 'end') nodes.cap.setAttribute('data-anchor', 'end');
         drawCapPieces(nodes, capReducers, spec.key, rs, player);
@@ -657,7 +674,7 @@
         if (nodes.cap.style.width !== capWidth) nodes.cap.style.width = capWidth;
       }
       const pieces = exhausted ? [] : visibleAfflictionSegments(player, spec.key, activeAfflictions, denominator, rs);
-      drawAfflictionSegments(nodes, pieces, denominator, rs);
+      drawAfflictionSegments(nodes, pieces, denominator, rs, alwaysVisible ? false : appliedAnimations);
       drawNormalSegments(nodes, pieces, fillFraction * denominator, denominator, fillColor);
       const amountLabel = exhausted
         ? 'Exhausted ' + percent.toFixed(0) + '%'
@@ -671,7 +688,43 @@
           (def.name || id) + ' ' + Math.round(rs.getAffliction(player, id))).join(', ') : '');
       if (nodes.row.title !== title) nodes.row.title = title;
     }
-    hudRoot.classList.toggle('is-active', visibleCount > 0);
+    setClass(root, 'is-active', visibleCount > 0);
+  }
+
+  // Presentation consumes the camera owner's actual lock, never a targeting query.
+  function refreshTargetVitalsHud(candidate) {
+    if (!deps?.player) return;
+    const rs = window.ResourceSystem;
+    if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
+    if (!targetHudRoot) {
+      targetHudRoot = document.getElementById('targetVitalsBar');
+      if (!targetHudRoot) return;
+      resolveResourceRows(targetHudNodes, 'tvb');
+      setClass(targetHudRoot, 'vb-fx-names', appliedNames === true);
+    }
+    const target = candidate && candidate !== deps.player && candidate.health > 0 && !candidate.isCompanion ? candidate : null;
+    if (target !== displayedTarget) {
+      displayedTarget = target;
+      targetHudUpdatedAt = -Infinity;
+      for (const spec of HUD_RESOURCES) {
+        const nodes = targetHudNodes[spec.key];
+        // Do not carry a previous enemy's SVG shape or animation state into a new lock.
+        nodes.segmentsByKey.clear();
+        nodes.normalByKey.clear();
+        nodes.capPieces.clear();
+        nodes.segments?.replaceChildren();
+        nodes.normalSegments?.replaceChildren();
+        nodes.cap?.replaceChildren();
+      }
+    }
+    if (!target) {
+      setClass(targetHudRoot, 'is-active', false);
+      return;
+    }
+    const now = performance.now(); // Presentation time only; never advances enemy resources.
+    if (now - targetHudUpdatedAt < TARGET_HUD_INTERVAL_MS) return;
+    targetHudUpdatedAt = now;
+    renderResourceHud(targetHudRoot, targetHudNodes, target, rs, true);
   }
 
   function updatePlayerVitals(dt) {
@@ -706,6 +759,7 @@
     init,
     updatePlayerVitals,
     refreshVitalsHud,
+    refreshTargetVitalsHud,
     animationsEnabled, setAnimationsEnabled, namesEnabled, setNamesEnabled, bindSettingsToggles, afflictionAnchor,
     getDebug: () => ({
       health: Number(deps?.player?.health) || 0,
@@ -721,6 +775,11 @@
           },
         ])),
       }, // Visible in PlayerVitals.getDebug() for mobile-compatible in-game diagnostics.
+      targetHud: {
+        visible: !!targetHudRoot?.classList.contains('is-active'),
+        target: displayedTarget?.id ?? displayedTarget?.def?.label ?? displayedTarget?.creatureKey ?? null,
+        rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, displayedTarget ? targetHudNodes[spec.key]?.row?.title || '' : ''])),
+      },
     }),
   };
 })();
