@@ -9,7 +9,7 @@ const fs = require('fs');
 const vm = require('vm');
 
 class Obj3D {
-  constructor() { this.children = []; this.position = { set: (x, y, z) => Object.assign(this.position, { x, y, z }) }; this.rotation = {}; }
+  constructor() { this.children = []; this.userData = {}; this.layers = { mask: 1 }; this.position = { set: (x, y, z) => Object.assign(this.position, { x, y, z }) }; this.rotation = {}; }
   add(child) { this.children.push(child); }
 }
 const THREE = {
@@ -22,20 +22,42 @@ const THREE = {
   InstancedMesh: class extends Obj3D {
     constructor(geometry, material, count) { super(); Object.assign(this, { geometry, material, count, instanceMatrix: {}, matrices: [] }); }
     setMatrixAt(index, matrix) { this.matrices[index] = matrix; }
+    dispose() { this.disposed = true; }
   },
   CircleGeometry: class { constructor(radius) { this.radius = radius; } },
   MeshBasicMaterial: class { constructor(options) { Object.assign(this, options); } },
 };
 
-const stoneMaterial = {}; // Identity checks ensure the real mine material path is used.
+const stoneMaterial = {}, facetedMaterial = {}, surfacedMaterial = {}; // Identity checks distinguish the two mine material paths.
+let facetsEnabled = true; // Mirrors the default renderer setting, with legacy mode tested separately.
 let stoneBuilds = 0, grassDisposals = 0; // Track per-hole geometry ownership and discarded grass.
 let random = 0.99; // Never wins a chance roll unless a test lowers it.
 const context = {
   Math: Object.assign(Object.create(Math), { random: () => random }),
   window: {
     THREE,
-    TerrainGeometry: { buildRockTileGeo: (col, row) => ({ stoneGeo: { col, row, id: ++stoneBuilds }, grassGeo: { dispose: () => grassDisposals++ } }) },
-    OreRockTextures: { materialFor: (_three, key) => { assert.strictEqual(key, 'stone'); return stoneMaterial; }, fitRockMesh: mesh => { mesh.oreUv = true; } },
+    TerrainGeometry: { buildRockTileGeo: (col, row) => ({
+      stoneGeo: { col, row, id: ++stoneBuilds, addEventListener(type, fn) { assert.strictEqual(type, 'dispose'); this.onDispose = fn; } },
+      grassGeo: { dispose: () => grassDisposals++ },
+    }) },
+    OreRockTextures: {
+      materialFor: (_three, key) => { assert.strictEqual(key, 'stone'); return stoneMaterial; },
+      facetedMaterialFor: (_three, key) => { assert.strictEqual(key, 'stone'); return facetedMaterial; },
+      rockTintFor: key => { assert.strictEqual(key, 'stone'); return '#808080'; },
+      fitRockMesh: mesh => { mesh.userData.oreUv = true; },
+    },
+    FacetedRocks: {
+      enabled: () => facetsEnabled,
+      surfaceStone: (mesh, options) => {
+        assert(mesh instanceof THREE.Mesh, 'Surface the template before instancing');
+        assert.strictEqual(mesh.material, facetedMaterial);
+        assert.strictEqual(options.tint, '#808080');
+        mesh.geometry = { ...mesh.geometry, remapped: true }; // Actual surface mapping can replace geometry.
+        mesh.material = surfacedMaterial;
+        mesh.userData.facetedRock = true;
+        mesh.layers.mask = 5;
+      },
+    },
     TownMine: {
       floorFromMapId: id => Number(id.slice(-3)),
       mapIdForFloor: floor => 'map_i_town_mine_f_' + String(floor).padStart(3, '0'),
@@ -75,10 +97,12 @@ assert.strictEqual(hole.children.length, 2, 'One disk and one instanced stone ri
 assert.strictEqual(disk.geometry.radius, 0.37, 'The opening retains its original diameter');
 assert.strictEqual(disk.material.color, 0x000000, 'The opening remains black');
 assert.strictEqual(rim.count, 12);
-assert.strictEqual(rim.material, stoneMaterial);
+assert.strictEqual(rim.material, surfacedMaterial, 'Default rim uses the same faceted surface material as the big rocks');
+assert.strictEqual(rim.geometry.remapped, true, 'Instancing retains the final remapped geometry');
+assert.strictEqual(rim.layers.mask, 5, 'Render layers survive conversion to the instanced rim');
 assert.strictEqual(rim.geometry.col, info.transitions[0].col);
 assert.strictEqual(rim.geometry.row, info.transitions[0].row);
-assert.strictEqual(rim.oreUv, true);
+assert.strictEqual(rim.userData.facetedRock, true, 'Faceted surface ownership survives instancing');
 assert.strictEqual(rim.frustumCulled, false, 'No angle-based disappearance under compatibility bounds');
 assert.strictEqual(rim.instanceMatrix.needsUpdate, true);
 assert.strictEqual(grassDisposals, 1);
@@ -93,14 +117,22 @@ assert(new Set(rim.matrices.map(pose => pose.sx)).size > 1, 'Stone sizes vary ar
 assert.strictEqual(descent.revealVisual(mapId, info.transitions[0].col, info.transitions[0].row), true);
 assert.strictEqual(stoneBuilds, 1, 'Restamping a revealed hole reuses its visual');
 assert.strictEqual(info.transitions.length, 1);
+rim.geometry.onDispose(); // The actual mine scene teardown disposes geometries.
+assert.strictEqual(rim.disposed, true, 'Disposing the rim geometry also releases its instance buffer');
 assert.strictEqual(descent.tryReveal(mapId, 2, 2, 'rubble'), false, 'A floor reveals its hole only once');
 
 // Guaranteed fallback once nothing is left to break or kill.
 random = 0.99;
+facetsEnabled = false; // Confirm the optional legacy rock mode still matches its own large rocks.
 const lastMap = 'map_i_town_mine_f_007';
 buildingScenes.set(lastMap, { scene: new Obj3D(), grid, transitions: [] });
 runStates.set(lastMap, { floor: 7, canDescend: true, descentRevealed: false, remainingRocks: 1, remainingEnemies: 0 });
 assert.strictEqual(descent.tryReveal(lastMap, 2, 2, 'rubble'), true, 'Collecting the last rubble always opens the descent');
+const legacyRim = buildingScenes.get(lastMap).scene.children[0].children[1]; // The second floor exercises the nonfaceted path.
+assert.strictEqual(legacyRim.material, stoneMaterial);
+assert.strictEqual(legacyRim.userData.oreUv, true);
+assert.strictEqual(legacyRim.frustumCulled, false);
+facetsEnabled = true;
 
 // The chance is based on *previous* breaks: the first rock keeps its base
 // odds, and ten failed rocks add exactly 20 percentage points to the eleventh.
