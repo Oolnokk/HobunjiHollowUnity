@@ -946,6 +946,7 @@
     if (!AudioCtx) return null;
     try { combatPositionalContext = new AudioCtx(); }
     catch (error) { combatSpatialLastError = String(error?.message || error); return null; }
+    window.EnvironmentalReverb?.registerContext?.(combatPositionalContext); // Lets the room reverb bus build in idle time instead of on the first swing.
     return combatPositionalContext;
   }
 
