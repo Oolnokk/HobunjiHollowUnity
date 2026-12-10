@@ -179,6 +179,7 @@
     if (!turn || !(actualS > 0)) return false;
     const now = clock(); // Retiming preserves the already earned portion.
     const pending = turn.delta * (1 - turnProgress(turn, now));
+    if (Math.abs(pending) <= 1e-8) return false; // A later unrelated action cannot postpone the decay of a completed turn.
     turn.base = dementedYaw(turn, now);
     turn.delta = pending;
     turn.start = now;
@@ -188,7 +189,8 @@
 
   function onDodgeStarted(entity) {
     const roll = entity && panicRolls.get(entity); // Pending panic is created by the real ResourceSystem stamina payment.
-    if (!roll || !entity.dodging || roll.boosted) return false;
+    if (!entity?.dodging || roll?.boosted) return false;
+    if (!roll) { setActionDuration(entity, entity.dodgeT); return false; } // Ordinary dodges also use their authored angular duration.
     entity.dodgeT = Math.max(0, finite(entity.dodgeT)) * roll.multiplier; // Scale the full authored duration BEFORE any movement step, not after the first frame.
     if (entity._enemyDodge) {
       entity._enemyDodge.durationS *= roll.multiplier; // AI dodge owns its remaining swept movement clock separately.
@@ -265,7 +267,10 @@
     const until = falseBearing.get(entity);
     if (!state && until == null) return 0; // No clock sampling or trigonometry for unaffected actors.
     const now = clock();
-    return dementedYaw(state, now) + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
+    const yaw = dementedYaw(state, now);
+    if (state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity); // Expired records leave the hot path on the next actual sample.
+    if (until != null && now >= until) falseBearing.delete(entity);
+    return yaw + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
   }
 
   function cameraYawDeg(entity) {
@@ -303,7 +308,7 @@
     clearRuntime(entity) { activeTurns.delete(entity); panicRolls.delete(entity); falseBearing.delete(entity); heldChargeSigns.delete(entity); window.FeyHypedAttacks?.resetActor?.(entity); },
     movementRotationRad, cameraYawDeg,
     isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
-    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock()), // Diagnostic only.
+    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock() || (falseBearing.get(entity) ?? 0) > clock()), // Prediction and diagnostics; no actor update.
     debugSnapshot: () => ({
       registered, lastEffect, hype: window.FeyHypedAttacks?.debugSnapshot?.() || null,
       playerTurnRadiansRemaining: (() => { const state = activeTurns.get(player()); return state ? state.delta * (1 - turnProgress(state, clock())) : 0; })(),

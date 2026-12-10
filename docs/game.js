@@ -6805,7 +6805,7 @@
       function driftIdleCreature(c, dt, startX, startY) {
         const rs = window.ResourceSystem;
         if (!rs?.hasWindblown?.(c) || rs.windMovementHandled?.(c) || c.x !== startX || c.y !== startY ||
-            c.prone || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb?.phase || c.onBranch ||
+            c.prone || c.dodging || c.lunging || c._banditLunging || c.knockbackT > 0 || c._knockbackLedgeFall || c._cliffClimb?.phase || c.onBranch ||
             c._denHidden || c._animalSleeping || c.tzatzulCapturedBy || c.health <= 0) return false;
         // Idle ground AI has no native walk request, so resolve its zero-intent wind
         // through exactly the same tile-entry owner as a normal walk.
@@ -6881,9 +6881,12 @@
         const localStep = localRoute ? Math.min(step,localRoute.waypointDistance) : step;
         const desiredX = c.x + (motion?.x ?? (localRoute?.x ?? nx) * localStep), desiredY = c.y + (motion?.y ?? (localRoute?.y ?? ny) * localStep);
         const routeClear = localRoute ? creatureLocalSegmentClear(c,prevX,prevY,desiredX,desiredY) : false; // Swept diagonal detours cannot cut through a wall corner.
-        const canMoveX = localRoute ? routeClear : creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c); // Preserve native axis slide for ordinary travel.
+        // Strong wind can cross multiple collision cells in one native update. Only
+        // oversized composed strides need the existing bounded terrain sweep.
+        const sweepComposed = motion?.wind === true && Math.hypot(motion.x, motion.y) > TILE * .28;
+        const canMoveX = localRoute ? routeClear : sweepComposed ? creatureLocalSegmentClear(c, prevX, prevY, desiredX, prevY) : creatureCanEnterTile(c.def, desiredX, c.y, prevX, prevY, c);
         if (canMoveX) c.x = desiredX;
-        const canMoveY = localRoute ? routeClear : creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c); // A detour is committed only as a complete swept segment.
+        const canMoveY = localRoute ? routeClear : sweepComposed ? creatureLocalSegmentClear(c, c.x, prevY, c.x, desiredY) : creatureCanEnterTile(c.def, c.x, desiredY, prevX, prevY, c);
         if (canMoveY) c.y = desiredY;
         const blockedX = Math.abs(desiredX - prevX) > 0.001 && !canMoveX; // Used below to detect a real collision rather than a zero-length axis request.
         const blockedY = Math.abs(desiredY - prevY) > 0.001 && !canMoveY; // Used with blockedX to distinguish collision stalls from ordinary target arrival.
@@ -11065,8 +11068,9 @@
           const aimAngle = player.angle;
           // A no-input dodge is a forward dodge, matching the direction used
           // to enter a climb instead of unexpectedly zipping backward.
-          dirX = Math.cos(aimAngle);
-          dirY = Math.sin(aimAngle);
+          const intent = window.ResourceSystem?.movementIntent?.(player, Math.cos(aimAngle), Math.sin(aimAngle)); // A forward roll without input still inherits steering afflictions.
+          dirX = intent?.x ?? Math.cos(aimAngle);
+          dirY = intent?.y ?? Math.sin(aimAngle);
         }
         const normalDodgeStaminaBefore = Number(player.stamina) || 0; // Used only to determine whether this roll is a paid escape from neck/root grapples.
         const dodgeSpendResult = window.ResourceSystem

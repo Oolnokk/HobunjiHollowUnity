@@ -23,7 +23,7 @@
     "js/combat/combat-input.js?v=20261123autoTargetDisabled1",
     "js/combat/attack-pose-templates.js?v=20261115h01bf772",
     "js/combat/combat-combo.js?v=20261130livingGustAudit1",
-    "js/combat/combat-quickattacks.js?v=20261207quickFinish11",
+    "js/combat/combat-quickattacks.js?v=20261210movementComposer2",
     "js/combat/combat-mounted.js?v=20261210hypedFeyAudit2",
     "js/combat/combat-counter-shield.js?v=20261205h408feb6",
     "js/combat/combat-blink-dodge.js?v=20261210hypedFeyMotion4",
@@ -31,7 +31,7 @@
     "js/combat/combat-flurry.js?v=20261210hypedFeyAudit3",
     "js/combat/combat-loadout-ui.js?v=20261209retireKnockdown1",
     "js/combat/combat-enchantments.js?v=20261210hypedFeyAudit2",
-    "js/combat/fey-illusions.js?v=20261210movementComposer1",
+    "js/combat/fey-illusions.js?v=20261210movementComposer2",
     "js/combat/fey-hyped-attacks.js?v=20261210hypedFeyAudit5",
     "js/combat/weapon-enchantment-vfx.js?v=20261207hbe9b743",
     "js/combat/loadout-weapon-preview.js?v=20261207companionMastery2"
