@@ -214,6 +214,15 @@ try{
     arc.selectedId='shaft';top.onHoldEnd({canceled:true});
     assert.equal(arc.closeCalls,1,'canceled held input closes the selector without choosing a floor');
     assert.equal(destinations.at(-1).y,32,'canceling a wheel does not teleport');
+    // A competing selector during the hold threshold must not turn a denied travel menu into a checkpoint tap.
+    location={x:10.5,z:10.5,y:0};
+    const beforeBlocked=destinations.length;
+    clock+=100;floorZero.onHoldStart({source:'controller:Button2'});
+    arc.mode='entries:unrelated';clock+=360;fireHeldTimers();
+    assert.equal(arc.mode,'entries:unrelated','the delayed shaft arch cannot replace a competing selector');
+    floorZero.onHoldEnd();
+    assert.equal(destinations.length,beforeBlocked,'a denied held menu cannot fall through to checkpoint tap travel');
+    arc.mode=null;
     const multiSaved=multi.owner.serializeProgress();
     multi.owner.dispose();
     const reentered=spawn();
