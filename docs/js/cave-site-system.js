@@ -723,12 +723,13 @@
   }
 
   function puzzleDifficultyFor(profile, part, roll) {
-    const fallback = 1 + Math.min(4, Math.floor(Math.max(0, roll) * 5));
+    const safeRoll = Math.max(0, Math.min(.999999999, Number(roll) || 0)); // Clamp invalid editor/test inputs.
+    const fallback = 1 + Math.floor(safeRoll * 5);
     if (!profile?.signature || typeof window.EnemyTierProgression?.rollPuzzleDifficulty !== 'function') return fallback;
     const state = stateFor(profile);
     const field = part === 'exterior' ? 'outdoorPuzzleDifficulty' : 'puzzleDifficulty'; // Separate locks for independent exterior and interior challenges.
     if (Number.isInteger(state[field]) && state[field] >= 1 && state[field] <= 5) return state[field];
-    state[field] = window.EnemyTierProgression.rollPuzzleDifficulty(() => roll);
+    state[field] = window.EnemyTierProgression.rollPuzzleDifficulty(() => safeRoll);
     persistState(true); // Snapshot now, coalesce the actual save outside the generation frame.
     return state[field];
   }
@@ -1662,7 +1663,7 @@
       && !plan.shattercasks.some(charge => Math.hypot(charge.col-tile.col,charge.row-tile.row)<4));
     if (contents===TYPES.PUZZLE_CAVE && plan.puzzleCave?.kind==='fireSconces'){
       // A single charge can ignite only one distant sconce if the player misses the
-      // midpoint. Provide two expendable charges on guaranteed navigable chamber
+      // midpoint. Provide one expendable charge per target on guaranteed navigable chamber
       // floor, so Fire Flasks are an alternative rather than a softlock requirement.
       const chamber=plan.puzzleCave; // Authoritative carved room and entrance-side supply center.
       const floorKeys=new Set(allTiles.map(tile=>tileKey(tile.col,tile.row))); // New floor after CavernGenerator expanded the room.
