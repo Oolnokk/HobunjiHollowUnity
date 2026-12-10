@@ -57,6 +57,7 @@ assert.equal(quickEditorTemplates.length, 24);
 assert.equal(new Set(quickEditorTemplates.map(([a]) => a.id)).size, quickEditorTemplates.length);
 for (const [action, visual] of quickEditorTemplates) {
   assert.deepEqual(Array.from(action.statsPath), ['quickAttacks', 'techniques', action.quickTechniqueId]);
+  assert.equal(visual.toolKey, undefined, 'Quick Attack presets must not replace the selected preview weapon');
   const runtime = T.poseFor(action.quickTemplateId);
   for (const key of ['neutral','windup','strike']) assert.equal(JSON.stringify(runtime[key]), JSON.stringify(visual[key]));
 }
