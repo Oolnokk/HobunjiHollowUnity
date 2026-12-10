@@ -26584,6 +26584,7 @@
           const sampled = SharedAttackPose.samplePose(
             _toolPoseSample, combatSwingPose, STYLE_NEUTRAL_POSE[anim] || STYLE_NEUTRAL_POSE.thrust,
             progress, WF, SF, poseHoldFrac, combatSwingSign, combatSwingPower, combatSwingSequence,
+            -playerToolBaseX, playerPoseCentroidY - playerToolBaseY, Math.abs(playerToolBaseX) * 0.6,
           );
           toolHolder.scale.setScalar(sampled.scale);
           window.WeaponStanceDropRuntime?.noteSwingSink(sampled.bodySink, sampled.bodyYawRad * 180 / Math.PI);
@@ -26750,7 +26751,8 @@
           // The raise/slam/return table is SharedAttackPose.LEGACY_CHOP_POSE
           // (the same endpoints the Light/Heavy stance baker converts).
           const chopSample = SharedAttackPose.samplePose(
-            _toolPoseSample, SharedAttackPose.LEGACY_CHOP_POSE, STYLE_NEUTRAL_POSE.chop,
+            _toolPoseSample, !combatSwingAnim && activeTool === 'hoe' && equipmentSlots.hoe === 'bronzehoe'
+              ? SharedAttackPose.BRONZE_HOE_CHOP_POSE : SharedAttackPose.LEGACY_CHOP_POSE, STYLE_NEUTRAL_POSE.chop,
             progress, WF, SF, HF, 1, power, 'attack',
           );
 

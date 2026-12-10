@@ -4,6 +4,8 @@ const vm=require('node:vm');
 const context={window:{}};
 vm.runInNewContext(fs.readFileSync('docs/js/held-ground-pose.js','utf8'),context);
 const {contractedZ,minimumY,chooseAngle}=context.window.HeldGroundPose;
+assert.equal(context.window.HeldGroundPose.originalGeometryFor(undefined),undefined,"cold editor can ask before the tool mesh exists");
+assert.doesNotThrow(()=>context.window.HeldGroundPose.prepareGeometryUpdate(undefined));
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,`${a} vs ${b}`);
 const segments=[{a:-2,b:-1},{a:1,b:3}];
 close(contractedZ(0,0,segments,.5),0);

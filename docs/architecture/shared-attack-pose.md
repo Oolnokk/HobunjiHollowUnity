@@ -76,3 +76,35 @@ A pose that is neither 2H nor Dual Wield used to leave the free hand on the loco
 An enemy's Charged Breaker covers the first part of the player's decelerating held-windup curve (`Combat.windupCurve`, the bare curve) over its own windup, so its pose, hands and blade twist reach the charge at the same rate the player's do. Weapon shape speed (`weapon-shape-stats.js`) shortens both sides' windup alike, so the enemy's curve span is its windup times speed over `MAX_CHARGE_S`. `Combat.windupPoseProgress` additionally applies the player's own held-ability transforms (Furious Charged Breaker); enemies never use it, and their hand-grip calls pass `heldTransforms: false` and the charge fraction as `poseScale`.
 
 Tests: `node scripts/run-tests.js shared-attack-pose player-pose-golden attack-editor-shared enemy-weapon-stances dual-wield enemy-player-attack-parity`. `test-enemy-player-attack-parity.js` runs the player's real combo/quick-attack code and the enemy's real fire functions and renderer, and checks they sample the same swing.
+
+## Calculated overhead strike travel
+
+Attack Editor → **Timing keyframes → Strike path → Overhead arc**
+writes `poses.strike.path: "overhead"` to the animation export. The single hint
+selects the upper path; the two poses and a pitch change cannot distinguish an
+overhead strike from a low or straight strike on their own. The shared sampler
+derives lift from the pitch travel and the larger of the two distances from the
+hand anchor in the up/forward plane. It tapers the lift to zero with zero slope
+at Windup and Strike. The rule changes only the shared holder's vertical
+translation, not the angle or orientation of either hand's weapon. Existing
+placement, arm scaling, and hand attachment code still apply. The path does
+not guarantee that every arbitrary authored pose clears every portrait or hat.
+
+The Bronze Hoe chore chop is the first live prototype. Select **Bronze Hoe —
+Overhead Chop** in the editor to compare it against **Straight**. Other tools, existing Quick
+Attacks, head-relative animations and ranged sequences keep their previous
+paths unless a supported attack is authored with the hint. Impact poses and
+phase times are unchanged. Combat still resolves via its existing strike
+windows and geometry, not continuous collisions along this visual arc. No
+extra hit queries, scene scans or frame callbacks are introduced.
+
+**Calculated arc** derives the bend direction from the relative weapon
+orientation (the same YXZ rotation order as the renderers). **Body clearance
+only** leaves a clear thrust straight, but routes a body-crossing thrust around
+the torso even without a weapon turn. The calculated mode also uses this
+detour when needed. Player, NPC and editor pass the actor's own body center
+relative to the tool anchor; an ellipsoid accounts for height as well as
+sideways and forward clearance. Inward curved paths are capped before they
+can enter that envelope. This protects the holder point, not the entire
+weapon or limbs. Both authored endpoints
+stay exact, so an endpoint already embedded in the torso needs reauthoring.
