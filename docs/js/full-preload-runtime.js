@@ -2,8 +2,10 @@
 (() => {
   'use strict';
   if(window.FullPreloadRuntime)return;
-  const DEADLINE_MS=10*60*1000; // Hard safety limit only for this desktop experiment.
-  const IMAGE_BUDGET=512*1024*1024; // Decoded RGBA estimate; not a measurement of browser process memory.
+  const DEADLINE_MS=20*60*1000; // Hard safety limit; successful preparation releases the loader immediately.
+  const desktop8GiB = !globalThis.matchMedia?.('(pointer: coarse)')?.matches && (Number(globalThis.navigator?.deviceMemory)>=8 || (!Number(globalThis.navigator?.deviceMemory) && typeof globalThis.matchMedia==='function')); // Desktop fallback assumes 8 GiB system RAM; explicit low-memory/coarse devices keep the smaller budget.
+  const IMAGE_BUDGET=(desktop8GiB?1024:512)*1024*1024; // Decoded RGBA estimate, not a browser process or GPU limit.
+  const ART_BUDGET=(desktop8GiB?768:384)*1024*1024; // Estimated generated animal canvas/texture pairs; consumed by full boot art.
   const SOURCE_MANIFEST='config/full-preload-manifest.json';
   const SOURCE_BUDGET=256*1024*1024; // Compressed source bytes, distinct from decoded images and geometry.
   const sources=new Map(); // Exact same-origin URLs, reused by the real audio decoders.
@@ -19,7 +21,7 @@
   function snapshot(){
     if(!job)return null;
     const {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,zoneReports,art,error,started,finished}=job;
-    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,imageDecodeFailures:job.imageDecodeFailures,imagesOverBudget:job.imagesOverBudget,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
+    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,imageBudgetBytes:IMAGE_BUDGET,artBudgetBytes:ART_BUDGET,deadlineMs:DEADLINE_MS,imageDecodeFailures:job.imageDecodeFailures,imagesOverBudget:job.imagesOverBudget,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
   }
   function cancel(generation){
     if(job?.generation!==generation||job.status!=='preparing')return;
@@ -138,8 +140,8 @@
     const started=now();
     job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],decodedImageBytes:0,imagesDecoded:0,imageDecodeFailures:0,imagesOverBudget:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController()};
     const j=job;
-    j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='10-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();}},DEADLINE_MS);
+    j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='20-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();}},DEADLINE_MS);
     void run(j,hooks);
   }
-  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active,fetchAsset});
+  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active,fetchAsset,artBudgetBytes:ART_BUDGET});
 })();

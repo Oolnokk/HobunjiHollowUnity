@@ -269,8 +269,8 @@
   <script src="js/veteran-wildlife.js?v=20261208ambientHunt2"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
-  <script src="js/creature-texture-cache.js?v=20261105h5c6c35c"></script>
-  <script src="js/creature-genetics-render.js?v=20261210sw01d1"></script>
+  <script src="js/creature-texture-cache.js?v=20261210preloadBudget1"></script>
+  <script src="js/creature-genetics-render.js?v=20261210preloadBudget1"></script>
   <script src="js/baby-animal-head-warp.js?v=20261119h47dfbdf"></script> <!-- Idle chathead alpha mask for babies and eligible genetically Small pet variants; final art includes coat patterns and eyes. -->
   <script src="js/honeyfuzzle-swarm.js?v=20261205h6fdc784"></script> <!-- Honeyfuzzle swarm renderer: instanced translucent fly-pose blend plus genotype-tinted tail/spectacles; wild and stable creatures link through shared Combat deps. -->
   <script src="js/honeyfuzzle-colors.js?v=20261130queenSelect1"></script> <!-- Honeyfuzzle color regions and backward-compatible queen genetics FIFO. -->
@@ -972,7 +972,7 @@
        each zone's deterministic complete tile blueprint. -->
   <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
   <script src="js/player-tile-events.js?v=20261117tileSignals3"></script> <!-- Shared tile transitions for stationary-world caches. -->
-  <script src="js/wilderness-chunks.js?v=20261210smoothstrideMerge1"></script>
+  <script src="js/wilderness-chunks.js?v=20261210preloadBudget1"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
        outline layer 4 plus the depth-only replay game.js runs before its
        outline passes (window.PngPlaneOutlineOccluder; game.js calls init). -->
@@ -2946,8 +2946,8 @@
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
-  <script src="js/full-preload-runtime.js?v=20261210fullBoot4"></script>
-  <script src="js/loading-screen-runtime.js?v=20261210smoothstrideMerge2"></script>
+  <script src="js/full-preload-runtime.js?v=20261210preloadBudget1"></script>
+  <script src="js/loading-screen-runtime.js?v=20261210preloadBudget1"></script>
   <!-- Background requests/assets: no panel or render-loop polling. -->
   <script src="js/live-loading-status.js?v=20261206h83f46c2"></script>
   <!-- Secondary proximity dialogue: NPC chathead greetings, companion
@@ -3077,7 +3077,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210marchPerf1"></script>
+  <script src="game.js?v=20261210preloadBudget1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

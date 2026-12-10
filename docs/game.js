@@ -36156,7 +36156,7 @@
       const fullBootArtPins=new Map(); // Holds actual generated texture cache entries, not a second composition cache.
       async function prepareFullBootCreatureArt(generation) {
         const api=window.CreatureGeneticsRender;
-        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024,
+        const stats={prepared:0,failed:0,skipped:0,budgetBytes:window.FullPreloadRuntime?.artBudgetBytes ?? 384*1024*1024,
           firstPrepared:0,firstFailed:0,firstSkipped:0,extraPrepared:0,extraFailed:0,extraSkipped:0,cached:0}; // Report first appearances separately from optional poses.
         if(!api)return stats;
         const active=()=>window.FullPreloadRuntime?.isActive?.(generation)===true; // Guard every async preload boundary.

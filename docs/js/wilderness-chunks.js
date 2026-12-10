@@ -33,7 +33,7 @@
   let lungePriorityEnabled = true; // Device-local switch for ordering existing paced requests.
   const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
   const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu', 'full']; // Developer-only, applied during the next covered wilderness entry.
-  const RESIDENCY_MAX_MS = 120000; // Bounded experiment; return to normal streaming on failure or timeout.
+  const RESIDENCY_MAX_MS = 5 * 60 * 1000; // Per-map covered preparation cap; fall back only on failure or timeout.
   const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
   const FULL_WORLD_CPU_BYTES = (LOW_MEMORY_STREAMING ? 384 : 1536) * 1024 * 1024; // Aggregate unique chunk-buffer estimate, separate from per-map and texture budgets.
   const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.

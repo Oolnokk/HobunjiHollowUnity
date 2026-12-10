@@ -4,8 +4,9 @@
   'use strict';
   const caches = new Set(); // Contains only the two runtime cache owners, never animal objects.
   const disposedOwners = new WeakSet(); // Rejects late asynchronous loads for avatars already removed.
-  const UNUSED_BYTES_LIMIT = 24 * 1024 * 1024; // Per-cache estimated CPU canvas + GPU pair budget for unused frames.
-  const UNUSED_ENTRY_LIMIT = 64; // Also bounds tiny textures and key strings.
+  const desktop8GiB = !globalThis.matchMedia?.('(pointer: coarse)')?.matches && (Number(globalThis.navigator?.deviceMemory)>=8 || (!Number(globalThis.navigator?.deviceMemory) && typeof globalThis.matchMedia==='function')); // Desktop defaults assume 8 GiB RAM, not VRAM; explicit low-memory/coarse devices retain the old limits.
+  const UNUSED_BYTES_LIMIT = (desktop8GiB ? 96 : 24) * 1024 * 1024; // Per-cache estimated CPU canvas + GPU pair budget for unused frames.
+  const UNUSED_ENTRY_LIMIT = desktop8GiB ? 256 : 64; // Also bounds tiny textures and key strings.
   const WORKING_SET_MS = 30000; // How long an on-screen animal's other frames (blink, run cycle) stay protected after last use.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -27,7 +28,7 @@
     // While any owner shows one frame of a set, the set's other frames that
     // were shown recently are kept too. Pinning only the bound frame let
     // walking/blinking animals evict the frames they had just left (each
-    // composite is ~12MB against a 24MB idle budget), so every frame swap
+    // composite is ~12MB against the original 24MB idle budget), so every frame swap
     // flashed the plain sprite and recomposed colors, patterns and eyes from
     // scratch. Frames an on-screen animal hasn't used for WORKING_SET_MS (run
     // frames of an animal standing still) stay evictable, bounding memory to
@@ -146,7 +147,7 @@
     }
 
     function snapshot() {
-      return { name, entries: entries.size, livePairs: entries.size - unused.size, unusedPairs: unused.size, pinnedFrameSets: setOwners.size, estimatedBytes: totalBytes, unusedEstimatedBytes: unusedBytes, unusedBudgetBytes: UNUSED_BYTES_LIMIT, evictions }; // On-demand scalars for mobile memory reports.
+      return { name, entries: entries.size, livePairs: entries.size - unused.size, unusedPairs: unused.size, pinnedFrameSets: setOwners.size, estimatedBytes: totalBytes, unusedEstimatedBytes: unusedBytes, unusedBudgetBytes: UNUSED_BYTES_LIMIT, unusedEntryLimit: UNUSED_ENTRY_LIMIT, evictions }; // On-demand scalars for mobile memory reports.
     }
 
     const keyFor = owner => owners.get(owner) ?? null; // The generated frame this owner currently has bound (or is waiting on).

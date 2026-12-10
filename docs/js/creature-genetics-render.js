@@ -316,12 +316,14 @@
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
-  const RECOLOR_CACHE_LIMIT = 96; // Also bounds tiny images/keys and unresolved recolor promises.
+  const desktop8GiB = !globalThis.matchMedia?.('(pointer: coarse)')?.matches && (Number(globalThis.navigator?.deviceMemory)>=8 || (!Number(globalThis.navigator?.deviceMemory) && typeof globalThis.matchMedia==='function')); // Used for desktop native recolor cache defaults; retain mobile/low-memory limits.
+  const RECOLOR_CACHE_LIMIT = desktop8GiB ? 384 : 96; // Also bounds tiny images/keys and unresolved recolor promises.
   const RECOLOR_CACHE_BYTES = (() => {
-    // Explicit page-local A/B budget; default stays mobile-safe. No persisted preference.
+    // Explicit page-local A/B budget overrides the device-profile default. No persisted preference.
     const raw = typeof URLSearchParams === 'function' ? new URLSearchParams(globalThis.location?.search || '').get('recolorCacheMiB') : null;
-    const mib = raw !== null && /^\d+$/.test(raw) ? Number(raw) : 24;
-    return (Number.isSafeInteger(mib) && mib >= 24 && mib <= 128 ? mib : 24) * 1024 * 1024;
+    const defaultMiB = desktop8GiB ? 128 : 24; // Default native recolor retention for this device profile.
+    const mib = raw !== null && /^\d+$/.test(raw) ? Number(raw) : defaultMiB;
+    return (Number.isSafeInteger(mib) && mib >= 24 && mib <= 128 ? mib : defaultMiB) * 1024 * 1024;
   })(); // Resolved native canvas estimates; distinct from finished GPU textures.
   const recolorBytesByKey = new Map(); // Accounts only images still retained by the authoritative recolor cache.
   let recolorBytes = 0; // Updated on resolution/eviction, never by per-frame scene scans.
@@ -1110,7 +1112,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { preloadSource: loadImage, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { preloadSource: loadImage, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);
