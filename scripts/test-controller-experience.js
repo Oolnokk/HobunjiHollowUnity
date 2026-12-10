@@ -247,8 +247,8 @@ function testArchHand(action, code, expected) {
   assert.equal(w.ControllerSelectionUI.getDebug().selectionStick, null);
 }
 for (const action of ['toolSelect','itemSelect','utilityMenu']) {
-  for (const code of ['Button0','Button1','Button2','Button3','Button9']) testArchHand(action, code, 'left');
-  for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button11','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
+  for (const code of ['Button0','Button1','Button2','Button3','Button9','Button11','RightStickLeft','RightStickRight','RightStickUp','RightStickDown']) testArchHand(action, code, 'left');
+  for (const code of ['Button4','Button5','Button6','Button7','Button8','Button10','Button12','Button13','Button14','Button15','LeftTrigger','RightTrigger']) testArchHand(action, code, 'right');
 }
 assert.match(gameSource, /potionAction3Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'potion captures the actual physical opener');
 assert.match(gameSource, /rangedAmmoAction2Press\.selectionStick = window\.ControllerSelectionUI\?\.stickForOpener\?\.\(source\)/, 'ammo captures the actual physical opener');
