@@ -15,6 +15,7 @@ for(const key of ['ruinDefensePlinth','keyStatueDispenser','ruinPillarBroken']){
 }
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.behavior,'burdenPlate');
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.requiredBurdenKind,'keyStatue');
+assert.equal(Defense.PRESS_SECONDS,60,'the defense lasts a full minute');
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.motion?.durationSeconds,Defense.PRESS_SECONDS);
 assert.equal(authoredAssets.keyStatueDispenser.puzzle?.behavior,'keyStatue');
 assert.equal(authoredAssets.keyStatueDispenser.puzzle?.payloadPartId,'key_statue_button');
@@ -54,6 +55,7 @@ function harness(id,overrides={}){
       assert.equal(mapId,'map_i_dev_random_ruin');
       nodes.set(record.id,group);
       group.userData.__puzzleOverride=record.puzzle;
+       group.userData.__encounterDrivenPress=record.encounterDrivenPress;
       return true;
     },
     getNode:(mapId,name)=>nodes.get(name)||null,
@@ -105,7 +107,8 @@ async function flush(){
   assert(one.dispensers.every(d=>d.statueVisual==='harlyaoGhostArmy'),
     'the skeleton fight, not unrelated statue dispensers, opts into the carved Ghost Army soldier');
   assert.equal(one.nodes.get(rec.plinthId).userData.__puzzleOverride.motion.durationSeconds,Defense.PRESS_SECONDS,
-    'authored plinth and combat waves use the exact same 30-second objective clock');
+    'authored plinth and combat waves use the exact same 60-second objective clock');
+  assert.equal(one.nodes.get(rec.plinthId).userData.__encounterDrivenPress,true,'native plinth opts into the encounter clock');
   assert.equal(one.encounters.length,1,'one real combat encounter per defence chamber');
   const combat=one.encounters[0];
   assert.equal(combat.objective.plinthId,rec.plinthId);
@@ -167,5 +170,5 @@ async function flush(){
   assert(!pending.instance.ready&&!pending.encounters.length&&!pending.nodes.size,
     'leaving the ruin during async preload cannot resurrect enemies, controls, or furniture');
 
-  console.log('ok layered statue defence: real authored plan, 30s objective, replenishable key statue, enemy waves, retry, teardown');
+  console.log('ok layered statue defence: real authored plan, 60s objective, replenishable key statue, enemy waves, retry, teardown');
 })().catch(error=>{console.error(error);process.exitCode=1;});

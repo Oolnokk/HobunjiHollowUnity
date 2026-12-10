@@ -466,9 +466,17 @@
     if(sourcePoint)world.source=buildSourceBrazier(kit,sourcePoint,0);
     const netRooms=[rooms[Math.min(rooms.length-1,1)]||rooms[0]];
     if(rooms.length>=4&&rooms[rooms.length-1]!==netRooms[0])netRooms.push(rooms[rooms.length-1]);
-    netRooms.forEach((room,index)=>{
-      const point=choosePoint(kit,context,room,index?'alternate':'edge')||sourcePoint;
-      if(point)buildNet(point,world.ceilingY,index);
+    const netPoints=[]; // Keep optional fire rewards separated from their fuel and one another.
+    if(sourcePoint)netRooms.forEach((room,index)=>{
+      const candidates=[room,...rooms.filter(candidate=>candidate!==room)];
+      let point=null; // If this room has no sufficiently distant supported site, try another room rather than spawning on the ignition source.
+      for(const candidate of candidates){
+        point=floorPoints(kit,context,candidate)
+          .filter(p=>distanceSq(p,sourcePoint)>=25&&netPoints.every(other=>distanceSq(p,other)>=4))
+          .sort((a,b)=>distanceSq(b,sourcePoint)-distanceSq(a,sourcePoint)||a.x-b.x||a.z-b.z)[0]||null;
+        if(point)break;
+      }
+      if(point){netPoints.push(point);buildNet(point,world.ceilingY,index);}
     });
     buildThemeMechanisms(kit,context);
     // Nets, braziers and icicle shells are intentionally non-blocking; only Tothal ice walls register a solid footprint.

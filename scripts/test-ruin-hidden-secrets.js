@@ -129,6 +129,14 @@ assert(nestControl.liveBirth,'the ordinary live-birth nest contract owns the tak
 assert.equal(forced.broodBlocks.length,2);
 assert.deepEqual(forced.broodBlocks.map(b=>b.height),[.82,1.64]);
 assert(forced.broodBlocks.every(b=>pushBlocks.has(b.block)));
+const [shortStone,tallStone]=forced.broodBlocks;
+assert(Math.abs(shortStone.homeZ-tallStone.homeZ)>=2,'nest stones never spawn side by side');
+assert(Math.hypot(shortStone.homeX-tallStone.homeX,shortStone.homeZ-tallStone.homeZ)>=Math.sqrt(5),'nest stones have separate homes');
+for(const stone of forced.broodBlocks){
+  const bounds=stone.block.userData.broodPushBounds;
+  assert.deepEqual(bounds,{minX:forcedRoom.x+1.25,maxX:forcedRoom.x+forcedRoom.w-1.25,minZ:forcedRoom.z+1.25,maxZ:forcedRoom.z+forcedRoom.d-1.25});
+  assert(stone.homeX>=bounds.minX&&stone.homeX<=bounds.maxX&&stone.homeZ>=bounds.minZ&&stone.homeZ<=bounds.maxZ,'stone starts inside its recoverable wall margin');
+}
 const [reservedCourse]=forced.group.userData.ruinPlacementReservations;
 assert(reservedCourse,'the live brood scene publishes its future push course');
 for(const b of forced.broodBlocks){
@@ -212,6 +220,43 @@ assert.equal(api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOpti
 global.DynamicSurfaces.sampleSupport=priorSupport;
 assert.equal(controls.size,0);
 assert.equal(global.DynamicSurfaces.blockers.size,0);
+// Exercise deterministic generation over the minimum supported dimensions and normal wing sizes.
+const observedHomes=new Set();
+for(const [w,d] of [[6,6],[9,9],[9,15],[15,9],[19,15]]){
+  for(let seed=0;seed<16;seed++){
+    const testRoom={...forcedRoom,id:'course-'+w+'-'+d,w,d};
+    const owner=api.create({...forcedOptions,room:testRoom,parent:new Group(),seed,forceBrood:true});
+    assert(owner?.nest,'flat supported room has a valid course: '+w+'x'+d+' seed '+seed);
+    const snap=owner.snapshot(),stones=snap.broodBlocks.map(b=>({x:b.homeX,z:b.homeZ}));
+    const routes=snap.broodRoutes;
+    observedHomes.add(JSON.stringify(stones));
+    assert(Math.abs(stones[0].z-stones[1].z)>=2);
+    assert(Math.hypot(stones[0].x-stones[1].x,stones[0].z-stones[1].z)>=Math.sqrt(5));
+    for(let i=0;i<2;i++){
+      for(const waypoint of routes[i]){
+        const dx=waypoint.x-stones[i].x,dz=waypoint.z-stones[i].z;
+        assert(!dx||!dz,'all waypoints follow the native cardinal lattice');
+        assert.equal((Math.abs(dx)+Math.abs(dz))%.5,0);
+        const sx=Math.sign(dx),sz=Math.sign(dz);
+        for(let n=0;n<(Math.abs(dx)+Math.abs(dz))/.5;n++){
+          // A real player-sized stance must fit behind the face and not intersect the other stone.
+          const px=stones[i].x-sx*.72,pz=stones[i].z-sz*.72;
+          assert(px>=testRoom.x+.28&&px<=testRoom.x+w-.28&&pz>=testRoom.z+.28&&pz<=testRoom.z+d-.28);
+          assert(Math.abs(px-stones[1-i].x)>=.69||Math.abs(pz-stones[1-i].z)>=.69);
+          stones[i].x+=sx*.5;stones[i].z+=sz*.5;
+          assert(stones[i].x>=testRoom.x+1.25&&stones[i].x<=testRoom.x+w-1.25);
+          assert(stones[i].z>=testRoom.z+1.25&&stones[i].z<=testRoom.z+d-1.25);
+        }
+      }
+    }
+    assert.equal(Math.abs(stones[0].x-stones[1].x),1);
+    assert.equal(stones[0].z,stones[1].z);
+    assert(Math.abs(Math.abs(stones[1].z-snap.nestPosition.z)-1.05)<1e-8,'matches physically tested final jump geometry');
+    owner.dispose();
+  }
+}
+assert(observedHomes.size>8,'different dimensions and seeds produce varied homes');
+assert.equal(pushBlocks.size,0,'all multi-seed test courses release their native push registrations');
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.
 global.DynamicSurfaces.sampleSupport=()=>({y:room.y+2});
 assert.equal(api.create({room,seed:noFloorSeed,theme:'kanthic',parent:new Group(),THREE}),null,
@@ -256,7 +301,7 @@ for(const [key,seed] of Object.entries(found)){
    const gate=owner.gate.position;
    const source=owner.ignitionSource;
    const blocked=(point,y=undefined,scope=area)=>AreaFootprintBlockers.blocksBox(scope,point.x,point.z,.15,y);
-   assert(source&&Math.hypot(source.x-owner.firePoint.x,source.z-owner.firePoint.z)>2.5);
+   assert(source&&Math.hypot(source.x-owner.firePoint.x,source.z-owner.firePoint.z)>=Math.max(5,Math.min(room.w,room.d)*.4),'fire source requires a room-scale trip');
    assert.equal(flames,1);
    assert(flameUpdates>0);
    assert(owner.group.children.some(node=>node.children.some(part=>part.userData.fireHazard)),
