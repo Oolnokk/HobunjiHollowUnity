@@ -210,6 +210,50 @@ function worldYaw(node) {
       assert.equal(state.offMesh.visible, false, 'socket-only copy stays invisible');
     }
   }
+  // The live idle bake takes priority over a still-fresh attack sample.
+  // A non-unit weapon scale and displaced child must survive the counterpart
+  // transfer: the holder pivot is not the same as the rendered weapon center.
+  const bakedIdle = { x: -.13, y: .21, z: .15, pitch: 0, yaw: 0, roll: 0 };
+  win.WeaponToolStances.lastBakedIdlePose = () => bakedIdle;
+  player.rotation.y = 0;
+  holder.scale.setScalar(1.7);
+  plane.position.set(.11, -.2, .07);
+  const idleBase = new THREE.Vector3(.3, .8, .1);
+  const idleAxes = { x: .5, y: .65, z: .8 };
+  holder.position.copy(idleBase).add(new THREE.Vector3(bakedIdle.x * idleAxes.x, bakedIdle.y * idleAxes.y, bakedIdle.z * idleAxes.z));
+  holder.quaternion.identity();
+  scaler.recordPoseDisplacementAxes(holder.position, idleAxes.x, idleAxes.y, idleAxes.z);
+  dual.setCarriedPose(mainPose); // Intentionally different stale sample.
+  scene.updateMatrixWorld(true);
+  let state = dual.syncNow(record);
+  const desiredIdle = new THREE.Vector3(-idleBase.x + otherPose.x * idleAxes.x, idleBase.y + otherPose.y * idleAxes.y, idleBase.z + otherPose.z * idleAxes.z)
+    .addScaledVector(plane.position, holder.scale.x);
+  nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), desiredIdle, 'baked idle pose and non-unit child offset are preserved');
+  nearVector(state.offMesh.getWorldScale(new THREE.Vector3()), new THREE.Vector3(1.7,1.7,1.7), 'derived holder preserves weapon scale');
+
+  // Hostile avatars have a visual facing offset from the actual combat pose
+  // frame. The reflected clone must use the combat frame, even when yaw turns.
+  const enemy = new THREE.Group(), enemyHolder = new THREE.Group();
+  const enemyPlane = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshBasicMaterial());
+  enemyPlane.userData.toolPlane = enemyPlane;
+  enemyHolder.add(enemyPlane); scene.add(enemy, enemyHolder);
+  enemy.userData.proceduralHandToolHolder = enemyHolder;
+  enemy.userData.proceduralHandAnimationGrip = { dualWieldInfluence: 1, dualWieldIdleBlend: 1 };
+  enemy.userData.poseFrameYawOffsetRad = .7;
+  enemy.userData.armLengthBySide = { left: .4, right: .4 };
+  enemy.position.set(3,0,2);
+  const enemyRecord = { avatarRoot: enemy, rig: { avatarRoot: enemy, parent: enemy } };
+  for (const yaw of [-1.7, .2, 2.3]) {
+    enemy.rotation.y = yaw - enemy.userData.poseFrameYawOffsetRad;
+    enemyHolder.position.copy(enemy.position).add(new THREE.Vector3(.4, .8, .2).applyAxisAngle(UP, yaw));
+    enemyHolder.quaternion.setFromAxisAngle(UP, yaw);
+    scene.updateMatrixWorld(true);
+    state = dual.syncNow(enemyRecord);
+    const mainPoint = state.mainMesh.getWorldPosition(new THREE.Vector3());
+    const right = new THREE.Vector3(1,0,0).applyAxisAngle(UP, yaw);
+    const expected = mainPoint.clone().addScaledVector(right, -2 * mainPoint.clone().sub(enemy.position).dot(right));
+    nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), expected, 'hostile mirror uses combat yaw, not portrait yaw');
+  }
   console.log('offhand anatomical pose offsets: real clone, grip, yaw, asymmetry and independent stance checks passed');
 }
 
