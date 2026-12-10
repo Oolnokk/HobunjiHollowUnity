@@ -230,6 +230,26 @@ emit(listeners, 'hobunji-resource-change', { entity: player, delta: -30, immedia
 assert.equal(played.length, beforeDirect + 1);
 assert(played.at(-1).url.includes('sfx_pain_'));
 
+// Affliction pain must win against a grunt, but never duplicate its flagged damage event.
+played.at(-1).handle.finish();
+now = 22000;
+const punishmentOwner = W.CharacterVoiceOwner.request(player, { kind: 'active', priority: W.CharacterVoiceOwner.priorities.active });
+const beforePunishment = played.length;
+emit(listeners, 'hobunji-resource-change', { entity: player, delta: -5, immediate: true, actionPunishment: true });
+assert.equal(played.length, beforePunishment, 'tagged Wounded/Infected events do not double-play');
+W.CombatVocalizations.playAfflictionPunishment(player, 5, 'staminaSpend');
+assert.equal(played.length, beforePunishment + 1, 'action punishment vocalizes over the action grunt');
+assert.equal(punishmentOwner.preempted, true);
+assert(played.at(-1).url.includes('sfx_pain_'));
+assert.equal(W.CombatVocalizations.debugSnapshot().lastPain.cause, 'staminaSpend');
+W.CombatVocalizations.playAfflictionPunishment(player, 1, 'staminaSpend');
+assert.equal(played.length, beforePunishment + 1, 'continuous punishment is throttled');
+played.at(-1).handle.finish();
+now += 501;
+W.CombatVocalizations.playAfflictionPunishment(player, 2, 'windblownStamina');
+assert.equal(played.length, beforePunishment + 2, 'punishment repeats at the authored cadence');
+played.at(-1).handle.finish();
+
 // DoT vocalizations throttle to the authored half-second cadence.
 now = 30000;
 const beforeDot = played.length;
@@ -322,6 +342,13 @@ assert.equal(played.at(-1).extraWetBoost, 0.2, 'NPC voice uses distance-aware en
 assert.equal(played.at(-1).area, 'test-area', 'NPC voice forwards its physical area to reverb');
 assert.equal(played.at(-1).volume, 0.9 * 0.25, 'distant NPC pain uses 3D attenuation instead of full local volume');
 assert(played.at(-1).lowpassHz < 18000, 'far NPC pain loses direct high frequencies');
+played.at(-1).handle.finish();
+
+const beforeNpcPunishment = played.length;
+W.CombatVocalizations.playAfflictionPunishment(npc, 4, 'staminaSpend');
+assert.equal(played.length, beforeNpcPunishment + 1, 'NPC punishment uses the same pain path');
+assert(played.at(-1).pitchSemitones > 7.5, 'NPC punishment preserves species/gender pitch');
+assert.equal(played.at(-1).panX, 0.5, 'NPC punishment remains spatial');
 played.at(-1).handle.finish();
 
 scheduledBreath({ timestamp: 51000 });

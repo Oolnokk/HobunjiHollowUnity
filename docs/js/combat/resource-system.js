@@ -616,7 +616,8 @@
     const spend = quantizedWindFootingCost(entity, total);
     windFootingRemainders.set(entity, Math.max(0, total - spend));
     if (spend > 0) {
-      (window.ResourceSystem?.spendFooting || spendFooting)(entity, spend, "Windblown movement", { effectiveCost: true }); // Preserve recovery-delay and any later transaction observers.
+      const lost = (window.ResourceSystem?.spendFooting || spendFooting)(entity, spend, "Windblown movement", { effectiveCost: true }); // Preserve recovery-delay and any later transaction observers.
+      if (lost > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, lost, "windblownStamina"); // Only committed, unabsorbed movement Footing loss can vocalize.
       if (entity.footing <= 0 && !entity.prone) {
         windFootingRemainders.delete(entity); // A prior fall never lends a fractional charge to the next recovery.
         (onDepleted || window.Combat?.deps?.movementFootingDepleted)?.(entity, motion.windX, motion.windY);
@@ -1388,17 +1389,19 @@
   // docs above) proportional to how much of the band the spend crossed.
   function resolveSpentAfflictions(entity, spendEnd, spendStart) {
     const woundedOverlap = consumeZeroBasedSpend(entity, "woundedStamina", spendEnd, spendStart);
-    if (woundedOverlap > 0) applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick" });
+    const woundedLoss = woundedOverlap > 0 ? applyDamage(entity, woundedOverlap, { reason: "spent Wounded Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
 
     const infectedOverlap = consumeZeroBasedSpend(entity, "infectedStamina", spendEnd, spendStart);
-    if (infectedOverlap > 0) applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick" });
+    const infectedLoss = infectedOverlap > 0 ? applyDamage(entity, infectedOverlap, { reason: "spent Infected Stamina", source: "afflictionTick", actionPunishment: true }) : 0; // Actual Health damage after protection.
 
     const shatteredOverlap = consumeZeroBasedSpend(entity, "shatteredStamina", spendEnd, spendStart);
-    if (shatteredOverlap > 0) addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6);
+    const bleedingAdded = shatteredOverlap > 0 ? addAffliction(entity, "bleedingHealth", shatteredOverlap * 1.6) : 0; // Actual new Bleeding, excluding already capped buildup.
 
     const frostbittenOverlap = consumeZeroBasedSpend(entity, "frostbittenStamina", spendEnd, spendStart); // Frostbitten Stamina converts only the spent overlap into equal Footing damage.
-    if (frostbittenOverlap > 0) spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina");
+    const footingLost = frostbittenOverlap > 0 ? spendFooting(entity, frostbittenOverlap, "spent Frostbitten Stamina") : 0; // Actual unabsorbed Footing damage.
     consumeZeroBasedSpend(entity, "weightlessStamina", spendEnd, spendStart); // Last ordinary Stamina band, after all expenditure punishments.
+    const punishedAmount = Math.max(0, woundedLoss) + Math.max(0, infectedLoss) + Math.max(0, bleedingAdded) + Math.max(0, footingLost); // One cry per expenditure even when several afflicted bands overlap.
+    if (punishedAmount > 0) window.CombatVocalizations?.playAfflictionPunishment?.(entity, punishedAmount, 'staminaSpend');
   }
 
   function consumeZeroBasedSpend(entity, id, spendEnd, spendStart) {
@@ -1711,7 +1714,7 @@
 
     enforceCaps(entity);
     showAttackEffect(entity, 'health', lost, opts);
-    if (lost > 0) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: -lost, reason: opts.reason || 'damage', immediate: true } }));
+    if (lost > 0) window.dispatchEvent(new CustomEvent('hobunji-resource-change', { detail: { entity, delta: -lost, reason: opts.reason || 'damage', immediate: true, actionPunishment: opts.actionPunishment === true } }));
     return lost;
   }
 
