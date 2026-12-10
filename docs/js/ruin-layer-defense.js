@@ -9,7 +9,7 @@
 })(typeof self!=='undefined'?self:globalThis,function(root){
   'use strict';
 
-  const PRESS_SECONDS=30; // The plinth press and all scheduled enemy waves use the same 30-second objective clock.
+  const PRESS_SECONDS=60; // The plinth press and enemy waves share the same one-minute objective clock.
   const PIECE_COLORS=Object.freeze({plinth:0x76685a,statueDispenser:0x9a8370,spawnerPillar:0x71685e});
 
   function seedFor(value){
@@ -132,7 +132,7 @@
               channel:'Layer-Statue-'+id,completionChannel:'Layer-Statue-Done-'+id,
               motion:{...(inherited.motion||{}),durationSeconds:PRESS_SECONDS},
             }:undefined;
-            if(!puzzles.registerNode(mapId,{id:uid,key:entry.key,puzzle:override},node))
+            if(!puzzles.registerNode(mapId,{id:uid,key:entry.key,puzzle:override,encounterDrivenPress:entry.piece==='plinth'},node))
               throw new Error('Could not register authored '+entry.piece+' instance '+uid);
             placedIds.push(uid);
           }
