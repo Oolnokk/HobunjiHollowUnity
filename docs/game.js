@@ -21261,7 +21261,8 @@
 
       // Hive stumps are harvest-only world resources, not generic destructible shrubs.
       function isProtectedHiveStump(tile) {
-        return tile?.type === TileType.SHRUB && tile.floraKind === 'beehive';
+        return tile?.type === TileType.SHRUB && tile.floraKind === 'beehive'
+          && !window.HoneyfuzzleColors?.isExcludedZone?.(currentArea); // Western Slope's generator markers render as ordinary dead bushes, not hives.
       }
 
       function isDigRemovableVegetation(tile, col, row) {
@@ -30036,7 +30037,7 @@
             }
             el.addEventListener('pointerdown', ev => {
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
-              const actionId = el.dataset.worldInput === 'enterTravel' || (el.dataset.action === 'hive_harvest' && window.GameplayInputRouter.isWorldInput(el.dataset.worldInput)) ? el.dataset.worldInput : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel owns its semantic input even in a relocated touch slot.
+              const actionId = el.dataset.worldInput === 'enterTravel' || (el.dataset.action === 'hive_harvest' && window.GameplayInputRouter.isWorldInput(el.dataset.worldInput)) ? el.dataset.worldInput : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel and hive holds retain semantic ownership even in relocated touch slots.
               const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
               window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
                 if (phase === 'press') return _abtDown(detail.event);

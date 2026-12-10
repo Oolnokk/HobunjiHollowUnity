@@ -39,6 +39,11 @@ assert.equal(api.clearVegetationInAttackCone(20,20,0,100,Math.PI),1);
 assert.equal(hive.type,'shrub'); assert.equal(bush.type,'grass'); assert.equal(inventory.mulch,1);
 bush.type='shrub'; assert.equal(api.clearVegetationAt(0,0,'slash').cleared,1);
 assert.equal(hive.type,'shrub'); assert.equal(inventory.mulch,2);
+windowStub.HoneyfuzzleColors = {isExcludedZone: area => area === 'map_western_slope'};
+const western = exec(windowStub,tileType,40,'map_western_slope',inventory,()=>false,()=>true,()=>true,()=>{},()=>{},()=>[{col:0,row:0}]);
+assert.equal(western.isDigRemovableVegetation(hive,0,0),true,'non-hive dead bush markers on the Western Slope retain ordinary vegetation behavior');
+assert.equal(western.clearVegetationInAttackCone(20,20,0,100,Math.PI),1);
+assert.equal(hive.type,'grass');
 
 // path is used to verify every player combat ability calls the shared vegetation clear.
 for (const path of [
