@@ -5224,12 +5224,13 @@
       // and the farm's worldObjects registration (see placeDecorativeFurniture/
       // registerSitWorldObject) — same onAction shape either call site expects.
       function makeSitInteractable(furnitureKey, col, row, fw, fd, rotYDeg, furnitureId = null) {
-        function availableSeatIndex() {
+        function availableSeatIndex(nearest = true) {
           const count = window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture.peek(furnitureKey)) || 1; // Inspect only this aimed piece, not every seat in the room.
           let best = null, bestDistance = Infinity;
           for (let seatIndex = 0; seatIndex < count; seatIndex++) {
             const target = { furnitureKey, col, row, seatIndex, furnitureId }; // Canonical reservation identity for each independent anchor.
             if (window.FurnitureTableSystem?.isSeatTaken(currentArea, target, 'player')) continue;
+            if (!nearest) return seatIndex; // HUD availability only needs one free anchor; defer world transforms to the actual Sit input.
             const seat = window.FurnitureTableSystem?.seatTransform(currentArea, target)
               || (!furnitureId ? resolveSeatWorldTransform(furnitureKey, col, row, fw, fd, rotYDeg, seatIndex) : null);
             if (!seat) continue;
@@ -5243,7 +5244,7 @@
           interactLabel: 'Sit',
           availableSeatIndex,
           getButtons() {
-            const available = availableSeatIndex() !== null;
+            const available = availableSeatIndex(false) !== null;
             return [{ icon: '💺', label: available ? 'Sit' : 'Occupied', action: 'obj_sit', style: 'primary', allowed: !sitInteraction && available, showWhenUnavailable: !available }];
           },
           onAction(action) {
@@ -16387,7 +16388,7 @@
               // Highland House interior instead goes through
               // getInteriorInteractableAt, so this only matters here.
               const seatFurnitureKey = f.seatSurfaceFurnitureKey || furnitureKey; // Runtime-only transformed seat metadata must not replace the real furniture key used to render the chair/bench.
-              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0));
+              _buildingInteractables.set(mapId + ',' + f.col + ',' + f.row, makeSitInteractable(f.id ? furnitureKey : seatFurnitureKey, f.col, f.row, def.fw, def.fd, f.rotY || 0, f.id || null));
             }
           }
           window.FoliageGenerator?.applySurfaceGrowth(bScene, mapData.surfaceGrowth); // Includes completed walls, generated gables, ceiling and selected furniture.
