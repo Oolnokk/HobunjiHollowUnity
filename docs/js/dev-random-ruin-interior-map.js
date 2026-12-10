@@ -1023,8 +1023,10 @@
       // Register after UV/material conversion, once per transferred root (including native upper stories).
       if(object.isInstancedMesh){
         const bounds=window.InstancedMeshBounds; // Shared renderer/replay bounds; native Three culls without a second camera-pass registry.
-        if(bounds?.tag)bounds.tag(object,{track:false});
-        else object.frustumCulled=false; // Never fall back to the unsafe single-brick bound.
+        if(bounds?.tag){
+          bounds.tag(object,{track:false});
+          bounds.localSphere?.(object); // Prime static instance bounds during generation, not on the first gameplay render.
+        }else object.frustumCulled=false; // Never fall back to the unsafe single-brick bound.
       }
       for(const material of (Array.isArray(object.material)?object.material:[object.material])){
         if(isLitMaterial(material))remainingLitMaterials++;
@@ -1892,7 +1894,9 @@
     else backing.frustumCulled=false;
     owner.scene.add(backing);
     owner.floorShellRepair={object:backing,count:0}; // Repacked after creation and when a puzzle cuts new floor holes.
-    return updateRuinFloorShellBacking(owner);
+    const count=updateRuinFloorShellBacking(owner); // Populate the actual instance matrices before priming their bound.
+    window.InstancedMeshBounds?.localSphere?.(backing); // Keep the initial full-cell scan inside the arrival transition.
+    return count;
   }
 
   function enterRuin(canEnter) {

@@ -844,18 +844,42 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       return batches.map(mesh => {
         const aggregate = new T.Box3(), box = new T.Box3(), matrix = new T.Matrix4();
         mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        mesh.updateWorldMatrix(true,false);
+        const baseSphere = mesh.geometry.boundingSphere.clone().applyMatrix4(mesh.matrixWorld); // Reproduce the pre-fix single-prototype bound.
+        const sample = new T.Vector3(), farthest = new T.Vector3();
+        let farthestDistance = -1;
         for (let i = 0; i < mesh.count; i++) {
           mesh.getMatrixAt(i, matrix);
           box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
-          if (Number.isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) aggregate.union(box);
+          if (!Number.isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) continue;
+          aggregate.union(box);
+          box.getCenter(sample).applyMatrix4(mesh.matrixWorld);
+          const distance = sample.distanceToSquared(baseSphere.center);
+          if (distance > farthestDistance) { farthestDistance = distance; farthest.copy(sample); }
         }
         const sphere = mesh.boundingSphere, expected = aggregate.getBoundingSphere(new T.Sphere());
+        // Aim a narrow independent camera at a real distant instance from several angles.
+        // No gameplay camera, player transform or mesh visibility is mutated.
+        let oldMisses=0, correctedMisses=0;
+        const camera = new T.OrthographicCamera(-.2,.2,.2,-.2,.1,10);
+        const frustum = new T.Frustum(), projection = new T.Matrix4();
+        for (const [dx,dz] of [[3,0],[-3,0],[0,3],[0,-3]]) {
+          camera.position.copy(farthest).add(new T.Vector3(dx,3,dz));
+          camera.lookAt(farthest); camera.updateMatrixWorld(true);
+          projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(projection,camera.coordinateSystem);
+          if (!frustum.intersectsSphere(baseSphere)) oldMisses++;
+          if (!frustum.intersectsObject(mesh)) correctedMisses++;
+        }
         return { name:mesh.name, count:mesh.count, tagged:mesh.userData.hobunjiInstanceBounds === true,
-          covers:!!sphere && !aggregate.isEmpty() && sphere.center.distanceTo(expected.center) + expected.radius <= sphere.radius + .001 };
+          covers:!!sphere && !aggregate.isEmpty() && sphere.center.distanceTo(expected.center) + expected.radius <= sphere.radius + .001,
+          oldMisses,correctedMisses };
       });
     });
     assert.equal(floorBounds.length, 2, JSON.stringify(floorBounds));
-    assert.ok(floorBounds.every(batch => batch.count > 0 && batch.tagged && batch.covers), JSON.stringify(floorBounds));
+    assert.ok(floorBounds.every(batch => batch.count > 0 && batch.tagged && batch.covers && batch.correctedMisses===0), JSON.stringify(floorBounds));
+    assert.ok(floorBounds.some(batch=>batch.oldMisses>0), 'camera sweep must reproduce a real prototype-bound false negative: '+JSON.stringify(floorBounds));
     assert.equal(active.wallRender.allNativeMainRealmMaterials, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
     assert.equal(active.materialStats?.remainingLit, 0, 'generated ruin root must contain zero lit materials: '+JSON.stringify(active.materialStats));
     assert.equal(active.materialStats?.legacyStone, 0, 'generated ruin root must contain zero old dark V50 stone materials: '+JSON.stringify(active.materialStats));

@@ -14,8 +14,8 @@ const wallB={isMesh:true,material:[input],userData:{ruinInteriorWall:true}};
 const floor={isMesh:true,isInstancedMesh:true,frustumCulled:true,material:input,userData:{}};
 const ceiling={isMesh:true,material:input,userData:{devRandomRuinCeiling:true}};
 const scene={traverse(callback){for(const node of [wallA,wallB,floor,ceiling])callback(node);}};
-const tagged=[];
-const sandbox={THREE:{DoubleSide:2},window:{RuinWallFaces:require('../docs/js/ruin-wall-faces.js'),InstancedMeshBounds:{tag(mesh,options){tagged.push({mesh,track:options.track});}}},
+const tagged=[],primed=[];
+const sandbox={THREE:{DoubleSide:2},window:{RuinWallFaces:require('../docs/js/ruin-wall-faces.js'),InstancedMeshBounds:{tag(mesh,options){tagged.push({mesh,track:options.track});},localSphere(mesh){primed.push(mesh);}}},
   isLegacyV50StoneMaterial:()=>false,isLitMaterial:()=>false,makeUnlitMaterial:material=>material};
 const apply=vm.runInNewContext('('+source.slice(begin,end).trim()+')',sandbox);
 const stats=apply(scene);
@@ -28,6 +28,8 @@ assert.equal(floor.material,input,'ordinary floor material is preserved');
 assert.equal(tagged.length,1,'only the generator instance batch needs the shared bounds registration');
 assert.equal(tagged[0].mesh,floor);
 assert.equal(tagged[0].track,false,'Three uses all-instance bounds without another per-frame camera registry');
+assert.equal(primed.length,1,'the first render must not build the static floor bound');
+assert.equal(primed[0],floor);
 assert.equal(floor.frustumCulled,true,'correctly bounded floor keeps renderer culling');
 delete sandbox.window.InstancedMeshBounds;
 apply(scene);
