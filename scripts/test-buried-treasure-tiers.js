@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const progressionSource = fs.readFileSync('docs/js/enemy-tier-progression.js', 'utf8'); // Actual shared Town Value curve.
 const source = fs.readFileSync('docs/js/wild-treasure.js', 'utf8'); // Production logic exercised in this deterministic browser-like harness.
 const trinketSource = fs.readFileSync('docs/js/trinket-system.js', 'utf8'); // Authored single-effect trinket costs used to check loot tier balance.
 const trinketIdsByTier = { 2: ['wanderersAnklet', 'herbalistsPendant'], 3: ['rangersBeads', 'brawlersRing', 'guardiansBrooch', 'fightersBelt', 'swiftbladeRing', 'defendersBrooch', 'steadfastBeads', 'runnersCord', 'masonsRing'], 4: ['duelistsSignet', 'wardensAmulet'] }; // Expected available curios at each rarity.
@@ -51,6 +52,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   const calendar = { day: 1 }; // Controlled test calendar for same-week returns and next-week respawn.
   const itemDefs = { tinBar: { label: 'Tin Bar' } }; // Game canonical definitions used for reward labels.
   const masteryRolls = []; // Inspects rank tables used for rare mastery scrolls.
+  let townValue = 0; // Changed only by the progression regression.
   let lootRandom = .01; // Override only after scatter to exercise exact bonus chance boundaries.
 
   if (legacyPlacement) persist.set(mapId, { week: 0, placements: [legacyPlacement] });
@@ -81,6 +83,8 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
     },
   };
   context.window.WildernessPlacementRules=require('../docs/js/wilderness-placement-rules.js');
+  context.window.TownMine = { getTownValue: () => townValue };
+  vm.runInNewContext(progressionSource, { window: context.window });
   vm.runInNewContext(source, vm.createContext(context), { filename: 'wild-treasure.js' });
   const api = context.window.WildTreasure; // The actual browser-facing API under test.
   const deps = {
@@ -106,6 +110,7 @@ function harness(roll, legacyPlacement = null, disableMetals = false, twoChests 
   return {
     api, mapId, tile, objects, meshes, persist, placement, inventory, calendar, started, claimed, acquired, flushed, masteryRolls,
     setLootRandom(value) { lootRandom = value; },
+    setTownValue(value) { townValue = value; },
     dig() { tile.type = TILE.TRENCH; api.syncZoneInteractivity(mapId); return objects.get(mapId)?.get('0,0'); },
     moveScatterToAlternateTile() { scatterCols = twoChests ? [1, 0] : [1]; }, // Regression for a plant or berry placement that changes the eligible chest coordinates.
   };
@@ -235,4 +240,15 @@ visit.calendar.day = 8; // The existing weekly spawn intentionally allows fresh 
 visit.api.ensureZone(visit.mapId);
 assert.equal(visit.persist.get(visit.mapId).placements.length, 1, 'a newly started week still has its own treasure generation');
 assert.equal(visit.persist.get(visit.mapId).placements[0].col, 1, 'new-week treasure may use the newly available tile');
+const progressed = harness(.50);
+const savedLoot = JSON.stringify(progressed.placement.loot); // Existing placement must not reroll when the town grows.
+const earlyBundle = progressed.api.rollTreasureBundle(4);
+progressed.setTownValue(12);
+const lateBundle = progressed.api.rollTreasureBundle(4);
+assert.equal(lateBundle.gold, Math.round(earlyBundle.gold * 1.5));
+assert.equal(JSON.stringify(progressed.placement.loot), savedLoot);
+assert.equal(progressed.api.rollTreasureTier(() => .50), 2, 'full progression changes the same chest rarity draw');
+const parts = progressed.api.grantTreasureBundle(lateBundle, 'gulletFish');
+assert(parts.length > 0 && progressed.claimed.some(([,source]) => source === 'gulletFish'));
+assert.equal(progressed.inventory.harlyaoBound_longsword_static1, 1, 'Gullet can grant the exact ancient chest relic');
 console.log('PASS buried treasure tiers: rarity bounds, specialty loot, zone re-entry persistence, weekly refresh, legacy saves.');
