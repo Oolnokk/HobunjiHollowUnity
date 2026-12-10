@@ -36160,7 +36160,8 @@
         syncCompanionFromWhistle();
         for(const c of shoulderPetObjects){
           if(c.areaId===currentArea&&c.health>0&&(c.master||player)===player){
-            window.PlayerBodyAttachmentBridge?.prepareArrivalAppearance?.(c); // Start the actual authored shoulder pipeline under cover, not only generic coat textures.
+            try{window.PlayerBodyAttachmentBridge?.prepareArrivalAppearance?.(c);} // Start the actual authored shoulder pipeline under cover, not only generic coat textures.
+            catch(error){window.__farmLog?.('[full preload] shoulder art will retry on arrival: '+String(error?.message||error),'warn');}
           }
         }
 
