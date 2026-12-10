@@ -60,7 +60,7 @@
     "function": "_buildItemSlots (new arc-slot fade-in)",
     "reason": "A single non-recursive RAF defers setting the newly-inserted slot element's opacity to 1 so its CSS opacity transition animates in on the next paint; it never reschedules itself.",
     "migrationStage": "not-planned",
-    "line": 312
+    "line": 378
   },
   {
     "file": "docs/js/action-arch-icons-fixes.js",
