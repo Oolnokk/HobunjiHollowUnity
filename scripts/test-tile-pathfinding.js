@@ -46,7 +46,7 @@ for (let t = 0; t < 400; t++) {
   if (!walkable(sc, sr)) continue;
   const diagonal = t % 2 === 0;
   const bounds = t % 3 === 0 ? boxAround(sc, sr, tc, tr, 4) : null;
-  const route = findPath(sc, sr, tc, tr, walkable, { allowDiagonal: diagonal, bounds, cacheWalkability: t % 4 === 0, maxNodes: 100000 });
+  const route = findPath(sc, sr, tc, tr, walkable, { allowDiagonal: diagonal, bounds, cacheWalkability: t % 4 === 0, maxNodes: 3000 });
   const expected = oracleCost(sc, sr, tc, tr, walkable, diagonal, bounds);
   if (expected === null) { assert.equal(route, null, 'unreachable targets return null'); continue; }
   assert.ok(Array.isArray(route), 'reachable targets return a route');
@@ -63,6 +63,15 @@ for (let t = 0; t < 400; t++) {
   }
   assert.ok(c === tc && r === tr, 'the route ends on the target, excluding the start');
   assert.ok(Math.abs(cost - expected) < 1e-9, `A* route is optimal (${cost} vs ${expected})`);
+}
+// Cross the old absolute 16-bit boundary, and exercise the exact fallback
+// independently with an unbounded (but tiny, explicitly bounded) search.
+for (const base of [-32769, 32767, 1000000000]) {
+  for (const maxNodes of [12, Infinity]) {
+    const bounds = { minCol: base, maxCol: base, minRow: base, maxRow: base + 3 };
+    const route = findPath(base, base, base, base + 3, () => true, { bounds, maxNodes, cacheWalkability: true });
+    assert.deepEqual(Array.from(route, p => [p.col, p.row]), [[base, base+1], [base, base+2], [base, base+3]]);
+  }
 }
 assert.ok(reached > 100, 'fixture exercises many reachable routes');
 console.log(`tile pathfinding matches the Dijkstra oracle on ${reached} routes`);

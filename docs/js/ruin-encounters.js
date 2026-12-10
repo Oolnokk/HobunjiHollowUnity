@@ -16,7 +16,7 @@
 //
 // Everything is data: the layout solver (RuinSolver) produces { spawners, schedule } and a composer hands them
 // in. Behaviors are registered by kind (registerEnemyKind), so new enemies take part without changing this file.
-// Time is the encounter's own clock (dt from the frame scheduler), never wall time.
+// Time is the encounter's own clock (dt from the local hostile simulation), never wall time.
 //
 // Events (WorldEvents, scoped to the map): 'encounter:armed', 'encounter:start', 'encounter:spawn',
 // 'encounter:plant', 'encounter:statue-destroyed', 'encounter:success', 'encounter:failed'.
@@ -34,7 +34,7 @@
   };
   const encounters = new Map();
   const kinds = new Map();   // enemy kind -> { spawn(encounter, entry, spawner), update?(encounter, enemy, dt), dispose? }
-  let serial = 0, schedulerUnsub = null;
+  let serial = 0;
 
   const deps = () => window.Combat?.deps || null;
   const TILE = () => Number(deps()?.TILE) || 64;
@@ -84,13 +84,20 @@
         if (enemy.planted && enemy.plantedAt != null && enc.clock - enemy.plantedAt >= CONFIG.despawnAfterPlantSeconds) enc.removeEnemy(enemy, 'planted');
         return;
       }
-      e._chunkCombatTarget = enc.proxy; // never the player: the AI walks toward the statue stand-in
+      // The outer creature state machine ignores ordinary aggro while a chunk target exists.
+      // Without explicitly entering chase, an idle carrier never reaches BanditCombat's pursuit.
+      e._chunkCombatTarget = enc.proxy;
+      e.state = 'chase';
+      e.targetPlayer = null;
       const t = TILE();
-      if (dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
+      if (!e.prone && !(e.knockbackT > 0) && !e.dodging && !e._enemyDodge && !window.Combat?.isStaggered?.(e)
+        && dist(e.x / t, e.y / t, statue.x, statue.z) <= CONFIG.plantRangeTiles) {
         const bomb = (window.Shattercasks?.activeBurdenRecords?.(enc.mapId) || []).find(b => b.enemyCarrier === e && !b.exploded);
         if (bomb && window.HronalWitchBombs?.dropEnemyBomb?.(bomb)) {
           bomb.spawnedAtMs = now(); bomb.fuseSeconds = Math.max(1, Number(enemy.entry.plantFuseSeconds) || 4); // the fuse starts when it is planted
           enemy.planted = true; enemy.plantedAt = enc.clock; e._chunkCombatTarget = null;
+          e.state = 'idle'; e.vx = e.vy = 0;
+          enc.stats.planted++;
           emit('encounter:plant', { scope: enc.mapId, encounterId: enc.id, bombId: bomb.id, fuseSeconds: bomb.fuseSeconds, x: statue.x, z: statue.z });
         }
       }
@@ -119,16 +126,17 @@
       spawners: (options.spawners || []).map((s, i) => ({ index: i, x: Number(s.x), z: Number(s.z), facing: s.facing || null })),
       schedule: [...(options.schedule || [])].sort((a, b) => a.t - b.t), tier: Number(options.tier) || 0, maxAlive: Number(options.maxAlive) || CONFIG.maxAlive,
       surfaceY: options.surfaceY || null, retry: options.retry !== false, noLoot:options.noLoot===true, // An encounter only suppresses loot when explicitly requested.
-      state: 'waiting', clock: 0, next: 0, enemies: [], pending: 0, attempt: 0, stats: { spawned: 0, planted: 0, failures: 0, successes: 0 }, // Attempt identity isolates asynchronous enemy builds across retries.
+      state: 'waiting', clock: 0, next: 0, enemies: [], pending: 0, attempt: 0, stats: { spawned: 0, planted: 0, skippedForCap: 0, failures: 0, successes: 0 }, // Attempt identity isolates asynchronous enemy builds across retries.
       proxy: { id: id + '_statue_proxy', x: 0, y: 0, health: 1e9, maxHealth: 1e9, areaId: String(options.mapId || ''), creatureKey: 'encounterStatueProxy', invulnUntil: Infinity, isEncounterProxy: true, facing: CONFIG.proxyFacing, angle: 0 },
       statuePoint() { const p = plinthState(this).payload; if (!p?.group) return null; const v = p.group.getWorldPosition ? p.group.getWorldPosition(this._v ||= (window.THREE ? new window.THREE.Vector3() : { x: 0, y: 0, z: 0 })) : p.group.position; return { x: v.x, y: v.y, z: v.z }; },
       removeEnemy(enemy, reason) { removeEnemy(this, enemy, reason); },
       stop(reason) { return stop(this, reason); },
     };
     enc.proxy.areaId = enc.mapId;
+    enc.reserveCarrierSlot = enc.schedule.some(entry => entry.kind === 'demolitionist'); // Mixed defense waves cannot fill every slot with distractors.
     encounters.set(id, enc);
     emit('encounter:armed', { scope: enc.mapId, encounterId: id });
-    ensureScheduler(); ensureBlastListener();
+    ensureBlastListener();
     return enc;
   }
   function remove(id) { const enc = typeof id === 'string' ? encounters.get(id) : id; if (!enc) return false; clearEnemies(enc, 'removed'); encounters.delete(enc.id); return true; }
@@ -161,7 +169,11 @@
     let spawned = 0;
     for (let i = 0; i < Math.max(1, entry.count | 0); i++) {
       if (!isCurrentAttempt()) break;
-      if (enc.enemies.length + enc.pending >= enc.maxAlive) break;
+      const limit = enc.maxAlive - (enc.reserveCarrierSlot && entry.kind !== 'demolitionist' ? 1 : 0); // Reserve one existing slot even if the player ignores every skeleton.
+      if (enc.enemies.length + enc.pending >= limit) {
+        enc.stats.skippedForCap += Math.max(1, entry.count | 0) - i;
+        break;
+      }
       enc.pending++;
       let entity = null;
       try { entity = await kind.spawn(enc, entry, spawner); } catch (error) { console.warn('[RuinEncounters] spawn failed', error); }
@@ -195,8 +207,9 @@
     enc.clock += dt;
     // The press IS the encounter: when the plinth reports how far along it is, the clock follows it (a long frame, a hitch or a
     // slow device then cannot let the press finish ahead of the schedule). dt only fills in between, or stands in without a plinth clock.
+    const drivenPress = plinth.node?.userData?.encounterDrivenPress === true; // Native defense plinths use simulation time, not eased wall-clock progress.
     const press = Number(plinth.node?.userData?.furniturePuzzle?.motion?.durationSeconds);
-    if (press > 0 && plinth.progress > 0) enc.clock = Math.max(enc.clock, Math.min(press, plinth.progress * press));
+    if (!drivenPress && press > 0 && plinth.progress > 0) enc.clock = Math.max(enc.clock, Math.min(press, plinth.progress * press)); // Legacy externally authored plinths.
     const statue = enc.statuePoint(), t = TILE();
     if (statue) { enc.proxy.x = statue.x * t; enc.proxy.y = statue.z * t; }
     while (enc.next < enc.schedule.length && enc.schedule[enc.next].t <= enc.clock) { const entry = enc.schedule[enc.next++]; spawnEntry(enc, entry); }
@@ -206,17 +219,21 @@
       if (!enemy.released && enc.clock - enemy.bornAt >= CONFIG.emergeSeconds) { deps()?.hostileObjects?.add?.(e); enemy.released = true; } // AI starts once it has come out
       if (enemy.released) kinds.get(enemy.kind)?.update?.(enc, enemy, dt);
     }
+    if (drivenPress) window.FurniturePuzzleRuntime?.advanceEncounterPress?.(enc.mapId, enc.objective.plinthId, enc.clock);
   }
   function removeEnemyIfGone(enc, enemy) { const i = enc.enemies.indexOf(enemy); if (i >= 0) enc.enemies.splice(i, 1); if (enemy.entity) enemy.entity._chunkCombatTarget = null; }
 
   function tick(dt = 0) {
     if (!encounters.size) return;
     if (window.DevInspectTools?.enemiesFrozen?.()) return; // Developer "Enemies off" pauses waves and demolitionists.
-    const step = Math.min(0.1, Math.max(0, Number(dt) || 0)), mapId = String(window.GridTileAccessors?.getCurrentArea?.() || '');
+    const step = Math.min(window.GameFeel?.maxFrameDt?.() ?? 0.1, Math.max(0, Number(dt) || 0)), mapId = String(window.GridTileAccessors?.getCurrentArea?.() || ''); // The game driver already caps/scales dt; standalone tests retain a bounded fallback.
     for (const enc of encounters.values()) {
       if(enc.mapId!==mapId)continue;
       if(enc.roomId&&window.RuinRoomSystem?.isRoomActive&&!window.RuinRoomSystem.isRoomActive(enc.roomId)){
-        if(enc.state==='running')stop(enc,'room-exit'); // A closed door breaks pursuit and disposes this wave; the plinth can re-arm on re-entry.
+        if(enc.state==='running') {
+          stop(enc,'room-exit'); // A closed door breaks pursuit and disposes this wave; re-entry starts a fresh defense.
+          window.FurniturePuzzleRuntime?.advanceEncounterPress?.(enc.mapId, enc.objective.plinthId, 0);
+        }
         continue;
       }
       tickEncounter(enc,step);
@@ -240,13 +257,19 @@
       }
     });
   }
-  function ensureScheduler() {
-    if (schedulerUnsub || !window.RuntimeFrameScheduler?.register) return;
-    schedulerUnsub = window.RuntimeFrameScheduler.register('ruin-encounters', ({ deltaMs }) => tick((Number(deltaMs) || 0) / 1000), { phase: 'pre-game', owner: 'RuinEncounters', description: 'Spawns and steers encounter enemies and watches the objective.' });
-  }
 
-  const debugSnapshot = () => ({ encounters: [...encounters.values()].map(e => ({ id: e.id, mapId: e.mapId, state: e.state, attempt: e.attempt, pending: e.pending, clock: +e.clock.toFixed(1), next: e.next, waves: e.schedule.length, alive: e.enemies.length, stats: { ...e.stats } })) });
+  const debugSnapshot = () => ({ encounters: [...encounters.values()].map(e => ({ id: e.id, mapId: e.mapId, state: e.state, attempt: e.attempt, pending: e.pending, clock: +e.clock.toFixed(1), next: e.next, waves: e.schedule.length, alive: e.enemies.length, stats: { ...e.stats }, demolitionists: e.enemies.filter(enemy => enemy.kind === 'demolitionist').map(enemy => ({ state: enemy.entity?.state, tactic: enemy.entity?._banditTactic || null, released: enemy.released, planted: enemy.planted, distanceTiles: + (dist(enemy.entity.x, enemy.entity.y, e.proxy.x, e.proxy.y) / TILE()).toFixed(2) })) })) });
   const configure = o => { Object.assign(CONFIG, o || {}); return { ...CONFIG }; };
 
+  // Mobile diagnostics are rendered only when the existing Pixel Probe is tapped.
+  window.PixelProbeReports?.register('Ruin pedestal defense', () => {
+    const area = String(window.GridTileAccessors?.getCurrentArea?.() || '');
+    const reports = debugSnapshot().encounters.filter(e => e.mapId === area && e.state === 'running');
+    if (!reports.length) return [];
+    return reports.flatMap(e => [
+      `[Ruin defense] ${e.id} elapsed=${e.clock}s wave=${e.next}/${e.waves} alive=${e.alive} pending=${e.pending} planted=${e.stats.planted} capSkipped=${e.stats.skippedForCap}`,
+      ...e.demolitionists.map(d => `  demolitionist state=${d.state} tactic=${d.tactic || '-'} distance=${d.distanceTiles} tiles released=${d.released} planted=${d.planted}`),
+    ]);
+  }, { atClick: true });
   window.RuinEncounters = Object.freeze({ installed: true, CONFIG, create, remove, clearScope, tick, registerEnemyKind, configure, debugSnapshot, get encounters() { return [...encounters.values()]; } });
 })();

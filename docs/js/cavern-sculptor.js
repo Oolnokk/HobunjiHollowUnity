@@ -2189,6 +2189,16 @@
     const entranceTiles = Array.from({ length: entranceTileCount }, (_, i) => [entranceColLo + i, entranceRow]);
     for (const [c, r] of entranceTiles) { claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
 
+    // Organic side branches can claim the future exterior vestibule before
+    // its explicit carve. Reserve it before choosing objectives or the rim.
+    const VESTIBULE_DEPTH = Math.max(2, Math.round(2 / ts));
+    const vestibuleTiles = new Set(); // Visual-only cells are never playable floor.
+    for (const [c,r] of entranceTiles) for (let dr=1; dr<=VESTIBULE_DEPTH; dr++) {
+      const key = `${c},${r+dr}`;
+      vestibuleTiles.add(key);
+      claimed.delete(key);
+    }
+
     // Reserve a nest chamber (2x2 physical units at ts=1, scaled the same
     // way as the entrance) at the tile farthest (by walk distance) from the
     // entrance, and carve it in so it's real volume, not just a floor-tile
@@ -2215,7 +2225,7 @@
     const nestSpan = Math.max(2, Math.round(2 / ts));
     const nestTiles = [];
     for (let dr = 0; dr < nestSpan; dr++) for (let dc = 0; dc < nestSpan; dc++) nestTiles.push([nfx + dc, nfy + dr]);
-    for (const [c, r] of nestTiles) { claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
+    for (const [c, r] of nestTiles) { if (vestibuleTiles.has(`${c},${r}`)) continue; claimed.add(`${c},${r}`); carveTileColumn(st, c, r, carveOpts); }
 
     // Optional authored chamber (see reserveChamber), claimed before the rim,
     // healing and meshing passes below so its walls are carved like any room.
@@ -2249,10 +2259,10 @@
     // rendered) purely to push that real surface out past the clipped
     // region, so the doorway reads as a genuine opening. 2 physical units
     // deep at ts=1, scaled like the entrance/nest above.
-    const VESTIBULE_DEPTH = Math.max(2, Math.round(2 / ts));
-    const vestibuleTiles = new Set();
-    for (const [c, r] of entranceTiles) {
-      for (let dr = 1; dr <= VESTIBULE_DEPTH; dr++) { carveTileColumn(st, c, r + dr, carveOpts); vestibuleTiles.add(`${c},${r + dr}`); }
+    for (const key of vestibuleTiles) {
+      const [c,r] = key.split(',').map(Number);
+      claimed.delete(key); // Defensive: neither objectives nor future claim passes can take the exit locale.
+      carveTileColumn(st, c, r, carveOpts);
     }
 
     // The entrance tiles border unclaimed (exterior/vestibule) tiles on

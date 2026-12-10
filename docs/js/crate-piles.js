@@ -319,7 +319,7 @@
       ?? window.Combat?.deps?.worldSurfaceY?.(x*tileSize(),z*tileSize())
       ?? (source==='melee'?y-.32:y);
     scatterJunk(mapId,scene,x,z,groundY,rollJunk()); // Never bury thrown drops below the landing surface.
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),mapId,undefined,'heavy');
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),mapId,undefined,'medium',false,y); // Preserve the existing medium fallback size, with the actual crate height.
     lastEvent='crate shattered by '+source+' in '+mapId;
     window.__farmLog?.('[crates] '+lastEvent,'combat');
     return true;

@@ -2663,6 +2663,9 @@
         artifactPedestal: { itemKey: 'artifactPedestalFurniture', icon: '🏛️', name: 'Artifact Pedestal', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'any', fixture: true, desc: 'Garanki’s display pedestal for donated artifacts.' },
         statue:        { itemKey: 'statueFurniture',        icon: '🗿', name: 'Weathered Statue',     modelFile: 'statue_weathered.glb',         price: 30, fw: 1, fd: 1, color: 0x54585e, area: 'any',      desc: 'A weathered stone statue, worn by time.' },
         stonePedestal: { itemKey: 'colorPoolsAltarFurniture', icon: '🎨', name: 'Color Pools Altar', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'interior', desc: 'A strange stone altar used to paint trained animals in Banubu’s hidden Color Pools.', fixture: true },
+        colorPoolRed: { itemKey: 'colorPoolRedFurniture', icon: '🎨', name: 'Red Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0xa62f38, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolGreen: { itemKey: 'colorPoolGreenFurniture', icon: '🎨', name: 'Green Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x2e8b57, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolBlue: { itemKey: 'colorPoolBlueFurniture', icon: '🎨', name: 'Blue Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x173f8f, intensity: 0.45, distance: 3.5, height: 0.48 } },
         stool:         { itemKey: 'stoolFurniture',         icon: '🪑', name: 'Round Stool',          modelFile: 'stool_round.glb',              price: 10, fw: 1, fd: 1, color: 0x7a5c3a, area: 'any',      desc: 'A simple round stool.', sit: true },
         tableLong:     { itemKey: 'tableLongFurniture',     icon: '🍽️', name: 'Long Table',           modelFile: 'table_long.glb',               price: 42, fw: 4, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'A long communal dining table.' },
         tableRound:    { itemKey: 'tableRoundFurniture',    icon: '🍽️', name: 'Round Table',          modelFile: 'table_round.glb',              price: 28, fw: 2, fd: 2, color: 0x7a5c3a, area: 'interior', desc: 'A round wooden dining table.' },
@@ -5830,7 +5833,7 @@
       const BANDIT_COUNTER_COOLDOWN_S = 0.6;
       function banditTryGuard(c, amount, targetPlayer) {
         if (!c.isBandit || !(c._banditGuardUntil > performance.now())) return amount;
-        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId);
+        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId, c);
         const t = performance.now() / 1000;
         if (t - (c._banditLastCounterAt || -99) >= BANDIT_COUNTER_COOLDOWN_S) {
           c._banditLastCounterAt = t;
@@ -6265,8 +6268,9 @@
             yaw: player.angle,
             pitch: currentPlayerMeleeAimPitch(),
           })) continue;
-          damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts);
-          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize);
+          const impactHeight = window.AudioSystem?.captureImpactHeight?.(c); // Snapshot the contact before lethal damage can remove the rig.
+          if (damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts) === false) continue;
+          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, impactHeight ?? c);
           hits++;
           lastName = c.def.label;
         }
@@ -7801,6 +7805,7 @@
       });
 
       function updateHostiles(dt) {
+        if (_areaScopeDepth === 0) window.RuinEncounters?.tick?.(dt); // Local defense waves and the press use exactly the hostile AI's simulation step, including pause/hit-stop.
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
@@ -16186,12 +16191,11 @@
           }
           // Cavern mouth geometry and shared daylight aperture live in js/cavern-entrance-light.js.
           if (mapData.wallStyle === 'cavern') {
-            window.CavernEntranceLight?.build?.({
+            await window.CavernEntranceLight?.build?.({ ensureCurrent: ensureCurrentBuildingLoad,
               THREE, scene: bScene, entranceTiles: entranceLightTileSet, mapData,
               surfaceYAt: (col, row) => tileSurfaceYInArea(bGrid?.[row]?.[col], mapId),
             });
           }
-          window.ColorPoolsSystem?.decorateScene?.({ THREE, scene: bScene, mapData }); // Renders Color Pools metadata as the three tinted 2x2 water surfaces without adding a second cave-generation path.
           window.BanubuCaveClouds?.decorate?.({ THREE, scene: bScene, mapData }); // Authored low clouds and nearby cool lights only in Banubu's cavern.
           // Key-gated locale-cavern doors are authored connector metadata, not holes
           // punched into the footprint mesh. The wall therefore remains visually
@@ -16278,7 +16282,10 @@
             const renderKey = def?.procKey && def.procKey !== furnitureKey ? def.procKey : furnitureKey;
             const boardRecipe=furnitureKey==='duelScheduleBoard'?await window.AuthoredFurniture?.load?.(furnitureKey):null;
             if(furnitureKey==='duelScheduleBoard')ensureCurrentBuildingLoad();
-            const builtModel = boardRecipe?window.AuthoredFurniture.buildGroup(boardRecipe,color):renderKey ? buildFurnitureVisual(renderKey, color) : null;
+            const groundContactRecipe = f.groundContact && renderKey ? await window.AuthoredFurniture?.load?.(renderKey) : null; // Resolve the final authored geometry before measuring its ground contact.
+            if (f.groundContact) ensureCurrentBuildingLoad();
+            const finalRecipe = boardRecipe || groundContactRecipe;
+            const builtModel = finalRecipe ? window.AuthoredFurniture.buildGroup(finalRecipe,color) : renderKey ? buildFurnitureVisual(renderKey, color) : null;
             window.FurniturePatternSurfaces?.applyOverrides?.(builtModel, f.patternOverrides);
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
@@ -16308,6 +16315,8 @@
               bScene.add(ph);
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
             }
+            const groundContact = f.groundContact ? InteriorSceneBuilder.seatCavernFurniture(THREE, renderedFurniture, f, mapData) : null; // One construction-time correction; never a frame task.
+            if (f.groundContact) window.__farmLog?.('[cavern furniture] '+f.id+' '+JSON.stringify(groundContact),groundContact?'info':'warn');
             if(mapId==='map_i_watchhouse_arena'&&f.id==='fight_club_schedule'&&boardRecipe)duelBoardMesh=renderedFurniture.userData?.meshById?.get('duel-schedule-paper')||null;
             // Keep a live record shared by the registry and NPC stations, so the chair can move if its table is registered later.
             const furnitureRecord = { ...f, key: furnitureKey, area: mapId, mesh: renderedFurniture };
@@ -16330,13 +16339,14 @@
               floorSurfaceY,
               authoredPostY,
               placedRootY: renderedFurniture.position.y,
+              ...(groundContact ? { groundContact } : {}),
               collisionTileType: bGrid?.[f.row]?.[f.col]?.type || null,
             }; // Pixel Probe walks up from any hit child to this root so mobile testing can compare floor Y, authored lift, and final root Y without devtools.
             // Building-map furniture bypasses makeDecorativeFurnitureMesh,
             // so add its configured lamp/candle light explicitly here.
             let furnitureLight = null;
             if (def?.light) {
-              furnitureLight = makeFurniturePointLight(def.light, bx, by + (def.light.height || 0.6), bz);
+              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by) + (def.light.height || 0.6), bz);
               bScene.add(furnitureLight);
             }
             renderedFurniture.userData.mapEditorAux = {
@@ -26584,6 +26594,7 @@
           const sampled = SharedAttackPose.samplePose(
             _toolPoseSample, combatSwingPose, STYLE_NEUTRAL_POSE[anim] || STYLE_NEUTRAL_POSE.thrust,
             progress, WF, SF, poseHoldFrac, combatSwingSign, combatSwingPower, combatSwingSequence,
+            -playerToolBaseX, playerPoseCentroidY - playerToolBaseY, Math.abs(playerToolBaseX) * 0.6,
           );
           toolHolder.scale.setScalar(sampled.scale);
           window.WeaponStanceDropRuntime?.noteSwingSink(sampled.bodySink, sampled.bodyYawRad * 180 / Math.PI);
@@ -26750,7 +26761,8 @@
           // The raise/slam/return table is SharedAttackPose.LEGACY_CHOP_POSE
           // (the same endpoints the Light/Heavy stance baker converts).
           const chopSample = SharedAttackPose.samplePose(
-            _toolPoseSample, SharedAttackPose.LEGACY_CHOP_POSE, STYLE_NEUTRAL_POSE.chop,
+            _toolPoseSample, !combatSwingAnim && activeTool === 'hoe' && equipmentSlots.hoe === 'bronzehoe'
+              ? SharedAttackPose.BRONZE_HOE_CHOP_POSE : SharedAttackPose.LEGACY_CHOP_POSE, STYLE_NEUTRAL_POSE.chop,
             progress, WF, SF, HF, 1, power, 'attack',
           );
 

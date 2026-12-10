@@ -37,10 +37,13 @@ context.WildernessMapGenerator = context.window.WildernessMapGenerator = { makeR
 context.__farmLog = () => {};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cavern-sculptor.js'), 'utf8'), context);
-// Placement fixtures use a flat shell; the boundary integration test runs the real SDF carve.
+// Placement fixtures use a flat floor and a downward-facing roof; the boundary integration test runs the real SDF carve.
 context.CavernSculptor.carveFootprintCavern = floor => {
   const cols = Math.max(...floor.map(tile => tile[0])) + 1, rows = Math.max(...floor.map(tile => tile[1])) + 1; // Flat test surface covers every requested tile.
-  return { mesh:{ positions:[0,0,0, cols,0,0, 0,0,rows, cols,0,rows], indices:[0,2,1,1,2,3] } };
+  return { mesh:{
+    positions:[0,0,0, cols,0,0, 0,0,rows, cols,0,rows, 0,6,0, cols,6,0, 0,6,rows, cols,6,rows],
+    indices:[0,2,1,1,2,3, 4,5,6,5,7,6],
+  } };
 };
 vm.runInContext(fs.readFileSync(path.join(root, 'docs/js/cavern-generator.js'), 'utf8'), context);
 const expandCavernMapData = context.CavernGenerator.expandCavernMapData; // Keep the real footprint/collision/grounding owner when testing later installation hooks.

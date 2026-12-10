@@ -294,7 +294,23 @@ assert(game.includes("stonePedestal: { itemKey: 'colorPoolsAltarFurniture'"), 'C
 assert(game.includes("colorPoolsAltarFurniture: () => window.ColorPoolsSystem?.makeAltarInteractable"), 'the authored altar opens the Color Pools workflow');
 const buildingButtons = game.slice(game.indexOf('// Building interior: spot transitions require explicit input'), game.indexOf('// Procedural mine floors are building interiors'));
 assert(buildingButtons.indexOf('if (bInteractable) return bInteractable.getButtons()') < buildingButtons.indexOf("heldMode === 'tool'"), 'altar prompt takes priority over cavern tool actions');
-assert(game.includes('window.ColorPoolsSystem?.decorateScene?.({ THREE, scene: bScene, mapData })'), 'Color Pools feature metadata decorates the generated cave');
+assert(!colorPoolsSource.includes('function decorateScene('), 'No independently placed water planes remain');
+for (const pool of pools) {
+  const object = colorLocale.objects.find(o => o.id === pool.objectId);
+  assert(object && object.kind === 'furniture');
+  const recipe = require('../docs/config/furniture-authored/' + object.key + '.json');
+  const stone = recipe.parts.find(p => p.kind === 'cup'), liquid = recipe.parts.find(p => p.kind === 'disc');
+  assert(stone && stone.materialTexture === 'carved_smooth.png');
+  assert(liquid && liquid.color === pool.color && liquid.transform.y > 0 && liquid.transform.y < stone.transform.y + stone.transform.sy/2);
+  const t=stone.transform, fill=liquid.transform; // Compare the liquid's top edge to the tapered inner wall at its actual height.
+  const level=(fill.y+fill.sy/2-(t.y-t.sy/2))/t.sy;
+  const innerDiameter=t.sx*stone.innerScale*(stone.bottomScaleX+(1-stone.bottomScaleX)*level);
+  const outerDiameter=t.sx*(stone.bottomScaleX+(1-stone.bottomScaleX)*level);
+  assert(fill.sx>=innerDiameter && fill.sx<outerDiameter && fill.sx-innerDiameter<.025,'liquid meets the inner stone wall without spilling');
+  assert.equal(object.groundContact,true);
+  assert(game.includes(object.itemKey), 'The normal interior furniture loader owns each basin');
+  assert(furniture.includes('CATALOG.' + object.key), 'Every authored cup has a fallback');
+}
 assert(game.includes('window.ColorPoolsSystem?.init({'), 'Color Pools receives the ordinary game movement/input lock');
 assert(index.includes('js/color-pools-system.js'), 'Color Pools system loads before game.js');
 

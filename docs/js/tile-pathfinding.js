@@ -15,13 +15,7 @@
   // orthogonal corner (both adjacent orthogonal tiles blocked), so a
   // returned path never visually clips through a wall corner.
 
-  // Numeric tile keys: A* builds one key per neighbour it looks at, and the old
-  // "c,r" strings were a steady source of garbage from creature detour searches.
-  // Exact for |c|,|r| < 32768.
-  const KEY_OFFSET = 32768, KEY_STRIDE = 65536;
-  function _key(c, r) { return (c + KEY_OFFSET) * KEY_STRIDE + (r + KEY_OFFSET); }
-  function _keyCol(k) { return Math.floor(k / KEY_STRIDE) - KEY_OFFSET; }
-  function _keyRow(k) { return (k % KEY_STRIDE) - KEY_OFFSET; }
+  function stringKey(c, r) { return c + ',' + r; }
 
   // Small binary min-heap keyed by priority (f-score) — plain array-based
   // open sets go quadratic on anything but tiny searches, and this runs
@@ -69,11 +63,15 @@
   ];
   const ALL_DIRS = CARDINAL_DIRS.concat(DIAGONAL_DIRS);
 
-  function _reconstructPath(cameFrom, startKey, endKey) {
+  function _reconstructPath(cameFrom, startKey, endKey, stride, minCol, minRow) {
     const path = [];
     let k = endKey;
     while (k !== startKey) {
-      path.push({ col: _keyCol(k), row: _keyRow(k) });
+      if (stride) path.push({ col: minCol + Math.floor(k / stride), row: minRow + (k % stride) });
+      else {
+        const separator = k.indexOf(',');
+        path.push({ col: Number(k.slice(0, separator)), row: Number(k.slice(separator + 1)) });
+      }
       k = cameFrom.get(k);
     }
     return path.reverse(); // push + one reverse instead of unshift per waypoint.
@@ -105,8 +103,22 @@
     if (startCol === targetCol && startRow === targetRow) return [];
     if (!isWalkable(targetCol, targetRow)) return null;
 
-    const startKey = _key(startCol, startRow);
-    const targetKey = _key(targetCol, targetRow);
+    // Each expanded node can extend the reachable box by at most one tile
+    // per axis. Pack that local box, not absolute coordinates: the ordinary
+    // budget produces small numeric keys even for far-from-origin maps.
+    // Very large or unbounded searches retain the exact legacy string keys.
+    const radius = Math.ceil(maxNodes);
+    const minCol = startCol - radius, minRow = startRow - radius;
+    const maxCol = startCol + radius, maxRow = startRow + radius;
+    const side = 2 * radius + 1;
+    const stride = radius > 0 && Number.isSafeInteger(side * side) &&
+      Number.isSafeInteger(minCol) && Number.isSafeInteger(minRow) &&
+      Number.isSafeInteger(maxCol) && Number.isSafeInteger(maxRow) &&
+      Number.isSafeInteger(targetCol) && Number.isSafeInteger(targetRow) &&
+      targetCol >= minCol && targetCol <= maxCol && targetRow >= minRow && targetRow <= maxRow ? side : 0;
+    const keyFor = stride ? (c, r) => (c - minCol) * stride + (r - minRow) : stringKey;
+    const startKey = keyFor(startCol, startRow);
+    const targetKey = keyFor(targetCol, targetRow);
     const walkability = opts.cacheWalkability ? new Map([[targetKey, true]]) : null; // Scoped to one actor's synchronous search.
     function walkable(c, r, key) {
       if (!walkability) return isWalkable(c, r);
@@ -129,18 +141,18 @@
       if (closed.has(cur.key)) continue;
       closed.add(cur.key);
       expanded++;
-      if (cur.key === targetKey) return _reconstructPath(cameFrom, startKey, targetKey);
+      if (cur.key === targetKey) return _reconstructPath(cameFrom, startKey, targetKey, stride, minCol, minRow);
 
       for (const d of dirs) {
         const nc = cur.c + d.dc, nr = cur.r + d.dr;
         if (!inBounds(nc, nr)) continue;
-        const nk = _key(nc, nr);
+        const nk = keyFor(nc, nr);
         if (closed.has(nk)) continue;
         if (!walkable(nc, nr, nk)) continue;
         // Prevent cutting a diagonal through a blocked orthogonal corner.
         if (d.dc !== 0 && d.dr !== 0) {
-          if (!walkable(nc, cur.r, walkability && _key(nc, cur.r)) ||
-              !walkable(cur.c, nr, walkability && _key(cur.c, nr))) continue;
+          if (!walkable(nc, cur.r, walkability && keyFor(nc, cur.r)) ||
+              !walkable(cur.c, nr, walkability && keyFor(cur.c, nr))) continue;
         }
         const tentativeG = (gScore.get(cur.key) ?? Infinity) + d.cost;
         if (tentativeG < (gScore.get(nk) ?? Infinity)) {

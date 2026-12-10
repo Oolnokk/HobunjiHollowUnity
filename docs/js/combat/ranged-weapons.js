@@ -1752,16 +1752,17 @@
     const t = Math.max(0, Math.min(1, Number(segmentT) || 0));
     const x = p.prevX + (p.x - p.prevX) * t;
     const y = p.prevY + (p.y - p.prevY) * t;
+    const worldY = p.prevWorldY + (p.worldY - p.prevWorldY) * t; // Swept contact height, not the ground below the projectile.
     if (hitCover && p.def?.rangedType === 'thrown' && p.def?.dmgType === 'sharp') {
-      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
+      window.AudioSystem?.playThrownCoverChopSfx?.(x, y, p.areaId, worldY); // Sharp thrown blades striking cover use the wood-chop recording with world-space falloff.
       return;
     }
     if (p.def?.rangedType === 'thrown') {
       // Thrown weapons reuse the melee impact family (sharp/blunt) of the same weapon instead of the arrow-hit cue.
-      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium');
+      window.AudioSystem?.playWeaponHitSfx?.(p.def.dmgType, x, y, p.areaId, undefined, 'medium', false, worldY);
       return;
     }
-    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1); // Same arrow hit, twice the pitch for darts only.
+    window.AudioSystem?.playRangedImpactSfx?.(x, y, p.areaId, p.def?.rangedType === 'blowgun' ? 2 : 1, worldY); // Same arrow hit, twice the pitch for darts only.
   }
 
   function projectileHit(p, maxSegmentT = 1) {
