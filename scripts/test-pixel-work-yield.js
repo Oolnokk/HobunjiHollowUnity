@@ -212,5 +212,42 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.getDebug().yields,2);
   assert.equal(cancelled,2);
   assert.ok(workerApi.hitchContext().workerTiming.computeMs>=4,'hitch export separates worker-reported compute from elapsed queue/transfer stages');
+  // Execute the production copy loop against a clock where every atomic copy
+  // takes 1 ms and each checkpoint incurs 100 ms of contention. A 9 MiB
+  // transfer should spend two time-bounded bursts, not nine scheduler turns.
+  const copyStart=source.indexOf('  const COPY_CHUNK_BYTES');
+  const copyEnd=source.indexOf('  let workerSlotBusy',copyStart);
+  assert(copyStart>=0&&copyEnd>copyStart);
+  const copyFixture={};
+  vm.runInNewContext([
+    'let clock=0,sliceStart=0,checkpointCount=0;',
+    'const now=()=>clock, sliceBudget=()=>6;',
+    'async function maybeYield(){checkpointCount++;clock+=100;sliceStart=clock;}',
+    source.slice(copyStart,copyEnd),
+    'this.copy=copyInSlices;this.timing=copyTiming;this.advance=()=>{clock++;};'
+  ].join('\n'),copyFixture);
+  const mib=1<<20; // Exercise byte-sized chunks and a nonzero destination offset.
+  const input=new Uint8Array(9*mib);
+  for(let i=0;i<input.length;i+=mib)input[i]=i/mib+1;
+  const output=new Uint8Array(input.length+2);
+  output[0]=222;output[output.length-1]=111;
+  const destination={set(data,offset){assert(data.byteLength<=mib);output.set(data,offset);copyFixture.advance();}};
+  await copyFixture.copy(destination,input,1,3);
+  assert.deepEqual(output.subarray(1,-1),input,'burst copying preserves all bytes and offsets');
+  assert.equal(output[0],222);assert.equal(output[output.length-1],111);
+  assert.equal(copyFixture.timing.bytes,9*mib);
+  assert.equal(copyFixture.timing.chunks,9);
+  assert.equal(copyFixture.timing.checks,2,'contention incurs one checkpoint per budget, not per chunk');
+  assert.equal(copyFixture.timing.cpuMs,9);
+  assert.equal(copyFixture.timing.checkpointWaitMs,200);
+  const wide=new Uint32Array(mib/4+1); // Wider elements must still obey the atomic byte cap.
+  wide[wide.length-1]=0x12345678;
+  const wideOutput=new Uint32Array(wide.length);
+  await copyFixture.copy({set(data,offset){assert(data.byteLength<=mib);wideOutput.set(data,offset);copyFixture.advance();}},wide);
+  assert.deepEqual(wideOutput,wide);
+  assert.equal(copyFixture.timing.chunks,11);
+  const checks=copyFixture.timing.checks;
+  await copyFixture.copy(destination,new Uint8Array(0));
+  assert.equal(copyFixture.timing.checks,checks,'empty copies do not schedule unnecessary work');
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });
