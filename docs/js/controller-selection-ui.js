@@ -353,7 +353,10 @@
 
     // A modal owner (lockpicking, music, loading, etc.) has exclusive input.
     // Pending taps still belong to gameplay; held wheels own only their own selection mode.
-    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'){if(state.pendingAction)endRoutedSelection(false,'overflow wheel opened');return;}
+    if(window._desktopSelectionArc?.currentMode?.()==='entries:action-overflow'||window._desktopSelectionArc?.entryControllerStick?.()){
+      if(state.pendingAction)endRoutedSelection(false,'world wheel opened');
+      return; // A second controller selector must never steal an already opened held world wheel.
+    }
     const expectedOwner = state.activeAction ? `selection:${state.kind}` : 'gameplay'; // Controller registry owner allowed to drive this selector.
     const actualOwner = window.ControllerInput?.owner ?? expectedOwner; // Read live ownership, not a frame-start snapshot.
     if (actualOwner !== expectedOwner) {
