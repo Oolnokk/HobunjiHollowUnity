@@ -3122,7 +3122,7 @@
       return rank;
     };
     const notify = () => {
-      if (pixelPriority() !== 3) return;
+      if (pixelPriority() === 0) return;
       for (const listener of listeners) { try { listener(); } catch (_) { /* Fetch hints are advisory. */ } }
     };
     pixelPriority.onPromote = listener => {
@@ -3197,14 +3197,14 @@
     }
     const sharedPixelWork=window.PixelWorkYield;
     const pixelPriority=options.pixelPriority??0; // Dynamic scheduling only; never part of the generated texture identity.
-    const pixelWork=sharedPixelWork&&pixelPriority?{
-      ...sharedPixelWork,
-      maybeYield:()=>sharedPixelWork.maybeYield?.(pixelPriority),
-      processPixels:(kind,data,args,fallback,workerOptions)=>sharedPixelWork.processPixels(kind,data,args,fallback,{...workerOptions,priority:pixelPriority}),
-    }:sharedPixelWork;
-    const yieldPixelWork=pixelWork?.maybeYield;
     const shadeConfig=window.ColorFill?.shadeFillConfig?.(); // Snapshot dye settings before waiting for the raster slot.
-    const compose=async()=>{
+    const compose=async(grantedPriority=pixelPriority)=>{
+      const pixelWork=sharedPixelWork&&grantedPriority?{
+        ...sharedPixelWork,
+        maybeYield:()=>sharedPixelWork.maybeYield?.(grantedPriority),
+        processPixels:(kind,data,args,fallback,workerOptions)=>sharedPixelWork.processPixels(kind,data,args,fallback,{...workerOptions,priority:grantedPriority}),
+      }:sharedPixelWork;
+      const yieldPixelWork=pixelWork?.maybeYield;
       await yieldPixelWork?.();
       const base=measurePixelStep('weaving base readback',()=>ctx.getImageData(0,0,width,height));
       let shadeSourceData=base.data;
@@ -3272,29 +3272,47 @@
     };
     // Serialize the complete expensive path, not merely the final worker call.
     // Standalone and tiny icons remain immediate to avoid needless queue latency.
-    if(!pixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
+    if(!sharedPixelWork||width*height*4<WEAVING_WORKER_MIN_BYTES)return compose();
     return queueWeavingRaster(compose,pixelPriority);
   }
 
   const WEAVING_WORKER_MIN_BYTES = 128*1024; // Transfer overhead dominates tiny icon jobs.
   const weavingRasterQueue=[]; // Still one raster at a time; pending initial-pet paint can overtake ordinary clothes.
   let weavingRasterActive=false, weavingRasterStreak=0;
-  const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority; // Late animal dependency promotions affect pending raster selection.
+  let runningRaster=null, rasterPromotions=0; // Only the current serial owner inherits waiting pet priority.
+  const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority;
+  function notifyRasterPriority(){
+    if(!runningRaster)return;
+    const rank=Math.max(weavingPriority(runningRaster.job)||0,...weavingRasterQueue.map(job=>weavingPriority(job)||0));
+    if(rank<=runningRaster.rank)return;
+    runningRaster.rank=rank;rasterPromotions++;
+    for(const listener of runningRaster.listeners){try{listener();}catch(_){}}
+  }
   function queueWeavingRaster(compose,priority){
     return new Promise((resolve,reject)=>{
-      weavingRasterQueue.push({compose,priority,resolve,reject});
+      const job={compose,priority,resolve,reject,unsubscribe:null};
+      weavingRasterQueue.push(job);
+      job.unsubscribe=priority?.onPromote?.(notifyRasterPriority);
+      notifyRasterPriority();
       if(!weavingRasterActive){weavingRasterActive=true;Promise.resolve().then(drainWeavingRaster);}
     });
   }
   async function drainWeavingRaster(){
     try{
       while(weavingRasterQueue.length){
-        const urgent=weavingRasterQueue.findIndex(job=>weavingPriority(job)===3);
-        const ordinary=weavingRasterQueue.findIndex(job=>weavingPriority(job)!==3);
-        const pick=urgent>=0&&(weavingRasterStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
+        let pick=0;
+        for(let i=1;i<weavingRasterQueue.length;i++)if(weavingPriority(weavingRasterQueue[i])>weavingPriority(weavingRasterQueue[pick]))pick=i;
+        const fairness=weavingRasterStreak>=4;
+        if(fairness){const lower=weavingRasterQueue.findIndex(job=>weavingPriority(job)<weavingPriority(weavingRasterQueue[pick]));if(lower>=0)pick=lower;}
         const job=weavingRasterQueue.splice(pick,1)[0];
-        weavingRasterStreak=weavingPriority(job)===3?weavingRasterStreak+1:0;
-        try{job.resolve(await job.compose());}catch(error){job.reject(error);}
+        weavingRasterStreak=weavingPriority(job)>0&&!fairness?weavingRasterStreak+1:0;
+        const owner={job,rank:weavingPriority(job)||0,listeners:new Set()};
+        runningRaster=owner;
+        const grantedPriority=()=>owner.rank;
+        grantedPriority.onPromote=listener=>{owner.listeners.add(listener);return()=>owner.listeners.delete(listener);};
+        notifyRasterPriority();
+        try{job.resolve(await job.compose(grantedPriority));}catch(error){job.reject(error);}
+        finally{job.unsubscribe?.();owner.listeners.clear();runningRaster=null;}
       }
     }finally{weavingRasterActive=false;}
   }
