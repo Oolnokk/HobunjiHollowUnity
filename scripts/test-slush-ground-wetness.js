@@ -71,3 +71,38 @@ const lambert=new THREE.MeshLambertMaterial({emissive:0x333333});
 assert(api.patchTerrainWetMaterial(lambert));
 assert.match(compile(lambert),/0\.65/);
 console.log('Slush substrate coverage, tile edits, draw scope and shader generation passed.');
+
+
+// Main's resident-zone preloading parks cap meshes and restores them without
+// rebuilding geometry. The active wet-ground map must follow that same state.
+const lifecycleStart=source.indexOf('  function dropParkedSurface(');
+const lifecycleEnd=source.indexOf('  function resetForScene(',lifecycleStart);
+assert(lifecycleStart>=0&&lifecycleEnd>lifecycleStart);
+const residentA=new THREE.Scene(),residentB=new THREE.Scene();
+const capA=new THREE.Group(),capB=new THREE.Group();residentA.add(capA);residentB.add(capB);
+const gridA=[],gridB=[];
+const stateA={grid:gridA,width:2,rows:1,minCol:-1,cameraHeights:[[0],null]};
+const stateB={grid:gridB,width:3,rows:1,minCol:0,cameraHeights:[null,[0],[0]]};
+ctx.WildernessChunks={isFullyResident:()=>true};
+const residentAPI=new Function('window','sceneA','sceneB','capA','capB','stateA','stateB',
+  'let activeScene=sceneA,activeArea="a",activeMode="slush",activeDepth=.1,root=capA,cameraSurfaceState=stateA,grassHiddenScene=null,grid=stateA.grid;'+
+  'let builtTiles=1,compactTiles=1,detailedTiles=0,triangleCount=2,exposedEdges=0,chunkCount=1,lastReason="";'+
+  'const parkedSurfaces=new Map(),currentGrid=()=>grid,setGrassHidden=()=>{};'+
+  source.slice(start,end)+source.slice(lifecycleStart,lifecycleEnd)+
+  'return {parkActiveSurface,restoreParkedSurface,refreshTerrainWetCoverage,terrainWetMap,terrainWetOrigin,terrainWetApplies,'+
+  'switchToB(){activeScene=sceneB;activeArea="b";root=capB;cameraSurfaceState=stateB;grid=stateB.grid;refreshTerrainWetCoverage(stateB);},'+
+  'switchToA(){activeScene=sceneA;activeArea="a";grid=stateA.grid;return restoreParkedSurface(sceneA,"a","slush");},'+
+  'currentRoot:()=>root};'
+)(ctx,residentA,residentB,capA,capB,stateA,stateB);
+residentAPI.refreshTerrainWetCoverage(stateA);
+assert(residentAPI.parkActiveSurface());
+residentAPI.switchToB();
+assert.deepEqual(Array.from(residentAPI.terrainWetMap.value.image.data.filter((_,i)=>i%4===0)),[0,255,255]);
+assert(residentAPI.parkActiveSurface());
+assert(residentAPI.switchToA());
+assert.equal(residentAPI.currentRoot(),capA,'reuse the original resident cap');
+assert.equal(residentAPI.terrainWetOrigin.value.x,-1,'restore signed terrain coordinates');
+assert.deepEqual(Array.from(residentAPI.terrainWetMap.value.image.data.filter((_,i)=>i%4===0)),[255,0],'restore resident coverage, not the previous zone mask');
+assert.equal(residentAPI.terrainWetApplies({scene:residentA}),true);
+assert.equal(residentAPI.terrainWetApplies({scene:residentB}),false);
+console.log('Resident slush cap restoration rebinds the correct wet-ground coverage.');
