@@ -226,30 +226,53 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const result={steps:[],ready:nest().ready,expectedReady:brood.babiesRemaining};
     try{
+      if(!Array.isArray(brood.broodRoutes)||brood.broodRoutes.length!==2)return {missingRoute:true,brood};
       for(let i=0;i<pushes.length;i++){
         const push=pushes[i],block=push.object,position=()=>block.getWorldPosition(new THREE.Vector3());
-        const before=position(),direction=Math.sign(brood.nestPosition.z-before.z);
-        const expected=brood.floorY+[.82,1.64][i];
+        const expected=brood.floorY+[.82,1.64][i],route=brood.broodRoutes[i]; // Actual generated course, including lateral moves.
+        let pushCount=0,expectedCount=0,allPushed=true,allFinished=true,allApproaches=true,allDistances=true;
+        for(const waypoint of route){
+          let before=position();
+          const dx=waypoint.x-before.x,dz=waypoint.z-before.z;
+          if(Math.abs(dx)>.01&&Math.abs(dz)>.01){allPushed=false;break;}
+          const sx=Math.abs(dx)>.01?Math.sign(dx):0,sz=Math.abs(dz)>.01?Math.sign(dz):0;
+          const steps=Math.round((Math.abs(dx)+Math.abs(dz))/.5);
+          expectedCount+=steps;
+          for(let j=0;j<steps;j++){
+            before=position();
+            const stance={x:before.x-sx*.72,z:before.z-sz*.72,y:brood.floorY};
+            api.setPlayerWorldPoint(stance,{grounded:true,snapCamera:false});
+            allApproaches&&=Math.hypot(player.x/tile-stance.x,player.y/tile-stance.z)<.06;
+            const started=push.onPress()===true;
+            allPushed&&=started;
+            if(!started)break;
+            pushCount++;
+            for(let n=0;n<80&&api.isSlidingPushBlock(block);n++)await frame();
+            const after=position();
+            allFinished&&=!api.isSlidingPushBlock(block);
+            allDistances&&=Math.hypot(after.x-before.x-sx*.5,after.z-before.z-sz*.5)<.05;
+          }
+          if(!allPushed)break;
+        }
+        const after=position(),goal=route.at(-1),direction=Math.sign(brood.nestPosition.z-after.z);
         if(i===0){
           const bounds=block.userData.broodPushBounds;
-          const outward= Math.abs(before.x-bounds.minX)<.01?-1:1; // The short stone starts at one lateral safety margin.
-          api.setPlayerWorldPoint({x:before.x-outward*.65,z:before.z,y:brood.floorY},{grounded:true,snapCamera:false});
-          result.wallPushDenied=push.onPress()===false&&!api.isSlidingPushBlock(block)&&Math.abs(position().x-before.x)<.01;
+          const outward=Math.abs(after.x-bounds.minX)<.01?-1:1; // The assembled short stone lies at the lateral safety margin.
+          const stance={x:after.x-outward*.72,z:after.z,y:brood.floorY};
+          api.setPlayerWorldPoint(stance,{grounded:true,snapCamera:false});
+          result.wallPushDenied=Math.hypot(player.x/tile-stance.x,player.y/tile-stance.z)<.06
+            &&push.onPress()===false&&!api.isSlidingPushBlock(block)&&Math.abs(position().x-after.x)<.01;
         }
-        api.setPlayerWorldPoint({x:before.x,z:before.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
+        api.setPlayerWorldPoint({x:after.x,z:after.z-direction*.72,y:brood.floorY},{grounded:true,snapCamera:false});
         const belowDenied=!nest().available;
-        const pushStarted=push.onPress()===true;
-        for(let n=0;n<80&&api.isSlidingPushBlock(block);n++)await frame();
-        const after=position(),finished=!api.isSlidingPushBlock(block);
-        api.setPlayerWorldPoint({x:after.x,z:after.z-direction*.65,y:brood.floorY},{grounded:true,snapCamera:false});
         player.angle=Math.atan2(direction,0);
         const ledge=window.ClimbSystem.getWorldClimbTarget?.()?.ledge;
         const noClimb=!ledge||Math.abs(ledge.topY-expected)>.08;
         const support=window.DynamicSurfaces.sampleSupport(after.x,after.z,{minY:expected-.04,maxY:expected+.04});
         api.setPlayerWorldPoint({x:after.x,z:after.z,y:expected},{grounded:true,snapCamera:false});
         await frame();await frame();
-        result.steps.push({registered:brood.broodBlocks[i]?.registered,belowDenied,pushStarted,finished,
-          pushDistance:(after.z-before.z)*direction,noClimb,surfaceNoClimb:support?.record?.noClimb===true,
+        result.steps.push({registered:brood.broodBlocks[i]?.registered,belowDenied,pushCount,expectedCount,allPushed,allFinished,allApproaches,allDistances,
+          goalReached:Math.hypot(after.x-goal.x,after.z-goal.z)<.05,noClimb,surfaceNoClimb:support?.record?.noClimb===true,
           blockSupport:api.getPlayerGroundSupportY(),expected,blockDenied:!nest().available});
       }
       api.setPlayerWorldPoint(brood.nestPosition,{grounded:true,snapCamera:false});
@@ -264,10 +287,10 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     }
   });
   assert(broodAccess.wallPushDenied&&broodAccess.steps?.length===2&&broodAccess.ready===broodAccess.expectedReady&&broodAccess.steps.every(s=>
-    s.registered&&s.belowDenied&&s.pushStarted&&s.finished&&Math.abs(s.pushDistance-.5)<.05&&s.noClimb&&s.surfaceNoClimb
+    s.registered&&s.belowDenied&&s.allPushed&&s.allFinished&&s.allApproaches&&s.allDistances&&s.goalReached&&s.pushCount===s.expectedCount&&s.noClimb&&s.surfaceNoClimb
     &&Math.abs(s.blockSupport-s.expected)<.08&&s.blockDenied)
     &&Math.abs(broodAccess.shelfSupport-broodAccess.expectedShelf)<.08&&broodAccess.shelfAvailable,
-    'both real brood blocks slide, reject mantle, support feet and enforce grounded nest access: '+JSON.stringify(broodAccess));
+    'both real brood blocks complete every generated push, reject mantle, support feet and enforce grounded nest access: '+JSON.stringify(broodAccess));
   console.log('[Skeeri brood access passed]',JSON.stringify(broodAccess));
 
 
