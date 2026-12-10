@@ -283,10 +283,11 @@
         if(pressedAt===null||disposed||record.kind!=='shaft'||!unlockedShaftIds.has(record.id)
           ||!closeEnough(player(),record.at,2.1)||typeof root._desktopSelectionArc?.openEntries!=='function')return;
         if(activeTravelWheel&&activeTravelWheel!==record.id)return;
+        if(root._desktopSelectionArc?.currentMode?.() || (root.ControllerInput?.owner && root.ControllerInput.owner!=='gameplay'))return; // A delayed hold cannot replace a selector or modal opened meanwhile.
         root._desktopSelectionArc.openEntries('ruin-shaft-travel',travelEntries(record),{openerSource}); // Reuse keyboard/controller/touch held-selection arch, not a second radial menu.
         wheelOpen=true;activeTravelWheel=record.id;
         const doc=root.document; // Pointer events from mobile Action 1 remain captured by its original button after the arch opens.
-        if(doc?.addEventListener){
+        if(doc?.addEventListener && !String(openerSource||'').startsWith('controller:')){
           const move=event=>{
             if(activeTravelWheel===record.id&&event.isPrimary!==false
             &&root._desktopSelectionArc?.currentMode?.()==='entries:ruin-shaft-travel')
