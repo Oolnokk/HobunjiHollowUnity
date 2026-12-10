@@ -18,7 +18,26 @@ assert.match(puzzlesSource, /state\?\.context\?\.theme !== 'hronal'\) return nul
 assert.match(fogSource, /kanthic: Object\.freeze\(\{ opacity:Object\.freeze\(\[\.42,\.78,1\]\), h:260,s:0,v:0,overlay:1 \}\)/, 'Kanthic default retains its solid black outer ring and darkness');
 assert.match(fogSource, /ruinTradition === 'tothal'\) return/, 'Tothal lantern illumination is disabled');
 assert.match(fogSource, /const KANTHIC_LANTERN_RADIUS_SCALE = 2 \/ 2\.4;/, 'Kanthic default radius is 2 tiles');
-assert.match(fogSource, /ruinLanternScale = ruinTradition === 'kanthic' \? KANTHIC_LANTERN_RADIUS_SCALE : 1/, 'Only Kanthic uses the 2-tile default radius for the shared feathered mask');
+assert.match(fogSource, /ruinLanternScale = carriedLanternRadiusScale\(currentArea, ruinTradition\)/, 'The shared feathered mask uses the central lantern radius policy');
+{
+  // Execute the production policy instead of pinning its previous inline ternary.
+  const lightingWindow = { THREE: { Vector3: class {} }, WeatherFX: { init() {} } };
+  vm.runInNewContext(fogSource, { window: lightingWindow, performance: { now: () => 0 }, console });
+  const fog = lightingWindow.CloudForestFog;
+  const scale = fog.__test.carriedLanternRadiusScale;
+  const checkRadius = (area, tradition, expected) =>
+    assert.ok(Math.abs(2.4 * scale(area, tradition) - expected) < 1e-10, area + ': ' + tradition + ' radius');
+  checkRadius('map_i_dev_random_ruin', 'kanthic', 2);
+  checkRadius('map_i_dev_random_ruin', 'hronal', 2.4);
+  checkRadius('map_i_dev_random_ruin', 'tothal', 2.4); // Nominal radius only; the mask is still disabled above.
+  checkRadius('map_i_dev_random_ruin', null, 2.4);
+  checkRadius('map_i_town_mine_f_011', null, 2.2);
+  checkRadius('map_i_town_mine_f_060', null, 2.2);
+  checkRadius('map_i_town_mine_f_010', null, 2.4);
+  checkRadius('map_i_town_mine_f_081', 'kanthic', 2);
+  checkRadius('map_i_den_test', null, 2.4);
+  assert.equal(fog.getKanthicLanternRadiusTiles(), 2, 'rope consumers retain the actual Kanthic radius');
+}
 assert.match(fogSource, /getKanthicLanternRadiusTiles:\(\)=>tuning\.lantern\.radiusTiles\*KANTHIC_LANTERN_RADIUS_SCALE,/, 'Kanthic exposes the same live radius to rope and ruin light consumers');
 const lanternMaskSource = fogSource.slice(fogSource.indexOf('function drawLanternMasksCompat('), fogSource.indexOf('function ruinShadowPolygons(')); // Only the lantern path is forbidden from using a hard camera-centered clipping circle.
 assert(lanternMaskSource.length > 0, 'Shared lantern-mask function is present');
