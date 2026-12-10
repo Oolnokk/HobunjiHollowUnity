@@ -230,6 +230,11 @@ function makeScene(initialChildren = []) {
     assert(plan && plan.x===x && plan.z===z && plan.depth===2 && plan.width===1);
   }
   assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]],targetMap:'map_i_other'}]},()=>0),null);
+  const lopsided = exitPlan(new Set(['4,8','5,8']),{exits:[{tiles:[[4,8],[5,8]]}],floor:[[4,8],[5,8]],mesh:{exteriorMouth:{
+    side:'south',tiles:[[4,8],[5,8]],footprint:[[4,9],[5,9],[4,10],[5,10],[6,10],[7,10]]
+  }}},()=>.2);
+  assert(lopsided.x===5 && lopsided.z===10 && lopsided.footprint.length===4,'exit center follows the throat, not an off-axis recess extension');
+  assert.equal(exitPlan(new Set(['4,8']),{exits:[{tiles:[[4,8]]}],floor:[[4,8]],mesh:{exteriorMouth:{side:'south',tiles:[[4,8]],footprint:[]}}},()=>0),null,'explicitly missing carve is not replaced by an invented visual recess');
   const tiles = new Set(['4,8','5,8']);
   const mapData = { exits: [{ tiles: [[4,8],[5,8]] }], mesh: { positions: [4,0.2,9,5,3,9,6,0.2,9] } };
   const mouth = mouthBounds(tiles, mapData, () => .2);
