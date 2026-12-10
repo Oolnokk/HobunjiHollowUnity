@@ -36154,30 +36154,67 @@
       const fullBootArtPins=new Map(); // Holds actual generated texture cache entries, not a second composition cache.
       async function prepareFullBootCreatureArt(generation) {
         const api=window.CreatureGeneticsRender;
-        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024}; // Estimated canvas plus paired GPU texture budget.
+        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024,
+          firstPrepared:0,firstFailed:0,firstSkipped:0,extraPrepared:0,extraFailed:0,extraSkipped:0,cached:0}; // Report first appearances separately from optional poses.
         if(!api)return stats;
+        const active=()=>window.FullPreloadRuntime?.isActive?.(generation)===true; // Guard every async preload boundary.
+        if(!active())return stats;
         for(const pin of fullBootArtPins.values())_genotypeTextureResidency.release(pin);
         fullBootArtPins.clear();
-        const actors=[...shoulderPetObjects,...companionObjects,...hostileObjects]; // Prioritize already-owned pets over distant existing wildlife.
-        const seen=new Set();
-        for(const c of actors){
-          if(window.FullPreloadRuntime?.isActive?.(generation)!==true)break;
-          const kind=c&&(window.CreatureGenetics.SPECIES_ALIAS[c.creatureKey]||c.creatureKey);
-          if(!c?.genotype||!api.SPECIES?.[kind])continue;
-          const signature=api.genotypeSignature(kind,c.genotype);
-          for(const frame of ['idle',...(c.def?.sprites?.run||[]).map((_,i)=>'run'+(i+1))])for(const blink of api.eyeStatesForKind(kind)){
-            if(window.FullPreloadRuntime?.isActive?.(generation)!==true)return stats;
-            const key=kind+'|'+frame+'|'+signature+'|'+api.eyeStateKey(blink);
-            if(seen.has(key))continue;
-            seen.add(key);
-            if(_genotypeTextureResidency.snapshot().estimatedBytes>=stats.budgetBytes){stats.skipped++;continue;}
-            const pin={};_genotypeTextureResidency.retain(pin,key);
-            _getGenotypeTextures(kind,frame,c.genotype,blink);
-            await Promise.resolve(_genotypeTexPending.get(key));
-            if(_genotypeTexCache.front.has(key)&&window.FullPreloadRuntime?.isActive?.(generation)===true){fullBootArtPins.set(key,pin);stats.prepared++;}
-            else{_genotypeTextureResidency.release(pin);stats.failed++;}
+
+        // At full boot the regular covered-arrival frame has not synchronized
+        // the selected pets yet. Use that same owner before taking the census.
+        syncCompanionFromWhistle();
+        for(const c of shoulderPetObjects){
+          if(c.areaId===currentArea&&c.health>0&&(c.master||player)===player){
+            try{window.PlayerBodyAttachmentBridge?.prepareArrivalAppearance?.(c);} // Start the actual authored shoulder pipeline under cover, not only generic coat textures.
+            catch(error){window.__farmLog?.('[full preload] shoulder art will retry on arrival: '+String(error?.message||error),'warn');}
           }
         }
+
+        const owned=new Set([...shoulderPetObjects,...companionObjects].filter(c=>c.areaId===currentArea&&c.health>0&&(c.master||player)===player)); // Local owned appearances are the first budget consumers.
+        const actors=[...new Set([...owned,...companionObjects,...hostileObjects])].filter(c=>c.health>0&&c.def?.sprites&&!c.avatarRef?.swarm); // No dead actors or non-sprite combat rigs.
+        const rank=c=>owned.has(c)?0:c.areaId===currentArea?1:2;
+        const distance=c=>c.areaId===currentArea?(c.x-player.x)**2+(c.y-player.y)**2:Infinity;
+        actors.sort((a,b)=>rank(a)-rank(b)||(distance(a)-distance(b)||0));
+        const first=[],extras=[]; // One first-visible request per signature before optional animation/blink variants.
+        for(const c of actors){
+          const kind=window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey;
+          const genotype=c._veteranRenderGenotype||c.genotype; // Exactly the genotype used by ordinary playback, including veteran scars.
+          if(!genotype||!api.SPECIES?.[kind])continue;
+          const signature=api.genotypeSignature(kind,genotype);
+          const initialEye=c._cfDrenkirra?.mode==='sleeping'; // Matches updateCreatureAnimFrame's canonical first idle request, including boolean Nelk eyes.
+          const request=(frame,blink)=>({kind,genotype,frame,blink,key:kind+'|'+frame+'|'+signature+'|'+api.eyeStateKey(blink),priority:owned.has(c)?(c.stableRole==='shoulderPet'?'shoulder-initial':'pet-initial'):'normal'}); // Reuse the runtime texture key and compositor.
+          first.push(request('idle',initialEye));
+          for(const frame of ['idle',...(c.def.sprites.run||[]).map((_,i)=>'run'+(i+1))]){
+            for(const blink of api.eyeStatesForKind(kind))extras.push(request(frame,blink));
+          }
+        }
+        const seen=new Set(); // Shared genotypes cost one composition per exact frame/eye key.
+        async function prepare(request,stage){
+          if(seen.has(request.key))return;
+          seen.add(request.key);
+          const existing=_genotypeTexCache.front.has(request.key);
+          if(!existing&&_genotypeTextureResidency.snapshot().estimatedBytes>=stats.budgetBytes){
+            stats.skipped++;stats[stage+'Skipped']++;return;
+          }
+          const pin={};_genotypeTextureResidency.retain(pin,request.key);
+          let retained=false; // Release every unsuccessful or cancelled reservation.
+          try{
+            _getGenotypeTextures(request.kind,request.frame,request.genotype,request.blink,request.priority);
+            await Promise.resolve(_genotypeTexPending.get(request.key));
+            if(!active())return;
+            if(_genotypeTexCache.front.has(request.key)){
+              fullBootArtPins.set(request.key,pin);retained=true;
+              stats.prepared++;stats[stage+'Prepared']++;
+              if(existing)stats.cached++;
+            }else{stats.failed++;stats[stage+'Failed']++;}
+          }catch(error){
+            if(active()){stats.failed++;stats[stage+'Failed']++;window.__farmLog?.('[full preload] animal art: '+String(error?.message||error),'warn');}
+          }finally{if(!retained)_genotypeTextureResidency.release(pin);}
+        }
+        for(const request of first){if(!active())return stats;await prepare(request,'first');}
+        for(const request of extras){if(!active())return stats;await prepare(request,'extra');}
         return stats;
       }
 

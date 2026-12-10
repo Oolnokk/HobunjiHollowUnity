@@ -77,6 +77,20 @@ const api = sandbox.PixelWorkYield;
   await Promise.all([holding,ordinaryJob,promotedJob]);
   assert.deepEqual(dynamicOrder,['promoted','ordinary'],'queued raster dependency sees late priority promotion');
 
+  // A queued pet inherits the active shared canvas owner, not unrelated jobs.
+  let unblockCanvas,activeCanvasRank,canvasNotifications=0,canvasEntered;
+  const canvasStarted=new Promise(resolve=>{canvasEntered=resolve;});
+  const canvasOwner=api.runCanvasJob(async rank=>{activeCanvasRank=rank;rank.onPromote(()=>canvasNotifications++);await new Promise(resolve=>{unblockCanvas=resolve;canvasEntered();});});
+  await canvasStarted;
+  const waitingCanvas=api.runCanvasJob(rank=>assert.equal(rank(),2),2);
+  assert.equal(activeCanvasRank(),2);
+  assert.equal(canvasNotifications,1);
+  assert.equal(api.hitchContext().canvasSlotPriority,2);
+  unblockCanvas();
+  await Promise.all([canvasOwner,waitingCanvas]);
+  assert.equal(api.hitchContext().canvasSlotPriority,null);
+  assert(api.hitchContext().canvasDependencyPromotions>0);
+
   // Simulate an already-occupied pixel worker, ordinary queued art and a late-promoted pet.
   const dispatches=[], workerJobs=[];
   class HeldWorker {
@@ -211,6 +225,82 @@ const api = sandbox.PixelWorkYield;
   assert.equal(delayedApi.hitchContext().backgroundEscalations,1);
   assert.equal(delayedApi.getDebug().yields,2);
   assert.equal(cancelled,2);
+  // SW-01D: reproduce the 46-waiter backlog using an independent native-task fixture.
+  let backlogClock=0;
+  const backlogTasks=[],order46=[];
+  const backlogSandbox={performance:{now:()=>backlogClock},TaskController:FakeTaskController,
+    setTimeout:()=>1,clearTimeout(){},
+    scheduler:{postTask(fn,opts){return new Promise(resolve=>backlogTasks.push({opts,run:()=>{fn();resolve();}}));}}};
+  backlogSandbox.window=backlogSandbox;
+  vm.runInNewContext(source,backlogSandbox);
+  const backlogApi=backlogSandbox.PixelWorkYield;
+  backlogClock=100;
+  const background=Array.from({length:46},(_,i)=>backlogApi.maybeYield(0).then(()=>order46.push('ordinary'+i)));
+  await Promise.resolve();
+  assert.equal(backlogTasks[0].opts.signal.priority,'background');
+  const animation=backlogApi.maybeYield(2).then(()=>order46.push('animation'));
+  assert.equal(backlogTasks[0].opts.signal.priority,'user-visible','late owned animation promotes a posted background turn');
+  const initial=backlogApi.maybeYield(3).then(()=>order46.push('initial'));
+  for(let i=0;i<48;i++){
+    for(let j=0;j<50&&!backlogTasks.length;j++)await Promise.resolve();
+    assert.equal(backlogTasks.length,1,'one fresh browser turn per grant');
+    backlogTasks.shift().run();
+  }
+  await Promise.all([...background,animation,initial]);
+  assert.deepEqual(order46.slice(0,2),['initial','animation']);
+  assert.equal(order46.length,48);
+  assert.equal(backlogApi.hitchContext().yieldRanks[2].grants,1);
+  assert.equal(backlogApi.hitchContext().waitingYields,0);
+
+  // A worker's ordinary active transfer is a dependency of a queued animation.
+  const heldOrdinary=submit('ordinary-owner');
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const queuedAnimation=submit('animation',2);
+  assert.equal(workerApi.hitchContext().workerSlotPriority,2);
+  assert(workerApi.hitchContext().workerDependencyPromotions>0);
+  workerJobs.shift()();await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(workerApi.hitchContext().workerSlotKind,'animation');
+  workerJobs.shift()();await Promise.all([heldOrdinary,queuedAnimation]);
+  assert.equal(workerApi.hitchContext().workerSlotPriority,null);
   assert.ok(workerApi.hitchContext().workerTiming.computeMs>=4,'hitch export separates worker-reported compute from elapsed queue/transfer stages');
+  // Execute the production copy loop against a clock where every atomic copy
+  // takes 1 ms and each checkpoint incurs 100 ms of contention. A 9 MiB
+  // transfer should spend two time-bounded bursts, not nine scheduler turns.
+  const copyStart=source.indexOf('  const COPY_CHUNK_BYTES');
+  const copyEnd=source.indexOf('  let workerSlotBusy',copyStart);
+  assert(copyStart>=0&&copyEnd>copyStart);
+  const measuredSpans=[]; // Verify diagnostic timestamps exclude checkpoint waits.
+  const copyFixture={window:{GameplayHitchRecorder:{noteMeasuredSpan:(label,start,end)=>measuredSpans.push({label,ms:end-start})}}};
+  vm.runInNewContext([
+    'let clock=0,sliceStart=0,checkpointCount=0;',
+    'const now=()=>clock, sliceBudget=()=>6;',
+    'async function maybeYield(){checkpointCount++;clock+=100;sliceStart=clock;}',
+    source.slice(copyStart,copyEnd),
+    'this.copy=copyInSlices;this.timing=copyTiming;this.advance=()=>{clock++;};'
+  ].join('\n'),copyFixture);
+  const mib=1<<20; // Exercise byte-sized chunks and a nonzero destination offset.
+  const input=new Uint8Array(9*mib);
+  for(let i=0;i<input.length;i+=mib)input[i]=i/mib+1;
+  const output=new Uint8Array(input.length+2);
+  output[0]=222;output[output.length-1]=111;
+  const destination={set(data,offset){assert(data.byteLength<=mib);output.set(data,offset);copyFixture.advance();}};
+  await copyFixture.copy(destination,input,1,3);
+  assert.deepEqual(output.subarray(1,-1),input,'burst copying preserves all bytes and offsets');
+  assert.equal(output[0],222);assert.equal(output[output.length-1],111);
+  assert.equal(copyFixture.timing.bytes,9*mib);
+  assert.equal(copyFixture.timing.chunks,9);
+  assert.equal(copyFixture.timing.checks,2,'contention incurs one checkpoint per budget, not per chunk');
+  assert.equal(copyFixture.timing.cpuMs,9);
+  assert.equal(copyFixture.timing.checkpointWaitMs,200);
+  assert.deepEqual(measuredSpans,[{label:'pixel: transfer copy burst',ms:6},{label:'pixel: transfer copy burst',ms:3}]);
+  const wide=new Uint32Array(mib/4+1); // Wider elements must still obey the atomic byte cap.
+  wide[wide.length-1]=0x12345678;
+  const wideOutput=new Uint32Array(wide.length);
+  await copyFixture.copy({set(data,offset){assert(data.byteLength<=mib);wideOutput.set(data,offset);copyFixture.advance();}},wide);
+  assert.deepEqual(wideOutput,wide);
+  assert.equal(copyFixture.timing.chunks,11);
+  const checks=copyFixture.timing.checks;
+  await copyFixture.copy(destination,new Uint8Array(0));
+  assert.equal(copyFixture.timing.checks,checks,'empty copies do not schedule unnecessary work');
   console.log('ok - PixelWorkYield yields only once a slice of continuous work is used up, one job per slice');
 })().catch(error => { console.error(error); process.exit(1); });
