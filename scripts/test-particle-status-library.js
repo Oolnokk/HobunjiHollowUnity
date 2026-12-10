@@ -50,7 +50,7 @@ for(const id of ['bruisedHealth','congealedHealth','enfeebled','inhibited']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
   assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be silent');
 }
-for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown','exhausted']){
+for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown','exhausted','sicced','falseBearing','dread','lingering','aggravated']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
   assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must have neither particles nor paint');
 }

@@ -424,6 +424,51 @@
       "gameplayCycle": false
     },
     {
+      "id": "sicced",
+      "name": "Sicced",
+      "category": "debuff",
+      "recipe": "status-sicced",
+      "path": "afflictions/sicced.json",
+      "metaphor": "No VFX authored.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "falseBearing",
+      "name": "False Bearing",
+      "category": "debuff",
+      "recipe": "status-falseBearing",
+      "path": "afflictions/falseBearing.json",
+      "metaphor": "No VFX authored.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "dread",
+      "name": "Dread",
+      "category": "debuff",
+      "recipe": "status-dread",
+      "path": "afflictions/dread.json",
+      "metaphor": "No VFX authored.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "lingering",
+      "name": "Lingering",
+      "category": "debuff",
+      "recipe": "status-lingering",
+      "path": "afflictions/lingering.json",
+      "metaphor": "No VFX authored.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "aggravated",
+      "name": "Aggravated",
+      "category": "debuff",
+      "recipe": "status-aggravated",
+      "path": "afflictions/aggravated.json",
+      "metaphor": "No VFX authored.",
+      "gameplayCycle": false
+    },
+    {
       "id": "knockdown",
       "name": "Knockdown",
       "category": "debuff",
