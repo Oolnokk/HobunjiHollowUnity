@@ -41,7 +41,7 @@ const prepStart=game.indexOf('let preparedLoadingGeneration =');
 const prepEnd=game.indexOf('function gameLoop(now)',prepStart);
 const prep=game.slice(prepStart,prepEnd);
 const calls=[];
-const w={window:{LoadingScreenRuntime:{areaDestinationReady:()=>w.ready,markAreaPrepared:g=>calls.push('ready:'+g)},WildlifeSpawn:{prepareArrival:()=>calls.push('population')},WildlifeVisualLod:{beginFrame(){},wakeRadius:()=>8},OffscreenRigLod:{beginFrame(){}},RuntimeFrameScheduler:{checkpoint:()=>calls.push('pre-render')}},calls,ready:false,activeGen:1,renderer:null,sceneTransDir:1,sceneTransPending:false,currentArea:'map_a',_buildingScenes:new Map(),_isBuildingArea:()=>false,_isZoneArea:()=>true,areaLoadingGeneration:()=>w.activeGen,updateSceneTransition:()=>calls.push('transition'),_lastCoveredWorldRenderAt:-Infinity,COVERED_WORLD_RENDER_INTERVAL_MS:250,TILE:64,player:{x:0,y:0},hostileObjects:[],shoulderPetObjects:[],companionObjects:[],camera:{},syncCompanionFromWhistle:()=>calls.push('companions'),updateWildlifeVisualLod:()=>false,updateCreatureAnimFrame:()=>calls.push('art'),updatePetLayering:()=>{},updatePlayerMesh:dt=>assert.equal(dt,0),updateCameraPosition:()=>{},renderWorldPasses:()=>calls.push('render')};
+const w={window:{LoadingScreenRuntime:{areaDestinationReady:()=>w.ready,markAreaPrepared:g=>calls.push('ready:'+g)},WildlifeSpawn:{prepareArrival:()=>calls.push('population')},WildlifeVisualLod:{beginFrame(){},wakeRadius:()=>8},OffscreenRigLod:{beginFrame(){}},RuntimeFrameScheduler:{checkpoint:()=>calls.push('pre-render')}},calls,ready:false,activeGen:1,renderer:null,sceneTransDir:1,sceneTransPending:false,currentArea:'map_a',_buildingScenes:new Map(),_isBuildingArea:()=>false,_isZoneArea:()=>true,areaLoadingGeneration:()=>w.activeGen,updateSceneTransition:()=>calls.push('transition'),_lastCoveredWorldRenderAt:-Infinity,COVERED_WORLD_RENDER_INTERVAL_MS:250,TILE:64,player:{x:0,y:0},hostileObjects:[],shoulderPetObjects:[],companionObjects:[],camera:{},syncCompanionFromWhistle:()=>calls.push('companions'),releasePreviousAreaCreatureTextures:()=>{},updateWildlifeVisualLod:()=>false,updateCreatureAnimFrame:()=>calls.push('art'),updatePetLayering:()=>{},updatePlayerMesh:dt=>assert.equal(dt,0),updateCameraPosition:()=>{},renderWorldPasses:()=>calls.push('render')};
 vm.createContext(w);vm.runInContext(prep+'\nthis.prepare=prepareCoveredAreaFrame;',w);
 w.prepare(0,.016,1);assert.equal(calls.join(','),'transition','transition continues without preparing old scene');
 w.sceneTransDir=0;w.ready=true;w.prepare(300,.016,1);
@@ -51,3 +51,14 @@ w.prepare(600,.016,1);assert.equal(calls.filter(x=>x==='population').length,1,'p
 w.activeGen=2;w.prepare(900,.016,1);assert.equal(calls.filter(x=>x==='render').length,2,'stale loader rejected');
 w.prepare(1000,.016,2);assert.equal(calls.filter(x=>x==='population').length,2,'new generation prepares once');
 console.log('PASS covered preparation lane: transition, destination gate, one population pass, warm rendering, stale generation');
+
+w.window.WildernessChunks={prepareArrival:()=>false,gpuWarmupActive:()=>true};
+const rendersBeforeGpu=calls.filter(x=>x==='render').length;
+w.prepare(1300,.016,2);
+assert.equal(calls.filter(x=>x==='render').length,rendersBeforeGpu,'native upload and world rendering cannot run in the same covered frame');
+w.window.WildernessChunks.gpuWarmupActive=()=>false;
+w.prepare(1600,.016,2);
+assert.equal(calls.filter(x=>x==='ready:2').length,1,'unfinished static preparation never publishes readiness');
+w.window.WildernessChunks.prepareArrival=()=>true;
+w.prepare(1900,.016,2);
+assert.equal(calls.filter(x=>x==='ready:2').length,2,'complete static preparation publishes readiness');
