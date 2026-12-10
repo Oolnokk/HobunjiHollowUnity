@@ -18,7 +18,7 @@
     "js/ruin-wall-coffins.js?v=20261129caveRenewalAudit1",
     "js/ruin-multifloor-v50-style.js?v=20261130spikeDepthAudit2",
     "js/ruin-water-basins.js?v=20261204fixtureClearance2",
-    "js/ruin-checkpoint-travel.js?v=20261204fixtureClearanceAudit4"
+    "js/ruin-checkpoint-travel.js?v=20261210heldWorldStick1"
 ]; // Versioned modules evaluated before gameplay boot.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   // Parser-time writing preserves blocking evaluation and dependencies of the former inline registrations.
