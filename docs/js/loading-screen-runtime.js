@@ -653,7 +653,10 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     if (state.hideTimer && typeof clearTimeout === 'function') clearTimeout(state.hideTimer);
     state.hideTimer = null;
     stopTipRotation();
-    if (previousGeneration) resolveHideWaiters(previousGeneration);
+    if (previousGeneration) {
+      window.WildernessChunks?.cancelGeneration?.(previousGeneration,'loader superseded');
+      resolveHideWaiters(previousGeneration);
+    }
 
     const myGeneration = ++state.generation;
     state.finalHiddenGeneration = 0;
@@ -667,6 +670,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     state.destinationReady = false;
     state.areaPrepared = false;
     state.settlePromise = null;
+    state.settle = null; // Never expose a previous generation's completion as the new one.
     state.contextText = String(contextText || '').trim(); // Carries a caller-authored destination label only for this loading generation.
     state.activeTip = '';
     state.activeTipTitle = '';
@@ -716,6 +720,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       resolveHideWaiters(generation);
       return;
     }
+    window.WildernessChunks?.cancelGeneration?.(generation,'loader closed'); // Only cancels unfinished preparation.
     state.finalHiddenGeneration = generation;
     state.visible = false;
     stopTipRotation();
@@ -754,15 +759,17 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
         const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
         const residency = needsWarmup ? window.WildernessChunks?.arrivalStatus?.(safeCurrentArea(),generation) : null; // Explicit static readiness, not just background quiet.
+        const expectsResidency = needsWarmup && window.WildernessChunks?.wantsFullArrival?.(safeCurrentArea()) === true; // Covers the interval before the first preparation frame.
+        const residencyPending = residency?.status==='preparing' || (expectsResidency&&!residency);
         state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;state.settle.residency=residency;
-        if (pending || initialArt || campPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
+        if (pending || initialArt || campPending || residencyPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
         setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
         if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
-        if(residency?.status==='preparing'){
+        if(residencyPending){
           if(elapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
           window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
         }
@@ -1108,7 +1115,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     }
     installOnboardingPresenceObserver();
     show({ reason: 'initial-boot' });
-    const completeBoot = () => hide('initial-boot-ready'); // Used by the browser load boundary so boot reaches 100 only when page resources are done.
+    const bootGeneration=state.generation; // The browser load event must not close a newer arrival loader.
+    const completeBoot = () => {if(bootGeneration===state.generation)hide('initial-boot-ready');}; // Used by the browser load boundary so boot reaches 100 only when page resources are done.
     if (document.readyState === 'complete') completeBoot();
     else window.addEventListener?.('load', completeBoot, { once: true });
   }
