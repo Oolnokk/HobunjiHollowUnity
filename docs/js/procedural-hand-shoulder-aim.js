@@ -735,6 +735,7 @@
     const leftIdlePosition = new THREE.Vector3();
     const leftIdleQuaternion = new THREE.Quaternion();
     let leftIdleValid = false;
+    rig.copyLeftIdlePosition = out => leftIdleValid ? out.copy(leftIdlePosition) : null; // Exact endpoint used by the partially blended secondary-grip fit.
     function captureLeftIdleBase() {
       const socket = socketFor('left');
       if (!socket) return;
