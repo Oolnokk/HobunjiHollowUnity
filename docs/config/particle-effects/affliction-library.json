@@ -1,0 +1,501 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "shamblingFooting",
+      "name": "Shambling Footing",
+      "category": "affliction",
+      "recipe": "status-shamblingFooting",
+      "path": "afflictions/shamblingFooting.json",
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "woundedStamina",
+      "name": "Wounded Stamina",
+      "category": "affliction",
+      "recipe": "status-woundedStamina",
+      "path": "afflictions/woundedStamina.json",
+      "metaphor": "Occasional sharp exertion-pain rays; action-triggered blood burst",
+      "instantPath": "afflictions/woundedStamina-burst.json",
+      "instantRecipe": "status-woundedStamina-burst",
+      "gameplayCycle": false
+    },
+    {
+      "id": "bleedingHealth",
+      "name": "Bleeding Health",
+      "category": "affliction",
+      "recipe": "status-bleedingHealth",
+      "path": "afflictions/bleedingHealth.json",
+      "metaphor": "Heavy blood drips from torso",
+      "gameplayCycle": true
+    },
+    {
+      "id": "congealedHealth",
+      "name": "Congealed Health",
+      "category": "affliction",
+      "recipe": "status-congealedHealth",
+      "path": "afflictions/congealedHealth.json",
+      "metaphor": "No persistent VFX; surface treatment removed.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "rentHealth",
+      "name": "Rent Health",
+      "category": "affliction",
+      "recipe": "status-rentHealth",
+      "path": "afflictions/rentHealth.json",
+      "metaphor": "Rare fragments of rended life",
+      "gameplayCycle": false
+    },
+    {
+      "id": "infectedStamina",
+      "name": "Infected Stamina",
+      "category": "affliction",
+      "recipe": "status-infectedStamina",
+      "path": "afflictions/infectedStamina.json",
+      "metaphor": "Rare sickly abdominal vapor",
+      "instantPath": "afflictions/infectedStamina-burst.json",
+      "instantRecipe": "status-infectedStamina-burst",
+      "gameplayCycle": false
+    },
+    {
+      "id": "windedStamina",
+      "name": "Winded Stamina",
+      "category": "affliction",
+      "recipe": "status-windedStamina",
+      "path": "afflictions/windedStamina.json",
+      "metaphor": "Short puffs of breath only from mouth",
+      "gameplayCycle": false
+    },
+    {
+      "id": "frostbittenStamina",
+      "name": "Frostbitten Stamina",
+      "category": "affliction",
+      "recipe": "status-frostbittenStamina",
+      "path": "afflictions/frostbittenStamina.json",
+      "metaphor": "Tiny ice glints on frost-coated extremities",
+      "instantPath": "afflictions/frostbittenStamina-burst.json",
+      "instantRecipe": "status-frostbittenStamina-burst",
+      "gameplayCycle": false
+    },
+    {
+      "id": "entrancedHealth",
+      "name": "Entranced Health",
+      "category": "affliction",
+      "recipe": "status-entrancedHealth",
+      "path": "afflictions/entrancedHealth.json",
+      "metaphor": "Mesmerizing pulse directly across the eyes",
+      "gameplayCycle": false
+    },
+    {
+      "id": "bruisedHealth",
+      "name": "Bruised Health",
+      "category": "affliction",
+      "recipe": "status-bruisedHealth",
+      "path": "afflictions/bruisedHealth.json",
+      "metaphor": "No persistent VFX; surface treatment removed.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "shatteredStamina",
+      "name": "Shattered Stamina",
+      "category": "affliction",
+      "recipe": "status-shatteredStamina",
+      "path": "afflictions/shatteredStamina.json",
+      "metaphor": "Pulsing joint-pain rays",
+      "instantPath": "afflictions/shatteredStamina-burst.json",
+      "instantRecipe": "status-shatteredStamina-burst",
+      "gameplayCycle": false
+    },
+    {
+      "id": "poisonedHealth",
+      "name": "Poisoned Health",
+      "category": "affliction",
+      "recipe": "status-poisonedHealth",
+      "path": "afflictions/poisonedHealth.json",
+      "metaphor": "Few rising toxic bubbles",
+      "gameplayCycle": false
+    },
+    {
+      "id": "burningHealth",
+      "name": "Burning Health",
+      "category": "affliction",
+      "recipe": "status-burningHealth",
+      "path": "afflictions/burningHealth.json",
+      "metaphor": "Small upward fire embers",
+      "gameplayCycle": false
+    },
+    {
+      "id": "kindlingHealth",
+      "name": "Kindling Health",
+      "category": "affliction",
+      "recipe": "status-kindlingHealth",
+      "path": "afflictions/kindlingHealth.json",
+      "metaphor": "Rare dull smoldering ember",
+      "gameplayCycle": false
+    },
+    {
+      "id": "furiousStamina",
+      "name": "Furious Stamina",
+      "category": "enhanced",
+      "recipe": "status-furiousStamina",
+      "path": "afflictions/furiousStamina.json",
+      "metaphor": "Short hot sparks at hands, ready for charged attacks",
+      "gameplayCycle": false
+    },
+    {
+      "id": "unshackledStamina",
+      "name": "Unshackled Stamina",
+      "category": "enhanced",
+      "recipe": "status-unshackledStamina",
+      "path": "afflictions/unshackledStamina.json",
+      "metaphor": "Pale flowing curls lift off wrists",
+      "gameplayCycle": false
+    },
+    {
+      "id": "weightlessStamina",
+      "name": "Weightless Stamina",
+      "category": "enhanced",
+      "recipe": "status-weightlessStamina",
+      "path": "afflictions/weightlessStamina.json",
+      "metaphor": "Long light wisps lift away from feet",
+      "gameplayCycle": false
+    },
+    {
+      "id": "moralizedStamina",
+      "name": "Moralized Stamina",
+      "category": "enhanced",
+      "recipe": "status-moralizedStamina",
+      "path": "afflictions/moralizedStamina.json",
+      "metaphor": "A steady upward breath of pale wind",
+      "gameplayCycle": false
+    },
+    {
+      "id": "resoluteFooting",
+      "name": "Resolute Footing",
+      "category": "enhanced",
+      "recipe": "status-resoluteFooting",
+      "path": "afflictions/resoluteFooting.json",
+      "metaphor": "Stable paired gold stance rings",
+      "gameplayCycle": false
+    },
+    {
+      "id": "resoluteHealth",
+      "name": "Resolute Health",
+      "category": "enhanced",
+      "recipe": "status-resoluteHealth",
+      "path": "afflictions/resoluteHealth.json",
+      "metaphor": "Compact steady gold protective ring",
+      "gameplayCycle": false
+    },
+    {
+      "id": "mirroredHealth",
+      "name": "Mirrored Health",
+      "category": "enhanced",
+      "recipe": "status-mirroredHealth",
+      "path": "afflictions/mirroredHealth.json",
+      "metaphor": "Rare silver flashes on the skin",
+      "gameplayCycle": false
+    },
+    {
+      "id": "windblownStamina",
+      "name": "Windblown Stamina",
+      "category": "affliction",
+      "recipe": "status-windblownStamina",
+      "path": "afflictions/windblownStamina.json",
+      "metaphor": "Crosswind curls travel along actual imposed wind",
+      "gameplayCycle": false
+    },
+    {
+      "id": "leadboundStamina",
+      "name": "Leadbound Stamina",
+      "category": "affliction",
+      "recipe": "status-leadboundStamina",
+      "path": "afflictions/leadboundStamina.json",
+      "metaphor": "Low dark ankle bands, no airborne rocks",
+      "gameplayCycle": false
+    },
+    {
+      "id": "soulweightedHealth",
+      "name": "Soulweighted Health",
+      "category": "affliction",
+      "recipe": "status-soulweightedHealth",
+      "path": "afflictions/soulweightedHealth.json",
+      "metaphor": "Slow heavy soul threads hang downward",
+      "gameplayCycle": false
+    },
+    {
+      "id": "veilmarkedHealth",
+      "name": "Veilmarked Health",
+      "category": "affliction",
+      "recipe": "status-veilmarkedHealth",
+      "path": "afflictions/veilmarkedHealth.json",
+      "metaphor": "Rare sharp pale veil glint",
+      "gameplayCycle": false
+    },
+    {
+      "id": "currentStamina",
+      "name": "Current Stamina",
+      "category": "enhanced",
+      "recipe": "status-currentStamina",
+      "path": "afflictions/currentStamina.json",
+      "metaphor": "Fast blue curls around the feet, ready to dodge",
+      "gameplayCycle": false
+    },
+    {
+      "id": "temperedFooting",
+      "name": "Tempered Footing",
+      "category": "enhanced",
+      "recipe": "status-temperedFooting",
+      "path": "afflictions/temperedFooting.json",
+      "metaphor": "Rare warm forge sparks at planted feet",
+      "gameplayCycle": false
+    },
+    {
+      "id": "pactHealth",
+      "name": "Pact Health",
+      "category": "enhanced",
+      "recipe": "status-pactHealth",
+      "path": "afflictions/pactHealth.json",
+      "metaphor": "A small steady Kanthic pact seal",
+      "gameplayCycle": false
+    },
+    {
+      "id": "guardianHealth",
+      "name": "Guardian Health",
+      "category": "enhanced",
+      "recipe": "status-guardianHealth",
+      "path": "afflictions/guardianHealth.json",
+      "metaphor": "Occasional tiny white protective motes on the body",
+      "gameplayCycle": false
+    },
+    {
+      "id": "dementedStamina",
+      "name": "Demented Stamina",
+      "category": "affliction",
+      "recipe": "status-dementedStamina",
+      "path": "afflictions/dementedStamina.json",
+      "metaphor": "Unstable violet afterimages spiral around the head",
+      "gameplayCycle": false
+    },
+    {
+      "id": "panickedStamina",
+      "name": "Panicked Stamina",
+      "category": "affliction",
+      "recipe": "status-panickedStamina",
+      "path": "afflictions/panickedStamina.json",
+      "metaphor": "Sudden orange fear rays by head",
+      "gameplayCycle": false
+    },
+    {
+      "id": "hypedStamina",
+      "name": "Hyped Stamina",
+      "category": "enhanced",
+      "recipe": "status-hypedStamina",
+      "path": "afflictions/hypedStamina.json",
+      "metaphor": "First bright attack-ready flash; Rapid second flash",
+      "gameplayCycle": false
+    },
+    {
+      "id": "exposed",
+      "name": "Exposed",
+      "category": "debuff",
+      "recipe": "status-exposed",
+      "path": "afflictions/exposed.json",
+      "metaphor": "Single vulnerable-target ring on abdomen",
+      "gameplayCycle": false
+    },
+    {
+      "id": "sapped",
+      "name": "Sapped",
+      "category": "debuff",
+      "recipe": "status-sapped",
+      "path": "afflictions/sapped.json",
+      "metaphor": "Rare gray wisps sag downward from body",
+      "gameplayCycle": false
+    },
+    {
+      "id": "unsteady",
+      "name": "Unsteady",
+      "category": "debuff",
+      "recipe": "status-unsteady",
+      "path": "afflictions/unsteady.json",
+      "metaphor": "Brief broken foot-level balance marks",
+      "gameplayCycle": false
+    },
+    {
+      "id": "reeling",
+      "name": "Reeling",
+      "category": "debuff",
+      "recipe": "status-reeling",
+      "path": "afflictions/reeling.json",
+      "metaphor": "Faint sideways shoulder afterimages",
+      "gameplayCycle": false
+    },
+    {
+      "id": "heavy",
+      "name": "Heavy",
+      "category": "debuff",
+      "recipe": "status-heavy",
+      "path": "afflictions/heavy.json",
+      "metaphor": "Occasional dark downward shoulder marks",
+      "gameplayCycle": false
+    },
+    {
+      "id": "sluggish",
+      "name": "Sluggish",
+      "category": "debuff",
+      "recipe": "status-sluggish",
+      "path": "afflictions/sluggish.json",
+      "metaphor": "Slow short clinging threads below wrists",
+      "gameplayCycle": false
+    },
+    {
+      "id": "brittle",
+      "name": "Brittle",
+      "category": "debuff",
+      "recipe": "status-brittle",
+      "path": "afflictions/brittle.json",
+      "metaphor": "Rare little chalk fracture sparks",
+      "gameplayCycle": false
+    },
+    {
+      "id": "taxed",
+      "name": "Taxed",
+      "category": "debuff",
+      "recipe": "status-taxed",
+      "path": "afflictions/taxed.json",
+      "metaphor": "Occasional muted orange effort pulse",
+      "gameplayCycle": false
+    },
+    {
+      "id": "enfeebled",
+      "name": "Enfeebled",
+      "category": "debuff",
+      "recipe": "status-enfeebled",
+      "path": "afflictions/enfeebled.json",
+      "metaphor": "No persistent VFX; surface treatment removed.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "inhibited",
+      "name": "Inhibited",
+      "category": "debuff",
+      "recipe": "status-inhibited",
+      "path": "afflictions/inhibited.json",
+      "metaphor": "No persistent VFX; surface treatment removed.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "disoriented",
+      "name": "Disoriented",
+      "category": "debuff",
+      "recipe": "status-disoriented",
+      "path": "afflictions/disoriented.json",
+      "metaphor": "Slow pale dizziness loops around the head",
+      "gameplayCycle": false
+    },
+    {
+      "id": "trembling",
+      "name": "Trembling",
+      "category": "debuff",
+      "recipe": "status-trembling",
+      "path": "afflictions/trembling.json",
+      "metaphor": "Tiny nervous pulse marks at joints",
+      "gameplayCycle": false
+    },
+    {
+      "id": "startled",
+      "name": "Startled",
+      "category": "debuff",
+      "recipe": "status-startled",
+      "path": "afflictions/startled.json",
+      "metaphor": "Infrequent short pale alarm marks above head",
+      "gameplayCycle": false
+    },
+    {
+      "id": "potionTolerance",
+      "name": "Potion Tolerance",
+      "category": "debuff",
+      "recipe": "status-potionTolerance",
+      "path": "afflictions/potionTolerance.json",
+      "metaphor": "Occasional dull alchemical bubbles from stomach",
+      "gameplayCycle": false
+    },
+    {
+      "id": "knockdown",
+      "name": "Knockdown",
+      "category": "debuff",
+      "recipe": "status-knockdown",
+      "path": "afflictions/knockdown.json",
+      "metaphor": "Prone body animation conveys knockdown; no persistent dust",
+      "gameplayCycle": false
+    },
+    {
+      "id": "exhausted",
+      "name": "Exhausted",
+      "category": "resource-state",
+      "recipe": "status-exhausted",
+      "path": "afflictions/exhausted.json",
+      "metaphor": "Exhaustion is communicated by Black Stamina breath puffs.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "blackStamina",
+      "name": "Black Stamina",
+      "category": "resource-state",
+      "recipe": "status-blackStamina",
+      "path": "afflictions/blackStamina.json",
+      "metaphor": "Short pale, expanding exhaustion breath puffs from the mouth",
+      "gameplayCycle": true
+    },
+    {
+      "id": "drunkenFooting",
+      "name": "Drunken Footing",
+      "category": "affliction",
+      "recipe": "status-drunkenFooting",
+      "path": "afflictions/drunkenFooting.json",
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "drunkenHealth",
+      "name": "Drunken Health",
+      "category": "affliction",
+      "recipe": "status-drunkenHealth",
+      "path": "afflictions/drunkenHealth.json",
+      "metaphor": "No additional VFX; existing movement and character animation communicate the condition.",
+      "gameplayCycle": false
+    },
+    {
+      "id": "corrodedHealth",
+      "name": "Corroded Health",
+      "category": "affliction",
+      "recipe": "status-corrodedHealth",
+      "path": "afflictions/corrodedHealth.json",
+      "metaphor": "Tiny eroded flakes fall away",
+      "gameplayCycle": false
+    },
+    {
+      "id": "woundedHealth",
+      "name": "Wounded Health",
+      "category": "affliction",
+      "recipe": "status-woundedHealth",
+      "path": "afflictions/woundedHealth.json",
+      "metaphor": "Action-triggered blood burst only; no persistent wound marks",
+      "instantPath": "afflictions/woundedHealth-burst.json",
+      "instantRecipe": "status-woundedHealth-burst",
+      "gameplayCycle": false
+    },
+    {
+      "id": "scentMarkedHealth",
+      "name": "Scent-marked Health",
+      "category": "affliction",
+      "recipe": "status-scentMarkedHealth",
+      "path": "afflictions/scentMarkedHealth.json",
+      "metaphor": "Sparse long curling scent trails",
+      "gameplayCycle": false
+    }
+  ]
+}

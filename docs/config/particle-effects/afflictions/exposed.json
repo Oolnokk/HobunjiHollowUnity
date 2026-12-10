@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "status-exposed",
+  "name": "Exposed",
+  "seed": 2548916207,
+  "layers": [
+    {
+      "name": "Single vulnerable-target ring on abdomen",
+      "type": "ring",
+      "magicId": "dead-light-orb",
+      "anchor": "abdomen",
+      "anchors": [],
+      "distribution": "point",
+      "radius": 0,
+      "space": "attached",
+      "start": 0,
+      "duration": 1.5,
+      "burst": 1,
+      "rate": 0,
+      "life": 0.62,
+      "lifeRandom": 0,
+      "size": 0.19,
+      "sizeRandom": 0,
+      "speed": 0,
+      "spread": 0.35,
+      "gravity": 0,
+      "drag": 0.5,
+      "spin": 0,
+      "colorA": "#dc615d",
+      "colorB": "#eea184",
+      "blend": "normal",
+      "glow": 0,
+      "opacity": 0.74,
+      "opacityCurve": [
+        0,
+        1,
+        0.9,
+        0.5,
+        0
+      ],
+      "sizeCurve": [
+        1.35,
+        1,
+        0.85,
+        0.8,
+        0.8
+      ],
+      "glowCurve": [
+        0.25,
+        1,
+        0.8,
+        0.4,
+        0
+      ],
+      "inheritRotation": false,
+      "inheritScale": true,
+      "offset": [
+        0,
+        0,
+        0.025
+      ],
+      "motion": "linear",
+      "orientation": "fixed",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "orientationOffset": 0,
+      "stretch": 1,
+      "outline2D": false,
+      "outlineThickness": 6,
+      "occludesActor": true
+    }
+  ],
+  "effectMode": "cycle"
+}
