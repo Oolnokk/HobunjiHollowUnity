@@ -46,6 +46,9 @@ async function main(){
   assert.equal(R.compose(target,layers,5,4,null,draw),combined);
   assert.equal(R.getDebugState().sourceBakes,2);
   assert.equal(R.getDebugState().cacheHits,1);
+  const detached=make(5,4);
+  assert.equal(R.compose(detached,layers,5,4,null,draw),combined); // New blinking canvas must reuse the appearance mask.
+  assert.equal(R.getDebugState().cacheHits,2);
   layers[1].xform={x:3,y:1};
   const shifted=R.compose(target,layers,5,4,null,draw);
   assert.notEqual(shifted,combined);
