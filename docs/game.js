@@ -18146,7 +18146,7 @@
         // The existing fade provides a second opaque boundary for synchronous placement.
         const loader = window.LoadingScreenRuntime;
         const previousLoader = loader?.getDebug?.();
-        const preparedDestination=options.preparedDestination; // Only explicit navigation to a still-clean fully resident map skips the extra loader.
+        const preparedDestination=options?.preparedDestination; // Only explicit navigation to a still-clean fully resident map skips the extra loader.
         const preparedTravel=!!preparedDestination&&window.WildernessChunks?.isFullyResident?.(preparedDestination)&&!_dirtyZoneScenes.has(preparedDestination);
         if (!preparedTravel && loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
           void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
@@ -28012,6 +28012,12 @@
           fullBootRequested=false;
           window.FullPreloadRuntime.start(generation,{
             zoneIds:Object.keys(EXTERIOR_ZONES).filter(id=>!EXTERIOR_ZONES[id].temporary&&!id.startsWith('map_dev_')&&id!=='map_wilderness_lab'),
+            async prepareWorld(){
+              await initialWorkspaceLoad; // Never build placeholder wilderness while authored workspace/generation is still pending.
+              if(_tothalShiftPromise)await _tothalShiftPromise;
+              if(!window.FullPreloadRuntime.isActive(generation))return;
+              if(!_townSceneBuilt)buildTownScene();
+            },
             prepareZone(id) {
               const state=window.AreaScope.stepScene(id);
               if(state===false)throw Error('unbuildable zone '+id);
@@ -28029,7 +28035,11 @@
                 return window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(id,generation)!==false;
               });
             },
-            prepareArt:()=>prepareFullBootCreatureArt(generation),
+            async prepareArt(){
+              await initialNpcLoad; // The established three-worker NPC avatar owner must finish its actual composites under cover.
+              await Promise.allSettled([...npcSpawnPromises.values()]);
+              return prepareFullBootCreatureArt(generation);
+            },
             activeScene:()=>window.GridTileAccessors.getActiveScene(),
             camera,renderer,
           });
@@ -35653,7 +35663,8 @@
       }
       // Load town layout from workspace config (authoritative source)
       window.Music?.loadAudioCueIndexes().then(() => window.Music?.resetAmbientCueTimer()).catch(() => window.Music?.resetAmbientCueTimer());
-      _loadTownFromWorkspace().catch(() => {}).then(() => spawnScheduledNpcs()).catch(e => console.warn('spawnScheduledNpcs failed:', e));
+      const initialWorkspaceLoad=_loadTownFromWorkspace().catch(() => {}); // Shared by normal startup and full-preload terrain gate.
+      const initialNpcLoad=initialWorkspaceLoad.then(() => spawnScheduledNpcs()).catch(e => console.warn('spawnScheduledNpcs failed:', e)); // Full preload awaits the existing authored NPC pipeline.
       debugLog('canvas resized, split wide-screen layout active, controls bound, animation loop requested');
 
       // ── Onboarding gate ────────────────────────────────────────────

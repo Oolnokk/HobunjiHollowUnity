@@ -19,7 +19,7 @@
   function snapshot(){
     if(!job)return null;
     const {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,zoneReports,art,error,started,finished}=job;
-    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
+    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,imageDecodeFailures:job.imageDecodeFailures,imagesOverBudget:job.imagesOverBudget,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
   }
   function cancel(generation){
     if(job?.generation!==generation||job.status!=='preparing')return;
@@ -55,8 +55,9 @@
           check(j);
           const bytes=image.naturalWidth*image.naturalHeight*4;
           if(j.decodedImageBytes+bytes<=IMAGE_BUDGET){images.set(url,image);j.decodedImageBytes+=bytes;j.imagesDecoded++;}
-        }catch(error){if(!active(j.generation))throw error;}
-      }
+          else j.imagesOverBudget++;
+        }catch(error){if(!active(j.generation))throw error;j.imageDecodeFailures++;}
+      }else j.imagesOverBudget++;
     }else if(audioType.test(path))j.audioCached++;
     else j.otherCached++;
     j.bytes+=body.size;
@@ -76,7 +77,7 @@
         while(cursor<entries.length&&active(j.generation)){
           const [path]=entries[cursor++];
           try{await request(j,path);}catch(error){if(!active(j.generation))return;if(j.failed.length<50)j.failed.push(path+': '+String(error.message||error));}
-          j.completed++;j.assetFraction=j.completed/Math.max(1,j.total);
+          j.completed++;j.assetFraction=.8*j.completed/Math.max(1,j.total);
           await yieldTask();
         }
       }
@@ -93,10 +94,12 @@
           else if(await preload(path,()=>active(j.generation)))j.shortAudio.ready++;
           else j.shortAudio.failed++;
         }catch(_){j.shortAudio.failed++;}
+        j.assetFraction=.8+.2*(j.shortAudio.ready+j.shortAudio.failed+j.shortAudio.unsupported)/Math.max(1,j.shortAudio.total);
         await yieldTask();
       }
       // Long recordings remain compressed. Decoding every music/ambience track would multiply memory consumption.
-      j.assetFraction=1;
+      j.assetFraction=1;j.stage='waiting-for-world-layout';
+      await hooks.prepareWorld?.();check(j);
       for(let i=0;i<hooks.zoneIds.length;i++){
         const id=hooks.zoneIds[i];j.stage='building '+id;
         try{
@@ -124,7 +127,7 @@
         check(j);await renderer.compileAsync?.(scene,hooks.camera);
       }
       check(j);j.artFraction=1;j.stage='complete';
-      j.status=j.failed.length||j.shortAudio?.failed||j.shortAudio?.unsupported||j.zoneReports.some(r=>r.status!=='ready')||j.art?.failed||j.art?.skipped?'partial':'ready';
+      j.status=j.failed.length||j.imageDecodeFailures||j.imagesOverBudget||j.shortAudio?.failed||j.shortAudio?.unsupported||j.zoneReports.some(r=>r.status!=='ready')||j.art?.failed||j.art?.skipped?'partial':'ready';
     }catch(error){if(j.status==='preparing'){j.status='partial';j.error=String(error.message||error);j.stage='ended with fallback';}}
     finally{clearTimeout(j.timeout);j.finished=now();}
   }
@@ -133,7 +136,7 @@
     if(job?.status==='preparing')cancel(job.generation);
     images.clear();sources.clear();sourceBytes=0;
     const started=now();
-    job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],decodedImageBytes:0,imagesDecoded:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController()};
+    job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],decodedImageBytes:0,imagesDecoded:0,imageDecodeFailures:0,imagesOverBudget:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController()};
     const j=job;
     j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='10-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();}},DEADLINE_MS);
     void run(j,hooks);

@@ -549,12 +549,14 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   function noteRequestStart() {
     if (!state.visible) return;
     state.requestStarted += 1;
+    if(window.FullPreloadRuntime?.isActive?.(state.generation))return; // Explicit inventory progress owns the bar during full startup.
     setProgress(Math.min(82, 18 + state.requestCompleted * 6), 'network-active');
   }
 
   function noteRequestComplete() {
     if (!state.visible) return;
     state.requestCompleted += 1;
+    if(window.FullPreloadRuntime?.isActive?.(state.generation))return;
     const total = Math.max(1, state.requestStarted);
     const ratio = clamp(state.requestCompleted / total, 0, 1);
     const eventDrivenProgress = 22 + Math.min(62, state.requestCompleted * 5.5);
@@ -766,7 +768,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         if(fullPending){
           state.settle.fullPreload=fullJob;
           quietSince=null;
-          setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload');
+          setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload',true);
+          if(state.els?.context){state.els.context.style.display='block';state.els.context.textContent=`Full preload: ${String(fullJob.stage||'starting').replace(/[-_]/g,' ')} · assets ${fullJob.completed||0}/${fullJob.total||0}${fullJob.shortAudio?' · sound effects '+fullJob.shortAudio.ready+'/'+fullJob.shortAudio.total:''}`;}
           setTimeout(poll,SETTLE_POLL_MS);return; // Runtime owns its longer bounded startup deadline.
         }
         if(fullJob?.generation===generation&&state.settle.fullPreload?.status==='preparing')residencyFinishedAt=t; // A lengthy boot gets a fresh post-preload settling window.

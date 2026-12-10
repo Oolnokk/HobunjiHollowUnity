@@ -410,6 +410,25 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
 console.log('PASS whole-zone residency, edit, next-entry rollback and cancellation');
 
 {
+  const api=context.WildernessChunks;
+  api.setResidencyMode('full');
+  const ids=['boot-map-a','boot-map-b'];
+  const controllers=ids.map(mapId=>api.createZone({mapId,scene:new Group(),cols:48,rows:48,focusCol:4,focusRow:4,buildChunk:()=>({})}));
+  for(const id of ids){for(let i=0;i<20&&!api.prepareArrival(id,120,4,4,null);i++){}assert.ok(api.isFullyResident(id));}
+  assert.equal(controllers[0].loaded.size,9,'second boot map must not evict first');
+  controllers[0].updateInactive(1000);
+  assert.equal(controllers[0].loaded.size,9,'fully resident inactive map must not unload');
+  api.cancelGeneration(120,'boot complete');
+  const builds=controllers[0].builds;
+  assert.equal(api.prepareArrival(ids[0],121,30,30,null),true,'later gate arrival needs no preparation');
+  assert.equal(api.arrivalStatus(ids[0],121).status,'ready');
+  assert.equal(controllers[0].builds,builds);
+  for(const id of ids)api.destroyZone(id);
+  api.setResidencyMode('streamed');
+  console.log('PASS full startup retains multiple maps across inactivity and later arrivals');
+}
+
+{
   const api=context.WildernessChunks, area='residency-gpu-test';
   const ctl=api.createZone({mapId:area,scene:new Group(),cols:32,rows:32,focusCol:4,focusRow:4,buildChunk:()=>({})});
   api.setResidencyMode('gpu');
@@ -427,6 +446,7 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
     ['?residency=prebuilt','streamed','prebuilt'],
     ['?renderer=webgpu&residency=gpu','prebuilt','gpu'],
     ['?residency=streamed','gpu','streamed'],
+    ['?residency=full','streamed','full'],
     ['?residency=invalid','prebuilt','prebuilt'],
     ['','gpu','gpu'],
     ['?residency=invalid',null,'streamed']

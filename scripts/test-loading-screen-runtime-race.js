@@ -262,5 +262,24 @@ async function settle(promise) {
   await advance(1000);
   await artWait;
   assert.equal(runtime.isVisible(),false,'stuck arrival art cannot block entry beyond the one-minute budget');
+  // A full startup job may take much longer than ordinary arrival settling.
+  let fullJob={status:'preparing',generation:0,stage:'building maps',fraction:.5};
+  windowStub.FullPreloadRuntime={snapshot:()=>fullJob};
+  windowStub.WildernessChunks.wantsFullArrival=()=>false;
+  windowStub.WildernessChunks.arrivalStatus=()=>null;
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({})};
+  await settle(runtime.show({reason:'map-change'}));
+  fullJob.generation=runtime.getDebug().generation;
+  const bootWait=runtime.hide('map-ready');
+  await advance(180000);
+  assert.equal(runtime.isVisible(),true,'full boot is allowed to exceed ordinary 60s arrival timeout');
+  fullJob={...fullJob,status:'ready',fraction:1};
+  await advance(120);
+  assert.equal(runtime.isVisible(),true,'terminal boot still waits for the covered destination frame');
+  assert.equal(runtime.markAreaPrepared(fullJob.generation),true);
+  await advance(120);
+  await advance(1000);
+  await bootWait;
+  assert.equal(runtime.isVisible(),false);
   console.log('Loading screen map/building timing, Tankan spacing, race, and progress guard passed.');
 })().catch(err => { console.error(err); process.exit(1); });
