@@ -409,7 +409,7 @@
     return buttons.flatMap(b=>b===controls[2]?[more]:controls.indexOf(b)>2?[]:[b]);
   }
   function stickForOverflowOpener(source) {
-    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right');
+    return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?(?:Button(?:[0-3]|9|11)|RightStick(?:Left|Right|Up|Down))$/.test(source||'')?'left':'right');
   }
   function overflowNeedsHold(b) {
     return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','hive_harvest','bandit_tent_interact','campfire_menu'].includes(b.action));
