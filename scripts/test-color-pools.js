@@ -302,6 +302,12 @@ for (const pool of pools) {
   const stone = recipe.parts.find(p => p.kind === 'cup'), liquid = recipe.parts.find(p => p.kind === 'disc');
   assert(stone && stone.materialTexture === 'carved_smooth.png');
   assert(liquid && liquid.color === pool.color && liquid.transform.y > 0 && liquid.transform.y < stone.transform.y + stone.transform.sy/2);
+  const t=stone.transform, fill=liquid.transform; // Compare the liquid's top edge to the tapered inner wall at its actual height.
+  const level=(fill.y+fill.sy/2-(t.y-t.sy/2))/t.sy;
+  const innerDiameter=t.sx*stone.innerScale*(stone.bottomScaleX+(1-stone.bottomScaleX)*level);
+  const outerDiameter=t.sx*(stone.bottomScaleX+(1-stone.bottomScaleX)*level);
+  assert(fill.sx>=innerDiameter && fill.sx<outerDiameter && fill.sx-innerDiameter<.025,'liquid meets the inner stone wall without spilling');
+  assert.equal(object.groundContact,true);
   assert(game.includes(object.itemKey), 'The normal interior furniture loader owns each basin');
   assert(furniture.includes('CATALOG.' + object.key), 'Every authored cup has a fallback');
 }
