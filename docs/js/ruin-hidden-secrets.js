@@ -9,6 +9,7 @@
   const placement=typeof module==='object'&&module.exports?require('./ruin-placement-clearance.js'):root.RuinPlacementClearance; // Shared late/early fixture checks.
   const MAP_ID='map_i_dev_random_ruin'; // Same area as the live shaft rooms and their projectile/fire registries.
   const BROOD_BLOCK_SIZE=.82; // Native Find the Blocks cube height/width; the tall stone doubles only its height.
+  const BROOD_WALL_MARGIN=1.25; // Minimum center-to-room-edge distance leaves space for a player behind a stone.
   const SAFE_CHALLENGES=new Set(['pressurePlate','timedMelody','melodyEcho','ceilingRailTargets','dungeonFire','cavePressurePlate']);
   const hash=value=>{let h=2166136261;for(const ch of String(value))h=Math.imul(h^ch.charCodeAt(0),16777619)>>>0;return h;};
   const unit=value=>hash(value)/4294967296; // Independent deterministic roll for each placement decision.
@@ -68,15 +69,15 @@
     if(spec.kind&&chosenCorner<0)return null;
     if(chosenCorner>=0)spec.corner=chosenCorner;
     // The full push course, not just its current block positions, must stay free for the lifetime of this room.
-    const broodVolume=(corner,start)=>{
+    const broodVolume=(corner,start,spread)=>{
       const left=(corner&1)===0,top=(corner&2)===0;
       const x=dx=>left?room.x+dx:room.x+room.w-dx;
       const z=dz=>top?room.z+dz:room.z+room.d-dz;
-      return {minX:Math.min(x(.43),x(3.07)),maxX:Math.max(x(.43),x(3.07)),
+      return {minX:Math.min(x(.43),x(3.07+spread)),maxX:Math.max(x(.43),x(3.07+spread)),
         minZ:Math.min(z(.675),z(start+1.02)),maxZ:Math.max(z(.675),z(start+1.02)),
         minY:floor,maxY:floor+2.2};
     };
-    let broodCorner=-1,broodBlockStart=0,broodReservation=null; // Retained on the scene owner for later fixtures, never a movement collider.
+    let broodCorner=-1,broodHomes=null,broodReservation=null; // Retained on the scene owner for later fixtures, never a movement collider.
     if(spec.babies>0){
       let placementClear=null; // Lazily snapshot the story only once, after a supported course is found.
       for(let offset=0;offset<4;offset++){
@@ -84,23 +85,30 @@
         if(spec.kind&&(corner&1)===(spec.corner&1))continue; // Keep the entire block lane away from the cache's side.
         const fits=[[1.75,1.2],[.675,.675],[2.825,.675],[.675,1.725],[2.825,1.725],[1.75,2.3]]
           .every(([dx,dz])=>supportedSite(corner,dx,dz)); // Check all four real plinth corners and the approach.
-        const start=2.25+.5*Math.floor((room.d-4)/.5); // Start near the opposite wall on the half-tile push lattice.
-        if(start<3.75)continue;
-        let laneClear=true; // Bake the swept block footprint and standing clearance at generation, not every frame.
-        for(let z=2.25;z<=start+.8&&laneClear;z+=.25){
-          for(const x of [.65,1.25,1.75,2.25,2.85]){
-            const px=(corner&1)===0?room.x+x:room.x+room.w-x;
-            const pz=(corner&2)===0?room.z+z:room.z+room.d-z;
-            if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:2*BROOD_BLOCK_SIZE,y:floor,worldY:floor+.1})){laneClear=false;break;}
+        const far=2.25+.5*Math.floor((room.d-4)/.5); // Leave at least 1.75 tiles behind the distant stone on the half-tile lattice.
+        if(!fits||far<4.25)continue;
+        const near=Math.min(far-2,2.25+.5*Math.floor((far-2.25)/1.5)); // Stagger the homes by at least two tiles even in a six-tile room.
+        const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent);
+        placementClear??=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Snapshot existing fixtures once per room.
+        // Try a wider, L-shaped second course first. A narrow room can still use two staggered parallel lanes.
+        for(const spread of [1.5,1,0]){
+          if(2.25+spread>room.w-BROOD_WALL_MARGIN)continue;
+          const volume=broodVolume(corner,far,spread);
+          if(placementClear?.box(volume)===false)continue;
+          let laneClear=true; // Validate the whole swept course and pusher space once, including the lateral leg.
+          const xs=[.65,1.25,1.75,2.25,2.85]; // Original course samples include the wall-side standing space.
+          for(let x=3.1;x<=2.85+spread+.001;x+=.25)xs.push(x);
+          for(let z=2.25;z<=far+.8&&laneClear;z+=.25){
+            for(const x of xs){
+              const px=(corner&1)===0?room.x+x:room.x+room.w-x;
+              const pz=(corner&2)===0?room.z+z:room.z+room.d-z;
+              if(!supportedSite(corner,x,z)||DS?.blockerAt?.(px,pz,{radius:.08,actorHeight:2*BROOD_BLOCK_SIZE,y:floor,worldY:floor+.1})){laneClear=false;break;}
+            }
           }
+          if(!laneClear)continue;
+          broodCorner=corner;broodHomes=[[1.25,near],[2.25+spread,far]];broodReservation=volume;break;
         }
-        if(fits&&laneClear){
-          const volume=broodVolume(corner,start); // Includes the stone homes, swept lane, pusher space and plinth.
-          const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent); // Native composer groups are direct scene children; layered wings use their story root.
-          placementClear??=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Include fixtures outside the native composer group.
-          if(placementClear?.box(volume)===false)continue; // Existing furniture must not obstruct the future course, even if it has no movement collider yet.
-          broodCorner=corner;broodBlockStart=start;broodReservation=volume;break;
-        }
+        if(broodHomes)break;
       }
       if(broodCorner<0)spec.babies=0;
     }
@@ -307,10 +315,26 @@
       rec.gate=gate;rec.gateY=gate.position.y;
       chestAt(center.x,center.z,floor);
       const switchAt=at(4.6,3.4);
-      const source=spec.trigger==='fire'
-        ?[[7.6,1.6],[2.2,6.6],[7.5,5.9]].find(([x,z])=>supportedSite(spec.corner,x,z))
-        :null; // Use room-side floor away from the trigger so a player can carry fire between them.
-      if(source)fireAt(switchAt.x,switchAt.z,at(...source));
+      let source=null; // A fire clue must require exploring the room, not just turning around at the switch.
+      if(spec.trigger==='fire'){
+        const minDistance=Math.max(5,Math.min(room.w,room.d)*.4); // Scale the minimum with the room, measured center to center.
+        const placementRoot=options.placementRoot||(parent.parent?.isScene?parent.parent:parent);
+        const clear=placement?.reservations?.(placementRoot,THREE,[],{bounds:room}); // Include the existing challenge, the cache and the reserved brood course.
+        const candidates=[]; // Coarse interior grid; no per-frame search or shared RNG consumption.
+        for(let dz=1.5;dz<=room.d-1.5;dz+=2)for(let dx=1.5;dx<=room.w-1.5;dx+=2){
+          const point=at(dx,dz),distance=Math.hypot(point.x-switchAt.x,point.z-switchAt.z);
+          if(distance>=minDistance)candidates.push({dx,dz,point,distance});
+        }
+        candidates.sort((a,b)=>b.distance-a.distance||hash(rec.id+':fire:'+a.dx+':'+a.dz)-hash(rec.id+':fire:'+b.dx+':'+b.dz));
+        for(const {dx,dz,point} of candidates){
+          if(broodReservation&&point.x+.8>broodReservation.minX&&point.x-.8<broodReservation.maxX&&point.z+.8>broodReservation.minZ&&point.z-.8<broodReservation.maxZ)continue;
+          if(clear?.(point.x,point.z,floor,.8,1.15)===false)continue;
+          if(![[0,0],[-.65,0],[.65,0],[0,-.65],[0,.65]].every(([x,z])=>supportedSite(spec.corner,dx+x,dz+z)))continue;
+          if(DS?.blockerAt?.(point.x,point.z,{radius:.8,actorHeight:1.15,y:floor,worldY:floor+.1}))continue;
+          source=point;break;
+        }
+      }
+      if(source)fireAt(switchAt.x,switchAt.z,source);
       else if(spec.trigger!=='melody'||!melodyAt(switchAt.x,switchAt.z,unlock)){
         rec.trigger='projectile';
         targetAt(switchAt.x,floor+1.5,switchAt.z,unlock);
@@ -371,12 +395,15 @@
       const shelfId=rec.id+':brood-surface';
       DS?.registerSurface?.({id:shelfId,scope:'ruin-brood-climb',bounds:shelfBounds,topY:shelfY,priority:8,noClimb:true});
       surfaces.push(shelfId);
-      const blockZ=(broodCorner&2)===0?room.z+broodBlockStart:room.z+room.d-broodBlockStart;
-      const sign=(broodCorner&1)===0?1:-1; // Reflect both independent push lanes with the chosen corner.
+      const broodBounds={minX:room.x+BROOD_WALL_MARGIN,maxX:room.x+room.w-BROOD_WALL_MARGIN,minZ:room.z+BROOD_WALL_MARGIN,maxZ:room.z+room.d-BROOD_WALL_MARGIN}; // Native push runtime keeps a usable approach at every perimeter.
       rec.broodBlocks=[];
       for(const [index,height] of [BROOD_BLOCK_SIZE,2*BROOD_BLOCK_SIZE].entries()){
-        const block=box('secret-skeeri-push-block-'+rec.id+'-'+index,BROOD_BLOCK_SIZE,height,BROOD_BLOCK_SIZE,bx+sign*(index-.5),floor+height*.5,blockZ);
+        const [dx,dz]=broodHomes[index]; // Reflect the separately validated home positions into world coordinates.
+        const homeX=(broodCorner&1)===0?room.x+dx:room.x+room.w-dx;
+        const homeZ=(broodCorner&2)===0?room.z+dz:room.z+room.d-dz;
+        const block=box('secret-skeeri-push-block-'+rec.id+'-'+index,BROOD_BLOCK_SIZE,height,BROOD_BLOCK_SIZE,homeX,floor+height*.5,homeZ);
         block.userData.pushable=true;block.userData.broodStep=true;
+        block.userData.broodPushBounds=broodBounds; // Only these nest stones get the room-edge restriction.
         const blockId=rec.id+':brood-block-surface-'+index;
         const half=BROOD_BLOCK_SIZE*.5; // The live top follows the native slide; collision uses the same mesh dimensions.
         DS?.registerSurface?.({id:blockId,scope:'ruin-brood-climb',priority:8,topY:floor+height,noClimb:true,jumpStepBoost:1.22, // Standard .82 rise needs apex clearance in the discrete jump solver.
