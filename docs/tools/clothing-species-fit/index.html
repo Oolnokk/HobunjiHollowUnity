@@ -216,7 +216,7 @@
           <div class="field"><label for="windMaskBrush">Brush radius</label><input id="windMaskBrush" type="range" min="1" max="32" value="3"></div>
           <div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas></div>
           <div id="windMaskCount" class="small"></div>
-          <div class="row"><button type="button" id="windMaskUndo">Undo paint</button><button type="button" id="windMaskClear">Clear manual paint</button></div>
+          <div class="row"><button type="button" id="windMaskUndo">Undo paint</button><button type="button" id="windMaskClear">Clear manual paint</button><button type="button" id="windMaskResetChanged" hidden>Reset changed sprite</button></div>
           <div class="row"><button type="button" id="windMaskSave">Save this sprite mask</button><button type="button" id="windMaskExport">Export mask catalog</button><label class="small">Import catalog <input id="windMaskImport" type="file" accept=".json,application/json"></label></div>
           <div id="windMaskStatus" class="small" aria-live="polite">Open to load the selected sprite layers.</div>
           <div class="small">Masks are saved by asset path, not fitted-preview position. Select the final authored PNG to paint its exact in-game pixels.</div>
@@ -312,8 +312,8 @@ setTimeout(()=>{
   }
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
-<script src="../../js/portrait-wind-mask.js"></script>
-<script src="wind-mask-editor.js"></script>
+<script src="../../js/portrait-wind-mask.js?v=20261210windRigidity"></script>
+<script src="wind-mask-editor.js?v=20261210windRigidityAudit"></script>
 <script src="loader.js" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>
 </html>

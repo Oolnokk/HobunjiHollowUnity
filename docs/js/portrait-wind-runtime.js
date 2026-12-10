@@ -16,6 +16,7 @@ function loadCatalog(url,fetcher){
   if(url===loadedUrl&&pending)return pending;
   if(url===loadedUrl)return Promise.resolve();
   const ticket=++request;loadedUrl=url;
+  setCatalog({version:1,sprites:{}}); // A new repository must never reuse the previous revision's asset-path records.
   pending=Promise.resolve().then(()=>fetcher(url)).then(raw=>{if(ticket===request)setCatalog(raw);})
     .catch(error=>{if(ticket===request){setCatalog({version:1,sprites:{}});stats.error=String(error?.message||error);loadedUrl='';}})
     .finally(()=>{if(ticket===request)pending=null;});
@@ -51,13 +52,13 @@ function sourceMask(image,path){
 }
 function clear(target){if(target.hobunjiPortraitWindRigidity)target.hobunjiPortraitWindRigidity=null;}
 function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
-  if(!hasAny(layers.map(layer=>layer.path))){clear(target);return null;}
+  if(!stats.catalogRecords||!hasAny(layers.map(layer=>layer.path))){clear(target);return null;}
+  try{
   // Cache is tied to the actual destination, source identities and canonical layer transforms.
   // Tinting and expression-only refreshes do not force a second source-pixel scan.
   const signature=JSON.stringify([generation,target.width,target.height,logicalWidth,logicalHeight,poseKey,layers.map(layer=>[layer.path,id(layer.image),layer.xform,layer.warp,layer.clip])]);
   const existing=target.hobunjiPortraitWindRigidity;
   if(existing?.signature===signature){stats.cacheHits++;return existing.canvas;}
-  try{
     const logical=canvas(logicalWidth,logicalHeight),ctx=logical.getContext('2d');
     ctx.imageSmoothingEnabled=false;
     for(const layer of layers){
@@ -74,5 +75,5 @@ function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
     stats.composed++;stats.error=null;return output;
   }catch(error){clear(target);stats.error=String(error?.message||error);return null;}
 }
-root.HobunjiPortraitWindRuntime=Object.freeze({setCatalog,loadCatalog,hasAny,compose,clear,getDebugState:()=>({...stats})});
+root.HobunjiPortraitWindRuntime=Object.freeze({setCatalog,loadCatalog,hasAny,hasRecords:()=>stats.catalogRecords>0,compose,clear,getDebugState:()=>({...stats})});
 })(typeof globalThis==='object'?globalThis:this);

@@ -8,31 +8,37 @@ function mount(options){
   const ctx=stage.getContext('2d',{willReadFrequently:true});
   const auto=$('windMaskAutomatic'),range=$('windMaskRadius'),rangeValue=$('windMaskRadiusValue'),brush=$('windMaskBrush'),tool=$('windMaskTool'),overlay=$('windMaskOverlay');
   let catalog={version:1,sprites:Object.create(null)},repository='',assets=[],current=null,generation=0,stroke=null,undo=[];
+  let catalogRequest=null,catalogReady=false,mismatch=null; // Repo-level fetch survives sprite changes; mismatch allows explicit re-authoring.
   // Separate storage: changing a fitting grid, source species, or radius cannot overwrite painted rigidity.
   const storageKey=()=> 'hobunji_wind_masks_v1:'+repository;
   const message=text=>{status.textContent=text;};
   function persist(){
-    if(!current||!current.dirty)return;
+    if(!current||!current.dirty)return true;
     const {key,record,manual}=current;
     record.manualRuns=API.encodeManual(manual);
     catalog.sprites[key]=record;
-    try{localStorage.setItem(storageKey(),JSON.stringify(catalog));current.dirty=false;}
-    catch(error){message('Local save failed; export the mask catalog before leaving: '+error.message);}
+    try{localStorage.setItem(storageKey(),JSON.stringify(catalog));current.dirty=false;return true;}
+    catch(error){message('Local save failed; export the mask catalog before leaving: '+error.message);return false;}
   }
   function sync(){
     auto.disabled=range.disabled=brush.disabled=tool.disabled=overlay.disabled=!current;
     $('windMaskClear').disabled=$('windMaskUndo').disabled=$('windMaskSave').disabled=!current;
     $('windMaskUndo').disabled=!current||!undo.length;
+    $('windMaskResetChanged').hidden=!mismatch;
+    $('windMaskExport').disabled=!catalogReady;
+    $('windMaskImport').disabled=!catalogReady;
     if(current){auto.checked=current.record.automatic;range.value=String(current.record.radius);rangeValue.textContent=current.record.radius+' px';}
   }
   function draw(){
     if(!current)return;
-    const {image,alpha,distance,record,manual}=current;
+    const {image,alpha,record,manual}=current;
     const w=record.width,h=record.height;
     ctx.clearRect(0,0,w,h);ctx.drawImage(image,0,0);
-    if(!overlay.checked)return;
-    const mask=API.buildMask(alpha,w,h,record,distance,manual);
-    const tint=ctx.createImageData(w,h);
+    if(!overlay.checked){$('windMaskCount').textContent='Mask overlay hidden';return;}
+    if(record.automatic&&!current.distance)current.distance=API.distanceSquared(alpha,w,h); // Only calculate the distance field when automatic masking is actually used.
+    const mask=API.buildMask(alpha,w,h,record,current.distance,manual);
+    const tint=current.tint; // Reuse the overlay buffer instead of allocating an RGBA array on each brush movement.
+    tint.data.fill(0);
     let count=0;
     for(let i=0;i<mask.length;i++){
       const m=manual[i],o=i*4;
@@ -49,10 +55,10 @@ function mount(options){
   function refresh(){
     if(!panel.open)return;
     persist();const request=++generation;
-    current=null;stroke=null;undo=[];sync();ctx.clearRect(0,0,stage.width,stage.height);
+    current=null;stroke=null;undo=[];mismatch=null;ctx.clearRect(0,0,stage.width,stage.height);
     const nextRepo=options.repoBase();
     if(repository!==nextRepo){
-      repository=nextRepo;catalog={version:1,sprites:Object.create(null)};
+      repository=nextRepo;catalog={version:1,sprites:Object.create(null)};catalogRequest=null;catalogReady=false;
       try{
         const saved=localStorage.getItem(storageKey());
         if(saved)catalog=API.normalizeCatalog(JSON.parse(saved));
@@ -63,39 +69,50 @@ function mount(options){
     select.replaceChildren();
     for(const asset of assets){const option=document.createElement('option');option.value=API.assetKey(asset.path);option.textContent=asset.label+' — '+asset.path;select.append(option);}
     if(assets.some(asset=>API.assetKey(asset.path)===previous))select.value=previous;
+    sync();
+    // Merge checked-in records before permitting edits or exports. A sprite change
+    // must not cancel catalog hydration, and a previous repository may not install data.
+    if(!catalogRequest){
+      const owner=catalog;
+      catalogRequest=Promise.resolve().then(()=>options.fetchCatalog()).then(raw=>{
+        if(catalog!==owner)return;
+        const incoming=API.normalizeCatalog(raw);
+        for(const [key,record] of Object.entries(incoming.sprites))if(!owner.sprites[key])owner.sprites[key]=record;
+      }).catch(error=>{if(catalog===owner)message('Repository mask catalog unavailable: '+error.message);})
+        .finally(()=>{if(catalog===owner){catalogReady=true;sync();}});
+    }
     if(!assets.length){message('No authored PNGs for this selection yet.');return;}
-    // Merge checked-in records without erasing local edits; the request guard prevents stale repo installs.
-    options.fetchCatalog().then(raw=>{
-      if(request!==generation||repository!==nextRepo)return;
-      const incoming=API.normalizeCatalog(raw);
-      for(const [key,record] of Object.entries(incoming.sprites))if(!catalog.sprites[key])catalog.sprites[key]=record;
-      loadSelected();
-    }).catch(()=>{if(request===generation)loadSelected();});
+    loadSelected();
   }
   async function loadSelected(){
     persist();const request=++generation;
-    current=null;stroke=null;undo=[];sync();ctx.clearRect(0,0,stage.width,stage.height);
+    current=null;stroke=null;undo=[];mismatch=null;sync();ctx.clearRect(0,0,stage.width,stage.height);
     const key=select.value,asset=assets.find(item=>API.assetKey(item.path)===key);
     if(!asset)return;
-    message('Loading native source PNG…');
+    message('Loading native source PNG and mask catalog…');
     try{
+      await catalogRequest;
+      if(request!==generation)return;
       const image=await options.loadAsset(asset.path);
       if(request!==generation)return;
       const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
       const saved=catalog.sprites[key];
-      if(saved&&(saved.width!==width||saved.height!==height))throw new Error('Saved mask dimensions differ from this PNG. Export your old catalog before replacing its record.');
+      if(saved&&(saved.width!==width||saved.height!==height)){
+        mismatch={key};sync();message('Saved mask dimensions differ from this PNG. Export a backup, then choose Reset changed sprite to re-author it.');return;
+      }
       const record=saved?API.normalizeRecord(saved):{width,height,automatic:true,radius:4,manualRuns:[]};
       stage.width=width;stage.height=height;ctx.imageSmoothingEnabled=false;
       ctx.drawImage(image,0,0);
       const alpha=API.alphaFromRGBA(ctx.getImageData(0,0,width,height).data,width,height);
-      current={key,image,record,alpha,dirty:false,distance:API.distanceSquared(alpha,width,height),manual:API.decodeManual(record),overlay:Object.assign(document.createElement('canvas'),{width,height})};
+      current={key,image,record,alpha,dirty:false,distance:null,manual:API.decodeManual(record),tint:ctx.createImageData(width,height),overlay:Object.assign(document.createElement('canvas'),{width,height})};
       sync();draw();message(width+' × '+height+' native pixels. Green: automatic; pink: manually rigid; blue: manually flexible.');
     }catch(error){if(request===generation)message('Wind mask: '+error.message);}
   }
   function remember(){if(!current)return;undo.push(current.manual.slice());if(undo.length>20)undo.shift();sync();}
   function position(event){
     const r=stage.getBoundingClientRect();
-    return {x:(event.clientX-r.left)*stage.width/Math.max(1,r.width)-.5,y:(event.clientY-r.top)*stage.height/Math.max(1,r.height)-.5};
+    // Pointer capture can send coordinates far outside the canvas. Bound the interpolated stroke work.
+    return {x:Math.max(-32,Math.min(stage.width+32,(event.clientX-r.left)*stage.width/Math.max(1,r.width)-.5)),y:Math.max(-32,Math.min(stage.height+32,(event.clientY-r.top)*stage.height/Math.max(1,r.height)-.5))};
   }
   function paint(from,to){
     if(!current)return;
@@ -124,20 +141,27 @@ function mount(options){
   panel.addEventListener('toggle',()=>{if(panel.open)refresh();else{persist();generation++;current=null;stroke=null;sync();}});
   window.addEventListener('hobunji-clothing-fit-assets-refreshed',refresh);
   // Invalidate immediately when a selection changes; a pending image must never paint into the new selection.
-  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{persist();generation++;current=null;stroke=null;sync();message('Waiting for selected sprite artwork…');}));
-  $('windMaskSave').addEventListener('click',()=>{if(current){current.dirty=true;persist();message('Saved this sprite mask. Export the catalog to install it in the game.');}});
+  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{persist();generation++;current=null;stroke=null;mismatch=null;sync();message('Waiting for selected sprite artwork…');}));
+  $('windMaskResetChanged').addEventListener('click',()=>{
+    if(!mismatch||!window.confirm('Replace this incompatible mask? Export a backup first if you need the original paint.'))return;
+    delete catalog.sprites[mismatch.key];mismatch=null;
+    try{localStorage.setItem(storageKey(),JSON.stringify(catalog));}catch(error){message('Reset is only in memory: '+error.message);}
+    loadSelected();
+  });
+  $('windMaskSave').addEventListener('click',()=>{if(current){current.dirty=true;if(persist())message('Saved this sprite mask. Export the catalog to install it in the game.');}});
   $('windMaskExport').addEventListener('click',()=>{
     persist();const url=URL.createObjectURL(new Blob([JSON.stringify(catalog,null,2)+'\n'],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='portrait-wind-masks.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     message('Exported catalog. Install it at docs/config/portrait-wind-masks.json.');
   });
   $('windMaskImport').addEventListener('change',async event=>{
-    const file=event.target.files?.[0];if(!file)return;
+    const file=event.target.files?.[0];if(!file||!catalogReady)return;
     try{
       const request=generation,incoming=API.normalizeCatalog(JSON.parse(await file.text()));
       if(request!==generation)return;
       persist();Object.assign(catalog.sprites,incoming.sprites);current=null;
-      localStorage.setItem(storageKey(),JSON.stringify(catalog));await loadSelected();
+      try{localStorage.setItem(storageKey(),JSON.stringify(catalog));}catch(error){message('Imported into memory; local storage failed. Export a backup: '+error.message);}
+      await loadSelected();
     }catch(error){message('Import failed: '+error.message);}finally{event.target.value='';}
   });
   sync();if(panel.open)refresh();

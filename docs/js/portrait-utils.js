@@ -1911,7 +1911,10 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         if (!entry?.metalState || !entry?.layer?.url || window.MetalArmorSystem?.isMetalPortraitLayer?.(entry.layer, entry.metalState) === false) continue; // Dyeable textile panels must never be baked into a metal tint or stripped of their cloth tint.
         try {
           const prepared = await window.MetalArmorSystem.preparePortraitLayers([entry.layer], entry.metalState);
-          if (prepared?.[0]) entry.layer = prepared[0];
+          if (prepared?.[0]) {
+            entry.windSourcePath = entry.layer.url; // Authored mask identity survives a generated metal/recolor URL.
+            entry.layer = prepared[0];
+          }
           entry.tint = { mode: 'none' }; // ToolMetalRecolor already baked alloy color, patina, plating, and authored removal into the pixels.
         } catch (error) {
           console.warn('[portrait] metal armor preparation failed; using ordinary cosmetic tint fallback', error);
@@ -2045,14 +2048,14 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
   // The single output is prepared only when an equipped asset has authored data.
   const finishWindRigidity = () => {
     if(!windFullPortrait||!windRuntime)return;
-    if(!windRuntime.hasAny(neededUrls)){windRuntime.clear(canvas);return;}
+    if(!windRuntime.hasRecords()){windRuntime.clear(canvas);return;}
     const layers=[];
-    const note=(path,xform,warp=false,clip=null)=>{
+    const note=(path,xform,warp=false,clip=null,sourcePath=path)=>{
       const image=imgMap.get(path);
-      if(image)layers.push({path,image,xform,warp,clip});
+      if(image)layers.push({path:sourcePath,image,xform,warp,clip});
     };
     const noteList=(list,warp=false)=>{
-      for(const {layer} of list)note(layer.url,resolveXform(layer),warp);
+      for(const {layer,windSourcePath} of list)note(layer.url,resolveXform(layer),warp,null,windSourcePath||layer.url);
     };
     const bodyLists=[baseLeftArmLayers,baseTorsoLayers,baseRightArmLayers,torsoClothingLayers,overwearLayers,hoodBackLayers];
     for(const list of bodyLists)noteList(list,true);
@@ -2063,8 +2066,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         const xf=resolveXform(entry.layer);
         if(entry===rearTrim){
           const cropTop=PORTRAIT_CH/2-xf.ax*PORTRAIT_L-PORTRAIT_L*xf.sy*.30;
-          note(entry.layer.url,xf,true,[0,cropTop,PORTRAIT_CW,PORTRAIT_CH]);
-        }else note(entry.layer.url,xf,true);
+          note(entry.layer.url,xf,true,[0,cropTop,PORTRAIT_CW,PORTRAIT_CH],entry.windSourcePath||entry.layer.url);
+        }else note(entry.layer.url,xf,true,null,entry.windSourcePath||entry.layer.url);
       }
       noteList(behindSnowgogglesLayers);
     }else{
