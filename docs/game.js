@@ -6360,6 +6360,7 @@
       function updateMobileAutoTargetCamera(dt) {
         const target = findAutoTarget(); // Keep the selected creature while manual attack-stick input owns camera aim.
         if (desktopLockOnActive && !target) releaseLockOn(); // computeAutoTarget tries hostile succession before disengaging a dead lock.
+        window.PlayerVitals?.refreshTargetVitalsHud?.(target); // Present the existing lock; the HUD never initiates targeting.
         const suppressed = !autoTargetPlatformAllowed() || !target || manualCombatReticleAim() || menuOpen || dialogueOpen || sitInteraction
           || farmEditMode || characterViewMode.enabled || window.AuthoredCutsceneRuntime?.isActive?.()
           || window.__mapEditorOrbitActive || window.DevInspectTools?.ownsCamera?.(); // Scripted/menu/editor camera owners remain authoritative.
@@ -28446,6 +28447,7 @@
           snapShoulderSurfAzimuth();
         }
         if (!paused) updateMobileAutoTargetCamera(dt); // Steer existing offsets before the normal camera pose/collision owner applies them.
+        else window.PlayerVitals?.refreshTargetVitalsHud?.(null); // Hide the combat HUD while simulation is paused.
         if (!window.FestivalWheelDanceRuntime?.isActive?.()) {
           const cameraPerf = window.PerfProfiler?.begin('camera pose and collision');
           updateCameraPosition(); // Paired choreography refreshes this same owner once after its final pose.

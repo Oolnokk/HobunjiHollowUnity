@@ -169,7 +169,7 @@
        refresh, extracted out of game.js. Must load before game.js, which
        calls window.PlayerVitals.init(...) alongside the other
        window.*.init(...) calls. -->
-  <script src="js/player-vitals.js?v=20261115h1c79fec"></script>
+  <script src="js/player-vitals.js?v=20261210targetVitals2"></script>
   <!-- Processing-station recipe resolution, berry/dew/alcohol key & color
        derivation, and item-wheel eligibility, extracted out of game.js.
        Must load before game.js, which calls window.ItemProcessing.init(...)
@@ -193,7 +193,7 @@
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
   <script src="config/attachment-rig-profiles.js?v=20261129grehlrGripRestore1"></script>
-  <link rel="stylesheet" href="style.css?v=20261207companionMastery1">
+  <link rel="stylesheet" href="style.css?v=20261210targetVitals4">
   <link rel="stylesheet" href="cooking-ui.css?v=20261109craftHours1">
   <link rel="stylesheet" href="ui-element-editor.css?v=20260814a">
   <!-- Shared gameplay presentation: mirrors the outlined text + light translucent containers used by character/save select. -->
@@ -1036,6 +1036,19 @@
 
   <div id="navigationCompass" role="navigation" aria-label="Navigation compass">
     <div id="navigationCompassLayer"></div>
+  </div>
+
+  <!-- Compact, independent resource bars for the active combat lock. -->
+  <div id="targetVitalsBar" role="group" aria-label="Locked enemy resources">
+    <div class="vb-row" id="tvbHealthRow" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-health" id="tvbHealthFill"></div><div class="vb-normal-segments" id="tvbHealthNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbHealthSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbHealthCap" hidden></div></div>
+    </div>
+    <div class="vb-row" id="tvbStaminaRow" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-stamina" id="tvbStaminaFill"></div><div class="vb-normal-segments" id="tvbStaminaNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbStaminaSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbStaminaCap" hidden></div></div>
+    </div>
+    <div class="vb-row" id="tvbFootingRow" role="progressbar" aria-label="Footing" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+      <div class="vb-track"><div class="vb-fill vb-footing" id="tvbFootingFill"></div><div class="vb-normal-segments" id="tvbFootingNormal" aria-hidden="true"></div><div class="vb-segments" id="tvbFootingSegments" aria-hidden="true"></div><div class="vb-cap" id="tvbFootingCap" hidden></div></div>
+    </div>
   </div>
 
   <!-- Bare black-outlined bottom-center resource bars. Labels remain screen-reader-only. -->
@@ -3077,7 +3090,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210residency2"></script>
+  <script src="game.js?v=20261210targetVitals1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
