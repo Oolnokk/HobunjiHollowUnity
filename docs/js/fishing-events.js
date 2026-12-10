@@ -45,7 +45,6 @@
   let currentCastFrenzy = false; // Used by the rarity/quality decorators for the cast currently in progress.
   let lastGulletDiscovery = 'No retrieval this session'; // Used by the mobile debug panel to report the most recent special weapon roll.
   let forceNextGullet = false; // Used by the mobile-safe debug panel to guarantee the next Gullet encounter.
-  let previousFishingPhase = null; // Used to detect the main fish transitioning from active play into the caught view.
   let previousFishingState = null; // Used to detect minigame teardown and clean Gullet presentation reliably.
 
   const frenzyState = { // Used to persist the one nearby frenzy event across render frames.
@@ -58,6 +57,7 @@
   const gulletState = { // Used to track the optional secondary fish independently of the main fish.
     pendingForCast: false,
     tier: null, // The encounter's frozen treasure rarity; independent of later Town Value changes.
+    ownerCast: null, // Reject stale retrievals after cancellation or replacement of the fishing state.
     mode: 'none',
     angleDeg: 0,
     orbitSpeedDegPerSec: 0,
@@ -436,6 +436,7 @@
     removeSurfaceSprite();
     gulletState.pendingForCast = false;
     gulletState.tier = null;
+    gulletState.ownerCast = null;
     gulletState.mode = 'none';
     gulletState.orbitDirection = 1;
     gulletState.locomotionPhase = 'sprint';
@@ -450,9 +451,11 @@
   }
 
   function startGulletEncounter() {
-    if (!currentCastFrenzy || !window.Fishing?.state?.frenzyActive || gulletState.mode !== 'none') return false;
+    const cast = window.Fishing?.state; // Real active cast, not a lingering flag on an old encounter.
+    if (!currentCastFrenzy || !cast?.frenzyActive || cast.phase !== 'active' || gulletState.mode !== 'none') return false;
     if (!ensureGulletRingDom()) return false;
     gulletState.tier = window.WildTreasure?.rollTreasureTier?.(Math.random) ?? 1;
+    gulletState.ownerCast = cast;
     const label = gulletTierLabel(); // Announce the tier once, not on animation frames.
     gulletState.ringGroup?.setAttribute?.('aria-label', label);
     fishingDeps?.showToast?.(label + ' appeared!', true);
@@ -535,17 +538,18 @@
   }
 
   function grantGulletTreasure() {
-    if (gulletState.treasureGranted) return;
+    if (gulletState.treasureGranted) return false;
     const treasure = window.WildTreasure; // Same tier table, MetalRarity, combat manuals and rich bundle as buried chests.
     const bundle = treasure?.rollTreasureBundle?.(gulletState.tier || 1);
     if (!bundle) {
       fishingDeps?.showToast?.('The Gullet Fish had treasure, but the treasure pool was unavailable.', false);
       window.__farmLog?.('[fishing-events] Gullet treasure grant failed: WildTreasure deps unavailable', 'fish');
-      return;
+      return false;
     }
-    const parts = treasure?.grantTreasureBundle?.(bundle, 'gulletFish');
-    if (!parts) return;
+    // Set the receipt before any mutation: a reentrant reward callback must not pay twice.
     gulletState.treasureGranted = true;
+    const parts = treasure?.grantTreasureBundle?.(bundle, 'gulletFish');
+    if (!parts) return false;
     treasure.refreshTreasureInventory?.();
     // Roll at the retrieval owner: FishCatalog replaces early Fishing accessors,
     // and display text must not determine whether a weapon is awarded.
@@ -560,11 +564,19 @@
     window.Fishing?.refreshCatchRewards?.(); // A late surface retrieval also updates an already-open catch view.
     fishingDeps?.showToast?.(`${gulletTierLabel()}: ${parts.length ? parts.join(', ') : 'nothing this time'}`, true);
     window.__farmLog?.(`[fishing-events] Gullet treasure granted: ${parts.join(', ')}`, 'fish');
+    // Ordinary catch XP can save before the Gullet bundle exists. Capture the complete
+    // reward once, including clothes and bound relics, rather than saving per item.
+    const saved = window.HobunjiRuntimeSave?.flushNow?.({ reason: 'gullet-fish-retrieved' });
+    if (saved && (saved.ok === false || saved.captured === false)) {
+      fishingDeps?.showToast?.('Gullet treasure received, but saving was not confirmed. Check Save Diagnostics.', false);
+      window.__farmLog?.('[fishing-events] Gullet reward save unconfirmed', 'warn');
+    }
+    return true;
   }
 
   function playGulletHandRetrieval() {
     const sprite = gulletState.surfaceSprite; // Used as the visual pickup target for the placeholder hand animation.
-    if (!sprite) { grantGulletTreasure(); return; }
+    if (!sprite) return grantGulletTreasure();
     const canvasWrap = document.getElementById('canvasWrap'); // Used as the parent for the temporary placeholder hand.
     const hand = document.createElement('div'); // Used as the explicitly temporary hand-retrieval animation placeholder.
     hand.textContent = '🤚';
@@ -585,15 +597,15 @@
       sprite.remove();
       hand.remove();
     }
-    grantGulletTreasure();
+    return grantGulletTreasure();
   }
 
-  function retrieveGulletAfterMainCatch() {
+  function retrieveGulletAfterMainCatch(cast) {
+    // Called synchronously from the successful catch owner, before the catch view opens.
+    if (!cast || cast !== window.Fishing?.state || cast !== gulletState.ownerCast || !cast.frenzyActive || !currentCastFrenzy || cast.phase !== 'active') return false;
     if (gulletState.mode !== 'surface' || gulletState.surfaceElapsed >= GULLET_CONFIG.escapeSeconds) return false;
     gulletState.mode = 'retrieved';
-    playGulletHandRetrieval();
-    fishingDeps?.showToast?.('You grabbed the Gullet Fish before it escaped!', true);
-    return true;
+    return !!playGulletHandRetrieval();
   }
 
   function updateGullet(dt, fishingState) {
@@ -764,13 +776,11 @@
       updateFrenzyClock(dt);
       animateFrenzyMarkers();
       const state = window.Fishing?.state || null; // Used as the live main-fishing state observed by the independent Gullet state machine.
-      if (state) updateGullet(dt, state);
-      if (previousFishingPhase === 'active' && state?.phase === 'caught') retrieveGulletAfterMainCatch();
+      if (state?.phase === 'active') updateGullet(dt, state); // A caught/closed cast cannot gain another hit or run down the escape clock.
       if (previousFishingState && !state) {
         currentCastFrenzy = false;
         resetGulletEncounter();
       }
-      previousFishingPhase = state?.phase || null;
       previousFishingState = state;
       ensureDebugPanel();
       updateDebugPanel();
@@ -798,6 +808,7 @@
     clearFrenzy: () => clearFrenzyEvent(),
   };
 
+  window.FishingEvents = Object.freeze({ onMainCatch: retrieveGulletAfterMainCatch }); // Synchronous main-fish resolution seam.
   hookFishingAssignment();
   window.RuntimeFrameScheduler.register('fishing-events-feature-loop', frameContext => {
     featureLoop(Number(frameContext?.timestamp) || performance.now());
