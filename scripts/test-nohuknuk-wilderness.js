@@ -298,6 +298,38 @@ for (const [kind, setup] of [
   assert.equal(e.api.debugSnapshot().flees, 0, 'Missing LOS API is fail-closed, never omniscient');
 }
 
+// SW-05: fully resident terrain is not evidence of an observer.
+{
+  let tileChecks=0,guestPresent=false;
+  const e=environment({area:'map_southern_cloud_forest',walkable:()=>{tileChecks++;return true;},playerFar:true});
+  e.window.ActorRegistry={isAnyPlayerInArea:area=>area===ZONE&&guestPresent};
+  e.attach();
+  const before=JSON.stringify(e.api.serialize());
+  for(let i=0;i<100;i++)e.step(.04);
+  assert.equal(tileChecks,0,'resident unoccupied terrain must not trigger path queries');
+  assert.equal(e.named.originalUpdates,0,'native walker update is suspended as well');
+  assert.equal(JSON.stringify(e.api.serialize()),before,'logical state and position remain intact');
+  assert.equal(e.api.debugSnapshot().inactiveTicksSkipped,100);
+  guestPresent=true;
+  e.step(.04);
+  assert.equal(e.named.originalUpdates,1,'a remote player keeps the occupied zone active');
+  assert(tileChecks>0);
+  guestPresent=false;
+  e.step(.04);
+  assert.equal(e.named.originalUpdates,1,'last observer leaving suspends the actor again');
+  e.setArea(ZONE);
+  e.step(.04);
+  assert.equal(e.named.originalUpdates,2,'local arrival resumes immediately without accumulated time');
+  e.setArea('town');
+  e.named.pause=Infinity;
+  e.step(.04);
+  assert.equal(e.named.originalUpdates,3,'explicit external movement ownership retains native update');
+  e.named.pause=0;
+  e.named.area='town';
+  e.step(.04);
+  assert.equal(e.named.originalUpdates,4,'ordinary travel outside the Slope remains native-owned');
+}
+
 const game = read('docs/game.js');
 const index = require('./classic-script-group-index.js').expandClassicScriptGroups();
 const grehlr = read('docs/js/combat/combat-grehlr-burrow.js');
