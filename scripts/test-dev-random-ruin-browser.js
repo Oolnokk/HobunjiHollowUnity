@@ -1019,8 +1019,8 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
           window.DevRandomRuinInteractions.refresh();
           deps.refreshActionBar?.();
           const interaction=window.DevRandomRuinInteractions.snapshot();
-          const brakeButton=document.getElementById('btnAction1'),releaseButton=document.getElementById('btnAction2');
-          const ropeArch=[brakeButton?.dataset.action,releaseButton?.dataset.action]; // Actual canonical touch slots, not old world rows.
+          const firstButton=document.getElementById('btnAction1'),brakeButton=document.getElementById('btnAction2'),releaseButton=document.getElementById('dodgeBtn');
+          const ropeArch=[firstButton?.classList.contains('abt-hidden')?null:firstButton?.dataset.action,brakeButton?.dataset.action]; // Actual canonical touch slots, not old world rows.
           const worldRopePrompt=window.WorldPopupText.debugSnapshot().interactionRows?.some(row=>/Rope|Brake/.test(row.label))===true;
           const fire=(el,type,pointerId)=>el?.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId,pointerType:'touch',clientX:8,clientY:8}));
           fire(brakeButton,'pointerdown',812);
@@ -1028,7 +1028,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
           fire(brakeButton,'pointerup',812);
           const brakeReleased=window.DevRandomRuinSimplePuzzles.getRidingRope()?.braking===false;
           fire(releaseButton,'pointerdown',813);
-          fire(releaseButton,'pointerup',813); // Jump-off starts on press and the terminal edge cannot fire equipment.
+          fire(releaseButton,'pointerup',813); // Native Dodge jumps off; no action-arch release slot.
           await sleep(2);
           const afterRelease=window.DevRandomRuinSimplePuzzles.snapshot();
           ropeAttach={
@@ -1110,9 +1110,9 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       assert.equal(simpleRuntime.ropeAttach?.thickMesh,true,'rope must render as a real thick mesh rather than a one-pixel line: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.lavaVisible,true,'rope fall/burn volume must have a matching visible lava surface: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.pumpChangedOmega,true,'published movement input must pump the live rope pendulum: '+JSON.stringify(simpleRuntime));
-      assert.deepEqual(simpleRuntime.ropeAttach?.ropeArch,['rope_brake','rope_release'],'rope owns the first two physical action slots: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.brakeHeld,true,'Action 1 starts the held brake: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.brakeReleased,true,'Action 1 release ends the held brake: '+JSON.stringify(simpleRuntime));
+      assert.deepEqual(simpleRuntime.ropeAttach?.ropeArch,[null,'rope_brake'],'rope brake occupies Action 2 and Action 1 is empty: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeHeld,true,'Action 2 starts the held brake: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeReleased,true,'Action 2 release ends the held brake: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.worldRopePrompt,false,'rope controls do not float over the rope: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.worldPopupVisible,false,'riding suppresses the ruin world popup: '+JSON.stringify(simpleRuntime));
       assert.ok(simpleRuntime.ropeAttach?.ceilingMounted===true || chainRope,'rope must have either a ceiling mount or the new layer-chain mounting scheme: '+JSON.stringify(simpleRuntime));
