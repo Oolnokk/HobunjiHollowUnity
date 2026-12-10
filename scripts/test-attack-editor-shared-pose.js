@@ -131,3 +131,30 @@ assert(Math.abs(run(inside, 0.4).x - 0.25) < 1e-9, 'invalid authored endpoint do
 editor.setAnim({ sequence: 'attack', windupFrac: 0.2, strikeFrac: 0.6, holdFrac: 0.72, poses: { neutral: SAP.STYLE_NEUTRAL_POSE.thrust, ...bodyAware } });
 assert(Math.abs(editor.poseAt(0.4).pose.x - clear.x) < 1e-9, 'editor uses the same center-aware detour');
 console.log('calculated strike paths: sideways, diagonal, mirrored and zero-rotation body clearance passed');
+
+// A pitch/yaw-derived bulge must not turn an already-safe chord into a
+// torso collision. Check the full sampled path, not just the midpoint.
+const inwardBow = {
+  windup: { x: 0.43, y: 0, z: -0.4, pitch: 0, yaw: 0 },
+  strike: { x: 0.43, y: 0, z: 0.4, pitch: 0, yaw: 179, path: 'calculated' },
+};
+const unguarded = run(inwardBow, 0.4, 1, 0.25, 0);
+const guarded = run(inwardBow, 0.4);
+assert(guarded.x > unguarded.x, 'limit an inward-bending calculated arc');
+const torsoRadius = p => Math.hypot(p.x - 0.25, p.y / 2.5, p.z);
+let randomState = 0x4afbc;
+const rand = () => (randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0) / 2**32;
+const frame = () => ({ x: rand() - 0.25, y: rand() - 0.5, z: rand() - 0.5,
+  pitch: rand()*360 - 180, yaw: rand()*360 - 180, roll: rand()*360 - 180 });
+let checked = 0;
+for (let i = 0; i < 320; i++) {
+  const windup = frame(), strike = frame();
+  if (torsoRadius(windup) <= 0.15 || torsoRadius(strike) <= 0.15) continue;
+  for (const path of ['calculated', 'body-clear']) for (let j = 0; j <= 32; j++) {
+    const point = run({ windup, strike: { ...strike, path } }, 0.2 + 0.4*j/32);
+    assert(torsoRadius(point) >= 0.15 - 1e-9, path + ' holder entered the torso: fixture ' + i + ' sample ' + j);
+    checked++;
+  }
+}
+assert(checked > 18000);
+console.log('calculated paths preserve torso clearance across ' + checked + ' deterministic samples');

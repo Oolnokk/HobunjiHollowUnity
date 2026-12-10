@@ -103,6 +103,8 @@ orientation (the same YXZ rotation order as the renderers). **Body clearance
 only** leaves a clear thrust straight, but routes a body-crossing thrust around
 the torso even without a weapon turn. The calculated mode also uses this
 detour when needed. Player, NPC and editor pass the actor's own body center
-relative to the tool anchor; the envelope is an approximation for the
-holder point, not a full weapon/limb collision solver. Both authored endpoints
+relative to the tool anchor; an ellipsoid accounts for height as well as
+sideways and forward clearance. Inward curved paths are capped before they
+can enter that envelope. This protects the holder point, not the entire
+weapon or limbs. Both authored endpoints
 stay exact, so an endpoint already embedded in the torso needs reauthoring.

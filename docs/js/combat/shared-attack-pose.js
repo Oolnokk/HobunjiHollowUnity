@@ -138,31 +138,42 @@
     out[2] = cp * cy * sr - sp * sy * cr; out[3] = cp * cy * cr + sp * sy * sr;
   }
 
-  // Find whether the straight segment crosses a conservative horizontal
-  // torso envelope at body height. Route around the center by keeping the
-  // radius outside the envelope for the whole strike. This also works with
-  // zero weapon rotation. Don't silently move endpoints authored inside it.
-  function routePastBody(out, u, wx, wy, wz, sx, sy, sz, centerX, centerY, radius) {
-    if (!(radius > 0) || !Number.isFinite(centerX) || !Number.isFinite(centerY)) return false;
-    const ax = wx - centerX, bx = sx - centerX, dx = bx - ax, dz = sz - wz;
-    const aSq = ax * ax + wz * wz, bSq = bx * bx + sz * sz;
-    const rSq = radius * radius, chordSq = dx * dx + dz * dz;
-    if (!(chordSq > 1e-10) || aSq < rSq || bSq < rSq) return false;
-    const mid = -(ax * dx + wz * dz) / chordSq;
-    if (!(mid > 0 && mid < 1)) return false;
-    const nearX = ax + mid * dx, nearZ = wz + mid * dz;
-    if (nearX * nearX + nearZ * nearZ >= rSq || Math.abs(wy + mid * (sy - wy) - centerY) > radius * 2.5) return false;
-    const at = Math.atan2(wz, ax);
-    const cross = ax * sz - wz * bx, dot = ax * bx + wz * sz;
-    // Exactly opposite endpoints give two equally valid routes. Prefer the
-    // tool-side route so a left/right mirror takes the mirrored path.
-    const turn = Math.abs(cross) < 1e-10 && dot < 0
-      ? ((centerX * wz || ax) > 0 ? 1 : -1) * Math.PI : Math.atan2(cross, dot);
-    const reachA = Math.sqrt(aSq);
-    const reach = reachA + (Math.sqrt(bSq) - reachA) * u;
-    const theta = at + turn * u;
-    out.x = centerX + reach * Math.cos(theta);
-    out.z = reach * Math.sin(theta);
+  const TORSO_Y_RATIO = 2.5;
+  function segmentRadiusSq(ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const lengthSq = dx * dx + dy * dy + dz * dz;
+    const t = lengthSq > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy + az * dz) / lengthSq)) : 0;
+    const x = ax + t * dx, y = ay + t * dy, z = az + t * dz;
+    return x*x + y*y + z*z;
+  }
+
+  // Measure the whole segment in an ellipsoid centered on the actor, instead
+  // of testing the height only at the horizontally closest point. Move around
+  // its boundary in normalized torso space, preserving both exterior endpoints.
+  function routePastBody(out, u, ax, ay, az, bx, by, bz, centerX, centerY, radius) {
+    const aSq = ax*ax + ay*ay + az*az, bSq = bx*bx + by*by + bz*bz;
+    const rSq = radius * radius;
+    if (aSq < rSq || bSq < rSq || segmentRadiusSq(ax, ay, az, bx, by, bz) >= rSq) return false;
+    const ra = Math.sqrt(aSq), rb = Math.sqrt(bSq);
+    ax /= ra; ay /= ra; az /= ra;
+    bx /= rb; by /= rb; bz /= rb;
+    const dot = Math.max(-1, Math.min(1, ax*bx + ay*by + az*bz));
+    let tx = bx - dot*ax, ty = by - dot*ay, tz = bz - dot*az;
+    let tangentSq = tx*tx + ty*ty + tz*tz;
+    if (tangentSq < 1e-16) {
+      const side = centerX > 0 ? -1 : 1;
+      // Antipodal endpoints do not identify a plane. Go toward the tool
+      // side; if the endpoints already span that axis, go forward instead.
+      if (Math.abs(ax) < 0.9) { tx = side*(1 - ax*ax); ty = -side*ax*ay; tz = -side*ax*az; }
+      else { tx = -ax*az; ty = -ay*az; tz = 1 - az*az; }
+      tangentSq = tx*tx + ty*ty + tz*tz;
+    }
+    const t = Math.acos(dot) * u;
+    const reach = ra + (rb - ra) * u;
+    const along = Math.cos(t) * reach, tangent = Math.sin(t) * reach / Math.sqrt(tangentSq);
+    out.x = centerX + ax*along + tx*tangent;
+    out.y = centerY + (ay*along + ty*tangent) * TORSO_Y_RATIO;
+    out.z = az*along + tz*tangent;
     return true;
   }
 
@@ -178,7 +189,10 @@
       return;
     }
     const u = (progress - wf) / (sf - wf);
-    if (routePastBody(out, u, wx, wy, wz, sx, sy, sz, centerX, centerY, radius) || path === BODY_CLEAR_STRIKE_PATH) return;
+    const hasBody = radius > 0 && Number.isFinite(radius) && Number.isFinite(centerX) && Number.isFinite(centerY);
+    const ax = wx - centerX, ay = (wy - centerY) / TORSO_Y_RATIO;
+    const bx = sx - centerX, by = (sy - centerY) / TORSO_Y_RATIO;
+    if ((hasBody && routePastBody(out, u, ax, ay, wz, bx, by, sz, centerX, centerY, radius)) || path === BODY_CLEAR_STRIKE_PATH) return;
     const dx = wx - sx, dy = wy - sy, dz = wz - sz;
     const chordSq = dx * dx + dy * dy + dz * dz;
     if (!(chordSq > 1e-10) || !Number.isFinite(chordSq)) return;
@@ -195,7 +209,18 @@
     if (!(nSq > 1e-12)) return; // A twist about the direction of travel needn't bend the trajectory.
     const halfCos = Math.min(1, Math.abs(dot));
     const arch = 4 * u * (1 - u);
-    const amp = Math.sqrt(chordSq / nSq) * (1 - halfCos) * 0.5 * arch * arch;
+    let peakAmp = Math.sqrt(chordSq / nSq) * (1 - halfCos) * 0.5;
+    if (hasBody) {
+      const nY = ny / TORSO_Y_RATIO;
+      // If the bow can point toward the torso, limit its peak against the
+      // straight chord's closest clearance. This is a conservative bound on
+      // the entire curve, rather than a framewise shove that would kink it.
+      if (Math.min(ax*nx + ay*nY + wz*nz, bx*nx + by*nY + sz*nz) < 0) {
+        const clearance = Math.sqrt(segmentRadiusSq(ax, ay, wz, bx, by, sz)) - radius;
+        peakAmp = Math.min(peakAmp, Math.max(0, clearance) / Math.sqrt(nx*nx + nY*nY + nz*nz));
+      }
+    }
+    const amp = peakAmp * arch * arch;
     out.x += nx * amp; out.y += ny * amp; out.z += nz * amp;
   }
 
