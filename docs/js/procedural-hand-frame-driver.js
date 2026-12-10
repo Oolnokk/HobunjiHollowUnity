@@ -904,6 +904,7 @@
       if (dualWield) {
         const dualPrimarySocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'right', primarySocket, dualSolve) || primarySocket;
         primary = handSocketAfterGripMode(record, dualPrimarySocket); // Dual Wield alone remaps the same canonical grip onto the lagged main-hand weapon copy.
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'right',primary,dualSolve); // Only translate the copy if its actual wrist cannot reach.
       }
       const modelCalibration = modelCalibrationForRecord(record);
       record.rig.placeHandWorld?.('right', primary.position, primary.quaternion, modelCalibration);
@@ -925,6 +926,7 @@
         // Reflected pairs use the anatomical mirror of the raw main grip, before either wrist is constrained.
         // Preserve the existing offhand position and the non-reflected authoring/legacy socket path.
         global.HobunjiDualWieldWeaponVisuals?.mirrorPairedWristOrientation?.(record, dualSolve, primary.quaternion, secondary.quaternion);
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',secondary,dualSolve); // Same independent reach rule for the other fixed shoulder.
         record.rig.placeHandWorld?.('left', secondary.position, secondary.quaternion, modelCalibration, dualWield.influence);
         record.secondaryActive = true;
         ensureFallbackState(record).owners.left = 'dual-wield-offhand-grip';

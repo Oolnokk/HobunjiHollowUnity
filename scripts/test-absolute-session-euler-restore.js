@@ -120,9 +120,8 @@ function worldYaw(node) {
 }
 
 
- // 3. A measured asymmetric offhand translates the reflected weapon around its
- // own shoulder on every pose. Run the real clone and socket code, including
- // the ground-prepared shared solve (which may precede the primary socket).
+ // 3. Both real copies project their actual wrist onto the fixed shoulder's
+// reach sphere. Verify preserved matrix linear terms and cached sync.
 {
   let clock = 1000, influence = 1, idleBlend = 0;
   const win = { THREE, performance: { now: () => clock } };
@@ -132,9 +131,9 @@ function worldYaw(node) {
   holder.add(plane); scene.add(player, holder);
   const avatar = new THREE.Group(); player.add(avatar);
   avatar.userData.armLengthBySide = { left: 0.6, right: 0.4 };
-  const shoulder = new THREE.Vector3(-0.2, 0.75, 0.1);
-  const rig = { avatarRoot: avatar, parent: player,
-    shoulderPositionLocal: (side, out) => side === 'left' ? out.copy(shoulder) : null };
+  const shoulders={left:new THREE.Vector3(-.2,.75,.1),right:new THREE.Vector3(.2,.75,-.04)};
+  const rig={avatarRoot:avatar,parent:player,armLengthForSide:side=>avatar.userData.armLengthBySide[side],
+    shoulderPositionLocal:(side,out)=>out.copy(shoulders[side])};
   const record = { avatarRoot: avatar, rig };
   win.HobunjiHandToolGrips = {
     currentDualWieldAnimationState: () => ({ influence, idleBlend, offhandIdle: influence ? 0 : 1 }),
@@ -149,41 +148,49 @@ function worldYaw(node) {
   const localGrip = new THREE.Vector3(0.12, -0.4, 0.03);
   const nearVector = (a, b, msg) => assert.ok(a.distanceTo(b) < 1e-7, msg + ': ' + a.toArray() + ' vs ' + b.toArray());
 
-  function checkPose(yaw, pose, left, right, expectedRatio) {
-    avatar.userData.armLengthBySide = { left, right };
-    player.rotation.y = yaw;
-    holder.position.copy(player.position).add(pose.clone().applyAxisAngle(UP, yaw));
-    holder.quaternion.setFromEuler(new THREE.Euler(.3, yaw + .1, -.2, 'YXZ'));
-    scene.updateMatrixWorld(true); clock += 90;
-    const state = dual.syncNow(record);
-    const solve = { dualWieldSynced: true, dualWieldRecord: record, dualWieldState: state, clearancePrepared: true };
-    const raw = { position: plane.localToWorld(localGrip.clone()), quaternion: plane.getWorldQuaternion(new THREE.Quaternion()) };
-    const syncs = dual.syncStats().syncs;
-    const main = dual.transformSocketForHand(record, 'right', raw, solve);
-    const off = dual.transformSocketForHand(record, 'left', raw, solve);
-    assert.equal(dual.syncStats().syncs, syncs, 'reuse the prepared holder; no additional full dual sync');
-    const side = new THREE.Vector3(1, 0, 0).applyAxisAngle(UP, yaw);
-    const reflected = main.position.clone().addScaledVector(side, -2 * main.position.clone().sub(player.position).dot(side));
-    const shoulderWorld = player.localToWorld(shoulder.clone());
-    const expectedOffset = reflected.clone().sub(shoulderWorld).multiplyScalar(expectedRatio - 1);
-    nearVector(off.position, reflected.clone().add(expectedOffset), 'offhand grip uses its pose-specific anatomical offset');
-    nearVector(new THREE.Vector3(...dual.debugSnapshot().offhandAnatomicalOffsetWorld), expectedOffset, 'mobile diagnostics expose the real offset');
-    const offMesh = state.offMesh;
-    nearVector(offMesh.localToWorld(localGrip.clone()), off.position, 'hand socket remains attached to the translated visible weapon');
-    const mainScale = state.mainMesh.getWorldScale(new THREE.Vector3());
-    const offScale = offMesh.getWorldScale(new THREE.Vector3());
-    nearVector(new THREE.Vector3(Math.abs(offScale.x), Math.abs(offScale.y), Math.abs(offScale.z)),
-      new THREE.Vector3(Math.abs(mainScale.x), Math.abs(mainScale.y), Math.abs(mainScale.z)), 'reach changes translation, never blade size');
+  function checkPose(yaw,pose,left,right,scaleY=1){
+    avatar.userData.armLengthBySide={left,right};
+    player.rotation.y=yaw;player.scale.set(.83,scaleY,1.12);
+    holder.position.copy(player.position).add(pose.clone().applyAxisAngle(UP,yaw));
+    holder.quaternion.setFromEuler(new THREE.Euler(.3,yaw+.1,-.2,'YXZ'));
+    scene.updateMatrixWorld(true);clock+=90;
+    dual.teardown();const state=dual.syncNow(record);
+    const solve={dualWieldSynced:true,dualWieldRecord:record,dualWieldState:state,clearancePrepared:true};
+    const raw={position:plane.localToWorld(localGrip.clone()),quaternion:plane.getWorldQuaternion(new THREE.Quaternion())};
+    const syncs=dual.syncStats().syncs;
+    const main=dual.transformSocketForHand(record,'right',raw,solve),off=dual.transformSocketForHand(record,'left',raw,solve);
+    const grips={right:main,left:off},weapons={right:state.mainMesh,left:state.offMesh},points={};
+    for(const side of ['right','left']){
+      const socket=grips[side],weapon=weapons[side],base=weapon.matrixWorld.clone();
+      socket.position.add(new THREE.Vector3(.015,-.012,.019)); // Include generic palm-mode position.
+      points[side]=weapon.worldToLocal(socket.position.clone());
+      const desired=player.worldToLocal(socket.position.clone()),expected=desired.clone();
+      const distance=desired.distanceTo(shoulders[side]),limit=avatar.userData.armLengthBySide[side];
+      if(Number.isFinite(limit)&&limit>0&&distance>limit)expected.sub(shoulders[side]).multiplyScalar(limit/distance).add(shoulders[side]);
+      const q=socket.quaternion.clone();
+      dual.constrainSocketReach(record,side,socket,solve);
+      nearVector(player.worldToLocal(socket.position.clone()),expected,'nearest reachable '+side+' wrist');
+      nearVector(weapon.localToWorld(points[side].clone()),socket.position,'weapon follows actual '+side+' wrist');
+      assert.ok(Math.abs(socket.quaternion.dot(q))>1-1e-9,'reach leaves wrist orientation unchanged');
+      for(let i=0;i<12;i++)assert.ok(Math.abs(weapon.matrixWorld.elements[i]-base.elements[i])<1e-8,'only the matrix translation column changes');
+      const diag=dual.debugSnapshot().armReach[side];
+      if(Number.isFinite(limit)&&limit>0)assert.ok(diag.after<=limit+1e-8,'fixed shoulder reach satisfied');
+      if(!Number.isFinite(limit)||distance<=limit)nearVector(new THREE.Vector3(...diag.offsetWorld),new THREE.Vector3(),'reachable/unknown grip remains authored');
+    }
+    assert.equal(dual.syncStats().syncs,syncs,'one prepared dual solve');
+    const repeated=dual.syncNow(record);
+    for(const side of ['right','left'])nearVector((side==='right'?repeated.mainMesh:repeated.offMesh).localToWorld(points[side].clone()),grips[side].position,'cached sync stable '+side);
+    assert.ok(shoulders.left.equals(new THREE.Vector3(-.2,.75,.1))&&shoulders.right.equals(new THREE.Vector3(.2,.75,-.04)),'neither shoulder anchor moves');
   }
-
-  for (const yaw of [-2.1, 0, 1.4]) {
-    checkPose(yaw, new THREE.Vector3(.4, .4, .3), .6, .4, 1.2);
-    checkPose(yaw, new THREE.Vector3(.3, 1.1, -.2), .4, .6, .8);
-    checkPose(yaw, new THREE.Vector3(.3, .55, .6), .5, .5, 1);
-    checkPose(yaw, new THREE.Vector3(.5, .8, -.4), undefined, .5, 1);
+  for(const yaw of [-2.1,0,1.4]){
+    checkPose(yaw,new THREE.Vector3(.4,.4,.3),.6,.4);
+    checkPose(yaw,new THREE.Vector3(.3,1.1,-.2),.4,.6,1.5);
+    checkPose(yaw,new THREE.Vector3(.3,.55,.6),.5,.5,.7);
+    checkPose(yaw,new THREE.Vector3(.5,.8,-.4),undefined,.5);
+    checkPose(yaw,new THREE.Vector3(.3,.8,.1),3,3);
   }
-  idleBlend = 1;
-  checkPose(.8, new THREE.Vector3(.3, .55, .6), .7, .3, 1.4);
+  idleBlend=1;checkPose(.8,new THREE.Vector3(.3,.55,.6),.7,.3,1.2);
+  player.scale.set(1,1,1);
 
   // Invisible independently authored offhand: remove the *scaled* source
   // displacement and add the scaled counterpart. Short and tall species,
@@ -231,8 +238,7 @@ function worldYaw(node) {
   nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), desiredIdle, 'baked idle pose and non-unit child offset are preserved');
   nearVector(state.offMesh.getWorldScale(new THREE.Vector3()), new THREE.Vector3(1.7,1.7,1.7), 'derived holder preserves weapon scale');
 
-  // Hostile avatars have a visual facing offset from the actual combat pose
-  // frame. The reflected clone must use the combat frame, even when yaw turns.
+  // Visible copies retain the original portrait-frame reflection, not an additional aim-frame yaw.
   const enemy = new THREE.Group(), enemyHolder = new THREE.Group();
   const enemyPlane = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshBasicMaterial());
   enemyPlane.userData.toolPlane = enemyPlane;
@@ -250,11 +256,11 @@ function worldYaw(node) {
     scene.updateMatrixWorld(true);
     state = dual.syncNow(enemyRecord);
     const mainPoint = state.mainMesh.getWorldPosition(new THREE.Vector3());
-    const right = new THREE.Vector3(1,0,0).applyAxisAngle(UP, yaw);
+    const right = new THREE.Vector3(1,0,0).applyAxisAngle(UP, enemy.rotation.y);
     const expected = mainPoint.clone().addScaledVector(right, -2 * mainPoint.clone().sub(enemy.position).dot(right));
-    nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), expected, 'hostile mirror uses combat yaw, not portrait yaw');
+    nearVector(state.offMesh.getWorldPosition(new THREE.Vector3()), expected, 'visible hostile reflection retains portrait yaw');
   }
-  console.log('offhand anatomical pose offsets: real clone, grip, yaw, asymmetry and independent stance checks passed');
+  console.log('fixed-shoulder reach: both translated clones, preserved angles, independent stance and cached sync passed');
 }
 
 console.log('absolute session Euler restore: body yaw and dual-wield offhand mirror follow turns after a kiss/dance PASS');
