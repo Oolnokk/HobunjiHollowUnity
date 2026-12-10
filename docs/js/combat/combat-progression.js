@@ -587,8 +587,12 @@
     // Increase AoE widens melee cones only; rangeMul remains reserved for
     // genuine reach upgrades such as Extended Reach mastery.
     if (options.includePerks !== false) { // Combo finisher bonus effects do not reapply the base combo's global perks.
-      stats.coneWidthMul = (stats.coneWidthMul || 0) + (window.PerkSystem?.rank('combat', 'increaseAoe') || 0) * 0.1; // Shared combat perk remains on ordinary attacks.
-      stats.lungeMul = (stats.lungeMul || 0) + (window.PerkSystem?.rank('combat', 'increaseLungeDistance') || 0) * 0.12;
+      const perks = window.PerkSystem, trinkets = window.TrinketSystem; // Keep mastery and purchased geometry separate from equipment-granted ranks.
+      const purchased = id => perks?.purchasedRank?.('combat', id) ?? perks?.rank?.('combat', id) ?? 0;
+      const player = window.Combat?.deps?.player;
+      const gear = id => trinkets?.combinedStatMultiplier?.(player, ['perk:' + id]) ?? 1;
+      stats.coneWidthMul = (1 + (stats.coneWidthMul || 0) + purchased('increaseAoe') * 0.1) * gear('increaseAoe') - 1;
+      stats.lungeMul = (1 + (stats.lungeMul || 0) + purchased('increaseLungeDistance') * 0.12) * gear('increaseLungeDistance') - 1;
     }
     return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects };
   }

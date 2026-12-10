@@ -5951,7 +5951,7 @@
         }
         if (!environmentalImpact) amount *= window.ResourceSystem?.getProneAttackMultiplier?.(c) ?? 1; // 1.75x temporary, 2.5x true Footing-break; scales direct damage and attack afflictions once.
         const resourceDamage = environmentalImpact ? { health: amount, footing: 0 } : hitResourceDamage(amount, dmgOpts);
-        const impactMultiplier = environmentalImpact || actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (1 + (window.PerkSystem?.rank('combat', 'increaseFootingDamage') || 0) * 0.1); // Collision profiles are already authored at final strength.
+        const impactMultiplier = environmentalImpact || actorAttacker ? 1 : (window.AlchemySystem?.getFootingDamageMultiplier?.() || 1) * (window.PerkSystem?.footingDamageMultiplier?.(dmgOpts) ?? (1 + (window.PerkSystem?.rank('combat', 'increaseFootingDamage') || 0) * 0.1)); // Collision profiles are already authored at final strength.
         resourceDamage.footing *= impactMultiplier;
         // Keep hit recency/focus separate from actual damage credit. Only the
         // legacy creature attack seam can infer a player source from an anonymous hit.

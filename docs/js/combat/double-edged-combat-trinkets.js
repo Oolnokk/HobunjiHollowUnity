@@ -29,13 +29,20 @@
     const maxHealth = Math.max(1, Number(window.ResourceSystem?.getEffectiveMax?.(player, 'health')) || Number(player?.maxHealth) || 1); // Berserker threshold uses the actual current Health cap.
     const lowHealth = Number(player?.health) > 0 && Number(player.health) / maxHealth < 0.35; // Checked when the hit lands, not before the attack starts.
     const sampledRangedDamage = Number(options?.rangedTrinketDamageMultiplier); // Ranged projectiles carry the wearer's Gambler power at launch alongside their slowed launch velocity.
-    const rangedPower = options?.ranged === true ? (Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0 ? sampledRangedDamage : modifier('rangedDamage')) : 1;
-    const health = modifier('outgoingHealthDamage')
-      * (lowHealth ? modifier('lowHealthDamage') : 1)
-      * (target?.prone ? modifier('proneTargetDamage') : 1)
-      * rangedPower;
-    const footing = modifier('outgoingFootingDamage')
-      * (options?.heavy === true ? modifier('heavyFootingDamage') : 1);
+    const hasRangedSnapshot = options?.ranged === true && Number.isFinite(sampledRangedDamage) && sampledRangedDamage > 0; // Live equipment reads need no snapshot.
+    const rangedPower = hasRangedSnapshot ? sampledRangedDamage : 1;
+    const perkKeys = window.TrinketSystem?.damagePerkChannels?.(options) || []; // Equipment ranks share the same additive budget as direct attack trinkets.
+    const healthKeys = ['outgoingHealthDamage', ...perkKeys]; // Only conditions true at impact contribute to the equipment multiplier.
+    if (lowHealth) healthKeys.push('lowHealthDamage');
+    if (target?.prone) healthKeys.push('proneTargetDamage');
+    if (options?.ranged === true) healthKeys.push('rangedDamage');
+    const sampled = hasRangedSnapshot ? { rangedDamage: rangedPower } : undefined; // Replace only the launch-time equipment bonus, not external modifiers.
+    const health = window.ResourceSystem?.combinedStatModifier?.(player, healthKeys, sampled)
+      ?? (1 + healthKeys.reduce((sum, key) => sum + (sampled?.[key] ?? modifier(key)) - 1, 0));
+    const footingKeys = ['outgoingFootingDamage', ...perkKeys, 'perk:increaseFootingDamage']; // Raw and category perk ranks historically also strengthen Footing.
+    if (options?.heavy === true) footingKeys.push('heavyFootingDamage');
+    const footing = window.ResourceSystem?.combinedStatModifier?.(player, footingKeys)
+      ?? (1 + footingKeys.reduce((sum, key) => sum + modifier(key) - 1, 0));
     const affliction = modifier('outgoingAffliction');
     return { health, footing, affliction, lowHealth };
   }
@@ -46,14 +53,16 @@
       return next(target, amount, fromX, fromY, knockback, options);
     }
     const multipliers = outgoingMultipliers(target, options, player); // Independent channels avoid Glass Fang accidentally increasing Footing or affliction buildup.
-    const normalizedHealth = Math.max(0.0001, multipliers.health); // Restores the original buildup and Footing baseline when raw weapon Health damage is amplified.
+    const normalizedHealth = Math.max(0.0001, multipliers.health); // Footing is derived from Health damage; affliction buildup uses independent Attack Power.
     const adjusted = { ...options,
+      trinketAttackPerksApplied: !!window.TrinketSystem?.damagePerkChannels, // The downstream purchased-perk pass must not repeat equipment ranks.
+      trinketAfflictionMultiplier: window.TrinketSystem?.combatMultiplier?.('outgoingAffliction') ?? 1, // Snapshot of the direct equipment part already applied to coefficients.
       footingDamageMultiplier: (Number.isFinite(Number(options.footingDamageMultiplier)) ? Number(options.footingDamageMultiplier) : 1)
         * multipliers.footing / normalizedHealth,
     };
     if (options.afflictionBonuses) {
       adjusted.afflictionBonuses = Object.fromEntries(Object.entries(options.afflictionBonuses)
-        .map(([id, value]) => [id, (Number(value) || 0) * multipliers.affliction / normalizedHealth]));
+        .map(([id, value]) => [id, (Number(value) || 0) * multipliers.affliction]));
     }
     if (options.fixedAfflictionBuildup) {
       adjusted.fixedAfflictionBuildup = Object.fromEntries(Object.entries(options.fixedAfflictionBuildup)
