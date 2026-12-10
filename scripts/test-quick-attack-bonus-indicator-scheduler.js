@@ -301,6 +301,22 @@ delete context.CombatProgression;
 deps.currentWeaponKey = () => null;
 deps.hostileObjects = [near];
 
+// Secondary-only readiness uses paid payload from the cached reach snapshot.
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: true });
+deps.currentWeaponKey = () => 'secondary-only-audit';
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: { secondaryEffects: { quickBonusAfflictions: { venom: 1 } } } });
+const secondaryCue = context.QuickAttackBonusIndicator.getReadyState(1140);
+assert.equal(secondaryCue.ready, true);
+assert.equal(secondaryCue.readyTargets[0].bothMatched, false);
+assert.equal(secondaryCue.readyTargets[0].primaryMatched, false);
+assert.equal(secondaryCue.readyTargets[0].secondaryMatched, true);
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: {} });
+deps.currentWeaponKey = () => 'secondary-only-empty';
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1141).ready, false, 'unpaid secondary cannot activate a cue');
+delete context.CombatProgression;
+context.Combat.getQuickAttackConditions = oldEvaluator;
+
 const neighbour = hostile('neighbour', 64);
 deps.hostileObjects = [near, neighbour];
 // Use the real cooldown clock with an authored duration rather than a guessed denominator.

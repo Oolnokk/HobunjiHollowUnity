@@ -179,7 +179,7 @@
     const scaleFor = window.Combat.quickAttackData?.conditionalEffectScale; // Same rule as actual impact, using the same freshly sampled conditions.
     state.secondaryCondition = secondaryKey;
     const secondaryPayload = profile?.effects?.secondaryEffects; // Reach cache already owns the mastery snapshot.
-    const hasSecondaryMastery = !!secondaryPayload;
+    const hasSecondaryMastery = !!secondaryPayload && window.Combat.quickAttackData?.BONUS_EFFECT_POWER_MULTIPLIER !== 0;
     const candidates = nearbyCandidates(deps, state.reachPx);
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
@@ -670,7 +670,7 @@
     }
     const badge = ensureDebugBadge();
     if (!badge) return;
-    const afflictions = resolvedAfflictions(state); // Existing affliction payload remains visible beside the new timed-debuff diagnostics.
+    const afflictions = resolvedAfflictions(state, !!state.secondaryMatched, !!state.primaryMatched); // Debug reflects the actually matching tracks.
     const timedDebuffs = window.ResourceSystem?.getTimedDebuffs?.(state.target) || []; // Shows live stack counts on the currently inspected target for mobile testing.
     const timedDebuffText = timedDebuffs.length ? timedDebuffs.map(entry => `${entry.name || entry.id}×${entry.stacks || 1} ${Number(entry.remainingS || 0).toFixed(1)}s`).join(', ') : '-'; // Compact target status line avoids requiring devtools.
     const lastResolution = window.Combat.quickAttackData?.lastResolution || null; // Last proc exposes exact Bleedout consumption and applied stack counts even after the target changes.
@@ -687,7 +687,7 @@
       `Condition matched: ${state.conditionReady ? 'YES' : 'no'}`,
       `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s · ${Math.round((state.cooldownProgress ?? 1) * 100)}% recharged`,
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
-      `Secondary: ${state.secondaryCondition || 'none'} · ${state.secondaryMatched ? 'matched' : 'not matched'} · primary mastery ${state.conditionScale ?? 0}×`,
+      `Secondary: ${state.secondaryCondition || 'none'} · ${state.secondaryMatched ? 'matched' : 'not matched'} · primary mastery ${state.conditionScale ?? 0}× · secondary mastery ${state.secondaryMatched ? window.Combat.quickAttackData?.conditionalEffectScale?.(state.secondaryCondition, state.equipped?.definition?.condKey, state.conditions) ?? 0 : 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,

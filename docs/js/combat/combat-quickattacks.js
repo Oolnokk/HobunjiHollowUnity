@@ -156,12 +156,14 @@
   };
 
   // Integer severity grants per chosen mastery, weighted by setup, opportunity and risk.
+  const STANDARD_MASTERY_STACKS = 16; // Shared reference grant; half of this is the qualified combo-finisher grant.
   const CONDITION_MASTERY_STACKS = Object.freeze({
     behind: 10, lowHealth: 10, reelingStrike: 12, retaliator: 14,
     balanceBreaker: 16, exhausted: 18, momentumBreaker: 18, opportunistJab: 20,
     crossStrike: 20, groundingStrike: 22, crushingCorner: 24, bloodiedResolve: 24,
   });
-  function conditionMasteryStacks(key) { return Object.hasOwn(CONDITION_MASTERY_STACKS, key) ? CONDITION_MASTERY_STACKS[key] : 16; }
+  function conditionMasteryStacks(key) { return Object.hasOwn(CONDITION_MASTERY_STACKS, key) ? CONDITION_MASTERY_STACKS[key] : STANDARD_MASTERY_STACKS; }
+  function conditionMasteryPower(key) { return conditionMasteryStacks(key) / STANDARD_MASTERY_STACKS; }
   // Each track independently earns its own half or full grant. A missing
   // second selection is not a failed condition. All full grants are even.
   function conditionTrackFraction(key, otherKey, conditions) {
@@ -169,7 +171,7 @@
     return otherKey && key !== otherKey && !conditions?.[otherKey] ? 0.5 : 1;
   }
   function conditionalEffectScale(primaryKey, secondaryKey, conditions) {
-    return conditionMasteryStacks(primaryKey) / 16 * conditionTrackFraction(primaryKey, secondaryKey, conditions);
+    return conditionMasteryPower(primaryKey) * conditionTrackFraction(primaryKey, secondaryKey, conditions);
   }
   function secondaryConditionMatched(primaryKey, secondaryKey, conditions) {
     return !!(primaryKey && secondaryKey && primaryKey !== secondaryKey && conditions?.[primaryKey] && conditions?.[secondaryKey]);
@@ -424,7 +426,7 @@
               || effects.afflictions;
           }
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
-          let hits = 0, lastName = '', conditionalHits = 0, bonusEffectProcs = 0, conditionalText = '';
+          let hits = 0, lastName = '', conditionalHits = 0, bonusEffectProcs = 0, masteryEffectProcs = 0, conditionalText = ''; // Native bonus and mastery-only procs are distinct diagnostics.
           const ordinaryHitTargets = new Set(); // Used by Living Gust after real Quick Attack hit validity has already been resolved.
           const strikeAtMs = performance.now(); // One instant for every target's cooldown check and commit in this strike.
           const procTargets = []; // Each enemy that received the bonus starts its own cooldown after the strike resolves.
@@ -432,7 +434,7 @@
           // Prepare each selected track once per strike, not per hostile.
           const makePackage = (key, payload) => {
             const stacks = conditionMasteryStacks(key);
-            const scale = stacks / 16;
+            const scale = conditionMasteryPower(key);
             const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(payload.quickBonusAfflictions || {},
               (attackContext.modifiers?.affliction || 1) * BONUS_EFFECT_POWER_MULTIPLIER * scale) || {};
             return { stacks, scale, afflictions,
@@ -440,7 +442,7 @@
               debuffs: payload.quickBonusDebuffs || [], instant: payload.quickBonusInstantEffects || [] };
           };
           const primaryPackage = makePackage(def.condKey, effects);
-          const secondaryPackage = secondaryKey && effects.secondaryEffects ? makePackage(secondaryKey, effects.secondaryEffects) : null;
+          const secondaryPackage = secondaryKey && effects.secondaryEffects && BONUS_EFFECT_POWER_MULTIPLIER > 0 ? makePackage(secondaryKey, effects.secondaryEffects) : null;
           const bonusPackages = secondaryPackage ? [primaryPackage, secondaryPackage] : [primaryPackage];
           const combinedAfflictions = secondaryPackage ? mergeEffectMaps(primaryPackage.afflictions, secondaryPackage.afflictions) : primaryPackage.afflictions;
           const conditionScales = []; // Per-target mastery strength for the mobile combat diagnostics.
@@ -453,6 +455,7 @@
               yaw: deps.player.angle,
               pitch: deps.getPlayerMeleeAimPitch?.() || 0,
             })) continue;
+            if (Number(c.invulnUntil) > strikeAtMs) continue; // Match combo and Hyped hit admission; a dodge cannot award Bleedout, stacks, or cooldown/refund.
 
             // Resolve the conditional NOW, against the creature actually hit.
             // This is deliberately before damage so Mercy Spike reads the
@@ -477,12 +480,12 @@
                 const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
                 if (!fraction) continue;
                 for (const effect of pack.instant) {
-                const effectPower = (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * BONUS_EFFECT_POWER_MULTIPLIER * pack.scale * fraction; // Same stronger-bonus tuning and Immundanity scaling used by duration effects.
-                if (effect.id === 'bleedout') {
-                  const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul); // Instant bonus effects scale with the target's pre-impact prone state.
-                  const result = window.ResourceSystem?.bleedOut?.(c, requestedBleedout, { source: `Quick Attack: ${def.label}` }); // Existing Bleeding only; the resource helper clamps to what is actually present.
-                  if (result?.consumed > 0) appliedInstantEffects.push({ target: c.id || c.name || c.def?.label || 'enemy', id: effect.id, ...result });
-                }
+                  const effectPower = (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * BONUS_EFFECT_POWER_MULTIPLIER * pack.scale * fraction;
+                  if (effect.id === 'bleedout' && effectPower > 0) {
+                    const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul);
+                    const result = window.ResourceSystem?.bleedOut?.(c, requestedBleedout, { source: `Quick Attack: ${def.label}` }); // Existing Bleeding only; the resource helper clamps to what is actually present.
+                    if (result?.consumed > 0) appliedInstantEffects.push({ target: c.id || c.name || c.def?.label || 'enemy', id: effect.id, ...result });
+                  }
                 }
               }
             }
@@ -506,13 +509,14 @@
                 const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
                 if (!fraction) continue;
                 for (const debuff of pack.debuffs) {
-                const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                  stacks: (debuff.id === 'knockdown' ? 2 : pack.stacks) * fraction, // Even grants split exactly; legacy knockdown still contributes seconds.
-                  power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul, // Preserve mastery, configured bonus power and prone multipliers independently of stack granularity.
-                  fromX: deps.player.x, fromY: deps.player.y, // Full ragdoll launch needs the authentic attacker origin.
-                  source: `Quick Attack: ${def.label}`,
-                });
-                if (applied) appliedDebuffs.push({ target: c.id || c.name || c.def?.label || 'enemy', id: debuff.id, durationS: applied.durationS, power: applied.power, stacks: applied.stacks, maxStacks: applied.maxStacks });
+                  const power = (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul;
+                  if (!(power > 0)) continue; // A disabled or fully suppressed mastery cannot refresh or strengthen an existing debuff.
+                  const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
+                    stacks: (debuff.id === 'knockdown' ? 2 : pack.stacks) * fraction, // Even grants split exactly; legacy knockdown still contributes seconds.
+                    power, fromX: deps.player.x, fromY: deps.player.y,
+                    source: `Quick Attack: ${def.label}`,
+                  });
+                  if (applied) appliedDebuffs.push({ target: c.id || c.name || c.def?.label || 'enemy', id: debuff.id, durationS: applied.durationS, power: applied.power, stacks: applied.stacks, maxStacks: applied.maxStacks });
                 }
               }
             }
@@ -534,7 +538,7 @@
             lastName = c.def.label;
             if (hitTech.conditionMatched) conditionalHits++;
             if (conditionBonusUsed) bonusEffectProcs++;
-            if (masteryProc) procTargets.push(c);
+            if (masteryProc) { masteryEffectProcs++; procTargets.push(c); }
             if (hitTech.conditionMatched) conditionalText ||= hitTech.sourceText;
           }
 
@@ -547,7 +551,7 @@
           const refundRequested = bonusEffectProcs > 0 ? actualCost * CONDITIONAL_REFUND_FRACTION : 0;
           const refunded = refundStamina(deps.player, refundRequested);
           const scaleText = conditionScales.length ? '; mastery stacks per pick ' + [...new Set(conditionScales.map(entry => `${entry.primaryStacks}/${entry.secondaryStacks}`))].join(', ') + ' (primary/secondary)' : ''; // Mixed cleaves report the strengths that actually proc.
-          const sourceText = (conditionalHits > 0 ? conditionalText : 'no condition bonus') + scaleText;
+          const sourceText = (conditionalHits > 0 ? conditionalText : masteryEffectProcs > 0 ? 'secondary mastery bonus' : 'no condition bonus') + scaleText;
           const refundText = refunded > 0 ? `; refunded ${refunded} stamina` : '';
           const latestDebuffById = new Map(); // Keeps the toast to one entry per debuff while showing the newest stack count reached on this cleaving strike.
           for (const entry of appliedDebuffs) latestDebuffById.set(entry.id, entry);
@@ -574,7 +578,7 @@
           // Mobile/headless-friendly latest-resolution snapshot. Existing
           // combat diagnostics can read this without needing browser devtools.
           window.Combat.quickAttackData.lastResolution = {
-            id, name: def.label, hits, conditionalHits, bonusEffectProcs,
+            id, name: def.label, hits, conditionalHits, bonusEffectProcs, masteryEffectProcs,
             requestedCost: round1(requestedCost), actualCost, refunded,
             bonusEffectCooldownS: bonusCooldownS,
             cooldownRemainingS: round1(Math.max(0, ...procTargets.map(target => bonusEffectCooldownRemaining(target)))), // Longest clock started by this strike.
@@ -615,7 +619,7 @@
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
     RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
-    bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale, conditionTrackFraction, secondaryConditionMatched, conditionMasteryStacks, CONDITION_MASTERY_STACKS,
+    bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale, conditionTrackFraction, secondaryConditionMatched, conditionMasteryStacks, conditionMasteryPower, STANDARD_MASTERY_STACKS, CONDITION_MASTERY_STACKS,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,
   };

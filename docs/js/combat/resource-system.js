@@ -411,7 +411,7 @@
     if (id === 'knockdown' && (!(Number(entity.health) > 0) || entity._downed)) return null;
     const incomingPower = Math.max(0, Number.isFinite(Number(options.power)) ? Number(options.power) : 1); // For knockdown, mastery power scales duration.
     const durationOnly = def.durationStacksInstead === true; // Repeated knockdown applies additional seconds, not increased severity.
-    if (durationOnly && !(incomingPower > 0)) return null;
+    if (!(incomingPower > 0) && (durationOnly || !def.multiplicativeStacks)) return null; // Zero-power status grants must not borrow a previous application's stronger potency or refresh its duration.
     const appliedAtMs = nowMs(); // Statuses use one monotonic runtime clock.
     cleanupTimedDebuffs(entity, appliedAtMs);
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.

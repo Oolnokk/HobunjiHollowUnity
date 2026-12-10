@@ -11,7 +11,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
   const registered = new Map(); // Ability registrations captured so the test can fire Backstab Flick exactly as gameplay does.
   const damageCalls = []; // Damage payloads used to prove the struck creature's conditional controls damage/vulnerability.
   const lungeCalls = []; // Lunge distances used to pin the authored 4.5-tile reach.
-  const debuffs = [], bleedout = []; // Capture actual conditional mastery requests at the resource boundary.
+  const debuffs = [], bleedout = [], slashSounds = []; // Capture actual conditional mastery requests at the resource boundary.
   const toasts = []; // In-game feedback retained to prove the refund is surfaced without devtools.
   const player = {
     x: 0, y: 0, angle: 0,
@@ -85,7 +85,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
   const context = vm.createContext({
     console,
     performance: { now: () => 1000 },
-    window: { Combat, ResourceSystem,
+    window: { Combat, ResourceSystem, AudioSystem: { playQuickAttackBonusSfx(...args) { slashSounds.push(args); } },
       CombatProgression: withMastery ? {
         getSecondaryCondition: () => secondary,
         getEffects: () => ({ stats: {}, afflictions: {}, quickBonusAfflictions: { bleedingHealth: 0.5 },
@@ -102,7 +102,7 @@ function runBackstabScenario(targetFacing, conditionOverride = null, secondary =
   assert(backstab, 'Backstab Flick should register');
   backstab.onTap();
 
-  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout };
+  return { Combat, player, target, damageCalls, lungeCalls, toasts, backstab, debuffs, bleedout, slashSounds };
 }
 
 const behind = runBackstabScenario(0); // Target faces east while the player stands west of it: player is behind.
@@ -193,6 +193,8 @@ for (const [primary, secondary, pf, sf] of [[false,false,0,0],[false,true,0,0.5]
   assert.deepEqual(scenario.bleedout, [...(pf ? [7.5*pf] : []), ...(sf ? [4.5*sf] : [])]);
   assert.equal(resolution.conditionScales[0]?.scale || 0, 5/8 * pf);
   assert.equal(resolution.cooldownTargets.length, pf || sf ? 1 : 0);
+  assert.equal(resolution.masteryEffectProcs, pf || sf ? 1 : 0);
+  assert.equal(scenario.slashSounds.length, pf || sf ? 1 : 0);
   assert.equal(scenario.damageCalls[0].damage, primary ? 45 : 6);
 }
 assert.equal(behind.Combat.quickAttackData.conditionalEffectScale('behind', null, { behind: true }), 5/8);
@@ -225,3 +227,29 @@ const weights = behind.Combat.quickAttackData.CONDITION_MASTERY_STACKS;
 assert.equal(Object.keys(weights).length, 12);
 assert(Object.values(weights).every(value => Number.isInteger(value) && value % 2 === 0 && value >= 10 && value <= 24));
 assert(weights.crushingCorner > weights.behind && weights.bloodiedResolve > weights.lowHealth);
+
+const dodged = runBackstabScenario(0, () => ({ behind: true, exhausted: true }), 'exhausted');
+dodged.Combat.quickAttackData.resetBonusEffectCooldowns();
+dodged.target.invulnUntil = 1001;
+dodged.player.stamina = 100;
+dodged.damageCalls.length = dodged.debuffs.length = dodged.bleedout.length = dodged.slashSounds.length = 0;
+dodged.backstab.onTap();
+assert.equal(dodged.damageCalls.length, 0);
+assert.equal(dodged.debuffs.length, 0);
+assert.equal(dodged.bleedout.length, 0);
+assert.equal(dodged.slashSounds.length, 0);
+assert.equal(dodged.Combat.quickAttackData.lastResolution.refunded, 0);
+assert.equal(dodged.Combat.quickAttackData.lastResolution.cooldownTargets.length, 0);
+const secondaryOnly = runBackstabScenario(0, () => ({ behind: false, exhausted: true }), 'exhausted');
+secondaryOnly.player.stamina = 100;
+secondaryOnly.backstab.onTap();
+assert.equal(secondaryOnly.debuffs.length, 1, 'secondary-only proc shares the same cooldown');
+assert.equal(secondaryOnly.slashSounds.length, 1);
+assert.match(secondaryOnly.toasts[0], /secondary mastery bonus/);
+// Test named NPC affliction weighting using the actual runtime, not a copied rule.
+const npcWindow = { Combat: behind.Combat };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'combat', 'npc-combat-profiles.js'), 'utf8'), { window: npcWindow });
+const profile = { npcCombatMasteryEffects: { backstabFlick: { afflictions: { ordinary: 0.2 }, quickBonusAfflictions: { bleedingHealth: 0.5 } } } };
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).bleedingHealth, 5/8);
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, false).bleedingHealth, undefined);
+assert.equal(npcWindow.NpcCombatProfiles.afflictions(profile, 'backstabFlick', {}, true).ordinary, 0.2);

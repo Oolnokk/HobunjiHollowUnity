@@ -278,7 +278,7 @@
         : 'Secondary condition unlocks at weapon Mastery 5.';
       const difficulty = window.Combat.quickAttackData?.conditionMasteryStacks;
       const primaryKey = window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey;
-      if (difficulty) description.textContent += ' Primary: ' + difficulty(primaryKey) + ' severity stacks per debuff pick.';
+      if (difficulty) description.textContent += ' Primary: ' + difficulty(primaryKey) + ' full / ' + difficulty(primaryKey)/2 + ' half severity stacks per debuff pick. Native attack damage and refund still require the primary condition.';
       secondaryPanel.appendChild(description);
       if (rankFive) {
         const select = document.createElement('select'); // Native selection follows existing loadout input and controller navigation.
@@ -296,7 +296,7 @@
         for (const choice of progression.secondaryConditionOptions(abilityId)) {
           const option = document.createElement('option');
           option.value = choice.id;
-          option.textContent = `${choice.label} — ${String(choice.description || choice.condKey).replace(/^bonus:\s*/i, '')}${difficulty ? ' · ' + difficulty(choice.condKey) + ' stacks/pick' : ''}`;
+          option.textContent = `${choice.label} — ${String(choice.description || choice.condKey).replace(/^bonus:\s*/i, '')}${difficulty ? ' · ' + difficulty(choice.condKey) + ' full / ' + difficulty(choice.condKey)/2 + ' half stacks/pick' : ''}`;
           select.appendChild(option);
         }
         select.value = progression.getSecondaryQuickAttack(toolKey, abilityId) || '';
@@ -348,7 +348,7 @@
             rankLabel.textContent = 'Lv' + level;
             const label = document.createElement('span');
             label.className = 'lv-label';
-            label.textContent = chosen?.option.label || (state === 'available' ? 'Choose · ' + cost + '◆' : 'Locked');
+            label.textContent = chosen?.option.label || (state === 'available' ? (motes >= cost ? 'Choose · ' + cost + '◆' : 'Need ' + cost + '◆') : 'Locked');
             btn.append(rankLabel, label);
             btn.addEventListener('click', () => {
               expandedFor = expandedFor?.secondary && expandedFor.abilityId === abilityId && expandedFor.level === level ? null : { abilityId, level, secondary: true };
@@ -367,6 +367,7 @@
               btn.id = `mastery-${toolKey}-${abilityId}-secondary-${level}-option-${entry.index}`;
               btn.setAttribute('data-ctrl-inspect', '');
               btn.disabled = !entry.learned || motes < cost || !['available', 'chosen'].includes(state);
+              if (!entry.learned) { btn.style.filter = 'grayscale(1)'; btn.style.opacity = '0.45'; }
               const name = document.createElement('div');
               name.className = 'loadout-option-name';
               name.textContent = entry.option.label + ' · ' + cost + '◆';

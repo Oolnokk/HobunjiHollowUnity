@@ -302,7 +302,7 @@
                 hitAfflictions[effectId] = (hitAfflictions[effectId] || 0) + amount * (attackContext.modifiers?.affliction || 1) * bonusPower;
               }
               for (const effect of finisherEffects?.quickBonusInstantEffects || []) if (effect.id === 'bleedout') {
-                const amount = Math.max(0, (Number(effect.amount) || 0) * (Number(effect.power) || 1) * bonusPower * pronePower); // Same pre-hit Bleedout calculation as conditional Quick Attacks.
+                const amount = Math.max(0, (Number(effect.amount) || 0) * (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * bonusPower * pronePower); // Same pre-hit Bleedout calculation as conditional Quick Attacks.
                 window.ResourceSystem?.bleedOut?.(c, amount, { source: 'Combo: Special Finisher' });
               }
             }
@@ -326,7 +326,7 @@
             });
             if (specialProc && c.health > 0) for (const debuff of finisherEffects?.quickBonusDebuffs || []) {
               window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                stacks: debuff.id === 'knockdown' ? 1 : 8, // Half the standard 16-stack Quick Attack grant; duration-only Knockdown is unchanged.
+                stacks: debuff.id === 'knockdown' ? 1 : (window.Combat.quickAttackData?.STANDARD_MASTERY_STACKS ?? 16) * FINISHER_MASTERY_SCALE, // Half the standard grant; duration-only Knockdown is unchanged.
                 power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? FINISHER_MASTERY_SCALE : bonusPower) * pronePower, // Knockdown scales duration via power, rather than using the regular debuff severity multiplier.
                 fromX: deps.player.x, fromY: deps.player.y,
                 source: 'Combo: Special Finisher',

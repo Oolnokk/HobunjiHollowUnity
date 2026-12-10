@@ -411,24 +411,25 @@
   let meta = {};
   let preview = null; // Ephemeral upgrade comparison; deliberately excluded from serialization and persistence.
 
+  const QUICK_ATTACK_IDS = new Set(['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve']); // Save validation cannot depend on the later-loaded technique registry.
   // Secondary conditions are saved beside numeric mastery rows, per weapon and attack.
   // Use the live technique registry so authored conditions and unlocks remain authoritative.
   function secondaryConditionOptions(abilityId) {
     const techniques = window.Combat?.quickAttackData?.TECHNIQUES; // Registered and config-overridable Quick Attacks.
     const primary = techniques?.[abilityId]?.condKey;
-    if (!primary) return [];
-    return Object.entries(techniques).filter(([id, def]) => id !== abilityId && def.condKey && def.condKey !== primary
+    if (!primary || !QUICK_ATTACK_IDS.has(abilityId)) return [];
+    return Object.entries(techniques).filter(([id, def]) => QUICK_ATTACK_IDS.has(id) && id !== abilityId && def.condKey && def.condKey !== primary
       && window.TechniqueScrolls?.isUnlocked?.(id)).map(([id, def]) => ({ id, label: def.label, condKey: def.condKey, description: def.bonusText }));
   }
 
   function getSecondaryCondition(toolKey, abilityId) {
     const selected = meta[toolKey]?.[abilityId]?.secondaryQuickAttack; // Persisted donor attack ID, never a copied predicate.
-    if (typeof selected !== 'string' || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
+    if (typeof selected !== 'string' || !QUICK_ATTACK_IDS.has(abilityId) || !QUICK_ATTACK_IDS.has(selected) || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
     const techniques = window.Combat?.quickAttackData?.TECHNIQUES;
     const primary = techniques?.[abilityId]?.condKey;
     const secondary = typeof selected === 'string' && techniques && Object.prototype.hasOwnProperty.call(techniques, selected) ? techniques[selected] : null;
     return primary && secondary?.condKey && selected !== abilityId && secondary.condKey !== primary
-      && window.TechniqueScrolls?.isUnlocked?.(selected) ? secondary.condKey : null;
+      && window.TechniqueScrolls?.isUnlocked?.(abilityId) && window.TechniqueScrolls?.isUnlocked?.(selected) ? secondary.condKey : null;
   }
 
   function getSecondaryQuickAttack(toolKey, abilityId) {
@@ -483,20 +484,22 @@
     persist();
     return true;
   }
-  function getSecondaryEffects(toolKey, abilityId) {
+  function getSecondaryEffects(toolKey, abilityId, masteryPower) {
     const donor = getSecondaryQuickAttack(toolKey, abilityId);
     const picks = donor && meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor];
     if (!picks) return null;
     const result = { quickBonusAfflictions: {}, quickBonusDebuffs: [], quickBonusInstantEffects: [] };
-    const power = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
+    const power = masteryPower ?? window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
+    if (!(power > 0)) return null;
+    const type = weaponTypeForTool(toolKey); // Fixed for this weapon; don't repeat equipment lookups per rank.
     for (let rank = 1; rank <= 5 && picks[rank] !== undefined; rank++) {
-      const option = getOptionBySavedIndex(donor, weaponTypeForTool(toolKey), rank, picks[rank]);
+      const option = getOptionBySavedIndex(donor, type, rank, picks[rank]);
       if (!option) continue;
       for (const [id, value] of Object.entries(option.quickBonusAfflictions || {})) result.quickBonusAfflictions[id] = (result.quickBonusAfflictions[id] || 0) + value * power;
       if (option.quickBonusDebuff) result.quickBonusDebuffs.push({ ...option.quickBonusDebuff, power });
       if (option.quickBonusInstantEffect) result.quickBonusInstantEffects.push({ ...option.quickBonusInstantEffect, power });
     }
-    return result;
+    return result.quickBonusDebuffs.length || result.quickBonusInstantEffects.length || Object.keys(result.quickBonusAfflictions).length ? result : null;
   }
 
   function getUnlockedLevel(toolKey, abilityId) {
@@ -594,11 +597,10 @@
     const quickBonusDebuffs = []; // Duration effects are applied by combat-quickattacks.js after the triggering hit resolves.
     const quickBonusInstantEffects = []; // One-shot effects such as Bleedout resolve only on the same cooldown-ready condition proc.
     const trial = preview?.toolKey === toolKey && preview.abilityId === abilityId ? preview : null; // Replace this row only; keep saved earlier choices as the comparison baseline.
-    const m = { ...(meta[toolKey]?.[abilityId] || {}), ...(trial ? { [trial.level]: trial.index } : {}) }; // Temporary map never writes into saved progression.
-    for (const levelStr of Object.keys(m)) {
-      if (!/^\d+$/.test(levelStr)) continue; // Saved condition is not a numeric mastery choice.
-      if (trial && Number(levelStr) > trial.level) continue;
-      const option = trial && Number(levelStr) === trial.level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[trial.level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, Number(levelStr));
+    const m = meta[toolKey]?.[abilityId]; // Read only: avoid cloning nested donor tracks on every reach or combat-effect query.
+    for (let level = 1; level <= (trial?.level ?? 5); level++) {
+      if (trial?.level !== level && m?.[level] === undefined) { if (trial) continue; break; } // Preview may demonstrate a later unpurchased row.
+      const option = trial?.level === level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, level);
       if (!option) continue;
       if (option.afflictions) {
         for (const [id, mul] of Object.entries(option.afflictions)) {
@@ -643,7 +645,7 @@
       stats.coneWidthMul = (1 + (stats.coneWidthMul || 0) + purchased('increaseAoe') * 0.1) * gear('increaseAoe') - 1;
       stats.lungeMul = (1 + (stats.lungeMul || 0) + purchased('increaseLungeDistance') * 0.12) * gear('increaseLungeDistance') - 1;
     }
-    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects, secondaryEffects: getSecondaryEffects(toolKey, abilityId) };
+    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects, secondaryEffects: m?.secondaryQuickAttack ? getSecondaryEffects(toolKey, abilityId, masteryPower) : null };
   }
 
   // options.demonstration lets a teaching system (Spearhead's Afflictions
@@ -687,13 +689,11 @@
         // then validate rank, donor unlock and distinct condition at use time.
         const donor = savedLevels.secondaryQuickAttack;
         if (typeof donor === 'string' && donor !== abilityId && Object.hasOwn(TREES, donor)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(abilityId)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(donor)) clean.secondaryQuickAttack = donor;
+          && QUICK_ATTACK_IDS.has(abilityId) && QUICK_ATTACK_IDS.has(donor)) clean.secondaryQuickAttack = donor;
         // Retain paid tracks while deselected; sanitize imported rank and option indexes.
         const savedTracks = savedLevels.secondaryMasteries;
-        const quickIds = ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'];
-        if (quickIds.includes(abilityId) && savedTracks && typeof savedTracks === 'object') {
-          for (const track of quickIds) {
+        if (QUICK_ATTACK_IDS.has(abilityId) && savedTracks && typeof savedTracks === 'object') {
+          for (const track of QUICK_ATTACK_IDS) {
             if (track === abilityId || !Object.hasOwn(savedTracks, track)) continue;
             const rows = savedTracks[track];
             if (!rows || typeof rows !== 'object') continue;

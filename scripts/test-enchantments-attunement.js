@@ -259,6 +259,8 @@ assert.ok(quickSharpTree[2].some(o => o.effectId === 'debuff_durationS_12_id_exp
 const exposedTarget = makeEntity();
 const firstExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 8, power: 2, source: 'test' }); // First stack establishes the refreshed stack window.
 assert.equal(firstExpose.stacks, 8);
+assert.equal(RS.applyTimedDebuff(exposedTarget, 'exposed', 100, { stacks: 8, power: 0 }), null, 'zero potency cannot borrow old stack strength');
+assert.equal(RS.getTimedDebuffs(exposedTarget)[0].stacks, 8);
 testNowMs += 5000;
 const secondExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 8, power: 2, source: 'test' }); // A second cooldown-spaced proc must stack instead of replacing the first.
 assert.equal(secondExpose.stacks, 16);
