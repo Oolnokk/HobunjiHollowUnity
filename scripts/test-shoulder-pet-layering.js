@@ -615,15 +615,16 @@ assert.ok(wrapperStart>=0 && wrapperEnd>wrapperStart);
 let baseDraws=0,otherDraws=0,scans=0,fail=false;
 let pipelinePass = 'main'; // Fullscreen compositing uses the same default layer as the base draw.
 let pairingCalls = 0; // Verify auxiliary draws never enter the pairing transaction.
-const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','opaqueWaterNoReplays','scanScene',
+const wrapped=new Function('window','internalReplay','retiredScenes','isBaseWorldPass','allActorXrayDisabled','opaqueWaterNoReplays','replayMode','scanScene',
   'syncShoulderPetLayering','renderWithoutActorXray','originalRender','shoulderPetPresentation','previouslyPresentedPet','releaseShoulderColorState',
   render.slice(wrapperStart,wrapperEnd)+'\nreturn wrappedRender;')(
   { WorldRenderPipeline: { currentPass: () => pipelinePass } },
-  false,new Set(),(_scene,camera)=>camera.base,true,false,()=>{scans++;},
+  false,new Set(),(_scene,camera)=>camera.base,true,false,'none',()=>{scans++;},
   (camera,scene)=>{
     pairingCalls++;
     api.syncShoulderPetLayering(camera,scene===testScene?null:scene);
-  },()=>{
+  },(_scene,_camera,allowWater)=>{
+    assert.equal(allowWater,false,'no replay also disables water correction');
     baseDraws++;
     const normalDepth = pipelinePass !== 'main'; // Only the paired color pass temporarily disables material depth writes.
     assert.equal(front.material.depthWrite,normalDepth);

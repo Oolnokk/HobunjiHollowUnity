@@ -661,6 +661,57 @@
     return mesh;
   }
 
+  // This index is built only when fragment submersion first needs a water
+  // mesh. Ordinary water builders and replay modes pay no indexing cost.
+  const fragmentIndices = new WeakMap(); // Geometry -> explicit quad offsets and compressed baseline count.
+  function visitFragmentTiles(mesh, minCol, minRow, width, height, visit) {
+    const geometry = mesh.geometry;
+    const footprint = mesh.userData.hobunjiWaterTileFootprint;
+    const positions = geometry.getAttribute('position');
+    const depth = geometry.getAttribute('aDepth');
+    const coverage = geometry.getAttribute('aCoverage');
+    const uniforms = mesh.material.uniforms;
+    const opacity = uniforms.uOpacity.value;
+    const shallow = uniforms.uShallowColor.value;
+    const deep = uniforms.uDeepColor.value;
+    let index = fragmentIndices.get(geometry);
+    if (!index) {
+      const baseCount = positions.count / 4 - footprint.tileMaxY.size;
+      const quads = new Map();
+      let vertex = baseCount * 4;
+      for (const key of footprint.tileMaxY.keys()) {
+        quads.set(key, vertex);
+        vertex += 4;
+      }
+      fragmentIndices.set(geometry, index = { baseCount, quads });
+    }
+    const emit = (col, row, vertex) => {
+      const amount = coverage.getX(vertex);
+      const alpha = opacity * (0.075 + 0.925 * amount * amount * (3 - 2 * amount));
+      const d = depth.getX(vertex);
+      visit(col, row, positions.getY(vertex), positions.getY(vertex + 1),
+        positions.getY(vertex + 2), positions.getY(vertex + 3), alpha,
+        shallow.r + (deep.r - shallow.r) * d, shallow.g + (deep.g - shallow.g) * d,
+        shallow.b + (deep.b - shallow.b) * d);
+    };
+    const maxCol = minCol + width, maxRow = minRow + height; // Exclusive atlas edges.
+    for (let vertex = 0; vertex < index.baseCount * 4; vertex += 4) {
+      const right = Math.min(maxCol, positions.getX(vertex + 3));
+      const bottom = Math.min(maxRow, positions.getZ(vertex + 3));
+      const left = Math.max(minCol, positions.getX(vertex));
+      for (let row = Math.max(minRow, positions.getZ(vertex)); row < bottom; row++) {
+        for (let col = left; col < right; col++) emit(col, row, vertex);
+      }
+    }
+    if (index.quads.size === 0) return;
+    for (let row = minRow; row < maxRow; row++) {
+      for (let col = minCol; col < maxCol; col++) {
+        const vertex = index.quads.get(cellKey(col, row));
+        if (vertex !== undefined) emit(col, row, vertex);
+      }
+    }
+  }
+
   function clearStats(statKey) {
     if (statKey) delete stats[statKey];
   }
@@ -681,6 +732,7 @@
     createMaterial,
     createMesh,
     clearStats,
+    visitFragmentTiles,
     stats,
   };
   if (typeof window !== 'undefined') {

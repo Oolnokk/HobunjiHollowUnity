@@ -100,7 +100,7 @@ vm.runInContext(game.slice(updateStart,game.indexOf('      updateCameraPosition(
 for (const mode of ['snow','slush']) {
   if (mode === 'slush') { area='farm'; season='Coldmuck'; tick({timestamp:200}); }
   const surfaceMaterial = scene.children[0].children[0].material; // Actual constructed render material, not the debug preset.
-  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .50 : 1);
+  assert.equal(surfaceMaterial.opacity, mode === 'slush' ? .75 : 1);
   const expectedDepth = mode === 'slush' ? .22 / 3 : .22; // Independent expected geometry/camera height.
   assert.ok(Math.abs(api.cameraSurfaceYAt(.5,.5) - expectedDepth) < 1e-7);
   assert.equal(scene.children[0].children[0].renderOrder, mode === 'slush' ? 0 : 2.2);
@@ -135,18 +135,24 @@ for (const mode of ['snow','slush']) {
     assert.equal(height, 128);
     let lo = 255, hi = 0, maxNeighborDelta = 0, sum = 0;
     const alphaAt = (x, y) => data[(y * width + x) * 4 + 1];
+    const iceAt = (x,y) => data[(y*width+x)*4];
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const a = alphaAt(x, y);
       lo = Math.min(lo, a); hi = Math.max(hi, a); sum += a;
-      maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a - alphaAt((x+1)%width, y)), Math.abs(a - alphaAt(x, (y+1)%height)));
+      maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(iceAt(x,y) - iceAt((x+1)%width, y)), Math.abs(iceAt(x,y) - iceAt(x, (y+1)%height)));
     }
-    assert.ok(lo >= 51 && hi <= 217 && hi-lo > 100, 'mask has substantial but bounded opacity variation');
-    assert.ok(Math.abs(sum / (width * height * 255) - .50) < .025, 'mean opacity stays near the 50% fallback');
-    assert.ok(maxNeighborDelta < 20, 'including repeat boundaries, mask transitions stay smooth');
+    assert.equal(lo,191,'uniform physical alpha in mud');
+    assert.equal(hi,191,'uniform physical alpha in ice');
+    assert.ok(Math.abs(sum / (width * height * 255) - .75) < .025, 'mean opacity stays near the 75% fallback');
+    assert.ok(maxNeighborDelta < 30, 'including repeat boundaries, composition transitions stay smooth');
     const shader = {vertexShader:'#include <common>\n#include <begin_vertex>', fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
     surfaceMaterial.onBeforeCompile(shader);
     assert.match(shader.vertexShader, /position\.xz \/ 48\.0/, 'absolute grid coordinates span many tiles, independent of color UVs');
-    assert.match(shader.fragmentShader, /texture2D\(alphaMap, vSlushMaskUv\)\.g/);
+    assert.match(shader.fragmentShader, /vec4 slushMacro = texture2D\(alphaMap, vSlushMaskUv\)/);
+    assert.match(shader.fragmentShader, /diffuseColor\.a \*= slushMacro\.g/);
+    assert.match(shader.fragmentShader, /diffuseColor\.rgb = mix\(.*slushMacro\.r\)/);
+    assert.equal(Math.min(...data.filter((_,i)=>i%4===0)),0,'mud-rich patches have zero ice fraction');
+    assert.equal(Math.max(...data.filter((_,i)=>i%4===0)),255,'ice-rich patches retain full authored grain');
     assert.equal(api.debugSnapshot().slushMaskTiles, 48);
     assert.ok(rgba[0] < rgba[4] && rgba[4] < rgba[8], 'remaining ice is lighter than wet slush');
     assert.notEqual(window.EnvironmentSurfaceMicroPlateau.getSnowMaterial().map, surfaceMaterial.map, 'snow texture is independent');

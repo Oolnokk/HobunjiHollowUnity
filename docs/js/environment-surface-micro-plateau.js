@@ -44,12 +44,13 @@
 
   const MODE_PRESETS = Object.freeze({
     snow: Object.freeze({ color: 0xffffff, opacity: 1, transparent: false, textured: true, depthWrite: true }),
-    slush: Object.freeze({ color: 0x817c70, opacity: 0.50, transparent: true, textured: true, depthWrite: false }),
+    slush: Object.freeze({ color: 0x817c70, opacity: 0.75, transparent: true, textured: true, depthWrite: false }),
   });
 
   let activeScene = null;
   let activeArea = null;
   let activeMode = 'none';
+  let slushFragmentRevision = 0; // Invalidates the local shader atlas only on actual cap changes.
   let activeDepth = 0; // Actual snow/slush cap thickness in the latest built mesh; used by projections, camera and rebuild decisions.
   let root = null;
   const parkedSurfaces = new Map(); // Only fully resident wilderness maps retain their inactive seasonal cap; cleared with map disposal.
@@ -73,7 +74,9 @@
   let slushAlphaMask = null; // Shared linear-data opacity texture, sampled in absolute grid coordinates.
   let slushTextureState = 'not-requested'; // Pixel Probe: lazy bake success/failure.
   let surfaceSourceImage = null; // Retained only until the slush variant is baked.
-  const SLUSH_ALPHA_RANGE = Object.freeze([0.20, 0.85]); // Wet mud through ice-rich snow.
+  const SLUSH_ALPHA_RANGE = Object.freeze([MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]); // Uniform physical opacity; derive from the single cap preset.
+  const SLUSH_MUD_RGB = Object.freeze([0.10, 0.075, 0.05]); // Linear wet-mud color for cap and actor tint.
+  const SLUSH_ICE_RGB = Object.freeze([0.55, 0.53, 0.50]); // Approximate authored ice grain for the actor atlas.
   const SLUSH_MASK_TILES = 48; // Repeat period in world-grid tiles; broad patches span several tiles.
   const SLUSH_MASK_SIZE = 128; // Small power-of-two texture, baked once on first Coldmuck use.
   const materials = {}; // mode -> THREE.Material, built lazily and reused.
@@ -271,13 +274,14 @@
   function bakeSlushAlphaMask(THREE) {
     const size = SLUSH_MASK_SIZE; // RGBA data texture keeps WebGL1/2 channel handling consistent.
     const pixels = new Uint8Array(size * size * 4);
+    const value = Math.round(255 * SLUSH_ALPHA_RANGE[0]); // Same alpha for every texel, independent of ice.
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size, v = (y + 0.5) / size; // Texel centers for seamless repeat.
       const noise = 0.75 * slushMaskNoise(u, v, 4, 17) + 0.25 * slushMaskNoise(u, v, 8, 31);
-      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft patches; fixed seed yields about 50% mean opacity.
-      const value = Math.round(255 * (SLUSH_ALPHA_RANGE[0] + (SLUSH_ALPHA_RANGE[1] - SLUSH_ALPHA_RANGE[0]) * ice));
+      const ice = Math.max(0, Math.min(1, (noise - 0.60) * 1.8 + 0.5)); // Broad soft mud-to-ice color patches.
       const i = (y * size + x) * 4; // Three.js reads the green channel of alphaMap.
-      pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+      pixels[i] = Math.round(255 * ice); // Red stores mud-to-ice composition; green is uniform alpha.
+      pixels[i + 1] = pixels[i + 2] = value;
       pixels[i + 3] = 255;
     }
     const texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
@@ -289,19 +293,20 @@
   }
 
   function compileSlushMask(shader) {
-    if (this.userData?.hobunjiOpaqueSlush === true) {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <alphamap_fragment>', '');
-      return; // No opacity texture sample in ordinary opaque mode.
-    }
-    // Three r128 uses one UV transform for map and alphaMap. Keep connected
-    // color UVs intact and sample alpha independently from absolute X/Z.
-    // Chunk vertices are already world-grid coordinates (identity parent).
+    const opaque = this.userData?.hobunjiOpaqueSlush === true;
+    // Preserve connected grain UVs; one world-grid lookup supplies composition and coverage.
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlushMaskUv = position.xz / ' + SLUSH_MASK_TILES.toFixed(1) + ';');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSlushMaskUv;')
-      .replace('#include <alphamap_fragment>', '#ifdef USE_ALPHAMAP\n diffuseColor.a *= texture2D(alphaMap, vSlushMaskUv).g;\n#endif');
+      .replace('#include <alphamap_fragment>', [
+        '#ifdef USE_ALPHAMAP',
+        ' vec4 slushMacro = texture2D(alphaMap, vSlushMaskUv);',
+        ' diffuseColor.rgb = mix(vec3(' + SLUSH_MUD_RGB.join(',') + '), diffuseColor.rgb, slushMacro.r);',
+        opaque ? '' : ' diffuseColor.a *= slushMacro.g;',
+        '#endif'
+      ].join('\n'));
   }
 
   function applySlushTexture(target) {
@@ -309,15 +314,16 @@
     target.map = slushTexture;
     target.alphaMap = slushAlphaMask;
     target.onBeforeCompile = compileSlushMask;
-    target.customProgramCacheKey = function () { return 'slush-world-mask-v2:' + (this.userData?.hobunjiOpaqueSlush === true ? 'opaque' : 'masked'); }; // Do not share the ordinary MeshBasicMaterial program.
-    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-mask:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
-      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry } = window.THREE.TSL; // WebGPURenderer twin of compileSlushMask.
-      if (this.userData?.hobunjiOpaqueSlush === true) this.opacityNode = materialReference('opacity', 'float');
-      else {
-        const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
-        this.opacityNode = materialReference('opacity', 'float').mul(mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).g);
-      }
-      return base();
+    target.customProgramCacheKey = function () { return 'slush-world-mask-v3:' + (this.userData?.hobunjiOpaqueSlush === true ? 'opaque' : 'masked'); };
+    window.HobunjiNodePorts?.extend(target, 'setupDiffuseColor', 'slush-composition:' + SLUSH_MASK_TILES, function slushMaskNode(builder, base) {
+      const ports = window.HobunjiNodePorts, { materialReference, positionGeometry, diffuseColor, vec3, mix } = window.THREE.TSL;
+      const mask = ports.textureFromDrawn(({ material }) => material.alphaMap);
+      const macro = mask.sample(positionGeometry.xz.div(SLUSH_MASK_TILES)).toVar(); // Share color and opacity sample.
+      const opacity = materialReference('opacity', 'float');
+      this.opacityNode = this.userData?.hobunjiOpaqueSlush === true ? opacity : opacity.mul(macro.g);
+      const result = base();
+      diffuseColor.rgb.assign(mix(vec3(...SLUSH_MUD_RGB), diffuseColor.rgb, macro.r));
+      return result;
     });
     target.color.setHex(0xffffff); // Baked RGB is already tinted; don't multiply the fallback color.
     target.opacity = 1; // The separate alpha mask alone controls physical blending.
@@ -342,7 +348,7 @@
       slushAlphaMask?.dispose?.();
       slushTexture?.dispose?.();
       slushAlphaMask = slushTexture = null;
-      slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 50% muddy fallback.
+      slushTextureState = `bake-failed:${String(error?.message || error)}`; // Keep the 75% muddy fallback.
     } finally {
       surfaceSourceImage = null;
     }
@@ -414,8 +420,165 @@
     return materials[mode];
   }
 
+  // Wet-ground presentation belongs to the existing cap's exact tile coverage,
+  // not seasonal vegetation or the actor tint. One byte per channel per tile,
+  // updated on cap builds/edits only; no additional geometry or render passes.
+  const TERRAIN_WET_DARKEN = 0.35, TERRAIN_WET_DESAT = 0.40;
+  const terrainWetMaterials = new WeakSet(); // Shader enrollment follows the terrain material lifetime.
+  const terrainWetActive = {value:0}, terrainWetMap = {value:null};
+  const terrainWetOrigin = {value:null}, terrainWetSize = {value:null};
+  let terrainWetState = null, terrainWetNodes = null;
+  let terrainWetPatched = 0, terrainWetUploads = 0; // Mobile diagnostics; counts material enrollments and coverage changes.
+  const terrainWetRendererUploads = new WeakMap(); // Explicit WebGPU upload only when texture identity/version changes.
+
+  function refreshTerrainWetCoverage(state) {
+    const THREE=window.THREE;
+    if (!window.RenderHooks || !THREE?.DataTexture || !THREE?.Vector2 || state.width<=0 || state.rows<=0) return;
+    let texture=terrainWetMap.value;
+    if(!texture || texture.image.width!==state.width || texture.image.height!==state.rows){
+      const old=texture;
+      texture=new THREE.DataTexture(new Uint8Array(state.width*state.rows*4),state.width,state.rows,THREE.RGBAFormat);
+      texture.minFilter=texture.magFilter=THREE.NearestFilter;
+      texture.generateMipmaps=false;
+      texture.flipY=false;
+      terrainWetMap.value=texture;
+      if(terrainWetNodes)terrainWetNodes.map.value=texture;
+      old?.dispose?.();
+    }
+    if(!terrainWetOrigin.value){
+      terrainWetOrigin.value=new THREE.Vector2();
+      terrainWetSize.value=new THREE.Vector2();
+    }
+    terrainWetOrigin.value.set(state.minCol,0);
+    terrainWetSize.value.set(state.width,state.rows);
+    const pixels=texture.image.data;
+    pixels.fill(0);
+    for(let key=0;key<state.cameraHeights.length;key++)pixels[key*4]=state.cameraHeights[key]?255:0;
+    texture.needsUpdate=true;
+    terrainWetState=state;
+    terrainWetUploads++;
+  }
+
+  function refreshTerrainWetTile(state,key) {
+    if(terrainWetState!==state)return;
+    const texture=terrainWetMap.value;
+    const value=state.cameraHeights[key]?255:0;
+    if(texture.image.data[key*4]===value)return; // Depth-only edits do not upload coverage.
+    texture.image.data[key*4]=value;
+    texture.needsUpdate=true;
+    terrainWetUploads++;
+  }
+
+  function setTerrainWetActive(value) {
+    terrainWetActive.value=value;
+    if(terrainWetNodes)terrainWetNodes.active.value=value;
+  }
+
+  function terrainWetApplies(ctx) {
+    return !!(terrainWetState && terrainWetState===cameraSurfaceState &&
+      activeMode==='slush' && ctx.scene===activeScene && root?.parent===ctx.scene &&
+      root.visible!==false && !ctx.scene.overrideMaterial &&
+      window.HeldObjectRenderOrder?.getReplayMode?.()!=='opaque');
+  }
+
+  function beginTerrainWetDraw(ctx) {
+    const previous=terrainWetActive.value;
+    const on=terrainWetApplies(ctx);
+    if(on && ctx.renderer?.isWebGPURenderer && ctx.renderer.hasInitialized?.()){
+      const texture=terrainWetMap.value;
+      const cached=terrainWetRendererUploads.get(ctx.renderer);
+      if(!cached || cached.texture!==texture || cached.version!==texture.version){
+        ctx.renderer.initTexture(texture);
+        terrainWetRendererUploads.set(ctx.renderer,{texture,version:texture.version});
+      }
+    }
+    setTerrainWetActive(on?1:0);
+    return previous;
+  }
+
+  function terrainWetLightingNode(builder,base) {
+    const {uniform,renderGroup,texture,positionWorld,floor,vec3,dot,mix,If}=window.THREE.TSL;
+    if(!terrainWetNodes){
+      terrainWetNodes={
+        active:uniform(terrainWetActive.value).setGroup(renderGroup),
+        origin:uniform(terrainWetOrigin.value).setGroup(renderGroup),
+        size:uniform(terrainWetSize.value).setGroup(renderGroup),
+        map:texture(terrainWetMap.value).setGroup(renderGroup)
+      };
+    }
+    const n=terrainWetNodes,rgb=base().toVar(); // Includes Lambert lighting/emissive, before fog.
+    const tile=floor(positionWorld.xz).sub(n.origin);
+    If(n.active.greaterThan(.5).and(tile.x.greaterThanEqual(0)).and(tile.y.greaterThanEqual(0))
+      .and(tile.x.lessThan(n.size.x)).and(tile.y.lessThan(n.size.y)),()=>{
+      If(n.map.sample(tile.add(.5).div(n.size)).r.greaterThan(.5),()=>{
+        const gray=dot(rgb,vec3(.2126,.7152,.0722));
+        rgb.assign(mix(rgb,vec3(gray),TERRAIN_WET_DESAT).mul(1-TERRAIN_WET_DARKEN));
+      });
+    });
+    return rgb;
+  }
+
+  function patchTerrainWetMaterial(material) {
+    if(!terrainWetMap.value || !material || terrainWetMaterials.has(material) ||
+      (!material.isMeshBasicMaterial && !material.isMeshLambertMaterial) ||
+      material.transparent===true || material.depthWrite===false ||
+      material.userData?.environmentSurfaceMicroPlateauMaterial)return false;
+    const previous=material.onBeforeCompile, previousKey=material.customProgramCacheKey;
+    const originalKey=previousKey?.call(material)||'';
+    material.onBeforeCompile=function(shader,renderer){
+      previous?.call(this,shader,renderer);
+      shader.uniforms.hobunjiTerrainWetActive=terrainWetActive;
+      shader.uniforms.hobunjiTerrainWetMap=terrainWetMap;
+      shader.uniforms.hobunjiTerrainWetOrigin=terrainWetOrigin;
+      shader.uniforms.hobunjiTerrainWetSize=terrainWetSize;
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 hobunjiTerrainWetXZ;')
+        .replace('#include <project_vertex>',[
+          'vec4 hobunjiTerrainWetPosition=vec4(transformed,1.0);',
+          '#ifdef USE_INSTANCING',
+          'hobunjiTerrainWetPosition=instanceMatrix*hobunjiTerrainWetPosition;',
+          '#endif',
+          'hobunjiTerrainWetXZ=(modelMatrix*hobunjiTerrainWetPosition).xz;',
+          '#include <project_vertex>'
+        ].join('\n'));
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>',[
+        '#include <common>','varying vec2 hobunjiTerrainWetXZ;',
+        'uniform float hobunjiTerrainWetActive;',
+        'uniform sampler2D hobunjiTerrainWetMap;',
+        'uniform vec2 hobunjiTerrainWetOrigin, hobunjiTerrainWetSize;'
+      ].join('\n')).replace('#include <tonemapping_fragment>',[
+        'if(hobunjiTerrainWetActive>0.5){',
+        ' vec2 tile=floor(hobunjiTerrainWetXZ)-hobunjiTerrainWetOrigin;',
+        ' if(all(greaterThanEqual(tile,vec2(0.0))) && all(lessThan(tile,hobunjiTerrainWetSize))){',
+        '  if(texture2D(hobunjiTerrainWetMap,(tile+0.5)/hobunjiTerrainWetSize).r>0.5){',
+        '   float gray=dot(gl_FragColor.rgb,vec3(0.2126,0.7152,0.0722));',
+        '   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(gray),'+TERRAIN_WET_DESAT+')*'+(1-TERRAIN_WET_DARKEN)+';',
+        '  }',' }','}',
+        '#include <tonemapping_fragment>'
+      ].join('\n'));
+    };
+    material.customProgramCacheKey=function(){return originalKey+'|'+(previousKey?.call(this)||'')+'|slush-ground-wet-v1';};
+    window.HobunjiNodePorts?.extend(material,'setupLighting','slush-ground-wet-v1',terrainWetLightingNode);
+    material.needsUpdate=true;
+    terrainWetMaterials.add(material);
+    terrainWetPatched++;
+    return true;
+  }
+
+  function enrollWetTerrain(node) {
+    const data=node?.userData;
+    const layer=window.HobunjiRenderLayers?.MATERIAL_SEAM_ID??3;
+    if(!node?.isMesh || !(data?.hobunjiFarmTile || data?.hobunjiFarmTileBatch ||
+      data?.terrainRenderChunk || (node.layers?.mask&(1<<layer))))return;
+    // The slush cap and transparent props never become ground materials.
+    if(data?.environmentSurfaceRuntime || data?.isBillboard || data?.hobunjiHeldObjectPlane)return;
+    if(Array.isArray(node.material)){for(const material of node.material)patchTerrainWetMaterial(material);}
+    else patchTerrainWetMaterial(node.material);
+  }
+
   function disposeRoot() {
     cameraSurfaceState = null;
+    terrainWetState = null;
+    slushFragmentRevision++;
     if (!root) return;
     root.parent?.remove(root);
     root.traverse?.(node => node.geometry?.dispose?.());
@@ -432,6 +595,7 @@
     const started = now(); // Diagnostic only when this existing rare traversal executes.
     scene.traverse(node => {
       const data = node?.userData;
+      if(hidden && activeMode==='slush' && terrainWetState)enrollWetTerrain(node); // Reuse existing low-frequency surface sweep.
       if (!data?.isWildernessGrassChunkGroup && !data?.isRichFoliageBillboard) return;
       if (hidden) {
         if (data.environmentSurfaceMicroPlateauPrevVisible === undefined) data.environmentSurfaceMicroPlateauPrevVisible = node.visible;
@@ -834,6 +998,8 @@
 
     activeDepth = state.depth;
     cameraSurfaceState = state;
+    if(mode==='slush')refreshTerrainWetCoverage(state);
+    slushFragmentRevision++;
     buildCount++;
     lastBuildStartMs = started; lastBuildEndMs = now(); lastBuildArea = activeArea;
     lastBuildMs = lastBuildEndMs - started;
@@ -982,7 +1148,9 @@
     }
     state.surfaceCache[key] = undefined;
     for (const chunk of dirty) rebuildEditedChunk(state,chunk,tiles,activeMode);
+    refreshTerrainWetTile(state,key);
     tileEditCount++;
+    slushFragmentRevision++;
     lastTileEditChunks = dirty.size;
     lastReason = `terrain edit c${col},r${row}: ${heightChanged ? 'repositioned' : covered ? 'restored' : 'cleared'} ${activeMode} cap in ${dirty.size} local chunk(s)`;
     return true;
@@ -1026,6 +1194,7 @@
       if (activeMode === 'slush') cells += refreshSlushFootprint(cameraSurfaceState, buffer.mesh, depth);
     }
     activeDepth = depth;
+    slushFragmentRevision++;
     snowDepthUpdates++;
     lastDepthStartMs = started; lastDepthEndMs = now(); lastDepthArea = activeArea;
     lastDepthVertices = vertices; lastDepthFootprintCells = cells;
@@ -1060,6 +1229,7 @@
     if(saved.scene!==scene||saved.mode!==mode||saved.state.grid!==currentGrid()||window.WildernessChunks?.isFullyResident?.(area)!==true){dropParkedSurface(area);return false;}
     parkedSurfaces.delete(area);
     root=saved.root;cameraSurfaceState=saved.state;activeDepth=saved.depth;grassHiddenScene=saved.grassScene;
+    if(mode==='slush')refreshTerrainWetCoverage(cameraSurfaceState); // Rebind the shared wet-ground map to this resident zone.
     [builtTiles,compactTiles,detailedTiles,triangleCount,exposedEdges,chunkCount]=saved.counts;
     lastReason='reused resident seasonal surface';
     return true;
@@ -1198,7 +1368,11 @@
     const tileIndex = row * state.width + col - state.minCol; // Shared by the tile's height samples and depth mask.
     const heights = state.cameraHeights[tileIndex]; // Water and uncovered tiles have no camera surface.
     if (!heights) return null;
-    const u = x - col, v = z - row; // Local coordinates in the tile's four-by-four vertex grid.
+    return interpolateCapHeight(heights, state.cameraMasks[tileIndex], activeDepth - state.depth, x-col, z-row);
+  }
+
+  // Also used by the local fragment atlas; samples the actual mesh triangles.
+  function interpolateCapHeight(heights, mask, delta, u, v) {
     const inset = Math.min(0.49, Math.max(0.001, EDGE_WIDTH)); // Matches the geometry builder's axis spacing.
     const width = heights.length === 25 ? 5 : 4;
     const i = u < inset ? 0 : width === 5 && u < 0.5 ? 1 : u < 1-inset ? width-3 : width-2;
@@ -1217,13 +1391,30 @@
     const weightFar = Math.min(a, b);
     const weightSide = Math.abs(a - b);
     const height = heights[base] * weightBase + heights[far] * weightFar + heights[side] * weightSide;
-    const delta = activeDepth - state.depth;
-    if (delta === 0) return height;
-    const mask = state.cameraMasks[tileIndex]; // Grounded lip vertices do not rise with the snow cap.
+    if (delta === 0) return height; // Grounded lip vertices do not rise with the snow cap.
     if (mask === (width === 5 ? 0x1ffffff : 0xffff)) return height + delta;
     const extraHeight = delta * (((mask >> base) & 1) * weightBase
       + ((mask >> far) & 1) * weightFar + ((mask >> side) & 1) * weightSide);
     return height + extraHeight;
+  }
+
+  function sampleSlushFragmentTile(col, row, out) {
+    const state = cameraSurfaceState;
+    if (!state || col < state.minCol || row < 0 || col >= state.cols || row >= state.rows) return 0;
+    const index = row * state.width + col - state.minCol;
+    const heights = state.cameraHeights[index];
+    if (!heights || (heights.length !== 16 && heights.length !== 25)) return 0;
+    const delta = activeDepth - state.depth, mask = state.cameraMasks[index];
+    for (let i=0; i<heights.length; i++) {
+      out[i] = heights[i] + ((mask >> i) & 1) * delta;
+      if (!Number.isFinite(out[i])) return 0;
+    }
+    return heights.length === 25 ? 5 : 4; // Preserve original triangle diagonals, including rooted lips and contour tiles.
+  }
+  // Once per experimental main draw, never from an individual fragment or limb.
+  function slushFragmentSource(scene) {
+    if (activeMode !== 'slush' || !root || root.parent !== scene || !hasCameraSurface()) return null;
+    return { revision: slushFragmentRevision, sampleTile: sampleSlushFragmentTile, mask: slushAlphaMask, mudRGB: SLUSH_MUD_RGB, iceRGB: SLUSH_ICE_RGB };
   }
 
   function bindGroundProjection(object) {
@@ -1284,8 +1475,10 @@
       edgeWidth: EDGE_WIDTH,
       opacity: MODE_PRESETS[mode]?.opacity ?? null, // Nominal fallback/readout; actual textured coverage is below.
       materialOpacity: materials[mode]?.opacity ?? null,
-      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [0.50, 0.50]) : null,
+      slushOpacityRange: mode === 'slush' ? (slushAlphaMask ? SLUSH_ALPHA_RANGE : [MODE_PRESETS.slush.opacity, MODE_PRESETS.slush.opacity]) : null,
       slushMaskTiles: mode === 'slush' && slushAlphaMask ? SLUSH_MASK_TILES : null,
+      wetGround: terrainWetState===cameraSurfaceState && !!terrainWetState && activeMode==='slush' && window.HeldObjectRenderOrder?.getReplayMode?.()!=='opaque',
+      wetGroundMaterials: terrainWetPatched, wetGroundUploads: terrainWetUploads,
       slushTextureState,
       slushUvMapRuns,
       slushIndexedChunks: activeMode === 'slush' ? (root?.children?.length || 0) : 0, // Mobile QA: one footprint per emitted chunk.
@@ -1316,7 +1509,14 @@
     return candidate === root && root?.userData?.environmentSurfaceMode === 'slush'
       ? root.userData.slushXZRevision : null;
   }
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, prepareArrival, releaseScene, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, prepareArrival, releaseScene, slushOpacity: MODE_PRESETS.slush.opacity, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt, slushFragmentSource }); // Decorative snow consumers opt into the lazy shared texture.
+  // Scope shared terrain material uniforms to the current cap's scene, including nested/auxiliary draws.
+  window.RenderHooks?.register({
+    id:'slush-ground-wetness', owner:'EnvironmentSurfaceMicroPlateau',
+    order:window.RenderHooks.ORDER.TERRAIN_SURFACE_PREPARATION+1, scope:'render',
+    appliesTo:ctx=>terrainWetActive.value!==0 || terrainWetApplies(ctx),
+    before:beginTerrainWetDraw, after:(_ctx,previous)=>setTerrainWetActive(previous)
+  });
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone

@@ -29,4 +29,19 @@ assert.match(during,/slushIndexed3/);
 assert.match(during,/depthUpdates2\/lastDepthUpdate0\.14ms/);
 assert.equal(finish().join('\n'),
   during,'report remains copyable as ordinary Pixel Probe text');
-console.log('Mobile snow GPU resource, triangle and skipped-frame diagnostics passed.');
+// Atlas diagnostics must describe the sampled frame, not the later isolation draws.
+let wet={enabled:true,uploads:7,frames:12,lastMaterials:3,portraitPatched:2,portraitTargets:2,
+  earlyCovers:1,waterTiles:4,slushTiles:5,origin:[-6,2],reason:'active'};
+win.WetSurfaceFragmentTint={snapshot:()=>wet};
+const finishWet=win.PixelProbeReports.begin({hits:[]});
+const atClick=win.EnvironmentSurfacePixelProbe.formatWetLine();
+wet={...wet,uploads:99,waterTiles:0,reason:'isolation'};
+snapshot={...snapshot,builtTiles:30};
+const published=finishWet();
+assert.equal(published.length,2,'one ordinary report and one wet-atlas report');
+assert.equal(published[0],win.EnvironmentSurfacePixelProbe.formatLine(),'environment progress remains live');
+assert.match(published[0],/tiles30/);
+assert.equal(published[1],atClick,'atlas counters stay fixed at the sampled frame');
+assert.match(published[1],/uploads7.*waterTiles4.*status=active/);
+assert.doesNotMatch(published[1],/uploads99|isolation/);
+console.log('Mobile snow GPU resource, triangle, skipped-frame and wet-atlas timing diagnostics passed.');

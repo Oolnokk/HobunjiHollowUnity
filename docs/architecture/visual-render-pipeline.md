@@ -63,6 +63,14 @@ Outlines off: `main` straight to the canvas, `actorProbes`, `target`,
 (80 of them the main pass); most of the extra draws are the held-object
 replays (`WorldRenderPipeline.captureFrame()` shows the exact list).
 
+### Slush substrate color
+
+`EnvironmentSurfaceMicroPlateau` uses the existing cap's tile coverage in ordinary terrain Basic/Lambert color shaders (35% darkening, 40% desaturation before fog). The `slush-ground-wetness` render hook scopes uniforms to the covered scene and restores them after the native draw. Existing surface sweeps enroll terrain materials, and only cap construction or coverage edits upload the map. No new render pass or outline layer.
+
+### Held item replay quality
+
+Settings → Render optimizations → Held item replay has six live, device-local modes. Opaque water / slush writes ordinary opaque wet-surface depth and disables held and actor replays. Full respects the existing actor X-ray switches. Water only uses one independent colorless wet-actor mask and existing water/slush correction; ordinary held color draws stay in the main pass. No replay keeps ordinary held material invariants and paired portrait ordering, but skips corrective held/water draws. Per-pixel water and slush (default) uses the wet surface atlas to tint compatible submerged actor fragments and clip generated limb contours using the existing outline passes. Late wet depth is a benchmark-only control using real horizontal surface draws; screen-space overlaps can incorrectly tint dry actors. Individual actor preferences are preserved when changing modes. The snapshot reports `replayMode`; defaults restore Per-pixel. Base cost A/B compares the five alternatives to the starting mode and restores it without changing saved settings. Adaptive actor X-ray changes stand down during this benchmark and when the master mode is not Full. Pixel Probe reports selected mode, bypass/water-only frame counters and click-time wet-atlas state separately from publication-time environment progress.
+
 ### Shoulder-pet paired color ordering
 
 The shoulder pet stays upright with its grip on the authored perch. It switches between two poses 180° apart, with independent head glances. The existing post-head composer hook pins the grip and resolves the heading against the final owner pose in the same frame. Both poses keep the original directional coverage: viewed from the front, the inward pet covers the owner portrait and the outward pet peeks out from behind it. The rear view reverses that order.

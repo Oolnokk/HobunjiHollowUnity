@@ -35,10 +35,12 @@ function slice(source, from, to) {
     const lastSceneScan = new WeakMap();
     const scanJobs = new WeakMap();
 
+    const maskedHands = new Set(); // Simulate compositor-owned masks in both scenes.
+    const restoreFrontPlaneHand = mesh => { maskedHands.delete(mesh); mesh.restored = true; };
     const pendingClassification = new Set(); // The deferred add queue also holds scene members until the next flush.
     ${forgetFn}
-    this.api = { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
-  const { forgetScene, pendingClassification, actorXrayRoots, setActorXrayScene, registries } = context.api;
+    this.api = { forgetScene, pendingClassification, maskedHands, actorXrayRoots, setActorXrayScene: scene => { actorXrayScene = scene; }, registries: { heldRegistry, groundRegistry, topFaceGroundRegistry, horizontalWaterRegistry, tintCoverRegistry, protectedCoverRegistry, waterOccludedRegistry, pngDepthRegistry, frontPortraitRegistry, waterPortraitRegistry, backgroundDepthRegistry } };`, context);
+  const { forgetScene, pendingClassification, maskedHands, actorXrayRoots, setActorXrayScene, registries } = context.api;
   const scene = children => ({ children, traverse(fn) { children.forEach(fn); } });
   const meshesA = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }], meshesB = [{ id: 'b1' }, { id: 'b2' }];
   const sceneA = scene(meshesA), sceneB = scene(meshesB);
@@ -52,7 +54,10 @@ function slice(source, from, to) {
   pendingClassification.add(meshesB[0]);
   setActorXrayScene(sceneA);
   actorXrayRoots.set(meshesA[0], 'animals');
+  maskedHands.add(meshesA[0]); maskedHands.add(meshesB[0]);
   const removed = forgetScene(sceneA);
+  assert.equal(meshesA[0].restored,true,'eviction restores the discarded hand mask');
+  assert.deepEqual([...maskedHands],[meshesB[0]],'other scenes retain their own masks');
   assert.equal(actorXrayRoots.size, 0, 'eviction releases the actor x-ray roots');
 
   assert.deepEqual([...pendingClassification], [meshesB[0]], 'only the discarded scene leaves the pending classification queue');

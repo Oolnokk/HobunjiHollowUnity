@@ -910,21 +910,29 @@
     };
     // WebGPU cannot read a frame after it is presented: sample the next frame
     // instead, from inside it. The screenshot below comes from that same frame.
-    if (renderer.isWebGPURenderer && backend?.afterNextFrame) await backend.afterNextFrame();
+    // Capture the normal next frame, before isolation renders can change
+    // visibility or the atlas. The wrapper is installed for this tap only.
+    const finishWetTrace=backend?.afterNextFrame ? window.WetSurfaceFragmentTint?.beginDrawTrace?.(renderer) : null;
+    let wetTrace=null;
+    try {
+      if ((renderer.isWebGPURenderer || finishWetTrace) && backend?.afterNextFrame) await backend.afterNextFrame();
+    } finally {wetTrace=finishWetTrace?.()||null;}
     const pxRead = readFramebufferPixel(fbX, fbY).catch(() => null);
     const screenshotSource = backend?.captureCanvas ? backend.captureCanvas(renderer).catch(() => canvas) : Promise.resolve(canvas);
-    let pxBuf = await pxRead; // null: readback can fail on some GPUs/contexts — still report the raycast hits below
-
+    // Raycast synchronously while the captured frame's matrices and atlas are
+    // still current. GPU readback may resolve several gameplay frames later.
     // Every mesh along this screen ray, nearest first — not just the winner.
     _pixelProbeRaycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const activeScene = deps.getActiveScene();
     const hits = _pixelProbeRaycaster.intersectObjects(activeScene.children, true);
+    const wetTraceAtClick=window.WetSurfaceFragmentTint?.formatTrace?.(wetTrace,hits); // Before isolation redraws replace the local atlas.
     const rigDiagnostics = window.HobunjiCharacterRigPixelProbe; // One owner for hit ownership and transform text.
     const rigOwner = rigDiagnostics?.selectOwnedHit(hits, deps)?.owner; // Select before probe-only renders or any asynchronous work.
     const finishDomainReports = window.PixelProbeReports?.begin({
       ray: _pixelProbeRaycaster.ray.clone(),
       hits, area: currentArea, // Identify the tapped floor even if publication follows an area transition.
     }); // Sample collision on this exact click before any probe-only renders.
+    let pxBuf = await pxRead; // null: readback may fail; retain the captured frame's raycast and wet trace.
 
     // Screenshot of the exact moment of the click/tap, BEFORE any of the
     // isolation checks below mutate visibility — lets a probe that finds
@@ -1021,6 +1029,7 @@
 
     const lines = [];
     lines.push('Pixel Probe report');
+    if(wetTraceAtClick)lines.push('Wet native draw trace (normal frame): '+JSON.stringify(wetTraceAtClick));
     const liveLoadingState = window.HobunjiLiveLoadingStatus?.snapshot?.(); // Reports outstanding assets/requests without DevTools.
     if (liveLoadingState) lines.push('Background loading: ' + JSON.stringify(liveLoadingState));
     const caveOverlayState = window.PuzzleCaveEntrances?.debugSnapshot?.().areas?.find(zone => zone.area === currentArea); // One-shot mobile check for the active cliff-score glyph compositor, never a per-frame scan.
@@ -1255,7 +1264,7 @@
     const shadowPolicy = window.ShadowMapRefreshThrottle?.snapshot?.(); // Mobile report distinguishes requested policy from the actual renderer flag.
     if (shadowPolicy) lines.push(`Real-time shadows: ${shadowPolicy.shadowRenderingEnabled ? 'on' : 'off'} | active map=${shadowPolicy.activeShadowMap} | refreshes=${shadowPolicy.refreshes}`);
     if (heldRenderDebug) lines.push(`Conditional replay savings: empty replay transactions=${heldRenderDebug.emptyHeldReplayTransactionsAvoided ?? 0} | empty depth=${heldRenderDebug.emptyOrdinaryDepthPassesAvoided ?? 0} | shared scene walks=${heldRenderDebug.ordinaryDepthSceneWalksAvoided ?? 0}`); // Lifetime counts, no per-frame logging.
-    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} replays scissored/fullscreen=${heldRenderDebug.scissoredReplays ?? '-'}/${heldRenderDebug.fullscreenReplays ?? '-'} lastReplay=${heldRenderDebug.lastReplayDecision ?? '-'} fullscreenReasons=${Object.entries(heldRenderDebug.fullscreenReasons || {}).map(([k, v]) => k + ':' + v).join(',') || 'none'} fullscreenMeshes=${Object.entries(heldRenderDebug.fullscreenMeshes || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k + ':' + v).join(',') || 'none'} lastPassReason=${heldRenderDebug.lastHeldFullscreenReason ?? '-'} nearPlaneClipped=${heldRenderDebug.nearPlaneClippedBoxes ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'}`); // Mobile A/B proof that the ordinary-depth replay is filtered and individually bounded.
+    if (heldRenderDebug) lines.push(`Held replay budget: offscreen=${heldRenderDebug.baseOffscreenFiltered ?? '-'}/${heldRenderDebug.baseReplayCandidates ?? '-'} groupScissors=${heldRenderDebug.groupScissors ?? '-'} replays scissored/fullscreen=${heldRenderDebug.scissoredReplays ?? '-'}/${heldRenderDebug.fullscreenReplays ?? '-'} lastReplay=${heldRenderDebug.lastReplayDecision ?? '-'} fullscreenReasons=${Object.entries(heldRenderDebug.fullscreenReasons || {}).map(([k, v]) => k + ':' + v).join(',') || 'none'} fullscreenMeshes=${Object.entries(heldRenderDebug.fullscreenMeshes || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => k + ':' + v).join(',') || 'none'} lastPassReason=${heldRenderDebug.lastHeldFullscreenReason ?? '-'} nearPlaneClipped=${heldRenderDebug.nearPlaneClippedBoxes ?? '-'} scissorCoverage=${heldRenderDebug.lastReplayScissorCoverage ?? '-'} mode=${heldRenderDebug.replayMode ?? '-'} lateWetCovers=${heldRenderDebug.depthWetCovers ?? '-'} waterStampParts=${heldRenderDebug.waterStampParts ?? '-'} actorXrayBypassFrames=${heldRenderDebug.actorXrayBypassFrames ?? '-'} waterOnlyFrames=${heldRenderDebug.actorXrayWaterOnlyFrames ?? '-'}`); // Mobile A/B proof that the ordinary-depth replay is filtered and individually bounded.
     if (heldRenderDebug) lines.push(`Held shell depth mask: draws=${heldRenderDebug.shellMaskedDepthDraws ?? 0} opaqueMaterialWritesAvoided=${heldRenderDebug.shellOpaqueMaterialWritesAvoided ?? 0}`); // Mobile counters distinguish the fast GPU-masked shell path from the fallback material transaction.
     if (heldRenderDebug) lines.push(`Ordinary held depth: clears avoided=${heldRenderDebug.ordinaryDepthClearsAvoided ?? 0} redundant leaves skipped=${heldRenderDebug.ordinaryDepthLeavesSkipped ?? 0}; floor x-ray scope=holder tile + 8 neighbors`); // Explains the bounded floor exception and actual saved replay work.
     const sightWork = window.EnemySearchAI?.debugSnapshot?.(); // Copyable hostile-perception cadence and query counts.

@@ -880,8 +880,14 @@
         requireSameScene();
         const [note = 'Check that this feature applies to the current scene.', activity, gauge] = t.notes || pilotNotes[t.id] || [];
         if (!t.available()) { skipped.push({ id: t.id, reason: 'Owner unavailable' }); continue; }
-        if (['slushSinglePass', 'mixedWaterPrune'].includes(t.id) && settings.get?.('opaqueWaterNoReplays') === true) {
-          skipped.push({ id: t.id, reason: 'Opaque water/no-replay mode bypasses wet replay. Turn it off to compare this setting.' }); continue;
+        // Only Full and Water only can submit corrective wet replays. Do not
+        // time an unreachable optimization under the new Per-pixel default.
+        const replayMode = window.HeldObjectRenderOrder?.getReplayMode?.()
+          || (settings.get?.('opaqueWaterNoReplays') === true ? 'opaque' : null);
+        if (['slushSinglePass', 'mixedWaterPrune'].includes(t.id) &&
+            ['opaque','material','none','depth'].includes(replayMode)) {
+          const name = {opaque:'Opaque water/no-replay',material:'Per-pixel water and slush',none:'No replay',depth:'Late wet depth'}[replayMode];
+          skipped.push({ id: t.id, reason: name + ' mode bypasses wet replay. Select Full replay or Water only to compare this setting.' }); continue;
         }
         if (pilotOutlineModes.has(t.id) && pipeline.getGeneratedOutlineMode?.() !== 'screen') {
           skipped.push({ id: t.id, reason: note }); continue;

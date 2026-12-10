@@ -27,7 +27,7 @@ const mat=(props={})=>({
   removeEventListener(){delete this.disposeListener;}
 });
 const waterMat=mat({uniforms:{uHobunjiOpaqueSurface:{value:0}}});
-const slushMat=mat({opacity:.5,userData:{environmentSurfaceMicroPlateauMaterial:'slush'}});
+const slushMat=mat({opacity:.75,userData:{environmentSurfaceMicroPlateauMaterial:'slush'}});
 const unrelated=mat({opacity:.3});
 const matrixWorld={elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]};
 const wet={isMesh:true,visible:true,matrixWorld,material:waterMat,userData:{waterSurfaceRole:'local',
@@ -57,6 +57,12 @@ assert.equal(floodSample(1.8,.6),null,'cached dry tile is still dry');
 flood.visible=false;
 assert.equal(f.createWaterSurfaceSampler(f.scene)(2.5,2.5),null,'hidden floods never move actors');
 flood.visible=true;
+// Exercise a mode round trip before texture loading, then load while opaque.
+f.setOpaqueWaterNoReplays(false);
+assert.equal(slushMat.opacity,.75,'untextured slush restores authored fallback');
+assert.equal(slushMat.transparent,true);
+assert.equal(slushMat.depthWrite,false);
+f.setOpaqueWaterNoReplays(true);
 slushMat.alphaMap={}; // Texture finished loading while the override was active.
 f.setOpaqueWaterNoReplays(false);
 assert.equal(waterMat.transparent,true);assert.equal(waterMat.depthWrite,false);assert.equal(waterMat.opacity,.65);
@@ -67,10 +73,17 @@ assert.equal(f.createWaterSurfaceSampler(f.scene)(2.5,2.5),3,'switching back to 
 f.setOpaqueWaterNoReplays(true);
 waterMat.disposeListener();assert.equal(waterMat.transparent,true);assert.equal(f.states.has(waterMat),false);
 f.setOpaqueWaterNoReplays(false);
-const compile = new Function(block(slush,'  function compileSlushMask(', '  function applySlushTexture(')+'\nreturn compileSlushMask;')();
-const shader={vertexShader:'',fragmentShader:'#include <alphamap_fragment>'};
-compile.call({userData:{hobunjiOpaqueSlush:true}},shader);
-assert.equal(shader.fragmentShader,'','opaque slush does not sample its opacity mask');
+const palette=slush.match(/const SLUSH_MUD_RGB = Object\.freeze\(\[[^\]]+\]\);/)[0];
+const period=slush.match(/const SLUSH_MASK_TILES = \d+;/)[0];
+const compile = new Function(palette+'\n'+period+'\n'+block(slush,'  function compileSlushMask(', '  function applySlushTexture(')+'\nreturn compileSlushMask;')();
+for(const opaque of [true,false]){
+  const shader={vertexShader:'#include <common>\n#include <begin_vertex>',fragmentShader:'#include <common>\n#include <alphamap_fragment>'};
+  compile.call({userData:{hobunjiOpaqueSlush:opaque}},shader);
+  assert.match(shader.vertexShader,/position\.xz \/ 48\.0/);
+  assert.equal((shader.fragmentShader.match(/texture2D\(alphaMap, vSlushMaskUv\)/g)||[]).length,1,'one macro lookup drives color in both modes');
+  assert.match(shader.fragmentShader,/diffuseColor\.rgb = mix\(.*slushMacro\.r\)/);
+  assert.equal(shader.fragmentShader.includes('diffuseColor.a *= slushMacro.g'),!opaque,'only translucent mode uses the global alpha');
+}
 assert.match(water,/mix\(alpha, 1\.0, uHobunjiOpaqueSurface\)/);
 assert.match(water,/mix\(alpha, 1, u\.uHobunjiOpaqueSurface\)/);
 console.log('Opaque water/slush: material restore, disposal, exact wet triangles, dry holes, and shader variants passed');

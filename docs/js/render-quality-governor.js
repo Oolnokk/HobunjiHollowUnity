@@ -189,7 +189,9 @@
   function standDown() {
     if (root.document?.hidden) return true;
     if (root.LoadingScreenRuntime?.coversWorld?.() === true) return true;
-    if (root.PixelProbe?.armed || root.PixelProbe?.recording || root.RenderABBenchmark?.isRunning?.()) return true;
+    if (root.PixelProbe?.armed || root.PixelProbe?.recording || root.RenderABBenchmark?.isRunning?.() || root.BaseCostAB?.isRunning?.()) return true;
+    const replayMode = held()?.getReplayMode?.(); // No adaptive actor-tier changes in modes that already override them.
+    if (replayMode && replayMode !== 'full') return true;
     return false;
   }
   function tick(frame) {
