@@ -45,9 +45,9 @@
         "rx": 0,
         "ry": 0,
         "rz": 0,
-        "sx": 1.39,
+        "sx": 1.41,
         "sy": 0.018,
-        "sz": 1.39
+        "sz": 1.41
       },
       "color": "#a62f38",
       "materialLighting": "unlit",
