@@ -722,6 +722,8 @@ const importGripCalls=[]; // Verifies imported two-hand state reaches the shared
 const importModeCalls=[]; // Verifies imported palm mode reaches the shared grip-mode selector.
 const importInputs=new Map(); // Minimal browser UI values needed by loadAnimObject.
 const importField=id=>{ if (!importInputs.has(id)) importInputs.set(id,{value:'',textContent:''}); return importInputs.get(id); };
+const poseWindow={};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js','utf8'),{window:poseWindow});
 const loader=vm.runInNewContext(editor.slice(loaderStart,loaderEnd)+'\nloadAnimObject',{
   anim:importedAnim, currentAction:()=>({label:'Kurraya — Play Note',toolKey:'kurraya'}),
   prepareTemplateForAction:()=>({style:'thrust',sequence:'attack'}),actionStatsEntry:()=>null,logDebug:()=>{},
@@ -729,13 +731,13 @@ const loader=vm.runInNewContext(editor.slice(loaderStart,loaderEnd)+'\nloadAnimO
   defaultPose:(x,y,z,pitch,yaw,bodyYaw,roll)=>({x,y,z,pitch,yaw,bodyYaw,roll}),
   FREE_RIGHT_HAND_CHANNELS:['x','y','z','pitch','yaw','roll'],ATTACK_POSE_SIDES:['left','right'],
   normalizedPoseElbow:p=>p && [p.x,p.y,p.z].every(Number.isFinite)?{...p}:null,
-  SharedAttackPose:{MAX_BODY_SINK_PCT:25, validFlailLength:value=>value == null || !Number.isFinite(Number(value)) ? 1 : Math.max(0.1,Math.min(3,Number(value)))}, // Editor imports an optional connector reach alongside instrument pose fields.
+  SharedAttackPose:poseWindow.SharedAttackPose,
   window:{
     HobunjiAttackEditorHandShoulderControls:{loadFromAnimationObject:()=>{}},
     HobunjiHandToolGrips:{loadEditorAnimationGrip:o=>importGripCalls.push(o)},
     HobunjiAttackEditorHandGripMode:{loadFromAnimationObject:o=>importModeCalls.push(o)},
   },
-  $:importField,renderActivePosePanel:()=>{},selectEditPhase:()=>{},updateTimelineSegments:()=>{},refreshJsonView:()=>{},
+  $:importField,renderActivePosePanel:()=>{},selectEditPhase:()=>{},updateTimelineSegments:()=>{},refreshJsonView:()=>{},syncStrikePathUi:()=>{},
   editPhase:'neutral',currentActionId:'kurraya_play_note',
 });
 loader(JSON.parse(JSON.stringify(kurrayaPlayNote)));
