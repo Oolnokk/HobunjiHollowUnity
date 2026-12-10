@@ -265,6 +265,7 @@ function testContextualArch(kind, hand, move, look, grace = false, entries = tru
     heldOverflowSelection:kind==='overflow'?{stick:hand,lastScrollAt:0}:null,
     window: {_desktopSelectionArc:{
       entryMenuOpen:()=>entries,
+      entryControllerStick:()=>kind==='world'?hand:null,
       scrollEntries:dir=>calls.push(['entries',dir]),
       scrollAmmo:dir=>calls.push(['ammo',dir]),
       scrollTool:dir=>calls.push(['tool',dir]),
@@ -280,8 +281,8 @@ function testContextualArch(kind, hand, move, look, grace = false, entries = tru
   vm.runInNewContext(contextualSource,scope);
   return {calls, movement:[scope.input.x,scope.input.y], camera:[scope.controllerCameraX,scope.controllerCameraY]};
 }
-for (const kind of ['ammo','potion','tool','overflow']) {
-  const target = kind==='potion'||kind==='overflow'?'entries':kind;
+for (const kind of ['ammo','potion','tool','overflow','world']) {
+  const target = kind==='potion'||kind==='overflow'||kind==='world'?'entries':kind;
   assert.deepEqual(testContextualArch(kind,'left',[0,0],[1,0]).calls, [], kind+' ignores the unassigned right stick even in an entries submenu');
   assert.deepEqual(testContextualArch(kind,'right',[1,0],[0,0]).calls, [], kind+' ignores the unassigned left stick');
   assert.deepEqual(testContextualArch(kind,'left',[-.8,0],[1,0]).calls, [[target,-1]], kind+' left stick wins even against a stronger right stick');
@@ -289,6 +290,8 @@ for (const kind of ['ammo','potion','tool','overflow']) {
   assert.deepEqual(testContextualArch(kind,'left',[0,1],[0,-1]).calls, [[target,1]], kind+' preserves the dominant-axis convention');
   assert.deepEqual(testContextualArch(kind,'left',[1,0],[0,0]).movement,[0,0],kind+' consumes left-stick movement');
 }
+assert.deepEqual(testContextualArch('world','right',[1,0],[0,1]).movement,[0,0],'held world arch prevents movement out of interaction range even when right stick navigates');
+assert.deepEqual(testContextualArch('world','left',[0,1],[1,0]).camera,[0,0],'held world arch prevents camera rotation while browsing');
 const quickBandage = testContextualArch('potion','left',[1,0],[0,-1],true);
 assert.deepEqual(quickBandage,{calls:[],movement:[1,0],camera:[0,-1]},'quick-bandage grace preserves movement and camera');
 assert.deepEqual(testContextualArch('none','left',[0,0],[1,0]).calls,[['entries',1]],'a generic unheld entries arch still defaults to right stick');
