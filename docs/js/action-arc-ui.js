@@ -65,6 +65,7 @@
 
   let _arcEls = [], _arcBd = null, _arcOpen = null, _arcSlots = [], _arcActive = -1;
   let _lastAdventuringToolId = null; // Last confirmed equipment choice in the Adventuring Tools sub-arch (session only).
+  let _entryControllerStick = null; // Physical opener's assigned stick for a special held entry arch; cleared with the arch.
   let _heldEntrySelectorKind = null; // Shared by keyboard/controller/pointer adapters so wheel input knows which held selector owns it.
   let _fadingEls = [];
   let _itemCategoryControls = null; // Owns the visible previous/next category prompts while the item wheel is open.
@@ -77,7 +78,7 @@
     if (_arcBd && !keepBackdrop) { _arcBd.remove(); _arcBd = null; }
     _arcEls.forEach(e => e.remove()); _arcEls = [];
     _fadingEls.forEach(e => e.remove()); _fadingEls = [];
-    _arcSlots = []; _arcActive = -1; _arcOpen = null;
+    _arcSlots = []; _arcActive = -1; _arcOpen = null; _entryControllerStick = null;
     deps.toolBtn.style.visibility = '';
     if (_itemBtn) _itemBtn.style.visibility = '';
   }
@@ -585,7 +586,13 @@
       openAmmo() { if (_arcOpen !== 'entries:ammo') _openAmmoArc(); },
       openPotions() { _openPotionRoot(); },
       openUtilities() { if (_arcOpen !== 'entries:utilities') _openUtilitiesArc(); },
-      openEntries(mode, entries, options = {}) { _openEntries(mode, entries, options.radius || _outerR()); },
+      openEntries(mode, entries, options = {}) {
+        _openEntries(mode, entries, options.radius || _outerR());
+        if (typeof options.openerSource === 'string' && options.openerSource.startsWith('controller:')) {
+          _entryControllerStick = window.ControllerSelectionUI?.stickForOpener?.(options.openerSource) || 'right';
+        }
+      },
+      entryControllerStick() { return _entryControllerStick; }, // Shared gameplay poll reads the hand captured from this arch's original press.
       rememberedTool() {
         const fallback = deps.WHEEL_SLOTS.find(slot => deps.equipmentSlots[slot]) || deps.WHEEL_SLOTS[0]; // Used when the selected tool was removed from its gear slot.
         const remembered = deps.getLastHeldFarmTool(); // Also remembers 'adventuring' after explicitly selecting the torch.
