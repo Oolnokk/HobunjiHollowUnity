@@ -56,6 +56,37 @@
     return out;
   }
 
+  // Authored elbow coordinates are a preference, not permission to stretch
+  // an arm. A point whose distances to the shoulder and wrist add to L lies
+  // on a prolate spheroid with those endpoints as foci. Keep any reachable
+  // authored point exactly; otherwise project its midpoint-relative ray onto
+  // the envelope. If even the wrist is too far away, the straight segment is
+  // the least impossible geometry and the diagnostics still report the error.
+  function limitAuthoredElbow(point, shoulder, wrist, reach) {
+    const dx=wrist.x-shoulder.x,dy=wrist.y-shoulder.y,dz=wrist.z-shoulder.z;
+    const span=Math.hypot(dx,dy,dz);
+    const raw=Math.hypot(point.x-shoulder.x,point.y-shoulder.y,point.z-shoulder.z)
+      +Math.hypot(point.x-wrist.x,point.y-wrist.y,point.z-wrist.z);
+    if(!(reach>0)||!Number.isFinite(raw)||raw<=reach+1e-9)return false;
+    const cx=shoulder.x+dx*.5,cy=shoulder.y+dy*.5,cz=shoulder.z+dz*.5;
+    const px=point.x-cx,py=point.y-cy,pz=point.z-cz;
+    if(span<1e-12){
+      const factor=reach/(2*Math.hypot(px,py,pz));
+      point.set(cx+px*factor,cy+py*factor,cz+pz*factor);return true;
+    }
+    const nx=dx/span,ny=dy/span,nz=dz/span;
+    const along=px*nx+py*ny+pz*nz;
+    if(span>=reach-1e-9){
+      const t=Math.max(-span*.5,Math.min(span*.5,along));
+      point.set(cx+nx*t,cy+ny*t,cz+nz*t);return true;
+    }
+    const major=reach*.5,minor=Math.sqrt(Math.max(0,reach*reach-span*span))*.5;
+    const perpendicular=Math.hypot(px-nx*along,py-ny*along,pz-nz*along);
+    const factor=1/Math.hypot(along/major,perpendicular/minor);
+    point.set(cx+px*factor,cy+py*factor,cz+pz*factor);
+    return true;
+  }
+
   // Pure hand-local decomposition used by runtime and regression tests.
   // Starting from proximal +Y: rotate around +X to match Z, then around the
   // directed palm normal -Z to match X/Y. Because the axis is -Z, the second
@@ -148,6 +179,8 @@
       upperArmLength: null,
       forearmLength: null,
       authoredPolylineLength: null,
+      resolvedPolylineLength: null,
+      elbowReachClamped: false,
       shoulderWristDistance: null,
       elbowSource: 'unknown',
       authoredElbowOffset: null,
@@ -179,6 +212,8 @@
         upperArmLength: snap.upperArmLength,
         forearmLength: snap.forearmLength,
         authoredPolylineLength: snap.authoredPolylineLength,
+        resolvedPolylineLength: snap.resolvedPolylineLength,
+        elbowReachClamped: snap.elbowReachClamped,
         shoulderWristDistance: snap.shoulderWristDistance,
         elbowSource: snap.elbowSource,
         authoredElbowOffset: snap.authoredElbowOffset,
@@ -457,10 +492,12 @@
         // shoulder targeting; midpoint creation belongs exclusively to the editor.
         target.copy(shoulder);
       }
+      const shoulderWristDistance = shoulder.distanceTo(socket.position);
+      const diagnosticArmLength = rig.armLengthForSide?.(side) || armGuideLength(side);
+      const authoredPolylineLength = target.distanceTo(shoulder) + target.distanceTo(socket.position);
+      const elbowReachClamped = !!authoredOffset && limitAuthoredElbow(target,shoulder,socket.position,diagnosticArmLength);
       const upperArmLength = target.distanceTo(shoulder);
       const forearmLength = target.distanceTo(socket.position);
-      const shoulderWristDistance = shoulder.distanceTo(socket.position);
-      const diagnosticArmLength = armGuideLength(side);
       return {
         elbow: target,
         source: authoredOffset ? 'pose-authored' : 'legacy-shoulder-target',
@@ -469,7 +506,9 @@
         upperArmLength,
         forearmLength,
         shoulderWristDistance,
-        authoredPolylineLength: upperArmLength + forearmLength,
+        authoredPolylineLength,
+        resolvedPolylineLength: upperArmLength + forearmLength,
+        elbowReachClamped,
       };
     }
 
@@ -565,6 +604,8 @@
       guide.root.userData.upperArmLength = elbowSolve.upperArmLength;
       guide.root.userData.forearmLength = elbowSolve.forearmLength;
       guide.root.userData.authoredPolylineLength = elbowSolve.authoredPolylineLength;
+      guide.root.userData.resolvedPolylineLength = elbowSolve.resolvedPolylineLength;
+      guide.root.userData.elbowReachClamped = elbowSolve.elbowReachClamped;
       guide.root.userData.shoulderWristDistance = elbowSolve.shoulderWristDistance;
       guide.root.userData.elbowSource = elbowSolve.source;
       guide.root.userData.authoredElbowOffset = elbowSolve.authoredOffset ? { ...elbowSolve.authoredOffset } : null;
@@ -661,6 +702,8 @@
       snap.upperArmLength = elbowSolve?.upperArmLength ?? null;
       snap.forearmLength = elbowSolve?.forearmLength ?? null;
       snap.authoredPolylineLength = elbowSolve?.authoredPolylineLength ?? null;
+      snap.resolvedPolylineLength = elbowSolve?.resolvedPolylineLength ?? null;
+      snap.elbowReachClamped = elbowSolve?.elbowReachClamped ?? false;
       snap.shoulderWristDistance = elbowSolve?.shoulderWristDistance ?? null;
       snap.elbowSource = elbowSolve?.source || 'unknown';
       snap.authoredElbowOffset = elbowSolve?.authoredOffset || null;
@@ -867,6 +910,7 @@
     allowedHinges: Object.freeze({ grip: '+X', palmNormal: '-Z' }),
     solveLocalHingeAngles,
     floorPointToSourcePixel, // Exposed for exact editor/runtime coordinate regression coverage.
+    limitAuthoredElbow, // Shared anatomical path limit; original keyframes remain unmodified.
     wristHingeLeeway,
     idleWeights: Object.freeze({ grip: 1, palmNormal: 1 }),
     activeWeights: Object.freeze({ grip: 0, palmNormal: 1 }),
