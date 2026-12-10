@@ -1522,7 +1522,7 @@
   const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
   const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Bounded native entries for the unfinished interval only; decode only when a hitch matches.
   const HITCH_GAP_EVIDENCE_LIMIT=256; // Bounded browser evidence across the pre-input and recovery windows.
-  const gapBrowserRecent=[], gapEvidenceByReport=new WeakMap(); // Shared primitive entries; released with retained reports.
+  const gapBrowserRecent=[], gapEvidenceByReport=new WeakMap(); // Bounded native history, decoded to shared primitives only for matching captures.
   let gapBrowserEvictedThrough=-Infinity; // Explicitly flag incomplete coverage rather than guessing causes.
   let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
   let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
@@ -1809,7 +1809,11 @@
     const frames=timelineFrames(report),start=frames[0]?.schedulerStartMs??report.intervalStartMs;
     const evidence={start,end:Math.max(now,frames.at(-1)?.schedulerEndMs??now),entries:[],truncated:gapBrowserEvictedThrough>start};
     gapEvidenceByReport.set(report,evidence);
-    for(const detail of gapBrowserRecent)attachGapEvidence(report,detail,now);
+    for(const item of gapBrowserRecent){
+      if(item.startMs>=evidence.end||item.startMs+item.durationMs<=start||!report.browser?.[item.type]?.supported)continue;
+      item.detail ||= hitchBrowserDetail(item.type,item.entry,item.startMs,item.durationMs);
+      attachGapEvidence(report,item.detail,now);
+    }
   }
   function extendGapEvidence(report,end) {
     const evidence=gapEvidenceByReport.get(report);if(evidence)evidence.end=Math.max(evidence.end,end);
@@ -1905,14 +1909,14 @@
           detail ||= hitchBrowserDetail(type,entry,start,duration);
           attachGapEvidence(report,detail,now);
         }
+        const item={type,entry,startMs:start,durationMs:duration,detail}; // Shared lazy decoding across trigger and timeline buffers.
         if(start+duration>hitchBrowserFloor&&!hitchSuspended()){
-          detail ||= hitchBrowserDetail(type,entry,start,duration);
-          gapBrowserRecent.push(detail);
+          gapBrowserRecent.push(item);
           if(gapBrowserRecent.length>HITCH_GAP_EVIDENCE_LIMIT){const removed=gapBrowserRecent.shift();gapBrowserEvictedThrough=Math.max(gapBrowserEvictedThrough,removed.startMs+removed.durationMs);}
         }
         // Older, late entries can only enrich existing reports, never a future interval.
         if (start + duration > Math.max(hitchBrowserFloor, hitch.last ?? Infinity) && !hitchSuspended()) {
-          hitchBrowserRecent.push({ type, entry, startMs: start, durationMs: duration, detail });
+          hitchBrowserRecent.push(item);
           if (hitchBrowserRecent.length > HITCH_BROWSER_LIMIT) {
             const removed = hitchBrowserRecent.shift();
             hitchBrowserEvictedThrough = Math.max(hitchBrowserEvictedThrough, removed.startMs + removed.durationMs);
@@ -2171,7 +2175,8 @@
     };
     for (const item of hitchBrowserRecent) {
       if (hitchBrowserOverlap(report, item.startMs, item.durationMs)) {
-        attachHitchBrowser(report, item.detail || hitchBrowserDetail(item.type, item.entry, item.startMs, item.durationMs));
+        item.detail ||= hitchBrowserDetail(item.type, item.entry, item.startMs, item.durationMs);
+        attachHitchBrowser(report, item.detail);
       }
     }
     if(lunge){
