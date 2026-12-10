@@ -167,11 +167,35 @@
   }
   // Copies are sliced so a multi-megabyte sprite never costs one 20-60 ms main-thread task; the result is
   // not read until the whole job finishes, so slicing cannot change any output.
-  const COPY_CHUNK_BYTES=1<<20;
+  const COPY_CHUNK_BYTES=1<<20; // Bound each atomic copy, including wider typed arrays.
+  const copyTiming={bytes:0,chunks:0,checks:0,cpuMs:0,checkpointWaitMs:0}; // Existing hitch export separates actual copy work from scheduler delay.
+  async function copyCheckpoint(priority){
+    const start=now();
+    copyTiming.checks++;
+    await maybeYield(priority);
+    copyTiming.checkpointWaitMs+=Math.max(0,now()-start);
+  }
   async function copyInSlices(dest,src,destOffset=0,priority=0){
-    for(let i=0;i<src.length;i+=COPY_CHUNK_BYTES){
-      dest.set(src.subarray(i,Math.min(src.length,i+COPY_CHUNK_BYTES)),destOffset+i);
-      await maybeYield(priority);
+    if(!src.length)return;
+    const chunkElements=Math.max(1,Math.floor(COPY_CHUNK_BYTES/src.BYTES_PER_ELEMENT)); // One MiB, not one million arbitrary elements.
+    await copyCheckpoint(priority); // Enter through the same fairness queue as all other pixel work.
+    let burstStart=now(); // A synchronous copy burst cannot borrow time from another continuation.
+    let budget=sliceBudget();
+    for(let i=0;i<src.length;i+=chunkElements){
+      const end=Math.min(src.length,i+chunkElements);
+      const start=now();
+      dest.set(src.subarray(i,end),destOffset+i);
+      const finished=now();
+      copyTiming.bytes+=(end-i)*src.BYTES_PER_ELEMENT;
+      copyTiming.chunks++;
+      copyTiming.cpuMs+=Math.max(0,finished-start);
+      // Do not requeue after every tiny chunk just because another task is
+      // waiting. Give this continuation one bounded burst, then arbitrate.
+      if(finished-burstStart>=budget||finished-sliceStart>=budget){
+        await copyCheckpoint(priority);
+        burstStart=now();
+        budget=sliceBudget();
+      }
     }
   }
   let workerSlotBusy=false; // Reserved during transfer preparation, compute and reply copy.
@@ -242,7 +266,7 @@
     try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
