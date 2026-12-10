@@ -73,20 +73,20 @@
     const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(); // Only real wild specials: Guard Charge is authored or inserted by wildlifeDefinition.
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
     if(/grehlr/i.test(kind)&&ids.has('grehlrBurrow'))ids.add('grehlrStink');
-    if (kind === 'pingdort' || kind === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
+    const species=window.CreatureGenetics?.SPECIES_ALIAS?.[kind] || kind; // Match the underlying flying species for mother variants as well.
+    if (species === 'pingdort' || species === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
   function configureWild(actor,random=Math.random){
     if(!actor||actor.isCompanion||actor.isBandit||actor.stableRole||(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother&&!actor.denKey&&!actor.herdKey&&!actor.wildlifeRole&&!Number.isFinite(actor.wildlifeTier)))return;
-    const town=Number(window.TownMine?.getTownValue?.()||0);
     const mother=!!(actor.isDenMother||actor.isHerdMother)&&!actor.veteran;
     const tier=Number.isFinite(actor.wildlifeTier)?actor.wildlifeTier:0;
-    const cap=actor.veteranMasteryCap||(mother?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,true)??Math.min(3,1+Math.floor(tier/2))):Number.isFinite(actor.wildlifeTier)?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,false)??Math.min(3,Math.floor(tier/2))):Math.min(3,Math.floor(town/3)));
+    const cap=actor.veteranMasteryCap||(mother?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,true)??Math.min(3,1+Math.floor(tier/2))):Number.isFinite(actor.wildlifeTier)?(window.EnemyTierProgression?.wildlifeMasteryCap?.(tier,false)??Math.min(3,Math.floor(tier/2))):Math.min(3,Math.floor(Number(window.TownMine?.getTownValue?.()||0)/3)));
     if(!cap)return;
     const choices={}; // Roll once at spawn; never reroll while attacking.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build={};
-      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const learnable=(mother||(actor.veteran&&rank>=4))?options.filter(o=>validLesson(lessonType(type),rank,o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers and veteran-exclusive ranks use teachable effects when available.
+      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const teachable=(mother||(actor.veteran&&rank>=4))?new Set(lessonOptions(type,rank).map(o=>o.effectId)):null;const learnable=teachable?options.filter(o=>teachable.has(o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers and veteran-exclusive ranks use teachable effects when available.
         if(pool.length)build[rank]=pool[Math.floor(random()*pool.length)]?.effectId;}
       choices[id]=build;
     }
