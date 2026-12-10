@@ -464,6 +464,15 @@
     return { ...entry, remainingS: Math.max(0, (expiresAtMs - appliedAtMs) / 1000) };
   }
 
+  // Read one materialized modifier without scanning, allocating or changing state.
+  // Movement prediction supplies a future offset; normal combat reads use zero.
+  function sampleTimedDebuffModifier(entity, id, key, offsetS = 0) {
+    const entry = entity?._timedCombatDebuffs?.[id]; // A missing named status is the hot-path fast exit.
+    if (!entry || !(entry.expiresAtMs > nowMs() + Math.max(0, Number(offsetS) || 0) * 1000)) return 1;
+    const value = entry.modifiers?.[key]; // The registry already capped the materialized value on application.
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
+
   function getTimedDebuff(entity, id) {
     if (!timedDebuffStore(entity)?.[id]) return null; // HUD reads one status without allocating a full status list or reading the clock when absent.
     const atMs = nowMs(); // Use the same clock for expiry and the returned countdown.
@@ -2062,6 +2071,7 @@
     TIMED_DEBUFFS,
     applyTimedDebuff,
     getTimedDebuff,
+    sampleTimedDebuffModifier,
     getTimedDebuffs,
     hasTimedDebuff,
     clearTimedDebuff,

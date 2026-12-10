@@ -109,7 +109,7 @@
   function apply(id, target, options = {}) {
     const effect = EFFECTS[id];
     const resource = rs();
-    const power = Math.max(0, finite(options.effectMultiplier, 1)); // A Hyped echo scales both illusion buildup and the probability of a sensory turn.
+    const power = Math.max(0, finite(options.effectMultiplier, 1)); // Hyped echoes scale sensory buildup and stack grants.
     if (!effect || !target || !resource || !potency(options.weaponKey) || !power) return false;
     const recipient = effect.grant ? (options.attacker || target) : target; // A self-grant survives a qualifying killing blow, but not a dead wielder.
     if (!(finite(recipient.health) > 0) || (!effect.grant && !(finite(target.health) > 0)) || (effect.grant && !(finite(target.health) > 0) && !(finite(options.actualDamage) > 0))) return false;
@@ -283,7 +283,7 @@
     const yaw = dementedYaw(state, now);
     if (!futureSample && state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity);
     if (!bearing) return yaw;
-    const distortion = rs()?.timedDebuffModifier?.(entity, 'bearingDistortion') ?? 1; // Shared capped stack severity.
+    const distortion = rs()?.sampleTimedDebuffModifier?.(entity, 'falseBearing', 'bearingDistortion', futureSample ? now - clock() : 0) ?? 1; // Predict expiry without mutating the store or scanning unrelated statuses.
     if (distortion <= 1) {
       if (!futureSample) falseBearing.delete(entity);
       return yaw;

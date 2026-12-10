@@ -601,6 +601,17 @@ const b = makeEntity({ name: 'B', health: 30 });
 const c = makeEntity({ name: 'C', health: 50 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 assert.equal(ES.getCurrentSiccedTarget(), a, '13. Sicced target is exclusive');
+const firstSicced = RS.getTimedDebuff(a, 'sicced'); // Real Flourish applies stacks, not a replacement multiplier.
+assert.equal(firstSicced.stacks, Math.round(8 * ES.getEnchantmentPowerMultiplier('sword')));
+for (let hit = 0; hit < 6; hit++) CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
+assert.equal(RS.getTimedDebuff(a, 'sicced').stacks, 40, 'Sicced is additive and capped');
+assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 2, 'maximum companion amplification is +100%');
+const siccedExpiry = testNowMs; // Advance the same timer that owns the stack window and targeting.
+testNowMs += 8001;
+assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 1, 'expired mark grants no offense even before AI pruning');
+assert.equal(ES.getCurrentSiccedTarget(), null, 'expired mark releases exclusive target');
+testNowMs = siccedExpiry;
+CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: b, actualDamage: 1 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: c, actualDamage: 1 });
 assert.equal(ES.getCurrentSiccedTarget(), c, '13. newest Sicced target takes over immediately');
@@ -973,6 +984,13 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   RS.advanceMovementClock(3);
   fey.apply('feyTurnabout',bearingActor,{weaponKey:'fey-testing-blade'});
   assert(Math.abs(Math.abs(fey.movementRotationRad(bearingActor))-Math.PI)<1e-9,'reversal can trigger after cooldown');
+  const bearingNow = testNowMs; // Predict beyond the timed status window without expiring its actual current state.
+  assert.equal(fey.movementRotationRad(bearingActor, RS.movementClockSeconds() + 8.01), 0, 'future integration samples honor expiry');
+  assert.equal(RS.getTimedDebuff(bearingActor,'falseBearing').stacks,40,'future samples cannot delete current stacks');
+  testNowMs += 8001;
+  assert.equal(fey.movementRotationRad(bearingActor),0,'expired distortion is cleared');
+  assert.equal(fey.hasRotationEnvelope(bearingActor),false,'expired distortion leaves no steering envelope');
+  testNowMs = bearingNow;
   const combinedActor = makeEntity();
   RS.addAffliction(combinedActor,'dementedStamina',25);
   randomQueue=[.99];
@@ -1039,6 +1057,14 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   assert.equal(RS.getAffliction(feyImpactTarget,'panickedStamina'),9,'Panic Surge does not duplicate Base panic');
   assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,8,'Panic Surge grants distinct Dread stacks');
   assert(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-9)<1e-9,'Dread reduces outgoing affliction power');
+  for (let hit=0;hit<8;hit++) assert(fey.apply('feyDreadPulse',feyImpactTarget,{weaponKey:'fey-testing-blade'}));
+  assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,40);
+  assert.equal(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10}),5,'Dread caps at half attack power');
+  const dreadVictim=makeEntity();
+  assert.equal(RS.applyDamage(dreadVictim,10,{attacker:feyImpactTarget,attackPower:10,afflictionBonuses:{bleedingHealth:1}}),10,'Dread does not reduce direct damage');
+  assert.equal(RS.getAffliction(dreadVictim,'bleedingHealth'),5,'real damage transaction uses Dread once');
+  RS.clearTimedDebuff(feyImpactTarget,'dread');
+  assert.equal(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10}),10,'cleared Dread cannot affect later attacks');
   assert.equal(feyImpactTarget.health,77,'Fey magical component cannot directly injure');
   assert.equal(feyImpactTarget.footing,55,'Fey magical component cannot directly remove footing');
 
@@ -1874,7 +1900,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 }
 
 
-// Affliction ranks strengthen real hit grants without changing non-affliction ranks or self-costs.
+// Formula ranks strengthen real grants; Mirrored and Living Flame use their revised balance policies.
 {
   const previousGear = gear, previousWeapon = weapon; // Restore the existing fixtures after isolated rank checks.
   weapon = 'rank-affliction-blade';

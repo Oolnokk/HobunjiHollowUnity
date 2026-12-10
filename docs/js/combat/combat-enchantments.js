@@ -209,7 +209,6 @@
   let lastLoggedSiccedTarget = null; // Used only to log automatic Sicced fallback retargets once.
   let initialized = false; // Prevents duplicate event listener installation.
 
-  const nowMs = () => performance.now();
   const rnd = () => window.GameRandom?.random?.() ?? Math.random();
 
   function logEvent(message) {
@@ -861,7 +860,7 @@
 
   function getCompanionTargetPowerMultiplier(companion, target) {
     if (!companion?.isCompanion || companion.banditCompanion || !validSiccedTarget(target) || !siccedTargets.has(target)) return 1;
-    return window.ResourceSystem?.timedDebuffModifier?.(target, 'companionOffenseTaken') ?? 1;
+    return window.ResourceSystem?.sampleTimedDebuffModifier?.(target, 'sicced', 'companionOffenseTaken') ?? 1;
   }
 
   // Companion AI reads getCurrentSiccedTarget() every frame (game.js
