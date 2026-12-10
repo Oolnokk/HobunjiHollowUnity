@@ -78,9 +78,10 @@ const api = sandbox.PixelWorkYield;
   assert.deepEqual(dynamicOrder,['promoted','ordinary'],'queued raster dependency sees late priority promotion');
 
   // A queued pet inherits the active shared canvas owner, not unrelated jobs.
-  let unblockCanvas,activeCanvasRank,canvasNotifications=0;
-  const canvasOwner=api.runCanvasJob(async rank=>{activeCanvasRank=rank;rank.onPromote(()=>canvasNotifications++);await new Promise(resolve=>{unblockCanvas=resolve;});});
-  while(!unblockCanvas)await Promise.resolve();
+  let unblockCanvas,activeCanvasRank,canvasNotifications=0,canvasEntered;
+  const canvasStarted=new Promise(resolve=>{canvasEntered=resolve;});
+  const canvasOwner=api.runCanvasJob(async rank=>{activeCanvasRank=rank;rank.onPromote(()=>canvasNotifications++);await new Promise(resolve=>{unblockCanvas=resolve;canvasEntered();});});
+  await canvasStarted;
   const waitingCanvas=api.runCanvasJob(rank=>assert.equal(rank(),2),2);
   assert.equal(activeCanvasRank(),2);
   assert.equal(canvasNotifications,1);
