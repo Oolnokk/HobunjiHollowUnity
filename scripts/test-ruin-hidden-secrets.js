@@ -220,6 +220,43 @@ assert.equal(api.ensureBrood([],[{room:retryRoom,parent:new Group()}],forcedOpti
 global.DynamicSurfaces.sampleSupport=priorSupport;
 assert.equal(controls.size,0);
 assert.equal(global.DynamicSurfaces.blockers.size,0);
+// Exercise deterministic generation over the minimum supported dimensions and normal wing sizes.
+const observedHomes=new Set();
+for(const [w,d] of [[6,6],[9,9],[9,15],[15,9],[19,15]]){
+  for(let seed=0;seed<16;seed++){
+    const testRoom={...forcedRoom,id:'course-'+w+'-'+d,w,d};
+    const owner=api.create({...forcedOptions,room:testRoom,parent:new Group(),seed,forceBrood:true});
+    assert(owner?.nest,'flat supported room has a valid course: '+w+'x'+d+' seed '+seed);
+    const snap=owner.snapshot(),stones=snap.broodBlocks.map(b=>({x:b.homeX,z:b.homeZ}));
+    const routes=snap.broodRoutes;
+    observedHomes.add(JSON.stringify(stones));
+    assert(Math.abs(stones[0].z-stones[1].z)>=2);
+    assert(Math.hypot(stones[0].x-stones[1].x,stones[0].z-stones[1].z)>=Math.sqrt(5));
+    for(let i=0;i<2;i++){
+      for(const waypoint of routes[i]){
+        const dx=waypoint.x-stones[i].x,dz=waypoint.z-stones[i].z;
+        assert(!dx||!dz,'all waypoints follow the native cardinal lattice');
+        assert.equal((Math.abs(dx)+Math.abs(dz))%.5,0);
+        const sx=Math.sign(dx),sz=Math.sign(dz);
+        for(let n=0;n<(Math.abs(dx)+Math.abs(dz))/.5;n++){
+          // A real player-sized stance must fit behind the face and not intersect the other stone.
+          const px=stones[i].x-sx*.72,pz=stones[i].z-sz*.72;
+          assert(px>=testRoom.x+.28&&px<=testRoom.x+w-.28&&pz>=testRoom.z+.28&&pz<=testRoom.z+d-.28);
+          assert(Math.abs(px-stones[1-i].x)>=.69||Math.abs(pz-stones[1-i].z)>=.69);
+          stones[i].x+=sx*.5;stones[i].z+=sz*.5;
+          assert(stones[i].x>=testRoom.x+1.25&&stones[i].x<=testRoom.x+w-1.25);
+          assert(stones[i].z>=testRoom.z+1.25&&stones[i].z<=testRoom.z+d-1.25);
+        }
+      }
+    }
+    assert.equal(Math.abs(stones[0].x-stones[1].x),1);
+    assert.equal(stones[0].z,stones[1].z);
+    assert(Math.abs(Math.abs(stones[1].z-snap.nestPosition.z)-1.05)<1e-8,'matches physically tested final jump geometry');
+    owner.dispose();
+  }
+}
+assert(observedHomes.size>8,'different dimensions and seeds produce varied homes');
+assert.equal(pushBlocks.size,0,'all multi-seed test courses release their native push registrations');
 const noFloorSeed=found['closet:melody']; // A moving/raised, unreachable plate must be rejected, never painted into the air.
 global.DynamicSurfaces.sampleSupport=()=>({y:room.y+2});
 assert.equal(api.create({room,seed:noFloorSeed,theme:'kanthic',parent:new Group(),THREE}),null,
