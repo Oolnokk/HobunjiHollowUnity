@@ -322,6 +322,7 @@ camp.endInteractionHold('touch-arch:50',true);
   });
   vm.runInContext(read('docs/js/world-action-input-claims.js'),sceneContext);
   vm.runInContext(realArcCode,sceneContext,{filename:'action-arc-ui.js'});
+  vm.runInContext(read('docs/js/controller-selection-ui.js'),sceneContext); // Exercise the actual hand mapping on the real presenter.
   vm.runInContext(campfireCode,sceneContext,{filename:'wilderness-campfire.js'});
   realWindow.ActionArcUI.init({toolBtn:node()});
   const liveCamp = realWindow.WildernessCampfire; // Exercises actual shared openEntries/movePointer/scrollEntries/releaseSelection.
@@ -401,6 +402,31 @@ camp.endInteractionHold('touch-arch:50',true);
   for(const [id,timeout] of [...pending]){pending.delete(id);timeout.fn();}
   liveCamp.endInteractionHold('touch-arch:46');
   assert.equal(cooked,3,'a pre-open drag back to origin defaults to Cancel');
+
+  open('controller:Button2');
+  assert.equal(liveArc.entryControllerStick(),'left','face button opens a left-stick-owned real campfire arch');
+  assert.equal(liveArc.entryControllerSource(),'controller:Button2');
+  liveArc.scrollEntries(-1);liveArc.scrollEntries(-1); // Controller selects Cook.
+  liveArc.movePointer(750,520); // Unrelated pointer must not replace the highlighted Cook with Cancel.
+  liveArc.commit(); // Generic confirm must not commit a controller-owned hold.
+  assert.equal(cooked,3,'an unrelated confirm cannot activate the campfire selection');
+  assert.equal(liveArc.currentMode(),'entries:campfire');
+  liveCamp.endInteractionHold('controller:Button2');
+  assert.equal(cooked,4,'only the paired physical release commits the controller selection');
+  assert.equal(liveArc.entryControllerStick(),null,'commit clears captured hand');
+  assert.equal(liveArc.entryControllerSource(),null,'commit clears opener');
+  open('controller:Button14');
+  assert.equal(liveArc.entryControllerStick(),'right','D-pad opener uses the other thumb');
+  liveArc.scrollEntries(-1);liveArc.scrollEntries(-1);
+  liveCamp.endInteractionHold('controller:Button14',true);
+  assert.equal(cooked,4,'cancellation never commits Cook');
+  assert.equal(liveArc.entryControllerStick(),null,'cancellation clears the captured hand');
+  assert.equal(liveCamp.beginInteractionHold('controller:Button2'),true);
+  liveArc.openEntries('unrelated',[{id:'cancel',icon:'×',label:'Cancel',initial:true}]);
+  for(const [id,timeout] of [...pending]){pending.delete(id);timeout.fn();}
+  assert.equal(liveArc.currentMode(),'entries:unrelated','delayed campfire cannot replace a competing selector');
+  assert.equal(liveCamp.endInteractionHold('controller:Button2'),false,'refused campfire hold relinquishes its owner');
+  liveArc.close();
 }
 
 assert.match(composerCode,/dungeon_fire_regular_brazier/,'solo source uses a regular low brazier');
