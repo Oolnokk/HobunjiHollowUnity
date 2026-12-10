@@ -31,7 +31,7 @@
   let backgroundEscalations=0, dependencyEscalations=0; // Separate timeout and active-pet promotion of already-posted slices.
   function yieldToMain(source=0) {
     if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) {
-      if(priorityValue(source)===3)return scheduler.postTask(()=>{}, {priority:'user-visible'});
+      if(priorityValue(source)>0)return scheduler.postTask(()=>{}, {priority:'user-visible'});
       if(typeof TaskController==='function'){
         const controller=new TaskController({priority:'background'});
         let promoted=false; // An in-flight dependency can be promoted before the 100 ms watchdog.
@@ -42,8 +42,8 @@
           controller.setPriority('user-visible');
         };
         const timer=setTimeout(()=>escalate(),BACKGROUND_WAIT_MS);
-        const unsubscribe=source?.onPromote?.(()=>{if(priorityValue(source)===3)escalate(true);});
-        if(priorityValue(source)===3)escalate(true);
+        const unsubscribe=source?.onPromote?.(()=>{if(priorityValue(source)>0)escalate(true);});
+        if(priorityValue(source)>0)escalate(true);
         return Promise.resolve().then(()=>scheduler.postTask(()=>{}, {signal:controller.signal})).finally(()=>{
           clearTimeout(timer);unsubscribe?.();
         });
@@ -65,7 +65,17 @@
   // Waiting jobs are released one per yield, each with a fresh slice. Releasing them all after one
   // yield ran a slice for every waiting job in the same task: 30-50 ms frames with three or four jobs.
   const waiters=[];
-  let urgentYieldStreak=0; // Four initial-pet slices at most before a waiting ordinary slice.
+  let urgentYieldStreak=0; // Four preferred slices at most before an older lower-ranked waiter gets a turn.
+  const yieldRanks={0:{grants:0,maxWaitMs:0},2:{grants:0,maxWaitMs:0},3:{grants:0,maxWaitMs:0}}; // Export queue latency by real dispatch rank.
+  let turnPromotion=null; // One pending browser turn, never one task per enqueue.
+  function pickRanked(queue,streak){
+    let best=0,rank=priorityValue(queue[0].priority);
+    for(let i=1;i<queue.length;i++){const p=priorityValue(queue[i].priority);if(p>rank){best=i;rank=p;}}
+    if(streak>=4&&rank>0){const lower=queue.findIndex(job=>priorityValue(job.priority)<rank);if(lower>=0)return lower;}
+    return best;
+  }
+  const turnPriority=()=>waiters.length?priorityValue(waiters[pickRanked(waiters,urgentYieldStreak)].priority):0; // Late arrivals can raise the already-posted turn.
+  turnPriority.onPromote=listener=>{turnPromotion=listener;return()=>{if(turnPromotion===listener)turnPromotion=null;};};
   const mainSteps=[]; // Last 16 significant named atomic stages; do not evict a slow readback with dozens of tiny stamps.
   let checkpointOverruns=0,maxCheckpointElapsedMs=0,mainStepCount=0,maxMainStepMs=0;
   function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxCheckpointElapsedMs=Math.max(maxCheckpointElapsedMs,ms);if(ms>sliceBudget())checkpointOverruns++;}
@@ -75,14 +85,15 @@
     yielding=true;
     try{
       while(waiters.length){
-        const urgent=waiters.findIndex(waiter=>priorityValue(waiter.priority)===3);
-        const ordinary=waiters.findIndex(waiter=>priorityValue(waiter.priority)!==3);
-        const pick=urgent>=0&&(urgentYieldStreak<4||ordinary<0)?urgent:ordinary>=0?ordinary:0;
-        const waiter=waiters[pick]; // Keep one yield per slice, without increasing the budget.
-        try{await yieldToMain(waiter.priority);}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
+        // Choose again after the browser grants the turn: a pet that arrived
+        // during a background wait need not sit behind that obsolete choice.
+        try{await yieldToMain(turnPriority);}catch(_){await new Promise(resolve=>setTimeout(resolve,0));}
         yields++;sliceStart=now();
-        waiters.splice(pick,1);
-        urgentYieldStreak=priorityValue(waiter.priority)===3?urgentYieldStreak+1:0;
+        const pick=pickRanked(waiters,urgentYieldStreak),waiter=waiters.splice(pick,1)[0];
+        const rank=priorityValue(waiter.priority),fairnessTurn=urgentYieldStreak>=4;
+        urgentYieldStreak=rank>0&&!fairnessTurn?urgentYieldStreak+1:0;
+        const record=yieldRanks[rank];record.grants++;record.maxWaitMs=Math.max(record.maxWaitMs,now()-waiter.queuedAt);
+        waiter.unsubscribe?.();
         waiter.resolve();
       }
     }finally{yielding=null;}
@@ -95,7 +106,13 @@
     if(!yielding&&!waiters.length&&now()-sliceStart<SLICE_MS)return Promise.resolve();
     if(!yielding&&!waiters.length&&now()-sliceStart<sliceBudget())return Promise.resolve();
     if(!yielding)recordSlice();
-    return new Promise(resolve=>{waiters.push({resolve,priority});releaseWaiters();});
+    return new Promise(resolve=>{
+      const waiter={resolve,priority,queuedAt:now(),unsubscribe:null};
+      waiters.push(waiter);
+      waiter.unsubscribe=priority?.onPromote?.(()=>turnPromotion?.());
+      turnPromotion?.();
+      releaseWaiters();
+    });
   }
 
   // Acquire the slot BEFORE allocating/readback of a canvas. A dozen load
@@ -203,15 +220,15 @@
   let workerSlotBusy=false; // Reserved during transfer preparation, compute and reply copy.
   const workerWaiters=[]; // Explicit FIFO/priority arbitration prevents background weaving from winning every shared-worker handoff.
   let workerPriorityStreak=0, maxWaitingWorkerJobs=0, workerPriorityGrants=0;
-  const isUrgentWorker=source=>priorityValue(source)===3; // Only initial appearances jump the worker queue.
+  const isUrgentWorker=source=>priorityValue(source)>0; // Owned animation and initial appearance both outrank background work.
   function reserveWorkerSlot(kind) {
     workerSlotBusy=true;workerSlotKind=kind;
     return ()=>{
       workerSlotBusy=false;workerSlotKind=null;
       if(!workerWaiters.length)return;
       const fairnessTurn=workerPriorityStreak>=4; // Oldest nonurgent request gets a turn after four urgent jobs.
-      const preferred=workerWaiters.findIndex(job=>isUrgentWorker(job.priority)!==fairnessTurn);
-      const next=workerWaiters.splice(preferred>=0?preferred:0,1)[0];
+      const preferred=pickRanked(workerWaiters,workerPriorityStreak);
+      const next=workerWaiters.splice(preferred,1)[0];
       next.resolve(grantWorkerSlot(next.kind,next.priority,fairnessTurn)); // Reserve before waking the next consumer.
     };
   }
@@ -268,7 +285,7 @@
     try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
