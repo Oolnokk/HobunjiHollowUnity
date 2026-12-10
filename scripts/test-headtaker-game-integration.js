@@ -59,6 +59,7 @@ const travelAvailable = new Function('window', 'player', 'furniturePlacementMode
   const menuOpen = false, dialogueOpen = false, paused = false, farmEditMode = false;
   const sceneTransDir = 0, sitInteraction = null;
   const areaLoadingGeneration = () => 0;
+  const ridingRopeControl = () => null; // This fixture tests the separate Headtaker navigation gate.
   ${game.slice(navigationStart, navigationEnd)}
   return areaNavigationAvailable();
 `);

@@ -102,7 +102,7 @@
     if (!areaId || !Number.isFinite(entity.x) || !Number.isFinite(entity.y)) return null;
     const cue = descriptor?.fireHazard === true ? 'fire'
       : descriptor?.bladedHazard === true || descriptor?.kind === 'wood' ? 'sharp' : 'blunt'; // Fire wins for dual hazards; wood applies sharp afflictions.
-    return { cue, x: entity.x, y: entity.y, areaId }; // Capture before lethal hooks can remove or move the target.
+    return { cue, x: entity.x, y: entity.y, areaId, worldY: window.AudioSystem?.captureImpactHeight?.(entity) }; // Capture before lethal hooks can remove or move the target.
   }
 
   const recentObstacleImpacts = new WeakMap(); // Timestamp written by the actual horizontal knockback collision resolver.
@@ -147,7 +147,7 @@
     let impactSfx = null; // Requested cue in mobile impact diagnostics; null means no sound was requested.
     if (soundSource && Object.keys(appliedEffects).length > 0 && window.AudioSystem?.playCollisionImpactSfx) {
       try {
-        window.AudioSystem.playCollisionImpactSfx(soundSource.cue, soundSource.x, soundSource.y, soundSource.areaId);
+        window.AudioSystem.playCollisionImpactSfx(soundSource.cue, soundSource.x, soundSource.y, soundSource.areaId, soundSource.worldY);
         impactSfx = soundSource.cue;
       } catch (_) { impactSfx = 'audio-error'; } // Audio failure cannot interrupt the completed gameplay collision.
     }

@@ -221,7 +221,9 @@ const TEST_URL = process.env.HOBUNJI_TEST_URL || 'http://127.0.0.1:8000/index.ht
   // The one-room V50 vestibule deliberately does not spawn legacy activators; upper-floor puzzles use their own original V50 roots.
   assert.equal(result.render.visibleActivatorSources + result.hiddenPatternOverlays, result.render.sourceActivatorMeshes, JSON.stringify({render:result.render,hiddenPatternOverlays:result.hiddenPatternOverlays}));
   assert.equal(result.render.totalProxyCount, 0, JSON.stringify(result.render));
-  assert.equal(result.render.frustumCulledSources, result.render.nativeSourceMeshCount, JSON.stringify(result.render));
+  assert.equal(result.render.wallFrustumExemptSources, result.render.sourceWalls, JSON.stringify(result.render));
+  assert.equal(result.render.frustumCulledSources + result.render.wallFrustumExemptSources, result.render.nativeSourceMeshCount, JSON.stringify(result.render));
+  assert.equal(result.render.unsafeCulledInstances, 0, JSON.stringify(result.render));
   assert.equal(result.render.allNativeMainRealmMaterials, result.render.nativeSourceMeshCount, JSON.stringify(result.render));
 
   await page.evaluate(() => {

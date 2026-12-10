@@ -11,10 +11,11 @@ assert(begin>=0&&end>begin,'the production V50 material converter exists');
 const input={side:0,map:{name:'stone'},clone(){return {...this};}};
 const wallA={isMesh:true,material:input,userData:{ruinInteriorWall:true,decalMaterials:[input]}};
 const wallB={isMesh:true,material:[input],userData:{ruinInteriorWall:true}};
-const floor={isMesh:true,material:input,userData:{}};
+const floor={isMesh:true,isInstancedMesh:true,frustumCulled:true,material:input,userData:{}};
 const ceiling={isMesh:true,material:input,userData:{devRandomRuinCeiling:true}};
 const scene={traverse(callback){for(const node of [wallA,wallB,floor,ceiling])callback(node);}};
-const sandbox={THREE:{DoubleSide:2},window:{RuinWallFaces:require('../docs/js/ruin-wall-faces.js')},
+const tagged=[],primed=[];
+const sandbox={THREE:{DoubleSide:2},window:{RuinWallFaces:require('../docs/js/ruin-wall-faces.js'),InstancedMeshBounds:{tag(mesh,options){tagged.push({mesh,track:options.track});},localSphere(mesh){primed.push(mesh);}}},
   isLegacyV50StoneMaterial:()=>false,isLitMaterial:()=>false,makeUnlitMaterial:material=>material};
 const apply=vm.runInNewContext('('+source.slice(begin,end).trim()+')',sandbox);
 const stats=apply(scene);
@@ -24,6 +25,15 @@ assert.equal(wallA.material.side,2,'V50 wall backs remain visible');
 assert.equal(wallA.material,wallB.material[0],'walls share one clone per source material');
 assert.equal(wallA.userData.decalMaterials[0],wallA.material,'engraving material tracks the actual wall clone');
 assert.equal(floor.material,input,'ordinary floor material is preserved');
+assert.equal(tagged.length,1,'only the generator instance batch needs the shared bounds registration');
+assert.equal(tagged[0].mesh,floor);
+assert.equal(tagged[0].track,false,'Three uses all-instance bounds without another per-frame camera registry');
+assert.equal(primed.length,1,'the first render must not build the static floor bound');
+assert.equal(primed[0],floor);
+assert.equal(floor.frustumCulled,true,'correctly bounded floor keeps renderer culling');
+delete sandbox.window.InstancedMeshBounds;
+apply(scene);
+assert.equal(floor.frustumCulled,false,'without the bounds authority the floor must not cull by a prototype brick');
 assert.equal(ceiling.material,input,'overhead ceiling material is preserved');
 assert.equal(input.side,0,'the original shared stone material is unchanged');
 // Reproduce the normal NaturalSurfaceMaterials path: the old wall material must reach its

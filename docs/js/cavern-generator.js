@@ -100,7 +100,7 @@
   // which the separate per-tile floor mesh covers anyway.
   const ROCK_PROBE_HEIGHTS = [0.6, 1.2]; // Above floor bumps, below where the roof facets begin.
   const ROCK_PROBE_GRID = 4; // 4x4 samples per tile.
-  function rockCoveredFloorTiles(floor, mesh, protectedKeys = new Set()) {
+  function rockCoveredFloorTiles(floor, mesh, protectedKeys = new Set(), requireCenterRoof = false) {
     const bins = new Map(); // Triangles grouped by the floor tiles their XZ bounds overlap.
     for (const [col, row] of floor || []) bins.set(`${col},${row}`, []);
     const P = mesh?.positions || [], I = mesh?.indices || [];
@@ -120,8 +120,11 @@
       if (protectedKeys.has(key)) continue;
       const tris = bins.get(key);
       let blocked = 0;
-      for (let si = 0; si < ROCK_PROBE_GRID; si++) for (let sj = 0; sj < ROCK_PROBE_GRID; sj++) {
-        const x = col + (si + .5) / ROCK_PROBE_GRID, z = row + (sj + .5) / ROCK_PROBE_GRID;
+      const sampleCount = ROCK_PROBE_GRID * ROCK_PROBE_GRID;
+      for (let i = 0; i < sampleCount + Number(requireCenterRoof); i++) {
+        const center = i === sampleCount;
+        const x = col + (center ? .5 : (Math.floor(i / ROCK_PROBE_GRID) + .5) / ROCK_PROBE_GRID);
+        const z = row + (center ? .5 : (i % ROCK_PROBE_GRID + .5) / ROCK_PROBE_GRID);
         const hits = []; // every shell crossing above the lowest probe height
         for (const { a, b, c, denom, up } of tris) {
           const wa = ((P[b + 2] - P[c + 2]) * (x - P[c]) + (P[c] - P[b]) * (z - P[c + 2])) / denom;
@@ -132,6 +135,13 @@
           if (y > ROCK_PROBE_HEIGHTS[0]) hits.push({ y, up });
         }
         hits.sort((p, q) => p.y - q.y || p.up - q.up); // on a tie the downward face comes first
+        if (center) {
+          // Expanded shell corners can pass the majority clearance test
+          // but put the tile center directly under outside rock or a gap.
+          const first = hits.findIndex(hit => hit.y > 1);
+          if (first < 0 || (hits[first].up && !hits.slice(first + 1).some(hit => !hit.up && hit.y - hits[first].y < .3))) covered.add(key);
+          continue;
+        }
         const nearest = ROCK_PROBE_HEIGHTS.map(h => {
           const i = hits.findIndex(hit => hit.y > h);
           if (i < 0) return { up: false };
@@ -204,7 +214,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261207arenaAudit1'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261210he67d3c8'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -302,12 +312,21 @@
     }
     const primaryKey = primaryTile?.join(','); // Prefer the actual spawn/connector's run when possible.
     const mouth = runs.find(run => run.some(tile => tile.join(',') === primaryKey)) || runs.sort((a,b) => b.length-a.length)[0] || [];
-    const exteriorMouth = { tiles: mouth, side, rockReturns: 0 }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
+    // Bind the authored exit locale to the actual non-walkable carve, never to a fixed world tile.
+    const footprint = [], visited = new Set();
+    const pending = mouth.map(([c,r]) => [c+dx,r+dz]);
+    for (let i=0; i<pending.length; i++) {
+      const [c,r] = pending[i], key = c+','+r;
+      if (!recess.has(key) || visited.has(key)) continue;
+      visited.add(key); footprint.push([c,r]);
+      for (const [dc,dr] of MOUTH_NEIGHBORS) pending.push([c+dc,r+dr]);
+    }
+    const exteriorMouth = { tiles: mouth, side, rockReturns: 0, footprint, localeId: 'locale_cavern_exit' }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
     if (!mouth.length || !mesh?.positions?.length) return { ...mesh, exteriorMouth };
 
     // Use a local vertical rock envelope, not the height of a distant tall
     // ruin chamber. Roof/floor remain the original sculpted surfaces.
-    const cells = [...recess].map(key => key.split(',').map(Number)); // Non-walkable vestibule cells only.
+    const cells = footprint; // Only the connected recess belonging to the selected mouth.
     const x0 = Math.min(...cells.map(cell=>cell[0]))-1, x1 = Math.max(...cells.map(cell=>cell[0]))+2;
     const z0 = Math.min(...cells.map(cell=>cell[1]))-1, z1 = Math.max(...cells.map(cell=>cell[1]))+2;
     let bottom = Infinity, top = -Infinity;
@@ -333,7 +352,7 @@
       exteriorMouth.rockReturns++;
     };
     for (const [c,r] of cells) for (const [dc,dr] of MOUTH_NEIGHBORS) {
-      if (recess.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
+      if (visited.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
       if (dc) {
         const x=c+(dc>0?1:0)-dc*inset; // Vertical return stays on the non-walkable side of its tile boundary.
         appendFace(x,r-inset,x,r+1+inset);
@@ -728,6 +747,7 @@
       col: Number(object.col),
       row: Number(object.row),
       rotY: Number(object.rot ?? object.rotY) || 0,
+      ...(object.groundContact === true ? { groundContact: true } : {}), // Opt-in floor seating survives locale synthesis.
     }));
 
     return {
@@ -858,7 +878,7 @@
         vaultTallMinFacetRise: minFacetRise,
         entrance: { col: mapData.exitCol, row: mapData.exitRow, side: 'south' } }, rng);
     if (cached?.signature !== signature) _cavernFloorCache.set(cacheKey, { signature, generated });
-    const rockCovered = rockCoveredFloorTiles(expandedFloor, generated.mesh, new Set([`${mapData.exitCol},${mapData.exitRow}`])); // Same geometry/collision agreement as generateCavernFloor.
+    const rockCovered = rockCoveredFloorTiles(expandedFloor, generated.mesh, new Set([`${mapData.exitCol},${mapData.exitRow}`]), true); // Same geometry/collision agreement as generateCavernFloor.
     const floor = entranceConnectedFloor(expandedFloor.filter(tile => !rockCovered.has(tile.join(','))), mapData.exitCol, mapData.exitRow).floor;
     const rim = new Map(), floorKeys = new Set(floor.map(tile => tile.join(','))); // The newly carved room moves the protected boundary outward rather than making old wall tiles both floor and collider.
     for (const [col, row] of floor) for (const [dc, dr] of [[1,0],[-1,0],[0,1],[0,-1]]) {

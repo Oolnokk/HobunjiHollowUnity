@@ -626,14 +626,14 @@
   function liveClaimHandlers(row) {
     let heldRelease = null; // Only a hold that actually began owns a subsequent release.
     return {
-      onPress:()=>{
+      onPress:detail=>{
         if(!inRuin())return;
         if(row.navigationAction && typeof deps !== 'undefined' && deps?.canUseAreaNavigation?.() === false)return; // Share the normal gameplay modal/character lock checks.
         const current=currentRows().find(entry=>entry.key===row.key && entry.inputAction===row.inputAction);
         if(!current)return; // Camera/position may have changed since the last 80 ms HUD refresh.
         if(typeof current.onHoldStart==='function'){
           heldRelease=current.onHoldEnd;
-          current.onHoldStart();
+          current.onHoldStart(detail); // Preserve the actual physical opener for delayed held selectors.
         }else current.onPress?.();
       },
       onRelease:detail=>{

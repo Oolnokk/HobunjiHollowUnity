@@ -61,6 +61,28 @@ assert(end('brake'));assert.equal(calls.length,1,'old brake release cannot act o
 assert.equal(ride.braking,false);
 
 const game=read('docs/game.js');
+// The shared gameplay adapter must preserve both branches' ownership while
+// using the real rope executor. No mock dispatcher duplicates its precedence.
+const executorStart=game.indexOf('      function physicalGameplayExecutor(');
+const executorEnd=game.indexOf('      function tapGameplayInput(',executorStart);
+assert(executorStart>=0&&executorEnd>executorStart);
+let heldWorldStick='left', activeRide=null, blockedWeaponActions=0, brakeEdges=[];
+const dispatchContext={
+  window:{GameplayInputRouter:router,_desktopSelectionArc:{entryControllerStick:()=>heldWorldStick}},
+  heldOverflowSelection:null, ridingRopeControl:()=>activeRide,
+  ropeButtonForAction:id=>router.ropeControlButtons(activeRide).find(button=>button.inputAction===id),
+  setRopeControlBrake:(active,pressed)=>{assert.equal(active,activeRide);brakeEdges.push(pressed);return true;},
+  executePhysicalGameplayAction:()=>{blockedWeaponActions++;return true;},
+};
+vm.runInNewContext(game.slice(executorStart,executorEnd),dispatchContext);
+dispatchContext.physicalGameplayExecutor('action2','keyboard:KeyR')('action2','press');
+assert.equal(blockedWeaponActions,0,'a second device cannot dispatch a weapon beneath an opener-aware world arch');
+heldWorldStick=null;activeRide={rideEpoch:1};
+const brakeExecutor=dispatchContext.physicalGameplayExecutor('action2','keyboard:KeyR');
+brakeExecutor('action2','press');
+brakeExecutor('action2','release');
+assert.deepEqual(brakeEdges,[true,false],'rope input retains Action 2 after the held arch is closed');
+assert.equal(blockedWeaponActions,0,'a rope brake never falls back to a weapon action');
 assert.match(game,/if\(ride\)return context\?\.worldOnly\?\[\]:window\.GameplayInputRouter\.ropeControlButtons\(ride\)/);
 assert.match(game,/if \(ridingRopeControl\(\)\) return null; \/\/ Overlapping world bindings/);
 assert.match(game,/enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused && !ropeRide/);

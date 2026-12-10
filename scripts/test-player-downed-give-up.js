@@ -158,6 +158,7 @@ const dodgeBtn = {
 const touchContext = {
   areaLoadingGeneration: () => 0,
   window: context, document, dodgeBtn, console,
+  ridingRopeControl:()=>null, // Downed and ordinary Dodge fixtures have no active rope.
   sitInteraction:null, // Real physical adapter also handles seated action-slot input.
   semanticActionSources: new Map(), semanticWeaponPresses: new Map(),
   runInputAction(actionId, phase) {

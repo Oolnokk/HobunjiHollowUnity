@@ -2663,6 +2663,9 @@
         artifactPedestal: { itemKey: 'artifactPedestalFurniture', icon: '🏛️', name: 'Artifact Pedestal', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'any', fixture: true, desc: 'Garanki’s display pedestal for donated artifacts.' },
         statue:        { itemKey: 'statueFurniture',        icon: '🗿', name: 'Weathered Statue',     modelFile: 'statue_weathered.glb',         price: 30, fw: 1, fd: 1, color: 0x54585e, area: 'any',      desc: 'A weathered stone statue, worn by time.' },
         stonePedestal: { itemKey: 'colorPoolsAltarFurniture', icon: '🎨', name: 'Color Pools Altar', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'interior', desc: 'A strange stone altar used to paint trained animals in Banubu’s hidden Color Pools.', fixture: true },
+        colorPoolRed: { itemKey: 'colorPoolRedFurniture', icon: '🎨', name: 'Red Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0xa62f38, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolGreen: { itemKey: 'colorPoolGreenFurniture', icon: '🎨', name: 'Green Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x2e8b57, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolBlue: { itemKey: 'colorPoolBlueFurniture', icon: '🎨', name: 'Blue Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x173f8f, intensity: 0.45, distance: 3.5, height: 0.48 } },
         stool:         { itemKey: 'stoolFurniture',         icon: '🪑', name: 'Round Stool',          modelFile: 'stool_round.glb',              price: 10, fw: 1, fd: 1, color: 0x7a5c3a, area: 'any',      desc: 'A simple round stool.', sit: true },
         tableLong:     { itemKey: 'tableLongFurniture',     icon: '🍽️', name: 'Long Table',           modelFile: 'table_long.glb',               price: 42, fw: 4, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'A long communal dining table.' },
         tableRound:    { itemKey: 'tableRoundFurniture',    icon: '🍽️', name: 'Round Table',          modelFile: 'table_round.glb',              price: 28, fw: 2, fd: 2, color: 0x7a5c3a, area: 'interior', desc: 'A round wooden dining table.' },
@@ -5830,7 +5833,7 @@
       const BANDIT_COUNTER_COOLDOWN_S = 0.6;
       function banditTryGuard(c, amount, targetPlayer) {
         if (!c.isBandit || !(c._banditGuardUntil > performance.now())) return amount;
-        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId);
+        window.AudioSystem?.playCounterShieldBlockSfx(c.x, c.y, c.areaId, c);
         const t = performance.now() / 1000;
         if (t - (c._banditLastCounterAt || -99) >= BANDIT_COUNTER_COOLDOWN_S) {
           c._banditLastCounterAt = t;
@@ -6265,8 +6268,9 @@
             yaw: player.angle,
             pitch: currentPlayerMeleeAimPitch(),
           })) continue;
-          damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts);
-          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize);
+          const impactHeight = window.AudioSystem?.captureImpactHeight?.(c); // Snapshot the contact before lethal damage can remove the rig.
+          if (damageCreature(c, abil.damage, player.x, player.y, abil.knockbackPxS, dmgOpts) === false) continue;
+          window.AudioSystem?.playWeaponHitSfx(dmgType, c.x, c.y, c.areaId, undefined, impactSize, false, impactHeight ?? c);
           hits++;
           lastName = c.def.label;
         }
@@ -7801,6 +7805,7 @@
       });
 
       function updateHostiles(dt) {
+        if (_areaScopeDepth === 0) window.RuinEncounters?.tick?.(dt); // Local defense waves and the press use exactly the hostile AI's simulation step, including pause/hit-stop.
         const marchSuppressesArea = window.HarlyaoNightMarch?.suppressesExterior?.(currentArea) === true; // Exact native AI gate, including remote co-op ticks and async arrivals.
         const simPlayers = _areaScopeDepth > 0 ? window.ActorRegistry.playersInArea(currentArea) : players; // A remote-area tick (js/remote-area-tick.js) only sees the players actually in that area.
         window.WildlifeFoodWeb?.tickParticles?.(dt); // Integrates scene-owned dig clods even when their owner is out of visual range.
@@ -16186,12 +16191,11 @@
           }
           // Cavern mouth geometry and shared daylight aperture live in js/cavern-entrance-light.js.
           if (mapData.wallStyle === 'cavern') {
-            window.CavernEntranceLight?.build?.({
+            await window.CavernEntranceLight?.build?.({ ensureCurrent: ensureCurrentBuildingLoad,
               THREE, scene: bScene, entranceTiles: entranceLightTileSet, mapData,
               surfaceYAt: (col, row) => tileSurfaceYInArea(bGrid?.[row]?.[col], mapId),
             });
           }
-          window.ColorPoolsSystem?.decorateScene?.({ THREE, scene: bScene, mapData }); // Renders Color Pools metadata as the three tinted 2x2 water surfaces without adding a second cave-generation path.
           window.BanubuCaveClouds?.decorate?.({ THREE, scene: bScene, mapData }); // Authored low clouds and nearby cool lights only in Banubu's cavern.
           // Key-gated locale-cavern doors are authored connector metadata, not holes
           // punched into the footprint mesh. The wall therefore remains visually
@@ -16278,7 +16282,10 @@
             const renderKey = def?.procKey && def.procKey !== furnitureKey ? def.procKey : furnitureKey;
             const boardRecipe=furnitureKey==='duelScheduleBoard'?await window.AuthoredFurniture?.load?.(furnitureKey):null;
             if(furnitureKey==='duelScheduleBoard')ensureCurrentBuildingLoad();
-            const builtModel = boardRecipe?window.AuthoredFurniture.buildGroup(boardRecipe,color):renderKey ? buildFurnitureVisual(renderKey, color) : null;
+            const groundContactRecipe = f.groundContact && renderKey ? await window.AuthoredFurniture?.load?.(renderKey) : null; // Resolve the final authored geometry before measuring its ground contact.
+            if (f.groundContact) ensureCurrentBuildingLoad();
+            const finalRecipe = boardRecipe || groundContactRecipe;
+            const builtModel = finalRecipe ? window.AuthoredFurniture.buildGroup(finalRecipe,color) : renderKey ? buildFurnitureVisual(renderKey, color) : null;
             window.FurniturePatternSurfaces?.applyOverrides?.(builtModel, f.patternOverrides);
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
@@ -16308,6 +16315,8 @@
               bScene.add(ph);
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
             }
+            const groundContact = f.groundContact ? InteriorSceneBuilder.seatCavernFurniture(THREE, renderedFurniture, f, mapData) : null; // One construction-time correction; never a frame task.
+            if (f.groundContact) window.__farmLog?.('[cavern furniture] '+f.id+' '+JSON.stringify(groundContact),groundContact?'info':'warn');
             if(mapId==='map_i_watchhouse_arena'&&f.id==='fight_club_schedule'&&boardRecipe)duelBoardMesh=renderedFurniture.userData?.meshById?.get('duel-schedule-paper')||null;
             // Keep a live record shared by the registry and NPC stations, so the chair can move if its table is registered later.
             const furnitureRecord = { ...f, key: furnitureKey, area: mapId, mesh: renderedFurniture };
@@ -16330,13 +16339,14 @@
               floorSurfaceY,
               authoredPostY,
               placedRootY: renderedFurniture.position.y,
+              ...(groundContact ? { groundContact } : {}),
               collisionTileType: bGrid?.[f.row]?.[f.col]?.type || null,
             }; // Pixel Probe walks up from any hit child to this root so mobile testing can compare floor Y, authored lift, and final root Y without devtools.
             // Building-map furniture bypasses makeDecorativeFurnitureMesh,
             // so add its configured lamp/candle light explicitly here.
             let furnitureLight = null;
             if (def?.light) {
-              furnitureLight = makeFurniturePointLight(def.light, bx, by + (def.light.height || 0.6), bz);
+              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by) + (def.light.height || 0.6), bz);
               bScene.add(furnitureLight);
             }
             renderedFurniture.userData.mapEditorAux = {
@@ -29947,7 +29957,7 @@
             function _abtDown(ev) {
               ev.preventDefault();
               ev.stopPropagation();
-              if (heldOverflowSelection || _ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
+              if (heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.() || _ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -30653,7 +30663,7 @@
         c: { down: false, held: false, timer: null, arc: 'utilities' },
       };
       function openDesktopHoldArc(key) {
-        if(heldOverflowSelection)return;
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return;
         const state = desktopHoldKeys[key];
         if (!state || !state.down) return;
         state.held = true;
@@ -30676,7 +30686,7 @@
         state.timer = setTimeout(() => openDesktopHoldArc(key), desktopTapWindowMs());
       }
       function routeDesktopHoldKey(key, event) {
-        if (event.repeat || heldOverflowSelection) return;
+        if (event.repeat || heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.()) return;
         const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
         const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
         window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
@@ -30830,14 +30840,14 @@
         return window.GameplayInputRouter.resolveVisibleSlotButton(buttons, slotIndex, heldMode, sitInteraction, el,
           window.AdventuringJug?.held?.(), window.AdventuringTools?.isHoldingTorch?.());
       }
-      function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`) {
+      function runActionButtonAtSlot(slotIndex, inputActionId = `action${slotIndex}`, source = null) {
         if (window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return;
         const btn = actionButtonForPhysicalSlot(slotIndex);
         if (!btn || btn.allowed === false || btn.navigationAction || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) return; // Only the router executes navigation; safe rooms also refuse stale attack buttons.
         if (worldInputForButton(btn, slotIndex - 1)) return; // Logical A/B rows must never fire from displaced equipment bindings.
-        executeActionButton(btn, inputActionId);
+        executeActionButton(btn, inputActionId, source);
       }
-      function executeActionButton(btn, inputActionId) {
+      function executeActionButton(btn, inputActionId, source = null) {
         if(areaLoadingGeneration())return false;
         activeAction = btn.action;
         if (btn.action === 'torch_throw') {
@@ -30845,7 +30855,7 @@
           return; // Action 2 press starts a held windup, never an immediate projectile.
         }
         if (btn.action === 'campfire_menu') {
-          if (window.WildernessCampfire?.beginInteractionHold?.(inputActionId)) campfireActionPresses.add(inputActionId);
+          if (window.WildernessCampfire?.beginInteractionHold?.(inputActionId, source)) campfireActionPresses.add(inputActionId);
           return; // Holding the button opens a menu; a tap does not save, cook, or brew.
         }
         const startsCharge = wouldStartCharge(activeTool, activeAction); // Every physical action slot can own its displayed tool's held charge.
@@ -30926,7 +30936,7 @@
         isContextOverride: action=>!!ridingRopeControl() && (action==='action1'||action==='action2') }); // Block direct weapon input while the rope owns the two slots.
 
       function prepareWorldInput(actionId) {
-        if(areaLoadingGeneration())return null;
+        if(areaLoadingGeneration()||window._desktopSelectionArc?.entryControllerStick?.())return null;
         if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
         if (ridingRopeControl()) return null; // Overlapping world bindings relinquish their press to the exclusive rope arch.
         if (actionId === 'enterTravel') {
@@ -30985,7 +30995,7 @@
             actionHeldDown = true;
           }
           if (target.holdToCommit && beginHeldItemActionDescriptor(target.action)) heldItemActionPresses.add(actionId);
-          else executeActionButton(target, actionId);
+          else executeActionButton(target, actionId, source);
         });
       }
 
@@ -31125,7 +31135,7 @@
         heldWorldInputSource=source;
         actionHeldDown=true;
         if(choice.holdToCommit&&beginHeldItemActionDescriptor(choice.action))heldItemActionPresses.add(id);
-        else executeActionButton(choice,id);
+        else executeActionButton(choice,id,source);
         return true;
       }
       function finishOverflowWorldHold(id,source,phase) {
@@ -31140,7 +31150,7 @@
       }
       function physicalGameplayExecutor(actionId, source) {
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
-        if(heldOverflowSelection)return ()=>true; // Other devices cannot execute an action beneath the held wheel.
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return ()=>true; // Other devices cannot execute an action beneath the held wheel.
         const ropeRide=ridingRopeControl(); // Capture the original ride before any default or selector input is evaluated.
         if(ropeRide && /^action[1-8]$/.test(actionId||''))return window.GameplayInputRouter.createRopeControlExecutor(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake);
         if(!/^action[1-8]$/.test(actionId || ''))return executePhysicalGameplayAction; // Non-slot inputs do not need seated/provider lookup.
@@ -31170,7 +31180,7 @@
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
         }
-        if(phase==='press'&&heldOverflowSelection)return;
+        if(phase==='press'&&(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.()))return;
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (phase === 'release') {
@@ -31203,12 +31213,12 @@
         if (phase==='press'&&['action1','action2','action3'].includes(actionId)&&window.AdventuringJug?.held?.()
           &&!menuOpen&&!dialogueOpen&&!paused&&!farmEditMode&&!window.__mapEditorGizmoActive&&!window._desktopSelectionArc?.toolMenuOpen?.()&&!window._desktopSelectionArc?.entryMenuOpen?.()){
           if (actionId === 'action3' && dispatchWorldInputClaim(actionId, phase, source)) return;
-          runActionButtonAtSlot(Number(actionId.slice(-1)),actionId);return;
+          runActionButtonAtSlot(Number(actionId.slice(-1)),actionId,source);return;
         }
         if (phase === 'press' && (actionId === 'action1' || actionId === 'action2') && window.AdventuringTools?.isHoldingTorch?.()
           && !menuOpen && !dialogueOpen && !paused && !farmEditMode && !window.__mapEditorGizmoActive
           && !window._desktopSelectionArc?.toolMenuOpen?.() && !window._desktopSelectionArc?.entryMenuOpen?.()) {
-          runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId);
+          runActionButtonAtSlot(actionId === 'action1' ? 1 : 2, actionId, source);
           return; // In ordinary gameplay no context claim or placement override may take the two held torch slots.
         }
         if (phase === 'press' && window.FarmworkUI?.isPlanning?.()) {
@@ -31380,16 +31390,16 @@
             if (actionId === 'action1') actionHeldDown = true;
             const started = beginHeldItemActionDescriptor(btn.action);
             if (started) heldItemActionPresses.add(actionId);
-            else if (slot <= 3) executeActionButton(btn, actionId);
-            else runActionButtonAtSlot(slot); // A failed hold can still take the existing immediate path.
+            else if (slot <= 3) executeActionButton(btn, actionId, source);
+            else runActionButtonAtSlot(slot, actionId, source); // A failed hold can still take the existing immediate path.
             return;
           }
           const thrownBridge=window.HobunjiRangedWeaponArchetypes;
           const isThrown=btn?.action==='shoot' && thrownBridge?.isThrown?.(window.RangedWeapons?.equippedRangedKey?.());
           if(isThrown && thrownBridge.ownsThrownInput?.())return; // Another device owns the charge.
           if (slot <= 3) {
-            if (btn && btn.allowed !== false && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) executeActionButton(btn, actionId);
-          } else runActionButtonAtSlot(slot);
+            if (btn && btn.allowed !== false && !window.TribalGreatCamps?.blocksCombatAction?.(currentArea, btn.action)) executeActionButton(btn, actionId, source);
+          } else runActionButtonAtSlot(slot, actionId, source);
           if(isThrown && thrownBridge.ownsThrownInput?.())ordinaryThrownPresses.add(source);
           return;
         }
@@ -31427,7 +31437,7 @@
       function routeBoundGameplayPress(device, button, source, event, heldShift = null, worldOnly = false) {
         if(areaLoadingGeneration())return true;
         if (window.GameplayInputRouter.hasPhysical(source)) return true; // A controller selector may already have offered this edge.
-        if(heldOverflowSelection)return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
         let target; // The same candidate used for precedence owns the press.
         const actionId = window.InputBindings.resolveActionForButton(device, button, heldShift, id => (target = prepareWorldInput(id)));
         if (window.GameplayInputRouter.isWorldInput(actionId)) {
@@ -31565,13 +31575,19 @@
             window._desktopSelectionArc?.scrollEntries((Math.abs(stick.x)>=Math.abs(stick.y)?stick.x:stick.y)<0?-1:1);
           }
         }
+        const heldWorldArchStick = window._desktopSelectionArc?.entryControllerStick?.(); // Set only by a physically opened held entry arch, not generic entry menus.
         if (!heldOverflowSelection && window._desktopSelectionArc?.entryMenuOpen?.() && !rangedAmmoAction2Press.held && !potionAction3Press.held && !toolSelectPress.held) {
-          controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = 'selection';
-          if (look.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const selectionStick = heldWorldArchStick === 'left' ? move : look; // Reuse the ordinary opposite-hand rule; unheld entries still use right stick.
+          controllerCameraX = 0; controllerCameraY = 0;
+          if (heldWorldArchStick) input.x = input.y = 0; // Held world selection must not move out of interaction range.
+          rightStickOwner = heldWorldArchStick ? 'held selection (' + heldWorldArchStick + ')' : 'selection';
+          const openerSource = heldWorldArchStick && window._desktopSelectionArc?.entryControllerSource?.(); // A release frame commits the previous highlight, not a newly sampled stick direction.
+          const openerStillDown = !openerSource || window.ControllerInput?.frame?.()?.isDown?.(openerSource.slice('controller:'.length), {stickThreshold:INPUT_DEFAULTS.axisPressThreshold,triggerThreshold:INPUT_DEFAULTS.axisPressThreshold}) !== false;
+          if (openerStillDown && selectionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - (pollControllerInput._selectionArchMovedAt || 0) >= 220) {
               pollControllerInput._selectionArchMovedAt = now;
-              const axis = Math.abs(rx) >= Math.abs(ry) ? rx : ry; // Dominant right-stick direction advances the shared arch.
+              const axis = Math.abs(selectionStick.x) >= Math.abs(selectionStick.y) ? selectionStick.x : selectionStick.y;
               window._desktopSelectionArc.scrollEntries(axis < 0 ? -1 : 1);
             }
           }
@@ -31618,7 +31634,7 @@
             }
           }
         }
-        const heldControllerArch = !!heldOverflowSelection || rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
+        const heldControllerArch = !!heldWorldArchStick || !!heldOverflowSelection || rangedAmmoAction2Press.held || potionAction3Press.held || toolSelectPress.held; // Preserve the physical opener edge and prevent virtual stick buttons from dispatching a second selection action.
         const down = new Set();
         pad.buttons.forEach((button, index) => { if (button?.pressed) down.add(`Button${index}`); });
         if ((pad.buttons[6]?.value || 0) >= INPUT_DEFAULTS.axisPressThreshold) down.add('LeftTrigger');
@@ -31646,7 +31662,7 @@
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift, true);
           }
         }
-        if (heldShift) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
+        if (heldShift && !heldWorldArchStick) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
         const targetSelectorOpen = window._desktopSelectionArc?.isOpen?.() === true || window.SocialActionWheel?.isOpen?.() === true
           || window.FurniturePlacer?.isOpen?.() === true; // Existing menus keep ownership of the stick.
         let worldStickOwned = false; // A remapped stick interaction outranks target cycling without an extra per-frame collection.
@@ -31935,6 +31951,7 @@
         if (window.__mapEditorGizmoActive) { e.preventDefault(); return true; }
         if (menuOpen || farmEditMode) return false;
         const dir = e.deltaY > 0 ? 1 : -1;
+        if(window._desktopSelectionArc?.entryControllerStick?.()){e.preventDefault();return true;} // A mouse wheel cannot navigate or zoom during a controller-owned world hold.
         if(heldOverflowSelection){e.preventDefault();window._desktopSelectionArc?.scrollEntries(-dir);return true;}
         const heldEntrySelectorKind = window._desktopSelectionArc?.heldSelectionKind?.(); // Includes keyboard/controller and pointer-held action buttons.
         if (isDesktop && (potionAction3Press.down || heldEntrySelectorKind === 'potions')) {
