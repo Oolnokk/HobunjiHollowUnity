@@ -19,7 +19,7 @@
   const ACTION_ID = 'temple_pray'; // Used by Action 3 while the player is seated in a temple pew on Anan.
   const ACTION_BUTTON_ID = 'btnAction3'; // Leaves Action 1 Stand and Action 2 Wait untouched while seated.
   const DOT_AFFLICTIONS = new Set(['bleedingHealth', 'poisonedHealth', 'burningHealth', 'kindlingHealth', 'corrodedHealth']); // Narshangetic resistance applies only to Health DoT buildup, not every Damage-family affliction.
-  const CHANGE_SUMMARY = 'Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
+  const CHANGE_SUMMARY = 'Anan prayer recognizes long pews and transformed seat handoffs. Rested: three in-game hours without yawning after any positive Sleep or seated Wait; Well Rested: 24h bonuses only after eight hours of sleep.'; // Shown in mobile-readable diagnostics.
 
   const PRAYERS = Object.freeze({
     naoine: Object.freeze({ id: 'naoine', name: "Nao'ine Prayer", icon: '🌿', healingMultiplier: 1.20, skillStacks: Object.freeze({ foraging: 3, farming: 3 }), description: '+20% healing; +3 Foraging and Farming.' }),
@@ -136,7 +136,8 @@
 
   function seatedInTemplePew() {
     const sit = window.__hobunjiFurnitureDebug?.sitState; // Shared player seat state includes the exact furniture key and sit phase.
-    return !!sit && sit.phase !== 'out' && (sit.furnitureKey === 'bench' || sit.furnitureKey === 'benchFurniture') && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
+    const key = window.SeatSurfacePlacementTransform?.baseKeyFor?.(sit?.furnitureKey) || sit?.furnitureKey; // NPC seat handoffs may use a transformed runtime alias rather than the visual bench key.
+    return !!sit && sit.phase !== 'out' && (key === 'bench' || key === 'benchFurniture' || key === 'benchLong' || key === 'benchLongFurniture') && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
   }
 
   function promptEligible() {

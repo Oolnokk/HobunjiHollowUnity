@@ -805,6 +805,14 @@
     leg(-.68, .18, .27, .12, .75), leg(.68, .18, .27, .12, .75),
   ];
 
+  // Authored long pew uses the same wood and seat/back proportions as the short bench.
+  CATALOG.benchLong = [
+    box(0, .182, 0, 2.19375, .06, .4164, 1),
+    box(0, .431, -.192585, 2.169375, .458, .03123, 1),
+    leg(-1.0684325, -.1899825, .152, .056875, .85), leg(1.0684325, -.1899825, .152, .056875, .85),
+    leg(-1.0684325, .1899825, .152, .056875, .85), leg(1.0684325, .1899825, .152, .056875, .85),
+  ];
+
   CATALOG.bookshelf = cabinetRecipe(2, 1, 1.5, 3);
 
   CATALOG.bucket = [

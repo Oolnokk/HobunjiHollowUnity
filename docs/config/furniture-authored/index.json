@@ -34,6 +34,10 @@
       "file": "config/furniture-authored/bench.json"
     },
     {
+      "key": "benchLong",
+      "file": "config/furniture-authored/benchLong.json"
+    },
+    {
       "key": "benchlog",
       "file": "config/furniture-authored/benchlog.json"
     },
