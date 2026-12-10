@@ -128,7 +128,7 @@
   // dial them down).
   function _rollTreasureChance(id, fallbackChance) {
     const entry = _treasureChestEntry(id);
-    if (entry && !window.ConditionRegistry.entryEligible(entry, deps.lootShopWorldState())) return false;
+    if (entry && window.ConditionRegistry?.entryEligible && !window.ConditionRegistry.entryEligible(entry, deps.lootShopWorldState())) return false;
     const chance = entry?.chance != null ? entry.chance : fallbackChance;
     return deps.rnd() < chance;
   }
@@ -190,7 +190,7 @@
       const steps = Math.floor((max - min) / step) + 1;
       bundle.gold = min + Math.floor(deps.rnd() * steps) * step;
     }
-    if (_rollTreasureChance('potion', 0.35)) {
+    if (_rollTreasureChance('potion', 0.35) && window.AlchemySystem?.RECIPE_DEFS) {
       const recipes = Object.values(window.AlchemySystem.RECIPE_DEFS); // Only explicitly authored valid reactions can enter treasure.
       const chosen = recipes[Math.floor(deps.rnd() * recipes.length)]; // Seeded treasure choice.
       if (chosen && deps.rnd() < 0.25) bundle.recipeItemKey = window.AlchemySystem.ensureRecipeScrollItemDef(chosen.id);
@@ -199,7 +199,7 @@
     if (_rollTreasureChance('combatManual', 0.08)) {
       bundle.combatManualKey = window.TechniqueScrolls?.rollManualKey?.({ random: deps.rnd }) || null; // Used as the rare, ability-specific combat-manual roll.
     }
-    if (_rollTreasureChance('clothing', 0.25)) {
+    if (_rollTreasureChance('clothing', 0.25) && window.DyeSystem?.getCatalog && deps.getStoreClothingPieces?.()?.length && window.DyeSystem.getCatalog()?.length) {
       const catalog = window.DyeSystem.getCatalog();
       const pieces = deps.getStoreClothingPieces();
       const piece = pieces[Math.floor(deps.rnd() * pieces.length)];
@@ -213,7 +213,10 @@
         sprite: deps.clothingSpriteForCosmetic(piece.id),
       };
     }
-    return _addHigherTierTreasure(bundle, treasureTier(tier));
+    _addHigherTierTreasure(bundle, treasureTier(tier));
+    const progress = window.EnemyTierProgression?.townProgress?.() ?? 0; // Modest within-tier gold progression, in addition to the existing shift toward rarer tiers.
+    bundle.gold = Math.round(bundle.gold * (1 + 0.5 * progress));
+    return bundle;
   }
 
   // Every chest guarantees at least one Mystery Dye item, averaging 1-3 —
@@ -421,53 +424,7 @@
             parts.push('✨ 12g');
           }
         }
-        for (const metalKey of (loot.metalKeys || [])) {
-          const key = deps.metalBarItemKey(metalKey);
-          deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[key] || 0) + 1);
-          parts.push((deps.ITEM_DEFS[key]?.icon || '🔶') + ' ' + deps.METAL_DEFS[metalKey].label + ' Bar');
-        }
-        for (const dyeItemKey of (loot.dyeItemKeys || [])) {
-          deps.inventory[dyeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[dyeItemKey] || 0) + 1);
-          parts.push((deps.ITEM_DEFS[dyeItemKey]?.icon || '🎨') + ' ' + (deps.ITEM_DEFS[dyeItemKey]?.label || 'Mystery Dye'));
-        }
-        if (loot.gold > 0) {
-          deps.inventory.gold = (deps.inventory.gold || 0) + loot.gold;
-          parts.push('💰' + loot.gold + 'g');
-        }
-        if (loot.potionKey) {
-          const beforePotion = Math.max(0, Number(deps.inventory[loot.potionKey]) || 0); // Before-count for clipped treasure grants.
-          deps.inventory[loot.potionKey] = Math.min(window.InventoryStacks.MAX_TOTAL, beforePotion + 1);
-          window.AlchemySystem?.recordPotionAcquisition?.(loot.potionKey, deps.inventory[loot.potionKey] - beforePotion); // Found bottles use the stable real-reagent recipe.
-          parts.push((deps.ITEM_DEFS[loot.potionKey]?.icon || '🧪') + ' ' + (deps.ITEM_DEFS[loot.potionKey]?.label || 'Potion'));
-        }
-        if (loot.recipeItemKey) {
-          deps.inventory[loot.recipeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.recipeItemKey] || 0) + 1);
-          parts.push((deps.ITEM_DEFS[loot.recipeItemKey]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[loot.recipeItemKey]?.label || 'Alchemy Recipe'));
-        }
-        if (loot.combatManualKey) {
-          deps.inventory[loot.combatManualKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.combatManualKey] || 0) + 1);
-          parts.push((deps.ITEM_DEFS[loot.combatManualKey]?.icon || '📕') + ' ' + (deps.ITEM_DEFS[loot.combatManualKey]?.label || 'Combat Manual'));
-        }
-        if (loot.clothing) {
-          deps.getPackClothing().push({ ...loot.clothing });
-          parts.push('👘 ' + loot.clothing.label);
-        }
-        for (const key of [loot.breedingPotionKey, loot.masteryScrollKey]) {
-          if (!key) continue;
-          const before = Math.max(0, Number(deps.inventory[key]) || 0); // Prevent announcing capped-out stacks as acquired.
-          deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1);
-          const added = deps.inventory[key] - before;
-          if (key === loot.breedingPotionKey) window.AlchemySystem?.recordPotionAcquisition?.(key, added); // Found potion provenance matches ordinary chest rewards.
-          if (added) parts.push((deps.ITEM_DEFS[key]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[key]?.label || (key === loot.breedingPotionKey ? 'Breeding Potion' : 'Mastery Scroll')));
-        }
-        if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, 'buried-treasure') || [])); // New simple trinkets enter character gear and spend Attunement when equipped.
-        if (loot.enchantedRelic) {
-          const key = window.HarlyaoRelics?.encodeBoundKey?.(loot.enchantedRelic); // Encoded shape/enchantments survive save/reload and Garanki unbinding.
-          if (key && window.HarlyaoRelics?.ensureBoundItemDef?.(key) && !(deps.inventory[key] > 0)) {
-            deps.inventory[key] = 1; // Chest's own canonical save follows placement removal; no early relic-only save.
-            parts.push('🗡️ ' + (deps.ITEM_DEFS[key]?.label || 'Bound Enchanted Weapon'));
-          }
-        }
+        parts.push(...grantTreasureBundle(loot, 'buried-treasure'));
         placement.found = true;
         rememberChestClaim(mapId, placement); // The permanent weekly claim survives even if scene disposal loses the placement array.
         window.HobunjiActivityEvents?.emit('chest_opened', { buried: true, mapId });
@@ -748,6 +705,66 @@
   // Ordinary chest openings retain their richer bundle format. Mixed corpse
   // tables need inventory stacks, so adapt that exact generator output here
   // rather than independently approximating its metal/dye/manual chances.
+  function rollTreasureBundle(tier = 1) {
+    if (!deps?.getLootPools || typeof deps.rnd !== 'function') return null;
+    return _rollTreasureLootBundle(tier);
+  }
+
+  // Chest and Gullet rewards share the full grant path, including unique gear,
+  // bound relics, potion provenance and the inventory stack cap.
+  function grantTreasureBundle(loot, source = 'buried-treasure') {
+    if (!loot || !deps?.inventory) return null;
+    const parts = [];
+    for (const metalKey of (loot.metalKeys || [])) {
+      const key = deps.metalBarItemKey(metalKey);
+      deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[key] || 0) + 1);
+      parts.push((deps.ITEM_DEFS[key]?.icon || '🔶') + ' ' + deps.METAL_DEFS[metalKey].label + ' Bar');
+    }
+    for (const dyeItemKey of (loot.dyeItemKeys || [])) {
+      deps.inventory[dyeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[dyeItemKey] || 0) + 1);
+      parts.push((deps.ITEM_DEFS[dyeItemKey]?.icon || '🎨') + ' ' + (deps.ITEM_DEFS[dyeItemKey]?.label || 'Mystery Dye'));
+    }
+    if (loot.gold > 0) {
+      deps.inventory.gold = (deps.inventory.gold || 0) + loot.gold;
+      parts.push('💰' + loot.gold + 'g');
+    }
+    if (loot.potionKey) {
+      const beforePotion = Math.max(0, Number(deps.inventory[loot.potionKey]) || 0); // Before-count for clipped treasure grants.
+      deps.inventory[loot.potionKey] = Math.min(window.InventoryStacks.MAX_TOTAL, beforePotion + 1);
+      window.AlchemySystem?.recordPotionAcquisition?.(loot.potionKey, deps.inventory[loot.potionKey] - beforePotion); // Found bottles use the stable real-reagent recipe.
+      parts.push((deps.ITEM_DEFS[loot.potionKey]?.icon || '🧪') + ' ' + (deps.ITEM_DEFS[loot.potionKey]?.label || 'Potion'));
+    }
+    if (loot.recipeItemKey) {
+      deps.inventory[loot.recipeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.recipeItemKey] || 0) + 1);
+      parts.push((deps.ITEM_DEFS[loot.recipeItemKey]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[loot.recipeItemKey]?.label || 'Alchemy Recipe'));
+    }
+    if (loot.combatManualKey) {
+      deps.inventory[loot.combatManualKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.combatManualKey] || 0) + 1);
+      parts.push((deps.ITEM_DEFS[loot.combatManualKey]?.icon || '📕') + ' ' + (deps.ITEM_DEFS[loot.combatManualKey]?.label || 'Combat Manual'));
+    }
+    if (loot.clothing) {
+      deps.getPackClothing().push({ ...loot.clothing });
+      parts.push('👘 ' + loot.clothing.label);
+    }
+    for (const key of [loot.breedingPotionKey, loot.masteryScrollKey]) {
+      if (!key) continue;
+      const before = Math.max(0, Number(deps.inventory[key]) || 0); // Prevent announcing capped-out stacks as acquired.
+      deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1);
+      const added = deps.inventory[key] - before;
+      if (key === loot.breedingPotionKey) window.AlchemySystem?.recordPotionAcquisition?.(key, added); // Found potion provenance matches ordinary chest rewards.
+      if (added) parts.push((deps.ITEM_DEFS[key]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[key]?.label || (key === loot.breedingPotionKey ? 'Breeding Potion' : 'Mastery Scroll')));
+    }
+    if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, source) || [])); // New simple trinkets enter character gear and spend Attunement when equipped.
+    if (loot.enchantedRelic) {
+      const key = window.HarlyaoRelics?.encodeBoundKey?.(loot.enchantedRelic); // Encoded shape/enchantments survive save/reload and Garanki unbinding.
+      if (key && window.HarlyaoRelics?.ensureBoundItemDef?.(key) && !(deps.inventory[key] > 0)) {
+        deps.inventory[key] = 1; // Chest's own canonical save follows placement removal; no early relic-only save.
+        parts.push('🗡️ ' + (deps.ITEM_DEFS[key]?.label || 'Bound Enchanted Weapon'));
+      }
+    }
+    return parts;
+  }
+
   function rollTreasureLootAsItems(context = {}) {
     if (!deps?.getLootPools || typeof deps.rnd !== 'function') return null; // A partially initialized dungeon-test / pre-bootstrap wilderness adapter falls back to LootRolling's original flat entries.
     const bundle = _rollTreasureLootBundle();
@@ -771,6 +788,9 @@
     weekIndex,
     TREASURE_TIERS,
     rollTreasureTier,
+    rollTreasureBundle,
+    grantTreasureBundle,
+    refreshTreasureInventory: () => { deps?.refreshItemScroll?.(); deps?.buildInventoryGrid?.(); deps?.buildPackClothingSection?.(); },
     rollTreasureLootAsItems,
     rollTreasureMetalBarLoot,
     buildChestMesh: _buildTreasureChestMesh, // Shared surface chest model for bandit camps.
