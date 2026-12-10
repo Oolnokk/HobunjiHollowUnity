@@ -2108,6 +2108,13 @@
     try { context.pngOccluders=root.PngPlaneOutlineOccluder?.snapshot?.()||null; } catch (_) {}
     try { context.banditCamps=nearestHitchCamps(area,root.Combat?.deps?.player); } catch (_) {}
     try { context.pixelWork=root.PixelWorkYield?.hitchContext?.() || null; } catch (_) {} // Snapshot only on captured outliers; no per-frame pixel census.
+    try {
+      const march = root.HarlyaoNightMarch; // Capture-only census, never a per-frame scene traversal.
+      if(march) {
+        const suppressed = march.suppressesExterior?.(area) === true;
+        context.harlyaoMarch = {suppressed, ...(suppressed ? march.visualComplexitySnapshot?.() : null)};
+      }
+    } catch (_) {}
     try { context.animalAppearance=root.CreatureGeneticsRender?.memorySnapshot?.() || null; } catch (_) {} // Queue/service latency of first-pet art is included in mobile hitch exports.
     return context;
   }

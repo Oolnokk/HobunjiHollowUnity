@@ -78,11 +78,12 @@ const cdnRoot = 'https://cdn.jsdelivr.net/gh/Oolnokk/HobunjiHollowUnity@TEST_COM
 const timeouts = new Set(); // Advances stalled image timers quickly without waiting 15 seconds in CI.
 const setTimeoutFast = fn => { const timer = setTimeout(fn, 2); timeouts.add(timer); return timer; };
 const clearTimeoutFast = timer => { clearTimeout(timer); timeouts.delete(timer); };
+const runtimeGlobal = {}; // Inject the optional shared source owner without mutating Node's global object.
 const { loadImg } = new Function('Image','URL','document','_puAssetBase','IMG_CACHE','portraitImageLoadDebug',
   'PORTRAIT_IMAGE_RETRY_BASE_MS','PORTRAIT_IMAGE_RETRY_MAX_MS','PORTRAIT_IMAGE_REQUEST_TIMEOUT_MS',
-  'setTimeout','clearTimeout',runSource)(
+  'setTimeout','clearTimeout','globalThis',runSource)(
   FakeImage, URL, { baseURI: 'https://raw.githack.com/Oolnokk/HobunjiHollowUnity/TEST_COMMIT/docs/tools/animation-author/index.html' },
-  cdnRoot, new Map(), debug, 1000, 30000, 15000, setTimeoutFast, clearTimeoutFast
+  cdnRoot, new Map(), debug, 1000, 30000, 15000, setTimeoutFast, clearTimeoutFast, runtimeGlobal
 );
 
 (async () => {
@@ -94,6 +95,14 @@ const { loadImg } = new Function('Image','URL','document','_puAssetBase','IMG_CA
   assert.equal(debug.timeouts, 1, 'a silent image stall must register in the existing portrait diagnostics');
   assert.equal(timeouts.size, 0, 'image request timers must be released on load/fail');
 
+  const cached = new FakeImage(); // A preload hit should not start a transport request or timeout.
+  const cachedPath = 'portraitsprites/arm-L_mashtz_m.png';
+  const beforeRequests = seen.length;
+  runtimeGlobal.FullPreloadRuntime = { getDecodedImage: url => url === cdnRoot + cachedPath ? cached : null };
+  assert.equal(await loadImg(cachedPath), cached, 'shared source remains usable after editor timeout shim installation');
+  assert.equal(seen.length, beforeRequests, 'shared hit avoids both mirror requests');
+  assert.equal(timeouts.size, 0, 'shared hit installs no transport timeout');
+  assert.equal(await loadImg(cachedPath), cached, 'portrait cache retains its normal synchronous-hit path');
   const mainStart = html.indexOf('<script>\n(() => {'), mainEnd = html.indexOf('\n})();\n</script>', mainStart);
   assert(mainStart > 0 && mainEnd > mainStart);
   new Function(html.slice(mainStart + '<script>\n'.length, mainEnd) + '\n})();');

@@ -1594,6 +1594,13 @@
   const marchPiercingProxies=new WeakMap(); // Borrowed geometry/materials, not separately owned GPU assets.
   const marchPiercingHidden=[]; // Restore base visibility even if an auxiliary render fails.
   const marchPiercingSources=new Map(); // Frame-local source transforms, refreshed after the native pose compositor.
+  function traverseMarchVisible(root,scene,visit){
+    if(!glyphAttachedAndVisible(root,scene))return;
+    // Native visible traversal prunes hidden subtrees rather than visiting
+    // every descendant and walking its ancestors for each candidate mesh.
+    if(typeof root.traverseVisible==='function')root.traverseVisible(visit);
+    else root.traverse(node=>{if(glyphAttachedAndVisible(node,scene))visit(node);});
+  }
   function prepareMarchPiercing(scene,camera){
     const march=window.HarlyaoNightMarch;
     if(!lightingDeps||!scene?.traverse||!march?.suppressesExterior?.(lightingDeps.getCurrentArea?.()))return false;
@@ -1615,8 +1622,8 @@
     if(cull){kanthicFrustum||=new THREE.Frustum();kanthicFrustumMatrix||=new THREE.Matrix4();camera.updateWorldMatrix?.(true,false);kanthicFrustum.setFromProjectionMatrix(kanthicFrustumMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));}
     march.forEachPiercingRoot(scene,root=>{
       root.updateWorldMatrix?.(true,true);
-      root.traverse(mesh=>{
-        if(!mesh.isMesh||!mesh.geometry||!mesh.material||!glyphAttachedAndVisible(mesh,scene))return;
+      traverseMarchVisible(root,scene,mesh=>{
+        if(!mesh.isMesh||!mesh.geometry||!mesh.material)return;
         const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
         if(!materials.some(m=>m?.userData?.hobunjiGhostified)||(cull&&mesh.frustumCulled!==false&&!mesh.isSkinnedMesh&&!kanthicFrustum.intersectsObject(mesh)))return;
         let proxy=marchPiercingProxies.get(mesh);

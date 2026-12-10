@@ -47,8 +47,8 @@ async function main() {
   // A single native-size Grehlr layer (3000 x 2250 x 4 = 27 MB) is larger
   // than the default 24 MiB cache. Its completion must not discard useful art.
   const cacheSource = recolor.slice(recolor.indexOf('  const _recolorCache'), recolor.indexOf('  async function recoloredBase'));
-  function recolorHarness(search = '') {
-    const env = { Promise, URLSearchParams, location: { search } }; // Use the caller's Promise realm so the production resolution handler runs before the awaited assertion.
+  function recolorHarness(search = '', profile = {}) {
+    const env = { Promise, URLSearchParams, location: { search }, ...profile }; // Use the caller's Promise realm so the production resolution handler runs before the awaited assertion.
     vm.runInNewContext(cacheSource + '\nthis.api = { cache: _recolorCache, put: rememberRecolor, get: cachedRecolor, budget: RECOLOR_CACHE_BYTES, stats: recolorStats, bytes: () => recolorBytes };', env);
     return env.api;
   }
@@ -76,6 +76,20 @@ async function main() {
   assert.equal(desktop.stats.peakBytes, 27000000);
   for (const input of ['0', '-1', '129', 'Infinity', '24.5', 'foo', '']) {
     assert.equal(recolorHarness('?recolorCacheMiB=' + input).budget, 24 * 1024 * 1024);
+  }
+  const pc8 = { navigator: {deviceMemory:8}, matchMedia:()=>({matches:false}) };
+  const pc4 = { navigator: {deviceMemory:4}, matchMedia:()=>({matches:false}) };
+  const phone8 = { navigator: {deviceMemory:8}, matchMedia:()=>({matches:true}) };
+  assert.equal(recolorHarness('', pc8).budget,128*1024*1024);
+  assert.equal(recolorHarness('', pc4).budget,24*1024*1024);
+  assert.equal(recolorHarness('', phone8).budget,24*1024*1024);
+  assert.equal(recolorHarness('?recolorCacheMiB=48', pc8).budget,48*1024*1024);
+  for (const [profile,expected] of [[pc8,96],[pc4,24],[phone8,24]]) {
+    const env={window:{}, ...profile};
+    vm.runInNewContext(fs.readFileSync('docs/js/creature-texture-cache.js','utf8'),env);
+    const cache=env.window.CreatureTextureCache.create('profile');
+    assert.equal(cache.snapshot().unusedBudgetBytes,expected*1024*1024);
+    assert.equal(cache.snapshot().unusedEntryLimit,expected===96?256:64);
   }
   const pressure = recolorHarness();
   const layer = Promise.resolve({width: 2048, height: 2048});

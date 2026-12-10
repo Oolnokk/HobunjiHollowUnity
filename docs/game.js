@@ -28053,6 +28053,7 @@
               await Promise.allSettled([...npcSpawnPromises.values()]);
               return prepareFullBootCreatureArt(generation);
             },
+            releaseArtPins:()=>{for(const pin of fullBootArtPins.values())_genotypeTextureResidency.release(pin);fullBootArtPins.clear();}, // Cancel outstanding reservations even when a compose never settles.
             activeScene:()=>window.GridTileAccessors.getActiveScene(),
             camera,renderer,
           });
@@ -28272,10 +28273,19 @@
           if (!window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
             if (currentArea === 'farm' || currentArea === 'town' || _isZoneArea(currentArea) || _isCavernBuildingArea(currentArea)) {
               const spawnPerf = window.PerfProfiler?.begin('bandit+wildlife spawn'); // Separate from 'hostiles' below, which only covers already-spawned AI ticking.
+              const spawnTrace = window.PerfProfiler?.isTimingActive?.() ? window.PerfProfiler : null; // Disaggregate the four existing owners without extra work when profiling is off.
+              const perceptionTiming = spawnTrace?.begin('spawn: companion perception');
               window.BanditCamps.updateCompanionPerception(dt);
+              spawnTrace?.end(perceptionTiming);
+              const encounterTiming = spawnTrace?.begin('spawn: random encounters');
               window.BanditCamps.updateRandomEncounters(dt);
+              spawnTrace?.end(encounterTiming);
+              const bannerTiming = spawnTrace?.begin('spawn: camp banners and retirement');
               window.BanditCamps.updateCampBanners(dt);
+              spawnTrace?.end(bannerTiming);
+              const wildlifeTiming = spawnTrace?.begin('spawn: wildlife and cave runtime');
               window.WildlifeSpawn.updateHostileSpawning(dt);
+              spawnTrace?.end(wildlifeTiming);
               window.PerfProfiler?.end(spawnPerf);
               const hostilePerf = window.PerfProfiler?.begin('hostiles'); // Measures the complete current-area hostile AI and visual synchronization pass.
               updateHostiles(dt);
@@ -36151,10 +36161,10 @@
         characterGroundShadowSurfaceOffset, npcSeatTransformForTarget, _zoneScenes, _zoneLayouts,
       });
 
-      const fullBootArtPins=new Map(); // Holds actual generated texture cache entries, not a second composition cache.
+      const fullBootArtPins=new Map(); // Only in-flight startup reservations; successful frames become evictable warm entries.
       async function prepareFullBootCreatureArt(generation) {
         const api=window.CreatureGeneticsRender;
-        const stats={prepared:0,failed:0,skipped:0,budgetBytes:384*1024*1024,
+        const stats={prepared:0,failed:0,skipped:0,budgetBytes:window.FullPreloadRuntime?.artBudgetBytes ?? 384*1024*1024,
           firstPrepared:0,firstFailed:0,firstSkipped:0,extraPrepared:0,extraFailed:0,extraSkipped:0,cached:0}; // Report first appearances separately from optional poses.
         if(!api)return stats;
         const active=()=>window.FullPreloadRuntime?.isActive?.(generation)===true; // Guard every async preload boundary.
@@ -36195,23 +36205,27 @@
           if(seen.has(request.key))return;
           seen.add(request.key);
           const existing=_genotypeTexCache.front.has(request.key);
-          if(!existing&&_genotypeTextureResidency.snapshot().estimatedBytes>=stats.budgetBytes){
+          const residency=_genotypeTextureResidency.snapshot(); // Shared generated-art budget includes farm textures and live working sets.
+          if(!existing&&(residency.aggregateEstimatedBytes??residency.estimatedBytes)+15*1024*1024>stats.budgetBytes){ // Worst-case 1024² RGBA canvas + two mipmapped textures (<15 MiB).
             stats.skipped++;stats[stage+'Skipped']++;return;
           }
-          const pin={};_genotypeTextureResidency.retain(pin,request.key);
+          const pin={};_genotypeTextureResidency.retain(pin,request.key);fullBootArtPins.set(request.key,pin);
           let retained=false; // Release every unsuccessful or cancelled reservation.
           try{
             _getGenotypeTextures(request.kind,request.frame,request.genotype,request.blink,request.priority);
             await Promise.resolve(_genotypeTexPending.get(request.key));
             if(!active())return;
             if(_genotypeTexCache.front.has(request.key)){
-              fullBootArtPins.set(request.key,pin);retained=true;
+              retained=true; // Demoted to the evictable warm tier in finally, never a permanent live owner.
               stats.prepared++;stats[stage+'Prepared']++;
               if(existing)stats.cached++;
             }else{stats.failed++;stats[stage+'Failed']++;}
           }catch(error){
             if(active()){stats.failed++;stats[stage+'Failed']++;window.__farmLog?.('[full preload] animal art: '+String(error?.message||error),'warn');}
-          }finally{if(!retained)_genotypeTextureResidency.release(pin);}
+          }finally{
+            if(fullBootArtPins.get(request.key)===pin)fullBootArtPins.delete(request.key);
+            if(retained)_genotypeTextureResidency.releaseWarm(pin);else _genotypeTextureResidency.release(pin);
+          }
         }
         for(const request of first){if(!active())return stats;await prepare(request,'first');}
         for(const request of extras){if(!active())return stats;await prepare(request,'extra');}
