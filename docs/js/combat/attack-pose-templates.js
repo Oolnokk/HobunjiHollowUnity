@@ -43,6 +43,9 @@
   // Visuals are keyed by the base technique, never the enabled or satisfied
   // conditions. Values are hand-relative in the shared pose space, not extra
   // arm/weapon offsets. Keep impact poses facing the same dependency-owned cone.
+  // Thrust endpoints use the Mao'ao hand anchor and melee-spacing calibration:
+  // the chamber is lateral, the extension converges in front of the aim axis,
+  // and combined tool/body yaw points along that inward-forward travel.
   // Each pair is [right, up, forward, pitch, yaw, body yaw, roll, sink %].
   function quick(label, editorId, windup, strike, path, form, dirSign = 1) {
     return { label, editorId, form, style: form, dirSign,
@@ -55,7 +58,7 @@
   const QUICK_ATTACKS = deepFreeze({
     // A small, direct snap into the opening left by a missed attack.
     opportunistJab: quick('Opportunist Strike', 'quick_opportunist',
-      [-0.035, 0.09, -0.1, 4, 4, -4, -2, 3], [-0.045, 0.09, 0.23, 0, -4, 4, 0, 3], 'body-clear', 'thrust'),
+      [-0.035, 0.09, -0.1, 4, 36, -8, -2, 3], [0.125, 0.09, 0.23, 0, 10, 18, 0, 3], 'body-clear', 'thrust'),
     // Drop the body and cut down toward the unsteady target's footing.
     balanceBreaker: quick('Balance Breaker', 'quick_balanceBreaker',
       [-0.09, 0.08, 0.14, 3, 2, -61, 4, 8], [-0.075, 0, 0.19, 28, 0, 65, -4, 15], 'calculated', 'sweep'),
@@ -67,7 +70,7 @@
       [-0.09, 0.035, 0.14, 18, 1, -61, 3, 9], [-0.07, 0.31, 0.19, -34, 1, 63, -3, 2], 'calculated', 'sweep'),
     // Brace low and intercept an approaching enemy without chasing the blow.
     momentumBreaker: quick('Momentum Breaker', 'quick_momentumBreaker',
-      [-0.12, 0.085, -0.1, 2, 3, -3, 8, 15], [-0.12, 0.09, 0.23, 0, -3, 3, 8, 15], 'body-clear', 'thrust'),
+      [-0.12, 0.085, -0.1, 2, 37, 0, 8, 15], [0.154, 0.09, 0.23, 0, 25, 12, 8, 15], 'body-clear', 'thrust'),
     // Recoil into a raised cross-guard, then answer the recent hit with a backhand.
     retaliator: quick('Retaliator', 'quick_retaliator',
       [-0.13, 0.25, 0.12, -26, 1, -58, -8, 10], [-0.08, 0.13, 0.19, 2, 2, 62, 2, 5], 'calculated', 'sweep', -1),
@@ -88,7 +91,7 @@
       [-0.16, 0.1, 0.16, 0, -4, -96, -3, 4], [-0.08, 0.12, 0.24, 0, 4, 108, 3, 4], 'calculated', 'sweep'),
     // A precise finishing drive with maximum reach, aimed at the body rather than the feet.
     mercySpike: quick('Mercy Strike', 'quick_mercy',
-      [-0.1, 0.105, -0.22, 3, 5, -5, 0, 4], [-0.1, 0.105, 0.32, -1, -5, 5, 0, 7], 'body-clear', 'thrust'),
+      [-0.1, 0.105, -0.22, 3, 30, -8, 0, 4], [0.093, 0.105, 0.32, -1, 4, 18, 0, 7], 'body-clear', 'thrust'),
   });
 
   // Counterparts keep each technique's visual accent, but use the other
@@ -98,16 +101,16 @@
   // mirrored Pick-Shovel reach, Bronze Hoe height, and held Counter Shield reach.
   const QUICK_ALTERNATES = deepFreeze({
     opportunistJab: [[-0.035, 0.09, 0.145, 2, 0, -49, 0, 3], [-0.045, 0.09, 0.19, 0, 2, 53, 0, 3], 'calculated'],
-    balanceBreaker: [[-0.1, 0.08, -0.16, 5, 7, -7, 0, 8], [-0.1, 0, 0.27, 26, -7, 7, 2, 15], 'body-clear'],
-    crossStrike: [[-0.12, 0.18, -0.15, -12, -9, 9, 4, 4], [-0.085, 0.06, 0.3, 12, 8, -8, -4, 6], 'body-clear'],
-    groundingStrike: [[-0.09, 0.055, -0.17, 12, 6, -6, 0, 9], [-0.08, 0.3, 0.29, -32, -6, 6, 0, 2], 'body-clear'],
+    balanceBreaker: [[-0.1, 0.08, -0.16, 5, 34, -8, 0, 8], [0.105, 0, 0.27, 26, 8, 18, 2, 15], 'body-clear'],
+    crossStrike: [[-0.12, 0.18, -0.15, -12, 35, -8, 4, 4], [0.09, 0.06, 0.3, 12, 9, 18, -4, 6], 'body-clear'],
+    groundingStrike: [[-0.09, 0.055, -0.17, 12, 32, -8, 0, 9], [0.095, 0.3, 0.29, -32, 6, 18, 0, 2], 'body-clear'],
     momentumBreaker: [[-0.1, 0.085, 0.15, 3, 2, -50, 5, 15], [-0.1, 0.09, 0.22, 1, 0, 55, 3, 15], 'calculated'],
-    retaliator: [[-0.13, 0.24, -0.14, -18, -9, 9, 6, 10], [-0.1, 0.13, 0.29, 0, 7, -7, -2, 5], 'body-clear'],
-    reelingStrike: [[-0.14, 0.075, -0.19, 4, 9, -9, -3, 5], [-0.105, 0.085, 0.31, 2, -9, 9, 1, 5], 'body-clear'],
-    crushingCorner: [[-0.14, 0.24, -0.12, -15, 5, -5, -3, 5], [-0.15, 0.045, 0.22, 28, -5, 5, -4, 14], 'body-clear'],
-    bloodiedResolve: [[-0.16, 0.015, -0.2, 17, 9, -9, -5, 15], [-0.12, 0.22, 0.3, -22, -9, 9, 4, 2], 'body-clear'],
-    exhaustCutter: [[-0.11, 0.2, -0.16, -8, 6, -6, 2, 4], [-0.11, 0.075, 0.27, 13, -6, 6, -2, 9], 'body-clear'],
-    backstabFlick: [[-0.15, 0.105, -0.19, 1, 11, -11, -3, 4], [-0.115, 0.12, 0.31, -2, -10, 10, 3, 4], 'body-clear'],
+    retaliator: [[-0.13, 0.24, -0.14, -18, 36, -8, 6, 10], [0.095, 0.13, 0.29, 0, 10, 18, -2, 5], 'body-clear'],
+    reelingStrike: [[-0.14, 0.075, -0.19, 4, 33, -8, -3, 5], [0.085, 0.085, 0.31, 2, 7, 18, 1, 5], 'body-clear'],
+    crushingCorner: [[-0.14, 0.24, -0.12, -15, 40, -8, -3, 5], [0.131, 0.045, 0.22, 28, 14, 18, -4, 14], 'body-clear'],
+    bloodiedResolve: [[-0.16, 0.015, -0.2, 17, 34, -8, -5, 15], [0.09, 0.22, 0.3, -22, 8, 18, 4, 2], 'body-clear'],
+    exhaustCutter: [[-0.11, 0.2, -0.16, -8, 34, -8, 2, 4], [0.105, 0.075, 0.27, 13, 8, 18, -2, 9], 'body-clear'],
+    backstabFlick: [[-0.15, 0.105, -0.19, 1, 34, -8, -3, 4], [0.085, 0.12, 0.31, -2, 8, 18, 3, 4], 'body-clear'],
     mercySpike: [[-0.095, 0.105, 0.23, 3, -1, -50, 1, 4], [-0.095, 0.105, 0.31, -1, 1, 54, 0, 7], 'calculated'],
   });
   function alternateQuick(id, original) {
