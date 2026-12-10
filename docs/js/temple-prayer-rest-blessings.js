@@ -136,7 +136,7 @@
 
   function seatedInTemplePew() {
     const sit = window.__hobunjiFurnitureDebug?.sitState; // Shared player seat state includes the exact furniture key and sit phase.
-    return !!sit && sit.phase !== 'out' && (sit.furnitureKey === 'bench' || sit.furnitureKey === 'benchFurniture') && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
+    return !!sit && sit.phase !== 'out' && (['bench', 'benchFurniture', 'benchLong', 'benchLongFurniture'].includes(sit.furnitureKey)) && window.__hobunjiFurnitureDebug?.getCurrentArea?.() === 'map_i_temple';
   }
 
   function promptEligible() {
