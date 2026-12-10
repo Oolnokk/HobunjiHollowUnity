@@ -1018,6 +1018,14 @@
     let remainingLitMaterials=0,legacyStoneMaterials=0;
     root.traverse(object=>{
       if(!object?.isMesh)return;
+      // V50 creates instance batches in the generator, bypassing WallBuilder's game-side bounds registration.
+      // The compatibility renderer otherwise bounds the entire brick floor by one brick at the origin.
+      // Register after UV/material conversion, once per transferred root (including native upper stories).
+      if(object.isInstancedMesh){
+        const bounds=window.InstancedMeshBounds; // Shared renderer/replay bounds; native Three culls without a second camera-pass registry.
+        if(bounds?.tag)bounds.tag(object,{track:false});
+        else object.frustumCulled=false; // Never fall back to the unsafe single-brick bound.
+      }
       for(const material of (Array.isArray(object.material)?object.material:[object.material])){
         if(isLitMaterial(material))remainingLitMaterials++;
         if(isLegacyV50StoneMaterial(material,sourceStoneMaterial) && !object.userData?.devRandomRuinStoneMaterial)legacyStoneMaterials++;
@@ -1878,6 +1886,10 @@
     backing.userData.hobunjiGroundTopFacesOnly=true; // The repair participates in the same-height held-object floor replay.
     backing.userData.devRuinFootprintIgnore=true; // Visual repair cannot create support/collision; DynamicSurfaces and rope-pit cutouts remain authoritative.
     backing.raycast=()=>{};
+    // The backing's instance positions are in world coordinates, far from its origin.
+    // Its cached all-instance sphere refreshes after every puzzle-driven repack.
+    if(window.InstancedMeshBounds?.tag)window.InstancedMeshBounds.tag(backing,{track:false});
+    else backing.frustumCulled=false;
     owner.scene.add(backing);
     owner.floorShellRepair={object:backing,count:0}; // Repacked after creation and when a puzzle cuts new floor holes.
     return updateRuinFloorShellBacking(owner);

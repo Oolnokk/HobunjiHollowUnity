@@ -321,7 +321,9 @@ jobs:
               assert.equal(state.wallRender.visibleWallSources, state.wallRender.sourceWalls, 'every authoritative source wall must remain visible');
               assert.equal(state.wallRender.renderProxyCount, 0, 'direct-source rendering must allocate zero wall proxy meshes');
               assert.equal(state.wallRender.totalProxyCount, 0, 'direct-source rendering must allocate zero duplicate puzzle meshes');
-              assert.equal(state.wallRender.frustumCulledSources, state.wallRender.nativeSourceMeshCount, 'all native structural/puzzle meshes must restore frustum culling');
+              assert.equal(state.wallRender.wallFrustumExemptSources, state.wallRender.sourceWalls, 'native V50 walls must retain the generator culling exemption');
+              assert.equal(state.wallRender.frustumCulledSources + state.wallRender.wallFrustumExemptSources, state.wallRender.nativeSourceMeshCount, 'ordinary puzzle meshes retain frustum culling');
+              assert.equal(state.wallRender.unsafeCulledInstances, 0, 'no native floor batch may cull against a single prototype brick');
               assert.equal(state.wallRender.allNativeMainRealmMaterials, state.wallRender.nativeSourceMeshCount, 'all visible ruin source materials must belong to the game THREE realm');
               assert.equal(framebuffer.wallCount, state.wallRender.sourceWalls, 'framebuffer probe must cover every authoritative wall source');
               assert.ok(framebuffer.width > 0 && framebuffer.height > 0, 'gameplay WebGL framebuffer must be readable');

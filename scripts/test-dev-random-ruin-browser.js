@@ -830,7 +830,32 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
     assert.equal(active.wallRender.visibleActivatorSources, active.wallRender.sourceActivatorMeshes, JSON.stringify(active.wallRender));
     assert.equal(active.wallRender.renderProxyCount, 0, JSON.stringify(active.wallRender));
     assert.equal(active.wallRender.totalProxyCount, 0, JSON.stringify(active.wallRender));
-    assert.equal(active.wallRender.frustumCulledSources, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.wallFrustumExemptSources, active.wallRender.sourceWalls, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.frustumCulledSources + active.wallRender.wallFrustumExemptSources, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
+    assert.equal(active.wallRender.unsafeCulledInstances, 0, JSON.stringify(active.wallRender));
+    assert.ok(active.wallRender.nativeBoundedInstances > 0, 'actual V50 floor needs all-instance renderer bounds');
+    // Check real generator and backing instances against the renderer's actual sphere.
+    const floorBounds = await page.evaluate(() => {
+      const ctx = window.DevRandomRuin.getRuntimeContext();
+      const T = window.THREE, batches = [];
+      ctx.root.traverse(mesh => { if (mesh.isInstancedMesh && mesh.userData?.hobunjiRuinFloorSurface) batches.push(mesh); });
+      const backing = ctx.scene.children.find(mesh => mesh.name === 'ruin-supported-floor-gap-backing');
+      if (backing) batches.push(backing);
+      return batches.map(mesh => {
+        const aggregate = new T.Box3(), box = new T.Box3(), matrix = new T.Matrix4();
+        mesh.geometry.computeBoundingBox();
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, matrix);
+          box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
+          if (Number.isFinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) aggregate.union(box);
+        }
+        const sphere = mesh.boundingSphere, expected = aggregate.getBoundingSphere(new T.Sphere());
+        return { name:mesh.name, count:mesh.count, tagged:mesh.userData.hobunjiInstanceBounds === true,
+          covers:!!sphere && !aggregate.isEmpty() && sphere.center.distanceTo(expected.center) + expected.radius <= sphere.radius + .001 };
+      });
+    });
+    assert.equal(floorBounds.length, 2, JSON.stringify(floorBounds));
+    assert.ok(floorBounds.every(batch => batch.count > 0 && batch.tagged && batch.covers), JSON.stringify(floorBounds));
     assert.equal(active.wallRender.allNativeMainRealmMaterials, active.wallRender.nativeSourceMeshCount, JSON.stringify(active.wallRender));
     assert.equal(active.materialStats?.remainingLit, 0, 'generated ruin root must contain zero lit materials: '+JSON.stringify(active.materialStats));
     assert.equal(active.materialStats?.legacyStone, 0, 'generated ruin root must contain zero old dark V50 stone materials: '+JSON.stringify(active.materialStats));
