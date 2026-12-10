@@ -225,6 +225,7 @@
     const clamped = Math.max(0, Math.min(amount, target.health - floor));
     if (clamped > 0) deps.damageCreature(target, clamped, attacker.x, attacker.y, deps.HOSTILE_BITE_KNOCKBACK_PX_S, { tag: attacker.def?.attackTag || 'sharp', attacker, wildlifeSkirmishFloor: floor }); // Scent damage obeys the existing nonlethal wildlife floor.
     if (target.health > 0 && target.health / target.maxHealth <= WILDLIFE_FLEE_HP_THRESHOLD) {
+      if (target.state === 'herd-panic' || window.WildlifeThreatResponse?.fleeAttacker?.(target, attacker)) return;
       target.state = 'fleeing-low-health';
       target.targetCreature = null;
     } else {
@@ -1391,6 +1392,20 @@
     return visuals.length;
   }
 
+  function herdSpawnPosition(x, y) {
+    const tile = deps.TILE, radius = tile * 0.32;
+    if (!deps.canSpawnHerdAt || deps.canSpawnHerdAt(x, y, radius)) return { x, y };
+    const col = Math.floor(x / tile), row = Math.floor(y / tile);
+    for (let ring = 0; ring <= 3; ring++) {
+      for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const sx = (col + dx + 0.5) * tile, sy = (row + dy + 0.5) * tile;
+        if (deps.canSpawnHerdAt(sx, sy, radius)) return { x: sx, y: sy };
+      }
+    }
+    return null;
+  }
+
   function spawnRoamingHerd(zoneId, herdIndex, herdKey, speciesOverride = null, totalSlotsOverride = null) {
     const zdef = deps.EXTERIOR_ZONES?.[zoneId];
     const pool = zdef?.roamingHerdSpecies || [];
@@ -1424,6 +1439,8 @@
       const subTileOffset = patchSize < count ? 0.22 : 0; // If there are fewer foliage tiles than adults, offset repeated positions within the tile.
       const x = tile ? (tile.x + 0.5 + Math.cos(formationAngle) * subTileOffset) * deps.TILE : anchor.x + Math.cos(formationAngle) * formationRadius;
       const y = tile ? (tile.y + 0.5 + Math.sin(formationAngle) * subTileOffset) * deps.TILE : anchor.y + Math.sin(formationAngle) * formationRadius;
+      const position = herdSpawnPosition(x, y);
+      if (!position) continue;
       const drinkSlot = drinkSlots.length ? drinkSlots[i % drinkSlots.length] : null; // Adjacent members use different nearby water tiles when available.
       const homeOffset = deps.TILE * (0.4 + (i % 4) * 0.18);
       const sleepAngle = formationAngle + 0.31;
@@ -1455,7 +1472,7 @@
           carriedBabyCount: motherBabyCount,
         } : {}),
       };
-      const creature = deps.makeCreatureEntity(creatureKey, x, y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
+      const creature = deps.makeCreatureEntity(creatureKey, position.x, position.y, window.VeteranWildlife?.spawnOptions(creatureKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (!creature) continue;
       if (isMother) attachRoamingHerdBabiesToMother(creature, motherBabyCount);
       deps.hostileObjects.add(creature);

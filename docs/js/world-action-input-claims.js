@@ -35,15 +35,24 @@
     catch (error) { console.warn('[GameplayInputRouter] context resolver failed', error); return false; }
   }
 
-  function beginContextPress(pressId, actionId, label = actionId) {
+  function beginContextPress(pressId, actionId, label = actionId, holdTargetId = null) {
     pressId = String(pressId || '').trim();
     actionId = canonicalActionId(actionId);
     if (!pressId || (actionId !== 'action1' && actionId !== 'action2' && actionId !== 'interactA' && actionId !== 'interactB')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
-    contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
+    contextPresses.set(pressId, Object.freeze({ actionId, label: String(label || actionId), chestInteraction: isChestAction(label), holdTargetId })); // Each press has a unique immutable identity, even when the same physical source is reused.
     revision++;
     return true;
   }
+
+  // Continuous world holds must own a real Interact A/B press, not a stale arch label or ordinary attack.
+  function getWorldContextPress(label) {
+    for (const press of contextPresses.values()) {
+      if ((press.actionId === 'interactA' || press.actionId === 'interactB') && press.label === label) return press;
+    }
+    return null;
+  }
+  function hasWorldContextPress(label) { return getWorldContextPress(label) !== null; }
 
   function endContextPress(pressId) {
     const changed = contextPresses.delete(String(pressId || ''));
@@ -65,7 +74,7 @@
     catch (error) { console.warn('[GameplayInputRouter] combat resolver failed', error); return false; }
   }
 
-  const WORLD_HOLD_ACTION_IDS = new Set(['nest_take', 'bandit_tent_interact', 'corpse_hold_loot']); // Known den, tent, corpse, hive and companion-revival holds.
+  const WORLD_HOLD_ACTION_IDS = new Set(['nest_take', 'bandit_tent_interact', 'corpse_hold_loot', 'hive_harvest']); // Known den, tent, corpse, hive and companion-revival holds.
   const CHEST_ACTION_IDS = new Set(['obj_open_treasure_chest','obj_pick_cave_cache','obj_balcony_open','obj_pick_bandit_chest','obj_claim_puzzle_treasure']); // Locked world chests and puzzle rewards.
   function isChestAction(button) {
     const id = typeof button === 'string' ? button : String(button?.action || '');
@@ -403,7 +412,7 @@
     return window.ControllerSelectionUI?.stickForOpener?.(source) ?? (/^(?:controller:)?Button(?:[0-3]|9)$/.test(source||'')?'left':'right');
   }
   function overflowNeedsHold(b) {
-    return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','bandit_tent_interact','campfire_menu'].includes(b.action));
+    return !!(b.requiresHold||b.holdToCommit||Number(b.holdSeconds)>0||['nest_take','corpse_hold_loot','hive_harvest','bandit_tent_interact','campfire_menu'].includes(b.action));
   }
   function seatedControlButtons(seat, waitAvailable, prayer, meal) {
     if (!seat) return [];
@@ -625,6 +634,8 @@
     ownsPhysicalWorldInput,
     resolve,
     beginContextPress,
+    hasWorldContextPress,
+    getWorldContextPress,
     endContextPress,
     isAttackBlocked,
     isInCombat,

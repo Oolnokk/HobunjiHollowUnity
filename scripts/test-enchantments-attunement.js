@@ -219,7 +219,7 @@ assert.ok(moralized() > 0, '8. near-hit dodge triggers the Defensive Flourish');
 // ── Quick Attack stackable percentage debuffs + Bleedout ──────────
 const quickSharpTree = context.CombatProgression.getTree('opportunistJab', 'sharp'); // Level-three options preserve the first cooldown-debuff indexes and append the broader pool.
 const quickDebuffIds = quickSharpTree[2].filter(option => option.quickBonusDebuff?.id).map(option => option.quickBonusDebuff.id); // Used to prove every authored percentage debuff is selectable.
-same(quickDebuffIds, ['exposed', 'sapped', 'unsteady', 'reeling', 'heavy', 'sluggish', 'brittle', 'taxed', 'enfeebled', 'inhibited'], 'Quick Attack level 3 exposes the complete stackable debuff pool with the original first three indexes preserved');
+same(quickDebuffIds, ['exposed', 'sapped', 'unsteady', 'reeling', 'heavy', 'sluggish', 'brittle', 'taxed', 'enfeebled', 'inhibited', 'lingering', 'aggravated'], 'Quick Attack level 3 exposes the complete stackable debuff pool with the original first three indexes preserved');
 const bleedoutChoice = quickSharpTree[2].find(option => option.quickBonusInstantEffect?.id === 'bleedout'); // Used to verify the one-shot alternative lives beside timed choices.
 assert.equal(bleedoutChoice?.quickBonusInstantEffect?.amount, 6, 'Bleedout authors six base points so the default 2× Quick bonus power realizes 12');
 
@@ -346,7 +346,7 @@ const mirrorBefore = RS.getAffliction(player, 'mirroredHealth');
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', damage: 50 }), { target: enemy, actualDamage: 0 });
 assert.equal(RS.getAffliction(player, 'mirroredHealth'), mirrorBefore, '16. zero actual damage grants nothing');
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', damage: 50 }), { target: enemy, actualDamage: 7 });
-assert.ok(Math.abs(RS.getAffliction(player, 'mirroredHealth') - mirrorBefore - 7 * ES.getEnchantmentPowerMultiplier('sword')) < 0.11, '16. Mirrored equals post-mitigation damage (× enchantment power)');
+assert.ok(Math.abs(RS.getAffliction(player, 'mirroredHealth') - mirrorBefore - 7 * ES.TUNING.MIRRORED_HEALTH_RATIO * ES.getEnchantmentPowerMultiplier('sword')) < 0.11, '16. Mirrored grants half of post-mitigation damage (× enchantment power)');
 
 // Spirit Heal: ordinary recovery, one full grant per nearby ally, actual damage only.
 {
@@ -601,6 +601,17 @@ const b = makeEntity({ name: 'B', health: 30 });
 const c = makeEntity({ name: 'C', health: 50 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 assert.equal(ES.getCurrentSiccedTarget(), a, '13. Sicced target is exclusive');
+const firstSicced = RS.getTimedDebuff(a, 'sicced'); // Real Flourish applies stacks, not a replacement multiplier.
+assert.equal(firstSicced.stacks, Math.round(8 * ES.getEnchantmentPowerMultiplier('sword')));
+for (let hit = 0; hit < 6; hit++) CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
+assert.equal(RS.getTimedDebuff(a, 'sicced').stacks, 40, 'Sicced is additive and capped');
+assert.ok(Math.abs(ES.getCompanionTargetPowerMultiplier(companion, a) - 2) < 1e-9, 'maximum companion amplification is +100%');
+const siccedExpiry = testNowMs; // Advance the same timer that owns the stack window and targeting.
+testNowMs += 8001;
+assert.equal(ES.getCompanionTargetPowerMultiplier(companion, a), 1, 'expired mark grants no offense even before AI pruning');
+assert.equal(ES.getCurrentSiccedTarget(), null, 'expired mark releases exclusive target');
+testNowMs = siccedExpiry;
+CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: a, actualDamage: 1 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: b, actualDamage: 1 });
 CAE.hit(CAE.prepare({ abilityId: 'swingCombo', comboFinisher: true }), { target: c, actualDamage: 1 });
 assert.equal(ES.getCurrentSiccedTarget(), c, '13. newest Sicced target takes over immediately');
@@ -961,7 +972,25 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   randomQueue=[0];
   assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),true);
   assert(Math.abs(Math.abs(victim.facing-victim.angle))<.000001,'turn proc does not overwrite authored facing');
-  assert(fey.hasRuntime(victim), 'False Bearing retains a brief reversed movement basis');
+  assert(fey.hasRuntime(victim), 'False Bearing retains a stacked movement distortion');
+  const bearingActor=makeEntity();
+  for(let hit=0;hit<8;hit++) assert(fey.apply('feyTurnabout',bearingActor,{weaponKey:'fey-testing-blade'}));
+  assert.equal(RS.getTimedDebuff(bearingActor,'falseBearing').stacks,32);
+  assert(Math.abs(Math.abs(fey.movementRotationRad(bearingActor))-Math.PI)<1e-9,'threshold triggers reversal');
+  RS.advanceMovementClock(.7);
+  for(let hit=0;hit<8;hit++) fey.apply('feyTurnabout',bearingActor,{weaponKey:'fey-testing-blade'});
+  assert.equal(RS.getTimedDebuff(bearingActor,'falseBearing').stacks,40);
+  assert(Math.abs(Math.abs(fey.movementRotationRad(bearingActor))-Math.PI/3)<1e-9,'rapid hits cannot refresh reversal');
+  RS.advanceMovementClock(3);
+  fey.apply('feyTurnabout',bearingActor,{weaponKey:'fey-testing-blade'});
+  assert(Math.abs(Math.abs(fey.movementRotationRad(bearingActor))-Math.PI)<1e-9,'reversal can trigger after cooldown');
+  const bearingNow = testNowMs; // Predict beyond the timed status window without expiring its actual current state.
+  assert.equal(fey.movementRotationRad(bearingActor, RS.movementClockSeconds() + 8.01), 0, 'future integration samples honor expiry');
+  assert.equal(RS.getTimedDebuff(bearingActor,'falseBearing').stacks,40,'future samples cannot delete current stacks');
+  testNowMs += 8001;
+  assert.equal(fey.movementRotationRad(bearingActor),0,'expired distortion is cleared');
+  assert.equal(fey.hasRotationEnvelope(bearingActor),false,'expired distortion leaves no steering envelope');
+  testNowMs = bearingNow;
   const combinedActor = makeEntity();
   RS.addAffliction(combinedActor,'dementedStamina',25);
   randomQueue=[.99];
@@ -1014,7 +1043,7 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   }
   for(const actor of endpoints) assert(Math.hypot(actor.x-endpoints[3].x,actor.y-endpoints[3].y)<.15,'one composed lunge stays consistent from 15–120 FPS');
   randomQueue=[.99];
-  assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),false,'50% proc miss does nothing');
+  assert.equal(fey.apply('feyTurnabout',victim,{weaponKey:'fey-testing-blade'}),true,'False Bearing stacks deterministically regardless of random roll');
   const originalES=context.EnchantmentSystem;
   context.EnchantmentSystem={...originalES,getEnchantmentPowerMultiplier:()=>0};
   assert.equal(fey.apply('feyDementedStamina',victim,{weaponKey:'fey-testing-blade'}),false,'explicit 0% gate suppresses Fey');
@@ -1025,7 +1054,17 @@ assert.equal(companionPanels.get('relic-grants').onAction('grant').ok, true);
   const feyImpact=CAE.prepare({attacker:player,abilityId:'swingCombo',comboStep:3,comboFinisher:true});
   CAE.hit(feyImpact,{target:feyImpactTarget,actualDamage:0});
   assert(RS.getAffliction(feyImpactTarget,'dementedStamina')>0,'Base applies Demented on real hits');
-  assert(RS.getAffliction(feyImpactTarget,'panickedStamina')>9,'Flourish adds panic beyond Base');
+  assert.equal(RS.getAffliction(feyImpactTarget,'panickedStamina'),9,'Panic Surge does not duplicate Base panic');
+  assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,8,'Panic Surge grants distinct Dread stacks');
+  assert(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-9)<1e-9,'Dread reduces outgoing affliction power');
+  for (let hit=0;hit<8;hit++) assert(fey.apply('feyDreadPulse',feyImpactTarget,{weaponKey:'fey-testing-blade'}));
+  assert.equal(RS.getTimedDebuff(feyImpactTarget,'dread').stacks,40);
+  assert.ok(Math.abs(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10})-5)<1e-9,'Dread caps at half attack power');
+  const dreadVictim=makeEntity();
+  assert.equal(RS.applyDamage(dreadVictim,10,{attacker:feyImpactTarget,attackPower:10,afflictionBonuses:{bleedingHealth:1}}),10,'Dread does not reduce direct damage');
+  assert.equal(RS.getAffliction(dreadVictim,'bleedingHealth'),5,'real damage transaction uses Dread once');
+  RS.clearTimedDebuff(feyImpactTarget,'dread');
+  assert.equal(RS.attackPowerForAttack({attacker:feyImpactTarget,attackPower:10}),10,'cleared Dread cannot affect later attacks');
   assert.equal(feyImpactTarget.health,77,'Fey magical component cannot directly injure');
   assert.equal(feyImpactTarget.footing,55,'Fey magical component cannot directly remove footing');
 
@@ -1703,6 +1742,9 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   attacker.footing = 50; attacker.stamina = 20;
   RS.addEnhancedResource(attacker, 'temperedFooting', 50);
   close(RS.attackPowerForAttack({ attacker, attackPower: 12 }), 24);
+  const overCap = makeEntity();
+  RS.addEnhancedResource(overCap, 'temperedFooting', 100);
+  close(RS.attackPowerForAttack({ attacker: overCap, attackPower: 12 }), 24);
   const victim = makeEntity();
   close(RS.applyDamage(victim, 4, { attacker, attackPower: 10, afflictionBonuses: { bleedingHealth: .5 } }), 4);
   close(amount(victim, 'bleedingHealth'), 10);
@@ -1858,7 +1900,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
 }
 
 
-// Affliction ranks strengthen real hit grants without changing non-affliction ranks or self-costs.
+// Formula ranks strengthen real grants; Mirrored and Living Flame use their revised balance policies.
 {
   const previousGear = gear, previousWeapon = weapon; // Restore the existing fixtures after isolated rank checks.
   weapon = 'rank-affliction-blade';
@@ -1868,7 +1910,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     const key = slot ? def.id + '@' + slot : def.id;
     for (let rank = 1; rank <= 5; rank++) {
       gear = { weaponEnchantments: { [weapon]: { base: slot ? [] : [def.id], flourishes: slot ? { [slot]: def.id } : {}, levels: { [key]: rank } } } };
-      assert.equal(ES.levelMultiplier(weapon, def.id, slot), 1 + (rank - 1) * (unchanged.has(def.id) ? .25 : .5), def.id + ' formula rank ' + rank);
+      assert.equal(ES.levelMultiplier(weapon, def.id, slot), 1 + (rank - 1) * (def.id === 'mirrored' ? .05 : unchanged.has(def.id) ? .25 : .5), def.id + ' formula rank ' + rank);
     }
   }
   for (const [id, affliction, amount] of [
@@ -1894,7 +1936,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
     const attacker = makeEntity(), target = makeEntity();
     CAE.hit(CAE.prepare({ attacker, weaponKey: weapon, abilityId: 'swingCombo', comboStep: 1 }), { target, actualDamage: 10 });
     assert.ok(Math.abs(RS.getAffliction(target, 'burningHealth') - 8 * 1.1 * (1 + (rank - 1) * .5)) <= .101);
-    assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1) <= .101, 'Living Flame self-cost does not increase by rank');
+    assert.ok(Math.abs(RS.getAffliction(attacker, 'kindlingHealth') - 5 * 1.1 * (1 + (rank - 1) * .5)) <= .101, 'Living Flame self-cost scales alongside enemy Burning');
   }
   for (let rank = 1; rank <= 5; rank++) {
     gear = { weaponEnchantments: { [weapon]: { base: [], flourishes: { tap1: 'bedrock' }, levels: { 'bedrock@tap1': rank } } } };
@@ -1916,7 +1958,7 @@ console.log('Planar enchantments through live Drunken Health adapter passed');
   assert.equal(preview.rank,5);
   assert.equal(preview.immundanity,2);
   assert.match(preview.summary,/\+28\.8 Burning Health/);
-  assert.match(preview.summary,/\+6 Kindling Health/);
+  assert.match(preview.summary,/\+18 Kindling Health/);
   assert.equal(ES.previewSelection('sword','burning',1),null,'duplicate Base rejected');
   const upgrade = ES.previewSelection('sword','frostbitten',1);
   assert.equal(upgrade.immundanity,0);

@@ -35,7 +35,7 @@ assert.match(gameSource, /function sweepKnockbackMotion[\s\S]{0,1800}tryStartKno
 const airborneOccupancy = gameSource.slice(gameSource.indexOf('function knockbackAirborneCanOccupyAt'), gameSource.indexOf('function tryStartKnockbackLedgeTransit'));
 assert.match(airborneOccupancy, /obstacleSurfaceY >= originSurfaceY/,
   'airborne ledge knockback ignores lower terrain but still collides with same/higher obstructions');
-assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyAt\(x, y, radiusPx\)/,
+assert.match(gameSource, /function findClosestKnockbackLedgeLanding[\s\S]{0,2200}canOccupyCreatureGround\(x, y, radiusPx\)/,
   'ledge falls require a strict safe lower landing tile on the far side of the cliff');
 assert.match(gameSource, /knockbackDescriptorOverride = \{ kind: 'fallback', label: 'Unsafe cliff edge' \}/,
   'a cliff with no safe far-side landing uses the ordinary fallback collision profile');
@@ -100,7 +100,7 @@ assert(indexSource.indexOf('js/combat/burning-affliction-vfx.js') > indexSource.
 
 assert.match(resourceSource, /burningHealth:\s*\{[\s\S]{0,300}resource:\s*"health"[\s\S]{0,300}tags:\s*\["fire", "physical"\]/,
   'Burning Health is a first-class Health affliction tagged as fire damage');
-assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}recoverAfflictionNaturally\(entity, "burningHealth", cfg\.burnTickPerSec \* dt\)[\s\S]{0,260}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"], true\)/,
+assert.match(resourceSource, /function resolveBurningTick[\s\S]{0,450}recoverAfflictionNaturally\(entity, "burningHealth", cfg\.burnTickPerSec \* dt, "damage"\)[\s\S]{0,260}applyHealthAfflictionDamage\(entity, amount, ['"]burningHealth['"], true\)/,
   'Burning consumes its buildup through the lethal Health-affliction path while tagging its fatal cause');
 assert.match(playerVitalsSource, /isPlayerInWater\?\.\(\)[\s\S]{0,120}extinguishInWater/,
   'player vitals clears Burning immediately when the player enters water');

@@ -14,16 +14,16 @@
       text: 'Terror waits in your legs for the next desperate dodge.',
     }),
     feyTurnabout: Object.freeze({
-      label: 'False Bearing', chance: 0.50,
-      text: 'A false sensation of turning spins the victim halfway around.',
+      label: 'False Bearing', debuff: 'falseBearing', stacks: 4, durationS: 8,
+      text: 'A growing false sense of direction twists steering; severe distortion briefly reverses it.',
     }),
     feyHypedPulse: Object.freeze({
       label: 'Hyped Stamina', grant: 'hypedStamina', buildup: 12,
       text: 'An impossible rush pushes the next attack into a rapid follow-up.',
     }),
     feyDreadPulse: Object.freeze({
-      label: 'Panic Surge', affliction: 'panickedStamina', buildup: 16,
-      text: 'A sudden sensation of danger charges a dangerous escape.',
+      label: 'Panic Surge', debuff: 'dread', stacks: 8, durationS: 12,
+      text: 'A sudden sensation of danger weakens the victim’s ability to inflict afflictions.',
     }),
   });
 
@@ -38,7 +38,7 @@
   const DEFAULT_ACTION_S = 0.22; // Easing fallback for stamina spends with no authored action duration.
   const heldChargeSigns = new WeakMap(); // A continuously paid charge turns consistently instead of cancelling itself with random per-frame signs.
   const activeTurns = new WeakMap(); // Analytic angular envelopes, evaluated by the shared movement compositor.
-  const falseBearing = new WeakMap(); // Expiration on the shared simulation timeline.
+  const falseBearing = new WeakMap(); // Affected actors only: stable direction and non-refreshable reversal envelope.
   const clock = () => rs()?.movementClockSeconds?.() ?? 0; // One paused/hit-stop-aware world clock.
   const panicRolls = new WeakMap(); // Actor -> one in-flight roll, including its collision/ally hit deduplication.
   let registered = false; // Prevents multiple providers in tool previews.
@@ -63,10 +63,17 @@
     return Number.isFinite(power) && power <= 0 ? 0 : 1;
   }
 
-  function turnTargetAround(target) {
-    if (!target || target.health <= 0) return false;
-    falseBearing.set(target, clock() + .6); // Reverse steering, then release over .2 seconds, without overwriting native aim.
-    return true;
+  function updateFalseBearing(target, stacks) {
+    const now = clock(); // Shared movement clock drives the reversal, not hit frequency.
+    let state = falseBearing.get(target);
+    if (!state) {
+      state = { sign: rng() < .5 ? -1 : 1, until: 0, nextAllowed: 0 };
+      falseBearing.set(target, state);
+    }
+    if (stacks >= 32 && now >= state.nextAllowed) {
+      state.until = now + .6; // Full reversal for .4 s, then ease back to the stacked distortion.
+      state.nextAllowed = now + 3; // Further hits cannot extend the reversal.
+    }
   }
 
   function turnProgress(state, now) {
@@ -102,14 +109,19 @@
   function apply(id, target, options = {}) {
     const effect = EFFECTS[id];
     const resource = rs();
-    const power = Math.max(0, finite(options.effectMultiplier, 1)); // A Hyped echo scales both illusion buildup and the probability of a sensory turn.
+    const power = Math.max(0, finite(options.effectMultiplier, 1)); // Hyped echoes scale sensory buildup and stack grants.
     if (!effect || !target || !resource || !potency(options.weaponKey) || !power) return false;
     const recipient = effect.grant ? (options.attacker || target) : target; // A self-grant survives a qualifying killing blow, but not a dead wielder.
     if (!(finite(recipient.health) > 0) || (!effect.grant && !(finite(target.health) > 0)) || (effect.grant && !(finite(target.health) > 0) && !(finite(options.actualDamage) > 0))) return false;
     ensureBuffProvider();
     let applied = false;
-    if (effect.chance != null) {
-      applied = rng() < Math.min(1, effect.chance * power) && turnTargetAround(target); // Independent seeded 50% roll, scaled by the second attack's Hyped power.
+    if (effect.debuff) {
+      if (effect.debuff === 'falseBearing' && !resource.hasTimedDebuff?.(recipient, effect.debuff)) falseBearing.delete(recipient); // Fresh application chooses a fresh direction.
+      const status = resource.applyTimedDebuff?.(recipient, effect.debuff, effect.durationS, {
+        stacks: Math.max(1, Math.round(effect.stacks * power)), source: 'Fey: ' + id,
+      }); // Shared status owns stack count, expiry and HUD.
+      applied = !!status;
+      if (applied && effect.debuff === 'falseBearing') updateFalseBearing(recipient, status.stacks);
     } else {
       const idToApply = effect.grant || effect.affliction;
       const amount = effect.grant
@@ -264,14 +276,21 @@
 
   function movementRotationRad(entity, sampleTime) {
     const state = activeTurns.get(entity);
-    const until = falseBearing.get(entity);
-    if (!state && until == null) return 0; // No clock sampling or trigonometry for unaffected actors.
-    const futureSample = Number.isFinite(sampleTime); // Integration samples never mutate effect lifetimes.
+    const bearing = falseBearing.get(entity);
+    if (!state && !bearing) return 0; // No clock sampling or trigonometry for unaffected actors.
+    const futureSample = Number.isFinite(sampleTime); // Integration samples never mutate angular envelope lifetimes.
     const now = futureSample ? sampleTime : clock();
     const yaw = dementedYaw(state, now);
     if (!futureSample && state && state.clearAt != null && now >= state.end && yaw === 0) activeTurns.delete(entity);
-    if (!futureSample && until != null && now >= until) falseBearing.delete(entity);
-    return yaw + Math.PI * Math.max(0, Math.min(1, ((until ?? now) - now) / .2));
+    if (!bearing) return yaw;
+    const distortion = rs()?.sampleTimedDebuffModifier?.(entity, 'falseBearing', 'bearingDistortion', futureSample ? now - clock() : 0) ?? 1; // Predict expiry without mutating the store or scanning unrelated statuses.
+    if (distortion <= 1) {
+      if (!futureSample) falseBearing.delete(entity);
+      return yaw;
+    }
+    const bias = (distortion - 1) * Math.PI / 3; // 40 stacks = 60 degrees.
+    const reversal = Math.max(0, Math.min(1, (bearing.until - now) / .2));
+    return yaw + bearing.sign * (bias + (Math.PI - bias) * reversal);
   }
 
   function cameraYawDeg(entity) {
@@ -310,7 +329,7 @@
     movementRotationRad, cameraYawDeg,
     hasRotationEnvelope: entity => !!entity && (activeTurns.has(entity) || falseBearing.has(entity)), // Fast gate for integrated travel.
     isPanickedRolling: entity => !!entity?.dodging && panicRolls.get(entity)?.boosted === true, // Allows game.js to skip obstacle classification during entirely ordinary dodges.
-    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock() || (falseBearing.get(entity) ?? 0) > clock()), // Prediction and diagnostics; no actor update.
+    hasRuntime: entity => !!entity && (Math.abs(movementRotationRad(entity)) > .00001 || (activeTurns.get(entity)?.end ?? 0) > clock() || (falseBearing.get(entity)?.until ?? 0) > clock()), // Prediction and diagnostics; no actor update.
     debugSnapshot: () => ({
       registered, lastEffect, hype: window.FeyHypedAttacks?.debugSnapshot?.() || null,
       playerTurnRadiansRemaining: (() => { const state = activeTurns.get(player()); return state ? state.delta * (1 - turnProgress(state, clock())) : 0; })(),

@@ -156,10 +156,19 @@ assert.equal(creatureDb['voorg-ass-herd-mother']?.defaultSizeClass, 'large');
 assert(windowStub.CreatureGeneticsRender.SPECIES['voorg-ass'], 'WildlifeSpawn.init makes Voorg-Ass genotype rendering available before DOMContentLoaded');
 assert.deepEqual(deps.EXTERIOR_ZONES[zoneId].roamingHerdSpecies, ['voorg-ass']);
 assert.equal(deps.EXTERIOR_ZONES[zoneId].roamingHerdCount, 2);
+const rejected = [], accepted = [];
+deps.canSpawnHerdAt = (x, y, radius) => {
+  const clear = x + radius <= 16 * 32 || x - radius >= 17 * 32;
+  (clear ? accepted : rejected).push([x, y]);
+  return clear;
+};
 windowStub.WildlifeSpawn.updateHostileSpawning(3);
 
 const living = [...hostiles].filter(c => c.health > 0);
 assert(living.length >= 16 && living.length <= 24, 'two large herds spawn 8-12 adults each');
+assert(rejected.length, 'formation overlaps a cliff face');
+assert(living.every(c => accepted.some(([x,y]) => c.x === x && c.y === y)));
+assert(living.some(c => c.x === 55.5 * 32), 'open formation keeps its authored position');
 const herdKeys = new Set(living.map(c => c.herdKey));
 assert.equal(herdKeys.size, 2, 'Northern Cliffs maintain two independently keyed herds');
 assert.equal(genotypeRolls, 2, 'each herd rolls its random genotype exactly once');
