@@ -19,6 +19,7 @@
   let worker=null, workerDisabled=false, nextId=0;
   const canvasQueue=[]; // Unstarted raster jobs; a running job is never interrupted.
   let canvasDrainScheduled=false, canvasPriorityStreak=0;
+  let canvasOwner=null,canvasDependencyPromotions=0; // Only the running raster dependency may inherit a queued pet's priority.
   let pending=null; // At most one transferred pixel job is outstanding.
   const weaving={motif:{started:0,workerJobs:0,fallbackJobs:0},compose:{started:0,workerJobs:0,fallbackJobs:0}}; // Bounded per-stage counts for mobile hitch exports.
   const workerTiming={slotWaitMs:0,maxSlotWaitMs:0,prepareElapsedMs:0,roundTripElapsedMs:0,replyCopyElapsedMs:0,canvasQueueWaitMs:0,maxCanvasQueueWaitMs:0}; // Wall-clock wait/transfer counters; workerMs is measured inside the worker.
@@ -123,6 +124,14 @@
     canvasDrainScheduled=true;
     Promise.resolve().then(drainCanvasQueue); // Collect a synchronous request wave before dispatch.
   }
+  function notifyCanvasPriority(){
+    if(!canvasOwner)return;
+    let rank=priorityValue(canvasOwner.job.priority);
+    for(const job of canvasQueue){rank=Math.max(rank,priorityValue(job.priority));if(rank===3)break;}
+    if(rank<=canvasOwner.rank)return;
+    canvasOwner.rank=rank;canvasDependencyPromotions++;
+    for(const listener of canvasOwner.listeners){try{listener();}catch(_){}}
+  }
   async function drainCanvasQueue() {
     canvasDrainScheduled=false;
     if(stats.active) return;
@@ -139,9 +148,15 @@
       stats.queued--;stats.active++;
       const started=now();
       const waited=Math.max(0,started-job.queuedAt);workerTiming.canvasQueueWaitMs+=waited;workerTiming.maxCanvasQueueWaitMs=Math.max(workerTiming.maxCanvasQueueWaitMs,waited);
-      try{await maybeYield(job.priority);job.resolve(await job.fn());}
+      const owner={job,rank:priorityValue(job.priority),listeners:new Set()};
+      canvasOwner=owner;
+      const grantedPriority=()=>Math.max(owner.rank,priorityValue(job.priority));
+      grantedPriority.onPromote=listener=>{owner.listeners.add(listener);return()=>owner.listeners.delete(listener);};
+      notifyCanvasPriority();
+      try{await maybeYield(grantedPriority);job.resolve(await job.fn(grantedPriority));}
       catch(error){job.reject(error);}
       finally{
+        job.unsubscribe?.();owner.listeners.clear();canvasOwner=null;
         stats.active--;stats.completed++;stats.maxCanvasJobMs=Math.max(stats.maxCanvasJobMs,now()-started);
         try{job.finish?.();}catch(_){} // A status widget cannot strand remaining jobs.
       }
@@ -151,7 +166,10 @@
     stats.queued++;stats.maxQueued=Math.max(stats.maxQueued,stats.queued);
     const finish=globalThis.HobunjiLiveLoadingStatus?.begin?.('sprite art'); // Corner status counts queued and running jobs.
     return new Promise((resolve,reject)=>{
-      canvasQueue.push({fn,priority,finish,resolve,reject,queuedAt:now()});
+      const job={fn,priority,finish,resolve,reject,queuedAt:now(),unsubscribe:null};
+      canvasQueue.push(job);
+      job.unsubscribe=priority?.onPromote?.(notifyCanvasPriority);
+      notifyCanvasPriority();
       scheduleCanvasDrain();
     });
   }
@@ -308,7 +326,7 @@
     try{await maybeYield(priority);await fallback();}
     finally{stats.fallbackMs+=now()-started;}
   }
-  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,dependencyEscalations,workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',canvasSlotPriority:canvasOwner?.rank??null,canvasDependencyPromotions,workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',
