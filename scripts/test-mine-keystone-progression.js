@@ -186,6 +186,39 @@ const mine = ctx.window.TownMine;
   mine.restore({ deepestFloor: 90, unlockedMineTier: 2 });
   assert.equal((await mine.ladderRows())[8].reached, false, 'inconsistent save depth cannot bypass mine access');
 
+  // ── Settings reset button: real controller, minimal DOM ─────────────────
+  {
+    const nodes = new Map(); // Indexed by the same ids the production panel binds.
+    function makeResetNode() {
+      return { style: {}, dataset: {}, listeners: {}, setAttribute(k, v) { this[k] = v; },
+        addEventListener(k, v) { this.listeners[k] = v; },
+        set innerHTML(v) { const match = v.match(/id="([^"]+)"/); if (match) nodes.set(match[1], makeResetNode()); } };
+    }
+    const anchor = { after(...rows) { for (const row of rows) if (row.id) nodes.set(row.id, row); } };
+    nodes.set('modeShiftList', { closest: () => anchor });
+    nodes.set('settingDevMode', { checked: false });
+    const document = { getElementById: id => nodes.get(id), querySelector: () => ({}), createElement: makeResetNode };
+    let confirmReset = false, calls = 0;
+    const window = { __hobunjiGameStarted: true, confirm: () => confirmReset,
+      TownMine: { resetTierPermissions: () => { calls++; return { ok: true, message: 'Saved' }; } } };
+    vm.runInNewContext(read('docs/js/input-settings-panel.js'), { window, document });
+    window.InputSettingsPanel.init({});
+    const button = nodes.get('resetMineTierPermissionsBtn');
+    button.listeners.click();
+    assert.equal(calls, 0, 'Dev Mode off cannot reset');
+    nodes.get('settingDevMode').checked = true;
+    button.listeners.click();
+    assert.equal(calls, 0, 'cancelled confirmation cannot reset');
+    confirmReset = true;
+    window.__hobunjiGameStarted = false;
+    button.listeners.click();
+    assert.equal(calls, 0, 'no live world cannot reset');
+    window.__hobunjiGameStarted = true;
+    button.listeners.click();
+    assert.equal(calls, 1, 'confirmed click delegates once');
+    assert.equal(nodes.get('progressionResetStatus').textContent, 'Saved', 'result is visible in game');
+  }
+
   // ── Purchase atomicity, saved ownership, and actual ladder UI callbacks ──
   const makeNode = () => ({
     style: {}, children: [], listeners: {},
@@ -230,6 +263,21 @@ const mine = ctx.window.TownMine;
     staleButton.listeners.click();
     assert.equal(travelled, null, 'a stale button cannot use a shortcut absent from the restored world');
   }
+  // A button rendered before a reset must not remain an access bypass.
+  mine.restore({ deepestFloor: 20, unlockedMineTier: 2, unlockedShortcutTiers: [1, 2] });
+  ctx.window.__hobunjiGameStarted = true;
+  mine.init({ getCurrentArea: () => mine.SAFE_ROOM_ID, save: () => true, travelToFloor: f => { travelled = f; } });
+  await mine.openLadderPanel();
+  const oldDeepShortcut = slots['[data-shortcuts]'].children.at(-1);
+  assert.equal(oldDeepShortcut.textContent, '🪜 Floor 20');
+  assert.equal(mine.resetTierPermissions().ok, true);
+  travelled = null;
+  oldDeepShortcut.listeners.click();
+  assert.equal(travelled, null, 'stale deep shortcut refuses after reset');
+  await mine.openLadderPanel();
+  assert.deepEqual(slots['[data-shortcuts]'].children.map(button => button.textContent), ['🪜 Floor 1', '🪜 Floor 10']);
+  delete ctx.window.__hobunjiGameStarted;
+  mine.init({ inventory: {}, woodItemKeys: ['woodLog'], save: () => saves++, travelToFloor: f => { travelled = f; } });
   mine.restore({ deepestFloor: 20, unlockedMineTier: 2 });
   await mine.openLadderPanel();
   const blockedCard = slots['[data-upgrades]'].children[1];
