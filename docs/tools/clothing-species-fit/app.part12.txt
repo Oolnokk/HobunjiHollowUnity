@@ -753,5 +753,14 @@ window.HobunjiWindMaskEditor?.mount({
     return assets;
   }
 });
+window.ClothingFitWorkspaces=window.HobunjiFitWorkspaces?.mount({
+  getRegion:fitRegion,getMode:()=>mode,
+  setRegion:region=>{E.fitRegion.value=region;E.fitRegion.dispatchEvent(new Event('change'));},
+  setMode:next=>{const button=E.modeBtns.find(item=>item.dataset.mode===next);if(button&&!button.disabled)button.onclick();},
+  onWorkspaceChange:key=>{
+    if(key==='wind'){clearTimeout(R.three.buildTimer);R.three.buildGeneration++;}
+    else if(R.body)render();
+  }
+});
 syncHistory();refreshHelp();updateExtendedStatus();startOptionalThreePreview();syncMaskTransformControls();loadRepositoryData();
 })();

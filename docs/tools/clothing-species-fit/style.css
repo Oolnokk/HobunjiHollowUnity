@@ -58,3 +58,20 @@ button[aria-pressed="true"]{outline:2px solid var(--blue);background:#163247}
   main.previews>.shell canvas#stage{width:min(100cqw,calc(100cqh * var(--stage-ar,1.35)));height:auto;max-width:none;max-height:none}
   main.previews>.threeHost{flex:1 1 0;min-height:170px}
 }
+
+/* Independent of the existing region-specific hidden flags. */
+[hidden],.fit-tab-off{display:none!important}
+.fit-workspace-nav{position:sticky;top:0;z-index:4;background:var(--panel);padding:4px 0 9px;border-bottom:1px solid var(--line)}
+.fit-workspace-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:5px 0 8px}
+.fit-workspace-tabs button{min-width:0;min-height:42px;padding:6px 4px;font-size:11px;line-height:1.2}
+.fit-workspace-tabs button[aria-pressed="true"]{outline:1px solid var(--blue);background:#163247}
+#fitWorkspaceDescription{margin-bottom:5px}
+#windMaskDetails>summary{display:none}
+.wind-workspace{display:flex;flex-direction:column;gap:9px;min-height:0;flex:1 1 auto!important}
+.wind-workspace .shell{flex:1 1 auto;min-height:250px;container-type:size}
+.wind-workspace #windMaskCanvas{width:min(100cqw,calc(100cqh * var(--wind-ar,1.35)))!important;height:auto!important;max-width:none;max-height:none}
+[data-fit-workspace="wind"] main.previews>:not(#windWorkspace){display:none!important}
+[data-fit-workspace]:not([data-fit-workspace="patch"]) #behindSpritePatchSection,[data-fit-workspace]:not([data-fit-workspace="patch"]) #behindPatchWorkspace{display:none!important}
+#behindPatchWorkspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0}
+#behindPatchWorkspace canvas{max-height:24vh;object-fit:contain}
+@media(max-width:820px){.fit-workspace-nav{position:static}.wind-workspace .shell{height:clamp(260px,55vh,520px)}#behindPatchWorkspace canvas{max-height:34vh}}

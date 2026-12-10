@@ -101,7 +101,7 @@ function mount(options){
         mismatch={key};sync();message('Saved mask dimensions differ from this PNG. Export a backup, then choose Reset changed sprite to re-author it.');return;
       }
       const record=saved?API.normalizeRecord(saved):{width,height,automatic:true,radius:4,manualRuns:[]};
-      stage.width=width;stage.height=height;ctx.imageSmoothingEnabled=false;
+      stage.width=width;stage.height=height;stage.style.setProperty('--wind-ar',String(width/height));ctx.imageSmoothingEnabled=false;
       ctx.drawImage(image,0,0);
       const alpha=API.alphaFromRGBA(ctx.getImageData(0,0,width,height).data,width,height);
       current={key,image,record,alpha,dirty:false,distance:null,manual:API.decodeManual(record),tint:ctx.createImageData(width,height),overlay:Object.assign(document.createElement('canvas'),{width,height})};

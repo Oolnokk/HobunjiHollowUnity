@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <script defer src="../../js/tap-reliability.js?v=20261010a"></script>
 <title>Hobunji Clothing / Headwear Species Fit</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261210workspaceTabs">
 </head>
 <body>
 <div class="app">
@@ -19,44 +19,55 @@
 
   <div class="grid">
     <aside class="panel controls">
-      <section>
+      <div class="fit-workspace-nav"><h2>Workspace</h2><nav class="fit-workspace-tabs" aria-label="Editor workspaces">
+        <button type="button" data-fit-tab="fit" aria-pressed="true">Fit</button>
+        <button type="button" data-fit-tab="contour" aria-pressed="false">Torso contour</button>
+        <button type="button" data-fit-tab="hood" aria-pressed="false">Hood opening</button>
+        <button type="button" data-fit-tab="band" aria-pressed="false">Bands / rear</button>
+        <button type="button" data-fit-tab="wind" aria-pressed="false">Wind masks</button>
+        <button type="button" data-fit-tab="patch" aria-pressed="false">Behind patches</button>
+        <button type="button" data-fit-tab="overlay" aria-pressed="false">Overlays</button>
+        <button type="button" data-fit-tab="recipes" aria-pressed="false">Recipes</button>
+        <button type="button" data-fit-tab="files" aria-pressed="false">Files / setup</button>
+      </nav><div id="fitWorkspaceDescription" class="small" aria-live="polite"></div><div id="status" class="status" aria-live="polite">Loading…</div></div>
+      <section data-fit-tabs="files">
         <h2>Repository</h2>
         <div class="field"><label for="repo">Docs base</label><input id="repo" value="https://raw.githubusercontent.com/Oolnokk/HobunjiHollowUnity/main/docs/"></div>
         <button id="reload">Reload data</button>
-        <div id="status" class="status">Loading…</div>
       </section>
 
-      <section>
+      <section data-fit-tabs="all">
         <h2>Selection</h2>
         <div class="field"><label for="gender">Gender</label><select id="gender"><option value="male">male</option><option value="female">female</option></select></div>
         <div class="field"><label for="species">Target species</label><select id="species"></select></div>
-        <div class="field"><label for="fitRegion">Fit region</label><select id="fitRegion"><option value="body">Body + clothing</option><option value="headwear">Head + hats / hoods</option></select></div>
+        <div class="field" id="fitRegionField"><label for="fitRegion">Fit region</label><select id="fitRegion"><option value="body">Body + clothing</option><option value="headwear">Head + hats / hoods</option></select></div>
         <div class="field"><label for="sourceSpecies">Starting sprite species</label><select id="sourceSpecies"></select></div>
         <div class="field"><label for="sourceGender">Starting sprite gender</label><select id="sourceGender"><option value="male">male</option><option value="female">female</option></select></div>
         <div class="row"><button type="button" id="useStartingAsTarget">Show starting species in both viewports</button></div>
         <div class="small">Target species controls the character in both previews; starting sprite species chooses the donor clothing art. Use the button to match them without losing independent cross-species fitting.</div>
         <div class="field"><label for="garment">Source garment / headwear</label><select id="garment"></select></div>
         <div id="sourceLayerStatus" class="small" aria-live="polite">Loading clothing source layers…</div>
+        <div class="field" id="fitHeadPlaneField" data-fit-tabs="fit hood band recipes files"><label for="headbandView">Head plane to edit</label><select id="headbandView"><option value="front">Front head</option><option value="back">Backplane head (rear)</option></select></div>
       </section>
 
-      <section>
+      <section data-fit-tabs="fit contour hood band patch overlay">
         <h2>Mode</h2>
         <div class="modes" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-          <button data-mode="transform" class="active">Base transform</button>
-          <button data-mode="body">Grid only</button>
-          <button data-mode="fit">Species fit</button>
-          <button data-mode="quad">Quad corners</button>
-          <button data-mode="hole">Hood hole</button>
-          <button data-mode="pin">Pin outline</button>
-          <button data-mode="preview">Preview</button>
-          <button data-mode="protect">Protect pixels</button>
-          <button data-mode="headband">Band spline</button>
-          <button data-mode="rear-paint">Paint rear</button>
+          <button data-fit-tabs="fit" data-mode="transform" class="active">Base transform</button>
+          <button data-fit-tabs="fit" data-mode="body">Grid only</button>
+          <button data-fit-tabs="fit patch overlay" data-mode="fit">Species fit</button>
+          <button data-fit-tabs="fit" data-mode="quad">Quad corners</button>
+          <button data-fit-tabs="hood" data-mode="hole">Hood hole</button>
+          <button data-fit-tabs="hood" data-mode="pin">Pin outline</button>
+          <button data-fit-tabs="fit contour hood band patch overlay" data-mode="preview">Preview</button>
+          <button data-fit-tabs="contour" data-mode="protect">Protect pixels</button>
+          <button data-fit-tabs="band" data-mode="headband">Band spline</button>
+          <button data-fit-tabs="band" data-mode="rear-paint">Paint rear</button>
         </div>
         <div id="help" class="help" style="margin-top:6px"></div>
       </section>
 
-      <section>
+      <section data-fit-tabs="fit contour hood band patch overlay recipes">
         <h2>Display</h2>
         <div class="row">
           <label class="small"><input id="showBody" type="checkbox" checked> body</label>
@@ -75,7 +86,7 @@
         <div id="authoredStatus" class="small">No authored target variant loaded.</div>
       </section>
 
-      <section>
+      <section data-fit-tabs="fit">
         <h2>Initial recorded transform</h2>
         <div class="field"><label for="scaleX">Scale X</label><div class="row"><input id="scaleX" type="range" min="0.5" max="1.75" step="0.005" value="1"><input id="scaleXNumber" type="number" min="0.5" max="1.75" step="0.005" value="1" aria-label="Scale X value"></div></div>
         <div class="field"><label for="scaleY">Scale Y</label><div class="row"><input id="scaleY" type="range" min="0.5" max="1.75" step="0.005" value="1"><input id="scaleYNumber" type="number" min="0.5" max="1.75" step="0.005" value="1" aria-label="Scale Y value"></div></div>
@@ -85,7 +96,7 @@
         <div class="small">Saved separately for body and headwear per species+gender. In Base Transform mode, drag the canvas to reposition the selected art.</div>
       </section>
 
-      <section id="hoodHoleSection" hidden>
+      <section data-fit-tabs="hood" id="hoodHoleSection" hidden>
         <h2>Hood opening deform</h2>
         <div class="small">Uses the beard mask tool's hood-opening detection. In <b>Hood hole</b> mode, drag the yellow opening corners. The opening follows the quad and every layer of the hood moves together; cloth between the opening rim (cyan; bright cyan shows where it will end up) and the hood outline (dashed magenta) follows with the falloff below, so the outline never moves.</div>
         <div class="row"><label class="small"><input id="holeEnabled" type="checkbox"> apply hood-opening deform</label></div>
@@ -97,7 +108,7 @@
         <div id="holeStatus" class="small" aria-live="polite"></div>
       </section>
 
-      <section id="pinSection" hidden>
+      <section data-fit-tabs="hood" id="pinSection" hidden>
         <h2>Pinned outline</h2>
         <div class="small">In <b>Pin outline</b> mode the item is shown untransformed. Paint along the parts of its silhouette that must not move; the brush snaps to the outline pixels it covers (red). After the fit and hood-hole deform, pinned pixels return to exactly where they are in the original art and the cloth around them follows smoothly. Saved per item.</div>
         <div class="field"><label for="pinBrush">Brush radius (sprite px)</label><div class="row"><input id="pinBrush" type="range" min="1" max="12" step="0.5" value="3"><input id="pinBrushNumber" type="number" min="1" max="12" step="0.5" value="3" aria-label="Pin brush radius"></div></div>
@@ -108,7 +119,7 @@
         <div id="pinStatus" class="small" aria-live="polite"></div>
       </section>
 
-      <section id="recipeSection">
+      <section data-fit-tabs="recipes" id="recipeSection">
         <h2>Fit recipes</h2>
         <div class="small">A recipe is a saved base transform + 6×6 deformation. Apply it to the current item, or to several items at once (one ZIP). Library recipes come from <code>config/clothing-fit-recipes/</code>.</div>
         <div class="field"><label for="recipeSelect">Recipe</label><select id="recipeSelect"></select></div>
@@ -123,7 +134,7 @@
         <div id="recipeStatus" class="small" aria-live="polite"></div>
       </section>
 
-      <section>
+      <section data-fit-tabs="fit contour hood band patch overlay">
         <h2>Target grid</h2>
         <div class="row">
           <button id="reset">Reset local offsets</button>
@@ -133,7 +144,7 @@
         <div class="small">Orange is the normalized starting-sprite source, green is the recorded base transform, and blue adds the local 6×6 corrections.</div>
       </section>
 
-      <section id="contourFitSection">
+      <section data-fit-tabs="contour" id="contourFitSection">
         <h2>Automatic torso outline fit</h2>
         <div class="row"><label class="small"><input id="contourEnabled" type="checkbox"> fit garment to torso silhouette</label><label class="small"><input id="contourShowOutline" type="checkbox" checked> trace outlines</label></div>
         <div class="field"><label for="contourStrength">Fit strength</label><input id="contourStrength" type="range" min="0" max="1" step="0.05" value="1"></div>
@@ -145,13 +156,13 @@
         <div class="small">Select <b>Protect pixels</b>, then paint directly over the neck opening or any artwork that must stay fixed. Transparent holes can be protected too. The cyan lines show the target torso edges, the orange lines the starting torso. Protected pixels are tinted magenta. Use a wider falloff for smooth fabric transitions. Every garment/source/target combination saves its own mask; exports bake the result into each PNG layer.</div>
       </section>
 
-      <section id="headbandSplineSection" hidden>
+      <section data-fit-tabs="band" id="headbandSplineSection" hidden>
         <h2>Seven-point headband / flower crown spline</h2>
         <div class="row"><label class="small"><input id="headbandEnabled" type="checkbox"> Deform artwork along editable spline</label></div>
         <div class="field"><label for="headbandEditCurve">Drag which seven nodes?</label>
           <select id="headbandEditCurve"><option value="source">Map original band (orange)</option><option value="target" selected>Shape fitted band (cyan)</option></select>
         </div>
-        <div class="field"><label for="headbandView">Head plane to edit</label><select id="headbandView"><option value="front">Front head</option><option value="back">Backplane head (rear)</option></select></div>
+
         <div class="row"><button type="button" id="headbandFlipH">Flip selected curve horizontally</button><button type="button" id="headbandFlipV">Flip selected curve vertically</button></div>
 
         <div class="headband-whole-controls" id="headbandWholeSection">
@@ -205,7 +216,7 @@
         <div class="small">Start with the normal 6×6 transform, then switch to <b>Band spline</b>. Map seven orange points across the original band or crown, then drag seven cyan points into the desired curved position. The whole sprite bends with the spline, preserving its transparency and pixel-art edges. Source and target curves are saved independently for each garment/species pair. Works for headbands, flower crowns and other narrow headwear; ordinary hats and hoods retain their existing grid fitting unless explicitly enabled.</div>
       </section>
 
-      <section id="windMaskSection">
+      <section data-fit-tabs="wind" id="windMaskSection">
         <details id="windMaskDetails">
           <summary><b>Wind rigidity masks</b></summary>
           <div class="small">Paint solid pixels on individual native PNGs. Automatic rigidity is inset from the opaque silhouette; changing its radius never changes manual paint. Green = automatic, pink = rigid override, blue = flexible override.</div>
@@ -214,7 +225,7 @@
           <div class="field"><label for="windMaskRadius">Inset radius <span id="windMaskRadiusValue">4 px</span></label><input id="windMaskRadius" type="range" min="0" max="128" step="1" value="4"></div>
           <div class="field"><label for="windMaskTool">Manual brush</label><select id="windMaskTool"><option value="1">Paint rigid</option><option value="-1">Paint flexible</option><option value="0">Erase manual override</option></select></div>
           <div class="field"><label for="windMaskBrush">Brush radius</label><input id="windMaskBrush" type="range" min="1" max="32" value="3"></div>
-          <div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas></div>
+
           <div id="windMaskCount" class="small"></div>
           <div class="row"><button type="button" id="windMaskUndo">Undo paint</button><button type="button" id="windMaskClear">Clear manual paint</button><button type="button" id="windMaskResetChanged" hidden>Reset changed sprite</button></div>
           <div class="row"><button type="button" id="windMaskSave">Save this sprite mask</button><button type="button" id="windMaskExport">Export mask catalog</button><label class="small">Import catalog <input id="windMaskImport" type="file" accept=".json,application/json"></label></div>
@@ -223,7 +234,7 @@
         </details>
       </section>
 
-      <section id="bodyMaskSection">
+      <section data-fit-tabs="files" id="bodyMaskSection">
         <h2>Cloud mask preview transform</h2>
         <div class="field"><label for="maskScaleX">Mask Scale X</label><input id="maskScaleX" type="range" min="0.3" max="2.0" step="0.005" value="1"></div>
         <div class="field"><label for="maskScaleY">Mask Scale Y</label><input id="maskScaleY" type="range" min="0.3" max="2.0" step="0.005" value="1"></div>
@@ -239,7 +250,7 @@
         <div class="small">The game no longer erases the portrait with this cloud mask; it only uses the layer as the source shape for the arm cut. These controls therefore do not change the preview and are kept so older exported grids and pasted diagnostics still import.</div>
       </section>
 
-      <section id="bodyExtendedSection">
+      <section data-fit-tabs="overlay" id="bodyExtendedSection">
         <h2>Extended overlay sprites</h2>
         <div class="field"><label for="extTorsoFile">Extended torso/base PNG</label><input id="extTorsoFile" type="file" accept="image/png"></div>
         <div class="field"><label for="extTorsoClothingFile">Extended torso clothing PNG</label><input id="extTorsoClothingFile" type="file" accept="image/png"></div>
@@ -252,7 +263,7 @@
         <div class="small" style="margin-top:5px">Imports are session-only. Layers are composited top-aligned in this order: torso → torso clothing → overwear.</div>
       </section>
 
-      <section>
+      <section data-fit-tabs="files">
         <h2>Downloads</h2>
         <div class="row"><button id="bodyPng">Body PNG</button><button id="clothPng">Export fitted clothing PNG</button><button id="compositePng">Composite PNG</button></div>
         <div class="row"><button id="overlayPng">Overlay PNG</button><button id="exportHeadwearFront" hidden>Headwear front PNG</button><button id="exportHeadwearBack" hidden>Headwear back PNG</button><button id="exportJson">Export grids</button></div>
@@ -262,7 +273,7 @@
         <div class="small" style="margin-top:5px">Pasted diagnostics restore the starting sprite species/gender and target fit. Multi-layer garments export a single ZIP with one fitted PNG per authored layer and a manifest; Composite PNG remains available separately.</div>
       </section>
 
-      <details>
+      <details data-fit-tabs="fit files">
         <summary>Mapping</summary>
         <div class="help" style="margin-top:7px">
           Body and headwear each use an independent <b>6×6 full-portrait grid</b>: 36 points at 0%, 20%, 40%, 60%, 80%, and 100% on both axes. First, a recorded global transform applies independent X/Y scale about portrait center plus X/Y translation. Local node offsets are added afterward.
@@ -270,16 +281,16 @@
         </div>
       </details>
 
-      <details open>
+      <details data-fit-tabs="files">
         <summary>Diagnostics</summary>
         <div class="row" style="margin:6px 0"><button id="copyDebug">Copy diagnostics</button></div>
         <div id="debug" class="debug"></div>
       </details>
     </aside>
 
-    <main class="panel previews">
+    <main class="panel previews" id="fitWorkspacePreview">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px">
-        <div><h2 style="margin:0">2D front portrait / fitting canvas</h2><div id="label" class="small"></div></div>
+        <div><h2 id="fitPreviewTitle" style="margin:0">2D front portrait / fitting canvas</h2><div id="label" class="small"></div></div>
         <div class="legend">
           <span><i class="dot" style="background:var(--orange)"></i>source grid</span>
           <span><i class="dot" style="background:var(--green)"></i>base transform</span>
@@ -296,6 +307,7 @@
       </div>
       <div id="threeHost" class="threeHost"></div>
       <div class="small" style="margin-top:7px">With “Match 3D portrait in 2D” enabled, both views derive their front portrait from the same game-rendered texture; 2D resamples and inverse-projects that image into the editable 6×6 coordinate frame. The 3D view additionally renders the neck rig, procedural hands/feet and species scaling, and supports front/back rotation. Disable matching to inspect raw PNGs; saved fit grids and exported sprite files are always raw. Cloud mask art is only used for the arm cut. Runtime JS comes from the same selected repository revision as the editor.</div>
+      <div id="windWorkspace" class="wind-workspace fit-tab-off" data-fit-tabs="wind"><h2>Native sprite · wind rigidity</h2><div class="small">Paint on the original sprite, independently of its fitted pose.</div><div class="legend"><span><i class="dot" style="background:#46e28b"></i>automatic rigid</span><span><i class="dot" style="background:#ff5982"></i>manual rigid</span><span><i class="dot" style="background:#53acff"></i>manual flexible</span></div><div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas></div></div>
     </main>
   </div>
 </div>
@@ -313,7 +325,8 @@ setTimeout(()=>{
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
 <script src="../../js/portrait-wind-mask.js?v=20261210windRigidity"></script>
-<script src="wind-mask-editor.js?v=20261210windRigidityAudit"></script>
-<script src="loader.js" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
+<script src="wind-mask-editor.js?v=20261210workspaceTabs"></script>
+<script src="workspace-tabs.js?v=20261210workspaceTabs"></script>
+<script src="loader.js?v=20261210workspaceTabs" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>
 </html>
