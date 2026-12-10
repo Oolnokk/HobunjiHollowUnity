@@ -451,3 +451,47 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
   assert.equal(api.prepareArrival(area,103,4,4,null),true,'terminal generation never restarts');
   api.destroyZone(area);api.setResidencyMode('streamed');
 }
+
+(async ()=>{
+  // The warmup adapter must use Three's native cache, skip shared buffers,
+  // wait for error scopes, and never delete a replacement entry after reset.
+  const source=fs.readFileSync('docs/js/renderer-backend.js','utf8');
+  const sb={console,THREE:{REVISION:'187'},Float32Array,Uint16Array,Uint32Array,performance:{now:()=>0}};
+  sb.window=sb;vm.createContext(sb);vm.runInContext(source,sb);
+  const attr=()=>({isBufferAttribute:true,array:new Float32Array(12)});
+  const geometry=a=>({isBufferGeometry:true,attributes:{position:a},index:null});
+  const registered=new Set(),data=new Map(),deleted=[],submitted=[],scopes=[];
+  let error=null;
+  const device={pushErrorScope:()=>{},popErrorScope:()=>new Promise(resolve=>scopes.push(resolve))};
+  const backend={device,isWebGPUBackend:true,getBufferAttribute:a=>a,has:()=>false,get:()=>null,delete:()=>{}};
+  const attrs={data,has:a=>data.has(a),get:a=>data.get(a),update:a=>{submitted.push(a);data.set(a,{version:0});},
+    delete:a=>{deleted.push(a);data.delete(a);}};
+  const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attrs,
+    _geometries:{has:g=>registered.has(g),initGeometry:g=>registered.add(g)}};
+  const flush=async()=>{for(const resolve of scopes.splice(0))resolve(error);for(let i=0;i<10;i++)await Promise.resolve();};
+  const shared=attr(),a=geometry(shared),b=geometry(shared),owned=attr(),g=geometry(owned);
+  const iterator=sb.HobunjiRenderer.warmStaticGeometry(renderer,new Set([a,g]),new Set([a,b,g]));
+  const first=iterator.next();
+  assert.ok(first.value.includes('skipped'),'shared geometry must not be registered for native warmup');
+  assert.equal(registered.has(a),false);
+  assert.equal(submitted.length,1);
+  assert.equal(submitted[0],owned);
+  assert.equal(iterator.next().done,false,'unresolved GPU error scopes hold completion');
+  assert.equal(submitted.length,1,'pending submission must not repeat');
+  await flush();
+  const completed=iterator.next();
+  assert.ok(completed.value.includes('uploaded'));
+  assert.equal(iterator.next().done,true);
+  assert.equal(data.has(owned),true,'native cache retains warmed buffer');
+  const failing=attr(),bad=geometry(failing),job=sb.HobunjiRenderer.warmStaticGeometry(renderer,new Set([bad]));
+  job.next();
+  error={message:'test GPU failure'};
+  const replacement={version:1};
+  data.set(failing,replacement); // Another owner replaced this native entry before the error settled.
+  await flush();
+  assert.equal(data.get(failing),replacement,'stale error cannot delete replacement entry');
+  assert.equal(deleted.includes(failing),false);
+  let caught=false;try{job.next();}catch(e){caught=/test GPU failure/.test(e.message);}
+  assert.ok(caught,'GPU scope failure is observable by residency fallback');
+  console.log('PASS native GPU cache ownership, shared attribute exclusion, scope wait and stale-error protection');
+})().catch(error=>{console.error(error);process.exitCode=1;});
