@@ -42,6 +42,8 @@
   // the two overlapping audibly for the fade's duration.
   let _ambientCueState = { area: '', indexId: '', mode: 'bgm', nextAt: 0, currentCue: null, currentBgm: null, combatOverrideActive: false, combatSchedulerPausedAt: 0, currentCombatBgm: null, blockUntil: 0, cuePhaseEndsAt: 0, lastCueId: '' }; // Alternates full songs with a two-minute stage of standalone regional cues.
   const _furnitureSfxSources = [];
+  const _windblownSources = new Map(); // Only audible nearby enemies own an ambient-wind transport.
+  const WINDBLOWN_AUDIO = Object.freeze({ range: 3.5, releaseRange: 4.25, maxVolume: .38, fadeOutMs: 65, fadeInMs: 100 }); // Shared proximity transport and rapid anti-click restart envelope.
   const _loopingBgs = new Map();
   const WEATHER_BGS_IDS = new Set(['wind1', 'wind2', 'raingentle', 'rainmid', 'rainheavy']); // Restricts indoor filtering to weather, never birds, nighttime wildlife, furniture, or music.
   const INDOOR_WEATHER_VOLUME_SCALE = 0.32; // Lets outdoor weather remain audible at a distance through building walls.
@@ -1910,6 +1912,7 @@
 
   function unregisterFurnitureSfxSource(source) {
     if (!source) return;
+    if (source.windEntity && _windblownSources.get(source.windEntity) === source) _windblownSources.delete(source.windEntity); // Area teardown also retires the actor lease.
     const i = _furnitureSfxSources.indexOf(source);
     if (i >= 0) _furnitureSfxSources.splice(i, 1);
     source.audio.pause();
@@ -1926,10 +1929,92 @@
     for (const source of _furnitureSfxSources.filter(s => s.area === area)) unregisterFurnitureSfxSource(source);
   }
 
+  function windListenerArea() {
+    return window.AreaScope?.listenerArea?.() ?? deps?.getCurrentArea?.();
+  }
+
+  function windEntityArea(entity) {
+    return window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area;
+  }
+
+  function windEnemyEligible(entity, area) {
+    const enemies = window.Combat?.deps?.hostileObjects;
+    return !!entity && entity !== deps?.player && !!enemies?.has?.(entity)
+      && entity.health > 0 && entity.stableRole !== 'shoulderPet'
+      && windEntityArea(entity) === area;
+  }
+
+  function windEntityDistanceSquared(entity) {
+    const dx = (entity.x - deps.player.x) / deps.TILE, dz = (entity.y - deps.player.y) / deps.TILE;
+    return dx * dx + dz * dz;
+  }
+
+  function syncWindblownSource(entity) {
+    if (!deps || quietLoading || window.HobunjiAudioMix?.isAreaLoading?.() || _windblownSources.has(entity)) return;
+    const area = windListenerArea();
+    if (!windEnemyEligible(entity, area) || !(windEntityDistanceSquared(entity) < WINDBLOWN_AUDIO.range ** 2)) return;
+    const cfg = window.AudioSystem?.gameAudioConfig?.();
+    const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
+    const url = cfg?.bgs?.wind2 || cfg?.bgs?.wind1;
+    if (!url || cfg.enabled === false || !strength) return;
+    const source = registerFurnitureSfxSource(area, entity.x / deps.TILE, entity.y / deps.TILE, {
+      url, rangeTiles: WINDBLOWN_AUDIO.range, volume: WINDBLOWN_AUDIO.maxVolume * strength,
+    }); // Same moving proximity-loop transport as Tothal lich projectiles.
+    if (!source) return;
+    source.windEntity = entity;
+    source.windStrength = strength;
+    source.windFade = { phase: 'in', at: performance.now(), from: 0 }; // First audible sample also eases in.
+    _windblownSources.set(entity, source);
+  }
+
+  function clearWindblownSource(entity) {
+    const source = _windblownSources.get(entity);
+    if (source) unregisterFurnitureSfxSource(source);
+  }
+
+  function restartWindblownSource(entity) {
+    const source = _windblownSources.get(entity);
+    if (!source) return; // A distant/new enemy starts at the beginning when its source becomes audible.
+    if (source.windFade?.phase === 'out') return; // Same-frame/mid-fade hits share the pending silent seek; do not prolong the fade.
+    source.windFade = { phase: 'out', at: performance.now(), from: source.audio.volume };
+  }
+
+  function windRestartVolume(source, target, now) {
+    const fade = source.windFade;
+    if (!fade) return target;
+    if (fade.phase === 'out') {
+      const t = Math.max(0, Math.min(1, (now - fade.at) / WINDBLOWN_AUDIO.fadeOutMs));
+      if (t < 1) return Math.min(target, fade.from * (1 - t));
+      source.audio.volume = 0; // Silence before seeking, even if a long frame skipped part of the fade.
+      try { source.audio.currentTime = 0; } catch (_) {} // Media not yet seekable will still start from zero.
+      source.windFade = { phase: 'in', at: now, from: 0 };
+      return 0;
+    }
+    const t = Math.max(0, Math.min(1, (now - fade.at) / WINDBLOWN_AUDIO.fadeInMs));
+    if (t >= 1) source.windFade = null;
+    return target * t;
+  }
+
+  function updateWindblownSources(area, enabled) {
+    for (const [entity, source] of _windblownSources) {
+      const strength = Math.min(1, Math.max(0, (window.ResourceSystem?.getAffliction?.(entity, 'windblownStamina') || 0) / 100));
+      if (!enabled || !strength || source.area !== area || !windEnemyEligible(entity, area)
+        || !(windEntityDistanceSquared(entity) < WINDBLOWN_AUDIO.releaseRange ** 2)) {
+        unregisterFurnitureSfxSource(source);
+        continue;
+      }
+      source.x = entity.x / deps.TILE;
+      source.z = entity.y / deps.TILE;
+      source.windStrength = strength;
+      source.maxVolume = WINDBLOWN_AUDIO.maxVolume * strength;
+    }
+  }
+
   function updateFurnitureSfxSources() {
     if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
+    if (_windblownSources.size) updateWindblownSources(windListenerArea(), audioCfg.enabled !== false);
     if (audioCfg.enabled === false) {
       for (const src of _furnitureSfxSources) {
         src.audio.volume = 0;
@@ -1943,7 +2028,13 @@
       const dz = deps.player.y / deps.TILE - src.z;
       const dist = Math.hypot(dx, dz);
       const v = active ? src.maxVolume * (src.volumeAt ? Math.max(0, Math.min(1, Number(src.volumeAt(dist))||0)) : Math.max(0, 1 - dist / src.range)) : 0;
-      src.audio.volume = Math.max(0, Math.min(1, v));
+      let mixVolume = v;
+      if (src.windEntity) {
+        const now = performance.now(); // Only nearby affected enemies run the ambient wind modulation and fade.
+        updateWindDoppler("wind2", src.audio, now, v > .01 ? src.windStrength : 0, 0, false);
+        mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), now);
+      }
+      src.audio.volume = Math.max(0, Math.min(1, mixVolume));
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
         audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + src.area + '-' + src.x + '-' + src.z, 3000);
         requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + src.area + '-' + src.x + '-' + src.z, 3000));
@@ -2062,6 +2153,7 @@
     const sound = _ambientCueState.currentCombatBgm || _ambientCueState.currentBgm || _ambientCueState.currentCue; // Identifies the actual scheduler-owned transport.
     return {
       revision: 'cue-load-retry-2', area, stage: _ambientCueState.mode, cueIndex: indexId, audioContext: _musicAudioCtx?.state || 'none',
+      windblownSources: [..._windblownSources.values()].map(src => ({ area: src.area, x: src.x, z: src.z, strength: src.windStrength, volume: src.audio.volume, fade: src.windFade?.phase || null, paused: src.audio.paused })), // Mobile-copyable proximity audio diagnostics.
       lichFightMusic: lichFightMusicRequested(area), // Mobile audio diagnostics show the encounter override.
       ruinVaultSilenced: ruinVaultSilencesAmbient(area), // Great Door sound ownership remains separately inspectable.
       ruinShaftSilenced: ruinShaftSilencesAmbient(area), // Mobile audio report identifies the automatic-pillar music fade.
@@ -2102,6 +2194,9 @@
     updateFurnitureSfxSources,
     resolveFurnitureSfx,
     registerFurnitureSfxSource,
+    syncWindblownSource,
+    restartWindblownSource,
+    clearWindblownSource,
     unregisterFurnitureSfxSource,
     unregisterFurnitureSfxSourcesForArea,
     logAudioTickDiagnostics,
