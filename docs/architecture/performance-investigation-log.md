@@ -3726,3 +3726,10 @@ Follow-up the same day: in live play, turning batching on made the motes vanish.
 Native WebGPU A/B: the first capture came out blank only because it was
 launched with the WebGL flag `--use-angle=swiftshader`. Relaunched with the
 skill's WebGPU flags, the sprite and batch renders differ by at most 2/255.
+
+
+### 9 Dec 2026 — Stillwater SW-01A: native coat recolor cache admission
+
+Unpaired Southern Cloud Forest lunge recording (tested SHA not present in the export): 78 pending animal compositions, 25,074,000 / 25,165,824 estimated recolor bytes, a Grehlr Run2 composition taking ~21 s elapsed, and a Drenkirra Run2 waiting ~40 s. These are queue/service wall times, not continuous CPU. A full cache alone does not establish thrashing. The prior cache implementation admitted an oversized resolved canvas and evicted older entries until the total fit; a single 3000×2250 RGBA layer (27,000,000 bytes) cannot fit the 24 MiB default, so it could flush unrelated entries before evicting itself. Reject only the oversized resolved entry before accounting its bytes, while returning the original canvas to its callers. No pixel, resolution, queue or GPU texture-residency change.
+
+Existing hitch export `animalAppearance.recolorStats` now reports cumulative hits (including joins of pending promises), misses (new recolor requests), evictions (ordinary pressure removals), oversized admissions rejected, oversized bytes and peak retained estimated bytes. The page-local `?recolorCacheMiB=96` experiment changes only the native recolor byte limit (24–128 integer MiB; invalid/missing values fall back to 24); the entry count remains 96. Compare default vs 96 MiB with the same save, path, renderer settings and preload state. Measure hit/miss/eviction deltas, compose queue/service time and memory; do not assume a speedup or raise the default without device evidence. The 384 MiB full-boot finished texture pin budget and 24 MiB idle texture budgets are distinct and unchanged. The targeted fixture covers oversized admission, ordinary byte pressure, invalid input and the experimental budget. Full regression and device testing are pending.
