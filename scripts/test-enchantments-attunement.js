@@ -1434,6 +1434,12 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     RS.addAffliction(target, 'windblownStamina', 100);
     const opts = { mode: 'walk', reference: 100, dt: 1 };
     const east = RS.composeMovement(target, 100, 0, opts);
+    const visualWind = {}; // Render samples use precisely the canonical movement vector and amount.
+    assert(RS.sampleWindblown(target, visualWind));
+    close(visualWind.x, east.windX); close(visualWind.y, east.windY); close(visualWind.amount, 100);
+    context.GameRandom.random = () => { throw new Error('drawing must not consume gameplay RNG'); };
+    assert(RS.sampleWindblown(target, visualWind));
+    context.GameRandom.random = () => 0;
     close(east.x, 400); close(east.y, 0); close(east.footingCost, 10);
     const west = RS.composeMovement(target, -100, 0, opts);
     close(west.x, 200); close(west.footingCost, 0);
@@ -1479,6 +1485,12 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     RS.addAffliction(target, 'windblownStamina', 1);
     const changed = RS.composeMovement(target, 100, 0, opts);
     close(changed.x, 100); close(changed.y, 300);
+    assert(RS.sampleWindblown(target, visualWind));
+    close(visualWind.x, changed.windX); close(visualWind.y, changed.windY);
+    RS.removeAffliction(carrier, 'windblownStamina', 50);
+    assert(RS.sampleWindblown(carrier, visualWind)); close(visualWind.amount, 50);
+    RS.removeAffliction(carrier, 'windblownStamina', 100);
+    assert.equal(RS.sampleWindblown(carrier, visualWind), false, 'cleansed actor has no visual wind');
     context.FeyIllusions = { movementRotationRad: () => Math.PI / 2 };
     const combined = RS.composeMovement(target, 100, 0, opts);
     close(combined.x, 0); close(combined.y, 400); close(combined.footingCost, 10);

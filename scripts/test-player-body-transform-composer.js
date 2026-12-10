@@ -106,3 +106,54 @@ assert.doesNotMatch(alcohol, /WebGLRenderer\.prototype/, 'alcohol integration no
 assert.doesNotMatch(alcohol, /__hobunjiDrunkBridgeDevDeps/, 'alcohol integration keeps its dependency adapter private');
 
 console.log('Player body transform composer ownership checks passed.');
+
+
+// Execute the production tilt math and channel publisher without a WebGL context.
+{
+  const vm = require('node:vm');
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + ' != ' + b);
+  class Quaternion {
+    set(x,y,z,w) { Object.assign(this,{x,y,z,w}); return this; }
+  }
+  const actor = { health: 100, wind: { x: 1, y: 0, amount: 100 } };
+  const channels = new Map();
+  const context = {
+    THREE: { Quaternion },
+    window: {
+      Combat: { deps: { player: actor } },
+      ResourceSystem: { sampleWindblown(entity, out) {
+        if (!entity.wind) return false;
+        Object.assign(out, entity.wind); return true;
+      } },
+    },
+    setChannel: (name, channel) => channels.set(name, channel),
+    clearChannel: name => channels.delete(name),
+  };
+  vm.createContext(context);
+  const from = composer.indexOf('  const WINDBLOWN_CHANNEL');
+  const to = composer.indexOf('  // A failure part-way rolls back', from);
+  assert(from >= 0 && to > from);
+  vm.runInContext(composer.slice(from,to), context);
+  const api = vm.runInContext('({readWindblownTilt,syncPlayerWindblownChannel})',context);
+  const q = new Quaternion(), debug = {};
+  close(api.readWindblownTilt(actor,q), Math.PI/4);
+  close(q.x,0); close(q.z,-Math.sin(Math.PI/8)); close(q.w,Math.cos(Math.PI/8));
+  actor.wind = { x: 0, y: -1, amount: 50 };
+  close(api.readWindblownTilt(actor,q), Math.PI/8);
+  close(q.x,-Math.sin(Math.PI/16)); close(q.z,0);
+  api.syncPlayerWindblownChannel(false,debug);
+  assert.equal(channels.get('windblown-tilt').mode,'additive');
+  assert.equal(channels.get('windblown-tilt').space,'world');
+  close(debug.windblownPlayerTiltDeg,22.5);
+  api.syncPlayerWindblownChannel(true,debug);
+  assert.equal(channels.has('windblown-tilt'),false,'absolute pose suppresses wind');
+  actor.prone = true;
+  assert.equal(api.readWindblownTilt(actor,q),0);
+  actor.prone = false;
+  actor.wind = null;
+  api.syncPlayerWindblownChannel(false,debug);
+  assert.equal(channels.has('windblown-tilt'),false,'recovery removes channel');
+  assert.match(composer,/composeOtherWindblownTilts\(scene, undo, renderDebug\);/);
+  assert.match(composer,/ledger\.captureRenderTransforms\(\[target\], WINDBLOWN_CHANNEL, undo, false, \['quaternion'\]\)/);
+  assert.match(composer,/target\.quaternion\.premultiply\(windLocalQuaternion\)/);
+}

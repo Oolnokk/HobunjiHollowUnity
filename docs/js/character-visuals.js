@@ -68,6 +68,8 @@
       note: 'Every PNG plane joins PNG_OCCLUDER so outlines behind any character are hidden.' },
     { id: 'rig-transform-layers', owner: 'rig-transform-layers.js', covers: ALL,
       note: 'Per-node pose channels/leases shared by every rig.' },
+    { id: 'windblown-tilt', owner: 'player-body-transform-composer.js', covers: ALL.filter(kind => kind !== KINDS.CORPSE && kind !== KINDS.SHOULDER_PET),
+      note: 'Live resource-owning actors lean downwind through the shared draw transaction; shoulder pets have no combat resources and inherit their carrier pose.' },
     { id: 'render-body-composition', owner: 'player-body-transform-composer.js', covers: [KINDS.PLAYER, KINDS.SHOULDER_PET],
       gap: 'Render-time world-space body composition (stance yaw, lean, deadzone correction, head aim, neck limit) is player-only; NPC/enemy rigs apply their poses directly through rig-transform-layers.js. The shoulder pet is covered as an attachment of the player.' },
     { id: 'terrain-height', owner: 'movement (player/NPC/enemy) + animal-subtle-elevation-bridge.js', covers: ALL,

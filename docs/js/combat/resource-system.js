@@ -546,6 +546,20 @@
 
   function hasWindblown(entity) { return getAffliction(entity, "windblownStamina") > 0; }
 
+  // Read the movement compositor's actual wind, without selecting a new random
+  // direction during drawing. A restored status gets its direction when the
+  // normal movement solver first samples it, just as it did before.
+  function sampleWindblown(entity, out) {
+    const amount = Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina")));
+    if (!(amount > 0) || !entity || !out) return false;
+    const direction = windDirections.get(entity);
+    if (!direction) return false;
+    out.x = direction.x;
+    out.y = direction.y;
+    out.amount = amount;
+    return true;
+  }
+
   const WINDBLOWN_AIR_MULTIPLIER = 1.5; // Shared tuning for airborne horizontal drift and associated assisted-travel Footing cost.
 
   function windAirMultiplier(entity, airborne) {
@@ -1922,6 +1936,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
+    sampleWindblown,
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),

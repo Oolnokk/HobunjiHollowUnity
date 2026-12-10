@@ -674,6 +674,78 @@
     return owner;
   }
 
+  // Windblown is an additive visual consumer of ResourceSystem's shared motion
+  // state, not another movement or facing solver. Draw it in this existing
+  // frame transaction so main/depth/replay passes see the same pose.
+  const WINDBLOWN_CHANNEL = 'windblown-tilt'; // Player world-space channel and non-player draw owner.
+  const WINDBLOWN_MAX_TILT_RAD = Math.PI / 4; // 100 Windblown points = 45 degrees; matches movement's 100-point severity cap.
+  const windPoseSample = { x: 0, y: 0, amount: 0 }; // Reused for every affected actor, no per-actor sample allocation.
+  const windWorldQuaternion = new THREE.Quaternion(); // World-space downwind lean, independent of facing.
+  const windParentQuaternion = new THREE.Quaternion(); // Parent orientation used to convert the same wind to each actor's local frame.
+  const windLocalQuaternion = new THREE.Quaternion(); // Temporary additive local rotation for non-player rigs.
+
+  function readWindblownTilt(entity, target) {
+    if (!entity || entity.prone || entity.health <= 0 ||
+        !window.ResourceSystem?.sampleWindblown?.(entity, windPoseSample)) return 0;
+    const angle = windPoseSample.amount * WINDBLOWN_MAX_TILT_RAD / 100;
+    const halfSin = Math.sin(angle * 0.5);
+    // Gameplay X/Y is world X/Z. The axis (windZ, 0, -windX)
+    // rotates world up toward the actual direction of displacement.
+    target.set(windPoseSample.y * halfSin, 0, -windPoseSample.x * halfSin, Math.cos(angle * 0.5));
+    return angle;
+  }
+
+  function syncPlayerWindblownChannel(suppressed, renderDebug) {
+    const player = window.Combat?.deps?.player;
+    const angle = suppressed || window.ImpactRagdollPlayback?.isActive?.() ? 0 : readWindblownTilt(player, windWorldQuaternion);
+    renderDebug.windblownPlayerTiltDeg = angle * 180 / Math.PI;
+    if (!angle) { clearChannel(WINDBLOWN_CHANNEL); return; }
+    setChannel(WINDBLOWN_CHANNEL, {
+      priority: 90, mode: 'additive', space: 'world', leaseMs: 500,
+      excludeExternalProviders: ['equippedTool', 'heldItem'], // Same attachment policy as ordinary movement lean.
+      quaternion: windWorldQuaternion,
+    });
+  }
+
+  function composeOtherWindblownTilts(scene, undo, renderDebug) {
+    const visuals = window.CharacterVisuals;
+    const ledger = window.ActorRigCompositor;
+    const area = window.GridTileAccessors?.getCurrentArea?.();
+    if (!playerMesh || !scene?.isScene || area == null || !visuals?.forEachCharacter ||
+        !ledger?.captureRenderTransforms || !window.ResourceSystem?.sampleWindblown) return;
+    const kinds = visuals.KINDS;
+    let applied = 0, skipped = 0; // Existing mobile compositor report records coverage and ownership conflicts.
+    visuals.forEachCharacter(area, (kind, root, entity) => {
+      if (kind === kinds.PLAYER || kind === kinds.CORPSE || kind === kinds.SHOULDER_PET ||
+          !readWindblownTilt(entity, windWorldQuaternion)) return;
+      // Civilian NPCs have a dedicated torso lean pivot; combat avatars and
+      // creatures already expose a common visual root including both faces.
+      const target = kind === kinds.NPC ? (entity._npcRunLeanPivot || entity.avatarGroup || root) : root;
+      if (!target?.isObject3D || target.matrixAutoUpdate === false ||
+          !isDescendantOf(target, scene) || ledger.renderPoseOwner?.(target) ||
+          (kind === kinds.NPC && entity.rec?.id &&
+            window.CharacterActionLocks?.isLocked?.(`npc:${entity.rec.id}`, 'pose'))) { skipped++; return; }
+      // Respect explicit pose/placement ownership anywhere above the portrait.
+      for (let node = target; node && node !== scene; node = node.parent) {
+        if (node.visible === false || ledger.absoluteOwner?.(node, 'quaternion')) { skipped++; return; }
+      }
+      // The existing ledger owns the exact authored Euler/quaternion rollback,
+      // including run lean, drunken sway, attack poses and later layer writes.
+      // Matrix restoration must also happen for manual-matrix render passes.
+      undo.push(() => target.updateWorldMatrix?.(true, true));
+      if (!ledger.captureRenderTransforms([target], WINDBLOWN_CHANNEL, undo, false, ['quaternion'])) {
+        undo.pop(); skipped++; return;
+      }
+      hierarchyWorldQuaternion(target.parent, windParentQuaternion);
+      windLocalQuaternion.copy(windParentQuaternion).invert().multiply(windWorldQuaternion).multiply(windParentQuaternion);
+      target.quaternion.premultiply(windLocalQuaternion);
+      target.updateWorldMatrix?.(true, true);
+      applied++;
+    });
+    renderDebug.windblownOtherActors = applied;
+    renderDebug.windblownOtherSkipped = skipped;
+  }
+
   // A failure part-way rolls back the composed body before propagating the error.
   function composePlayerBodyForRender(camera, scene) {
     const undo = [];
@@ -702,6 +774,7 @@
       renderDebug.baseFacingYaw = Math.atan2(renderFacingForward.x, renderFacingForward.z); // Never allow the temporary weapon yaw to choose a different deadzone edge.
     }
     const poseLocked=window.CharacterActionLocks?.isLocked?.('player','pose'); // Explicit paired poses already solve limbs against their final roots; ordinary additive sway must not move them afterward.
+    syncPlayerWindblownChannel(!playerMesh || poseLocked || !!carryOwner, renderDebug);
     if (playerMesh && !poseLocked && !carryOwner) {
       const bodyDelta = resolveDelta('player');
       const externalDelta = resolveDelta('external');
@@ -736,6 +809,7 @@
     }
 
     if (playerMesh && !carryOwner) { applyRenderedFacingDeadzone(camera, undo, renderDebug); if(!poseLocked)applyWorldChannels(undo, renderDebug); if (absoluteLegsBase) restoreAbsoluteLegs(absoluteLegsBase, undo, renderDebug); applyPlayerHeadAim(undo, renderDebug); applyPlayerNeckYawLimit(renderDebug, camera, undo); for (const hook of postHeadAimHooks) { try { hook(undo, renderDebug, camera); } catch (_) { /* An attachment hook must never break rendering. */ } } } // Clamp after channels land, using the same live camera as this render; head attachments then follow the drawn head.
+    composeOtherWindblownTilts(scene, undo, renderDebug);
     lastRenderDebug = renderDebug;
     if (pantsDuringRender?.update) {
       try { pantsDuringRender.update(true); renderDebug.pantsPoseResynced = true; }
