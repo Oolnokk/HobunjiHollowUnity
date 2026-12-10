@@ -30,34 +30,36 @@ function hasAny(urls){
 }
 function canvas(w,h){return Object.assign(document.createElement('canvas'),{width:w,height:h});}
 function id(image){let value=sourceIds.get(image);if(!value){value=nextId++;sourceIds.set(image,value);}return value;}
-function sourceMask(image,path){
+function sourceMask(image,path,hardness){
   const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
   const record=catalog.sprites[M.assetKey(path)]||null;
+  const key=record||hardness; // Numeric policy keys share implicit default bakes across appearances.
   let byRecord=sourceMasks.get(image);
   if(!byRecord){byRecord=new Map();sourceMasks.set(image,byRecord);}
-  if(byRecord.has(record))return byRecord.get(record);
-  // Unauthored art is fully rigid. A changed sprite size must not use stale pixel indices.
+  if(byRecord.has(key))return byRecord.get(key);
+  // Automatic defaults use original source colors; dimension mismatches remain fully rigid.
   const out=canvas(width,height),ctx=out.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(image,0,0);
   const rgba=ctx.getImageData(0,0,width,height);
   const alpha=M.alphaFromRGBA(rgba.data,width,height);
   const valid=record&&record.width===width&&record.height===height;
   if(record&&!valid)stats.dimensionMismatches++;
-  const mask=valid?M.buildMask(alpha,width,height,record):null;
+  const effective=valid?record:!record&&hardness===95?M.defaultRecord(width,height,95):null;
+  const mask=effective?M.buildMask(rgba.data,width,height,effective):null;
   for(let i=0;i<alpha.length;i++){
     const o=i*4;rgba.data[o]=rgba.data[o+1]=rgba.data[o+2]=255;
     rgba.data[o+3]=mask?mask[i]:(alpha[i]>M.ALPHA_THRESHOLD?255:0);
   }
-  ctx.putImageData(rgba,0,0);byRecord.set(record,out);stats.sourceBakes++;
+  ctx.putImageData(rgba,0,0);byRecord.set(key,out);stats.sourceBakes++;
   return out;
 }
 function clear(target){if(target.hobunjiPortraitWindRigidity)target.hobunjiPortraitWindRigidity=null;}
 function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
-  if(!stats.catalogRecords||!hasAny(layers.map(layer=>layer.path))){clear(target);return null;}
+  if(!layers.some(layer=>layer.hardness===95||catalog.sprites[M.assetKey(layer.path)])){clear(target);return null;}
   try{
   // Cache is tied to the actual destination, source identities and canonical layer transforms.
   // Tinting and expression-only refreshes do not force a second source-pixel scan.
-  const signature=JSON.stringify([generation,target.width,target.height,logicalWidth,logicalHeight,poseKey,layers.map(layer=>[layer.path,id(layer.image),layer.xform,layer.warp,layer.clip])]);
+  const signature=JSON.stringify([generation,target.width,target.height,logicalWidth,logicalHeight,poseKey,layers.map(layer=>[layer.path,id(layer.image),layer.xform,layer.warp,layer.clip,layer.hardness])]);
   const existing=target.hobunjiPortraitWindRigidity;
   if(existing?.signature===signature){stats.cacheHits++;return existing.canvas;}
   const shared=appearances.get(signature);
@@ -65,7 +67,7 @@ function compose(target,layers,logicalWidth,logicalHeight,poseKey,project){
     const logical=canvas(logicalWidth,logicalHeight),ctx=logical.getContext('2d');
     ctx.imageSmoothingEnabled=false;
     for(const layer of layers){
-      const mask=sourceMask(layer.image,layer.path);
+      const mask=sourceMask(layer.image,layer.path,layer.hardness===95?95:100);
       ctx.save();
       // Source-over white/alpha is the union of solid regions. Flexible paint
       // on one layer never erases another layer's rigid contribution.

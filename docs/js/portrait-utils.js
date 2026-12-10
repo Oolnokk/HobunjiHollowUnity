@@ -2045,20 +2045,25 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     };
 
   // Native masks use exactly the portrait layer rectangle and rear orientation.
-  // The single output is prepared only when an equipped asset has authored data.
+  // Default body/clothing masks are generated lazily; authored records override them.
   const finishWindRigidity = () => {
     if(!windFullPortrait||!windRuntime)return;
-    if(!windRuntime.hasRecords()){windRuntime.clear(canvas);return;}
+    const maskAPI=window.HobunjiPortraitWindMask;
+    if(!maskAPI)return;
     const layers=[];
-    const note=(path,xform,warp=false,clip=null,sourcePath=path)=>{
+    const note=(path,xform,warp=false,clip=null,sourcePath=path,hardness=100)=>{
       const image=imgMap.get(path);
-      if(image)layers.push({path:sourcePath,image,xform,warp,clip});
+      if(image)layers.push({path:sourcePath,image,xform,warp,clip,hardness});
     };
-    const noteList=(list,warp=false)=>{
-      for(const {layer,windSourcePath} of list)note(layer.url,resolveXform(layer),warp,null,windSourcePath||layer.url);
+    const hardnessFor=(entry,body=false)=>maskAPI.defaultHardness({
+      body,slot:entry.group?.slot,materialKind:entry.layer?.materialKind,materialTag:entry.group?.materialTag,
+      metal:!!entry.metalState?.blueprintId
+    });
+    const noteList=(list,warp=false,body=false)=>{
+      for(const entry of list)note(entry.layer.url,resolveXform(entry.layer),warp,null,entry.windSourcePath||entry.layer.url,hardnessFor(entry,body));
     };
-    const bodyLists=[baseLeftArmLayers,baseTorsoLayers,baseRightArmLayers,torsoClothingLayers,overwearLayers,hoodBackLayers];
-    for(const list of bodyLists)noteList(list,true);
+    for(const list of [baseLeftArmLayers,baseTorsoLayers,baseRightArmLayers])noteList(list,true,true);
+    for(const list of [torsoClothingLayers,overwearLayers,hoodBackLayers])noteList(list,true);
     for(const list of [preBackLayers,sideLeftLayers,rightSideHairLayers,frontHairLayers,hatUnderLayers,hatOverLayers,pauldronLayers,maskLayers])noteList(list);
     if(renderBehindView){
       const rearTrim=_isFurLinedHood(hood)&&hoodLayers[0]?.layer?.paletteColorKey==='B'?hoodLayers[0]:null;
@@ -2066,8 +2071,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
         const xf=resolveXform(entry.layer);
         if(entry===rearTrim){
           const cropTop=PORTRAIT_CH/2-xf.ax*PORTRAIT_L-PORTRAIT_L*xf.sy*.30;
-          note(entry.layer.url,xf,true,[0,cropTop,PORTRAIT_CW,PORTRAIT_CH],entry.windSourcePath||entry.layer.url);
-        }else note(entry.layer.url,xf,true,null,entry.windSourcePath||entry.layer.url);
+          note(entry.layer.url,xf,true,[0,cropTop,PORTRAIT_CW,PORTRAIT_CH],entry.windSourcePath||entry.layer.url,hardnessFor(entry));
+        }else note(entry.layer.url,xf,true,null,entry.windSourcePath||entry.layer.url,hardnessFor(entry));
       }
       noteList(behindSnowgogglesLayers);
     }else{
@@ -2076,8 +2081,8 @@ async function renderProfile(canvas, profile, renderOptions = {}) {
     }
     const headPreset=getPortraitXformPreset('B');
     const headXform=renderBehindView?{...headPreset,sx:-headPreset.sx}:headPreset;
-    if(headUrl&&!skipHeadSprite)note(headUrl,headXform);
-    for(const layer of renderBehindView?behindUrLayers:urLayerSource)note(layer.url,headXform);
+    if(headUrl&&!skipHeadSprite)note(headUrl,headXform,false,null,headUrl,95);
+    for(const layer of renderBehindView?behindUrLayers:urLayerSource)note(layer.url,headXform,false,null,layer.url,95);
     windRuntime.compose(canvas,layers,PORTRAIT_CW,PORTRAIT_CH,staticDeform,(destination,mask,layer)=>{
       // Permanent mesh deformation is shared with body art. Transient expression
       // and breathing are intentionally not wind-mask cache keys.
