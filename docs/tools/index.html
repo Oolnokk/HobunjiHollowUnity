@@ -38,6 +38,7 @@ input{font:inherit;background:rgba(255,255,255,.06);border:1px solid rgba(255,25
 .tab-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18);flex-shrink:0;transition:background .12s}.tab.active .tab-dot{background:var(--ok)}
 #frames{flex:1;position:relative;min-height:0}.frame-wrap{position:absolute;inset:0;display:none}.frame-wrap.active{display:block}
 iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
+#body:has(#fw-combat-balance-editor.active)>#npc-sidebar{display:none}
 @media (max-width:680px){#body:has(#fw-flying-animal-author.active)>#npc-sidebar,#body:has(#fw-vocabulary-editor.active)>#npc-sidebar{display:none}}
 </style>
 </head>
@@ -69,6 +70,7 @@ iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
         <button class="tab" data-target="modular-weapon-editor"><span class="tab-dot"></span>⚒ Modular Weapons</button>
         <button class="tab" data-target="multi-sprite-weapon-editor"><span class="tab-dot"></span>🔥 Complex Tool Visuals</button>
         <button class="tab" data-target="enemy-loadout-editor"><span class="tab-dot"></span>◈ Enemy Loadout Workshop</button>
+        <button class="tab" data-target="combat-balance-editor"><span class="tab-dot"></span>⚖ Combat Balance Editor</button>
         <button class="tab" data-target="attack-animation-editor"><span class="tab-dot"></span>⚔ Attack Animation Editor</button>
         <span class="tab-group">Assets</span>
         <button class="tab" data-target="house-piece-author"><span class="tab-dot"></span>🏠 House Editor</button>
@@ -111,6 +113,7 @@ iframe{width:100%;height:100%;border:none;display:block;background:var(--bg)}
         <div class="frame-wrap" id="fw-modular-weapon-editor"><iframe src="modular-weapon-editor/index.html?v=20261109ropebrown3" title="Modular Weapon Attachments" id="if-modular-weapon-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-multi-sprite-weapon-editor"><iframe src="multi-sprite-weapon-editor/index.html?v=20261110flailspecies3" title="Multi-sprite Weapon Editor" id="if-multi-sprite-weapon-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-enemy-loadout-editor"><iframe src="enemy-loadout-editor/index.html?v=20261118combatOrbit1" title="Enemy Loadout Workshop" id="if-enemy-loadout-editor" loading="lazy"></iframe></div>
+        <div class="frame-wrap" id="fw-combat-balance-editor"><iframe src="combat-balance-editor/index.html?v=20261209balance1" title="Combat Balance Editor" id="if-combat-balance-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-attack-animation-editor"><iframe src="attack-animation-editor/index.html?v=20261112kurrayaParity1" title="Attack Animation Editor" id="if-attack-animation-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-world-popup-editor"><iframe src="world-popup-editor/index.html" title="World Popup Text Editor" id="if-world-popup-editor" loading="lazy"></iframe></div>
         <div class="frame-wrap" id="fw-house-piece-author"><iframe src="house-piece-author/index.html" title="House Editor" id="if-house-piece-author" loading="lazy"></iframe></div>
