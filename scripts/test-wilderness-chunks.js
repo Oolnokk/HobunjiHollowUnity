@@ -439,3 +439,15 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
   }
   console.log('PASS launch URL residency overrides');
 }
+
+{
+  const api=context.WildernessChunks, area='residency-cancel-generation-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:80,rows:80,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('prebuilt');api.prepareArrival(area,103,4,4,null);
+  api.cancelGeneration(102,'stale close');
+  assert.equal(api.arrivalStatus(area,103).status,'preparing','stale loader cannot cancel newer residency');
+  api.cancelGeneration(103,'superseded');
+  assert.equal(api.arrivalStatus(area,103).status,'fallback');
+  assert.equal(api.prepareArrival(area,103,4,4,null),true,'terminal generation never restarts');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
