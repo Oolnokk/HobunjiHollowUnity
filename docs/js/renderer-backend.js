@@ -271,7 +271,7 @@
         if(pending)return {waiting:true,bytes:0};
         if(cursor>=entries.length)return {done:true,bytes:0};
         const {attr,type}=entries[cursor];
-        if (attributes.has(attr)) { cursor++; return {done:false,bytes:0}; } // Shared or previously drawn attributes stay owned by Three.
+        if (attributes.has(attr)) { cursor++; return {done:false,bytes:0}; } // Previously drawn attributes stay owned by Three.
         const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
         try {
           for(const filter of ['out-of-memory','internal','validation']) { device.pushErrorScope(filter); scopes.push(filter); }
@@ -290,7 +290,12 @@
           const results=[];
           while(scopes.length){scopes.pop();try{results.push(device.popErrorScope());}catch(error){failure=error;}}
           if(results.length){
-            pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{pending=null;});
+            pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{
+              if(failure&&current()&&attributes.has(attr)){
+                try { attributes.delete(attr); } catch(error) { console.warn('[residency] failed GPU attribute cleanup',error); }
+              }
+              pending=null;
+            });
           }
         }
         cursor++;
@@ -304,6 +309,15 @@
   function* warmStaticGeometry(renderer, geometries) {
     if (backendOf(renderer)!=='webgpu' || String(THREE?.REVISION)!=='187')
       throw Error('GPU warmup requires native Three r187 WebGPU');
+    const owners=new Map(), shared=new Set(); // Detect geometry wrappers that share native attributes.
+    for(const geometry of geometries){
+      for(const attr of [geometry.index,...Object.values(geometry.attributes||{})]){
+        if(!attr)continue;
+        if(owners.has(attr)&&owners.get(attr)!==geometry){shared.add(geometry);shared.add(owners.get(attr));}
+        else owners.set(attr,geometry);
+      }
+    }
+    owners.clear();
     const iterator=geometries.values(), active=[]; // Bounded parallel error-scope waits; at most one step per job per browser frame.
     let exhausted=false;
     while(!exhausted||active.length){
@@ -311,7 +325,7 @@
       while(!exhausted&&active.length<12&&performance.now()-start<8){
         const next=iterator.next();
         if(next.done){exhausted=true;break;}
-        const upload=createArrivalGeometryUpload(renderer,next.value);
+        const upload=shared.has(next.value)?null:createArrivalGeometryUpload(renderer,next.value);
         if(!upload){completed.push('skipped');continue;}
         active.push(upload);
       }
