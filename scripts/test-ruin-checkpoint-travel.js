@@ -168,7 +168,7 @@ try{
   const floorZero=hubControls.find(c=>c.floorY===0);
   assert(top&&middle&&floorZero);
   const arc={mode:null,entries:[],selectedId:'cancel',closeCalls:0,commitCalls:0,
-    openEntries(mode,entries){this.mode='entries:'+mode;this.entries=entries;},
+    openEntries(mode,entries,options){this.mode='entries:'+mode;this.entries=entries;this.openerSource=options?.openerSource;},
     currentMode(){return this.mode;},
     releaseSelection(){this.commitCalls++;const entry=this.entries.find(e=>e.id===this.selectedId);this.mode=null;entry?.onSelect?.();},
     close(){this.closeCalls++;this.mode=null;}};
@@ -179,8 +179,9 @@ try{
   globalThis.clearTimeout=id=>timers.delete(id);
   const fireHeldTimers=()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}};
   try {
-    clock+=100;floorZero.onHoldStart();
+    clock+=100;floorZero.onHoldStart({source:'controller:Button2'});
     clock+=360;fireHeldTimers();
+    assert.equal(arc.openerSource,'controller:Button2','delayed shaft selector retains the physical face button');
     assert.equal(arc.mode,'entries:ruin-shaft-travel','a held input opens the existing entry selector before release');
     assert.equal(arc.entries.filter(e=>e.id.startsWith('shaft')).length,1,'undiscovered floors cannot appear as destinations');
     assert.equal(arc.entries.find(e=>e.id==='cancel').initial,true,'cancel is selected by default: holding alone cannot teleport');
@@ -198,7 +199,8 @@ try{
       'all discovered shaft braziers remain lit after moving between stories');
     assert.equal(multi.owner.getState().activeCheckpoint,'shaft:2','newly discovered upper shaft fires become recovery checkpoints');
     location={x:10.5,z:10.5,y:0};
-    clock+=100;floorZero.onHoldStart();clock+=360;fireHeldTimers();
+    clock+=100;floorZero.onHoldStart({source:'controller:LeftTrigger'});clock+=360;fireHeldTimers();
+    assert.equal(arc.openerSource,'controller:LeftTrigger','a new hold captures the remapped opener rather than the previous button');
     arc.selectedId='shaft:2';floorZero.onHoldEnd();
     assert.deepEqual(destinations.at(-1),{x:12.5,z:12.5,y:32},
       'held wheel travels to the exact upper-story grounded shaft brazier');
