@@ -414,7 +414,7 @@
     if (orbit) {
       const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
       const input = options.displacementInputScale; // Optional world scale already applied to NPC-authored local offsets.
-      recordPoseDisplacementAxes(options.displacementTarget || point, factor * (input?.x ?? 1), factor * (input?.y ?? 1), factor * (input?.z ?? 1));
+      if (options.displacementTarget !== false) recordPoseDisplacementAxes(options.displacementTarget || point, factor * (input?.x ?? 1), factor * (input?.y ?? 1), factor * (input?.z ?? 1));
       const nx = center.x + (x - source.x) * factor;
       const ny = center.y + (y - source.y) * factor;
       const nz = center.z + (z - source.z) * factor;
@@ -432,7 +432,7 @@
     const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;
     const nextY = scaledCentroidY + shift.y + (y - cy) * metrics.heightRatio * axes.y;
     const input = options.displacementInputScale; // Same optional input scale as the measured-sphere branch.
-    recordPoseDisplacementAxes(options.displacementTarget || point, axes.x * (input?.x ?? 1), axes.y * metrics.heightRatio * (input?.y ?? 1), axes.z * (input?.z ?? 1));
+    if (options.displacementTarget !== false) recordPoseDisplacementAxes(options.displacementTarget || point, axes.x * (input?.x ?? 1), axes.y * metrics.heightRatio * (input?.y ?? 1), axes.z * (input?.z ?? 1));
     if (typeof point.set === 'function') point.set(cx + dx + shift.x, nextY, cz + dz + shift.z);
     else { point.x = cx + dx + shift.x; point.y = nextY; point.z = cz + dz + shift.z; }
     return point;
