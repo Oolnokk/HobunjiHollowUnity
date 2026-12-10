@@ -546,11 +546,14 @@
 
   function hasWindblown(entity) { return getAffliction(entity, "windblownStamina") > 0; }
 
+  function windblownAmount(entity) {
+    return Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina"))); // One severity cap for movement and presentation.
+  }
+
   // Read the movement compositor's actual wind, without selecting a new random
-  // direction during drawing. A restored status gets its direction when the
-  // normal movement solver first samples it, just as it did before.
+  // direction during drawing. Initialization and affliction writes own RNG.
   function sampleWindblown(entity, out) {
-    const amount = Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina")));
+    const amount = windblownAmount(entity);
     if (!(amount > 0) || !entity || !out) return false;
     const direction = windDirections.get(entity);
     if (!direction) return false;
@@ -580,7 +583,7 @@
     const scalar = options.scalarApplied ? 1 : movementMultiplier(entity, mode);
     const intended = composedSteering(entity, Number(x) || 0, Number(y) || 0, options);
     const baseX = intended.x * scalar, baseY = intended.y * scalar;
-    const amount = Math.min(100, Math.max(0, getAffliction(entity, "windblownStamina")));
+    const amount = windblownAmount(entity);
     if (!amount || !entity || options.wind === false) return { x: baseX, y: baseY, footingCost: 0, wind: false, rotated: intended.rotated };
     const direction = windblownDirection(entity); // Shared world-space wind, never camera-relative.
     const suppliedReference = Number(options.reference); // An explicitly halted action has a zero budget, not an implicit replacement speed.
@@ -767,6 +770,7 @@
     window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
+    if (hasWindblown(entity)) windblownDirection(entity); // Restored stacks are ready before an idle movement solver runs.
     // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
     for (const obsolete of ["phantomWoundsHealth", "phantomBloodHealth", "phantomPainFooting", "undertowStamina", "calcifiedFooting", "hearthstoneFooting"]) delete entity.afflictions[obsolete];
     if (Object.prototype.hasOwnProperty.call(entity, "_timedCombatDebuffs")) delete entity._timedCombatDebuffs; // Timed combat statuses are runtime-only and must never survive a fresh spawn/profile initialization.
@@ -801,7 +805,7 @@
     return entity?.maxStamina || 0; // Existing non-Health afflictions default to Stamina.
   }
 
-  function setAffliction(entity, id, amount, precise = false) {
+  function setAffliction(entity, id, amount, precise = false, refreshWindDirection = false) {
     if (entity?.stableRole === 'shoulderPet') return; // Presentation-only attachments do not own combat resources.
     const def = AFFLICTIONS[id];
     if (!def) return;
@@ -821,7 +825,13 @@
     if (id === "dementedStamina" && (previousAmount > 0) !== (entity.afflictions[id] > 0)) window.FeyIllusions?.onDementedChanged?.(entity, previousAmount, entity.afflictions[id]); // Record the transition only.
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
-    if (id === "windblownStamina" && entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // Direct clears, cleansing and expenditure all reset the same runtime state.
+    if (id === "windblownStamina") {
+      if (entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // All depletion paths reset the same state.
+      else {
+        if (refreshWindDirection) windDirections.delete(entity); // Each positive reapplication, even at cap, chooses exactly one new direction.
+        windblownDirection(entity); // Direct grants and recovery reuse a direction or initialize it once.
+      }
+    }
   }
 
   function setImmutableAffliction(entity, id, amount) {
@@ -868,12 +878,8 @@
     if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
     if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
     const before = getAffliction(entity, id);
-    setAffliction(entity, id, before + amount);
+    setAffliction(entity, id, before + amount, false, id === "windblownStamina");
     const added = round1(getAffliction(entity, id) - before);
-    if (id === "windblownStamina" && getAffliction(entity, id) > 0) { // Even a capped successful reapplication changes direction.
-      windDirections.delete(entity);
-      windblownDirection(entity);
-    }
 
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
       convertKindlingToBurning(entity, "ordinary Burning applied");
@@ -1747,6 +1753,7 @@
   // needing to know about toasts/VFX.
   function tick(entity, dt, opts = {}) {
     if (entity?.stableRole === 'shoulderPet') return { puked: false }; // Presentation-only attachments do not own combat resources.
+    if (hasWindblown(entity) && !windDirections.has(entity)) windblownDirection(entity); // Handles save hydration that replaces afflictions after initEntity.
     const healthBeforeTick = entity.health; // Used below to aggregate passive healing and DoT popup text.
     const cfg = resourceSystemConfig();
     const rest = getRestInfo(entity, cfg);
@@ -1941,7 +1948,7 @@
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),
       windAirMultiplier: windAirMultiplier(entity), // Mobile diagnostics show the active flight modifier.
-      windYawDeg: hasWindblown(entity) ? windblownDirection(entity).angle * 180 / Math.PI : null,
+      windYawDeg: hasWindblown(entity) && windDirections.has(entity) ? windDirections.get(entity).angle * 180 / Math.PI : null, // Debug sampling must not consume gameplay RNG.
       dementedYawDeg: (Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0) * 180 / Math.PI,
     }),
     attackTempoMultiplier,

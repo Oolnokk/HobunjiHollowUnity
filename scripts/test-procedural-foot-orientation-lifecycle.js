@@ -114,6 +114,7 @@ let kneeOffset = 0; // Mutable leg-joint deformation observed by the garment dur
 const renderWrapper = new Function(
   'originalRender', 'playerMesh', 'applyRenderedFacingDeadzone',
   'applyPlayerHeadAim', 'applyPlayerNeckYawLimit', 'window', 'performance', 'expireStaleChannels', 'postHeadAimHooks', 'isDescendantOf', 'pantsCalls', 'readYaw', 'readKnee',
+  'syncPlayerWindblownChannel', 'composeOtherWindblownTilts', // Wind-specific behavior executes in the composer regression.
   'let renderSequence = 0, unrelatedSceneSkips = 0, lastRenderDebug = null, pendingCapture = null; const playerLegHandle = { pants: { update(renderOnly) { pantsCalls.push({ renderOnly, yaw: readYaw(), knee: readKnee() }); } } }; const proto = {};'
     + wrapperSource + '\nproto.render = makeLegacyComposerRender(originalRender); proto.render.getDebug = () => lastRenderDebug; proto.render.getSkipCount = () => unrelatedSceneSkips; return proto.render;'
 )(
@@ -125,7 +126,8 @@ const renderWrapper = new Function(
     if (failDuringPose) throw new Error('synthetic pose failure');
   },
   () => {}, () => {}, { CharacterActionLocks: { isLocked: () => true } },
-  { now: () => 1000 }, () => 0, poseHooks, () => false, pantsCalls, () => temporaryYaw, () => kneeOffset // The offscreen fixture uses a separate scene not containing the live player.
+  { now: () => 1000 }, () => 0, poseHooks, () => false, pantsCalls, () => temporaryYaw, () => kneeOffset,
+  () => {}, () => {} // No resource-owning actors in this standalone foot/rollback fixture.
 );
 assert.equal(renderWrapper({}, {}), 'drawn', 'normal render completes');
 assert.equal(temporaryYaw, 0, 'normal render restores the temporary orientation');
