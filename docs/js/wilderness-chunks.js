@@ -727,7 +727,7 @@
         }
         const result=job.gpuIterator.next();
         if(!result.done){
-          if(result.value==='skipped')job.gpuSkipped++; else if(result.value==='uploaded')job.gpuDone++;
+          for(const outcome of result.value||[]){if(outcome==='skipped')job.gpuSkipped++;else if(outcome==='uploaded')job.gpuDone++;}
           return false;
         }
       }
