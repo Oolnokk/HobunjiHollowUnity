@@ -152,12 +152,13 @@
         (desiredTier == null || entry.tier == null || Number(entry.tier) === desiredTier) &&
         Number(entry.weight ?? 1) > 0 && (poolId !== 'puzzleCave' || !!definitions[String(entry.itemKey).replace(/^trinket_/, '')]));
       if (!entries.length) return {};
-      const totalWeight = entries.reduce((sum,entry) => sum+Number(entry.weight ?? 1),0); // Stable configured probability mass.
+      const weight = entry => Number(entry.weight ?? 1) * (String(entry.itemKey).startsWith('trinket_') ? (window.TrinketSystem?.lootWeight?.(entry.itemKey.slice(8)) ?? 1) : 1); // Collection preference within authored tiers.
+      const totalWeight = entries.reduce((sum,entry) => sum+weight(entry),0);
       const random = typeof context.random === 'function' ? context.random :
         () => window.GameRandom?.random?.() ?? Math.random();
       let pick = Math.max(0,Math.min(.999999999,Number(random()) || 0))*totalWeight;
       for(const entry of entries){
-        pick-=Number(entry.weight ?? 1);
+        pick-=weight(entry);
         if(pick<0)return {[entry.itemKey]:1};
       }
       return {[entries[entries.length-1].itemKey]:1};
@@ -224,7 +225,13 @@
       const chance = Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0)); // Preserve disabled drops and guarantees.
       return { ...entry, chance: Math.min(1, chance * (1 + banditChestProgress * Math.min(2, cost - 1))) };
     }) : candidates;
-    const eligible = window.ConditionRegistry.rollIndependentEligible(context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates, world); // Ruin chests select their single equipment reward separately.
+    const bonusCandidates = context.bonusReward ? adjustedCandidates.map(entry => ({ ...entry, chance: Math.sqrt(Math.max(0, Math.min(1, Number(entry.chance ?? 1) || 0))) })) : adjustedCandidates;
+    const trinketCandidates = bonusCandidates.filter(entry => String(entry.itemKey || '').startsWith('trinket_') && Number(entry.chance ?? 1) > 0 && Number(entry.chance ?? 1) < 1 && window.ConditionRegistry?.entryEligible?.(entry, world) !== false); // Eligible non-guaranteed trinkets only.
+    const weights = new Map(trinketCandidates.map(entry => [entry, window.TrinketSystem?.lootWeight?.(entry.itemKey.slice(8)) ?? 1]));
+    const originalMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance), 0);
+    const weightedMass = trinketCandidates.reduce((sum, entry) => sum + Number(entry.chance) * weights.get(entry), 0);
+    const biased = weightedMass > 0 ? bonusCandidates.map(entry => weights.has(entry) ? { ...entry, chance: Math.min(1, Number(entry.chance) * weights.get(entry) * originalMass / weightedMass) } : entry) : bonusCandidates; // Reallocate expected drops, preserving non-trinket and guaranteed entries.
+    const eligible = window.ConditionRegistry.rollIndependentEligible(biased, world); // Ruin chests select their single equipment reward separately.
     const gained = {};
     for (const entry of eligible) {
       if (entry.kind === 'generator' && entry.generatorKey === 'harlyaoArtifact') {

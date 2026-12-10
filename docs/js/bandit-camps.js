@@ -1931,12 +1931,12 @@
               const candidates = Object.entries(extraPool).filter(([key,qty]) => qty > 0 && (!key.startsWith('trinket_') || window.TrinketSystem?.DEFINITIONS?.[key.slice(8)]));
               const trinkets = candidates.filter(([key]) => key.startsWith('trinket_')); // Preserve boosted trinket odds instead of diluting rare wins with guaranteed gold.
               const options = trinkets.length ? trinkets : candidates;
-              const index = Math.min(options.length-1, Math.floor((window.GameRandom?.random?.() ?? Math.random()) * options.length));
-              const choice = options[index] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
+              const random = () => window.GameRandom?.random?.() ?? Math.random(); // Existing single bonus draw.
+              const preferred = trinkets.length ? window.TrinketSystem?.pickWeighted?.(trinkets, entry => entry[0].slice(8), () => 1, random) : null;
+              const choice = preferred || options[Math.min(options.length-1, Math.floor(random() * options.length))] || ['gold', 4]; // Each earned bonus is one selected reward, not another entire tent chest.
               const extra = {[choice[0]]: choice[1]};
               const grant = () => {
                 const labels = window.TrinketSystem?.claimLoot?.(extra, 'bandit-chest') || [];
-                for (const label of labels) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true});
                 labels.push(...grantBanditLoot(extra));
                 parts.push(...labels.map(label => '✨ ' + label));
               };

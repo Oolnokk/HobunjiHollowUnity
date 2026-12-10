@@ -141,7 +141,8 @@
     if (!options.length) return null;
     const chance = TREASURE_TIERS[tier].trinket; // The shared bonus rarity curve uses sqrt(p), as in LootRolling.
     if (deps.rnd() >= (bonusReward ? Math.sqrt(chance) : chance)) return null;
-    return 'trinket_' + options[Math.floor(deps.rnd() * options.length)];
+    const id = window.TrinketSystem?.pickWeighted?.(options, id => id, () => 1, deps.rnd) ?? options[Math.floor(deps.rnd() * options.length)]; // Preserve the selected tier and drop chance.
+    return 'trinket_' + id;
   }
 
   function _addHigherTierTreasure(bundle, tier) {
@@ -404,7 +405,6 @@
           if (trinketKey && window.TrinketSystem?.claimLoot) {
             const claim = () => {
               const labels = window.TrinketSystem.claimLoot({ [trinketKey]: 1 }, 'buried-treasure');
-              for (const label of labels || []) window.WorldPopupText?.queueReward?.('loot', label, {bonusReward:true}); // Gear grants do not pass through the inventory popup proxy.
               return labels;
             };
             const labels = window.WorldPopupText?.withBonusReward ? window.WorldPopupText.withBonusReward(claim) : claim();
@@ -746,7 +746,7 @@
     }
     addStack(loot.breedingPotionKey, 'Breeding Potion', '🧪', true);
     addStack(loot.masteryScrollKey, 'Mastery Scroll', '📜');
-    if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, source) || [])); // New simple trinkets enter character gear and spend Attunement when equipped.
+    if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, source) || [])); // Physical Pack trinkets are registered separately.
     if (loot.enchantedRelic) {
       const key = window.HarlyaoRelics?.encodeBoundKey?.(loot.enchantedRelic); // Encoded shape/enchantments survive save/reload and Garanki unbinding.
       if (key && window.HarlyaoRelics?.ensureBoundItemDef?.(key) && !(deps.inventory[key] > 0)) {
