@@ -205,6 +205,24 @@
         <div class="small">Start with the normal 6×6 transform, then switch to <b>Band spline</b>. Map seven orange points across the original band or crown, then drag seven cyan points into the desired curved position. The whole sprite bends with the spline, preserving its transparency and pixel-art edges. Source and target curves are saved independently for each garment/species pair. Works for headbands, flower crowns and other narrow headwear; ordinary hats and hoods retain their existing grid fitting unless explicitly enabled.</div>
       </section>
 
+      <section id="windMaskSection">
+        <details id="windMaskDetails">
+          <summary><b>Wind rigidity masks</b></summary>
+          <div class="small">Paint solid pixels on individual native PNGs. Automatic rigidity is inset from the opaque silhouette; changing its radius never changes manual paint. Green = automatic, pink = rigid override, blue = flexible override.</div>
+          <div class="field"><label for="windMaskSprite">Sprite layer</label><select id="windMaskSprite"></select></div>
+          <div class="row"><label><input id="windMaskAutomatic" type="checkbox" checked> Automatic silhouette</label><label><input id="windMaskOverlay" type="checkbox" checked> Show mask</label></div>
+          <div class="field"><label for="windMaskRadius">Inset radius <span id="windMaskRadiusValue">4 px</span></label><input id="windMaskRadius" type="range" min="0" max="128" step="1" value="4"></div>
+          <div class="field"><label for="windMaskTool">Manual brush</label><select id="windMaskTool"><option value="1">Paint rigid</option><option value="-1">Paint flexible</option><option value="0">Erase manual override</option></select></div>
+          <div class="field"><label for="windMaskBrush">Brush radius</label><input id="windMaskBrush" type="range" min="1" max="32" value="3"></div>
+          <div class="shell"><canvas id="windMaskCanvas" width="234" height="173" style="width:100%;height:auto;touch-action:none;image-rendering:pixelated;display:block;cursor:crosshair"></canvas></div>
+          <div id="windMaskCount" class="small"></div>
+          <div class="row"><button type="button" id="windMaskUndo">Undo paint</button><button type="button" id="windMaskClear">Clear manual paint</button></div>
+          <div class="row"><button type="button" id="windMaskExport">Export mask catalog</button><label class="small">Import catalog <input id="windMaskImport" type="file" accept=".json,application/json"></label></div>
+          <div id="windMaskStatus" class="small" aria-live="polite">Open to load the selected sprite layers.</div>
+          <div class="small">Masks are saved by asset path, not fitted-preview position. Select the final authored PNG to paint its exact in-game pixels.</div>
+        </details>
+      </section>
+
       <section id="bodyMaskSection">
         <h2>Cloud mask preview transform</h2>
         <div class="field"><label for="maskScaleX">Mask Scale X</label><input id="maskScaleX" type="range" min="0.3" max="2.0" step="0.005" value="1"></div>
@@ -294,6 +312,8 @@ setTimeout(()=>{
   }
 },20000); // Detect a hanging script download before loader.js can install its own diagnostics.
 </script>
+<script src="../../js/portrait-wind-mask.js"></script>
+<script src="wind-mask-editor.js"></script>
 <script src="loader.js" onerror="document.getElementById('status').textContent='Editor loader could not be fetched. Check your connection and reload this page.'"></script>
 </body>
 </html>

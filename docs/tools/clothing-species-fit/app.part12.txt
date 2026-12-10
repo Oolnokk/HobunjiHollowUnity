@@ -735,5 +735,23 @@ if(!['transform','body','fit','quad','hole','pin','preview','protect','headband'
 window.addEventListener('hobunji-clothing-fit-three-ready',()=>{
   if(startOptionalThreePreview()&&R.body)scheduleThreePreview(0);
 }); // The CDN can load after the 2D editor has already initialized.
+// Wind masks work on original PNGs, not the fitting grid or normalized preview canvas.
+window.HobunjiWindMaskEditor?.mount({
+  repoBase:base,
+  fetchCatalog:()=>fetchJson('config/portrait-wind-masks.json'),
+  loadAsset:path=>loadImage(assetUrl(path)),
+  selectionControls:[E.species,E.gender,E.sourceSpecies,E.sourceGender,E.garment,E.fitRegion,E.repo],
+  getAssets:()=>{
+    const assets=[];
+    for(const [label,species,gender] of [['Target',E.species.value,E.gender.value],['Source',E.sourceSpecies.value,E.sourceGender.value]]){
+      for(const layer of bodyLayers(species,gender))assets.push({path:layer.path,label:label+' body '+layer.id});
+      const head=R.speciesCfg.get(species)?.[gender]?.headSprite;
+      if(head)assets.push({path:head,label:label+' head'});
+    }
+    for(const [label,canvas] of [['Target clothing',R.authoredTargetCloth],['Source clothing',R.cloth]])
+      for(const layer of canvas?._layers||[])if(layer.url)assets.push({path:layer.url,label:label+' '+layer.name});
+    return assets;
+  }
+});
 syncHistory();refreshHelp();updateExtendedStatus();startOptionalThreePreview();syncMaskTransformControls();loadRepositoryData();
 })();
