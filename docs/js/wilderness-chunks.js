@@ -686,6 +686,12 @@
         controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
         return true;
       }
+      // Do not accumulate two fully resident wilderness maps during a long
+      // loading pause. Retire old chunks through the existing ownership path.
+      for(const other of zones.values())if(other!==controller&&other.residencyMode!=='streamed'){
+        if(other.preparation?.status==='preparing')abandonPreparation(other,'area replaced');
+        other.unloadAll(true);
+      }
       controller.residencyMode=requestedResidency;
       controller.setCenter(col,row);
       controller.stepRetiring(Infinity);
@@ -700,6 +706,10 @@
       if(performance.now()-job.startedAt>=RESIDENCY_MAX_MS)throw Error('preparation time limit');
       if(controller.failedUntil.size)throw Error('chunk build failed');
       const start=performance.now();
+      for(const other of zones.values())if(other!==controller&&other.retiring.length){
+        other.stepRetiring(8); // Finish prior resident-map disposal before allocating more geometry.
+        return false;
+      }
       for(const record of controller.loaded.values())countChunkBuffers(record,job);
       if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded 384 MiB');
       if(controller.loaded.size<job.total){
