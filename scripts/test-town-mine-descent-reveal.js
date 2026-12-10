@@ -108,10 +108,11 @@ assert.strictEqual(rim.instanceMatrix.needsUpdate, true);
 assert.strictEqual(grassDisposals, 1);
 for (const [i, pose] of rim.matrices.entries()) {
   const radius = Math.hypot(pose.x, pose.z);
-  assert(radius > 0.37 && radius < 0.41, 'Each small rock lies around the opening, not in its center');
+  assert(radius > 0.34 && radius < 0.36, 'Each small rock lies around the opening, not in its center');
+  assert(radius + Math.SQRT1_2 * Math.max(pose.sx, pose.sz) < 0.5, 'Even a rotated full-tile mound stays inside the descent tile');
   assert(Math.abs(pose.x / radius - Math.cos(i * Math.PI / 6)) < 1e-9);
   assert(Math.abs(pose.z / radius - Math.sin(i * Math.PI / 6)) < 1e-9);
-  assert(pose.sx < 0.26 && pose.sy < 0.29 && pose.sz < 0.26, 'Rim stones are miniature mine rocks');
+  assert(pose.sx > 0.15 && pose.sx <= 0.2 && pose.sy > 0.18 && pose.sy <= 0.25 && pose.sz === pose.sx, 'Rim stones are miniature mine rocks');
 }
 assert(new Set(rim.matrices.map(pose => pose.sx)).size > 1, 'Stone sizes vary around the rim');
 assert.strictEqual(descent.revealVisual(mapId, info.transitions[0].col, info.transitions[0].row), true);
