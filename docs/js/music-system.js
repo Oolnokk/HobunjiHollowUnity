@@ -2030,12 +2030,15 @@
     quietLoading = true;
     const playing = [..._gameAudioElements].filter(audio => !audio.paused); // Preserve only already-active transports.
     for (const audio of _gameAudioElements) audio.pause?.();
-    if (areaLoad) for (const audio of [..._gameplayCueDuckOwners]) {
+    const hadGameplayDuck = areaLoad && _gameplayCueDuckOwners.size > 0; // Restore soundtrack duck ownership after stale stings are discarded.
+    if (areaLoad) for (const audio of [..._gameAudioElements]) {
+      if (!audio._gameplayCueKey) continue;
       retireMusicTrack(audio);
-      _gameplayCueDuckOwners.delete(audio); // Discard stale one-shot stings rather than replay them in the destination.
+      _gameplayCueDuckOwners.delete(audio);
     }
     return () => {
       quietLoading = false;
+      if (hadGameplayDuck) setGameplayCueBackgroundDuck(false, 0);
       const area = deps?.getCurrentArea?.();
       for (const audio of playing) {
         if (audio._musicRetired || window.AudioSystem?.gameAudioConfig?.()?.enabled === false) continue;

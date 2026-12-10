@@ -1107,6 +1107,7 @@
       lastGrassHideCheckAt = stamp;
       lastArrivalGrassGeneration = generation;
     }
+    if (!root.children.length) return true; // No covered tiles means no material or texture is needed.
     return textureState !== 'loading' && textureState !== 'not-requested' && (mode !== 'slush' || slushTextureState !== 'waiting');
   }
 
