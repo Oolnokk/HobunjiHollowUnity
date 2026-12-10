@@ -98,6 +98,15 @@ const beforeLowerFloor = played.length;
 audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, rim);
 audio.playWeaponHitSfx('sharp', 0, 0, elsewhere.areaId, 1, 'medium', false, elevated);
 assert.equal(played.length, beforeLowerFloor, 'lower-floor and other-area impacts remain inaudible');
+assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.status, 'other-area');
+audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, rim);
+assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.status, 'out-of-earshot');
+audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, 12);
+assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.status, 'native-request');
+assert.equal(audio.combatSfxDebugSnapshot().lastWeaponImpact.verticalTiles, 0);
+audio.playCollisionImpactSfx('sharp', 0, 0, area, 12);
+assert.equal(played.at(-1).url, 'hit.mp3');
+assert.equal(played.at(-1).volume, 1);
 player.height = 0;
 
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Confirms NPC staged actions now pass their real attacker as the sound source.

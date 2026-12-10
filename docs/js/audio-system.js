@@ -55,6 +55,7 @@
   let lastFootstepPlayError = null; // Keeps the newest media failure copyable without requiring a browser console.
   let lastFootstepPlayErrorKey = null; // Suppresses repeated identical footstep failure lines in the in-game debug log.
   let lastObjectSfxKeyDebug = null; // Reported by Pixel Probe to diagnose cue lookup/preload timing on mobile.
+  let lastWeaponImpactDebug = null; // Pixel Probe tracks rejected weapon impact requests separately from the most recent cue.
   let lastCombatSfxDebug = null; // Reported by Pixel Probe to verify swing index, damage type, and impact size on mobile.
   let lastCombatSpatialDebug = null; // Retains source distance/elevation/gain for the mobile-copyable combat audio report.
   const combatDecodedByUrl = new Map(); // Cache shares decoded one-shot weapons, impacts and blocks without allocating a new media source per hit.
@@ -2186,34 +2187,41 @@
   // Impact positions are static, but their elevation must come from the struck actor
   // or projectile contact rather than the terrain underneath a stacked ruin floor.
   function impactSpatial(x, y, areaId, origin = null) {
-    const worldY = typeof origin === 'number' ? origin : origin ? audioActorWorldY(origin) : null; // Snapshot contact height for the one-shot.
+    const worldY = Number.isFinite(origin) ? origin : origin && typeof origin === 'object' ? audioActorWorldY(origin) : null; // Snapshot contact height for the one-shot.
     return combatAudioSpatial({ x, y, areaId, worldY }, { earshotTiles: 9 });
   }
 
   function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false, origin = null) {
-    if (areaId !== deps.getCurrentArea()) return;
+    const listenerArea = deps?.getCurrentArea?.(); // Keep remote-area combat from leaking into the local listener.
     const normalizedSize = ['small', 'medium', 'large', 'huge'].includes(size) ? size : 'medium';
     const family = tag === 'blunt' ? 'Blunt' : 'Sharp';
     const key = `weaponHit${family}${normalizedSize[0].toUpperCase()}${normalizedSize.slice(1)}`;
     const cfgEntry = combatSfxConfig()[key];
-    if (!cfgEntry) return;
+    const report = lastWeaponImpactDebug = { key, areaId, listenerArea, x, y, atMs: Math.round(performance.now()), status: 'requested' }; // One bounded event record, including silent attempts.
+    if (!deps || areaId !== listenerArea) { report.status = 'other-area'; return; }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { report.status = 'invalid-position'; return; }
+    if (!cfgEntry?.url) { report.status = 'missing-cue'; return; }
     const spatial = impactSpatial(x, y, areaId, origin);
-    if (spatial.gain <= 0.002) return;
-    const falloff = spatial.gain;
+    report.gain = spatial.gain;
+    report.worldY = audioActorWorldY(spatial.sourceActor);
+    report.verticalTiles = spatial.verticalDistancePx / (deps.TILE || 64);
+    if (spatial.gain <= 0.002) { report.status = 'out-of-earshot'; return; }
+    if (areaAudioSleeping()) { report.status = 'area-loading'; return; }
     recordCombatSfx(key, cfgEntry, { tag: family.toLowerCase(), size: normalizedSize, ...(transposeNative ? { impact: true, requestedPitch: pitch } : {}) });
-    playOneShotSfx(cfgEntry, falloff, pitch, spatial, transposeNative);
+    const handle = playOneShotSfx(cfgEntry, spatial.gain, pitch, spatial, transposeNative); // A native request is not proof the browser played the sound.
+    report.status = !handle ? 'mix-suppressed' : activePositionalCombat.has(handle) ? 'decoded-start' : 'native-request';
   }
 
   // Environmental impacts reuse the existing hit/ignition recordings and spatial audio.
-  function playCollisionImpactSfx(cue, x, y, areaId) {
+  function playCollisionImpactSfx(cue, x, y, areaId, worldY = null) {
     if (!deps || !Number.isFinite(x) || !Number.isFinite(y) || !areaId || areaId !== deps.getCurrentArea()) return;
     if (gameAudioConfig().enabled === false || combatSfxConfig().enabled === false) return; // Every impact is combat feedback, including the reused object ignition cue.
     const pitch = 0.65; // Deep collision transposition (~7.5 semitones), shared by all three cue families.
     if (cue === 'fire') {
-      const source = { x, y, areaId, earshotTiles: 9 }; // Actor gameplay coordinates, not Three.js world units.
+      const source = { x, y, areaId, worldY, earshotTiles: 9 }; // Actor gameplay coordinates, not Three.js world units.
       playObjectSfxKey('igniteLarge', 1, pitch, source);
     } else if (cue === 'sharp' || cue === 'blunt') {
-      playWeaponHitSfx(cue, x, y, areaId, pitch, 'medium', true);
+      playWeaponHitSfx(cue, x, y, areaId, pitch, 'medium', true, worldY);
     }
   }
 
@@ -2282,11 +2290,11 @@
     playNativePart(0);
   }
 
-  function playSoursapBurstSfx(x, y, areaId) {
+  function playSoursapBurstSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.() || gameAudioConfig().enabled === false || combatSfxConfig().enabled === false) return;
     const cfgEntry = combatSfxConfig().soursapSplat; // Exactly the Drenkirra pellet recording, but separately transposed and slowed.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const entry = combatDecodedByUrl.get(cfgEntry.url); // The shared positional decode pipeline is reused, not another audio loader.
     if (entry?.buffer) prepareSoursapIndependentClip(entry);
@@ -2341,6 +2349,7 @@
   function combatSfxDebugSnapshot() {
     return {
       last: lastCombatSfxDebug ? { ...lastCombatSfxDebug } : null,
+      lastWeaponImpact: lastWeaponImpactDebug ? { ...lastWeaponImpactDebug } : null,
       spatial: lastCombatSpatialDebug ? { ...lastCombatSpatialDebug } : null, // Mobile diagnostics compare horizontal vs ravine depth.
       backend: combatSpatialBackend, spatialStarts: combatSpatialStarts, nativeFallbacks: combatSpatialFallbacks, activeRoutes: activeDirectionalRoutes.size, // Mobile reports live HRTF routes to diagnose cleanup.
       decoded: [...combatDecodedByUrl.values()].filter(v => v.state === 'ready').length,
@@ -2507,6 +2516,7 @@
     playCreatureClawHit,
     playWeaponSlashSfx,
     playWeaponHitSfx,
+    captureImpactHeight: audioActorWorldY, // Snapshot the target height before damage can remove or move its rig.
     playCollisionImpactSfx,
     playQuickAttackBonusSfx,
     playComboFinisherBonusSfx,

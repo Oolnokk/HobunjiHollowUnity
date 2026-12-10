@@ -253,13 +253,13 @@ assert(impactStart >= 0 && impactEnd > impactStart, 'projectile impact router mu
 const impactCalls = []; // Confirms per-projectile classification reaches the audio API with an unchanged location.
 const impactContext = {
   window: { AudioSystem: {
-    playRangedImpactSfx: (x, y, areaId, pitch) => impactCalls.push({ x, y, areaId, pitch }),
-    playWeaponHitSfx: () => impactCalls.push({ thrown: true }),
-    playThrownCoverChopSfx: (x, y, areaId) => impactCalls.push({ chop: true, x, y, areaId }),
+    playRangedImpactSfx: (x, y, areaId, pitch, worldY) => impactCalls.push({ x, y, areaId, pitch, worldY }),
+    playWeaponHitSfx: (_tag, x, y, areaId, _pitch, _size, _transpose, worldY) => impactCalls.push({ thrown: true, x, y, areaId, worldY }),
+    playThrownCoverChopSfx: (x, y, areaId, worldY) => impactCalls.push({ chop: true, x, y, areaId, worldY }),
   } },
 };
 vm.runInNewContext(ranged.slice(impactStart, impactEnd) + '\nglobalThis.playImpact = playProjectileImpactSfx;', impactContext);
-const dart = { prevX: 0, prevY: 0, x: 20, y: 10, areaId: 'farm', def: { rangedType: 'blowgun' } }; // Projectile impact at half-segment uses (10,5).
+const dart = { prevX: 0, prevY: 0, prevWorldY: 12, x: 20, y: 10, worldY: 14, areaId: 'farm', def: { rangedType: 'blowgun' } }; // Projectile impact at half-segment uses (10,5).
 impactContext.playImpact(dart, 0.5);
 impactContext.playImpact({ ...dart, def: { rangedType: 'crossbow' } }, 0.5);
 impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'sharp' } }, 0.5);
@@ -267,12 +267,12 @@ impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'sharp
 impactContext.playImpact({ ...dart, def: { rangedType: 'thrown', dmgType: 'blunt' } }, 0.5, true);
 impactContext.playImpact({ ...dart, def: { rangedType: 'crossbow' } }, 0.5, true);
 assert.deepStrictEqual(impactCalls, [
-  { x: 10, y: 5, areaId: 'farm', pitch: 2 },
-  { x: 10, y: 5, areaId: 'farm', pitch: 1 },
-  { thrown: true },
-  { chop: true, x: 10, y: 5, areaId: 'farm' },
-  { thrown: true },
-  { x: 10, y: 5, areaId: 'farm', pitch: 1 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 2, worldY: 13 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 1, worldY: 13 },
+  { thrown: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { chop: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { thrown: true, x: 10, y: 5, areaId: 'farm', worldY: 13 },
+  { x: 10, y: 5, areaId: 'farm', pitch: 1, worldY: 13 },
 ], 'only sharp thrown weapons striking cover use the wood-chop cue; blunt, creature hits, and arrows retain their impact sounds');
 assert(ranged.includes('playProjectileImpactSfx(p, coverHit.t, true);'), 'volume cover impacts must tag the sound as cover');
 assert(ranged.includes('playProjectileImpactSfx(p, terrainImpact.t, true);'), 'solid terrain impacts must tag the sound as cover');
