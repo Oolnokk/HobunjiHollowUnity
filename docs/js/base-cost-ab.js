@@ -369,6 +369,174 @@
     return lastReport;
   }
 
+
+  // Guided lunge A/B: use actual gameplay attacks, never teleport or synthesize input.
+  // The normal lunge supplies a frame-indexed camera path; other windows match its length.
+  let movementSession = null; // Non-null only while the shared scheduler observer is leased.
+  function movementCameraSample(lunging) {
+    const s = movementSession;
+    if (!s || !s.frame) return null;
+    if (s.phase === 'cameraOnly') return s.settle ? s.rows.normal[0]?.before.camera || null : s.rows.normal[Math.min(s.rows.normal.length - 1, s.rows.cameraOnly.length)]?.after.camera || null;
+    if (s.phase === 'playerOnly' && !s.settle && (s.started || lunging || s.frame.before.lunging)) {
+      if (!s.anchor) s.anchor = s.frame.before.camera; // First lunge frame's pre-movement pose.
+      return s.anchor;
+    }
+    return null;
+  }
+  function cancelMovement(reason = 'Cancelled') { movementSession?.finish(new Error(reason)); }
+
+  async function runMovement(options = {}) {
+    if (running || window.RenderABBenchmark?.isRunning?.() || window.ProbePerformanceCapture?.active) throw new Error('Another performance capture is active.');
+    const getState = window.__hobunjiFurnitureDebug?.movementABState;
+    const scheduler = window.RuntimeFrameScheduler, pipeline = window.WorldRenderPipeline;
+    const initial = getState?.(); // No diagnostic starts during a loading screen, interaction or other camera owner.
+    if (!initial?.valid || initial.lunging || !scheduler?.registerTimingObserver || !pipeline?.renderFrame) throw new Error('Enter ordinary gameplay, stand still, and try again.');
+    const rows = { normal: [], stationary: [], cameraOnly: [], playerOnly: [] }; // At most 60 frames per condition.
+    const phases = Object.keys(rows);
+    const originalRender = pipeline.renderFrame;
+    const loaf = []; // Bounded browser evidence; absent entries are not treated as zero cost.
+    let browserObserver = null, release = null, timer = null, renderWrapper = null; // Exact wrapper identity for transactional restoration.
+    const s = { phase: 'normal', settle: 12, started: false, anchor: null, frame: null, pending: null, advance: false, quiet: 0, rows, finish: null };
+    const tell = message => options.onProgress?.(message);
+    const instructions = {
+      normal: '1/4 Normal: perform ONE lunge in a clear direction, then release all controls.',
+      stationary: '2/4 Stationary: leave all controls alone.',
+      cameraOnly: '3/4 Camera only: leave all controls alone; replaying the first lunge camera path.',
+      playerOnly: '4/4 Player only: perform ONE comparable lunge, then release all controls. Camera will hold still.',
+    };
+    const valid = state => state?.valid && state.area === initial.area && state.mode === initial.mode;
+    const visibility = () => { if (document.hidden) cancelMovement('Tab hidden; capture cancelled.'); };
+    const escape = event => { if (event.key === 'Escape') cancelMovement('Cancelled with Escape.'); };
+    running = true; movementSession = s;
+    try {
+      await new Promise((resolve, reject) => {
+        let finished = false; // Cancellation and scheduler completion can both reach the same release path.
+        s.finish = error => { if (finished) return; finished = true; movementSession = null; if (error) reject(error); else resolve(); };
+        const notify = message => { try { tell(message); } catch (error) { s.finish(error); } };
+        const collectBrowser = entries => { for (const e of entries) {
+          if (loaf.length >= 512) break;
+          loaf.push({ startMs: e.startTime, durationMs: e.duration, renderStartMs: e.renderStart, styleStartMs: e.styleAndLayoutStart, styleToEndMs: e.styleAndLayoutStart > 0 ? Math.max(0, e.startTime + e.duration - e.styleAndLayoutStart) : null });
+        } };
+        s.drainBrowser = () => { if (browserObserver) collectBrowser(browserObserver.takeRecords()); }; // Drain delivered and queued entries on completion.
+        if (typeof PerformanceObserver === 'function' && PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) {
+          try { browserObserver = new PerformanceObserver(list => collectBrowser(list.getEntries())); browserObserver.observe({ type: 'long-animation-frame', buffered: false }); }
+          catch (_) { browserObserver?.disconnect(); browserObserver = null; }
+        }
+        window.GameplayHitchRecorder?.yieldTimingObserver?.();
+        release = scheduler.registerTimingObserver({
+          beginFrame(timestamp, id) {
+            if (finished) return;
+            try {
+              const now = performance.now(); // Scheduler start, independent of the browser's rAF timestamp.
+              if (s.pending) { s.pending.intervalMs = now - s.pending.startMs; s.pending = null; }
+              if (s.advance) {
+                const next = phases[phases.indexOf(s.phase) + 1];
+                if (!next) { s.drainBrowser(); s.finish(); return; }
+                s.phase = next; s.settle = 12; s.started = false; s.anchor = null; s.quiet = 0; s.advance = false;
+                notify('Preparing ' + next + ' — leave controls alone…');
+                if (finished) return;
+              }
+              const before = getState();
+              if (!valid(before)) { s.finish(new Error('Area, camera mode or gameplay state changed; capture cancelled.')); return; }
+              s.frame = { id, timestamp, startMs: now, before, after: null, driverMs: null, schedulerMs: null, renderMs: 0, renderCalls: 0, intervalMs: null };
+            } catch (error) { s.finish(error); }
+          },
+          driver(ms, completed) { if (s.frame) { s.frame.driverMs = ms; s.frame.driverCompleted = completed; } },
+          endFrame() {
+            if (finished || !s.frame) return;
+            try {
+              const frame = s.frame;
+              frame.schedulerMs = performance.now() - frame.startMs;
+              frame.after = getState();
+              s.frame = null;
+              if (!valid(frame.after) || !frame.driverCompleted || !frame.renderCalls) { s.finish(new Error('World render interrupted; capture cancelled.')); return; }
+              if (s.settle) {
+                if (frame.before.lunging || frame.after.lunging) { s.finish(new Error('Wait for the lunge prompt before attacking.')); return; }
+                if (--s.settle === 0) notify(instructions[s.phase]);
+                return;
+              }
+              const lunge = frame.before.lunging || frame.after.lunging;
+              const manual = s.phase === 'normal' || s.phase === 'playerOnly';
+              if (manual && !s.started) { if (!lunge) return; s.started = true; }
+              if (!manual && lunge) { s.finish(new Error('Unexpected lunge during a stationary window.')); return; }
+              rows[s.phase].push(frame); s.pending = frame;
+              if (s.phase === 'normal') {
+                s.quiet = frame.after.lunging ? 0 : s.quiet + 1;
+                s.advance = s.quiet >= 6 || rows.normal.length >= 60;
+              } else s.advance = rows[s.phase].length >= rows.normal.length;
+            } catch (error) { s.finish(error); }
+          },
+        });
+        if (!release) { s.finish(new Error('Frame timing observer is busy.')); return; }
+        renderWrapper = function movementABRender(now) {
+          const frame = s.frame; // Timings remain scoped to the same scheduler frame, including any extra render.
+          const start = frame ? performance.now() : 0;
+          try { return originalRender.call(this, now); }
+          finally { if (frame) { frame.renderMs += performance.now() - start; frame.renderCalls++; } }
+        };
+        pipeline.renderFrame = renderWrapper;
+        document.addEventListener('visibilitychange', visibility);
+        document.addEventListener('keydown', escape);
+        timer = setTimeout(() => s.finish(new Error('Movement benchmark timed out.')), 120000); // One active-session watchdog, not a recurring timer.
+        notify('Preparing normal lunge — leave controls alone…');
+      });
+      // A frame's scheduler-to-scheduler interval belongs to the preceding sampled frame.
+      const distance = (a, b, keys) => Math.hypot(...keys.map(key => b[key] - a[key]));
+      const summarize = list => {
+        const intervals = list.map(f => f.intervalMs).filter(Number.isFinite);
+        const average = key => round1(mean(list.map(f => f[key]).filter(Number.isFinite)));
+        const start = list[0].startMs, end = list.at(-1).startMs + list.at(-1).intervalMs;
+        const browser = loaf.filter(e => e.startMs >= start && e.startMs < end);
+        const styles = browser.map(e => e.styleToEndMs).filter(Number.isFinite);
+        return {
+          frames: list.length, fps: round1(1000 / Math.max(.001, mean(intervals))), frameMs: round1(mean(intervals)), p90Ms: round1(percentile(intervals, .9)), maxMs: round1(Math.max(...intervals)),
+          schedulerMs: average('schedulerMs'), driverMs: average('driverMs'), renderMs: average('renderMs'),
+          gapMs: round1(mean(list.map(f => Math.max(0, f.intervalMs - f.schedulerMs)))),
+          playerTravelPx: round1(list.reduce((n, f) => n + distance(f.before, f.after, ['x','y']), 0)),
+          cameraTravelTiles: round1(list.reduce((n, f) => n + distance(f.before.camera, f.after.camera, ['x','y','z']), 0)),
+          cameraRotationRad: round1(list.reduce((n, f) => { const a = f.before.camera, b = f.after.camera; return n + 2 * Math.acos(Math.min(1, Math.abs(a.qx*b.qx+a.qy*b.qy+a.qz*b.qz+a.qw*b.qw))); }, 0)),
+          lungeFrames: list.filter(f => f.before.lunging || f.after.lunging).length, attack: list.find(f => f.after.attack)?.after.attack || null,
+          stillLunging: list.at(-1).after.lunging, startPlayer: { x: list[0].before.x, y: list[0].before.y }, endPlayer: { x: list.at(-1).after.x, y: list.at(-1).after.y },
+          longAnimationFrames: browser.length, styleToEndMeanMs: styles.length ? round1(mean(styles)) : null, styleSamples: styles.length,
+        };
+      };
+      const variants = Object.fromEntries(phases.map(id => [id, summarize(rows[id])]));
+      const warnings = []; // Explicit contamination checks, not hidden filtering.
+      for (const id of ['stationary','cameraOnly']) if (variants[id].playerTravelPx > 1) warnings.push(id + ': player moved.');
+      if (variants.stationary.cameraTravelTiles > .1 || variants.stationary.cameraRotationRad > .1) warnings.push('Stationary camera did not fully settle.');
+      if (variants.playerOnly.cameraTravelTiles > .1 || variants.playerOnly.cameraRotationRad > .1) warnings.push('Fixed camera moved.');
+      if (variants.normal.playerTravelPx < 1 || variants.playerOnly.playerTravelPx < 1) warnings.push('A lunge did not move the player.');
+      if (variants.normal.attack !== variants.playerOnly.attack) warnings.push('Different attack labels; compare with caution.');
+      if (variants.normal.stillLunging || variants.playerOnly.stillLunging) warnings.push('A lunge exceeded its sample window.');
+      if (Math.abs(variants.normal.playerTravelPx - variants.playerOnly.playerTravelPx) > Math.max(5, variants.normal.playerTravelPx * .15)) warnings.push('Lunge travel differs by more than 15%.');
+      if (Math.abs(variants.normal.cameraTravelTiles - variants.cameraOnly.cameraTravelTiles) > .2) warnings.push('Camera replay travel differs; inspect raw poses.');
+      lastReport = { kind: 'movement-camera-ab', at: new Date().toISOString(), area: initial.area, cameraMode: initial.mode, tileSize: initial.tileSize, renderer: window.HobunjiRenderer?.backendOf?.(window.__hobunjiGameRenderer) || null, dpr: window.devicePixelRatio, browserLoafSupported: !!browserObserver, browserEntriesCapped: loaf.length >= 512, variants, warnings, rows, browser: loaf, notes: ['Matched frame counts, not matched real-time durations. Camera path is replayed by frame index, in absolute world coordinates; the actor remains at the end of the first lunge. The two player lunges are manual, not identical scripted inputs. No GPU synchronization; scheduler gap and LoAF style-to-end are not GPU timings.'] };
+      lastText = JSON.stringify(lastReport, null, 2);
+      return lastReport;
+    } finally {
+      movementSession = null; running = false;
+      release?.(); browserObserver?.disconnect();
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visibility); document.removeEventListener('keydown', escape);
+      if (renderWrapper && pipeline.renderFrame === renderWrapper) pipeline.renderFrame = originalRender;
+      // No player coordinates or persistent camera settings were changed. The normal follow owner resumes next frame.
+    }
+  }
+
+  async function runMovementFromMenu() {
+    if (running) return;
+    if (document.getElementById('menuPanel')?.classList.contains('open')) document.getElementById('mpClose')?.click();
+    const status = message => {
+      showStatus(message);
+      const cancel = document.createElement('button'); // Mobile-accessible cancellation throughout the guided run.
+      cancel.type = 'button'; cancel.textContent = 'Cancel'; cancel.style.marginLeft = '8px';
+      cancel.addEventListener('click', () => cancelMovement());
+      overlay().appendChild(cancel);
+    };
+    try { await runMovement({ onProgress: status }); showReport(lastText, 'Movement / camera A/B done'); }
+    catch (error) { showReport(String(error?.message || error), 'Movement / camera A/B stopped'); }
+  }
+
   // ── Debug tab button + on-screen status/report ─────────────────────────
   function overlay() {
     let box = document.getElementById('baseCostAbOverlay');
@@ -384,7 +552,7 @@
     box.replaceChildren(document.createTextNode(text));
     box.style.display = 'block';
   }
-  function showReport(text) {
+  function showReport(text, heading = 'Base cost A/B done') {
     const box = overlay();
     const area = document.createElement('textarea');
     area.readOnly = true;
@@ -402,7 +570,7 @@
       catch (_) { area.focus(); area.select(); try { document.execCommand('copy'); copy.textContent = 'Copied'; } catch (__) { copy.textContent = 'Select + copy'; } }
     });
     close.addEventListener('click', () => { box.style.display = 'none'; box.replaceChildren(); });
-    box.replaceChildren(document.createTextNode('Base cost A/B done'), area, copy, close);
+    box.replaceChildren(document.createTextNode(heading), area, copy, close);
     box.style.display = 'block';
   }
 
@@ -433,6 +601,13 @@
     button.style.cssText = anchor.style.cssText;
     button.addEventListener('click', runFromMenu);
     anchor.insertAdjacentElement('afterend', button);
+    const movement = document.createElement('button'); // Reuses the existing Debug tab and report overlay.
+    movement.id = 'debugMovementCameraAbBtn'; movement.type = 'button';
+    movement.textContent = '⏱ Movement / camera A/B';
+    movement.title = 'Guided two-lunge test: normal, stationary, camera replay, and fixed camera.';
+    movement.style.cssText = anchor.style.cssText;
+    movement.addEventListener('click', runMovementFromMenu);
+    button.insertAdjacentElement('afterend', movement);
     return true;
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installButton, { once: true });
@@ -443,6 +618,10 @@
   window.BaseCostAB = Object.freeze({
     run,
     runFromMenu,
+    runMovement,
+    runMovementFromMenu,
+    movementCameraSample,
+    cancelMovement,
     isRunning: () => running,
     progress: () => progress,
     lastReport: () => lastReport,
