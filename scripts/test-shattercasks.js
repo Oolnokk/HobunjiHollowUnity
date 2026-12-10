@@ -417,6 +417,7 @@ async function scenario(reloading=false,coop=false) {
   if(reloading) {
     assert.equal(casks.vases.length,0,'exploded charge must not respawn after reload');
     assert.equal(casks.rubble.length,1,'unlooted tree-stick pile persists');
+    assert.strictEqual(scene.children.find(node=>node.name==='shattercask_tree_piles_instanced')?.frustumCulled,false,'restored rubble retains camera-independent visibility');
     assert.equal(tiles[3][5].type,'grass','mineable cave wall stays broken');
     assert.equal(tiles[3][6].type,'grass','felled tree stays cleared');
     return;
@@ -460,6 +461,9 @@ async function scenario(reloading=false,coop=false) {
   const rockBatch=scene.children.find(node=>node.name==='shattercask_rock_piles_instanced'); // Real blast path must build the textured instance batch.
   assert.equal(rockBatch.geometry,stoneArt.geometry);
   assert.equal(rockBatch.material,stoneArt.material);
+  assert.strictEqual(rockBatch.frustumCulled,false,'world-positioned rock instances must not be culled by source-rock bounds');
+  const treeBatch=scene.children.find(node=>node.name==='shattercask_tree_piles_instanced'); // The same source-geometry bounds issue affects other debris types.
+  assert.strictEqual(treeBatch.frustumCulled,false,'world-positioned tree debris must also bypass invalid bounds');
   const drawBudget=game.Shattercasks.debugSnapshot().performance;
   assert.equal(drawBudget.activePileDrawCalls,2,'all debris uses only two instanced draw calls');
   assert.equal(drawBudget.activeDebrisInstances,8,'two piles each contain four GPU instances');

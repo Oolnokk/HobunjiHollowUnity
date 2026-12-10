@@ -2190,6 +2190,7 @@
         const capacity=Math.max(16,needed,state?.capacity*2||0); // Doubles only on rare high-count blasts.
         const art=kind==='rock'?window.OreRockTextures.smallStoneArt(THREE):sharedPileArt[kind]; // Use the same textured stone as wilderness cairns.
         const mesh=new THREE.InstancedMesh(art.geometry,art.material,capacity);
+        mesh.frustumCulled=false; // Area-wide debris batches have world-space instance offsets; r128 compatibility bounds cover only the source geometry.
         if(kind==='rock')mesh.userData.terrainJigsawIgnore=true; // Keep the rock's own UVs.
         mesh.count=0;
         mesh.name='shattercask_'+kind+'_piles_instanced';
@@ -2206,7 +2207,6 @@
       state.piles=piles; // Per-type dense visual order enables O(1) swap-removal.
       state.indices=new Map(piles.map((pile,index)=>[pile.id,index])); // Instance-block index lookup for a collected pile.
       state.mesh.instanceMatrix.needsUpdate=true;
-      state.mesh.computeBoundingSphere?.(); // Keep normal camera frustum culling after matrix changes.
     }
   }
   function removePileVisual(rec,pile) {
@@ -2222,8 +2222,7 @@
     }
     state.mesh.count=state.piles.length*4;
     state.mesh.instanceMatrix.needsUpdate=true;
-    // A removed pile only shrinks the visual set: the old bounding sphere stays safely conservative.
-    // Recomputing every bound per loot would reintroduce an all-pile performance spike.
+    // Area-wide batches bypass frustum culling, so pickup needs no all-pile bounds scan.
   }
   function spawnPile(mapId,rec,col,row,kind,y,woodKey='pineLog',oreKey=null,sourceId=null,restoredId=null,impact=null) {
     const baseId=kind+'_'+col+'_'+row+(sourceId?'_'+sourceId:''); // Unique source keeps nearby fruit piles distinct.

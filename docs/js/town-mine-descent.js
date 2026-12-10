@@ -33,6 +33,40 @@
     };
   }
 
+  function buildDescentStoneRim(col, row) {
+    const { stoneGeo, grassGeo } = window.TerrainGeometry.buildRockTileGeo(col, row); // Same irregular mound and UVs as full-size mine ore rocks.
+    grassGeo?.dispose(); // The decorative rim has no grass component.
+    const textures = window.OreRockTextures; // Same material choices as the full-size town-mine rock builder.
+    const faceted = window.FacetedRocks; // Honor the existing rock appearance toggle, including the default faceted surface.
+    const useFacets = faceted?.enabled?.() === true;
+    const template = new THREE.Mesh(stoneGeo, useFacets
+      ? textures.facetedMaterialFor(THREE, 'stone', {})
+      : textures.materialFor(THREE, 'stone', {})); // Surface a normal mesh before copying its final geometry and material into the batch.
+    if (useFacets) faceted.surfaceStone(template, { tint: textures.rockTintFor('stone', {}), label: 'mine_descent_stone_rim' });
+    else textures.fitRockMesh(template);
+    const count = 12; // One complete ring, rendered in a single draw call.
+    const rim = new THREE.InstancedMesh(template.geometry, template.material, count);
+    rim.name = 'mine_descent_stone_rim';
+    rim.userData = { ...template.userData };
+    if (rim.layers && template.layers) rim.layers.mask = template.layers.mask;
+    rim.frustumCulled = false; // The r128 compatibility sphere ignores instance offsets; avoid angle-dependent disappearance.
+    // Generated mine teardown disposes geometry, not InstancedMesh objects. Release the instance buffer too.
+    rim.geometry.addEventListener?.('dispose', () => rim.dispose?.());
+    const pose = new THREE.Object3D(); // Scratch transform reused for the static ring.
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count; // Even distribution around the open center.
+      const radius = 0.35 + 0.008 * Math.sin(i * 2.4); // Slightly irregular perimeter inside the original descent tile.
+      const size = 0.18 + 0.02 * Math.cos(i * 2.4); // A unit rock's half-diagonal times this scale plus radius stays below half a tile.
+      pose.position.set(Math.cos(angle) * radius, 0.115, Math.sin(angle) * radius);
+      pose.rotation.y = -angle + i * 1.7;
+      pose.scale.set(size, 0.22 + 0.03 * Math.sin(i * 1.9), size);
+      pose.updateMatrix();
+      rim.setMatrixAt(i, pose.matrix);
+    }
+    rim.instanceMatrix.needsUpdate = true;
+    return rim;
+  }
+
   function revealMineDescentVisual(mapId, col, row) {
     const info = deps.buildingScenes.get(mapId);
     const floor = window.TownMine?.floorFromMapId?.(mapId);
@@ -45,14 +79,7 @@
       voidDisk.rotation.x = -Math.PI / 2;
       voidDisk.position.y = 0.135;
       hole.add(voidDisk);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.065, 8, 24), new THREE.MeshLambertMaterial({ color: 0x73777b }));
-      rim.rotation.x = Math.PI / 2;
-      rim.position.y = 0.15;
-      hole.add(rim);
-      const innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.025, 6, 20), new THREE.MeshBasicMaterial({ color: 0x25282b }));
-      innerRim.rotation.x = Math.PI / 2;
-      innerRim.position.y = 0.145;
-      hole.add(innerRim);
+      hole.add(buildDescentStoneRim(col, row));
       hole.position.set(col + 0.5, 0, row + 0.5);
       info.scene.add(hole);
       if (!deps.holeMeshes.has(mapId)) deps.holeMeshes.set(mapId, new Map());
