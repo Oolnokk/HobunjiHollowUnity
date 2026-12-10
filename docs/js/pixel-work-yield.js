@@ -21,6 +21,7 @@
   let canvasDrainScheduled=false, canvasPriorityStreak=0;
   let canvasOwner=null,canvasDependencyPromotions=0; // Only the running raster dependency may inherit a queued pet's priority.
   let pending=null; // At most one transferred pixel job is outstanding.
+  let workerDiagnosticFailures=0; // Advisory debug hooks must never strand the sole worker slot.
   const canvasReadback={started:0,workerJobs:0,fallbackJobs:0,bytes:0,bitmapElapsedMs:0,workerElapsedMs:0,lastFailure:null}; // Large weaving snapshot readback diagnostics.
   let canvasReadbackDisabled=typeof URLSearchParams==='function'&&new URLSearchParams(globalThis.location?.search||'').get('weavingReadback')==='local'; // Explicit page-local A/B; optional transport can also disable itself on failure.
   const weaving={motif:{started:0,workerJobs:0,fallbackJobs:0},compose:{started:0,workerJobs:0,fallbackJobs:0}}; // Bounded per-stage counts for mobile hitch exports.
@@ -31,7 +32,7 @@
   // Background slices yield to rendering, but a continuously busy renderer
   // must not strand a raster slot (or every job behind that slot).
   const BACKGROUND_WAIT_MS = 100; // Escalate an overdue slice, never its CPU budget.
-  let backgroundEscalations=0, dependencyEscalations=0; // Separate timeout and active-pet promotion of already-posted slices.
+  let backgroundEscalations=0, dependencyEscalations=0, fixedPriorityFallbacks=0; // Separate timeout and active-pet promotion of already-posted slices.
   function yieldToMain(source=0) {
     if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function'&&sliceBudget()===SLICE_MS) {
       if(priorityValue(source)>0)return scheduler.postTask(()=>{}, {priority:'user-visible'});
@@ -53,7 +54,8 @@
       }
       // A host without dynamic task priorities must still make forward progress.
       if(typeof scheduler.yield==='function')return scheduler.yield();
-      return scheduler.postTask(()=>{}, {priority:'background'});
+      fixedPriorityFallbacks++; // Without dynamic promotion or yield, a fixed background task could block all queued consumers.
+      return scheduler.postTask(()=>{}, {priority:'user-visible'});
     }
     if(typeof scheduler!=='undefined'&&typeof scheduler.yield==='function')return scheduler.yield(); // Older scheduler implementations and covered loading screens.
     if (typeof MessageChannel === 'function') {
@@ -184,14 +186,16 @@
     workerDisabled=true;stats.workerFailures++;stats.lastFailure=String(error?.message||error).slice(0,160);
     const p=pending;pending=null;
     if(p){clearTimeout(p.timer);p.reject(error instanceof Error?error:new Error(stats.lastFailure));}
-    if(worker){worker.terminate();worker=null;}
+    if(worker){const failed=worker;worker=null;try{failed.terminate();}catch(_){}} // Clear ownership even if native cleanup fails.
   }
   function ensureWorker() {
     if(workerDisabled||!workerUrl||typeof window.Worker!=='function')return null;
     if(worker)return worker;
     try{
-      worker=new window.Worker(workerUrl);
-      worker.onmessage=event=>{
+      const instance=new window.Worker(workerUrl);
+      worker=instance;
+      instance.onmessage=event=>{
+        if(worker!==instance)return; // Ignore events from a terminated worker.
         const m=event.data,p=pending;
         if(!p||m?.id!==p.id)return;
         if(m.error){
@@ -206,11 +210,11 @@
         pending=null;clearTimeout(p.timer);
         stats.workerMs+=Number(m.ms)||0;
         if(m.fish)stats.workerFish=m.fish;
-        if(m.shadeFill)window.ColorFill?.recordShadeFill?.(m.shadeFill); // Pixel Probe's named-fill diagnostics.
+        try{if(m.shadeFill)window.ColorFill?.recordShadeFill?.(m.shadeFill);}catch(_){workerDiagnosticFailures++;} // Advisory Pixel Probe diagnostics cannot prevent promise settlement.
         p.resolve(m.buffer);
       };
-      worker.onerror=event=>{event.preventDefault?.();failWorker(new Error(event.message||'Pixel worker failed'));};
-      worker.onmessageerror=()=>failWorker(new Error('Pixel worker message could not be decoded'));
+      instance.onerror=event=>{event.preventDefault?.();if(worker===instance)failWorker(new Error(event.message||'Pixel worker failed'));};
+      instance.onmessageerror=()=>{if(worker===instance)failWorker(new Error('Pixel worker message could not be decoded'));};
       return worker;
     }catch(error){failWorker(error);return null;}
   }
@@ -349,7 +353,7 @@
       const timer=setTimeout(()=>{expired=true;reject(new Error('Pixel bitmap preparation timed out'));},BITMAP_PREPARE_TIMEOUT_MS);
       Promise.resolve().then(()=>measureMainStep('weaving bitmap request',()=>window.createImageBitmap(canvas,{colorSpaceConversion:'none'}))).then(bitmap=>{
         clearTimeout(timer);
-        if(expired){bitmap?.close();return;}
+        if(expired){try{bitmap?.close();}catch(_){}return;} // A late native cleanup failure must not become an unhandled rejection.
         resolve(bitmap);
       },error=>{clearTimeout(timer);if(!expired)reject(error);});
     });
@@ -398,7 +402,7 @@
     await maybeYield(priority);
     return fallback();
   }
-  function hitchContext(){return {backgroundEscalations,dependencyEscalations,canvasReadback:{...canvasReadback,disabled:canvasReadbackDisabled},workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',canvasSlotPriority:canvasOwner?.rank??null,canvasDependencyPromotions,workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
+  function hitchContext(){return {backgroundEscalations,dependencyEscalations,fixedPriorityFallbacks,workerDiagnosticFailures,canvasReadback:{...canvasReadback,disabled:canvasReadbackDisabled},workerTiming:{...workerTiming,computeMs:stats.workerMs,copy:{...copyTiming}},checkpointOverruns,maxCheckpointElapsedMs,mainStepCount,maxMainStepMs,waitingYields:waiters.length,yieldRanks:{0:{...yieldRanks[0]},2:{...yieldRanks[2]},3:{...yieldRanks[3]}},waitingYieldRanks:waiters.reduce((counts,w)=>(counts[priorityValue(w.priority)]++,counts),{0:0,2:0,3:0}),recentMainSteps:mainSteps.map(step=>({...step})),note:'Checkpoint elapsed time includes time spent outside pixel work; atomic main steps are measured wall time.',workerState:workerDisabled?'failed-fallback':worker?'ready':workerUrl&&typeof window.Worker==='function'?'idle':'unavailable',canvasSlotPriority:canvasOwner?.rank??null,canvasDependencyPromotions,workerSlotKind,workerSlotPhase,workerSlotPriority:workerOwner?.rank??null,workerDependencyPromotions,weavingRaster:window.ClothingWeavingSystem?.rasterQueueSnapshot?.()??null,waitingWorkerJobs:workerWaiters.length,maxWaitingWorkerJobs,workerPriorityGrants,workerJobs:stats.workerJobs,fallbackJobs:stats.fallbackJobs,workerFailures:stats.workerFailures,lastFailure:stats.lastFailure,weaving:{motif:{...weaving.motif},compose:{...weaving.compose}}};}
   window.PixelWorkYield={
     SLICE_MS,maybeYield,measureMainStep,runCanvasJob,processPixels,readCanvasPixels,
     canUseWorker:()=>!workerDisabled&&!!workerUrl&&typeof window.Worker==='function',

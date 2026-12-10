@@ -10,7 +10,7 @@ async function run(){
   const bitmap={close(){closed++;}};
   class Worker {
     postMessage(message,transfers){
-      if(message.kind==='sprite'){queueMicrotask(()=>this.onmessage({data:{id:message.id,buffer:message.buffer,ms:1}}));return;}
+      if(message.kind==='sprite'){queueMicrotask(()=>this.onmessage({data:{id:message.id,buffer:message.buffer,ms:1,shadeFill:{label:'fixture'}}}));return;}
       if(cloneFail)throw Error('DataCloneError');
       assert.equal(message.kind,'weaving-readback');
       assert.equal(transfers[0],bitmap);
@@ -45,7 +45,7 @@ async function run(){
   async function isolatedReadbackFailure(kind){
     fail=false;invalid=kind==='invalid';cloneFail=kind==='clone';
     let lateResolve,timeoutFire;
-    const fresh={...sandbox,location:{search:''},setTimeout:(fn,ms)=>{if(ms===10000&&kind==='timeout'){timeoutFire=fn;return 123;}return setTimeout(fn,ms);},
+    const fresh={...sandbox,location:{search:''},ColorFill:{recordShadeFill(){throw Error('optional diagnostic failure');}},setTimeout:(fn,ms)=>{if(ms===10000&&kind==='timeout'){timeoutFire=fn;return 123;}return setTimeout(fn,ms);},
       clearTimeout:id=>{if(id!==123)clearTimeout(id);},
       createImageBitmap:kind==='timeout'?()=>new Promise(resolve=>{lateResolve=resolve;}):async()=>bitmap};
     fresh.window=fresh;
@@ -62,6 +62,8 @@ async function run(){
     const rgba=new Uint8ClampedArray([1,2,3,4]);
     await next.processPixels('sprite',rgba,{},()=>{throw Error('compute worker should survive');});
     assert.equal(rgba[3],4);
+    assert.equal(next.hitchContext().workerDiagnosticFailures,1,'throwing diagnostic does not strand the worker');
+    assert.equal(next.hitchContext().workerSlotKind,null);
     if(kind==='timeout'){
       const before=closed;lateResolve(bitmap);await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();
       assert.equal(closed,before+1,'late bitmap is closed');
