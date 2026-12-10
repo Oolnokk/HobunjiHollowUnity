@@ -311,8 +311,11 @@ for (const name of ['weaponThrowSpin', 'weaponThrowSpearSpin', 'throwFlask', 'co
 assert.equal(heldWindow.animations.drink.poses.windup.dualWield, undefined, 'drink action is unchanged');
 const html = fs.readFileSync('docs/tools/attack-animation-editor/index.html', 'utf8');
 const presetStart = html.indexOf('const TOOL_PRESETS = ['), presetEnd = html.indexOf('\n];', presetStart) + '\n];'.length;
+const poseWindow = {};
+vm.runInNewContext(fs.readFileSync('docs/js/combat/shared-attack-pose.js', 'utf8'), { window: poseWindow });
 const presets = vm.runInNewContext(html.slice(presetStart, presetEnd) + '\nTOOL_PRESETS;', {
   window: {}, defaultPose: () => ({}), neutralPoseFor: () => ({}),
+  SharedAttackPose: poseWindow.SharedAttackPose,
   sharedAttackPoses: id => templateWindow.AttackPoseTemplates.poseFor(id),
 });
 const meleePresets = presets.filter(preset => preset.id.endsWith('_swing'));
