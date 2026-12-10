@@ -141,7 +141,7 @@ console.log('Player body transform composer ownership checks passed.');
   };
   vm.createContext(context);
   const from = composer.indexOf('  const WINDBLOWN_CHANNEL');
-  const to = composer.indexOf('  // ── Render-time composition', from);
+  const to = composer.indexOf('  function finite(', from);
   assert(from >= 0 && to > from);
   vm.runInContext(composer.slice(from,to), context);
   for (const [a,b] of [

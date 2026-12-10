@@ -1440,14 +1440,14 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     context.GameRandom.random = () => { throw new Error('drawing must not consume gameplay RNG'); };
     assert(RS.sampleWindblown(target, visualWind));
     context.GameRandom.random = () => 0;
-    const direct = makeEntity(); // Direct grants do not go through the hit/reapplication path.
     let windRolls=0;
     context.GameRandom.random=()=>{windRolls++;return .5;};
-    RS.setAffliction(direct,'windblownStamina',50);
+    const direct = makeEntity({afflictions:{windblownStamina:50}}); // A hydrated actor starts with an existing stack.
     assert(RS.sampleWindblown(direct,visualWind)); close(visualWind.x,-1); close(visualWind.amount,50);
-    assert.equal(windRolls,1,'direct initial grant chooses one canonical direction');
-    RS.setAffliction(direct,'windblownStamina',25);
+    assert.equal(windRolls,1,'restored initial stack chooses one canonical direction');
+    RS.removeAffliction(direct,'windblownStamina',25);
     assert.equal(windRolls,1,'recovery preserves the original direction');
+    assert(RS.sampleWindblown(direct,visualWind)); close(visualWind.amount,25);
     RS.addAffliction(direct,'windblownStamina',1);
     assert.equal(windRolls,2,'reapplication chooses exactly one direction');
     RS.initEntity(direct);
