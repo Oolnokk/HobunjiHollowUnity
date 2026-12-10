@@ -17,7 +17,7 @@
   const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready|npc-area-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
   const AREA_PREPARATION_RE = /^(?:map-change|world-map-transition|npc-area-placement)$/; // Real area loaders only; boot and introductions retain their existing contract.
   const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
-  const SETTLE_MAX_MS = 20000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
+  const SETTLE_MAX_MS = 60000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
   const SETTLE_POLL_MS = 120;
   const TIP_ROTATE_MS = 10000; // Used by startTipRotation() so long loading screens show a fresh tip every ten seconds.
   const BUILDING_AREA_RE = /^(?:interior|map_i_)/i; // Used only as a fallback until the canonical building-area accessor is initialized.
@@ -766,18 +766,19 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
+        if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
+        const settleElapsed = residencyFinishedAt===null ? elapsed : t-residencyFinishedAt; // Art gets its own full minute after static preparation.
         if(residencyPending){
           const fraction=residency?.total?Math.min(1,residency.loaded/residency.total):0; // Actual completed chunks; GPU warmup retains the final progress band.
           const gpuFraction=residency?.gpuGeometryTotal?Math.min(1,(residency.gpuGeometryCount+residency.gpuSkipped)/residency.gpuGeometryTotal):0;
           setProgress(84+10*fraction+4*gpuFraction,'preparing-static-residency');
-        }else setProgress(90 + 9 * Math.min(1, elapsed / SETTLE_MAX_MS), 'settling-background-work');
+        }else setProgress(90 + 9 * Math.min(1, settleElapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
-        if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
         if(residencyPending){
           if(elapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
           window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
         }
-        if ((residencyFinishedAt===null ? elapsed : t-residencyFinishedAt) >= SETTLE_MAX_MS) { finish('timed-out'); return; }
+        if (settleElapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
         setTimeout(poll, SETTLE_POLL_MS);
       };
       poll();

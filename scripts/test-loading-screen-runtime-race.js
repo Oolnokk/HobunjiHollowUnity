@@ -226,7 +226,7 @@ async function settle(promise) {
   const waiting=runtime.hide('npc-area-ready');
   assert.equal(runtime.hide('npc-area-ready'),waiting,'duplicate ready signal shares the settle barrier');
   await advance(21000);
-  assert.equal(runtime.isVisible(),true,'full residency not yet started must survive the normal 20s timeout');
+  assert.equal(runtime.isVisible(),true,'full residency not yet started stays covered');
   residency={status:'preparing',loaded:5,total:9};
   await advance(30000);
   assert.equal(runtime.isVisible(),true,'active residency keeps loader open');
@@ -237,5 +237,20 @@ async function settle(promise) {
   await waiting;
   assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
   assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
+  // Art has a separate one-minute deadline even when geometry took time.
+  residency={status:'preparing',loaded:1,total:9};
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({queuedInitialPets:1})};
+  await settle(runtime.show({reason:'map-change'}));
+  const artGen=runtime.getDebug().generation;
+  const artWait=runtime.hide('map-ready');
+  await advance(50000);
+  residency={status:'ready',loaded:9,total:9};
+  assert.equal(runtime.markAreaPrepared(artGen),true);
+  await advance(120);
+  await advance(59000);
+  assert.equal(runtime.isVisible(),true,'pending arrival art gets almost a full minute after geometry completion');
+  await advance(1000);
+  await artWait;
+  assert.equal(runtime.isVisible(),false,'stuck arrival art cannot block entry beyond the one-minute budget');
   console.log('Loading screen map/building timing, Tankan spacing, race, and progress guard passed.');
 })().catch(err => { console.error(err); process.exit(1); });
