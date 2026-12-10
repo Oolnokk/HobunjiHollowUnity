@@ -921,6 +921,72 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
   }
 }
 
+// Exercise the live shoulder query through the actual hand attachment wrapper.
+{
+  const authorStart = animationAuthorSource.indexOf('function portraitPixelToFloorPoint(');
+  const authorEnd = animationAuthorSource.indexOf('\n}\n', authorStart);
+  assert(authorStart >= 0 && authorEnd > authorStart);
+  const floorPoint = new Function('finiteNumber', animationAuthorSource.slice(authorStart, authorEnd + 2)
+    + '\nreturn portraitPixelToFloorPoint;')(value => Number(value)); // Real authoring conversion.
+  class V {
+    constructor(x=0,y=0,z=0) { this.set(x,y,z); }
+    set(x,y,z) { Object.assign(this,{x,y,z}); return this; }
+    copy(point) { return this.set(point.x,point.y,point.z); }
+  }
+  const THREE = { Vector3: V, Quaternion: class {}, Euler: class {} };
+  const root = { userData: { portraitModelWidth:.8, portraitModelHeight:1, portraitVerticalPlacementRatio:.7,
+    sourceCanvas:{width:200,height:300}, neckRig:{available:true}, hobunjiSpine:{curve:true} } };
+  const parent = { updateWorldMatrix() {}, worldToLocal(p) { return p.set((p.z-30)/2,(p.y-20)/3,-(p.x-10)/2); } };
+  const rig = { parent, avatarRoot:root, speciesId:'fixture', gender:'male', group:{getObjectByName(){return null;}} };
+  const profile = { anchors:{ leftHandShoulder:{position:{x:.2,y:.7,z:0}}, rightHandShoulder:{position:{x:-.2,y:.7,z:0}} } };
+  let calls=0, factories=0, direct=0, mirror=false, pose=0, profileReads=0;
+  const host = {
+    ProceduralHandAttachments:{attach(){return rig;}},
+    HOBUNJI_ATTACHMENT_RIG_PROFILES:{characters:{'fixture::male':profile}},
+    HobunjiCharacterPortraitAnchorSpace:{metricsForAvatarRoot(){return {};},resolveAnchor(p,name){profileReads++;return p.anchors[name].position;}},
+    PNGPlaneAvatar:{resolveSkinnedPixelWorldPosition(_root,pixel,out){direct++;return out.set(10+pixel.x,20+pixel.y,30);}},
+    ShoulderPetAttachmentRuntime:{createPerchSampler(){factories++;return (owner,pixel,out)=>{
+      assert.equal(owner,root);
+      calls++;
+      const x=mirror?200-pixel.x:pixel.x;
+      return out.set(10+x/10,20+pixel.y/10,30+pose+x/20);
+    };}},
+    HobunjiCharacterSpine:{deformAt(){throw new Error('a sampled shoulder must not be spine-deformed twice');}},
+  };
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  const api=host.ProceduralHandShoulderAim;
+  const near=(a,b)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+  for(const [w,h,p,pw,ph] of [[.72,.72,1.1,256,256],[.9,1.2,.65,200,300],[.5,.7,.55,512,256]]) {
+    for(const [x,y] of [[0,0],[23,101],[pw-1,ph-1]]) {
+      const point=floorPoint({modelWidth:w,modelHeight:h,placementRatio:p,pixelWidth:pw,pixelHeight:ph},x,y);
+      const pixel=api.floorPointToSourcePixel(point,w,h,p,pw,ph,{});
+      near(pixel.x,x+.5);near(pixel.y,y+.5);
+    }
+  }
+  assert.equal(api.floorPointToSourcePixel({x:3,y:0},1,1,.5,256,256,{}),null);
+  host.ProceduralHandAttachments.attach(THREE,parent,{avatarRoot:root});
+  const out=new V();
+  const readCount=profileReads;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.75);near(out.y,5);near(out.z,-7.5);
+  rig.shoulderPositionLocal('right',out);near(out.x,1.25);near(out.y,5);near(out.z,-2.5);
+  assert.equal(profileReads,readCount+2,'reach queries resolve the same instance portrait binding as hand placement');
+  pose=4;mirror=true;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  assert.equal(calls,3);
+  assert.equal(factories,2,'one cached skin sampler per independently authored shoulder');
+  assert.equal(direct,0,'prefer the existing compiled shoulder-pet sampler');
+  // Non-uniform age width changes must retain the same source pixel.
+  root.userData.childBodyAxes={width:1.5,height:1};
+  root.userData.portraitModelWidth=1.2;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  // Explicit depth-authoring and rigid portraits keep the old fallback.
+  root.userData.hobunjiSpine=null;
+  profile.anchors.leftHandShoulder.position.z=.05;
+  rig.shoulderPositionLocal('left',out);near(out.x,.2);near(out.y,.7);near(out.z,.05);
+  root.userData.neckRig.available=false;
+  rig.shoulderPositionLocal('right',out);near(out.x,-.2);near(out.y,.7);near(out.z,0);
+}
+
 // Hand shoulder targets are ordinary attachment-rig coordinates and therefore use
 // the same actor anchors, axes helpers, TransformControls, numeric fields, and reset flow.
 assert.match(animationAuthorSource, /HAND_SHOULDER_ANCHORS_V1525 = Object\.freeze\(\['leftHandShoulder', 'rightHandShoulder'\]\)/, 'rig profiles must expose one shoulder target for each hand');
