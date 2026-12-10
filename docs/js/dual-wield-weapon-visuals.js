@@ -469,7 +469,7 @@
       if(Number.isFinite(lengthSq)&&lengthSq>reach*reach+1e-12){
         target.multiplyScalar(reach/entry.before).add(shoulder);
         s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base);
-        if(current.key===PLAYER_KEY&&s.offset.y<0){
+        if(!current.invisible&&current.key===PLAYER_KEY&&s.offset.y<0){
           const weapon=side==='right'?current.mainMesh:current.offMesh;
           const baseline=s.baseMatrix.copy(weapon.matrixWorld);
           baseline.elements[12]-=previous.x;baseline.elements[13]-=previous.y;baseline.elements[14]-=previous.z;
@@ -511,7 +511,7 @@
     if(!s)return;
     for(const side of ['right','left']){
       const entry=s[side];entry.offsetWorld.set(0,0,0); // Both roots have just been rebuilt from their uncorrected pose.
-      if(!current.mirrorOffhand||!entry.ready){entry.ready=false;entry.before=entry.after=entry.limit=0;entry.floorConflict=false;continue;}
+      if(!(current.mirrorOffhand||(current.invisible&&side==='left'))||!entry.ready){entry.ready=false;entry.before=entry.after=entry.limit=0;entry.floorConflict=false;continue;}
       const weapon=side==='right'?current.mainMesh:current.offMesh;
       s.cachedWorld.copy(entry.gripLocal).applyMatrix4(weapon.matrixWorld);
       applyCopyReach(current,side,s.cachedWorld,s);
@@ -523,13 +523,13 @@
   // so later pre-render syncs reproduce the same correction without drift.
   function constrainSocketReach(record,side,socket,solve) {
     const current=solve?.dualWieldState;
-    if(!current?.mirrorOffhand||current.invisible||solve.dualWieldRecord!==record||
+    if(!current||!(current.mirrorOffhand||(current.invisible&&side==='left'))||solve.dualWieldRecord!==record||
        !socket?.position||!record?.rig?.armLengthForSide||!record.rig.shoulderPositionLocal)return socket;
     const s=reachScratch(current),entry=s[side];
     if(!entry)return socket;
     const weapon=side==='right'?current.mainMesh:current.offMesh;
     const local=s.cachePoint.copy(socket.position).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
-    if(entry.ready&&entry.gripLocal.distanceToSquared(local)<1e-14)return socket;
+    if(entry.ready&&entry.gripLocal.distanceToSquared(local)<1e-14)return socket; // Cached correction was applied during syncNow.
     entry.gripLocal.copy(local);entry.ready=true;
     applyCopyReach(current,side,socket.position,s);
     return socket;
@@ -758,7 +758,7 @@
       current.mainRoot.quaternion.identity();
       current.mainRoot.scale.set(1, 1, 1);
       current.history.length = 0;
-      current.reachScratch = null;
+      if(!invisible)current.reachScratch = null;
     }
     if (active && authoringOffhand) {
       const poses = idleStancePoses();
@@ -805,7 +805,7 @@
     // solve: optional object shared by both hands of one synchronous rig solve (procedural-hand-frame-driver.js);
     // with lean sync the second hand reuses the first hand's sync instead of repeating it.
     let current;
-    if ((leanSync || solve?.clearancePrepared) && solve && solve.dualWieldSynced === true && solve.dualWieldRecord === record) {
+    if ((leanSync || solve?.clearancePrepared || solve?.dualWieldState?.reachScratch) && solve && solve.dualWieldSynced === true && solve.dualWieldRecord === record) {
       current = solve.dualWieldState;
       stats.solveReuses++;
     } else {
@@ -919,7 +919,7 @@
       duplicateZGap: DUPLICATE_Z_GAP,
       halfZSeparation: HALF_Z_SEPARATION,
       mainHandLagMs: MAIN_HAND_LAG_MS,
-      armReach: state?.mirrorOffhand && state.reachScratch ? Object.fromEntries(['right','left'].map(side=>{
+      armReach: (state?.mirrorOffhand || state?.invisible) && state.reachScratch ? Object.fromEntries(['right','left'].map(side=>{
         const e=state.reachScratch[side];return [side,{limit:e.limit,before:e.before,after:e.after,offsetWorld:e.offsetWorld.toArray(),floorConflict:e.floorConflict}];
       })) : null, // Mobile diagnostics for each fixed shoulder and translation-only reach solve.
       offhandDisplacementAxes: state?.holder ? global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(state.holder.position) || null : null, // Pixel Probe: the original holder's exact linear anatomy mapping.
