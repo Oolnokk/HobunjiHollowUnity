@@ -2850,7 +2850,6 @@
     slayHunter,
     attackOnSight: () => attackOnSight(),
     campCenters,
-    activeCampIds: zoneId => activeCamps(state.zones.get(zoneId)).map(camp => camp.id), // Cheap per-frame lookup; debugSnapshot() serializes every camp and hunter.
     debugSnapshot,
     formatDebug: () => {
       const d = debugSnapshot();

@@ -124,8 +124,6 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
                 <option value="story_poi">story_poi</option>
                 <option value="bandit_camp">bandit_camp</option>
                 <option value="cave_interior">cave_interior</option>
-                <option value="cavern_exit">cavern_exit</option>
-                <option value="den_encounter">den_encounter</option>
                 <option value="den_entrance">den_entrance</option>
                 <option value="life_totem">life_totem</option>
                 <option value="misc">misc</option>
@@ -167,8 +165,6 @@ label{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
               <select id="locMode">
                 <option value="fixed">Fixed (reserved before terrain generates)</option>
                 <option value="temporary">Temporary (scans already-generated terrain, clears &amp; releasable)</option>
-                <option value="cavern-exit">Runtime-bound cavern exit</option>
-                <option value="den-interior">Runtime-bound den encounter</option>
               </select>
             </div>
             <div><label>Max instances per zone (temporary only)</label><input id="locMaxInstances" type="number" min="1" max="20" value="1"></div>
@@ -1117,7 +1113,7 @@ function renderSettings() {
   $('locTags').value = m.tags.join(', ');
   $('locCols').value = m.cols;
   $('locRows').value = m.rows;
-  $('locMode').value = ['temporary','cavern-exit','den-interior'].includes(m.placement.mode) ? m.placement.mode : 'fixed';
+  $('locMode').value = m.placement.mode === 'temporary' ? 'temporary' : 'fixed';
   $('locMaxInstances').value = m.placement.maxInstances || 1;
   $('locClearance').value = m.placement.clearanceTiles;
   $('locMinDist').value = m.placement.minDistanceFromEntry;
@@ -1210,8 +1206,7 @@ $('applySettingsBtn').addEventListener('click', () => {
 $('applyPlacementBtn').addEventListener('click', () => {
   const m = activeLocale();
   if (!m) return;
-  m.placement.mode = ['temporary','cavern-exit','den-interior'].includes($('locMode').value) ? $('locMode').value : 'fixed';
-  if (m.placement.mode === 'cavern-exit' || m.placement.mode === 'den-interior') { m.placement.runtimeBound = true; m.placement.terrainNeutral = true; }
+  m.placement.mode = $('locMode').value === 'temporary' ? 'temporary' : 'fixed';
   m.placement.maxInstances = clamp(Math.round(Number($('locMaxInstances').value)) || 1, 1, 20);
   m.placement.clearanceTiles = clamp(Math.round(Number($('locClearance').value)) || 0, 0, 20);
   m.placement.minDistanceFromEntry = clamp(Math.round(Number($('locMinDist').value)) || 0, 0, 500);

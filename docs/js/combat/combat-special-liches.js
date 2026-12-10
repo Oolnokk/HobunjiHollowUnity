@@ -425,7 +425,7 @@
         const impact={tag:'blunt',attacker:actor,footingDamageMultiplier:2};
         if(target===deps?.player)deps?.damagePlayer?.(damage,sourceX,actor.y,tile*6,impact);
         else deps?.damageCreature?.(target,damage,sourceX,actor.y,tile*6,impact);
-        window.AudioSystem?.playWeaponHitSfx?.('blunt',target.x,target.y,target.areaId || actor.areaId,undefined,'medium',false,target);
+        window.AudioSystem?.playWeaponHitSfx?.('blunt',actor.x,actor.y,actor.areaId);
         lastEvent='azgarlu:warhammer-'+(index+1);
       },
       onComplete:()=>finishStaged(actor,true,index>=steps.length-1&&steps.length>0),

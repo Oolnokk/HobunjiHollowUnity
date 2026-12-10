@@ -31,7 +31,7 @@
   const BOMB = Object.freeze({ blastRadius: 4.4, restHeight: 0.45, fuseSeconds: 10 }); // HronalWitchBombs
   const PILLAR = Object.freeze({ length: 4.18, margin: 0.5 });                           // the pillar bridge piece
   const ROPE = Object.freeze({ lengths: [2.1, 2.4, 3.0], gripHeight: 0.865, standOff: 1.1 });
-  const ENEMY = Object.freeze({ speed: 2.0, demolitionistSpeed: 4.5 });                                           // tiles/s, a Minion's chase pace
+  const ENEMY = Object.freeze({ speed: 2.0 });                                           // tiles/s, a Minion's chase pace
 
   // ---------------------------------------------------------------- helpers
   function rngFor(seed) { // mulberry32
@@ -206,15 +206,7 @@
       for (let t = 2, wave = 0; t < goal.pressSeconds; t += interval, wave++) {
         const spawner = Math.floor(ctx.rng() * Math.max(1, spots.length));
         schedule.push({ t: +t.toFixed(1), kind: 'skeleton', count: 1 + Math.floor(difficulty / 2) + (wave % 3 === 2 ? 1 : 0), spawner });
-        if (difficulty >= 2 && wave % 2 === 0 && spots.length) {
-          const demoSpawner = (spawner + 1) % spots.length; // The first distractor wave is followed immediately by a bomb carrier.
-          const plantFuseSeconds = Math.max(2.5, Math.min(5, leads[demoSpawner] * 0.5));
-          const spawnAt = +(t + 1).toFixed(1);
-          // Budget the full route at the slower ordinary minion pace, emergence, fuse, and a second of slack.
-          // Never schedule a carrier whose bomb cannot plausibly explode before the objective completes.
-          if (spawnAt + 0.9 + leads[demoSpawner] + plantFuseSeconds + 1 <= goal.pressSeconds)
-            schedule.push({ t: spawnAt, kind: 'demolitionist', count: 1, spawner: demoSpawner, plantFuseSeconds });
-        }
+        if (difficulty >= 2 && wave % 2 === 1) schedule.push({ t: +(t + 1).toFixed(1), kind: 'demolitionist', count: 1, spawner: (spawner + 1) % Math.max(1, spots.length), plantFuseSeconds: Math.max(2.5, Math.min(5, leads[(spawner + 1) % Math.max(1, spots.length)] * 0.5)) });
       }
       const checks = [
         check('enoughSpawners', spots.length >= Math.min(count, 3), `${spots.length} spawner pillars placed`),

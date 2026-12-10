@@ -33,11 +33,7 @@
   // All physical carryables share this record and Shattercask's pickup/drop/throw state machine.
   // 'kind' chooses the impact payload, not a different input or animation system.
   class Burden {
-    constructor(props) {
-      Object.assign(this, props);
-      this.kind = props.kind || 'shattercask';
-      if(isSolidShattercask(this)) prepareSolidShattercaskDepth(this);
-    }
+    constructor(props) { Object.assign(this, props); this.kind = props.kind || 'shattercask'; }
     get displayName() { return this.displayNameOverride || (this.kind === 'soursap' ? 'Soursap Fruit' : this.kind === 'shattercask' ? 'Shattercask' : this.kind === 'flameShattercask' ? 'Flame Shattercask' : String(this.kind).replace(/[-_]/g,' ').replace(/\b\w/g,letter=>letter.toUpperCase())); }
   }
   const fallingFruits = new Map(); // Active airborne tree fruit; separate from the player's one thrown burden.
@@ -554,41 +550,9 @@
           depthWrite:material.depthWrite,depthTest:material.depthTest,transparent:material.transparent
         }]);
   }
-  function isSolidShattercask(burden) {
-    return burden?.kind==='shattercask'||burden?.kind==='flameShattercask';
-  }
-  function prepareSolidShattercaskDepth(burden) {
-    // The authored barrel/cup textures use alpha blending despite full surface
-    // opacity. Draw solid model parts in the opaque queue, preserving texture
-    // cutouts, so a later PNG cannot paint through their unwritten pixels.
-    // Only authored modeled parts are changed; decals, particles and truly
-    // translucent surfaces keep their existing rules.
-    const parts=burden.group?.userData?.meshById; // Construction-time model registry, not a frame traversal.
-    if(!parts?.values)return;
-    for(const mesh of parts.values()){
-      const part=mesh.userData?.authoredPart;
-      if(!mesh.isMesh||mesh.visible===false||part?.depthWrite===false
-        ||(part&&Number(part.surfaceOpacity??1)<.999))continue;
-      for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
-        if(!material||material.visible===false||material.colorWrite===false
-          ||Number(material.opacity??1)<.999||material.depthWrite===false)continue;
-        if(material.transparent&&material.map)material.alphaTest=Math.max(Number(material.alphaTest)||0,.1);
-        material.transparent=false;
-        material.depthTest=true;
-        material.depthWrite=true;
-        material.needsUpdate=true;
-      }
-    }
-  }
-  function usesCarrierXray(burden) {
-    // Keep the specialized portrait sandwich for other Burden types.
-    return !!burden&&!isSolidShattercask(burden);
-  }
   function setHeldRearXray(cask) {
     stowedDepthMeshes.clear();
-    const heldXray=cask&&usesCarrierXray(held); // Only legacy carryables enter the depthless hand layer.
-    const backXrayActive=cask&&usesCarrierXray(backCarried); // Only legacy back burdens need split portrait ordering.
-    if(!heldXray&&!backXrayActive) {
+    if(!cask) {
       for(const [mesh,v] of backXray) {
         mesh.renderOrder=v.order;
         if(mesh.material===v.material) {
@@ -611,10 +575,10 @@
     // state on whichever object was last selected.
     const activeMeshes=new Map(); // Associates each currently carried geometry with its held/back rendering rule.
     const babyForeground=held?.kind==='familyBaby'&&window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off'; // One lookup per carry refresh, never per mesh/frame.
-    if(heldXray)for(const mesh of held.meshColliders||[])activeMeshes.set(mesh,babyForeground?'babyForeground':'held');
+    for(const mesh of held?.meshColliders||[])activeMeshes.set(mesh,babyForeground?'babyForeground':'held');
     // The render pass applies to every visible part of the back Burden,
     // including non-colliding decals and newly loaded furniture detail.
-    if(backXrayActive)for(const mesh of carriedVisualMeshes(backCarried))activeMeshes.set(mesh,'stowed');
+    for(const mesh of carriedVisualMeshes(backCarried))activeMeshes.set(mesh,'stowed');
     for(const [mesh,snapshot] of [...heldRenderOrders])
       if(!activeMeshes.has(mesh)){
         restoreCarriedMesh(mesh,snapshot);
@@ -645,7 +609,7 @@
         }
       }
     }
-    syncCarrierRearPortrait(backXrayActive?backCarryRoot():carryDeps()?.playerMesh,!!backXrayActive);
+    syncCarrierRearPortrait(backCarried?backCarryRoot():carryDeps()?.playerMesh,!!backCarried);
   }
   function carryDeps() { return window.ProceduralHandAttachments?.gameDeps || deps() || {}; }
   // Held and stowed Burdens share the species/gender-adjusted posterior frame.
@@ -2147,6 +2111,7 @@
     resetBurstMatrices(fx); // Initial pose must be valid before the renderer sees a recycled mesh.
     targetScene.add(fx.group);targetScene.add(fx.flash);
     burstEffects.push(fx);
+    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),area(),undefined,'heavy');
   }
   // Offsets and dimensions of the fragments, laid low around a larger central chunk.
   const ROCK_FRAGMENTS=[
@@ -2485,7 +2450,7 @@
     rec?.vases.delete(fruit.id);
     const x=world.x,z=world.z,y=thrownGround(x,z)+.16;
     fruitBurstVisual(rec?.scene||scene(),x,z,y);
-    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId,y); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
+    window.AudioSystem?.playSoursapBurstSfx?.(x*tileSize(),z*tileSize(),fruit.mapId); // Every explosion, including off-scene visual fallback, uses the actual fruit's area for positional audio.
     applyFruitBlast(fruit.mapId,x,z);
     if(rec){
       const col=Math.floor(x),row=Math.floor(z);
@@ -2533,7 +2498,6 @@
     const y=(cask.carried||cask.flying||cask.plinthAttached)?impact.y:baseHeight(cask.col,cask.row)+.30; // An attached charge explodes at its live surface position.
     if (window.AudioSystem?.playObjectSfxKeyAt) window.AudioSystem.playObjectSfxKeyAt('shattercaskBlast',x,z,cask.mapId,y,{earshotTiles:18}); // Shared positional HRTF and environmental wet bus, with no extra echo copy.
     else window.AudioSystem?.playObjectSfxKey?.('shattercaskBlast'); // Mock/old-audio fallback keeps one blast cue.
-    window.AudioSystem?.playWeaponHitSfx?.('blunt',x*tileSize(),z*tileSize(),cask.mapId,undefined,'medium',false,y); // The actual blast owns the impact cue, not the visible area's renderer.
     shatterVisual(rec?.scene||scene(),x,z,y);
     const isFlame=cask.kind==='flameShattercask'; // Same blast/throw/pickup lifecycle; only the payload changes.
     const responsibleActor=attribution&&Object.hasOwn(attribution,'responsibleActor')?attribution.responsibleActor:attribution?.rootId&&String(attribution.origin).startsWith('player-')?deps()?.player:attacker&&!incomingRoot?attacker:null; // Legacy player snapshots remain compatible.
@@ -2765,7 +2729,7 @@
       promptClaim='';
     }
     if(targetScene)ensureArea(mapId,targetScene,grid());
-    if(backCarried&&!held)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
+    if(backCarried)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
@@ -2954,7 +2918,7 @@
     contextButtons,collectAimedPile,promptButtons,RUBBLE_YIELD,
     startShatterAim,releaseShatterAim,cancelShatterAim,detonate,heldHandTarget,
     projectileHit,hitProjectile,senseTargets,sweepMelee,tick,attachRuntime,
-    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Shattercasks retain authored world depth when held or back-stowed; other Burden portrait ordering remains unchanged.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
+    debugSnapshot:()=>({lastEvent,lastBlastAttribution,latestChange:'Witch-bomb throws share Shattercask aiming and arc with story-aware landing height, sphere clearance, actual blast radius and intact fuse.',backCarryMount:backCarried?{parent:backCarried.group?.parent?.name||backCarried.group?.parent?.type||null,portraitAttached:backCarried.kind==='familyBaby'?false:!!backCarryPortrait(backCarryRoot())&&backCarried.group?.parent===backCarryPortrait(backCarryRoot()),rootFallback:backCarried.kind==='familyBaby'?false:backCarried.group?.parent===backCarryRoot(),bodyAttached:backCarried.kind==='familyBaby'&&backCarried.group?.parent===backCarryRoot(),frame:backCarried.kind==='familyBaby'?'carrier-posterior':'portrait-facing',collision:'carrier-hitbox'}:null,crates:window.CratePiles?.debugSnapshot?.()||null,backCarried:backCarriedInfo(),fruitCarryProfile:fruitCarryTemplate===FRUIT_CARRY_FALLBACK?'fallback':'authored',area:area(),held:held?.id||null,babyForeground:{active:held?.kind==='familyBaby',enabled:window.XrayHierarchy?.get?.('baby.carrierForeground')!=='off',renderOrder:held?.kind==='familyBaby'?(window.XrayHierarchy?.get?.('baby.carrierForeground')==='off'?CARRIED_VESSEL_RENDER_ORDER:HELD_BABY_FOREGROUND_ORDER):null},emittingVases:[...allActive().values()].filter(v=>v.emitters?.length).length,
       vases:[...allActive().values()].map(v=>({id:v.id,kind:v.kind,col:v.col,row:v.row,carried:v.carried,hanging:!!v.hanging,flying:!!v.flying,plinthAttached:!!v.plinthAttached,hangingMechanismId:v.hangingMechanismId||null})),
       fruitFalls:[...fallingFruits.values()].map(f=>({id:f.fruit.id,y:f.fruit.group.position.y,cause:f.cause})),
       downwardBurdenFalls:[...downwardFalls.values()].map(f=>({id:f.burden.id,y:f.burden.group.position.y,velocity:+f.velocity.toFixed(2),cause:f.cause})),
@@ -2963,9 +2927,7 @@
       effects:burstEffects.length,loadedWorld:storeIdentity,devArenaSpawnPending,
       rearPortraitXray:{rigidPlanes:backXray.size,frontOverlays:frontXray.size,skinnedBackOnlyPasses:skinnedRearOverlays.size,
         rearHeadwearOverlays:rearHeadwearXray.size,
-        heldPartsWithoutDepthWrite:[...heldRenderOrders.keys()].filter(mesh=>(Array.isArray(mesh.material)?mesh.material:[mesh.material]).some(material=>material?.depthWrite===false)).length,
-        solidShattercaskHands:!!held&&!usesCarrierXray(held),
-        solidShattercaskBack:!!backCarried&&!usesCarrierXray(backCarried),
+        heldPartsWithoutDepthWrite:heldRenderOrders.size,
         stowedParts:[...heldRenderOrders.keys()].filter(mesh=>mesh.renderOrder===STOWED_BURDEN_RENDER_ORDER).length,
         heldPartsInWeaponReplay:[...heldRenderOrders.keys()].filter(mesh=>mesh.userData?.hobunjiHeldObjectPlane===true).length,
         skinnedNames:[...skinnedRearOverlays.keys()].map(mesh=>mesh.name)},

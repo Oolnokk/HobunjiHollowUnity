@@ -417,7 +417,7 @@
               fullCharge: isFullChargePose(poseCharge),
             });
             deps.playWeaponHitSfx?.(
-              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'huge', false, c,
+              deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, 'huge',
             );
             hits++;
             lastName = c.def.label;

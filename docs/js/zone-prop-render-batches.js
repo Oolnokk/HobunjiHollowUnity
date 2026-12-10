@@ -1027,48 +1027,34 @@
     const sinceCollect = t - record.collectedAt;
     const due = sinceCollect >= STABLE_COLLECT_MAX_MS ||
       (sinceCollect >= STABLE_COLLECT_MS && record.framesSinceCollect >= STABLE_COLLECT_MIN_FRAMES);
-    let dirty = null; // Invalid proxies must be removed before publication or visibility swapping. Allocated only when one is found.
-    record.batches.forEach((batch, key) => { // forEach, not for-of entries: no [key, batch] pair per batch per frame.
+    const dirty = []; // Invalid proxies must be removed before publication or visibility swapping.
+    for (const [key, batch] of record.batches) {
       let valid = batch.mesh?.parent === record.holder && batch.mesh.visible && batch.members.length >= 2;
-      if (valid) {
-        const members = batch.members;
-        for (let i = 0; i < members.length; i++) {
-          const member = members[i];
-          if (!settledMemberMatches(member, batch, scene, t) || motion.get(member)?.stillSince > batch.builtAt) { valid = false; break; }
-        }
+      if (valid) for (const member of batch.members) {
+        if (!settledMemberMatches(member, batch, scene, t) || motion.get(member)?.stillSince > batch.builtAt) { valid = false; break; }
       }
-      if (!valid) (dirty || (dirty = [])).push(key, batch);
-    });
-    if (dirty) {
-      for (let i = 0; i < dirty.length; i += 2) repairSettledBatch(scene, record, dirty[i], dirty[i + 1], t, true);
-      stats.partialRepairFrames++;
+      if (!valid) dirty.push([key, batch]);
     }
+    for (const [key, batch] of dirty) repairSettledBatch(scene, record, key, batch, t, true);
+    if (dirty.length) stats.partialRepairFrames++;
     if (due) refreshStagedGroups(scene, record, t);
-    else if (!dirty) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
+    else if (!dirty.length) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
     stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size + (activeMerge?.record===record ? 1 : 0));
     const buildsBefore = stats.rebuilds; // Measure actual successful constructions, rather than a configured allowance.
     advanceStagedGroup(scene, record, t);
     stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, stats.rebuilds - buildsBefore);
     stats.stagedPending = record.pending.size + (activeMerge?.record===record ? 1 : 0);
     if (!record.batches.size) return null;
-    // Only successfully published, still-valid batches replace source visibility.
-    // The list and its restore function are reused every frame: a fresh array of
-    // every batched prop (thousands in a dense forest) was steady per-frame garbage.
-    const hidden = record.hiddenScratch || (record.hiddenScratch = []);
-    let count = 0; // Written by index so the backing store keeps its capacity (length = 0 may release it).
-    record.batches.forEach(batch => { const members = batch.members; for (let i = 0; i < members.length; i++) hidden[count++] = members[i]; });
-    for (let i = count; i < (record.hiddenCount || 0); i++) hidden[i] = null; // Drop references from a larger previous frame.
-    record.hiddenCount = count;
-    for (let i = 0; i < count; i++) hidden[i].visible = false;
+    const hidden = []; // Only successfully published, still-valid batches replace source visibility.
+    for (const batch of record.batches.values()) for (const member of batch.members) hidden.push(member);
+    for (const member of hidden) member.visible = false;
     record.holder.visible = true;
-    stats.sources = count; stats.batches = record.batches.size;
-    stats.drawsSaved = count - record.batches.size;
-    if (!record.restoreStaged) record.restoreStaged = function restoreStagedBatches() {
-      const list = record.hiddenScratch;
-      for (let i = 0; i < record.hiddenCount; i++) list[i].visible = true;
+    stats.sources = hidden.length; stats.batches = record.batches.size;
+    stats.drawsSaved = hidden.length - record.batches.size;
+    return function restoreStagedBatches() {
+      for (const member of hidden) member.visible = true;
       record.holder.visible = false;
     };
-    return record.restoreStaged;
   }
 
   // Returns a restore function, or null when nothing was swapped.

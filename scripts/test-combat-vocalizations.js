@@ -479,7 +479,7 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     };
     const isSkeleton = speciesId === 'mao-ao-skeleton' || speciesId === 'harlyao-skeleton'; // Both ordinary skeleton species use the dedicated shared shriek recording.
     const expectedGain = isSkeleton ? 1 : profile.gain; // Their old human-vocal modulation muted them; their new special voice is audible.
-    const expectedPitch = profile.pitchSemitones + (isSkeleton ? 3 : 1.5); // Math.random() = 0.99 selects +3 of the seven shriek semitone variants, and the top (+span) of the five ordinary grunt pitch steps.
+    const expectedPitch = profile.pitchSemitones + (isSkeleton ? 3 : 1.47); // Math.random() = 0.99 selects +3 of the seven shriek semitone variants.
     const expectedTempo = profile.tempo; // The incomplete "3x" phrase must not introduce any skeleton speed change.
     const skeletonShriekUrl = 'assets/audio/sfx/utterances/sfx_skeletonshriek_1.ogg'; // Verified shipped OGG source and runtime routing target.
     for (const category of ['combo', 'quickAttack', 'offensiveHold']) {
@@ -521,7 +521,7 @@ for (const [speciesId, genders] of Object.entries(W.CombatVocalizations.getConfi
     played.at(-1).handle.finish();
     scheduledBreath({ timestamp: 100000 });
     assert(isSkeleton ? played.at(-1).url === skeletonShriekUrl : played.at(-1).url.includes('heavybreath_'), 'skeleton breathing uses the shriek, other humanoids retain breath audio');
-    assert(Math.abs(played.at(-1).pitchSemitones - (isSkeleton ? expectedPitch : profile.pitchSemitones + 0.22)) < 1e-9, `${actor.id}/breath pitch`);
+    assert(Math.abs(played.at(-1).pitchSemitones - (isSkeleton ? expectedPitch : profile.pitchSemitones + 0.2156)) < 1e-9, `${actor.id}/breath pitch`);
     assert.equal(played.at(-1).tempo, expectedTempo);
     assert.equal(played.at(-1).volume, Math.min(1, 0.72 * expectedGain));
     const breathEntry = played.at(-1); // Dodge must preempt this actor's breathing with the shared click-safe handoff.
@@ -555,7 +555,7 @@ W.Audio = function Audio(url) { // Captures HTMLAudioElement properties without 
 W.__hobunjiPlayerProfile = { appearance: { speciesId: 'mashtzarr', gender: 'male' } };
 const nativeDodge = W.CombatVocalizations.playDodge(player); // Native-only browsers couple speed/pitch, but keep authored voice identity.
 assert.equal(nativeDodge.snd.preservesPitch, false);
-assert(Math.abs(nativeDodge.snd.playbackRate - ((1 / 0.75) * Math.pow(2, (-6 + 1.5) / 12))) < 1e-9);
+assert(Math.abs(nativeDodge.snd.playbackRate - ((1 / 0.75) * Math.pow(2, (-6 + 1.47) / 12))) < 1e-9);
 assert.equal(nativeDodge.independentPitch, false);
 W.CharacterVoiceOwner.release(nativeDodge.claim);
 player.stamina = 5;
@@ -566,7 +566,7 @@ now += 6000; // Simulates an unavailable module after the bounded startup retry 
 scheduledBreath({ timestamp: 150100 });
 const nativeBreathDebug = W.CombatVocalizations.debugSnapshot().lastBreath; // Confirms that the native-only path still transposes a winded player's voice.
 assert.equal(nativeBreathDebug.independentPitch, false);
-assert(Math.abs(nativeBreathDebug.pitchSemitones - (-6 + 0.22)) < 1e-9, 'native breathing retains the authored Mashtzarr male pitch shift and subtle randomized variation');
+assert(Math.abs(nativeBreathDebug.pitchSemitones - (-6 + 0.2156)) < 1e-9, 'native breathing retains the authored Mashtzarr male pitch shift and subtle randomized variation');
 assert.equal(W.CharacterVoiceOwner.current(player)?.kind, 'breath');
 W.CharacterVoiceOwner.stop(player, 0);
 
@@ -633,7 +633,7 @@ console.log('all species/gender combat voice profiles, dodge duration, native fa
         });
         for (let turn = 0; turn < 20 && !token.ready && !token.done; turn++) await Promise.resolve();
         assert.equal(token.ready, true, `${speciesId}/${gender}/${category} renders`);
-        assert(Math.abs(token.pitchSemitones - (profile.pitchSemitones + (isSkeleton ? 3 : 1.5))) < 1e-9, `${speciesId}/${gender}/${category} modulation`);
+        assert(Math.abs(token.pitchSemitones - (profile.pitchSemitones + (isSkeleton ? 3 : 1.47))) < 1e-9, `${speciesId}/${gender}/${category} modulation`);
         assert.equal(token.output.gain.value, 0.86 * (isSkeleton ? 1 : profile.gain), 'timed voice master preserves the enabled special skeleton recording');
         assert.equal(token.output.__combatVocalDistanceGain?.gain.value, 1, 'distance-following attenuation is a separate gain node');
         assert.equal(renders.at(-1).pitchSemitones, token.pitchSemitones);

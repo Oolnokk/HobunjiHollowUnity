@@ -26,18 +26,6 @@ for (const key of inner) {
 const generated = CavernGenerator.generateCavernFloor('rim-integration-10', { fast:true }); // Full SDF generation must carry the reserved boundary into runtime data.
 const floorKeys = new Set(generated.floor.map(tile => tile.join(','))); // Shared collision/placement membership used below.
 assert(generated.outerRimTiles.length > 20 && generated.floor.length > 80);
-const mouthCells = generated.mesh.exteriorMouth.footprint;
-assert.equal(mouthCells.length,24,'the six-tile entrance reserves four full rows of visual-only exterior vestibule');
-assert(mouthCells.every(tile=>!floorKeys.has(tile.join(','))),'the carved exterior vestibule never becomes playable');
-for (const seed of ['audit-exit-1','audit-exit-2','audit-exit-3']) {
-  const cave = CavernGenerator.generateCavernFloor(seed,{fast:true,cache:false});
-  const keys = new Set(cave.floor.map(tile=>tile.join(',')));
-  const mouth = cave.mesh.exteriorMouth;
-  assert(mouth.tiles.length>0 && mouth.footprint.length===24,seed+' has a complete reserved exit locale');
-  assert(mouth.footprint.every(tile=>!keys.has(tile.join(','))),seed+' does not claim the visual exit footprint');
-  assert.equal(cave.disconnectedFloorTilesRemoved,0,seed+' retains entrance connectivity');
-  for (let dc=0;dc<2;dc++) for(let dr=0;dr<2;dr++) assert(keys.has((cave.nestCol+dc)+','+(cave.nestRow+dr)),seed+' keeps a valid nest');
-}
 for (const tile of generated.outerRimTiles) assert(!floorKeys.has(tile.join(',')));
 assert.equal(CavernGenerator.entranceConnectedFloor(generated.floor, generated.exitCol, generated.exitRow).removed, 0);
 for (let dc=0; dc<2; dc++) for (let dr=0; dr<2; dr++) assert(floorKeys.has(`${generated.nestCol+dc},${generated.nestRow+dr}`), 'complete nest stays inside the rim');

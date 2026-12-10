@@ -204,7 +204,7 @@
     if (_cavernWorkerUnavailable || typeof Worker !== 'function') return null;
     if (_cavernWorker) return _cavernWorker;
     try {
-      const worker = new Worker('js/cavern-generator-worker.js?v=20261210exitAudit3'); // Owns long-running SDF work, never the scene graph.
+      const worker = new Worker('js/cavern-generator-worker.js?v=20261207arenaAudit1'); // Owns long-running SDF work, never the scene graph.
       worker.onmessage = ({ data }) => {
         const job = _cavernWorkerJobs.get(data?.id);
         if (!job) return;
@@ -302,21 +302,12 @@
     }
     const primaryKey = primaryTile?.join(','); // Prefer the actual spawn/connector's run when possible.
     const mouth = runs.find(run => run.some(tile => tile.join(',') === primaryKey)) || runs.sort((a,b) => b.length-a.length)[0] || [];
-    // Bind the authored exit locale to the actual non-walkable carve, never to a fixed world tile.
-    const footprint = [], visited = new Set();
-    const pending = mouth.map(([c,r]) => [c+dx,r+dz]);
-    for (let i=0; i<pending.length; i++) {
-      const [c,r] = pending[i], key = c+','+r;
-      if (!recess.has(key) || visited.has(key)) continue;
-      visited.add(key); footprint.push([c,r]);
-      for (const [dc,dr] of MOUTH_NEIGHBORS) pending.push([c+dc,r+dr]);
-    }
-    const exteriorMouth = { tiles: mouth, side, rockReturns: 0, footprint, localeId: 'locale_cavern_exit' }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
+    const exteriorMouth = { tiles: mouth, side, rockReturns: 0 }; // Serializable geometry diagnostics and authoritative runtime aperture footprint.
     if (!mouth.length || !mesh?.positions?.length) return { ...mesh, exteriorMouth };
 
     // Use a local vertical rock envelope, not the height of a distant tall
     // ruin chamber. Roof/floor remain the original sculpted surfaces.
-    const cells = footprint; // Only the connected recess belonging to the selected mouth.
+    const cells = [...recess].map(key => key.split(',').map(Number)); // Non-walkable vestibule cells only.
     const x0 = Math.min(...cells.map(cell=>cell[0]))-1, x1 = Math.max(...cells.map(cell=>cell[0]))+2;
     const z0 = Math.min(...cells.map(cell=>cell[1]))-1, z1 = Math.max(...cells.map(cell=>cell[1]))+2;
     let bottom = Infinity, top = -Infinity;
@@ -342,7 +333,7 @@
       exteriorMouth.rockReturns++;
     };
     for (const [c,r] of cells) for (const [dc,dr] of MOUTH_NEIGHBORS) {
-      if (visited.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
+      if (recess.has((c+dc)+','+(r+dr)) || openEdges.has(c+','+r+':'+dc+','+dr)) continue;
       if (dc) {
         const x=c+(dc>0?1:0)-dc*inset; // Vertical return stays on the non-walkable side of its tile boundary.
         appendFace(x,r-inset,x,r+1+inset);
@@ -737,7 +728,6 @@
       col: Number(object.col),
       row: Number(object.row),
       rotY: Number(object.rot ?? object.rotY) || 0,
-      ...(object.groundContact === true ? { groundContact: true } : {}), // Opt-in floor seating survives locale synthesis.
     }));
 
     return {

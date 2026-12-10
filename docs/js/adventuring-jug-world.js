@@ -96,30 +96,21 @@
     // Only on a release, never in HUD refresh or idle frames. Use the authored liquid surface, not the whole tree/basin.
     if(includeSources)scene?.traverse?.(root=>{
       const liquid=root.userData?.lifeTotemAuthoritativeLiquidMaterial?'lifeWater':root.userData?.adventuringLiquidSource;
-      if((liquid==='water'||liquid==='lifeWater')&&visibleInScene(root)){
-        root.updateWorldMatrix?.(true,false); // Freshly attached or re-grounded authored liquid uses its actual world transform.
-        let sourceTile=null; // Only a world Root Totem has a synthetic checkpoint collision tile.
-        if(liquid==='lifeWater')for(let node=root;node&&node!==scene;node=node.parent){
-          const loc=node.userData?.rootTotemLocation;
-          if(loc?.mapId===area&&Number.isInteger(loc.x)&&Number.isInteger(loc.y)){sourceTile={x:loc.x,z:loc.y};break;}
-        }
-        result.push({root,liquid,sourceTile});
-      }
+      if((liquid==='water'||liquid==='lifeWater')&&visibleInScene(root))result.push({root,liquid});
     });
     return result;
   }
-  function trace(origin,direction,speed,candidates,gravity=GRAVITY,sourceTile=null){
+  function trace(origin,direction,speed,candidates,gravity=GRAVITY){
     const THREE=window.THREE;
     const points=[{x:origin.x,y:origin.y,z:origin.z}]; // Physical trajectory used for both droplets and first-hit resolution.
     const from=new THREE.Vector3(origin.x,origin.y,origin.z),to=new THREE.Vector3(),delta=new THREE.Vector3();
     const raycaster=new THREE.Raycaster();
     let vy=direction.y*speed;
     const vx=direction.x*speed,vz=direction.z*speed;
-    const steps=sourceTile?Math.ceil(2.7/(speed*STEP)):MAX_STEPS; // Refill-only straight sweep stops at jug reach instead of crossing the zone.
-    for(let i=0;i<steps;i++){
+    for(let i=0;i<MAX_STEPS;i++){
       to.set(from.x+vx*STEP,from.y+vy*STEP-.5*gravity*STEP*STEP,from.z+vz*STEP);
       vy-=gravity*STEP;
-      const ground=window.RangedWeapons?.traceLiquidSegment?.(from,to,sourceTile);
+      const ground=window.RangedWeapons?.traceLiquidSegment?.(from,to);
       let fraction=ground?.t??Infinity,hit=ground?{kind:ground.kind,y:ground.y}:null;
       delta.copy(to).sub(from);const distance=delta.length();
       if(distance>1e-7&&candidates.length){
@@ -135,11 +126,11 @@
         from.lerp(to,Math.max(0,Math.min(1,fraction)));
         points.push({x:from.x,y:from.y,z:from.z});
         const tile=(hit.kind==='ground'||hit.kind==='floor')&&Number.isFinite(hit.y)?{area,x:Math.floor(from.x),z:Math.floor(from.z),y:hit.y}:null;
-        return {points,duration:(i+Math.max(.05,Math.min(1,fraction)))*STEP,tile,receiver:hit.receiver,liquid:hit.liquid||(tile&&deps.isWaterTile?.(tile)?'water':null),sourceRoot:hit.liquid?hit.root:null,kind:hit.kind};
+        return {points,duration:(i+Math.max(.05,Math.min(1,fraction)))*STEP,tile,receiver:hit.receiver,liquid:hit.liquid||(tile&&deps.isWaterTile?.(tile)?'water':null),kind:hit.kind};
       }
       from.copy(to);points.push({x:from.x,y:from.y,z:from.z});
     }
-    return {points,duration:steps*STEP,tile:null,kind:'miss'};
+    return {points,duration:MAX_STEPS*STEP,tile:null,kind:'miss'};
   }
   // A nearby reticle-aligned surface is a target, not just a launch direction.
   // Solve the initial velocity for a short gravity arc that reaches that surface,
@@ -163,11 +154,11 @@
   // fixed-distance camera convergence point. The subsequent physical sweep
   // still rejects walls or floors between the animated mouth and the target.
   function openingDirection(origin,fallback,candidates){
-    if(!candidates.length)return {direction:fallback,candidate:null};
+    if(!candidates.length)return fallback;
     const ray=deps.getAimRay?.(),THREE=window.THREE;
-    if(!finite(ray?.origin)||!finite(ray?.direction))return {direction:fallback,candidate:null};
+    if(!finite(ray?.origin)||!finite(ray?.direction))return fallback;
     const length=Math.hypot(ray.direction.x,ray.direction.y,ray.direction.z);
-    if(length<1e-7)return {direction:fallback,candidate:null};
+    if(length<1e-7)return fallback;
     const start=new THREE.Vector3(ray.origin.x,ray.origin.y,ray.origin.z);
     const dir=new THREE.Vector3(ray.direction.x/length,ray.direction.y/length,ray.direction.z/length);
     const caster=new THREE.Raycaster();caster.set(start,dir);caster.near=0;caster.far=Math.hypot(start.x-origin.x,start.y-origin.y,start.z-origin.z)+5;
@@ -177,9 +168,9 @@
       const p=hit.point||{x:start.x+dir.x*hit.distance,y:start.y+dir.y*hit.distance,z:start.z+dir.z*hit.distance};
       const dx=p.x-origin.x,dy=p.y-origin.y,dz=p.z-origin.z,d=Math.hypot(dx,dy,dz);
       if(d<1e-6||d>(c.liquid?2.7:4))continue;
-      nearest={direction:{x:dx/d,y:dy/d,z:dz/d},candidate:c};dist=hit.distance;
+      nearest={x:dx/d,y:dy/d,z:dz/d};dist=hit.distance;
     }
-    return nearest||{direction:fallback,candidate:null};
+    return nearest||fallback;
   }
   function makeFlight(ticket,paths){
     const THREE=window.THREE;
@@ -270,29 +261,12 @@
     const actor=local(),origin=deps.getMouth?.(),direction=deps.getAim?.(origin);
     if(!actor||!scene||!finite(origin)||!finite(direction)||!window.RangedWeapons?.traceLiquidSegment)return false;
     const state=rules.getState(actor), candidates=action==='jug_splash'?[]:targetCandidates(action==='jug_pour');
-    const opening=openingDirection(origin,direction,candidates); // Only this exact reticle source may opt into its own marker exception.
-    let primary=null;
-    if(action==='jug_pour'&&opening.candidate?.sourceTile){
-      const selected=opening.candidate;
-      // Filling is an immediate reach interaction, not a thrown projectile. Validate a straight mouth-to-liquid path.
-      const source=trace(origin,opening.direction,6,candidates,0,selected.sourceTile);
-      const point=source.points.at(-1); // Shared debug reports the first actual obstruction or the selected liquid surface.
-      if(source.sourceRoot===selected.root&&source.liquid==='lifeWater'&&Math.hypot(point.x-origin.x,point.y-origin.y,point.z-origin.z)<=2.7)primary=source;
-      else {
-        lastTrace={action:'fill',kind:source.kind,point,sourceTile:selected.sourceTile,accepted:false};
-        deps.toast?.('Cannot reach the Life Totem basin from here.',false);
-        return false; // An intentional but obstructed refill must never accidentally empty the jug.
-      }
-    }
-    // Never carry the marker exception into a pour or splash.
-    if(!primary&&action!=='jug_splash')primary=aimedPour(origin,opening.direction,candidates);
+    const primary=action==='jug_splash'?null:aimedPour(origin,openingDirection(origin,direction,candidates),candidates);
     // Action 1 doubles as fill when the first hit is a liquid source in reach; no charge is spent.
     if(action==='jug_pour'&&primary?.liquid){
       const p=primary.points.at(-1);
       if(Math.hypot(p.x-origin.x,p.y-origin.y,p.z-origin.z)<=2.7){
-        const filled=rules.fill(actor,primary.liquid);
-        lastTrace={action:'fill',kind:primary.kind,liquid:primary.liquid,point:p,accepted:filled}; // Existing mobile jug debug records accepted and refused fills.
-        if(filled){
+        if(rules.fill(actor,primary.liquid)){
           deps.toast?.(primary.liquid==='lifeWater'?'Filled with Life Water (6/6).':'Filled with Water (12/12).',true);return true;
         }
         deps.toast?.(state.liquid===primary.liquid?'The jug is already full.':'Empty the jug before changing liquids.',false);

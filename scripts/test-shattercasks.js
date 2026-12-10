@@ -350,8 +350,7 @@ class Raycaster {
   }
 }
 function authoredGroup() {
-  const group=new Node(),mesh=new Mesh({attributes:{position:{count:3}},authoredMock:true},new Material({visible:true,depthTest:true,depthWrite:true,transparent:true,map:{},alphaTest:0,opacity:1}));
-  mesh.userData.authoredPart=asset.parts[0]; // Actual Shattercask authoring marks its fully opaque model texture transparent.
+  const group=new Node(),mesh=new Mesh({attributes:{position:{count:3}},authoredMock:true},new Material({visible:true}));
   mesh.renderOrder=0; // Match THREE.Mesh's default order so post-carry restoration is asserted precisely.
   group.add(mesh);
   const decal=new Mesh({attributes:{position:{count:3}}},new Material({visible:true,transparent:true,depthTest:true,depthWrite:false})); // Real furniture decals are nested noncolliding Meshes.
@@ -551,14 +550,6 @@ async function arenaScenario() {
     assert.equal(activeScene.children.length,i+1,'real authored meshes appear in scene');
   }
   assert.equal(modelBuilds,4,'each explicit spawn creates one authored Shattercask');
-  for(const vase of game.Shattercasks.activeBurdenRecords()){
-    const model=vase.group.userData.meshById.values().next().value; // Grounded geometry must occlude sprites before pickup too.
-    assert.equal(model.material.transparent,false);
-    assert.equal(model.material.alphaTest,.1,'alpha holes survive opaque-queue drawing');
-    assert.equal(model.material.depthWrite,true);
-    assert.equal(model.material.depthTest,true);
-    assert.equal(vase.group.userData.authoredDecalMeshes[0].material.transparent,true,'decals retain blended rendering');
-  }
   // Tool Select is a pickup input even with equipment out; holding the
   // physical object replaces standard Action 1/2 with charged Throw/Drop.
   const first=game.Shattercasks.debugSnapshot().vases[0];
@@ -593,18 +584,19 @@ async function arenaScenario() {
   assert.equal(game.WorldActionInputClaims.claimFor('interact'),null,
     'carrying never requires the extra Interact input');
   let rearState=game.Shattercasks.debugSnapshot().rearPortraitXray;
-  const heldMesh=game.Shattercasks.getBurden(first.id,currentArea).group.userData.meshById.values().next().value; // Solid model must establish depth before portrait overlays.
-  assert.equal(rearState.skinnedBackOnlyPasses,0,'a held Shattercask does not create a rear portrait x-ray');
-  assert.equal(rearState.rearHeadwearOverlays,0);
-  assert.equal(rearState.solidShattercaskHands,true);
-  assert.equal(rearState.heldPartsWithoutDepthWrite,0);
-  assert.equal(heldMesh.material.depthWrite,true);
-  assert.equal(heldMesh.material.depthTest,true);
-  assert.equal(heldMesh.renderOrder,0);
-  assert.equal(rearHeadwear.renderOrder,2);
-  assert.equal(rearHeadwear.material.depthWrite,false);
-  assert.equal(portrait.material[0].visible,true);
-  assert.equal(portrait.material[1].visible,true);
+  assert.equal(rearState.skinnedBackOnlyPasses,1,'one skinned rear-only x-ray is generated while carrying');
+  assert.equal(rearState.rearHeadwearOverlays,1,'the separately skinned back of the head is also included');
+  assert.equal(rearHeadwear.renderOrder,2.6,'rear head surfaces render after the carried Shattercask');
+  assert.equal(rearHeadwear.material.depthTest,true,'rear head retains normal world occlusion');
+  assert.equal(portrait.material[0].visible,true,'front portrait stays unchanged');
+  assert.equal(portrait.material[1].visible,false,'original rear pass is suppressed, preventing double blending');
+  const rearOverlay=body.children.find(node=>node.userData?.shattercaskRearOverlay);
+  assert(rearOverlay && rearOverlay.material[0].visible===false && rearOverlay.material[1].visible===true,
+    'x-ray overlay draws the back PNG only, not the opposite face');
+  assert.equal(rearOverlay.material[1].depthTest,true,'rear x-ray cannot pass through world terrain');
+  assert.equal(rearOverlay.material[1].depthWrite,true,'rear x-ray still occludes objects behind the carrier');
+  assert.equal(rearOverlay.skeleton,portrait.skeleton,'rear overlay reuses existing bones rather than a second rig');
+  assert.equal(rearState.heldPartsWithoutDepthWrite,1,'only held cask mesh stops writing depth');
   // Execute the production classifier: render order 1.5 silently opts a mesh
   // into a separate post-world weapon draw, overriding portrait ordering.
   const heldRenderer=fs.readFileSync(path.join(root,'docs/js/held-object-render-order.js'),'utf8');
@@ -613,7 +605,8 @@ async function arenaScenario() {
   assert(isLegacyHeldPlane({isMesh:true,renderOrder:1.5,userData:{}}),'fixture exercises the reserved weapon replay order');
   for(const mesh of game.Shattercasks.getBurden(first.id,currentArea).group.userData.meshById.values())
     assert.equal(isLegacyHeldPlane(mesh),false,'carried physical cask stays in the world colour pass below rear portrait');
-  // A late portrait rebuild must not reintroduce a rear x-ray for a solid cask.
+  // A late portrait rebuild must replace the overlay and restore the old
+  // material before attaching the new skinned back on the next poll.
   const rebuilt=new SkinnedMesh(portrait.geometry,[
     new Material({name:'npc_avatar_skinned_front_material',visible:true,depthWrite:true}),
     new Material({name:'npc_avatar_skinned_back_material',visible:true,depthTest:true,depthWrite:true})
@@ -624,9 +617,9 @@ async function arenaScenario() {
   body.remove(portrait);body.add(rebuilt);
   game.Combat.update(.18);
   rearState=game.Shattercasks.debugSnapshot().rearPortraitXray;
-  assert.equal(rearState.skinnedBackOnlyPasses,0,'avatar rebuild cannot reintroduce the x-ray');
-  assert.equal(portrait.material[1].visible,true);
-  assert.equal(rebuilt.material[1].visible,true);
+  assert.equal(rearState.skinnedBackOnlyPasses,1,'avatar rebuild replaces, not duplicates, the rear x-ray');
+  assert.equal(portrait.material[1].visible,true,'replaced avatar rear material is restored');
+  assert.equal(rebuilt.material[1].visible,false,'new rear group owns the overlay');
   assert.equal(game.Shattercasks.toolArchAction(),'pickup','held Burden claims Tool Select for the back slot');
   assert(game.Shattercasks.toolArchTap(),'tool selection stows the original Burden on the back');
   assert.equal(game.Shattercasks.debugSnapshot().held,null,'back stow frees both hands');
@@ -634,21 +627,23 @@ async function arenaScenario() {
   const stowed=game.Shattercasks.getBurden(first.id,currentArea); // Confirms the original burden is attached to the current rendered portrait, not a copy.
   assert.equal(stowed.group.parent,rebuilt,'stowed charge is parented directly to the rebuilt portrait plane');
   assert.equal(game.Shattercasks.debugSnapshot().backCarryMount.portraitAttached,true);
-  const stowedMesh=stowed.group.userData.meshById.values().next().value; // Solid modeled part remains in the opaque world pass.
+  const stowedMesh=stowed.group.userData.meshById.values().next().value; // Real authored furniture part must draw between back and front PNGs.
   const stowedDecal=stowed.group.userData.authoredDecalMeshes[0]; // The noncolliding visual child must use the same face ordering as the modeled part.
   assert(!stowed.meshColliders.includes(stowedDecal),'decals are not borrowed into the hit-detection colliders');
-  assert.equal(stowedMesh.renderOrder,0,'back-stowed cask uses authored depth order');
-  assert.equal(stowedDecal.renderOrder,0,'decals keep their native order');
-  assert.equal(stowedDecal.material.depthWrite,false,'decals keep their original depth rule');
-  assert.equal(stowedMesh.material.transparent,false);
-  assert.equal(stowedMesh.material.depthTest,true);
-  assert.equal(stowedMesh.material.depthWrite,true,'back-stowed cask retains solid depth');
-  assert.equal(rearHeadwear.renderOrder,2);
-  assert.equal(rebuilt.renderOrder,2);
-  assert.equal(rebuilt.material[0].visible,true);
-  assert.equal(rebuilt.material[1].visible,true);
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.solidShattercaskBack,true);
-  assert.equal(game.Shattercasks.isStowedSortMesh(stowedMesh),false,'solid cask does not enter portrait sandwich');
+  const stowedRear=body.children.find(node=>node.userData?.shattercaskRearOverlay);
+  assert.equal(stowedRear?.renderOrder,2.05,'stowed rear skinned pass precedes furniture');
+  assert.equal(stowedRear?.material[1].depthWrite,false,'rear skinned depth cannot mask the back-carried furniture');
+  assert.equal(stowedMesh.renderOrder,2.15,'back-stowed geometry follows rear PNG order');
+  assert.equal(stowedDecal.renderOrder,2.15,'back-stowed noncolliding decals remain visible through the rear PNG');
+  assert.equal(stowedDecal.material.depthWrite,false,'decal keeps its original no-depth-write rule');
+  assert.equal(stowedMesh.material.transparent,true,'opaque furniture switches into the PNG transparent queue while stowed');
+  assert.equal(stowedMesh.material.depthTest,true,'back furniture remains hidden by closer walls and terrain');
+  assert.equal(stowedMesh.material.depthWrite,false,'back furniture cannot cover the front PNG through depth writes');
+  assert.equal(rearHeadwear.renderOrder,2.08,'back headwear is also behind the stowed Burden');
+  assert.equal(rearHeadwear.material.depthWrite,false,'back headwear cannot mask the stowed Burden');
+  assert.equal(rebuilt.renderOrder,2.25,'skinned front PNG is drawn after the back Burden');
+  assert.equal(rebuilt.material[0].visible,true,'front-facing skin stays visible while back-stowing');
+  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.stowedParts,2,'mobile debug counts both the burden body and its noncolliding authored decal');
   assert.equal(game.Shattercasks.hitProjectile({vase:stowed}),false,'stowed charge cannot receive an independent projectile hit');
   const beforePortraitYaw=stowed.group.getWorldPosition(new Vector3()); // A visual-only deadzone turn must reach its child.
   const authoredStowLocal=stowed.group.position.clone();
@@ -662,14 +657,13 @@ async function arenaScenario() {
   assert(game.Shattercasks.takeFromBack(),'the tool arch takes the back Burden into the hands');
   assert.equal(game.Shattercasks.debugSnapshot().held,first.id,'retrieval does not replace the burden with an inventory copy');
   assert.equal(game.Shattercasks.debugSnapshot().backCarried,null,'retrieval clears the back slot');
-  assert.equal(rebuilt.renderOrder,2);
-  assert.equal(rearHeadwear.renderOrder,2);
-  assert.equal(rearHeadwear.material.depthWrite,false);
-  assert.equal(stowedMesh.renderOrder,0);
-  assert.equal(stowedDecal.renderOrder,0);
-  assert.equal(stowedMesh.material.transparent,false);
-  assert.equal(stowedMesh.material.depthWrite,true);
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.solidShattercaskHands,true);
+  assert.equal(rebuilt.renderOrder,2,'taking the Burden back into the hands restores native front PNG order');
+  assert.equal(stowedRear.material[1].depthWrite,true,'held Burdens retain the original rear-pass depth rules');
+  assert.equal(rearHeadwear.renderOrder,2.6,'retrieval restores the held-only rear headwear layer');
+  assert.equal(rearHeadwear.material.depthWrite,true,'retrieval restores held-only rear headwear depth');
+  assert.equal(stowedMesh.renderOrder,1.4,'retrieved furniture returns to the standard held layer');
+  assert.equal(stowedDecal.renderOrder,0,'a hand-held decal returns to its pre-stowed draw order');
+  assert.equal(stowedMesh.material.transparent,undefined,'retrieval restores the authored material transparency');
   deps.getPlayerInteractionRay=()=>({origin:{x:player.x/64-2,y:1,z:player.y/64},direction:{x:1,y:-.5,z:0}});
   assert(game.WorldActionInputClaims.dispatch('action1','press',{source:'desktop-mouse'}),
     'Action 1 press starts aiming through the shared cross-device input claim');
@@ -712,52 +706,13 @@ async function arenaScenario() {
   assert.equal(rebuilt.renderOrder,2,'drop restores the original front PNG render order');
   assert.equal(stowedMesh.renderOrder,0,'drop restores the furniture normal render order');
   assert.equal(stowedDecal.renderOrder,0,'drop restores the furniture decal native draw order');
-  assert.equal(stowedMesh.material.depthWrite,true,'drop retains the furniture original depth-write configuration');
+  assert.equal(stowedMesh.material.depthWrite,undefined,'drop restores the furniture original depth-write configuration');
   assert.equal(rearHeadwear.renderOrder,2,'drop restores the native rear head render order');
   assert.equal(rearHeadwear.material.depthWrite,false,'drop restores the native headwear depth semantics');
   assert.equal(body.children.filter(node=>node.userData?.shattercaskRearOverlay).length,0,
     'drop disposes the back-only overlay and detaches its render pass');
   assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0,
     'post-drop diagnostics confirm there is no leftover overlay');
-  // Non-cask Burdens still use their legacy carrier-specific ordering.
-  const legacy=game.Shattercasks.registerHangingBurden({id:'legacy-carry-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
-  assert(game.Shattercasks.pickUp(legacy));
-  const legacyMesh=legacy.group.userData.meshById.values().next().value; // Same authored model, different carry policy.
-  assert.equal(legacyMesh.material.depthWrite,false);
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,1);
-  assert.equal(rebuilt.material[1].visible,false);
-  const legacyRear=body.children.find(node=>node.userData?.shattercaskRearOverlay); // Non-cask legacy back-only pass still shares the source rig.
-  assert.equal(legacyRear.skeleton,rebuilt.skeleton);
-  assert.equal(legacyRear.material[0].visible,false);
-  assert.equal(legacyRear.material[1].depthTest,true);
-  assert.equal(legacyRear.material[1].depthWrite,true);
-  assert(game.Shattercasks.stowOnBack());
-  assert.equal(legacyRear.material[1].depthWrite,false);
-  assert.equal(legacyMesh.renderOrder,2.15);
-  assert.equal(rebuilt.renderOrder,2.25);
-  assert(game.Shattercasks.pickUp(stowed),'solid hand cask can coexist with legacy back carry');
-  assert.equal(stowedMesh.material.depthWrite,true);
-  assert.equal(stowedMesh.renderOrder,0);
-  assert.equal(legacyMesh.material.depthWrite,false);
-  assert(game.Shattercasks.drop());
-  assert(game.Shattercasks.discardBurden(legacy));
-  assert.equal(rebuilt.material[1].visible,true);
-  assert.equal(rebuilt.renderOrder,2);
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0);
-  // The flame variant takes the identical construction and carry path, including mixed slots.
-  const flame=game.Shattercasks.registerHangingBurden({id:'flame-depth-check',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'flameShattercask',hanging:false});
-  const flameMesh=flame.group.userData.meshById.values().next().value; // Registered ceiling/ground variant also writes solid depth.
-  assert.equal(flameMesh.material.transparent,false);
-  assert.equal(flameMesh.material.alphaTest,.1);
-  assert(game.Shattercasks.pickUp(flame));
-  assert(game.Shattercasks.stowOnBack());
-  const reverseLegacy=game.Shattercasks.registerHangingBurden({id:'legacy-reverse-depth',mapId:currentArea,scene:activeScene,group:authoredGroup(),data:asset,kind:'looseCrate',hanging:false});
-  assert(game.Shattercasks.pickUp(reverseLegacy));
-  assert.equal(flameMesh.material.depthWrite,true);
-  assert.equal(flameMesh.renderOrder,0);
-  assert(game.Shattercasks.discardBurden(reverseLegacy));
-  assert.equal(game.Shattercasks.debugSnapshot().rearPortraitXray.skinnedBackOnlyPasses,0);
-  assert(game.Shattercasks.discardBurden(flame));
   const before=game.Shattercasks.debugSnapshot().vases.length;
   currentArea='town';
   await assert.rejects(game.Shattercasks.spawnRandomInDevArena(),/Testing Arena/);

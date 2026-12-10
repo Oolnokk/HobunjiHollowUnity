@@ -563,24 +563,6 @@
     return record?.wallAttachment ? 0 : (Number(sampledFloorY) || 0);
   }
 
-  // Static, opt-in cavern fixtures only: seat actual geometry on the lowest
-  // covered floor tile so even the low side of a multi-tile base cannot float.
-  function seatCavernFurniture(THREE, model, record, mapData) {
-    if (!record?.groundContact || record.wallAttachment || !mapData?.floorSurfaceByTile || !model || !THREE?.Box3) return null;
-    const tiles = root.InteriorFurnitureGrid?.occupiedTiles?.(record) || [[record.col, record.row]]; // Uses the same physical footprint as collision.
-    const heights = tiles.map(([c,r]) => mapData.floorSurfaceByTile[c+','+r]).filter(Number.isFinite);
-    if (!heights.length) return null;
-    const floorMinY = Math.min(...heights), floorMaxY = Math.max(...heights); // Contact bounds on the generated, per-tile standing surface.
-    const box = new THREE.Box3().setFromObject(model); // Includes the actual authored geometry, scale and rotation before the scene is published.
-    if (!Number.isFinite(box.min.y)) return null;
-    const inset = .006; // Small intentional burial also absorbs the floor mesh's .003 render lift.
-    const targetBottomY = floorMinY - inset;
-    const correctionY = targetBottomY - box.min.y;
-    model.position.y += correctionY;
-    model.updateMatrixWorld(true);
-    return { floorMinY, floorMaxY, bottomY: box.min.y + correctionY, correctionY, inset, tilesSampled: heights.length };
-  }
-
   function windowWallOpenings(furniture, options = {}) {
     const silhouetteOf = root.DaylightWindowRuntime?.windowSilhouette;
     if (typeof silhouetteOf !== 'function') return [];
@@ -723,7 +705,7 @@
   }
 
   root.InteriorSceneBuilder = {
-    DEFAULT_WB_OPTS, DOORWAY_TOP_Y, furnitureFloorElevation, seatCavernFurniture, windowWallOpenings, openingExcludeQuads, buildWallPanels, buildRoomWallPanels, buildWallGroup, buildFloorMaterial, applyWallOpenings,
+    DEFAULT_WB_OPTS, DOORWAY_TOP_Y, furnitureFloorElevation, windowWallOpenings, openingExcludeQuads, buildWallPanels, buildRoomWallPanels, buildWallGroup, buildFloorMaterial, applyWallOpenings,
     buildCavernWalls, buildCanvasWalls, buildFallbackBoxWalls, panelCornersFor,
     buildCarvedCavernMesh, buildCavernFloorMesh,
   };

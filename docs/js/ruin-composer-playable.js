@@ -15,7 +15,7 @@
     const composer = G.RuinComposer; // Owns focal-goal solving, spatial claims and encounter schedules.
     if (!composer?.compose) throw new Error('RuinComposer is not loaded.');
     const room = archetype==='vaultHall' ? composer.rooms.hall({width:24,depth:18,ceilingY:SIZE.ceilingY}) : composer.rooms.chasm(SIZE); // Defense-only chambers need a whole floor; bridge trials retain their authored chasm.
-    const composition = composer.compose(room, { archetype, seed:Number(seed) >>> 0, pressSeconds:60 }); // The authored defence plinth takes 60 real seconds; enemy waves share that deadline.
+    const composition = composer.compose(room, { archetype, seed:Number(seed) >>> 0, pressSeconds:30 }); // The authored defence plinth takes 30 real seconds; enemy waves share that deadline.
     if (!composition.ok) throw new Error('Ruin composition rejected: ' + composition.reason);
     return { room, composition };
   }
@@ -145,9 +145,9 @@
         owner.placed.push(group);
         owner.placementIds.push(record.id);
         if (group.userData?.furniturePuzzle) {
-          const puzzleOverride = record.piece==='plinth' ? {channel:'Trial-Plinth-'+record.id,completionChannel:'Trial-Done-'+record.id,motion:{...(group.userData.furniturePuzzle.motion||{}),durationSeconds:record.params.pressSeconds}}
+          const puzzleOverride = record.piece==='plinth' ? {channel:'Trial-Plinth-'+record.id,completionChannel:'Trial-Done-'+record.id}
             :record.piece==='bombDispenser'?{channel:'Trial-Bomb-'+record.id}:undefined; // Keeps this room's signals isolated from native V50 mechanisms.
-          if (!P.registerNode(mapId,{id:record.id,key:record.key,puzzle:puzzleOverride,encounterDrivenPress:record.piece==='plinth'},group,{
+          if (!P.registerNode(mapId,{id:record.id,key:record.key,puzzle:puzzleOverride},group,{
             setBlocked:(_puzzleRecord,blocked)=>{if(record.piece==='crackedPillar')setPieceBlocked(record,blocked);},
           })) throw new Error('Could not register authored mechanism: '+record.id);
         }

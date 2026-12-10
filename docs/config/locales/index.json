@@ -88,13 +88,6 @@
       "singleton": false
     },
     {
-      "id": "locale_cavern_exit",
-      "file": "config/locales/locale_cavern_exit.json",
-      "name": "Cavern Exterior Exit",
-      "category": "cavern_exit",
-      "singleton": false
-    },
-    {
       "id": "locale_animal_den_entrance",
       "file": "config/locales/locale_animal_den_entrance.json",
       "name": "Animal Den Entrance",
