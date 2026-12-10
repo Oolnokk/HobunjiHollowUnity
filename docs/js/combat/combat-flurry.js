@@ -75,7 +75,7 @@
       if (window.Combat.isStaggered(deps.player)) return;
       // Native movement owns the previous lunge until it ends. Do not spend
       // another strike while that lunge is still active (including frame quantization).
-      if (strikePending || (LUNGE_TILE_MUL > 0 && deps.player.lunging)) return;
+      if (strikePending || window.FeyHypedAttacks?.isReplaying?.(deps.player) || (LUNGE_TILE_MUL > 0 && deps.player.lunging)) return; // A held input must not bypass the paid second strike's lock.
 
       const shapeStats = (window.WeaponShapeStats?.current?.() || { power: 1, speed: 1, range: 1, efficiency: 1 }); // Held flurry strikes share the current weapon's physical stat profile.
       const effects = window.CombatProgression?.getEffects(

@@ -76,6 +76,11 @@ ability.onHoldUpdate();
 assert.equal(lunges.length, 1);
 assert.equal(costs.length, 1);
 staggered = false;
+window.FeyHypedAttacks = { isReplaying: actor => actor === player }; // Even a held input with no active lunge must respect the paid echo lock.
+ability.onHoldUpdate();
+assert.equal(costs.length, 1, 'held flurry cannot consume another payment during the independent Hyped echo');
+assert.equal(actions.length, 1);
+window.FeyHypedAttacks.isReplaying = () => false;
 for (let i = 1; i < 16; i++) {
   player.lunging = false;
   time += 1;
