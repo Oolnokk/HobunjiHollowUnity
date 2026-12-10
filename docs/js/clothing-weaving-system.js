@@ -3206,11 +3206,15 @@
       }:sharedPixelWork;
       const yieldPixelWork=pixelWork?.maybeYield;
       await yieldPixelWork?.();
-      const base=measurePixelStep('weaving base readback',()=>ctx.getImageData(0,0,width,height));
+      const readSnapshot=async(canvas,context,label)=>{ // The private snapshot remains available for an exact local fallback.
+        const fallback=()=>measurePixelStep(label,()=>context.getImageData(0,0,width,height));
+        return sharedPixelWork?.readCanvasPixels?sharedPixelWork.readCanvasPixels(canvas,fallback,{priority:grantedPriority}):fallback();
+      };
+      const base=await readSnapshot(out,ctx,'weaving base readback');
       let shadeSourceData=base.data;
       if(shadeCanvas){
         await yieldPixelWork?.();
-        try{shadeSourceData=measurePixelStep('weaving shade readback',()=>shadeCanvas.getContext('2d').getImageData(0,0,width,height)).data;}
+        try{shadeSourceData=(await readSnapshot(shadeCanvas,shadeCanvas.getContext('2d'),'weaving shade readback')).data;}
         catch(_){shadeSourceData=base.data;}
         shadeCanvas=null; // Release the private snapshot once its pixels have been extracted.
       }
