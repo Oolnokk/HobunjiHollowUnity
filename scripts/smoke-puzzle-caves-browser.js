@@ -50,11 +50,13 @@ async function main(){
       const mouthTiles=new Set(['4,8','5,8']);
       const caveMap={exits:[{tiles:[[4,8],[5,8]]}],mesh:{positions:[4,.2,9,5,3,9,6,.2,9]}};
       const buildMouth=scene=>entrance.build({THREE,scene,entranceTiles:mouthTiles,mapData:caveMap,surfaceYAt:()=>.2});
-      const mouth=buildMouth(caveScene), otherMouth=buildMouth(otherCave);
-      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.material.side!==THREE.DoubleSide||mouth.position.z<=9.2||mouth.position.z>=9.4)
-        throw Error('Cave mouth is not a recessed, double-sided opaque seal');
-      const inwardNormal=new THREE.Vector3(0,0,1).applyQuaternion(mouth.quaternion);
-      if(inwardNormal.z>-.99||buildMouth(caveScene)!==mouth)throw Error('Cave mouth orientation or idempotence failed');
+      const mouth=await buildMouth(caveScene), otherMouth=await buildMouth(otherCave);
+      if(!mouth?.isMesh||!mouth.material.depthWrite||mouth.geometry.type!=='SphereGeometry'||mouth.position.x!==5||mouth.position.z!==10)
+        throw Error('Cave daylight is not a spherical source centered in the recess');
+      const facade=caveScene.getObjectByName('CavernExitFacade');
+      if(!facade?.isMesh||facade.rotation.y!==Math.PI||!caveScene.userData.cavernExitLocale.facadeReady)
+        throw Error('Interior exit does not reuse inward-facing wilderness cave model');
+      if(await buildMouth(caveScene)!==mouth)throw Error('Cave mouth idempotence failed');
       if(daylight.getActiveSources(caveScene).length!==1||daylight.getActiveSources(otherCave)[0]?.mesh!==otherMouth)
         throw Error('Cave daylight leaked into another scene');
       daylight.updatePaneTint({r:255,g:180,b:100,a:0},caveScene);
@@ -68,7 +70,7 @@ async function main(){
       mouth.visible=true;
       caveScene.remove(mouth);
       if(daylight.getActiveSources(caveScene).length||daylight.getCavernEntrance(caveScene))throw Error('Removed cave mouth still emits light');
-      const rebuiltMouth=buildMouth(caveScene);
+      const rebuiltMouth=await buildMouth(caveScene);
       if(rebuiltMouth===mouth||daylight.getActiveSources(caveScene)[0]?.mesh!==rebuiltMouth)throw Error('Cave mouth failed to rebuild after removal');
       for(const mesh of [mouth,otherMouth,rebuiltMouth]){mesh.parent?.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
       const group=new THREE.Group(); // Detached 3D test scene never interferes with the saved player's world.
