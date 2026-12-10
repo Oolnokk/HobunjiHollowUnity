@@ -268,11 +268,17 @@ async function settle(promise) {
   windowStub.WildernessChunks.wantsFullArrival=()=>false;
   windowStub.WildernessChunks.arrivalStatus=()=>null;
   windowStub.CreatureGeneticsRender={memorySnapshot:()=>({})};
-  await settle(runtime.show({reason:'map-change'}));
+  await settle(runtime.show({reason:'map-change',contextText:'Authored destination'}));
   fullJob.generation=runtime.getDebug().generation;
   const bootWait=runtime.hide('map-ready');
   await advance(180000);
   assert.equal(runtime.isVisible(),true,'full boot is allowed to exceed ordinary 60s arrival timeout');
+  const preloadLabel=documentStub.body.querySelector('#hlsPreloadStatus'); // Separate from the authored title and nested under the Compendium tip.
+  assert.match(source, /<div id="hlsLoreBlock"><div id="hlsLoreHeader"><\/div><div id="hlsLore"><\/div><div id="hlsPreloadStatus"><\/div><\/div>/);
+  assert.match(source, /#hlsPreloadStatus\{[^}]*font-size:\.68em/);
+  assert.equal(preloadLabel.style.display,'block');
+  assert.match(preloadLabel.textContent,/Full preload: building maps/);
+  assert.equal(documentStub.body.querySelector('#hlsContext').textContent,'Authored destination');
   fullJob={...fullJob,status:'ready',fraction:1};
   await advance(120);
   assert.equal(runtime.isVisible(),true,'terminal boot still waits for the covered destination frame');
@@ -281,5 +287,9 @@ async function settle(promise) {
   await advance(1000);
   await bootWait;
   assert.equal(runtime.isVisible(),false);
+  assert.equal(preloadLabel.textContent,'Finishing startup preparation…');
+  await settle(runtime.show({reason:'npc-area-placement'}));
+  assert.equal(preloadLabel.style.display,'none','new loading generation clears old startup status');
+  assert.equal(preloadLabel.textContent,'');
   console.log('Loading screen map/building timing, Tankan spacing, race, and progress guard passed.');
 })().catch(err => { console.error(err); process.exit(1); });
