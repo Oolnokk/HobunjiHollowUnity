@@ -625,6 +625,12 @@
   function renderResourceHud(root, rows, player, rs, alwaysVisible = false) {
     const colors = window.HOBUNJI_CONFIG?.resourceRings?.colors || {};
     let visibleCount = 0; // Controls container visibility when no resource needs attention.
+    const activeByResource = Object.create(null); // Group the shared definitions once for this HUD paint.
+    for (const id in rs.AFFLICTIONS) {
+      if (!Object.hasOwn(rs.AFFLICTIONS, id)) continue;
+      const def = rs.AFFLICTIONS[id];
+      if (rs.getAffliction(player, id) > 0) (activeByResource[def.resource] ??= []).push([id, def]);
+    }
 
     for (const spec of HUD_RESOURCES) {
       const nodes = rows[spec.key]; // DOM elements for this resource row.
@@ -633,8 +639,7 @@
       const effectiveMax = Math.max(0, Number(rs.getEffectiveMax(player, spec.key)) || 0); // Buffs, reservations and capacity damage.
       const current = Math.max(0, Number(player[spec.value]) || 0); // Live ordinary Health/Stamina/Footing level.
       const exhausted = spec.key === 'stamina' && player.exhaustion?.active === true;
-      const activeAfflictions = Object.entries(rs.AFFLICTIONS)
-        .filter(([id, def]) => def.resource === spec.key && rs.getAffliction(player, id) > 0); // Same resource-specific active set the rings use.
+      const activeAfflictions = activeByResource[spec.key] || []; // Same resource-specific active set the rings use.
       const active = alwaysVisible || exhausted || activeAfflictions.length > 0 || (effectiveMax > 0 && current < effectiveMax - 0.05);
       setClass(nodes.row, 'is-active', active);
       if (!active) continue;
@@ -656,9 +661,9 @@
       if (nodes.cap.hidden !== capHidden) nodes.cap.hidden = capHidden;
       // Late-registered reducer definitions sometimes lack the canonical
       // reducesEffectiveMax metadata; honor the observed drop in capacity.
-      const capReducers = activeAfflictions.filter(([id, def]) => isCapacityReducer(id, def))
+      const capReducers = capHidden ? null : activeAfflictions.filter(([id, def]) => isCapacityReducer(id, def))
         .sort((a, b) => (b[1].priority || 0) - (a[1].priority || 0)); // Strongest first: it colours the cap.
-      const withered = !nodes.cap.hidden && capReducers.length > 0;
+      const withered = !!capReducers?.length;
       setClass(nodes.cap, 'is-withered', withered);
       if (withered) {
         if (nodes.cap.getAttribute('data-anchor') !== 'end') nodes.cap.setAttribute('data-anchor', 'end');

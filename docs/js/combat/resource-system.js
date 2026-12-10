@@ -534,6 +534,7 @@
   const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
+  const windDirectionEntries = new Set(); // Weak entry references let rendering skip the entire roster in calm weather.
   const stormWindExposure = new WeakMap(); // Per-actor gust phase and fractional buildup, never serialized.
   const windFireSnapshots = new WeakMap(); // One short-lived fire-source sample per active scene, shared across actors.
   const STORM_WIND = Object.freeze({ gustS: 4, lullS: .5, pointsPerS: 8, warmRecovery: 3, fireSampleMs: 150 }); // Real simulation seconds; peak storm builds 8 points/s.
@@ -574,12 +575,42 @@
     return { x: (first.x + second.x) * .5, y: (first.y + second.y) * .5, rotated: first.rotated || second.rotated };
   }
 
-  function windblownDirection(entity) {
-    if (!windDirections.has(entity)) {
-      const angle = (window.GameRandom?.random?.() ?? Math.random()) * Math.PI * 2;
-      windDirections.set(entity, { x: Math.cos(angle), y: Math.sin(angle), angle });
+  function windblownDirection(entity, refresh = false) {
+    let direction = windDirections.get(entity); // Gameplay and render gating share the same direction entry.
+    if (!direction) {
+      direction = { ref: typeof WeakRef === "function" ? new WeakRef(entity) : null };
+      windDirections.set(entity, direction);
+      if (direction.ref) windDirectionEntries.add(direction);
+      refresh = true;
     }
-    return windDirections.get(entity);
+    if (refresh) {
+      const angle = (window.GameRandom?.random?.() ?? Math.random()) * Math.PI * 2;
+      direction.x = Math.cos(angle);
+      direction.y = Math.sin(angle);
+      direction.angle = angle;
+    }
+    return direction;
+  }
+
+  function clearWindblownDirection(entity) {
+    const direction = windDirections.get(entity);
+    if (!direction) return;
+    windDirectionEntries.delete(direction);
+    windDirections.delete(entity);
+  }
+
+  function hasOtherWindblown(area) {
+    if (typeof WeakRef !== "function") return true; // Older hosts keep the original enumeration without retaining actors.
+    const localPlayer = window.Combat?.deps?.player;
+    let present = false; // Prune retired weak entries even when another affected actor is still visible.
+    for (const direction of windDirectionEntries) {
+      const entity = direction.ref.deref();
+      if (!entity) { windDirectionEntries.delete(direction); continue; }
+      if (entity === localPlayer || entity.health <= 0 || !hasWindblown(entity)) continue;
+      const actorArea = window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area;
+      if (!actorArea || actorArea === area) present = true;
+    }
+    return present;
   }
 
   function hasWindblown(entity) { return getAffliction(entity, "windblownStamina") > 0; }
@@ -819,7 +850,7 @@
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
     window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
     stormWindExposure.delete(entity); window.Music?.clearWindblownSource?.(entity);
-    windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
+    clearWindblownDirection(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     if (hasWindblown(entity)) windblownDirection(entity); // Restored stacks are ready before an idle movement solver runs.
     // Old sensory-only Fey segments are not carried over into the new exertion-based afflictions.
@@ -879,10 +910,9 @@
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina") {
-      if (entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
+      if (entity.afflictions[id] <= 0) { clearWindblownDirection(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
       else {
-        if (refreshWindDirection) windDirections.delete(entity); // Each positive reapplication, even at cap, chooses exactly one new direction.
-        windblownDirection(entity); // Direct grants and recovery reuse a direction or initialize it once.
+        windblownDirection(entity, refreshWindDirection); // Direct grants and recovery reuse a direction; a new gust renews it even at cap.
         if (refreshWindDirection || previousAmount <= 0) window.Music?.restartWindblownSource?.(entity); // One restart per application, not per buildup increment.
       }
     }
@@ -1988,6 +2018,7 @@
       stormWindExposure.set(entity, state);
     }
     const cycle = STORM_WIND.gustS + STORM_WIND.lullS;
+    const windCap = round1(maxAfflictionAmount(entity, AFFLICTIONS.windblownStamina)); // Matches the rounded resource balance.
     const rate = STORM_WIND.pointsPerS * intensity * (entity === deps.player ? statModifier(entity, "incomingAffliction") : 1); // Scale before fractional accumulation, independent of actor tick frequency.
     let left = Math.min(dt, 60); // Native ticks already bound catch-up; defensive cap prevents pathological caller deltas from looping indefinitely.
     while (left > 1e-8) {
@@ -1997,8 +2028,8 @@
         const accrued = state.carry + rate * span;
         const amount = Math.floor(accrued * 10 + 1e-7) / 10;
         state.carry = Math.max(0, accrued - amount);
-        if (amount > 0) {
-          // Environmental grants use the same central stat/cap transaction without attack-only faction guards.
+        if (amount > 0 && (!state.applied || getAffliction(entity, "windblownStamina") !== windCap)) {
+          // Renew each new gust and reclamp after capacity changes. Skip only identical writes at the current cap.
           applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied, true);
           state.applied = hasWindblown(entity); // A rounded/blocked grant must not consume the gust application.
         }
@@ -2096,7 +2127,7 @@
     beginMovementFrame,
     windMovementHandled,
     hasWindblown,
-    sampleWindblown,
+    sampleWindblown, hasOtherWindblown,
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),

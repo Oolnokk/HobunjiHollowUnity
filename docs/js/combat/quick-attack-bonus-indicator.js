@@ -610,14 +610,20 @@
     frameSerial++;
     const dt = Math.min(0.08, Math.max(0, (nowMs - lastFrameMs) / 1000));
     if (state.cueTargets.length || sights.size) drawProceduralReticle(nowMs);
-    const sharedAfflictions = state.readyTargets.length ? resolvedAfflictions(state) : null; // One weapon-mastery lookup for all active sights, even in crowded fights.
     // Finish impact bursts before applying the timer so an expired burst never leaves a blank frame.
     for (const [target, sight] of sights) {
       if (sight.popStartedMs !== null && (cueSuppressed(state.deps) || target.areaId !== state.deps?.getCurrentArea?.() || !animatePop(sight, nowMs))) releaseSight(target, sight);
     }
-    const dualAfflictions = state.readyTargets.some(entry => entry.bothMatched) ? resolvedAfflictions(state, true) : sharedAfflictions;
-    const secondaryAfflictions = state.readyTargets.some(entry => !entry.primaryMatched && entry.secondaryMatched) ? resolvedAfflictions(state, true, false) : [];
-    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, entry.bothMatched ? dualAfflictions : entry.primaryMatched ? sharedAfflictions : secondaryAfflictions);
+    let primaryAfflictions, secondaryAfflictions, dualAfflictions; // Each displayed track resolves at most once, with no separate target scans.
+    for (const entry of state.cueTargets) {
+      let afflictions = null;
+      if (entry.ready) {
+        if (entry.bothMatched) afflictions = dualAfflictions ??= resolvedAfflictions(state, true);
+        else if (entry.primaryMatched) afflictions = primaryAfflictions ??= resolvedAfflictions(state);
+        else if (entry.secondaryMatched) afflictions = secondaryAfflictions ??= resolvedAfflictions(state, true, false);
+      }
+      attachSight(entry, state, nowMs, dt, afflictions);
+    }
     for (const [target, sight] of sights) {
       if (sight.popStartedMs === null && sight.frame !== frameSerial) releaseSight(target, sight);
     }

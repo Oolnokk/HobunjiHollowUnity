@@ -2028,6 +2028,7 @@
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
     const listenerArea = _windblownSources.size ? windListenerArea() : currentArea; // Read the listener scope once for all moving sources.
+    const windNow = _windblownSources.size ? performance.now() : 0; // One shared timestamp for the current wind mix.
     if (_windblownSources.size) updateWindblownSources(listenerArea, audioCfg.enabled !== false);
     if (audioCfg.enabled === false) {
       for (const src of _furnitureSfxSources) {
@@ -2044,12 +2045,12 @@
       const v = active ? src.maxVolume * (src.volumeAt ? Math.max(0, Math.min(1, Number(src.volumeAt(dist))||0)) : Math.max(0, 1 - dist / src.range)) : 0;
       let mixVolume = v;
       if (src.windEntity) {
-        const now = performance.now(); // Only nearby affected enemies run the ambient wind modulation and fade.
         src.audio._musicTarget = v > .01 ? v : 0; // The existing trusted-gesture unlock checks this target; otherwise blocked moving loops could stay silent forever.
-        updateWindDoppler("wind2", src.audio, now, v > .01 ? src.windStrength : 0, 0, false);
-        mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), now);
+        updateWindDoppler("wind2", src.audio, windNow, v > .01 ? src.windStrength : 0, 0, false);
+        mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), windNow);
       }
-      src.audio.volume = Math.max(0, Math.min(1, mixVolume));
+      const volume = Math.max(0, Math.min(1, mixVolume));
+      if (src.audio.volume !== volume) src.audio.volume = volume;
       if (v > 0.01 && src.audio.paused && !src.audio._gameAutoplayBlocked) {
         audioDebug('starting furniture sfx area=' + src.area + ' url=' + src.audio.src + ' volume=' + src.audio.volume.toFixed(2), 'furn-start-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000);
         requestGameAudioPlay(src.audio).catch(err => audioDebug('furniture sfx play blocked/failed area=' + src.area + ': ' + (err?.name || err), 'furn-fail-' + (src.debugKey || src.area + '-' + src.x + '-' + src.z), 3000));

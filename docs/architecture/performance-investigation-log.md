@@ -3823,6 +3823,9 @@ Keep desktop 8 GiB/unknown non-coarse cache estimates: 1024 MiB decoded sources 
 
 Keep existing main loading policies, streamed default, saved-mode key, four modes, 60-second settle, 120-second terrain and 10-minute full boot safety deadlines. Adaptive mode, extended deadlines, and mandatory fallback confirmation remain experimental in #2607. Existing explicit full mode benefits from the cache ownership fixes.
 
+### 10 Dec 2026 — Post-Stillwater weather, status effects, and cliff checks
+
+The merges through #2616 added recurring character enumeration for Windblown tilt, capped gust writes, off-camera status emitters, and repeated triangle index queries during cliff checks. The tilt compositor now skips character enumeration when its area has no affected non-player actors. Storms still renew their direction and audio at the start of a gust, including at cap. In a 30-tick capped-gust fixture, writes drop from 30 to one. The existing status tick now releases NPC blood and exhaustion emitters outside a padded camera frustum and reacquires them on reentry. The fixture observes two off-camera emitters dropping to zero and both returning in view. Cliff footprint checks reuse the sampled cells. An empty footprint uses one lookup instead of five within a cell and three instead of five near two cell edges. The fixture compares the result with all five original probes across cell boundaries and at multiple radii. Reticle and target HUD paints also avoid redundant status-list scans. These are work counts from production-code fixtures. Device frame time has not been measured.
 
 ### Northern Cliffs tile-transition audit
 
