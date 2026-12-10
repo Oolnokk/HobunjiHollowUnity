@@ -301,7 +301,7 @@
   // main-thread task. `mask` is a per-pixel Uint8Array or null (whole sprite);
   // `sourceKey` makes the worker build the keyed mask itself. Falls back to the
   // synchronous fill when the worker is unavailable.
-  async function recolorPixelsAsync(px, targetRgb, { mask = null, sourceKey = null, sourceReferenceHex = null, debugLabel = null } = {}) {
+  async function recolorPixelsAsync(px, targetRgb, { mask = null, sourceKey = null, sourceReferenceHex = null, debugLabel = null } = {},priority=composePixelPriority) {
     const budget = window.PixelWorkYield;
     const fallback = () => {
       if (sourceKey) recolorKeyedPixels(px, targetRgb, sourceKey, sourceReferenceHex, debugLabel);
@@ -312,7 +312,7 @@
     await budget.processPixels('shade-fill', px, {
       targetRgb, mask, sourceKey: sourceKey ? { ...sourceKey } : null,
       shadeReference: authoredShadeReference(sourceReferenceHex), config, debugLabel,
-    }, fallback, { priority: composePixelPriority });
+    }, fallback, { priority });
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
@@ -453,14 +453,14 @@
   // step. Serializing with the other sprite jobs keeps the single worker slot
   // free, so none of them falls back to a long main-thread fill.
   function paintRecolor(img, targetRgb, options) {
-    const job = async () => {
+    const job = async (priority=composePixelPriority) => {
       const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
       const measure=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn(); // Record only synchronous raster operations, not worker waits.
       measure('animal recolor draw',()=>ctx.drawImage(img,0,0));
       const data=measure('animal recolor readback',()=>ctx.getImageData(0,0,c.width,c.height));
-      await window.PixelWorkYield?.maybeYield(composePixelPriority);
-      await recolorPixelsAsync(data.data, targetRgb, options);
-      await window.PixelWorkYield?.maybeYield(composePixelPriority);
+      await window.PixelWorkYield?.maybeYield(priority);
+      await recolorPixelsAsync(data.data, targetRgb, options,priority);
+      await window.PixelWorkYield?.maybeYield(priority);
       measure('animal recolor writeback',()=>ctx.putImageData(data,0,0));
       return c;
     };
