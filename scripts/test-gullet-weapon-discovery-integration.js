@@ -17,7 +17,6 @@ function fixture(roll = 0.14, poolReady = true) {
     location: { pathname: '/', search: '' }, setInterval() {},
     RuntimeFrameScheduler: { register(id, fn) { callbacks.set(id, fn); } },
     InventoryStacks: { MAX_TOTAL: 999 },
-    WildTreasure: { init() {} },
     WEAPON_TRUST_VISIT_CONFIG: { gifts: [] },
     WeaponTrustVisits: {
       giftCompleted: gate => completed.has(gate.id),
@@ -32,8 +31,9 @@ function fixture(roll = 0.14, poolReady = true) {
   load('docs/config/weapon-discovery-rewards.js');
   load('docs/js/weapon-discovery-rewards.js');
   load('docs/js/fish-catalog.js');
+  load('docs/js/wild-treasure.js'); // Real shared bundle/grant authority, not a duplicated Gullet test stub.
   // Expose only encounter state to arrange a surfaced fish without graphics.
-  load('docs/js/fishing-events.js', text => text.replace('  hookWildTreasureInit();', '  window.testGulletState = gulletState;\n  hookWildTreasureInit();'));
+  load('docs/js/fishing-events.js', text => text.replace('  hookFishingAssignment();', '  window.testGulletState = gulletState;\n  hookFishingAssignment();'));
   sandbox.Fishing = { init() {}, state: { phase: 'active' }, refreshCatchRewards() {} };
   sandbox.Fishing.init({ getCurrentArea: () => null }); // No toast dependency: display is optional.
   if (poolReady) sandbox.WildTreasure.init({
