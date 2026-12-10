@@ -2,6 +2,8 @@
 (function installAnatomy(global){
   'use strict';
   const IDS=Object.freeze(['head','eyes','mouth','chest','abdomen','leftShoulder','rightShoulder','leftElbow','rightElbow','leftHand','rightHand','leftHip','rightHip','leftKnee','rightKnee','leftFoot','rightFoot','weaponGrip','weaponTip','body','ground','surface']); // Public semantic IDs; no authored world coordinates.
+  const torsoCache=new WeakMap(); // Sample stable source-canvas rows once; mouth-only emitters never read pixels.
+  const torsoFractions=[['chest',.64],['abdomen',.72],['body',.45]]; // Shared authored anatomical fractions.
   function create(root,options={}){
     const T=global.THREE;
     if(!root||!T)throw Error('Anatomical anchors need a live actor root and THREE.');
@@ -14,7 +16,6 @@
     let legLookupAfter=0; // Missing or retired rigs retry at most twice per second; animals do not trigger per-particle subtree searches.
     function underRoot(node){for(let n=node;n;n=n.parent)if(n===root)return true;return false;}
     function findLegRoot(){if(legRoot&&(options.legs?.group===legRoot||underRoot(legRoot)))return legRoot;const now=Date.now();if(now<legLookupAfter)return null;legLookupAfter=now+500;legRoot=global.ProceduralLegAnimation?.handleForGroup?.(root)?.group||null;if(!legRoot)root.traverse?.(node=>{if(!legRoot&&node.name?.endsWith('_procedural_feet'))legRoot=node;});return legRoot;}
-    findLegRoot();
     const hands=()=>options.hands||options.handRoot?.userData?.proceduralHandRig||avatar.userData?.proceduralHandRig;
     const b=rig?.headBoundsPx,center=rig?.headCentroidPx||rig?.pivotPx;
     // Torso landmarks follow opaque pixels below the head, rather than canvas padding.
@@ -31,19 +32,32 @@
         points.set('eyes',{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.44});
         const mouth=global.HobunjiPortraitMouthPoints?.pixelFor?.(avatar.userData?.speciesId,avatar.userData?.gender,rig,canvas);
         points.set('mouth',mouth||{x:(b.left+b.right)/2,y:b.top+(b.bottom-b.top)*.78});
-        collectPixels();
-        const torso=surfacePixels.filter(p=>p.y>b.bottom);
-        if(torso.length){
-          const bottom=torso[torso.length-1].y;
-          // The old upper-quarter target sat on the neck; use the lower torso, just above the existing abdomen.
-          for(const [id,fraction] of [['chest',.64],['abdomen',.72],['body',.45]]){
-            const y=b.bottom+(bottom-b.bottom)*fraction,row=torso.filter(p=>Math.abs(p.y-y)<=5);
-            const x=row.length?row.reduce((n,p)=>n+p.x,0)/row.length:center.x;
-            points.set(id,{x,y});
-          }
-        }
+
       }
     }
+    let torsoReady=false; // Lazily resolve only the requested torso landmarks, no per-pixel objects for gameplay.
+    function ensureTorso(){
+      if(torsoReady)return;torsoReady=true;
+      if(!canvas||!center||!Number.isFinite(b?.bottom))return;
+      const width=canvas.width,height=canvas.height,prior=torsoCache.get(canvas);
+      let rows=prior;
+      if(!rows||rows.width!==width||rows.height!==height){
+        try{
+          const data=canvas.getContext('2d').getImageData(0,0,width,height).data;
+          const counts=new Uint32Array(height),sums=new Float64Array(height);
+          for(let y=2;y<height-2;y+=4)for(let x=2;x<width-2;x+=4)if(data[(y*width+x)*4+3]>96){counts[y]++;sums[y]+=x;}
+          rows={width,height,counts,sums};torsoCache.set(canvas,rows);
+        }catch(_){return;}
+      }
+      let bottom=-1;for(let y=height-1;y>b.bottom;y--)if(rows.counts[y]){bottom=y;break;}
+      if(bottom<0)return;
+      for(const [id,fraction] of torsoFractions){
+        const y=b.bottom+(bottom-b.bottom)*fraction;let count=0,sum=0;
+        for(let r=Math.max(Math.floor(b.bottom)+1,Math.ceil(y-5),0);r<=Math.min(height-1,Math.floor(y+5));r++){count+=rows.counts[r];sum+=rows.sums[r];}
+        points.set(id,{x:count?sum/count:center.x,y});
+      }
+    }
+    function ensurePoint(id){if(id==='chest'||id==='abdomen'||id==='body')ensureTorso();}
     function nodeFor(id){
       if(id==='ground')return findLegRoot()?.parent||root;
       const match=/^(left|right)(Hand|Hip|Knee|Foot)$/.exec(id);
@@ -70,12 +84,12 @@
         if(fn&&hand.parent&&fn.call(hand,m[1],out)){hand.parent.localToWorld(out);return out;}
         return null;
       }
-      return pixelWorld(points.get(id),out);
+      ensurePoint(id);return pixelWorld(points.get(id),out);
     }
     function rotationFor(id,out){
       const node=nodeFor(id);
       if(node?.getWorldQuaternion)return node.getWorldQuaternion(out);
-      if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
+      ensurePoint(id);if(points.has(id)||/Shoulder|Elbow/.test(id)){const frame=rig?.headScaleJoint&&['head','eyes','mouth'].includes(id)?rig.headScaleJoint:avatar;return frame.getWorldQuaternion(out);}
       return null;
     }
     function scaleFor(id,out){const n=nodeFor(id)||avatar;return n?.getWorldScale?.(out)||out.set(1,1,1);}
@@ -90,6 +104,7 @@
       if(!providers.has(id))providers.set(id,{getWorldPosition:out=>resolve(id==='surface'?'body':id,out),getWorldQuaternion:out=>rotationFor(id,out),getWorldScale:out=>scaleFor(id,out)});
       return providers.get(id);
     }
+    function hasAnchor(id){ensurePoint(id);if(points.has(id))return true;if(id==='surface')return !!canvas;const m=/^(left|right)(Shoulder|Elbow)$/.exec(id);if(m){const hand=hands();return !!(hand?.parent&&(m[2]==='Shoulder'?hand.shoulderPositionLocal:hand.elbowPositionLocal));}return !!nodeFor(id);}
     function available(){return IDS.filter(id=>id==='surface'?!!canvas:!!resolve(id,temp));}
     function surfaceNode(id){
       if(id==='portrait')return options.portraitMeshes?.length?{traverse:fn=>{for(const mesh of options.portraitMeshes)if(mesh?.parent)fn(mesh);}}:rig?.skinnedPlane||null; // Do not paint equipment, pants, or unrelated descendants of a hostile root.
@@ -97,7 +112,7 @@
       if(/Foot$/.test(id))return nodeFor(id);
       return null;
     }
-    return Object.freeze({root,avatar,resolve,provider,surface,available,surfaceNode});
+    return Object.freeze({root,avatar,resolve,provider,surface,available,hasAnchor,surfaceNode});
   }
   global.ParticleAnatomy=Object.freeze({IDS,create});
 })(typeof window!=='undefined'?window:globalThis);

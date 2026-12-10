@@ -52,3 +52,7 @@ Shattered's conversion burst is gated on the positive amount actually added to B
 ## Main integration scope
 
 This status-only integration leaves existing weapon mote batching, trinket VFX, wildlife digging and ruin skeleton rendering unchanged. The general compositor and editor still expose reusable previews. Only the two approved cycles and five punishment bursts are attached to gameplay.
+
+## Status-only performance contract
+
+Only seven approved recipes are registered at boot from the generated `docs/js/status-vfx-recipes.js` bundle (no gameplay-time fetch). Editor JSON remains canonical: after replacing a recipe, run `node scripts/generate-status-vfx-recipes.js`; the regression suite checks exact parity. Recurring effects reserve at most 16 instances and 112 sprites, keeping room for immediate bursts. Weak actor ownership retains live streamed-out actors without keeping despawned entities alive. Mouth-only effects do not scan pixels; torso landmarks sample cached per-canvas alpha rows lazily. Surface painting stays editor-only. The mobile particle diagnostic reports recurring emitter/sprite counts and skipped bursts. Distance, scene and root visibility cull recurring emitters on the 125 ms status cadence.

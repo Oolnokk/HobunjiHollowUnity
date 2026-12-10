@@ -11,6 +11,10 @@ const base='docs/config/particle-effects/',manifest=JSON.parse(read(base+'afflic
 vm.runInNewContext(read('docs/js/particle-anatomy.js'),{window});
 assert.deepEqual(manifest.entries.map(e=>e.id).sort(),expected);
 assert.deepEqual(manifest.entries.filter(e=>e.gameplayCycle).map(e=>e.id).sort(),['blackStamina','bleedingHealth']);
+const bundled=[]; // Exact parity with editor JSON; fail CI if an authored export is replaced without regeneration.
+vm.runInNewContext(read('docs/js/status-vfx-recipes.js'),{window:{ParticleCompositor:{register(id,recipe){assert.equal(id,recipe.id);bundled.push(JSON.parse(JSON.stringify(recipe)));}}}});
+const livePaths=manifest.entries.flatMap(e=>[...(e.gameplayCycle?[e.path]:[]),...(e.instantPath?[e.instantPath]:[])]);
+assert.equal(bundled.length,7);assert.deepEqual(bundled,livePaths.map(p=>JSON.parse(read(base+p))));
 for(const entry of manifest.entries){const recipe=JSON.parse(read(base+entry.path));assert.equal(recipe.id,entry.recipe);assert.ok(recipe.layers.length&&entry.metaphor);for(const layer of recipe.layers){assert.ok(window.ParticleAnatomy.IDS.includes(layer.anchor),entry.id+' invalid anchor '+layer.anchor);for(const id of layer.anchors||[])assert.ok(window.ParticleAnatomy.IDS.includes(id),entry.id+' invalid anchor '+id);}}
 // Preserve the human-authored Infected Stamina vomit burst exported from the editor.
 const vomit=JSON.parse(read(base+'afflictions/infectedStamina-burst.json'));
@@ -102,7 +106,21 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   root.parent=scene;await advance();assert.equal(plays,4,'both player effects return after a long area transition');assert.equal(applies,0);
   player.exhaustion.active=false;live.StatusVfx.changed(player,'exhausted',0);await advance();
   assert.equal(active[2].disposed,true);assert.equal(active[3].disposed,false,'bleeding remains after exhaustion recovery');
-  live.StatusVfx.changed(player,'bleedingHealth',0);await advance();
+  live.StatusVfx.changed(player,'bleedingHealth',0);assert.equal(enabled,false,'last status stops immediately, without another scheduler tick');await advance();
   assert.ok(active.every(i=>i.disposed));assert.equal(enabled,false);assert.equal(live.StatusVfx.debugSnapshot().actors,0);
-  console.log('Status runtime: no painting, full-budget loops, long player transition and cleanup verified');
+  // Crowd bound, live actor reattachment, and visibility gating with no new disabled-status owners.
+  const crowd=Array.from({length:40},()=>({health:100,root:{parent:scene,getWorldPosition(){}},afflictions:{bleedingHealth:1},exhaustion:{active:true}}));
+  for(const actor of crowd)live.StatusVfx.initialize(actor);
+  await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,14,'two player slots remain available even in a crowded scene');
+  player.exhaustion.active=true;live.StatusVfx.changed(player,'exhausted',99);live.StatusVfx.changed(player,'bleedingHealth',10);await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,16);
+  player.exhaustion.active=false;live.StatusVfx.changed(player,'exhausted',0);live.StatusVfx.changed(player,'bleedingHealth',0);
+  assert.ok(live.StatusVfx.debugSnapshot().cycleSprites<=112);
+  const first=crowd[0];first.root.parent=null;await advance(6000);
+  assert.equal(live.StatusVfx.debugSnapshot().actors,40,'a streamed actor remains eligible for reattachment');
+  for(const actor of crowd.slice(1)){actor.health=0;}await advance();
+  first.root.parent=scene;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2);
+  first.root.visible=false;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0);
+  first.root.visible=true;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,2);
+  first.health=0;await advance();assert.equal(live.StatusVfx.debugSnapshot().cycleInstances,0);assert.equal(enabled,false);
+  console.log('Status runtime: no painting, exact live recipes, crowd budget, stream reattachment, visibility and cleanup verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -202,6 +202,7 @@
       if(halos[i]){const halo=halos[i];pose(halo,p,size*(1+.45*Math.min(glow,2)),camera,target,origin);halo.material.color.copy(visual.material.color);halo.material.opacity=Math.min(.85,opacity*glow*.5);halo.visible=halo.material.opacity>0;}
     },finish(n){for(let i=n;i<capacity;i++){visuals[i].visible=false;if(halos[i])halos[i].visible=false;}},dispose(){for(const o of visuals.concat(halos)){group.remove(o);o.material.dispose();}texture.release();haloTexture?.release();geom?.release();}};
   }
+  function markLive(attr,count){if(!attr)return;if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=count;}attr.needsUpdate=true;} // Update only live buffer prefix, with no per-frame array allocation.
   function createBatch(T,group,l,capacity,assetBase) {
     if(l.type!=='geometry')return createNativeVisual(T,group,l,capacity,assetBase);
     const source=geometryFor(T,l.type,l.shape);
@@ -237,7 +238,7 @@
         else {dummy.quaternion.copy(camera?.quaternion||identity);dummy.rotateZ(age*l.spin);}
         dummy.scale.setScalar(scale);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);tint.copy(a).lerp(b,t);mesh.setColorAt(i,tint);
         alphas.setX(i,l.opacity*sampleCurve(l.opacityCurve,t));glows.setX(i,l.glow*sampleCurve(l.glowCurve,t));
-      },finish(n){mesh.count=n;mesh.visible=n>0;if(n){for(const [attr,count] of [[mesh.instanceMatrix,n*16],[mesh.instanceColor,n*3],[alphas,n],[glows,n]])if(attr){if(attr.updateRange){attr.updateRange.offset=0;attr.updateRange.count=count;}attr.needsUpdate=true;}}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
+      },finish(n){mesh.count=n;mesh.visible=n>0;if(n){markLive(mesh.instanceMatrix,n*16);markLive(mesh.instanceColor,n*3);markLive(alphas,n);markLive(glows,n);}},dispose(){group.remove(mesh);geo.dispose();mat.dispose();source.release();texture.release();}};
     }catch(e){if(mesh)group.remove(mesh);geo?.dispose();mat?.dispose();source.release();texture?.release();throw e;}
   }
   const defaultOrigin=[0,0,0]; // Backward-compatible origin for legacy effects without explicit anchors.
@@ -352,18 +353,20 @@
       if(time<lastPhase){emitted=false;debt=0;}lastPhase=time; // Cycling reuses existing particle pools.
       const previous=time-dt,elapsed=Math.max(0,Math.min(time,l.start+l.duration)-Math.max(previous,l.start)),emitting=l.enabled&&elapsed>0;
       const needOrigin=!!legacy||l.space==='attached'||l.type==='beam'||l.motion==='converge'||l.inheritVelocity||(!emitted&&l.enabled&&l.burst>0&&time>=l.start)||(emitting&&debt+elapsed*l.rate>=1);
-      if(needOrigin){
-      if(!positionFor(sourceAnchor,origin)){if(legacy)anchor.visible=false;else batch.finish(0);return 0;} // Missing semantic sockets never silently emit at an unrelated origin.
+      const originReady=!needOrigin||positionFor(sourceAnchor,origin); // Never invent a missing semantic socket or delay its burst.
+      if(needOrigin&&originReady){
       localOffset.set(...l.offset);
       if(l.inheritScale&&sourceAnchor?.getWorldScale){sourceAnchor.getWorldScale(anchorScale);localOffset.multiply(anchorScale);}
       if(l.inheritRotation&&sourceAnchor?.getWorldQuaternion){sourceAnchor.getWorldQuaternion(anchorQuaternion);localOffset.applyQuaternion(anchorQuaternion);}
       origin.x+=localOffset.x;origin.y+=localOffset.y;origin.z+=localOffset.z;
       if(l.inheritVelocity){if(hadOrigin&&dt>0)anchorVelocity.copy(origin).sub(previousOrigin).multiplyScalar(1/dt);previousOrigin.copy(origin);hadOrigin=true;}
       }
-      if(l.space==='targeted'||l.motion==='converge'||l.type==='beam'){if(!positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target)){batch?.finish(0);return 0;}}
-      if(legacy){anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
-      if(!emitted&&l.enabled&&time>=l.start){emitted=true;const count=Math.min(l.burst,pool.length);if(l.motion==='scattershot')scatterAngle=rnd()*Math.PI*2;for(let i=0;i<count;i++)spawn(i,count);}
-      if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;for(let i=0;i<n&&pool.length;i++)spawn();}
+      const targetReady=!(l.space==='targeted'||l.motion==='converge'||l.type==='beam')||positionFor(l.space==='targeted'||l.type==='beam'?targetAnchor:sourceAnchor,target);
+      if(legacy){if(!originReady){anchor.visible=false;return 0;}anchor.position.copy(origin);anchor.visible=l.enabled&&time>=l.start;legacy.update(dt,emitting);return anchor.visible&&legacy.points?.visible?cap:0;}
+      const canBirth=originReady&&targetReady;
+      if(!emitted&&l.enabled&&time>=l.start){emitted=true;if(canBirth){const count=Math.min(l.burst,pool.length);if(l.motion==='scattershot')scatterAngle=rnd()*Math.PI*2;for(let i=0;i<count;i++)spawn(i,count);}}
+      if(emitting){debt+=elapsed*l.rate;const n=Math.floor(debt);debt-=n;if(canBirth)for(let i=0;i<n&&pool.length;i++)spawn();}
+      if((!originReady&&l.space==='attached')||!targetReady){while(live.length)pool.push(live.pop());batch.finish(0);return 0;} // Attached/targeted motes cannot survive loss of their coordinate frame.
       if(l.space==='attached'){anchor.position.copy(origin);if(l.inheritRotation)anchor.quaternion.copy(anchorQuaternion);}
       const drag=Math.exp(-l.drag*dt);
       for(let i=live.length-1;i>=0;i--){
@@ -386,8 +389,9 @@
   }
   function layerCapacity(l){return Math.max(1,l.burst+Math.ceil(l.rate*l.life*(1+l.lifeRandom))+(l.rate>0?1:0));}
   function capacityFor(def){let particles=0,sprites=0;for(const l of def.layers){if(!l.enabled)continue;const count=l.anchors.length||1,cap=layerCapacity(l)*count;particles+=cap;if(!['geometry','furniture','fire','ribbon'].includes(l.type))sprites+=cap*(l.glow>0?2:1);}return {particles,sprites};}
-  function create(raw,options={}){
-    const def=normalize(raw),T=global.THREE;
+  function create(raw,options={}){return createNormalized(normalize(raw),options);}
+  function createNormalized(def,options={}){
+    const T=global.THREE;
     if(!T||!options.scene?.add)throw new Error('Particle compositor needs THREE and a scene.');
     const root=new T.Group();root.name='particle_composition_'+def.id;root.userData.particleCompositor=true;options.scene.add(root);
     const layers=[];let remaining=int(options.budget,LIMITS.particles,0,LIMITS.particles),spriteRemaining=int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),time=0,disposed=false,liveCount=0,capacity=0,spriteCapacity=0;
@@ -447,6 +451,7 @@
     if(!belongs())return null;
     function prepared(){const def=definitions.get(id);if(!opts.anatomy&&def?.layers.some(l=>l.distribution==='surface'||[l.anchor,l.targetAnchor,...l.anchors].some(k=>global.ParticleAnatomy?.IDS.includes(k))))opts.anatomy=global.ParticleAnatomy?.create?.(anchor,{avatar:options.avatar,legs:options.legs,handRoot:options.handRoot,weaponAnchor:options.weaponAnchor});return opts;}
     if(definitions.has(id))return play(id,prepared());
+    if(options.readyOnly)return null; // Gameplay status bursts must never replay after asynchronous recipe loading.
     // First activation may wait for its recipe; never replay in a different area.
     load(id).then(()=>{const current=global.WorldRenderPipeline?.getActiveScene?.();if((!current||current===scene)&&belongs())play(id,prepared());}).catch(e=>{lastError=String(e.message||e);});
     return null;
@@ -455,13 +460,13 @@
   let probeRegistered=false; // On-demand mobile diagnostics, no separate polling.
   function ensureProbe(){
     if(probeRegistered||!global.PixelProbeReports?.register)return;
-    global.PixelProbeReports.register('particle-compositor',()=>{const d=debugSnapshot();return ['Particle compositor: '+d.effects+' effects, '+d.particles+' live / '+d.capacity+' reserved','Shared geometry sources '+d.geometrySources+', PNG textures '+d.textures+(d.lastError?' · '+d.lastError:'')];});
+    global.PixelProbeReports.register('particle-compositor',()=>{const d=debugSnapshot();const s=global.StatusVfx?.debugSnapshot?.();return ['Particle compositor: '+d.effects+' effects, '+d.particles+' live / '+d.capacity+' reserved','Shared geometry sources '+d.geometrySources+', PNG textures '+d.textures+(d.lastError?' · '+d.lastError:''),...(s?['Status VFX: '+s.actors+' actors, '+s.cycleInstances+' recurring emitters, '+s.cycleSprites+' sprite slots, '+s.droppedBursts+' skipped bursts'+(s.lastError?' · '+s.lastError:'')]:[])];});
     probeRegistered=true;
   }
   function play(idOrDef,options={}){
     let instance=null;
     try{
-      const def=typeof idOrDef==='string'?definitions.get(idOrDef):idOrDef;
+      const def=typeof idOrDef==='string'?definitions.get(idOrDef):normalize(idOrDef);
       if(!def)throw new Error('Unknown effect '+idOrDef);
       if(!global.RuntimeFrameScheduler?.register)throw new Error('Runtime scheduler unavailable.');
       if(active.size>=LIMITS.instances)return null;
@@ -469,9 +474,9 @@
       const budget=Math.min(int(options.budget,LIMITS.particles,0,LIMITS.particles),LIMITS.totalParticles-used);if(budget<=0)return null;
       const spriteBudget=Math.min(int(options.spriteBudget,LIMITS.totalSprites,0,LIMITS.totalSprites),LIMITS.totalSprites-sprites);
       if(options.requireComplete){const demand=capacityFor(def);if(demand.particles>budget||demand.sprites>spriteBudget)return null;}
-      instance=create(def,{...options,budget,spriteBudget});if(!instance.capacity){instance.dispose();return null;}
+      instance=createNormalized(def,{...options,budget,spriteBudget});if(!instance.capacity){instance.dispose();return null;}
       if(!schedulerRegistered){global.RuntimeFrameScheduler.register(ID,frame,{phase:'pre-render',owner:'ParticleCompositor',description:'Active authored effect compositions only',enabled:false});schedulerRegistered=true;}
-      active.add(instance);global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
+      const wasIdle=active.size===0;active.add(instance);if(wasIdle)global.RuntimeFrameScheduler.setEnabled(ID,true);ensureProbe();return instance;
     }catch(e){instance?.dispose();lastError=String(e.message||e);return null;}
   }
   function count(id){let n=0;for(const i of active)if(i.id===id)n+=i.capacity;return n;}
