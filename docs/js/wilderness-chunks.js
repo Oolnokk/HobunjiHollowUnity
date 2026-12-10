@@ -676,7 +676,7 @@
     if (!job || job.status!=='preparing') return;
     job.status='fallback';job.reason=reason;job.endedAt=performance.now();
     lastPreparation=preparationSummary(job);
-    job.gpuIterator?.return?.();job.geometries.clear();job.warmGeometries.clear();
+    job.gpuIterator?.return?.();job.gpuIterator=null;job.geometries.clear();job.warmGeometries.clear();
     controller.residencyMode='streamed'; // Keep the terminal generation record to prevent restart after another area's fallback.
     controller.cancelStaged('residency-fallback',true);
     controller.unloadOutside(controller.centerCx,controller.centerCz,true);
@@ -712,7 +712,10 @@
       for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
         controller.enqueue(cx,cz,chebyshev(cx,cz,controller.centerCx,controller.centerCz));
     }
-    if(job.status!=='preparing')return true;
+    if(job.status!=='preparing'){
+      if(job.status==='fallback'&&controller.retiring.length){controller.stepRetiring(8);return controller.retiring.length===0;}
+      return true;
+    }
     try{
       if(performance.now()-job.startedAt>=RESIDENCY_MAX_MS)throw Error('preparation time limit');
       if(controller.failedUntil.size)throw Error('chunk build failed');
