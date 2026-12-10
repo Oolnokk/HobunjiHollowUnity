@@ -60,6 +60,16 @@ async function main(){
   R.setCatalog({version:1,sprites:{}});
   assert.equal(R.compose(target,layers,5,4,null,draw),null);
   assert.equal(target.hobunjiPortraitWindRigidity,null);
+  // An empty catalog still produces automatic masks for body/cloth, but not hard-only accessories.
+  const colored=make(5,5);
+  for(let i=0;i<25;i++)colored.pixels.set([180,90,80,255],i*4);
+  colored.pixels.set([0,0,0,255],(2*5)*4);
+  const automatic=[{path:'body.png',image:colored,xform:{x:0,y:0},hardness:95}];
+  const implicit=R.compose(make(5,5),automatic,5,5,null,draw);
+  assert(implicit);
+  assert.equal(implicit.pixels[(2*5)*4+3],0);
+  assert.equal(implicit.pixels[(2*5+2)*4+3],255);
+  assert.equal(R.compose(make(5,5),[{...automatic[0],hardness:100}],5,5,null,draw),null);
   let resolveOld,resolveNew;
   const old=R.loadCatalog('repo/old',()=>new Promise(resolve=>{resolveOld=resolve;}));
   await Promise.resolve();
