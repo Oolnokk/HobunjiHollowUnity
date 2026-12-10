@@ -224,7 +224,7 @@
     temperedFooting: {
       name: "Tempered Footing", resource: "footing", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
       family: "enhanced", tags: ["enhanced", "hronal"],
-      desc: "Each point grants +2% Attack Power (affliction buildup), up to +200%. Absorbs Footing loss one for one and does not naturally decay."
+      desc: "Each point grants +2% Attack Power (affliction buildup), up to +100% at 50 points. Absorbs Footing loss one for one and does not naturally decay."
     },
     pactHealth: {
       name: "Pact Health", resource: "health", extend: "currentBack", priority: 38, recovers: false, enhanced: true,
@@ -343,6 +343,21 @@
       name: "Inhibited", maxStacks: 40, minModifier: 0.2,
       modifiers: Object.freeze({ healingReceived: 0.9875 }),
       desc: "Receives less Health recovery per stack."
+    }),
+    sicced: Object.freeze({
+      name: "Sicced", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ companionOffenseTaken: 1.025 }),
+      desc: "Marked for a companion; receives 2.5% more companion offensive power per stack, up to +100%."
+    }),
+    falseBearing: Object.freeze({
+      name: "False Bearing", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ bearingDistortion: 1.025 }),
+      desc: "Steering twists 1.5 degrees per stack, up to 60 degrees. Hits at 32 stacks or more can briefly reverse steering, once per 3 seconds."
+    }),
+    dread: Object.freeze({
+      name: "Dread", maxStacks: 40, minModifier: 0.5,
+      modifiers: Object.freeze({ outgoingAfflictionPower: 0.9875 }),
+      desc: "Attack-power-derived affliction buildup falls 1.25% per stack, up to 50%."
     }),
     lingering: Object.freeze({
       name: "Lingering", maxStacks: 40, minModifier: 0.5,
@@ -485,7 +500,7 @@
   }
 
   function planarAmountMultiplier(entity, id) {
-    return 1 + Math.min(100, Math.max(0, getAffliction(entity, id))) * 0.02; // Shared linear scaling; 100 points gives 3×.
+    return 1 + Math.min(id === 'temperedFooting' ? 50 : 100, Math.max(0, getAffliction(entity, id))) * 0.02; // Tempered caps at 2×; other planar reserves retain 3×.
   }
 
   function attackTempoMultiplier(entity, actionKind) {
@@ -1485,7 +1500,7 @@
   function attackPowerForAttack(opts = {}) {
     const raw = Number(opts.attackPower ?? opts.attacker?.def?.attackPower ?? opts.attacker?.def?.weaponShapeStats?.attackPower ?? (opts.attacker === window.Combat?.deps?.player ? window.WeaponShapeStats?.current?.()?.attackPower : null) ?? DEFAULT_ATTACK_POWER); // Player shape, NPC shape, or ranged weapon declares offensive status strength.
     const basePower = Number.isFinite(raw) ? Math.max(0, Math.min(500, raw)) : DEFAULT_ATTACK_POWER; // Retain the authored base limit, then apply the enhanced reserve.
-    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting"); // Buildup only: never changes direct Health or Footing damage.
+    return basePower * planarAmountMultiplier(opts.attacker, "temperedFooting") * (opts.attacker?._timedCombatDebuffs?.dread ? timedDebuffModifier(opts.attacker, "outgoingAfflictionPower") : 1); // Buildup only: never changes direct Health or Footing damage.
   }
 
   // Both the core damage path and the Drunken Health compatibility adapter use this single owner.

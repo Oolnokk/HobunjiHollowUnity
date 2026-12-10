@@ -23,7 +23,7 @@
     MASTERY_POWER_LOSS_PER_IMMUNDANITY,
 
     SICCED_DURATION_S: 8, // Used as the transient target-lock lifetime for Sicced.
-    SICCED_COMPANION_POWER_BONUS: 0.60, // Multiplies the companion's complete offensive output against its active Sicced target.
+    SICCED_STACK_GRANT: 8, // Base stacks per qualifying Flourish; formula and Immundanity scale the grant.
 
     FURIOUS_STAMINA_AMOUNT: 14, // Enhanced Stamina granted by one Fury Flourish.
     FURIOUS_ATTACK_SPEED_MULTIPLIER: 3, // Charge/flurry progress multiplier only while Furious Stamina actually funds that segment.
@@ -34,7 +34,8 @@
 
     BURNING_APPLICATION: 3.5, // Burning Health buildup from the Base Burning enchantment.
     FROSTBITTEN_APPLICATION: 3.5, // Frostbitten Stamina buildup from the Base Frostbitten enchantment.
-    MIRRORED_HEALTH_RATIO: 1, // Mirrored Health gained per actual post-mitigation Health damage dealt.
+    MIRRORED_HEALTH_RATIO: 0.50, // Base share of actual Health damage converted to protection.
+    MIRRORED_FORMULA_LEVEL_STEP: 0.05, // Small rank increase prevents excessive shields.
     SPIRIT_HEAL_SELF_RATIO: 0.05, // Ordinary Health restored to the wielder per actual damage dealt.
     SPIRIT_HEAL_ALLY_RATIO: 0.15, // Full ordinary Health recovery for each eligible ally.
     SPIRIT_HEAL_RADIUS_TILES: 12, // Same-area ally recovery radius centered on the wielder.
@@ -59,7 +60,7 @@
       id: 'sicced', displayName: 'Sicced', type: 'Flourish', alignment: 'Kanthic',
       icon: '🐾', flurryBehavior: 'proc',
       scalable: Object.freeze({ companionPower: true }),
-      description: 'Marks the struck enemy as the animal companion’s exclusive target and empowers the companion against it.',
+      description: 'Marks the struck enemy as the animal companion’s exclusive target and adds Sicced stacks, increasing companion offensive power by 2.5% per stack, up to +100%.',
     }),
     fury: Object.freeze({
       id: 'fury', displayName: 'Fury', type: 'Flourish', alignment: 'Hronal',
@@ -93,7 +94,7 @@
     mirrored: Object.freeze({
       id: 'mirrored', displayName: 'Mirrored', type: 'Base', alignment: 'Kanthic',
       icon: '◈', scalable: Object.freeze({ amount: true }),
-      description: 'Actual Health damage dealt grants Mirrored Health, which absorbs incoming damage.',
+      description: 'Grants 50% of actual Health damage as Mirrored Health at neutral power; formula ranks increase this grant by only 5% of its base per rank.',
     }),
     spiritHeal: Object.freeze({
       id: 'spiritHeal', displayName: 'Spirit Heal', type: 'Base', alignment: 'Ohthic',
@@ -103,7 +104,7 @@
     livingFlame: Object.freeze({
       id: 'livingFlame', displayName: 'Living Flame', type: 'Base', alignment: 'Hronal',
       icon: '♨', scalable: Object.freeze({ burningAmount: true, kindlingAmount: true }),
-      description: 'Hits burn enemies and kindle the wielder. Rolling away Burning transfers amplified cured fire into nearby enemies.',
+      description: 'Hits burn enemies and kindle the wielder; both amounts scale with formula rank and Immundanity. Rolling away Burning transfers amplified cured fire into nearby enemies.',
     }),
     livingGust: Object.freeze({
       id: 'livingGust', displayName: 'Living Gust', type: 'Base', alignment: 'Tothal',
@@ -144,7 +145,7 @@
       id: 'bedrock', displayName: 'Tempered', type: 'Flourish', alignment: 'Hronal',
       icon: '◆', flurryBehavior: 'numeric', scalable: Object.freeze({ amount: true }),
       grantAffliction: Object.freeze({ id: 'temperedFooting', amount: 10 }),
-      description: 'Grants Tempered Footing. Each point increases Attack Power (affliction buildup) by 2%, up to +200%. Each point absorbs one Footing damage; it does not naturally decay. Values scale with Immundanity; Flurry hits grant one quarter.',
+      description: 'Grants Tempered Footing. Each point increases Attack Power (affliction buildup) by 2%, up to +100% at 50 points. Each point absorbs one Footing damage; it does not naturally decay. Values scale with Immundanity; Flurry hits grant one quarter.',
     }),
     blackBargain: Object.freeze({
       id: 'blackBargain', displayName: 'Black Bargain', type: 'Flourish', alignment: 'Kanthic',
@@ -169,7 +170,7 @@
     }),
     feyTurnabout: Object.freeze({
       id: 'feyTurnabout', displayName: 'False Bearing', type: 'Base', alignment: 'Fey',
-      icon: '↻', description: 'Every successful hit has a 50% seeded chance to rotate the target 180° and briefly reverse steering.',
+      icon: '↻', description: 'Hits add False Bearing stacks, twisting steering by 1.5° per stack (up to 60°). At 32 stacks a hit briefly reverses steering, at most once per 3 seconds.',
     }),
     feyHypedPulse: Object.freeze({
       id: 'feyHypedPulse', displayName: 'Hyped Pulse', type: 'Flourish', alignment: 'Fey',
@@ -177,7 +178,7 @@
     }),
     feyDreadPulse: Object.freeze({
       id: 'feyDreadPulse', displayName: 'Panic Surge', type: 'Flourish', alignment: 'Fey',
-      icon: '☾', flurryBehavior: 'proc', description: 'A qualifying strike adds a stronger burst of Panicked Stamina, making the target’s next dodge dangerous.',
+      icon: '☾', flurryBehavior: 'proc', description: 'A qualifying strike applies Dread stacks, reducing the target’s attack-power-derived affliction buildup by 1.25% per stack, up to 50%.',
     }),
   });
 
@@ -368,7 +369,7 @@
   }
   function rankMultiplier(rank,id){
     if (!Number.isInteger(rank) || rank < 2 || rank > 5) return 1;
-    const step = AFFLICTION_RANK_IDS.has(id) ? TUNING.AFFLICTION_FORMULA_LEVEL_STEP : TUNING.FORMULA_LEVEL_STEP; // Applied once per eligible attack or preview.
+    const step = id === 'mirrored' ? TUNING.MIRRORED_FORMULA_LEVEL_STEP : AFFLICTION_RANK_IDS.has(id) ? TUNING.AFFLICTION_FORMULA_LEVEL_STEP : TUNING.FORMULA_LEVEL_STEP; // Applied once per eligible attack or preview.
     return 1 + (rank - 1) * step;
   }
   function writeLevel(state,key,rank){
@@ -601,8 +602,11 @@
   function applySicced(event, def, power) {
     const target = event.target;
     if (event.attacker?._banditCaptainArmament || !validSiccedTarget(target)) return false; // Hostile captain loot cannot redirect the player's companion.
-    target._siccedUntilMs = Math.max(Number(target._siccedUntilMs) || 0, nowMs() + TUNING.SICCED_DURATION_S * 1000);
-    target._siccedCompanionPowerMul = 1 + TUNING.SICCED_COMPANION_POWER_BONUS * power;
+    if (!(power > 0)) return false;
+    const status = window.ResourceSystem?.applyTimedDebuff?.(target, 'sicced', TUNING.SICCED_DURATION_S, {
+      stacks: Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT * power)), source: 'Sicced Flourish',
+    }); // Shared status owns both offensive stacks and target-lock lifetime.
+    if (!status) return false;
     siccedTargets.add(target);
     currentSiccedTarget = target; // Newest application always becomes the exclusive target, even if an older Sicced enemy still lives.
     lastLoggedSiccedTarget = target;
@@ -801,7 +805,7 @@
     if (baseIds.includes('spiritHeal')) applySpiritHeal(event, power*rankMultiplier(ranks?.spiritHeal,'spiritHeal'));
     if (baseIds.includes('livingFlame')) {
       const targetBurn = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION, 'burningAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
-      const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power);
+      const selfKindling = scaled(DEFINITIONS.livingFlame, key, TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION, 'kindlingAmount', power*rankMultiplier(ranks?.livingFlame,'livingFlame')*gustBuildup);
       applyAttributedAffliction(target, 'burningHealth', targetBurn, event.attacker);
       window.ResourceSystem?.addAffliction?.(event.attacker, 'kindlingHealth', selfKindling);
     }
@@ -829,9 +833,8 @@
   }
 
   function pruneSiccedTargets() {
-    const t = nowMs();
     for (const target of siccedTargets) {
-      if (!validSiccedTarget(target) || t >= (Number(target._siccedUntilMs) || 0)) siccedTargets.delete(target);
+      if (!validSiccedTarget(target) || !window.ResourceSystem?.hasTimedDebuff?.(target, 'sicced')) siccedTargets.delete(target);
     }
     if (currentSiccedTarget && siccedTargets.has(currentSiccedTarget)) return currentSiccedTarget;
     currentSiccedTarget = null;
@@ -857,8 +860,8 @@
   }
 
   function getCompanionTargetPowerMultiplier(companion, target) {
-    if (!companion?.isCompanion || companion.banditCompanion || !validSiccedTarget(target) || !siccedTargets.has(target) || nowMs() >= (Number(target._siccedUntilMs) || 0)) return 1;
-    return Math.max(1, Number(target._siccedCompanionPowerMul) || 1);
+    if (!companion?.isCompanion || companion.banditCompanion || !validSiccedTarget(target) || !siccedTargets.has(target)) return 1;
+    return window.ResourceSystem?.timedDebuffModifier?.(target, 'companionOffenseTaken') ?? 1;
   }
 
   // Companion AI reads getCurrentSiccedTarget() every frame (game.js
@@ -945,23 +948,23 @@
     const ranked = rankMultiplier(rank,id); // Shared formula policy; Fey deliberately ignores planar power.
     const p = ranked * (def.alignment === 'Fey' ? 1 : planar);
     const n = value => formatEffect(value * p); // Scales authored benefit constants only.
-    const label = effect => window.ResourceSystem?.AFFLICTIONS?.[effect]?.name || effect;
+    const label = effect => window.ResourceSystem?.AFFLICTIONS?.[effect]?.name || window.ResourceSystem?.TIMED_DEBUFFS?.[effect]?.name || effect;
     const grant = (amount, name) => '+' + n(amount) + ' ' + name;
     let summary = '';
     if (def.hitAffliction) summary = grant(def.hitAffliction.amount, label(def.hitAffliction.id)) + ' to target';
     else if (def.grantAffliction) summary = grant(def.grantAffliction.amount, label(def.grantAffliction.id)) + ' to wielder';
     else if (def.alignment === 'Fey') {
       const effect = window.FeyIllusions?.EFFECTS?.[id]; // Read the actual Fey application table, never duplicate its values.
-      if (effect?.chance != null) summary = formatEffect(Math.min(1,effect.chance*p)*100) + '% chance to turn target 180°';
+      if (effect?.debuff) summary = '+' + Math.max(1, Math.round(effect.stacks*p)) + ' ' + label(effect.debuff) + ' stacks for ' + effect.durationS + ' s' + (id === 'feyTurnabout' ? '; 180° reversal at 32 stacks, 3 s cooldown' : '');
       else if (effect) summary = grant(effect.buildup,label(effect.grant || effect.affliction)) + (effect.grant ? ' to wielder' : ' to target');
     } else switch (id) {
       case 'burning': summary = grant(TUNING.BURNING_APPLICATION,'Burning Health') + ' to target'; break;
       case 'frostbitten': summary = grant(TUNING.FROSTBITTEN_APPLICATION,'Frostbitten Stamina') + ' to target'; break;
       case 'mirrored': summary = n(TUNING.MIRRORED_HEALTH_RATIO*100) + '% of actual damage as Mirrored Health'; break;
       case 'spiritHeal': summary = n(TUNING.SPIRIT_HEAL_SELF_RATIO*100) + '% of actual damage healed to self; ' + n(TUNING.SPIRIT_HEAL_ALLY_RATIO*100) + '% to each eligible ally within ' + TUNING.SPIRIT_HEAL_RADIUS_TILES + ' tiles'; break;
-      case 'livingFlame': summary = grant(TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION,'Burning Health') + ' to target per hit; +' + formatEffect(TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION*planar) + ' Kindling Health to self per hit; roll transfers ×' + n(TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER) + ' cured Burning within ' + TUNING.LIVING_FLAME_ROLL_TRANSFER_RADIUS_TILES + ' tiles'; break;
+      case 'livingFlame': summary = grant(TUNING.LIVING_FLAME_ENEMY_BURNING_APPLICATION,'Burning Health') + ' to target per hit; +' + n(TUNING.LIVING_FLAME_SELF_KINDLING_APPLICATION) + ' Kindling Health to self per hit; roll transfers ×' + n(TUNING.LIVING_FLAME_ROLL_TRANSFER_MULTIPLIER) + ' cured Burning within ' + TUNING.LIVING_FLAME_ROLL_TRANSFER_RADIUS_TILES + ' tiles'; break;
       case 'livingGust': summary = '+' + n((TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*100) + '% knockback; +' + n((TUNING.LIVING_GUST_LUNGE_MULTIPLIER-1)*100) + '% lunge; ×' + TUNING.LIVING_GUST_CONE_MULTIPLIER + ' gust cone; peripheral knockback ' + formatEffect((1+(TUNING.LIVING_GUST_KNOCKBACK_MULTIPLIER-1)*p)*TUNING.LIVING_GUST_PERIPHERAL_KNOCKBACK_MULTIPLIER*100) + '% of base (before weapon shape); costs ' + formatEffect(TUNING.LIVING_GUST_SELF_FOOTING_COST*planar) + ' Footing per attack; ×' + TUNING.LIVING_GUST_PRONE_OFFENSE_MULTIPLIER + ' offense if self-toppled'; break;
-      case 'sicced': summary = '+' + n(TUNING.SICCED_COMPANION_POWER_BONUS*100) + '% companion damage, Footing damage, buildup and knockback for ' + TUNING.SICCED_DURATION_S + ' s'; break;
+      case 'sicced': summary = '+' + Math.max(1, Math.round(TUNING.SICCED_STACK_GRANT*p)) + ' Sicced stacks (2.5% companion offense each, +100% cap) for ' + TUNING.SICCED_DURATION_S + ' s'; break;
       case 'fury': summary = grant(TUNING.FURIOUS_STAMINA_AMOUNT,'Furious Stamina') + ' to wielder and eligible companions'; break;
       case 'moralized': summary = grant(TUNING.MORALIZED_STAMINA_AMOUNT,'Moralized Stamina') + ' to wielder and eligible companions'; break;
       case 'resolve': summary = grant(TUNING.RESOLUTE_HEALTH_AMOUNT,'Resolute Health') + ' and ' + grant(TUNING.RESOLUTE_FOOTING_AMOUNT,'Resolute Footing') + ' to wielder and eligible companions'; break;

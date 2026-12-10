@@ -39,7 +39,7 @@
     livingFlame: ['burningHealth','kindlingHealth'],
     feyDementedStamina: ['dementedStamina'],
     feyPanickedStamina: ['panickedStamina'], feyHypedPulse: ['hypedStamina'],
-    feyDreadPulse: ['panickedStamina'],
+    feyTurnabout: ['falseBearing'], feyDreadPulse: ['dread'], sicced: ['sicced'],
   }); // Legacy enchantments whose produced resource IDs are implemented by their trigger handlers rather than definition fields.
   const normalize = text => String(text || '').normalize('NFC').replace(/[’‘]/g, "'"); // Ordinary leaf, tooth, hollow and binding are not lore.
   const escape = text => text.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
@@ -127,7 +127,7 @@
       const def = es?.DEFINITIONS?.[id];
       if (!def) continue;
       const fey = window.FeyIllusions?.EFFECTS?.[id]; // Reuse the authored Fey source where available.
-      for (const effect of [...(ENCHANT_EFFECTS[id] || []), def.hitAffliction?.id, def.grantAffliction?.id, fey?.affliction, fey?.grant].filter(Boolean)) discoverEffect(effect, notify);
+      for (const effect of [...(ENCHANT_EFFECTS[id] || []), def.hitAffliction?.id, def.grantAffliction?.id, fey?.affliction, fey?.grant, fey?.debuff].filter(Boolean)) discoverEffect(effect, notify);
     }
   }
   function inventoryItem(key, def, notify = true) {
