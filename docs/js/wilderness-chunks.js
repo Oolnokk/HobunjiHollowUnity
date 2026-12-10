@@ -393,6 +393,7 @@
     unloadAll(deferRetire=false) {
       if(!deferRetire)this.stepRetiring(Infinity); // Explicit scene destruction must leave no orphaned resources.
       this.cancelStaged('explicit',deferRetire);
+      this.preparation?.gpuIterator?.return?.();
       this.residencyMode = 'streamed'; this.preparation = null;
       this.queue.clear();
       this.failedUntil.clear();
@@ -456,6 +457,7 @@
 
     updateActive(col, row, dt = 0, actor = null, tileSize = 0) {
       this.inactiveSeconds = 0;
+      if(this.preparation?.status==='preparing')abandonPreparation(this,'loading cover ended');
       const start=performance.now();
       this.setCenter(col, row, true);
       const elapsed = Math.max(0, Number(dt) || 0); // Used to count down the low-memory allocation interval without tying it to frame rate.
@@ -513,6 +515,7 @@
 
     updateInactive(dt) {
       const start=performance.now();
+      if(this.preparation?.status==='preparing')abandonPreparation(this,'area left');
       this.inactiveSeconds += Math.max(0, Number(dt) || 0);
       if (this.inactiveSeconds >= INACTIVE_UNLOAD_DELAY_S && (this.loaded.size || this.staged || this.queue.size)) this.unloadAll(!!this.disposeChunkStages);
       const budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
@@ -677,6 +680,7 @@
     if(!job || job.generation!==generation){
       if(job?.status==='preparing')abandonPreparation(controller,'superseded');
       if(requestedResidency==='streamed'){
+        if(controller.residencyMode==='streamed')return true; // Preserve baseline arrival and avoid repeated full scans.
         controller.residencyMode='streamed';controller.preparation=null;
         controller.setCenter(col,row,true);controller.unloadOutside(controller.centerCx,controller.centerCz,true);
         controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
@@ -727,11 +731,20 @@
           return false;
         }
       }
-      job.status='ready';job.endedAt=performance.now();lastPreparation=preparationSummary(job);
+      job.status=job.gpuSkipped?'partial':'ready';job.reason=job.gpuSkipped?'some attributes use ordinary first draw':null;job.endedAt=performance.now();lastPreparation=preparationSummary(job);
       // Drop measurement references; scene and chunk controller remain the sole geometry owners.
       job.geometries.clear();job.gpuIterator=null;
       return true;
-    }catch(error){abandonPreparation(controller,String(error.message||error));return true;}
+    }catch(error){
+      const reason=String(error.message||error);
+      if(job.mode==='gpu'&&job.gpuIterator&&controller.loaded.size===job.total){
+        job.gpuIterator.return?.();job.gpuIterator=null;job.geometries.clear();
+        job.status='partial';job.reason=reason;job.endedAt=performance.now();controller.residencyMode='prebuilt';
+        lastPreparation=preparationSummary(job);
+        window.__farmLog?.('[wilderness residency] GPU warmup incomplete: '+reason+'; retaining prebuilt chunks','warn','chunks');
+      }else abandonPreparation(controller,reason);
+      return true;
+    }
   }
   function arrivalStatus(mapId,generation) {
     const job=zones.get(mapId)?.preparation;
@@ -773,6 +786,8 @@
     if (!controller) return () => {};
     const region = { ...bounds, col: bounds.focusCol ?? (bounds.minCol + bounds.maxCol) / 2, row: bounds.focusRow ?? (bounds.minRow + bounds.maxRow) / 2 }; // Player focus chooses the one chunk held during playback.
     cinematicRegions.set(mapId, region);
+    if(controller.preparation?.status==='preparing')abandonPreparation(controller,'cinematic region');
+    controller.residencyMode='streamed';controller.preparation=null;
     controller.stepRetiring(Infinity);
     controller.cancelStaged();
     controller.queue.clear();
@@ -844,7 +859,8 @@
     const issues = []; // Collects concrete scene/registry mismatches found during this audit.
     const zoneReports = [];
     for (const controller of zones.values()) {
-      const expectedGroups = new Set([...controller.loaded.values()].map(record => record.group)); // Used to distinguish registered groups from leaked scene groups.
+      const expectedGroups = new Set([...controller.loaded.values()].map(record => record.group));
+      if(controller.staged?.group)expectedGroups.add(controller.staged.group); // Used to distinguish registered groups from leaked scene groups.
       const sceneGroups = controller.scene?.children?.filter(child => child.userData?.wildernessChunk) || [];
       const orphanGroups = sceneGroups.filter(group => !expectedGroups.has(group));
       const objectCounts = {}; // Counts resident chunk descendants by useful render/object type for the mobile report.
