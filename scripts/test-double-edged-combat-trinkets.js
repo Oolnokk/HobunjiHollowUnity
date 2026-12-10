@@ -53,7 +53,16 @@ for(const [risk,clean] of discountedPairs){
   assert(T.DEFINITIONS[risk].attunementCost<T.DEFINITIONS[clean].attunementCost,
     risk+' must cost less Attunement than clean '+clean);
 }
-const wear=id=>{const uid=T._grantRegistered(id,'dev');assert(T.equip(uid).ok);return uid;};
+// Reuse unequipped copies across builds; acquire new copies only when testing simultaneous duplicates.
+const wear=id=>{
+  const equipped = new Set(T.equippedEntries().map(entry=>entry.uid)); // Available owned copies are not consumed by equipping.
+  const existing = T.ownedEntries().find(entry=>entry.id===id&&!equipped.has(entry.uid));
+  const uid = existing?.uid || T._grantRegistered(id,'dev');
+  assert(uid,'collection limit prevented acquiring '+id);
+  const result = T.equip(uid);
+  assert(result.ok,'could not equip '+id+': '+result.reason);
+  return uid;
+};
 const unwear=id=>assert(T.unequip(id));
 
 // All equipment percentages add against the base value, not against one another.
@@ -403,7 +412,10 @@ mixedBuild(['harlyaoHexSigil']);
 close(T.combinedStatMultiplier(player,['perk:empowerOffensiveDebuffs']),1.24,'Hex Sigil offensive rank channel');
 close(T.combinedStatMultiplier(player,['perk:empowerDefensiveDebuffs']),1.24,'Hex Sigil defensive rank channel');
 // Expanded Attunement must add all ranks before the final equipment floor.
-w.LichHeartSystem={count:()=>20};
+// The synthetic expanded budget requires both earned and possible hearts; normal game content still has three.
+w.LichHeartSystem={HEARTS:Object.fromEntries(Array.from({length:20},(_,i)=>['testHeart'+i,{}])),count:()=>20};
+assert.equal(T.capacity(),28);
+assert.equal(T.maximumCapacity(),28);
 mixedBuild([...Array(6).fill('harlyaoTirelessBead'),'bloodrush'],{reduceStaminaUse:5});
 close(T.combinedStatMultiplier(player,['perk:reduceStaminaUse']),.1,'equipment safety floor applies after six -16% discounts');
 close(R.playerStaminaCostMultiplier(player,['attackStaminaCost']),.6*.39,'+35% Bloodrush tax offsets the full -96% equipment discount before the floor');
