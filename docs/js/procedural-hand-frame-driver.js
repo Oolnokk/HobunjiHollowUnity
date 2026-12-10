@@ -18,6 +18,7 @@
 
   const pending = new Set();
   const managed = new Set();
+  const reachRecordByHolder = new WeakMap(); // Avoid scanning all NPCs on every player/editor holder bake.
   const FALLBACK_REFERENCE_SPEED = 3.2; // Scene units/second that produce a full ordinary walking arm swing below.
   const FALLBACK_TELEPORT_SPEED = 24; // Scene units/second above which movement is treated as a snap, not a gait sample.
   let gameDeps = hands.gameDeps || null;
@@ -427,7 +428,7 @@
       position = new Vector3();
       bakedWorldMatrix.decompose(position, quaternion, new Vector3());
     } else {
-      toolHolder.updateWorldMatrix?.(true, true);
+      toolHolder.updateWorldMatrix?.(true, !liveBake); // Transient grip bake needs the holder, not its entire weapon subtree.
       quaternion = hierarchyWorldQuaternion(record, toolHolder, new Quaternion());
     }
     const groundPose=global.HeldGroundPose; // Exact final sprite basis published by the clearance solver for this holder only.
@@ -441,6 +442,7 @@
         if (visualBasis.mirrorX) localOffset.x = -localOffset.x; // Backhand reflects the entire weapon child after its sweep-plane twist.
       }
       if (bakedWorldMatrix) localOffset.applyMatrix4(bakedWorldMatrix);
+      else if(liveBake)localOffset.applyMatrix4(toolHolder.matrixWorld);
       else toolHolder.localToWorld(localOffset);
       position = localOffset;
       quaternion.multiply(quaternionFromDeg(record, gripFrame.rotationDeg || {}));
@@ -468,7 +470,7 @@
   // Translate the rigid weapon as one unit; a two-handed weapon is never
   // split or resized. This is a correction to the existing sampled orbit,
   // not another animation clock or independent per-frame movement system.
-  function fitWeaponGripReach(record, holder, identity, key, gripContext, primaryGrip, secondaryGrip, visual, liveBake) {
+  function fitWeaponGripReach(record, holder, primaryGrip, secondaryGrip, visual, liveBake) {
     const fit = global.HobunjiSpeciesPoseScale?.fitGripTranslation;
     const rig = record.rig, parent = rig?.parent;
     if (!fit || !parent?.matrixWorld || !holder?.parent || !rig.shoulderPositionLocal ||
@@ -476,7 +478,7 @@
     const V = record.THREE.Vector3;
     const s = record.weaponReachScratch ||= { a:new V(), b:new V(), shoulder:new V(), delta:new V(),
       world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
-      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(),
+      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(),
       debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
         rightLimit:0,leftLimit:null,offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
     const d = s.debug;
@@ -489,13 +491,24 @@
     if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
     s.a.copy(s.shoulder).sub(parent.worldToLocal(right.position));
     d.rightLimit=ra;d.rightBefore=d.rightAfter=s.a.length();
-    let rb=0, second=null;
+    let rb=0, second=null, leftWeight=1; // A blended hand translates by its grip weight.
     if(secondaryGrip?.position && !ensureFallbackState(record).overridden?.left){
       const left=handSocketAfterGripMode(record,toolSocketWorld(record,holder,secondaryGrip,basis,liveBake));
       rb=Number(rig.armLengthForSide('left'));
       if(rb>0 && rig.shoulderPositionLocal('left',s.shoulder)){
-        s.b.copy(s.shoulder).sub(parent.worldToLocal(left.position));second=s.b;
-        d.leftLimit=rb;d.leftBefore=d.leftAfter=s.b.length();
+        const gripWeight=Number(secondaryGrip.influence);
+        const influence=Number.isFinite(gripWeight)?Math.max(0,Math.min(1,gripWeight)):1;
+        const local=parent.worldToLocal(left.position);
+        d.leftLimit=rb;
+        if(influence<.9999&&rig.copyLeftIdlePosition?.(s.idle)){
+          if(influence>1e-4){
+            leftWeight=influence;local.multiplyScalar(influence).addScaledVector(s.idle,1-influence);
+            s.b.copy(s.shoulder).sub(local);d.leftBefore=d.leftAfter=s.b.length();
+            s.b.multiplyScalar(1/influence);rb/=influence;second=s.b;
+          }
+        }else{
+          s.b.copy(s.shoulder).sub(local);second=s.b;d.leftBefore=d.leftAfter=s.b.length();
+        }
       }
     }
     d.feasible=fit(s.delta,s.a,ra,second,rb);
@@ -507,6 +520,7 @@
     const ground=global.HeldGroundPose;
     const plane=holder.children?.find(child=>child.userData?.toolPlane)?.userData?.toolPlane;
     if(plane?.matrixWorld && s.world.y<0){
+      plane.updateWorldMatrix?.(true,false); // Only needed for an actual downward correction.
       const allowed=ground?.limitReflectedOffsetY?.(plane,plane.matrixWorld,s.world.y)??s.world.y;
       if(allowed>s.world.y+1e-8){
         const e=parent.matrixWorld.elements;
@@ -529,7 +543,7 @@
       }
     }
     d.rightAfter=s.a.distanceTo(s.delta);
-    if(second)d.leftAfter=second.distanceTo(s.delta);
+    if(second)d.leftAfter=second.distanceTo(s.delta)*leftWeight;
     d.offsetWorld[0]=s.world.x;d.offsetWorld[1]=s.world.y;d.offsetWorld[2]=s.world.z;
     // Convert the displacement, not a position, into the holder's parent.
     holder.parent.updateWorldMatrix?.(true,false);
@@ -537,7 +551,8 @@
     holder.parent.worldToLocal(s.localTarget.copy(s.origin).add(s.world));
     holder.position.add(s.localTarget.sub(s.localOrigin));
     holder.updateMatrix?.();
-    holder.updateWorldMatrix?.(true,true);
+    // The player's matrix hook immediately publishes the subtree.
+    if(inAttackEditor()||holder!==gameDeps?.toolHolder)holder.updateWorldMatrix?.(true,true);
     return true;
   }
 
@@ -963,7 +978,7 @@
       // stance matrix hook. Fit their live pose before either socket is placed.
       if (!dualWield && gripContext==='melee' && record.avatarRoot?.userData?.proceduralHandToolHolder===toolHolder &&
           record.avatarRoot.userData.proceduralHandAnimationGrip != null && toolKey!=='kurraya') {
-        fitWeaponGripReach(record,toolHolder,scaleIdentity,toolKey,gripContext,primaryGrip,
+        fitWeaponGripReach(record,toolHolder,primaryGrip,
           toolGrips.secondaryGripForTool(toolKey,gripContext,scaleIdentity),null,true);
       }
       const instrument=toolKey==='kurraya'?playerKurrayaTarget(record):null; // Only the silent, visible player instrument may use the carry correction.
@@ -1240,17 +1255,21 @@
     // stance bake, after ground fit. No stale cached player holder matrix.
     fitWeaponReach(holder, itemKey, preview = false) {
       if (!holder?.visible || inHandCalibrationMode()) return false;
-      for(const record of managed) {
-        if(currentToolHolder(record)!==holder || (!preview&&record.rig?.parent!==gameDeps?.playerMesh))continue;
-        const key=toolGrips.toolKeyFor(itemKey)||currentToolKey(record);
-        const gripContext=currentGripContext(record);
-        if(gripContext!=='melee'||!key||freeRightHandFor(record,key)?.influence>0.0001)return false;
-        const identity={speciesId:record.speciesId,gender:record.gender,rigScaleY:Number(record.avatarRoot?.userData?.proceduralHandRigScaleY)||null};
-        if(toolGrips.dualWieldStateForTool?.(key,gripContext,identity))return false; // Both visible copies already solve their own reach.
-        return fitWeaponGripReach(record,holder,identity,key,gripContext,toolGrips.primaryGripForTool(key,gripContext,identity),
-          toolGrips.secondaryGripForTool(key,gripContext,identity),null,true);
+      const valid = record => !!record && managed.has(record) && (preview||record.rig?.parent===gameDeps?.playerMesh) && currentToolHolder(record)===holder;
+      let record=reachRecordByHolder.get(holder);
+      if(!valid(record)){
+        record=null;
+        for(const candidate of managed)if(valid(candidate)){record=candidate;break;}
+        if(!record)return false;
+        reachRecordByHolder.set(holder,record);
       }
-      return false;
+      const key=toolGrips.toolKeyFor(itemKey)||currentToolKey(record);
+      const gripContext=currentGripContext(record);
+      if(gripContext!=='melee'||!key||freeRightHandFor(record,key)?.influence>0.0001)return false;
+      const identity={speciesId:record.speciesId,gender:record.gender,rigScaleY:Number(record.avatarRoot?.userData?.proceduralHandRigScaleY)||null};
+      if(toolGrips.dualWieldStateForTool?.(key,gripContext,identity)){if(record.weaponReachScratch)record.weaponReachScratch.debug.offsetWorld.fill(0);return false;} // Visible copies solve their own reach.
+      return fitWeaponGripReach(record,holder,toolGrips.primaryGripForTool(key,gripContext,identity),
+        toolGrips.secondaryGripForTool(key,gripContext,identity),null,true);
     },
     groundPoseContext(holder, itemKey) {
       const preview=inAttackEditor();
@@ -1322,6 +1341,7 @@
         primaryGrip: toolGrips.primaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }),
         secondaryGrip: toolGrips.secondaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }) || null,
         hand: record.rig?.getDebug?.() || null,
+        weaponReach: record.weaponReachScratch ? JSON.parse(JSON.stringify(record.weaponReachScratch.debug)) : null, // On-demand mobile grip orbit diagnostics.
         heldItemReachLift: Number(record.heldItemScratch?.reachApplied?.length?.() || 0), // Mobile diagnostics report any active anatomical holder lift.
         hasPreRenderSentinel: !!record.syncSentinel,
         poseSyncSkipped: !!record._poseSyncSkipped,
