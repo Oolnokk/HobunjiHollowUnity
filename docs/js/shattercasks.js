@@ -33,7 +33,11 @@
   // All physical carryables share this record and Shattercask's pickup/drop/throw state machine.
   // 'kind' chooses the impact payload, not a different input or animation system.
   class Burden {
-    constructor(props) { Object.assign(this, props); this.kind = props.kind || 'shattercask'; }
+    constructor(props) {
+      Object.assign(this, props);
+      this.kind = props.kind || 'shattercask';
+      if(isSolidShattercask(this)) prepareSolidShattercaskDepth(this);
+    }
     get displayName() { return this.displayNameOverride || (this.kind === 'soursap' ? 'Soursap Fruit' : this.kind === 'shattercask' ? 'Shattercask' : this.kind === 'flameShattercask' ? 'Flame Shattercask' : String(this.kind).replace(/[-_]/g,' ').replace(/\b\w/g,letter=>letter.toUpperCase())); }
   }
   const fallingFruits = new Map(); // Active airborne tree fruit; separate from the player's one thrown burden.
@@ -550,10 +554,35 @@
           depthWrite:material.depthWrite,depthTest:material.depthTest,transparent:material.transparent
         }]);
   }
+  function isSolidShattercask(burden) {
+    return burden?.kind==='shattercask'||burden?.kind==='flameShattercask';
+  }
+  function prepareSolidShattercaskDepth(burden) {
+    // The authored barrel/cup textures use alpha blending despite full surface
+    // opacity. Draw solid model parts in the opaque queue, preserving texture
+    // cutouts, so a later PNG cannot paint through their unwritten pixels.
+    // Only authored modeled parts are changed; decals, particles and truly
+    // translucent surfaces keep their existing rules.
+    const parts=burden.group?.userData?.meshById; // Construction-time model registry, not a frame traversal.
+    if(!parts?.values)return;
+    for(const mesh of parts.values()){
+      const part=mesh.userData?.authoredPart;
+      if(!mesh.isMesh||mesh.visible===false||part?.depthWrite===false
+        ||(part&&Number(part.surfaceOpacity??1)<.999))continue;
+      for(const material of (Array.isArray(mesh.material)?mesh.material:[mesh.material])){
+        if(!material||material.visible===false||material.colorWrite===false
+          ||Number(material.opacity??1)<.999||material.depthWrite===false)continue;
+        if(material.transparent&&material.map)material.alphaTest=Math.max(Number(material.alphaTest)||0,.1);
+        material.transparent=false;
+        material.depthTest=true;
+        material.depthWrite=true;
+        material.needsUpdate=true;
+      }
+    }
+  }
   function usesCarrierXray(burden) {
-    // Solid Shattercasks use their authored world depth in either carry slot.
     // Keep the specialized portrait sandwich for other Burden types.
-    return !!burden && burden.kind!=='shattercask' && burden.kind!=='flameShattercask';
+    return !!burden&&!isSolidShattercask(burden);
   }
   function setHeldRearXray(cask) {
     stowedDepthMeshes.clear();
@@ -2736,7 +2765,7 @@
       promptClaim='';
     }
     if(targetScene)ensureArea(mapId,targetScene,grid());
-    if(backCarried)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
+    if(backCarried&&!held)setHeldRearXray(backCarried); // Restore back-render depth after an asynchronous avatar rebuild.
     if(held) {
       setHeldRearXray(held); // Recheck both rigid/skinned rear portraits after async avatar rebuilds (7 Hz).
       const p=playerPosition(),equipment=switchEquipment();
@@ -2934,7 +2963,7 @@
       effects:burstEffects.length,loadedWorld:storeIdentity,devArenaSpawnPending,
       rearPortraitXray:{rigidPlanes:backXray.size,frontOverlays:frontXray.size,skinnedBackOnlyPasses:skinnedRearOverlays.size,
         rearHeadwearOverlays:rearHeadwearXray.size,
-        heldPartsWithoutDepthWrite:heldRenderOrders.size,
+        heldPartsWithoutDepthWrite:[...heldRenderOrders.keys()].filter(mesh=>(Array.isArray(mesh.material)?mesh.material:[mesh.material]).some(material=>material?.depthWrite===false)).length,
         solidShattercaskHands:!!held&&!usesCarrierXray(held),
         solidShattercaskBack:!!backCarried&&!usesCarrierXray(backCarried),
         stowedParts:[...heldRenderOrders.keys()].filter(mesh=>mesh.renderOrder===STOWED_BURDEN_RENDER_ORDER).length,
