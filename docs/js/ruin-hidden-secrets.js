@@ -430,7 +430,7 @@
     }
     if(spec.babies){
       // A separate opposite corner shelf preserves the chest's hidden sightline and does
-      // not overlap the main objective. These are real planebent flying rigs, not eggs.
+      // not overlap the main objective. The compact woven nest holds live sleeping Skeeri, not eggs.
       const bx=(broodCorner&1)===0?room.x+1.75:room.x+room.w-1.75;
       const bz=(broodCorner&2)===0?room.z+1.2:room.z+room.d-1.2;
       const palette=options.skeeriPalette||root.SkeeriRuins?.dungeonPalette?.(spec.theme,seed)
@@ -484,10 +484,13 @@
       registerControl({kind:'skeeriNestReset',object:shelf,label:'Reset Nest Stones',touchIcon:'↻',floorY:floor,range:resetReach,
         priority:-10,inputAction:'itemAction2',resetDistance,available:canResetStones,
         onPress:()=>canResetStones()&&root.DevRandomRuin.resetBroodPushBlocks(rec.broodBlocks.map(b=>b.block))}); // Explicit proximity recovery only; no auto-climb, weapon-action override or reward interaction.
-      const nest=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044)
-        ||box('secret-skeeri-nest-'+rec.id,1.45,.14,.85,bx,floor+2.27,bz,accent);
-      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,floor+2.19,bz);
-        nest.scale.setScalar(.67);nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
+      const nestScale=root.DenNestSystem?.compactNestScale??.48; // The one-tile exterior-nest footprint, independent of the climbable shelf.
+      const shrink=nestScale/.67; // Same relative reduction for the nest, babies and their spacing.
+      const furniture=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044);
+      const nest=furniture||box('secret-skeeri-nest-'+rec.id,1.84,.19,1.84,bx,shelfY+.095*nestScale,bz,accent);
+      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,shelfY-.01,bz);
+        nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
+      nest.scale.setScalar(nestScale);
       const pickup={seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,palette}; // One brood identity for every individual baby.
       const livestock=root.SkeeriLivestockRegistration;
       const remaining=livestock?.remainingBabies?.(pickup)??spec.babies;
@@ -510,7 +513,8 @@
       const offsets=[[0,-.10],[-.22,.10],[.22,.10]];
       const placements=Array.from({length:remaining},(_,i)=>{
         const id=String(seed)+':'+room.id+':baby:'+i;
-        return {id,position:[bx+offsets[i][0],floor+2.32,bz+offsets[i][1]],yaw:(hash(id+':yaw')%5-2)*.2};
+        return {id,position:[bx+offsets[i][0]*shrink,shelfY+.12*shrink,bz+offsets[i][1]*shrink],
+          yaw:(hash(id+':yaw')%5-2)*.2,sizeMultiplier:shrink};
       });
       rec.sleepingBrood=root.DenNestSystem?.mountExternalSleepingBabies?.(rec.nest,group,placements,
         ()=>livestock?.genotypeForNestBaby?.(pickup));

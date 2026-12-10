@@ -224,11 +224,13 @@
     const group = new THREE.Group();
     group.name = 'mine-skeeri-nest-' + mapId;
     scene.add(group);
+    const nestScale = global.DenNestSystem?.compactNestScale ?? .48; // Same one-tile footprint as exterior Pingdort nests.
+    const shrink = nestScale / .67; // Relative to the previous Skeeri nest scale; also used for the brood.
     const furniture = global.ProceduralFurniture?.buildFurnitureGroup?.('nest', 0x756044) || null;
-    const nestMesh = furniture || new THREE.Mesh(new THREE.CylinderGeometry(.55, .45, .16, 10), new THREE.MeshBasicMaterial({ color: 0x756044 }));
+    const nestMesh = furniture || new THREE.Mesh(new THREE.CylinderGeometry(.92, .75, .19, 10), new THREE.MeshBasicMaterial({ color: 0x756044 }));
     nestMesh.name = 'mine-skeeri-nest';
-    nestMesh.position.set(site.x, site.y + (furniture ? 0 : .08), site.z);
-    nestMesh.scale.setScalar(.67);
+    nestMesh.position.set(site.x, site.y + (furniture ? 0 : .095 * nestScale), site.z);
+    nestMesh.scale.setScalar(nestScale);
     group.add(nestMesh);
     const seed = hashSeed(flock.genotypeSeed + ':nest');
     const pickup = { seed, roomId: mapId + ':' + site.col + ',' + site.row, count: site.babies, theme: NATURAL, palette, areaId: mapId };
@@ -252,8 +254,8 @@
     const offsets = [[0, -.10], [-.22, .10], [.22, .10]];
     const placements = Array.from({ length: nest.remaining }, (_, i) => {
       const id = mapId + ':nest-baby:' + i;
-      return { id, position: [site.x + offsets[i][0], site.y + .14, site.z + offsets[i][1]],
-        yaw: (hashSeed(id + ':yaw') % 5 - 2) * .2 };
+      return { id, position: [site.x + offsets[i][0] * shrink, site.y + .14 * shrink, site.z + offsets[i][1] * shrink],
+        yaw: (hashSeed(id + ':yaw') % 5 - 2) * .2, sizeMultiplier: shrink };
     });
     babies = global.DenNestSystem?.mountExternalSleepingBabies?.(nest, group, placements,
       () => livestock?.genotypeForNestBaby?.(pickup));

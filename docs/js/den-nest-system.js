@@ -154,6 +154,7 @@
   const NEST_CONTENT_SPACING = 0.22;
   const NEST_EGG_HEIGHT = 0.34;
   const NEST_BABY_BASKET_LIFT = 0.10;
+  const COMPACT_NEST_SCALE = 0.48; // Fits the authored 2×2 nest inside a single tile, including its woven rim.
   const NEST_CONTENT_OFFSETS = [
     [0, -0.10], [-0.22, 0.10], [0.22, 0.10], [0, 0.25],
   ];
@@ -236,7 +237,7 @@
     try {
       const mesh = deps.buildFurnitureVisual('nest', 0xc9a227); // The same authored hollow-cup model as Drenkirra, reduced to one ground tile.
       if (!mesh) return null;
-      mesh.scale?.multiplyScalar?.(0.48);
+      mesh.scale?.multiplyScalar?.(COMPACT_NEST_SCALE);
       mesh.position?.set?.(x, worldY + .02, z);
       mesh.userData = mesh.userData || {};
       mesh.userData.pingdortNestFurniture = true;
@@ -518,8 +519,9 @@
         return;
       }
 
-      const babyScale = Number(window.LivestockNursery?.constants?.BABY_SCALE)
-        || Number(window.BARN_INCUBATOR_CONFIG?.visuals?.babyScale) || 0.3125;
+      const placementScale = Number(record.placement?.sizeMultiplier) || 1; // External compact nests scale the baby geometry and its targeting planes together.
+      const babyScale = (Number(window.LivestockNursery?.constants?.BABY_SCALE)
+        || Number(window.BARN_INCUBATOR_CONFIG?.visuals?.babyScale) || 0.3125) * placementScale;
       const sleepScaleY = Number(window.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || 0.5;
       const speciesDef = deps?.CREATURE_DB?.[kind] || {};
       const configuredWidths = window.SCRATCHBONES_CONFIG?.game?.livestock?.animalWidths || {};
@@ -1062,6 +1064,7 @@
           alphaReady: !!record.alphaReady,
           hitPlanes: record.hitPlanes?.length || 0,
           groundLift: Number(record.groundLift) || 0,
+          sizeMultiplier: Number(record.placement?.sizeMultiplier) || 1,
           retryInMs: Math.max(0, Math.round((Number(record.retryAt) || 0) - performance.now())),
         });
       }
@@ -1131,6 +1134,7 @@
 
   window.DenNestSystem = {
     ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest, externalNestSnapshot, mountExternalSleepingBabies,
+    compactNestScale: COMPACT_NEST_SCALE,
     init: (injectedDeps) => { init(injectedDeps); _bindListeners(); },
     teleportToRandomDen, warpToDenAnchor,
     isPlayerNearDenNest, aimedCavernNest, currentAimedNest,

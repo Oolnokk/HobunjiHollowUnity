@@ -224,6 +224,7 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   nctx.Combat = { deps: { TILE: 55, get player() { return nestPlayer; } } };
   const sleepMounts = []; // Verifies the floor passes its brood to the canonical nest renderer.
   nctx.DenNestSystem = {
+    compactNestScale: .48,
     registerExternalNest: n => { registered.push(n); return () => registered.splice(registered.indexOf(n), 1); },
     mountExternalSleepingBabies(nest, parent, placements, resolveGenotype) {
       sleepMounts.push({ placements, genotype: resolveGenotype() });
@@ -253,6 +254,10 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   await new Promise(r => setTimeout(r, 0));
   assert.equal(reg.records.length, nat.skeeriFlock.nest.babies, 'one sleeping avatar per planned baby');
   assert.equal(sleepMounts.length, 1); assert.equal(sleepMounts[0].genotype, mounts[0].palettes[0]);
+  assert.equal(reg.mesh.scale.x, .48, 'nest uses the one-tile furniture scale');
+  const shrink = .48 / .67;
+  assert(sleepMounts[0].placements.every(p => p.sizeMultiplier === shrink), 'babies shrink by the same ratio');
+  assert(Math.abs(sleepMounts[0].placements[0].position[2] - (reg.z - .10 * shrink)) < 1e-12, 'brood spacing shrinks too');
   assert(reg.records.every(b => b.alphaReady && b.hitPlanes.length === 1), 'babies are aimable for hold-to-take');
   assert.equal(reg.available(), false, 'out of reach');
   nestPlayer = { x: reg.x * 55, y: reg.z * 55 };
