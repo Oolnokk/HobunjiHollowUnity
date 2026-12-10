@@ -223,7 +223,7 @@
   // dye items are meant to be common treasure filler, unlike the rarer
   // gold/potion/clothing rolls above which can come up empty.
   function _rollTreasureDyeItemKeys() {
-    const poolKeys = Object.keys(deps.MYSTERY_DYE_ITEM_KEY_BY_POOL);
+    const poolKeys = Object.keys(deps.MYSTERY_DYE_ITEM_KEY_BY_POOL || {});
     if (!poolKeys.length) return [];
     const count = 1 + Math.floor(deps.rnd() * 3); // 1-3, uniform
     const keys = [];
@@ -715,45 +715,37 @@
   function grantTreasureBundle(loot, source = 'buried-treasure') {
     if (!loot || !deps?.inventory) return null;
     const parts = [];
-    for (const metalKey of (loot.metalKeys || [])) {
-      const key = deps.metalBarItemKey(metalKey);
-      deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[key] || 0) + 1);
-      parts.push((deps.ITEM_DEFS[key]?.icon || '🔶') + ' ' + deps.METAL_DEFS[metalKey].label + ' Bar');
-    }
-    for (const dyeItemKey of (loot.dyeItemKeys || [])) {
-      deps.inventory[dyeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[dyeItemKey] || 0) + 1);
-      parts.push((deps.ITEM_DEFS[dyeItemKey]?.icon || '🎨') + ' ' + (deps.ITEM_DEFS[dyeItemKey]?.label || 'Mystery Dye'));
-    }
-    if (loot.gold > 0) {
-      deps.inventory.gold = (deps.inventory.gold || 0) + loot.gold;
-      parts.push('💰' + loot.gold + 'g');
-    }
-    if (loot.potionKey) {
-      const beforePotion = Math.max(0, Number(deps.inventory[loot.potionKey]) || 0); // Before-count for clipped treasure grants.
-      deps.inventory[loot.potionKey] = Math.min(window.InventoryStacks.MAX_TOTAL, beforePotion + 1);
-      window.AlchemySystem?.recordPotionAcquisition?.(loot.potionKey, deps.inventory[loot.potionKey] - beforePotion); // Found bottles use the stable real-reagent recipe.
-      parts.push((deps.ITEM_DEFS[loot.potionKey]?.icon || '🧪') + ' ' + (deps.ITEM_DEFS[loot.potionKey]?.label || 'Potion'));
-    }
-    if (loot.recipeItemKey) {
-      deps.inventory[loot.recipeItemKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.recipeItemKey] || 0) + 1);
-      parts.push((deps.ITEM_DEFS[loot.recipeItemKey]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[loot.recipeItemKey]?.label || 'Alchemy Recipe'));
-    }
-    if (loot.combatManualKey) {
-      deps.inventory[loot.combatManualKey] = Math.min(window.InventoryStacks.MAX_TOTAL, (deps.inventory[loot.combatManualKey] || 0) + 1);
-      parts.push((deps.ITEM_DEFS[loot.combatManualKey]?.icon || '📕') + ' ' + (deps.ITEM_DEFS[loot.combatManualKey]?.label || 'Combat Manual'));
-    }
-    if (loot.clothing) {
-      deps.getPackClothing().push({ ...loot.clothing });
-      parts.push('👘 ' + loot.clothing.label);
-    }
-    for (const key of [loot.breedingPotionKey, loot.masteryScrollKey]) {
-      if (!key) continue;
-      const before = Math.max(0, Number(deps.inventory[key]) || 0); // Prevent announcing capped-out stacks as acquired.
+    const addStack = (key, fallbackLabel, fallbackIcon, potion = false) => {
+      if (typeof key !== 'string' || !key) return;
+      const before = Math.max(0, Number(deps.inventory[key]) || 0); // Count only accepted additions, not attempted capped drops.
+      if (before >= window.InventoryStacks.MAX_TOTAL) return;
       deps.inventory[key] = Math.min(window.InventoryStacks.MAX_TOTAL, before + 1);
       const added = deps.inventory[key] - before;
-      if (key === loot.breedingPotionKey) window.AlchemySystem?.recordPotionAcquisition?.(key, added); // Found potion provenance matches ordinary chest rewards.
-      if (added) parts.push((deps.ITEM_DEFS[key]?.icon || '📜') + ' ' + (deps.ITEM_DEFS[key]?.label || (key === loot.breedingPotionKey ? 'Breeding Potion' : 'Mastery Scroll')));
+      if (added <= 0) return;
+      if (potion) window.AlchemySystem?.recordPotionAcquisition?.(key, added);
+      parts.push((deps.ITEM_DEFS?.[key]?.icon || fallbackIcon) + ' ' + (deps.ITEM_DEFS?.[key]?.label || fallbackLabel));
+    };
+    for (const metalKey of (loot.metalKeys || [])) {
+      const key = deps.metalBarItemKey?.(metalKey);
+      addStack(key, (deps.METAL_DEFS?.[metalKey]?.label || metalKey) + ' Bar', '🔶');
     }
+    for (const dyeItemKey of (loot.dyeItemKeys || [])) addStack(dyeItemKey, 'Mystery Dye', '🎨');
+    if (loot.gold > 0) {
+      deps.inventory.gold = (Number(deps.inventory.gold) || 0) + loot.gold;
+      parts.push('💰' + loot.gold + 'g');
+    }
+    addStack(loot.potionKey, 'Potion', '🧪', true);
+    addStack(loot.recipeItemKey, 'Alchemy Recipe', '📜');
+    addStack(loot.combatManualKey, 'Combat Manual', '📕');
+    if (loot.clothing) {
+      const pack = deps.getPackClothing?.(); // Do not claim clothing that the current inventory cannot store.
+      if (Array.isArray(pack)) {
+        pack.push({ ...loot.clothing });
+        parts.push('👘 ' + loot.clothing.label);
+      }
+    }
+    addStack(loot.breedingPotionKey, 'Breeding Potion', '🧪', true);
+    addStack(loot.masteryScrollKey, 'Mastery Scroll', '📜');
     if (loot.trinketKey) parts.push(...(window.TrinketSystem?.claimLoot?.({ [loot.trinketKey]: 1 }, source) || [])); // New simple trinkets enter character gear and spend Attunement when equipped.
     if (loot.enchantedRelic) {
       const key = window.HarlyaoRelics?.encodeBoundKey?.(loot.enchantedRelic); // Encoded shape/enchantments survive save/reload and Garanki unbinding.
