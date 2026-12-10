@@ -49,7 +49,7 @@ function fixture(roll = 0.14, poolReady = true) {
     inventory, rnd: () => 0.99,
     getLootPools: () => ({ treasureChest: { entries: ['metalBars', 'mysteryDye', 'gold', 'potion', 'combatManual', 'clothing'].map(id => ({ id, chance: 0 })) } }),
   });
-  const tick = callbacks.get('fishing-events-feature-loop'); // Used to execute the real active-to-caught transition.
+  const tick = callbacks.get('fishing-events-feature-loop'); // Verifies the scheduler cannot pay the completed catch a second time.
   function startCast(frenzy=true){
     reticle=frenzy?{col:2,row:3}:{col:3,row:3};
     sandbox.FishingFeatureDebug.forceGullet();
@@ -66,6 +66,10 @@ function fixture(roll = 0.14, poolReady = true) {
     sandbox.FishingEvents.onMainCatch(cast); // Reentrant catch cannot pay again.
     cast.phase='caught';
     sandbox.Fishing.state=null; // Close immediately, before any scheduler tick.
+    // The first real tick may retire the encounter, never grant again. Avoid fake marker mesh work.
+    sandbox.testFrenzyState.event=null;
+    tick({timestamp:30});
+    sandbox.testFrenzyState.event={area:'map_northern_cliffs',remainingHours:2,tiles:[{col:2,row:3,key:'map_northern_cliffs:2,3'}]};
     return cast;
   }
   return { sandbox, grants, catchGullet, startCast, saves, setTownValue:value=>townValue=value };
