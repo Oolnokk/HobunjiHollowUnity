@@ -455,12 +455,24 @@ context.Combat.cancelAllStaged = () => gustOrder.push('cancel');
 const classifyGustDirection = new Function(extractGustSource(gameSource, 'function hitDirectionRelativeToFacing(', '// Splits an incoming hit') + '\nreturn hitDirectionRelativeToFacing;')(); // Real hit-pole classifier; front/back are named for the source, not the fall.
 assert.equal(classifyGustDirection(0, 0, 0), 'front', 'ordinary source-less knockdown keeps its old direction');
 context.ImpactRagdollPlayback = { trigger: (bank, direction) => gustOrder.push(bank + ':' + direction) };
+const gustThrowConstants = ['PRONE_THROW_DUR_S', 'PRONE_THROW_PLAYER_MIN_PX_S', 'PRONE_THROW_CREATURE_MIN_PX_S'].map(name => {
+  const declaration = gameSource.match(new RegExp('const ' + name + ' = [^;]+;')); // Use the shipped throw tuning, not a test-only speed.
+  assert.ok(declaration, name);
+  return declaration[0];
+}).join('\n');
+const nativeGustThrow = new Function('window', gustThrowConstants + '\n' +
+  extractGustSource(gameSource, 'function startProneThrow(', '// Classifies where a hit landed') +
+  '\nreturn startProneThrow;')(context);
+const recordedGustThrow = (actor, isPlayer, facing, direction) => {
+  gustOrder.push('throw:' + direction);
+  nativeGustThrow(actor, isPlayer, facing, direction);
+}; // Log order while executing actual native displacement and collision setup.
 context.HobunjiKnockdown = { enter: new Function('window', 'player', 'beginProneAirFall', 'startProneThrow', 'hitDirectionRelativeToFacing',
   'let _nestHoldT = 0;\n' +
   extractGustSource(gameSource, 'function enterPronePose(', '// Normal 0-Footing hits') +
   extractGustSource(gameSource, 'function enterTimedKnockdown(', 'window.HobunjiKnockdown =') +
   '\nreturn enterTimedKnockdown;'
-)(context, player, () => false, (_actor, _isPlayer, _facing, direction) => gustOrder.push('throw:' + direction), classifyGustDirection) };
+)(context, player, () => false, recordedGustThrow, classifyGustDirection) };
 const fireGustStrike = new Function('window', 'deps',
   extractGustSource(coreSource, 'function fireStagedStrike(', 'function finishStagedAction(') + '\nreturn fireStagedStrike;'
 )(context, context.Combat.deps);
@@ -492,6 +504,9 @@ assert.equal(player.lunging, false, 'grounded lunge cannot resume after recovery
 for (const field of ['lungeT','lungeHopCurrent','midairLungeWindowUntilMs','_lungeHitConfirmEligibleUntilMs']) assert.equal(player[field], 0, field + ' retired');
 assert.equal(player.lungeHitTest, null);
 same(gustOrder, ['strike', 'throw:back', 'cancel', 'breakThrow:back'], 'impact precedes the forward self-knockdown and interruption');
+assert.ok(player.proneThrowT > 0, 'the real throw timer starts');
+assert.ok(player.proneThrowVX * Math.cos(player.angle) + player.proneThrowVY * Math.sin(player.angle) > 0, 'self-topple travels forward when no external impulse exists');
+assert.ok(Math.abs(player.proneThrowVX * Math.sin(player.angle) - player.proneThrowVY * Math.cos(player.angle)) < 1e-8, 'no sideways drift in the native fallback throw');
 player.angle = priorGustFacing;
 assert.equal(ES.finishLivingGustImpact(proneCtx), false, 'duplicate completion cannot replay the fall');
 assert.match(log(), /Living Gust prone bonus ×3/);
@@ -520,7 +535,9 @@ const missStage = stageFactory({ attackContext: missedGust, onStrike() { assert.
 assert.equal(missStage.strikeFired, true);
 assert.equal(player.prone, true, 'a miss still topples the wielder');
 assert.equal(gustOrder.at(-1), 'breakThrow:back', 'a missed strike still uses the forward-fall clip');
+assert.ok(player.proneThrowVX * Math.cos(player.angle) + player.proneThrowVY * Math.sin(player.angle) > 0, 'missed strike also travels forward');
 assert.equal(player.footing, 0);
+player.proneThrowT = player.proneThrowVX = player.proneThrowVY = 0; // The fixture has no world tick to retire its throw.
 context.Combat.cancelAllStaged = priorCancel;
 context.ImpactRagdollPlayback = priorRagdoll;
 context.HobunjiKnockdown = priorKnockdown;
