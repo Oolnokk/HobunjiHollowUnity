@@ -21286,10 +21286,16 @@
         return tile.rockKind === 'diggableRockOre';
       }
 
+      // Hive stumps are harvest-only world resources, not generic destructible shrubs.
+      function isProtectedHiveStump(tile) {
+        return tile?.type === TileType.SHRUB && tile.floraKind === 'beehive'
+          && !window.HoneyfuzzleColors?.isExcludedZone?.(currentArea); // Western Slope's generator markers render as ordinary dead bushes, not hives.
+      }
+
       function isDigRemovableVegetation(tile, col, row) {
         // Used by shovel dig so day-one overgrowth can be destroyed by digging underneath it.
         // Real trees (see isChoppableTreeTile) are excluded — they require a proper axe chop, not a free dig-through.
-        if (tile.crop) return false;
+        if (tile.crop || isProtectedHiveStump(tile)) return false;
         if (tile.type === TileType.WEEDS) return true;
         if (tile.type !== TileType.SHRUB) return false;
         return !(col != null && row != null && isChoppableTreeTile(col, row));
@@ -21297,7 +21303,7 @@
 
       function blocksDiggingUnder(tile) {
         // Used by shovel dig to protect solid blockers and planted crops from accidental terrain edits.
-        return tile.type === TileType.ROCK || Boolean(tile.crop);
+        return tile.type === TileType.ROCK || Boolean(tile.crop) || isProtectedHiveStump(tile);
       }
 
       function canUseAction(tool, action, col, row) {
@@ -21346,7 +21352,7 @@
           const tgrid = window.GridTileAccessors.getActiveGrid();
           return targets.some(t => {
             const targetTile = tgrid[t.row]?.[t.col];
-            return targetTile && !targetTile.crop && (targetTile.type === TileType.WEEDS || targetTile.type === TileType.SHRUB);
+            return targetTile && !targetTile.crop && !isProtectedHiveStump(targetTile) && (targetTile.type === TileType.WEEDS || targetTile.type === TileType.SHRUB);
           });
         }
         if (tool === 'seeds') {
@@ -21394,6 +21400,7 @@
           if (!tile.crop && (tile.type === TileType.WEEDS || tile.type === TileType.SHRUB)) {
             // A real tree needs a proper held axe chop (see CHOP_TREE_STAGES) —
             // a wide hack/slash cone shouldn't fell one for free mulch.
+            if (isProtectedHiveStump(tile)) continue;
             if (tile.type === TileType.SHRUB && isChoppableTreeTile(t.col, t.row)) continue;
             const previousType = tile.type; // Used to choose the targeted zone visual replacement below.
             tile.type = TileType.GRASS;
@@ -21436,6 +21443,7 @@
           for (let col = minCol; col <= maxCol; col++) {
             const tile = tgrid[row]?.[col];
             if (!tile || tile.crop || (tile.type !== TileType.WEEDS && tile.type !== TileType.SHRUB)) continue;
+            if (isProtectedHiveStump(tile)) continue;
             const tileX = (col + 0.5) * TILE, tileY = (row + 0.5) * TILE;
             if (!inCone(fromX, fromY, facingAngle, tileX, tileY, rangePx, halfConeRad)) continue;
             if (tile.type === TileType.SHRUB && isChoppableTreeTile(col, row)) continue;
@@ -22433,7 +22441,7 @@
         // the same physical Action 1 press fall through into a weapon swing.
         if (activeAction === 'nest_take') return;
         // Same again for hold-to-loot bodies (js/corpse-hold-loot.js owns the timer).
-        if (activeAction === 'corpse_hold_loot') return;
+        if (activeAction === 'corpse_hold_loot' || activeAction === 'hive_harvest') return;
         // Climb is no longer an Action 1/tool action. The dodge input owns
         // the forward-dodge climb context; keep this legacy branch inert for
         // saved bindings or stale UI events from older sessions.
@@ -29467,10 +29475,10 @@
         }
 
         // A standing honeyfuzzle hive stump under the reticle: one long hold
-        // (js/corpse-hold-loot.js owns the timer) takes its eggs and honey.
-        const aimedHive = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('corpse_hold_loot') !== false
+        // (js/corpse-hold-loot.js owns the timer) takes its queen and honey.
+        const aimedHive = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('hive_harvest') !== false
           ? window.HoneyfuzzleHives?.getAimedHive(reticle.col, reticle.row) : null;
-        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'corpse_hold_loot', style: 'primary', allowed: true, worldInteraction: true, promptRoot: aimedHive.promptRoot }];
+        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'hive_harvest', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: aimedHive.key, promptRoot: aimedHive.promptRoot }];
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
@@ -29717,6 +29725,7 @@
           || button?.action === 'nest_take'
           || button?.action === 'bandit_tent_interact'
           || button?.action === 'corpse_hold_loot'
+          || button?.action === 'hive_harvest'
           || button?.action === 'climb_branch'
           || button?.action?.startsWith('obj_'));
         const archInteractionButton = btns.find(isWorldInteraction) || null;
@@ -29988,6 +29997,16 @@
                 return;
               }
               const claimInput = el.dataset.worldInput || physicalInputAction;
+              // Hive holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
+              if (act === 'hive_harvest') {
+                _seatedPressExecutor = () => true; // Consume blocked/stale presses and prevent generic touch drag/release from firing.
+                const target = window.GameplayInputRouter.isWorldInput(claimInput) ? prepareWorldInput(claimInput) : null;
+                if (target?.action === act && target.holdTargetId && !el.classList.contains('blocked')) {
+                  const source = 'touch-arch:' + ev.pointerId;
+                  if (beginRoutedWorldHold(target, claimInput, source)) _seatedPressExecutor = (_action, phase) => finishOverflowWorldHold(claimInput, source, phase);
+                }
+                return;
+              }
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=claimInput;
                 return;
@@ -30046,7 +30065,7 @@
             }
             el.addEventListener('pointerdown', ev => {
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
-              const actionId = el.dataset.worldInput === 'enterTravel' ? 'enterTravel' : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel owns its semantic input even in a relocated touch slot.
+              const actionId = el.dataset.worldInput === 'enterTravel' || (el.dataset.action === 'hive_harvest' && window.GameplayInputRouter.isWorldInput(el.dataset.worldInput)) ? el.dataset.worldInput : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel and hive holds retain semantic ownership even in relocated touch slots.
               const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
               window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
                 if (phase === 'press') return _abtDown(detail.event);
@@ -30938,8 +30957,8 @@
           }
           if (hold) {
             if (heldWorldInputSource || heldChargeInputId) return false;
+            if (!router.beginContextPress(source, actionId, target.action, target.holdTargetId)) return false;
             heldWorldInputSource = source;
-            router.beginContextPress(source, actionId, target.action);
             actionHeldDown = true;
           }
           if (target.holdToCommit && beginHeldItemActionDescriptor(target.action)) heldItemActionPresses.add(actionId);
@@ -31051,7 +31070,7 @@
                 holdSource='overflow-hold:'+source;
                 // The outer physical gesture already owns Interact B; retain its
                 // hold lifecycle under a distinct semantic source without a second exclusive slot.
-                return beginOverflowWorldHold(choice,id,holdSource);
+                return beginRoutedWorldHold(choice,id,holdSource);
               }
             }
             gesture={source,snapshot,stick:router.stickForOverflowOpener(source),lastScrollAt:0,chosen:null};
@@ -31077,10 +31096,10 @@
           return true;
         };
       }
-      function beginOverflowWorldHold(choice,id,source) {
+      function beginRoutedWorldHold(choice,id,source) {
         if(heldWorldInputSource||heldChargeInputId)return false;
+        if(!window.GameplayInputRouter.beginContextPress(source,id,choice.action,choice.holdTargetId))return false;
         heldWorldInputSource=source;
-        window.GameplayInputRouter.beginContextPress(source,id,choice.action);
         actionHeldDown=true;
         if(choice.holdToCommit&&beginHeldItemActionDescriptor(choice.action))heldItemActionPresses.add(id);
         else executeActionButton(choice,id);
@@ -34681,6 +34700,13 @@
       window.CorpseHoldLoot?.init({
         getActiveAction: () => activeAction,
         getActionHeldDown: () => actionHeldDown,
+        getAimedHoldHive: () => {
+          if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || sceneTransDir !== 0 || areaLoadingGeneration()
+              || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
+              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
+          const reticle = getReticleTile();
+          return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || null;
+        },
         getAimedHoldCorpse: () => {
           if (window.PlayerDowned?.isDowned?.()) return null; // A downed player cannot loot, harvest or revive.
           const reticle = getReticleTile(); // Same aimed/sticky corpse lookup the Loot button uses.
@@ -34691,7 +34717,7 @@
           }
           const obj = getCorpseObjectForAction('obj_loot_corpse', reticle.col, reticle.row);
           if (obj?.holdSeconds > 0) return obj;
-          return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null; // Hive stumps and downed companions / Root Totems reuse the same hold contract.
+          return window.CompanionDowned?.getHoldTarget?.(reticle.col, reticle.row) || null; // Downed companions / Root Totems reuse the corpse hold contract; hives have a separate routed action.
         },
         showToast,
       });
