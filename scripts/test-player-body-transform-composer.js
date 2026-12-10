@@ -262,6 +262,12 @@ console.log('Player body transform composer ownership checks passed.');
   for(let i=0;i<30;i++)rs.tick(other,.125);
   assert.equal(writes,1,'only the first capped gust grant writes the resource');
   assert.equal(directionRolls,beforeGust+1,'the first capped gust still changes direction');
+  other.maxStamina=83.75; // Simulates a capacity change during the same capped gust.
+  rs.tick(other,.125);
+  assert.equal(balance,83.8,'a lower capacity reclamps an active capped gust');
+  assert.equal(directionRolls,beforeGust+1,'reclamping does not start a new gust');
+  rs.tick(other,.1);
+  assert.equal(writes,2,'writes stop again after reaching the lower cap');
   rs.tick(other,1);
   assert.equal(directionRolls,beforeGust+2,'lull and next gust pick a fresh direction');
   rs.removeAffliction(other,'windblownStamina',100);

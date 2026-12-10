@@ -2028,8 +2028,8 @@
         const accrued = state.carry + rate * span;
         const amount = Math.floor(accrued * 10 + 1e-7) / 10;
         state.carry = Math.max(0, accrued - amount);
-        if (amount > 0 && (!state.applied || getAffliction(entity, "windblownStamina") < windCap)) {
-          // The first grant still renews the gust at cap. Subsequent grants can only repeat an identical write.
+        if (amount > 0 && (!state.applied || getAffliction(entity, "windblownStamina") !== windCap)) {
+          // Renew each new gust and reclamp after capacity changes. Skip only identical writes at the current cap.
           applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied, true);
           state.applied = hasWindblown(entity); // A rounded/blocked grant must not consume the gust application.
         }
