@@ -348,8 +348,12 @@
         _disposeTextureMaterial(child.material);
       });
     }
+    for (const texture of record.ownedBabyTextures || []) texture.dispose?.();
+    record.ownedBabyTextures = null;
+    record.avatarRef = null;
     record.root = null;
     record.hitPlanes = [];
+    record.alphaReady = false;
   }
 
   function _disposeNestContentState(state) {
@@ -456,25 +460,25 @@
       if (!child?.material) return;
       const name = String(child.name || '');
       if (name.endsWith('_front_plane')) {
-        child.material.map?.dispose?.();
+        // The avatar owns its shared source textures; never dispose them during a frame swap.
         child.material.map = front;
         child.material.needsUpdate = true;
         _tagAlphaPlane(child, canvas, false);
         hitPlanes.push(child);
       } else if (name.endsWith('_back_plane')) {
-        child.material.map?.dispose?.();
-        child.material.map = back;
+        child.material.map = window.PNGPlaneAvatar?.backMapFor?.(child.material, { front, back }) || back;
         child.material.needsUpdate = true;
         _tagAlphaPlane(child, canvas, true);
         hitPlanes.push(child);
       }
     });
     record.alphaSource = canvas;
+    record.ownedBabyTextures = [front, back]; // Record-owned generated maps are released once at removal.
     record.hitPlanes = hitPlanes;
     record.alphaReady = hitPlanes.length > 0;
     if (record.alphaReady) record.avatarRef?.setAnimalSpriteWarp?.(window.BabyAnimalHeadWarp?.rigWarpForCanvas?.(canvas));
     if (!record.alphaReady) {
-      front.dispose?.(); back.dispose?.();
+      front.dispose?.(); back.dispose?.(); record.ownedBabyTextures = null;
       _nestContentDebug.lastError = `Baby ${record.id} had no front/back sprite planes to target.`;
       return false;
     }
@@ -522,7 +526,9 @@
       const placementScale = Number(record.placement?.sizeMultiplier) || 1; // External compact nests scale the baby geometry and its targeting planes together.
       const babyScale = (Number(window.LivestockNursery?.constants?.BABY_SCALE)
         || Number(window.BARN_INCUBATOR_CONFIG?.visuals?.babyScale) || 0.3125) * placementScale;
-      const sleepScaleY = Number(window.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || 0.5;
+      const external = !!state.layoutBaby; // External broods need identical permanent render and raycast transforms.
+      const sleepScaleY = external ? (Number(window.AnimalSleepPresentation?.SLEEP_SCALE_Y) || .75)
+        : (Number(window.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || 0.5);
       const speciesDef = deps?.CREATURE_DB?.[kind] || {};
       const configuredWidths = window.SCRATCHBONES_CONFIG?.game?.livestock?.animalWidths || {};
       const adultWidth = kind === 'uumkaoii' ? 1.275 * (600 / 1375) / (451 / 641) : (Number(configuredWidths[kind]) || 1.7); // Match the corrected standing adult rather than using a wider baby.
@@ -534,7 +540,7 @@
       record.buildStage = 'avatar';
       _nestContentDebug.lastBabyBuildStage = record.buildStage;
       avatarRef = avatarApi.buildAnimalPlaneAvatarModel(THREE, idleUrl, {
-        modelWidth, modelHeight, name: `nest_sleep_${record.id}`, creatureId: kind,
+        modelWidth, modelHeight, name: `${external ? 'external_nest_baby_' : 'nest_sleep_'}${record.id}`, creatureId: kind,
         headRig: renderer.headRigForKind?.(kind) || undefined,
       });
       if (!avatarRef?.group || record.disposed || state.scene !== record.scene) {
@@ -566,13 +572,22 @@
       _nestContentDebug.lastBabyBuildStage = record.buildStage;
       let canvas = null;
       try {
-        canvas = await (window.AnimalSleepPresentation?.composeStaticFrame?.(record.root, kind, nest.genotype, true)
+        const sleep = window.AnimalSleepPresentation; // Use the same authored sleeping frame as the incubator.
+        if (external && kind === 'skeeri' && window.SkeeriRuins?.composeNestSleepFrame) {
+          const frame = sleep?.frameDescriptor?.(kind, speciesDef, true)?.frame || 'run2';
+          // Cache the exact brood palette's native artwork once per brood; no extra live rig or per-frame composition.
+          state.sleepCanvasPromise ||= Promise.resolve(window.SkeeriRuins.composeNestSleepFrame(nest.palette, frame))
+            .catch(error => { state.sleepCanvasPromise = null; throw error; });
+          canvas = await state.sleepCanvasPromise;
+        } else canvas = await (sleep?.composeStaticFrame?.(external ? null : record.root, kind, nest.genotype, true)
           || renderer.composeFrame(kind, 'idle', nest.genotype, false));
       } catch (composeError) {
+        if (external) throw composeError; // Never mark an uncolored/eyeless external baby collectible; retry after assets load.
         _nestContentDebug.lastError = String(composeError?.message || composeError);
         window.__farmLog?.(`[nest-content] baby genotype compose failed for ${kind}; using raw idle art: ${_nestContentDebug.lastError}`, 'warn');
       }
       if (!canvas) {
+        if (external) throw new Error('External sleeping baby artwork unavailable');
         record.buildStage = 'fallback-art';
         _nestContentDebug.lastBabyBuildStage = record.buildStage;
         canvas = await _loadImageCanvas(idleUrl);
@@ -585,15 +600,19 @@
       record.buildStage = 'target-planes';
       _nestContentDebug.lastBabyBuildStage = record.buildStage;
       if (!_applyBabyGenotypeCanvas(record, canvas)) throw new Error(_nestContentDebug.lastError || 'Baby sprite planes were not targetable.');
+      if (external) window.AnimalSleepPresentation?.forceHeadDown?.(avatarRef); // Permanent pose matches alpha rays; no pre-render map or transform swap.
       record.buildStage = 'ready';
       record.building = false;
       record.retryAt = 0;
       _nestContentDebug.lastBabyBuildStage = record.buildStage;
       _nestContentDebug.lastError = null;
     } catch (error) {
+      if (record.disposed) return; // Async work may finish after a floor has been unloaded.
       if (record.root && record.avatarRef === avatarRef) {
         record.root.parent?.remove?.(record.root);
         try { avatarRef?.dispose?.(); } catch (_) {}
+        for (const texture of record.ownedBabyTextures || []) texture.dispose?.();
+        record.ownedBabyTextures = null;
         record.root = null;
         record.avatarRef = null;
         record.hitPlanes = [];
@@ -617,7 +636,10 @@
     }
     function build(record) {
       if (disposed || record.disposed || record.building || record.root) return;
-      if (!nest.genotype && resolveGenotype) nest.genotype = resolveGenotype();
+      if (!nest.genotype && resolveGenotype) {
+        try { nest.genotype = resolveGenotype(); }
+        catch (error) { _babyBuildFailure(record, 'genotype', error); nextRetryAt = Math.min(nextRetryAt, record.retryAt); return; }
+      }
       if (resolveGenotype && !nest.genotype) {
         record.retryAt = performance.now() + 500;
         nextRetryAt = Math.min(nextRetryAt, record.retryAt);
@@ -872,7 +894,7 @@
   }
 
   function registerExternalNest(nest) {
-    const state={nest,mode:'external',records:nest.records}; // The room owns rig animation, disposal and the persistent count.
+    const state={nest,mode:'external',records:nest.records}; // The room owns placement, disposal and the persistent count.
     _externalNestStates.add(state);
     return ()=>_externalNestStates.delete(state);
   }

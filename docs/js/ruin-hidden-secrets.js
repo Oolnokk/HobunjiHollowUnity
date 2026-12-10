@@ -488,7 +488,7 @@
       const shrink=nestScale/.67; // Same relative reduction for the nest, babies and their spacing.
       const furniture=root.ProceduralFurniture?.buildFurnitureGroup?.('nest',0x756044);
       const nest=furniture||box('secret-skeeri-nest-'+rec.id,1.84,.19,1.84,bx,shelfY+.095*nestScale,bz,accent);
-      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,shelfY-.01,bz);
+      if(!nest.parent){nest.name='secret-skeeri-nest-'+rec.id;nest.position.set(bx,shelfY,bz);
         nest.userData.devRuinFootprintIgnore=true;group.add(nest);}
       nest.scale.setScalar(nestScale);
       const pickup={seed,roomId:String(room.id),count:spec.babies,theme:spec.theme,palette}; // One brood identity for every individual baby.

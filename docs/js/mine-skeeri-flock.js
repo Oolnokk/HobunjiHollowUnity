@@ -238,7 +238,7 @@
     const available = () => {
       if (global.GridTileAccessors?.getCurrentArea?.() && global.GridTileAccessors.getCurrentArea() !== mapId) return false;
       const p = global.Combat?.deps?.player;
-      if (!p || p.climbing || p._freeJump?.phase === 'air') return false;
+      if (!p || p.climbing || p._freeJump?.phase === 'air' || disposed) return false;
       return Math.hypot(p.x / unit() - site.x, p.y / unit() - site.z) <= 1.7;
     };
     let disposed = false, babies = null; // Shared sleeping-baby controller for this floor's brood.
