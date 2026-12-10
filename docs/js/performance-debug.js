@@ -1521,6 +1521,9 @@
   const HITCH_BROWSER_REPORT_LIMIT = 8; // Largest overlapping entries per type per report.
   const HITCH_BROWSER_TYPES = ['longtask', 'long-animation-frame']; // Optional independent browser APIs.
   const hitchBrowserObservers = new Map(), hitchBrowserRecent = []; // Bounded native entries for the unfinished interval only; decode only when a hitch matches.
+  const HITCH_GAP_EVIDENCE_LIMIT=256; // Bounded browser evidence across the pre-input and recovery windows.
+  const gapBrowserRecent=[], gapEvidenceByReport=new WeakMap(); // Shared primitive entries; released with retained reports.
+  let gapBrowserEvictedThrough=-Infinity; // Explicitly flag incomplete coverage rather than guessing causes.
   let hitchBrowserFloor = Infinity, hitchBrowserEvictedThrough = -Infinity; // Reset on scene/menu/visibility transitions.
   let hitchBrowserSupported = {}, hitchBrowserStarted = false; // Availability and lifecycle for the current active gameplay window.
   const HITCH_POST_ID = HITCH_ID + '-post'; // Lightweight end-of-game timing checkpoint.
@@ -1647,6 +1650,9 @@
         frame.id=id; frame.startMs=performance.now(); frame.endMs=0; frame.driverMs=null; frame.completed=false; frame.omitted=0;
         frame.subsystems.clear(); frame.subscribers.clear();
         frame.before=frame.after=frame.camera=frame.draws=frame.counters=frame.nativeDiagnostics=null; frame.area=null; frame.preAt=null; frame.rafTimestamp=timestamp; frame.recorderEndSampleMs=null;
+        const prior=hitchTimingPrevious; // Carry the full preceding recorder-tail cost into the next serialized row.
+        frame.previousRecorderTailMs=prior?.id===id-1&&Number.isFinite(prior.recorderEndAtMs)?Math.max(0,prior.recorderEndAtMs-prior.endMs):null;
+        frame.recorderEndAtMs=null;
         hitchTimingFrame=frame;
       },
       subscriber(id,phase,ms) {
@@ -1674,6 +1680,7 @@
             for(const report of matching){
               const rows=report.timeline.recoveryFrames;
               rows.push(row);report.intervalEndMs=Math.max(report.intervalEndMs,f.endMs);
+              extendGapEvidence(report,f.endMs);
               if(!f.after?.lunging)report.timeline.framesAfterLunge=(report.timeline.framesAfterLunge||0)+1;
               else report.timeline.framesAfterLunge=0;
               if(report.timeline.framesAfterLunge>=HITCH_POST_FRAMES||rows.length>=LUNGE_MAX_FRAMES){
@@ -1685,9 +1692,10 @@
         }
         if (hitchRecovery && f.area===hitchRecovery.area && f.id>=hitchRecovery.timeline.triggerFrameId) {
           const rows=hitchRecovery.timeline.recoveryFrames;
-          if (rows.length<HITCH_POST_FRAMES) rows.push(serializeHitchFrame(f));
+          if (rows.length<HITCH_POST_FRAMES) { rows.push(serializeHitchFrame(f)); extendGapEvidence(hitchRecovery,f.endMs); }
           if (rows.length===HITCH_POST_FRAMES) { hitchRecovery.timeline.recoveryEnded='complete'; hitchRecovery=null; }
         }
+        f.recorderEndAtMs=performance.now(); // Includes recovery-row serialization, not just state sampling.
       }
     };
     const release = root.RuntimeFrameScheduler?.registerTimingObserver?.(observer);
@@ -1705,7 +1713,7 @@
     return { frameId:f.id, schedulerStartMs:f.startMs, schedulerEndMs:f.endMs,
       schedulerMs:f.endMs-f.startMs, driverMs:f.driverMs, driverCompleted:f.completed, omittedLabels:f.omitted,
       preGameAtMs:f.preAt, rafTimestamp:f.rafTimestamp, area:f.area, before:f.before, after:f.after, camera:f.camera, draws:f.draws, nativeRender:f.nativeDiagnostics, counters:f.counters,
-      recorderEndSampleMs:numeric(f.recorderEndSampleMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
+      recorderEndSampleMs:numeric(f.recorderEndSampleMs), previousRecorderTailMs:numeric(f.previousRecorderTailMs), subsystems:sorted(f.subsystems), subscribers:sorted(f.subscribers),
       note:'Previous full scheduler frame, not exact pre-to-pre interval. Inclusive CPU wall times overlap: pre-render subscribers and nested subsystem timings are part of driver time. Never sum these rows; GPU execution and browser gaps are not measured here.' };
   }
 
@@ -1716,6 +1724,7 @@
     hitchPreAt = null; hitchPreviousStart = null; hitchPreviousMs = null; hitchObserverMs = 0;
     clearHitchTimeline('baseline reset'); hitchActivities.length=0;
     hitchBrowserRecent.length = 0; hitchBrowserFloor = Infinity; hitchBrowserEvictedThrough = -Infinity;
+    gapBrowserRecent.length=0;gapBrowserEvictedThrough=-Infinity;
   }
 
   function updateLagSnapshotStatusUI() {
@@ -1782,6 +1791,96 @@
     if (bucket.entries.length > HITCH_BROWSER_REPORT_LIMIT) bucket.entries.pop();
   }
 
+  function timelineFrames(report) {
+    const frames=new Map(); // Deduplicate overlapping input/pre/recovery snapshots by scheduler frame ID.
+    for(const row of [...(report.timeline?.inputPreFrames||[]),...(report.timeline?.preFrames||[]),...(report.timeline?.recoveryFrames||[])])
+      if(Number.isInteger(row.frameId)&&Number.isFinite(row.schedulerStartMs)&&Number.isFinite(row.schedulerEndMs))frames.set(row.frameId,row);
+    return [...frames.values()].sort((a,b)=>a.frameId-b.frameId);
+  }
+  function attachGapEvidence(report,detail,now) {
+    const evidence=gapEvidenceByReport.get(report);
+    if(!evidence||!report.browser?.[detail.type]?.supported)return;
+    const end=report.timeline.recoveryEnded==='pending'?Math.max(evidence.end,now):evidence.end;
+    if(detail.startMs>=end||detail.startMs+detail.durationMs<=evidence.start)return;
+    if(evidence.entries.length>=HITCH_GAP_EVIDENCE_LIMIT){evidence.truncated=true;return;}
+    evidence.entries.push(detail); // Same compact object may serve overlapping lunge reports.
+  }
+  function beginGapEvidence(report,now) {
+    const frames=timelineFrames(report),start=frames[0]?.schedulerStartMs??report.intervalStartMs;
+    const evidence={start,end:Math.max(now,frames.at(-1)?.schedulerEndMs??now),entries:[],truncated:gapBrowserEvictedThrough>start};
+    gapEvidenceByReport.set(report,evidence);
+    for(const detail of gapBrowserRecent)attachGapEvidence(report,detail,now);
+  }
+  function extendGapEvidence(report,end) {
+    const evidence=gapEvidenceByReport.get(report);if(evidence)evidence.end=Math.max(evidence.end,end);
+  }
+  function clippedInterval(start,end,lo,hi) {
+    if(!Number.isFinite(start)||!Number.isFinite(end))return null;
+    const a=Math.max(start,lo),b=Math.min(end,hi);
+    return b>a?[a,b]:null;
+  }
+  function unionIntervalMs(intervals) {
+    const ordered=intervals.filter(Boolean).sort((a,b)=>a[0]-b[0]); // Export only; no per-frame sorting.
+    let total=0,start=null,end=null;
+    for(const [a,b] of ordered){
+      if(start===null){start=a;end=b;}
+      else if(a<=end)end=Math.max(end,b);
+      else{total+=end-start;start=a;end=b;}
+    }
+    return start===null?0:total+end-start;
+  }
+  function summarizeFrameGaps(report) {
+    const evidence=gapEvidenceByReport.get(report),frames=timelineFrames(report),gaps=[];
+    const entries=evidence?.entries||[],activities=[...(report.timeline?.activities||[]),...(report.timeline?.recoveryActivities||[])];
+    for(let i=1;i<frames.length;i++){
+      const previous=frames[i-1],next=frames[i];
+      if(next.frameId!==previous.frameId+1||previous.area!==next.area||!previous.driverCompleted||!next.driverCompleted)continue;
+      const lo=previous.schedulerEndMs,hi=next.schedulerStartMs;
+      if(hi<lo)continue;
+      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],bySource=new Map();
+      const clip=(a,b)=>clippedInterval(a,b,lo,hi);
+      for(const entry of entries){
+        const end=entry.startMs+entry.durationMs,span=clip(entry.startMs,end);
+        if(!span)continue;
+        if(entry.type==='longtask'){tasks.push(span);continue;}
+        loafs.push(span);
+        if(Number.isFinite(entry.styleToEndMs))layout.push(clip(end-entry.styleToEndMs,end));
+        if(Number.isFinite(entry.renderPhaseMs))render.push(clip(end-entry.renderPhaseMs,end));
+        for(const script of entry.scripts||[]){
+          if(!Number.isFinite(script.startMs))continue;
+          const part=clip(script.startMs,script.startMs+script.durationMs);
+          if(!part)continue;
+          scripts.push(part);
+          const label=[script.source,script.functionName].filter(Boolean).join(' / ');
+          if(!bySource.has(label))bySource.set(label,[]);
+          bySource.get(label).push(part);
+        }
+      }
+      for(const event of activities){
+        const part=clip(event.startMs,event.endMs);if(part)producers.push(part);
+      }
+      const recorder=Number.isFinite(next.previousRecorderTailMs)?clip(lo,lo+next.previousRecorderTailMs):null;
+      const browserEnvelopeMs=unionIntervalMs([...tasks,...loafs]);
+      const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,recorder]);
+      gaps.push({previousFrameId:previous.frameId,nextFrameId:next.frameId,startMs:lo,endMs:hi,gapMs:hi-lo,
+        recorderTailMs:recorder?recorder[1]-recorder[0]:Number.isFinite(next.previousRecorderTailMs)?0:null,
+        longTaskOverlapMs:report.browser?.longtask?.supported?unionIntervalMs(tasks):null,
+        longAnimationFrameOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(loafs):null,
+        scriptOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(scripts):null,
+        renderPhaseOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(render):null,
+        styleToEndOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(layout):null,
+        producerActivityOverlapMs:unionIntervalMs(producers),
+        browserEnvelopeMs,uncoveredByReportedIntervalsMs:Math.max(0,hi-lo-measuredEnvelopeMs),
+        scriptSources:[...bySource].map(([source,spans])=>({source,overlapMs:unionIntervalMs(spans)})).sort((a,b)=>b.overlapMs-a.overlapMs).slice(0,5)});
+    }
+    return {gaps,evidenceEntries:entries.length,evidenceMayBeTruncated:!!evidence?.truncated,
+      note:'Adjacent completed same-area frames only. Browser intervals, scripts, producer activity and recorder tail may overlap; do not add their columns. LoAF envelopes/render phases are not pure CPU or GPU time. Script overlap uses up to five reported scripts per LoAF; short tasks, GC, pacing, GPU/OS and missing entries remain possible. Uncovered time is outside retained reported intervals, not a diagnosis.'};
+  }
+  function exportHitchHistory() {
+    drainHitchBrowser();
+    return JSON.parse(JSON.stringify(hitchHistory.map(report=>({...report,timeline:{...report.timeline,frameGaps:summarizeFrameGaps(report)}}))));
+  }
+
   function ingestHitchBrowser(type, entries) {
     if (!hitchEnabled) return;
     for (const entry of entries || []) {
@@ -1796,6 +1895,20 @@
           if (!report.browser?.[type]?.supported || !hitchBrowserOverlap(report, start, duration)) continue;
           detail ||= hitchBrowserDetail(type, entry, start, duration);
           attachHitchBrowser(report, detail);
+        }
+        // SW-02 retains a separate bounded timeline window so recovery and pre-input gaps can be matched at export.
+        const now=performance.now();
+        for(const report of hitchHistory){
+          const evidence=gapEvidenceByReport.get(report);
+          const end=report.timeline?.recoveryEnded==='pending'?now:evidence?.end;
+          if(!evidence||!report.browser?.[type]?.supported||start>=end||start+duration<=evidence.start)continue;
+          detail ||= hitchBrowserDetail(type,entry,start,duration);
+          attachGapEvidence(report,detail,now);
+        }
+        if(start+duration>hitchBrowserFloor&&!hitchSuspended()){
+          detail ||= hitchBrowserDetail(type,entry,start,duration);
+          gapBrowserRecent.push(detail);
+          if(gapBrowserRecent.length>HITCH_GAP_EVIDENCE_LIMIT){const removed=gapBrowserRecent.shift();gapBrowserEvictedThrough=Math.max(gapBrowserEvictedThrough,removed.startMs+removed.durationMs);}
         }
         // Older, late entries can only enrich existing reports, never a future interval.
         if (start + duration > Math.max(hitchBrowserFloor, hitch.last ?? Infinity) && !hitchSuspended()) {
@@ -2079,6 +2192,7 @@
       if(Number.isInteger(frameId)&&hitchTimingFrame)lungeRecoveries.push(report);
       else report.timeline.recoveryEnded='scheduler observer unavailable';
     }else report.kind='relative-hitch';
+    beginGapEvidence(report,ts); // Backfill pre-input browser evidence before future recovery/late delivery.
     hitchHistory.push(report);
     const limit=hitchMode==='lunge'?LUNGE_LIMIT:HITCH_LIMIT;
     if(hitchHistory.length>limit){
@@ -2197,7 +2311,7 @@
     isEnabled: () => hitchEnabled, isCapturingFrame: () => !!hitchTimingFrame && hitchEnabled, setEnabled: setHitchEnabled, noteAttack: noteHitchAttack,
     setMode:setRecorderMode, notePlayerLunge, noteRender:noteHitchRender, noteActivity:noteHitchActivity, beginActivity:beginHitchActivity, endActivity:endHitchActivity,
     yieldTimingObserver() { stopHitchTimings(); }, // Explicit benchmarks take priority without changing the preference.
-    history: () => { drainHitchBrowser(); return JSON.parse(JSON.stringify(hitchHistory)); },
+    history: exportHitchHistory,
   });
   document.addEventListener('visibilitychange', () => {
     if (!hitchEnabled) return;
