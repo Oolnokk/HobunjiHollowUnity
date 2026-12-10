@@ -206,9 +206,9 @@
   }
 
   function stickForOpener(code) {
-    // Standard face buttons and Start/Menu occupy the right thumb. Accept the
-    // raw binding or the physical controller:ButtonN source from gameplay.
-    return /^(?:controller:)?Button(?:[0-3]|9)$/.test(code || '') ? 'left' : 'right';
+    // Face buttons, Start/Menu and right-stick presses/directions occupy the right thumb.
+    // Shoulder/trigger controls retain their established right-stick navigation convention.
+    return /^(?:controller:)?(?:Button(?:[0-3]|9|11)|RightStick(?:Left|Right|Up|Down))$/.test(code || '') ? 'left' : 'right';
   }
 
   function selectedHorizontalDirection(pad) {
