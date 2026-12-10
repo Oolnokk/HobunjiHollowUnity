@@ -41,17 +41,17 @@ window.MapLayoutSystem.setFlag('templeWedding', false);
 vm.runInNewContext(read('docs/js/npc-scheduling.js'), { window });
 window.NpcScheduling.init({
   normalizeNpcArea: area => area,
-  getDecorativeFurnitureKeyByItemKey: key => ({ benchFurniture: 'bench', stoolFurniture: 'stool' })[key] || '',
-  decorativeFurnitureDefs: { bench: { sit: true }, stool: { sit: true } },
+  getDecorativeFurnitureKeyByItemKey: key => ({ benchLongFurniture: 'benchLong', stoolFurniture: 'stool' })[key] || '',
+  decorativeFurnitureDefs: { benchLong: { sit: true }, stool: { sit: true } },
 });
 const ordinary = window.MapLayoutSystem.getEffectiveMapData(temple, { minutes: 570, weekday: 'Anan', dateOrdinal: 1 }); // Morning service uses the regular pews.
 window.NpcScheduling.registerNpcStations(ordinary.npcStations, 'map_i_temple');
-for (let i = 1; i <= 11; i++) {
+for (let i = 1; i <= 24; i++) {
   const station = window.NpcScheduling.resolveNpcStationTarget(`station_temple_pew_${i}`); // Must bind to a real bench, not an inventory key.
   const authored = ordinary.npcStations.find(piece => piece.id === station.id); // Source binding after effective layout resolution.
   const bench = ordinary.furniture.find(piece => piece.id === authored.sourceFurnitureId); // Actual pew instance.
   assert(bench, `pew ${i} has a real bench`);
-  assert.equal(station.furnitureKey, 'bench');
+  assert.equal(station.furnitureKey, 'benchLong');
   assert.equal(station.c, bench.col + (bench.postX || 0));
   assert.equal(station.rotY, bench.rotY);
 }
