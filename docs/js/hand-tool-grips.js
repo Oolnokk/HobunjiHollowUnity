@@ -20,6 +20,8 @@
   const MANUAL_MELEE_SPAN_PRESET = 'manual-handle-spans-20261004-v1'; // Updates the six inspected handle ranges in older saved drafts once.
   const MANUAL_MELEE_SPAN_TOOLS = new Set(['plainssword', 'bshuakauitl', 'fishingspear', 'pickshovel', 'hoe', 'hatchet']); // Limits that migration to the manually inspected weapons.
   const TWO_HAND_SPAN_PRESET = 'paired-hand-spans-20261004-v1'; // Migrates the six weapons to separate main/offhand ranges once.
+  const TWO_HAND_SIDE_PRESET = 'paired-hand-sides-20261210-v1'; // Migrate the nine corrected grip pairs once.
+  const TWO_HAND_SIDE_TOOLS = new Set(["hatchet","hoe","grappleflail","hachututorchflail","warhammer","workhammer","pickshovel","plainssword","fishingspear"]); // Excludes B'shuakauitl and Torch Staff.
   const LONG_HAFT_GRIP_PRESET = 'long-haft-center-20261004-v1'; // Migrates the three measured long-haft weapons to their wood/tan-section centers once.
   const LONG_HAFT_GRIP_TOOLS = new Set(['bshuakauitl', 'fishingspear', 'pickshovel']); // Keeps the measured-center migration from touching other authored weapons.
   const PRIMARY_ROTATION_PRESET = 'hatchet-primary-xy-rotation-20260921-v3'; // Hatchet is the canonical right-hand grip example: propagate its X, Y, and rotation to every other tool, never its item-specific Z.
@@ -50,13 +52,13 @@
     return { enabled: false, ...identityTransform() }; // Internal compatibility only; the old point editor is hidden.
   }
 
-  // Authored by hand: light pairs share the fixed grip as their combined center;
-  // heavy main-hand ranges center on that grip, farther from the positive-Z working end.
+  // Original grip windows retain their endpoints; nine melee pairs exchange hand ownership.
   const DEFAULT_DATA = {
     schema: SCHEMA,
     secondaryGripPreset: SECONDARY_GRIP_PRESET,
     manualMeleeSpanPreset: MANUAL_MELEE_SPAN_PRESET,
     twoHandSpanPreset: TWO_HAND_SPAN_PRESET,
+    twoHandSidePreset: TWO_HAND_SIDE_PRESET,
     longHaftGripPreset: LONG_HAFT_GRIP_PRESET,
     primaryRotationPreset: PRIMARY_ROTATION_PRESET,
     rangedGripPreset: RANGED_GRIP_PRESET,
@@ -67,8 +69,8 @@
       hatchet: {
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0106 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
-        primaryGripSpan: { enabled: true, startZ: -0.0606, endZ: 0.0394 }, // Main-hand range used only by 2H attack poses.
-        secondaryGripSpan: { enabled: true, startZ: 0.1, endZ: 0.2 }, // Offhand range paired with the main-hand range.
+        primaryGripSpan: { enabled: true, startZ: 0.1, endZ: 0.2 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.0606, endZ: 0.0394 }, // Former right-hand range.
         toolScale: 1,
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0106 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
@@ -88,8 +90,8 @@
       hoe: {
         primaryGrip: { position: { x: -0.04, y: -0.04, z: 0 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
-        primaryGripSpan: { enabled: true, startZ: -0.06, endZ: 0.06 }, // Main-hand range used only by 2H attack poses.
-        secondaryGripSpan: { enabled: true, startZ: 0.2, endZ: 0.4 }, // Offhand range paired with the main-hand range.
+        primaryGripSpan: { enabled: true, startZ: 0.2, endZ: 0.4 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.06, endZ: 0.06 }, // Former right-hand range.
         toolScale: 1,
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: 0 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
@@ -115,32 +117,36 @@
       grappleflail: {
         toolScale: 1, // Grip/weapon scale remains authoritative for the entire generated rope + grapple head.
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.18 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
-        primaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Heavy rigid haft; the rope and head follow independently.
-        secondaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 },
+        primaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Former right-hand range.
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 }, // Retain the former implicit ranged fallback.
       },
       hachututorchflail: {
         toolScale: 1, // Conservative starting scale; the user can calibrate the haft dimensions in the Attack Editor.
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.18 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } }, // Haft-only hand target; never follows the swinging chain or brazier.
-        primaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Heavy attack's right-hand range on the rigid haft.
-        secondaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 }, // Optional second-hand grip stays on the rigid haft.
+        primaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Former right-hand range.
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0, endZ: 0.12 }, // Retain the former implicit ranged fallback.
       },
       warhammer: {
         toolScale: 1.3,
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.18 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
-        primaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 },
-        secondaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 },
+        primaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Former right-hand range.
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 }, // Retain the former implicit ranged fallback.
       },
       workhammer: {
         toolScale: 1,
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.18 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
-        primaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 },
-        secondaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 },
+        primaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.24, endZ: -0.12 }, // Former right-hand range.
+        rangedSecondaryGripSpan: { enabled: true, startZ: 0.02, endZ: 0.14 }, // Retain the former implicit ranged fallback.
       },
       pickshovel: {
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0178 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
-        primaryGripSpan: { enabled: true, startZ: -0.2378, endZ: -0.1178 }, // Main-hand range translated around the measured brown-haft center.
-        secondaryGripSpan: { enabled: true, startZ: 0.0822, endZ: 0.2022 }, // Offhand range stays opposite the main range around the fixed 1H grip.
+        primaryGripSpan: { enabled: true, startZ: 0.0822, endZ: 0.2022 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.2378, endZ: -0.1178 }, // Former right-hand range.
         toolScale: 1,
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.0178 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
@@ -159,8 +165,8 @@
         toolScale: 1.3,
         primaryGrip: { position: { x: -0.04, y: -0.04, z: -0.2672 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         gripMode: null,
-        primaryGripSpan: { enabled: true, startZ: -0.2822, endZ: -0.2522 }, // Main-hand range used only by 2H attack poses.
-        secondaryGripSpan: { enabled: true, startZ: -0.245, endZ: -0.225 }, // Offhand range paired with the main-hand range.
+        primaryGripSpan: { enabled: true, startZ: -0.245, endZ: -0.225 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.2822, endZ: -0.2522 }, // Former right-hand range.
         rangedPrimaryGrip: { position: { x: -0.04, y: -0.04, z: -0.2672 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } },
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
@@ -197,8 +203,8 @@
         toolScale: 1.15,
         primaryGrip: { position: { x: -0.04, y: -0.04, z: 0 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } }, // Fixed melee grip from the October 7 editor export; attack ranges remain independently authored.
         gripMode: null,
-        primaryGripSpan: { enabled: true, startZ: -0.3522, endZ: -0.2322 }, // Main-hand range translated around the measured long wood-section center.
-        secondaryGripSpan: { enabled: true, startZ: -0.0722, endZ: 0.0478 }, // Offhand attack range retained independently of the fixed melee grip.
+        primaryGripSpan: { enabled: true, startZ: -0.0722, endZ: 0.0478 }, // Former left-hand range.
+        secondaryGripSpan: { enabled: true, startZ: -0.3522, endZ: -0.2322 }, // Former right-hand range.
         rangedPrimaryGrip: { position: { x: 0.04, y: -0.04, z: 0.1522 }, rotationDeg: { pitch: 90, yaw: -90, roll: 0 } }, // Independently authored ranged grip retained from the editor export.
         rangedSecondaryGripSpan: { enabled: false, startZ: 0, endZ: 0 },
         rangedGripMode: null,
@@ -3467,7 +3473,9 @@
     const resetAuthoredHandRotations = next.authoredHandRotationsPreset !== AUTHORED_HAND_ROTATIONS_PRESET; // Prior drafts get the corrected hand rotations once, without migrating tool placement.
     next.schema = SCHEMA;
     next.secondaryGripPreset = SECONDARY_GRIP_PRESET;
+    const swapSavedHandSides = next.twoHandSidePreset !== TWO_HAND_SIDE_PRESET; // Existing drafts only.
     next.twoHandSpanPreset = TWO_HAND_SPAN_PRESET;
+    next.twoHandSidePreset = TWO_HAND_SIDE_PRESET;
     next.manualMeleeSpanPreset = MANUAL_MELEE_SPAN_PRESET;
     next.longHaftGripPreset = LONG_HAFT_GRIP_PRESET;
     next.primaryRotationPreset = PRIMARY_ROTATION_PRESET;
@@ -3529,6 +3537,11 @@
         primaryGrip: entry.rangedPrimaryGrip,
       });
       entry.rangedGripMode = normalizeGripMode(entry.rangedGripMode ?? entry.gripMode);
+      // Preserve the ranged fallback above; older migrations below install corrected defaults.
+      if (swapSavedHandSides && Object.hasOwn(rawTools, toolKey) && TWO_HAND_SIDE_TOOLS.has(toolKey) &&
+          entry.primaryGripSpan.enabled && entry.secondaryGripSpan.enabled) {
+        [entry.primaryGripSpan, entry.secondaryGripSpan] = [entry.secondaryGripSpan, entry.primaryGripSpan];
+      }
       if (resetManualMeleeSpans && MANUAL_MELEE_SPAN_TOOLS.has(toolKey)) {
         entry.secondaryGripSpan = clone(fallbackEntry.secondaryGripSpan);
         entry.rangedSecondaryGripSpan = clone(fallbackEntry.rangedSecondaryGripSpan);
@@ -4771,7 +4784,7 @@
       primaryGrip: authoredPrimaryGripForTool(toolKey, currentGripContext()),
       primaryGripSpan: primaryGripSpanForTool(toolKey, currentGripContext()),
       primaryTarget: primaryGripForTool(toolKey, currentGripContext(), identity),
-      latestChange: 'Long-haft 1H grips are centered on measured wood/tan sprite sections; melee 2H ranges stay paired around that fixed grip.',
+      latestChange: 'Nine melee 2H grip pairs exchanged hand ownership; staff exceptions and fixed/ranged grips unchanged.',
       secondaryGripSpan: secondaryGripSpanForTool(toolKey, currentGripContext()),
       weaponHandMode: weaponHandModeForTool(toolKey),
       authoredPoseFlags: inAttackEditor() ? editorSecondaryGripStateSnapshot() : null,
