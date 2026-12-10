@@ -2663,6 +2663,9 @@
         artifactPedestal: { itemKey: 'artifactPedestalFurniture', icon: '🏛️', name: 'Artifact Pedestal', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'any', fixture: true, desc: 'Garanki’s display pedestal for donated artifacts.' },
         statue:        { itemKey: 'statueFurniture',        icon: '🗿', name: 'Weathered Statue',     modelFile: 'statue_weathered.glb',         price: 30, fw: 1, fd: 1, color: 0x54585e, area: 'any',      desc: 'A weathered stone statue, worn by time.' },
         stonePedestal: { itemKey: 'colorPoolsAltarFurniture', icon: '🎨', name: 'Color Pools Altar', price: 0, fw: 1, fd: 1, color: 0x7b7466, area: 'interior', desc: 'A strange stone altar used to paint trained animals in Banubu’s hidden Color Pools.', fixture: true },
+        colorPoolRed: { itemKey: 'colorPoolRedFurniture', icon: '🎨', name: 'Red Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0xa62f38, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolGreen: { itemKey: 'colorPoolGreenFurniture', icon: '🎨', name: 'Green Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x2e8b57, intensity: 0.45, distance: 3.5, height: 0.48 } },
+        colorPoolBlue: { itemKey: 'colorPoolBlueFurniture', icon: '🎨', name: 'Blue Stone Color Pool', price: 0, fw: 2, fd: 2, color: 0x808080, area: 'interior', desc: 'A broad stone vessel of colored liquid.', fixture: true, light: { color: 0x173f8f, intensity: 0.45, distance: 3.5, height: 0.48 } },
         stool:         { itemKey: 'stoolFurniture',         icon: '🪑', name: 'Round Stool',          modelFile: 'stool_round.glb',              price: 10, fw: 1, fd: 1, color: 0x7a5c3a, area: 'any',      desc: 'A simple round stool.', sit: true },
         tableLong:     { itemKey: 'tableLongFurniture',     icon: '🍽️', name: 'Long Table',           modelFile: 'table_long.glb',               price: 42, fw: 4, fd: 1, color: 0x7a5c3a, area: 'interior', desc: 'A long communal dining table.' },
         tableRound:    { itemKey: 'tableRoundFurniture',    icon: '🍽️', name: 'Round Table',          modelFile: 'table_round.glb',              price: 28, fw: 2, fd: 2, color: 0x7a5c3a, area: 'interior', desc: 'A round wooden dining table.' },
@@ -16191,7 +16194,6 @@
               surfaceYAt: (col, row) => tileSurfaceYInArea(bGrid?.[row]?.[col], mapId),
             });
           }
-          window.ColorPoolsSystem?.decorateScene?.({ THREE, scene: bScene, mapData }); // Renders Color Pools metadata as the three tinted 2x2 water surfaces without adding a second cave-generation path.
           window.BanubuCaveClouds?.decorate?.({ THREE, scene: bScene, mapData }); // Authored low clouds and nearby cool lights only in Banubu's cavern.
           // Key-gated locale-cavern doors are authored connector metadata, not holes
           // punched into the footprint mesh. The wall therefore remains visually
