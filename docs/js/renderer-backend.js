@@ -234,5 +234,89 @@
     return renderer?.hobunjiDeviceState ? { ...renderer.hobunjiDeviceState } : null;
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats };
+  // Three r187's native geometry/attribute managers own these GPU buffers.
+  // Register disposal before uploading anything; never allocate a parallel
+  // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
+  const PROP_UPLOAD_MIN_BYTES = 0; // Arrival experiment also warms small geometry.
+  function createArrivalGeometryUpload(renderer, geometry) {
+    const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
+    const device = backend?.device; // A job is tied to this exact device and native manager generation.
+    if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
+      || !backend?.isWebGPUBackend || !device || typeof device.pushErrorScope !== 'function' || typeof device.popErrorScope !== 'function' || renderer._isDeviceLost || renderer.hobunjiDisposed
+      || typeof geometries?.initGeometry !== 'function' || typeof geometries.has !== 'function'
+      || typeof attributes?.update !== 'function' || typeof attributes.has !== 'function'
+      || typeof attributes.delete !== 'function' || typeof attributes.data?.delete !== 'function'
+      || typeof backend.getBufferAttribute !== 'function' || typeof backend.has !== 'function' || typeof backend.get !== 'function' || typeof backend.delete !== 'function'
+      || !geometry?.isBufferGeometry) return null;
+    const entries = Object.values(geometry.attributes).map(attr => ({attr,type:1})); // r187 AttributeType.VERTEX.
+    if (geometry.index) entries.push({attr:geometry.index,type:2}); // r187 AttributeType.INDEX.
+    if (!entries.length || entries.some(({attr,type})=>!attr?.isBufferAttribute || attr.isInterleavedBufferAttribute
+      || attr.isStorageBufferAttribute || attr.isInstancedBufferAttribute || attr.normalized
+      || backend.getBufferAttribute(attr)!==attr
+      || (type===1 ? !(attr.array instanceof Float32Array) : !(attr.array instanceof Uint16Array || attr.array instanceof Uint32Array))
+      || !attr.array.byteLength)) return null;
+    const bytes = entries.reduce((sum,e)=>sum+e.attr.array.byteLength,0);
+    if(bytes<PROP_UPLOAD_MIN_BYTES) return null;
+    const current = () => renderer._initialized===true && !renderer._isDeviceLost && !renderer.hobunjiDisposed
+      && renderer.backend===backend && backend.device===device && renderer._geometries===geometries && renderer._attributes===attributes
+      && (!renderer.hobunjiDeviceState || renderer.hobunjiDeviceState.status==='ok');
+    if(!current())return null;
+    // Registration installs Three's geometry dispose listener for *all* attributes,
+    // including ones pre-uploaded but never drawn.
+    if (!geometries.has(geometry)) geometries.initGeometry(geometry);
+    let cursor=0, pending=null, failure=null; // Error-scope results are observed on later renders; callbacks never publish or retain the scene.
+    return {
+      bytes, current,
+      step() {
+        if(!current())return {cancelled:true};
+        if(failure)throw failure;
+        if(pending)return {waiting:true,bytes:0};
+        if(cursor>=entries.length)return {done:true,bytes:0};
+        const {attr,type}=entries[cursor];
+        if (attributes.has(attr)) { cursor++; return {done:false,bytes:0}; } // Shared or previously drawn attributes stay owned by Three.
+        const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
+        try {
+          for(const filter of ['out-of-memory','internal','validation']) { device.pushErrorScope(filter); scopes.push(filter); }
+          attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+        } catch(error) {
+          // r187 Attributes.update creates a cache entry *before* allocating the
+          // buffer. A failed allocation leaves an incomplete entry that would
+          // otherwise throw during geometry.dispose and skip remaining buffers.
+          if (attributes.has(attr) && attributes.get(attr).version===undefined) {
+            attributes.data.delete(attr);
+            if (backend.has(attr)) { try { backend.get(attr).buffer?.destroy(); } finally { backend.delete(attr); } }
+            renderer.info?.destroyAttribute?.(attr);
+          }
+          throw error;
+        } finally {
+          const results=[];
+          while(scopes.length){scopes.pop();try{results.push(device.popErrorScope());}catch(error){failure=error;}}
+          if(results.length){
+            pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{pending=null;});
+          }
+        }
+        cursor++;
+        return {done:false,bytes:attr.array.byteLength}; // Final publication waits for the last attribute's error-scope result.
+      },
+    };
+  }
+
+  // Run only under the opaque loader. The manager owns the actual geometry's
+  // buffers, including disposal on later terrain edits; no parallel buffers.
+  function* warmStaticGeometry(renderer, geometries) {
+    if (backendOf(renderer)!=='webgpu' || String(THREE?.REVISION)!=='187')
+      throw Error('GPU warmup requires native Three r187 WebGPU');
+    for (const geometry of geometries) {
+      const upload=createArrivalGeometryUpload(renderer,geometry);
+      if (!upload) { yield 'skipped'; continue; }
+      for (;;) {
+        const result=upload.step();
+        if(result.cancelled)throw Error('renderer changed during GPU warmup');
+        if(result.done){yield 'uploaded';break;}
+        yield 'pending'; // Error scopes resolve before the next submission.
+      }
+    }
+  }
+
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, warmStaticGeometry };
 })();
