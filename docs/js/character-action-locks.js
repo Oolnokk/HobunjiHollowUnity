@@ -128,7 +128,7 @@
   const livestockHarvestStaging = new URL('livestock-harvest-staging.js?v=20261119dairyWild1', base).href; // Loads exact multi-avatar harvest playback plus staging before FarmAnimals is assigned.
   const social = new URL('social-action-wheel.js?v=20261204h67c831f', base).href;
   const socialArchAdapter = new URL('social-action-wheel-arch-adapter.js?v=20261202inputMigration3', base).href; // Keeps the centered wheel while sharing selection-arch hold/wheel/release controls and HUD styling.
-  const controllerSelectionUi = new URL('controller-selection-ui.js?v=20261204archOverflow3', base).href; // Gives held controller arches opener-based navigation without an authored mode shift.
+  const controllerSelectionUi = new URL('controller-selection-ui.js?v=20261210heldWorldStick2', base).href; // Gives held controller arches opener-based navigation without an authored mode shift.
   const archButtonLabels = new URL('arch-button-labels.js?v=20261204h8c13415', base).href; // Adds centered non-attack meanings plus live lower-right configured-input subscripts to gameplay arch icons.
   const inputDefaultsResetUi = new URL('input-default-reset-ui.js?v=20261119cfShortCull1', base).href; // Adds independent keyboard/controller Reset to Defaults buttons after the Settings binding lists render.
   const bandageSystem = new URL('bandage-system.js?v=20261206h33b376e', base).href; // Bandaging yields to these action locks and must exist before the post-load Potion Select adapter can route quick taps into it.
