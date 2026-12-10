@@ -205,5 +205,37 @@ async function settle(promise) {
   assert.equal(loadEvents, 4, 'start and completion each notify exactly once for success and failure');
   unsubscribe();
 
+  // Real timer path: a requested full-residency job may not have started
+  // when the initial settle timer fires.
+  let clock=0,nextTimer=0;
+  const timers=new Map();
+  windowStub.performance.now=()=>clock;
+  windowStub.setTimeout=(cb,ms)=>{const id=++nextTimer;timers.set(id,{cb,at:clock+ms});return id;};
+  windowStub.clearTimeout=id=>timers.delete(id);
+  const advance=async ms=>{
+    clock+=ms;
+    const due=[...timers].filter(([,timer])=>timer.at<=clock);
+    for(const [id,timer] of due)if(timers.delete(id))timer.cb();
+    for(let i=0;i<10;i++)await Promise.resolve();
+  };
+  windowStub.__hobunjiGameStarted=true;
+  let residency=null,cancelled=[];
+  windowStub.WildernessChunks={wantsFullArrival:()=>true,arrivalStatus:()=>residency,cancelGeneration:(g,r)=>cancelled.push([g,r])};
+  await settle(runtime.show({reason:'npc-area-placement'}));
+  const gen=runtime.getDebug().generation;
+  const waiting=runtime.hide('npc-area-ready');
+  assert.equal(runtime.hide('npc-area-ready'),waiting,'duplicate ready signal shares the settle barrier');
+  await advance(21000);
+  assert.equal(runtime.isVisible(),true,'full residency not yet started must survive the normal 20s timeout');
+  residency={status:'preparing',loaded:5,total:9};
+  await advance(30000);
+  assert.equal(runtime.isVisible(),true,'active residency keeps loader open');
+  residency={status:'ready',loaded:9,total:9};
+  assert.equal(runtime.markAreaPrepared(gen),true);
+  await advance(120);
+  await advance(1000);
+  await waiting;
+  assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
+  assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
   console.log('Loading screen map/building timing, Tankan spacing, race, and progress guard passed.');
 })().catch(err => { console.error(err); process.exit(1); });
