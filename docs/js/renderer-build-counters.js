@@ -17,7 +17,7 @@
   const clock = () => performance.now();
   const totals = { renderObjects: 0, renderObjectsMs: 0, nodeBuilds: 0, nodeBuildsMs: 0, programs: 0, programsMs: 0, pipelines: 0, pipelinesMs: 0 };
   const events = []; // { at, kind, ms, label }
-  let installedOn = null;
+  let installedOn = null, installedManagers = null; // Device recovery replaces managers on the same renderer.
   const round = n => Math.round(n * 1000) / 1000;
 
   // Unnamed meshes are labelled by their nearest named ancestor (`ancestor>Mesh`), so churn from
@@ -59,10 +59,11 @@
   }
 
   function install(renderer) {
-    if (!renderer?.isWebGPURenderer || installedOn === renderer) return false;
+    if (!renderer?.isWebGPURenderer) return false;
     const objects = renderer._objects, nodes = renderer._nodes, backend = renderer.backend;
     if (!objects || !nodes || !backend) return false; // Not initialised yet: renderer-backend calls again after init().
-    installedOn = renderer;
+    if(installedOn===renderer && installedManagers?.objects===objects && installedManagers.nodes===nodes && installedManagers.backend===backend)return false;
+    installedOn = renderer; installedManagers={objects,nodes,backend};
     // createRenderObject(nodes, geometries, renderer, object, material, scene, camera, lights, context, clipping, passId)
     wrap(objects, 'createRenderObject', 'renderObjects', a => label(a[3], a[4]));
     // getForRender(renderObject) builds a node graph + WGSL only when the render object has none and the

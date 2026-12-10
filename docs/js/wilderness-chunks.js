@@ -286,7 +286,7 @@
       this.queue.delete(key);
       const bounds = this.boundsFor(cx, cz);
       const group = this.createChunkGroup(cx, cz);
-      const ctx = { mapId: this.mapId, key, cx, cz, bounds, group, payload: null };
+      const ctx = { mapId: this.mapId, key, cx, cz, bounds, group, payload: null, forceSynchronous: false }; // Stages must bypass async work when a current chunk is promoted.
       try {
         this.staged = { key, cx, cz, bounds, group, ctx, iterator: this.buildChunkStages(ctx), workMs: 0, steps: 0 };
       } catch (error) {
@@ -301,6 +301,8 @@
       const staged = this.staged;
       if (!staged) return null;
       const callStart = performance.now();
+      const forceSynchronous = budgetMs === Infinity; // The current-chunk load path cannot await a browser task or GPU error scope.
+      staged.ctx.forceSynchronous = forceSynchronous;
       try {
         for (;;) {
           const stepStart = performance.now();
@@ -308,13 +310,19 @@
           const stepEnd=performance.now(),stepMs=stepEnd-stepStart;
           staged.workMs += stepMs;
           staged.steps++;
-          this.lastStage={checkpoint:typeof result.value==='string'?result.value:result.done?'build complete':'feature boundary',ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
+          const nextFrame = !result.done && result.value?.nextFrame === true; // Explicit scheduler boundary; ordinary string checkpoints still share the CPU budget.
+          const checkpoint = typeof result.value==='string'?result.value:result.done?'build complete':nextFrame&&typeof result.value.checkpoint==='string'?result.value.checkpoint:'feature boundary';
+          this.lastStage={checkpoint,ms:stepMs,key:staged.key,startMs:stepStart,endMs:stepEnd};
           this.maxStageMs=Math.max(this.maxStageMs,stepMs);
           if (result.done) {
             this.staged = null;
             const record=this.finishLoad(staged.key, staged.cx, staged.cz, staged.bounds, staged.group, result.value || staged.ctx.payload, staged.workMs);
             const endMs=performance.now();this.lastIntegration={key:staged.key,startMs:stepEnd,endMs,ms:endMs-stepEnd};
             return record;
+          }
+          if (nextFrame) {
+            if (forceSynchronous) throw new Error('Chunk stage must bypass next-frame waits during synchronous completion');
+            return null; // Do not spin on an unresolved asynchronous result within this frame's remaining budget.
           }
           if (performance.now() - callStart >= budgetMs) return null;
         }
@@ -478,6 +486,12 @@
       let budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start); // Shared retirement and construction budget.
       const currentKey=chunkKey(this.centerCx,this.centerCz);
       const needsCurrent=!this.loaded.has(currentKey)&&(this.staged?.key===currentKey||this.queue.has(currentKey)); // Arrival terrain takes precedence over disposal backlog.
+      if(needsCurrent&&this.staged&&this.staged.key!==currentKey){
+        const old=this.staged; // A background GPU wait must not hold up a newly entered chunk.
+        this.cancelStaged('current-chunk-priority',true);
+        const distance=chebyshev(old.cx,old.cz,this.centerCx,this.centerCz);
+        if(this.residencyMode!=='streamed'||distance<=LOAD_RADIUS)this.enqueue(old.cx,old.cz,distance);
+      }
       if(this.retiring.length&&!needsCurrent){
         if(budget>0)this.stepRetiring(budget);
         budget=STAGED_BUILD_FRAME_BUDGET_MS-(performance.now()-start);
@@ -905,6 +919,7 @@
     for (const controller of zones.values()) {
       const expectedGroups = new Set([...controller.loaded.values()].map(record => record.group));
       if(controller.staged?.group)expectedGroups.add(controller.staged.group); // Used to distinguish registered groups from leaked scene groups.
+      if(controller.staged)expectedGroups.add(controller.staged.group); // The staged group is intentionally attached before registry publication.
       const sceneGroups = controller.scene?.children?.filter(child => child.userData?.wildernessChunk) || [];
       const orphanGroups = sceneGroups.filter(group => !expectedGroups.has(group));
       const objectCounts = {}; // Counts resident chunk descendants by useful render/object type for the mobile report.
@@ -929,6 +944,7 @@
         if (!expectedGroups.has(parent)) escapedSpatialObjects.push(object.name || '(unnamed spatial object)');
       });
       const detachedRecords = [...controller.loaded.values()].filter(record => record.group.parent !== controller.scene);
+      if(controller.staged&&controller.staged.group.parent!==controller.scene)detachedRecords.push(controller.staged);
       const outOfRadius = controller.centerCx == null || controller.residencyMode !== 'streamed' ? [] : [...controller.loaded.values()].filter(record =>
         chebyshev(record.cx, record.cz, controller.centerCx, controller.centerCz) > UNLOAD_RADIUS
       );
@@ -957,7 +973,7 @@
       zoneReports.push({
         mapId: controller.mapId, active: controller.mapId === activeArea,
         center: controller.centerCx == null ? null : `${controller.centerCx},${controller.centerCz}`,
-        registered: controller.loaded.size, sceneGroups: sceneGroups.length,
+        registered: controller.loaded.size, stagedKey: controller.staged?.key||null, sceneGroups: sceneGroups.length,
         objectCounts,
         orphanGroups: orphanGroups.map(group => group.name || '(unnamed)'),
         escapedSpatialObjects,
@@ -980,7 +996,7 @@
     const lines = [`Chunk residency audit: ${audit.ok ? 'PASS' : `FAIL (${audit.issues.length})`} active=${audit.activeArea || '(none)'}`];
     for (const zone of audit.zones) {
       const objectSummary = Object.entries(zone.objectCounts).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${type}:${count}`).join(',');
-      lines.push(`${zone.mapId}${zone.active ? '*' : ''}: center=${zone.center || '-'} registry=${zone.registered} scene=${zone.sceneGroups} inactive=${zone.inactiveSeconds}s objects=[${objectSummary || 'none'}]`);
+      lines.push(`${zone.mapId}${zone.active ? '*' : ''}: center=${zone.center || '-'} registry=${zone.registered} staged=${zone.stagedKey||'-'} scene=${zone.sceneGroups} inactive=${zone.inactiveSeconds}s objects=[${objectSummary || 'none'}]`);
     }
     if (audit.issues.length) lines.push(...audit.issues.map(issue => `! ${issue}`));
     else lines.push('No orphan, detached, duplicate, out-of-radius, or overdue inactive chunk groups found.');
@@ -1033,6 +1049,11 @@
         ' crossings=' + zone.centerChanges + ' lunge-priority=' + zone.lungePrioritizedBuilds + ' dropped=' + zone.queueDrops + ' cancelled=' + zone.stagedCancels +
         ' rebuilds=' + zone.rebuilds + (zone.lastRebuild ? ' (' + zone.lastRebuild.reason + ': ' + zone.lastRebuild.chunks + ')' : '')
       );
+    }
+    const uvUpload=window.TerrainJigsawUV?.snapshot?.(); // Mobile diagnostics for the same counters used by the hitch recorder.
+    if(uvUpload?.stagedUv){
+      const u=uvUpload.stagedUv;
+      lines.push('terrain GPU: '+(uvUpload.stagedUvGpuUploadEnabled?'ON':'OFF')+' jobs='+u.gpuUploadJobs+' done='+u.gpuUploadCompleted+' steps='+u.gpuUploadSteps+' bytes='+u.gpuUploadBytes+' wait='+u.gpuUploadWaitFrames+' budget='+u.gpuUploadBudgetDeferrals+' fallback='+u.gpuUploadFallbacks+' cancel='+u.gpuUploadCancelled+' timeout='+u.gpuUploadTimeouts+' error='+u.gpuUploadErrors+' cleanupError='+u.gpuUploadCleanupErrors+' peakMs='+Number(u.gpuUploadStepMsMax||0).toFixed(2));
     }
     const slushPrediction = window.SlushDistanceLimit?.snapshot?.(); // Mobile-visible proof diagnostics.
     if (slushPrediction) lines.push('slush certificates: ' + (slushPrediction.predictiveEnabled ? 'on' : 'off') +
@@ -1118,7 +1139,15 @@
     refreshDebugText(true);
   }
 
+  // Exact active staged context only; old cached loaders and manually baked groups cannot wait.
+  function canWaitForGpu(group) {
+    const controller=zones.get(group?.userData?.wildernessChunkMapId),staged=controller?.staged; // No scene scan or additional queue.
+    return !!staged&&staged.group===group&&staged.ctx.forceSynchronous!==true&&
+      (staged.cx!==controller.centerCx||staged.cz!==controller.centerCz); // A newly entered chunk never waits for asynchronous GPU preparation.
+  }
+
   window.WildernessChunks = {
+    canWaitForGpu,
     setLungePriorityEnabled(value) { lungePriorityEnabled = value !== false; return lungePriorityEnabled; },
     isLungePriorityEnabled: () => lungePriorityEnabled,
     init,

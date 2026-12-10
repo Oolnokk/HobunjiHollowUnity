@@ -294,7 +294,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       `visible=${state.visible} generation=${state.generation}`,
       `reason=${state.reason} area=${area ?? 'unknown'}`,
       `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
-      `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
+      `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} exactArt=${state.settle?.exactArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
       `residency=${JSON.stringify(state.settle?.residency||null)}`,
       `fullPreload=${JSON.stringify(window.FullPreloadRuntime?.snapshot?.()||null)}`,
       `surfaceReady=${state.settle?.surfaceReady ?? '-'} audio=${JSON.stringify(window.HobunjiAudioMix?.debug?.()||null)}`,
@@ -686,6 +686,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     els.root.classList.add('visible');
     els.context.textContent = state.contextText;
     els.context.style.display = state.contextText ? 'block' : 'none';
+    if(els.preloadStatus){els.preloadStatus.textContent='';els.preloadStatus.style.display='none';}
     syncOnboardingForeground();
     renderScript(els, DEFAULT_SETTINGS, 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = '25%';
@@ -788,9 +789,17 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const expectsResidency = needsWarmup && window.WildernessChunks?.wantsFullArrival?.(safeCurrentArea()) === true; // Covers the interval before the first preparation frame.
         const residencyPending = residency?.status==='preparing' || (expectsResidency&&!residency);
         const surfaceReady = !needsWarmup || residencyPending || !state.destinationReady || window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(safeCurrentArea(),generation) !== false; // Wait for destination snow/slush geometry and its texture bake after terrain residency.
+        const exactArt=needsWarmup?window.SelectiveArrivalPreparation?.snapshot?.():null;
+        const exactPending=exactArt?.generation===generation?exactArt.pending:0;
+        if(needsWarmup&&state.els?.preloadStatus){
+          const label=state.els.preloadStatus;
+          label.style.display='block';
+          const finishingLabel = state.settle.fullPreload?.generation === generation ? 'Finishing startup preparation…' : 'Finishing arrival preparation…'; // Keep startup and ordinary arrival distinct after detailed preparation completes.
+          label.textContent=residencyPending?'Preparing terrain…':campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':finishingLabel;
+        }
         state.settle.surfaceReady = surfaceReady;
-        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;state.settle.residency=residency;
-        if (pending || initialArt || campPending || residencyPending || !surfaceReady || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
+        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.exactArt=exactPending; state.settle.campPending=campPending;state.settle.residency=residency;
+        if (pending || initialArt || exactPending || campPending || residencyPending || !surfaceReady || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;

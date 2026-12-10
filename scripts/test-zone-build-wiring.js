@@ -41,7 +41,7 @@ const stripGenerator = (text, header, until) => {
   assert.ok(to > from, `end marker for ${header}`);
   return text.slice(0, from) + text.slice(to);
 };
-let scrubbed = stripGenerator(body, 'function* buildRuntimeChunkStages(ctx) {', 'const buildRuntimeChunk = ctx =>'); // The streamed-chunk stages (their own scheduler).
+let scrubbed = stripGenerator(body, 'function* buildRuntimeChunkStages(ctx, paced = true) {', 'const buildRuntimeChunk = ctx =>'); // The streamed-chunk stages (their own scheduler).
 scrubbed = stripGenerator(scrubbed, 'function* disposeRuntimeChunkStages(record) {', 'const disposeRuntimeChunk = '); // The streamed-chunk disposal stages (same scheduler as the build stages).
 scrubbed = stripGenerator(scrubbed, 'function* phaseBreak()', 'beginPhase();\n'); // The one suspension point itself.
 const yieldTokens = [...scrubbed.matchAll(/\byield\b\*?(?: phaseBreak\(\))?/g)].map(match => ({ at: match.index, text: match[0] }));
@@ -74,4 +74,8 @@ assert.ok(driverAt > 0, 'index.html loads the driver with a cache token');
 assert.ok(driverAt < index.indexOf('js/remote-area-tick.js?v='), 'the driver loads before RemoteAreaTick');
 assert.ok(driverAt < index.indexOf('src="game.js?v='), 'the driver loads before game.js');
 
+const entry=game.slice(game.indexOf('async function enterZone('),game.indexOf('// Town/zone building mesh spawning',game.indexOf('async function enterZone('))); // Local entry must own the producer before scene activation.
+const prepareAt=entry.indexOf('window.TerrainRenderChunks?.prepareZoneGround?.(zi.scene, zi.pathNet?.globalGroundMesh)');
+assert(prepareAt>entry.indexOf("ensureZoneFeature('treasure'") && prepareAt<entry.indexOf('currentArea = mapId;'), 'local terrain preparation follows zone construction/features and precedes activation');
+assert(!body.includes('prepareZoneGround'), 'remote-only zone builds do not perform local ground preparation');
 console.log('zone build wiring checks passed');

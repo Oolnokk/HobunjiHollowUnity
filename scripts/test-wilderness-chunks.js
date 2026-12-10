@@ -515,3 +515,80 @@ console.log('PASS whole-zone residency, edit, next-entry rollback and cancellati
   assert.ok(caught,'GPU scope failure is observable by residency fallback');
   console.log('PASS native GPU cache ownership, shared attribute exclusion, scope wait and stale-error protection');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+// Explicit frame boundaries for future GPU uploads: no busy waiting, and
+// immediate current-chunk promotion must bypass asynchronous stages.
+{
+  const api=context.WildernessChunks, scene=new Group(), events=[];
+  let ready=false, finalized=0;
+  const ctl=api.createZone({
+    mapId:'gpu-frame-boundary',scene,cols:200,rows:200,
+    buildChunk:()=>({}),
+    buildChunkStages:function*(ctx){
+      try {
+        events.push('cpu');
+        assert.strictEqual(api.canWaitForGpu(ctx.group),!ctx.forceSynchronous,'only active paced context can wait');
+        while(!ready&&!ctx.forceSynchronous){
+          assert.strictEqual(api.canWaitForGpu(ctx.group),true);
+          events.push('wait');
+          yield {checkpoint:'gpu wait',nextFrame:true};
+        }
+        assert.strictEqual(api.canWaitForGpu(ctx.group),!ctx.forceSynchronous);
+        events.push(ctx.forceSynchronous?'sync fallback':'gpu ready');
+        yield 'finish CPU';
+        return {completed:true};
+      } finally {finalized++;}
+    }
+  });
+  ctl.beginStaged(2,2);
+  assert.strictEqual(ctl.stepStaged(10000),null);
+  assert.strictEqual(events.join(','),'cpu,wait','one async checkpoint despite generous budget');
+  assert.strictEqual(ctl.lastStage.checkpoint,'gpu wait');
+  assert.strictEqual(ctl.loaded.size,0);
+  assert.strictEqual(api.canWaitForGpu(new Group()),false,'unrelated group cannot wait');
+  assert.strictEqual(ctl.stepStaged(10000),null);
+  assert.strictEqual(events.join(','),'cpu,wait,wait','one poll per scheduler invocation');
+  ready=true;
+  assert.strictEqual(ctl.stepStaged(10000).payload.completed,true);
+  assert.strictEqual(events.join(','),'cpu,wait,wait,gpu ready');
+  assert.strictEqual(finalized,1);
+  assert.strictEqual(api.canWaitForGpu(ctl.loaded.get('2,2').group),false,'published chunk no longer owns a staged context');
+  ready=false;
+  ctl.beginStaged(2,3);
+  ctl.stepStaged(10000);
+  assert.strictEqual(ctl.load(2,3).payload.completed,true,'promotion finishes the same generator without waiting');
+  assert.strictEqual(events[events.length-1],'sync fallback');
+  assert.strictEqual(finalized,2);
+  ctl.beginStaged(3,3);
+  ctl.stepStaged(10000);
+  assert.strictEqual(ctl.cancelStaged('test'),true);
+  assert.strictEqual(finalized,3,'cancel closes suspended generator exactly once');
+  assert.strictEqual(ctl.loaded.has('3,3'),false);
+  api.destroyZone('gpu-frame-boundary');
+}
+// Entering a staged chunk uses ordinary GPU upload even without explicit load().
+{
+  const api=context.WildernessChunks,scene=new Group(),events=[];
+  const ctl=api.createZone({mapId:'gpu-center-priority',scene,cols:200,rows:200,
+    buildChunk:()=>({}),buildChunkStages:function*(ctx){
+      try{
+        while(api.canWaitForGpu(ctx.group)){
+          events.push('waiting:'+ctx.key);yield {checkpoint:'gpu wait',nextFrame:true};
+        }
+        events.push('finished:'+ctx.key);return {};
+      }finally{events.push('closed:'+ctx.key);}
+    }
+  });
+  ctl.setCenter(2*16+8,2*16+8);
+  ctl.beginStaged(3,2);ctl.stepStaged(10000);
+  assert.strictEqual(api.canWaitForGpu(ctl.staged.group),true);
+  assert.strictEqual(api.auditResidency().zones.find(z=>z.mapId==='gpu-center-priority').orphanGroups.length,0,'live staged group is not a leak');
+  ctl.updateActive(3*16+8,2*16+8,.2);
+  assert(ctl.loaded.has('3,2'),'center change bypasses GPU wait without explicit load');
+  ctl.beginStaged(4,2);ctl.stepStaged(10000);
+  ctl.updateActive(3*16+8,3*16+8,.2);
+  assert(ctl.loaded.has('3,3'),'current chunk preempts unrelated background wait');
+  assert(ctl.queue.has('4,2'),'cancelled nearby work remains queued');
+  assert.strictEqual(ctl.lastStageCancelReason,'current-chunk-priority');
+  api.destroyZone('gpu-center-priority');
+}

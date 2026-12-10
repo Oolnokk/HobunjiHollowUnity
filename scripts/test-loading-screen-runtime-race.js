@@ -246,6 +246,7 @@ async function settle(promise) {
   await waiting;
   assert.equal(audioGates.at(-1),0,'only completion wakes audio');
   assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
+  assert.equal(documentStub.body.querySelector('#hlsPreloadStatus').textContent,'Finishing arrival preparation…','ordinary arrival retains its own completion label');
   assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
   // Art has a separate one-minute deadline even when geometry took time.
   residency={status:'preparing',loaded:1,total:9};

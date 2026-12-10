@@ -29,6 +29,9 @@ vm.runInContext(threeSource, win, { filename: 'three.min.js' });
 vm.runInContext(fs.readFileSync('docs/js/zone-prop-render-batches.js', 'utf8'), win, { filename: 'zone-prop-render-batches.js' });
 const THREE = win.THREE, Batches = win.ZonePropRenderBatches;
 assert(Batches, 'module installed');
+assert.strictEqual(Batches.snapshot().stagedEnabled,true,'staging is the shipped default');
+assert.strictEqual(Batches.snapshot().slicedEnabled,true,'slicing is the shipped default');
+Batches.setStagedEnabled(false); // Existing tests exercise exact legacy synchronous semantics; staged path has dedicated cases below.
 // Add-time surface passes (natural-surface-stretch-runtime.js wraps Object3D.add) must see a batch already marked as a render proxy.
 const batchFlagsAtAdd = [];
 const plainAdd = THREE.Object3D.prototype.add;
@@ -352,4 +355,329 @@ childUndo();
   const fast = run(16, 60); // ~60 fps for ~1 s: the 300 ms cadence is unchanged.
   assert(fast >= 2 && fast <= 4, `ordinary frame rates keep the 300 ms discovery cadence (${fast} in 60 frames)`);
 }
-console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
+// C.1: bound construction across independent groups, never hide pending sources.
+{
+  Batches.setStagedEnabled(true);
+  const s=new THREE.Scene(), mat=new THREE.MeshLambertMaterial({color:0x667755});
+  function addGroup(x) {
+    const root=new THREE.Group();root.userData.projectileCoverKind='tent';root.position.x=x;
+    for(let i=0;i<3;i++){const m=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),mat);m.position.x=i*.3;root.add(m);}
+    s.add(root);return root;
+  }
+  const roots=[0,16,32,48,64,80].map(addGroup);
+  const step=()=>{s.updateMatrixWorld(true);const before=Batches.snapshot().rebuilds;const undo=Batches.suspendForRender(s,{isZone:true});assert(Batches.snapshot().rebuilds-before<=1,'at most one build per world render');return undo;};
+  const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  assert.strictEqual(step(),null);
+  clock+=1000;
+  let undo=step();assert(undo);assert.strictEqual(h().children.length,1);
+  assert.strictEqual(roots.filter(r=>r.children.every(m=>!m.visible)).length,1,'only published group hidden');
+  assert.strictEqual(Batches.snapshot().stagedPending,5);
+  const first=h().children[0],firstGeometry=first.geometry;
+  undo();assert(roots.every(r=>r.children.every(m=>m.visible))&&!h().visible,'restore is complete');
+  // Mutate a pending group before its turn: the queued old group must not publish stale vertices.
+  const pendingRoot=roots.find(r=>r.children.every(m=>m.visible)&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)>4);
+  pendingRoot.children[0].position.y+=1;
+  s.remove(roots.find(r=>r!==pendingRoot&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)>4));
+  for(let i=0;i<6;i++){clock+=16;undo=step();assert(pendingRoot.children[0].visible,'moving queued source remains visible');undo?.();}
+  assert(h().children.includes(first)&&first.geometry===firstGeometry,'unrelated valid proxy retained');
+  assert.strictEqual(Batches.snapshot().stagedPending,0,'queue drains without starvation');
+  // Expanding a valid existing group must keep its old geometry until replacement.
+  const oldRoot=roots.find(r=>r.parent===s&&Math.abs(r.position.x-first.geometry.boundingSphere.center.x)<4);
+  const extra=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),mat);extra.position.x=.9;oldRoot.add(extra);
+  clock+=1100;undo=step();undo?.(); // Discover new member; its stillness starts now.
+  clock+=1100;undo=step();
+  assert(!oldRoot.children.slice(0,3).some(m=>m.visible),'published old sources still draw exactly once during expansion');
+  if(extra.visible) assert(h().children.includes(first),'valid old batch survives pending expansion');
+  undo?.();
+  // Dirty several groups together; all invalid originals draw immediately, not stale copies.
+  const live=roots.filter(r=>r.parent===s);
+  live.forEach(r=>r.children[1].position.y+=2);
+  clock+=16;undo=step();
+  assert(live.every(r=>r.children[1].visible),'every dirty source is immediately visible');
+  undo?.();
+  assert(live.every(r=>r.children.every(m=>m.visible))&&!h().visible,'dirty repair restores original visibility');
+  // Turning off batching invalidates waiting work; switching back on discovers anew.
+  Batches.setEnabled(false);assert.strictEqual(step(),null);
+  Batches.setEnabled(true);clock+=16;undo=step();undo?.();
+  assert(Batches.snapshot().stagedBuildsPerFramePeak===1,'mobile diagnostics expose bounded publication');
+  Batches.setStagedEnabled(false);
+  clock+=1100;s.updateMatrixWorld(true);undo=Batches.suspendForRender(s,{isZone:true});undo?.();
+  assert.strictEqual(Batches.snapshot().stagedEnabled,false,'legacy A/B rollback');
+  Batches.setStagedEnabled(true);
+}
+// Audit: stale owner roots can become nested between timed rescans.
+{
+  const s=new THREE.Scene(), material=new THREE.MeshLambertMaterial();
+  function root(x) {
+    const g=new THREE.Group();g.userData.projectileCoverKind='tent';g.position.x=x;
+    for(let i=0;i<2;i++){const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);m.position.x=i;g.add(m);}
+    s.add(g);return g;
+  }
+  const a=root(0),b=root(16);
+  const step=()=>{s.updateMatrixWorld(true);return Batches.suspendForRender(s,{isZone:true});};
+  step()?.();clock+=1000;step()?.();clock+=16;step()?.();
+  const holder=s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  assert.strictEqual(holder.children.length,2);
+  a.add(b); // Same world matrix, cached roots are now ancestors/descendants.
+  for(let i=0;i<8;i++){clock+=50;step()?.();}
+  assert.strictEqual(holder.children.length,2);
+  assert(holder.children.every(o=>o.geometry.index.count===12),'nested cached owner roots cannot duplicate source triangles');
+  const lost=holder.children.find(o=>o.geometry.boundingSphere.center.x<8);
+  const sources=a.children.filter(o=>o.isMesh);
+  holder.remove(lost);
+  // Simulate a publication listener silently removing the attempted replacement.
+  const originalAdd=holder.add;
+  holder.add=function(...objects){const result=originalAdd.apply(this,objects);for(const o of objects)this.remove(o);return result;};
+  const errors=Batches.snapshot().stagedErrors;
+  clock+=16;let undo=step();
+  assert(sources.every(m=>m.visible),'detached proxy and failed publication must leave original meshes visible');
+  assert(!holder.children.includes(lost),'removed proxy is not republished');
+  assert.strictEqual(Batches.snapshot().stagedErrors,errors+1,'failed attachment is reported');
+  undo?.();
+  holder.add=originalAdd;
+  clock+=1100;undo=step();
+  assert(sources.every(m=>!m.visible)&&holder.children.some(o=>o.geometry.boundingSphere.center.x<8),'normal discovery recovers from failed publication');
+  undo?.();
+  assert(sources.every(m=>m.visible)&&!holder.visible,'visibility restored after recovery');
+}
+// C.2: a large *single* group spans renders, with exact buffers and bounds.
+{
+  function fixture(segments=110) {
+    const s=new THREE.Scene(), owner=new THREE.Group();
+    owner.userData.projectileCoverKind='tent';s.add(owner);
+    const material=new THREE.MeshLambertMaterial({color:0x667755,vertexColors:true});
+    const g=new THREE.PlaneGeometry(3,3,segments,segments);
+    g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(.25),3));
+    const a=new THREE.Mesh(g,material), b=new THREE.Mesh(g.clone(),material);
+    a.position.set(2,.5,2);b.position.set(4,.25,3);b.scale.set(-1,.7,1.2);b.rotation.y=.4;
+    owner.add(a,b);return {s,owner,a,b};
+  }
+  const step=x=>{x.s.updateMatrixWorld(true);return Batches.suspendForRender(x.s,{isZone:true});};
+  const holder=x=>x.s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  const sourceVisible=x=>x.a.visible&&x.b.visible;
+  const init=x=>{step(x)?.();clock+=1000;return step(x);};
+  const sliced=fixture();const before=Batches.snapshot();
+  assert.strictEqual(init(sliced),null,'large single group cannot publish in first slice');
+  assert(sourceVisible(sliced)&&holder(sliced).children.length===0,'incomplete CPU buffers are not visible Three meshes');
+  assert(Batches.snapshot().slicedBytes>0,'partial buffer memory is reported');
+  let frames=1,undo;
+  while(frames<100&&!holder(sliced).children.length){clock+=16;undo=step(sliced);frames++;if(!holder(sliced).children.length)assert(sourceVisible(sliced),'originals draw through every incomplete slice');undo?.();}
+  assert(frames>2&&frames<100,'large merge progresses to completion without starvation');
+  assert.strictEqual(holder(sliced).children.length,1);
+  assert(holder(sliced).children[0].userData.geometryAutoLODExclude===true,'merged proxy excluded from independent AutoLOD');
+  const merged=holder(sliced).children[0].geometry;
+  assert(Batches.hasPreparedBounds(merged),'completed full bounds are certified');
+  assert(Batches.snapshot().slicedSteps-before.slicedSteps===frames);
+  assert(Batches.snapshot().slicedOpsPeak<=Batches.snapshot().mergeSliceOps);
+  assert.strictEqual(Batches.snapshot().slicedBytes,0,'completed job releases temporary-memory accounting');
+  assert(sourceVisible(sliced)&&!holder(sliced).visible,'restore preserved gameplay visibility');
+  Batches.setSlicedEnabled(false);
+  const sync=fixture();undo=init(sync);assert(undo&&holder(sync).children.length===1,'C.1 rollback publishes same large group synchronously');undo();
+  const expected=holder(sync).children[0].geometry;
+  for(const name of ['position','normal','uv','color'])assert.strictEqual(JSON.stringify(Array.from(merged.attributes[name].array)),JSON.stringify(Array.from(expected.attributes[name].array)),name+' exactly equals synchronous merge');
+  assert.strictEqual(JSON.stringify(Array.from(merged.index.array)),JSON.stringify(Array.from(expected.index.array)),'index and mirrored winding match');
+  assert.strictEqual(JSON.stringify(merged.boundingBox),JSON.stringify(expected.boundingBox),'box matches');
+  assert.strictEqual(JSON.stringify(merged.boundingSphere),JSON.stringify(expected.boundingSphere),'sphere matches');
+  const box=merged.boundingBox.clone(),sphere=merged.boundingSphere.clone();
+  merged.computeBoundingBox();merged.computeBoundingSphere();
+  assert(box.equals(merged.boundingBox)&&sphere.equals(merged.boundingSphere),'incremental bounds equal native Three bounds');
+  merged.attributes.position.needsUpdate=true;
+  assert(!Batches.hasPreparedBounds(merged),'position version invalidates prepared bounds');
+  Batches.setSlicedEnabled(true);
+  // Change already-copied geometry while the job is partway through another block.
+  const changed=fixture();assert.strictEqual(init(changed),null);
+  const cancels=Batches.snapshot().slicedCancelled;
+  changed.a.geometry.attributes.position.setX(0,42);changed.a.geometry.attributes.position.needsUpdate=true;
+  for(let i=0;i<20&&Batches.snapshot().slicedCancelled===cancels;i++){clock+=16;step(changed)?.();}
+  assert(Batches.snapshot().slicedCancelled>cancels&&holder(changed).children.length===0&&sourceVisible(changed),'mutated partial geometry never publishes');
+  // Leaving a scene and toggling release the only active CPU job immediately.
+  const left=fixture();assert.strictEqual(init(left),null);assert(Batches.snapshot().slicedBytes>0);
+  const other=new THREE.Scene();Batches.suspendForRender(other,{isZone:false});
+  assert.strictEqual(Batches.snapshot().slicedBytes,0,'scene exit cancels incomplete buffers');
+  clock+=1000;step(left)?.();assert(Batches.snapshot().slicedBytes>0,'return starts a fresh merge');
+  Batches.setSlicedEnabled(false);assert.strictEqual(Batches.snapshot().slicedBytes,0,'rollback releases incomplete buffers');
+  assert(sourceVisible(left)&&!holder(left).children.length);
+  Batches.setSlicedEnabled(true);
+  const detached=fixture();assert.strictEqual(init(detached),null);detached.owner.remove(detached.b);
+  for(let i=0;i<20&&Batches.snapshot().slicedBytes>0;i++){clock+=16;step(detached)?.();}
+  assert(detached.a.visible&&holder(detached).children.length===0,'removed member invalidates incomplete merge');
+  const replaced=fixture();assert.strictEqual(init(replaced),null);
+  const attr=replaced.a.geometry.attributes.position;attr.array=attr.array.slice();attr.array[0]+=1; // No version change: identity alone invalidates the partial snapshot.
+  const beforeArrayCancel=Batches.snapshot().slicedCancelled;
+  for(let i=0;i<20&&Batches.snapshot().slicedCancelled===beforeArrayCancel;i++){clock+=16;step(replaced)?.();}
+  assert(Batches.snapshot().slicedCancelled>beforeArrayCancel&&holder(replaced).children.length===0&&sourceVisible(replaced),'changed backing array cancels partial merge');
+  // Time deadline independent of work count, with a deterministic clock tick per probe.
+  const timed=fixture(60);let reads=0;win.performance.now=()=>clock+reads++*.26;
+  const begin=Batches.snapshot().slicedOps;step(timed)?.();clock+=1100;reads=0;assert.strictEqual(step(timed),null);
+  assert(Batches.snapshot().slicedOps-begin<Batches.snapshot().mergeSliceOps,'time deadline stops before the deterministic cap');
+  win.performance.now=()=>clock;Batches.setSlicedEnabled(false);Batches.setSlicedEnabled(true);
+  // A published source backing-array edit must also invalidate the old proxy.
+  const live=fixture(4);undo=init(live);assert(undo&&holder(live).children.length===1);undo();
+  const liveAttr=live.a.geometry.attributes.position;liveAttr.array=liveAttr.array.slice();liveAttr.array[0]+=1;
+  clock+=16;undo=step(live);
+  assert(live.a.visible&&holder(live).children.length===0,'published stale proxy retires immediately on backing-array change');undo?.();
+  // Synthetic count-only oversize fixture: no oversized allocation or draw is needed.
+  const oversized=fixture(4);const sourceAttr=oversized.a.geometry.attributes.position;
+  oversized.a.geometry.computeBoundingSphere();oversized.b.geometry.computeBoundingSphere();
+  const realCount=sourceAttr.count;sourceAttr.count=2000000;
+  const refusals=Batches.snapshot().slicedOversize,jobs=Batches.snapshot().slicedJobs;
+  assert.strictEqual(init(oversized),null);
+  assert.strictEqual(Batches.snapshot().slicedOversize,refusals+1);
+  assert.strictEqual(Batches.snapshot().slicedJobs,jobs,'oversize rejected before starting a job');
+  const skipped=Batches.snapshot().slicedOversizeSkips;
+  for(let i=0;i<3;i++){clock+=1100;step(oversized)?.();}
+  assert.strictEqual(Batches.snapshot().slicedOversize,refusals+1,'unchanged oversized group not retried');
+  assert(Batches.snapshot().slicedOversizeSkips>skipped);
+  assert.strictEqual(Batches.snapshot().slicedBytes,0);
+  sourceAttr.count=realCount;clock+=1100;step(oversized)?.();clock+=1100;undo=step(oversized);
+  assert(undo&&holder(oversized).children.length===1,'shrinking group can batch after settling');undo();
+}
+// C.4: valid expansion retains the proxy's native render-object cache identity.
+{
+  const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+  const material=new THREE.MeshLambertMaterial();
+  const add=()=>{const mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);mesh.position.x=owner.children.length*.6;owner.add(mesh);return mesh;};
+  const a=add(),b=add();
+  const step=()=>{s.updateMatrixWorld(true);return Batches.suspendForRender(s,{isZone:true});};
+  const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  step()?.();clock+=1100;step()?.();
+  const proxy=h().children[0],oldGeometry=proxy.geometry;
+  let renderReleases=0,geometryReleases=0,materialReleases=0;
+  proxy.addEventListener('dispose',()=>renderReleases++);
+  oldGeometry.addEventListener('dispose',()=>geometryReleases++);
+  material.addEventListener('dispose',()=>materialReleases++);
+  const extra=add();clock+=1100;step()?.();clock+=1100;let undo=step();
+  assert(undo&&[a,b,extra].every(m=>!m.visible),'expanded members draw once');undo();
+  assert.strictEqual(h().children[0],proxy,'compatible expansion keeps object identity');
+  assert(proxy.geometry!==oldGeometry&&geometryReleases===1&&renderReleases===0,'only old geometry retired');
+  assert.strictEqual(proxy.geometry.index.count,18);
+  Batches.setReuseProxyEnabled(false);
+  add();clock+=1100;step()?.();clock+=1100;step()?.();
+  assert(h().children[0]!==proxy&&renderReleases===1,'rollback replaces proxy and retires native render records');
+  Batches.setReuseProxyEnabled(true);
+  const last=h().children[0];last.addEventListener('dispose',()=>renderReleases++);
+  assert(Batches.releaseScene(s));assert.strictEqual(renderReleases,2,'zone eviction releases native render objects');
+  assert.strictEqual(materialReleases,0,'source material is never disposed');
+  assert(!h()&&owner.children.every(m=>m.visible),'holder detached and originals remain visible');
+  assert.strictEqual(Batches.releaseScene(s),false,'eviction idempotent');
+  const game=fs.readFileSync('docs/game.js','utf8');
+  const eviction=game.slice(game.indexOf('function _disposeZoneScene('),game.indexOf('// ── Inactive wilderness zone cache'));
+  assert(eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')>=0&&eviction.indexOf('ZonePropRenderBatches?.releaseScene?.(zi.scene)')<eviction.indexOf('zi.scene.traverse'),'actual zone teardown releases proxies before geometry traversal');
+}
+// C.4 audit: custom bake-safe and wireframe programs still batch, but never retain proxy identity across expansion.
+{
+  for(const material of [bakeSafe,new THREE.MeshLambertMaterial({wireframe:true})]) {
+    const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+    const add=()=>{const mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);mesh.position.x=owner.children.length*.6;owner.add(mesh);};
+    add();add();const step=()=>{s.updateMatrixWorld(true);Batches.suspendForRender(s,{isZone:true})?.();};
+    const h=()=>s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+    step();clock+=1100;step();const proxy=h().children[0];assert(proxy,'eligible custom/wireframe group still batches');
+    let releases=0;proxy.addEventListener('dispose',()=>releases++);
+    add();clock+=1100;step();clock+=1100;step();assert(h().children[0]!==proxy&&releases===1,'special program expansion replaces and releases native proxy');
+    Batches.releaseScene(s);
+  }
+}
+// C.3: exercise the actual renderer adapter with a native-manager contract fake.
+(async()=>{
+  const realThree=win.THREE; // CI may supply r128; only the adapter's revision gate is simulated here.
+  win.THREE={...realThree,REVISION:'187'};
+  vm.runInContext(fs.readFileSync('docs/js/renderer-backend.js','utf8'),win);
+  win.THREE=realThree;
+  const R=win.HobunjiRenderer;
+  const uploaded=new Map(), registered=new Set();let uploads=0,destroys=0,fail=false;
+  const backendData=new Map();
+  const attributes={data:uploaded,has:a=>uploaded.has(a),get:a=>uploaded.get(a),delete(a){if(uploaded.delete(a)){destroys++;backendData.delete(a);}},update(a,type){
+    if(uploaded.has(a))return; // First-use native cache contract.
+    uploaded.set(a,{});if(fail){backendData.set(a,{});throw Error('injected allocation failure');}
+    uploaded.set(a,{version:a.version,type});backendData.set(a,{buffer:{destroy(){destroys++;}}});uploads++;
+  }};
+  const scopes=[];let asyncError=null,holdScope=null;
+  const device={pushErrorScope(filter){scopes.push(filter);},popErrorScope(){assert(scopes.length,'scope stack balanced');const filter=scopes.pop();const error=filter==='validation'?asyncError:null;return holdScope||Promise.resolve(error);}};
+  const backend={isWebGPUBackend:true,device,getBufferAttribute:a=>a,has:a=>backendData.has(a),get:a=>backendData.get(a),delete:a=>backendData.delete(a)};
+  const geometries={has:g=>registered.has(g),initGeometry(g){assert(!registered.has(g),'native geometry registered once');registered.add(g);g.addEventListener('dispose',()=>{for(const a of Object.values(g.attributes))attributes.delete(a);if(g.index)attributes.delete(g.index);registered.delete(g);});}};
+  const renderer={isWebGPURenderer:true,_initialized:true,backend,_attributes:attributes,_geometries:geometries,hobunjiDeviceState:{status:'ok'}};
+  win.__hobunjiGameRenderer=renderer;
+  function fixture(n=70){
+    const s=new THREE.Scene(),owner=new THREE.Group();owner.userData.projectileCoverKind='tent';s.add(owner);
+    const material=new THREE.MeshLambertMaterial(),a=new THREE.Mesh(new THREE.PlaneGeometry(2,2,n,n),material),b=new THREE.Mesh(a.geometry.clone(),material);
+    a.position.set(2,0,2);b.position.set(4,0,2);owner.add(a,b);return{s,owner,a,b};
+  }
+  const holder=x=>x.s.children.find(o=>o.userData.hobunjiZonePropBatchHolder);
+  const frame=x=>{x.s.updateMatrixWorld(true);const n=uploads;const undo=Batches.suspendForRender(x.s,{isZone:true});assert(uploads-n<=1,'at most one native attribute upload per invocation');return undo;};
+  const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();}; // Advance only promise callbacks, no wall-clock timer.
+  const waitGpu=x=>{frame(x)?.();clock+=1100;for(let i=0;i<100&&!Batches.snapshot().gpuUploadPendingBytes;i++){frame(x)?.();clock+=16;}assert(Batches.snapshot().gpuUploadPendingBytes>0,'large merge enters unpublished GPU phase');};
+  // The actual native adapter arbitrates across both producers, not per job.
+  {
+    let frameId=100;win.RuntimeFrameScheduler={frameId:()=>frameId};
+    const terrainGeo=new THREE.PlaneGeometry(2,2,100,100),propGeo=terrainGeo.clone();
+    const terrain=R.createPropUpload(renderer,terrainGeo,'terrain'),prop=R.createPropUpload(renderer,propGeo);
+    assert(terrain&&prop);
+    const baseline=uploads;
+    assert(terrain.step().bytes>0);assert(prop.step().deferred,'second producer cannot submit in the same browser frame');
+    await flush();assert(terrain.step().deferred,'even the same job cannot submit twice in one browser frame');
+    frameId++;assert(terrain.step().deferred,'denied prop producer gets next frame');assert(prop.step().bytes>0);
+    await flush();frameId++;assert(terrain.step().bytes>0);assert(prop.step().deferred);
+    assert.strictEqual(uploads-baseline,3,'three frames, three total native submissions');
+    terrainGeo.dispose();propGeo.dispose();await flush();assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);
+    assert(R.claimRenderPreparation('prop'));assert(!R.claimRenderPreparation('terrain'));frameId++;
+    assert(!R.claimRenderPreparation('prop'));assert(R.claimRenderPreparation('terrain'));frameId++;
+    assert(R.claimRenderPreparation('prop'),'CPU slice rotates to the denied owner');assert(!R.claimRenderPreparation('terrain'));
+    frameId+=2;assert(R.claimRenderPreparation('prop'),'obsolete reservation expires after a skipped frame');
+    delete win.RuntimeFrameScheduler;
+  }
+  const a=fixture(), before=uploads;waitGpu(a);assert.strictEqual(uploads,before,'CPU completion frame does not upload');assert.strictEqual(holder(a).children.length,0);
+  let undo;for(let i=0;i<4;i++){clock+=16;undo=frame(a);assert(a.a.visible&&a.b.visible&&!holder(a).children.length,'originals draw until final buffer validation');assert.strictEqual(scopes.length,0,'no error scope spans a render');undo?.();await flush();}
+  clock+=16;undo=frame(a);assert(undo);undo();
+  assert.strictEqual(uploads-before,4,'position, normal, UV and index uploaded separately');
+  assert.strictEqual(holder(a).children.length,1);assert.strictEqual(Batches.snapshot().gpuUploadPendingBytes,0);
+  const geo=holder(a).children[0].geometry;assert(registered.has(geo));
+  for(const attr of Object.values(geo.attributes))assert.strictEqual(uploaded.get(attr).type,1);
+  assert.strictEqual(uploaded.get(geo.index).type,2);
+  const firstDraw=uploads;for(const attr of Object.values(geo.attributes))attributes.update(attr,1);attributes.update(geo.index,2);assert.strictEqual(uploads,firstDraw,'ordinary first draw uses native cached buffers');
+  // A reuse preflight exception must not orphan the already uploaded replacement geometry.
+  const proxy=holder(a).children[0],extra=new THREE.Mesh(a.a.geometry.clone(),a.a.material);extra.position.set(6,0,2);a.owner.add(extra);
+  Object.defineProperty(proxy.userData,'auditThrow',{enumerable:true,configurable:true,get(){throw Error('injected reuse preflight failure');}});
+  waitGpu(a);const errors=Batches.snapshot().stagedErrors;
+  for(let i=0;i<4;i++){clock+=16;frame(a)?.();await flush();}clock+=16;frame(a)?.();
+  assert.strictEqual(Batches.snapshot().stagedErrors,errors+1,'publication failure observed');
+  assert.strictEqual(holder(a).children[0],proxy,'old valid proxy remains authoritative');assert.strictEqual(proxy.geometry,geo);assert.strictEqual(uploaded.size,4,'only old published buffers remain');assert.strictEqual(registered.size,1);assert(extra.visible,'new source still draws');
+  delete proxy.userData.auditThrow;Batches.releaseScene(a.s);assert.strictEqual(uploaded.size,0,'published geometry disposal releases its native buffers');
+  // Cancel after one attribute, no visible proxy or leaked native registration.
+  const b=fixture();waitGpu(b);clock+=16;frame(b)?.();assert.strictEqual(uploaded.size,1);
+  const d=destroys;Batches.setGpuUploadEnabled(false);assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);assert.strictEqual(destroys,d+1);assert(b.a.visible&&b.b.visible);
+  Batches.setGpuUploadEnabled(true);
+  const c=fixture();waitGpu(c);clock+=16;frame(c)?.();renderer.hobunjiDeviceState.status='recovering';clock+=16;frame(c)?.();
+  assert.strictEqual(uploaded.size,0,'device loss disposes partial upload');assert(c.a.visible&&c.b.visible&&!holder(c).children.length);
+  renderer.hobunjiDeviceState.status='ok';
+  const e=fixture();waitGpu(e);clock+=16;frame(e)?.();await flush();fail=true;clock+=16;frame(e)?.();fail=false;
+  assert.strictEqual(uploaded.size,0,'allocation failure cleans incomplete manager entry and earlier buffers');assert.strictEqual(backendData.size,0);assert.strictEqual(registered.size,0);assert(e.a.visible&&e.b.visible);
+  const failedJobs=Batches.snapshot().gpuUploadJobs;
+  clock+=1100;for(let i=0;i<20;i++){frame(e)?.();clock+=16;}
+  assert(!holder(e).children.length&&e.a.visible&&e.b.visible,'failed group stays original rather than repeating failed allocation on first draw');
+  assert.strictEqual(Batches.snapshot().gpuUploadJobs,failedJobs,'failed allocation not repeatedly retried');
+  // Different group in the same scene remains eligible.
+  const otherRoot=new THREE.Group();otherRoot.userData.projectileCoverKind='tent';otherRoot.position.x=16;
+  const smallMaterial=new THREE.MeshLambertMaterial();for(let i=0;i<2;i++)otherRoot.add(new THREE.Mesh(new THREE.PlaneGeometry(1,1),smallMaterial));e.s.add(otherRoot);
+  clock+=1100;frame(e)?.();clock+=1100;frame(e)?.();assert.strictEqual(holder(e).children.length,1,'failure does not disable unrelated groups');
+  Batches.setGpuUploadEnabled(false);clock+=1100;for(let i=0;i<100&&holder(e).children.length<2;i++){frame(e)?.();clock+=16;}
+  assert.strictEqual(holder(e).children.length,2,'explicit rollback retains ordinary first-draw option');Batches.setGpuUploadEnabled(true);
+  // Unresolved scope must not upload again or publish; async validation failure cancels.
+  const rejected=fixture();waitGpu(rejected);let resolveScope;holdScope=new Promise(resolve=>{resolveScope=resolve;});clock+=16;frame(rejected)?.();const count=uploads;
+  clock+=16;frame(rejected)?.();assert.strictEqual(uploads,count,'pending scope does not repeat upload');assert.strictEqual(holder(rejected).children.length,0);
+  resolveScope({message:'injected asynchronous validation failure'});holdScope=null;await flush();clock+=16;frame(rejected)?.();
+  assert.strictEqual(uploaded.size,0,'async failure releases native buffers');assert.strictEqual(registered.size,0);assert(rejected.a.visible&&rejected.b.visible);
+  // Unresolved error reports cannot indefinitely occupy the active build slot.
+  const stalled=fixture();waitGpu(stalled);let resolveStall;holdScope=new Promise(resolve=>{resolveStall=resolve;});clock+=16;frame(stalled)?.();
+  const timeouts=Batches.snapshot().gpuUploadTimeouts;clock+=5100;frame(stalled)?.();assert.strictEqual(Batches.snapshot().gpuUploadTimeouts,timeouts+1);assert.strictEqual(uploaded.size,0);assert(stalled.a.visible&&stalled.b.visible);
+  resolveStall(null);holdScope=null;await flush();assert(!holder(stalled).children.length,'late resolution cannot publish cancelled job');
+  const evicted=fixture();waitGpu(evicted);clock+=16;frame(evicted)?.();assert.strictEqual(uploaded.size,1);
+  assert(Batches.releaseScene(evicted.s));assert.strictEqual(uploaded.size,0);assert.strictEqual(registered.size,0);assert(!holder(evicted),'eviction cancels unpublished GPU job');await flush();
+  // Replacement renderer identity, even with the same old managers still alive.
+  const replaced=fixture();waitGpu(replaced);clock+=16;frame(replaced)?.();await flush();win.__hobunjiGameRenderer={...renderer};clock+=16;frame(replaced)?.();
+  assert.strictEqual(uploaded.size,0,'renderer replacement cancels old-device job');win.__hobunjiGameRenderer=renderer;
+  // Unsupported actual backend and small geometry keep first-draw path.
+  const tiny=fixture(2);assert.strictEqual(R.createPropUpload(renderer,tiny.a.geometry),null);
+  assert.strictEqual(R.createPropUpload({...renderer,backend:{gl:{}}},new THREE.PlaneGeometry(2,2,150,150)),null);
+  delete win.__hobunjiGameRenderer;delete win.HobunjiRenderer;
+  console.log(`ok zone prop render batches (${JSON.stringify(Batches.snapshot())})`);
+})().catch(error=>{console.error(error);process.exitCode=1;});

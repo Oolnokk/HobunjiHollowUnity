@@ -160,4 +160,55 @@ detachedGroup.clear();
 baseFrame(renderer, scene);
 assert.equal(traversals, existingScans, 'unrelated and detached graph mutations do not rescan the active world');
 
+// Exercise the actual shared topology wrapper and terrain registry together.
+{
+  const terrainSource = fs.readFileSync(path.resolve(__dirname, '..', 'docs/js/terrain-render-chunks.js'), 'utf8');
+  let prepareTerrain; // Captures the production terrain preparation hook without a native GPU.
+  Object.assign(THREE, { BufferGeometry: class {}, Mesh: class extends Object3D {} });
+  context.window.RenderHooks = { ORDER: { TERRAIN_SURFACE_PREPARATION: 1 }, register(hook) { prepareTerrain = hook.before; } };
+  vm.runInContext(terrainSource, context, { filename: 'terrain-render-chunks.js' });
+  const terrain = context.window.TerrainRenderChunks;
+  assert.equal(api.terrainOwnerTopologyNotifications(), true, 'actual topology wrappers advertise support');
+  const world = makeScene([]), secondWorld = makeScene([]);
+  const notifications = []; // Records callback handoffs by owner identity.
+  const owner = label => Object.assign(new Object3D(), { geometry: { index: {} }, userData: { onTerrainGeometryReady: () => notifications.push(label) } });
+  const prepare = (target, elapsed = 17) => { clock += elapsed; prepareTerrain({scene:target}); };
+  world.add(...Array.from({ length: 200 }, () => new Object3D()));
+  const a = owner('a'), b = owner('b');
+  world.add(a);
+  prepare(world);
+  const initial = terrain.preparationSnapshot();
+  world.add(new Object3D());
+  prepare(world);
+  const next = terrain.preparationSnapshot();
+  assert.equal(next.geometryOwnerRootsVisited, initial.geometryOwnerRootsVisited, 'ordinary observed root edits do not force discovery');
+  assert.equal(next.geometryOwnerChecks, initial.geometryOwnerChecks + 1);
+  world.add(b);
+  prepare(world, 1);
+  assert.deepEqual(notifications, ['a','b'], 'actual observer registers owners within the coalescing window');
+  secondWorld.add(a);
+  prepare(secondWorld, 1);
+  a.userData.terrainGeometryRevision = 1;
+  prepare(world);
+  assert.deepEqual(notifications, ['a','b'], 'reparented owner is not notified by the old scene');
+  prepare(secondWorld);
+  assert.deepEqual(notifications, ['a','b','a'], 'new scene receives the changed revision');
+  const nested = owner('nested'), group = new Object3D();
+  world.add(group); group.add(nested);
+  prepare(world);
+  assert(!notifications.includes('nested'), 'nested callbacks are not scene-root owners');
+  world.add(nested);
+  prepare(world, 1);
+  assert(notifications.includes('nested'), 'promotion to a root registers the callback');
+  world.clear();
+  const beforeClear = terrain.preparationSnapshot();
+  prepare(world);
+  assert.equal(terrain.preparationSnapshot().geometryOwnerChecks, beforeClear.geometryOwnerChecks, 'actual clear retires detached owners');
+  const missed = owner('missed');
+  world.children.push(missed); missed.parent=world; // Extension bypasses observer.
+  world.add(new Object3D()); // Observed edit must not mask the previous count mismatch.
+  prepare(world, 1);
+  assert(notifications.includes('missed'), 'missed count-changing edit is recovered before next draw');
+}
+
 console.log('World text overlay scan cache checks passed.');

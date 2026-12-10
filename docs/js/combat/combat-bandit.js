@@ -3837,6 +3837,7 @@
     applyBanditConfig,
     loadGangConfig: loadBanditGangConfig,
     loadCampLocaleDefs: loadBanditCampLocaleDefs,
+    async prepareAppearanceSources(){await Promise.all([window.NpcAvatarPreview?.ensurePortraitCosmetics?.({assetBase:'./assets/',configBase:'./config/'}),window.ProceduralMaskPatterns?.ready]);},
     makeEntity: makeBanditEntity,
     applyRiderMount, // Shared by the ranged visual so thrown/held ranged weapons follow a mounted compound rider too.
     rollFlaskLoadout: rollBanditFlaskLoadout,

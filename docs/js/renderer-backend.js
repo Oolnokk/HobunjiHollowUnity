@@ -75,6 +75,7 @@
     installDrawHookOnlySkip(renderer);
     const ready = renderer.init().then(() => {
       window.RendererBuildCounters?.install?.(renderer); // First-use shader/pipeline build counters for Pixel Probe.
+      renderer.hobunjiDeviceListeners?.add?.(event=>{if(event.type==='restored')window.RendererBuildCounters?.install?.(renderer);}); // Recovery creates fresh managers on the same renderer.
       console.info(`[HobunjiRenderer] WebGPURenderer ready (${renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2'} backend)`);
       return renderer;
     }, error => {
@@ -237,6 +238,96 @@
   // Three r187's native geometry/attribute managers own these GPU buffers.
   // Register disposal before uploading anything; never allocate a parallel
   // buffer or fake a render pass. Restrict to the audited genuine WebGPU backend.
+  const PROP_UPLOAD_MIN_BYTES = 256 * 1024; // Small proxies are cheaper to publish normally.
+  // One admission per lane per gameplay browser frame, shared between terrain
+  // and props. Reserve the next frame for a denied owner to prevent starvation.
+  const preparationLanes = new WeakMap(); // Renderer lifetime owns both gates; no retained scene or geometry.
+  function claimPreparationFrame(renderer,lane,owner) {
+    const frame=window.RuntimeFrameScheduler?.frameId?.(); // The existing browser-frame clock, not render-pass count.
+    if(!renderer||!Number.isSafeInteger(frame)||frame<=0)return true;
+    let gates=preparationLanes.get(renderer);
+    if(!gates){gates={};preparationLanes.set(renderer,gates);}
+    let gate=gates[lane];
+    if(!gate)gate=gates[lane]={frame:-1,used:null,reserved:null,next:null};
+    if(gate.frame!==frame){
+      gate.reserved=gate.frame===frame-1?gate.next:null;
+      gate.frame=frame;gate.used=null;gate.next=null;
+    }
+    if(gate.used||(gate.reserved&&gate.reserved!==owner)){
+      if(gate.used!==owner)gate.next=owner;
+      return false;
+    }
+    gate.used=owner;
+    return true;
+  }
+
+  function claimRenderPreparation(owner) {
+    return claimPreparationFrame(window.__hobunjiGameRenderer,'cpu',owner);
+  }
+
+  function createPropUpload(renderer, geometry, owner='prop') {
+    const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
+    const device = backend?.device; // A job is tied to this exact device and native manager generation.
+    if (String(THREE?.REVISION) !== '187' || !renderer?.isWebGPURenderer || renderer._initialized !== true
+      || !backend?.isWebGPUBackend || !device || typeof device.pushErrorScope !== 'function' || typeof device.popErrorScope !== 'function' || renderer._isDeviceLost || renderer.hobunjiDisposed
+      || typeof geometries?.initGeometry !== 'function' || typeof geometries.has !== 'function'
+      || typeof attributes?.update !== 'function' || typeof attributes.has !== 'function'
+      || typeof attributes.delete !== 'function' || typeof attributes.data?.delete !== 'function'
+      || typeof backend.getBufferAttribute !== 'function' || typeof backend.has !== 'function' || typeof backend.get !== 'function' || typeof backend.delete !== 'function'
+      || !geometry?.isBufferGeometry || geometries.has(geometry)) return null;
+    const entries = Object.values(geometry.attributes).map(attr => ({attr,type:1})); // r187 AttributeType.VERTEX.
+    if (geometry.index) entries.push({attr:geometry.index,type:2}); // r187 AttributeType.INDEX.
+    if (!entries.length || entries.some(({attr,type})=>!attr?.isBufferAttribute || attr.isInterleavedBufferAttribute
+      || attr.isStorageBufferAttribute || attr.isInstancedBufferAttribute || attr.normalized
+      || backend.getBufferAttribute(attr)!==attr
+      || (type===1 ? !(attr.array instanceof Float32Array) : !(attr.array instanceof Uint16Array || attr.array instanceof Uint32Array))
+      || !attr.array.byteLength || attributes.has(attr))) return null;
+    const bytes = entries.reduce((sum,e)=>sum+e.attr.array.byteLength,0);
+    if(bytes<PROP_UPLOAD_MIN_BYTES) return null;
+    const current = () => renderer._initialized===true && !renderer._isDeviceLost && !renderer.hobunjiDisposed
+      && renderer.backend===backend && backend.device===device && renderer._geometries===geometries && renderer._attributes===attributes
+      && (!renderer.hobunjiDeviceState || renderer.hobunjiDeviceState.status==='ok');
+    if(!current())return null;
+    // Registration installs Three's geometry dispose listener for *all* attributes,
+    // including ones pre-uploaded but never drawn.
+    geometries.initGeometry(geometry);
+    let cursor=0, pending=null, failure=null; // Error-scope results are observed on later renders; callbacks never publish or retain the scene.
+    return {
+      bytes, current, failure:()=>failure, // Read-only status for urgent fallback; never submits work.
+      step() {
+        if(!current())return {cancelled:true};
+        if(failure)throw failure;
+        if(pending)return {waiting:true,bytes:0};
+        if(cursor>=entries.length)return {done:true,bytes:0};
+        if(!claimPreparationFrame(renderer,'gpu',owner))return {deferred:true,bytes:0}; // Admission delay is not a driver error-scope wait.
+        const {attr,type}=entries[cursor];
+        const scopes=[]; // Pop every pushed scope synchronously, before returning to the game's render pipeline.
+        try {
+          for(const filter of ['out-of-memory','internal','validation']) { device.pushErrorScope(filter); scopes.push(filter); }
+          attributes.update(attr,type); // Native cache entry, memory counters and GPU buffer ownership.
+        } catch(error) {
+          // r187 Attributes.update creates a cache entry *before* allocating the
+          // buffer. A failed allocation leaves an incomplete entry that would
+          // otherwise throw during geometry.dispose and skip remaining buffers.
+          if (attributes.has(attr) && attributes.get(attr).version===undefined) {
+            attributes.data.delete(attr);
+            if (backend.has(attr)) { try { backend.get(attr).buffer?.destroy(); } finally { backend.delete(attr); } }
+            renderer.info?.destroyAttribute?.(attr);
+          }
+          throw error;
+        } finally {
+          const results=[];
+          while(scopes.length){scopes.pop();try{results.push(device.popErrorScope());}catch(error){failure=error;}}
+          if(results.length){
+            pending=Promise.all(results).then(errors=>{const error=errors.find(Boolean);if(error)failure=new Error(String(error.message||error));},error=>{failure=error;}).finally(()=>{pending=null;});
+          }
+        }
+        cursor++;
+        return {done:false,bytes:attr.array.byteLength}; // Final publication waits for the last attribute's error-scope result.
+      },
+    };
+  }
+
   function createArrivalGeometryUpload(renderer, geometry) {
     const backend = renderer?.backend, geometries = renderer?._geometries, attributes = renderer?._attributes;
     const device = backend?.device; // A job is tied to this exact device and native manager generation.
@@ -341,5 +432,5 @@
     }
   }
 
-  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, warmStaticGeometry };
+  window.HobunjiRenderer = { choice, requested, nodeMaterials, create, ready, isWebGPU, backendOf, readPixels, afterNextFrame, captureCanvas, gpuDone, describeContext, simulateDeviceLoss, deviceState, markDrawHookOnly, drawHookOnlyStats, createPropUpload, claimRenderPreparation, warmStaticGeometry };
 })();
