@@ -3,7 +3,7 @@
 (() => {
   'use strict';
 
-  const VERSION = 6;
+  const VERSION = 7;
   const CONFIG_URL = 'config/combat/combat-vocalizations.json';
   const LOCAL_OVERRIDE_KEY = 'hobunji_combat_vocalizations_override_v1';
   const SCHEDULER_ID = 'combat-vocalizations-breath';
@@ -239,6 +239,7 @@
   let configSource = 'defaults';
   let configError = null;
   let installedCombatHooks = false;
+  let lastPunishmentPainAtMsByEntity = new WeakMap(); // Bounds repeated action-punishment cries during continuous exertion or wrong-way walking.
   let lastDotPainAtMsByEntity = new WeakMap(); // Pain cadence is per character so one NPC's DoT cannot silence another's.
   let activeAbilityContext = null;
   let originalBeginStagedAction = null;
@@ -404,6 +405,7 @@
 
   function voicePriority(kind) {
     const shared = window.CharacterVoiceOwner?.priorities || {};
+    if (kind === 'afflictionPunishment') return Number(shared.active ?? 3) + 1; // A punished action must not drown out its own pain reaction.
     if (kind === 'active') return Number(shared.active ?? 3);
     if (kind === 'pain') return Number(shared.pain ?? 2);
     return Number(shared.breath ?? 1);
@@ -632,6 +634,7 @@
     skeletonAlarmActiveByEntity.delete(entity);
     pendingCoffinSpawnAlerts.delete(entity); // Despawning cannot leave an obsolete coffin alarm pending.
     lastDotPainAtMsByEntity.delete(entity);
+    lastPunishmentPainAtMsByEntity.delete(entity);
     window.CharacterVoiceOwner?.stop?.(entity, VOICE_FADE_OUT_S);
     for (const token of activeChargeTokens) if (token.entity === entity) cancelCharge(token);
   }
@@ -702,7 +705,7 @@
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
-  function playPain(entity, kind, delta, atMs) {
+  function playPain(entity, kind, delta, atMs, cause = null) {
     if (hasSkeletonVoice(entity)) return; // Impacts and damage-over-time do not trigger an undead alarm.
     const intensity = choosePainIntensity(entity);
     if (intensity == null) return;
@@ -713,11 +716,12 @@
       config.pain?.pitchRandomSemitones ?? 0,
       'pain',
       { intensity, kind },
-      'pain',
+      kind === 'afflictionPunishment' ? 'afflictionPunishment' : 'pain',
     );
     debug.lastPain = {
       atMs: Math.round(atMs),
       kind,
+      cause,
       intensity,
       delta,
       entity: entity?.id || entity?.npcId || entity?.name || (entity === player() ? 'player' : 'npc'),
@@ -754,9 +758,21 @@
     return played;
   }
 
+  function playAfflictionPunishment(entity, amount, cause) {
+    if (!(amount > 0) || !isHumanoidVocalEntity(entity) || hasSkeletonVoice(entity)) return;
+    const atMs = nowMs(); // Used for the same authored repeat interval as damage-over-time cries.
+    const repeatMs = Math.max(100, (Number(config.pain?.dotRepeatS) || 1) * 1000);
+    const previous = lastPunishmentPainAtMsByEntity.get(entity);
+    if (Number.isFinite(previous) && atMs - previous < repeatMs) return;
+    lastPunishmentPainAtMsByEntity.set(entity, atMs);
+    trackBreather(entity);
+    playPain(entity, 'afflictionPunishment', -amount, atMs, cause); // Existing mobile voice diagnostics identify the punished action without mutating an older record.
+  }
+
   function onResourceChange(event) {
     const detail = event?.detail || {};
     const entity = detail.entity;
+    if (detail.actionPunishment === true) return; // The enclosing stamina transaction emits one aggregated pain reaction instead.
     if (!isHumanoidVocalEntity(entity) || hasSkeletonVoice(entity) || !(Number(detail.delta) < 0)) return;
     trackBreather(entity);
     const atMs = nowMs();
@@ -1442,6 +1458,7 @@ function beginCharge(options = {}) {
     lastBreathPlaybackHandle = null;
     window.Combat?.input?.abortAllPresses?.();
     lastDotPainAtMsByEntity = new WeakMap();
+    lastPunishmentPainAtMsByEntity = new WeakMap();
     trackedBreathers.clear();
     skeletonAlarmActiveByEntity = new WeakMap(); // Starting a new world permits fresh detection alerts from surviving entity objects.
     pendingCoffinSpawnAlerts = new WeakMap(); // World reset retires every pending coffin opening cue.
@@ -1502,7 +1519,7 @@ function beginCharge(options = {}) {
 
   window.CombatVocalizations = {
     version: VERSION,
-    latestChange: 'Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); the input gate ends halfway through the hold and inputs queue only after the Strike pose. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
+    latestChange: 'Action-triggered affliction penalties now use pain utterances with per-actor repeat limits and priority over the punished action grunt. Ordinary skeleton combo hits now use one pitch-preserving, time-compressed shriek across the living NPC attack vocal window (windup plus strike), with a bounded delayed-start recovery on slower devices; finishers retain their original windup and release. Skeleton shrieks now play on enemy combat alert and offensive actions only, not damage, dodge, or breathing. Release grunts overlap without interrupting one another, including between consecutive attacks and across windups; voice priority, fades, and actor cleanup remain in force. NPC combat voices use elevation-aware distance attenuation, dry-path treble rolloff and far-field reverb while player voices remain close; breathing retries during async pitch-renderer loading and Web Audio unlock before playing, keeping species/gender shifting consistent from cold startup; mobile diagnostics expose fallback status. Release spans windup through the end of the Strike hold (one utterance per Flurry strike); the input gate ends halfway through the hold and inputs queue only after the Strike pose. Dodge uses pain intensity 1 at 75% duration; all combat vocals retain species/gender modulation.',
     configPromise,
     reloadConfig: loadConfig,
     forgetEntity,
@@ -1512,6 +1529,7 @@ function beginCharge(options = {}) {
     playStrikeGrunt,
     prewarmStrikeGrunt,
     playDodge,
+    playAfflictionPunishment, // Shared resource/Entranced consequence hook; never called on affliction application.
     onHostileAlertState, // Called by the shared hostile combat-state transition, not by damage callbacks.
     suppressSkeletonCoffinSpawnAlert, // Prevents a late, duplicate alarm on a coffin's emerging skeleton.
     attackStartDelayS,
