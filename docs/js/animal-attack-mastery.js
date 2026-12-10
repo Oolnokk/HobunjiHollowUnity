@@ -86,7 +86,7 @@
     const choices={}; // Roll once at spawn; never reroll while attacking.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build={};
-      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const learnable=mother?options.filter(o=>validLesson(lessonType(type),rank,o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers use teachable effects when available, so their actual build can reward a lesson.
+      for(let rank=1;rank<=cap;rank++){const options=row(type,id,rank);const learnable=(mother||(actor.veteran&&rank>=4))?options.filter(o=>validLesson(lessonType(type),rank,o.effectId)):[];const pool=learnable.length?learnable:options; // Mothers and veteran-exclusive ranks use teachable effects when available.
         if(pool.length)build[rank]=pool[Math.floor(random()*pool.length)]?.effectId;}
       choices[id]=build;
     }
@@ -94,22 +94,26 @@
   }
   function rollLoot(actor,random=Math.random){
     const cap=actor?._animalMasteryRank||0;
-    if(!cap||actor.isCompanion||(!actor.veteran&&!actor.isDenMother&&random()>=.12))return null;
+    if(!cap||actor.isCompanion)return null;
+    if(actor.veteran||actor.isDenMother||actor.isHerdMother)return rollLootItems(actor,random)[0]||null; // Legacy single-item consumers cannot bypass the actual elite build.
+    if(random()>=.12)return null;
     const ids=attackIds(actor),id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
-    const rank=actor.veteran||actor.isDenMother?cap:1+Math.floor(random()*cap),options=lessonOptions(type,rank);
+    const rank=1+Math.floor(random()*cap),options=lessonOptions(type,rank);
     const option=options[Math.floor(random()*options.length)];
     return option?itemKey(type,rank,option.effectId):null;
   }
   function rollLootItems(actor,random=Math.random){
     if(!actor||actor.isCompanion)return [];
-    if(actor.veteran||(!actor.isDenMother&&!actor.isHerdMother)){
-      const item=rollLoot(actor,random); // Existing ordinary/veteran loot behavior is unchanged.
+    if(!actor.veteran&&!actor.isDenMother&&!actor.isHerdMother){
+      const item=rollLoot(actor,random); // Ordinary wildlife keeps its existing rare lesson roll.
       return item?[item]:[];
     }
-    const candidates=new Set(); // Only distinct, registered lesson identities from the defeated mother's own build.
+    const firstRank=actor.veteran?4:1; // Veteran rewards are reserved for their unique advanced ranks.
+    const lastRank=Math.min(actor.veteran?5:3,actor._animalMasteryRank||0);
+    const candidates=new Set(); // Only distinct, registered lesson identities from this defeated elite's own build.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
-      for(let rank=1;rank<=Math.min(3,actor._animalMasteryRank||0);rank++){
+      for(let rank=firstRank;rank<=lastRank;rank++){
         const effectId=build[rank];
         if(effectId&&validLesson(lessonType(type),rank,effectId)&&row(type,id,rank).some(o=>o.effectId===effectId))candidates.add(itemKey(type,rank,effectId));
       }
