@@ -395,8 +395,8 @@ context.CombatAttackEvents.hit(event);
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'condition without a proc never bursts');
 context.CombatAttackEvents.hit({ ...event, attackCategory: 'combo', quickBonusEffectProc: true });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'other attack categories never burst');
-context.CombatAttackEvents.hit({ ...event, quickBonusEffectProc: true });
-assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'confirmed quick bonus starts its impact');
+context.CombatAttackEvents.hit({ ...event, quickConditionalBonus: false, quickMasteryEffectProc: true });
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'secondary-only mastery proc survives the real event bus and starts its impact');
 assert.equal(glowLayers[0].material.color.hex, 0x40cc20, 'impact layers use the actual hit afflictions');
 assert.equal(glowLayers[0].material.opacity, 1, 'impact flashes brightly on the hit frame');
 const initialPopSize = glowLayers[0].scale.x; // Later frames must expand beyond the initial inward snap.

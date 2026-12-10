@@ -15,7 +15,7 @@
     "js/combat/combat-attach.js?v=20261207quickFinish8",
     "js/combat/combat-loadout.js?v=20261207quickConditions3",
     "js/combat/combat-progression.js?v=20261210conditionMasteries2",
-    "js/combat/combat-attack-events.js?v=20261207quickConditions3",
+    "js/combat/combat-attack-events.js?v=20261210conditionMasteries3",
     "js/combat/companion-offense.js?v=20261123companionAudit3",
     "js/companion-combat-response.js?v=20261206mastery2",
     "js/combat/enemy-pet-targeting.js?v=20261206mastery2",

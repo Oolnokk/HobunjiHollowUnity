@@ -76,6 +76,8 @@
       comboStep: Number.isFinite(Number(input.comboStep)) ? Number(input.comboStep) : null,
       comboFinisher: !!input.comboFinisher,
       quickConditionalBonus: !!input.quickConditionalBonus,
+      quickMasteryEffectProc: !!input.quickMasteryEffectProc, // Either independently qualifying mastery track; does not trigger native primary-only rewards.
+      quickSecondaryConditionMatched: !!input.quickSecondaryConditionMatched,
       quickBonusEffectProc: !!input.quickBonusEffectProc, // True only when the condition matched AND that Quick Attack's bonus-effect cooldown was ready.
       fullCharge: !!input.fullCharge,
       isFlurry: !!input.isFlurry,
