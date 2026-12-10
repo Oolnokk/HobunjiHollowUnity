@@ -28001,6 +28001,9 @@
         updateCameraPosition();
       });
 
+      let bootArrivalPending=false; // One-shot preparation after the onboarding foreground releases.
+      let arrivalArtPending=0,arrivalArtGeneration=0; // Exact first local appearance count, never a global scan.
+      window.SelectiveArrivalPreparation=Object.freeze({snapshot:()=>({generation:arrivalArtGeneration,pending:arrivalArtPending})});
       let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
       function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
         updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
@@ -28011,8 +28014,10 @@
         _lastCoveredWorldRenderAt = now;
         if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
           syncCompanionFromWhistle(); // No companion AI tick.
-          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
             window.WildlifeSpawn?.prepareArrival?.();
+            window.BanditCamps?.ensureCurrentZoneCamps?.(); // Also covers cached entries.
+          }
           preparedLoadingGeneration = generation;
           preparedLoadingArea = currentArea;
         }
@@ -28027,20 +28032,32 @@
         }
         nearby.sort((a,b)=>a.d2-b.d2);
         let rigsPending = false;
+        arrivalArtGeneration=generation;arrivalArtPending=0;
+        const needsArrivalColor=c=>{ // Bound first composited frame, not an unrelated queue counter.
+          const kind=c.genotype&&(window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey);
+          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,c._veteranRenderGenotype||c.genotype));
+        };
         for (const {c,d2} of nearby) {
           const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
           if (hidden && c._wildlifeVisualsReleased) rigsPending=true;
           if (!hidden && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+          if(d2<=(12*TILE)**2&&needsArrivalColor(c))arrivalArtPending++;
         }
         let shoulder = null;
-        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && c.master===player) { shoulder=c; break; }
+        for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && (c.master||player)===player) { shoulder=c; break; }
         updatePetLayering(!!shoulder,shoulder);
-        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && c.master===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        if(shoulder&&window.PlayerBodyAttachmentBridge?.prepareArrivalAppearance?.(shoulder)===false)arrivalArtPending++;
+        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && (c.master||player)===player && c.genotype && c.def?.sprites){
+          updateCreatureAnimFrame(c,0,false);
+          if(needsArrivalColor(c))arrivalArtPending++;
+        }
+        if(_isZoneArea(currentArea)&&!window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+          window.BanditCamps?.prepareArrivalGuards?.();
         updatePlayerMesh(0); // Arrival pose without advancing animation time.
         updateCameraPosition();
         window.RuntimeFrameScheduler.checkpoint('pre-render');
         renderWorldPasses(now);
-        if (!rigsPending) loader.markAreaPrepared?.(generation);
+        if (!rigsPending&&!arrivalArtPending&&!window.BanditCamps?.isZonePreparing?.(currentArea)) loader.markAreaPrepared?.(generation);
       }
 
       function gameLoop(now) {
@@ -28063,6 +28080,18 @@
         const dt = window.GameFeel ? window.GameFeel.frameDt(rawFrameDt) : rawFrameDt; // Melee hit-stop briefly time-scales the simulation (js/game-feel.js).
         lastTime = now;
         gameFrameSerial++;
+        if(bootArrivalPending&&gameStarted){
+          const loader=window.LoadingScreenRuntime,foreground=document.documentElement?.classList;
+          if(window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive)bootArrivalPending=false;
+          else if(!foreground?.contains('hobunji-preworld-sky-active')&&!foreground?.contains('hobunji-onboarding-foreground')){
+            if(areaLoadingGeneration())bootArrivalPending=false;
+            else if(loader&&!loader.isVisible?.()){
+              bootArrivalPending=false;
+              void loader.show({reason:'map-change'}).catch(error=>debugLog('arrival loader: '+error.message,'warn'));
+              void loader.hide('map-ready');
+            }
+          }
+        }
         const loadingGeneration = areaLoadingGeneration(); // Dedicated path, independent of menu pause.
         if (gameStarted && loadingGeneration) {
           try { prepareCoveredAreaFrame(now,elapsedFrameDt,loadingGeneration); }
@@ -35949,6 +35978,7 @@
         }
         gameStarted = true;
         window.__hobunjiGameStarted = true;
+        bootArrivalPending=!window.__hobunjiCutscenePreview; // Current save only; no remote-zone geometry.
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 

@@ -37,11 +37,11 @@ assert.equal(count(2160, 2320, 16), 10, 'A/B switch restores per-frame rendering
 sb.__snap.setEnabled(true); sb.mainMenuOpen = sb.menuOpen = sb.paused = false;
 assert.equal(count(2320, 2480, 16), 10, 'closing the menu renders on the very next frame');
 console.log('PASS menu world render throttle: closed full rate, open ~10 Hz, modal gates unaffected, A/B switch, immediate resume');
-const prepStart=game.indexOf('let preparedLoadingGeneration =');
+const prepStart=game.indexOf('let bootArrivalPending=');
 const prepEnd=game.indexOf('function gameLoop(now)',prepStart);
 const prep=game.slice(prepStart,prepEnd);
 const calls=[];
-const w={window:{LoadingScreenRuntime:{areaDestinationReady:()=>w.ready,markAreaPrepared:g=>calls.push('ready:'+g)},WildlifeSpawn:{prepareArrival:()=>calls.push('population')},WildlifeVisualLod:{beginFrame(){},wakeRadius:()=>8},OffscreenRigLod:{beginFrame(){}},RuntimeFrameScheduler:{checkpoint:()=>calls.push('pre-render')}},calls,ready:false,activeGen:1,sceneTransDir:1,sceneTransPending:false,currentArea:'map_a',_buildingScenes:new Map(),_isBuildingArea:()=>false,_isZoneArea:()=>true,areaLoadingGeneration:()=>w.activeGen,updateSceneTransition:()=>calls.push('transition'),_lastCoveredWorldRenderAt:-Infinity,COVERED_WORLD_RENDER_INTERVAL_MS:250,TILE:64,player:{x:0,y:0},hostileObjects:[],shoulderPetObjects:[],companionObjects:[],camera:{},syncCompanionFromWhistle:()=>calls.push('companions'),updateWildlifeVisualLod:()=>false,updateCreatureAnimFrame:()=>calls.push('art'),updatePetLayering:()=>{},updatePlayerMesh:dt=>assert.equal(dt,0),updateCameraPosition:()=>{},renderWorldPasses:()=>calls.push('render')};
+const w={window:{LoadingScreenRuntime:{areaDestinationReady:()=>w.ready,markAreaPrepared:g=>calls.push('ready:'+g)},WildlifeSpawn:{prepareArrival:()=>calls.push('population')},WildlifeVisualLod:{beginFrame(){},wakeRadius:()=>8},OffscreenRigLod:{beginFrame(){}},RuntimeFrameScheduler:{checkpoint:()=>calls.push('pre-render')}},calls,ready:false,activeGen:1,sceneTransDir:1,sceneTransPending:false,currentArea:'map_a',_buildingScenes:new Map(),_isBuildingArea:()=>false,_isZoneArea:()=>true,areaLoadingGeneration:()=>w.activeGen,updateSceneTransition:()=>calls.push('transition'),_lastCoveredWorldRenderAt:-Infinity,COVERED_WORLD_RENDER_INTERVAL_MS:250,TILE:64,player:{x:0,y:0},hostileObjects:[],shoulderPetObjects:[],companionObjects:[],camera:{},syncCompanionFromWhistle:()=>calls.push('companions'),updateWildlifeVisualLod:()=>false,updateCreatureAnimFrame:()=>calls.push('art'),_showingSameGenotype:()=>w.colored,updatePetLayering:()=>{},updatePlayerMesh:dt=>assert.equal(dt,0),updateCameraPosition:()=>{},renderWorldPasses:()=>calls.push('render')};
 vm.createContext(w);vm.runInContext(prep+'\nthis.prepare=prepareCoveredAreaFrame;',w);
 w.prepare(0,.016,1);assert.equal(calls.join(','),'transition','transition continues without preparing old scene');
 w.sceneTransDir=0;w.ready=true;w.prepare(300,.016,1);
@@ -51,3 +51,21 @@ w.prepare(600,.016,1);assert.equal(calls.filter(x=>x==='population').length,1,'p
 w.activeGen=2;w.prepare(900,.016,1);assert.equal(calls.filter(x=>x==='render').length,2,'stale loader rejected');
 w.prepare(1000,.016,2);assert.equal(calls.filter(x=>x==='population').length,2,'new generation prepares once');
 console.log('PASS covered preparation lane: transition, destination gate, one population pass, warm rendering, stale generation');
+
+// The destination is not ready simply because its native rig exists.
+w.window.CreatureGeneticsRender={SPECIES:{wolf:{}}};
+w.window.CreatureGenetics={SPECIES_ALIAS:{}};
+w.hostileObjects.push({areaId:'map_a',health:10,streamVisuals:true,x:64,y:0,creatureKey:'wolf',genotype:{},def:{sprites:{idle:'wolf.png'}},avatarRef:{}});
+w.activeGen=3;w.colored=false;w.prepare(1300,.016,3);
+assert.equal(w.window.SelectiveArrivalPreparation.snapshot().pending,1);
+assert.ok(!calls.includes('ready:3'),'plain sprite cannot release arrival cover');
+w.colored=true;w.window.BanditCamps={isZonePreparing:()=>true};w.prepare(1600,.016,3);
+assert.ok(!calls.includes('ready:3'),'camp preparation still holds cover');
+w.window.BanditCamps.isZonePreparing=()=>false;
+w.prepare(1900,.016,3);assert.ok(calls.includes('ready:3'));
+w.activeGen=4;w.shoulderPetObjects.push({areaId:'map_a',health:10,master:w.player});
+w.window.PlayerBodyAttachmentBridge={prepareArrivalAppearance:()=>false};w.prepare(2200,.016,4);
+assert.ok(!calls.includes('ready:4'),'shoulder split/head artwork holds cover');
+w.window.PlayerBodyAttachmentBridge.prepareArrivalAppearance=()=>true;w.prepare(2500,.016,4);
+assert.ok(calls.includes('ready:4'));
+console.log('PASS targeted arrival preparation: bound color, camp readiness and shoulder artwork');

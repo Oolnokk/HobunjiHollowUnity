@@ -17,7 +17,7 @@
   const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready|npc-area-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
   const AREA_PREPARATION_RE = /^(?:map-change|world-map-transition|npc-area-placement)$/; // Real area loaders only; boot and introductions retain their existing contract.
   const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
-  const SETTLE_MAX_MS = 20000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
+  const SETTLE_MAX_MS = 60000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
   const SETTLE_POLL_MS = 120;
   const TIP_ROTATE_MS = 10000; // Used by startTipRotation() so long loading screens show a fresh tip every ten seconds.
   const BUILDING_AREA_RE = /^(?:interior|map_i_)/i; // Used only as a fallback until the canonical building-area accessor is initialized.
@@ -220,6 +220,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 #hlsLoreBlock{position:absolute;left:50%;bottom:max(5.5vh,28px);transform:translateX(-50%);width:min(78vw,980px);text-align:center;color:#fff;font-family:"KhymeryyanRoman",serif;text-shadow:0 2px 8px rgba(0,0,0,.9)}
 #hlsLoreHeader{margin:0 0 .42em;font-size:15px;line-height:1.05;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8fd0ff;text-wrap:balance}
 #hlsLore{line-height:1.24;text-wrap:balance}
+#hlsPreloadStatus{display:none;margin-top:.45em;font-size:.68em;line-height:1.25;font-weight:400;color:#ddd;text-wrap:balance}
 #hlsPercent{position:absolute;right:max(4vw,24px);bottom:max(5.5vh,28px);color:#fff;font-family:"KhymeryyanRoman",serif;font-size:18px;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,.9);pointer-events:auto;user-select:none}
 #hlsDebug{display:none;position:absolute;right:max(4vw,24px);bottom:max(9vh,58px);max-width:min(84vw,440px);padding:9px 11px;border:1px solid rgba(255,255,255,.35);border-radius:7px;background:rgba(0,0,0,.82);color:#eee;font:11px/1.35 monospace;white-space:pre-wrap;text-align:left;text-shadow:none}
 #hlsDebug.visible{display:block}
@@ -246,7 +247,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 <img id="hlsImage" alt="" />
 <div id="hlsScriptViewport"><div id="hlsScriptFloat"><div id="hlsScriptWords"></div></div></div>
 <div id="hlsContext"></div>
-<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div></div>
+<div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div><div id="hlsPreloadStatus"></div></div>
 <div id="hlsPercent"></div>
 <div id="hlsDebug"></div>
 `;
@@ -263,6 +264,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       loreBlock: root.querySelector('#hlsLoreBlock'),
       loreHeader: root.querySelector('#hlsLoreHeader'),
       lore: root.querySelector('#hlsLore'),
+      preloadStatus: root.querySelector('#hlsPreloadStatus'),
       percent: root.querySelector('#hlsPercent'),
       debug: root.querySelector('#hlsDebug'),
     };
@@ -673,6 +675,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     els.root.classList.add('visible');
     els.context.textContent = state.contextText;
     els.context.style.display = state.contextText ? 'block' : 'none';
+    if(els.preloadStatus){els.preloadStatus.textContent='';els.preloadStatus.style.display='none';}
     syncOnboardingForeground();
     renderScript(els, DEFAULT_SETTINGS, 'HOBUNJI HOLLOW');
     els.scriptViewport.style.left = '25%';
@@ -752,8 +755,15 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
         const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
-        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;
-        if (pending || initialArt || campPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
+        const exactArt=needsWarmup?window.SelectiveArrivalPreparation?.snapshot?.():null;
+        const exactPending=exactArt?.generation===generation?exactArt.pending:0;
+        if(needsWarmup&&state.els?.preloadStatus){
+          const label=state.els.preloadStatus;
+          label.style.display='block';
+          label.textContent=campPending?'Preparing bandit camps…':exactPending||initialArt?'Coloring nearby animals · '+Math.max(exactPending,initialArt)+' remaining':!state.areaPrepared?'Preparing arrival…':'Finishing arrival preparation…';
+        }
+        state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.exactArt=exactPending; state.settle.campPending=campPending;
+        if (pending || initialArt || exactPending || campPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
