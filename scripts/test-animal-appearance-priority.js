@@ -26,7 +26,7 @@ function harness(failFrame = null, failPrefetch = false, blockFrame = null) {
       "function loadImage() { return imageGate; }",
       "async function composeFrameNow(kind, frame) { calls.push(frame); if (frame === blockFrame) await loadComposeImage('blocked.png'); if (frame === failFrame) throw new Error('incomplete colors or patterns'); return frame; }",
       scheduler,
-      "globalThis.api = { composeFrame, promoteFrame, snapshot: () => ({ pending: composePending, active: composeActive, failures: composeFailures, petStarts: composePetStarts, promotions: composePromotions }) };",
+      "globalThis.api = { composeFrame, promoteFrame, snapshot: () => ({ pending: composePending, active: composeActive, pixelPriority: activeComposePriority, failures: composeFailures, petStarts: composePetStarts, promotions: composePromotions }) };",
     ].join('\n'),
     context,
     { filename: 'creature-genetics-render.js (real scheduler)' },
@@ -138,7 +138,20 @@ async function checkActiveImagePromotionAndInitialFairness() {
   await Promise.all(jobs);
   assert.equal(f.calls[4],'old-animation','continuous initial requests do not starve an older animation');
 }
+async function checkAnimationDependency() {
+  const h=harness(null,false,'blocked');
+  const blocked=h.api.composeFrame('animal','blocked',{sig:'w'});
+  await Promise.resolve();
+  assert.equal(h.api.snapshot().pixelPriority,0);
+  const owned=h.api.composeFrame('animal','owned',{sig:'p'},false,'pet');
+  assert.equal(h.api.snapshot().pixelPriority,2,'animation inherits the active serial dependency');
+  assert.equal(h.image.fetchPriority,'auto','only initial art raises network priority');
+  h.releaseImage();
+  await Promise.all([blocked,owned]);
+  assert.equal(h.api.snapshot().pixelPriority,0,'donation expires when the job settles');
+}
 (async () => {
+  await checkAnimationDependency();
   await checkActiveImagePromotionAndInitialFairness();
   await checkVisibleInitialAppearance();
   await checkDistanceAndInitialAppearance();

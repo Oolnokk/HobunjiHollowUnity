@@ -181,14 +181,14 @@
   <script src="js/inventory-wheel-list.js?v=20261125deepHotpaths1"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script src="debug.js?v=20261210selectiveArrival1"></script>
+  <script src="debug.js?v=20261210sw02b1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261209proneTiming2"></script>
   <!-- Canonical source-art color fill math shared by portraits, creatures, weaving, tools, terrain, and item sprites. -->
   <script src="js/color-fill.js?v=20261206h8727c70"></script>
   <!-- Shared frame-budget yield for long async pixel jobs (clothing weaving, creature genetics). -->
-  <script src="js/pixel-work-yield.js?v=20261210worldLoot2"></script>
+  <script src="js/pixel-work-yield.js?v=20261210sw01e1"></script>
   <script src="js/tool-metal-recolor.js?v=20261206ha73f790"></script>
   <script src="js/metal-armor-system.js?v=20261130smithPreview2"></script>
   <script src="config/colors/config.js?v=20261026h7f369c3"></script>
@@ -270,7 +270,7 @@
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
   <script src="js/creature-texture-cache.js?v=20261105h5c6c35c"></script>
-  <script src="js/creature-genetics-render.js?v=20261210fullBoot3"></script>
+  <script src="js/creature-genetics-render.js?v=20261210sw01d1"></script>
   <script src="js/baby-animal-head-warp.js?v=20261119h47dfbdf"></script> <!-- Idle chathead alpha mask for babies and eligible genetically Small pet variants; final art includes coat patterns and eyes. -->
   <script src="js/honeyfuzzle-swarm.js?v=20261205h6fdc784"></script> <!-- Honeyfuzzle swarm renderer: instanced translucent fly-pose blend plus genotype-tinted tail/spectacles; wild and stable creatures link through shared Combat deps. -->
   <script src="js/honeyfuzzle-colors.js?v=20261130queenSelect1"></script> <!-- Honeyfuzzle color regions and backward-compatible queen genetics FIFO. -->
@@ -395,7 +395,7 @@
   <script src="js/weapon-sprite-assemblies.js?v=20261205he61184a"></script> <!-- Shared layered PNG weapon + flail component runtime; pre-render updates player and enemy assemblies. -->
   <script src="js/tool-activity-stages.js?v=20261111modToolWork2"></script> <!-- NPC dig/tool-action stages. -->
   <!-- Combat stats, core, attack processing, player abilities, loadout and enchantment systems. Edit js/bootstrap/classic-groups/combat-main.js instead of this entrypoint. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261206bandageYield1" data-classic-group="combat-main"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210sw03a1" data-classic-group="combat-main"></script>
   <!-- Dedicated ranged slot, loading/firing poses, and hidden-sphere
        projectiles. Loads before bandits so their dual loadouts can call it. -->
   <script src="js/nearby-volume-collision.js?v=20261207clearance2"></script>
@@ -423,7 +423,7 @@
   <script src="js/bounty-board.js?v=20261207rootNames1"></script>
   <!-- Loads docs/config/combat/attack-values.json and overrides every
        combat-*.js module's hardcoded defaults with it. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="combat-config"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210sw01d1" data-classic-group="combat-config"></script>
   <!-- Shared timed-effect HUD, skill progression, food processing rules, and
        hearth cooking. These modules own their state/UI and expose narrow
        adapters to game.js. -->
@@ -936,7 +936,7 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261207quickAudit7"></script>
+  <script src="js/shattercasks.js?v=20261210sw03a1"></script>
   <script src="js/crate-piles.js?v=20261202consolidation1"></script>
   <script src="js/hronal-witch-bombs.js?v=20261207quickFinish10"></script>
   <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
@@ -2912,7 +2912,7 @@
   <!-- Feature-owned pre-game startup manifests, preserving the original parser order.
        Each group owns its own module cache versions; keep individual URLs out of index.html. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="pre-game-render"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="pre-game-item-art"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210sw01d1" data-classic-group="pre-game-item-art"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="pre-game-services"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="pre-game-diagnostics"></script>
   <!-- NPC dialogue CONTENT (window.DialogueContent) — text/token
@@ -2981,7 +2981,7 @@
        npc-scheduling.js's resolveNpcScheduleTarget bridge and before
        game.js, which calls each one's init(...) during its own setup. -->
   <!-- NPC scheduling, social policy, and pathing scripts are maintained in their manifest. -->
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="npc-schedule"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210sw05a1" data-classic-group="npc-schedule"></script>
   <!-- Cutscene Director "Preview in game" one-shot handoff — must run
        BEFORE game.js so window.__hobunjiPlayerProfile is already set when
        game.js's own synchronous boot check reads it. Consumed once (the
@@ -3073,11 +3073,11 @@
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="guild"></script>
   <script src="js/bed-lie-pose.js?v=20261202rigBed1"></script> <!-- Scheduled NPC mattress presentation; before game.js. -->
   <script src="js/lunge-targeting.js?v=20261201rebound1"></script>
-  <script src="js/bootstrap/classic-script-group-loader.js?v=20261206mastery2" data-classic-group="render"></script>
+  <script src="js/bootstrap/classic-script-group-loader.js?v=20261210sw04a1" data-classic-group="render"></script>
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210smoothstrideMerge1"></script>
+  <script src="game.js?v=20261210sw01c1"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

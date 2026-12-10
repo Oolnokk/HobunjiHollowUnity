@@ -22,6 +22,7 @@
   let devArenaSpawnPending = false; // Avoid overlapping model loads and accidental repeated taps.
   const placementCache = new Map(); // Area -> per-scene static placements; never regenerate the ruin's sorted occupancy on each frame.
   let resolvedWorldId = null; // World ID memoized after authoritative save metadata first becomes available.
+  let campPlacementSearches=0,campPlacementSkips=0; // Lifetime counters for the recurring camp charge placement poll.
   let ruinSnapshotReads = 0; // Diagnostic count confirms that expensive ruin occupancy is sampled once per scene.
   let textureBatchesCreated = 0; // Diagnostic count of GPU-backed instanced debris effects allocated since boot.
   const persisted = new Set(); // Already shattered/looted IDs, saved per player world.
@@ -233,7 +234,7 @@
     }
     return best;
   }
-  function eligiblePlacements(mapId,g,targetScene) {
+  function eligiblePlacements(mapId,g,targetScene,existing) {
     let cached=placementCache.get(mapId);
     if(cached?.scene!==targetScene) {
       cached={scene:targetScene,static:[],ready:false};
@@ -244,9 +245,12 @@
     const result=[];
     const camps=window.BanditCamps?.campInstances?.get?.(mapId)||[];
     camps.forEach((camp,index)=>{
+      const id='bandit_'+(camp.discoveryKey||index); // Same persistent identity used by ensureArea's final eligibility filter.
+      if(persisted.has(mapId+':'+id)||existing?.has(id)){campPlacementSkips++;return;}
+      campPlacementSearches++;
       const x=Math.floor(Number(camp.homeX)/tileSize()),z=Math.floor(Number(camp.homeY)/tileSize());
       const spot=nearestOpen(g,x,z,4);
-      if(spot)result.push({id:'bandit_'+(camp.discoveryKey||index),...spot});
+      if(spot)result.push({id,...spot});
     });
     if(!cached.ready) {
       const cave=window.CaveSiteSystem?.__test?.plansByMapId?.get?.(mapId);
@@ -1281,9 +1285,10 @@
   async function ensureArea(mapId,targetScene,g) {
     if(!mapId||!targetScene||!g)return;
     const rec=recordFor(mapId,targetScene);
-    const placements=eligiblePlacements(mapId,g,targetScene).filter(p=>Number.isInteger(p.col)&&Number.isInteger(p.row)
+    if(spawnPromises.has(mapId))return; // The pending owner will revalidate its placements when the model resolves.
+    const placements=eligiblePlacements(mapId,g,targetScene,rec.vases).filter(p=>Number.isInteger(p.col)&&Number.isInteger(p.row)
       &&!persisted.has(mapId+':'+p.id)&&!rec.vases.has(p.id)&&validTile(g,p.col,p.row,mapId));
-    if(!placements.length||spawnPromises.has(mapId))return;
+    if(!placements.length)return;
     spawnPromises.add(mapId);
     try {
       const data=await window.AuthoredFurniture?.load?.('shattercaskBlasting');
@@ -2689,14 +2694,20 @@
         detonate(interrupted.vase,'throw-area-exit'); // Use the registered impactHandler, not the constructor option name.
       }
     }
+    const perf=window.PerfProfiler; // Reuse the opt-in hitch/probe timing owner, independent of the live overlay.
+    const flightTiming=perf?.begin?.('combat: burden flight and physics');
     updateShatterThrow(dt);
     updateFruitFalls(Math.min(.1,Math.max(0,Number(dt)||0)));
     updateBurdenFalls(dt); // Net/icicle payloads share the same timed tick and live collision helpers as player-thrown Burdens.
+    perf?.end?.(flightTiming);
+    const objectTiming=perf?.begin?.('combat: burden world objects');
     window.CratePiles?.tick?.(dt); // Wood shards and walk-over supply drops share the Burden combat frame.
     window.HronalWitchBombs?.tick?.(dt); // Spawn-time fuse and carrier-drop state share the normal Burden combat frame.
     trackCarrierDamage(); // Catches direct game.js health hits as well as Combat delegates.
     window.KeyStatues?.tick?.(dt); // Detached Key Statues are restored through their original dispenser.
     window.HangingRopes?.tick?.(dt); // Ropes carrying burdens swing and release them (js/hanging-ropes.js).
+    perf?.end?.(objectTiming);
+    const visualTiming=perf?.begin?.('combat: burden presentation');
     updateBursts(Math.min(.1,Math.max(0,Number(dt)||0)));
     // Held objects must track the player every rendered frame, not every 140ms.
     if(held&&!alignHeldVase(held)) {
@@ -2705,9 +2716,11 @@
         baseHeight(Math.floor(p.x),Math.floor(p.z))+.75,p.z+Math.sin(p.angle)*.60);
     }
     updateEmitters(Math.min(.1,Math.max(0,Number(dt)||0)),mapId,records.get(mapId)?.scene);
+    perf?.end?.(visualTiming);
     elapsed+=Math.min(.2,Math.max(0,Number(dt)||0));
     if(elapsed<POLL_S)return;
     elapsed=0;
+    const pollTiming=perf?.begin?.('combat: burden placement and prompts');
     loadPersistence();
     const targetScene=scene(); // Resolve lazy zone scenes at most 7 times/second, not every rendered frame.
     if(mapId!==lastArea) {
@@ -2725,6 +2738,7 @@
     }
     prompt();
     syncToolArchPickup();
+    perf?.end?.(pollTiming);
 
   }
   function attachRuntime() {
@@ -2917,7 +2931,7 @@
         stowedParts:[...heldRenderOrders.keys()].filter(mesh=>mesh.renderOrder===STOWED_BURDEN_RENDER_ORDER).length,
         heldPartsInWeaponReplay:[...heldRenderOrders.keys()].filter(mesh=>mesh.userData?.hobunjiHeldObjectPlane===true).length,
         skinnedNames:[...skinnedRearOverlays.keys()].map(mesh=>mesh.name)},
-      performance:{ruinSnapshotReads,textureBatchesCreated,lastPilePickupMs,pileSaveQueued,
+      performance:{ruinSnapshotReads,campPlacementSearches,campPlacementSkips,textureBatchesCreated,lastPilePickupMs,pileSaveQueued,
         burstPoolHits,burstPoolMisses,pooledPotteryBursts:burstPool.pottery.length,pooledFruitBursts:burstPool.fruit.length,
         activeBursts:burstEffects.length,explosionBatchDepth,blastPersistenceWrites,blastRubbleRebuilds,
         meshRaycastQueries,meshRaycastBroadphaseRejects,meshRaycastTriangleQueries,
