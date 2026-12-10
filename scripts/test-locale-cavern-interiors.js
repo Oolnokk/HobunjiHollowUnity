@@ -147,7 +147,7 @@ assert(builtColorPools.furniture.every(f => f.groundContact === true), 'all four
 {
   // Directly exercise the production correction against uneven floor samples
   // and a mesh whose origin is above its actual bottom.
-  const contactWindow={InteriorFurnitureGrid:{occupiedTiles:()=>[[2,5],[3,5],[2,6],[3,6]]}};
+  const contactWindow={THREE:{},InteriorFurnitureGrid:{occupiedTiles:()=>[[2,5],[3,5],[2,6],[3,6]]}};
   vm.runInNewContext(read('docs/js/interior-scene-builder.js'),{window:contactWindow});
   const three={Box3:class {setFromObject(model){this.min={y:model.position.y-.2};return this;}}};
   const model={position:{y:.4},updateMatrixWorld(){}};
