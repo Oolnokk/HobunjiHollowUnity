@@ -474,6 +474,7 @@
     installed: true,
     debugSnapshot,
     transformEffectiveMap,
+    baseKeyFor: key => aliasByKey.get(key)?.baseKey || key, // Used by gameplay predicates that must recognize transformed seats as their original furniture type.
   });
   window.__seatSurfacePlacementDebug = debugSnapshot;
 })();
