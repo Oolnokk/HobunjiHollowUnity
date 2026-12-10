@@ -27,6 +27,7 @@ class Raycaster{
 const p={health:50,dodging:false},enemy={health:50},undead={health:50,isMinion:true},upper={health:50},outside={health:50};
 let area='ruin',scene=new Obj(),held=true,water=true,wall=false,mouth=new V(.5,1,.5),floor=0,save=[],wet=[],plasm=[],heal=[],hurt=[],doused=0,accepted=0;
 let aimRay=null;
+let rootMarker=false,markerBypasses=0; // Simulates coarse checkpoint cover independently of genuine walls.
 let aim=new V(0,-1,0); // Mutable direction exercises both vertical and angled reticle targeting.
 const heldLiquidColors=[]; // Records the local world bridge's tint requests.
 const actors=[p,enemy,undead,upper,outside];
@@ -39,7 +40,12 @@ const window={
   KnockbackCollisionImpact:{extinguishInWater:()=>doused++},
   ResourceSystem:{getEffectiveMax:()=>100,applyHealthRecovery:(a,n)=>heal.push([a,n])},
   DamageAuthority:{hit:(a,n,x,y,k,o)=>hurt.push([a,n,o])},
-  RangedWeapons:{traceLiquidSegment(a,b){const y=wall?.7:floor;if(a.y>=y&&b.y<y)return {kind:wall?'solid-tile':floor?'floor':'ground',t:(a.y-y)/(a.y-b.y),y};return null;}},
+  RangedWeapons:{traceLiquidSegment(a,b,sourceTile){
+    if(sourceTile){assert.equal(sourceTile.x,0);assert.equal(sourceTile.z,0);markerBypasses++;}
+    const markerBlocks=rootMarker&&!sourceTile;
+    const y=wall?.95:markerBlocks?.9:floor;
+    if(a.y>=y&&b.y<y)return {kind:wall||markerBlocks?'solid-tile':floor?'floor':'ground',t:(a.y-y)/(a.y-b.y),y};return null;
+  }},
 };
 const context=vm.createContext({window,console});
 for(const file of ['adventuring-jug.js','adventuring-jug-world.js'])vm.runInContext(fs.readFileSync('docs/js/'+file,'utf8'),context);
@@ -121,6 +127,16 @@ jug.dodgeStep(p,32,32,96,32);assert(wet.some(t=>t.x===1));
 p.dodging=false;jug.update(.01);assert(!jug.dodgeProtected(p,area));
 held=true;const basin=new Obj();basin.userData.lifeTotemAuthoritativeLiquidMaterial=true;basin.testY=.8;scene.add(basin);
 assert(perform('jug_pour'));assert.equal(jug.debug().liquid,'lifeWater');assert.equal(jug.debug().units,6);scene.remove(basin);
+// Elevated wilderness basin within its own coarse checkpoint tile: exact aim and reach.
+const checkpoint=new Obj();checkpoint.userData.rootTotemLocation={mapId:area,x:0,y:0};checkpoint.add(basin);scene.add(checkpoint);
+rootMarker=true;floor=.42;basin.testY=.8;aimRay={origin:new V(.5,3,.5),direction:new V(0,-1,0)};
+jug.restore(p,{liquid:null,units:0});wall=true;
+assert.equal(perform('jug_pour'),false,'real wall still blocks an aimed refill');assert.equal(jug.debug().units,0);
+wall=false;assert(perform('jug_pour'),'aimed elevated Root Totem basin ignores only its coarse marker');assert.equal(jug.debug().units,6);assert(markerBypasses>0);
+assert.equal(jug.debug().lastTrace.accepted,true);
+const beforeBypass=markerBypasses;aimRay=null;jug.restore(p,{liquid:null,units:0});
+assert.equal(perform('jug_pour'),false,'unaimed pour cannot bypass checkpoint cover');assert.equal(markerBypasses,beforeBypass);
+scene.remove(checkpoint);rootMarker=false;floor=0;jug.restore(p,{liquid:'lifeWater',units:6});
 assert.equal(heldLiquidColors.at(-1),0x8affb7);
 held=false;p.dodging=true;assert.equal(jug.beginDodge(p),false,'Life Water never powers belt dodge');p.dodging=false;held=true;
 assert(perform('jug_pour'));jug.update(.6);assert(jug.isConsecrated({area,x:0,z:0,y:0}));assert.equal(plasm.length,1);

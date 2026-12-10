@@ -1057,22 +1057,23 @@
 
   // The same finite 3D terrain/door sweep is used by the live projectile and the
   // player's hit predictor. Both evaluate the actual shot altitude at every sample.
-  function steppedTerrainImpact(start, end, radiusWorld) {
+  function steppedTerrainImpact(start, end, radiusWorld, liquidSourceTile = null) {
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const samples = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.1)); // Conservative, sub-tile sweeps prevent tunnelling between frames.
     const projectileRadiusPx = radiusWorld * deps.TILE; // Converts the same shot radius for the original world-to-pixel occupancy interface.
     // Solve ordinary ground once; retain native doors, furniture, displaced
     // cliff cover, and custom ground overrides.
-    const groundT = deps.projectileGridGround === true
+    const groundY = liquidSourceTile && deps.liquidSourceGroundY ? deps.liquidSourceGroundY : deps.worldSurfaceY; // Exact ground only for explicit basin fills.
+    const groundT = !liquidSourceTile && deps.projectileGridGround === true
       ? window.WorldCollision?.gridGroundSegmentHit?.(start,end,radiusWorld,deps.worldSurfaceY,deps.TILE,deps.getCurrentArea())
       : undefined; // Preview adapters are not assumed tile-constant.
     const contact = t => {
       const x = THREE.MathUtils.lerp(start.x, end.x, t), z = THREE.MathUtils.lerp(start.z, end.z, t);
       const y = THREE.MathUtils.lerp(start.y, end.y, t);
       const xPx = x * deps.TILE, zPx = z * deps.TILE;
-      if (groundT === undefined && y - radiusWorld <= deps.worldSurfaceY(xPx, zPx) + 0.08) return 'ground';
+      if (groundT === undefined && y - radiusWorld <= groundY(xPx, zPx) + 0.08) return 'ground';
       if (window.InteriorDoorTiles?.blocksBox?.(deps.getCurrentArea(), x, z, radiusWorld, y)) return 'door';
-      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile') ? 'solid-tile' : null;
+      return !deps.canOccupyAt(xPx, zPx, projectileRadiusPx, y, 'projectile', null, liquidSourceTile) ? 'solid-tile' : null;
     };
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
@@ -1108,11 +1109,11 @@
   }
 
   // The jug uses the same finite terrain and support sweep as ranged projectiles.
-  function traceLiquidSegment(start,end) {
+  function traceLiquidSegment(start,end,liquidSourceTile=null) {
     if(!deps)return null;
     const radius=.015;
     const shaftT=shaftCoverT(start,end,radius),floorT=dynamicSupportHitT(start,end,radius);
-    let first=steppedTerrainImpact(start,end,radius);
+    let first=steppedTerrainImpact(start,end,radius,liquidSourceTile);
     if(shaftT!==null&&(!first||shaftT<=first.t))first={kind:'solid-tile',t:shaftT};
     if(floorT!==null&&(!first||floorT<first.t))first={kind:'floor',t:floorT};
     if(!first)return null;
