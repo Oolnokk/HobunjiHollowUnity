@@ -15,7 +15,13 @@
   // orthogonal corner (both adjacent orthogonal tiles blocked), so a
   // returned path never visually clips through a wall corner.
 
-  function _key(c, r) { return c + ',' + r; }
+  // Numeric tile keys: A* builds one key per neighbour it looks at, and the old
+  // "c,r" strings were a steady source of garbage from creature detour searches.
+  // Exact for |c|,|r| < 32768.
+  const KEY_OFFSET = 32768, KEY_STRIDE = 65536;
+  function _key(c, r) { return (c + KEY_OFFSET) * KEY_STRIDE + (r + KEY_OFFSET); }
+  function _keyCol(k) { return Math.floor(k / KEY_STRIDE) - KEY_OFFSET; }
+  function _keyRow(k) { return (k % KEY_STRIDE) - KEY_OFFSET; }
 
   // Small binary min-heap keyed by priority (f-score) — plain array-based
   // open sets go quadratic on anything but tiny searches, and this runs
@@ -67,12 +73,10 @@
     const path = [];
     let k = endKey;
     while (k !== startKey) {
-      const prev = cameFrom.get(k);
-      const [c, r] = k.split(',').map(Number);
-      path.unshift({ col: c, row: r });
-      k = prev;
+      path.push({ col: _keyCol(k), row: _keyRow(k) });
+      k = cameFrom.get(k);
     }
-    return path;
+    return path.reverse(); // push + one reverse instead of unshift per waypoint.
   }
 
   // Returns an array of {col,row} waypoints from (startCol,startRow) to

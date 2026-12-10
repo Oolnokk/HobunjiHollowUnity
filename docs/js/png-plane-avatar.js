@@ -804,7 +804,12 @@
   const frozenMaterials = new Map(); // Material -> latest submitted skinning mode in this world frame.
   const frozenStats = { flat: 0, posed: 0, builds: 0, trianglesSaved: 0 };
   const POSE_EPSILON = 1e-6; // Avoid freezing an independently moving head or accumulating visible pose error.
-  let frozenPortraitsEnabled = true; // Mobile render-optimization A/B switch.
+  // Mobile render-optimization A/B switch, off by default since 10 Dec 2026.
+  // Freezing swaps each frozen portrait's geometry and flips its materials'
+  // skinning/version twice per frame, so three re-derives the render objects'
+  // cache keys every frame. Headless Cloud Forest A/B (3 pairs): off allocated
+  // 10-16% less per frame at the same frame rate; it saved only ~760 triangles.
+  let frozenPortraitsEnabled = false;
   let frozenFrame = null; // Prevents auxiliary renders from using the world's pose snapshot.
   let frozenBuildsRemaining = 0; // Bounds one-time CPU skinning work across the visible crowd.
 

@@ -189,6 +189,7 @@ function makeRenderer(window, log) {
     let portraitWireframeEnabled = false;
     const portraitMeshRefs = new Set(), portraitMeshBuilds = new WeakMap();
     ${source.slice(begin, end)}
+    frozenPortraitsEnabled = true; // off by default in production; this fixture exercises the frozen path
     window.portraitFixture = { frozenPortraits, portraitMeshRefs, portraitMeshBuilds, savePortraitPose };
   `, window);
   const { frozenPortraits, portraitMeshRefs, portraitMeshBuilds, savePortraitPose } = window.portraitFixture;
