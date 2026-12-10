@@ -1,4 +1,4 @@
-// World-space blink/breathing/default-expression for walking avatars,
+// World-space blink/emote/default-expression for walking avatars,
 // extracted from game.js.
 //
 // The dialogue/cutscene portrait canvas re-renders periodically with the
@@ -10,7 +10,8 @@
 // at a coarser interval than dialogue's 120ms since many NPCs can be on
 // screen at once -- and only the player's current area's walkers pay it.
 //
-// Each recompose is a full portrait composite plus a texture upload, so NPC
+// Continuous breathing is now owned by WorldPortraitDeformation (render-only).
+// Each expression recompose is a full portrait composite plus a texture upload, so NPC
 // refreshes are limited to nearby walkers (a five-tile radius), with slower
 // updates outside conversational distance and one NPC composite in flight.
 // The player's refresh has its own independent slot.
@@ -42,7 +43,7 @@
   });
   const stats = { npcRefreshes: 0, npcUploads: 0, npcStaleSkips: 0, npcDistanceSkips: 0, npcBudgetSkips: 0, playerRefreshes: 0, playerCombatExpressionChanges: 0, playerCombatCacheBuilds: 0, playerCombatCacheApplies: 0 }; // Existing on-demand snapshot includes crowd throttling without per-frame logging.
 
-  function init(injectedDeps) { deps = injectedDeps; }
+  function init(injectedDeps) { deps = injectedDeps; window.WorldPortraitDeformation?.init(injectedDeps); }
 
   function config() {
     const cfg = window.SCRATCHBONES_CONFIG?.game?.portrait?.worldLife || {};
@@ -120,7 +121,7 @@
       scratch.width = liveCanvas.width;
       scratch.height = liveCanvas.height;
       Promise.resolve(window.NpcAvatarPreview.renderProfileToCanvas(scratch, liveProfile, {
-        breathingComposer: composer, seatId, breathingPhaseOffsetMs: walker._portraitLifePhaseOffsetMs,
+        breathingComposer: window.WorldPortraitDeformation?.worldTextureComposer(composer) || composer, seatId, breathingPhaseOffsetMs: walker._portraitLifePhaseOffsetMs,
       })).then(rendered => {
         const currentPos = walker.root?.position;
         const currentPlayer = deps.getPlayerTile();
@@ -207,7 +208,7 @@
     playerLifePending = true;
     stats.playerRefreshes++;
     window.NpcAvatarPreview.renderProfileToCanvas(avatar.frontCanvas, avatar.profile, {
-      breathingComposer: composer, seatId: 'player',
+      breathingComposer: window.WorldPortraitDeformation?.worldTextureComposer(composer) || composer, seatId: 'player',
     }).then(() => {
       const current = deps.getPlayerAvatar();
       if (generation !== current.generation || expressionVersion !== playerCombatExpressionVersion || current.group?.userData?.maskboundHeadHidden) return; // Stale neutral/frown canvas must never upload after combat state has flipped.
