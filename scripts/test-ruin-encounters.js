@@ -72,11 +72,16 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   // ---- the demolitionist targets the statue stand-in, never the player, and plants when close
   await run(0.4); // spawned at t=1, released after the 0.9s emerge
   assert.equal(demo._chunkCombatTarget, enc.proxy, 'steered at the statue stand-in');
+  assert.equal(demo.state, 'chase', 'the actual game dispatches combat AI only in chase');
   assert.equal(sk._chunkCombatTarget, undefined, 'skeletons keep their normal target (the player)');
   assert.equal(enc.proxy.creatureKey, 'encounterStatueProxy'); assert.equal(enc.proxy.invulnUntil, Infinity);
   assert.equal(enc.proxy.x, 5 * 64); assert.equal(enc.proxy.y, 5 * 64, 'the proxy stands where the statue is');
   assert.equal(dropped.length, 0, 'far away: no planting yet');
   demo.x = 5 * 64 + 2 * 64; demo.y = 5 * 64; // 2 tiles from the statue
+  demo.prone = true;
+  await run(0.1);
+  assert.equal(dropped.length,0,'a downed demolitionist cannot plant');
+  demo.prone = false;
   const before = performance.now();
   await run(0.1);
   assert.equal(dropped.length, 1, 'planted the bomb');
@@ -84,6 +89,7 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   assert(dropped[0].spawnedAtMs >= before, 'the fuse clock restarts at planting');
   assert.equal(demo._chunkCombatTarget, null, 'released from the proxy after planting');
   assert(types().includes('encounter:plant'));
+  assert.equal(enc.stats.planted,1,'mobile diagnostics count actual bomb plants');
   await run(0.5);
   assert(enc.enemies.some(e => e.entity === demo), 'it lingers a moment after planting');
   await run(1.2);
@@ -143,6 +149,35 @@ const run = async (seconds, step = 0.1) => { for (let t = 0; t < seconds - 1e-9;
   made[0].health = 0; await run(0.3);
   assert.equal(enc.enemies.length, 2);
 
+  // ---- skeletons cannot fill the demolitionist's reserved slot, even when none are killed.
+  reset();
+  enc=RE.create({id:'reserved',mapId:MAP,maxAlive:3,objective:{plinthId:'plinth'},spawners,
+    schedule:[{t:0,kind:'skeleton',count:20,spawner:0},{t:.5,kind:'demolitionist',count:1,spawner:1}]});
+  seat();await run(1.2);
+  assert.equal(made.filter(e=>e.kind==='skeleton').length,2);
+  assert.equal(made.filter(e=>e.kind==='demolitionist').length,1);
+  assert.equal(enc.enemies.length+enc.pending,3);
+  assert(enc.stats.skippedForCap>0);
+  // ---- native press timing never catches up from eased wall-clock progress or a long frame.
+  reset();
+  const drivenTimes=[]; // Captures the actual encounter's simulation clock passed to furniture.
+  node.userData.encounterDrivenPress=true;
+  node.userData.furniturePuzzle={motion:{durationSeconds:60}};
+  window.FurniturePuzzleRuntime.advanceEncounterPress=(_map,_id,elapsed)=>drivenTimes.push(elapsed);
+  enc=RE.create({id:'driven',roomId:'test-room',mapId:MAP,objective:{plinthId:'plinth'},spawners,schedule:sched});
+  seat();await run(.2);
+  node.userData.puzzleProgress=.9;
+  RE.tick(8);
+  assert(enc.clock<.31,'a hitch and stale visual progress cannot skip ahead on the encounter clock');
+  assert.equal(drivenTimes.at(-1),enc.clock);
+  window.RuinRoomSystem={isRoomActive:()=>false};
+  RE.tick(.1);
+  assert.equal(enc.state,'waiting');
+  assert.equal(drivenTimes.at(-1),0,'room exit restarts the timed defense instead of finishing offscreen');
+  delete window.RuinRoomSystem;
+  delete window.FurniturePuzzleRuntime.advanceEncounterPress;
+  delete node.userData.encounterDrivenPress;
+  delete node.userData.furniturePuzzle;
   // ---- an encounter ended while an enemy is being built does not leak it
   reset(); events.length = 0;
   let release;
