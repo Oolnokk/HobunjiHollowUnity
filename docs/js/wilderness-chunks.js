@@ -464,6 +464,11 @@
     updateActive(col, row, dt = 0, actor = null, tileSize = 0) {
       this.inactiveSeconds = 0;
       if(this.preparation?.status==='preparing')abandonPreparation(this,'loading cover ended');
+      if(this.residencyMode!=='streamed'&&this.failedUntil.size){ // A failed gameplay edit cannot leave a permanent hole in resident terrain.
+        this.residencyMode='streamed';this.preparation=null;
+        this.setCenter(col,row,true);this.unloadOutside(this.centerCx,this.centerCz,true);this.enqueueNeighborhood(this.centerCx,this.centerCz);
+        window.__farmLog?.('[wilderness residency] terrain edit failed; returned to streaming','warn','chunks');
+      }
       const start=performance.now();
       this.setCenter(col, row, true);
       const elapsed = Math.max(0, Number(dt) || 0); // Used to count down the low-memory allocation interval without tying it to frame rate.
@@ -672,7 +677,7 @@
     job.status='fallback';job.reason=reason;job.endedAt=performance.now();
     lastPreparation=preparationSummary(job);
     job.gpuIterator?.return?.();job.geometries.clear();job.warmGeometries.clear();
-    controller.preparation=null;controller.residencyMode='streamed';
+    controller.residencyMode='streamed'; // Keep the terminal generation record to prevent restart after another area's fallback.
     controller.cancelStaged('residency-fallback',true);
     controller.unloadOutside(controller.centerCx,controller.centerCz,true);
     controller.enqueueNeighborhood(controller.centerCx,controller.centerCz);
@@ -682,8 +687,8 @@
   function prepareArrival(mapId,generation,col,row,renderer) {
     const controller=zones.get(mapId);
     if(!controller || !generation || cinematicRegions.has(mapId)) return true;
+    if(!Number.isFinite(col)||!Number.isFinite(row))return false; // Do not derive invalid chunk keys from an unfinished destination.
     let job=controller.preparation;
-    if(lastPreparation?.mapId===mapId&&lastPreparation.generation===generation&&lastPreparation.status==='fallback')return true;
     if(!job || job.generation!==generation){
       if(job?.status==='preparing')abandonPreparation(controller,'superseded');
       if(requestedResidency==='streamed'){
@@ -701,9 +706,8 @@
       }
       controller.residencyMode=requestedResidency;
       controller.setCenter(col,row);
-      controller.stepRetiring(Infinity);
       job=controller.preparation={mapId,generation,mode:requestedResidency,status:'preparing',startedAt:performance.now(),
-        total:(controller.maxCx+1)*(controller.maxCz+1),loaded:controller.loaded.size,bytes:0,
+        total:(controller.maxCx+1)*(controller.maxCz+1),loaded:controller.loaded.size,bytes:0, measuredVersion:-1,gpuVersion:-1,
         buffers:new WeakSet(),measured:new WeakSet(),geometries:new Set(),warmGeometries:new Set(),gpuDone:0,gpuTotal:0,gpuSkipped:0,gpuIterator:null};
       for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
         controller.enqueue(cx,cz,chebyshev(cx,cz,controller.centerCx,controller.centerCz));
@@ -717,7 +721,13 @@
         other.stepRetiring(8); // Finish prior resident-map disposal before allocating more geometry.
         return false;
       }
-      for(const record of controller.loaded.values())countChunkBuffers(record,job);
+      if(controller.retiring.length){controller.stepRetiring(8);return false;}
+      const version=sceneResidencyVersions.get(controller.scene)||0;
+      if(job.gpuIterator&&job.gpuVersion!==version)throw Error('geometry changed during GPU warmup');
+      if(job.measuredVersion!==version){
+        for(const record of controller.loaded.values())countChunkBuffers(record,job);
+        job.measuredVersion=version;
+      }
       if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
       if(controller.loaded.size<job.total){
         if(!controller.staged){
@@ -741,7 +751,8 @@
           if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
           job.gpuTotal=job.geometries.size;
           job.gpuSkipped=job.gpuTotal-job.warmGeometries.size; // Shared geometry and mutable render proxies retain normal renderer ownership.
-          job.gpuIterator=warm(renderer,job.warmGeometries);
+          job.gpuVersion=version;
+          job.gpuIterator=warm(renderer,job.warmGeometries,job.geometries);
         }
         const result=job.gpuIterator.next();
         if(!result.done){
@@ -773,6 +784,11 @@
   function cancelArrival(mapId,generation,reason) {
     const c=zones.get(mapId);if(c?.preparation?.generation===generation)abandonPreparation(c,reason);
   }
+  function cancelGeneration(generation,reason){
+    for(const c of zones.values())if(c.preparation?.generation===generation)abandonPreparation(c,reason);
+  }
+  function wantsFullArrival(mapId){return requestedResidency!=='streamed'&&zones.has(mapId)&&!cinematicRegions.has(mapId);}
+  function gpuWarmupActive(mapId,generation){const job=zones.get(mapId)?.preparation;return job?.generation===generation&&job.status==='preparing'&&!!job.gpuIterator;}
 
   function createZone(config) {
     destroyZone(config.mapId);
@@ -1099,7 +1115,7 @@
     createZone,
     destroyZone,
     primeZone,
-    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,
+    setResidencyMode,prepareArrival,arrivalStatus,cancelArrival,cancelGeneration,wantsFullArrival,gpuWarmupActive,
     pinCinematicRegion,
     rebuildZone,
     rebuildZoneTiles,
