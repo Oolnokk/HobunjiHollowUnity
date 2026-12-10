@@ -142,5 +142,7 @@ function testLateSkeeriAudio(){
 testLateSkeeriAudio();
 
 const wildlifeSource=fs.readFileSync(path.join(__dirname,'../docs/js/wildlife-spawn.js'),'utf8');
-const wildlifeTick=wildlifeSource.slice(wildlifeSource.indexOf('  function updateHostileSpawning(dt)'));
+const wildlifeTickStart=wildlifeSource.search(/^  function updateHostileSpawning\(dt(?:,\s*arrivalOnly\s*=\s*false)?\)\s*\{/m);
+assert(wildlifeTickStart>=0, 'Wildlife update function exists');
+const wildlifeTick=wildlifeSource.slice(wildlifeTickStart);
 assert(wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')>=0 && wildlifeTick.indexOf('window.SkeeriRuins?.update?.(dt)')<wildlifeTick.indexOf('window.TzatzulLiveVisuals?.tick?.(dt, currentArea)'), 'Ruin flight state advances before its shared audio tick');
