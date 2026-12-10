@@ -178,6 +178,8 @@
     const secondaryKey = window.CombatProgression?.getSecondaryCondition?.(deps.currentWeaponKey?.(), equipped.attackId) || null; // One lookup per readiness pass, not per enemy.
     const scaleFor = window.Combat.quickAttackData?.conditionalEffectScale; // Same rule as actual impact, using the same freshly sampled conditions.
     state.secondaryCondition = secondaryKey;
+    const secondaryPayload = profile?.effects?.secondaryEffects; // Reach cache already owns the mastery snapshot.
+    const hasSecondaryMastery = !!secondaryPayload && window.Combat.quickAttackData?.BONUS_EFFECT_POWER_MULTIPLIER !== 0;
     const candidates = nearbyCandidates(deps, state.reachPx);
     state.halfMoonCandidates = candidates.length;
     state.targets = candidates; // Debug count includes all spatial candidates, not only ones with active bonus effects.
@@ -200,9 +202,12 @@
         const conditionCheck = window.Combat.quickAttackData?.lastConditionCheck;
         if (!nearestConditionCheck) nearestConditionCheck = conditionCheck;
       }
-      const conditionReady = !!conditions?.[condKey];
-      const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
-      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
+      const primaryMatched = !!conditions?.[condKey];
+      const secondaryMatched = !!(secondaryKey && secondaryKey !== condKey && conditions?.[secondaryKey]);
+      const bothMatched = primaryMatched && secondaryMatched;
+      const conditionReady = primaryMatched || (secondaryMatched && hasSecondaryMastery);
+      const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : primaryMatched ? 1 : 0;
+      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, primaryMatched, secondaryMatched, bothMatched, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
         cooldownProgress: cooling ? Math.max(0, Math.min(1, cooldownProgress?.(target, nowMs) ?? 0)) : 1, ready: false }; // Per-target state shared by visual cues and debug.
       if (!firstInspected) firstInspected = evaluated;
       if (conditionReady && !firstConditionMatch) firstConditionMatch = evaluated;
@@ -231,12 +236,12 @@
     }
     if (nearestConditionCheck) window.Combat.quickAttackData.lastConditionCheck = nearestConditionCheck;
     const focus = state.readyTargets[0] || state.cueTargets[0] || firstConditionMatch || firstInspected;
-    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS, cooldownProgress: focus.cooldownProgress });
+    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, secondaryMatched: focus.secondaryMatched, primaryMatched: focus.primaryMatched, bothMatched: focus.bothMatched, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS, cooldownProgress: focus.cooldownProgress });
     state.ready = state.readyTargets.length > 0;
     return state;
   }
 
-  function resolvedAfflictions(state) {
+  function resolvedAfflictions(state, includeSecondary = false, includePrimary = true) {
     const weaponKey = state?.deps?.currentWeaponKey?.(); // Used to resolve the same weapon-specific Quick Attack progression applied during execution.
     const progression = state?.profile?.effects || (weaponKey && state?.equipped?.attackId
       ? window.CombatProgression?.getEffects?.(weaponKey, state.equipped.attackId)
@@ -245,7 +250,8 @@
     const afflictions = Array.isArray(rawAfflictions)
       ? rawAfflictions
       : Object.entries(rawAfflictions || {}).filter(([, value]) => value === true || Number(value) > 0).map(([key]) => key);
-    return [...new Set(afflictions.filter(Boolean).map(String))];
+    const secondary = includeSecondary ? Object.entries(progression?.secondaryEffects?.quickBonusAfflictions || {}).filter(([, value]) => Number(value) > 0).map(([key]) => key) : [];
+    return [...new Set([...(includePrimary ? afflictions : []), ...secondary].filter(Boolean).map(String))];
   }
 
   function makeProceduralTexture() {
@@ -507,7 +513,7 @@
     sight.fresh = false;
     sight.sprite.position.copy(tempPosition);
     sight.sprite.scale.set(baseSize * scalePulse * sizeFraction, baseSize * scalePulse * sizeFraction, 1);
-    const rotation = !cooling && entry.conditionScale === 2 ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
+    const rotation = !cooling && entry.bothMatched ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
     const facePenalty = Number(cooling) + Number(entry.beyondCloseReach === true); // Each warning independently adds one darkness step.
     if (sight.facePenalty !== facePenalty) {
       sight.material.color.setHex(FACE_TINTS[facePenalty]);
@@ -543,7 +549,7 @@
   }
 
   function popConfirmedBonus(event) {
-    if (!event?.quickBonusEffectProc || event.attackCategory !== 'quickAttack') return;
+    if (!(event?.quickBonusEffectProc || event?.quickMasteryEffectProc) || event.attackCategory !== 'quickAttack') return;
     const deps = window.Combat.deps; // Current area and HUD suppression remain authoritative at impact.
     const target = event.target; // The hit event identifies each cleaved enemy independently.
     if (!deps || !target || cueSuppressed(deps) || (deps.getCurrentArea?.() && target.areaId !== deps.getCurrentArea()) || !sameElevationAsPlayer(deps, target)) return;
@@ -609,7 +615,9 @@
     for (const [target, sight] of sights) {
       if (sight.popStartedMs !== null && (cueSuppressed(state.deps) || target.areaId !== state.deps?.getCurrentArea?.() || !animatePop(sight, nowMs))) releaseSight(target, sight);
     }
-    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, sharedAfflictions);
+    const dualAfflictions = state.readyTargets.some(entry => entry.bothMatched) ? resolvedAfflictions(state, true) : sharedAfflictions;
+    const secondaryAfflictions = state.readyTargets.some(entry => !entry.primaryMatched && entry.secondaryMatched) ? resolvedAfflictions(state, true, false) : [];
+    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, entry.bothMatched ? dualAfflictions : entry.primaryMatched ? sharedAfflictions : secondaryAfflictions);
     for (const [target, sight] of sights) {
       if (sight.popStartedMs === null && sight.frame !== frameSerial) releaseSight(target, sight);
     }
@@ -662,7 +670,7 @@
     }
     const badge = ensureDebugBadge();
     if (!badge) return;
-    const afflictions = resolvedAfflictions(state); // Existing affliction payload remains visible beside the new timed-debuff diagnostics.
+    const afflictions = resolvedAfflictions(state, !!state.secondaryMatched, !!state.primaryMatched); // Debug reflects the actually matching tracks.
     const timedDebuffs = window.ResourceSystem?.getTimedDebuffs?.(state.target) || []; // Shows live stack counts on the currently inspected target for mobile testing.
     const timedDebuffText = timedDebuffs.length ? timedDebuffs.map(entry => `${entry.name || entry.id}×${entry.stacks || 1} ${Number(entry.remainingS || 0).toFixed(1)}s`).join(', ') : '-'; // Compact target status line avoids requiring devtools.
     const lastResolution = window.Combat.quickAttackData?.lastResolution || null; // Last proc exposes exact Bleedout consumption and applied stack counts even after the target changes.
@@ -679,7 +687,7 @@
       `Condition matched: ${state.conditionReady ? 'YES' : 'no'}`,
       `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s · ${Math.round((state.cooldownProgress ?? 1) * 100)}% recharged`,
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
-      `Secondary: ${state.secondaryCondition || 'none'} · mastery bonus ${state.conditionScale ?? 0}×`,
+      `Secondary: ${state.secondaryCondition || 'none'} · ${state.secondaryMatched ? 'matched' : 'not matched'} · primary mastery ${state.conditionScale ?? 0}× · secondary mastery ${state.secondaryMatched ? window.Combat.quickAttackData?.conditionalEffectScale?.(state.secondaryCondition, state.equipped?.definition?.condKey, state.conditions) ?? 0 : 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,

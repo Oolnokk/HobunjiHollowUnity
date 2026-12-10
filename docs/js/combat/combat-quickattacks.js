@@ -155,12 +155,26 @@
       base: { damageMul: 0.43, knockbackMul: 0.85 }, bonus: { damageMul: 4.9, knockbackMul: 2.1 }, bonusText: 'bonus: target was below 30% health' },
   };
 
-  // One shared condition rule for strike execution and the opportunity reticle.
-  // The default condition is mandatory; the optional donor never activates a bonus by itself.
+  // Integer severity grants per chosen mastery, weighted by setup, opportunity and risk.
+  const STANDARD_MASTERY_STACKS = 16; // Shared reference grant; half of this is the qualified combo-finisher grant.
+  const CONDITION_MASTERY_STACKS = Object.freeze({
+    behind: 10, lowHealth: 10, reelingStrike: 12, retaliator: 14,
+    balanceBreaker: 16, exhausted: 18, momentumBreaker: 18, opportunistJab: 20,
+    crossStrike: 20, groundingStrike: 22, crushingCorner: 24, bloodiedResolve: 24,
+  });
+  function conditionMasteryStacks(key) { return Object.hasOwn(CONDITION_MASTERY_STACKS, key) ? CONDITION_MASTERY_STACKS[key] : STANDARD_MASTERY_STACKS; }
+  function conditionMasteryPower(key) { return conditionMasteryStacks(key) / STANDARD_MASTERY_STACKS; }
+  // Each track independently earns its own half or full grant. A missing
+  // second selection is not a failed condition. All full grants are even.
+  function conditionTrackFraction(key, otherKey, conditions) {
+    if (!key || !conditions?.[key]) return 0;
+    return otherKey && key !== otherKey && !conditions?.[otherKey] ? 0.5 : 1;
+  }
   function conditionalEffectScale(primaryKey, secondaryKey, conditions) {
-    if (!primaryKey || !conditions?.[primaryKey]) return 0;
-    if (!secondaryKey || secondaryKey === primaryKey) return 1;
-    return conditions[secondaryKey] ? 2 : 0.5;
+    return conditionMasteryPower(primaryKey) * conditionTrackFraction(primaryKey, secondaryKey, conditions);
+  }
+  function secondaryConditionMatched(primaryKey, secondaryKey, conditions) {
+    return !!(primaryKey && secondaryKey && primaryKey !== secondaryKey && conditions?.[primaryKey] && conditions?.[secondaryKey]);
   }
 
   function buildTechnique(techDef, cond, bonusReady = true) {
@@ -412,17 +426,25 @@
               || effects.afflictions;
           }
           const vegetationCleared = deps.clearVegetationInAttackCone?.(deps.player.x, deps.player.y, deps.player.angle, rangePx, halfConeRad) || 0; // Used for accurate hit feedback when the cone only cuts growth.
-          let hits = 0, lastName = '', conditionalHits = 0, bonusEffectProcs = 0, conditionalText = '';
+          let hits = 0, lastName = '', conditionalHits = 0, bonusEffectProcs = 0, masteryEffectProcs = 0, conditionalText = ''; // Native bonus and mastery-only procs are distinct diagnostics.
           const ordinaryHitTargets = new Set(); // Used by Living Gust after real Quick Attack hit validity has already been resolved.
           const strikeAtMs = performance.now(); // One instant for every target's cooldown check and commit in this strike.
           const procTargets = []; // Each enemy that received the bonus starts its own cooldown after the strike resolves.
           const bonusCooldownS = bonusEffectCooldownS(def); // Used by diagnostics/toast data and each per-enemy cooldown commit.
-          const quickBonusAfflictions = window.CombatAttackEvents?.scaleAfflictions?.(
-            effects.quickBonusAfflictions || {},
-            (attackContext.modifiers?.affliction || 1) * BONUS_EFFECT_POWER_MULTIPLIER,
-          ) || {};
-          const quickBonusDebuffs = Array.isArray(effects.quickBonusDebuffs) ? effects.quickBonusDebuffs : []; // Authored duration effects chosen in this weapon's Quick Attack mastery tree.
-          const quickBonusInstantEffects = Array.isArray(effects.quickBonusInstantEffects) ? effects.quickBonusInstantEffects : []; // One-shot mastery effects share the same condition+cooldown gate.
+          // Prepare each selected track once per strike, not per hostile.
+          const makePackage = (key, payload) => {
+            const stacks = conditionMasteryStacks(key);
+            const scale = conditionMasteryPower(key);
+            const afflictions = window.CombatAttackEvents?.scaleAfflictions?.(payload.quickBonusAfflictions || {},
+              (attackContext.modifiers?.affliction || 1) * BONUS_EFFECT_POWER_MULTIPLIER * scale) || {};
+            return { stacks, scale, afflictions,
+              halfAfflictions: Object.fromEntries(Object.entries(afflictions).map(([id, amount]) => [id, amount * 0.5])),
+              debuffs: payload.quickBonusDebuffs || [], instant: payload.quickBonusInstantEffects || [] };
+          };
+          const primaryPackage = makePackage(def.condKey, effects);
+          const secondaryPackage = secondaryKey && effects.secondaryEffects && BONUS_EFFECT_POWER_MULTIPLIER > 0 ? makePackage(secondaryKey, effects.secondaryEffects) : null;
+          const bonusPackages = secondaryPackage ? [primaryPackage, secondaryPackage] : [primaryPackage];
+          const combinedAfflictions = secondaryPackage ? mergeEffectMaps(primaryPackage.afflictions, secondaryPackage.afflictions) : primaryPackage.afflictions;
           const conditionScales = []; // Per-target mastery strength for the mobile combat diagnostics.
           const appliedDebuffs = []; // Mobile-readable list of real duration effects applied by this resolution.
           const appliedInstantEffects = []; // Mobile-readable list of one-shot effects, including exact Bleeding consumed by Bleedout.
@@ -433,35 +455,45 @@
               yaw: deps.player.angle,
               pitch: deps.getPlayerMeleeAimPitch?.() || 0,
             })) continue;
+            if (Number(c.invulnUntil) > strikeAtMs) continue; // Match combo and Hyped hit admission; a dodge cannot award Bleedout, stacks, or cooldown/refund.
 
             // Resolve the conditional NOW, against the creature actually hit.
             // This is deliberately before damage so Mercy Spike reads the
             // target's pre-impact health and every other condition reads the
             // exact state/facing at contact.
             const hitConditions = window.Combat.getQuickAttackConditions(deps, c, deps.player, def.condKey, secondaryKey);
-            const hitTech = buildTechnique(def, hitConditions, isBonusEffectReady(c, strikeAtMs)); // Readiness is this enemy's own cooldown.
-            const conditionScale = conditionalEffectScale(def.condKey, secondaryKey, hitConditions); // Evaluate at contact, once per target.
-            const bonusScale = hitTech.bonusActive ? conditionScale : 0; // The shared per-enemy cooldown still gates the entire bonus.
-            const conditionBonusUsed = hitTech.bonusActive; // The stronger package only exists when both the authored condition and cooldown gate are satisfied.
-            if (conditionBonusUsed) conditionScales.push({ target: c.id || c.name || c.def?.label || 'enemy', scale: bonusScale });
+            const cooldownReady = isBonusEffectReady(c, strikeAtMs);
+            const hitTech = buildTechnique(def, hitConditions, cooldownReady); // Only the primary condition grants native attack damage, knockback and refund.
+            const primaryFraction = cooldownReady ? conditionTrackFraction(def.condKey, secondaryKey, hitConditions) : 0;
+            const secondaryFraction = cooldownReady && secondaryPackage ? conditionTrackFraction(secondaryKey, def.condKey, hitConditions) : 0;
+            const bonusScale = primaryPackage.scale * primaryFraction;
+            const conditionBonusUsed = hitTech.bonusActive;
+            const dualReady = cooldownReady && secondaryConditionMatched(def.condKey, secondaryKey, hitConditions);
+            const masteryProc = !!(primaryFraction || secondaryFraction); // Secondary-only paid mastery can proc, but cannot award native primary rewards.
+            if (masteryProc) conditionScales.push({ target: c.id || c.name || c.def?.label || 'enemy', scale: bonusScale, primaryStacks: primaryPackage.stacks * primaryFraction, secondaryMatched: !!secondaryFraction, bothMatched: dualReady, secondaryStacks: (secondaryPackage?.stacks || 0) * secondaryFraction });
             const damage = Math.round(baseAbil.damage * hitTech.damageMul * (1 + (effects.stats.damageMul || 0)) * (attackContext.modifiers?.damage || 1));
             const knockbackPxS = baseAbil.knockbackPxS * hitTech.knockbackMul * (attackContext.modifiers?.knockback || 1);
             const healthBefore = Math.max(0, Number(c.health) || 0); // Used to expose actual post-mitigation Health damage including a same-proc Bleedout.
             const proneEffectMul = window.ResourceSystem?.getProneAttackMultiplier?.(c) ?? 1; // Pre-impact snapshot prevents the first knockdown from powering up its own proc.
-            if (conditionBonusUsed) {
-              for (const effect of quickBonusInstantEffects) {
-                const effectPower = (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * BONUS_EFFECT_POWER_MULTIPLIER * bonusScale; // Same stronger-bonus tuning and Immundanity scaling used by duration effects.
-                if (effect.id === 'bleedout') {
-                  const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul); // Instant bonus effects scale with the target's pre-impact prone state.
-                  const result = window.ResourceSystem?.bleedOut?.(c, requestedBleedout, { source: `Quick Attack: ${def.label}` }); // Existing Bleeding only; the resource helper clamps to what is actually present.
-                  if (result?.consumed > 0) appliedInstantEffects.push({ target: c.id || c.name || c.def?.label || 'enemy', id: effect.id, ...result });
+            if (masteryProc) {
+              for (const pack of bonusPackages) {
+                const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
+                if (!fraction) continue;
+                for (const effect of pack.instant) {
+                  const effectPower = (Number.isFinite(Number(effect.power)) ? Number(effect.power) : 1) * BONUS_EFFECT_POWER_MULTIPLIER * pack.scale * fraction;
+                  if (effect.id === 'bleedout' && effectPower > 0) {
+                    const requestedBleedout = Math.max(0, (Number(effect.amount) || 0) * effectPower * proneEffectMul);
+                    const result = window.ResourceSystem?.bleedOut?.(c, requestedBleedout, { source: `Quick Attack: ${def.label}` }); // Existing Bleeding only; the resource helper clamps to what is actually present.
+                    if (result?.consumed > 0) appliedInstantEffects.push({ target: c.id || c.name || c.def?.label || 'enemy', id: effect.id, ...result });
+                  }
                 }
               }
             }
 
-            const scaledBonusAfflictions = bonusScale === 1 ? quickBonusAfflictions : bonusScale > 0
-              ? Object.fromEntries(Object.entries(quickBonusAfflictions).map(([key, amount]) => [key, amount * bonusScale])) : null; // Scale only mastery buildup, not ordinary enchantment/weapon afflictions.
-            const hitAfflictions = conditionBonusUsed ? mergeEffectMaps(attackAfflictions, scaledBonusAfflictions) : attackAfflictions;
+            const masteryAfflictions = primaryFraction && secondaryFraction ? combinedAfflictions
+              : primaryFraction ? (primaryFraction === 1 ? primaryPackage.afflictions : primaryPackage.halfAfflictions)
+                : secondaryFraction ? (secondaryFraction === 1 ? secondaryPackage.afflictions : secondaryPackage.halfAfflictions) : null;
+            const hitAfflictions = masteryProc ? mergeEffectMaps(attackAfflictions, masteryAfflictions) : attackAfflictions;
             const impactDamage = mounted ? Math.round(damage * (window.Mounts?.mountedMeleeDamageMultiplier?.() || 1)) : damage; // Strike-frame carrier velocity, never desired speed.
             deps.damageCreature(c, impactDamage, deps.player.x, deps.player.y, knockbackPxS, {
               attacker: deps.player, // Explicit source for Attack Power and Tempered Footing.
@@ -472,15 +504,20 @@
               footingDamageMultiplier: attackContext.modifiers?.footingDamage || 1,
               afflictionBonuses: hitAfflictions,
             });
-            if (conditionBonusUsed && c.health > 0) {
-              for (const debuff of quickBonusDebuffs) {
-                const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                  stacks: (debuff.id === 'knockdown' ? 2 : 8) * bonusScale, // Severity stacks: primary-only 4, normal 8, dual 16. Legacy Knockdown duration units are unchanged.
-                  power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul, // Preserve mastery, configured bonus power and prone multipliers independently of stack granularity.
-                  fromX: deps.player.x, fromY: deps.player.y, // Full ragdoll launch needs the authentic attacker origin.
-                  source: `Quick Attack: ${def.label}`,
-                });
-                if (applied) appliedDebuffs.push({ target: c.id || c.name || c.def?.label || 'enemy', id: debuff.id, durationS: applied.durationS, power: applied.power, stacks: applied.stacks, maxStacks: applied.maxStacks });
+            if (masteryProc && c.health > 0) {
+              for (const pack of bonusPackages) {
+                const fraction = pack === secondaryPackage ? secondaryFraction : primaryFraction;
+                if (!fraction) continue;
+                for (const debuff of pack.debuffs) {
+                  const power = (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul;
+                  if (!(power > 0)) continue; // A disabled or fully suppressed mastery cannot refresh or strengthen an existing debuff.
+                  const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
+                    stacks: (debuff.id === 'knockdown' ? 2 : pack.stacks) * fraction, // Even grants split exactly; legacy knockdown still contributes seconds.
+                    power, fromX: deps.player.x, fromY: deps.player.y,
+                    source: `Quick Attack: ${def.label}`,
+                  });
+                  if (applied) appliedDebuffs.push({ target: c.id || c.name || c.def?.label || 'enemy', id: debuff.id, durationS: applied.durationS, power: applied.power, stacks: applied.stacks, maxStacks: applied.maxStacks });
+                }
               }
             }
             ordinaryHitTargets.add(c);
@@ -490,15 +527,18 @@
               metadata: { feyPrimaryDamage: impactDamage, feyPrimaryKnockback: knockbackPxS }, // A conditionally empowered quick strike carries its actual first-hit magnitude for Hyped.
               afflictionBonuses: hitAfflictions,
               quickConditionalBonus: hitTech.conditionMatched, // Raw authored condition state remains observable even while its bonus is cooling down.
+              quickSecondaryConditionMatched: !!secondaryFraction,
+              quickMasteryEffectProc: masteryProc,
               quickBonusEffectScale: bonusScale, // Exposed to diagnostics/listeners without changing the existing boolean proc contract.
               quickBonusEffectProc: conditionBonusUsed, // Cross-cutting effects such as Flourishes follow the same cooldown gate as the Quick Attack bonus package.
             });
             deps.playWeaponHitSfx?.(deps.currentWeaponDamageType(), c.x, c.y, c.areaId, undefined, conditionBonusUsed ? 'huge' : 'small');
-            if (conditionBonusUsed) window.AudioSystem?.playQuickAttackBonusSfx?.(c.x, c.y, c.areaId); // Each cooldown-ready qualifying hit gets its anime slash, in addition to the weapon's ordinary impact.
+            if (masteryProc) window.AudioSystem?.playQuickAttackBonusSfx?.(c.x, c.y, c.areaId); // Each cooldown-ready qualifying hit gets its anime slash, in addition to the weapon's ordinary impact.
             hits++;
             lastName = c.def.label;
             if (hitTech.conditionMatched) conditionalHits++;
-            if (conditionBonusUsed) { bonusEffectProcs++; procTargets.push(c); }
+            if (conditionBonusUsed) bonusEffectProcs++;
+            if (masteryProc) { masteryEffectProcs++; procTargets.push(c); }
             if (hitTech.conditionMatched) conditionalText ||= hitTech.sourceText;
           }
 
@@ -510,8 +550,8 @@
           for (const target of procTargets) beginBonusEffectCooldown(target, def, strikeAtMs);
           const refundRequested = bonusEffectProcs > 0 ? actualCost * CONDITIONAL_REFUND_FRACTION : 0;
           const refunded = refundStamina(deps.player, refundRequested);
-          const scaleText = secondaryKey && conditionScales.length ? '; mastery bonus ' + [...new Set(conditionScales.map(entry => entry.scale))].map(scale => scale + '×').join('/') : ''; // Mixed cleaves report the strengths that actually proc.
-          const sourceText = (conditionalHits > 0 ? conditionalText : 'no condition bonus') + scaleText;
+          const scaleText = conditionScales.length ? '; mastery stacks per pick ' + [...new Set(conditionScales.map(entry => `${entry.primaryStacks}/${entry.secondaryStacks}`))].join(', ') + ' (primary/secondary)' : ''; // Mixed cleaves report the strengths that actually proc.
+          const sourceText = (conditionalHits > 0 ? conditionalText : masteryEffectProcs > 0 ? 'secondary mastery bonus' : 'no condition bonus') + scaleText;
           const refundText = refunded > 0 ? `; refunded ${refunded} stamina` : '';
           const latestDebuffById = new Map(); // Keeps the toast to one entry per debuff while showing the newest stack count reached on this cleaving strike.
           for (const entry of appliedDebuffs) latestDebuffById.set(entry.id, entry);
@@ -538,7 +578,7 @@
           // Mobile/headless-friendly latest-resolution snapshot. Existing
           // combat diagnostics can read this without needing browser devtools.
           window.Combat.quickAttackData.lastResolution = {
-            id, name: def.label, hits, conditionalHits, bonusEffectProcs,
+            id, name: def.label, hits, conditionalHits, bonusEffectProcs, masteryEffectProcs,
             requestedCost: round1(requestedCost), actualCost, refunded,
             bonusEffectCooldownS: bonusCooldownS,
             cooldownRemainingS: round1(Math.max(0, ...procTargets.map(target => bonusEffectCooldownRemaining(target)))), // Longest clock started by this strike.
@@ -579,7 +619,7 @@
     TECHNIQUES, WINDUP_S, STRIKE_S, COST_COMMIT, CONDITIONAL_REFUND_FRACTION,
     BONUS_EFFECT_COOLDOWN_S, BONUS_EFFECT_POWER_MULTIPLIER,
     RANGE_SCALE, LUNGE_TILE_MUL, HOLD_S, getConditions, additionalConditions, refundStamina, quickAttackPose, getReachProfile,
-    bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale,
+    bonusEffectCooldownS, bonusEffectCooldownRemaining, bonusEffectCooldownProgress, isBonusEffectReady, beginBonusEffectCooldown, resetBonusEffectCooldowns, conditionalEffectScale, conditionTrackFraction, secondaryConditionMatched, conditionMasteryStacks, conditionMasteryPower, STANDARD_MASTERY_STACKS, CONDITION_MASTERY_STACKS,
     cooldownSnapshot: () => Object.fromEntries([...bonusCooldowns.entries()].map(([enemy, clock]) => [enemy?.id || enemy?.name || 'enemy', Math.max(0, round1((clock.untilMs - performance.now()) / 1000))])),
     lastResolution: null,
   };

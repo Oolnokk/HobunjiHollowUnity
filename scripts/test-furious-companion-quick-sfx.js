@@ -94,7 +94,7 @@ const enemyQuick = fs.readFileSync('docs/js/combat/combat-bandit.js', 'utf8');
 const audio = fs.readFileSync('docs/js/audio-system.js', 'utf8');
 const objects = fs.readFileSync('docs/js/shattercasks.js', 'utf8');
 const config = fs.readFileSync('docs/config/scratchbones-config.js', 'utf8');
-assert.match(playerQuick, /if \(conditionBonusUsed\) window\.AudioSystem\?\.playQuickAttackBonusSfx/, 'player slash only plays for an actual bonus proc');
+assert.match(playerQuick, /if \(masteryProc\) window\.AudioSystem\?\.playQuickAttackBonusSfx/, 'player slash only plays for a native or independently qualifying mastery proc');
 assert.match(enemyQuick, /impactTech\.bonusActive[\s\S]{0,350}playQuickAttackBonusSfx/, 'NPC quick attack bonus is re-evaluated and played at target contact');
 assert.match(audio, /function playQuickAttackBonusSfx\(/);
 assert.match(audio, /function playSoursapBurstSfx\(/);

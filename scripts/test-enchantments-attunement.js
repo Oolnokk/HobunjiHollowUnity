@@ -241,13 +241,13 @@ const formerTimedDebuffs = {
 };
 for (const [id, [oldCap, oldModifiers]] of Object.entries(formerTimedDebuffs)) {
   const def = RS.TIMED_DEBUFFS[id];
-  assert.equal(def.maxStacks, oldCap * 4, id + ' cap');
-  for (const stacks of [1, 3, 4, 8, 16, oldCap * 4, oldCap * 4 + 1]) {
+  assert.equal(def.maxStacks, oldCap * 8, id + ' cap');
+  for (const stacks of [1, 3, 4, 8, 16, oldCap * 8, oldCap * 8 + 1]) {
     const actor = makeEntity();
     const effect = RS.applyTimedDebuff(actor, id, 12, { stacks });
-    assert.equal(effect.stacks, Math.min(stacks, oldCap * 4), id + ' stack count');
+    assert.equal(effect.stacks, Math.min(stacks, oldCap * 8), id + ' stack count');
     for (const [key, previous] of Object.entries(oldModifiers)) {
-      const expected = Math.max(def.minModifier ?? .05, Math.min(def.maxModifier ?? Infinity, 1 + (previous - 1) * effect.stacks / 4));
+      const expected = Math.max(def.minModifier ?? .05, Math.min(def.maxModifier ?? Infinity, 1 + (previous - 1) * effect.stacks / 8));
       assert.ok(Math.abs(effect.modifiers[key] - expected) < 1e-9, id + ' ' + key + ' at ' + stacks);
     }
   }
@@ -257,27 +257,29 @@ assert.equal(RS.TIMED_DEBUFFS.knockdown.maxStacks, 1);
 assert.ok(quickSharpTree[2].some(o => o.effectId === 'debuff_durationS_12_id_exposed'), 'existing learned mastery IDs survive the rescale');
 
 const exposedTarget = makeEntity();
-const firstExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 4, power: 2, source: 'test' }); // First stack establishes the refreshed stack window.
-assert.equal(firstExpose.stacks, 4);
+const firstExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 8, power: 2, source: 'test' }); // First stack establishes the refreshed stack window.
+assert.equal(firstExpose.stacks, 8);
+assert.equal(RS.applyTimedDebuff(exposedTarget, 'exposed', 100, { stacks: 8, power: 0 }), null, 'zero potency cannot borrow old stack strength');
+assert.equal(RS.getTimedDebuffs(exposedTarget)[0].stacks, 8);
 testNowMs += 5000;
-const secondExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 4, power: 2, source: 'test' }); // A second cooldown-spaced proc must stack instead of replacing the first.
-assert.equal(secondExpose.stacks, 8);
-assert.equal(RS.applyDamage(exposedTarget, 10, {}), 13, 'eight fine-grained 2× Exposed stacks add to +30% direct damage rather than compounding');
-for (let i = 0; i < 5; i++) RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 4, power: 2, source: 'test' });
-assert.equal(RS.getTimedDebuffs(exposedTarget)[0].stacks, 20, 'same-name debuffs cap at twenty stacks');
+const secondExpose = RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 8, power: 2, source: 'test' }); // A second cooldown-spaced proc must stack instead of replacing the first.
+assert.equal(secondExpose.stacks, 16);
+assert.equal(RS.applyDamage(exposedTarget, 10, {}), 13, 'sixteen fine-grained 2× Exposed stacks add to +30% direct damage rather than compounding');
+for (let i = 0; i < 5; i++) RS.applyTimedDebuff(exposedTarget, 'exposed', 12, { stacks: 8, power: 2, source: 'test' });
+assert.equal(RS.getTimedDebuffs(exposedTarget)[0].stacks, 40, 'same-name debuffs cap at forty stacks');
 testNowMs += 12001;
 assert.equal(RS.applyDamage(exposedTarget, 10, {}), 10, 'the refreshed timed stack expires on the combat clock');
 
 const modifierTarget = makeEntity({ health: 50, stamina: 100, footing: 100 }); // Exercises every non-regeneration percentage hook without needing game.js.
-RS.applyTimedDebuff(modifierTarget, 'reeling', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'heavy', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'sluggish', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'brittle', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'taxed', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'enfeebled', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(modifierTarget, 'inhibited', 12, { stacks: 4, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'reeling', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'heavy', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'sluggish', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'brittle', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'taxed', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'enfeebled', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(modifierTarget, 'inhibited', 12, { stacks: 8, power: 2 });
 assert.ok(Math.abs(RS.timedDebuffModifier(modifierTarget, 'knockbackTaken') - 1.3) < 1e-9, 'Reeling is +30% knockback at default Quick-bonus power');
-assert.ok(Math.abs(RS.timedDebuffModifier(modifierTarget, 'moveSpeed') - 0.85) < 1e-9, 'Heavy is -15% movement per four default-power stacks');
+assert.ok(Math.abs(RS.timedDebuffModifier(modifierTarget, 'moveSpeed') - 0.85) < 1e-9, 'Heavy is -15% movement per eight default-power stacks');
 assert.ok(Math.abs(RS.timedDebuffModifier(modifierTarget, 'dodgeLungeDistance') - 0.85) < 1e-9, 'Heavy unifies movement and dodge/lunge distance');
 assert.ok(Math.abs(RS.getExhaustionSpeed(modifierTarget) - 0.85) < 1e-9, 'Sluggish reduces central attack timing');
 assert.ok(Math.abs(RS.timedDebuffModifier(modifierTarget, 'outgoingDamage') - 0.85) < 1e-9, 'Enfeebled exposes a source-side direct-damage multiplier');
@@ -290,8 +292,8 @@ assert.equal(modifierTarget.health, 58, 'Inhibited reduces 10 Health recovery to
 
 const normalRecovery = makeEntity({ stamina: 0, footing: 0 });
 const slowedRecovery = makeEntity({ stamina: 0, footing: 0 });
-RS.applyTimedDebuff(slowedRecovery, 'sapped', 12, { stacks: 4, power: 2 });
-RS.applyTimedDebuff(slowedRecovery, 'unsteady', 12, { stacks: 4, power: 2 });
+RS.applyTimedDebuff(slowedRecovery, 'sapped', 12, { stacks: 8, power: 2 });
+RS.applyTimedDebuff(slowedRecovery, 'unsteady', 12, { stacks: 8, power: 2 });
 RS.tick(normalRecovery, 0.25);
 RS.tick(slowedRecovery, 0.25);
 assert.ok(slowedRecovery.stamina < normalRecovery.stamina, 'Sapped reduces central Stamina recovery');
@@ -395,7 +397,7 @@ assert.ok(Math.abs(RS.getAffliction(player, 'mirroredHealth') - mirrorBefore - 7
   assert.ok(Math.abs(player.health - beforeRanged - 1.1) < 1e-9, 'Projectile hit uses the thrown weapon even after a swap');
   // Healing respects the resource system's actual recovery penalties.
   guest.health = 50;
-  RS.applyTimedDebuff(guest, 'inhibited', 12, { stacks: 4, power: 2 });
+  RS.applyTimedDebuff(guest, 'inhibited', 12, { stacks: 8, power: 2 });
   ES.applyRangedSpiritHeal(player, enemy, 'throwingBlade', 20);
   assert.equal(guest.health, 52.6, 'Inhibited reduces the ordinary ally recovery');
   // Hostile wielders cannot heal the player party, even using the same enchantment definition.
@@ -1572,7 +1574,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
     close(lunge.y, 400); close(lunge.footingCost, 10);
     RS.addAffliction(target, 'weightlessStamina', 25);
     RS.addAffliction(target, 'leadboundStamina', 50);
-    RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 4, power: 2 });
+    RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 8, power: 2 });
     const speed = 100 * 1.5 * .625 * .85;
     const all = RS.composeMovement(target, 100, 0, { reference: speed, dt: 1 });
     close(all.x, 0); close(all.y, speed * 4);
@@ -1617,7 +1619,7 @@ console.log('Fey Immundanity, real Stamina illusions, proc, scaled echo, migrati
   close(RS.timedDebuffModifier(target, 'moveSpeed'), .9375);
   close(RS.timedDebuffModifier(target, 'dodgeLungeDistance'), .9375);
   close(RS.timedDebuffModifier(target, 'attackSpeed'), 1);
-  RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 4, power: 2 });
+  RS.applyTimedDebuff(target, 'heavy', 12, { stacks: 8, power: 2 });
   close(RS.movementMultiplier(target, 'walk'), .9375 * .85);
   close(RS.movementMultiplier(target, 'dodge'), .9375 * .85);
   close(RS.movementMultiplier(target, 'lunge'), .9375 * .85);

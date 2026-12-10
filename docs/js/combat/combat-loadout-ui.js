@@ -258,7 +258,7 @@
         labelSpan.textContent = 'Locked';
       }
       box.addEventListener('click', () => {
-        expandedFor = (expandedFor?.abilityId === abilityId && expandedFor?.level === level) ? null : { abilityId, level };
+        expandedFor = (expandedFor?.abilityId === abilityId && !expandedFor.secondary && expandedFor?.level === level) ? null : { abilityId, level };
         render();
       }); // All ranks can be inspected before earning the mastery, motes or literature needed to select them.
       box.appendChild(labelSpan);
@@ -274,8 +274,11 @@
       description.className = 'loadout-option-desc';
       const rankFive = (window.Combat.deps?.toolMasteryLevel?.(toolKey) ?? 0) >= 5;
       description.textContent = rankFive
-        ? 'Optional secondary condition: default condition alone gives half mastery bonus effects; both give double. The default condition is always required.'
+        ? 'Optional secondary condition: one matching condition grants half of its own mastery effects; both matching conditions grant both tracks in full.'
         : 'Secondary condition unlocks at weapon Mastery 5.';
+      const difficulty = window.Combat.quickAttackData?.conditionMasteryStacks;
+      const primaryKey = window.Combat.quickAttackData?.TECHNIQUES?.[abilityId]?.condKey;
+      if (difficulty) description.textContent += ' Primary: ' + difficulty(primaryKey) + ' full / ' + difficulty(primaryKey)/2 + ' half severity stacks per debuff pick. Native attack damage and refund still require the primary condition.';
       secondaryPanel.appendChild(description);
       if (rankFive) {
         const select = document.createElement('select'); // Native selection follows existing loadout input and controller navigation.
@@ -293,7 +296,7 @@
         for (const choice of progression.secondaryConditionOptions(abilityId)) {
           const option = document.createElement('option');
           option.value = choice.id;
-          option.textContent = `${choice.label} — ${String(choice.description || choice.condKey).replace(/^bonus:\s*/i, '')}`;
+          option.textContent = `${choice.label} — ${String(choice.description || choice.condKey).replace(/^bonus:\s*/i, '')}${difficulty ? ' · ' + difficulty(choice.condKey) + ' full / ' + difficulty(choice.condKey)/2 + ' half stacks/pick' : ''}`;
           select.appendChild(option);
         }
         select.value = progression.getSecondaryQuickAttack(toolKey, abilityId) || '';
@@ -325,11 +328,66 @@
         picker.append(makeCycleButton(-1, '-prev', 'Previous secondary condition', '◀'), select,
           makeCycleButton(1, '-next', 'Next secondary condition', '▶'));
         secondaryPanel.appendChild(picker);
+        if (progression.getSecondaryQuickAttack(toolKey, abilityId)) {
+          const title = document.createElement('div');
+          title.className = 'loadout-option-desc';
+          title.textContent = 'Secondary Mastery · five separate ranks; half strength alone, full when both conditions match.';
+          secondaryPanel.appendChild(title);
+          const row = document.createElement('div');
+          row.className = 'loadout-levels';
+          for (let level = 1; level <= 5; level++) {
+            const state = progression.secondaryLevelState(toolKey, abilityId, level);
+            const cost = progression.moteCostForLevel(level);
+            const chosen = progression.secondaryRows(toolKey, abilityId, level).find(entry => entry.chosen);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = `mastery-${toolKey}-${abilityId}-secondary-${level}`;
+            btn.className = 'loadout-level ' + (state === 'available' && motes < cost ? 'insufficient' : state);
+            const rankLabel = document.createElement('span');
+            rankLabel.className = 'lv-num';
+            rankLabel.textContent = 'Lv' + level;
+            const label = document.createElement('span');
+            label.className = 'lv-label';
+            label.textContent = chosen?.option.label || (state === 'available' ? (motes >= cost ? 'Choose · ' + cost + '◆' : 'Need ' + cost + '◆') : 'Locked');
+            btn.append(rankLabel, label);
+            btn.addEventListener('click', () => {
+              expandedFor = expandedFor?.secondary && expandedFor.abilityId === abilityId && expandedFor.level === level ? null : { abilityId, level, secondary: true };
+              render();
+            });
+            row.appendChild(btn);
+          }
+          secondaryPanel.appendChild(row);
+          if (expandedFor?.secondary && expandedFor.abilityId === abilityId) {
+            const level = expandedFor.level, cost = progression.moteCostForLevel(level);
+            const state = progression.secondaryLevelState(toolKey, abilityId, level);
+            for (const entry of progression.secondaryRows(toolKey, abilityId, level)) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'loadout-option-btn';
+              btn.id = `mastery-${toolKey}-${abilityId}-secondary-${level}-option-${entry.index}`;
+              btn.setAttribute('data-ctrl-inspect', '');
+              btn.disabled = !entry.learned || motes < cost || !['available', 'chosen'].includes(state);
+              if (!entry.learned) { btn.style.filter = 'grayscale(1)'; btn.style.opacity = '0.45'; }
+              const name = document.createElement('div');
+              name.className = 'loadout-option-name';
+              name.textContent = entry.option.label + ' · ' + cost + '◆';
+              const desc = document.createElement('div');
+              desc.className = 'loadout-option-desc';
+              desc.textContent = entry.option.desc + (entry.learned ? '' : ' Learn the matching Mastery Tablet or Scroll.');
+              btn.append(name, desc);
+              btn.addEventListener('click', () => {
+                if (progression.chooseSecondaryMastery(toolKey, abilityId, level, entry.index)) expandedFor = null;
+                render();
+              });
+              secondaryPanel.appendChild(btn);
+            }
+          }
+        }
       }
       container.appendChild(secondaryPanel);
     }
 
-    if (expandedFor && expandedFor.abilityId === abilityId) {
+    if (expandedFor && expandedFor.abilityId === abilityId && !expandedFor.secondary) {
       const options = tree[expandedFor.level - 1];
       const cost = window.CombatProgression.selectionCost?.(toolKey, abilityId, expandedFor.level) ?? window.CombatProgression.moteCostForLevel(expandedFor.level);
       const state = window.CombatProgression.getLevelState(toolKey, abilityId, expandedFor.level); // Inspection does not bypass mastery or sequential-rank prerequisites.

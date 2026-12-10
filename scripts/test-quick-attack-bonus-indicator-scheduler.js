@@ -147,8 +147,10 @@ assert.equal(humanoidCue.paintedBodyAnchor, true);
 assert.deepEqual(humanoidCue.anchor, { x: 0.25, y: 0.4, z: -0.1 });
 assert.equal(dualState.readyTargets.find(entry => entry.target === forward).paintedBodyAnchor, false);
 delete context.PNGPlaneAvatar;
-assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 2);
-assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 0.5);
+assert.equal(dualState.readyTargets.find(entry => entry.target === near).conditionScale, 5/8);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).conditionScale, 5/16);
+assert.equal(dualState.readyTargets.find(entry => entry.target === near).secondaryMatched, true);
+assert.equal(dualState.readyTargets.find(entry => entry.target === forward).secondaryMatched, false);
 scheduledFrame({ timestamp: 1016.1 });
 const mainSprites = [...scene.children].filter(sprite => sprite.name === 'quick_attack_bonus_reticle');
 assert.equal(mainSprites.length, 2);
@@ -299,6 +301,22 @@ delete context.CombatProgression;
 deps.currentWeaponKey = () => null;
 deps.hostileObjects = [near];
 
+// Secondary-only readiness uses paid payload from the cached reach snapshot.
+context.CombatProgression = { getSecondaryCondition: () => 'exhausted' };
+context.Combat.getQuickAttackConditions = () => ({ behind: false, exhausted: true });
+deps.currentWeaponKey = () => 'secondary-only-audit';
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: { secondaryEffects: { quickBonusAfflictions: { venom: 1 } } } });
+const secondaryCue = context.QuickAttackBonusIndicator.getReadyState(1140);
+assert.equal(secondaryCue.ready, true);
+assert.equal(secondaryCue.readyTargets[0].bothMatched, false);
+assert.equal(secondaryCue.readyTargets[0].primaryMatched, false);
+assert.equal(secondaryCue.readyTargets[0].secondaryMatched, true);
+context.Combat.quickAttackData.getReachProfile = () => ({ reachPx: 256, effects: {} });
+deps.currentWeaponKey = () => 'secondary-only-empty';
+assert.equal(context.QuickAttackBonusIndicator.getReadyState(1141).ready, false, 'unpaid secondary cannot activate a cue');
+delete context.CombatProgression;
+context.Combat.getQuickAttackConditions = oldEvaluator;
+
 const neighbour = hostile('neighbour', 64);
 deps.hostileObjects = [near, neighbour];
 // Use the real cooldown clock with an authored duration rather than a guessed denominator.
@@ -393,8 +411,8 @@ context.CombatAttackEvents.hit(event);
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'condition without a proc never bursts');
 context.CombatAttackEvents.hit({ ...event, attackCategory: 'combo', quickBonusEffectProc: true });
 assert.equal(context.QuickAttackBonusIndicator.snapshot().poppingTargetIds.length, 0, 'other attack categories never burst');
-context.CombatAttackEvents.hit({ ...event, quickBonusEffectProc: true });
-assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'confirmed quick bonus starts its impact');
+context.CombatAttackEvents.hit({ ...event, quickConditionalBonus: false, quickMasteryEffectProc: true });
+assert.deepEqual([...context.QuickAttackBonusIndicator.snapshot().poppingTargetIds], ['near'], 'secondary-only mastery proc survives the real event bus and starts its impact');
 assert.equal(glowLayers[0].material.color.hex, 0x40cc20, 'impact layers use the actual hit afflictions');
 assert.equal(glowLayers[0].material.opacity, 1, 'impact flashes brightly on the hit frame');
 const initialPopSize = glowLayers[0].scale.x; // Later frames must expand beyond the initial inward snap.

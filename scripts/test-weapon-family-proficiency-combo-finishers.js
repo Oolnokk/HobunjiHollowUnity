@@ -173,7 +173,7 @@ function testSpecialFinishers() {
   delete b.requiredRangePx;
   assert.deepEqual(damage.map(h => [h.target, h.special]), [['a', false],['a', false],['a', true]], 'half-strength special reach is target-qualified rather than a blanket cone enlargement');
   assert.equal(debuffRequests.at(-1).id, 'exposed');
-  assert.equal(debuffRequests.at(-1).stacks, 4, 'finisher grants four finer severity stacks');
+  assert.equal(debuffRequests.at(-1).stacks, 8, 'finisher grants eight finer severity stacks');
   assert.equal(debuffRequests.at(-1).power, 1, 'finisher debuff severity is half the Quick Attack x2 bonus');
   assert.ok(Math.abs(lungeStops.at(-1).rangePx - 69) < 1e-9, 'lunge stopping must use Cleave’s normal reach, not a bonus radius that includes unqualified enemies');
   reset();

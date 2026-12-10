@@ -110,7 +110,7 @@ w.ResourceSystem={applyTimedDebuff(_target,id,durationS,options){appliedStacks.p
 const victim={health:100}, attack={attacker:a,animalMasteryId:'guardCharge',animalMasteryEffects:{afflictions:{},quick:{},debuffs:[{id:'exposed',durationS:12}],instant:[]}};
 m.applyAccepted(victim,attack,10);
 m.applyAccepted(victim,attack,10); // Same target and attack are still on cooldown.
-assert.deepEqual(appliedStacks,[{id:'exposed',durationS:12,stacks:4}]);
+assert.deepEqual(appliedStacks,[{id:'exposed',durationS:12,stacks:8}]);
 console.log('Animal attack mastery policy passed');
 
 // Use the real mastery catalog and a serialized pre-retirement Stable build.

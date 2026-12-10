@@ -54,7 +54,12 @@
     if (!effect) return base;
     const result={...base}; // Keep the humanoid weapon's ordinary affliction contribution.
     for (const [key,value] of Object.entries(effect.afflictions)) result[key]=(result[key]||0)+value;
-    if (bonus) for (const [key,value] of Object.entries(effect.quickBonusAfflictions)) result[key]=(result[key]||0)+value*(window.Combat?.quickAttackData?.BONUS_EFFECT_POWER_MULTIPLIER ?? 2);
+    if (bonus) {
+      const quick = window.Combat?.quickAttackData; // Named NPCs use the same primary-condition mastery curve as players.
+      const condition = quick?.TECHNIQUES?.[ability]?.condKey;
+      const power = (quick?.BONUS_EFFECT_POWER_MULTIPLIER ?? 2) * (quick?.conditionMasteryPower?.(condition) ?? 1);
+      for (const [key,value] of Object.entries(effect.quickBonusAfflictions)) result[key]=(result[key]||0)+value*power;
+    }
     return result;
   }
   async function spawn(id,practice) {

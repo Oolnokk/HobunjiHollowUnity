@@ -189,16 +189,16 @@
     tree[2] = [
       ...tree[2],
       // Keep these first three appended indexes stable for saves created against the first cooldown-debuff implementation.
-      quickDebuff('exposed', 'Expose Opening', 'Adds four stacks of Exposed: increased direct Health damage received. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('sapped', 'Sap Recovery', 'Adds four stacks of Sapped: reduced Stamina recovery. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('unsteady', 'Break Balance', 'Adds four stacks of Unsteady: reduced Footing recovery. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('reeling', 'Set Reeling', 'Adds four stacks of Reeling: increased knockback received. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('heavy', 'Make Heavy', 'Adds four stacks of Heavy: reduced movement speed and dodge/lunge distance. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('sluggish', 'Make Sluggish', 'Adds four stacks of Sluggish: reduced attack speed. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('brittle', 'Make Brittle', 'Adds four stacks of Brittle: increased Footing damage received. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('taxed', 'Tax Breath', 'Adds four stacks of Taxed: increased Stamina costs. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('enfeebled', 'Enfeeble', 'Adds four stacks of Enfeebled: reduced outgoing direct damage. Stacks up to 20 and refreshes for 12 seconds.'),
-      quickDebuff('inhibited', 'Inhibit Recovery', 'Adds four stacks of Inhibited: reduced Health recovery received. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('exposed', 'Expose Opening', 'Adds eight stacks of Exposed: increased direct Health damage received. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('sapped', 'Sap Recovery', 'Adds eight stacks of Sapped: reduced Stamina recovery. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('unsteady', 'Break Balance', 'Adds eight stacks of Unsteady: reduced Footing recovery. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('reeling', 'Set Reeling', 'Adds eight stacks of Reeling: increased knockback received. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('heavy', 'Make Heavy', 'Adds eight stacks of Heavy: reduced movement speed and dodge/lunge distance. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('sluggish', 'Make Sluggish', 'Adds eight stacks of Sluggish: reduced attack speed. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('brittle', 'Make Brittle', 'Adds eight stacks of Brittle: increased Footing damage received. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('taxed', 'Tax Breath', 'Adds eight stacks of Taxed: increased Stamina costs. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('enfeebled', 'Enfeeble', 'Adds eight stacks of Enfeebled: reduced outgoing direct damage. Stacks up to 40 and refreshes for 12 seconds.'),
+      quickDebuff('inhibited', 'Inhibit Recovery', 'Adds eight stacks of Inhibited: reduced Health recovery received. Stacks up to 40 and refreshes for 12 seconds.'),
       quickInstantEffect('bleedout', 'Bleedout', 'Instantly realizes up to 12 existing Bleeding Health as Health loss; it cannot create Bleeding.', 6),
     ];
     // All legacy rank-three cooldown-debuff indexes are now committed.
@@ -212,7 +212,7 @@
     }); // Always append after old choices, including Blunt Knockdown; scroll IDs and historical save indexes stay stable.
     if (!combo) for (const row of tree) for (const option of row) {
       if (option.quickBonusDebuff?.id === 'knockdown') option.desc = 'A successful Quick Attack condition bonus knocks the target prone for 2 seconds per selected mastery rank.';
-      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds four stacks of', 'Adds eight stacks of');
+      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds eight stacks of', 'Adds condition-weighted stacks of');
     }
     return tree;
   }
@@ -411,24 +411,25 @@
   let meta = {};
   let preview = null; // Ephemeral upgrade comparison; deliberately excluded from serialization and persistence.
 
+  const QUICK_ATTACK_IDS = new Set(['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve']); // Save validation cannot depend on the later-loaded technique registry.
   // Secondary conditions are saved beside numeric mastery rows, per weapon and attack.
   // Use the live technique registry so authored conditions and unlocks remain authoritative.
   function secondaryConditionOptions(abilityId) {
     const techniques = window.Combat?.quickAttackData?.TECHNIQUES; // Registered and config-overridable Quick Attacks.
     const primary = techniques?.[abilityId]?.condKey;
-    if (!primary) return [];
-    return Object.entries(techniques).filter(([id, def]) => id !== abilityId && def.condKey && def.condKey !== primary
+    if (!primary || !QUICK_ATTACK_IDS.has(abilityId)) return [];
+    return Object.entries(techniques).filter(([id, def]) => QUICK_ATTACK_IDS.has(id) && id !== abilityId && def.condKey && def.condKey !== primary
       && window.TechniqueScrolls?.isUnlocked?.(id)).map(([id, def]) => ({ id, label: def.label, condKey: def.condKey, description: def.bonusText }));
   }
 
   function getSecondaryCondition(toolKey, abilityId) {
     const selected = meta[toolKey]?.[abilityId]?.secondaryQuickAttack; // Persisted donor attack ID, never a copied predicate.
-    if (typeof selected !== 'string' || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
+    if (typeof selected !== 'string' || !QUICK_ATTACK_IDS.has(abilityId) || !QUICK_ATTACK_IDS.has(selected) || masteryLevel(toolKey) < 5) return null; // Unconfigured attacks avoid mastery/unlock lookups in the per-frame cue path.
     const techniques = window.Combat?.quickAttackData?.TECHNIQUES;
     const primary = techniques?.[abilityId]?.condKey;
     const secondary = typeof selected === 'string' && techniques && Object.prototype.hasOwnProperty.call(techniques, selected) ? techniques[selected] : null;
     return primary && secondary?.condKey && selected !== abilityId && secondary.condKey !== primary
-      && window.TechniqueScrolls?.isUnlocked?.(selected) ? secondary.condKey : null;
+      && window.TechniqueScrolls?.isUnlocked?.(abilityId) && window.TechniqueScrolls?.isUnlocked?.(selected) ? secondary.condKey : null;
   }
 
   function getSecondaryQuickAttack(toolKey, abilityId) {
@@ -448,6 +449,57 @@
     } else choices.secondaryQuickAttack = donorId;
     persist();
     return true;
+  }
+
+  // Separate paid choices for each recipient weapon/attack and donor condition.
+  function secondaryRows(toolKey, abilityId, rank) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    if (!donor || !Number.isInteger(rank) || rank < 1 || rank > 5) return [];
+    const type = weaponTypeForTool(toolKey);
+    const savedIndex = meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor]?.[rank];
+    return (getTree(donor, type)?.[rank - 1] || []).flatMap((option, index) => {
+      // Unconditional geometry and stamina modifiers cannot be awarded at impact.
+      if (!option.quickBonusAfflictions && !option.quickBonusDebuff && !option.quickBonusInstantEffect) return [];
+      return [{ option, index, learned: isOptionUnlocked(toolKey, donor, rank, index),
+        chosen: legacyTree(donor, type)[rank - 1].indexOf(option) === savedIndex }];
+    });
+  }
+  function secondaryLevelState(toolKey, abilityId, rank) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    if (!donor || !Number.isInteger(rank) || rank < 1 || rank > 5) return 'locked';
+    const picks = meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor] || {};
+    if (picks[rank] !== undefined) return 'chosen';
+    for (let i = 1; i < rank; i++) if (picks[i] === undefined) return 'locked';
+    return 'available';
+  }
+  function chooseSecondaryMastery(toolKey, abilityId, rank, index) {
+    if (preview?.toolKey === toolKey || !['available', 'chosen'].includes(secondaryLevelState(toolKey, abilityId, rank))) return false;
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    const row = secondaryRows(toolKey, abilityId, rank).find(entry => entry.index === index && entry.learned);
+    if (!row) return false;
+    const savedIndex = legacyTree(donor, weaponTypeForTool(toolKey))[rank - 1].indexOf(row.option);
+    if (savedIndex < 0 || !window.Combat.deps?.spendMotesOfProwess?.(moteCostForLevel(rank))) return false;
+    const tracks = meta[toolKey][abilityId].secondaryMasteries ||= {};
+    (tracks[donor] ||= {})[rank] = savedIndex;
+    persist();
+    return true;
+  }
+  function getSecondaryEffects(toolKey, abilityId, masteryPower) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    const picks = donor && meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor];
+    if (!picks) return null;
+    const result = { quickBonusAfflictions: {}, quickBonusDebuffs: [], quickBonusInstantEffects: [] };
+    const power = masteryPower ?? window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
+    if (!(power > 0)) return null;
+    const type = weaponTypeForTool(toolKey); // Fixed for this weapon; don't repeat equipment lookups per rank.
+    for (let rank = 1; rank <= 5 && picks[rank] !== undefined; rank++) {
+      const option = getOptionBySavedIndex(donor, type, rank, picks[rank]);
+      if (!option) continue;
+      for (const [id, value] of Object.entries(option.quickBonusAfflictions || {})) result.quickBonusAfflictions[id] = (result.quickBonusAfflictions[id] || 0) + value * power;
+      if (option.quickBonusDebuff) result.quickBonusDebuffs.push({ ...option.quickBonusDebuff, power });
+      if (option.quickBonusInstantEffect) result.quickBonusInstantEffects.push({ ...option.quickBonusInstantEffect, power });
+    }
+    return result.quickBonusDebuffs.length || result.quickBonusInstantEffects.length || Object.keys(result.quickBonusAfflictions).length ? result : null;
   }
 
   function getUnlockedLevel(toolKey, abilityId) {
@@ -545,11 +597,10 @@
     const quickBonusDebuffs = []; // Duration effects are applied by combat-quickattacks.js after the triggering hit resolves.
     const quickBonusInstantEffects = []; // One-shot effects such as Bleedout resolve only on the same cooldown-ready condition proc.
     const trial = preview?.toolKey === toolKey && preview.abilityId === abilityId ? preview : null; // Replace this row only; keep saved earlier choices as the comparison baseline.
-    const m = { ...(meta[toolKey]?.[abilityId] || {}), ...(trial ? { [trial.level]: trial.index } : {}) }; // Temporary map never writes into saved progression.
-    for (const levelStr of Object.keys(m)) {
-      if (levelStr === 'secondaryQuickAttack') continue; // Saved condition is not a numeric mastery choice.
-      if (trial && Number(levelStr) > trial.level) continue;
-      const option = trial && Number(levelStr) === trial.level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[trial.level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, Number(levelStr));
+    const m = meta[toolKey]?.[abilityId]; // Read only: avoid cloning nested donor tracks on every reach or combat-effect query.
+    for (let level = 1; level <= (trial?.level ?? 5); level++) {
+      if (trial?.level !== level && m?.[level] === undefined) { if (trial) continue; break; } // Preview may demonstrate a later unpurchased row.
+      const option = trial?.level === level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, level);
       if (!option) continue;
       if (option.afflictions) {
         for (const [id, mul] of Object.entries(option.afflictions)) {
@@ -594,7 +645,7 @@
       stats.coneWidthMul = (1 + (stats.coneWidthMul || 0) + purchased('increaseAoe') * 0.1) * gear('increaseAoe') - 1;
       stats.lungeMul = (1 + (stats.lungeMul || 0) + purchased('increaseLungeDistance') * 0.12) * gear('increaseLungeDistance') - 1;
     }
-    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects };
+    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects, secondaryEffects: m?.secondaryQuickAttack ? getSecondaryEffects(toolKey, abilityId, masteryPower) : null };
   }
 
   // options.demonstration lets a teaching system (Spearhead's Afflictions
@@ -638,8 +689,24 @@
         // then validate rank, donor unlock and distinct condition at use time.
         const donor = savedLevels.secondaryQuickAttack;
         if (typeof donor === 'string' && donor !== abilityId && Object.hasOwn(TREES, donor)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(abilityId)
-          && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(donor)) clean.secondaryQuickAttack = donor;
+          && QUICK_ATTACK_IDS.has(abilityId) && QUICK_ATTACK_IDS.has(donor)) clean.secondaryQuickAttack = donor;
+        // Retain paid tracks while deselected; sanitize imported rank and option indexes.
+        const savedTracks = savedLevels.secondaryMasteries;
+        if (QUICK_ATTACK_IDS.has(abilityId) && savedTracks && typeof savedTracks === 'object') {
+          for (const track of QUICK_ATTACK_IDS) {
+            if (track === abilityId || !Object.hasOwn(savedTracks, track)) continue;
+            const rows = savedTracks[track];
+            if (!rows || typeof rows !== 'object') continue;
+            const valid = {};
+            for (let rank = 1; rank <= 5 && rows[rank] !== undefined; rank++) {
+              const index = rows[rank];
+              const option = Number.isInteger(index) && getOptionBySavedIndex(track, treeType, rank, index);
+              if (!option || (!option.quickBonusAfflictions && !option.quickBonusDebuff && !option.quickBonusInstantEffect)) break;
+              valid[rank] = index;
+            }
+            if (Object.keys(valid).length) (clean.secondaryMasteries ||= {})[track] = valid;
+          }
+        }
         if (Object.keys(clean).length) {
           if (!meta[toolKey]) meta[toolKey] = {};
           meta[toolKey][abilityId] = clean;
@@ -740,6 +807,7 @@
     getChosenOption,
     choose,
     secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
+    secondaryRows, secondaryLevelState, chooseSecondaryMastery, getSecondaryEffects,
     getEffects,
     beginPreview,
     endPreview,

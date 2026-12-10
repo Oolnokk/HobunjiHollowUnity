@@ -292,71 +292,71 @@
   // afflictions: they change combat math for a duration without occupying
   // Health/Stamina/Footing bar segments. Quick Attack mastery choices are the
   // first author, but the API is generic so later systems can reuse it.
-  // Fine-grained severity stacks: four new stacks equal one former stack; caps and modifier clamps preserve maximum strength.
+  // Fine-grained severity stacks: eight new stacks equal one former stack; caps and modifier clamps preserve maximum strength.
   const TIMED_DEBUFFS = Object.freeze({
     exposed: Object.freeze({
-      name: "Exposed", maxStacks: 20, maxModifier: 2,
-      modifiers: Object.freeze({ incomingDamage: 1.01875 }),
+      name: "Exposed", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ incomingDamage: 1.009375 }),
       desc: "Takes more direct Health damage per stack."
     }),
     sapped: Object.freeze({
-      name: "Sapped", maxStacks: 20, minModifier: 0.2,
-      modifiers: Object.freeze({ staminaRegen: 0.975 }),
+      name: "Sapped", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ staminaRegen: 0.9875 }),
       desc: "Recovers Stamina more slowly per stack."
     }),
     unsteady: Object.freeze({
-      name: "Unsteady", maxStacks: 20, minModifier: 0.2,
-      modifiers: Object.freeze({ footingRegen: 0.975 }),
+      name: "Unsteady", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ footingRegen: 0.9875 }),
       desc: "Recovers Footing more slowly per stack."
     }),
     reeling: Object.freeze({
-      name: "Reeling", maxStacks: 20, maxModifier: 3,
-      modifiers: Object.freeze({ knockbackTaken: 1.0375 }),
+      name: "Reeling", maxStacks: 40, maxModifier: 3,
+      modifiers: Object.freeze({ knockbackTaken: 1.01875 }),
       desc: "Receives more knockback per stack."
     }),
     heavy: Object.freeze({
-      name: "Heavy", maxStacks: 20, minModifier: 0.25,
-      modifiers: Object.freeze({ moveSpeed: 0.98125, dodgeLungeDistance: 0.98125 }),
+      name: "Heavy", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ moveSpeed: 0.990625, dodgeLungeDistance: 0.990625 }),
       desc: "Moves more slowly and covers less distance with dodges and lunges per stack."
     }),
     sluggish: Object.freeze({
-      name: "Sluggish", maxStacks: 20, minModifier: 0.25,
-      modifiers: Object.freeze({ attackSpeed: 0.98125 }),
+      name: "Sluggish", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ attackSpeed: 0.990625 }),
       desc: "Attacks more slowly per stack."
     }),
     brittle: Object.freeze({
-      name: "Brittle", maxStacks: 20, maxModifier: 2.5,
-      modifiers: Object.freeze({ footingDamageTaken: 1.025 }),
+      name: "Brittle", maxStacks: 40, maxModifier: 2.5,
+      modifiers: Object.freeze({ footingDamageTaken: 1.0125 }),
       desc: "Receives more Footing damage per stack."
     }),
     taxed: Object.freeze({
-      name: "Taxed", maxStacks: 20, maxModifier: 2,
-      modifiers: Object.freeze({ staminaCost: 1.01875 }),
+      name: "Taxed", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ staminaCost: 1.009375 }),
       desc: "Pays more Stamina for actions per stack."
     }),
     enfeebled: Object.freeze({
-      name: "Enfeebled", maxStacks: 20, minModifier: 0.25,
-      modifiers: Object.freeze({ outgoingDamage: 0.98125 }),
+      name: "Enfeebled", maxStacks: 40, minModifier: 0.25,
+      modifiers: Object.freeze({ outgoingDamage: 0.990625 }),
       desc: "Deals less direct damage per stack."
     }),
     inhibited: Object.freeze({
-      name: "Inhibited", maxStacks: 20, minModifier: 0.2,
-      modifiers: Object.freeze({ healingReceived: 0.975 }),
+      name: "Inhibited", maxStacks: 40, minModifier: 0.2,
+      modifiers: Object.freeze({ healingReceived: 0.9875 }),
       desc: "Receives less Health recovery per stack."
     }),
     disoriented: Object.freeze({
-      name: "Disoriented", maxStacks: 16, minModifier: 0.45,
-      modifiers: Object.freeze({ moveSpeed: 0.9825, dodgeLungeDistance: 0.9725 }),
+      name: "Disoriented", maxStacks: 32, minModifier: 0.45,
+      modifiers: Object.freeze({ moveSpeed: 0.99125, dodgeLungeDistance: 0.98625 }),
       desc: "Fey vertigo makes distances and direction feel wrong, reducing walking and evasive travel without physical injury."
     }),
     trembling: Object.freeze({
-      name: "Trembling", maxStacks: 16, minModifier: 0.50,
-      modifiers: Object.freeze({ attackSpeed: 0.98, dodgeLungeDistance: 0.985 }),
+      name: "Trembling", maxStacks: 32, minModifier: 0.50,
+      modifiers: Object.freeze({ attackSpeed: 0.99, dodgeLungeDistance: 0.9925 }),
       desc: "Phantom pain causes involuntary hesitation and shorter evasive movement, without real trauma."
     }),
     startled: Object.freeze({
-      name: "Startled", maxStacks: 16, minModifier: 0.50, maxModifier: 1.9,
-      modifiers: Object.freeze({ outgoingDamage: 0.98, staminaCost: 1.025 }),
+      name: "Startled", maxStacks: 32, minModifier: 0.50, maxModifier: 1.9,
+      modifiers: Object.freeze({ outgoingDamage: 0.99, staminaCost: 1.0125 }),
       desc: "Illusory fear weakens committed strikes and makes exertion feel more costly."
     }),
     potionTolerance: Object.freeze({
@@ -411,7 +411,7 @@
     if (id === 'knockdown' && (!(Number(entity.health) > 0) || entity._downed)) return null;
     const incomingPower = Math.max(0, Number.isFinite(Number(options.power)) ? Number(options.power) : 1); // For knockdown, mastery power scales duration.
     const durationOnly = def.durationStacksInstead === true; // Repeated knockdown applies additional seconds, not increased severity.
-    if (durationOnly && !(incomingPower > 0)) return null;
+    if (!(incomingPower > 0) && (durationOnly || !def.multiplicativeStacks)) return null; // Zero-power status grants must not borrow a previous application's stronger potency or refresh its duration.
     const appliedAtMs = nowMs(); // Statuses use one monotonic runtime clock.
     cleanupTimedDebuffs(entity, appliedAtMs);
     const store = timedDebuffStore(entity, true); // Existing runtime-only status store.

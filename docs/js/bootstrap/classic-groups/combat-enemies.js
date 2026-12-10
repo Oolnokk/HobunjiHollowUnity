@@ -8,7 +8,7 @@
     "js/combat/melee-hud-reticle.js?v=20261130flurryGrowth3",
     "js/combat/enemy-loadout-rules.js?v=20261207quickAudit6",
     "js/combat/npc-duel-staging.js?v=20261122h2eade76",
-    "js/combat/npc-combat-profiles.js?v=20261209retireKnockdown1",
+    "js/combat/npc-combat-profiles.js?v=20261210conditionMasteriesAudit1",
     "js/creature-presentation-disposal.js?v=20261203step2Disposal1",
     "js/combat/combat-bandit.js?v=20261210movementComposer3",
     "js/combat/ghoul-special-variants.js?v=20261127formulaAudit4",

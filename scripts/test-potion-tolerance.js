@@ -116,7 +116,7 @@ assert.equal(R.getTimedDebuff(other, 'potionTolerance'), null);
 A.restoreActiveEffects([{ recipeId: 'potionTolerance', stacks: 30, remainingS: 12 }]);
 assert.equal(tolerance(player).stacks, 30);
 near(R.timedDebuffModifier(player, 'potionEfficacy'), 0.8 ** 30);
-R.applyTimedDebuff(player, 'sapped', 10, { stacks: 12 });
+R.applyTimedDebuff(player, 'sapped', 10, { stacks: 24 });
 near(R.timedDebuffModifier(player, 'staminaRegen'), 0.7);
 assert.equal(tolerance(player).stacks, 30);
 assert.ok(A.drinkPotion(speed).ok);
