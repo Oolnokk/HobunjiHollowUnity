@@ -706,10 +706,10 @@
     try { return await loadImage(url, activeComposePriority === 3); }
     finally { activeImageUrls.delete(resolved); }
   }
-  function boostActiveCompose() {
-    if (activeComposePriority === 3) return;
-    activeComposePriority = 3;
-    for (const url of activeImageUrls) {
+  function boostActiveCompose(rank=3) {
+    if (activeComposePriority >= rank) return;
+    activeComposePriority = rank;
+    if(rank===3)for (const url of activeImageUrls) {
       const image = pendingImages.get(url);
       if (image && 'fetchPriority' in image) image.fetchPriority = 'high';
     }
@@ -756,7 +756,7 @@
         running.distanceSquared = Math.min(running.distanceSquared, distanceSquared);
         if (oldPriority < 2 && running.priority >= 2) composePetStarts++;
         if (activeComposeJob) activeComposeJob.priority = running.priority;
-        if (running.priority >= 2.5) boostActiveCompose();
+        if (running.priority >= 2) boostActiveCompose(rasterPriority(running.priority));
         if ((oldPriority < 2 && running.priority >= 2) || (oldPriority < 2.5 && running.priority >= 2.5)) safePrefetchPlayerPetFrameAssets(running.kind, running.frame, running.genotype, running.blinkShut, running.priority >= 2.5);
         composePromotions++;
         promoted = true;
@@ -770,7 +770,7 @@
       job.priority = Math.max(job.priority, priority);
       job.distanceSquared = Math.min(job.distanceSquared, distanceSquared); // Shared texture serves its nearest known consumer.
       if ((oldPriority < 2 && job.priority >= 2) || (oldPriority < 2.5 && job.priority >= 2.5)) safePrefetchPlayerPetFrameAssets(job.kind, job.frame, job.genotype, job.blinkShut, job.priority >= 2.5);
-      if(job.priority>=2.5 && composeActive)boostActiveCompose(); // The running serial dependency must finish before this urgent job can start.
+      if(job.priority>=2 && composeActive)boostActiveCompose(rasterPriority(job.priority)); // The running serial dependency must finish before this urgent job can start.
       composePromotions++;
       promoted = true;
     }
@@ -799,7 +799,7 @@
       composeActive++;
       runningComposeRequest = job;
       activeComposePriority = rasterPriority(job.priority);
-      if (activeComposePriority !== 3 && composeQueue.some(waiting => waiting.priority >= 2.5)) boostActiveCompose(); // Fairness turns are still serial dependencies of initial pet art.
+      for(const waiting of composeQueue)if(waiting.priority>=2)boostActiveCompose(rasterPriority(waiting.priority)); // Fairness turns are still serial dependencies of initial pet art.
       const startedAt = Date.now();
       activeComposeJob = {kind:job.kind,frame:job.frame,priority:job.priority,queuedMs:Math.max(0,startedAt-job.queuedAt),startedAt};
       let succeeded=false;
@@ -832,7 +832,7 @@
   function composeFrame(kind, frame, genotype, blinkShut = false, options = null) {
     const priority = composePriority(options); // Default preserves historical FIFO for preview and wildlife callers.
     const key = composeRequestKey(kind, frame, genotypeSignature(kind, genotype), blinkShut);
-    if (priority >= 2.5 && composeActive)boostActiveCompose(); // Avoid priority inversion behind a background-scheduled active animal.
+    if (priority >= 2 && composeActive)boostActiveCompose(rasterPriority(priority)); // Avoid priority inversion behind a background-scheduled active animal.
     if (priority >= 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut, priority >= 2.5); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
     return new Promise((resolve, reject) => {
       composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), queuedAt: Date.now(), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
