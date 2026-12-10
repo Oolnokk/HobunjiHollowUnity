@@ -69,7 +69,7 @@
   const mainSteps=[]; // Last 16 significant named atomic stages; do not evict a slow readback with dozens of tiny stamps.
   let checkpointOverruns=0,maxCheckpointElapsedMs=0,mainStepCount=0,maxMainStepMs=0;
   function recordSlice(){const ms=Math.max(0,now()-sliceStart);maxCheckpointElapsedMs=Math.max(maxCheckpointElapsedMs,ms);if(ms>sliceBudget())checkpointOverruns++;}
-  function measureMainStep(label,fn){const start=now();try{return fn();}finally{const end=now(),ms=end-start;mainStepCount++;maxMainStepMs=Math.max(maxMainStepMs,ms);if(ms>=2){mainSteps.push({label,startMs:start,endMs:end,ms});if(mainSteps.length>16)mainSteps.shift();}}}
+  function measureMainStep(label,fn){const start=now();try{return fn();}finally{const end=now(),ms=end-start;mainStepCount++;maxMainStepMs=Math.max(maxMainStepMs,ms);if(ms>=2){mainSteps.push({label,startMs:start,endMs:end,ms});if(mainSteps.length>16)mainSteps.shift();try{window.GameplayHitchRecorder?.noteMeasuredSpan?.('pixel: '+label,start,end);}catch(_){}}}}
   async function releaseWaiters() {
     if(yielding)return;
     yielding=true;
@@ -191,7 +191,9 @@
       copyTiming.cpuMs+=Math.max(0,finished-start);
       // Do not requeue after every tiny chunk just because another task is
       // waiting. Give this continuation one bounded burst, then arbitrate.
-      if(finished-burstStart>=budget||finished-sliceStart>=budget){
+      if(finished-burstStart>=budget||finished-sliceStart>=budget||end===src.length){
+        if(finished-burstStart>=2){try{globalThis.window?.GameplayHitchRecorder?.noteMeasuredSpan?.('pixel: transfer copy burst',burstStart,finished);}catch(_){}}
+        if(finished-burstStart<budget&&finished-sliceStart<budget)break; // Final partial burst needs no extra checkpoint.
         await copyCheckpoint(priority);
         burstStart=now();
         budget=sliceBudget();
