@@ -17,6 +17,21 @@
   const docsBase = selfUrl ? new URL('../', selfUrl) : new URL('./', location.href);
   const IDLE_MEDIAL_YAW_DEG = 90;
   const RIGHT_SHOULDER_AXIS_TWIST_DEG = 180; // Applied around the local Y axis line. Source hand GLBs point fingers along local -Y, so local +Y is the wrist/proximal direction used by elbow targeting.
+  // Centers of the actual proximal cap triangle fans in the four shipped GLBs.
+  // Coordinates are in source mesh units; height normalizes the fallback and
+  // the loaded visual uses its exact measured height. Never recenter the grip.
+  const HAND_WRIST_LANDMARKS = Object.freeze({
+    feline: Object.freeze({ x:-.08720, y:2.09401, z:-.00724, height:3.0746830105781555 }),
+    sloth: Object.freeze({ x:-.05503, y:1.24819, z:-.30787, height:1.4271922558546066 }),
+    parrot: Object.freeze({ x:.07548, y:3.21670, z:-.45405, height:4.031635046005249 }),
+    pachyderm: Object.freeze({ x:-.00011, y:1.04653, z:.34029, height:1.8114672899246216 }),
+  });
+  function modelWristPoint(modelKey, scale, mirrorSign, side, out) {
+    const cap = HAND_WRIST_LANDMARKS[modelKey];
+    if (!cap) return out.set(0,0,0);
+    const twist = side === 'right' ? -1 : 1; // Exact existing right-hand half-turn about Y.
+    return out.set(cap.x * scale * mirrorSign * twist, cap.y * scale, cap.z * scale * twist);
+  }
   const OUTLINE_OCCLUDER_DEPTH_LAYER = globalThis.HobunjiRenderLayers?.PNG_OCCLUDER ?? 4; // Used by the game's pre-shell depth replay so the depthWrite-disabled parrot body primitive can still produce a clean shell.
   const PARROT_BODY_SHELL_Y_PADDING = 0.02; // Keeps the body-coloured shell just beyond the highest keratin digit, before the continuous mesh becomes the portrait-covered wing.
   let showGripGuides = false;
@@ -441,6 +456,7 @@
     group.userData.speciesScale = speciesScale;
     group.userData.canonicalFit = canonicalFit;
     group.userData.authoredOriginPreserved = true;
+    group.userData.wristPoint = modelWristPoint(modelKey, finalScale, mirrorSign, side, new THREE.Vector3()); // Actual proximal cap, not the GLB/palm origin.
     group.userData.shoulderAxisTwistDeg = side === 'right' ? RIGHT_SHOULDER_AXIS_TWIST_DEG : 0;
     group.userData.parrotBodyShellTrim = clone.userData.parrotBodyShellTrim || null;
     markOutline(group);
@@ -618,7 +634,7 @@
       root.add(socket);
       const partScale = global.HobunjiCharacterRigScale; // The visual follows live axis edits around the original grip.
       partScale?.installPartScaleAxes?.(THREE, socket, parent, () => partScale.partScaleAxesFor?.(speciesId, gender, 'hand'), true);
-      sockets[side] = { socket, calibration, guide, visual: null, toolCalibrationEnabled: false };
+      sockets[side] = { socket, calibration, guide, visual: null, wristPoint:new THREE.Vector3(), toolCalibrationEnabled: false }; // Cached model-specific cap in calibrated visual-local units.
     }
 
     const paperReferenceSocket = new THREE.Group(); // Raw primary-grip target frame. Unlike the GLB hand socket, hand-model calibration must never move this.
@@ -686,6 +702,8 @@
         disposeObjectResources(rec.visual);
       }
       rec.visual = visual;
+      if (visual?.userData?.wristPoint) rec.wristPoint.copy(visual.userData.wristPoint);
+      else rec.wristPoint.set(0,0,0);
       if (visual) {
         visual.name = `${side}_hand_visual`; // Fallback and GLB visuals share the same stable name for outline rescans.
         rec.calibration.add(visual); // The visual is downstream of model calibration; socket orientation remains owned by grip/shoulder systems.
@@ -772,7 +790,12 @@
       const sourceIsLeft = values.model?.mirrorX !== false;
       const color = bodyColorHex(speciesId, options.bodyColors);
       for (const side of ['left', 'right']) {
-        installVisual(side, buildFallbackHand(THREE, baseTargetHeight * values.effectiveScale, color, side, sourceIsLeft, speciesId, options.bodyColors));
+        const visual=buildFallbackHand(THREE, baseTargetHeight * values.effectiveScale, color, side, sourceIsLeft, speciesId, options.bodyColors);
+        const cap=HAND_WRIST_LANDMARKS[values.modelKey];
+        const mirrorSign=side==='right'?(sourceIsLeft?-1:1):(sourceIsLeft?1:-1);
+        // Pre-load and loaded reach agree; the placeholder sphere never changes anatomy.
+        visual.userData.wristPoint=modelWristPoint(values.modelKey,baseTargetHeight*values.effectiveScale/(cap?.height||1),mirrorSign,side,new THREE.Vector3());
+        installVisual(side,visual);
       }
     }
 
@@ -812,6 +835,42 @@
       }
     }
 
+    const wristRotationScratch = new THREE.Quaternion(); // Reused by predictive grip queries and live wrist diagnostics.
+    const wristInverseScratch = new THREE.Quaternion();
+    const wristEulerScratch = new THREE.Euler(0,0,0,'YXZ');
+    function calibrationRotation(calibration, out) {
+      const q=calibration?.rotationQuaternion;
+      if(q&&[q.x,q.y,q.z,q.w].every(Number.isFinite))return out.set(q.x,q.y,q.z,q.w).normalize();
+      const r=calibration?.rotationDeg||{};
+      return out.setFromEuler(wristEulerScratch.set(THREE.MathUtils.degToRad(Number(r.pitch)||0),THREE.MathUtils.degToRad(Number(r.yaw)||0),THREE.MathUtils.degToRad(Number(r.roll)||0),'YXZ'));
+    }
+    // Returns the wrist's displacement from the palm/grip socket in the
+    // socket parent's local coordinates. Includes the model alignment and
+    // the same matrix-only nonuniform part-size correction as the visible GLB.
+    // Undefined calibration = current visual; null = a neutral free hand.
+    function copyWristOffsetLocal(side, out, rotation = null, calibration = undefined) {
+      const rec=sockets[side];
+      if(!rec||!out)return null;
+      const socket=rec.socket;
+      out.copy(rec.wristPoint);
+      if(calibration===undefined){
+        rec.calibration.updateMatrix();
+        out.applyMatrix4(rec.calibration.matrix);
+      }else if(calibration){
+        out.applyQuaternion(calibrationRotation(calibration,wristRotationScratch));
+        const p=calibration.position||{};
+        out.x+=Number(p.x)||0;out.y+=Number(p.y)||0;out.z+=Number(p.z)||0;
+      }
+      socket.updateMatrix(); // Publishes the same body/part-axis compensation used for rendering.
+      if(rotation){
+        // M = C * R * S; recover C through the current socket matrix, then
+        // evaluate C * R_candidate * S without moving the actual grip node.
+        out.multiply(socket.scale).applyQuaternion(rotation).applyQuaternion(wristInverseScratch.copy(socket.quaternion).invert());
+        out.x/=socket.scale.x||1;out.y/=socket.scale.y||1;out.z/=socket.scale.z||1;
+      }
+      const e=socket.matrix.elements,x=out.x,y=out.y,z=out.z;
+      return out.set(e[0]*x+e[4]*y+e[8]*z,e[1]*x+e[5]*y+e[9]*z,e[2]*x+e[6]*y+e[10]*z);
+    }
     const rightWristBasis = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(RIGHT_SHOULDER_AXIS_TWIST_DEG)); // Fixed visual twist used by the wrist constraint.
     const tempParentQuaternion = new THREE.Quaternion();
     function placePaperHandGuideWorld(worldPosition, worldQuaternion) {
@@ -933,6 +992,17 @@
         const reach = Number(anatomy?.armLengthBySide?.[side] ?? anatomy?.scaledArmLength); // Already in the sockets' local units; never multiply by portrait height again.
         return Number.isFinite(reach) && reach > 0 ? reach : modelHeight * 0.29;
       },
+      copyWristOffsetLocal,
+      copyWristLocal(side,out) {
+        const rec=sockets[side];
+        return rec&&copyWristOffsetLocal(side,out) ? out.add(rec.socket.position) : null;
+      },
+      copyPredictedWristBasis(side,out,calibration) {
+        if(!sockets[side]||!out)return null;
+        calibrationRotation(calibration,out);
+        if(side==='right')out.multiply(rightWristBasis);
+        return out;
+      },
       placeHandWorld,
       placeCalibrationPreviewWorld,
       setSideIdle,
@@ -970,6 +1040,8 @@
           poseOwner,
           noArmIK: true,
           authoredGlbOriginPreserved: true,
+          wristLandmarkSource: 'measured-proximal-cap',
+          wristLandmarks: Object.fromEntries(['left','right'].map(side=>[side,{...sockets[side].wristPoint}])), // On-demand editor/mobile diagnostics only.
           modelKey: state.modelKey,
           modelScale: state.modelScale,
           speciesScale: state.speciesScale,
@@ -1028,6 +1100,8 @@
   const publicApi = {
     attach,
     modelCalibrationForSpecies,
+    wristLandmarks: HAND_WRIST_LANDMARKS, // Measured source-asset landmarks exposed for regression verification.
+    modelWristPoint,
     installGameRuntime(injectedDeps) { gameDeps = injectedDeps || null; },
     get gameDeps() { return gameDeps; },
     setShowGripGuides(value) {
