@@ -3309,7 +3309,7 @@
         weavingRasterStreak=weavingPriority(job)>0&&!fairness?weavingRasterStreak+1:0;
         const owner={job,rank:weavingPriority(job)||0,listeners:new Set()};
         runningRaster=owner;
-        const grantedPriority=()=>owner.rank;
+        const grantedPriority=()=>Math.max(owner.rank,weavingPriority(job)||0);
         grantedPriority.onPromote=listener=>{owner.listeners.add(listener);return()=>owner.listeners.delete(listener);};
         notifyRasterPriority();
         try{job.resolve(await job.compose(grantedPriority));}catch(error){job.reject(error);}
