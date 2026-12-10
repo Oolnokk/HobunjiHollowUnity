@@ -327,7 +327,11 @@
       ? global.AttackIdleStanceEditor?.getConfig?.()?.stances
       : global.WeaponToolStances?.poses;
     let main = stances?.dualWieldMain || stances?.lightWeapon || null;
-    const carried = current?.invisible ? (current.carriedPoseOverride || freshCarriedPose(current.key)) : null;
+    // The runtime stance hook owns the actual idle pose. Prefer its last bake
+    // over a recently finished attack or the generic dual-wield neutral.
+    const bakedIdle = current?.invisible && current.source === 'runtime'
+      ? global.WeaponToolStances?.lastBakedIdlePose?.() : null;
+    const carried = current?.invisible ? (current.carriedPoseOverride || bakedIdle || freshCarriedPose(current.key)) : null;
     if (carried) main = carried;
     let offhand = current?.invisible ? (current.offhandPoseOverride || global.SharedAttackPose?.IDLE_OFFHAND_POSE || stances?.dualWieldOffhand || null) : (stances?.dualWieldOffhand || null); // An invisible tool uses its own default pose; a real Dual Wield offhand weapon keeps its stance.
     if (!offhand && main) {
@@ -356,6 +360,14 @@
   // Places the hand opposite the one whose pose the holder currently carries. In play and
   // pair preview the holder carries MAIN and this yields the offhand. While authoring the
   // offhand stance the holder carries OFFHAND, so the roles swap and this yields main.
+  function scaledPoseOffset(out, pose, axes, basis) {
+    return out.set(
+      (Number(pose.x) || 0) * (axes?.x ?? 1),
+      (Number(pose.y) || 0) * (axes?.y ?? 1),
+      (Number(pose.z) || 0) * (axes?.z ?? 1)
+    ).applyQuaternion(basis);
+  }
+
   function idleCounterpartTransform(current, sourcePose, derivedPose) {
     if (!sourcePose || !derivedPose || !current.holder?.matrixWorld || !current.plane?.matrixWorld || !current.bodyRoot) return null;
     const poses = { main: sourcePose, offhand: derivedPose };
@@ -374,11 +386,8 @@
     const holderQuaternion = s.holderQuaternion;
     holderWorld.decompose(holderPosition, holderQuaternion, s.ignoredScale);
     const baseQuaternion = s.baseQuaternion.copy(mainQ).invert().premultiply(holderQuaternion).normalize(); // holder * inverse(main)
-    const mainPoseOffset = s.mainPoseOffset.set(
-      Number(poses.main.x) || 0,
-      Number(poses.main.y) || 0,
-      Number(poses.main.z) || 0,
-    ).applyQuaternion(baseQuaternion);
+    const displacementAxes = global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(current.holder.position); // Same derivative used to place this holder, including its measured arm reach.
+    const mainPoseOffset = scaledPoseOffset(s.mainPoseOffset, poses.main, displacementAxes, baseQuaternion);
     const basePosition = s.basePosition.copy(holderPosition).sub(mainPoseOffset);
 
     // Mirror that anchor across the character's left/right midline. Because the
@@ -396,14 +405,10 @@
     // The offhand pose itself is explicitly authored. Its DEFAULT is generated
     // with the same channel mirror as the editor button (X/Yaw/Roll negate;
     // Y/Z/Pitch stay; Body Yaw stays shared), but artists can change it afterward.
-    const offPoseOffset = s.offPoseOffset.set(
-      Number(poses.offhand.x) || 0,
-      Number(poses.offhand.y) || 0,
-      Number(poses.offhand.z) || 0,
-    ).applyQuaternion(baseQuaternion);
+    const offPoseOffset = scaledPoseOffset(s.offPoseOffset, poses.offhand, displacementAxes, baseQuaternion);
     const targetHolderPosition = mirroredBasePosition.add(offPoseOffset);
     const targetHolderQuaternion = s.targetHolderQuaternion.copy(baseQuaternion).multiply(offQ).normalize();
-    const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.unitScale);
+    const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.ignoredScale); // Keep the source holder scale when transferring a grip-offset child plane.
 
     // Move the duplicated offhand ROOT from the hidden source plane to the exact
     // authored opposite-hand holder transform. The +/-Z bread separation is NOT
@@ -416,6 +421,118 @@
     planeRelative.decompose(result.position, result.quaternion, s.ignoredScale);
     result.quaternion.normalize();
     return result;
+  }
+
+  // The hidden source remains the motion authority. Independently project each
+  // actual wrist onto its fixed shoulder's reach sphere only if it is outside.
+  // Use hand-parent local units, so nonuniform character scaling is respected.
+  function reachScratch(current) {
+    if (current.reachScratch) return current.reachScratch;
+    const V=current.plane.position.constructor,M=current.plane.matrixWorld.constructor;
+    const side=()=>({ready:false,gripLocal:new V(),offsetWorld:new V(),before:0,after:0,limit:0,floorConflict:false});
+    return current.reachScratch={right:side(),left:side(),shoulder:new V(),baseWorld:new V(),baseLocal:new V(),
+      target:new V(),normal:new V(),tangent:new V(),shoulderWorld:new V(),offset:new V(),change:new V(),
+      localChange:new V(),cachePoint:new V(),cachedWorld:new V(),inverse:new M(),baseMatrix:new M()}; // Reused by both hands and pre-render.
+  }
+
+  function shiftCopyWorld(current, side, delta, s) {
+    if(delta.lengthSq()<=1e-16)return;
+    const root=side==='right'?current.mainRoot:current.offRoot;
+    const e=s.inverse.copy(current.plane.matrixWorld).invert().elements;
+    const {x,y,z}=delta;
+    s.localChange.set(e[0]*x+e[4]*y+e[8]*z,e[1]*x+e[5]*y+e[9]*z,e[2]*x+e[6]*y+e[10]*z);
+    root.position.add(s.localChange);
+    if(root.matrixAutoUpdate===false){
+      // Reflected matrices can include shear. Only modify translation; do
+      // not re-decompose or change any orientation/scale coefficient.
+      const m=root.matrix.elements;
+      m[12]+=s.localChange.x;m[13]+=s.localChange.y;m[14]+=s.localChange.z;
+      root.matrixWorldNeedsUpdate=true;
+    }else root.updateMatrix();
+    root.updateMatrixWorld(true);
+  }
+
+  function applyCopyReach(current,side,gripWorld,s) {
+    const entry=s[side],rig=current.record?.rig,parent=rig?.parent;
+    const previous=entry.offsetWorld; // This copy may already be corrected by the pre-render cached solve.
+    const base=s.baseWorld.copy(gripWorld).sub(previous);
+    const reach=Number(rig?.armLengthForSide?.(side));
+    const shoulder=Number.isFinite(reach)&&reach>0?rig?.shoulderPositionLocal?.(side,s.shoulder):null;
+    s.offset.set(0,0,0);
+    entry.before=entry.after=entry.limit=0;entry.floorConflict=false;
+    if(parent?.matrixWorld&&shoulder){
+      parent.updateWorldMatrix?.(true,false);
+      const local=s.baseLocal.copy(base).applyMatrix4(s.inverse.copy(parent.matrixWorld).invert());
+      const target=s.target.copy(local).sub(shoulder);
+      const lengthSq=target.lengthSq();
+      entry.limit=reach;entry.before=entry.after=Math.sqrt(lengthSq);
+      if(Number.isFinite(lengthSq)&&lengthSq>reach*reach+1e-12){
+        target.multiplyScalar(reach/entry.before).add(shoulder);
+        s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base);
+        if(!current.invisible&&current.key===PLAYER_KEY&&s.offset.y<0){
+          const weapon=side==='right'?current.mainMesh:current.offMesh;
+          const baseline=s.baseMatrix.copy(weapon.matrixWorld);
+          baseline.elements[12]-=previous.x;baseline.elements[13]-=previous.y;baseline.elements[14]-=previous.z;
+          const allowed=global.HeldGroundPose?.limitReflectedOffsetY?.(current.plane,baseline,s.offset.y)??s.offset.y;
+          if(allowed>s.offset.y+1e-8){
+            // Existing floor clearance is a world-Y half-space. Intersect it
+            // with the local reach sphere instead of undoing the reach clamp.
+            const e=parent.matrixWorld.elements;
+            const normal=s.normal.set(e[1],e[5],e[9]),n=normal.length();
+            if(n>1e-10){
+              normal.multiplyScalar(1/n);
+              const h=(base.y+allowed-s.shoulderWorld.copy(shoulder).applyMatrix4(parent.matrixWorld).y)/n;
+              if(h<=reach){
+                const height=Math.max(-reach,h),tangent=s.tangent.copy(local).sub(shoulder);
+                tangent.addScaledVector(normal,-tangent.dot(normal));
+                const max=Math.sqrt(Math.max(0,reach*reach-height*height)),len=tangent.length();
+                if(len>max&&len>0)tangent.multiplyScalar(max/len);
+                target.copy(shoulder).addScaledVector(normal,height).add(tangent);
+              }else{
+                // Impossible simultaneous constraints: shoulder attachment
+                // wins; choose the highest reachable point and expose this.
+                target.copy(shoulder).addScaledVector(normal,reach);entry.floorConflict=true;
+              }
+              s.offset.copy(target).applyMatrix4(parent.matrixWorld).sub(base);
+            }
+          }
+        }
+        entry.after=target.distanceTo(shoulder);
+      }
+    }
+    s.change.copy(s.offset).sub(previous);
+    shiftCopyWorld(current,side,s.change,s);
+    gripWorld.add(s.change); // The real hand and its visible weapon move together.
+    previous.copy(s.offset);
+  }
+
+  function applyCachedReach(current) {
+    const s=current.reachScratch;
+    if(!s)return;
+    for(const side of ['right','left']){
+      const entry=s[side];entry.offsetWorld.set(0,0,0); // Both roots have just been rebuilt from their uncorrected pose.
+      if(!(current.mirrorOffhand||(current.invisible&&side==='left'))||!entry.ready){entry.ready=false;entry.before=entry.after=entry.limit=0;entry.floorConflict=false;continue;}
+      const weapon=side==='right'?current.mainMesh:current.offMesh;
+      s.cachedWorld.copy(entry.gripLocal).applyMatrix4(weapon.matrixWorld);
+      applyCopyReach(current,side,s.cachedWorld,s);
+    }
+  }
+
+  // The existing synchronous hand driver calls this after composing the real
+  // grip-mode position, not the raw weapon centre. Cache its copy-local point
+  // so later pre-render syncs reproduce the same correction without drift.
+  function constrainSocketReach(record,side,socket,solve) {
+    const current=solve?.dualWieldState;
+    if(!current||!(current.mirrorOffhand||(current.invisible&&side==='left'))||solve.dualWieldRecord!==record||
+       !socket?.position||!record?.rig?.armLengthForSide||!record.rig.shoulderPositionLocal)return socket;
+    const s=reachScratch(current),entry=s[side];
+    if(!entry)return socket;
+    const weapon=side==='right'?current.mainMesh:current.offMesh;
+    const local=s.cachePoint.copy(socket.position).applyMatrix4(s.inverse.copy(weapon.matrixWorld).invert());
+    if(entry.ready&&entry.gripLocal.distanceToSquared(local)<1e-14)return socket; // Cached correction was applied during syncNow.
+    entry.gripLocal.copy(local);entry.ready=true;
+    applyCopyReach(current,side,socket.position,s);
+    return socket;
   }
 
   // Swing-twist decomposition about world Y: discard the horizontal-axis
@@ -438,6 +555,7 @@
       s.bodyPosition.addScaledVector(s.bodyRight.set(e[4],e[5],e[6]),posterior);
       s.bodyQuaternion.setFromAxisAngle(s.axisY,uprightMirrorYaw(s.bodyQuaternion));
     }
+    // Keep the pre-branch portrait-space reflection; reach is translation, not a new yaw offset.
     s.targetHolderWorld.compose(s.bodyPosition,s.bodyQuaternion,s.unitScale);
     s.reflection.copy(s.targetHolderWorld).multiply(s.mirrorX).multiply(s.inverseHolderWorld.copy(s.targetHolderWorld).invert());
     const root=current.offRoot;
@@ -586,6 +704,18 @@
     if (!found && dual.influence <= ACTIVE_EPSILON && !invisible) return null;
     const current = found || buildState(context, key, record);
     if (!current) return null;
+    if (current.bodyRoot !== context.bodyRoot) {
+      current.bodyRoot = context.bodyRoot;
+      current.record = null;
+      current.reachScratch = null; // A rebuilt avatar must not inherit the previous rig's wrist targets.
+      current.history.length = 0;
+      current.lastHistoryAt = -Infinity;
+      current.lastHistoryFrame = null;
+    }
+    if (record?.rig) {
+      if (current.record?.rig !== record.rig) current.reachScratch = null;
+      current.record = record; // Retain the live rig for the pre-render pass, including the local player/editor.
+    }
     current.invisible = invisible;
     current.offhandPoseOverride = invisible ? dual.offhandPose : null;
     current.influence = invisible ? dual.offhandIdle : dual.influence;
@@ -628,6 +758,7 @@
       current.mainRoot.quaternion.identity();
       current.mainRoot.scale.set(1, 1, 1);
       current.history.length = 0;
+      if(!invisible)current.reachScratch = null;
     }
     if (active && authoringOffhand) {
       const poses = idleStancePoses();
@@ -645,7 +776,8 @@
       if(!active){clearance?.releaseDualCopy?.(current.mainMesh);clearance?.releaseDualCopy?.(current.offMesh);}
       if(active||invisible)clearance?.constrainDualCopies?.(current);
     }
-    if(current.mirrorOffhand)mirrorSolvedWeapon(current);
+    if(current.mirrorOffhand)mirrorSolvedWeapon(current); // Reflect the uncorrected main, then translate both independently.
+    applyCachedReach(current);
     current.flailCopiesReady = !!global.HobunjiWeaponSpriteAssemblies?.syncDualWield?.(current.visual, current.mainMesh, current.offMesh, active); // Each hand has its own real flail physics and head, never a world-space clone of the original rope.
     return current;
   }
@@ -673,7 +805,7 @@
     // solve: optional object shared by both hands of one synchronous rig solve (procedural-hand-frame-driver.js);
     // with lean sync the second hand reuses the first hand's sync instead of repeating it.
     let current;
-    if ((leanSync || solve?.clearancePrepared) && solve && solve.dualWieldSynced === true && solve.dualWieldRecord === record) {
+    if (((leanSync || solve?.clearancePrepared) || solve?.dualWieldState?.reachScratch) && solve && solve.dualWieldSynced === true && solve.dualWieldRecord === record) {
       current = solve.dualWieldState;
       stats.solveReuses++;
     } else {
@@ -787,6 +919,10 @@
       duplicateZGap: DUPLICATE_Z_GAP,
       halfZSeparation: HALF_Z_SEPARATION,
       mainHandLagMs: MAIN_HAND_LAG_MS,
+      armReach: (state?.mirrorOffhand || state?.invisible) && state.reachScratch ? Object.fromEntries(['right','left'].map(side=>{
+        const e=state.reachScratch[side];return [side,{limit:e.limit,before:e.before,after:e.after,offsetWorld:e.offsetWorld.toArray(),floorConflict:e.floorConflict}];
+      })) : null, // Mobile diagnostics for each fixed shoulder and translation-only reach solve.
+      offhandDisplacementAxes: state?.holder ? global.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(state.holder.position) || null : null, // Pixel Probe: the original holder's exact linear anatomy mapping.
       historySamples: state?.history?.length || 0,
       originalPlaneName: state?.plane?.name || null,
       originalMaterialHidden: !!state && !state.invisible && state.influence > ACTIVE_EPSILON, // The invisible offhand tool leaves the real weapon untouched and visible.
@@ -822,6 +958,7 @@
     teardown,
     resetPoseHistory,
     transformSocketForHand,
+    constrainSocketReach,
     mirrorPairedWristOrientation,
     setCarriedPose,
     setCarriedSample,

@@ -172,7 +172,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="sectionTitle"><b>2 · Animate</b><span class="sectionTag">one current pose</span></div>
 
     <div class="row">
-      <button id="playPauseBtn">⏸ Pause</button>
+      <button id="playPauseBtn" title="Space — play / pause">⏸ Pause</button>
       <button id="resetPreviewBtn" class="secondary">↺ Restart preview</button>
       <span class="pill" id="phasePill">phase: —</span>
     </div>
@@ -318,11 +318,12 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/hat-overflow-plane.js?v=20261124hatOverflow1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
 <script src="../../js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
-<script src="../../js/species-pose-scaling.js?v=20261115shoulders3"></script>
+<script src="../../js/species-pose-scaling.js?v=20261210gripOrbit3"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
 <script src="../../js/leg-bones.js?v=20261013hb53d07e"></script>
 <script src="../../js/procedural-leg-animation.js?v=20261127rootRigAudit19"></script>
+<script src="../../js/rig-transform-layers.js?v=20261202rigGaze1"></script>
 <script src="../../config/pants-rigs.js?v=20261015h74422e2"></script>
 <script src="../../js/pants-rig-core.js?v=20261127localPoseAudit2"></script>
 <script src="../../js/pants-garment-renderer.js?v=20261205h9d9d060"></script>
@@ -331,9 +332,9 @@ canvas{display:block;width:100%;height:100%}
      in-game character dump use the exact same code/format. -->
 <script src="../../js/transform-dump-utils.js?v=20261017h3ce7f8d"></script>
 <script src="../../js/rig-transform-dump.js?v=20261029rigdump1"></script>
-<script src="../../js/held-ground-pose.js?v=20261127carryClearFast1"></script>
+<script src="../../js/held-ground-pose.js?v=20261210offhandPose1"></script>
 <script src="../../js/weapon-geometry-author.js?v=20261127h5626b5b"></script>
-<script src="../../js/held-action-animations.js?v=20261209h53b59ce"></script>
+<script src="../../js/held-action-animations.js?v=20261210gripOrbit3"></script>
 <script src="../../js/kurraya-instrument.js?v=20261127idleMainMerge1"></script>
 <!-- Shared attack-pose math (window.SharedAttackPose): the SAME timeline, rest poses and mirroring rule the game plays for the player and every enemy. -->
 <script src="../../config/portrait-mouth-points.js?v=20261025mouth1"></script>
@@ -357,6 +358,12 @@ function setDebug(msg){ $('debug').textContent = msg || ''; }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 window.addEventListener('error', e=>logDebug(`ERROR: ${e.message} @ ${e.filename}:${e.lineno}`));
 window.addEventListener('unhandledrejection', e=>logDebug(`UNHANDLED: ${e.reason?.message||e.reason}`));
+window.THREE = THREE; // The shared classic compositor and the editor use the same Three constructors.
+window.HobunjiPoseComposerPreviewMode = true;
+await import('../../js/player-body-transform-composer.js?v=20261210editorComposer1');
+delete window.HobunjiPoseComposerPreviewMode;
+const previewComposer = window.PlayerBodyTransformComposer; // Explicit authoring entry of the actual gameplay compositor.
+if (!previewComposer?.applyPreviewChannels) throw Error('Shared gameplay pose compositor could not initialize');
 
 $('debugToggle').onclick=()=>{
   const panel = $('debug');
@@ -394,6 +401,7 @@ scene.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0,
 // and since toolBase (and therefore the tool) is a child of rig, the tool is
 // carried along with the body automatically, same as game.js's parent/child setup.
 const rig = new THREE.Group();
+rig.rotation.order = 'YXZ'; // Preserve authored headings beyond 90° after quaternion composition.
 scene.add(rig);
 // The live game scales the assembled character body on playerMesh while toolHolder
 // remains a scene-level sibling. Mirror that ownership here: CharacterRigScale
@@ -670,8 +678,10 @@ function applyPreviewNeckWeights() {
 function refreshPreviewDebug() {
   setDebug([
     'Hobunji Attack Animation Editor',
+    'Pose compositor: PlayerBodyTransformComposer · ' + previewComposer.getDebug().channels.map(channel=>channel.name).join(', '),
     (()=>{const s=window.HeldGroundPose?.snapshot?.()||{};return 'Ground fit: '+s.reason+(s.assemblyDetail?' ('+s.assemblyDetail+')':'')+'\n  Band shortening: '+(100*(s.shortening||0)).toFixed(1)+'% · rotation: '+(s.angleDeg||0).toFixed(2)+'° · haft Y: '+String(s.originalMinY??'—')+' → '+String(s.finalMinY??'—')+'\n  Light full-weapon Y: '+String(s.lightOriginalMinY??'—')+' → '+String(s.lightFittedMinY??'—')+(s.dual?'\n  Right: '+JSON.stringify(s.dual.right)+'\n  Left: '+JSON.stringify(s.dual.left):'');})(),
-    'Latest: flail heads use locomotion, or the last strike-return tip velocity when stationary; scrubbing replays from a clean head state.',
+    (()=>{const fit=window.ProceduralHandFrameDriver?.getDebug?.()?.find(e=>e.weaponReach)?.weaponReach;const pair=window.HobunjiDualWieldWeaponVisuals?.debugSnapshot?.()?.armReach;return 'Actual wrist reach: '+JSON.stringify(pair||fit||'waiting for hands');})(),
+    'Latest: the animation orbit uses actual wrist grip offsets; elbow and floor conflicts are reported in the hand diagnostics.',
     (()=>{const h=window.HobunjiWeaponSpriteAssemblies?.debugSnapshot?.().find(e=>e.attached&&e.idleHead)?.idleHead;return h?'Flail idle head: '+h.source+' · yaw '+((h.yaw||0)*180/Math.PI).toFixed(1)+'° · displayed '+((h.renderedYaw||0)*180/Math.PI).toFixed(1)+'° · lean '+(Math.hypot(h.leanX,h.leanZ)*180/Math.PI).toFixed(1)+'°':'Flail idle head: select a flail';})(),
     (() => { const physics = window.HobunjiWeaponSpriteAssemblies?.debugSnapshot().find(entry => entry.physics)?.physics; return physics ? `Flail physics: ${physics.model} · lever ${physics.length.toFixed(3)} · angular velocity [${physics.angularVelocity.map(value => value.toFixed(2)).join(', ')}] rad/s · gravity ${physics.gravity}` : 'Flail physics: select a flail preview to inspect'; })(),
     `Neck preview: ${Math.round(neckPreviewStrength * 100)}% strength · ${(neckPreviewRadiusFrac * 100).toFixed(1)}% radius · ${neckWeightSummary}`,
@@ -814,9 +824,8 @@ async function rebuildAvatar(speciesId, gender) {
   baseAttachY *= characterBodyScaleRoot.scale.y;
   toolBase.position.set(toolBaseSideX(), baseAttachY, 0);
   toolBaseRestY = baseAttachY;
-  characterBodyScaleRoot.position.y += appliedWorldSink; // A rebuild (Undo/Redo, species change) can happen while the body is sunk: un-apply it so the standing baseline is not the sunk height.
-  appliedWorldSink = 0;
-  characterBodyScaleRoot.userData.sinkBaseY = characterBodyScaleRoot.position.y;
+  // Body sink is owned by the outer composed rig, not this local scaled body.
+  // Rebuilding never needs to undo a stale local drop or move the hand anchor.
   await attachPreviewLegs({ speciesId, gender, profile, frontCanvas, w, h, size });
   logDebug(`Avatar rebuilt: ${speciesId}/${gender} (prism ${w.toFixed(2)}x${h.toFixed(2)}, orbit ×${(() => { const a = window.HobunjiSpeciesPoseScale?.axesForPose?.(currentPoseOrbitScale, currentArmLength) || { x: currentPoseOrbitScale, y: 1, z: currentPoseOrbitScale }; return a.x === a.z && a.y === a.x ? a.x.toFixed(5) : `${a.x.toFixed(5)}/${a.y.toFixed(5)}/${a.z.toFixed(5)} (x/y/z)`; })()}, arm ${currentArmLength.toFixed(3)}, centroidY ${currentPoseCentroidY.toFixed(3)}, base at ${toolBase.position.x.toFixed(2)}/${baseAttachY.toFixed(2)}${toolMirrored ? ', mirrored' : ''})`);
   refreshPreviewDebug();
@@ -1834,6 +1843,7 @@ function applyPreset(preset) {
     $('durationS').value = anim.durationS;
   }
   anim.style = preset.style;
+  anim.weaponIdle = preset.id === 'light_weapon_idle' || preset.id === 'heavy_weapon_idle'; // True resting poses have no attack sweep twist or phase interpolation.
   const gripContextSelect = $('handGripContextSelect'); // Loaded blowgun previews must use its ranged grip, never its melee calibration.
   const gripContext = anim.style === 'ranged' ? 'ranged' : 'melee'; // Action style selects the matching authored grip family.
   if (gripContextSelect && gripContextSelect.value !== gripContext) {
@@ -1882,6 +1892,9 @@ function applyPreset(preset) {
     $('playPauseBtn').textContent = '▶ Play';
     updateTimelineMarker(previewT);
   } else {
+    previewT = 0;
+    $('scrub').value = 0;
+    updateTimelineMarker(0);
     playing = true;
     $('playPauseBtn').textContent = '⏸ Pause';
   }
@@ -1889,36 +1902,37 @@ function applyPreset(preset) {
   logDebug(`Loaded preset: ${preset.label}`);
 }
 // ── Playback / auto-lerp preview ─────────────────────────────────────────
-// Channel values come from SharedAttackPose.sequencedPoseLerp -- the exact timeline the game samples for
-// the player and every enemy -- so what plays here is what plays in game. Only the phase labels and the
-// hold-phase pose object (which keeps its hand-grip/elbow fields) are editor-side.
+// Playback, scrubbing and physical replay sample the actual gameplay pose.
+const editorTimelineSample = SharedAttackPose.createSample(); // Reused result for runtime sampling.
+const editorPoseDefaults = {}; // Reused neutral fallback including the configured idle sink.
 function poseAt(t) {
-  const result = poseChannelsAt(t);
-  result.pose.bodySink = SharedAttackPose.sequencedPoseLerp(anim.sequence, t, anim.windupFrac, anim.strikeFrac, anim.holdFrac, sinkPctForPhase('windup'), sinkPctForPhase('strike'), sinkPctForPhase('neutral'), sinkPctForPhase('neutral')); // Same easing as every other channel, so the legs fold across the whole swing.
-  return result;
+  return poseChannelsAt(t);
 }
 function poseChannelsAt(t) {
+  if(anim.weaponIdle)return {pose:{...anim.poses.neutral},phase:'neutral'}; // Keep the exact authored shared stance at every scrub position.
   const wf = anim.windupFrac, sf = anim.strikeFrac, hf = anim.holdFrac;
-  const { neutral, windup, strike } = anim.poses;
   const phase = anim.sequence === 'load' ? (t <= wf ? 'load windup' : 'load return')
     : anim.sequence === 'fire' ? (t <= sf ? 'fire' : (t <= hf ? 'recoil hold' : 'fire return'))
     : (t <= wf ? 'windup' : (t <= sf ? 'strike' : (t <= hf ? 'hold' : 'return')));
-  if (phase === 'hold' || phase === 'recoil hold') return { pose: { ...strike, flailLengthScale: SharedAttackPose.validFlailLength(strike.flailLengthScale) }, phase };
-  // A 0% windup has always shown the windup pose at t = 0 here; keep that authoring behavior.
-  if (anim.sequence !== 'load' && anim.sequence !== 'fire' && wf <= 0 && t <= 0) return { pose: { ...defaultPose(windup.x || 0, windup.y || 0, windup.z || 0, windup.pitch || 0, windup.yaw || 0, windup.bodyYaw || 0, windup.roll || 0), flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, t, wf, sf, hf, anim.sequence) }, phase };
-  const channel = key => SharedAttackPose.sequencedPoseLerp(anim.sequence, t, wf, sf, hf, windup[key] || 0, strike[key] || 0, neutral[key] || 0, neutral[key] || 0);
-  const k = SharedAttackPose.POSE_KEYS;
-  return { pose: { ...defaultPose(channel(k[0]), channel(k[1]), channel(k[2]), channel(k[3]), channel(k[4]), channel(k[5]), channel(k[6])),
-    flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, t, wf, sf, hf, anim.sequence) }, phase };
+  Object.assign(editorPoseDefaults, STYLE_NEUTRAL_POSE[anim.style] || STYLE_NEUTRAL_POSE.thrust, {bodySink: sinkPctForPhase('neutral')});
+  const sample = SharedAttackPose.samplePose(editorTimelineSample, anim.poses, editorPoseDefaults, t, wf, sf, hf, 1, 1, anim.sequence);
+  const deg = 180 / Math.PI;
+  const pose = { ...(phase === 'hold' || phase === 'recoil hold' ? anim.poses.strike : {}),
+    x: sample.x, y: sample.y, z: sample.z, pitch: sample.pitchRad * deg, yaw: sample.yawRad * deg,
+    roll: sample.rollRad * deg, bodyYaw: sample.bodyYawRad * deg, scale: sample.scale,
+    bodySink: sample.bodySink, flailLengthScale: sample.flailLengthScale };
+  return { pose, phase };
 }
 // Sinks the whole previewed body (portrait, hands, tool base) by `pct` of its total height. The leg handle raises its group by the same amount so
 // the soles stay on the floor and folds the two-bone legs at full length (knees bend); update(0) re-skins the pants onto the bent legs.
 let toolBaseRestY = 0; // toolBase's un-sunk Y, recorded by rebuildAvatar.
 let editorLegs = null; // ProceduralLegAnimation handle (feet + pants) under characterBodyScaleRoot.
 let appliedBodySinkPct = 0;
-let appliedWorldSink = 0; // World distance the body root is currently lowered by (so a rebuild can restore the standing baseline).
+let appliedWorldSink = 0; // Actual world-space knee drop for the ground-fit reference.
+let lastComposedSink = NaN, lastComposedYaw = NaN; // Reuse unchanged channel records on paused frames.
 function applyBodySink(pct, bodyYawDeg = 0) {
-  const sinkUnits = Math.max(0, pct) / 100 * currentAvatarModelHeight; // Body-root-local units, like the leg handle's own.
+  const sinkEnabled = avatarCfg()?.proceduralFeet?.stanceDrop?.enabled !== false;
+  const sinkUnits = (sinkEnabled ? Math.max(0, pct) : 0) / 100 * currentAvatarModelHeight; // Body-root-local units, like the leg handle's own.
   let applied = sinkUnits;
   if (editorLegs) {
     editorLegs.setStanceYawDeg(bodyYawDeg); // The leg on the side away from the turn leads and swings about its hip so its foot points forward.
@@ -1929,8 +1943,20 @@ function applyBodySink(pct, bodyYawDeg = 0) {
   appliedBodySinkPct = currentAvatarModelHeight > 0 ? applied / currentAvatarModelHeight * 100 : 0;
   const worldSink = applied * characterBodyScaleRoot.scale.y;
   appliedWorldSink = worldSink;
-  characterBodyScaleRoot.position.y = (characterBodyScaleRoot.userData.sinkBaseY || 0) - worldSink;
-  toolBase.position.y = toolBaseRestY - worldSink; // toolBase is a sibling of the body root, so it is lowered by the same world distance.
+  // Species mapping starts in the standing frame, like gameplay; the
+  // compositor then carries portrait, folded legs, hands and weapons together.
+  const yaw = THREE.MathUtils.degToRad(Number(bodyYawDeg) || 0);
+  if (lastComposedSink !== worldSink) {
+    previewComposer.setChannel('weapon-stance-drop', {priority: 4, mode: 'additive', translation: {x:0,y:-worldSink,z:0}});
+    lastComposedSink = worldSink;
+  }
+  if (lastComposedYaw !== yaw) {
+    previewComposer.setChannel('weapon-idle-stance-body-yaw', {priority: 5, mode: 'additive', rotation: {pitch:0,yaw,roll:0}});
+    lastComposedYaw = yaw;
+  }
+  rig.position.set(0,0,0); // Fresh native base on every sample; no accumulating pose delta.
+  rig.rotation.set(0,0,0,'YXZ');
+  previewComposer.applyPreviewChannels(rig, (editorLegs?.standingPosteriorY || 0) * characterBodyScaleRoot.scale.y);
 }
 // Build the permanent fit from Light Neutral without changing the visible
 // pose or mutating the authored animation. Both paths use the same orbit map.
@@ -1940,7 +1966,7 @@ const groundPreviewPoint=new THREE.Vector3();
 const groundPreviewPlanePosition=new THREE.Vector3();
 const groundPreviewPlaneQ=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2);
 let groundPreviewStatusAt=0; // Throttle the mobile-readable status, not the actual clearance solve.
-function applyWeaponGroundPreview(){
+function applyWeaponGroundPreview(sampleT){
   const solver=window.HeldGroundPose,grips=window.HobunjiHandToolGrips,plane=toolPlaneMesh?.userData?.toolPlane;
   if(!solver)return;
   if(!solver.enabled())return solver.skip('raw-preview');
@@ -1949,7 +1975,7 @@ function applyWeaponGroundPreview(){
   const gripContext=grips?.currentGripContext?.()||'melee'; // Nonweapon Neutral uses the same visible grip as gameplay.
   const carryAction=['torch_idle','torch_swing','held_item_small','held_item_large','flask_throw','kurraya_play_note'].includes(currentActionId);
   if(carryAction||!TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis||gripContext==='ranged'){
-    if(!toolPlaneMesh||!grips||!avatarModel||(previewT>0.00001&&previewT<0.99999))return solver.skip('authored-action-preview');
+    if(!toolPlaneMesh||!grips||!avatarModel||(sampleT>0.00001&&sampleT<0.99999))return solver.skip('authored-action-preview');
     const identity={speciesId:currentSpeciesId,gender:currentGender};
     const primary=grips.primaryGripForTool?.(currentToolKey,gripContext,identity);
     const secondary=grips.secondaryGripForTool?.(currentToolKey,gripContext,identity);
@@ -1984,13 +2010,14 @@ function applyWeaponGroundPreview(){
     grips.applyHeldItemPlacement(toolPlaneMesh,currentToolKey,'melee',identity); // First fit must see current whole-weapon size.
     const sink=currentActionId==='light_idle'?appliedWorldSink:
       Math.max(0,Number(light.bodySink??SharedAttackPose.idleBodySinkPct())||0)/100*currentAvatarModelHeight*characterBodyScaleRoot.scale.y;
-    const rawY=(toolBaseRestY-sink)/(characterBodyScaleRoot.scale.y||1);
+    const rawY=toolBaseRestY/(characterBodyScaleRoot.scale.y||1); // Standing anatomical reference, before the Light stance's drop.
     groundPreviewPoint.set(toolBase.position.x+(Number(light.x)||0),rawY+(Number(light.y)||0),toolBase.position.z+(Number(light.z)||0));
     window.HobunjiSpeciesPoseScale?.transformPosePoint?.(groundPreviewPoint,{
       cx:0,cy:currentPoseCentroidY,cz:0,floorY:0,baseY:rawY,speciesId:currentSpeciesId,gender:currentGender,
-      modelHeight:currentAvatarModelHeight,armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,
+      modelHeight:currentAvatarModelHeight,armLength:currentArmLength,poseOrbitScale:currentPoseOrbitScale,displacementTarget:false,
     });
     groundPreviewReferenceHolder.position.copy(groundPreviewPoint).sub(toolBase.position);
+    groundPreviewReferenceHolder.position.y += appliedWorldSink - sink; // Express the Light drop in the current composed parent's frame.
     groundPreviewReferenceHolder.quaternion.setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(light.pitch||0),THREE.MathUtils.degToRad(light.yaw||0),THREE.MathUtils.degToRad(light.roll||0),'YXZ'));
     groundPreviewReferenceHolder.scale.setScalar(safeNum(light.scale,1));
     SharedAttackPose.anchorScaleAtPoint(groundPreviewReferenceHolder,editorToolGrip(),groundPreviewReferenceHolder.scale.x);
@@ -2014,20 +2041,22 @@ function updateGroundPreviewStatus(now){
     ' · rotation '+number(s.angleDeg)+'° · grip drift '+number(s.gripPivotDrift??(s.dual?.right?.gripPivotDrift!=null||s.dual?.left?.gripPivotDrift!=null?Math.max(s.dual?.right?.gripPivotDrift??0,s.dual?.left?.gripPivotDrift??0):null))+' · lift '+number(s.gripLift)+' · '+(s.clearanceStrategy||'')+' · lowest Y '+number(s.originalMinY)+' → '+number(s.finalMinY)+' · floor 0'+(s.contactSource?' · '+s.contactSource:'')+(suspended?' · rope '+(suspended.fittedScale*100).toFixed(1)+'% · '+(suspended.trailing?'trailing':suspended.reason)+' · head Y '+number(suspended.headMinY):'');
   if(node.textContent!==text)node.textContent=text;
 }
-function applyPoseToRig(pose) {
+const editorHolderEuler = new THREE.Euler(0,0,0,'YXZ'); // Reused rotation scratch; same yaw-pitch-roll order as gameplay.
+function applyPoseToRig(pose, sampleT = previewT) {
+  if(anim.weaponIdle)sampleT=0; // Idle never inherits an attack-phase sprite twist, spin or floor gate.
   syncGripAxisMarkers(); // Keep Nut/Bridge markers visible while previewing, scrubbing and switching instruments, even with the gizmo off.
   window.HobunjiDualWieldWeaponVisuals?.setCarriedPose(pose); // The invisible idle-offhand tool peels the pose the holder carries right now.
-  applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), pose.bodyYaw);
-  // Body rotation (rig) is applied first/separately from the tool's own local pose —
-  // toolBase/toolHolder are children of rig, so this automatically carries the tool
-  // along with the body, same as game.js's playerMesh.rotation.y for sweep swings.
-  rig.rotation.y = handCalibrationPresentationActive ? 0 : THREE.MathUtils.degToRad(pose.bodyYaw || 0); // Calibration tab must literally neutralize the editor root instead of hiding an animation yaw behind an equal socket counter-rotation.
+  applyBodySink(handCalibrationPresentationActive ? 0 : sinkPctForPose(pose), handCalibrationPresentationActive ? 0 : pose.bodyYaw); // Shared whole-body composer places all descendants together.
   // Head yaw is runtime behavior, not attack-animation data. The editor
   // mirrors the game by automatically countering the authored bodyYaw so
   // the preview head keeps facing the fixed forward/aim direction.
   const neckJoint = avatarModel?.userData?.neckRig?.neckJoint;
-  if (neckJoint) neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : -rig.rotation.y * neckPreviewStrength;
-  toolHolder.scale.setScalar(safeNum(anim.poses.neutral.scale, 1));
+  if (neckJoint) {
+    const maxYaw = THREE.MathUtils.degToRad(previewComposer.getHeadMaxYawDeg()); // Shared physical limit, not a second magic number.
+    neckJoint.rotation.y = handCalibrationPresentationActive ? 0 : THREE.MathUtils.clamp(-rig.rotation.y * neckPreviewStrength,-maxYaw,maxYaw);
+  }
+  const holderScale = Math.max(.1, safeNum(anim.poses.neutral.scale, 1));
+  toolHolder.scale.setScalar(holderScale);
   const toolPlane = toolPlaneMesh?.userData?.toolPlane;
   if (toolPlane) {
     const baseEndFlip = toolPlaneMesh?.userData?.toolEndFlipBase === true;
@@ -2042,14 +2071,15 @@ function applyPoseToRig(pose) {
     const weaponSlotSprite = TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis === true;
     let neutralWeight = 0;
     if (weaponSlotSprite && anim.style === 'sweep') {
-      if (previewT <= anim.windupFrac) neutralWeight = anim.windupFrac > 0.000001 ? 1 - previewT / anim.windupFrac : 0;
-      else if (previewT > anim.holdFrac) neutralWeight = Math.max(0, Math.min(1, (previewT - anim.holdFrac) / Math.max(0.000001, 1 - anim.holdFrac)));
+      if(anim.weaponIdle) neutralWeight=1;
+      else if (sampleT <= anim.windupFrac) neutralWeight = anim.windupFrac > 0.000001 ? 1 - sampleT / anim.windupFrac : 0;
+      else if (sampleT > anim.holdFrac) neutralWeight = Math.max(0, Math.min(1, (sampleT - anim.holdFrac) / Math.max(0.000001, 1 - anim.holdFrac)));
     }
     const sweepBasisZ = anim.style === 'sweep' ? -Math.PI / 2 + Math.PI / 2 * neutralWeight : 0;
     const authoredSpinRevolutions = Math.max(0, Number(anim.spinRevolutions) || 0);
     const authoredSpinBasisZ = THREE.MathUtils.degToRad(Number(anim.spinBasisDeg) || 0);
     const authoredSpinZ = authoredSpinRevolutions > 0
-      ? authoredSpinBasisZ - previewT * Math.PI * 2 * authoredSpinRevolutions
+      ? authoredSpinBasisZ - sampleT * Math.PI * 2 * authoredSpinRevolutions
       : 0;
     toolPlane.rotation.z = (effectiveEndFlip ? Math.PI : 0) + sweepBasisZ + authoredSpinZ; // End flip and authored spin share the visible in-plane axis, so the sprite truly reverses tip-to-handle.
     if (authoredSpinRevolutions > 0) {
@@ -2063,11 +2093,12 @@ function applyPoseToRig(pose) {
   lastRawRigPose.x = poseOrbitScratch.x; lastRawRigPose.y = poseOrbitScratch.y; lastRawRigPose.z = poseOrbitScratch.z;
   if (anim.headRelative && SharedAttackPose.headFrame(editorHeadFrame, avatarModel)) {
     // Head-anchored: the tool's aperture mates with the species mouth point; the head alone supplies rotation and scale.
-    SharedAttackPose.placeAtMouth(toolHolder, editorHeadFrame, pose, safeNum(anim.poses.neutral.scale, 1), editorToolAperture(), toolBase);
+    SharedAttackPose.placeAtMouth(toolHolder, editorHeadFrame, pose, holderScale, editorToolAperture(), toolBase);
     toolHolder.updateWorldMatrix?.(true, false);
     toolHolder.getWorldPosition(poseWorldDebugScratch);
     lastScaledWorldPose.x = poseWorldDebugScratch.x; lastScaledWorldPose.y = poseWorldDebugScratch.y; lastScaledWorldPose.z = poseWorldDebugScratch.z;
     lastScaledRigPose.x = toolBase.position.x + toolHolder.position.x; lastScaledRigPose.y = toolBase.position.y + toolHolder.position.y; lastScaledRigPose.z = toolBase.position.z + toolHolder.position.z;
+    window.HobunjiSpeciesPoseScale?.recordPoseDisplacementAxes?.(toolHolder.position, 1, 1, 1); // Mouth-relative poses bypass the normal anatomical orbit.
     window.HeldGroundPose?.skip?.('head-relative-preview');
     return;
   }
@@ -2076,6 +2107,7 @@ function applyPoseToRig(pose) {
     speciesId: currentSpeciesId, gender: currentGender,
     modelHeight: currentAvatarModelHeight,
     armLength: currentArmLength, poseOrbitScale: currentPoseOrbitScale,
+    displacementTarget: toolHolder.position, // Offhand uses the exact preview orbit applied to poseOrbitScratch.
   }); // Map around the shoulder midpoint with the measured arm-and-shoulder sphere (legacy height mapping only for missing anchors).
   lastScaledRigPose.x = poseOrbitScratch.x; lastScaledRigPose.y = poseOrbitScratch.y; lastScaledRigPose.z = poseOrbitScratch.z;
   toolHolder.position.set(poseOrbitScratch.x - toolBase.position.x, poseOrbitScratch.y - toolBase.position.y, poseOrbitScratch.z - toolBase.position.z);
@@ -2085,14 +2117,13 @@ function applyPoseToRig(pose) {
   // Composed in the same order as game.js's pose-driven combat branch
   // (qYaw * qPitch * qRoll — equivalent to a THREE.Euler 'YXZ' triple), so the
   // editor and the live game always render an authored pose identically.
-  const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(pose.pitch));
-  const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(pose.yaw));
-  const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(pose.roll || 0));
-  toolHolder.quaternion.copy(qYaw).multiply(qPitch).multiply(qRoll);
-  if (anim.worldUpright && previewT <= .00001)
+  toolHolder.quaternion.setFromEuler(editorHolderEuler.set(THREE.MathUtils.degToRad(Number(pose.pitch)||0), THREE.MathUtils.degToRad(Number(pose.yaw)||0), THREE.MathUtils.degToRad(Number(pose.roll)||0), 'YXZ'));
+  if (anim.worldUpright && sampleT <= .00001)
     window.ToolWorldUpright?.apply?.(toolHolder, toolPlane, THREE, currentToolKey === 'torch' ? -1 : 1); // Torch's -Y flame axis matches gameplay; other sprites retain +Y.
   SharedAttackPose.anchorScaleAtPoint(toolHolder, editorToolGrip(), toolHolder.scale.x); // Weapon scale pivots on the main-hand grip so the hand never slides.
-  applyWeaponGroundPreview();
+  applyWeaponGroundPreview(sampleT);
+  if(gizmoMode==='off'&&!handCalibrationPresentationActive&&TOOL_SPRITE_DEFS[currentToolKey]?.usesWeaponStanceBasis)
+    window.ProceduralHandFrameDriver?.fitWeaponReach?.(toolHolder,currentToolKey,true); // Same live grip fit as the player's temporary stance bake; raw gizmo stays editable.
 }
 
 // ── Unified gameplay Action registry + practical effects ─────────────────
@@ -2326,7 +2357,7 @@ function applySelectedAction({ play = true } = {}) {
     : 'Gameplay attack: animation and practical effect below are both scoped to this selected action.';
   renderStatFields();
   updateHitboxWedge();
-  selectEditPhase(editPhase);
+  selectEditPhase(playing ? editPhase : 'neutral', {focus: !playing}); // Do not immediately pause an action whose preset requested playback.
   refreshJsonView();
   logDebug(`Action selected: ${action.label}`);
 }
@@ -2618,11 +2649,21 @@ window.HobunjiAttackEditorToolContext = Object.freeze({
 });
 window.dispatchEvent(new CustomEvent('hobunji-attack-editor-tool-context-ready'));
 $('playPauseBtn').onclick = () => {
-  playing = !playing;
+  if (handCalibrationPresentationActive) {
+    window.HobunjiAttackEditorHandCalibrationMode?.setActive(false); // The calibration-only tab hides the animation, so return to its ordinary usage view.
+    playing = true;
+  } else playing = !playing;
   if (playing && gizmoMode !== 'off') setGizmoMode('off'); // A moving preview is never simultaneously an edit gizmo target.
   $('playPauseBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
 };
-$('resetPreviewBtn').onclick = () => { previewT = 0; };
+function handlePreviewSpaceKey(event) {
+  if ((event.code !== 'Space' && event.key !== ' ') || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+  event.preventDefault(); // Do not scroll, toggle a focused checkbox/button, or enter a space instead of playback.
+  event.stopImmediatePropagation();
+  if (!event.repeat) $('playPauseBtn').click(); // All existing hand/idle extension click listeners still run.
+}
+window.addEventListener('keydown', handlePreviewSpaceKey, true); // Capture before focused menu controls.
+$('resetPreviewBtn').onclick = () => { previewT = 0; $('scrub').value = 0; updateTimelineMarker(0); };
 $('scrub').addEventListener('input', () => {
   previewT = Number($('scrub').value);
   playing = false;
@@ -3091,13 +3132,15 @@ window.addEventListener('resize', resize);
 resize();
 
 let lastFlailPreviewT = -1; // Detect timeline seeks for deterministic physics reconstruction.
+let lastFlailPreviewKind = null; // A newly loaded flail needs replay even when the scrub time is unchanged.
+const editorFlailMovementPosition = new THREE.Vector3(); // Logical standing floor position; composed sink is not locomotion.
 document.addEventListener('input', () => { lastFlailPreviewT = -1; }); // Parameter edits also invalidate a paused physical preview.
 function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
   window.HobunjiWeaponSpriteAssemblies?.setAction(toolPlaneMesh, {
     attacking: sampleT > 0.001 && sampleT < 0.999, progress: sampleT,
     resetHeadMotion, cameraPosition: camera.position, // NPC deadzone uses the actual preview camera.
     movementRoot: rig, // Whole-character turn contributes to idle flail drag in the preview.
-    movementPosition: rig.position, // Preview character stays stationary unless authoring moves the rig; animation itself cannot tilt the hanging chain.
+    movementPosition: editorFlailMovementPosition, // Composed body sink is not logical movement.
     windupFrac: anim.windupFrac, strikeFrac: anim.strikeFrac, holdFrac: anim.holdFrac,
     flailLengthScale: SharedAttackPose.flailLengthScaleAt(anim.poses, sampleT, anim.windupFrac, anim.strikeFrac, anim.holdFrac, anim.sequence), // Same keyframe interpolation as player and enemy swings.
     yawTravelDeg: window.HobunjiWeaponSpriteAssemblies?.flailYawTravel(anim.poses?.windup, anim.poses?.strike), // Authored travel remains available in mobile diagnostics.
@@ -3106,12 +3149,13 @@ function updatePreviewFlail(sampleT, sampleDt, resetHeadMotion=false) {
   window.HobunjiWeaponSpriteAssemblies?.tick(sampleDt); // No gameplay scheduler runs in the standalone ESM preview.
 }
 function replayPreviewFlail(targetT) {
-  applyPoseToRig(poseAt(0).pose);
+  if (window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(toolPlaneMesh) !== 'flail') return; // Rigid/layered weapons have no chain history to reconstruct.
+  applyPoseToRig(poseAt(0).pose,0);
   updatePreviewFlail(0,0,true);
-  const steps=Math.ceil(targetT*Math.max(.05,anim.durationS)*120); // The same 120Hz deterministic replay as the existing paused-scrub preview.
+  const steps=Math.ceil(targetT*Math.max(.05,anim.durationS)*120); // Deterministic 120Hz reconstruction.
   for(let step=1;step<=steps;step++){
     const t=targetT*step/steps;
-    applyPoseToRig(poseAt(t).pose);
+    applyPoseToRig(poseAt(t).pose,t); // Spin, sweep basis and clearance use this sample, not the final scrub time.
     updatePreviewFlail(t,Math.max(.05,anim.durationS)*targetT/steps);
   }
 }
@@ -3134,12 +3178,14 @@ function animate() {
   $('phasePill').textContent = `phase: ${phase} (${Math.round(previewT * 100)}%)`;
   updateTimelineMarker(previewT);
   controls.update();
-  const flailPreviewChanged = previewT !== lastFlailPreviewT; // Paused scrubbing reconstructs momentum from the complete preceding swing.
-  if (!playing && flailPreviewChanged) {
+  const flailKind = window.HobunjiWeaponSpriteAssemblies?.assemblyKind?.(toolPlaneMesh) || null;
+  const flailPreviewChanged = previewT !== lastFlailPreviewT || flailKind !== lastFlailPreviewKind;
+  if (!playing && flailPreviewChanged && flailKind === 'flail') {
     replayPreviewFlail(previewT); // Same shared reconstruction used by the Statue Author; no duplicated flail solver.
     refreshPreviewDebug(); // Existing mobile debug panel shows the reconstructed physical state.
   } else updatePreviewFlail(previewT, playing ? dt : 0);
   lastFlailPreviewT = previewT;
+  lastFlailPreviewKind = flailKind;
   updateGroundPreviewStatus(now);
   renderer.render(scene, camera); // Head-anchored and hand-anchored tools now share the normal preview draw.
 }

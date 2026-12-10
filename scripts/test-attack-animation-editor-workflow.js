@@ -9,7 +9,7 @@ const meleeSpacing = fs.readFileSync('docs/js/combat/melee-pose-spacing.js', 'ut
 const moduleMatch = editor.match(/<script type="module">([\s\S]*?)<\/script>/);
 assert(moduleMatch, 'editor module script must exist');
 const parseSource = moduleMatch[1].replace(/^\s*import\s+.*?;\s*$/gm, '');
-assert.doesNotThrow(() => new Function(parseSource), 'editor module must remain syntactically valid');
+assert.doesNotThrow(() => new (Object.getPrototypeOf(async function(){}).constructor)(parseSource), 'editor module must remain syntactically valid');
 
 // One gameplay action selector owns both animation and practical context.
 assert.match(editor, /id="actionSelect"/, 'unified Action selector must exist');

@@ -27,7 +27,7 @@ assert.match(grips, /hachututorchflail: \{/);
 assert(game.includes('windupFrac: WF, strikeFrac: SF, holdFrac:'), 'the player passes its live swing boundaries');
 assert(game.includes('movementPosition: playerMesh.position'), 'player flail uses game locomotion, not shaft-animation travel');
 assert(bandits.includes('movementPosition: c.avatarRef?.group?.position'), 'NPC flail uses actual character locomotion');
-assert(editor.includes('movementPosition: rig.position'), 'editor preview uses actor position, not hand offsets');
+assert(editor.includes('movementPosition: editorFlailMovementPosition'), 'editor flail uses logical stationary motion, not composed body sink or hand offsets');
 assert(source.includes('state.progress <= state.wf'), 'all of neutral-to-windup uses a gravity-and-locomotion target');
 assert(source.includes('updateOne(state, 0, performance.now())'), 'newly loaded flail rope is anchored before its first rendered frame');
 assert.match(source, /if \(!state\.attacking\) \{[\s\S]*?stepPendulum\(state, q\.pivotAcceleration, state\.physicsLength, dt, 9\.81, flailDamping\(motion\)\)/, 'idle rope responds to real acceleration through the pendulum');

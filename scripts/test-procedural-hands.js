@@ -834,10 +834,10 @@ assert.match(shoulderAimSource, /const appliedPalmNormalAngle = \(palmNormalAngl
 assert.match(shoulderAimSource, /shoulder\.x \+ Number\(authoredOffset\.x/, 'authored elbow coordinates must be direct shoulder-relative pose offsets');
 assert.match(shoulderAimSource, /legacy-shoulder-target/, 'older animations without elbows must retain the old shoulder target instead of calculating a runtime midpoint');
 assert.doesNotMatch(shoulderAimSource, /copy\(shoulder\)\.add\(socket\.position\)\.multiplyScalar\(0\.5\)/, 'runtime must never synthesize the authoring midpoint');
-assert.match(shoulderAimSource, /upperArmLength/, 'arm length must remain diagnostic rather than constraining the elbow');
-assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics must expose the actual authored forearm length');
-assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics must retain the rigger-derived species arm length for comparison only');
-assert.doesNotMatch(shoulderAimSource, /Math\.sqrt\(Math\.max\(0, segmentLength|bendRadius|overreach/, 'elbow pose must not be projected onto an IK solution or reach limit');
+assert.match(shoulderAimSource, /upperArmLength/, 'diagnostics retain the resolved upper arm length');
+assert.match(shoulderAimSource, /forearmLength/, 'paper-arm diagnostics expose the resolved forearm length');
+assert.match(shoulderAimSource, /armLengthBySide/, 'paper arm diagnostics retain per-side rigger-derived reach');
+assert.match(shoulderAimSource, /limitAuthoredElbow\(target,shoulder,socket\.position,diagnosticArmLength\)/, 'only an overlong authored elbow path is limited at runtime');
 assert.doesNotMatch(shoulderAimSource, /authored \* \(modelHeight \/ 0\.9\)/, 'concrete arm reach must not be scaled by model height a second time');
 
 assert.match(shoulderControlsSource, /const PHASES = \['neutral', 'windup', 'strike'\]/, 'Attack Editor must expose all three pose phases');
@@ -866,7 +866,7 @@ assert.match(shoulderControlsSource, /authorMidpointElbow/, 'editor hand control
 // sits on that same ray), so the helper must bend off that line or the button is a
 // silent no-op. See docs/js/attack-editor-hand-shoulder-controls.js's authorMidpointElbow.
 assert.match(shoulderControlsSource, /bendAmount/, 'midpoint helper must bend the elbow off the straight shoulder/wrist line so the button is not a silent no-op');
-assert.match(shoulderControlsSource, /Runtime never recalculates, clamps, or\s*\n\s*\/\/ otherwise owns this point/, 'hand controls must document that runtime does not recalculate midpoint elbows');
+assert.match(shoulderControlsSource, /Runtime never rewrites this keyframe/, 'the reach solve must not mutate authored midpoint elbow data');
 assert.match(shoulderControlsSource, /poseRuntime\.weightsAt/, 'Attack Editor preview must use the same smooth pose interpolation');
 assert.match(shoulderControlsSource, /handHideArmSpritesPreview/, 'Attack Editor must retain preview-only arm hiding');
 assert.match(shoulderControlsSource, /handShowPaperArmGuide/, 'Attack Editor must expose the optional paper upper-arm\/elbow\/forearm guide');
@@ -919,6 +919,93 @@ assert.doesNotMatch(shoulderControlsSource, /global\.renderPortraitProfile\s*=|g
       assert(Math.abs(aimed[axis] - n[axis]) < 1e-9, `two-hinge solve missed target ${axis}: ${aimed[axis]} vs ${n[axis]}`);
     }
   }
+}
+
+// Exercise the live shoulder query through the actual hand attachment wrapper.
+{
+  const authorStart = animationAuthorSource.indexOf('function portraitPixelToFloorPoint(');
+  const authorEnd = animationAuthorSource.indexOf('\n}\n', authorStart);
+  assert(authorStart >= 0 && authorEnd > authorStart);
+  const floorPoint = new Function('finiteNumber', animationAuthorSource.slice(authorStart, authorEnd + 2)
+    + '\nreturn portraitPixelToFloorPoint;')(value => Number(value)); // Real authoring conversion.
+  class V {
+    constructor(x=0,y=0,z=0) { this.set(x,y,z); }
+    set(x,y,z) { Object.assign(this,{x,y,z}); return this; }
+    copy(point) { return this.set(point.x,point.y,point.z); }
+  }
+  const THREE = { Vector3: V, Quaternion: class {}, Euler: class {} };
+  const root = { userData: { portraitModelWidth:.8, portraitModelHeight:1, portraitVerticalPlacementRatio:.7,
+    sourceCanvas:{width:200,height:300}, neckRig:{available:true}, hobunjiSpine:{curve:true} } };
+  const parent = { updateWorldMatrix() {}, worldToLocal(p) { return p.set((p.z-30)/2,(p.y-20)/3,-(p.x-10)/2); } };
+  const rig = { parent, avatarRoot:root, speciesId:'fixture', gender:'male', group:{getObjectByName(){return null;}} };
+  const profile = { anchors:{ leftHandShoulder:{position:{x:.2,y:.7,z:0}}, rightHandShoulder:{position:{x:-.2,y:.7,z:0}} } };
+  let calls=0, factories=0, direct=0, mirror=false, pose=0, profileReads=0;
+  const host = {
+    ProceduralHandAttachments:{attach(){return rig;}},
+    HOBUNJI_ATTACHMENT_RIG_PROFILES:{characters:{'fixture::male':profile}},
+    HobunjiCharacterPortraitAnchorSpace:{metricsForAvatarRoot(){return {};},resolveAnchor(p,name){profileReads++;return p.anchors[name].position;}},
+    PNGPlaneAvatar:{resolveSkinnedPixelWorldPosition(_root,pixel,out){direct++;return out.set(10+pixel.x,20+pixel.y,30);}},
+    ShoulderPetAttachmentRuntime:{createPerchSampler(){factories++;return (owner,pixel,out)=>{
+      assert.equal(owner,root);
+      calls++;
+      const x=mirror?200-pixel.x:pixel.x;
+      return out.set(10+x/10,20+pixel.y/10,30+pose+x/20);
+    };}},
+    HobunjiCharacterSpine:{deformAt(){throw new Error('a sampled shoulder must not be spine-deformed twice');}},
+  };
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  const api=host.ProceduralHandShoulderAim;
+  const near=(a,b)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+  for(const [w,h,p,pw,ph] of [[.72,.72,1.1,256,256],[.9,1.2,.65,200,300],[.5,.7,.55,512,256]]) {
+    for(const [x,y] of [[0,0],[23,101],[pw-1,ph-1]]) {
+      const point=floorPoint({modelWidth:w,modelHeight:h,placementRatio:p,pixelWidth:pw,pixelHeight:ph},x,y);
+      const pixel=api.floorPointToSourcePixel(point,w,h,p,pw,ph,{});
+      near(pixel.x,x+.5);near(pixel.y,y+.5);
+    }
+  }
+  assert.equal(api.floorPointToSourcePixel({x:3,y:0},1,1,.5,256,256,{}),null);
+  host.ProceduralHandAttachments.attach(THREE,parent,{avatarRoot:root});
+  const out=new V();
+  const readCount=profileReads;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.75);near(out.y,5);near(out.z,-7.5);
+  rig.shoulderPositionLocal('right',out);near(out.x,1.25);near(out.y,5);near(out.z,-2.5);
+  assert.equal(profileReads,readCount+2,'reach queries resolve the same instance portrait binding as hand placement');
+  pose=4;mirror=true;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  assert.equal(calls,3);
+  assert.equal(factories,2,'one cached skin sampler per independently authored shoulder');
+  assert.equal(direct,0,'prefer the existing compiled shoulder-pet sampler');
+  // Non-uniform age width changes must retain the same source pixel.
+  root.userData.childBodyAxes={width:1.5,height:1};
+  root.userData.portraitModelWidth=1.2;
+  rig.shoulderPositionLocal('left',out);near(out.x,3.25);near(out.y,5);near(out.z,-2.5);
+  // Explicit depth-authoring and rigid portraits keep the old fallback.
+  root.userData.hobunjiSpine=null;
+  profile.anchors.leftHandShoulder.position.z=.05;
+  rig.shoulderPositionLocal('left',out);near(out.x,.2);near(out.y,.7);near(out.z,.05);
+  root.userData.neckRig.available=false;
+  rig.shoulderPositionLocal('right',out);near(out.x,-.2);near(out.y,.7);near(out.z,0);
+}
+
+// Reach limits apply to the actual two-segment arm path, not just its wrist.
+{
+  const host={ProceduralHandAttachments:{attach(){return null;}}};
+  vm.runInNewContext(shoulderAimSource,{window:host,console,Math,Number,Object});
+  const limit=host.ProceduralHandShoulderAim.limitAuthoredElbow;
+  const point=(x,y,z)=>({x,y,z,set(a,b,c){Object.assign(this,{x:a,y:b,z:c});return this;}});
+  const shoulder=point(0,0,0),wrist=point(.6,0,0);
+  const path=p=>Math.hypot(p.x,p.y,p.z)+Math.hypot(p.x-.6,p.y,p.z);
+  const valid=point(.3,.1,0);
+  assert.equal(limit(valid,shoulder,wrist,1),false);assert.equal(valid.y,.1);
+  const excessive=point(.3,2,.1);
+  assert.equal(limit(excessive,shoulder,wrist,1),true);
+  assert(Math.abs(path(excessive)-1)<1e-9);
+  const straight=point(.8,1,0);
+  assert.equal(limit(straight,shoulder,wrist,.6),true);
+  assert(Math.abs(path(straight)-.6)<1e-9);
+  const impossible=point(.2,2,0);
+  assert.equal(limit(impossible,shoulder,wrist,.4),true);
+  assert(Math.abs(path(impossible)-.6)<1e-9,'impossible wrist span is not hidden as a valid fit');
 }
 
 // Hand shoulder targets are ordinary attachment-rig coordinates and therefore use

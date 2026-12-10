@@ -80,7 +80,7 @@
   const modules = [
     ['js/text-entry-keybind-guard.js?v=20260901a', () => !!window.HobunjiTextInputGuard],
     ['js/controller-modern-flow-bridge.js?v=20261204seatControl1', () => Number(window.ControllerModernFlowBridge?.version) >= 1],
-    ['js/player-body-transform-composer.js?v=20261210windGustCombined1', () => !!window.PlayerBodyTransformComposer],
+    ['js/player-body-transform-composer.js?v=20261210editorComposer1', () => !!window.PlayerBodyTransformComposer],
     ['js/player-body-attachment-bridge.js?v=20261210smoothstrideMerge1', () => !!window.PlayerBodyAttachmentBridge],
     ['js/front-hat-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiFrontHatHeadFacing],
     ['js/hat-xray-head-facing.js?v=20260914nofacing1', () => !!window.HobunjiHatXrayHeadFacing],
@@ -127,7 +127,7 @@
     ['js/performance-loop-optimizations.js?v=20261203h51163af', () => !!window.HobunjiPerformanceLoopOptimizations],
     ['js/combat/enemy-target-facing.js?v=20261027hlock2', () => Number(window.EnemyTargetFacing?.version) >= 1],
     ['js/combat/enemy-weapon-stances.js?v=20261122heldPreviewAudit1', () => !!window.EnemyWeaponStances],
-    ['js/npc-held-equipment-v4.js?v=20261208rosterNotify2', () => Number(window.NpcHeldEquipment?.version) >= 4],
+    ['js/npc-held-equipment-v4.js?v=20261210offhandWatchman2', () => Number(window.NpcHeldEquipment?.version) >= 4],
     ['js/combat/ranged-weapon-archetypes.js?v=20261202inputAudit5', () => Number(window.HobunjiRangedWeaponArchetypes?.version) >= 17],
     ['js/combat/ranged-camera-ray-authority.js?v=20260927reticletarget1', () => Number(window.HobunjiRangedCameraRayAuthority?.version) >= 4],
     ['js/combat/ranged-camera-focus.js?v=20261128torchAimAudit2', () => Number(window.HobunjiRangedCameraFocus?.version) >= 14],

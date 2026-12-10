@@ -18,6 +18,7 @@
 
   const pending = new Set();
   const managed = new Set();
+  const reachRecordByHolder = new WeakMap(); // Avoid scanning all NPCs on every player/editor holder bake.
   const FALLBACK_REFERENCE_SPEED = 3.2; // Scene units/second that produce a full ordinary walking arm swing below.
   const FALLBACK_TELEPORT_SPEED = 24; // Scene units/second above which movement is treated as a snap, not a gait sample.
   let gameDeps = hands.gameDeps || null;
@@ -328,7 +329,7 @@
   // between Neutral/Windup/Strike even with shoulder aiming disabled. Preserve the
   // existing Neutral calibration and apply only the plane's delta-from-Neutral to
   // the hand socket frame.
-  function visualGripBasisDelta(record, toolHolder) {
+  function visualGripBasisDelta(record, toolHolder, liveBake = false) {
     const Quaternion = toolHolder.quaternion.constructor;
     const identity = new Quaternion();
     if (toolHolder.name === 'player_flute_mouth_mount') return { quaternion: identity, source: 'flute-mouth-mount', angleDeg: 0 }; // Never apply the previous weapon's sweep correction to the flute.
@@ -366,10 +367,10 @@
     const currentEuler = plane.rotation.clone();
     const neutralEuler = plane.rotation.clone();
     let source;
-    if (editor) {
-      // In the editor Neutral is z=0; the animated sweep basis is z=-90°..0°.
+    if (editor || liveBake) {
+      // In the editor and the live stance bake Neutral is z=0; the animated sweep basis is z=-90°..0°.
       neutralEuler.z = 0;
-      source = 'editor-sweep-plane';
+      source = editor ? 'editor-sweep-plane' : 'runtime-live-sweep-plane';
     } else {
       // WeaponToolStances adds this rotation only while drawing the weapon;
       // rebuild that rendered basis without changing the tool's local pose.
@@ -402,7 +403,7 @@
   // WeaponToolStances.lastHolderMatrixWorld() hands back the matrixWorld
   // actually baked this frame so hands read the same transform the tool
   // rendered with, without calling a recomputing accessor on toolHolder.
-  function toolSocketWorld(record, toolHolder, gripFrame = null, sharedVisualBasis = null) {
+  function toolSocketWorld(record, toolHolder, gripFrame = null, sharedVisualBasis = null, liveBake = false) {
     const Vector3 = toolHolder.position.constructor;
     const Quaternion = toolHolder.quaternion.constructor;
     const ownedHolder = record?.avatarRoot?.userData?.proceduralHandToolHolder; // Hostile/NPC records publish their own scene-root holder; only the player's holder is owned by WeaponToolStances' singleton baked-matrix cache.
@@ -410,11 +411,11 @@
       && !!gameDeps?.playerMesh
       && record.rig?.parent === gameDeps.playerMesh
       && toolHolder === gameDeps.toolHolder; // Prevents a hostile hand record from ever reading the player's last baked holder matrix.
-    const bakedWorldMatrix = !inAttackEditor() && playerOwnedHolder
+    const bakedWorldMatrix = !liveBake && !inAttackEditor() && playerOwnedHolder
       ? global.WeaponToolStances?.lastHolderMatrixWorld?.()
       : null;
 
-    const visualBasis = sharedVisualBasis || visualGripBasisDelta(record, toolHolder);
+    const visualBasis = sharedVisualBasis || visualGripBasisDelta(record, toolHolder, liveBake);
     if (sharedVisualBasis) handSyncPerf.sharedSocketUses++; // Counts sockets using the per-sync basis instead of repeating the hierarchy search.
     let position;
     // Used as the scale-free world orientation of the tool socket. The special
@@ -427,7 +428,7 @@
       position = new Vector3();
       bakedWorldMatrix.decompose(position, quaternion, new Vector3());
     } else {
-      toolHolder.updateWorldMatrix?.(true, true);
+      toolHolder.updateWorldMatrix?.(true, !liveBake); // Transient grip bake needs the holder, not its entire weapon subtree.
       quaternion = hierarchyWorldQuaternion(record, toolHolder, new Quaternion());
     }
     const groundPose=global.HeldGroundPose; // Exact final sprite basis published by the clearance solver for this holder only.
@@ -441,6 +442,7 @@
         if (visualBasis.mirrorX) localOffset.x = -localOffset.x; // Backhand reflects the entire weapon child after its sweep-plane twist.
       }
       if (bakedWorldMatrix) localOffset.applyMatrix4(bakedWorldMatrix);
+      else if(liveBake)localOffset.applyMatrix4(toolHolder.matrixWorld);
       else toolHolder.localToWorld(localOffset);
       position = localOffset;
       quaternion.multiply(quaternionFromDeg(record, gripFrame.rotationDeg || {}));
@@ -461,6 +463,97 @@
       mode,
       visualBasis: socketFrame.visualBasis || null,
     };
+  }
+
+  // Resolve the actual animation's final wrist positions, including weapon
+  // grip offsets, grip-mode palm offsets, and any fitted sprite geometry.
+  // Translate the rigid weapon as one unit; a two-handed weapon is never
+  // split or resized. This is a correction to the existing sampled orbit,
+  // not another animation clock or independent per-frame movement system.
+  function fitWeaponGripReach(record, holder, primaryGrip, secondaryGrip, visual, liveBake) {
+    const fit = global.HobunjiSpeciesPoseScale?.fitGripTranslation;
+    const rig = record.rig, parent = rig?.parent;
+    if (!fit || !parent?.matrixWorld || !holder?.parent || !rig.shoulderPositionLocal ||
+        !rig.armLengthForSide || !primaryGrip?.position) return false;
+    const V = record.THREE.Vector3;
+    const s = record.weaponReachScratch ||= { a:new V(), b:new V(), shoulder:new V(), delta:new V(),
+      world:new V(), origin:new V(), localOrigin:new V(), localTarget:new V(),
+      normal:new V(), floorBase:new V(), floorA:new V(), floorB:new V(), floorDelta:new V(), idle:new V(),
+      debug:{ feasible:true, floorConflict:false, rightBefore:0, rightAfter:0, leftBefore:null, leftAfter:null,
+        rightLimit:0,leftLimit:null,offsetWorld:[0,0,0] } }; // Reused by existing holder pose owners and mobile diagnostics.
+    const d = s.debug;
+    d.feasible=true;d.floorConflict=false;d.leftBefore=d.leftAfter=d.leftLimit=null;d.offsetWorld.fill(0);
+    parent.updateWorldMatrix?.(true,false);
+    holder.updateWorldMatrix?.(true,false);
+    const basis = visual || visualGripBasisDelta(record,holder,liveBake);
+    const right = handSocketAfterGripMode(record,toolSocketWorld(record,holder,primaryGrip,basis,liveBake));
+    const ra = Number(rig.armLengthForSide('right'));
+    if (!(ra>0) || !rig.shoulderPositionLocal('right',s.shoulder)) return false;
+    s.a.copy(s.shoulder).sub(parent.worldToLocal(right.position));
+    d.rightLimit=ra;d.rightBefore=d.rightAfter=s.a.length();
+    let rb=0, second=null, leftWeight=1; // A blended hand translates by its grip weight.
+    if(secondaryGrip?.position && !ensureFallbackState(record).overridden?.left){
+      const left=handSocketAfterGripMode(record,toolSocketWorld(record,holder,secondaryGrip,basis,liveBake));
+      rb=Number(rig.armLengthForSide('left'));
+      if(rb>0 && rig.shoulderPositionLocal('left',s.shoulder)){
+        const gripWeight=Number(secondaryGrip.influence);
+        const influence=Number.isFinite(gripWeight)?Math.max(0,Math.min(1,gripWeight)):1;
+        const local=parent.worldToLocal(left.position);
+        d.leftLimit=rb;
+        if(influence<.9999&&rig.copyLeftIdlePosition?.(s.idle)){
+          if(influence>1e-4){
+            leftWeight=influence;local.multiplyScalar(influence).addScaledVector(s.idle,1-influence);
+            s.b.copy(s.shoulder).sub(local);d.leftBefore=d.leftAfter=s.b.length();
+            s.b.multiplyScalar(1/influence);rb/=influence;second=s.b;
+          }
+        }else{
+          s.b.copy(s.shoulder).sub(local);second=s.b;d.leftBefore=d.leftAfter=s.b.length();
+        }
+      }
+    }
+    d.feasible=fit(s.delta,s.a,ra,second,rb);
+    if(s.delta.lengthSq()<1e-16)return false;
+    parent.localToWorld(s.origin.set(0,0,0));
+    parent.localToWorld(s.world.copy(s.delta)).sub(s.origin);
+    // Do not undo a fitted weapon's ground clearance when a reachable
+    // translation also exists on the limiting floor plane.
+    const ground=global.HeldGroundPose;
+    const plane=holder.children?.find(child=>child.userData?.toolPlane)?.userData?.toolPlane;
+    if(plane?.matrixWorld && s.world.y<0){
+      plane.updateWorldMatrix?.(true,false); // Only needed for an actual downward correction.
+      const allowed=ground?.limitReflectedOffsetY?.(plane,plane.matrixWorld,s.world.y)??s.world.y;
+      if(allowed>s.world.y+1e-8){
+        const e=parent.matrixWorld.elements;
+        s.normal.set(e[1],e[5],e[9]);
+        const n=s.normal.length();
+        if(n>1e-12){
+          s.normal.multiplyScalar(1/n);const h=allowed/n;
+          const ha=h-s.a.dot(s.normal),hb=second?h-second.dot(s.normal):0;
+          const r2a=ra*ra-ha*ha,r2b=rb*rb-hb*hb;
+          if(r2a>=0&&(!second||r2b>=0)){
+            s.floorBase.copy(s.normal).multiplyScalar(h);
+            s.floorA.copy(s.a).addScaledVector(s.normal,ha).sub(s.floorBase);
+            if(second)s.floorB.copy(second).addScaledVector(s.normal,hb).sub(s.floorBase);
+            if(fit(s.floorDelta,s.floorA,Math.sqrt(r2a),second?s.floorB:null,Math.sqrt(Math.max(0,r2b)))){
+              s.delta.copy(s.floorBase).add(s.floorDelta);
+              parent.localToWorld(s.world.copy(s.delta)).sub(s.origin);
+            }else d.floorConflict=true;
+          }else d.floorConflict=true;
+        }
+      }
+    }
+    d.rightAfter=s.a.distanceTo(s.delta);
+    if(second)d.leftAfter=second.distanceTo(s.delta)*leftWeight;
+    d.offsetWorld[0]=s.world.x;d.offsetWorld[1]=s.world.y;d.offsetWorld[2]=s.world.z;
+    // Convert the displacement, not a position, into the holder's parent.
+    holder.parent.updateWorldMatrix?.(true,false);
+    holder.parent.worldToLocal(s.localOrigin.copy(s.origin));
+    holder.parent.worldToLocal(s.localTarget.copy(s.origin).add(s.world));
+    holder.position.add(s.localTarget.sub(s.localOrigin));
+    holder.updateMatrix?.();
+    // The player's matrix hook immediately publishes the subtree.
+    if(inAttackEditor()||holder!==gameDeps?.toolHolder)holder.updateWorldMatrix?.(true,true);
+    return true;
   }
 
   function ensureFallbackState(record) {
@@ -881,6 +974,13 @@
       const dualWield = toolGrips.dualWieldStateForTool?.(toolKey, gripContext, scaleIdentity) || null;
       const preparedOffhandIdle=prepareGroundPoseForSockets(record,toolHolder,toolKey,gripContext,scaleIdentity,dualWield,dualSolve);
       const primaryGrip = toolGrips.primaryGripForTool(toolKey, gripContext, scaleIdentity);
+      // Hostile weapon holders are authored independently, outside the player
+      // stance matrix hook. Fit their live pose before either socket is placed.
+      if (!dualWield && gripContext==='melee' && record.avatarRoot?.userData?.proceduralHandToolHolder===toolHolder &&
+          record.avatarRoot.userData.proceduralHandAnimationGrip != null && toolKey!=='kurraya') {
+        fitWeaponGripReach(record,toolHolder,primaryGrip,
+          toolGrips.secondaryGripForTool(toolKey,gripContext,scaleIdentity),null,true);
+      }
       const instrument=toolKey==='kurraya'?playerKurrayaTarget(record):null; // Only the silent, visible player instrument may use the carry correction.
       if(instrument?.groundPoseIdle&&instrument.holder===toolHolder){
         const secondary=toolGrips.secondaryGripForTool(toolKey,gripContext,scaleIdentity);
@@ -904,6 +1004,7 @@
       if (dualWield) {
         const dualPrimarySocket = global.HobunjiDualWieldWeaponVisuals?.transformSocketForHand?.(record, 'right', primarySocket, dualSolve) || primarySocket;
         primary = handSocketAfterGripMode(record, dualPrimarySocket); // Dual Wield alone remaps the same canonical grip onto the lagged main-hand weapon copy.
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'right',primary,dualSolve); // Only translate the copy if its actual wrist cannot reach.
       }
       const modelCalibration = modelCalibrationForRecord(record);
       record.rig.placeHandWorld?.('right', primary.position, primary.quaternion, modelCalibration);
@@ -925,6 +1026,7 @@
         // Reflected pairs use the anatomical mirror of the raw main grip, before either wrist is constrained.
         // Preserve the existing offhand position and the non-reflected authoring/legacy socket path.
         global.HobunjiDualWieldWeaponVisuals?.mirrorPairedWristOrientation?.(record, dualSolve, primary.quaternion, secondary.quaternion);
+        global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',secondary,dualSolve); // Same independent reach rule for the other fixed shoulder.
         record.rig.placeHandWorld?.('left', secondary.position, secondary.quaternion, modelCalibration, dualWield.influence);
         record.secondaryActive = true;
         ensureFallbackState(record).owners.left = 'dual-wield-offhand-grip';
@@ -944,6 +1046,7 @@
           if (offhandSocket && offhandSocket !== offhandBaseSocket && offhandSocket.dualWield) {
             applyFallbackSide(record, 'left'); // The fallback is the other end of the blend: the invisible tool takes over as its weight rises.
             const idleHand = handSocketAfterGripMode(record, offhandSocket);
+            global.HobunjiDualWieldWeaponVisuals?.constrainSocketReach?.(record,'left',idleHand,dualSolve); // Only the invisible offhand is moved; the authored visible stance is untouched.
             record.rig.placeHandWorld?.('left', idleHand.position, idleHand.quaternion, modelCalibration, offhandIdle.blend);
             record.secondaryActive = true;
             ensureFallbackState(record).owners.left = 'offhand-idle-pose';
@@ -961,7 +1064,8 @@
       if (!diagnostic) return null;
       return {
         direct: true,
-        clamped: false,
+        clamped: !!record.weaponReachScratch?.debug?.offsetWorld?.some(value=>Math.abs(value)>1e-8),
+        weaponReach: record.weaponReachScratch ? JSON.parse(JSON.stringify(record.weaponReachScratch.debug)) : null,
         noArmIK: true,
         modelCalibrationOwnedByVisualChild: true,
         scaleFreeWorldQuaternion: true,
@@ -1147,6 +1251,26 @@
   }
 
   global.ProceduralHandFrameDriver = {
+    // Called once from the existing editor pose or the player's temporary
+    // stance bake, after ground fit. No stale cached player holder matrix.
+    fitWeaponReach(holder, itemKey, preview = false) {
+      if (!holder?.visible || inHandCalibrationMode()) return false;
+      const valid = record => !!record && managed.has(record) && (preview||record.rig?.parent===gameDeps?.playerMesh) && currentToolHolder(record)===holder;
+      let record=reachRecordByHolder.get(holder);
+      if(!valid(record)){
+        record=null;
+        for(const candidate of managed)if(valid(candidate)){record=candidate;break;}
+        if(!record)return false;
+        reachRecordByHolder.set(holder,record);
+      }
+      const key=toolGrips.toolKeyFor(itemKey)||currentToolKey(record);
+      const gripContext=currentGripContext(record);
+      if(gripContext!=='melee'||!key||freeRightHandFor(record,key)?.influence>0.0001)return false;
+      const identity={speciesId:record.speciesId,gender:record.gender,rigScaleY:Number(record.avatarRoot?.userData?.proceduralHandRigScaleY)||null};
+      if(toolGrips.dualWieldStateForTool?.(key,gripContext,identity)){if(record.weaponReachScratch)record.weaponReachScratch.debug.offsetWorld.fill(0);return false;} // Visible copies solve their own reach.
+      return fitWeaponGripReach(record,holder,toolGrips.primaryGripForTool(key,gripContext,identity),
+        toolGrips.secondaryGripForTool(key,gripContext,identity),null,true);
+    },
     groundPoseContext(holder, itemKey) {
       const preview=inAttackEditor();
       if(preview?holder!==global.HobunjiAttackEditorToolContext?.toolHolder:(!gameDeps?.playerMesh||holder!==gameDeps.toolHolder))return null;
@@ -1217,6 +1341,7 @@
         primaryGrip: toolGrips.primaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }),
         secondaryGrip: toolGrips.secondaryGripForTool(record.lastToolKey, toolGrips.currentGripContext?.(), { speciesId: record.speciesId, gender: record.gender }) || null,
         hand: record.rig?.getDebug?.() || null,
+        weaponReach: record.weaponReachScratch ? JSON.parse(JSON.stringify(record.weaponReachScratch.debug)) : null, // On-demand mobile grip orbit diagnostics.
         heldItemReachLift: Number(record.heldItemScratch?.reachApplied?.length?.() || 0), // Mobile diagnostics report any active anatomical holder lift.
         hasPreRenderSentinel: !!record.syncSentinel,
         poseSyncSkipped: !!record._poseSyncSkipped,

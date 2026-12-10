@@ -420,7 +420,7 @@
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
     new URL('js/hand-tool-grips.js?v=20261201hab553fc', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261022hbc21c80', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20261129hb41ae69', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20261210gripOrbit3', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261005h2e47f31', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261127h15a9a05', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
@@ -430,9 +430,13 @@
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261208coatQueue1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261201h86132ce', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261206h762d343', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261210gripOrbit3', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261210gripOrbit3', docsBase).href,
   ];
+  // Standalone editors share the game's compiled shoulder-pixel sampler.
+  if (isAttackEditor || isAnimationAuthor || isEnemyLoadoutEditor) {
+    handScripts.push(new URL('js/shoulder-pet-attachment-runtime.js?v=20261210liveShoulderPixels1', docsBase).href);
+  }
   if (isAttackEditor) {
     // The editor starts its first avatar rebuild immediately after these parser-time
     // scripts. Repair the shared NpcAvatarPreview dependency before any hand/editor
@@ -443,7 +447,7 @@
     handScripts.push(new URL('js/attack-editor-hand-mirror-toggle.js?v=20260817a', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-grip-mode.js?v=20261005hce195f1', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-direct-attachments.js?v=20261001c0bd7bbe', docsBase).href);
-    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261127wristIntegrated8', docsBase).href);
+    handScripts.push(new URL('js/attack-editor-hand-shoulder-controls.js?v=20261210gripOrbit3', docsBase).href);
     handScripts.push(new URL('js/attack-editor-idle-hand-parity.js?v=20261019h611c43d', docsBase).href);
     handScripts.push(new URL('js/attack-editor-hand-state-coherence.js?v=20261127wristIntegrated8', docsBase).href);
     handScripts.push(new URL('js/attack-editor-history.js?v=20260919history1', docsBase).href); // Loaded last so Undo/Redo can snapshot every hand/grip extension plus the core module once it initializes.

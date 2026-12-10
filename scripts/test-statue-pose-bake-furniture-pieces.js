@@ -18,7 +18,7 @@ function scriptBodies(html) {
 for(const [name,html] of [['attack',attack],['statue',statue],['furniture',furniture],['hub',hub]]) {
   const bodies=scriptBodies(html);
   assert(bodies.length>0,name+' has runnable JS');
-  bodies.forEach(body=>assert.doesNotThrow(()=>new vm.Script(body),name+' JS must parse'));
+  bodies.forEach(body=>assert.doesNotThrow(()=>new vm.Script('(async()=>{\n'+body+'\n})'),name+' JS must parse'));
 }
 assert(hub.includes('data-target="statue-pose-bake"')&&hub.includes('id="if-statue-pose-bake"'),'the reusable Statue Pose Bake is reachable from Tools Hub');
 assert(/src="\.\.\/attack-animation-editor\/index\.html\?statueAuthor=1(?:&amp;|&)v=[^"]+"/.test(statue),'statues reuse the cache-busted Attack Animation Editor');

@@ -381,6 +381,64 @@
     };
   }
 
+  // A sampled animation's grip offsets determine the admissible translation
+  // of its weapon orbit. Each ball is centered at shoulder minus actual wrist
+  // in rig-local units. Project the original translation (zero) onto their
+  // intersection; this preserves orientation, grip spacing and weapon size.
+  // False means the rigid two-hand grip is wider than the available anatomy:
+  // return the least maximum absolute reach excess without stretching a weapon.
+  function fitGripTranslation(out, a, ra, b = null, rb = 0) {
+    const la = Math.hypot(a.x, a.y, a.z);
+    const lb = b ? Math.hypot(b.x, b.y, b.z) : 0;
+    if (la <= ra + 1e-9 && (!b || lb <= rb + 1e-9)) { out.set(0,0,0); return true; }
+    const fa = la > ra ? 1 - ra / la : 0;
+    const ax = a.x * fa, ay = a.y * fa, az = a.z * fa;
+    if (!b || Math.hypot(ax-b.x,ay-b.y,az-b.z) <= rb + 1e-9) { out.set(ax,ay,az); return true; }
+    const fb = lb > rb ? 1 - rb / lb : 0;
+    const bx = b.x * fb, by = b.y * fb, bz = b.z * fb;
+    if (Math.hypot(bx-a.x,by-a.y,bz-a.z) <= ra + 1e-9) { out.set(bx,by,bz); return true; }
+    const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
+    const d=Math.hypot(dx,dy,dz);
+    if (d <= 1e-12) { out.set(ra <= rb ? ax : bx,ra <= rb ? ay : by,ra <= rb ? az : bz); return true; }
+    const nx=dx/d,ny=dy/d,nz=dz/d;
+    if (d > ra+rb) {
+      const x=Math.max(0,Math.min(d,(d+ra-rb)/2));
+      out.set(a.x+nx*x,a.y+ny*x,a.z+nz*x);
+      return false;
+    }
+    // Neither nearest ball point belongs to the other ball. The closest
+    // feasible point is on their intersection circle.
+    const x=(ra*ra-rb*rb+d*d)/(2*d);
+    const cx=a.x+nx*x,cy=a.y+ny*x,cz=a.z+nz*x;
+    const radius=Math.sqrt(Math.max(0,ra*ra-x*x));
+    const along=cx*nx+cy*ny+cz*nz;
+    let tx=nx*along-cx,ty=ny*along-cy,tz=nz*along-cz;
+    let len=Math.hypot(tx,ty,tz);
+    if (len < 1e-12) { // Every point of the circle is equally close.
+      if (Math.abs(nx)<.9) { tx=0;ty=nz;tz=-ny; }
+      else { tx=-nz;ty=0;tz=nx; }
+      // The first basis above may be degenerate for an X-directed normal.
+      if (!(Math.hypot(tx,ty,tz)>1e-12)) { tx=-ny;ty=nx;tz=0; }
+      len=Math.hypot(tx,ty,tz);
+    }
+    out.set(cx+tx*radius/len,cy+ty*radius/len,cz+tz*radius/len);
+    return true;
+  }
+
+  // The offhand reconstructs authored pose displacements from the already
+  // transformed holder. Retain the linear part of that exact mapping, not a
+  // second independently estimated orbit. Weak keys follow each pose vector.
+  const displacementAxesByPoint = new WeakMap();
+  function recordPoseDisplacementAxes(point, x, y, z) {
+    if (!point || typeof point !== 'object') return;
+    let axes = displacementAxesByPoint.get(point);
+    if (!axes) { axes = { x: 1, y: 1, z: 1 }; displacementAxesByPoint.set(point, axes); }
+    axes.x = x; axes.y = y; axes.z = z;
+  }
+  function poseDisplacementAxesFor(point) {
+    return displacementAxesByPoint.get(point) || null;
+  }
+
   // Applies the complete weapon-position mapping. baseY is the UNSCALED
   // floor-relative hand/tool anchor produced by PNGPlaneAvatar. That anchor
   // already includes portrait scale, vertical placement, and real opaque-art
@@ -399,6 +457,8 @@
     const orbit = shoulderOrbitGeometry(options); // Geometry-led sphere replaces authored scale when both shoulders exist.
     if (orbit) {
       const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
+      const input = options.displacementInputScale; // Optional world scale already applied to NPC-authored local offsets.
+      if (options.displacementTarget !== false) recordPoseDisplacementAxes(options.displacementTarget || point, factor * (input?.x ?? 1), factor * (input?.y ?? 1), factor * (input?.z ?? 1));
       const nx = center.x + (x - source.x) * factor;
       const ny = center.y + (y - source.y) * factor;
       const nz = center.z + (z - source.z) * factor;
@@ -415,6 +475,8 @@
     const [dx, dz] = scaleHorizontal(x - cx, z - cz, axes.x, axes.z, options.yawRad);
     const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;
     const nextY = scaledCentroidY + shift.y + (y - cy) * metrics.heightRatio * axes.y;
+    const input = options.displacementInputScale; // Same optional input scale as the measured-sphere branch.
+    if (options.displacementTarget !== false) recordPoseDisplacementAxes(options.displacementTarget || point, axes.x * (input?.x ?? 1), axes.y * metrics.heightRatio * (input?.y ?? 1), axes.z * (input?.z ?? 1));
     if (typeof point.set === 'function') point.set(cx + dx + shift.x, nextY, cz + dz + shift.z);
     else { point.x = cx + dx + shift.x; point.y = nextY; point.z = cz + dz + shift.z; }
     return point;
@@ -507,6 +569,9 @@
     scalePointAroundCentroid,
     unscalePointAroundCentroid,
     transformPosePoint,
+    recordPoseDisplacementAxes, // Explicit identity/parent-scale paths publish their actual pose displacement too.
+    poseDisplacementAxesFor,
+    fitGripTranslation, // Shared per-pose grip-constrained orbit correction.
     untransformPosePoint,
   });
 })();

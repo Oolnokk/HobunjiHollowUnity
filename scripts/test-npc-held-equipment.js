@@ -258,6 +258,23 @@ function makeRuntimeWalker(id, name) {
   assert.equal(watchmanHolders.length, 2, 'both watch guards must add their weapon holders to the live scene');
   assert.deepEqual(watchmanHolders.map(holder => holder.userData.toolKey).sort(), ['fishingspear', 'hatchet']);
 
+  // The initial updates ran without the optional scaler or matrixWorld.
+  // Now enable metadata recording and exercise a rotated, non-unit parent
+  // alongside an adapter that still has no matrix. Reused state must not leak scale.
+  const recordedAxes = new Map(); // Captures the holder-specific displacement metadata.
+  runtimeWindow.HobunjiSpeciesPoseScale = {
+    recordPoseDisplacementAxes(target, x, y, z) { recordedAxes.set(target, [x, y, z]); },
+  };
+  mountedHands.matrixWorld = { elements: [0, 0, -2, 0, 0, 3, 0, 0, 4, 0, 0, 0, 0, 0, 0, 1] };
+  spearhead.update(1 / 60);
+  oddclaw.update(1 / 60);
+  const spearHolder = watchmanHolders.find(holder => holder.userData.toolKey === 'fishingspear');
+  const axeHolder = watchmanHolders.find(holder => holder.userData.toolKey === 'hatchet');
+  assert.deepEqual(recordedAxes.get(spearHolder.position), [2, 3, 4], 'rotated parent contributes its actual column lengths');
+  assert.deepEqual(recordedAxes.get(axeHolder.position), [1, 1, 1], 'matrix-free adapter uses the identity mapping');
+  delete mountedHands.matrixWorld;
+  spearhead.update(1 / 60);
+  assert.deepEqual(recordedAxes.get(spearHolder.position), [1, 1, 1], 'missing matrix resets previously measured metadata');
   spearhead.area = 'map_i_temple_basement_hunundi'; // Exercise the same real actor used in the office, including an already-created outdoor spear.
   spearhead.update(1/60);
   const indoor = runtimeWindow.NpcHeldEquipment.debugSnapshot('spearhead_unumanuk');

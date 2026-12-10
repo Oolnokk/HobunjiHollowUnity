@@ -103,7 +103,7 @@ assert.ok(editor.includes('js/held-ground-pose.js?'),'standalone page loads shar
 assert.ok(editor.includes('configurePreview?.(THREE)'),'editor supplies module-scoped Three');
 assert.ok(editor.includes("{ id: 'nuhongan', label: 'Nuhongan' }"),'Nuhongan uses its own preview rig, not the Tletingan donor scale');
 assert.ok(editor.includes('solver.constrainWeapon(toolHolder,toolPlaneMesh,context)'),'editor runs real solver');
-assert.ok(editor.includes('applyWeaponGroundPreview();'),'applied pose reaches solver');
+assert.ok(editor.includes('applyWeaponGroundPreview(sampleT);'),'applied pose reaches solver');
 assert.ok(editor.includes('previewAppliedGeometry()'),'Apply exits raw gizmo mode and focuses Neutral');
 // Execute the production hand-sync ordering helper with instrumented owners.
 const driver=fs.readFileSync('docs/js/procedural-hand-frame-driver.js','utf8');

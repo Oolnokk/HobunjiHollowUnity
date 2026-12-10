@@ -59,6 +59,7 @@ assert(attachStart >= 0 && attachEnd > attachStart);
 const liveRoot = { isObject3D: true }, temporaryRoot = { isObject3D: true }; // Separate scene graphs, just like a real cutscene.
 const activeChannels = new Map(); // Observe that disposing a stand-in cannot clear the player's active additive pose.
 const rigContext = {
+  previewOnly: false, // Exercise the real gameplay registration branch.
   playerMesh: null, playerLegRoot: null, playerLegHandle: null, playerPosteriorY: 0, playerNeckJointCache: null, renderFacingState: {},
   finite: n => Number(n) || 0, setHeadAimTarget() {}, clearAllChannels() { activeChannels.clear(); },
   window: {}, legApi: { attach() { return { group: { isObject3D: true }, standingPosteriorY: 1, dispose() { this.disposed = true; } }; } },

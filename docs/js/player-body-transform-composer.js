@@ -18,6 +18,7 @@
   const legApi = window.ProceduralLegAnimation;
   if (!THREE || !legApi?.attach || window.PlayerBodyTransformComposer) return;
 
+  const previewOnly = window.HobunjiPoseComposerPreviewMode === true; // Standalone authoring explicitly applies the native channel solution, without live world hooks.
   const channels = window.ActorRigCompositor?.channelStore?.('player-body') || new Map(); // Shares the canonical actor-pose ownership registry with all named rig layers.
   const externalRootProviders = new Map();
   const PLAYER_HEAD_MAX_YAW_DEG = 65; // Shared body-relative neck limit used by ordinary aim, animation-composed body yaw, and seated camera look.
@@ -457,8 +458,8 @@
   const carryBaseQuaternion = new THREE.Quaternion(); // Native hub orientation used to derive the followers' rotation.
   const carryRotation = new THREE.Quaternion(); // Native-to-talon world rotation.
 
-  function applyWorldDelta(root, pivotWorld, worldRotation, worldTranslation, undo, renderOwner) {
-    if (!root?.isObject3D || root.visible === false) return;
+  // Shared world-to-local solve for both the gameplay draw transaction and the persistent authoring preview.
+  function computeWorldDelta(root, pivotWorld, worldRotation, worldTranslation) {
     root.updateWorldMatrix?.(true, false);
 
     root.getWorldPosition(worldDeltaPosition).sub(pivotWorld).applyQuaternion(worldRotation)
@@ -469,6 +470,11 @@
       worldDeltaQuaternion.premultiply(hierarchyWorldQuaternion(root.parent, worldDeltaParent).invert());
     }
 
+  }
+
+  function applyWorldDelta(root, pivotWorld, worldRotation, worldTranslation, undo, renderOwner) {
+    if (!root?.isObject3D || root.visible === false) return;
+    computeWorldDelta(root, pivotWorld, worldRotation, worldTranslation);
     if (renderOwner) {
       window.ActorRigCompositor.applyRenderPose(root, renderOwner, worldDeltaPosition, worldDeltaQuaternion, undo);
       return;
@@ -483,6 +489,27 @@
     }
     root.position.copy(worldDeltaPosition);
     root.quaternion.copy(worldDeltaQuaternion);
+  }
+
+  // The editor has no simulation transform to restore after drawing: its gizmos,
+  // physics replay and exports need the composed pose between renders too.
+  // Caller supplies a fresh native base each sample; gameplay retains its
+  // existing render transaction and never uses this standalone entry.
+  function applyPreviewChannels(root, posteriorY = 0) {
+    if (!previewOnly || !root?.isObject3D) return false;
+    expireStaleChannels();
+    const delta = resolveDelta('player');
+    if (!hasResolvedDelta(delta) && !Number.isFinite(delta.absoluteYaw)) return true;
+    const baseWorldQuaternion = hierarchyWorldQuaternion(root);
+    applyAbsoluteYaw(delta, baseWorldQuaternion);
+    const pivot = root.localToWorld(new THREE.Vector3(0, finite(posteriorY), 0));
+    const worldRotation = baseWorldQuaternion.clone().multiply(delta.rotation).multiply(baseWorldQuaternion.clone().invert());
+    const worldTranslation = delta.translation.applyQuaternion(baseWorldQuaternion);
+    computeWorldDelta(root, pivot, worldRotation, worldTranslation);
+    root.position.copy(worldDeltaPosition);
+    root.quaternion.copy(worldDeltaQuaternion);
+    root.updateWorldMatrix?.(true, false);
+    return true;
   }
 
   function setChannel(name, contribution = {}) {
@@ -696,6 +723,7 @@
   // Observe the existing rig constructor rather than requiring game.js to know
   // about the composer. The render-time transform targets the already-resolved
   // rig root, so appearance/equipment rebuilds do not require retargeting.
+  if (!previewOnly) {
   const previousAttach = legApi.attach.bind(legApi);
   legApi.attach = function composerAwareLegAttach(THREEArg, parent, options = {}) {
     const handle = previousAttach(THREEArg, parent, options);
@@ -711,6 +739,7 @@
     return handle;
   };
   legApi.__playerBodyTransformComposerWrapped = true;
+  }
 
   // ── Render-time composition ───────────────────────────────────────────
   // The player's render-only contributions (channel deltas, camera deadzone,
@@ -891,7 +920,7 @@
   }
   // ── end of render-time composition ──
 
-  if (window.RenderHooks?.register) {
+  if (!previewOnly && window.RenderHooks?.register) {
     window.RenderHooks.register({
       id: 'player-body-composer',
       owner: 'player-body-transform-composer.js',
@@ -902,7 +931,7 @@
       afterRender: () => capturePlayerBodyAfterRender(),
       after: (_ctx, state) => restorePlayerBodyAfterRender(state),
     });
-  } else if (THREE.WebGLRenderer && !THREE.WebGLRenderer.prototype.__playerBodyTransformComposerRenderHook) {
+  } else if (!previewOnly && THREE.WebGLRenderer && !THREE.WebGLRenderer.prototype.__playerBodyTransformComposerRenderHook) {
     const proto = THREE.WebGLRenderer.prototype;
     const originalRender = proto.render;
     proto.render = makeLegacyComposerRender(originalRender);
@@ -944,6 +973,7 @@
   }
 
   window.PlayerBodyTransformComposer = {
+    applyPreviewChannels,
     setChannel,
     touchChannel,
     setHeadAimTarget,
