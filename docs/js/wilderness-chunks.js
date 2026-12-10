@@ -34,7 +34,8 @@
   const lungePath = { x: 0, z: 0, endX: 0, endZ: 0 }; // Synchronous active-view scratch.
   const RESIDENCY_MODES = ['streamed', 'prebuilt', 'gpu']; // Developer-only, applied during the next covered wilderness entry.
   const RESIDENCY_MAX_MS = 120000; // Bounded experiment; return to normal streaming on failure or timeout.
-  const RESIDENCY_CPU_BYTES = 384 * 1024 * 1024; // Estimate of unique chunk buffer storage, not a total process/VRAM limit.
+  const RESIDENCY_CPU_MIB = LOW_MEMORY_STREAMING ? 384 : 768; // Desktop-first experiment; low-memory devices retain a smaller guard.
+  const RESIDENCY_CPU_BYTES = RESIDENCY_CPU_MIB * 1024 * 1024; // Unique chunk buffer storage estimate, not total process/VRAM.
   let requestedResidency = 'streamed';
   try { const saved = localStorage.getItem('hobunjiWildernessResidency'); if (RESIDENCY_MODES.includes(saved)) requestedResidency = saved; } catch (_) {}
   let lastPreparation = null; // Mobile-visible completed/failed experiment, retained across area exits.
@@ -629,7 +630,7 @@
   function preparationSummary(job) {
     if (!job) return null;
     return { mapId:job.mapId, generation:job.generation, mode:job.mode, status:job.status, reason:job.reason||null,
-      loaded:job.loaded, total:job.total, geometryBytes:job.bytes, gpuGeometryCount:job.gpuDone, gpuGeometryTotal:job.gpuTotal,
+      loaded:job.loaded, total:job.total, geometryBytes:job.bytes, geometryBudgetBytes:RESIDENCY_CPU_BYTES, gpuGeometryCount:job.gpuDone, gpuGeometryTotal:job.gpuTotal,
       gpuSkipped:job.gpuSkipped, elapsedMs:Math.round((job.endedAt ?? performance.now())-job.startedAt) };
   }
   function setResidencyMode(mode) {
@@ -645,6 +646,7 @@
     record.group.traverse(object=>{
       if (object.userData?.wildernessChunkDebug) return;
       const geometry=object.geometry;
+      if(geometry && object.userData?.wildernessChunkOwnsGeometry)job.warmGeometries.add(geometry); // Only stable chunk-owned buffers; render proxies may be replaced between frames.
       if (geometry && !job.geometries.has(geometry)) {
         job.geometries.add(geometry);
         for (const attr of [geometry.index,...Object.values(geometry.attributes||{}),...Object.values(geometry.morphAttributes||{}).flat()]) {
@@ -664,7 +666,7 @@
     if (!job || job.status!=='preparing') return;
     job.status='fallback';job.reason=reason;job.endedAt=performance.now();
     lastPreparation=preparationSummary(job);
-    job.gpuIterator?.return?.();job.geometries.clear();
+    job.gpuIterator?.return?.();job.geometries.clear();job.warmGeometries.clear();
     controller.preparation=null;controller.residencyMode='streamed';
     controller.cancelStaged('residency-fallback',true);
     controller.unloadOutside(controller.centerCx,controller.centerCz,true);
@@ -697,7 +699,7 @@
       controller.stepRetiring(Infinity);
       job=controller.preparation={mapId,generation,mode:requestedResidency,status:'preparing',startedAt:performance.now(),
         total:(controller.maxCx+1)*(controller.maxCz+1),loaded:controller.loaded.size,bytes:0,
-        buffers:new WeakSet(),measured:new WeakSet(),geometries:new Set(),gpuDone:0,gpuTotal:0,gpuSkipped:0,gpuIterator:null};
+        buffers:new WeakSet(),measured:new WeakSet(),geometries:new Set(),warmGeometries:new Set(),gpuDone:0,gpuTotal:0,gpuSkipped:0,gpuIterator:null};
       for(let cz=0;cz<=controller.maxCz;cz++)for(let cx=0;cx<=controller.maxCx;cx++)
         controller.enqueue(cx,cz,chebyshev(cx,cz,controller.centerCx,controller.centerCz));
     }
@@ -711,7 +713,7 @@
         return false;
       }
       for(const record of controller.loaded.values())countChunkBuffers(record,job);
-      if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded 384 MiB');
+      if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
       if(controller.loaded.size<job.total){
         if(!controller.staged){
           let next=null;
@@ -731,9 +733,10 @@
           if(!warm)throw Error('GPU warmup unavailable');
           // Include static prop batch geometry already published by the normal renderer.
           for(const root of controller.scene.children||[])if(root.userData?.hobunjiZonePropBatchHolder)countChunkBuffers({group:root},job);
-          if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded 384 MiB');
+          if(job.bytes>RESIDENCY_CPU_BYTES)throw Error('geometry memory estimate exceeded '+RESIDENCY_CPU_MIB+' MiB');
           job.gpuTotal=job.geometries.size;
-          job.gpuIterator=warm(renderer,job.geometries);
+          job.gpuSkipped=job.gpuTotal-job.warmGeometries.size; // Shared geometry and mutable render proxies retain normal renderer ownership.
+          job.gpuIterator=warm(renderer,job.warmGeometries);
         }
         const result=job.gpuIterator.next();
         if(!result.done){
@@ -743,12 +746,12 @@
       }
       job.status=job.gpuSkipped?'partial':'ready';job.reason=job.gpuSkipped?'some attributes use ordinary first draw':null;job.endedAt=performance.now();lastPreparation=preparationSummary(job);
       // Drop measurement references; scene and chunk controller remain the sole geometry owners.
-      job.geometries.clear();job.gpuIterator=null;
+      job.geometries.clear();job.warmGeometries.clear();job.gpuIterator=null;
       return true;
     }catch(error){
       const reason=String(error.message||error);
-      if(job.mode==='gpu'&&job.gpuIterator&&controller.loaded.size===job.total){
-        job.gpuIterator.return?.();job.gpuIterator=null;job.geometries.clear();
+      if(job.mode==='gpu'&&controller.loaded.size===job.total&&job.bytes<=RESIDENCY_CPU_BYTES){
+        job.gpuIterator?.return?.();job.gpuIterator=null;job.geometries.clear();job.warmGeometries.clear();
         job.status='partial';job.reason=reason;job.endedAt=performance.now();controller.residencyMode='prebuilt';
         lastPreparation=preparationSummary(job);
         window.__farmLog?.('[wilderness residency] GPU warmup incomplete: '+reason+'; retaining prebuilt chunks','warn','chunks');
