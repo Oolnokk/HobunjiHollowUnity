@@ -409,7 +409,7 @@
     const offPoseOffset = scaledPoseOffset(s.offPoseOffset, poses.offhand, displacementAxes, baseQuaternion);
     const targetHolderPosition = mirroredBasePosition.add(offPoseOffset);
     const targetHolderQuaternion = s.targetHolderQuaternion.copy(baseQuaternion).multiply(offQ).normalize();
-    const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.unitScale);
+    const targetHolderWorld = s.targetHolderWorld.compose(targetHolderPosition, targetHolderQuaternion, s.ignoredScale); // Keep the source holder scale when transferring a grip-offset child plane.
 
     // Move the duplicated offhand ROOT from the hidden source plane to the exact
     // authored opposite-hand holder transform. The +/-Z bread separation is NOT
