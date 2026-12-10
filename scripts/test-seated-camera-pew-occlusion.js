@@ -4,7 +4,7 @@ const fs = require('node:fs'); // Reads the actual game collector and authored T
 const vm = require('node:vm'); // Executes production camera selection without a renderer.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Exercises the same seat filter shipped to the browser.
 const temple = JSON.parse(fs.readFileSync('docs/config/maps/map_i_temple.json', 'utf8')); // Real pew grid coordinates.
-const pews = temple.furniture.filter(piece => piece.itemKey === 'benchFurniture'); // Neighboring pews must remain camera obstacles.
+const pews = temple.furniture.filter(piece => piece.itemKey === 'benchLongFurniture'); // Neighboring pews must remain camera obstacles.
 assert(pews.length >= 2, 'Temple must contain at least two pews');
 const activePew = pews[0], neighborPew = pews[1]; // Distinct coordinates for the active and adjacent seats.
 const makeRoot = piece => ({ userData: { mapEditorRef: {
@@ -18,8 +18,8 @@ const neighbor = makeRoot(neighborPew); // A distinct pew must still block the c
 const wall = { userData: { cameraObstacle: true }, parent: null }; // Architecture must also keep blocking.
 const obstacles = [occupiedRoot, occupiedChild, occupiedChunk, neighbor, wall]; // Cached scene obstacles from the actual collector.
 const context = {
-  sitInteraction: { furnitureKey: 'bench', col: activePew.col, row: activePew.row, phase: 'active' },
-  DECORATIVE_FURNITURE_DEFS: { bench: { itemKey: 'benchFurniture' } },
+  sitInteraction: { furnitureKey: 'benchLong', col: activePew.col, row: activePew.row, phase: 'active' },
+  DECORATIVE_FURNITURE_DEFS: { benchLong: { itemKey: 'benchLongFurniture' } },
   PROCESSING_FURNITURE_DEFS: {},
   currentArea: 'map_i_temple',
   _isZoneArea: () => false, _isBuildingArea: area => area.startsWith('map_i_'),
@@ -40,7 +40,7 @@ context.sitInteraction.phase = 'out';
 assert.equal(context.collect().length, 2, 'standing up must not collide with the seat until the transition finishes');
 context.sitInteraction = null;
 assert.equal(context.collect().length, obstacles.length, 'the normal camera collision list returns after standing');
-context.sitInteraction = { furnitureKey: 'benchFurniture', col: activePew.col, row: activePew.row, phase: 'active' };
+context.sitInteraction = { furnitureKey: 'benchLongFurniture', col: activePew.col, row: activePew.row, phase: 'active' };
 assert.equal(context.collect().length, 2, 'direct item-key seats are supported in addition to the runtime furniture key');
 context.currentArea = 'map_i_other';
 assert(!context.isOccupied(occupiedRoot), 'the seat filter cannot mistakenly suppress furniture in another building');

@@ -20,16 +20,16 @@ const time = minutes => ({ minutes, weekday: 'Anan', dateOrdinal: 3 });
 const communion = Layout.getEffectiveMapData(temple, time(60));
 assert.equal(communion.activeLayoutId, 'spirit_communion');
 const benches = communion.npcStations.filter(station => station.roles?.includes('spirit_communion'));
-assert.equal(benches.length, 14, 'seven communion benches expose two seats each');
-assert.equal(new Set(benches.map(station => station.id)).size, 14, 'each seat has its own id');
+assert.equal(benches.length, 21, 'seven communion benches expose three seats each');
+assert.equal(new Set(benches.map(station => station.id)).size, 21, 'each seat has its own id');
 for (const station of benches) {
   const bench = communion.furniture.find(piece => piece.id === station.furnitureId);
-  assert(bench && bench.itemKey === 'benchFurniture', 'every seat has a present physical bench');
+  assert(bench && bench.itemKey === 'benchLongFurniture', 'every seat has a present physical bench');
   assert.equal(station.sourceFurnitureId, bench.id, 'seat follows the furniture instance');
   assert.equal(station.col, bench.col + (bench.postX || 0));
   assert.equal(station.row, bench.row + (bench.postZ || 0));
   assert.equal(station.rotY, bench.rotY);
-  assert.equal(station.seatIndex === 0 || station.seatIndex === 1, true);
+  assert.equal([0, 1, 2].includes(station.seatIndex), true);
   assert.equal(station.lookAt.col, 9);
   assert.equal(station.lookAt.row, 9);
 }
@@ -37,7 +37,7 @@ assert(communion.npcStations.some(station => station.id === 'station_temple_alta
 const communionFurnitureIds = new Set(communion.furniture.map(piece => piece.id)); // The layout's actual furniture is authoritative for any bound NPC station.
 const absentPews = temple.npcStations.filter(station => station.sourceFurnitureId
   && !communionFurnitureIds.has(station.sourceFurnitureId)); // Old temple-service benches are not present in this midnight layout.
-assert.equal(absentPews.length, 11, 'all eleven ordinary pew stations are displaced during Communion');
+assert.equal(absentPews.length, 24, 'all twenty-four ordinary pew stations are displaced during Communion');
 for (const pew of absentPews) {
   assert(!communion.npcStations.some(station => station.id === pew.id),
     'phantom pew station ' + pew.id + ' must not be offered to idle or social NPCs');
@@ -59,13 +59,13 @@ Layout.setFlag('templeWedding', false);
 load('docs/js/npc-scheduling.js');
 sandbox.window.NpcScheduling.init({
   normalizeNpcArea: area => area,
-  decorativeFurnitureDefs: { bench: { sit: true }, stool: { sit: true } },
-  getDecorativeFurnitureKeyByItemKey: key => ({ benchFurniture: 'bench', stoolFurniture: 'stool' })[key] || '',
+  decorativeFurnitureDefs: { benchLong: { sit: true }, stool: { sit: true } },
+  getDecorativeFurnitureKeyByItemKey: key => ({ benchLongFurniture: 'benchLong', stoolFurniture: 'stool' })[key] || '',
 });
 sandbox.window.NpcScheduling.registerNpcStations(communion.npcStations, 'map_i_temple');
 const candidates = sandbox.window.NpcScheduling.findStationsByRole('spirit_communion', { area: 'map_i_temple' });
-assert.equal(candidates.length, 14, 'NPC scheduling sees all event seat slots');
-assert(candidates.every(station => station.pose === 'sit' && station.furnitureId && station.furnitureKey === 'bench'));
+assert.equal(candidates.length, 21, 'NPC scheduling sees all event seat slots');
+assert(candidates.every(station => station.pose === 'sit' && station.furnitureId && station.furnitureKey === 'benchLong'));
 
 let snapshots = {};
 sandbox.window.__farmDebugTools = {
@@ -132,8 +132,8 @@ console.log('Spirit Communion reactive seating tests passed');
   const context = {
     calendar: { day: 3, time01: 0.05 }, npcWalkers: walkers,
     normalizeNpcArea: value => value, getCurrentArea: () => area,
-    getDecorativeFurnitureKeyByItemKey: key => ({ benchFurniture: 'bench', stoolFurniture: 'stool' })[key],
-    decorativeFurnitureDefs: { bench: { sit: true }, stool: { sit: true } },
+    getDecorativeFurnitureKeyByItemKey: key => ({ benchLongFurniture: 'benchLong', stoolFurniture: 'stool' })[key],
+    decorativeFurnitureDefs: { benchLong: { sit: true }, stool: { sit: true } },
     getSharedSchedules: () => [], getWorldNpcPaths: () => [],
     isBuildingArea: value => value.startsWith('map_i_'), buildingScenes: new Map([[area, true]]),
     loadBuildingScene() {},
@@ -143,7 +143,7 @@ console.log('Spirit Communion reactive seating tests passed');
   scheduling.init(context);
   const active = live.window.MapLayoutSystem.getEffectiveMapData(temple, time(60)); // Includes the real interior furniture grid transform.
   scheduling.registerNpcStations(active.npcStations, area);
-  assert.equal(scheduling.findStationsByRole('spirit_communion', { area }).length, 14);
+  assert.equal(scheduling.findStationsByRole('spirit_communion', { area }).length, 21);
   live.window.NpcActivities.init({
     ...context, resolveNpcStationTarget: scheduling.resolveNpcStationTarget,
     findStationsByRole: scheduling.findStationsByRole,
