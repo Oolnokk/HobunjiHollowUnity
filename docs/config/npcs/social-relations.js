@@ -290,7 +290,7 @@
       npcId: rec?.id || null,
       activeScheduleId: active?.id || null,
       assignedStationId: rec ? stationIdByNpc.get(rec.id) || null : null,
-      latestChange: 'Morning Temple Service now interrupts ordinary villager routines; lost pews 1-5 are backfilled at runtime.',
+      latestChange: 'Morning Temple Service uses 24 map-authored pew slots; player-occupied seats are skipped and no overflow NPCs are stacked.',
     };
   }
 

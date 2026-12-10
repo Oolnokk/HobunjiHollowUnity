@@ -200,9 +200,12 @@ const templeBenchPiece = (templeMap.furniture || []).find(piece =>
     && Number(piece.gridW) === 3 && Number(piece.gridD) === 1
     && Number(piece.postSZ) === 0.75
 ); // Used to target the migrated grid-native temple bench whose 3-tile footprint remains native width at runtime.
-assert(templeBenchPiece, 'temple map should contain the known grid-native two-seat bench regression fixture');
+assert(templeBenchPiece, 'temple map should contain the known grid-native three-seat bench regression fixture');
 const benchEffective = window.MapLayoutSystem.getEffectiveMapData({ id: 'temple_bench_regression', furniture: [templeBenchPiece] }); // Used to run the real saved placement through production aliasing.
 const benchAliasKey = benchEffective.furniture[0].seatSurfaceFurnitureKey; // Used to resolve the real bench placement's runtime seat metadata key while its visual key remains benchLongFurniture.
+assert.strictEqual(window.SeatSurfacePlacementTransform.baseKeyFor(benchAliasKey), 'benchLong', 'NPC handoff aliases retain their original pew type');
+assert.strictEqual(window.SeatSurfacePlacementTransform.baseKeyFor(chairAliasKey), 'chairSimple', 'chairs are not misidentified as pews');
+assert.strictEqual(benchData.seatAnchors.length, 3, 'the long bench has three genuine authored anchors');
 const transformedBenchData = window.AuthoredFurniture.peek(benchAliasKey); // Used to verify every authored bench seat inherits the saved post transform.
 const effectiveBenchPiece = benchEffective.furniture[0]; // Grid placement has already become the exact legacy transform the renderer consumes.
 const effectiveBenchYaw = Number(effectiveBenchPiece.rotY || 0) * Math.PI / 180;
