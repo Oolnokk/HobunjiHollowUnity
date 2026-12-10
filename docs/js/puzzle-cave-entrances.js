@@ -626,6 +626,7 @@
     for(const portal of portals){
       ensureIndependentTransitions(key,portal); // Creates dedicated transitions in both layout and loaded scene without generating a den.
       const saved=stateFor(portal);portal.solved=!!saved.solved||!!saved.spent;portal.rise=portal.solved?1:0;
+      if(portal.requiresSong&&!portal.solved) portal.difficulty = root.CaveSiteSystem?.puzzleDifficultyFor?.(portal.site, 'exterior', hash(portal.site.signature+':outdoor-difficulty') / 4294967296) ?? portal.difficulty;
       if(portal.requiresSong&&!portal.solved){
         try{attachMusic(portal);}
         catch(error){
