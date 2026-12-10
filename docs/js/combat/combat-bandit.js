@@ -2802,6 +2802,17 @@
       c._banditTactic = prep.t >= prep.duration ? 'charged-ready' : 'charging';
       return { aimAngle: towardAngle, moving };
     }
+    // A ruin bomb carrier is transporting a burden, not duelling the statue.
+    // Use the shared collision/status-aware mover directly, without melee slots, standoff rings or staged swings.
+    if (c.isHarlyaoDemolitionist && targetPlayer.isEncounterProxy) {
+      releaseBanditApproach(c);
+      const plantRange = (window.RuinEncounters?.CONFIG?.plantRangeTiles ?? 2.4) * deps.TILE; // Stop within the encounter's existing bomb planting range.
+      const speed = (window.RuinSolver?.ENEMY?.demolitionistSpeed ?? 4.5) * deps.TILE; // Tile-scaled running pace, shared with the ruin solver's tuning.
+      const moving = !c.prone && distToPlayer > plantRange
+        ? deps.moveCreatureToward(c, targetPlayer.x, targetPlayer.y, speed, dt) : false;
+      c._banditTactic = 'demolitionist-delivery'; // Existing mobile combat diagnostics expose the objective pursuit.
+      return { aimAngle: towardAngle, moving };
+    }
     // A fight the player is not part of only has to look like combat:
     // js/combat/npc-duel-staging.js replaces the decision step below with a
     // cheap staged duel and hands back here (null) once the player gets involved.

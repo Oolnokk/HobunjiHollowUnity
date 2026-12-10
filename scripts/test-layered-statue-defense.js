@@ -15,6 +15,7 @@ for(const key of ['ruinDefensePlinth','keyStatueDispenser','ruinPillarBroken']){
 }
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.behavior,'burdenPlate');
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.requiredBurdenKind,'keyStatue');
+assert.equal(Defense.PRESS_SECONDS,60,'the defense lasts a full minute');
 assert.equal(authoredAssets.ruinDefensePlinth.puzzle?.motion?.durationSeconds,Defense.PRESS_SECONDS);
 assert.equal(authoredAssets.keyStatueDispenser.puzzle?.behavior,'keyStatue');
 assert.equal(authoredAssets.keyStatueDispenser.puzzle?.payloadPartId,'key_statue_button');
@@ -105,7 +106,7 @@ async function flush(){
   assert(one.dispensers.every(d=>d.statueVisual==='harlyaoGhostArmy'),
     'the skeleton fight, not unrelated statue dispensers, opts into the carved Ghost Army soldier');
   assert.equal(one.nodes.get(rec.plinthId).userData.__puzzleOverride.motion.durationSeconds,Defense.PRESS_SECONDS,
-    'authored plinth and combat waves use the exact same 30-second objective clock');
+    'authored plinth and combat waves use the exact same 60-second objective clock');
   assert.equal(one.encounters.length,1,'one real combat encounter per defence chamber');
   const combat=one.encounters[0];
   assert.equal(combat.objective.plinthId,rec.plinthId);

@@ -156,7 +156,7 @@ const meleeContext={
   claimBanditQueueRing:()=>({angle:0,ringIndex:0}),
   banditDirectional:()=>true,banditAttackTurnOwner:()=>null,banditChargeOwner:()=>null,
   claimBanditAttackTurn:()=>true,releaseBanditAttackTurn(){},
-  releaseBanditCharge(){},beginBanditPreparedCharge:()=>false,
+  releaseBanditCharge(){},releaseBanditApproach(){},beginBanditPreparedCharge:()=>false,
   banditFacingSlotAngle:slot=>slot.angle,
   banditBehindTarget:behind,banditBackstabFlankPoint:flankPoint,
   banditQuickAttackConditions:(c,target)=>({behind:behind(c,target),exhausted:false,lowHealth:false}),
@@ -175,6 +175,19 @@ const updateMelee=vm.runInNewContext(
 const meleeDef={banditAbilityLoadout:{tap1:'swingCombo',tap2:'backstabFlick',hold1:null,hold2:null},
   backstabFlankMaxSeconds:2,backstabRetrySeconds:2.5,banditStandoffMaxTiles:3.6,banditStandoffTierStepTiles:.2,
   chaseSpeed:290,moveSpeed:118,attackRangePx:55,attackStaminaCost:12}; // One actual ordinary bandit definition with no ranged slot.
+// Execute the real delivery branch with a contested melee queue: the carrier must ignore that queue.
+const deliveryTarget={x:660,y:0,health:1e9,isEncounterProxy:true,creatureKey:'encounterStatueProxy'};
+const carrier={x:0,y:0,state:'chase',facing:0,def:meleeDef,isHarlyaoDemolitionist:true};
+hasSlot=false;
+for(let frame=0;frame<30;frame++) updateMelee(carrier,.1,deliveryTarget,Math.hypot(deliveryTarget.x-carrier.x,deliveryTarget.y-carrier.y));
+assert(Math.hypot(deliveryTarget.x-carrier.x,deliveryTarget.y-carrier.y)<=2.4*movingDeps.TILE,'carrier arrives within planting distance in three seconds');
+assert.equal(carrier._banditTactic,'demolitionist-delivery');
+const deliveryX=carrier.x; // Once in range, the encounter owns planting rather than the ordinary melee AI.
+updateMelee(carrier,.1,deliveryTarget,0);
+assert.equal(carrier.x,deliveryX);
+assert.equal(quickFires+comboFires,0,'delivery never attacks the statue proxy');
+hasSlot=true;
+meleeMoves.length=0;
 const actualFighter={x:300,y:0,state:'chase',facing:0,def:meleeDef,stamina:100,attackCooldownT:0,
   _banditComboIndex:0,_banditStrafePhase:.5}; // Starts in front and is not already executing an attack.
 const actualTarget={x:0,y:0,angle:0,health:100,maxHealth:100,stamina:100,maxStamina:100}; // Fixed-facing enemy lets flanking succeed.
