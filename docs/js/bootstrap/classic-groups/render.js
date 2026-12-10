@@ -12,7 +12,7 @@
     "js/sky-dome-node-materials.js?v=20261205skyTsl1", // TSL sky/cloud materials sky-dome.js uses under WebGPURenderer.
     "js/grass-billboard-node-materials.js?v=20261205nodeParity2", // TSL grass/weed billboards vegetation-crop-rendering.js uses under WebGPURenderer.
     "js/outline-node-materials.js?v=20261205outlineTsl1", // TSL shell/target/material-ID outline overrides under WebGPURenderer (world-render-pipeline.js, outline-render-performance.js).
-    "js/character-visuals.js?v=20261204slushActorBlend1", // Character enumeration + visual capability table; game.js registers the provider.
+    "js/character-visuals.js?v=20261210portraitBreathing1", // Character enumeration + visual capability table; game.js registers the provider.
     "js/character-held-tools.js?v=20261206h797412a", // Held tool/weapon planes for any character; game.js calls init() in its tool section.
     "js/aux-pass-root-prune.js?v=20261210sw04a1", // Hides static scenery roots for the PNG-depth/outline passes only; called by world-render-pipeline.js.
     "js/world-render-pipeline.js?v=20261210marchPerf1", // Pass order, outline materials/targets and render scopes; game.js calls init() after its camera exists.
