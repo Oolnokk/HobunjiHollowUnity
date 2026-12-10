@@ -135,7 +135,8 @@
   }
 
   const LANDMARK_CACHE_TTL_MS = 1000; // Rechecks changing provider membership while standing still (harvested herbs, new camps, streaming chunks).
-  const LANDMARK_MARGIN_TILES = 1; // A tile-center prefilter includes every position reachable within that tile before the next event.
+  const LANDMARK_CELL_TILES = 4; // Cache static candidate providers by a small spatial cell rather than every individual tile.
+  const LANDMARK_MARGIN_TILES = Math.SQRT2 * LANDMARK_CELL_TILES / 2; // Conservative center-to-corner distance; exact live range checks remain unchanged.
   let landmarkCache = { scene: null, col: NaN, row: NaN, multiplier: NaN, at: -Infinity, candidates: [] }; // Holds only nearby stationary landmark roots, not moving actors.
   let landmarkRebuilds = 0; // Dev/mobile counter for static provider rescans.
   let landmarkReuses = 0; // Dev/mobile counter for static provider scans avoided.
@@ -143,6 +144,10 @@
 
   function invalidateLandmarkCache() {
     landmarkCache.at = -Infinity; // Forces the next active Sense scan to consult scene owners again.
+  }
+
+  function invalidateLandmarkScope(event) {
+    if (event?.reason !== 'tile') invalidateLandmarkCache(); // Initial/area transitions invalidate; cell identity is checked directly on each Sense scan.
   }
 
   function releaseLandmarkCache() {
@@ -153,8 +158,8 @@
   }
 
   function nearbyLandmarks(scene, player, now, senseRangeMultiplier) {
-    const col = Math.floor(player.x); // Uses the same world-tile coordinates as the central player transition event.
-    const row = Math.floor(player.z); // Used to reuse source enumeration while the player remains in this tile.
+    const col = Math.floor(player.x / LANDMARK_CELL_TILES); // Integer cell, including negative world coordinates.
+    const row = Math.floor(player.z / LANDMARK_CELL_TILES); // Shared candidate window for all tiles in this cell.
     if (landmarkCache.scene === scene && landmarkCache.col === col && landmarkCache.row === row &&
         landmarkCache.multiplier === senseRangeMultiplier && now >= landmarkCache.at &&
         now - landmarkCache.at < LANDMARK_CACHE_TTL_MS) {
@@ -162,6 +167,8 @@
       return landmarkCache.candidates;
     }
 
+    const timing = window.PerfProfiler?.begin?.('tile work: sense landmark candidates'); // Records only actual provider rebuilds.
+    try {
     // Scene owners retain authority; never cache whole-scene traversals or moving actors.
     const denEntrances = scene.children?.find(root => root.name === 'animalDenEntrances');
     const sources = {
@@ -175,15 +182,16 @@
       herbClusters: window.CliffRouteNetwork?.senseTargets?.(scene) || [],
     };
     lastStats.landmarkSources = Object.fromEntries(Object.entries(sources).map(([kind, roots]) => [kind, roots.length]));
-    const candidates = []; // Only stationary landmark geometry near this tile remains in the 150ms live distance checks.
+    const candidates = []; // Only stationary landmark geometry near this cell remains in the 150ms live distance checks.
+    const centerX = (col + 0.5) * LANDMARK_CELL_TILES, centerZ = (row + 0.5) * LANDMARK_CELL_TILES; // Cell center used for the conservative prefilter.
     for (const [kind, roots] of Object.entries(sources)) for (const entry of roots) {
       const root = entry?.root || entry;
       if (!root || sceneOf(root) !== scene) continue;
       const anchor = entry?.anchor; // Site-center override supplied by camp owners, if any.
       const p = Number.isFinite(anchor?.x) && Number.isFinite(anchor?.z) ? anchor : worldPos(root);
       const rangeTiles = LANDMARK_RANGE_TILES[kind]; // Preserves category-specific discovery distances.
-      const maxDist = rangeTiles * senseRangeMultiplier + LANDMARK_MARGIN_TILES; // Includes borderline targets as the player moves within one tile.
-      const dx = p.x - (col + 0.5), dz = p.z - (row + 0.5); // Axis rejection avoids hypot for obviously distant landmarks.
+      const maxDist = rangeTiles * senseRangeMultiplier + LANDMARK_MARGIN_TILES; // Includes every possible in-range root from any point in the cell.
+      const dx = p.x - centerX, dz = p.z - centerZ; // Axis rejection avoids hypot for obviously distant landmarks.
       if (Math.abs(dx) > maxDist || Math.abs(dz) > maxDist) continue;
       if (Math.hypot(dx, dz) <= maxDist) {
         candidates.push({ root, anchor, rangeTiles });
@@ -192,6 +200,9 @@
     landmarkCache = { scene, col, row, multiplier: senseRangeMultiplier, at: now, candidates };
     landmarkRebuilds++;
     return candidates;
+    } finally {
+      window.PerfProfiler?.end?.(timing);
+    }
   }
 
   function collectTargets(now) {
@@ -347,7 +358,7 @@
   function init(injectedDeps) {
     deps = injectedDeps;
     unsubscribeTileEvents?.();
-    unsubscribeTileEvents = window.PlayerTileEvents?.subscribe?.(invalidateLandmarkCache) || null; // Central tile/area event invalidates only stationary discovery.
+    unsubscribeTileEvents = window.PlayerTileEvents?.subscribe?.(invalidateLandmarkScope) || null; // Area/reset events invalidate; ordinary motion uses the live cell key.
     releaseLandmarkCache(); // A fresh runtime cannot reuse the previous game's scene roots.
     bindButton();
     return api;
@@ -369,7 +380,7 @@
     debugSnapshot: () => ({
       active,
       ...lastStats,
-      landmarkCache: { rebuilds: landmarkRebuilds, reuses: landmarkReuses, candidates: landmarkCache.candidates.length, ttlMs: LANDMARK_CACHE_TTL_MS, holdingScene: !!landmarkCache.scene }, // Visible through PerceptionMode.debugSnapshot on mobile.
+      landmarkCache: { rebuilds: landmarkRebuilds, reuses: landmarkReuses, candidates: landmarkCache.candidates.length, ttlMs: LANDMARK_CACHE_TTL_MS, cellTiles: LANDMARK_CELL_TILES, holdingScene: !!landmarkCache.scene }, // Visible through PerceptionMode.debugSnapshot on mobile.
       landmarkRanges: LANDMARK_RANGE_TILES, // Unbuffed base radii remain available for mobile debugging.
       rangeMultiplier: rangeMultiplier(), // Current food/potion multiplier is visible without browser devtools.
       ordinaryRangeTiles: effectiveRangeTiles(RANGE_TILES), // Current regular silhouette reveal radius in tiles.

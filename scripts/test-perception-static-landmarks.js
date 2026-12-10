@@ -64,17 +64,21 @@ assert.ok(ctx.PerceptionMode.debugSnapshot().landmarkCache.reuses >= 1);
 player.x = 1.1; // Tile changed, but its enclosing wilderness chunk has not.
 ctx.PlayerTileEvents.update('zone', player.x * 64, player.z * 64, 64);
 ctx.PerceptionMode.update(400);
-assert.strictEqual(banditProviderCalls, 2, 'tile transition invalidates static provider candidates');
+assert.strictEqual(banditProviderCalls, 1, 'tile transition inside a cell reuses static provider candidates');
+player.x = 4.1;
+ctx.PlayerTileEvents.update('zone', player.x * 64, player.z * 64, 64);
+ctx.PerceptionMode.update(600);
+assert.strictEqual(banditProviderCalls, 2, 'cell transition refreshes static provider candidates');
 
 staticRoot.visible = false;
-ctx.PerceptionMode.update(600);
+ctx.PerceptionMode.update(800);
 assert.strictEqual(ctx.PerceptionMode.debugSnapshot().byCategory.landmark || 0, 0,
   'landmarks hidden or detached while stationary are rejected on live checks');
 
 const oldRoot = staticRoot; // Represents a harvested/retired root replaced by the real scene owner.
 oldRoot.parent = null;
 staticRoot = makeRoot(2, 0.5);
-ctx.PerceptionMode.update(800);
+ctx.PerceptionMode.update(1000);
 assert.strictEqual(banditProviderCalls, 2, 'static owner membership is cached briefly while standing still');
 assert.strictEqual(ctx.PerceptionMode.debugSnapshot().byCategory.landmark || 0, 0,
   'detached roots do not linger in the silhouette even before provider TTL expiry');
@@ -107,5 +111,17 @@ activeScene = scene;
 ctx.PerceptionMode.update(2400);
 assert.strictEqual(ctx.PerceptionMode.debugSnapshot().byCategory.landmark, 1,
   'Sense re-collects stationary landmarks after a temporary scene transition');
+
+// A candidate near the far corner of a negative cell must be admitted before it enters precise range.
+player.x = -3.9; player.z = -3.9; staticRoot = makeRoot(16.8, 16.8);
+ctx.PlayerTileEvents.update('zone', player.x * 64, player.z * 64, 64);
+ctx.PerceptionMode.update(2600);
+const beforeCorner = banditProviderCalls; // Compare provider scans before and after movement within the negative cell.
+assert.strictEqual(ctx.PerceptionMode.debugSnapshot().byCategory.landmark || 0, 0);
+player.x = -0.01; player.z = -0.01;
+ctx.PlayerTileEvents.update('zone', player.x * 64, player.z * 64, 64);
+ctx.PerceptionMode.update(2800);
+assert.strictEqual(banditProviderCalls, beforeCorner, 'negative-cell corner movement reuses the same padded candidates');
+assert.strictEqual(ctx.PerceptionMode.debugSnapshot().byCategory.landmark, 1, 'conservative padding cannot hide a newly in-range landmark');
 
 console.log('Stationary Perception landmark caching and moving-actor tests passed.');

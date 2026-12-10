@@ -28,12 +28,21 @@
     current = next;
     lastEvent = event;
     transitions++;
-    for (const listener of [...listeners]) {
-      try { listener(event); }
-      catch (error) {
-        subscriberErrors++;
-        console.error('[player-tile-events] subscriber failed', error);
+    const profiler = window.PerfProfiler; // Existing opt-in hitch/Pixel Probe timing owner.
+    const dispatchTiming = profiler?.begin?.('tile event: dispatch'); // Inclusive; no clock reads when recording is off.
+    try {
+      for (const listener of [...listeners]) {
+        const timing = dispatchTiming && profiler.begin('tile event: listener ' + (listener.name || 'anonymous')); // Only allocate labels while recording.
+        try { listener(event); }
+        catch (error) {
+          subscriberErrors++;
+          console.error('[player-tile-events] subscriber failed', error);
+        } finally {
+          if (timing) profiler.end(timing);
+        }
       }
+    } finally {
+      if (dispatchTiming) profiler.end(dispatchTiming);
     }
     return true;
   }

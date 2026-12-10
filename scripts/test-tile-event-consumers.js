@@ -7,6 +7,7 @@ const vm = require('node:vm');
 // ---- WildernessMap fog reveal -------------------------------------------------
 let listeners = new Set();
 let worldLookups = 0, now = 0;
+let metadataReads = 0, sceneryChecks = 0; // Count actual storage reads and static scene revalidation calls.
 let worldId = 'w', year = 1, activeArea = 'zone'; // Exercise scope changes even when the player remains on the same tile.
 const layouts = new Map([['zone', { cols: 40, rows: 40, tiles: [], localeInstances: [] }],
   ['other', { cols: 40, rows: 40, tiles: [], localeInstances: [{ localeId:'other-landmark', name:'Other', category:'misc', x:5, y:5 }] }]]);
@@ -16,7 +17,8 @@ const player = { x: 5, y: 5 };
 const ctx = {
   console, Map, Set, Math, Number, Object, Array, Uint8Array, JSON,
   btoa: v => Buffer.from(v, 'binary').toString('base64'), atob: v => Buffer.from(v, 'base64').toString('binary'),
-  localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+  localStorage: { getItem: k => { if (k === 'hobunjiSaveMeta') metadataReads++; return store.get(k) ?? null; }, setItem: (k, v) => store.set(k, v) },
+  WildernessLandmarkScenery: { update: () => { sceneryChecks++; } },
   document: { getElementById: () => null },
   DevCompanion: { registerStateProvider: (key, provider) => providers.set(key, provider) },
   WildernessMapGenerator: { zoneMapIds: () => ['zone', 'other'] },
@@ -45,6 +47,7 @@ assert.equal(worldLookups, afterFirst, 'standing still does no lookups between e
 player.x = 6; for (const l of listeners) l({});
 ctx.WildernessMap.updateFogAroundPlayer();
 assert(worldLookups > afterFirst, 'a tile event triggers a reveal pass');
+assert.equal(sceneryChecks, 1, 'moving across a tile does not revalidate static scenery inside its cadence');
 const workAfterEvent = providers.get('wildernessFogWork')();
 const secondEncoding = providers.get('wildernessFogEncoding')();
 assert.equal(secondEncoding.blocksEncoded - firstEncoding.blocksEncoded, 1, 'frontier dirties only its first encoding block');
@@ -104,6 +107,17 @@ assert.equal(counters().passes,beforeInvalid,'invalid movement never establishes
 player.x=20; ctx.WildernessMap.init(mapDeps);
 full=counters().full; ctx.WildernessMap.updateFogAroundPlayer();
 assert.equal(counters().full,full+1,'reinitialization drops previous frontier proof');
+// Known locales use the storage guard's live revision; unguarded hosts retain storage reads.
+store.set('hobunjiSaveMeta', JSON.stringify({worlds:[{id:'w2',discoveredLocales:{'other-landmark':{name:'Other'}}}]}));
+let revision = 1; // Simulates the guard tracking locale metadata writes.
+ctx.HobunjiStorageQuota = { getSaveMetaLocaleRevision: () => revision };
+player.x=5; player.y=5; const beforeKnown=metadataReads;
+for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(metadataReads,beforeKnown+1,'first guarded discovery reads metadata');
+player.x=6; for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(metadataReads,beforeKnown+1,'repeated movement past a known locale reuses guarded metadata');
+revision++; player.x=7; for(const l of listeners) l({}); ctx.WildernessMap.updateFogAroundPlayer();
+assert.equal(metadataReads,beforeKnown+2,'changed metadata revision forces a new read');
 ctx.WildernessMap.init({ ...{}, _zoneLayouts: new Map(), tothalWorldId: () => 'w', currentTothalYear: () => 1, _isZoneArea: () => false, getCurrentArea: () => 'x', showToast() {}, player, TILE: 1, npcWalkers: [], WMAP_ZONE_LABELS: {} });
 assert.equal(listeners.size, 1, 're-init replaces rather than stacks the subscription');
 assert.equal(providers.size, 2, 're-init replaces both mobile fog providers');
