@@ -164,3 +164,69 @@ assert(arc('backstabFlick') > arc('reelingStrike') &&
   arc('reelingStrike') > arc('opportunistJab'),
   'blindside and stagger follow-through are broader than the opportunistic snap');
 console.log('Quick Attack poses reflect their combat opportunities');
+
+
+// Sample the actual strike interpolator, including body-clear routing, spacing
+// and torso rotation. Test the forward axis of a range of representative
+// weapon lengths (not just the holder endpoints). These are canonical
+// authoring-space probes, not a substitute for rendered species/weapon tests.
+{
+  const sap = window.SharedAttackPose;
+  const spacing = window.MeleePoseSpacing;
+  const baseX = spacing.calibration.maoAoToolBase.x;
+  const lengths = [.20, .35, .50, .75, 1.0];
+  const wf = .3, sf = .5, hf = .7;
+  for (const id of Object.keys(T.QUICK_ATTACKS)) {
+    for (const combo of ['pokeCombo', 'swingCombo']) {
+      const raw = T.poseFor(T.quickTemplateId(id, combo));
+      const pose = spacing.adjustPoseSet(raw);
+      const thrust = combo === 'pokeCombo';
+      // Probe both handednesses and a range of hypothetical hand-anchor widths.
+      for (const sign of (thrust ? [1, -1] : [raw.dirSign])) {
+        for (const width of (thrust ? [.15, Math.abs(baseX), .35] : [Math.abs(baseX)])) {
+          const anchor = -width * sign;
+          const sample = sap.createSample();
+          const nearest = lengths.map(() => Infinity);
+          const previousTipZ = lengths.map(() => -Infinity);
+          let previous = null, maxForward = -Infinity;
+          for (let i = 0; i <= 100; i++) {
+            sap.samplePose(sample, pose, sap.STYLE_NEUTRAL_POSE[raw.style],
+              wf + (sf - wf) * i / 100, wf, sf, hf, sign, 1, 'attack',
+              -anchor, 0, width * .6);
+            const b = sample.bodyYawRad, yaw = b + sample.yawRad;
+            const x = anchor + sample.x, z = sample.z;
+            const point = { x: x * Math.cos(b) + z * Math.sin(b),
+              y: sample.y, z: -x * Math.sin(b) + z * Math.cos(b) };
+            const axis = { x: Math.sin(yaw) * Math.cos(sample.pitchRad),
+              y: -Math.sin(sample.pitchRad), z: Math.cos(yaw) * Math.cos(sample.pitchRad) };
+            assert(Object.values(point).every(Number.isFinite), id + ': finite strike path');
+            maxForward = Math.max(maxForward, point.z);
+            if (thrust) {
+              for (let j = 0; j < lengths.length; j++) {
+                const tipX = point.x + lengths[j] * axis.x;
+                const tipZ = point.z + lengths[j] * axis.z;
+                assert(tipZ >= previousTipZ[j] - 1e-8, id + ': tip advances throughout the thrust');
+                previousTipZ[j] = tipZ;
+                if (tipZ > 0) nearest[j] = Math.min(nearest[j], Math.abs(tipX));
+              }
+            } else if (previous && i > 1 && i < 100) {
+              // In the Hatchet sweep basis its cutting edge points along +Z.
+              // Test that the edge leads the holder, rather than dragging behind.
+              const dx = point.x - previous.x, dy = point.y - previous.y, dz = point.z - previous.z;
+              assert(dx * axis.x + dy * axis.y + dz * axis.z > 0,
+                id + ': sweep edge leads the sampled travel');
+            }
+            previous = point;
+          }
+          assert(maxForward > .5, id + ': holder reaches the forward space');
+          if (thrust) {
+            const tolerance = width === Math.abs(baseX) ? .06 : width * .46;
+            for (const distance of nearest) assert(distance < tolerance,
+              id + ': representative thrust tip traverses the front corridor');
+          }
+        }
+      }
+    }
+  }
+}
+console.log('Sampled Quick Attack thrust corridors and leading sweep edges match authored intent');
