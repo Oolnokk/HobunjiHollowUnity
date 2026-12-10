@@ -82,6 +82,24 @@ const snapshot = audio.combatSfxDebugSnapshot();
 assert.equal(snapshot.spatial.source, 'bottom', 'mobile origin diagnostics identify the current source');
 assert.equal(snapshot.spatial.verticalTiles, 8, 'mobile diagnostics expose ravine height difference');
 
+// Stacked ruin floors share x/z with terrain far below the actual combatants.
+player.height = 12;
+const elevated = { x: 0, y: 0, areaId: area, height: 12 };
+const beforeElevated = played.length; // Track playback, not just a requested cue.
+audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, elevated);
+assert.equal(played.length, beforeElevated + 1, 'same-floor melee contact is audible above the terrain');
+assert.equal(played.at(-1).volume, 1);
+audio.playRangedImpactSfx(0, 0, area, 1, 12);
+assert.equal(played.at(-1).url, 'impact.mp3');
+assert.equal(played.at(-1).volume, 1);
+audio.playCounterShieldBlockSfx(0, 0, area, player);
+assert.equal(played.at(-1).url, 'block.mp3');
+const beforeLowerFloor = played.length;
+audio.playWeaponHitSfx('sharp', 0, 0, area, 1, 'medium', false, rim);
+audio.playWeaponHitSfx('sharp', 0, 0, elsewhere.areaId, 1, 'medium', false, elevated);
+assert.equal(played.length, beforeLowerFloor, 'lower-floor and other-area impacts remain inaudible');
+player.height = 0;
+
 const core = fs.readFileSync('docs/js/combat/combat-core.js', 'utf8'); // Confirms NPC staged actions now pass their real attacker as the sound source.
 assert.match(core, /playWeaponSlashSfx\?\.\(action\.data\?\.sfxPitch, action\.data\?\.comboStep, action\.data\?\.attacker \|\| deps\?\.player\)/);
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Ensures the audio module actually receives terrain and rendered actor heights.

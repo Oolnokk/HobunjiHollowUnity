@@ -5,7 +5,7 @@
     "js/mount-system.js?v=20261208sharedRockAudit2",
     "js/mounted-camera-follow.js?v=20261202forwardCamera2",
     "js/companion-movement-speed.js?v=20261124companionRebase1",
-    "js/audio-system.js?v=20261210fullBoot3",
+    "js/audio-system.js?v=20261210ruinImpactHeight1",
     "js/honeyfuzzle-audio.js?v=20261210fullBoot3",
     "js/scratchbones-emoji-reactions.js?v=20261124iconPools2",
     "js/animal-vocalizations.js?v=20261210fullBoot3",

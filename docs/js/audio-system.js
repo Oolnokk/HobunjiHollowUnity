@@ -2183,14 +2183,21 @@
   // see combat-core.js's deps.getCurrentArea()). size is authored by the
   // attack: combos use small/medium/large, while huge stays reserved for
   // true heavy strikes and quick attacks that earned their condition bonus.
-  function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false) {
+  // Impact positions are static, but their elevation must come from the struck actor
+  // or projectile contact rather than the terrain underneath a stacked ruin floor.
+  function impactSpatial(x, y, areaId, origin = null) {
+    const worldY = typeof origin === 'number' ? origin : origin ? audioActorWorldY(origin) : null; // Snapshot contact height for the one-shot.
+    return combatAudioSpatial({ x, y, areaId, worldY }, { earshotTiles: 9 });
+  }
+
+  function playWeaponHitSfx(tag, x, y, areaId, pitch, size = 'medium', transposeNative = false, origin = null) {
     if (areaId !== deps.getCurrentArea()) return;
     const normalizedSize = ['small', 'medium', 'large', 'huge'].includes(size) ? size : 'medium';
     const family = tag === 'blunt' ? 'Blunt' : 'Sharp';
     const key = `weaponHit${family}${normalizedSize[0].toUpperCase()}${normalizedSize.slice(1)}`;
     const cfgEntry = combatSfxConfig()[key];
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const falloff = spatial.gain;
     recordCombatSfx(key, cfgEntry, { tag: family.toLowerCase(), size: normalizedSize, ...(transposeNative ? { impact: true, requestedPitch: pitch } : {}) });
@@ -2210,23 +2217,23 @@
     }
   }
 
-  function playQuickAttackBonusSfx(x, y, areaId) {
+  function playQuickAttackBonusSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.()) return;
     const cfgEntry = combatSfxConfig().quickAttackBonusSlash; // One semantic anime-slash cue for player and all NPC conditional quick hits.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     recordCombatSfx('quickAttackBonusSlash', cfgEntry, { conditional: true });
     playOneShotSfx(cfgEntry, spatial.gain, 1, spatial);
   }
 
-  function playComboFinisherBonusSfx(x, y, areaId) {
+  function playComboFinisherBonusSfx(x, y, areaId, origin = null) {
     if (areaId !== deps?.getCurrentArea?.()) return;
     const audioCfg = gameAudioConfig(); // Matches Quick Attack's global and combat-SFX mute switches.
     if (audioCfg.enabled === false || combatSfxConfig().enabled === false) return;
     const cfgEntry = combatSfxConfig().quickAttackBonusSlash; // Same authored anime-slash file, separate finisher treatment.
     if (!cfgEntry?.url) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 }); // Identical earshot/panning to an ordinary Quick Attack bonus.
+    const spatial = impactSpatial(x, y, areaId, origin); // Identical earshot/panning to an ordinary Quick Attack bonus.
     if (spatial.gain <= 0.002) return;
     const configuredVolume = Number(cfgEntry.volume); // Respect an explicitly muted slash asset as well as ordinary authored levels.
     const baseVolume = Number.isFinite(configuredVolume) ? Math.max(0, Math.min(1, configuredVolume)) : 0.8; // Matches the existing default for absent SFX volume.
@@ -2299,32 +2306,32 @@
     playOneShotSfx(cfgEntry, spatial.gain, approximateRate, spatial); // Never slow to 40% tempo by multiplying both independent rates.
   }
 
-  function playCounterShieldBlockSfx(x, y, areaId) {
+  function playCounterShieldBlockSfx(x, y, areaId, origin = null) {
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().counterShieldBlock;
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const falloff = spatial.gain;
     recordCombatSfx('counterShieldBlock', cfgEntry, { block: true });
     playOneShotSfx(cfgEntry, falloff, undefined, spatial);
   }
 
-  function playThrownCoverChopSfx(x, y, areaId) {
+  function playThrownCoverChopSfx(x, y, areaId, origin = null) {
     if (areaId !== deps.getCurrentArea() || objectSfxConfig().enabled === false) return;
     const cfgEntry = objectSfxConfig().chop; // Reuses the recorded wood-chop cue for thrown blade impacts on cover.
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 }); // Matches ordinary projectile falloff and positional audio.
+    const spatial = impactSpatial(x, y, areaId, origin); // Matches ordinary projectile falloff and positional audio.
     if (spatial.gain <= 0.002) return;
     recordCombatSfx('thrownCoverChop', cfgEntry, { cover: true, weapon: 'sharp-thrown' }); // Visible in mobile combat audio diagnostics.
     playOneShotSfx(cfgEntry, spatial.gain, 1, spatial);
   }
 
-  function playRangedImpactSfx(x, y, areaId, pitch = 1) {
+  function playRangedImpactSfx(x, y, areaId, pitch = 1, origin = null) {
     if (areaId !== deps.getCurrentArea()) return;
     const cfgEntry = combatSfxConfig().rangedImpact;
     if (!cfgEntry) return;
-    const spatial = combatAudioSpatial({ x, y, areaId }, { earshotTiles: 9 });
+    const spatial = impactSpatial(x, y, areaId, origin);
     if (spatial.gain <= 0.002) return;
     const falloff = spatial.gain;
     recordCombatSfx('rangedImpact', cfgEntry, { rangedImpact: true, pitch });
