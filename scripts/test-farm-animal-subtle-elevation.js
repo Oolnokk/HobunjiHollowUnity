@@ -175,7 +175,7 @@ new Function(animalElevationSource);
   });
   function geometry(y=0) {
     const positions = { count: 1, getX: () => .2, getY: () => y, getZ: () => 0,
-      setXYZ(_x,nextY,_z) { y=nextY; } };
+      setXYZ(_index,_x,nextY,_z) { y=nextY; } };
     return { attributes: {position:positions}, clone() { return geometry(y); } };
   }
   function mesh(terrain=false) {
