@@ -37,55 +37,61 @@
     strike: { ...pose(-0.23, 0, 0.32, 1, -45, 46), secondaryGrip: GRIP_ON, dualWield: DUAL },
   };
 
-  // Visuals are keyed by the base technique, never the enabled or satisfied
-  // conditions. Values are hand-relative in the shared pose space, not extra
-  // arm/weapon offsets. Keep impact poses facing the same dependency-owned cone.
-  // Each pair is [right, up, forward, pitch, yaw, body yaw, roll, sink %].
+  // Visuals are keyed by the base technique, never by satisfied conditions.
+  // The held sprite is already flat in the holder's XZ plane (its fixed -90°
+  // X rotation is not a pose angle). Like the authored Pick-Shovel thrust,
+  // counter-yaw the tool at impact against the body's turn so it points down
+  // the strike line. Sweeps mostly turn the body like the authored Hatchet;
+  // overhead cuts retain the Bronze Hoe's roughly -90° roll (edge-on chop).
+  //
+  // Rows: [right, up, forward, pitch, yaw/impact heading, body yaw, roll, sink %].
+  // Windup yaw is holder-local; the strike heading is after the body turn.
   function quick(label, editorId, windup, strike, path) {
+    const [x, y, z, pitch, heading, bodyYaw, roll, sink] = strike;
     return { label, editorId, style: 'thrust',
       neutral: THRUST_SWING.neutral,
       windup: { ...pose(...windup), bodySink: windup[7], secondaryGrip: GRIP_ON, dualWield: DUAL },
-      strike: { ...pose(...strike), bodySink: strike[7], secondaryGrip: GRIP_ON, dualWield: DUAL,
-        ...(path ? { path } : {}) },
+      strike: { ...pose(x, y, z, pitch, heading - bodyYaw, bodyYaw, roll), bodySink: sink,
+        secondaryGrip: GRIP_ON, dualWield: DUAL, ...(path ? { path } : {}) },
     };
   }
   const QUICK_ATTACKS = deepFreeze({
     // Small draw, straight snap through the opening.
     opportunistJab: quick('Opportunist Jab', 'quick_opportunist',
-      [-.04,.015,-.12, 14,-10,-28,-7,5], [-.17,.035,.34, 1,-26,30,0,4], 'body-clear'),
+      [-.04,.015,-.12, 10,-4,-28,0,5], [-.17,.035,.34, 1,1,30,0,4], 'body-clear'),
     // Low chamber and a rising hook into the opponent's balance.
     balanceBreaker: quick('Balance Breaker', 'quick_balanceBreaker',
-      [-.14,-.16,.13, 39,-34,-21,-28,10], [-.09,.04,.34, -22,5,29,22,6], 'calculated'),
+      [-.14,-.16,.13, 32,-20,-21,-10,10], [-.09,.04,.34, -21,7,29,10,6], 'calculated'),
     // Draw across the guard, then cut diagonally back toward center.
     crossStrike: quick('Cross Strike', 'quick_crossStrike',
-      [.30,.15,.12, -25,63,37,39,5], [-.18,-.04,.29, 37,-34,-34,-36,6], 'calculated'),
-    // Raise it high and bring it down, visibly distinct from the low hook.
+      [.30,.15,.12, -22,12,42,15,5], [-.18,-.04,.29, 23,-8,-34,-18,6], 'calculated'),
+    // Broad overhead chop with the authored Bronze Hoe edge alignment.
     groundingStrike: quick('Grounding Strike', 'quick_groundingStrike',
-      [-.12,.37,-.13, -144,4,-15,-38,2], [-.12,.055,.32, 24,-20,22,-24,8], 'overhead'),
-    // Set a compact brace. The straight shove releases out of a deep sink.
+      [-.12,.37,-.13, -165,13,-29,-112,2], [-.12,.055,.32, 13,1,29,-91,8], 'overhead'),
+    // Brace without rolling the weapon sideways, then shove straight ahead.
     momentumBreaker: quick('Momentum Breaker', 'quick_momentumBreaker',
-      [-.18,.07,-.035, 0,-11,-8,76,13], [-.09,.08,.29, 6,-12,3,76,11], 'body-clear'),
-    // Recoil into a high cross-guard, then answer with a sharp backhand.
+      [-.18,.07,-.035, 9,8,-8,8,13], [-.09,.08,.29, 1,0,3,8,11], 'body-clear'),
+    // Recoil into a high cross-guard, then answer with a backhand.
     retaliator: quick('Retaliator', 'quick_retaliator',
-      [.23,.24,.08, -45,48,32,63,9], [-.22,.11,.29, 6,-41,-34,-32,4], 'calculated'),
-    // Wide low draw followed by a compact horizontal follow-through.
+      [.23,.24,.08, -36,25,32,26,9], [-.22,.11,.29, 6,-4,-34,-12,4], 'calculated'),
+    // Wide low draw; the torso carries most of the flat sweep.
     reelingStrike: quick('Reeling Strike', 'quick_reelingStrike',
-      [-.27,-.035,.05, 9,-78,-47,-43,6], [.04,.085,.30, -1,29,44,31,6], 'calculated'),
-    // Short high chamber into a close, nearly vertical hammering cut.
+      [-.27,-.035,.05, 0,0,-60,-6,6], [.04,.085,.30, -1,9,44,7,6], 'calculated'),
+    // Shorter overhead stroke with the same cutting-edge orientation.
     crushingCorner: quick('Crushing Corner', 'quick_crushingCorner',
-      [-.13,.31,.035, -107,-40,-20,-68,6], [-.19,-.055,.23, 46,-19,15,-63,13], 'overhead'),
+      [-.13,.31,.035, -130,10,-20,-104,6], [-.19,-.055,.23, 26,-2,15,-89,13], 'overhead'),
     // Starts folded and guarded; visibly rises while cutting forward.
     bloodiedResolve: quick('Bloodied Resolve', 'quick_bloodiedResolve',
-      [-.21,-.14,-.07, 62,-36,-34,-30,15], [-.06,.20,.29, -39,2,25,46,4], 'calculated'),
+      [-.21,-.14,-.07, 43,-24,-34,-22,15], [-.06,.20,.29, -24,-3,25,16,4], 'calculated'),
     // A shallow outward draw followed by a waist-level slicing stroke.
     exhaustCutter: quick('Exhaust Cutter', 'quick_exhaust',
-      [-.29,.065,.105, 4,-61,-32,52,5], [-.11,.025,.29, 4,18,20,-42,7], 'calculated'),
+      [-.29,.065,.105, 4,-38,-32,8,5], [-.11,.025,.29, 4,3,20,-6,7], 'calculated'),
     // Tucked wrist, little body turn, then a lateral flick at extension.
     backstabFlick: quick('Backstab Flick', 'quick_backstab',
-      [-.08,.115,-.055, -12,-25,-9,-49,5], [-.24,.12,.30, -10,-45,14,44,3], 'calculated'),
+      [-.08,.115,-.055, 14,-22,-9,-16,5], [-.24,.12,.30, -7,-9,14,11,3], 'calculated'),
     // Retract beside the body, then drive long and low with minimal rotation.
     mercySpike: quick('Mercy Spike', 'quick_mercy',
-      [-.20,.13,-.22, 16,-14,-28,2,3], [-.12,-.08,.43, 20,-16,35,2,10], 'body-clear'),
+      [-.20,.13,-.22, 12,-14,-28,0,3], [-.12,-.08,.43, 16,0,35,0,10], 'body-clear'),
   });
 
   function deepFreeze(value) {

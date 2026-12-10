@@ -21,7 +21,7 @@
     "js/combat/enemy-pet-targeting.js?v=20261206mastery2",
     "js/combat/animal-scent-targeting.js?v=20261123companionAudit4",
     "js/combat/combat-input.js?v=20261123autoTargetDisabled1",
-    "js/combat/attack-pose-templates.js?v=20261210h3be49b6",
+    "js/combat/attack-pose-templates.js?v=20261210h41f1b5f",
     "js/combat/combat-combo.js?v=20261210conditionMasteriesAudit1",
     "js/combat/combat-quickattacks.js?v=20261210h12201db",
     "js/combat/combat-mounted.js?v=20261210hypedFeyAudit2",

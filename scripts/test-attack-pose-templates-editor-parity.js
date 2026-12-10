@@ -61,3 +61,26 @@ for (const [action, visual] of quickEditorTemplates) {
   for (const key of ['neutral','windup','strike']) assert.equal(JSON.stringify(runtime[key]), JSON.stringify(visual[key]));
 }
 console.log('all Quick Attack editor entries use the matching shared authored pose');
+
+// Reference frames: the weapon plane is already laid flat by the mesh
+// builder. The old jab points forward via counter-yaw, the old sweep turns
+// the torso, and the old chop presents the edge via holder roll.
+vm.runInNewContext(fs.readFileSync(path.join(root,'js/combat/shared-attack-pose.js'),'utf8'),{window});
+const authoredChop = window.SharedAttackPose.LEGACY_CHOP_POSE;
+const authoredJab = T.TEMPLATES.pickshovel_swing.strike;
+const heading = pose => pose.yaw + pose.bodyYaw;
+for (const [id, visual] of Object.entries(T.QUICK_ATTACKS)) {
+  assert(Math.abs(heading(visual.strike) - heading(authoredJab)) <= 12, id + ' reaches toward the attack cone, not across it');
+  if (visual.strike.path === 'overhead') {
+    for (const phase of ['windup','strike']) assert(Math.abs(visual[phase].roll - authoredChop[phase].roll) <= 10, id + ' presents the edge like the authored chop');
+    assert(visual.strike.pitch > 0 && visual.windup.pitch < -90, id + ' raises then brings the head down');
+  } else if (visual.strike.path === 'body-clear') {
+    for (const phase of ['windup','strike']) assert(Math.abs(visual[phase].roll - authoredJab.roll) <= 10, id + ' retains the authored thrust plane');
+  }
+}
+for (const id of ['reelingStrike','exhaustCutter']) {
+  const swing = T.QUICK_ATTACKS[id];
+  assert(Math.abs(swing.strike.bodyYaw - swing.windup.bodyYaw) > 45, id + ' uses body turn like the authored Forehand Swing');
+  assert(Math.abs(swing.strike.roll - T.TEMPLATES.hatchet_swing.strike.roll) < 10);
+}
+console.log('Quick Attack weapon axes match the authored thrust, sweep and chop references');
