@@ -1119,6 +1119,10 @@
     }
     const playerVitalsDebug = window.PlayerVitals?.getDebug?.(); // Confirms lethal resource ticks reached the shared death handler on mobile.
     if (playerVitalsDebug) lines.push(`Player vitals: hp=${playerVitalsDebug.health}/${playerVitalsDebug.maxHealth} deathHandled=${playerVitalsDebug.deathHandled ? 1 : 0}`);
+    const targetVitalsDebug = playerVitalsDebug?.targetHud; // Copyable mobile report for the selected enemy's actual resources.
+    if (targetVitalsDebug) lines.push(targetVitalsDebug.visible
+      ? 'Locked enemy vitals: ' + (targetVitalsDebug.target ?? 'unknown') + ' | ' + Object.values(targetVitalsDebug.rows).map(row => row.replace(/\n/g, '; ')).join(' | ')
+      : 'Locked enemy vitals: hidden');
     const dialogueCameraDebug = window.CinematicCameraRuntime?.debugSnapshot?.(); // Mobile-verifiable live camera/face target after removing the screen-space portrait.
     if (dialogueCameraDebug?.activeCameraId) {
       const cp = dialogueCameraDebug.cameraPosition || {};
