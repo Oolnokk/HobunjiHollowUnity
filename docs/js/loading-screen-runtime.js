@@ -294,6 +294,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       `areaPreparation=${!!state.areaPreparation} destinationReady=${!!state.destinationReady} firstWarmup=${!!state.areaPrepared}`,
       `settle=${state.settle?.outcome || '-'} pending=${state.settle?.lastPending ?? '-'} initialArt=${state.settle?.initialArt ?? '-'} camp=${state.settle?.campPending ?? '-'}`,
       `residency=${JSON.stringify(state.settle?.residency||null)}`,
+      `surfaceReady=${state.settle?.surfaceReady ?? '-'} audio=${JSON.stringify(window.HobunjiAudioMix?.debug?.()||null)}`,
       `context=${state.contextText || '(none)'}`,
       `progress=${Math.round(state.progress)} source=${state.progressSource}`,
       `requests=${state.requestCompleted}/${state.requestStarted}`,
@@ -638,6 +639,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     const suppress = preworld && onboardingPresent;
     state.suppressedByOnboarding = suppress;
     root.classList.toggle('suppressed-by-onboarding', suppress);
+    window.HobunjiAudioMix?.setAreaLoading?.(areaPreparationGeneration()); // Opaque travel only; authored title and introduction remain audible.
     return suppress;
   }
 
@@ -723,6 +725,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     window.WildernessChunks?.cancelGeneration?.(generation,'loader closed'); // Only cancels unfinished preparation.
     state.finalHiddenGeneration = generation;
     state.visible = false;
+    window.HobunjiAudioMix?.setAreaLoading?.(0); // Only the winning loader generation may wake gameplay audio.
     stopTipRotation();
     if (state.motionRaf) { cancelAnimationFrame(state.motionRaf); state.motionRaf = null; }
     state.els?.root.classList.remove('visible');
@@ -761,8 +764,10 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         const residency = needsWarmup ? window.WildernessChunks?.arrivalStatus?.(safeCurrentArea(),generation) : null; // Explicit static readiness, not just background quiet.
         const expectsResidency = needsWarmup && window.WildernessChunks?.wantsFullArrival?.(safeCurrentArea()) === true; // Covers the interval before the first preparation frame.
         const residencyPending = residency?.status==='preparing' || (expectsResidency&&!residency);
+        const surfaceReady = !needsWarmup || residencyPending || !state.destinationReady || window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(safeCurrentArea(),generation) !== false; // Wait for destination snow/slush geometry and its texture bake after terrain residency.
+        state.settle.surfaceReady = surfaceReady;
         state.settle.polls++; state.settle.lastPending = pending; state.settle.initialArt=initialArt; state.settle.campPending=campPending;state.settle.residency=residency;
-        if (pending || initialArt || campPending || residencyPending || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
+        if (pending || initialArt || campPending || residencyPending || !surfaceReady || (needsWarmup && !state.areaPrepared) || nextCompiles !== compiles) quietSince = null;
         else if (quietSince === null) quietSince = t;
         compiles = nextCompiles;
         const elapsed = t - started;
@@ -843,6 +848,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     root.append(stageText, percentText, continueButton);
     document.body.appendChild(root);
     document.body.classList?.add('introduction-loading');
+    window.HobunjiAudioMix?.setAreaLoading?.(0); // Authored intro wind is not ordinary gameplay audio.
     const introAudio = window.AudioSystem?.beginIntroductionMix?.(); // Foreground text owns the exclusive wind mix and releases it with the same session.
     const inputLock = window.CharacterActionLocks?.acquire?.({ owner: 'introduction-loading', participants: [{ id: 'player', channels: ['movement', 'tools', 'actions'] }] }); // Covers stage one before the Director obtains its own action lock.
     let stages = [], startedAt = 0, stageIndex = -1, pageIndex = 0, ready = false, cancelled = false; // Stage/page clocks and input gate never reuse old input.

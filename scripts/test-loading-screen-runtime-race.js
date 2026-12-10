@@ -219,6 +219,10 @@ async function settle(promise) {
     for(let i=0;i<10;i++)await Promise.resolve();
   };
   windowStub.__hobunjiGameStarted=true;
+  const audioGates=[]; // Observe the generation-owned audio sleep transitions.
+  windowStub.HobunjiAudioMix={setAreaLoading:g=>audioGates.push(g)};
+  let surfaceReady=false;
+  windowStub.EnvironmentSurfaceMicroPlateau={prepareArrival:()=>surfaceReady};
   let residency=null,cancelled=[];
   windowStub.WildernessChunks={wantsFullArrival:()=>true,arrivalStatus:()=>residency,cancelGeneration:(g,r)=>cancelled.push([g,r])};
   await settle(runtime.show({reason:'npc-area-placement'}));
@@ -232,9 +236,15 @@ async function settle(promise) {
   assert.equal(runtime.isVisible(),true,'active residency keeps loader open');
   residency={status:'ready',loaded:9,total:9};
   assert.equal(runtime.markAreaPrepared(gen),true);
+  assert.equal(audioGates.at(-1),gen,'opaque arrival puts audio to sleep');
+  await advance(120);
+  await advance(1000);
+  assert.equal(runtime.isVisible(),true,'unfinished snow/slush blocks dismissal even when terrain is resident');
+  surfaceReady=true;
   await advance(120);
   await advance(1000);
   await waiting;
+  assert.equal(audioGates.at(-1),0,'only completion wakes audio');
   assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
   assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
   // Art has a separate one-minute deadline even when geometry took time.

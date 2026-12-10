@@ -319,7 +319,7 @@
   }
 
   function updateNow() {
-    if (disposed) return;
+    if (disposed || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const deps = runtime();
     const now = performance.now();
     const area = deps?.getCurrentArea?.() || '';
@@ -369,6 +369,7 @@
   }
 
   function unlock() {
+    if (window.HobunjiAudioMix?.isAreaLoading?.()) return;
     if (disposed || !context || context.state === 'running' || context.state === 'closed') return;
     try { context.resume?.().then?.(updateNow).catch?.(error => { debug.error = String(error); }); }
     catch (error) { debug.error = String(error); }

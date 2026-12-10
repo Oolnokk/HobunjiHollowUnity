@@ -1093,6 +1093,23 @@
     buildZoneSurface(scene, grid, minCol, cols, rows, mode, farmBounds);
   }
 
+  let lastArrivalGrassGeneration = 0; // One final grass reconciliation after resident terrain publishes its last chunk.
+  function prepareArrival(area, generation) {
+    const scene = currentScene();
+    if (!scene || area !== currentArea() || !window.THREE || !window.GridTileAccessors) return false;
+    const mode = resolveMode(area);
+    const stamp = Math.max(now(), lastFrameAt + 16);
+    tick(stamp); // Reuse the canonical all-zone snow/slush owner, even while simulation is suspended.
+    if (mode === 'none') return !root;
+    if (!root || activeArea !== area || activeScene !== scene || activeMode !== mode || cameraSurfaceState?.grid !== currentGrid()) return false;
+    if (lastArrivalGrassGeneration !== generation) {
+      setGrassHidden(scene, true); // Includes grass/foliage built after the original cap.
+      lastGrassHideCheckAt = stamp;
+      lastArrivalGrassGeneration = generation;
+    }
+    return textureState !== 'loading' && textureState !== 'not-requested' && (mode !== 'slush' || slushTextureState !== 'waiting');
+  }
+
   function forceRebuild() {
     const scene = currentScene();
     const mode = resolveMode();
@@ -1258,7 +1275,7 @@
     return candidate === root && root?.userData?.environmentSurfaceMode === 'slush'
       ? root.userData.slushXZRevision : null;
   }
-  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
+  window.EnvironmentSurfaceMicroPlateau = Object.freeze({ installed: true, prepareArrival, slushXZRevision, hitchContext, debugSnapshot, surfaceModeForTile, slushDepthFraction, getSnowMaterial: () => material('snow'), bindSnowTexture(target) { if (!target) return false; target.map = snowTexture; if (snowTexture) target.needsUpdate = true; else { snowMaterialConsumers.add(target); ensureTexture(); } return true; }, unbindSnowTexture(target) { return snowMaterialConsumers.delete(target); }, forceRebuild, notifyTileChanged, notifyFarmGridRebuilt, projectionLiftAt, bindGroundProjection, hasCameraSurface, cameraSurfaceYAt }); // Decorative snow consumers opt into the lazy shared texture.
   // Zero snow texture requests until a snowy scene or an actual material consumer exists.
 
   // The shipped game always provides RuntimeFrameScheduler; the standalone
