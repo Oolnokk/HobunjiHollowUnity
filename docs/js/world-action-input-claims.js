@@ -442,13 +442,42 @@
     };
   }
 
+  // The rope state uses the same exclusive physical slots as sitting, but
+  // brake is a continuous press and jump-off is deliberately immediate.
+  function ropeControlButtons(ride) {
+    if (!ride) return [];
+    return [
+      {icon:'✋',label:ride.shaftRopeId?'Hold to Brake':'Hold to Stop / Adjust Rope',action:'rope_brake',style:'primary',allowed:true},
+      {icon:'↗',label:'Jump Off Rope',action:'rope_release',style:'secondary',allowed:true},
+    ].map((button,index)=>({...button,inputAction:'action'+(index+1),fixedInput:true,
+      controlState:'rope',worldInput:null,worldInteraction:false,promptRoot:null}));
+  }
+
+  function createRopeControlExecutor(ride, getRide, getButton, brake, release) {
+    let braking = false; // Captured press owns only its original ride's brake.
+    return (actionId,phase) => {
+      if (phase === 'press') {
+        const button=getButton(actionId);
+        if (getRide()===ride && button?.allowed !== false) {
+          if (button?.action==='rope_brake') braking=brake(ride,true)===true;
+          else if (button?.action==='rope_release') release(ride);
+        }
+      } else if (braking) {
+        if (getRide()===ride) brake(ride,false,phase==='cancel');
+        braking=false;
+      }
+      return true; // Empty slots also consume input rather than attack.
+    };
+  }
+
   function createActionArchLayout(buttons, heldMode, sitInteraction) {
     const nonClimbBtns = buttons.filter(b => b.action !== 'climb_branch' && b.nativeInput !== true); // Only these occupy the five physical action buttons.
-    if (sitInteraction) {
-      const slots = new Array(5); // Seated ownership excludes item slots, navigation and opt-in world overlays.
+    const exclusiveState = sitInteraction ? 'seated' : nonClimbBtns.some(button=>button.controlState==='rope') ? 'rope' : null; // Exclusive control states bypass claims and equipment overlays.
+    if (exclusiveState) {
+      const slots = new Array(5);
       for (const button of nonClimbBtns) {
         const slot = ARCH_INPUT_IDS.indexOf(button.inputAction);
-        if (button.controlState === 'seated' && slot >= 0 && slot < 3) slots[slot] = button;
+        if (button.controlState === exclusiveState && slot >= 0 && slot < 3) slots[slot] = button;
       }
       return {nonClimbBtns,toolBtns:nonClimbBtns,itemBtns:[],slots};
     }
@@ -617,6 +646,8 @@
     seatedControlsOwned: true, // Legacy DOM interception bridges defer to canonical physical routing.
     seatedControlButtons,
     createSeatedControlExecutor,
+    ropeControlButtons,
+    createRopeControlExecutor,
     canonicalActionId,
     worldInputForSlot,
     assignWorldInputs,
