@@ -326,7 +326,7 @@
     hold.pointerCleanup = () => document.removeEventListener('pointermove', move, true); // Released, canceled, or scene-changed holds remove their own listener.
   }
 
-  function beginInteractionHold(source = 'action2') {
+  function beginInteractionHold(source = 'action2', openerSource = source) {
     if (interactionHold || !withinInteractionRange()) return false;
     window.BandageSystem?.cancel?.('world-interaction', { action:'campfire_menu' }); // Action 2 may arrive through the touch arch directly; interrupt before the held menu starts on every device.
     const owner = String(source); // Pairs this exact keyboard/controller or touch pointer with its eventual release.
@@ -346,7 +346,7 @@
         endInteractionHold(owner, true);
         return;
       }
-      window._desktopSelectionArc.openEntries('campfire', campfireMenuEntries());
+      window._desktopSelectionArc.openEntries('campfire', campfireMenuEntries(), { openerSource }); // Keep logical release ownership separate from the physical controller hand.
       hold.opened = true;
       if (hold.dragPoint) window._desktopSelectionArc?.movePointer?.(hold.dragPoint.x, hold.dragPoint.y); // Honor a drag that already reached its choice before the menu became visible.
       recordDebug('campfire-hold-menu-open', { owner });
