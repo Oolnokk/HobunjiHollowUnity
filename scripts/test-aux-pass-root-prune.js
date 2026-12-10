@@ -114,6 +114,34 @@ P.beginFrame(many);
 const spent = P.snapshot().revalidatedNodes - before;
 assert.ok(spent >= 1500 && spent < 1700, `one frame revalidates about the node budget (${spent})`);
 
+// SW-04: unchanged roots reuse their union records and direct-child buffers,
+ // while revalidation still detects replaced children and changed descendant layers.
+{
+  const leaf=node(WORLD), first=node(WORLD,[leaf],{userData:{backgroundScenery:true}});
+  const other=node(WORLD,[node(PNG)],{userData:{backgroundScenery:true}});
+  const sc={children:[first,other]};
+  const before=P.snapshot();
+  P.beginFrame(sc);
+  for(let i=0;i<20;i++)P.beginFrame(sc);
+  const after=P.snapshot();
+  assert.equal(after.unionRecordsCreated-before.unionRecordsCreated,2);
+  assert.equal(after.unionRecordsReused-before.unionRecordsReused,40);
+  assert.equal(after.revalidatedNodes-before.revalidatedNodes,84,'no reduction in safety revalidation coverage');
+  leaf.layers.mask|=SHELL;
+  P.beginFrame(sc);
+  let done=P.beginPass(sc,SHELL);
+  assert.equal(first.visible,true);assert.equal(other.visible,false);
+  done();
+  first.children[0]=node(PNG);
+  done=P.beginPass(sc,PNG);
+  assert.equal(first.visible,true,'same-count replacement still fails open');
+  done();
+  P.beginFrame(sc);
+  done=P.beginPass(sc,SHELL);
+  assert.equal(first.visible,false,'revalidated replacement updates reused layer record');
+  done();
+  assert.equal(first.visible,true);
+}
 // Wiring: shipped before the pipeline, called around exactly the PNG-depth and outline passes.
 const page = expandClassicScriptGroups();
 assert.ok(page.indexOf('js/aux-pass-root-prune.js') > 0 && page.indexOf('js/aux-pass-root-prune.js') < page.indexOf('js/world-render-pipeline.js'));

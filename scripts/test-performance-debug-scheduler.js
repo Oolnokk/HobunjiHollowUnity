@@ -525,3 +525,88 @@ console.log('performance debug scheduler migration passed');
   recorder.setMode('off');assert.equal(recorder.isEnabled(),false);
   console.log('PASS input-anchored lunge recorder, overlapping recovery and no cooldown');
 }
+
+
+// SW-02: browser evidence from before input and after the trigger is clipped
+// to each adjacent completed scheduler gap, including late observer delivery.
+{
+  const {registered,windowObject,setClock,getTimingObserver}=buildFixture();
+  const observers=new Map();
+  windowObject.PerformanceObserver=class {
+    static supportedEntryTypes=['longtask','long-animation-frame'];
+    constructor(callback){this.callback=callback;this.pending=[];}
+    observe({type}){observers.set(type,this);}
+    takeRecords(){return this.pending.splice(0);}
+    disconnect(){}
+    deliver(entries){this.callback({getEntries:()=>entries});}
+  };
+  const recorder=windowObject.GameplayHitchRecorder,player=windowObject.Combat.deps.player;
+  recorder.setMode('lunge');
+  const pre=registered.get('performance-debug-lag-watch');
+  let id=0;
+  const frame=(t,move)=>{
+    setClock(t);const observer=getTimingObserver(),frameId=++id;
+    observer?.beginFrame(t,frameId);
+    pre.fn({timestamp:t,deltaMs:100,frameId});
+    if(move)move();
+    setClock(t+20);observer?.driver(20,true);observer?.endFrame();
+  };
+  frame(1000);frame(1100);frame(1200);
+  const task=observers.get('longtask'),loaf=observers.get('long-animation-frame');
+  let reads=0;
+  setClock(1290);
+  task.deliver([{startTime:1225,duration:60}]);
+  loaf.deliver([{startTime:1210,duration:80,renderStart:1230,styleAndLayoutStart:1270,
+    get scripts(){reads++;return [{sourceURL:'https://example.test/docs/js/a.js?' + 'v=1',sourceFunctionName:'tick',startTime:1215,duration:35},
+      {sourceURL:'https://example.test/docs/js/a.js?' + 'v=1',sourceFunctionName:'tick',startTime:1240,duration:20}];}}]);
+  assert.equal(reads,0,'steady frames do not decode browser scripts');
+  frame(1300);frame(1400);
+  setClock(1450);const input=recorder.beginActivity('input: keyboard:KeyQ press -> action1');
+  player.lunging=true;player.lungeOriginMs=1450;recorder.notePlayerLunge(player);recorder.endActivity(input);
+  frame(1500,()=>{player.lunging=false;});
+  windowObject.HobunjiAutosaveScheduler={getStatus(){setClock(1625);return null;}}; // Model recorder-only sampling after schedulerEndMs.
+  frame(1600);
+  delete windowObject.HobunjiAutosaveScheduler;
+  setClock(1690);
+  const event=recorder.beginActivity('producer fixture');setClock(1695);recorder.endActivity(event);
+  recorder.noteMeasuredSpan('pixel: animal recolor readback',1695,1699);
+  frame(1700);
+  for(let t=1800;t<=2100;t+=100)frame(t);
+  setClock(2200);
+  // Delivered after recovery completed; timestamp is in the 1600 -> 1700 gap.
+  task.pending.push({startTime:1630,duration:60});
+  let report=recorder.history()[0],gaps=report.timeline.frameGaps.gaps;
+  assert.equal(reads,1,'pre-input browser entry decoded only once');
+  const early=gaps.find(g=>g.startMs===1220);
+  assert(early,'pre-input gap survives interval advance');
+  assert.equal(early.gapMs,80);
+  assert.equal(early.longTaskOverlapMs,60);
+  assert.equal(early.longAnimationFrameOverlapMs,70);
+  assert.equal(early.scriptOverlapMs,40,'overlapping script spans are unioned');
+  assert.equal(early.renderPhaseOverlapMs,60);
+  assert.equal(early.styleToEndOverlapMs,20);
+  assert.equal(early.browserEnvelopeMs,70,'overlapping API envelopes are not added');
+  assert.equal(early.taskScriptOrProducerOverlapMs,65);
+  assert.equal(early.notCoveredByTaskScriptOrProducerMs,15,'LoAF envelope cannot masquerade as measured work');
+  assert.equal(early.nextRafCallbackDelayMs,0);
+  assert.equal(early.rafTimestampDeltaMs,100);
+  assert.equal(early.uncoveredByReportedIntervalsMs,10);
+  assert.equal(early.scriptSources[0].source,'js/a.js / tick');
+  assert.equal(early.scriptSources[0].overlapMs,40);
+  const late=gaps.find(g=>g.startMs===1620);
+  assert(late,'recovery gap included');
+  assert.equal(late.longTaskOverlapMs,60);
+  assert.equal(late.producerActivityOverlapMs,9);
+  assert(late.producerSources.some(s=>s.source==='pixel: animal recolor readback'&&s.overlapMs===4));
+  assert.equal(late.recorderTailMs,5,'full previous recorder tail is carried into the next frame');
+  assert.equal(late.uncoveredByReportedIntervalsMs,6);
+  assert.equal(late.notCoveredByTaskScriptOrProducerMs,6);
+  assert(report.timeline.frameGaps.evidence.some(e=>e.gapScripts?.length===2));
+  assert.equal(new Set(gaps.map(g=>g.nextFrameId)).size,gaps.length,'overlapping frame snapshots are deduplicated');
+  assert.equal(report.timeline.frameGaps.evidenceMayBeTruncated,false);
+  assert.equal(report.timeline.recoveryEnded,'complete');
+  assert.equal(recorder.history()[0].timeline.frameGaps.gaps.find(g=>g.startMs===1220).scriptOverlapMs,40);
+  assert.equal(reads,1,'repeated export does not re-decode entries');
+  recorder.setMode('off');
+  console.log('PASS SW-02 per-gap browser coverage, late recovery evidence, lazy decode and union math');
+}

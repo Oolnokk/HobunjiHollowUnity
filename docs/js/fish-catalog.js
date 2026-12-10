@@ -250,8 +250,8 @@
     }
     pixelStats.patternFills++;
   }
-  async function drainPixelSteps(steps) {
-    for(const _ of steps){await window.PixelWorkYield?.maybeYield?.();}
+  async function drainPixelSteps(steps,priority=0) {
+    for(const _ of steps){await window.PixelWorkYield?.maybeYield?.(priority);}
   }
   function load(path) {
     if(imgCache.has(path))return imgCache.get(path);
@@ -259,18 +259,18 @@
     imgCache.set(path,p);p.catch(()=>{if(imgCache.get(path)===p)imgCache.delete(path);});return p;
   }
   const canvasJob = fn => window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(fn) : fn();
-  async function processPixels(kind,data,args,steps) {
-    if(window.PixelWorkYield?.processPixels)return window.PixelWorkYield.processPixels(kind,data,args,()=>drainPixelSteps(steps()));
-    return drainPixelSteps(steps());
+  async function processPixels(kind,data,args,steps,priority=0) {
+    if(window.PixelWorkYield?.processPixels)return window.PixelWorkYield.processPixels(kind,data,args,()=>drainPixelSteps(steps(),priority),{priority});
+    return drainPixelSteps(steps(),priority);
   }
   async function layer(path,color) {
     const i=await load(path);
-    return canvasJob(async()=>{
+    return canvasJob(async(priority=0)=>{
       const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
       const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0); // CPU-backed: read back at once, no GPU readback stall.
       const d=x.getImageData(0,0,c.width,c.height);
-      await processPixels('fish-pattern',d.data,{color},()=>patternSteps(d.data,color));
-      await window.PixelWorkYield?.maybeYield?.();x.putImageData(d,0,0);return c;
+      await processPixels('fish-pattern',d.data,{color},()=>patternSteps(d.data,color),priority);
+      await window.PixelWorkYield?.maybeYield?.(priority);x.putImageData(d,0,0);return c;
     });
   }
 
@@ -283,11 +283,11 @@
       return canvasJob(async()=>{const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');
         x.drawImage(i,0,0);x.drawImage(base,0,0,c.width,c.height);x.drawImage(stripes,0,0,c.width,c.height);return c;});
     }
-    return canvasJob(async()=>{
+    return canvasJob(async(priority=0)=>{
       const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
       const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0);const d=x.getImageData(0,0,c.width,c.height);
-      await processPixels('fish-base',d.data,{key:f.key,sourceKey:path},()=>recolorSteps(d.data,f.key,path));
-      await window.PixelWorkYield?.maybeYield?.();x.putImageData(d,0,0);return c;
+      await processPixels('fish-base',d.data,{key:f.key,sourceKey:path},()=>recolorSteps(d.data,f.key,path),priority);
+      await window.PixelWorkYield?.maybeYield?.(priority);x.putImageData(d,0,0);return c;
     });
   }
 

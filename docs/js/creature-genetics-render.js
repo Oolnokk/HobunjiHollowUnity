@@ -301,7 +301,7 @@
   // main-thread task. `mask` is a per-pixel Uint8Array or null (whole sprite);
   // `sourceKey` makes the worker build the keyed mask itself. Falls back to the
   // synchronous fill when the worker is unavailable.
-  async function recolorPixelsAsync(px, targetRgb, { mask = null, sourceKey = null, sourceReferenceHex = null, debugLabel = null } = {}) {
+  async function recolorPixelsAsync(px, targetRgb, { mask = null, sourceKey = null, sourceReferenceHex = null, debugLabel = null } = {},priority=composePixelPriority) {
     const budget = window.PixelWorkYield;
     const fallback = () => {
       if (sourceKey) recolorKeyedPixels(px, targetRgb, sourceKey, sourceReferenceHex, debugLabel);
@@ -312,37 +312,55 @@
     await budget.processPixels('shade-fill', px, {
       targetRgb, mask, sourceKey: sourceKey ? { ...sourceKey } : null,
       shadeReference: authoredShadeReference(sourceReferenceHex), config, debugLabel,
-    }, fallback, { priority: composePixelPriority });
+    }, fallback, { priority });
   }
 
   const _recolorCache = new Map(); // key -> Promise<canvas>
   const RECOLOR_CACHE_LIMIT = 96; // Also bounds tiny images/keys and unresolved recolor promises.
-  const RECOLOR_CACHE_BYTES = 24 * 1024 * 1024; // Resolved canvas estimates are byte-bounded, not only entry-count bounded.
+  const RECOLOR_CACHE_BYTES = (() => {
+    // Explicit page-local A/B budget; default stays mobile-safe. No persisted preference.
+    const raw = typeof URLSearchParams === 'function' ? new URLSearchParams(globalThis.location?.search || '').get('recolorCacheMiB') : null;
+    const mib = raw !== null && /^\d+$/.test(raw) ? Number(raw) : 24;
+    return (Number.isSafeInteger(mib) && mib >= 24 && mib <= 128 ? mib : 24) * 1024 * 1024;
+  })(); // Resolved native canvas estimates; distinct from finished GPU textures.
   const recolorBytesByKey = new Map(); // Accounts only images still retained by the authoritative recolor cache.
   let recolorBytes = 0; // Updated on resolution/eviction, never by per-frame scene scans.
+  const recolorStats = { hits: 0, misses: 0, evictions: 0, oversized: 0, oversizedBytes: 0, peakBytes: 0 }; // Cumulative counters included in existing hitch diagnostics.
   function forgetRecolor(key) {
     _recolorCache.delete(key);
     recolorBytes -= recolorBytesByKey.get(key) || 0;
     recolorBytesByKey.delete(key);
   }
   function trimRecolors() {
-    while (_recolorCache.size > RECOLOR_CACHE_LIMIT || recolorBytes > RECOLOR_CACHE_BYTES) forgetRecolor(_recolorCache.keys().next().value);
+    while (_recolorCache.size > RECOLOR_CACHE_LIMIT || recolorBytes > RECOLOR_CACHE_BYTES) {
+      recolorStats.evictions++;
+      forgetRecolor(_recolorCache.keys().next().value);
+    }
   }
   function cachedRecolor(key) {
     const cached = _recolorCache.get(key); // Refreshes LRU order for frequently reused colors.
-    if (cached) { _recolorCache.delete(key); _recolorCache.set(key, cached); }
+    if (cached) { recolorStats.hits++; _recolorCache.delete(key); _recolorCache.set(key, cached); }
     return cached;
   }
   function rememberRecolor(key, promise) {
+    recolorStats.misses++;
     if (_recolorCache.has(key)) forgetRecolor(key);
     _recolorCache.set(key, promise);
     trimRecolors();
     Promise.resolve(promise).then(image => {
       if (_recolorCache.get(key) !== promise) return; // Evicted pending work must not resurrect its cache entry on completion.
       const bytes = Math.max(0, Number(image?.width || image?.naturalWidth) || 0) * Math.max(0, Number(image?.height || image?.naturalHeight) || 0) * 4; // RGBA surface estimate; live callers can retain evicted canvases safely.
+      if (bytes > RECOLOR_CACHE_BYTES) {
+        // An image that cannot fit must not evict every useful older recolor before evicting itself.
+        recolorStats.oversized++;
+        recolorStats.oversizedBytes += bytes;
+        forgetRecolor(key);
+        return; // Existing callers still receive the original full-resolution result.
+      }
       recolorBytesByKey.set(key, bytes);
       recolorBytes += bytes;
       trimRecolors();
+      recolorStats.peakBytes = Math.max(recolorStats.peakBytes, recolorBytes);
     }, () => { if (_recolorCache.get(key) === promise) forgetRecolor(key); });
   }
   // Species without a region mask can name the authored coat color instead
@@ -435,14 +453,15 @@
   // step. Serializing with the other sprite jobs keeps the single worker slot
   // free, so none of them falls back to a long main-thread fill.
   function paintRecolor(img, targetRgb, options) {
-    const job = async () => {
+    const job = async (priority=composePixelPriority) => {
       const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      const data = ctx.getImageData(0, 0, c.width, c.height);
-      await window.PixelWorkYield?.maybeYield(composePixelPriority);
-      await recolorPixelsAsync(data.data, targetRgb, options);
-      await window.PixelWorkYield?.maybeYield(composePixelPriority);
-      ctx.putImageData(data, 0, 0);
+      const measure=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn(); // Record only synchronous raster operations, not worker waits.
+      measure('animal recolor draw',()=>ctx.drawImage(img,0,0));
+      const data=measure('animal recolor readback',()=>ctx.getImageData(0,0,c.width,c.height));
+      await window.PixelWorkYield?.maybeYield(priority);
+      await recolorPixelsAsync(data.data, targetRgb, options,priority);
+      await window.PixelWorkYield?.maybeYield(priority);
+      measure('animal recolor writeback',()=>ctx.putImageData(data,0,0));
       return c;
     };
     return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job, composePixelPriority) : job();
@@ -687,10 +706,10 @@
     try { return await loadImage(url, activeComposePriority === 3); }
     finally { activeImageUrls.delete(resolved); }
   }
-  function boostActiveCompose() {
-    if (activeComposePriority === 3) return;
-    activeComposePriority = 3;
-    for (const url of activeImageUrls) {
+  function boostActiveCompose(rank=3) {
+    if (activeComposePriority >= rank) return;
+    activeComposePriority = rank;
+    if(rank===3)for (const url of activeImageUrls) {
       const image = pendingImages.get(url);
       if (image && 'fetchPriority' in image) image.fetchPriority = 'high';
     }
@@ -737,7 +756,7 @@
         running.distanceSquared = Math.min(running.distanceSquared, distanceSquared);
         if (oldPriority < 2 && running.priority >= 2) composePetStarts++;
         if (activeComposeJob) activeComposeJob.priority = running.priority;
-        if (running.priority >= 2.5) boostActiveCompose();
+        if (running.priority >= 2) boostActiveCompose(rasterPriority(running.priority));
         if ((oldPriority < 2 && running.priority >= 2) || (oldPriority < 2.5 && running.priority >= 2.5)) safePrefetchPlayerPetFrameAssets(running.kind, running.frame, running.genotype, running.blinkShut, running.priority >= 2.5);
         composePromotions++;
         promoted = true;
@@ -751,7 +770,7 @@
       job.priority = Math.max(job.priority, priority);
       job.distanceSquared = Math.min(job.distanceSquared, distanceSquared); // Shared texture serves its nearest known consumer.
       if ((oldPriority < 2 && job.priority >= 2) || (oldPriority < 2.5 && job.priority >= 2.5)) safePrefetchPlayerPetFrameAssets(job.kind, job.frame, job.genotype, job.blinkShut, job.priority >= 2.5);
-      if(job.priority>=2.5 && composeActive)boostActiveCompose(); // The running serial dependency must finish before this urgent job can start.
+      if(job.priority>=2 && composeActive)boostActiveCompose(rasterPriority(job.priority)); // The running serial dependency must finish before this urgent job can start.
       composePromotions++;
       promoted = true;
     }
@@ -780,7 +799,7 @@
       composeActive++;
       runningComposeRequest = job;
       activeComposePriority = rasterPriority(job.priority);
-      if (activeComposePriority !== 3 && composeQueue.some(waiting => waiting.priority >= 2.5)) boostActiveCompose(); // Fairness turns are still serial dependencies of initial pet art.
+      for(const waiting of composeQueue)if(waiting.priority>=2)boostActiveCompose(rasterPriority(waiting.priority)); // Fairness turns are still serial dependencies of initial pet art.
       const startedAt = Date.now();
       activeComposeJob = {kind:job.kind,frame:job.frame,priority:job.priority,queuedMs:Math.max(0,startedAt-job.queuedAt),startedAt};
       let succeeded=false;
@@ -813,7 +832,7 @@
   function composeFrame(kind, frame, genotype, blinkShut = false, options = null) {
     const priority = composePriority(options); // Default preserves historical FIFO for preview and wildlife callers.
     const key = composeRequestKey(kind, frame, genotypeSignature(kind, genotype), blinkShut);
-    if (priority >= 2.5 && composeActive)boostActiveCompose(); // Avoid priority inversion behind a background-scheduled active animal.
+    if (priority >= 2 && composeActive)boostActiveCompose(rasterPriority(priority)); // Avoid priority inversion behind a background-scheduled active animal.
     if (priority >= 2) safePrefetchPlayerPetFrameAssets(kind, frame, genotype, blinkShut, priority >= 2.5); // Prefetch failures fall back to composeFrameNow rather than permanently leaving plain sprites.
     return new Promise((resolve, reject) => {
       composeQueue.push({ kind, frame, genotype, blinkShut, priority, distanceSquared: composeDistance(options), queuedAt: Date.now(), key, resolve, reject }); // One shared canonical compositor, not a second fast/patternless renderer.
@@ -1091,7 +1110,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { preloadSource: loadImage, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { preloadSource: loadImage, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);

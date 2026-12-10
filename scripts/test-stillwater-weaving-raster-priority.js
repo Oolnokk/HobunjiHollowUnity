@@ -1,0 +1,25 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const source=fs.readFileSync('docs/js/clothing-weaving-system.js','utf8');
+const start=source.indexOf('  const WEAVING_WORKER_MIN_BYTES'),end=source.indexOf('  async function readWeavingAlpha',start);
+assert(start>=0&&end>start);
+const queue=new Function(source.slice(start,end)+'\nreturn {queue:queueWeavingRaster,promotions:()=>rasterPromotions};')();
+(async()=>{
+  const sequence=[];
+  let release,ownerRank,notifications=0;
+  const active=queue.queue(async rank=>{ownerRank=rank;rank.onPromote(()=>notifications++);sequence.push('owner');await new Promise(resolve=>{release=resolve;});},0);
+  await Promise.resolve();
+  const ordinary=queue.queue(async()=>sequence.push('ordinary'),0);
+  const pet=queue.queue(async rank=>{assert.equal(rank(),2);sequence.push('pet');},2);
+  assert.equal(ownerRank(),2);
+  assert.equal(notifications,1);
+  release();
+  await Promise.all([active,ordinary,pet]);
+  assert.deepEqual(sequence,['owner','pet','ordinary']);
+  assert.equal(queue.promotions(),1);
+  sequence.length=0;
+  await Promise.all([...Array.from({length:6},(_,i)=>queue.queue(async()=>sequence.push('pet'+i),2)),queue.queue(async()=>sequence.push('ordinary'),0)]);
+  assert.deepEqual(sequence,['pet0','pet1','pet2','pet3','ordinary','pet4','pet5']);
+  console.log('PASS weaving raster priority inheritance, serialization and fairness');
+})().catch(error=>{console.error(error);process.exitCode=1;});
