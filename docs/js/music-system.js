@@ -1918,6 +1918,7 @@
     if (i >= 0) _furnitureSfxSources.splice(i, 1);
     if (source.windEntity) {
       source.audio._musicRetired = true; // A quiet-loading resume snapshot must never resurrect a disposed enemy.
+      source.audio._musicTarget = 0;
       source.audio.volume = 0;
     }
     source.audio.pause();
@@ -2026,7 +2027,8 @@
     if (quietLoading || window.HobunjiAudioMix?.isAreaLoading?.()) return;
     const currentArea = deps.getCurrentArea();
     const audioCfg = window.AudioSystem?.gameAudioConfig();
-    if (_windblownSources.size) updateWindblownSources(windListenerArea(), audioCfg.enabled !== false);
+    const listenerArea = _windblownSources.size ? windListenerArea() : currentArea; // Read the listener scope once for all moving sources.
+    if (_windblownSources.size) updateWindblownSources(listenerArea, audioCfg.enabled !== false);
     if (audioCfg.enabled === false) {
       for (const src of _furnitureSfxSources) {
         src.audio.volume = 0;
@@ -2035,7 +2037,7 @@
       return;
     }
     for (const src of _furnitureSfxSources) {
-      const active = src.area === (src.windEntity ? windListenerArea() : currentArea);
+      const active = src.area === (src.windEntity ? listenerArea : currentArea);
       const dx = deps.player.x / deps.TILE - src.x;
       const dz = deps.player.y / deps.TILE - src.z;
       const dist = Math.hypot(dx, dz);
@@ -2043,6 +2045,7 @@
       let mixVolume = v;
       if (src.windEntity) {
         const now = performance.now(); // Only nearby affected enemies run the ambient wind modulation and fade.
+        src.audio._musicTarget = v > .01 ? v : 0; // The existing trusted-gesture unlock checks this target; otherwise blocked moving loops could stay silent forever.
         updateWindDoppler("wind2", src.audio, now, v > .01 ? src.windStrength : 0, 0, false);
         mixVolume = windRestartVolume(src, v * (src.audio._windDopplerGain ?? 1), now);
       }
