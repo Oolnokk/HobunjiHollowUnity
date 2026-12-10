@@ -9,7 +9,7 @@ const temple = JSON.parse(fs.readFileSync('docs/config/maps/map_i_temple.json', 
 const stations = new Map(temple.npcStations.filter(s => s.roles?.includes('temple_service')).map(s => [s.id, { ...s, stationId:s.id, area:'map_i_temple', c:s.col, r:s.row }]));
 
 const clock = { weekday: 'Anan', hour: 9.5, rawDay: 7 };
-let ordinaryCalls = 0;
+let ordinaryCalls = 0, stationLookups = 0; // Count real station resolutions for the steady-state fast path.
 const window = {
   CalendarSystem: {
     currentWeekdayName: () => clock.weekday,
@@ -25,6 +25,7 @@ const window = {
       }
     },
     resolveNpcStationTarget(id) {
+      stationLookups++;
       const station = stations.get(id);
       return station ? { ...station, stationId: station.id } : null;
     },
@@ -83,6 +84,9 @@ const scheduleDebug = debug.schedules.find(schedule => schedule.id === 'shared_t
 assert.equal(scheduleDebug.registeredStationIds.length, 24, 'debug snapshot exposes all registered service pews');
 assert.match(debug.latestChange, /Morning Temple Service/);
 
+stationLookups=0;
+assert.equal(window.NpcActivityPlanner.resolveNpcTarget(enghSho, {}).stationId,enghTarget.stationId);
+assert.equal(stationLookups,1,'steady-state allocation only resolves the previously assigned station');
 const allocated = new Set([enghTarget.stationId, otherTarget.stationId]);
 for (let i=0;i<22;i++) {
   const target = window.NpcActivityPlanner.resolveNpcTarget({id:'extra_'+i,tags:['villager']}, {});
@@ -95,4 +99,10 @@ assert.equal(window.NpcActivityPlanner.resolveNpcTarget({id:'overflow',tags:['vi
 // A handed-over pew is no longer available to the displaced NPC.
 window.FurnitureTableSystem = { isPlayerSeatTaken: (area, target) => target.stationId === enghTarget.stationId };
 assert.equal(window.NpcActivityPlanner.resolveNpcTarget(enghSho, {}).activity,'ordinary routine','full temple does not reclaim the player seat');
+clock.rawDay++;
+const blockedId=enghTarget.stationId;
+window.FurnitureTableSystem={isSeatTaken:(area,target,id)=>target.stationId===blockedId};
+const replacement=window.NpcActivityPlanner.resolveNpcTarget(enghSho,{});
+assert.equal(replacement.area,'map_i_temple');
+assert.notEqual(replacement.stationId,blockedId,'non-service NPC reservations also block a pew');
 console.log('temple morning service scheduling tests passed');

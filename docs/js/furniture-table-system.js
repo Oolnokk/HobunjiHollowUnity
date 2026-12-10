@@ -378,17 +378,18 @@
       },
     };
   }
-  function availableChairSeat(area, entry) {
+  function availableChairSeat(area, entry, chooseNearest = false) {
+    if (!liveSeatEntry(entry)) return null;
     const count = entry.root?.userData?.tribalSeatAnchor ? 1 : window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture?.peek?.(entry.record.key)) || 1; // Only enumerate the targeted bench's authored anchors.
-    const aim = count > 1 ? deps?.getAim?.() : null; // Prefer the vacant seat nearest the reticle.
-    const player = count > 1 && (!Number.isFinite(aim?.c) || !Number.isFinite(aim?.r)) ? deps?.getPlayerPosition?.() : null;
+    const aim = chooseNearest && count > 1 ? deps?.getAim?.() : null; // Prefer the vacant seat nearest the reticle.
+    const player = chooseNearest && count > 1 && (!Number.isFinite(aim?.c) || !Number.isFinite(aim?.r)) ? deps?.getPlayerPosition?.() : null;
     const x = Number.isFinite(aim?.c) ? aim.c : player?.x;
     const z = Number.isFinite(aim?.r) ? aim.r : player?.z;
     let best = null, bestDistance = Infinity;
     for (let seatIndex = 0; seatIndex < count; seatIndex++) {
       const target = { furnitureId: entry.id, seatIndex }; // Exact instance and slot identify reservations.
       if (isSeatTaken(area, target, 'player')) continue;
-      if (count === 1 || !Number.isFinite(x) || !Number.isFinite(z)) return seatIndex;
+      if (!chooseNearest || count === 1 || !Number.isFinite(x) || !Number.isFinite(z)) return seatIndex; // Prompt generation stops at the first free slot; only a press needs geometry.
       const pose = seatTransform(area, target);
       const distance = pose ? (pose.x-x)**2 + (pose.z-z)**2 : Infinity;
       if (best === null || distance < bestDistance) { best = seatIndex; bestDistance = distance; }
@@ -403,7 +404,7 @@
       ? [{icon:'🪑',label:'Occupied',action:'obj_sit',allowed:false,showWhenUnavailable:true,worldInteraction:true,promptRoot:entry.root}]
       : interactable.getButtons().map(button=>({...button,worldInteraction:true,promptRoot:entry.root})),
       onAction:action=>{
-        const index = availableChairSeat(area,entry); // Recheck occupancy on the input edge.
+        const index = availableChairSeat(area,entry,true); // Recheck occupancy and choose the nearest free anchor only on the input edge.
         return index === null ? {ok:false,message:'Someone has already taken this seat.'} : interactableFor(index).onAction(action);
       }};
   }

@@ -77,11 +77,15 @@ assert.equal(tables.tableForSeat('map_i_inn',{furnitureId:'chair'}).id,'dining',
 {
  const benchArea='three-seat-test'; // Isolated area for testing the real authored long bench.
  const bench=JSON.parse(fs.readFileSync('docs/config/furniture-authored/benchLong.json','utf8'));
- const calls=[];
- window.AuthoredFurniture={peek:key=>key==='benchLong'?bench:null,seatCount:data=>data?.seatAnchors?.length||0};
- tables.init({getArea:()=>benchArea,getWalkers:()=>[],getPlayerSeat:()=>null,getAim:()=>({c:1.5,r:.5}),
+ const calls=[]; let aimedX=1.5; // Aim moves between actual authored anchors.
+ const previousThree=window.THREE, previousAuthored=window.AuthoredFurniture;
+ window.THREE={Vector3:class {set(x,y,z){Object.assign(this,{x,y,z});return this;}}};
+ window.AuthoredFurniture={peek:key=>key==='benchLong'?bench:null,seatCount:data=>data?.seatAnchors?.length||0,seatAnchorFor:(data,index)=>data.seatAnchors[index]};
+ tables.init({getArea:()=>benchArea,getWalkers:()=>[],getPlayerSeat:()=>null,getAim:()=>({c:aimedX,r:.5}),
    makeSitInteractable:(key,col,row,fw,fd,yaw,id,index)=>({getButtons:()=>[{action:'obj_sit',allowed:true}],onAction:()=>{calls.push({id,index});return {ok:true};}})});
- tables.registerPlacement(benchArea,{id:'pew',key:'benchLong',col:0,row:0},root(1.5,.5),{sit:true,fw:3,fd:1});
+ const pewRoot=root(1.5,.5); // Seat transforms use the real anchor geometry with a translated placement.
+ pewRoot.localToWorld=v=>{v.x+=1.5;v.z+=.5;return v;};
+ tables.registerPlacement(benchArea,{id:'pew',key:'benchLong',col:0,row:0},pewRoot,{sit:true,fw:3,fd:1});
  tables.setSeatTarget('first',{area:benchArea,furnitureId:'pew',seatIndex:0,pose:'sit'});
  tables.setSeatTarget('second',{area:benchArea,furnitureId:'pew',seatIndex:1,pose:'sit'});
  const object=tables.objectAt(benchArea,1,0);
@@ -95,7 +99,15 @@ assert.equal(tables.tableForSeat('map_i_inn',{furnitureId:'chair'}).id,'dining',
  assert.equal(object.onAction('obj_sit').ok,true,'release makes middle seat available');
  assert.equal(calls.at(-1).index,1);
  for (const id of ['first','third'])tables.setSeatTarget(id,null);
+ aimedX=1.5+bench.seatAnchors[2].position.x;
+ assert.equal(object.onAction('obj_sit').ok,true);
+ assert.equal(calls.at(-1).index,2,'aim selects the nearest free physical anchor');
+ aimedX=1.5+bench.seatAnchors[0].position.x;
+ assert.equal(object.onAction('obj_sit').ok,true);
+ assert.equal(calls.at(-1).index,0,'all three authored indices can reach gameplay');
  tables.clearArea(benchArea);
+ assert.equal(object.onAction('obj_sit').ok,false,'stale interaction cannot reserve a removed bench');
+ window.THREE=previousThree;window.AuthoredFurniture=previousAuthored;
 }
 console.log('Shared furniture table membership, occupancy, map isolation and provider-driven surface interactions passed.');
 

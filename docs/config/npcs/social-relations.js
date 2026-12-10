@@ -227,47 +227,56 @@
     return null;
   }
 
-  function allocateStationId(schedule, npcId, validIds) {
-    const rawDay = Number(window.CalendarSystem?.timeDebugSnapshot?.()?.rawDay); // Makes one allocation pool per in-game day even when weekday names repeat.
+  function resetAllocationWindow(schedule) {
+    const rawDay = Number(window.CalendarSystem?.timeDebugSnapshot?.()?.rawDay); // One allocation pool per in-game day.
     const dayKey = Number.isFinite(rawDay) ? Math.floor(rawDay) : String(window.CalendarSystem?.currentWeekdayName?.() || 'day');
-    const nextWindowKey = `${schedule.id}|${dayKey}`; // Used to clear stale pew ownership at the next service/day.
+    const nextWindowKey = `${schedule.id}|${dayKey}`;
     if (allocationWindowKey !== nextWindowKey) {
       allocationWindowKey = nextWindowKey;
       stationIdByNpc.clear();
       npcIdByStation.clear();
     }
-    const prior = stationIdByNpc.get(npcId); // Reuses an already-issued valid pew on every subsequent planner tick.
-    if (prior && validIds.includes(prior)) return prior;
-    if (prior) { stationIdByNpc.delete(npcId); npcIdByStation.delete(prior); } // Release a seat if its layout or player occupancy changes.
-    const start = stableIndex(npcId, validIds.length); // Spreads first choices, then probes so collisions do not stack villagers on one bench.
-    for (let offset = 0; offset < validIds.length; offset++) {
-      const id = validIds[(start + offset) % validIds.length];
-      if (npcIdByStation.has(id)) continue;
-      stationIdByNpc.set(npcId, id);
-      npcIdByStation.set(id, npcId);
-      return id;
-    }
-    return null; // Never stack another NPC on an already assigned physical seat.
   }
 
   function resolveCommunityScheduleTarget(rec) {
-    const schedule = activeCommunityScheduleForNpc(rec); // Decides whether this NPC should interrupt their normal agenda for a village event.
+    const schedule = activeCommunityScheduleForNpc(rec);
     if (!schedule) return null;
-    const scheduling = window.NpcScheduling; // Resolves the chosen station through the same normalized registry as ordinary schedules.
-    const validIds = (schedule.stationIds || []).filter(id => {
-      const target = scheduling?.resolveNpcStationTarget?.(id); // The active layout owns the authoritative physical seat.
-      return target && !window.FurnitureTableSystem?.isPlayerSeatTaken?.(schedule.area, target);
-    }); // Drops stale ids instead of allowing the event to fail entirely.
-    if (!validIds.length) return null;
-    const stationId = allocateStationId(schedule, rec?.id || 'npc', validIds); // Gives this villager a stable, collision-free pew for the current service.
-    if (!stationId) return null;
-    const target = scheduling.resolveNpcStationTarget(stationId); // Supplies furniture/pose metadata from the authoritative station registry.
-    return target ? {
+    resetAllocationWindow(schedule);
+    const scheduling = window.NpcScheduling;
+    const tables = window.FurnitureTableSystem;
+    const ids = schedule.stationIds || []; // Authored event stations remain the authoritative list.
+    const npcId = rec?.id || 'npc';
+    const resolveFree = id => {
+      const target = scheduling?.resolveNpcStationTarget?.(id);
+      if (!target) return null;
+      // The same physical reservation authority handles ordinary seats, players and NPCs walking to a seat.
+      if (tables?.isSeatTaken?.(schedule.area, target, npcId) || tables?.isPlayerSeatTaken?.(schedule.area, target)) return null;
+      return target;
+    };
+    const asCommunityTarget = target => ({
       ...target,
       activity: schedule.label || schedule.id || 'Community Event',
       communityScheduleId: schedule.id,
       interruptsPersonalSchedule: true,
-    } : null;
+    });
+    const prior = stationIdByNpc.get(npcId); // Steady-state planners resolve just their own reservation rather than scanning 24 seats every tick.
+    if (prior) {
+      const target = ids.includes(prior) ? resolveFree(prior) : null;
+      if (target) return asCommunityTarget(target);
+      stationIdByNpc.delete(npcId);
+      npcIdByStation.delete(prior);
+    }
+    const start = stableIndex(npcId, ids.length);
+    for (let offset = 0; offset < ids.length; offset++) {
+      const id = ids[(start + offset) % ids.length];
+      if (npcIdByStation.has(id)) continue;
+      const target = resolveFree(id);
+      if (!target) continue;
+      stationIdByNpc.set(npcId, id);
+      npcIdByStation.set(id, npcId);
+      return asCommunityTarget(target);
+    }
+    return null; // A full room must not stack another villager on a reserved seat.
   }
 
   function communityScheduleDebugSnapshot(npcId) {
@@ -290,7 +299,7 @@
       npcId: rec?.id || null,
       activeScheduleId: active?.id || null,
       assignedStationId: rec ? stationIdByNpc.get(rec.id) || null : null,
-      latestChange: 'Morning Temple Service uses 24 map-authored pew slots; player-occupied seats are skipped and no overflow NPCs are stacked.',
+      latestChange: 'Morning Temple Service uses 24 map-authored pew slots; player/NPC-occupied seats are skipped and no overflow NPCs are stacked.',
     };
   }
 
