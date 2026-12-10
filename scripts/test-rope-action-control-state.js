@@ -7,12 +7,11 @@ const window = {};
 vm.runInNewContext(read('docs/js/world-action-input-claims.js'),{window,console});
 const router=window.GameplayInputRouter;
 const ride={shaftRopeId:null,braking:false};
-let currentRide=ride, available=true, released=0;
+let currentRide=ride, available=true;
 const calls=[];
 const getButton=id=>available?router.ropeControlButtons(currentRide).find(b=>b.inputAction===id):null;
 const executor=()=>router.createRopeControlExecutor(currentRide,()=>currentRide,getButton,
-  (r,held,canceled)=>{calls.push([r,held,!!canceled]);r.braking=held;return true;},
-  r=>{released++;r.braking=false;currentRide=null;return true;});
+  (r,held,canceled)=>{calls.push([r,held,!!canceled]);r.braking=held;return true;});
 const press=(id,source)=>router.routePhysical(id,'press',{source,exclusive:true},executor());
 const end=(source,phase='release')=>router.routePhysical(null,phase,{source});
 const names=rows=>Array.from(rows,row=>row?.action);
@@ -20,9 +19,9 @@ router.setClaims('nearby-world',[{actionId:'action3',label:'Open',showInArch:tru
 for(const mode of ['tool','item','none']){
   const rows=router.ropeControlButtons(ride);
   const unrelated={action:'unrelated_tool',inputAction:'action3',allowed:true,fixedInput:true};
-  assert.deepEqual(names(router.createActionArchLayout([...rows,unrelated],mode,null).slots),['rope_brake','rope_release',undefined,undefined,undefined]);
-  for(const [i,row] of rows.entries()){
-    assert.equal(row.inputAction,'action'+(i+1));
+  assert.deepEqual(names(router.createActionArchLayout([...rows,unrelated],mode,null).slots),[undefined,'rope_brake',undefined,undefined,undefined]);
+  for(const row of rows){
+    assert.equal(row.inputAction,'action2');
     assert.equal(row.controlState,'rope');
     assert.equal(row.worldInput,null);
     assert.equal(row.worldInteraction,false);
@@ -32,34 +31,37 @@ for(const mode of ['tool','item','none']){
 assert.equal(router.ropeControlButtons({shaftRopeId:'shaft'})[0].label,'Hold to Brake');
 assert.equal(router.ropeControlButtons(null).length,0);
 for(const source of ['keyboard:KeyF','controller:RightTrigger','touch-arch:7']){
-  assert(press('action1',source));assert(ride.braking);
-  assert(press('action1',source),'repeat is owned by the original physical edge');
+  assert(press('action2',source));assert(ride.braking);
+  assert(press('action2',source),'repeat is owned by the original physical edge');
   assert.equal(calls.length,1);
   assert(end(source));assert.equal(ride.braking,false);
   assert.equal(calls.length,2);
   calls.length=0;
 }
-assert(press('action1','cancel'));assert(ride.braking);
+assert(press('action2','cancel'));assert(ride.braking);
 assert(end('cancel','cancel'));assert.equal(ride.braking,false);
 assert.equal(calls[1][2],true);
 calls.length=0;
-assert(press('action1','old-ride'));
+assert(press('action2','old-ride'));
 currentRide={braking:false};ride.braking=false;
 assert(end('old-ride'));assert.equal(calls.length,1,'old release must not touch another rope');
 assert.equal(currentRide.braking,false);
 currentRide=ride;calls.length=0;
-available=false;assert(press('action1','blocked'));assert(end('blocked'));assert.equal(calls.length,0);
+available=false;assert(press('action2','blocked'));assert(end('blocked'));assert.equal(calls.length,0);
 available=true;assert(press('action4','empty'));assert(end('empty'));assert.equal(calls.length,0);
-assert(press('action1','brake'));assert(ride.braking);
-assert(press('action2','jump'));assert.equal(released,1);assert.equal(currentRide,null);
-assert(end('jump'));assert(end('brake'));assert.equal(released,1,'release does not dismount twice or act on the flight');
+assert(press('action1','unused'));assert(end('unused'));assert.equal(calls.length,0,'Action 1 must not dismount or attack');
+assert(press('action2','brake'));assert(ride.braking);
+currentRide=null;ride.braking=false; // Native Dodge owns the actual dismount; simulate its resulting state transition.
+assert(end('brake'));assert.equal(calls.length,1,'old brake release cannot act on the flight');
 assert.equal(ride.braking,false);
 
 const game=read('docs/game.js');
 assert.match(game,/if\(ride\)return context\?\.worldOnly\?\[\]:window\.GameplayInputRouter\.ropeControlButtons\(ride\)/);
 assert.match(game,/if \(ridingRopeControl\(\)\) return null; \/\/ Overlapping world bindings/);
 assert.match(game,/enabled: !sitInteraction && !menuOpen && !dialogueOpen && !paused && !ropeRide/);
-assert.match(game,/createRopeControlExecutor\(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake,releaseRopeControl\)/);
+assert.match(game,/createRopeControlExecutor\(ropeRide,ridingRopeControl,ropeButtonForAction,setRopeControlBrake\)/);
 assert.match(game,/sitInteraction \? seatedButtonForAction\(id\) : ropeButtonForAction\(id\)/);
 assert.match(read('docs/js/dev-random-ruin-interactions.js'),/const rows=riding\?\[\]:currentRows\(\)/);
-console.log('Rope control state: exclusive slots, held brake, immediate release, cancellation, stale ownership and modal guards passed.');
+assert.match(game,/if \(actionId === 'dodge'\) \{ performContextAction\(\); return; \}/);
+assert.match(game,/ropeRide \? 'Jump Off Rope' : 'Dodge'/);
+console.log('Rope control state: Action 2 held brake, native Dodge dismount, cancellation, stale ownership and modal guards passed.');
