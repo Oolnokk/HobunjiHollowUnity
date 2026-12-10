@@ -408,3 +408,14 @@ console.log('Wilderness low-memory chunk lifecycle tests passed.');
   api.destroyZone(area);api.setResidencyMode('streamed');
 }
 console.log('PASS whole-zone residency, edit, next-entry rollback and cancellation');
+
+{
+  const api=context.WildernessChunks, area='residency-gpu-test';
+  const ctl=api.createZone({mapId:area,scene:new Group(),cols:32,rows:32,focusCol:4,focusRow:4,buildChunk:()=>({})});
+  api.setResidencyMode('gpu');
+  for(let i=0;i<20&&!api.prepareArrival(area,102,4,4,null);i++){}
+  assert.equal(ctl.loaded.size,4,'unsupported GPU warmup preserves complete CPU geometry');
+  assert.equal(ctl.residencyMode,'prebuilt');
+  assert.equal(api.arrivalStatus(area,102).status,'partial');
+  api.destroyZone(area);api.setResidencyMode('streamed');
+}
