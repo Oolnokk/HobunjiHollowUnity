@@ -35,23 +35,24 @@
     catch (error) { console.warn('[GameplayInputRouter] context resolver failed', error); return false; }
   }
 
-  function beginContextPress(pressId, actionId, label = actionId) {
+  function beginContextPress(pressId, actionId, label = actionId, holdTargetId = null) {
     pressId = String(pressId || '').trim();
     actionId = canonicalActionId(actionId);
     if (!pressId || (actionId !== 'action1' && actionId !== 'action2' && actionId !== 'interactA' && actionId !== 'interactB')) return false;
     if (contextPresses.has(pressId)) return true; // Repeats never replace the owner of an already-held button.
-    contextPresses.set(pressId, { actionId, label: String(label || actionId), chestInteraction: isChestAction(label) });
+    contextPresses.set(pressId, Object.freeze({ actionId, label: String(label || actionId), chestInteraction: isChestAction(label), holdTargetId })); // Each press has a unique immutable identity, even when the same physical source is reused.
     revision++;
     return true;
   }
 
   // Continuous world holds must own a real Interact A/B press, not a stale arch label or ordinary attack.
-  function hasWorldContextPress(label) {
+  function getWorldContextPress(label) {
     for (const press of contextPresses.values()) {
-      if ((press.actionId === 'interactA' || press.actionId === 'interactB') && press.label === label) return true;
+      if ((press.actionId === 'interactA' || press.actionId === 'interactB') && press.label === label) return press;
     }
-    return false;
+    return null;
   }
+  function hasWorldContextPress(label) { return getWorldContextPress(label) !== null; }
 
   function endContextPress(pressId) {
     const changed = contextPresses.delete(String(pressId || ''));
@@ -634,6 +635,7 @@
     resolve,
     beginContextPress,
     hasWorldContextPress,
+    getWorldContextPress,
     endContextPress,
     isAttackBlocked,
     isInCombat,

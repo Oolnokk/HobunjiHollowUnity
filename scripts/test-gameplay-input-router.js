@@ -185,8 +185,14 @@ assert.equal(router.isAttackBlocked(), false, 'last physical release restores at
 assert.equal(router.endContextPress('touch:17'), false, 'duplicate release has no effect');
 router.beginContextPress('hive-attack', 'action1', 'hive_harvest');
 assert.equal(router.hasWorldContextPress('hive_harvest'), false);
-router.beginContextPress('hive-world', 'interactB', 'hive_harvest');
+router.beginContextPress('hive-world', 'interactB', 'hive_harvest', 'stump-1');
 assert.equal(router.hasWorldContextPress('hive_harvest'), true);
+const hivePress = router.getWorldContextPress('hive_harvest');
+assert.equal(hivePress.holdTargetId, 'stump-1');
+router.beginContextPress('hive-world','interactB','hive_harvest','stump-2');
+assert.equal(router.getWorldContextPress('hive_harvest'),hivePress,'repeat cannot retarget an existing press');
+router.endContextPress('hive-world'); router.beginContextPress('hive-world','interactB','hive_harvest','stump-2');
+assert.notEqual(router.getWorldContextPress('hive_harvest'),hivePress,'a new press has a new identity');
 router.endContextPress('hive-world'); router.endContextPress('hive-attack');
 assert.equal(router.hasWorldContextPress('hive_harvest'), false);
 

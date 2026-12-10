@@ -18,6 +18,8 @@
   let hudVisible = false; // Tracked so idle frames make no DOM writes.
   let lastHudWidth = null; // Avoid identical style writes between displayed percentage steps.
   let activeKind = null; // The action whose continuous hold currently owns the progress timer.
+  let hivePress = null; // Immutable router press identity: release/repress between ticks cannot carry progress.
+  let blockedHivePress = null; // An interrupt before the first simulation tick still cancels that exact gesture.
   let lastResult = null; // Diagnostics.
 
   function init(injectedDeps) { deps = injectedDeps; }
@@ -52,22 +54,22 @@
 
   function update(dt) {
     if (!deps) return;
+    const router = window.GameplayInputRouter;
     const action = deps.getActiveAction();
-    const kind = action === HIVE_ACTION ? HIVE_ACTION : HOLD_ACTION;
-    const held = kind === HIVE_ACTION
-      ? !!window.GameplayInputRouter?.hasWorldContextPress?.(HIVE_ACTION)
-      : !!deps.getActionHeldDown(); // Ordinary attacks cannot advance a stale hive selection.
-    if (activeKind !== kind) {
-      if (activeKind) window.GameplayInputRouter?.canContinueHold?.(activeKind, false);
-      reset(); interrupted = false; activeKind = kind;
+    const press = router?.getWorldContextPress?.(HIVE_ACTION) || null;
+    const kind = press || action === HIVE_ACTION ? HIVE_ACTION : HOLD_ACTION; // The router, not HUD selection, owns a live hive press.
+    const held = kind === HIVE_ACTION ? !!press : !!deps.getActionHeldDown();
+    if (activeKind !== kind || hivePress !== press) {
+      if (activeKind) router?.canContinueHold?.(activeKind, false);
+      reset(); interrupted = false; activeKind = kind; hivePress = press;
     }
-    const holdAllowed = window.GameplayInputRouter?.canContinueHold?.(kind, held) ?? held;
-    if (!held) interrupted = false;
-    if (held && !holdAllowed) interrupted = true;
-    const target = holdAllowed && !interrupted && action === kind
-      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : deps.getAimedHoldCorpse()) : null;
-    // A hive must remain the same aimed stump throughout the press; loss of aim never transfers its harvest to another.
-    if (kind === HIVE_ACTION && held && holdId !== null && target?.id !== holdId) {
+    const holdAllowed = router?.canContinueHold?.(kind, held) ?? held;
+    if (!held) { interrupted = false; blockedHivePress = null; }
+    if (held && (!holdAllowed || (press && blockedHivePress === press))) interrupted = true;
+    const target = holdAllowed && !interrupted
+      ? (kind === HIVE_ACTION ? deps.getAimedHoldHive?.() : action === HOLD_ACTION ? deps.getAimedHoldCorpse() : null) : null;
+    // The press captures its target before the first update. Invalid aim at any point, including the very first tick, cancels until release.
+    if (kind === HIVE_ACTION && held && (!press.holdTargetId || target?.id !== press.holdTargetId)) {
       interrupted = true; reset(); return;
     }
     if (!target) { if (holdId !== null || hudVisible) reset(); return; }
@@ -81,12 +83,14 @@
     if (holdT < holdSeconds) return;
     reset();
     interrupted = true; // One loot per press: release before the next body starts filling.
-    lastResult = target.onAction('obj_loot_corpse') || null;
+    lastResult = target.onAction(kind === HIVE_ACTION ? HIVE_ACTION : 'obj_loot_corpse') || null;
     if (lastResult?.message) deps.showToast?.(lastResult.message, !!lastResult.ok);
   }
 
   function interrupt() {
-    if (holdId !== null) interrupted = true;
+    const press = window.GameplayInputRouter?.getWorldContextPress?.(HIVE_ACTION);
+    if (press) blockedHivePress = press;
+    if (holdId !== null || press) interrupted = true;
     reset();
   }
 
@@ -96,6 +100,6 @@
     init,
     update,
     interrupt,
-    debugSnapshot: () => ({ holdT, holdId, activeKind, interrupted, hudVisible, lastResult }),
+    debugSnapshot: () => ({ holdT, holdId, activeKind, hiveTargetId: hivePress?.holdTargetId || null, interrupted, hudVisible, lastResult }),
   });
 })();

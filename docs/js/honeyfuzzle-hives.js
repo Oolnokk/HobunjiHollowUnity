@@ -102,10 +102,14 @@
     return active;
   }
 
-  function swarmFor(hiveKey) { // A single-hive query needs neither a full index nor defeat bookkeeping.
+  function swarmFor(hiveKey, observeDeath = false) { // Single-hive lookup avoids allocating a full index.
+    let fallen = null; // Rare fallback for a lethal hit whose resource event has not been observed yet.
     for (const c of deps.hostileObjects) {
-      if (c?.hiveKey === hiveKey && c.health > 0 && !c._deathTransitionStarted) return c;
+      if (c?.hiveKey !== hiveKey) continue;
+      if (c.health > 0 && !c._deathTransitionStarted) return c;
+      if (observeDeath && c.health <= 0 && !observedDeaths.has(c)) fallen = c;
     }
+    if (fallen) recordDefeat(fallen);
     return null;
   }
 
@@ -234,9 +238,9 @@
   }
 
   function onHarvestAttempt(zoneId, col, row) {
-    if (!isNight() || zoneId !== deps.getCurrentArea() || !isLiveHiveTile(deps.getGrid(), col, row)) return false;
+    if (!deps || !isNight() || zoneId !== deps.getCurrentArea() || !deps.isZoneArea(zoneId) || !isLiveHiveTile(deps.getGrid(), col, row)) return false;
     const hive = { zoneId, col, row, key: hiveKeyFor(zoneId, col, row) };
-    let defender = swarmFor(hive.key);
+    let defender = swarmFor(hive.key, true);
     if (!defender) {
       const diedAt = defeatedAt.get(hive.key);
       // A slain defender must receive the same 15-second recovery at night; otherwise a fresh press can instantly undo a victory.
@@ -288,7 +292,7 @@
     const grid = deps.getGrid();
     if (!isLiveHiveTile(grid, col, row)) return { ok: false, message: 'This stump has already collapsed.' };
     const dx = (col + 0.5) * deps.TILE - deps.player.x, dy = (row + 0.5) * deps.TILE - deps.player.y;
-    if (dx * dx + dy * dy > (REACH_TILES * deps.TILE) ** 2) return { ok: false, message: 'This hive is out of reach.' };
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx * dx + dy * dy > (REACH_TILES * deps.TILE) ** 2) return { ok: false, message: 'This hive is out of reach.' };
     const { queens, honey } = rollHarvest(deps.rnd);
     const queenRoom = Math.max(0, (window.InventoryStacks?.MAX_TOTAL ?? 99) - (Number(deps.inventory[QUEEN_ITEM]) || 0));
     if (queenRoom < queens) return { ok: false, message: 'No room in your bag for a Honeyfuzzle Queen.' };
@@ -315,14 +319,15 @@
     if (!deps.isZoneArea(zoneId)) return null;
     const grid = deps.getGrid();
     const T = deps.TILE, reachSq = (REACH_TILES * T) ** 2;
-    let best = null, bestDist = Infinity;
+    let best = null, bestDist = Infinity, bestAim = Infinity; // Reticle accuracy wins; player distance only breaks ties.
     for (let r = row - 1; r <= row + 1; r++) {
       for (let c = col - 1; c <= col + 1; c++) {
         if (!isLiveHiveTile(grid, c, r)) continue;
         const dx = (c + 0.5) * T - deps.player.x, dy = (r + 0.5) * T - deps.player.y;
         const dist = dx * dx + dy * dy;
-        if (dist > reachSq || dist >= bestDist) continue;
-        best = { zoneId, col: c, row: r }; bestDist = dist;
+        const aim = (c - col) ** 2 + (r - row) ** 2;
+        if (!Number.isFinite(dist) || dist > reachSq || aim > bestAim || (aim === bestAim && dist >= bestDist)) continue;
+        best = { zoneId, col: c, row: r }; bestDist = dist; bestAim = aim;
       }
     }
     if (!best) return null;
@@ -332,7 +337,7 @@
   }
 
   // Shaped like the world object corpse-hold-loot.js drives: it calls
-  // onAction('obj_loot_corpse') once holdSeconds have elapsed.
+  // onAction('hive_harvest') once holdSeconds have elapsed.
   function getHoldTarget(col, row) {
     const hive = getAimedHive(col, row);
     if (!hive) return null;

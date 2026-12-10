@@ -29449,7 +29449,7 @@
         // (js/corpse-hold-loot.js owns the timer) takes its queen and honey.
         const aimedHive = _isZoneArea(currentArea) && window.GameplayInputRouter?.canOfferWorldAction?.('hive_harvest') !== false
           ? window.HoneyfuzzleHives?.getAimedHive(reticle.col, reticle.row) : null;
-        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'hive_harvest', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, promptRoot: aimedHive.promptRoot }];
+        if (aimedHive) return [{ icon: '🍯', label: 'Hold to Harvest Hive', action: 'hive_harvest', style: 'primary', allowed: true, worldInteraction: true, requiresHold: true, holdTargetId: aimedHive.key, promptRoot: aimedHive.promptRoot }];
 
         // A downed companion beside the player, or a Root Totem while one is
         // down: same hold contract as hives (js/companion-downed.js).
@@ -29968,6 +29968,16 @@
                 return;
               }
               const claimInput = el.dataset.worldInput || physicalInputAction;
+              // Hive holds use the same validated target and ownership as a bound Interact press, never the legacy drag/fire gesture.
+              if (act === 'hive_harvest') {
+                _seatedPressExecutor = () => true; // Consume blocked/stale presses and prevent generic touch drag/release from firing.
+                const target = window.GameplayInputRouter.isWorldInput(claimInput) ? prepareWorldInput(claimInput) : null;
+                if (target?.action === act && target.holdTargetId && !el.classList.contains('blocked')) {
+                  const source = 'touch-arch:' + ev.pointerId;
+                  if (beginRoutedWorldHold(target, claimInput, source)) _seatedPressExecutor = (_action, phase) => finishOverflowWorldHold(claimInput, source, phase);
+                }
+                return;
+              }
               if(physicalInputAction&&(!act?.startsWith('jug_')||physicalInputAction==='action3')&&dispatchWorldInputClaim(claimInput,'press','touch-arch:' + ev.pointerId)){
                 _claimedInputAction=claimInput;
                 return;
@@ -29979,7 +29989,7 @@
               // Continuous world interactions use the same press-time selected
               // action contract as Drenkirra nests, so their frame timers can
               // begin immediately instead of waiting for pointer release.
-              if (act === 'nest_take' || act === 'corpse_hold_loot' || act === 'hive_harvest') activeAction = act;
+              if (act === 'nest_take' || act === 'corpse_hold_loot') activeAction = act;
               _flaskGesture = act === 'alchemy_flask_primary';
               _flaskCanceled = false;
               if (_flaskGesture && !window.AlchemyFlasks?.aiming) _abtFire(); // Mobile press enters aim without consuming.
@@ -30026,7 +30036,7 @@
             }
             el.addEventListener('pointerdown', ev => {
               if (_ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden')) return;
-              const actionId = el.dataset.worldInput === 'enterTravel' ? 'enterTravel' : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel owns its semantic input even in a relocated touch slot.
+              const actionId = el.dataset.worldInput === 'enterTravel' || (el.dataset.action === 'hive_harvest' && window.GameplayInputRouter.isWorldInput(el.dataset.worldInput)) ? el.dataset.worldInput : ({btnAction1:'action1',btnAction2:'action2',btnAction3:'action3',btnItemAction1:'action4',btnItemAction2:'action5'})[el.id]; // Travel owns its semantic input even in a relocated touch slot.
               const pointerId = ev.pointerId; // Used by cancellation when no native up event exists.
               window.GameplayInputRouter.routePhysical(actionId, 'press', {source:'touch-arch:' + pointerId,event:ev,exclusive:true}, (_action, phase, detail) => {
                 if (phase === 'press') return _abtDown(detail.event);
@@ -30918,8 +30928,8 @@
           }
           if (hold) {
             if (heldWorldInputSource || heldChargeInputId) return false;
+            if (!router.beginContextPress(source, actionId, target.action, target.holdTargetId)) return false;
             heldWorldInputSource = source;
-            router.beginContextPress(source, actionId, target.action);
             actionHeldDown = true;
           }
           if (target.holdToCommit && beginHeldItemActionDescriptor(target.action)) heldItemActionPresses.add(actionId);
@@ -31031,7 +31041,7 @@
                 holdSource='overflow-hold:'+source;
                 // The outer physical gesture already owns Interact B; retain its
                 // hold lifecycle under a distinct semantic source without a second exclusive slot.
-                return beginOverflowWorldHold(choice,id,holdSource);
+                return beginRoutedWorldHold(choice,id,holdSource);
               }
             }
             gesture={source,snapshot,stick:router.stickForOverflowOpener(source),lastScrollAt:0,chosen:null};
@@ -31057,10 +31067,10 @@
           return true;
         };
       }
-      function beginOverflowWorldHold(choice,id,source) {
+      function beginRoutedWorldHold(choice,id,source) {
         if(heldWorldInputSource||heldChargeInputId)return false;
+        if(!window.GameplayInputRouter.beginContextPress(source,id,choice.action,choice.holdTargetId))return false;
         heldWorldInputSource=source;
-        window.GameplayInputRouter.beginContextPress(source,id,choice.action);
         actionHeldDown=true;
         if(choice.holdToCommit&&beginHeldItemActionDescriptor(choice.action))heldItemActionPresses.add(id);
         else executeActionButton(choice,id);
@@ -34661,7 +34671,9 @@
         getActiveAction: () => activeAction,
         getActionHeldDown: () => actionHeldDown,
         getAimedHoldHive: () => {
-          if (window.PlayerDowned?.isDowned?.()) return null;
+          if (menuOpen || dialogueOpen || paused || farmEditMode || sitInteraction || sceneTransDir !== 0 || areaLoadingGeneration()
+              || player.prone || player.climbing || player.dodging || window.Combat?.isStaggered?.(player)
+              || window.PlayerDowned?.isDowned?.() || window.CharacterActionLocks?.isLocked?.(PLAYER_ACTION_LOCK_ID, 'actions')) return null;
           const reticle = getReticleTile();
           return window.HoneyfuzzleHives?.getHoldTarget(reticle.col, reticle.row) || null;
         },

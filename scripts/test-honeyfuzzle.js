@@ -518,16 +518,16 @@ function hiveWorld({ night = false } = {}) {
   load(context, 'docs/js/corpse-hold-loot.js');
   load(context, 'docs/js/world-action-input-claims.js');
   const router = context.GameplayInputRouter;
-  let held = true, aimed = target;
+  let held = true, aimed = target, action = 'hive_harvest';
   context.CorpseHoldLoot.init({
-    getActionHeldDown: () => held, getActiveAction: () => 'hive_harvest',
+    getActionHeldDown: () => held, getActiveAction: () => action,
     getAimedHoldHive: () => aimed, getAimedHoldCorpse: () => { throw Error('Hive hold must not search corpses'); }, showToast() {},
   });
   router.beginContextPress('wrong-input', 'action1', 'hive_harvest');
   context.CorpseHoldLoot.update(6);
   assert.equal(state.created.length, 0, 'ordinary Action 1 cannot start a hive hold even with stale activeAction');
   router.endContextPress('wrong-input');
-  router.beginContextPress('world-input', 'interactA', 'hive_harvest');
+  router.beginContextPress('world-input', 'interactA', 'hive_harvest', target.id);
   context.CorpseHoldLoot.update(0.1); context.CorpseHoldLoot.update(0.1);
   assert.equal(holdStarts, 1, 'night harvest provokes exactly once when the hold begins');
   assert.equal(state.created.length, 1, 'the night harvest attempt spawns a defending swarm before any honey is taken');
@@ -538,16 +538,51 @@ function hiveWorld({ night = false } = {}) {
   assert.equal(defender.avatarRef.group.visible, true, 'night defender remains visible');
   target.onHoldStart(); // Repeat attempts use the existing swarm.
   assert.equal(state.created.length, 1);
+  action = 'slash'; context.CorpseHoldLoot.update(0.1);
+  assert(context.CorpseHoldLoot.debugSnapshot().holdT > 0.2, 'HUD action changes cannot steal the routed hive hold');
   aimed = null; context.CorpseHoldLoot.update(0.1);
   aimed = target; context.CorpseHoldLoot.update(6);
   assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'losing aim cancels the hold until release');
-  router.endContextPress('world-input'); held = false; context.CorpseHoldLoot.update(0);
+  router.endContextPress('world-input'); held = false; action = 'hive_harvest'; context.CorpseHoldLoot.update(0);
   defender.health = 0; H.recordDefeat(defender);
   assert.equal(target.onHoldStart(), false, 'night retry cannot bypass a defeated defender cooldown');
   assert.equal(state.created.length, 1);
   state.nowMs = 15000; H.ensureCurrentZone();
   assert.equal(state.created.length, 2, 'a defeated nighttime defender also respawns after 15 seconds');
   assert.equal(state.created[1]._hiveNightProvoked, true);
+}
+{
+  const { H, state, context, grid } = hiveWorld();
+  load(context, 'docs/js/world-action-input-claims.js'); load(context, 'docs/js/corpse-hold-loot.js');
+  const router = context.GameplayInputRouter, timer = context.CorpseHoldLoot;
+  const target = H.getHoldTarget(5, 4);
+  let aimed = target, combat = false;
+  router.configure({isInCombat: () => combat});
+  timer.init({getActiveAction: () => 'hive_harvest', getActionHeldDown: () => true, getAimedHoldHive: () => aimed});
+  const press = () => router.beginContextPress('same-source', 'interactA', 'hive_harvest', target.id);
+  const release = () => router.endContextPress('same-source');
+  press(); timer.update(4); release(); press(); timer.update(1);
+  assert.equal(timer.debugSnapshot().holdT, 1, 'release/repress between frames starts fresh');
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined);
+  release(); press(); aimed = {...target,id:'other-stump'}; timer.update(5); aimed = target; timer.update(5);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'target changed before first tick cannot harvest either stump');
+  release(); press(); timer.interrupt(); timer.update(5);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'hit before first tick cancels the captured press');
+  release(); press(); timer.update(2); combat = true; timer.update(1); combat = false; timer.update(5);
+  assert.equal(state.inventory.honeyfuzzleQueen, undefined, 'combat interruption never resumes same press');
+  release(); press(); timer.update(4.9); timer.update(0.2);
+  assert.equal(state.inventory.honeyfuzzleQueen, 1, 'valid routed press completes after five seconds');
+  assert.equal(grid[4][5].type, TileType.GRASS);
+  timer.update(10); assert.equal(state.inventory.honeyfuzzleQueen, 1, 'one harvest per press');
+}
+{
+  const { H, state, grid } = hiveWorld({night:true});
+  state.night = false; H.ensureCurrentZone(); state.night = true;
+  state.created[0].health = 0; // No event/scan has observed this death yet.
+  assert.equal(H.onHarvestAttempt('map_test',5,4), false, 'night wake checks unobserved lethal damage before replacement');
+  assert.equal(state.created.length,1);
+  grid[5][5] = {type:TileType.SHRUB, floraKind:'beehive'};
+  assert.equal(H.getAimedHive(5,4).row,4, 'exact aimed hive wins over a nearer adjacent hive');
 }
 
 // ---- Honeyfuzzle House (FarmProduction building) --------------------------------------------
