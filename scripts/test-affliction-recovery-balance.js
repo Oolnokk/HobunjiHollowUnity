@@ -124,8 +124,8 @@ for (const fps of [15, 60, 144, 240]) {
     rs.applyTimedDebuff(victim, 'aggravated', 12, { stacks: 40 });
     rs.addAffliction(victim, id, 30);
     for (let i = 0; i < fps * 2; i++) rs.tick(victim, 1 / fps, { healthRegenPerSec: 0 });
-    approx(30 - rs.getAffliction(victim, id), rate * 4, .00001);
-    approx(100 - victim.health, rate * 4, .00001);
+    approx(30 - rs.getAffliction(victim, id), Math.min(30, rate * 4), .00001);
+    approx(100 - victim.health, Math.min(30, rate * 4), .00001);
     rs.tick(victim, 100, { healthRegenPerSec: 0 });
     approx(victim.health, 70, .00001);
   }
