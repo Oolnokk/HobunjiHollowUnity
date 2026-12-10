@@ -17252,6 +17252,7 @@
       // wilderness terrain. Only disposes geometries; tileMats/houseWallBuilder
       // materials are shared across every map and must outlive this.
       function _disposeZoneScene(mapId) {
+        window.EnvironmentSurfaceMicroPlateau?.releaseScene?.(mapId,_zoneScenes.get(mapId)?.scene); // Retire cached seasonal caps with their scene.
         window.FoliageFurnitureRuntime?.disposeMap(mapId);
         window.WildTreasure?.releaseZone?.(mapId); // Exposed chest declarations must die before their old scene.
         window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
@@ -18138,14 +18139,16 @@
       const HOUSE_STARTER_ROW = 2;
 
       // ── Scene transition fade ─────────────────────────────────────
-      function startSceneTransition(callback) {
+      function startSceneTransition(callback, options = {}) {
         window.BandageSystem?.cancel?.('scene-transition'); // Direct scene transitions may bypass contextual action routing.
         window.AlchemyFlasks?.cancelQuickFlask?.('scene-transition');
         // Reuse the authored loader for cached doors and map changes as well.
         // The existing fade provides a second opaque boundary for synchronous placement.
         const loader = window.LoadingScreenRuntime;
         const previousLoader = loader?.getDebug?.();
-        if (loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
+        const preparedDestination=options.preparedDestination; // Only explicit navigation to a still-clean fully resident map skips the extra loader.
+        const preparedTravel=!!preparedDestination&&window.WildernessChunks?.isFullyResident?.(preparedDestination)&&!_dirtyZoneScenes.has(preparedDestination);
+        if (!preparedTravel && loader?.show && (!loader.coversWorld?.() || (sceneTransDir === 0 && previousLoader?.reason === 'npc-area-ready'))) {
           void loader.show({ reason: 'npc-area-placement' }).catch(error => debugLog('area loader: ' + error.message, 'warn'));
           npcAreaLoaderGeneration = loader.getDebug?.().generation ?? null;
         }
@@ -28010,16 +28013,21 @@
           window.FullPreloadRuntime.start(generation,{
             zoneIds:Object.keys(EXTERIOR_ZONES).filter(id=>!EXTERIOR_ZONES[id].temporary&&!id.startsWith('map_dev_')&&id!=='map_wilderness_lab'),
             prepareZone(id) {
-              if(window.AreaScope.stepScene(id)!=='ready')return false; // Same phased builder used by remote area preparation.
+              const state=window.AreaScope.stepScene(id);
+              if(state===false)throw Error('unbuildable zone '+id);
+              if(state!=='ready')return false; // Same phased builder used by remote area preparation.
               const z=EXTERIOR_ZONES[id], info=_zoneScenes.get(id);
               if(!info)throw Error('zone scene unavailable: '+id);
               return window.WildernessChunks.prepareArrival(id,generation,z.entryCol??0,z.entryRow??0,renderer);
             },
             zoneStatus:id=>window.WildernessChunks.arrivalStatus(id,generation),
-            prepareZoneExtras(id) {
-              if(!window.WildernessChunks.isFullyResident(id))return;
-              noteZoneVisited(id); // Normal cache ownership is retained across later visits.
-              withAreaScope(id,()=>window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(id,generation));
+            prepareZoneExtras(id,first) {
+              if(!window.WildernessChunks.isFullyResident(id))return true;
+              if(first)noteZoneVisited(id); // Normal cache ownership is retained across later visits.
+              return withAreaScope(id,()=>{
+                if(first&&!window.DevTestingSwitchbox?.flags?.noNpcBehavior)window.WildlifeSpawn?.populateZone?.(); // Existing population policy, no clock/AI tick or player teleport.
+                return window.EnvironmentSurfaceMicroPlateau?.prepareArrival?.(id,generation)!==false;
+              });
             },
             prepareArt:()=>prepareFullBootCreatureArt(generation),
             activeScene:()=>window.GridTileAccessors.getActiveScene(),
@@ -29003,7 +29011,7 @@
         if (button.action === 'use_spot') {
           const transition = button.transition; // Capture before the scene fade changes pending state.
           if (window.DevZoneGate?.allowTransition?.(transition) === false) return; // All devices share the same Enter / Travel policy.
-          startSceneTransition(() => performTravel(transition));
+          startSceneTransition(() => performTravel(transition),{preparedDestination:transition.target==='zone'?transition.targetMapId:null});
         } else if (button.action === 'obj_exit_house') {
           exitInterior();
           showToast('Stepped outside.', true);

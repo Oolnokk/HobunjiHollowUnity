@@ -769,6 +769,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
           setProgress(25+65*Math.max(0,Math.min(1,fullJob.fraction||0)),fullJob.stage||'full-preload');
           setTimeout(poll,SETTLE_POLL_MS);return; // Runtime owns its longer bounded startup deadline.
         }
+        if(fullJob?.generation===generation&&state.settle.fullPreload?.status==='preparing')residencyFinishedAt=t; // A lengthy boot gets a fresh post-preload settling window.
+        if(fullJob?.generation===generation)state.settle.fullPreload=fullJob;
         const appearance = needsWarmup ? window.CreatureGeneticsRender?.memorySnapshot?.() : null; // Only polled behind the loader.
         const initialArt = appearance ? (appearance.queuedInitialPets || 0) + (appearance.queuedNearbyInitial || 0) + (appearance.activeCompose?.priority >= 2.5 ? 1 : 0) : 0;
         const campPending = needsWarmup && window.BanditCamps?.isZonePreparing?.(safeCurrentArea()) === true;
@@ -791,7 +793,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         }else setProgress(90 + 9 * Math.min(1, settleElapsed / SETTLE_MAX_MS), 'settling-background-work');
         if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
         if(residencyPending){
-          if(elapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
+          if(settleElapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
           window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
         }
         if (settleElapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
@@ -1046,7 +1048,8 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
   function wrapStartSceneTransition(original) {
     if (typeof original !== 'function' || original.__hobunjiLoadingScreenWrapped) return original;
     const wrapped = function loadingScreenSceneTransition(callback, ...args) {
-      const useLoader = shouldLoadForTransition(callback); // Used to distinguish world-map travel from ordinary building entry/exit.
+      const prepared=args[0]?.preparedDestination;
+      const useLoader = !window.WildernessChunks?.isFullyResident?.(prepared) && shouldLoadForTransition(callback); // Used to distinguish world-map travel from ordinary building entry/exit.
       if (!useLoader) return original.call(this, callback, ...args);
 
       show({ reason: 'world-map-transition' });

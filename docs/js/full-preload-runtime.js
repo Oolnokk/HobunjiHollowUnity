@@ -71,7 +71,10 @@
           check(j);
           const report=hooks.zoneStatus(id);
           j.zoneReports.push(report||{mapId:id,status:'unavailable'});
-          hooks.prepareZoneExtras?.(id);
+          if(hooks.prepareZoneExtras){
+            let first=true;
+            while(hooks.prepareZoneExtras(id,first)===false){first=false;check(j);await yieldTask();}
+          }
         }catch(error){if(!active(j.generation))throw error;j.zoneReports.push({mapId:id,status:'failed',reason:String(error.message||error)});}
         j.zoneFraction=(i+1)/Math.max(1,hooks.zoneIds.length);await yieldTask();check(j);
       }
