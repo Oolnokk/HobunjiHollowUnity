@@ -344,6 +344,16 @@
       modifiers: Object.freeze({ healingReceived: 0.9875 }),
       desc: "Receives less Health recovery per stack."
     }),
+    lingering: Object.freeze({
+      name: "Lingering", maxStacks: 40, minModifier: 0.5,
+      modifiers: Object.freeze({ afflictionRecoveryRate: 0.9875 }),
+      desc: "Harmful non-DoT afflictions naturally recover 1.25% more slowly per stack. Does not impede enhanced reserves, active cleansing or damage conversion."
+    }),
+    aggravated: Object.freeze({
+      name: "Aggravated", maxStacks: 40, maxModifier: 2,
+      modifiers: Object.freeze({ dotDepletionRate: 1.025 }),
+      desc: "Existing damaging Health afflictions convert into Health loss 2.5% faster per stack. Does not create extra buildup or accelerate rested Bleeding healing."
+    }),
     disoriented: Object.freeze({
       name: "Disoriented", maxStacks: 32, minModifier: 0.45,
       modifiers: Object.freeze({ moveSpeed: 0.99125, dodgeLungeDistance: 0.98625 }),
@@ -701,8 +711,18 @@
   const proneFootingRemainders = new WeakMap(); // Carry fractional Footing tenths only during prone recovery so refill timing does not vary with FPS.
   const dotDamageRemainders = new WeakMap(); // Already-incurred ordinary Health damage below the displayed tenth, after equipment and shield effects.
   const preciseHealthShield = value => Math.round(value * 1e9) / 1e9; // Keeps two-/three-for-one Health shield payments accurate without floating-point dust.
-  function recoverAfflictionNaturally(entity, id, amount) {
+  function harmfulRecoveryModifier(entity, id) {
+    const def = AFFLICTIONS[id]; // Used to keep enhanced reserves and permanent afflictions out of Lingering.
+    if (!entity?._timedCombatDebuffs?.lingering || !def || def.enhanced || def.immutable) return 1;
+    return timedDebuffModifier(entity, "afflictionRecoveryRate");
+  }
+
+  function recoverAfflictionNaturally(entity, id, amount, mode = "recovery") {
     if (!(amount > 0) || !entity || !(getAffliction(entity, id) > 0)) return 0;
+    // Modify the existing fractional clock, never the subsequent Health transaction.
+    if (mode === "damage") {
+      if (entity._timedCombatDebuffs?.aggravated) amount *= timedDebuffModifier(entity, "dotDepletionRate");
+    } else if (mode === "recovery") amount *= harmfulRecoveryModifier(entity, id);
     let balances = recoveryRemainders.get(entity);
     if (!balances) { balances = new Map(); recoveryRemainders.set(entity, balances); }
     const total = (balances.get(id) || 0) + amount;
@@ -1831,7 +1851,7 @@
   function resolveBleedingTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const bleed = getAffliction(entity, "bleedingHealth");
     if (bleed <= 0) return;
-    const amount = recoverAfflictionNaturally(entity, "bleedingHealth", cfg.bleedTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    const amount = recoverAfflictionNaturally(entity, "bleedingHealth", cfg.bleedTickPerSec * dt, rest.rested && !healthRecoveryBlocked ? "neutral" : "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     if (rest.rested && !healthRecoveryBlocked) applyHealthRecovery(entity, amount);
     else applyHealthAfflictionDamage(entity, amount, 'bleedingHealth', true);
@@ -1840,7 +1860,7 @@
   function resolveBurningTick(entity, dt, cfg) {
     const burning = getAffliction(entity, "burningHealth");
     if (burning <= 0) return;
-    const amount = recoverAfflictionNaturally(entity, "burningHealth", cfg.burnTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    const amount = recoverAfflictionNaturally(entity, "burningHealth", cfg.burnTickPerSec * dt, "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     applyHealthAfflictionDamage(entity, amount, 'burningHealth', true);
   }
@@ -1849,7 +1869,7 @@
     const kindling = getAffliction(entity, "kindlingHealth");
     if (kindling <= 0) return;
     const rate = Math.max(0, Number(window.EnchantmentSystem?.TUNING?.LIVING_FLAME_KINDLING_TICK_PER_SEC) || 0.75); // Living Flame owns the balance constant; ResourceSystem owns the actual Health-loss transaction.
-    const amount = recoverAfflictionNaturally(entity, "kindlingHealth", rate * Math.max(0, Number(dt) || 0)); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    const amount = recoverAfflictionNaturally(entity, "kindlingHealth", rate * Math.max(0, Number(dt) || 0), "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     applyHealthAfflictionDamage(entity, amount, 'kindlingHealth', true);
   }
@@ -1857,7 +1877,7 @@
   function resolvePoisonTick(entity, dt, cfg) {
     const poison = getAffliction(entity, "poisonedHealth");
     if (poison <= 0) return;
-    const amount = recoverAfflictionNaturally(entity, "poisonedHealth", cfg.poisonTickPerSec * dt); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
+    const amount = recoverAfflictionNaturally(entity, "poisonedHealth", cfg.poisonTickPerSec * dt, "damage"); // Resolve only the actual tenths removed; retain sub-tenth progress between frames.
     if (!(amount > 0)) return;
     applyHealthAfflictionDamage(entity, amount, 'poisonedHealth', true);
   }
@@ -1865,12 +1885,12 @@
   function resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked = false) {
     const congealed = getAffliction(entity, "congealedHealth");
     if (congealed <= 0) return;
-    const amount = Math.min(congealed, cfg.afflictionRecoveryPerSec * getAfflictionNaturalRecoveryScale('congealedHealth') * statModifier(entity, 'afflictionRecovery') * (rest.rested ? 2 : 1) * dt);
+    const amount = cfg.afflictionRecoveryPerSec * getAfflictionNaturalRecoveryScale('congealedHealth') * statModifier(entity, 'afflictionRecovery') * (rest.rested ? 2 : 1) * dt;
     const recovered = recoverAfflictionNaturally(entity, "congealedHealth", amount);
     if (!healthRecoveryBlocked && recovered > 0) applyHealthRecovery(entity, recovered);
   }
 
-  function getAfflictionRecoveryMultiplier(entity, id, rested = false) {
+  function getAfflictionRecoveryMultiplier(entity, id, rested = false, includeTimed = true) {
     const def = AFFLICTIONS[id];
     if (!def?.recovers) return 0;
     let multiplier = rested ? 2 : 1; // Used by diagnostics/tests and the real recovery loop so displayed tuning cannot drift from gameplay.
@@ -1880,7 +1900,7 @@
       const elapsedSinceActionMs = getPunishedActionElapsedMs(entity, def.punishedAction); // Used after prone ends to reward refraining from whichever action this affliction explicitly punishes.
       if (forcedAvoidanceRecovery || elapsedSinceActionMs >= ACTION_PUNISHMENT_RECOVERY_GRACE_MS) multiplier *= ACTION_PUNISHMENT_RECOVERY_MULTIPLIER;
     }
-    return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery');
+    return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery') * (includeTimed ? harmfulRecoveryModifier(entity, id) : 1);
   }
 
   function nearWindClearingFire(entity, deps, area) {
@@ -1960,14 +1980,14 @@
 
   function recoverWindblown(entity, seconds, rest, cfg) {
     if (!hasWindblown(entity)) return;
-    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested) * seconds);
+    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested, false) * seconds);
   }
 
   function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
     for (const id of RECOVERING_AFFLICTIONS) {
       if (windHandled && id === "windblownStamina") continue;
       if (getAffliction(entity, id) <= 0) continue;
-      const recoveryMultiplier = getAfflictionRecoveryMultiplier(entity, id, rest.rested); // Keeps ordinary recovery unchanged while action-punishing afflictions accelerate after their punished action is avoided.
+      const recoveryMultiplier = getAfflictionRecoveryMultiplier(entity, id, rest.rested, false); // Fractional recovery applies Lingering once. Keeps ordinary recovery unchanged while action-punishing afflictions accelerate after their punished action is avoided.
       recoverAfflictionNaturally(entity, id, cfg.afflictionRecoveryPerSec * recoveryMultiplier * dt);
     }
   }

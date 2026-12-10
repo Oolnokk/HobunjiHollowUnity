@@ -56,6 +56,7 @@ const ResourceSystem = {
     entity.afflictions[id] = before + amount;
     return amount;
   },
+  recoverAfflictionNaturally(entity, id, amount) { return this.removeAffliction(entity, id, amount); },
   removeAffliction(entity, id, amount) {
     entity.afflictions ||= {};
     const before = Number(entity.afflictions[id]) || 0;

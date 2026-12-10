@@ -25,6 +25,15 @@ async function main() {
   assert.equal(processorWindow.ItemProcessing.isWheelEligible(scrollKey), false, 'mastery scrolls are read from their detail, not the wheel');
   assert.equal(processorWindow.ItemProcessing.isWheelEligible(api.itemKey('sharp', 1, 'stat_rangeMul_0p12', 'tablet')), false, 'mastery tablets are not processor inputs');
   assert.equal(processorProbes, 0, 'mastery selection bypasses every material/processor discovery path');
+  for (const type of ['sharp', 'blunt']) for (const ability of ['opportunistJab', 'swingComboFinisher']) {
+    for (const [rankIndex, row] of api.getTree(ability, type).entries()) {
+      for (const id of ['lingering', 'aggravated']) {
+        const option = row.find(entry => entry.quickBonusDebuff?.id === id);
+        assert(option && row.indexOf(option) >= row.length - 2, 'new masteries append without shifting saved indexes');
+        assert(items.ITEM_DEFS[api.itemKey(type, rankIndex + 1, option.effectId, 'scroll')], 'new mastery lesson registered');
+      }
+    }
+  }
   const itemCount = items.inventoryItems.length; // Repeated initialization must not duplicate item rows.
   assert.equal(items.ITEM_DEFS[api.itemKey('sharp', 1, 'stat_rangeMul_0p12')].sellPrice, 140, 'entry-level mastery literature has meaningful resale value');
   api.registerItems(items);
