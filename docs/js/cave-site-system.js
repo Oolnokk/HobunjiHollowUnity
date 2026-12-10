@@ -722,6 +722,17 @@
     mapData.caveBanditSpawns = clone(plan.banditSpawns);
   }
 
+  function puzzleDifficultyFor(profile, part, roll) {
+    const fallback = 1 + Math.min(4, Math.floor(Math.max(0, roll) * 5));
+    if (!profile?.signature || typeof window.EnemyTierProgression?.rollPuzzleDifficulty !== 'function') return fallback;
+    const state = stateFor(profile);
+    const field = part === 'exterior' ? 'outdoorPuzzleDifficulty' : 'puzzleDifficulty'; // Separate locks for independent exterior and interior challenges.
+    if (Number.isInteger(state[field]) && state[field] >= 1 && state[field] <= 5) return state[field];
+    state[field] = window.EnemyTierProgression.rollPuzzleDifficulty(() => roll);
+    persistState(true); // Snapshot now, coalesce the actual save outside the generation frame.
+    return state[field];
+  }
+
   function addPuzzleCaveLayer(mapData, candidates, blockedKeys, plan, rng) {
     // One compact, carved chamber is reserved before cave sculpting, rather than
     // placing a gate against unknown collision or accidentally clipping the rim.
@@ -747,8 +758,10 @@
     mapData.cavernPuzzleCeilingScale = Math.max(shape.full, shape.base * 2.5); // Extra headroom plus a raised minimum roof facet guarantees physical clearance, not just nominal volume height.
     const exteriorMusic = exteriorPuzzleKind(plan.profile) === 'timedMelody'; // A musical cliff gate never leads into a second music challenge.
     const prefersFire = rng() < .43; // Consume the original seeded puzzle-choice draw, preserving the downstream difficulty and reward layout.
+    const difficulty = puzzleDifficultyFor(plan.profile, 'interior', rng()); // Preserve the existing layout RNG draw, even on reload.
     plan.puzzleCave = {id:'puzzle-cave:'+String(mapData.id || plan.profile.mapId),
-      col:center.col,row:center.row,room,kind:!preferredCenter ? 'cavePressurePlate' : (exteriorMusic || prefersFire ? 'fireSconces' : 'timedMelody'),difficulty:1+Math.floor(rng()*5)}; // Tiny caves use one simple plate; normal chambers retain their seeded challenge variety.
+      col:center.col,row:center.row,room,kind:!preferredCenter ? 'cavePressurePlate' : (exteriorMusic || prefersFire ? 'fireSconces' : 'timedMelody'),difficulty,
+      sconceCount: window.EnemyTierProgression?.rollPuzzleDifficulty ? 2 + Math.floor((difficulty - 1) / 2) : 2}; // Tiny caves use one simple plate; normal chambers retain their seeded challenge variety.
     plan.puzzleTreasure={id:'puzzle-cave-reward:'+String(mapData.id||plan.profile.mapId),
       col:center.col,row:center.row+3,tier:2}; // The bronze chest occupies the deep reward alcove, with real walking space behind the unbreakable, puzzle-locked wall.
     mapData.cavePuzzleTreasure=clone(plan.puzzleTreasure); // The chest has a real tile, a visible model and a separately claimable persistent reward.
@@ -1434,11 +1447,13 @@
           return Number.isFinite(tileY)?tileY:Number.isFinite(caveFloorY)?caveFloorY:0;
         },
         caveRoofHeight:Math.max(9,Number(mapData.mesh?.vaultCeiling?.topY)||0), // Seals the sculpted wall up to the new vaulted ceiling instead of leaving a jumpable gap.
-        songOptions:{difficulty:puzzle.difficulty}, // Deterministic 1–2-measure challenge range, not a universal easy one-measure song.
+        songOptions:{difficulty:puzzle.difficulty}, // Deterministic 1–4-measure challenge range.
+        sconceCount:puzzle.sconceCount || 2, // Higher world difficulty requires additional reachable fire targets and matching supplies.
         isActive:()=>String(wildlifeDeps?.getCurrentArea?.()||'')===key && puzzleChallengesByMapId.get(key)?.scene===scene,
         onSolved:()=>{
           state.puzzleSolved=true;
-          state.puzzleRewardTier=Math.max(Number(state.outdoorPuzzleTier)||1,challenge.song?.rewardTier||2); // Outside song difficulty also influences the exclusive cave reward.
+          const earnedTier = challenge.song?.rewardTier || (challenge.kind === 'fireSconces' ? Math.max(2, 2 * (challenge.sconces?.length || 2) - 3) : 1); // Reward the actual solved mechanism, including a safe fallback plate.
+          state.puzzleRewardTier=Math.max(Number(state.outdoorPuzzleTier)||1,earnedTier); // Outside song difficulty also influences the exclusive cave reward.
           persistState();
           syncPuzzleTreasureVisual(key); // The gated chest appears where the slab just opened, rather than granting invisible loot.
           wildlifeDeps?.showToast?.('Stone door opened! Claim the chest beyond it.',true);
@@ -1660,7 +1675,7 @@
         ...sortTilesByDistance(freeChargeTiles,chamber.col,chamber.row,false),
       ]; // Spawn in front of the southern stone gate; fall back to existing unreserved cave tiles.
       for(const tile of supplyCandidates){
-        if(plan.shattercasks.length>=2)break;
+        if(plan.shattercasks.length >= (chamber.sconceCount || 2))break;
         const key=tileKey(tile.col,tile.row);
         if(!approachKeys.has(key)||rockKeys.has(key)||
           (mapData.exits||[]).some(exit=>(exit.tiles||[]).some(pair=>tileKey(pair[0],pair[1])===key))||
@@ -1669,6 +1684,7 @@
           col:tile.col,row:tile.row,kind:'flameShattercask',guaranteed:true});
         blockedKeys.add(key); // Occupies actual cave floor; never spawned within a wall or cave exit.
       }
+      chamber.sconceCount = Math.max(2, Math.min(chamber.sconceCount || 2, plan.shattercasks.length)); // Never demand extra targets without accessible charges.
       if(plan.shattercasks.length<2)window.__farmLog?.(
         '[puzzle-cave] not enough clear floor for both flame charges; crafted Fire Flasks remain usable','warn');
     }
@@ -2882,7 +2898,7 @@
     TYPE_LABELS,
     applyWorkspaceProfiles,
     registerOutdoorPuzzleSites,
-    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
+    exteriorPuzzleState,markExteriorPuzzleSolved,exteriorPuzzleKind,puzzleDifficultyFor,markRuinCompleted,minedCaveRockKeys,recordMinedCaveRock,renewCompletedOutdoorPuzzles,
     sitesForZone,stoneRuinTargets,
     hideoutSitesForZone, recordHideoutDeath, saveHideoutState: () => persistState(true),
     invalidateHideoutPopulation: mapId => banditPopulatedMaps.delete(mapId), // Existing zone-cache eviction seam.
