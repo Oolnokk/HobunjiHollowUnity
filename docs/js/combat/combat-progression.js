@@ -212,7 +212,7 @@
     }); // Always append after old choices, including Blunt Knockdown; scroll IDs and historical save indexes stay stable.
     if (!combo) for (const row of tree) for (const option of row) {
       if (option.quickBonusDebuff?.id === 'knockdown') option.desc = 'A successful Quick Attack condition bonus knocks the target prone for 2 seconds per selected mastery rank.';
-      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds four stacks of', 'Adds eight stacks of');
+      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds four stacks of', 'Adds condition-weighted stacks of');
     }
     return tree;
   }
@@ -450,6 +450,55 @@
     return true;
   }
 
+  // Separate paid choices for each recipient weapon/attack and donor condition.
+  function secondaryRows(toolKey, abilityId, rank) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    if (!donor || !Number.isInteger(rank) || rank < 1 || rank > 5) return [];
+    const type = weaponTypeForTool(toolKey);
+    const savedIndex = meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor]?.[rank];
+    return (getTree(donor, type)?.[rank - 1] || []).flatMap((option, index) => {
+      // Unconditional geometry and stamina modifiers cannot be awarded at impact.
+      if (!option.quickBonusAfflictions && !option.quickBonusDebuff && !option.quickBonusInstantEffect) return [];
+      return [{ option, index, learned: isOptionUnlocked(toolKey, donor, rank, index),
+        chosen: legacyTree(donor, type)[rank - 1].indexOf(option) === savedIndex }];
+    });
+  }
+  function secondaryLevelState(toolKey, abilityId, rank) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    if (!donor || !Number.isInteger(rank) || rank < 1 || rank > 5) return 'locked';
+    const picks = meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor] || {};
+    if (picks[rank] !== undefined) return 'chosen';
+    for (let i = 1; i < rank; i++) if (picks[i] === undefined) return 'locked';
+    return 'available';
+  }
+  function chooseSecondaryMastery(toolKey, abilityId, rank, index) {
+    if (preview?.toolKey === toolKey || !['available', 'chosen'].includes(secondaryLevelState(toolKey, abilityId, rank))) return false;
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    const row = secondaryRows(toolKey, abilityId, rank).find(entry => entry.index === index && entry.learned);
+    if (!row) return false;
+    const savedIndex = legacyTree(donor, weaponTypeForTool(toolKey))[rank - 1].indexOf(row.option);
+    if (savedIndex < 0 || !window.Combat.deps?.spendMotesOfProwess?.(moteCostForLevel(rank))) return false;
+    const tracks = meta[toolKey][abilityId].secondaryMasteries ||= {};
+    (tracks[donor] ||= {})[rank] = savedIndex;
+    persist();
+    return true;
+  }
+  function getSecondaryEffects(toolKey, abilityId) {
+    const donor = getSecondaryQuickAttack(toolKey, abilityId);
+    const picks = donor && meta[toolKey]?.[abilityId]?.secondaryMasteries?.[donor];
+    if (!picks) return null;
+    const result = { quickBonusAfflictions: {}, quickBonusDebuffs: [], quickBonusInstantEffects: [] };
+    const power = window.EnchantmentSystem?.getMasteryPowerMultiplier?.(toolKey) ?? 1;
+    for (let rank = 1; rank <= 5 && picks[rank] !== undefined; rank++) {
+      const option = getOptionBySavedIndex(donor, weaponTypeForTool(toolKey), rank, picks[rank]);
+      if (!option) continue;
+      for (const [id, value] of Object.entries(option.quickBonusAfflictions || {})) result.quickBonusAfflictions[id] = (result.quickBonusAfflictions[id] || 0) + value * power;
+      if (option.quickBonusDebuff) result.quickBonusDebuffs.push({ ...option.quickBonusDebuff, power });
+      if (option.quickBonusInstantEffect) result.quickBonusInstantEffects.push({ ...option.quickBonusInstantEffect, power });
+    }
+    return result;
+  }
+
   function getUnlockedLevel(toolKey, abilityId) {
     const m = meta[toolKey]?.[abilityId];
     if (!m) return 0;
@@ -547,7 +596,7 @@
     const trial = preview?.toolKey === toolKey && preview.abilityId === abilityId ? preview : null; // Replace this row only; keep saved earlier choices as the comparison baseline.
     const m = { ...(meta[toolKey]?.[abilityId] || {}), ...(trial ? { [trial.level]: trial.index } : {}) }; // Temporary map never writes into saved progression.
     for (const levelStr of Object.keys(m)) {
-      if (levelStr === 'secondaryQuickAttack') continue; // Saved condition is not a numeric mastery choice.
+      if (!/^\d+$/.test(levelStr)) continue; // Saved condition is not a numeric mastery choice.
       if (trial && Number(levelStr) > trial.level) continue;
       const option = trial && Number(levelStr) === trial.level ? getTree(abilityId, weaponTypeForTool(toolKey))?.[trial.level - 1]?.[trial.index] : getChosenOption(toolKey, abilityId, Number(levelStr));
       if (!option) continue;
@@ -594,7 +643,7 @@
       stats.coneWidthMul = (1 + (stats.coneWidthMul || 0) + purchased('increaseAoe') * 0.1) * gear('increaseAoe') - 1;
       stats.lungeMul = (1 + (stats.lungeMul || 0) + purchased('increaseLungeDistance') * 0.12) * gear('increaseLungeDistance') - 1;
     }
-    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects };
+    return { afflictions, stats, quickBonusAfflictions, quickBonusDebuffs, quickBonusInstantEffects, secondaryEffects: getSecondaryEffects(toolKey, abilityId) };
   }
 
   // options.demonstration lets a teaching system (Spearhead's Afflictions
@@ -640,6 +689,24 @@
         if (typeof donor === 'string' && donor !== abilityId && Object.hasOwn(TREES, donor)
           && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(abilityId)
           && ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'].includes(donor)) clean.secondaryQuickAttack = donor;
+        // Retain paid tracks while deselected; sanitize imported rank and option indexes.
+        const savedTracks = savedLevels.secondaryMasteries;
+        const quickIds = ['opportunistJab', 'exhaustCutter', 'backstabFlick', 'mercySpike', 'balanceBreaker', 'crossStrike', 'groundingStrike', 'momentumBreaker', 'retaliator', 'reelingStrike', 'crushingCorner', 'bloodiedResolve'];
+        if (quickIds.includes(abilityId) && savedTracks && typeof savedTracks === 'object') {
+          for (const track of quickIds) {
+            if (track === abilityId || !Object.hasOwn(savedTracks, track)) continue;
+            const rows = savedTracks[track];
+            if (!rows || typeof rows !== 'object') continue;
+            const valid = {};
+            for (let rank = 1; rank <= 5 && rows[rank] !== undefined; rank++) {
+              const index = rows[rank];
+              const option = Number.isInteger(index) && getOptionBySavedIndex(track, treeType, rank, index);
+              if (!option || (!option.quickBonusAfflictions && !option.quickBonusDebuff && !option.quickBonusInstantEffect)) break;
+              valid[rank] = index;
+            }
+            if (Object.keys(valid).length) (clean.secondaryMasteries ||= {})[track] = valid;
+          }
+        }
         if (Object.keys(clean).length) {
           if (!meta[toolKey]) meta[toolKey] = {};
           meta[toolKey][abilityId] = clean;
@@ -740,6 +807,7 @@
     getChosenOption,
     choose,
     secondaryConditionOptions, getSecondaryCondition, getSecondaryQuickAttack, chooseSecondaryCondition,
+    secondaryRows, secondaryLevelState, chooseSecondaryMastery, getSecondaryEffects,
     getEffects,
     beginPreview,
     endPreview,

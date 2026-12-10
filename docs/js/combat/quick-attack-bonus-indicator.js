@@ -202,7 +202,8 @@
       }
       const conditionReady = !!conditions?.[condKey];
       const conditionScale = scaleFor ? scaleFor(condKey, secondaryKey, conditions) : conditionReady ? 1 : 0; // Legacy headless fixtures can omit the scale API.
-      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
+      const secondaryMatched = !!(conditionReady && secondaryKey && secondaryKey !== condKey && conditions?.[secondaryKey]);
+      const evaluated = { ...entry, root, scene, conditions, conditionReady, conditionScale, secondaryMatched, beyondCloseReach: entry.distanceSq > closeReachSq, cooldownRemainingS, cooling,
         cooldownProgress: cooling ? Math.max(0, Math.min(1, cooldownProgress?.(target, nowMs) ?? 0)) : 1, ready: false }; // Per-target state shared by visual cues and debug.
       if (!firstInspected) firstInspected = evaluated;
       if (conditionReady && !firstConditionMatch) firstConditionMatch = evaluated;
@@ -231,12 +232,12 @@
     }
     if (nearestConditionCheck) window.Combat.quickAttackData.lastConditionCheck = nearestConditionCheck;
     const focus = state.readyTargets[0] || state.cueTargets[0] || firstConditionMatch || firstInspected;
-    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS, cooldownProgress: focus.cooldownProgress });
+    if (focus) Object.assign(state, { target: focus.target, root: focus.root, conditions: focus.conditions, conditionReady: focus.conditionReady, conditionScale: focus.conditionScale, secondaryMatched: focus.secondaryMatched, beyondCloseReach: focus.beyondCloseReach, cooldownRemainingS: focus.cooldownRemainingS, cooldownProgress: focus.cooldownProgress });
     state.ready = state.readyTargets.length > 0;
     return state;
   }
 
-  function resolvedAfflictions(state) {
+  function resolvedAfflictions(state, includeSecondary = false) {
     const weaponKey = state?.deps?.currentWeaponKey?.(); // Used to resolve the same weapon-specific Quick Attack progression applied during execution.
     const progression = state?.profile?.effects || (weaponKey && state?.equipped?.attackId
       ? window.CombatProgression?.getEffects?.(weaponKey, state.equipped.attackId)
@@ -245,7 +246,8 @@
     const afflictions = Array.isArray(rawAfflictions)
       ? rawAfflictions
       : Object.entries(rawAfflictions || {}).filter(([, value]) => value === true || Number(value) > 0).map(([key]) => key);
-    return [...new Set(afflictions.filter(Boolean).map(String))];
+    const secondary = includeSecondary ? Object.entries(progression?.secondaryEffects?.quickBonusAfflictions || {}).filter(([, value]) => Number(value) > 0).map(([key]) => key) : [];
+    return [...new Set([...afflictions, ...secondary].filter(Boolean).map(String))];
   }
 
   function makeProceduralTexture() {
@@ -507,7 +509,7 @@
     sight.fresh = false;
     sight.sprite.position.copy(tempPosition);
     sight.sprite.scale.set(baseSize * scalePulse * sizeFraction, baseSize * scalePulse * sizeFraction, 1);
-    const rotation = !cooling && entry.conditionScale === 2 ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
+    const rotation = !cooling && entry.secondaryMatched ? (t * Math.PI * 1.5) % (Math.PI * 2) : motion.rotation; // Both conditions: continuous 270°/s spin, with no extra textures or allocations.
     const facePenalty = Number(cooling) + Number(entry.beyondCloseReach === true); // Each warning independently adds one darkness step.
     if (sight.facePenalty !== facePenalty) {
       sight.material.color.setHex(FACE_TINTS[facePenalty]);
@@ -609,7 +611,8 @@
     for (const [target, sight] of sights) {
       if (sight.popStartedMs !== null && (cueSuppressed(state.deps) || target.areaId !== state.deps?.getCurrentArea?.() || !animatePop(sight, nowMs))) releaseSight(target, sight);
     }
-    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, sharedAfflictions);
+    const dualAfflictions = state.readyTargets.some(entry => entry.secondaryMatched) ? resolvedAfflictions(state, true) : sharedAfflictions;
+    for (const entry of state.cueTargets) attachSight(entry, state, nowMs, dt, entry.secondaryMatched ? dualAfflictions : sharedAfflictions);
     for (const [target, sight] of sights) {
       if (sight.popStartedMs === null && sight.frame !== frameSerial) releaseSight(target, sight);
     }
@@ -679,7 +682,7 @@
       `Condition matched: ${state.conditionReady ? 'YES' : 'no'}`,
       `Cooldown: ${Number(state.cooldownRemainingS || 0).toFixed(2)}s · ${Math.round((state.cooldownProgress ?? 1) * 100)}% recharged`,
       `Condition: ${state.equipped?.definition?.condKey || '-'}`,
-      `Secondary: ${state.secondaryCondition || 'none'} · mastery bonus ${state.conditionScale ?? 0}×`,
+      `Secondary: ${state.secondaryCondition || 'none'} · ${state.secondaryMatched ? 'matched' : 'not matched'} · primary mastery ${state.conditionScale ?? 0}×`,
       `Condition state: ${state.conditions ? JSON.stringify(state.conditions) : '-'}`,
       `Afflictions: ${afflictions.length ? afflictions.join(', ') : '-'}`,
       `Timed debuffs: ${timedDebuffText}`,
