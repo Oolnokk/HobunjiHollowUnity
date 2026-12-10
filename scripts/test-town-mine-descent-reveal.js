@@ -14,16 +14,28 @@ class Obj3D {
 }
 const THREE = {
   Group: Obj3D,
-  Mesh: class extends Obj3D {},
-  CircleGeometry: class {}, TorusGeometry: class {},
-  MeshBasicMaterial: class {}, MeshLambertMaterial: class {},
+  Mesh: class extends Obj3D { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } },
+  Object3D: class extends Obj3D {
+    constructor() { super(); this.scale = { set: (x, y, z) => Object.assign(this.scale, { x, y, z }) }; }
+    updateMatrix() { this.matrix = { x: this.position.x, y: this.position.y, z: this.position.z, yaw: this.rotation.y, sx: this.scale.x, sy: this.scale.y, sz: this.scale.z }; }
+  },
+  InstancedMesh: class extends Obj3D {
+    constructor(geometry, material, count) { super(); Object.assign(this, { geometry, material, count, instanceMatrix: {}, matrices: [] }); }
+    setMatrixAt(index, matrix) { this.matrices[index] = matrix; }
+  },
+  CircleGeometry: class { constructor(radius) { this.radius = radius; } },
+  MeshBasicMaterial: class { constructor(options) { Object.assign(this, options); } },
 };
 
+const stoneMaterial = {}; // Identity checks ensure the real mine material path is used.
+let stoneBuilds = 0, grassDisposals = 0; // Track per-hole geometry ownership and discarded grass.
 let random = 0.99; // Never wins a chance roll unless a test lowers it.
 const context = {
   Math: Object.assign(Object.create(Math), { random: () => random }),
   window: {
     THREE,
+    TerrainGeometry: { buildRockTileGeo: (col, row) => ({ stoneGeo: { col, row, id: ++stoneBuilds }, grassGeo: { dispose: () => grassDisposals++ } }) },
+    OreRockTextures: { materialFor: (_three, key) => { assert.strictEqual(key, 'stone'); return stoneMaterial; }, fitRockMesh: mesh => { mesh.oreUv = true; } },
     TownMine: {
       floorFromMapId: id => Number(id.slice(-3)),
       mapIdForFloor: floor => 'map_i_town_mine_f_' + String(floor).padStart(3, '0'),
@@ -58,6 +70,29 @@ assert.strictEqual(info.transitions.length, 1, 'Exactly one descent transition i
 assert.strictEqual(info.transitions[0].targetMapId, 'map_i_town_mine_f_005', 'The hole leads one floor deeper');
 assert.notStrictEqual(grid[info.transitions[0].row][info.transitions[0].col].type, TileType.ROCK, 'The hole opens on a walkable tile');
 assert.strictEqual(scene.children.length, 1, 'The hole mesh is added to the floor scene');
+const hole = scene.children[0], [disk, rim] = hole.children; // Inspect the actual reveal path, not a separate mock layout.
+assert.strictEqual(hole.children.length, 2, 'One disk and one instanced stone ring replace both toruses');
+assert.strictEqual(disk.geometry.radius, 0.37, 'The opening retains its original diameter');
+assert.strictEqual(disk.material.color, 0x000000, 'The opening remains black');
+assert.strictEqual(rim.count, 12);
+assert.strictEqual(rim.material, stoneMaterial);
+assert.strictEqual(rim.geometry.col, info.transitions[0].col);
+assert.strictEqual(rim.geometry.row, info.transitions[0].row);
+assert.strictEqual(rim.oreUv, true);
+assert.strictEqual(rim.frustumCulled, false, 'No angle-based disappearance under compatibility bounds');
+assert.strictEqual(rim.instanceMatrix.needsUpdate, true);
+assert.strictEqual(grassDisposals, 1);
+for (const [i, pose] of rim.matrices.entries()) {
+  const radius = Math.hypot(pose.x, pose.z);
+  assert(radius > 0.37 && radius < 0.41, 'Each small rock lies around the opening, not in its center');
+  assert(Math.abs(pose.x / radius - Math.cos(i * Math.PI / 6)) < 1e-9);
+  assert(Math.abs(pose.z / radius - Math.sin(i * Math.PI / 6)) < 1e-9);
+  assert(pose.sx < 0.26 && pose.sy < 0.29 && pose.sz < 0.26, 'Rim stones are miniature mine rocks');
+}
+assert(new Set(rim.matrices.map(pose => pose.sx)).size > 1, 'Stone sizes vary around the rim');
+assert.strictEqual(descent.revealVisual(mapId, info.transitions[0].col, info.transitions[0].row), true);
+assert.strictEqual(stoneBuilds, 1, 'Restamping a revealed hole reuses its visual');
+assert.strictEqual(info.transitions.length, 1);
 assert.strictEqual(descent.tryReveal(mapId, 2, 2, 'rubble'), false, 'A floor reveals its hole only once');
 
 // Guaranteed fallback once nothing is left to break or kill.
