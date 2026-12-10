@@ -52,6 +52,11 @@ for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown'
 }
 const blood=JSON.parse(read(base+'afflictions/bleedingHealth.json'));
 assert.equal(blood.layers[0].opacity,.8);assert.equal(blood.layers[0].rate,5);
+// Preserve the player-authored editor exports, including blood size, spread radius and squirt orientation.
+assert.equal(blood.layers[0].size,.06);assert.equal(blood.layers[0].radius,.2);
+const woundBurst=JSON.parse(read(base+'afflictions/woundedStamina-burst.json'));
+assert.equal(woundBurst.effectMode,'instant');assert.deepEqual(woundBurst.layers[0].rotation,[0,-90,-70]);
+assert.equal(woundBurst.layers[0].burst,9);assert.equal(woundBurst.layers[0].inheritRotation,true);
 // The individual-status variant never paints the former wound/fissure recipes.
 for(const id of ['bleedingHealth','woundedStamina','woundedHealth','rentHealth','veilmarkedHealth','brittle']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
