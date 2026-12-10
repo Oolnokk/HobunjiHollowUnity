@@ -218,7 +218,8 @@ const api = sandbox.PixelWorkYield;
   const copyStart=source.indexOf('  const COPY_CHUNK_BYTES');
   const copyEnd=source.indexOf('  let workerSlotBusy',copyStart);
   assert(copyStart>=0&&copyEnd>copyStart);
-  const copyFixture={};
+  const measuredSpans=[]; // Verify diagnostic timestamps exclude checkpoint waits.
+  const copyFixture={window:{GameplayHitchRecorder:{noteMeasuredSpan:(label,start,end)=>measuredSpans.push({label,ms:end-start})}}};
   vm.runInNewContext([
     'let clock=0,sliceStart=0,checkpointCount=0;',
     'const now=()=>clock, sliceBudget=()=>6;',
@@ -240,6 +241,7 @@ const api = sandbox.PixelWorkYield;
   assert.equal(copyFixture.timing.checks,2,'contention incurs one checkpoint per budget, not per chunk');
   assert.equal(copyFixture.timing.cpuMs,9);
   assert.equal(copyFixture.timing.checkpointWaitMs,200);
+  assert.deepEqual(measuredSpans,[{label:'pixel: transfer copy burst',ms:6},{label:'pixel: transfer copy burst',ms:3}]);
   const wide=new Uint32Array(mib/4+1); // Wider elements must still obey the atomic byte cap.
   wide[wide.length-1]=0x12345678;
   const wideOutput=new Uint32Array(wide.length);
