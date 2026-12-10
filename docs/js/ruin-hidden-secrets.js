@@ -52,11 +52,11 @@
     const fire=root.DungeonFire; // Lit torch melee and flaming projectile contact share this one receiver.
     const area=options.mapId||MAP_ID; // Scope collision and ignition to the owning ruin.
     const floor=Number(room.y)||0; // The real stone floor anchors every bonus switch, chest, cover and hatchling plinth.
-    const supportedSite=(corner,dx,dz,radius=.22)=>{
+    const supportedSite=(corner,dx,dz,radius=.22,margin=.55)=>{
       const left=(corner&1)===0,top=(corner&2)===0;
       const x=(left?room.x:room.x+room.w)+(left?dx:-dx);
       const z=(top?room.z:room.z+room.d)+(top?dz:-dz);
-      if(x<room.x+.55||x>room.x+room.w-.55||z<room.z+.55||z>room.z+room.d-.55)return false;
+      if(x<room.x+margin||x>room.x+room.w-margin||z<room.z+margin||z>room.z+room.d-margin)return false;
       const sample=DS?.sampleSupport?.(x,z,{minY:floor-.16,maxY:floor+.16,pad:.025});
       if(typeof DS?.sampleSupport==='function'&&(!sample||Math.abs(Number(sample.y)-floor)>.12))return false;
       return root.DevRandomRuinTileOccupancy?.solidAt?.(x,z,radius,floor)!==true;
@@ -76,26 +76,31 @@
     const worldAt=(corner,dx,dz)=>({x:(corner&1)===0?room.x+dx:room.x+room.w-dx,
       z:(corner&2)===0?room.z+dz:room.z+room.d-dz}); // Shared reflected local lattice for homes, paths and diagnostics.
     const broodVolume=(corner,start,maxX)=>{
-      const a=worldAt(corner,.43,.675),b=worldAt(corner,maxX+1.02,start+1.02);
+      const a=worldAt(corner,.23,.675),b=worldAt(corner,maxX+1.02,start+1.02);
       return {minX:Math.min(a.x,b.x),maxX:Math.max(a.x,b.x),minZ:Math.min(a.z,b.z),maxZ:Math.max(a.z,b.z),
         minY:floor,maxY:floor+2.2};
     }; // Conservative reservation preserves all push approaches, the launch floor and the plinth for later furniture.
-    const courseClear=(corner,homes,routes)=>{
+    const courseClear=(corner,homes,routes,memo)=>{
       const positions=homes.map(p=>p.slice()); // Mutated only during generation to check the other stone at its current simulated location.
-      const memo=new Map(); // Cache repeated support/collision probes along adjacent half-tile pushes.
       const clear=(x,z,radius,height)=>{
         const key=[x.toFixed(4),z.toFixed(4),radius,height].join(',');
         if(memo.has(key))return memo.get(key);
         const p=worldAt(corner,x,z);
         const ok=[[0,0],[-radius,-radius],[-radius,radius],[radius,-radius],[radius,radius]]
-          .every(([dx,dz])=>supportedSite(corner,x+dx,z+dz,0))
-          &&supportedSite(corner,x,z,radius)
+          .every(([dx,dz])=>supportedSite(corner,x+dx,z+dz,0,.08))
+          &&supportedSite(corner,x,z,radius,.08)
           &&!DS?.blockerAt?.(p.x,p.z,{radius,actorHeight:height,y:floor,worldY:floor+.1})
           &&!root.DevRandomRuin?.shaftBodyBlocksAtFeet?.(p.x,p.z,radius,floor);
         memo.set(key,ok);return ok;
       };
       const overlapsStone=(x,z,radius,other)=>Math.abs(x-other[0])<radius+BROOD_BLOCK_SIZE*.5
         &&Math.abs(z-other[1])<radius+BROOD_BLOCK_SIZE*.5; // Same square footprint as the native push-block collision.
+      for(const [index,[x,z]] of homes.entries()){
+        // The closest wall-facing approach must be usable at spawn, even if the optimal solution doesn't use that face.
+        const wallFaces=[[x,-1,0],[room.w-x,1,0],[z,0,-1],[room.d-z,0,1]].sort((a,b)=>a[0]-b[0]);
+        const [,sx,sz]=wallFaces[0],px=x+sx*BROOD_PUSH_REACH,pz=z+sz*BROOD_PUSH_REACH;
+        if(!clear(px,pz,BROOD_PLAYER_RADIUS,1.25)||overlapsStone(px,pz,BROOD_PLAYER_RADIUS,homes[1-index]))return false;
+      }
       for(const [index,route] of routes.entries()){
         const height=BROOD_BLOCK_SIZE*(index+1),other=positions[1-index]; // The short stone is assembled first, then the tall stone.
         if(!clear(...positions[index],BROOD_PUSH_RADIUS,height))return false;
@@ -134,15 +139,18 @@
         // Vary longitudinal homes by room/seed and try shorter courses when a brazier or other fixture obstructs the ideal.
         const farChoices=Array.from(new Set([farMax-.5*(hash(seed+':'+room.id+':brood-depth')%3),farMax,farMax-1,farMax-2,4.25]))
           .filter(v=>v>=4.25);
-        for(const spread of [1.5,1,0]){
-          for(const far of farChoices){
-            const shortX=spread>0?1.75:1.25,tallX=2.25+spread;
+        const memo=new Map(); // Support and static blocker probes are shared across all courses for this corner.
+        const wideSpread=Math.max(1.5,Math.min(4,Math.floor((room.w-4.5)*2)/2)); // Use more of a wide room when its fixtures permit.
+        const spreads=[...new Set([wideSpread,2.5,1.5,1,0])];
+        for(const far of farChoices){
+          for(const spread of spreads){
+            const shortX=1.25+Math.min(1.5,Math.floor(spread*.5*2)/2),tallX=2.25+spread;
             if(tallX>room.w-BROOD_WALL_MARGIN)continue;
             const near=Math.max(2.25,Math.min(far-2,2.25+BROOD_PUSH_STEP*Math.floor((far-2.25)*.45/BROOD_PUSH_STEP)));
             const homes=[[shortX,near],[tallX,far]];
             const routes=[[[1.25,near],[1.25,2.25]],[[2.25,far],[2.25,2.25]]]; // Final .82/1.64/2.2u staircase uses the proven 1u and 1.05u jump spacing.
             const volume=broodVolume(corner,far,tallX);
-            if(placementClear?.box(volume)===false||!courseClear(corner,homes,routes))continue;
+            if(placementClear?.box(volume)===false||!courseClear(corner,homes,routes,memo))continue;
             broodCorner=corner;broodHomes=homes;broodRoutes=routes;broodReservation=volume;break;
           }
           if(broodHomes)break;
