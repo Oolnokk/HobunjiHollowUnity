@@ -176,7 +176,8 @@ const api = sandbox.PixelWorkYield;
   }
   await Promise.all(requests);
   assert.deepEqual(resumed,['first','pet0','pet1','pet2','ordinary','pet3','pet4']);
-  assert.deepEqual(priorities,['user-visible','user-visible','user-visible','user-visible','background','user-visible','user-visible']);
+  assert.deepEqual(priorities,Array(7).fill('user-visible'),'fixed-priority hosts cannot post an unpromotable background task');
+  assert.equal(priorityApi.hitchContext().fixedPriorityFallbacks,1);
   // A background native task must be promoted if the browser has not run it
   // after the bounded wait. Its one-task-per-slice contract is unchanged.
   let delayedClock=0, delayedTask, promotionTimer, promoted=0, cancelled=0;

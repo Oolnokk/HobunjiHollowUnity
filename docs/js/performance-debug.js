@@ -1907,7 +1907,7 @@
       if(next.frameId!==previous.frameId+1||previous.area!==next.area||!previous.driverCompleted||!next.driverCompleted)continue;
       const lo=previous.schedulerEndMs,hi=next.schedulerStartMs;
       if(hi<lo)continue;
-      const tasks=[],loafs=[],scripts=[],layout=[],render=[],producers=[],callbackSpans=[],namedCallbacks=[],bySource=new Map(),byProducer=new Map(),byCallback=new Map();
+      const tasks=[],loafs=[],scripts=[],namedScripts=[],layout=[],render=[],producers=[],callbackSpans=[],namedCallbacks=[],bySource=new Map(),byProducer=new Map(),byCallback=new Map();
       const clip=(a,b)=>clippedInterval(a,b,lo,hi);
       for(const entry of entries){
         const end=entry.startMs+entry.durationMs,span=clip(entry.startMs,end);
@@ -1921,6 +1921,7 @@
           const part=clip(script.startMs,script.startMs+script.durationMs);
           if(!part)continue;
           scripts.push(part);
+          if(script.source&&script.source!=='unattributed')namedScripts.push(part); // An unknown URL is measured work, not identified source attribution.
           const label=[script.source,script.functionName].filter(Boolean).join(' / ');
           if(!bySource.has(label))bySource.set(label,[]);
           bySource.get(label).push(part);
@@ -1939,13 +1940,14 @@
       const browserEnvelopeMs=unionIntervalMs([...tasks,...loafs]);
       const measuredEnvelopeMs=unionIntervalMs([...tasks,...loafs,...producers,...callbackSpans,recorder]);
       const taskOrScriptMs=unionIntervalMs([...tasks,...scripts,...producers,recorder]); // LoAF coverage alone does not identify work.
-      const identifiedMs=unionIntervalMs([...scripts,...producers,...namedCallbacks,recorder]); // Unknown long-task envelopes alone are not named work.
+      const identifiedMs=unionIntervalMs([...namedScripts,...producers,...namedCallbacks,recorder]); // Unknown long-task envelopes alone are not named work.
       const allMeasuredMs=unionIntervalMs([...tasks,...scripts,...producers,...callbackSpans,recorder]);
       gaps.push({previousFrameId:previous.frameId,nextFrameId:next.frameId,startMs:lo,endMs:hi,gapMs:hi-lo,
         recorderTailMs:recorder?recorder[1]-recorder[0]:Number.isFinite(next.previousRecorderTailMs)?0:null,
         longTaskOverlapMs:report.browser?.longtask?.supported?unionIntervalMs(tasks):null,
         longAnimationFrameOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(loafs):null,
         scriptOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(scripts):null,
+        namedScriptOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(namedScripts):null,
         renderPhaseOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(render):null,
         styleToEndOverlapMs:report.browser?.['long-animation-frame']?.supported?unionIntervalMs(layout):null,
         producerActivityOverlapMs:unionIntervalMs(producers),
@@ -1964,7 +1966,7 @@
       omittedBrowserScripts:entries.reduce((sum,e)=>sum+(e.omittedGapScripts||0),0),
       callbackAttribution:{enabled:report.captureBuild?.callbackAttribution===true,minimumMs:CALLBACK_MIN_MS,stackBudgetPerSecond:CALLBACK_STACKS_PER_SECOND,entries:callbacks,mayBeTruncated:!!evidence?.callbackTruncated},
        evidence:entries, // Raw bounded spans permit independent reanalysis of gaps and cross-report deduplication.
-      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByTaskScriptOrProducerMs, not just uncoveredByReportedIntervalsMs. RAF timestamp differences describe browser callback timing, not GPU latency. Callback spans are inclusive synchronous wall time, not additive. Timers scheduled before arming, early registered callbacks, promises, events and sub-2ms callbacks are incompletely observed. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
+      note:'Adjacent completed same-area frames only. Overlapping columns are not additive. LoAF envelopes/render phases are not identified work or GPU time. Compare notCoveredByIdentifiedWorkMs for source attribution; anonymous browser scripts and task envelopes can be measured without identifying their producer. RAF timestamp differences describe browser callback timing, not GPU latency. Callback spans are inclusive synchronous wall time, not additive. Timers scheduled before arming, early registered callbacks, promises, events and sub-2ms callbacks are incompletely observed. Short tasks, GC, pacing, GPU/OS and missing entries remain possible.'};
   }
   function exportHitchHistory() {
     drainHitchBrowser();
