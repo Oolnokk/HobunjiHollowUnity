@@ -5,18 +5,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const stations = new Map();
-for (const [id, col, row, seatIndex] of [
-  ['station_temple_pew_6', 7, 7, 1],
-  ['station_temple_pew_7', 11, 7, 0],
-  ['station_temple_pew_8', 7, 9, 1],
-  ['station_temple_pew_9', 11, 9, 0],
-  ['station_temple_pew_10', 7, 11, 1],
-  ['station_temple_pew_11', 11, 11, 0],
-]) {
-  stations.set(id, { id, stationId: id, area: 'map_i_temple', c: col, r: row, pose: 'sit', furnitureKey: 'benchFurniture', seatIndex });
-}
-
+const temple = JSON.parse(fs.readFileSync('docs/config/maps/map_i_temple.json', 'utf8'));
+const bench = JSON.parse(fs.readFileSync('docs/config/furniture-authored/benchLong.json', 'utf8'));
+const pews = temple.npcStations.filter(station => station.roles?.includes('temple_service')); // Real authored physical slots, not synthetic backfill fixtures.
+const stations = new Map(pews.map(station => [station.id, { ...station, area: temple.id, stationId: station.id, c: station.col, r: station.row }]));
+let playerSeat = null; // Simulates taking over an occupied pew during the service.
 const clock = { weekday: 'Anan', hour: 9.5, rawDay: 7 };
 let ordinaryCalls = 0;
 const window = {
@@ -25,6 +18,7 @@ const window = {
     getHour: () => clock.hour,
     timeDebugSnapshot: () => ({ rawDay: clock.rawDay }),
   },
+  FurnitureTableSystem: { isPlayerSeatTaken: (area, target) => area === temple.id && target.stationId === playerSeat },
   NpcScheduling: {
     stationsById: stations,
     registerNpcStations(list, fallbackArea) {
@@ -60,19 +54,34 @@ const father = { id: 'father_hunundi_hodu', tags: ['villager'] };
 const enghTarget = window.NpcActivityPlanner.resolveNpcTarget(enghSho, {});
 assert.equal(enghTarget.area, 'map_i_temple', 'Engh-sho villagers attend the Anan morning service');
 assert.equal(enghTarget.activity, 'Temple Service');
-assert.match(enghTarget.stationId, /^station_temple_pew_(?:[1-9]|1[01])$/);
+assert.match(enghTarget.stationId, /^station_temple_pew_(?:[1-9]|1[0-9]|2[0-4])$/);
 assert.equal(ordinaryCalls, 0, 'community service interrupts the ordinary personal agenda');
 
 const otherTarget = window.NpcActivityPlanner.resolveNpcTarget(otherVillager, {});
 assert.equal(otherTarget.area, 'map_i_temple', 'other villagers attend the same morning service');
 assert.notEqual(otherTarget.stationId, enghTarget.stationId, 'free pews are allocated without immediately stacking villagers');
 
-for (let i = 1; i <= 11; i++) assert(stations.has(`station_temple_pew_${i}`), `pew ${i} is registered`);
-for (let i = 1; i <= 5; i++) {
-  const station = stations.get(`station_temple_pew_${i}`);
-  assert.equal(station.furnitureKey, 'benchFurniture', `restored pew ${i} remains bench-bound`);
-  assert.equal(station.pose, 'sit', `restored pew ${i} remains seated`);
+assert.equal(bench.footprint.w, 3);
+assert.equal(bench.footprint.d, 1);
+assert.equal(bench.seatAnchors.length, 3);
+assert.equal(pews.length, 24);
+assert.equal(new Set(pews.map(station => `${station.sourceFurnitureId}:${station.seatIndex}`)).size, 24);
+for (const piece of temple.furniture.filter(f => f.itemKey === 'benchLongFurniture')) {
+  assert.equal(piece.gridW, 3); assert.equal(piece.gridD, 1); assert.equal(piece.postSX, 1);
+  assert.deepEqual(pews.filter(station => station.sourceFurnitureId === piece.id).map(station => station.seatIndex).sort(), [0, 1, 2]);
 }
+const roster = JSON.parse(fs.readFileSync('docs/config/npcs/hobunji-starter-npc-database.json', 'utf8')).npcs; // Actual congregation, including all ordinary villagers.
+const eligible = roster.filter(npc => npc.tags?.includes('villager') && !['father_hunundi_hodu', 'talisman_hatayap', 'bowstring_hatayap', 'hammerhead_tuhupnuk'].includes(npc.id));
+assert(eligible.length + 1 <= pews.length, 'all eligible villagers plus the player fit');
+clock.rawDay++; // Fresh allocation window for the full roster.
+const targets = eligible.map(npc => window.NpcActivityPlanner.resolveNpcTarget(npc, {}));
+assert(targets.every(target => target.activity === 'Temple Service'));
+assert.equal(new Set(targets.map(target => target.stationId)).size, eligible.length);
+playerSeat = targets[0].stationId;
+const reseated = window.NpcActivityPlanner.resolveNpcTarget(eligible[0], {});
+assert.notEqual(reseated.stationId, playerSeat, 'NPC whose seat was taken moves to an unoccupied pew');
+assert(!targets.slice(1).some(target => target.stationId === reseated.stationId));
+playerSeat = null;
 
 const fatherTarget = window.NpcActivityPlanner.resolveNpcTarget(father, {});
 assert.equal(fatherTarget.stationId, 'station_temple_altar', 'Father Hunundi keeps leading the service instead of sitting in the congregation');
@@ -89,7 +98,7 @@ clock.weekday = 'Anan';
 const debug = window.__farmDebugTools.communityScheduleSnapshot('spearhead_unumanuk');
 assert.equal(debug.activeScheduleId, 'shared_temple_service', 'mobile debug snapshot reports the active service');
 const scheduleDebug = debug.schedules.find(schedule => schedule.id === 'shared_temple_service');
-assert.equal(scheduleDebug.registeredStationIds.length, 11, 'debug snapshot exposes all registered service pews');
+assert.equal(scheduleDebug.registeredStationIds.length, 24, 'debug snapshot exposes all registered service pews');
 assert.match(debug.latestChange, /Morning Temple Service/);
 
 console.log('temple morning service scheduling tests passed');
