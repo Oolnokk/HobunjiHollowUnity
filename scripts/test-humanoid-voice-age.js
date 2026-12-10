@@ -81,7 +81,7 @@ assert.match(ambient, /playSpeechTick\?\.\(unit\.vowels\[index\], event\.profile
   'floating dialogue supplies the saved child speaker ID instead of relying on the portrait profile');
 assert.match(family, /function voiceAgePhase\(npcId\)/, 'family exposes a narrow allocation-free age resolver');
 assert.match(family, /return phase === 'basket' \? 'baby' : phase;/, 'basket-stage infants map to baby pitch');
-assert.match(loader, /CombatVocalizations\?\.version\) >= 6/, 'game loader cannot reuse the previous voice planner from cache');
+assert.match(loader, /CombatVocalizations\?\.version\) >= 7/, 'game loader cannot reuse the previous voice planner from cache');
 for (const stage of ['baby', 'toddler', 'child']) {
   assert.match(editor, new RegExp('id="' + stage + 'PitchSlider"'), stage + ' has a mobile slider');
   assert.match(editor, new RegExp('id="' + stage + 'PitchNumber"'), stage + ' has an editable numeric pitch field');
