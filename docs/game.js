@@ -16280,7 +16280,10 @@
             const renderKey = def?.procKey && def.procKey !== furnitureKey ? def.procKey : furnitureKey;
             const boardRecipe=furnitureKey==='duelScheduleBoard'?await window.AuthoredFurniture?.load?.(furnitureKey):null;
             if(furnitureKey==='duelScheduleBoard')ensureCurrentBuildingLoad();
-            const builtModel = boardRecipe?window.AuthoredFurniture.buildGroup(boardRecipe,color):renderKey ? buildFurnitureVisual(renderKey, color) : null;
+            const groundContactRecipe = f.groundContact && renderKey ? await window.AuthoredFurniture?.load?.(renderKey) : null; // Resolve the final authored geometry before measuring its ground contact.
+            if (f.groundContact) ensureCurrentBuildingLoad();
+            const finalRecipe = boardRecipe || groundContactRecipe;
+            const builtModel = finalRecipe ? window.AuthoredFurniture.buildGroup(finalRecipe,color) : renderKey ? buildFurnitureVisual(renderKey, color) : null;
             window.FurniturePatternSurfaces?.applyOverrides?.(builtModel, f.patternOverrides);
             if (builtModel && (window.ProceduralFurniture.CATALOG[renderKey] || builtModel.children.length)) {
               const model = builtModel;
@@ -16310,6 +16313,8 @@
               bScene.add(ph);
               furnitureSfxSource = window.Music?.registerFurnitureSfxSource(mapId, bx, bz, window.Music?.resolveFurnitureSfx(def));
             }
+            const groundContact = f.groundContact ? InteriorSceneBuilder.seatCavernFurniture(THREE, renderedFurniture, f, mapData) : null; // One construction-time correction; never a frame task.
+            if (f.groundContact) window.__farmLog?.('[cavern furniture] '+f.id+' '+JSON.stringify(groundContact),groundContact?'info':'warn');
             if(mapId==='map_i_watchhouse_arena'&&f.id==='fight_club_schedule'&&boardRecipe)duelBoardMesh=renderedFurniture.userData?.meshById?.get('duel-schedule-paper')||null;
             // Keep a live record shared by the registry and NPC stations, so the chair can move if its table is registered later.
             const furnitureRecord = { ...f, key: furnitureKey, area: mapId, mesh: renderedFurniture };
@@ -16332,13 +16337,14 @@
               floorSurfaceY,
               authoredPostY,
               placedRootY: renderedFurniture.position.y,
+              ...(groundContact ? { groundContact } : {}),
               collisionTileType: bGrid?.[f.row]?.[f.col]?.type || null,
             }; // Pixel Probe walks up from any hit child to this root so mobile testing can compare floor Y, authored lift, and final root Y without devtools.
             // Building-map furniture bypasses makeDecorativeFurnitureMesh,
             // so add its configured lamp/candle light explicitly here.
             let furnitureLight = null;
             if (def?.light) {
-              furnitureLight = makeFurniturePointLight(def.light, bx, by + (def.light.height || 0.6), bz);
+              furnitureLight = makeFurniturePointLight(def.light, bx, (groundContact ? renderedFurniture.position.y : by) + (def.light.height || 0.6), bz);
               bScene.add(furnitureLight);
             }
             renderedFurniture.userData.mapEditorAux = {
