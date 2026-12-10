@@ -512,6 +512,7 @@
         // buffer the GPU-facing child meshes actually share.
         mesh.userData.onTerrainGeometryReady = geometry => this.bindRenderedGroundGeometry(geometry);
         if (!window.TerrainRenderChunks?.installed) this.bindRenderedGroundGeometry(mesh.geometry);
+        else window.TerrainRenderChunks.noteGeometryOwner?.(mesh); // Publish late callback assignment to the existing scene-local owner roster.
       },
       bindRenderedGroundGeometry(geometry) {
         const position = geometry?.getAttribute?.('position');

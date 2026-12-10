@@ -245,6 +245,40 @@ assert.equal(firstFar.visible,true,'new no-cull flag is honored even during a re
 release?.();
 release=render(largeScene);release?.();
 
+// Staged prop publication must not trigger a broad scene rediscovery on every build.
+{
+  const s=Object.assign(group('staged props'),{isScene:true});
+  const holder=attach(s,group('zone_prop_render_batches',{hobunjiZonePropBatchHolder:true}));
+  const far=attach(s,mesh('distant_rock',205));
+  let visits=0;const unrelated=attach(s,group('unrelated scenery'));
+  Object.defineProperty(unrelated,'children',{get(){visits++;return [];}});
+  const makeBatch=()=>attach(holder,mesh('zone_prop_render_batch',180,{hobunjiZonePropBatch:true,hobunjiZonePropKind:'tent'}));
+  s.userData.hobunjiZonePropBatchRevision=1;
+  const original=makeBatch();
+  release=render(s);assert.equal(original.visible,false);assert.equal(far.visible,false);release?.();
+  const baseline=api.snapshot(), firstVisits=visits;
+  for(let i=0;i<8;i++){
+    clock.now+=16;
+    const added=makeBatch();s.userData.hobunjiZonePropBatchRevision++;
+    release=render(s);assert.equal(added.visible,false,'published proxy is culled in the same frame');release?.();
+  }
+  assert.equal(visits,firstVisits,'staged proxy revisions never revisit unrelated scenery');
+  assert.equal(api.snapshot().scans,baseline.scans,'no extra complete discovery');
+  assert.equal(api.snapshot().scanSlices,baseline.scanSlices,'no extra fallback slices');
+  assert.equal(api.snapshot().propBatchRefreshes,baseline.propBatchRefreshes+8);
+  holder.children.splice(holder.children.indexOf(original),1);original.parent=null;
+  s.userData.hobunjiZonePropBatchRevision++;
+  release=render(s);assert.equal(original.visible,true,'retired proxy is absent from candidate list');release?.();
+  // First discovery of a large scene can still be in progress when a new proxy appears.
+  const big=Object.assign(group('staged props in large scene'),{isScene:true});
+  const bigHolder=attach(big,group('zone_prop_render_batches',{hobunjiZonePropBatchHolder:true}));
+  for(let i=0;i<1300;i++)attach(big,group('unrelated '+i));
+  release=render(big);release?.();
+  const added=attach(bigHolder,mesh('zone_prop_render_batch',180,{hobunjiZonePropBatch:true,hobunjiZonePropKind:'tent'}));
+  big.userData.hobunjiZonePropBatchRevision=1;
+  release=render(big);assert.equal(added.visible,false,'new proxy is culled while general discovery is pending');release?.();
+}
+
 const loader = fs.readFileSync('docs/js/bootstrap/classic-groups/render.js', 'utf8'); // Ordered parser loader must install the module before game.js.
 const game = fs.readFileSync('docs/game.js', 'utf8'); // Actual renderWorldPasses must wrap ALL outline/replay passes.
 assert(loader.includes('js/wilderness-distance-cull.js?v='), 'classic rendering bootstrap includes the module');

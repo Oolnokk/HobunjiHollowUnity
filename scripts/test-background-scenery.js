@@ -140,6 +140,9 @@ const borderWidth = 18, borderVertices = borderWidth * 2; // Matches buildZoneBo
 const gridWidth = outletCols * 2 + borderVertices * 2 + 1; // Matches the actual exterior heightfield vertex layout.
 const sampleGi = borderVertices + (outletCols + 8) * 2; // A point eight tiles beyond the east playable boundary.
 const sampleGj = borderVertices + Math.round(38.5 * 2); // Center of the exported river-mouth run.
+assert.equal(northernRimScene.items.filter(item => item.userData.hobunjiZoneBorderGrass === true).length, 1, 'only the wilderness exterior grass root is tagged for local preparation');
+assert.equal(northernRimScene.items[0].userData.hobunjiZoneBorderGrass, true, 'the authoritative exterior ground owns the producer tag');
+assert(!mouthRibbon.userData.hobunjiZoneBorderGrass, 'decorative water must not enter the grass producer');
 const rimGround = northernRimScene.items[0].geometry.attributes.position.array; // Exterior ground mesh is the renderer's first attached mesh.
 assert(rimGround[(sampleGj * gridWidth + sampleGi) * 3 + 1] < -0.55,
   'the southeastern scenic cliff rim must be physically cut below the water surface');

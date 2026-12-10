@@ -67,9 +67,24 @@
   const CARRIED_FLAG_PATTERN = /^(hobunji|is|surface|ground|background|noOutline|skipOcclusionFade|terrain|cameraObstacle)/;
 
   let enabled = true;
+  let stagedEnabled = true; // C.1 spreads independent groups across render invocations; the legacy path is an A/B rollback.
+  const gpuUploadIdentities=new WeakMap(); // Cached failure records must not retain a discarded renderer or device.
+  const GPU_UPLOAD_WAIT_MAX_MS=5000; // Never let an unresolved driver error scope monopolize the single build slot indefinitely.
+  let reuseProxyEnabled=true; // Preserve native render objects on compatible published geometry expansions.
+  let gpuUploadEnabled = true; // C.3 pre-upload large completed proxies one native attribute at a time.
+  let slicedEnabled = true; // C.2 is independently reversible to C.1 group-at-a-time construction.
+  const MERGE_SLICE_MS = 2, MERGE_SLICE_OPS = 8192, MERGE_BLOCK = 256; // Cooperative deadline plus deterministic work cap for each render invocation.
+  const MERGE_MAX_BYTES = 32 * 1024 * 1024; // At most one incomplete batch; leave exceptional oversized groups as originals.
+  const preparedBounds = new WeakMap(); // Exact full-geometry bounds certificates for the downstream distance culler.
+  let activeMerge = null; // One partial CPU-only merge across all scenes, released on scene switch or toggle.
+  let stagingEpoch = 0; // Invalidates dormant scene queues on either toggle without retaining the scenes.
   const records = new WeakMap(); // scene -> { holder, batches: Map<key, batch> }
   const motion = new WeakMap(); // mesh -> last matrix, geometry/attribute references, versions and stillSince.
   const stats = { frames: 0, sources: 0, batches: 0, rebuilds: 0, moving: 0, drawsSaved: 0, fastReuseFrames: 0, fullCollects: 0, partialRepairFrames: 0, repairedGroups: 0, emptyReuseFrames: 0 };
+  Object.assign(stats, { stagedFrames: 0, stagedPending: 0, stagedPendingPeak: 0, stagedBuilds: 0, stagedCancelled: 0, stagedErrors: 0, stagedBuildMsMax: 0, stagedBuildsPerFramePeak: 0 }); // Pixel Probe and hitch recorder read the same snapshot.
+  Object.assign(stats, { slicedJobs:0, slicedSteps:0, slicedOps:0, slicedOpsPeak:0, slicedStepMsMax:0, slicedCompleted:0, slicedCancelled:0, slicedOversize:0, slicedOversizeSkips:0, slicedBytes:0, slicedBytesPeak:0,slicedBudgetDeferrals:0 }); // Existing mobile snapshot and hitch recording.
+  Object.assign(stats,{gpuUploadJobs:0,gpuUploadSteps:0,gpuUploadBytes:0,gpuUploadStepBytesPeak:0,gpuUploadStepMsMax:0,gpuUploadCompleted:0,gpuUploadCancelled:0,gpuUploadErrors:0,gpuUploadWaitFrames:0,gpuUploadTimeouts:0,gpuUploadRejectedSkips:0,gpuUploadPendingBytes:0,gpuUploadBudgetDeferrals:0}); // Copyable Pixel Probe/hitch snapshot.
+  Object.assign(stats,{proxyReuses:0,proxyRetires:0,proxyReleaseErrors:0,proxySceneReleases:0}); // Native render-object lifecycle diagnostics in Pixel Probe.
   const rejectReasons = {};
   const defaultBeforeRender = window.THREE?.Object3D?.prototype?.onBeforeRender;
   const defaultAfterRender = window.THREE?.Object3D?.prototype?.onAfterRender;
@@ -290,12 +305,18 @@
   // wrote 27 scratch slots and resolved five WeakMap attribute IDs on every
   // settled member, only to discover that none of those values changed.
   function sameMotion(entry, mesh) {
-    const g = mesh.geometry, a = g.attributes;
-    if (entry.geometry !== g || entry.position !== a.position || entry.normal !== a.normal
+    const g = mesh.geometry, a = g?.attributes;
+    if (!a?.position || entry.geometry !== g || entry.position !== a.position || entry.normal !== a.normal
       || entry.uv !== a.uv || entry.color !== a.color || entry.index !== g.index
       || entry.positionVersion !== a.position.version || entry.normalVersion !== a.normal?.version
       || entry.uvVersion !== a.uv?.version || entry.colorVersion !== a.color?.version
       || entry.indexVersion !== g.index?.version) return false;
+    const buffers=entry.buffers; // Reuse the captured layout/storage slots in both settled and partial merges.
+    for(let i=0;i<5;i++){
+      const attr=i===0?a.position:i===1?a.normal:i===2?a.uv:i===3?a.color:g.index;
+      const cert=buffers[i];
+      if (attr && (!cert || attr.array!==cert.array || attr.count!==cert.count || attr.itemSize!==cert.itemSize || attr.normalized!==cert.normalized)) return false;
+    }
     const e = mesh.matrixWorld.elements, previous = entry.matrix;
     for (let i = 0; i < 16; i++) if (previous[i] !== e[i]) return false;
     return true;
@@ -309,6 +330,7 @@
     entry.uv = a.uv; entry.uvVersion = a.uv?.version;
     entry.color = a.color; entry.colorVersion = a.color?.version;
     entry.index = g.index; entry.indexVersion = g.index?.version;
+    entry.buffers=[a.position,a.normal,a.uv,a.color,g.index].map(attr=>attr ? {array:attr.array,count:attr.count,itemSize:attr.itemSize,normalized:attr.normalized} : null); // Allocated only on an actual motion/layout change.
     entry.matrix.set(mesh.matrixWorld.elements);
     entry.stillSince = t;
   }
@@ -347,7 +369,7 @@
   }
 
   function isCurrent(batch, members) {
-    if (!batch.mesh || batch.members.length !== members.length) return false;
+    if (!batch.mesh?.parent || !batch.mesh.visible || batch.members.length !== members.length) return false; // An externally detached/hidden proxy cannot replace its sources.
     for (let i = 0; i < members.length; i++) {
       const mesh = members[i];
       if (batch.members[i] !== mesh) return false;
@@ -357,62 +379,113 @@
     return true;
   }
 
-  // Bakes each member into world space. Normals use the inverse-transpose so non-uniform scale stays lit correctly, and a
-  // mirrored member (negative determinant) has its triangle winding flipped so face culling keeps the same side.
-  function mergeWorldGeometry(THREE, members) {
+  function captureMergeCertificate(mesh,t) {
+    const entry={matrix:new Float64Array(16)}; // Immutable job-only snapshot, never mutated by ordinary stillness tracking.
+    captureMotion(entry,mesh,t);
+    return entry;
+  }
+
+  function mergeSize(members) {
+    const layout=members[0].geometry.attributes;
+    let vertices=0,indices=0;
+    for(const mesh of members){const g=mesh.geometry;vertices+=g.attributes.position.count;indices+=g.index?g.index.count:g.attributes.position.count;}
+    return {vertices,indices,bytes:vertices*(3+(layout.normal?3:0)+(layout.uv?2:0)+(layout.color?.itemSize||0))*4+indices*(vertices>65535?4:2)};
+  }
+
+  // Both synchronous rollback and sliced jobs share exactly one merge implementation.
+  // Yield at bounded vertex/triangle blocks, including the bounding-sphere pass.
+  function* mergeWorldGeometrySteps(THREE, members, certificates, maxBytes = Infinity) {
     const layout = members[0].geometry.attributes;
     const hasNormal = !!layout.normal, hasUv = !!layout.uv, colorSize = layout.color ? layout.color.itemSize : 0;
-    let vertexCount = 0, indexCount = 0;
-    for (const mesh of members) {
-      const g = mesh.geometry;
-      vertexCount += g.attributes.position.count;
-      indexCount += g.index ? g.index.count : g.attributes.position.count;
-    }
+    const {vertices:vertexCount,indices:indexCount,bytes}=mergeSize(members); // Actual CPU buffer footprint.
+    if (bytes > maxBytes) return {oversize:true};
     const position = new Float32Array(vertexCount * 3);
     const normal = hasNormal ? new Float32Array(vertexCount * 3) : null;
     const uv = hasUv ? new Float32Array(vertexCount * 2) : null;
     const color = colorSize ? new Float32Array(vertexCount * colorSize) : null;
     const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+    if (certificates) { stats.slicedBytes = bytes; stats.slicedBytesPeak = Math.max(stats.slicedBytesPeak, bytes); }
     const normalMatrix = new THREE.Matrix3();
+    const box = new THREE.Box3(); // Accumulate bounds from the actual rounded float32 output, not source precision.
     let v = 0, ix = 0;
-    for (const mesh of members) {
+    for (let memberIndex = 0; memberIndex < members.length; memberIndex++) {
+      const mesh = members[memberIndex];
+      const valid = () => !certificates || sameMotion(certificates[memberIndex], mesh); // Check immediately before reading each resumed block.
+      if (!valid()) return {cancelled:true};
       const g = mesh.geometry, a = g.attributes, e = mesh.matrixWorld.elements;
       const p = a.position;
       normalMatrix.getNormalMatrix(mesh.matrixWorld);
       const n3 = normalMatrix.elements;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), o = (v + i) * 3;
-        position[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
-        position[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
-        position[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
-        if (normal) {
-          const nx = a.normal.getX(i), ny = a.normal.getY(i), nz = a.normal.getZ(i);
-          const wx = n3[0] * nx + n3[3] * ny + n3[6] * nz, wy = n3[1] * nx + n3[4] * ny + n3[7] * nz, wz = n3[2] * nx + n3[5] * ny + n3[8] * nz;
-          const len = Math.hypot(wx, wy, wz) || 1;
-          normal[o] = wx / len; normal[o + 1] = wy / len; normal[o + 2] = wz / len;
+      for (let from = 0; from < p.count; from += MERGE_BLOCK) {
+        if (!valid()) return {cancelled:true};
+        const to = Math.min(p.count, from + MERGE_BLOCK);
+        for (let i = from; i < to; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i), o = (v + i) * 3;
+          position[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+          position[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+          position[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+          box.min.x = Math.min(box.min.x, position[o]); box.max.x = Math.max(box.max.x, position[o]);
+          box.min.y = Math.min(box.min.y, position[o+1]); box.max.y = Math.max(box.max.y, position[o+1]);
+          box.min.z = Math.min(box.min.z, position[o+2]); box.max.z = Math.max(box.max.z, position[o+2]);
+          if (normal) {
+            const nx = a.normal.getX(i), ny = a.normal.getY(i), nz = a.normal.getZ(i);
+            const wx = n3[0] * nx + n3[3] * ny + n3[6] * nz, wy = n3[1] * nx + n3[4] * ny + n3[7] * nz, wz = n3[2] * nx + n3[5] * ny + n3[8] * nz;
+            const len = Math.hypot(wx, wy, wz) || 1;
+            normal[o] = wx / len; normal[o + 1] = wy / len; normal[o + 2] = wz / len;
+          }
+          if (uv) { uv[(v + i) * 2] = a.uv.getX(i); uv[(v + i) * 2 + 1] = a.uv.getY(i); }
+          if (color) for (let k = 0; k < colorSize; k++) color[(v + i) * colorSize + k] = a.color.array[i * colorSize + k];
         }
-        if (uv) { uv[(v + i) * 2] = a.uv.getX(i); uv[(v + i) * 2 + 1] = a.uv.getY(i); }
-        if (color) for (let k = 0; k < colorSize; k++) color[(v + i) * colorSize + k] = a.color.array[i * colorSize + k];
+        yield to - from;
       }
       const det = e[0] * (e[5] * e[10] - e[6] * e[9]) - e[4] * (e[1] * e[10] - e[2] * e[9]) + e[8] * (e[1] * e[6] - e[2] * e[5]);
       const count = g.index ? g.index.count : p.count;
       const at = g.index ? (i => g.index.getX(i)) : (i => i);
-      for (let i = 0; i + 2 < count; i += 3) {
-        const i0 = at(i), i1 = at(i + 1), i2 = at(i + 2);
-        index[ix++] = i0 + v;
-        if (det < 0) { index[ix++] = i2 + v; index[ix++] = i1 + v; } else { index[ix++] = i1 + v; index[ix++] = i2 + v; }
+      for (let from = 0; from + 2 < count; from += MERGE_BLOCK * 3) {
+        if (!valid()) return {cancelled:true};
+        const to = Math.min(count, from + MERGE_BLOCK * 3);
+        for (let i = from; i + 2 < to; i += 3) {
+          const i0 = at(i), i1 = at(i + 1), i2 = at(i + 2);
+          index[ix++] = i0 + v;
+          if (det < 0) { index[ix++] = i2 + v; index[ix++] = i1 + v; } else { index[ix++] = i1 + v; index[ix++] = i2 + v; }
+        }
+        yield Math.floor((to - from) / 3);
       }
       v += p.count;
     }
-    const geometry = new THREE.BufferGeometry();
+    const center = box.getCenter(new THREE.Vector3()); // Three's computeBoundingSphere uses the bounding-box center.
+    let maxRadiusSq = 0;
+    for (let from = 0; from < vertexCount; from += MERGE_BLOCK) {
+      const to = Math.min(vertexCount, from + MERGE_BLOCK);
+      for (let i = from; i < to; i++) {
+        const o = i * 3, dx = position[o] - center.x, dy = position[o+1] - center.y, dz = position[o+2] - center.z;
+        maxRadiusSq = Math.max(maxRadiusSq, dx*dx + dy*dy + dz*dz);
+      }
+      yield to - from;
+    }
+    const geometry = new THREE.BufferGeometry(); // No Three object, GPU upload or scene attachment until all CPU buffers are complete.
     geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
     if (normal) geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
     if (uv) geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     if (color) geometry.setAttribute('color', new THREE.BufferAttribute(color, colorSize));
     geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, ix), 1));
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    return geometry;
+    geometry.boundingBox = box;
+    geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(maxRadiusSq));
+    const attr = geometry.attributes.position; // Certify only the actual completed position buffer and its exact full box.
+    preparedBounds.set(geometry,{attr,array:attr.array,version:attr.version,count:attr.count,itemSize:attr.itemSize,normalized:attr.normalized,box});
+    return {geometry};
+  }
+
+  function hasPreparedBounds(geometry) {
+    const cert = preparedBounds.get(geometry), attr = geometry?.attributes?.position;
+    return !!cert && !!attr && cert.attr===attr && cert.array===attr.array && cert.version===attr.version && cert.count===attr.count && cert.itemSize===attr.itemSize && cert.normalized===attr.normalized && cert.box===geometry.boundingBox && !geometry.morphAttributes?.position?.length;
+  }
+
+  function mergeWorldGeometry(THREE, members) {
+    const steps = mergeWorldGeometrySteps(THREE, members); // Synchronous rollback consumes the identical algorithm.
+    let result;
+    do { result = steps.next(); } while (!result.done);
+    return result.value.geometry;
   }
 
   function carriedUserData(members, owner) {
@@ -422,6 +495,7 @@
     copy(members[0].userData);
     data.hobunjiZonePropBatch = true;
     data.hobunjiZonePropKind = owner.kind;
+    data.geometryAutoLODExclude = true; // A merged copy must never be simplified independently of the original props.
     data.hobunjiRenderProxy = true; // A render-only copy of final member vertices: add-time surface passes must not re-unwrap it (natural-surface-stretch-runtime.js, natural-surface-runtime-fixes.js).
     return data;
   }
@@ -431,21 +505,26 @@
     data.hobunjiZonePropBatchRevision = (data.hobunjiZonePropBatchRevision || 0) + 1;
   }
 
-  function buildBatch(THREE, record, batch, members, owner, t) {
+  function buildBatch(THREE, record, batch, members, owner, t, preparedGeometry = null) {
     const first = members[0];
     const furnitureKey = owner.kind === 'furniture' ? furnitureMaterialKey(first) : null;
-    const geometry = mergeWorldGeometry(THREE, members);
+    const geometry = preparedGeometry || mergeWorldGeometry(THREE, members);
     if (!batch.mesh) {
-      const material = furnitureKey ? drawnMaterial(first).clone() : drawnMaterial(first);
-      if (furnitureKey) material.transparent = false; // Original source never changes.
-      batch.furnitureKey = furnitureKey;
-      batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first)) : null;
-      batch.mesh = new THREE.Mesh(geometry, material);
-      batch.mesh.name = 'zone_prop_render_batch';
-      batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
-      batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
-      batch.mesh.userData = carriedUserData(members, owner); // Before add(): add-time classifiers read it.
-      record.holder.add(batch.mesh);
+      let material; // Own the clone only until construction succeeds.
+      try {
+        material = furnitureKey ? drawnMaterial(first).clone() : drawnMaterial(first);
+        if (furnitureKey) material.transparent = false; // Original source never changes.
+        batch.furnitureKey = furnitureKey;
+        batch.furnitureState = furnitureKey ? captureFurnitureState(first, drawnMaterial(first)) : null;
+        batch.mesh = new THREE.Mesh(geometry, material);
+        batch.mesh.name = 'zone_prop_render_batch';
+        batch.mesh.matrixAutoUpdate = false; // World-space geometry under an identity holder.
+        batch.mesh.raycast = noRaycast; // The props themselves keep answering raycasts.
+      } catch (error) {
+        if (!preparedGeometry) geometry.dispose(); // Prepared geometry stays owned by the publication caller until attachment.
+        if (furnitureKey) material?.dispose();
+        throw error;
+      }
     } else {
       batch.mesh.geometry.dispose();
       batch.mesh.geometry = geometry;
@@ -456,9 +535,12 @@
     mesh.castShadow = first.castShadow;
     mesh.receiveShadow = first.receiveShadow;
     mesh.renderOrder = first.renderOrder;
-    mesh.userData = carriedUserData(members, owner);
+    mesh.userData = carriedUserData(members, owner); // All render state and the proxy marker are final before add-time classifiers run.
     batch.members = members.slice();
     batch.builtAt = t;
+    mesh.visible = true;
+    if (mesh.parent !== record.holder) record.holder.add(mesh);
+    if (mesh.parent !== record.holder || !mesh.visible) throw new Error('Prop proxy attachment did not survive publication');
     markBatchMembershipChanged(record.holder.parent); // New/rebuilt mesh must enter distance culling immediately.
     stats.rebuilds++;
   }
@@ -471,7 +553,7 @@
       holder.visible = false; // Shown only inside renderWorldPasses.
       holder.matrixAutoUpdate = false;
       holder.userData.hobunjiZonePropBatchHolder = true;
-      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity };
+      record = { holder, batches: new Map(), roots: null, scannedAt: 0, collectedAt: -Infinity, pending: new Map(), oversize: new Set(), gpuUploadFailed:new Map(), stagingEpoch }; // Pending groups own no geometry or GPU resources.
       records.set(scene, record);
     }
     if (record.holder.parent !== scene) scene.add(record.holder);
@@ -505,7 +587,15 @@
     let sources = 0;
     const owners = new Map(); // Shared nearest-owner lookups during this collection.
     const stack = [];
-    for (const root of record.roots) if (visibleInScene(root, scene)) stack.push(root);
+    const cachedRoots = new Set(record.roots); // Cached owner roots may become nested before the next timed root rescan.
+    for (const root of record.roots) {
+      if (!visibleInScene(root, scene)) continue;
+      let covered = false;
+      for (let parent = root.parent; parent && parent !== scene; parent = parent.parent) {
+        if (cachedRoots.has(parent)) { covered = true; break; }
+      }
+      if (!covered) stack.push(root);
+    }
     while (stack.length) {
       const object = stack.pop();
       if (object.visible === false) continue; // A hidden subtree draws nothing.
@@ -562,7 +652,7 @@
   // A dirty cell/material group can be repaired from its own original members.
   // New members and migrations into other groups wait for normal discovery,
   // drawing as originals until then. Unrelated groups never need recollection.
-  function repairSettledBatch(scene, record, key, batch, t) {
+  function repairSettledBatch(scene, record, key, batch, t, defer = false) {
     const owners = new Map(); // Nearest-owner cache scoped to this dirty group.
     const members = []; // Only still-eligible members with the original group key.
     let owner = null;
@@ -577,11 +667,13 @@
       owner ||= candidateOwner;
       members.push(member);
     }
-    record.holder.remove(batch.mesh);
-    disposeBatch(batch);
-    record.batches.delete(key);
-    markBatchMembershipChanged(scene);
+    retireStagedBatch(scene, record, key, batch);
     stats.repairedGroups++;
+    if (defer) {
+      if (members.length >= 2) record.pending.set(key, { owner, members });
+      else if (record.pending.delete(key)) stats.stagedCancelled++;
+      return null; // Invalid proxy is gone; its source meshes draw normally until a fresh batch is published.
+    }
     if (members.length < 2) return null;
     const replacement = { mesh: null, members: [], builtAt: 0 }; // Fresh clone for any changed furniture state.
     buildBatch(window.THREE, record, replacement, members, owner, t);
@@ -603,7 +695,7 @@
     // iteration would otherwise revisit the replacement in the same frame.
     const dirty = [];
     for (const [key, batch] of record.batches) {
-      let valid = !!batch.mesh && batch.members.length >= 2;
+      let valid = batch.mesh?.parent === record.holder && batch.mesh.visible && batch.members.length >= 2;
       if (valid) for (const member of batch.members) {
         if (!settledMemberMatches(member, batch, scene, t)) { valid = false; break; }
       }
@@ -629,12 +721,345 @@
   }
 
   function disposeBatch(batch) {
-    batch.mesh.geometry.dispose();
-    if (batch.furnitureKey) batch.mesh.material.dispose(); // Only the proxy owns this clone.
+    const mesh=batch.mesh;
+    if(!mesh)return;
+    // r187 RenderObject listens to object 'dispose'. Geometry disposal alone
+    // only resets vertex state, leaving strong render-object/pipeline references.
+    try { mesh.dispatchEvent({type:'dispose'}); }
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy render-object release failed',error);}
+    try { mesh.geometry.dispose(); }
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy geometry release failed',error);}
+    if (batch.furnitureKey) {
+      try { mesh.material.dispose(); } // Only the proxy owns this clone.
+      catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] proxy material release failed',error);}
+    }
+    stats.proxyRetires++;
+  }
+
+  function releaseScene(scene) {
+    const record=records.get(scene); // Explicit zone eviction; never leave a partial GPU job or strong render-object owner behind.
+    if(!record)return false;
+    if(activeMerge?.record===record){cancelActiveMerge(false);stats.stagedPending=0;}
+    records.delete(scene);
+    record.pending.clear();record.oversize.clear();record.gpuUploadFailed.clear();
+    for(const [key,batch] of record.batches)retireStagedBatch(scene,record,key,batch);
+    record.holder.parent?.remove(record.holder);
+    stats.proxySceneReleases++;
+    return true;
+  }
+
+  function retireStagedBatch(scene, record, key, batch) {
+    record.batches.delete(key); // A disposal callback must never leave a detached proxy authoritative.
+    try {
+      batch.mesh.parent?.remove(batch.mesh); // Also remove an externally reparented render-only proxy.
+      disposeBatch(batch);
+    } finally {
+      markBatchMembershipChanged(scene);
+    }
+  }
+
+  function cancelActiveMerge(recollect = true) {
+    if (!activeMerge) return;
+    const job = activeMerge;
+    activeMerge = null; // Release references and partial typed arrays even if the scene is cached.
+    job.steps?.return();
+    if(job.geometry) {
+      try { job.geometry.dispose(); } catch(error) { stats.gpuUploadErrors++; console.warn('[zone prop batches] partial upload cleanup failed',error); }
+      stats.gpuUploadCancelled++;
+    }
+    stats.gpuUploadPendingBytes=0;
+    stats.slicedBytes = 0;
+    stats.slicedCancelled++;
+    stats.stagedCancelled++;
+    if (recollect) job.record.collectedAt = -Infinity;
+  }
+
+  function sameMembers(a,b) {
+    return !!a && a.length === b.length && a.every((member,i)=>member===b[i]);
+  }
+
+  function refreshStagedGroups(scene, record, t) {
+    record.collectedAt = t;
+    record.framesSinceCollect = 0;
+    stats.fullCollects++;
+    const groups = new Map(); // Refresh the desired membership without rebuilding any geometry.
+    collect(scene, record, t, groups);
+    if (activeMerge?.record === record && !sameMembers(groups.get(activeMerge.key)?.members, activeMerge.members)) cancelActiveMerge(false); // Membership changed; never publish an obsolete group.
+    for (const [key, batch] of record.batches) {
+      const desired = groups.get(key)?.members;
+      if (desired && isCurrent(batch, desired)) continue; // No set allocation for unchanged settled groups.
+      // A valid old proxy may remain during expansion, but must never retain
+      // sources that now belong to another group or no longer draw.
+      const desiredSet = desired?.length >= 2 ? new Set(desired) : null;
+      if (!desiredSet || batch.members.some(member => !desiredSet.has(member))) retireStagedBatch(scene, record, key, batch);
+    }
+    for(const key of record.gpuUploadFailed.keys())if((groups.get(key)?.members.length||0)<2)record.gpuUploadFailed.delete(key);
+    for (const key of record.oversize) if ((groups.get(key)?.members.length||0)<2) record.oversize.delete(key);
+    for (const key of record.pending.keys()) {
+      if ((groups.get(key)?.members.length || 0) < 2) { record.pending.delete(key); stats.stagedCancelled++; }
+    }
+    for (const [key, group] of groups) {
+      if (group.members.length < 2) continue;
+      if (gpuUploadEnabled && slicedEnabled && rejectedGpuGroup(record,key,group.members)) {record.pending.delete(key);stats.gpuUploadRejectedSkips++;continue;}
+      if (slicedEnabled && record.oversize.has(key)) {
+        if (mergeSize(group.members).bytes>MERGE_MAX_BYTES) { record.pending.delete(key); stats.slicedOversizeSkips++; continue; }
+        record.oversize.delete(key); // Membership/geometry shrank; eligible for a fresh job.
+      }
+      if (activeMerge?.record === record && activeMerge.key === key) { record.pending.delete(key); continue; }
+      const batch = record.batches.get(key);
+      if (batch && isCurrent(batch, group.members)) { record.pending.delete(key); continue; }
+      record.pending.set(key, group); // Map.set preserves the waiting order when periodic discovery refreshes an existing key.
+    }
+  }
+
+  function reusePublishedProxy(scene,record,previous,members,owner,t,preparedGeometry) {
+    const mesh=previous?.mesh,first=members[0];
+    // No furniture clones or material/state transitions: Three's native cache
+    // key stays identical for these plain triangle-list meshes with the same layout.
+    if(!reuseProxyEnabled || !mesh || previous.furnitureKey || owner.kind==='furniture'
+      || isCustomShader(mesh.material) || mesh.material.wireframe // Custom programs and generated wireframe index state retain replacement semantics.
+      || mesh.parent!==record.holder || !mesh.visible || mesh.material!==drawnMaterial(first)
+      || mesh.layers.mask!==first.layers.mask || mesh.castShadow!==first.castShadow
+      || mesh.receiveShadow!==first.receiveShadow || mesh.renderOrder!==first.renderOrder
+      || vertexLayoutKey(mesh.geometry)!==vertexLayoutKey(first.geometry))return false;
+    const nextMembers=new Set(members); // Linear membership proof, only during a candidate publication.
+    if(!previous.members.every(member=>nextMembers.has(member)))return false;
+    const oldData=mesh.userData,newData=carriedUserData(members,owner);
+    if(Object.keys(oldData).some(key=>oldData[key]!==newData[key])||Object.keys(newData).some(key=>oldData[key]!==newData[key]))return false;
+    const membership=members.slice(); // Allocate the new membership before transferring geometry ownership.
+    const next=preparedGeometry||mergeWorldGeometry(window.THREE,members);
+    const old=mesh.geometry; // Transfer ownership only after every fallible preparation succeeds.
+    mesh.geometry=next;
+    previous.members=membership;previous.builtAt=t;
+    // The native RenderObject's geometry-dispose listener sees its old geometry,
+    // clears attribute/vertex state and rebinds to next on the next draw.
+    try {old.dispose();}
+    catch(error){stats.proxyReleaseErrors++;console.warn('[zone prop batches] replaced geometry release failed',error);}
+    markBatchMembershipChanged(scene);
+    stats.proxyReuses++;stats.rebuilds++;stats.stagedBuilds++;
+    return true;
+  }
+
+  function publishStagedGeometry(scene, record, key, members, owner, t, geometry = null) {
+    const previous = record.batches.get(key);
+    const replacement = { mesh:null, members:[], builtAt:0 }; // Existing valid proxy stays authoritative until attachment succeeds.
+    try {
+      if(reusePublishedProxy(scene,record,previous,members,owner,t,geometry))return true;
+      buildBatch(window.THREE, record, replacement, members, owner, t, geometry);
+      if (previous) retireStagedBatch(scene, record, key, previous);
+      record.batches.set(key, replacement);
+      stats.stagedBuilds++;
+      return true;
+    } catch (error) {
+      if (replacement.mesh) { replacement.mesh.parent?.remove(replacement.mesh); disposeBatch(replacement); markBatchMembershipChanged(scene); }
+      else if (geometry && previous?.mesh?.geometry !== geometry) {
+        // A failure before construction or reuse transferred ownership must release the unpublished CPU/GPU buffers once.
+        try { geometry.dispose(); } catch(disposalError) { stats.proxyReleaseErrors++; console.warn('[zone prop batches] unpublished geometry release failed',disposalError); }
+      }
+      stats.stagedErrors++;
+      console.warn('[zone prop batches] staged group failed; originals or valid old proxy retained', error);
+      return false;
+    }
+  }
+
+  function validateCompletedMerge(job, scene, t) {
+    const owners = new Map(); // Final exact revalidation of all source contracts before publication.
+    const members = new Set(job.members);
+    for (const [key,batch] of job.record.batches) {
+      if (key !== job.key && batch.members.some(member=>members.has(member))) return null;
+    }
+    for (let i=0; i<job.members.length; i++) {
+      const member=job.members[i];
+      if (!visibleInScene(member,scene) || !sameMotion(job.certificates[i],member)) return null;
+      const owner=ownerOf(member,owners);
+      if (!owner) return null;
+      currentKind=owner.kind;
+      if (!eligible(member) || !isStill(member,t) || groupKey(member,owner)!==job.key) return null;
+    }
+    return ownerOf(job.members[0],owners);
+  }
+
+  function gpuUploadIdentity(object) {
+    if(!object)return null;
+    let token=gpuUploadIdentities.get(object);
+    if(!token){token={};gpuUploadIdentities.set(object,token);}
+    return token;
+  }
+
+  function rejectedGpuGroup(record,key,members) {
+    const rejected=record.gpuUploadFailed.get(key); // Only a failed group, on the same live backend, is suppressed.
+    if(!rejected)return false;
+    const renderer=window.__hobunjiGameRenderer;
+    if(rejected.renderer!==gpuUploadIdentity(renderer) || rejected.backend!==gpuUploadIdentity(renderer?.backend) || rejected.device!==gpuUploadIdentity(renderer?.backend?.device) || mergeSize(members).bytes<rejected.bytes){record.gpuUploadFailed.delete(key);return false;}
+    return true;
+  }
+
+  function rejectGpuGroup(record,job) {
+    const renderer=job.renderer||window.__hobunjiGameRenderer;
+    record.gpuUploadFailed.set(job.key,{renderer:gpuUploadIdentity(renderer),backend:gpuUploadIdentity(renderer?.backend),device:gpuUploadIdentity(renderer?.backend?.device),bytes:job.upload?.bytes||mergeSize(job.members).bytes});
+  }
+
+  function advanceGpuUpload(scene,record,t) {
+    const job=activeMerge; // Completed CPU geometry still belongs solely to this unpublished job.
+    const started=now();
+    try {
+      // Device recreation and scene/source edits cannot publish an old GPU job.
+      if (job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()) { cancelActiveMerge(false); return; }
+      const result=job.upload.step();
+      if(result.cancelled){cancelActiveMerge(false);return;}
+      if(result.deferred){stats.gpuUploadBudgetDeferrals++;job.uploadProgressAt=t;return;}
+      if(result.waiting){
+        stats.gpuUploadWaitFrames++;
+        if(t-job.uploadProgressAt>=GPU_UPLOAD_WAIT_MAX_MS){stats.gpuUploadTimeouts++;rejectGpuGroup(record,job);cancelActiveMerge(false);}
+        return;
+      } // No repeated group validation while the GPU error scope is unresolved.
+      job.uploadProgressAt=t;
+      if(result.bytes>0)stats.gpuUploadSteps++;
+      stats.gpuUploadBytes+=result.bytes;
+      stats.gpuUploadStepBytesPeak=Math.max(stats.gpuUploadStepBytesPeak,result.bytes);
+      if(!result.done)return;
+      const owner=validateCompletedMerge(job,scene,t);
+      if(!owner || job.renderer!==window.__hobunjiGameRenderer || !job.upload.current()){cancelActiveMerge(false);return;}
+      const geometry=job.geometry;
+      activeMerge=null;job.geometry=null;stats.gpuUploadPendingBytes=0;stats.slicedBytes=0;
+      if(publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)){stats.gpuUploadCompleted++;stats.slicedCompleted++;}
+    }catch(error){
+      stats.gpuUploadErrors++; rejectGpuGroup(record,job); // Do not repeat a failed large allocation in the first draw.
+      cancelActiveMerge(false); // Dispose native GPU buffers via Three, originals remain visible.
+      console.warn('[zone prop batches] staged GPU upload failed',error);
+    }finally{stats.gpuUploadStepMsMax=Math.max(stats.gpuUploadStepMsMax,now()-started);}
+  }
+
+  function advanceMergeSlice(scene, record, t) {
+    if(window.HobunjiRenderer?.claimRenderPreparation?.('prop')===false){stats.slicedBudgetDeferrals++;return;}
+    const job = activeMerge; // Only one job can own temporary buffers.
+    const started = now();
+    let ops = 0, completedGeometry = null; // Owned here until the final validation transfers it to publication.
+    try {
+      let result;
+      do {
+        result = job.steps.next();
+        if (!result.done) ops += result.value;
+      } while (!result.done && ops <= MERGE_SLICE_OPS - MERGE_BLOCK && now()-started < MERGE_SLICE_MS);
+      if (!result.done) return;
+      const outcome = result.value;
+      activeMerge = null; stats.slicedBytes = 0;
+      if (outcome.oversize) { record.oversize.add(job.key); stats.slicedOversize++; stats.stagedCancelled++; return; }
+      if (outcome.cancelled) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
+      completedGeometry = outcome.geometry;
+      const owner = validateCompletedMerge(job, scene, t);
+      if (!owner) { stats.slicedCancelled++; stats.stagedCancelled++; return; }
+      let upload=null; // Unsupported renderer or small proxy keeps ordinary first-draw behavior.
+      if(gpuUploadEnabled) {
+        try { upload=window.HobunjiRenderer?.createPropUpload?.(window.__hobunjiGameRenderer,completedGeometry); }
+        catch(error){rejectGpuGroup(record,job);stats.gpuUploadErrors++;console.warn('[zone prop batches] GPU preparation registration failed',error);stats.slicedCancelled++;stats.stagedCancelled++;return;}
+      }
+      if(upload) {
+        job.geometry=completedGeometry;job.upload=upload;job.renderer=window.__hobunjiGameRenderer;job.uploadProgressAt=t;job.steps=null;
+        activeMerge=job;completedGeometry=null;stats.gpuUploadJobs++;stats.gpuUploadPendingBytes=upload.bytes;stats.slicedBytes=upload.bytes;
+        return; // No GPU upload in the frame that finished CPU construction.
+      }
+      const geometry = completedGeometry;
+      completedGeometry = null; // Publication takes ownership, even if attachment fails.
+      if (publishStagedGeometry(scene,record,job.key,job.members,owner,t,geometry)) stats.slicedCompleted++;
+    } catch(error) {
+      cancelActiveMerge(false);
+      stats.stagedErrors++;
+      console.warn('[zone prop batches] sliced merge failed; retaining originals',error);
+    } finally {
+      completedGeometry?.dispose();
+      stats.slicedSteps++; stats.slicedOps += ops;
+      stats.slicedOpsPeak = Math.max(stats.slicedOpsPeak, ops);
+      const elapsed = now()-started;
+      stats.slicedStepMsMax = Math.max(stats.slicedStepMsMax, elapsed);
+      stats.stagedBuildMsMax = Math.max(stats.stagedBuildMsMax, elapsed);
+    }
+  }
+
+  function advanceStagedGroup(scene, record, t) {
+    if (activeMerge?.record === record) { if(activeMerge.upload)advanceGpuUpload(scene,record,t);else advanceMergeSlice(scene,record,t); return; }
+    const next = record.pending.entries().next(); // A single group attempt per invocation, including cancellation.
+    if (next.done) return;
+    const [key, group] = next.value;
+    record.pending.delete(key);
+    const owners = new Map(); // Revalidate queued source ownership and current render state, not yesterday's group snapshot.
+    const members = [];
+    const seen = new Set(); // Defensively prevent duplicate triangles even from a stale queued membership list.
+    let owner = null;
+    for (const member of group.members) {
+      if (seen.has(member) || !visibleInScene(member, scene)) continue;
+      seen.add(member);
+      const candidateOwner = ownerOf(member, owners);
+      if (!candidateOwner) continue;
+      currentKind = candidateOwner.kind;
+      if (!eligible(member) || !isStill(member, t) || groupKey(member, candidateOwner) !== key) continue;
+      owner ||= candidateOwner;
+      members.push(member);
+    }
+    // Never publish overlapping proxies, even if a queued member migrated
+    // between discovery ticks without changing its world matrix.
+    const candidates = seen; // Reuse the membership set; only validated members are considered below.
+    for (const [otherKey, other] of record.batches) {
+      if (otherKey === key) continue;
+      for (const member of other.members) candidates.delete(member);
+    }
+    const ready = members.filter(member => candidates.has(member));
+    if (ready.length < 2) { stats.stagedCancelled++; return; }
+    if(gpuUploadEnabled && slicedEnabled && rejectedGpuGroup(record,key,ready)){stats.gpuUploadRejectedSkips++;return;}
+    owner = ownerOf(ready[0], owners); // Use the actual first surviving member's replay flags after overlap filtering.
+    const previous = record.batches.get(key);
+    if (previous && isCurrent(previous, ready)) return;
+    const started = now();
+    try {
+      if (!slicedEnabled) { publishStagedGeometry(scene,record,key,ready,owner,t); return; }
+      if (mergeSize(ready).bytes>MERGE_MAX_BYTES) { record.oversize.add(key); stats.slicedOversize++; stats.stagedCancelled++; return; } // Reject before copying any source certificates or allocating buffers.
+      const certificates = ready.map(member=>captureMergeCertificate(member,t)); // Immutable buffer identities, versions and matrices for the lifetime of the job.
+      activeMerge = {record,key,members:ready,certificates,steps:mergeWorldGeometrySteps(window.THREE,ready,certificates,MERGE_MAX_BYTES)};
+      stats.slicedJobs++;
+      advanceMergeSlice(scene,record,t);
+    } finally {
+      stats.stagedBuildMsMax = Math.max(stats.stagedBuildMsMax, now() - started);
+    }
+  }
+
+  function suspendStaged(scene, record, t) {
+    stats.stagedFrames++;
+    const sinceCollect = t - record.collectedAt;
+    const due = sinceCollect >= STABLE_COLLECT_MAX_MS ||
+      (sinceCollect >= STABLE_COLLECT_MS && record.framesSinceCollect >= STABLE_COLLECT_MIN_FRAMES);
+    const dirty = []; // Invalid proxies must be removed before publication or visibility swapping.
+    for (const [key, batch] of record.batches) {
+      let valid = batch.mesh?.parent === record.holder && batch.mesh.visible && batch.members.length >= 2;
+      if (valid) for (const member of batch.members) {
+        if (!settledMemberMatches(member, batch, scene, t) || motion.get(member)?.stillSince > batch.builtAt) { valid = false; break; }
+      }
+      if (!valid) dirty.push([key, batch]);
+    }
+    for (const [key, batch] of dirty) repairSettledBatch(scene, record, key, batch, t, true);
+    if (dirty.length) stats.partialRepairFrames++;
+    if (due) refreshStagedGroups(scene, record, t);
+    else if (!dirty.length) { if (record.batches.size) stats.fastReuseFrames++; else stats.emptyReuseFrames++; }
+    stats.stagedPendingPeak = Math.max(stats.stagedPendingPeak, record.pending.size + (activeMerge?.record===record ? 1 : 0));
+    const buildsBefore = stats.rebuilds; // Measure actual successful constructions, rather than a configured allowance.
+    advanceStagedGroup(scene, record, t);
+    stats.stagedBuildsPerFramePeak = Math.max(stats.stagedBuildsPerFramePeak, stats.rebuilds - buildsBefore);
+    stats.stagedPending = record.pending.size + (activeMerge?.record===record ? 1 : 0);
+    if (!record.batches.size) return null;
+    const hidden = []; // Only successfully published, still-valid batches replace source visibility.
+    for (const batch of record.batches.values()) for (const member of batch.members) hidden.push(member);
+    for (const member of hidden) member.visible = false;
+    record.holder.visible = true;
+    stats.sources = hidden.length; stats.batches = record.batches.size;
+    stats.drawsSaved = hidden.length - record.batches.size;
+    return function restoreStagedBatches() {
+      for (const member of hidden) member.visible = true;
+      record.holder.visible = false;
+    };
   }
 
   // Returns a restore function, or null when nothing was swapped.
   function suspendForRender(scene, { isZone = false } = {}) {
+    if (activeMerge && (!enabled || !stagedEnabled || !slicedEnabled || !isZone || activeMerge.record.holder.parent !== scene)) { cancelActiveMerge(); stats.stagedPending=0; } // Never retain partial geometry across a different active scene or disabled mode.
     if (!enabled || !isZone || !scene?.isScene || window.THREE == null) return null;
     stats.frames++;
     stats.moving = 0;
@@ -645,6 +1070,15 @@
     // at its previous pose, then its changed matrix drops it out of the batch until it settles again.
     const record = recordFor(scene);
     record.framesSinceCollect = (record.framesSinceCollect || 0) + 1;
+    if (record.stagingEpoch !== stagingEpoch) {
+      stats.stagedCancelled += record.pending.size;
+      record.gpuUploadFailed.clear(); // A/B change permits another attempt after a prior allocation failure.
+      record.oversize.clear(); // Mode changes also reset size refusals.
+      record.pending.clear(); // No queued work survives a disable/rollback, even in cached scenes.
+      record.stagingEpoch = stagingEpoch;
+      record.collectedAt = -Infinity;
+    }
+    if (stagedEnabled) return suspendStaged(scene, record, t);
     const fastRestore = reuseSettledBatches(scene, record, t); // Skips per-frame owner scans and grouping when unchanged.
     if (fastRestore !== undefined) return fastRestore;
     record.collectedAt = t;
@@ -688,13 +1122,40 @@
   }
 
   function setEnabled(value) {
-    enabled = value !== false;
+    const next = value !== false;
+    if (next !== enabled) { cancelActiveMerge(); enabled = next; stagingEpoch++; stats.stagedPending = 0; }
     return enabled;
   }
+
+  function setStagedEnabled(value) {
+    const next = value !== false;
+    if (next !== stagedEnabled) { cancelActiveMerge(); stagedEnabled = next; stagingEpoch++; stats.stagedPending = 0; }
+    return stagedEnabled;
+  }
+
+  function setSlicedEnabled(value) {
+    const next = value !== false;
+    if (next !== slicedEnabled) { cancelActiveMerge(); slicedEnabled = next; stagingEpoch++; stats.stagedPending = 0; }
+    return slicedEnabled;
+  }
+
+  function setGpuUploadEnabled(value) {
+    const next=value!==false;
+    if(next!==gpuUploadEnabled){cancelActiveMerge();gpuUploadEnabled=next;stagingEpoch++;stats.stagedPending=0;}
+    return gpuUploadEnabled;
+  }
+
+  function setReuseProxyEnabled(value){reuseProxyEnabled=value!==false;return reuseProxyEnabled;}
 
   window.ZonePropRenderBatches = {
     suspendForRender,
     setEnabled,
-    snapshot: () => ({ enabled, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
+    setStagedEnabled,
+    setSlicedEnabled,
+    setGpuUploadEnabled,
+    setReuseProxyEnabled,
+    releaseScene,
+    hasPreparedBounds,
+    snapshot: () => ({ enabled, stagedEnabled, slicedEnabled, gpuUploadEnabled, reuseProxyEnabled, mergeSliceMs:MERGE_SLICE_MS, mergeSliceOps:MERGE_SLICE_OPS, mergeMaxBytes:MERGE_MAX_BYTES, cellTiles: CELL_TILES, stillMs: STILL_MS, stableCollectMs: STABLE_COLLECT_MS, stableCollectMinFrames: STABLE_COLLECT_MIN_FRAMES, stableCollectMaxMs: STABLE_COLLECT_MAX_MS, ...stats, furnitureAlphaProofPending: furnitureProofQueue.length, rejectReasons: { ...rejectReasons } }),
   };
 })();
