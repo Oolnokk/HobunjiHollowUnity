@@ -101,7 +101,7 @@ function neutral(THREE){
   return fallback;
 }
 function install(THREE,material){
-  if(!material||!bindings.has(material.map)||installed.has(material))return material;
+  if(!material||!bindings.has(material.map)||installed.has(material)||!root.HobunjiPortraitWindRuntime?.hasRecords?.())return material;
   installed.add(material);
   const previousCompile=material.onBeforeCompile,previousKey=material.customProgramCacheKey;
   // Uniform getters follow the *current* map on clones, and the shared frame sample.

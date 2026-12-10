@@ -6,6 +6,11 @@ function mount(options){
   const $=id=>document.getElementById(id),panel=$('windMaskDetails'),select=$('windMaskSprite'),stage=$('windMaskCanvas'),status=$('windMaskStatus');
   if(!API||!panel||!select||!stage||!status)return;
   const ctx=stage.getContext('2d',{willReadFrequently:true});
+  const sim=window.HobunjiWindSimulationPreview?.mount({
+    canvas:$('windSimCanvas'),paintCanvas:stage,enabled:$('windSimEnabled'),status:$('windSimStatus'),
+    direction:$('windSimDirection'),yaw:$('windSimYaw'),strength:$('windSimStrength'),
+    directionValue:$('windSimDirectionValue'),yawValue:$('windSimYawValue'),strengthValue:$('windSimStrengthValue'),projection:$('windSimProjection')
+  }); // The same GPU warp as gameplay, with a separate authoring-only wind vector.
   const auto=$('windMaskAutomatic'),range=$('windMaskRadius'),rangeValue=$('windMaskRadiusValue'),brush=$('windMaskBrush'),tool=$('windMaskTool'),overlay=$('windMaskOverlay');
   let catalog={version:1,sprites:Object.create(null)},repository='',assets=[],current=null,generation=0,stroke=null,undo=[];
   let catalogRequest=null,catalogReady=false,mismatch=null; // Repo-level fetch survives sprite changes; mismatch allows explicit re-authoring.
@@ -34,9 +39,10 @@ function mount(options){
     const {image,alpha,record,manual}=current;
     const w=record.width,h=record.height;
     ctx.clearRect(0,0,w,h);ctx.drawImage(image,0,0);
-    if(!overlay.checked){$('windMaskCount').textContent='Mask overlay hidden';return;}
     if(record.automatic&&!current.distance)current.distance=API.distanceSquared(alpha,w,h); // Only calculate the distance field when automatic masking is actually used.
     const mask=API.buildMask(alpha,w,h,record,current.distance,manual);
+    if(sim?.isEnabled())sim.setSource(image,mask);
+    if(!overlay.checked){$('windMaskCount').textContent='Mask overlay hidden';return;}
     const tint=current.tint; // Reuse the overlay buffer instead of allocating an RGBA array on each brush movement.
     tint.data.fill(0);
     let count=0;
@@ -54,6 +60,7 @@ function mount(options){
   }
   function refresh(){
     if(!panel.open)return;
+    sim?.setActive(true);sim?.setSource(null,null);
     persist();const request=++generation;
     current=null;stroke=null;undo=[];mismatch=null;ctx.clearRect(0,0,stage.width,stage.height);
     const nextRepo=options.repoBase();
@@ -85,6 +92,7 @@ function mount(options){
     loadSelected();
   }
   async function loadSelected(){
+    sim?.setSource(null,null);
     persist();const request=++generation;
     current=null;stroke=null;undo=[];mismatch=null;sync();ctx.clearRect(0,0,stage.width,stage.height);
     const key=select.value,asset=assets.find(item=>API.assetKey(item.path)===key);
@@ -135,13 +143,14 @@ function mount(options){
   range.addEventListener('input',()=>{if(current){current.record.radius=Number(range.value);current.dirty=true;rangeValue.textContent=range.value+' px';draw();}});
   range.addEventListener('change',persist);
   overlay.addEventListener('change',draw);
+  $('windSimEnabled')?.addEventListener('change',draw);
   $('windMaskClear').addEventListener('click',()=>{if(current){remember();current.manual.fill(0);current.dirty=true;persist();draw();}});
   $('windMaskUndo').addEventListener('click',()=>{if(current&&undo.length){current.manual=undo.pop();current.dirty=true;persist();sync();draw();}});
   select.addEventListener('change',loadSelected);
-  panel.addEventListener('toggle',()=>{if(panel.open)refresh();else{persist();generation++;current=null;stroke=null;sync();}});
+  panel.addEventListener('toggle',()=>{if(panel.open)refresh();else{sim?.setActive(false);sim?.setSource(null,null);persist();generation++;current=null;stroke=null;sync();}});
   window.addEventListener('hobunji-clothing-fit-assets-refreshed',refresh);
   // Invalidate immediately when a selection changes; a pending image must never paint into the new selection.
-  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{persist();generation++;current=null;stroke=null;mismatch=null;sync();message('Waiting for selected sprite artwork…');}));
+  options.selectionControls.forEach(control=>control?.addEventListener('change',()=>{sim?.setSource(null,null);persist();generation++;current=null;stroke=null;mismatch=null;sync();message('Waiting for selected sprite artwork…');}));
   $('windMaskResetChanged').addEventListener('click',()=>{
     if(!mismatch||!window.confirm('Replace this incompatible mask? Export a backup first if you need the original paint.'))return;
     delete catalog.sprites[mismatch.key];mismatch=null;
