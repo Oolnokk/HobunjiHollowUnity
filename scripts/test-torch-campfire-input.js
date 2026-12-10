@@ -37,8 +37,8 @@ const listeners = {}; // Captures blur handler for testing canceled input owners
 const player = { x:176, y:208 }; // Within reach of the saved campfire at x=5.5,z=6.5 in 32px tiles.
 const scene = { add(node) { node.parent = this; }, remove(node) { node.parent = null; } }; // Minimal scene ownership for a real rendered campfire.
 const arch = { mode:null, entries:null, active:-1, releaseCount:0, pointerMoves:[],
-  openEntries(mode,entries) {
-    this.mode = mode; this.entries = entries;
+  openEntries(mode,entries,options) {
+    this.mode = mode; this.entries = entries; this.openerSource=options?.openerSource;
     this.active = entries.findIndex(entry => entry.initial);
   },
   currentMode() { return this.mode ? 'entries:' + this.mode : null; },
@@ -129,7 +129,7 @@ assert.equal(timers.size,0,'tap cancels pending menu timer');
 assert.equal(arch.mode,null,'tap cannot save, cook or brew');
 windowMock.InputHoldTiming = { thresholdMs: ms => ms + 30 }; // Simulates the newly merged player tap/hold timing preference.
 assert.equal(camp.getNearbyActions()[0].holdSeconds,0.53,'the campfire Action 2 hint reflects the player setting');
-assert.equal(camp.beginInteractionHold('action2'),true);
+assert.equal(camp.beginInteractionHold('action2','controller:Button3'),true);
 assert.equal(camp.getDebugState().interactionHold.durationMs,530,'mobile diagnostics show the actual threshold captured on press');
 const fireHoldTimer = () => { // Opens a held selector with the actual scheduled callback and verifies the configured threshold.
   assert.equal(timers.size,1,'each input owns a single hold timer');
@@ -137,6 +137,7 @@ const fireHoldTimer = () => { // Opens a held selector with the actual scheduled
 };
 fireHoldTimer();
 assert.equal(arch.mode,'campfire','sustained Action 2 opens the shared selection arch');
+assert.equal(arch.openerSource,'controller:Button3','logical campfire release identity does not erase the physical opener');
 assert.equal(arch.entries.length,4);
 assert.equal(arch.entries[2].disabled,true,'Herbalist-only brewing stays disabled without the perk');
 assert.equal(arch.entries[3].initial,true,'Cancel is highlighted initially so release without steering never cooks or saves');
@@ -321,6 +322,7 @@ camp.endInteractionHold('touch-arch:50',true);
   });
   vm.runInContext(read('docs/js/world-action-input-claims.js'),sceneContext);
   vm.runInContext(realArcCode,sceneContext,{filename:'action-arc-ui.js'});
+  vm.runInContext(read('docs/js/controller-selection-ui.js'),sceneContext); // Exercise the actual hand mapping on the real presenter.
   vm.runInContext(campfireCode,sceneContext,{filename:'wilderness-campfire.js'});
   realWindow.ActionArcUI.init({toolBtn:node()});
   const liveCamp = realWindow.WildernessCampfire; // Exercises actual shared openEntries/movePointer/scrollEntries/releaseSelection.
@@ -400,6 +402,34 @@ camp.endInteractionHold('touch-arch:50',true);
   for(const [id,timeout] of [...pending]){pending.delete(id);timeout.fn();}
   liveCamp.endInteractionHold('touch-arch:46');
   assert.equal(cooked,3,'a pre-open drag back to origin defaults to Cancel');
+
+  open('controller:Button2');
+  assert.equal(liveArc.entryControllerStick(),'left','face button opens a left-stick-owned real campfire arch');
+  assert.equal(liveArc.entryControllerSource(),'controller:Button2');
+  liveArc.scrollEntries(-1);liveArc.scrollEntries(-1); // Controller selects Cook.
+  liveArc.movePointer(750,520); // Unrelated pointer must not replace the highlighted Cook with Cancel.
+  liveArc.commit(); // Generic confirm must not commit a controller-owned hold.
+  assert.equal(cooked,3,'an unrelated confirm cannot activate the campfire selection');
+  assert.equal(liveArc.currentMode(),'entries:campfire');
+  liveCamp.endInteractionHold('controller:Button2');
+  assert.equal(cooked,4,'only the paired physical release commits the controller selection');
+  assert.equal(liveArc.entryControllerStick(),null,'commit clears captured hand');
+  assert.equal(liveArc.entryControllerSource(),null,'commit clears opener');
+  open('controller:Button14');
+  assert.equal(liveArc.entryControllerStick(),'right','D-pad opener uses the other thumb');
+  liveArc.scrollEntries(-1);liveArc.scrollEntries(-1);
+  liveCamp.endInteractionHold('controller:Button14',true);
+  assert.equal(cooked,4,'cancellation never commits Cook');
+  assert.equal(liveArc.entryControllerStick(),null,'cancellation clears the captured hand');
+  open('controller:RightStickLeft');
+  assert.equal(liveArc.entryControllerStick(),'left','a right-stick-direction opener must never browse itself');
+  liveCamp.endInteractionHold('controller:RightStickLeft',true);
+  assert.equal(liveCamp.beginInteractionHold('controller:Button2'),true);
+  liveArc.openEntries('unrelated',[{id:'cancel',icon:'×',label:'Cancel',initial:true}]);
+  for(const [id,timeout] of [...pending]){pending.delete(id);timeout.fn();}
+  assert.equal(liveArc.currentMode(),'entries:unrelated','delayed campfire cannot replace a competing selector');
+  assert.equal(liveCamp.endInteractionHold('controller:Button2'),false,'refused campfire hold relinquishes its owner');
+  liveArc.close();
 }
 
 assert.match(composerCode,/dungeon_fire_regular_brazier/,'solo source uses a regular low brazier');

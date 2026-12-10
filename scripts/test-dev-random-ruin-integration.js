@@ -171,7 +171,9 @@ assert(interior.includes("checkbox.addEventListener('change'"), 'each simple puz
 assert(interior.includes("DevRandomRuinSimplePuzzles?.ownsPlayerMotion?.()"), 'rope swing / ballistic release must temporarily own player motion without floor reconciliation fighting it');
 assert(simplePuzzles.includes("anchorY=ceilingBase+wallHeight-.035"), 'rope anchors must use the authored room ceiling datum instead of floating at a derived mid-room height');
 assert(simplePuzzles.includes("dev_ruin_swing_rope_ceiling_mount_"), 'rope traversal must render an explicit ceiling attachment');
-assert(simplePuzzles.includes("inputAction:'dodge'") && simplePuzzles.includes("nativeInput:true"), 'rope jump-off prompt must advertise the canonical Dodge input without stealing an action slot');
+assert(game.includes("ropeRide ? 'Jump Off Rope' : 'Dodge'"), 'native Dodge must advertise jump-off during a rope ride');
+const dodgeHandler = game.slice(game.indexOf('function performContextAction()'), game.indexOf('function performJumpAction()'));
+assert(dodgeHandler.includes('window.DevRandomRuinSimplePuzzles?.releaseActiveRope?.()'), 'native Dodge actually dismounts the active rope');
 assert(simplePuzzles.includes('catchAirborneRope, // Called by PlayerJump') && simplePuzzles.includes('function ropeCatchPoint(rope,point)'), 'every ruin rope must be catchable through the PlayerJump airborne route');
 assert(!simplePuzzles.includes('tryAutoGrabRope') && simplePuzzles.includes('RopeCore.catchesAirborne(rope,point'), 'only the physical PlayerJump airborne catch attaches the player; no grounded auto-snap or Action 1 grab');
 assert(simplePuzzles.includes('ropes.forEach(registerRuinRope)') && simplePuzzles.includes('registerRuinRope(rope)') && simplePuzzles.includes('HangingRopes?.adoptRope?.(rope'), 'all generated and furniture ruin ropes must register the same rope instance for swinging burdens');
@@ -268,7 +270,7 @@ assert(!simplePuzzles.includes('HALL_FIRE_BURNING') && !simplePuzzles.includes('
 assert(simplePuzzles.includes('safePathCells') && simplePuzzles.includes('GRID_REVEAL_MS'), 'safe-path grids must generate one continuous route and reveal it only temporarily');
 assert(simplePuzzles.includes('devRandomRuinMandatoryTraversal') && simplePuzzles.includes('usedHallways.add(hall.id)'), 'safe-path grids must occupy a required hallway crossing rather than a bypassable room-center square');
 assert(simplePuzzles.includes('updateAttachedRope') && simplePuzzles.includes('ROPE_GRAVITY') && ropeCore.includes('rope.omega'), 'rope traversal must use a real pendulum state rather than teleporting between platforms');
-assert(simplePuzzles.includes("label:'Jump Off Rope'") && simplePuzzles.includes("inputAction:'dodge'") && simplePuzzles.includes("'Hold to Stop / Adjust Rope'"), 'rope controls must expose Dodge jump-off plus the held brake/adjust action');
+assert(inputClaims.includes("'Hold to Stop / Adjust Rope'"), 'shared rope control projection labels the held brake/adjust action');
 assert(ropeCore.includes('Number.isFinite(move.cameraYaw)') && simplePuzzles.includes('adjustmentIntent(rope)') && ropeCore.includes('rope.length = Math.max'), 'held rope braking must allow reorientation and rope-length adjustment');
 assert(simplePuzzles.includes('player?.inputX') && simplePuzzles.includes('player?.inputY') && simplePuzzles.includes('player?.inputStrength'), 'rope pumping/reorientation must consume the game-published movement intent rather than velocity the rope runtime zeroes');
 assert(simplePuzzles.includes('doorwayCrossing') && simplePuzzles.includes("activateCheckpoint('ruin-entry'"), 'ruin entry and every doorway must feed session checkpoint tracking');
@@ -354,6 +356,9 @@ new vm.Script(inputClaims, { filename:'world-action-input-claims.js' });
 {
   const claimWindow={};
   vm.runInNewContext(inputClaims,{window:claimWindow,console});
+  const ropeControls = claimWindow.GameplayInputRouter.ropeControlButtons({ attached: true });
+  assert.deepEqual(Array.from(ropeControls, button => [button.action, button.inputAction]), [['rope_brake', 'action2']],
+    'brake owns only Action 2; native Dodge stays outside the action arch');
   let presses=0,releases=0;
   claimWindow.WorldActionInputClaims.setClaims('test',[{actionId:'action1',label:'Test Interaction',priority:5,onPress:()=>presses++,onRelease:()=>releases++}]);
   assert.equal(claimWindow.WorldActionInputClaims.isClaimed('action1'),true,'registered world interaction must claim Action 1');

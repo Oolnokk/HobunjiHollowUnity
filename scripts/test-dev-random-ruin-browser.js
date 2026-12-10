@@ -1094,10 +1094,19 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
           }
           const afterPump=window.DevRandomRuinSimplePuzzles.snapshot();
           deps.player.inputX=0;deps.player.inputY=0;deps.player.inputStrength=0;
+          window.DevRandomRuinInteractions.refresh();
+          deps.refreshActionBar?.();
           const interaction=window.DevRandomRuinInteractions.snapshot();
-          const releaseIndex=interaction.rows.findIndex(row=>row.kind==='roperelease');
-          const brakeIndex=interaction.rows.findIndex(row=>row.kind==='ropebrake');
-          document.getElementById('dodgeBtn')?.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:812,pointerType:'touch',clientX:8,clientY:8})); // Exercises the permanent native Dodge control, not DevRandomRuinInteractions.invoke().
+          const firstButton=document.getElementById('btnAction1'),brakeButton=document.getElementById('btnAction2'),releaseButton=document.getElementById('dodgeBtn');
+          const ropeArch=[firstButton?.classList.contains('abt-hidden')?null:firstButton?.dataset.action,brakeButton?.dataset.action]; // Actual canonical touch slots, not old world rows.
+          const worldRopePrompt=window.WorldPopupText.debugSnapshot().interactionRows?.some(row=>/Rope|Brake/.test(row.label))===true;
+          const fire=(el,type,pointerId)=>el?.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId,pointerType:'touch',clientX:8,clientY:8}));
+          fire(brakeButton,'pointerdown',812);
+          const brakeHeld=window.DevRandomRuinSimplePuzzles.getRidingRope()?.braking===true;
+          fire(brakeButton,'pointerup',812);
+          const brakeReleased=window.DevRandomRuinSimplePuzzles.getRidingRope()?.braking===false;
+          fire(releaseButton,'pointerdown',813);
+          fire(releaseButton,'pointerup',813); // Native Dodge jumps off; no action-arch release slot.
           await sleep(2);
           const afterRelease=window.DevRandomRuinSimplePuzzles.snapshot();
           ropeAttach={
@@ -1120,8 +1129,7 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
             endTopY:beforePump.ropes[0]?.endTopY??null,
             weaponStowed:beforePump.ropeEquipment?.currentlyStowed===true && beforePump.ropeEquipment?.holstered>(beforeAttachEquipment?.holstered||0),
             pumpChangedOmega:pumpSamples.some(omega=>Math.abs(omega-(beforePump.ropes[0]?.omega||0))>.02), // Compare samples of actual input-driven momentum.
-            releaseRow:releaseIndex>=0?interaction.rows[releaseIndex]:null,
-            brakeRow:brakeIndex>=0?interaction.rows[brakeIndex]:null,
+            ropeArch,brakeHeld,brakeReleased,worldRopePrompt,
             worldPopupVisible:interaction.worldPopupVisible,
             released:afterRelease.ropes[0]?.attached===false,
             weaponRestored:afterRelease.ropeEquipment?.currentlyStowed===false && afterRelease.ropeEquipment?.restored>(beforeAttachEquipment?.restored||0),
@@ -1180,11 +1188,11 @@ const AUDIT_SEEDS = auditRaw == null ? 8 : Math.max(0, Number(auditRaw) || 0);
       assert.equal(simpleRuntime.ropeAttach?.thickMesh,true,'rope must render as a real thick mesh rather than a one-pixel line: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.lavaVisible,true,'rope fall/burn volume must have a matching visible lava surface: '+JSON.stringify(simpleRuntime));
       assert.equal(simpleRuntime.ropeAttach?.pumpChangedOmega,true,'published movement input must pump the live rope pendulum: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.label,'Jump Off Rope','attached rope must expose its jump-off input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.inputAction,'dodge','rope jump-off prompt must advertise the native Dodge input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.releaseRow?.nativeInput,true,'rope jump-off must remain owned by canonical Dodge handling: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.brakeRow?.label,'Hold to Stop / Adjust Rope','attached rope must expose its held brake/adjust input: '+JSON.stringify(simpleRuntime));
-      assert.equal(simpleRuntime.ropeAttach?.worldPopupVisible,true,'rope controls must render through WorldPopupText: '+JSON.stringify(simpleRuntime));
+      assert.deepEqual(simpleRuntime.ropeAttach?.ropeArch,[null,'rope_brake'],'rope brake occupies Action 2 and Action 1 is empty: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeHeld,true,'Action 2 starts the held brake: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.brakeReleased,true,'Action 2 release ends the held brake: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.worldRopePrompt,false,'rope controls do not float over the rope: '+JSON.stringify(simpleRuntime));
+      assert.equal(simpleRuntime.ropeAttach?.worldPopupVisible,false,'riding suppresses the ruin world popup: '+JSON.stringify(simpleRuntime));
       assert.ok(simpleRuntime.ropeAttach?.ceilingMounted===true || chainRope,'rope must have either a ceiling mount or the new layer-chain mounting scheme: '+JSON.stringify(simpleRuntime));
       assert.ok(Math.abs((simpleRuntime.ropeAttach?.ceilingY||0)-(simpleRuntime.ropeAttach?.anchorY||0))<.001,'rope line origin must equal the ceiling mount datum: '+JSON.stringify(simpleRuntime));
       const ropeBasin=simpleRuntime.initial.composers?.ropeRewards?.basins?.find(basin=>basin.ropes.includes(simpleRuntime.ropeAttach.sourceId));

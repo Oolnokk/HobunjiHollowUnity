@@ -50,6 +50,7 @@ function setup(action = 'cut', tool = 'weapon', claimed = false) {
   const ctx = { // Dependencies read by the actual production arch setup.
     areaLoadingGeneration: () => 0,
     el, window: win, document: doc, activeTool: tool, heldMode: 'tool', activeAction: null,
+    ridingRopeControl:()=>null, // This fixture exercises ordinary arch gestures.
     sitInteraction:null,heldOverflowSelection:null,overflowButtonForTouch:()=>null,prepareWorldInput:()=>null,
     actionHeldDown: false, mobileArchDragPointerId: null, mobileArchDragAngle: null,
     mobileArchCombatAim: null, toolActions: { weapon: ['cut', 'slash'] }, toolSwingT: 0,

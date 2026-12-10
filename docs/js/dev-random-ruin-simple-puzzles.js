@@ -1048,6 +1048,7 @@
     const contact=rope.shaftRopeId?{...f,...rope.bob}:f; // Keep the proven shaft rope at its full deployed length.
     RopeCore.catchFromFlight(rope,contact);
     rope.attached=true;rope.braking=false;rope.airCatchCount++;
+    rope.rideEpoch=(rope.rideEpoch||0)+1; // A fresh attachment invalidates brake presses from the previous ride.
     state.flight=null;
     window.PlayerJump?.reset?.(); // A successful catch transfers airborne movement ownership to the pendulum.
     state.activeRope=rope;
@@ -2698,38 +2699,23 @@
     updateBadge();
   }
 
+  function getRidingRope() {
+    return state?.activeRope?.attached && inRuin() ? state.activeRope : null; // Stable identity while the pendulum owns the player.
+  }
+  function setRiderBrake(rope, held, canceled = false) {
+    if (getRidingRope()!==rope || !rope) return false;
+    if (!held && !canceled && rope.braking && !rope.shaftRopeId) updateAttachedRope(rope,0); // Capture final aim between frames.
+    rope.braking=!!held;
+    return true;
+  }
+
   function getInteractionControls() {
     if(!state||!inRuin())return [];
     const controls=state.controls.slice();
     for(const control of state.singleRoomComposer?.controls?.(state.kit)||[])controls.push(control);
     for(const control of (window.DevRandomRuinDungeonChests?.controlsFor?.(state.elevatorChests)||[]))controls.push(control);
     if(!state.context.singleRoomTrial)for(const composer of composers){if(state.context.hachutu===true&&composer.id!=='hachutuTemple')continue;for(const control of (composer.controls?.(state.kit)||[]))controls.push(control);} // No stale composer prompts in isolated mode.
-    const rope=state.activeRope;
-    if(rope){
-      controls.push({
-        kind:'ropeRelease',
-        object:rope.marker,
-        promptRoot:rope.marker,
-        range:99,
-        priority:100,
-        inputAction:'dodge', // Prompt only: the game's native Dodge input owns the release on keyboard/controller/touch.
-        nativeInput:true,
-        touchIcon:'↗',
-        label:'Jump Off Rope',
-        onPress:()=>releaseRope(rope),
-      });
-      controls.push({
-        kind:'ropeBrake',
-        object:rope.marker,
-        promptRoot:rope.marker,
-        range:99,
-        priority:99,
-        touchIcon:'✋',
-        label:rope.shaftRopeId?'Hold to Brake':'Hold to Stop / Adjust Rope',
-        onHoldStart:()=>{rope.braking=true;},
-        onHoldEnd:()=>{if(rope.attached&&rope.braking&&!rope.shaftRopeId)updateAttachedRope(rope,0);rope.braking=false;}, // Capture final aim between frames.
-      });
-    }
+    // Rider controls are projected exclusively through the gameplay action arch.
     return controls;
   }
 
@@ -2927,6 +2913,7 @@
     hasActiveRuinState:()=>!!state&&inRuin()&&state.root===window.DevRandomRuin?.getRuntimeContext?.()?.root, // External fire/ranged challenges must not bind to an old generation.
     isNoClimbSurface:id=>!!state?.noClimbSurfaceIds?.has(String(id)),
     ownsPlayerMotion:()=>!!(state?.activeRope||state?.flight),
+    getRidingRope, setRiderBrake,
     isRidingRope:()=>!!state?.activeRope&&inRuin(), // Ground locomotion still publishes camera-resolved stick input before yielding to the swing.
     debugShaftRide:()=>{
       const rope=state?.activeRope;

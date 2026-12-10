@@ -50,6 +50,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   const lock = { owner: 'drink', participants: [{ id: 'player', channels: ['movement'] }] };
   const reportContext = {
     window: { CharacterActionLocks: { getDebug: () => [lock, { participants: [{ id: 'npc' }] }] }, Combat: { getMovementSpeedMul: () => 0 } },
+    ridingRopeControl: () => null, // This combat diagnostic fixture is not mounted on a rope.
     player, input: { x: 1, y: 0 }, getKeyboardVector: () => ({ x: 0, y: 0, active: false }),
     PLAYER_ACTION_LOCK_ID: 'player', proneRecoveryFootingTarget: () => 100, currentArea: 'slope', paused: false, dialogueOpen: false, sitInteraction: null,
   };

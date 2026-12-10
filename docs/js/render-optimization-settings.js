@@ -74,7 +74,7 @@
       available: () => typeof window.WorldRenderPipeline?.setDepthOutlineWobble === 'function',
       read: () => window.WorldRenderPipeline.getDepthOutlineWobble(),
       write: on => window.WorldRenderPipeline.setDepthOutlineWobble(on) },
-    { group: 'Character rendering', id: 'frozenPortraits', name: 'Frozen NPC and animal portraits', on: true,
+    { group: 'Character rendering', id: 'frozenPortraits', name: 'Frozen NPC and animal portraits', on: false, // Off by default: per-frame geometry/material swaps cost more than the few triangles saved (see png-plane-avatar.js).
       desc: 'Use rigid portrait geometry for neutral, hunched and weapon-ready poses. Independent head motion uses the live rig.',
       available: () => !!window.PNGPlaneAvatar?.meshBudget?.frozenSnapshot,
       read: () => window.PNGPlaneAvatar.meshBudget.frozenSnapshot().enabled,

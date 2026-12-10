@@ -225,6 +225,21 @@ for (const snapshot of instance.removedObjectSnapshots.slice(0, 12)) {
   assert.equal(liveGrid[snapshot.y][snapshot.x].type, 'grass', 'camp clearing is re-applied after a wilderness grid rebuild/re-entry');
 }
 
+// Runtimes that expose activeCampIds() are never asked for a full per-frame
+// debugSnapshot(); the clearing still follows the camp's active state.
+contextWindow.PorakanekiCamps = {
+  activeCampIds: zoneId => (campSnapshot.zones[zoneId]?.camps || []).map(camp => camp.id),
+  debugSnapshot() { throw new Error('per-frame clutter sync must not build a debug snapshot'); },
+};
+campSnapshot.zones.map_western_slope.camps = [];
+contextWindow.BanditCamps.updateCampBanners(0.2);
+assert.equal(liveGrid[instance.removedObjectSnapshots[0].y][instance.removedObjectSnapshots[0].x].type, instance.removedObjectSnapshots[0].srcType, 'id-list runtime still restores a migrated camp clearing');
+campSnapshot.zones.map_western_slope.camps = [{ id: instance.id }];
+contextWindow.BanditCamps.updateCampBanners(0.2);
+for (const snapshot of instance.removedObjectSnapshots.slice(0, 12)) {
+  assert.equal(liveGrid[snapshot.y][snapshot.x].type, 'grass', 'id-list runtime re-applies an active camp clearing');
+}
+
 // avoidPoints: a generic minimum-distance-from-arbitrary-points constraint
 // on TemporaryLocales.stamp itself (not Porakaneki-specific -- see its own
 // comment), used by both porakaneki-camps-runtime.js and bandit-camps.js so
