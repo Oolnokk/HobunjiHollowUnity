@@ -289,7 +289,12 @@ window.EnchantmentSystem.load({ 'test-hatchet': { base: ['livingGust'], flourish
 let gustPayments = 0; // Counts real self-cost requests from the mounted strike.
 Object.assign(player, { health: 100, footing: 5, prone: false });
 window.ResourceSystem.spendFooting = (actor, amount) => { gustPayments++; const before = actor.footing; actor.footing = Math.max(0, before - amount); return before - actor.footing; };
-window.HobunjiKnockdown = { enter(actor) { actor.prone = true; return true; } }; // The attunement suite separately executes the real pose owner.
+window.HobunjiKnockdown = { enter(actor, options) {
+  const dx = actor.x - options.fromX, dy = actor.y - options.fromY; // Rear source must follow the mounted rider's live facing.
+  assert.ok(dx * Math.cos(actor.angle) + dy * Math.sin(actor.angle) > 0.99, 'mounted Living Gust uses a rear hit bearing');
+  assert.ok(Math.abs(dx * Math.sin(actor.angle) - dy * Math.cos(actor.angle)) < 1e-8, 'mounted rear bearing has no lateral offset');
+  actor.prone = true; return true;
+} }; // The attunement suite separately executes the real pose owner.
 const stageSource = read('docs/js/combat/combat-core.js');
 const fireStart = stageSource.indexOf('function fireStagedStrike('), fireEnd = stageSource.indexOf('function finishStagedAction(', fireStart);
 const fireStrike = new Function('window','deps',stageSource.slice(fireStart,fireEnd)+'\nreturn fireStagedStrike;')(window,deps);
