@@ -3283,7 +3283,8 @@
   const weavingPriority=job=>typeof job.priority==='function'?job.priority():job.priority;
   function notifyRasterPriority(){
     if(!runningRaster)return;
-    const rank=Math.max(weavingPriority(runningRaster.job)||0,...weavingRasterQueue.map(job=>weavingPriority(job)||0));
+    let rank=weavingPriority(runningRaster.job)||0;
+    for(const job of weavingRasterQueue){rank=Math.max(rank,weavingPriority(job)||0);if(rank===3)break;}
     if(rank<=runningRaster.rank)return;
     runningRaster.rank=rank;rasterPromotions++;
     for(const listener of runningRaster.listeners){try{listener();}catch(_){}}
