@@ -32,31 +32,35 @@ function mount(options){
     $('windMaskResetChanged').hidden=!mismatch;
     $('windMaskExport').disabled=!catalogReady;
     $('windMaskImport').disabled=!catalogReady;
-    if(current){auto.checked=current.record.automatic;range.value=String(current.record.radius);rangeValue.textContent=current.record.radius+' px';}
+    $('windMaskDefault').disabled=!current;
+    if(current){auto.checked=current.record.automatic;const r=current.record.radius??(current.prepared?API.resolveRadius(current.record,current.prepared):0);range.value=String(Math.max(0,r));rangeValue.textContent=r<0?'No soft origin':r+' px';}
   }
   function draw(){
     if(!current)return;
-    const {image,alpha,record,manual}=current;
+    const {image,alpha,rgba,record,manual}=current;
     const w=record.width,h=record.height;
     ctx.clearRect(0,0,w,h);ctx.drawImage(image,0,0);
-    if(record.automatic&&!current.distance)current.distance=API.distanceSquared(alpha,w,h); // Only calculate the distance field when automatic masking is actually used.
-    const mask=API.buildMask(alpha,w,h,record,current.distance,manual);
+    if(record.automatic&&!current.prepared)current.prepared=API.prepareAutomatic(rgba,w,h); // One ink-origin flood per sprite, not per slider or brush move.
+    const mask=API.buildMask(rgba,w,h,record,current.prepared,manual);
+    if(record.automatic){const r=API.resolveRadius(record,current.prepared);range.value=String(Math.max(0,r));rangeValue.textContent=r<0?'No soft origin':r+' px';}
+    let rigid=0,visible=0;for(let i=0;i<mask.length;i++){if(alpha[i]>API.ALPHA_THRESHOLD)visible++;if(mask[i])rigid++;}
+    const hardness=visible?(100*rigid/visible).toFixed(1):'—';
+    $('windMaskCount').textContent=hardness+'% rigid · '+rigid+'/'+visible+' visible pixels · '+(current.prepared?.seedCount??0)+' ink origins'+(record.radius===null?' · default '+record.hardness+'%':' · custom radius');
     if(sim?.isEnabled())sim.setSource(image,mask);
-    if(!overlay.checked){$('windMaskCount').textContent='Mask overlay hidden';return;}
+    if(!overlay.checked)return;
     const tint=current.tint; // Reuse the overlay buffer instead of allocating an RGBA array on each brush movement.
     tint.data.fill(0);
-    let count=0;
     for(let i=0;i<mask.length;i++){
       const m=manual[i],o=i*4;
-      if(mask[i])count++;
-      if(alpha[i]<=API.ALPHA_THRESHOLD||(!mask[i]&&m!==-1))continue;
+      if(alpha[i]<=API.ALPHA_THRESHOLD||(!mask[i]&&m!==-1&&(!record.automatic||m!==0)))continue;
       if(m===1){tint.data[o]=255;tint.data[o+1]=89;tint.data[o+2]=130;}
       else if(m===-1){tint.data[o]=83;tint.data[o+1]=172;tint.data[o+2]=255;}
-      else{tint.data[o]=70;tint.data[o+1]=226;tint.data[o+2]=139;}
+      else if(mask[i]){tint.data[o]=70;tint.data[o+1]=226;tint.data[o+2]=139;}
+      else{tint.data[o]=246;tint.data[o+1]=181;tint.data[o+2]=66;} // Amber shows automatic softness, including black origin pixels.
       tint.data[o+3]=135;
     }
     const layer=current.overlay;layer.getContext('2d').putImageData(tint,0,0);
-    ctx.drawImage(layer,0,0);$('windMaskCount').textContent=count+' rigid pixels';
+    ctx.drawImage(layer,0,0);
   }
   function refresh(){
     if(!panel.open)return;
@@ -108,12 +112,12 @@ function mount(options){
       if(saved&&(saved.width!==width||saved.height!==height)){
         mismatch={key};sync();message('Saved mask dimensions differ from this PNG. Export a backup, then choose Reset changed sprite to re-author it.');return;
       }
-      const record=saved?API.normalizeRecord(saved):{width,height,automatic:true,radius:4,manualRuns:[]};
+      const record=saved?API.normalizeRecord(saved):API.defaultRecord(width,height,asset.hardness);
       stage.width=width;stage.height=height;stage.style.setProperty('--wind-ar',String(width/height));ctx.imageSmoothingEnabled=false;
       ctx.drawImage(image,0,0);
-      const alpha=API.alphaFromRGBA(ctx.getImageData(0,0,width,height).data,width,height);
-      current={key,image,record,alpha,dirty:false,distance:null,manual:API.decodeManual(record),tint:ctx.createImageData(width,height),overlay:Object.assign(document.createElement('canvas'),{width,height})};
-      sync();draw();message(width+' × '+height+' native pixels. Green: automatic; pink: manually rigid; blue: manually flexible.');
+      const rgba=ctx.getImageData(0,0,width,height).data,alpha=API.alphaFromRGBA(rgba,width,height);
+      current={key,image,record,alpha,rgba,defaultHardness:asset.hardness===100?100:95,dirty:false,prepared:null,manual:API.decodeManual(record),tint:ctx.createImageData(width,height),overlay:Object.assign(document.createElement('canvas'),{width,height})};
+      sync();draw();message(width+' × '+height+' native pixels. Green: rigid; amber: automatic softness; pink/blue: manual overrides.');
     }catch(error){if(request===generation)message('Wind mask: '+error.message);}
   }
   function remember(){if(!current)return;undo.push(current.manual.slice());if(undo.length>20)undo.shift();sync();}
@@ -142,6 +146,7 @@ function mount(options){
   auto.addEventListener('change',()=>{if(current){current.record.automatic=auto.checked;current.dirty=true;persist();draw();}});
   range.addEventListener('input',()=>{if(current){current.record.radius=Number(range.value);current.dirty=true;rangeValue.textContent=range.value+' px';draw();}});
   range.addEventListener('change',persist);
+  $('windMaskDefault').addEventListener('click',()=>{if(current){current.record.automatic=true;current.record.radius=null;current.record.hardness=current.defaultHardness;current.dirty=true;persist();sync();draw();}});
   overlay.addEventListener('change',draw);
   $('windSimEnabled')?.addEventListener('change',draw);
   $('windMaskClear').addEventListener('click',()=>{if(current){remember();current.manual.fill(0);current.dirty=true;persist();draw();}});
