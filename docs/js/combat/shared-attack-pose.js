@@ -74,6 +74,15 @@
     strike:  { x: 0,     y: 0,    z: 0.12,  pitch: 13,   yaw: -28, bodyYaw: 29,  roll: -91 },
   });
 
+  const OVERHEAD_STRIKE_ARC = 'overhead';
+  const CALCULATED_STRIKE_ARC = 'calculated';
+  const BODY_CLEAR_STRIKE_PATH = 'body-clear';
+  const isStrikePath = path => path === CALCULATED_STRIKE_ARC || path === BODY_CLEAR_STRIKE_PATH || path === OVERHEAD_STRIKE_ARC;
+  // One opt-in prototype. Preserve legacy chop for every other tool and attack.
+  const BRONZE_HOE_CHOP_POSE = deepFreeze({
+    ...LEGACY_CHOP_POSE, strike: { ...LEGACY_CHOP_POSE.strike, path: OVERHEAD_STRIKE_ARC },
+  });
+
   // ── Timeline interpolation ─────────────────────────────────────────
 
   // Four-phase neutral -> windup -> strike -> hold -> neutral interpolation,
@@ -103,6 +112,91 @@
       return strikeV + (returnNeutralV - strikeV) * ((progress - hf) / Math.max(0.0001, 1 - hf));
     }
     return fourPhaseLerp(progress, wf, sf, hf, windupV, strikeV, neutralV, returnNeutralV);
+  }
+
+  // An explicit overhead hint disambiguates the upper arc from an underhand
+  // path: orientation and two endpoints alone cannot tell which was intended.
+  // Y/Z are offsets from the body-relative tool anchor. Estimate the swing
+  // radius in that plane and use the sagitta of the authored pitch turn as
+  // the maximum lift. Add a smooth arch to the existing chord; its value and
+  // slope vanish at both keyframes, preserving the authored phase boundaries.
+  function strikeArcLift(path, sequence, progress, wf, sf, wy, wz, wp, sy, sz, sp) {
+    if (path !== OVERHEAD_STRIKE_ARC || sequence !== 'attack' || !(progress > wf && progress < sf)) return 0;
+    const angle = Math.min(180, Math.abs(sp - wp)) * DEG_TO_RAD;
+    const radiusSq = Math.max(wy * wy + wz * wz, sy * sy + sz * sz);
+    if (!(angle > 0) || !Number.isFinite(radiusSq)) return 0;
+    const u = (progress - wf) / (sf - wf);
+    const arch = 4 * u * (1 - u);
+    return Math.sqrt(radiusSq) * (1 - Math.cos(angle * 0.5)) * arch * arch;
+  }
+
+  const _arcStartRotation = [0, 0, 0, 1], _arcEndRotation = [0, 0, 0, 1];
+  function rotationYXZ(out, pitch, yaw, roll) {
+    const p = pitch * DEG_TO_RAD * 0.5, y = yaw * DEG_TO_RAD * 0.5, r = roll * DEG_TO_RAD * 0.5;
+    const sp = Math.sin(p), cp = Math.cos(p), sy = Math.sin(y), cy = Math.cos(y), sr = Math.sin(r), cr = Math.cos(r);
+    out[0] = sp * cy * cr + cp * sy * sr; out[1] = cp * sy * cr - sp * cy * sr;
+    out[2] = cp * cy * sr - sp * sy * cr; out[3] = cp * cy * cr + sp * sy * sr;
+  }
+
+  // Find whether the straight segment crosses a conservative horizontal
+  // torso envelope at body height. Route around the center by keeping the
+  // radius outside the envelope for the whole strike. This also works with
+  // zero weapon rotation. Don't silently move endpoints authored inside it.
+  function routePastBody(out, u, wx, wy, wz, sx, sy, sz, centerX, centerY, radius) {
+    if (!(radius > 0) || !Number.isFinite(centerX) || !Number.isFinite(centerY)) return false;
+    const ax = wx - centerX, bx = sx - centerX, dx = bx - ax, dz = sz - wz;
+    const aSq = ax * ax + wz * wz, bSq = bx * bx + sz * sz;
+    const rSq = radius * radius, chordSq = dx * dx + dz * dz;
+    if (!(chordSq > 1e-10) || aSq < rSq || bSq < rSq) return false;
+    const mid = -(ax * dx + wz * dz) / chordSq;
+    if (!(mid > 0 && mid < 1)) return false;
+    const nearX = ax + mid * dx, nearZ = wz + mid * dz;
+    if (nearX * nearX + nearZ * nearZ >= rSq || Math.abs(wy + mid * (sy - wy) - centerY) > radius * 2.5) return false;
+    const at = Math.atan2(wz, ax);
+    const cross = ax * sz - wz * bx, dot = ax * bx + wz * sz;
+    // Exactly opposite endpoints give two equally valid routes. Prefer the
+    // tool-side route so a left/right mirror takes the mirrored path.
+    const turn = Math.abs(cross) < 1e-10 && dot < 0
+      ? ((centerX * wz || ax) > 0 ? 1 : -1) * Math.PI : Math.atan2(cross, dot);
+    const reachA = Math.sqrt(aSq);
+    const reach = reachA + (Math.sqrt(bSq) - reachA) * u;
+    const theta = at + turn * u;
+    out.x = centerX + reach * Math.cos(theta);
+    out.z = reach * Math.sin(theta);
+    return true;
+  }
+
+  // The relative orientation supplies a rotation plane, not an authored
+  // midpoint. Cross its axis with the reverse chord to get the signed
+  // outward direction. Limit the bulge to a half-circle and keep the
+  // authored timing, rotation, grip and impact pose unchanged.
+  function applyStrikePath(out, path, sequence, progress, wf, sf,
+    wx, wy, wz, wp, wyaw, wr, sx, sy, sz, sp, syaw, sr, centerX = 0, centerY = 0, radius = 0) {
+    if (!isStrikePath(path) || sequence !== 'attack' || !(progress > wf && progress < sf)) return;
+    if (path === OVERHEAD_STRIKE_ARC) {
+      out.y += strikeArcLift(path, sequence, progress, wf, sf, wy, wz, wp, sy, sz, sp);
+      return;
+    }
+    const u = (progress - wf) / (sf - wf);
+    if (routePastBody(out, u, wx, wy, wz, sx, sy, sz, centerX, centerY, radius) || path === BODY_CLEAR_STRIKE_PATH) return;
+    const dx = wx - sx, dy = wy - sy, dz = wz - sz;
+    const chordSq = dx * dx + dy * dy + dz * dz;
+    if (!(chordSq > 1e-10) || !Number.isFinite(chordSq)) return;
+    rotationYXZ(_arcStartRotation, wp, wyaw, wr);
+    rotationYXZ(_arcEndRotation, sp, syaw, sr);
+    const a = _arcStartRotation, b = _arcEndRotation;
+    const dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
+    const hemi = dot < 0 ? -1 : 1;
+    const ox = hemi * (a[3]*b[0] - b[3]*a[0] + a[1]*b[2] - a[2]*b[1]);
+    const oy = hemi * (a[3]*b[1] - b[3]*a[1] + a[2]*b[0] - a[0]*b[2]);
+    const oz = hemi * (a[3]*b[2] - b[3]*a[2] + a[0]*b[1] - a[1]*b[0]);
+    const nx = oy * dz - oz * dy, ny = oz * dx - ox * dz, nz = ox * dy - oy * dx;
+    const nSq = nx*nx + ny*ny + nz*nz;
+    if (!(nSq > 1e-12)) return; // A twist about the direction of travel needn't bend the trajectory.
+    const halfCos = Math.min(1, Math.abs(dot));
+    const arch = 4 * u * (1 - u);
+    const amp = Math.sqrt(chordSq / nSq) * (1 - halfCos) * 0.5 * arch * arch;
+    out.x += nx * amp; out.y += ny * amp; out.z += nz * amp;
   }
 
   // ── The swing clock ────────────────────────────────────────────────
@@ -181,7 +275,7 @@
   // returnNeutralMirrorSign? } (any missing channel falls back to the style
   // neutral); `sign` is the dirSign mirror (-1 = Backhand); `power` scales every
   // channel's deviation from its neutral; `sequence` is 'attack' | 'load' | 'fire'.
-  function samplePose(out, pose, styleNeutral, progress, wf, sf, hf, sign = 1, power = 1, sequence = 'attack') {
+  function samplePose(out, pose, styleNeutral, progress, wf, sf, hf, sign = 1, power = 1, sequence = 'attack', bodyX = 0, bodyY = 0, bodyRadius = 0) {
     mergeChannels(_neutral, styleNeutral, pose.neutral);
     mergeChannels(_returnNeutral, _neutral, pose.returnNeutral);
     const scale = Number(_neutral.scale);
@@ -199,6 +293,16 @@
     out.x = poseChannel('x', true, pose, progress, wf, sf, hf, sign, power, sequence);
     out.y = poseChannel('y', false, pose, progress, wf, sf, hf, sign, power, sequence);
     out.z = poseChannel('z', false, pose, progress, wf, sf, hf, sign, power, sequence);
+    if (!out.headRelative && isStrikePath(pose.strike?.path) && sequence === 'attack' && progress > wf && progress < sf) {
+      const w = pose.windup, s = pose.strike;
+      const x = _neutral.x, y = _neutral.y, z = _neutral.z, p = _neutral.pitch, ya = _neutral.yaw, r = _neutral.roll;
+      applyStrikePath(out, s.path, sequence, progress, wf, sf,
+        (x + ((w?.x ?? x) - x) * power) * sign, y + ((w?.y ?? y) - y) * power, z + ((w?.z ?? z) - z) * power,
+        p + ((w?.pitch ?? p) - p) * power, (ya + ((w?.yaw ?? ya) - ya) * power) * sign, (r + ((w?.roll ?? r) - r) * power) * sign,
+        (x + ((s.x ?? x) - x) * power) * sign, y + ((s.y ?? y) - y) * power, z + ((s.z ?? z) - z) * power,
+        p + ((s.pitch ?? p) - p) * power, (ya + ((s.yaw ?? ya) - ya) * power) * sign, (r + ((s.roll ?? r) - r) * power) * sign,
+        bodyX * out.mirrorBlend, bodyY, bodyRadius);
+    }
     out.pitchRad = poseChannel('pitch', false, pose, progress, wf, sf, hf, sign, power, sequence) * DEG_TO_RAD;
     out.yawRad = poseChannel('yaw', true, pose, progress, wf, sf, hf, sign, power, sequence) * DEG_TO_RAD;
     out.rollRad = poseChannel('roll', true, pose, progress, wf, sf, hf, sign, power, sequence) * DEG_TO_RAD;
@@ -258,8 +362,8 @@
   // (any style) through samplePose over the style's neutral, else the legacy
   // chop pose, sweep turn or thrust jab. Actors that draw a swing without the
   // player's tool-only branches (every BanditCombat humanoid) sample here.
-  function sampleSwing(out, anim, pose, progress, wf, sf, hf, sign = 1, power = 1, sequence = 'attack') {
-    if (pose) return samplePose(out, pose, STYLE_NEUTRAL_POSE[anim] || STYLE_NEUTRAL_POSE.thrust, progress, wf, sf, hf, sign, power, sequence);
+  function sampleSwing(out, anim, pose, progress, wf, sf, hf, sign = 1, power = 1, sequence = 'attack', bodyX = 0, bodyY = 0, bodyRadius = 0) {
+    if (pose) return samplePose(out, pose, STYLE_NEUTRAL_POSE[anim] || STYLE_NEUTRAL_POSE.thrust, progress, wf, sf, hf, sign, power, sequence, bodyX, bodyY, bodyRadius);
     if (anim === 'chop') return samplePose(out, LEGACY_CHOP_POSE, STYLE_NEUTRAL_POSE.chop, progress, wf, sf, hf, 1, power, 'attack');
     if (anim === 'sweep') return sampleLegacySweep(out, progress, wf, sf, hf, sign, power);
     return sampleLegacyThrust(out, progress, wf, sf, hf, power);
@@ -612,6 +716,7 @@
     LEGACY_THRUST,
     LEGACY_SWEEP,
     LEGACY_CHOP_POSE,
+    BRONZE_HOE_CHOP_POSE, OVERHEAD_STRIKE_ARC, strikeArcLift, isStrikePath, applyStrikePath,
     fourPhaseLerp,
     sequencedPoseLerp,
     holdFrac,

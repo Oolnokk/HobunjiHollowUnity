@@ -3384,7 +3384,8 @@
     // The player's style selection (game.js updateToolMesh): an authored pose for ANY style, else the legacy chop
     // pose, sweep body turn or thrust jab -- all SharedAttackPose.sampleSwing. Every result is the same seven
     // channels, placed below exactly like the player's pose-driven branch.
-    const sampled = SAP.sampleSwing(banditPoseSample, anim, pose, progress, wf, sf, hf, dirSign, power, 'attack');
+    const sampled = SAP.sampleSwing(banditPoseSample, anim, pose, progress, wf, sf, hf, dirSign, power, 'attack',
+      -base.x, (c.halfHeight || 0) - base.y, Math.abs(base.x) * 0.6);
     const x = sampled.x, y = sampled.y, z = sampled.z;
     const pitchRad = sampled.pitchRad;
     const yawRad = sampled.yawRad;
