@@ -233,9 +233,11 @@
       rope.lastSafeBob = RC.clonePoint(rope.bob);
       if (!window.PlayerJump.beginRopeRide(rope)) return false;
       rope.attached = true;
+      rope.rideEpoch = (rope.rideEpoch || 0) + 1; // The held brake captures this particular attachment.
+      rope.braking = false;
       playerRope = rope;
       updateVisual(rope);
-      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Jump to let go.', true);
+      window.Combat?.deps?.showToast?.('Caught the rope — move to swing; Dodge to let go.', true);
       return true;
     }
     return false;
