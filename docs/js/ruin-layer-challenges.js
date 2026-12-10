@@ -50,6 +50,11 @@
     };
   }
 
+  function fireSconceOffsets(value) {
+    const count = Math.max(2, Math.min(4, Math.floor(Number(value) || 2))); // Preserve the original two fixtures when no difficulty is supplied.
+    return [[-2.55,-.15],[2.55,-.15],[-2.55,-1.75],[2.55,-1.75]].slice(0,count); // Additional fixtures stay on side aisles, not in the opened doorway.
+  }
+
   function compose(options={}){
     const {THREE,parent,room,id,kind,y,isActive,onSolved,getPlayerPosition,getPlayerY}=options;
     if(kind==='findBlocks'){
@@ -441,8 +446,8 @@
         rec.plateArt=root.PuzzleCavePlateArt?.decorate?.(THREE,plate,{
           radius:MELODY_PLATE_RADIUS,thickness:.15,toward:{x:0,z:1},
         })||null;
-      }else for(const [index,direction] of [-1,1].entries()){
-        const px=cx+direction*2.55,pz=caveGateZ-.15; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
+      }else for(const [index,[dx,dz]] of fireSconceOffsets(options.sconceCount).entries()){
+        const px=cx+dx,pz=caveGateZ+dz; // Lit sconce vessels sit just in front of the shifted door and remain reachable by ground fire.
         const bracket=body('stone-sconce-'+id+'-'+index,
           new THREE.CylinderGeometry(.27,.32,.32,10),stone,px,y+1.20,pz);
         const flame=new THREE.Group(); // Real campfire particles replace the former opaque triangle/cone torch flame.
