@@ -420,18 +420,18 @@
     new URL('js/procedural-hand-foot-material-roles.js?v=20260821e', docsBase).href,
     new URL('js/hand-tool-grips.js?v=20261210gripSides1', docsBase).href,
     new URL('js/hand-tool-grip-authored-overrides.js?v=20261210gripSides1', docsBase).href, // Must follow hand-tool-grips.js: migrates authored spear/bshuakauitl grips onto its live data.
-    new URL('js/dual-wield-weapon-visuals.js?v=20261210gripOrbit3', docsBase).href,
+    new URL('js/dual-wield-weapon-visuals.js?v=20261210anatomicalWrist1', docsBase).href,
     new URL('js/hand-grip-modes.js?v=20261005h2e47f31', docsBase).href,
     new URL('js/hand-shoulder-pose-runtime.js?v=20261127h15a9a05', docsBase).href,
     new URL('js/portrait-arm-cloud-mask.js?v=20261005h2d40d1a', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan.js?v=20260818c', docsBase).href,
     new URL('js/portrait-hand-shoulder-scan-species.js?v=20260818a', docsBase).href,
-    new URL('js/procedural-hand-attachments.js?v=20261127wristIntegrated8', docsBase).href,
+    new URL('js/procedural-hand-attachments.js?v=20261210anatomicalWrist1', docsBase).href,
     new URL('js/procedural-hand-outline-parity.js?v=20261205h790626e', docsBase).href,
     new URL('js/attachment-rig-latest-authored-snapshot.js?v=20261208coatQueue1', docsBase).href,
     new URL('js/procedural-hand-scale-free-world.js?v=20261201h0432dca', docsBase).href,
-    new URL('js/procedural-hand-shoulder-aim.js?v=20261210shoulderSide1', docsBase).href,
-    new URL('js/procedural-hand-frame-driver.js?v=20261210gripOrbit3', docsBase).href,
+    new URL('js/procedural-hand-shoulder-aim.js?v=20261210anatomicalWrist1', docsBase).href,
+    new URL('js/procedural-hand-frame-driver.js?v=20261210anatomicalWrist1', docsBase).href,
   ];
   // Standalone editors share the game's compiled shoulder-pixel sampler.
   if (isAttackEditor || isAnimationAuthor || isEnemyLoadoutEditor) {
