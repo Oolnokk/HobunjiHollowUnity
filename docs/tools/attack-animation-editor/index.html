@@ -104,7 +104,7 @@ canvas{display:block;width:100%;height:100%}
   .compactGrid{grid-template-columns:1fr}
 }
 </style>
-<script src="../../js/panel-ui.js?v=20261210residency3"></script>
+<script src="../../js/panel-ui.js?v=20261210h4bd2922"></script>
 <script src="../../config/weapon-sprite-assemblies.js?v=20261127mirrorFlail2"></script>
 <script src="../../js/color-fill.js?v=20261206h8727c70"></script>
 <script src="../../js/tool-metal-recolor.js?v=20261210statusVfxAudit3"></script>
@@ -322,7 +322,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/npc-avatar-preview-utils.js"></script>
 <script src="../../js/hat-overflow-plane.js?v=20261124hatOverflow1"></script>
 <script src="../../js/character-spine.js?v=20261126neckBlendConsolidate3"></script>
-<script src="../../js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
+<script src="../../js/png-plane-avatar.js?v=20261210h8b2f3ba"></script>
 <script src="../../js/species-pose-scaling.js?v=20261115shoulders3"></script>
 <script src="../../js/character-dimensions.js?v=20261126neckAudit2"></script>
 <!-- Feet + pants for the preview: the SAME procedural leg handle and pants garment the game uses, so body sink bends the real legs. -->
@@ -345,7 +345,7 @@ canvas{display:block;width:100%;height:100%}
 <script src="../../js/attack-editor-mouth-point.js?v=20261025mouth1"></script>
 <script src="../../js/combat/shared-attack-pose.js?v=20261210hf81a33d"></script>
 <script src="../../js/combat/melee-pose-spacing.js?v=20260920spacing2"></script>
-<script src="../../js/combat/attack-pose-templates.js?v=20261210h41f1b5f"></script>
+<script src="../../js/combat/attack-pose-templates.js?v=20261210h01a315f"></script>
 <script src="../../js/festival-ancestor-figures.js?v=20261111h74436ed"></script> <!-- Shared carved_smooth portrait recoloring; the Statue Author reuses the exact Tzizkhanash mask. -->
 <script type="module">
 import * as THREE from 'three';
@@ -2135,10 +2135,12 @@ const ACTION_DEFS = [
   { id: 'poke_step', group: 'Melee attacks', label: 'Step Thrust', statsPath: ['combo','pokeCombo',1], templateId: 'pickshovel_swing', practical: true },
   { id: 'poke_long', group: 'Melee attacks', label: 'Long Lunge', statsPath: ['combo','pokeCombo',2], templateId: 'pickshovel_swing', practical: true, usePower: true },
 
-  ...Object.entries(window.AttackPoseTemplates?.QUICK_ATTACKS || {}).map(([id, visual]) => ({
-    id: visual.editorId, group: 'Quick / held attacks', label: visual.label, quickTechniqueId: id,
+  ...Object.entries(window.AttackPoseTemplates?.QUICK_ATTACKS || {}).flatMap(([id, visual]) => [false, true].map(alternate => ({
+    id: visual.editorId + (alternate ? '_alt' : ''), group: 'Quick / held attacks',
+    label: visual.label + (alternate ? ' (Variant)' : ''), quickTechniqueId: id,
+    quickTemplateId: 'quick:' + id + (alternate ? ':alt' : ''),
     statsPath: ['quickAttacks', 'techniques', id], practical: true,
-  })),
+  }))),
   { id: 'charged_breaker', group: 'Quick / held attacks', label: 'Charged Breaker', statsPath: ['chargedBreaker'], templateId: 'hatchet_swing', practical: true, usePower: true },
   { id: 'flurry', group: 'Quick / held attacks', label: 'Accelerating Flurry', statsPath: ['flurry'], templateId: 'hatchet_swing', practical: true },
   { id: 'counter_shield', group: 'Quick / held attacks', label: 'Counter Shield', statsPath: ['counterShield'], heldAnimationKey: 'counterShield', practical: true, toolKey: 'hatchet' },
@@ -2215,9 +2217,11 @@ function cloneAnimationTemplate(source = {}) {
 }
 function templateForAction(action) {
   if (action.quickTechniqueId) {
-    const poses = window.AttackPoseTemplates?.poseFor('quick:' + action.quickTechniqueId);
+    const templates = window.AttackPoseTemplates;
+    const poses = templates?.poseFor(action.quickTemplateId);
     if (!poses) return null;
-    return cloneAnimationTemplate({ ...poses, style: 'thrust', toolKey: 'pickshovel', sequence: 'attack',
+    const toolKey = templates.TEMPLATES[action.quickTemplateId].form === 'sweep' ? 'hatchet' : 'pickshovel';
+    return cloneAnimationTemplate({ ...poses, style: 'thrust', toolKey, sequence: 'attack',
       windupFrac: 0.16, strikeFrac: 0.28 }); // Runtime technique timing replaces this preset fallback.
   }
   if (action.heldAnimationKey) {

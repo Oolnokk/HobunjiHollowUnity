@@ -34,6 +34,7 @@ vm.runInNewContext(reverbSource, {
   Map,
   WeakMap,
   Set,
+  WeakRef,
   Promise,
   URL,
   fetch: wetFetch,
@@ -128,5 +129,81 @@ const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve()
   await flush();
   assert.equal(starts.length, 1);
   assert.equal(R.debugSnapshot().activeWetSources, 0);
-  console.log('environmental reverb checks passed, including delayed native wingflap ownership');
+
+  // Room switches reuse buses and impulses instead of re-running the convolver
+  // FFT inside a sound call; a second context shares the impulse buffer.
+  const convolvers = () => graphNodes.filter(node => node.kind === 'convolver');
+  const gainNode = () => ctx.createGain();
+  const before = R.debugSnapshot();
+  R.connectWetNode(ctx, gainNode(), { area: 'cloud-forest-wilderness' });
+  R.connectWetNode(ctx, gainNode(), { area: 'wilderness_cavern_01' });
+  R.connectWetNode(ctx, gainNode(), { area: 'cloud-forest-wilderness' });
+  const afterSwitches = R.debugSnapshot();
+  assert.equal(afterSwitches.busBuilds - before.busBuilds, 1, 'returning to a room reuses its bus');
+  assert.equal(convolvers().filter(node => node.buffer).length, convolvers().length, 'every bus got its impulse once');
+  const ctx2 = { ...ctx, destination: makeNode('destination') };
+  R.connectWetNode(ctx2, gainNode(), { area: 'wilderness_cavern_01' });
+  const shared = convolvers().filter(node => node.buffer === bus.buffer);
+  assert.equal(shared.length, 2, 'a second context reuses the cached cavern impulse buffer');
+  assert.equal(R.debugSnapshot().impulseBuilds, afterSwitches.impulseBuilds, 'no new impulse for an already-built room shape');
+  // Entering a new area prewarms its bus for every known context in idle time.
+  const builtBeforePrewarm = R.debugSnapshot().busBuilds;
+  R.setArea('map_i_temple');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const prewarmed = R.debugSnapshot();
+  assert.equal(prewarmed.busBuilds - builtBeforePrewarm, 2, 'both contexts got the temple bus before any temple sound');
+  assert.equal(prewarmed.prewarmedBuses, 2);
+  R.connectWetNode(ctx, gainNode(), {});
+  assert.equal(R.debugSnapshot().busBuilds, prewarmed.busBuilds, 'the first temple sound finds its prewarmed bus');
+  console.log('environmental reverb checks passed, including delayed native wingflap ownership and bus reuse');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// An idle callback must not keep retrying a failing context ahead of a
+// healthy one. Drive the exact production scheduler without wall-clock waits.
+function idleFixture() {
+  const pending = [], settings = {};
+  const stubWindow = {
+    SCRATCHBONES_CONFIG: { game: { audio: { environmentalReverb: settings } } },
+    requestIdleCallback(run) { pending.push(run); },
+  };
+  vm.runInNewContext(reverbSource, { window: stubWindow, setTimeout, clearTimeout });
+  const api = stubWindow.EnvironmentalReverb;
+  const calls = [0, 0];
+  let failFirst = true;
+  const node = () => ({ connect(target) { return target; }, disconnect() {} });
+  const fakeContext = index => ({
+    state: 'running', sampleRate: 32, destination: node(),
+    createGain: () => ({ ...node(), gain: {} }),
+    createDelay: () => ({ ...node(), delayTime: {} }),
+    createBiquadFilter: () => ({ ...node(), frequency: {} }),
+    createConvolver() { calls[index]++; if (index === 0 && failFirst) throw Error('fixture convolver failure'); return node(); },
+    createBuffer(channels, length) { return { getChannelData: () => new Float32Array(length) }; },
+  });
+  const first = fakeContext(0), second = fakeContext(1);
+  api.registerContext(first);
+  api.registerContext(second);
+  api.setArea('map_i_temple');
+  return { pending, settings, calls, api, first, node, recover() { failFirst = false; } };
+}
+const idle = idleFixture();
+assert.equal(idle.pending.length, 1, 'room transition coalesces registrations');
+idle.pending.shift()();
+assert.deepEqual(idle.calls, [1, 0], 'a failed build still consumes one idle slice');
+assert.equal(idle.pending.length, 1, 'later context still gets its own slice');
+idle.pending.shift()();
+assert.deepEqual(idle.calls, [1, 1], 'failed context does not starve the healthy one');
+assert.equal(idle.pending.length, 0, 'no recurring failure left queued');
+assert.equal(idle.api.debugSnapshot().prewarmedBuses, 1);
+idle.recover();
+assert(idle.api.connectWetNode(idle.first, idle.node(), { area: 'map_i_temple' }), 'on-demand wet send can still recover');
+idle.api.setArea('map_i_temple_basement');
+idle.pending.shift()();
+idle.pending.shift()();
+assert.deepEqual(idle.calls, [3, 2], 'a fresh area permits idle prewarming both contexts again');
+assert.equal(idle.pending.length, 0);
+const disabled = idleFixture();
+disabled.settings.enabled = false;
+disabled.pending.shift()();
+assert.deepEqual(disabled.calls, [0, 0], 'disabling after queueing suppresses idle builds');
+assert.equal(disabled.pending.length, 0);

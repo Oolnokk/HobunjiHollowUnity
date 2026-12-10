@@ -65,10 +65,10 @@
   <script src="js/path-brick-builder.js?v=20261205pathBricks1"></script>
   <script src="js/house-wall-fixtures.js?v=20261130wallTorchGrip2"></script>
   <script src="js/HousePieceGen.js?v=20261123hd654f3d&window=20260926rebase1&wallfixtures=20261027templewindows2&walkablerails=20261114physical1"></script>
-  <script src="js/interior-scene-builder.js?v=20261027hfloorlesswalls1&window=20260926rebase1"></script>
+  <script src="js/interior-scene-builder.js?v=20261210hbb68a81"></script>
   <script src="js/interior-ceilings.js?v=20261015h5328b1c"></script>
   <script src="js/building-door.js?v=20261114fullentry2"></script>
-  <script src="js/tile-pathfinding.js?v=20261122h80205e4"></script>
+  <script src="js/tile-pathfinding.js?v=20261210h8c95e2c"></script>
   <!-- Input-led local steering; keep next to the tile planner and ahead of game.js. -->
   <script src="js/ground-obstacle-avoidance.js?v=20261207clearanceAudit5"></script>
   <!-- Small formatting/math helpers (esc/clamp/roundRect/formatClock/etc.)
@@ -138,7 +138,7 @@
   <script src="js/belt-stow-rig.js?v=20261122stowSplit1"></script> <!-- Shared rendered belt art and authoring rig coordinates. -->
   <script src="js/adventuring-jug.js?v=20261129h4b71e39"></script>
   <script src="js/adventuring-jug-world.js?v=20261206yield2"></script>
-  <script src="js/adventuring-tools.js?v=20261202collisionAudit2"></script> <!-- Adventure tools; torch and later unlocks. -->
+  <script src="js/adventuring-tools.js?v=20261210ruinImpactHeight1"></script> <!-- Adventure tools; torch and later unlocks. -->
   <script src="js/tool-world-upright.js?v=20261114torchTipMinusY1"></script> <!-- Shared authored world-space neutral rotation. -->
   <!-- Farm editor + farm layout save/load persistence, extracted out of
        game.js. The feature manifest owns its ordered scripts and cache versions.
@@ -181,7 +181,7 @@
   <script src="js/inventory-wheel-list.js?v=20261125deepHotpaths1"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script src="debug.js?v=20261210marchPerf1"></script>
+  <script src="debug.js?v=20261210h7889f8f"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261209proneTiming2"></script>
@@ -212,7 +212,7 @@
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
   <script src="js/hat-overflow-plane.js?v=20261124hatOverflow3"></script>
-  <script src="js/png-plane-avatar.js?v=20261208paintedAimAudit3"></script>
+  <script src="js/png-plane-avatar.js?v=20261210h8b2f3ba"></script>
   <script src="js/creature-ground-anchor.js?v=20261126h78dd910"></script> <!-- Creature sprite ground-anchor scan/offset (extracted from game.js). -->
   <script src="js/species-pose-scaling.js?v=20261115shoulders3"></script>
   <script src="js/character-dimensions.js?v=20261126neckAudit2"></script>
@@ -291,12 +291,12 @@
   <script src="js/roadside-koma-hedges.js?v=20261105koma1"></script> <!-- Path-adjacent shrub row detection, separate from general foliage. -->
   <script src="js/dungeon-door-ice-coverage.js?v=20261103doorice1"></script>
   <!-- Procedural furniture (replaces GLB-based furniture rendering) -->
-  <script src="js/procedural-furniture.js?v=20261206he5da70a"></script>
+  <script src="js/procedural-furniture.js?v=20261210hf0d4c43"></script>
   <script src="js/furniture-puzzle-properties.js?v=20261129jailAudit2"></script>
   <script src="js/game-feel.js?v=20261129h013ebd8"></script> <!-- Camera shake, hit-stop, hurt flash, puzzle-solve chime and reveal shot. -->
   <script src="js/auto-target-cycle.js?v=20261130lockOnSet1"></script> <!-- Lock-on target cycling order; game.js cycleAutoTarget calls it. -->
   <script src="js/ruin-interaction-audio.js?v=20261114posobj1754"></script> <!-- Shared, size-pitched stone mechanisms and ignition cues; loaded before shaft mechanisms. -->
-  <script src="js/furniture-puzzle-runtime.js?v=20261129jailAudit2"></script>
+  <script src="js/furniture-puzzle-runtime.js?v=20261210hb2f3028"></script>
   <script src="js/interior-door-tiles.js?v=20261207jailOwnerAudit2"></script>
 <script src="js/farmhouse-room-planner.js?v=20261029roomspace3"></script> <!-- Saved farmhouse wall segments and movable one-tile door slots. -->
   <!-- Loads the richer per-piece data authored by furniture-avatar-author (seat
@@ -306,7 +306,7 @@
   <script src="js/furniture-table-system.js?v=20261207playerOnlyBars2"></script>
   <script src="js/furniture-surface-png-runtime.js?v=20261103materialv3"></script> <!-- Opt-in per-face PNG tiling, alpha padding and opacity from Furniture Editor. -->
   <script src="js/furniture-tile-span.js?v=20261114vertical1"></script> <!-- Shared, on-demand rigid ends + surface-rooted elastic middle. -->
-  <script src="js/authored-furniture-runtime.js?v=20261208portraitSack1"></script>
+  <script src="js/authored-furniture-runtime.js?v=20261210h2f698a0"></script>
   <!-- Preserve authored sign decals when house fixtures render at town load. -->
   <script src="js/ruin-emblem.js?v=20261108emblem1"></script>
   <script src="js/furniture-decal-ink.js?v=20261206h62071f9"></script> <!-- Alpha-only recolor + glow shared with the furniture editor. -->
@@ -379,7 +379,7 @@
   <script src="js/compendium-discovery.js?v=20261210enchantBalance1"></script>
   <script src="js/combat/resource-system.js?v=20261210hcf30cba"></script>
   <script src="js/sacred-ground.js?v=20261108h9e2416f"></script> <!-- Global sacred-ground provider registry for totems, temple and future blessings. -->
-  <script src="js/combat/knockback-collision-impact.js?v=20261207quickConditions2"></script>
+  <script src="js/combat/knockback-collision-impact.js?v=20261210ruinImpactAudit2"></script>
   <!-- Burning creatures and short-lived corpse flames share fire-hazard contact across knockback and adventuring torches. -->
   <script src="js/combat/burning-entity-hazards.js?v=20261129perchedAudit1"></script>
   <!-- Burning Health presentation: reuses the authored campfire emitter on living actors and temporarily burning corpses. -->
@@ -571,7 +571,7 @@
   <script src="js/festival-calendar.js?v=20261204hachutukaraStageAudit4"></script>
   <script src="js/map-layout-system.js?v=20261129jailAudit2"></script>
   <!-- Gives interior furniture an authored tile footprint/quarter-turn transform and derives occupied-tile collision before the scene consumes the effective layout. -->
-  <script src="js/interior-furniture-grid.js?v=20261207jailOwnerAudit2"></script>
+  <script src="js/interior-furniture-grid.js?v=20261210h4b17fd3"></script>
   <!-- Keeps authored seat anchors/surfaces on the same post-placement transform as interior-editor furniture visuals. -->
   <script src="js/seat-surface-placement-transform.js?v=20260915seat1"></script>
   <!-- Relationships menu tab render (window.RelationshipsPanel) —
@@ -636,7 +636,7 @@
   <script src="js/dev-ruin-single-room-trial.js?v=20261122airrope2"></script> <!-- One-room developer puzzle chooser and normal-plan weighted odds. -->
   <script src="js/dev-ruin-find-blocks.js?v=20261130spikeDepth1"></script> <!-- Four-block compound lab fixture, using native ruin push, fire, flute and bomb mechanics. -->
   <script src="js/ruin-shaft-corridor.js?v=20261104directVestibule1"></script>
-  <script src="js/ruin-layer-defense.js?v=20261122keyghost1"></script>
+  <script src="js/ruin-layer-defense.js?v=20261210h88185fd"></script>
   <!-- Timed melodies, ruin challenges, V50 floors, shaft connections and checkpoint travel. Edit js/bootstrap/classic-groups/ruin-puzzles.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="ruin-puzzles"></script> <!-- Automatically lit white shaft and checkpoint braziers; teleports through the shared action claims. -->
   <!-- Wilderness fog-of-war, discovered-locale tracking, and map rendering
@@ -702,7 +702,7 @@
   <!-- Banubu Color Pools: max-level Stable animal paint UI + cave pool visuals.
        Uses PatternAuthoring/PatternLibrary now; the shared weaving compositor
        is resolved at interaction/render time after combat-config-loader loads it. -->
-  <script src="js/color-pools-system.js?v=20261129perchedAudit1"></script>
+  <script src="js/color-pools-system.js?v=20261210exitLocale1"></script>
   <!-- Sloomi/Kzubug's smithing counter (window.MetalCraftShop) —
        self-contained aside from deps injected via init(), so load order
        relative to the other systems above doesn't matter; must load
@@ -893,8 +893,8 @@
        whose generateCavernFloor calls window.CavernSculptor.carveMazeCavern(...). -->
   <!-- Cave height tuning (window.HobunjiCaveShapeConfig), read by cavern-generator.js at carve time. -->
   <script src="config/cave-shape.js?v=20261013caveshape1"></script>
-  <script src="js/cavern-sculptor.js?v=20261202height1"></script>
-  <script src="js/cavern-generator.js?v=20261207arenaAudit1"></script>
+  <script src="js/cavern-sculptor.js?v=20261210exitAudit3"></script>
+  <script src="js/cavern-generator.js?v=20261210h7f6e6d2"></script>
   <script src="js/tzatzul-nest-interior.js?v=20261108tzflightnest2"></script> <!-- Author four high-vault boss rooms using the existing cavern mesh and stone stalagmite generator. -->
   <script src="js/ore-rock-textures.js?v=20261128compositorMaterials1"></script> <!-- Shared metal-bodied ore and verdigris materials: mine, wilderness, caves. -->
   <script src="js/faceted-rocks.js?v=20261120h4dacd76"></script> <!-- Low-poly ore rocks: flat faces each wearing the stretched rock PNG (its drawn border is the outline). -->
@@ -940,9 +940,9 @@
        dependencies; must load before shattercasks.js, which feeds them. See docs/architecture/ruin-capabilities.md. -->
   <script src="js/world-events.js?v=1"></script>
   <script src="js/targetables.js?v=1"></script>
-  <script src="js/shattercasks.js?v=20261210sw03a1"></script>
-  <script src="js/crate-piles.js?v=20261202consolidation1"></script>
-  <script src="js/hronal-witch-bombs.js?v=20261207quickFinish10"></script>
+  <script src="js/shattercasks.js?v=20261210h9c4be44"></script>
+  <script src="js/crate-piles.js?v=20261210ruinImpactAudit2"></script>
+  <script src="js/hronal-witch-bombs.js?v=20261210h5d43873"></script>
   <script src="js/pingdort-flocks.js?v=20261207quickFinish10"></script> <!-- Wild Drenkirra-hunting flocks, fertile nests, and companion rock-bomber attacks. -->
   <!-- Hanging ropes: the shared rope swing arithmetic (pure) and the rope component burdens hang from. Needs Shattercasks at
        call time only. See docs/architecture/ruin-capabilities.md. -->
@@ -953,16 +953,16 @@
   <script src="js/hanging-ropes.js?v=20261130caveMaterials1"></script>
   <script src="js/rope-furniture.js?v=20261122airrope5"></script> <!-- Ropes as furniture: a piece with a `rope` block hangs a rope; see docs/architecture/ruin-capabilities.md -->
   <script src="js/rope-launch.js?v=1"></script>
-  <script src="js/ruin-solver.js?v=1"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
+  <script src="js/ruin-solver.js?v=20261210haaed761"></script> <!-- Goal solver: composes modules into layouts that satisfy goals (defend a statue, blast a pillar...) -->
   <script src="js/room-plan.js?v=1"></script>
-  <script src="js/ruin-composer.js?v=20261103h93645be"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
-  <script src="js/ruin-encounters.js?v=20261203h068b8a1"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
-  <script src="js/ruin-composer-playable.js?v=20261122airrope3"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
+  <script src="js/ruin-composer.js?v=20261210hd8caeb7"></script> <!-- Builds whole rooms from goals: archetype -> focal-first solving -> claims ledger -> furniture records + encounter -->
+  <script src="js/ruin-encounters.js?v=20261210hf6ad087"></script> <!-- Encounter runtime: pillar spawners, demolitionists planting at a statue -->
+  <script src="js/ruin-composer-playable.js?v=20261210ha1680ec"></script> <!-- Materializes composed trials in playable V50 ruins (authored fixtures, chasm collision and encounters). -->
   <script src="js/key-statue-figures.js?v=20261122keyghostAudit2"></script> <!-- Tzizkhanash stone Ghost Army soldier render, while KeyStatues owns carrying/press/respawn. -->
   <script src="js/key-statues.js?v=20261122keyghostAudit2"></script>
   <script src="js/dungeon-fire.js?v=20261128kanthicTorchesCeilings1"></script>
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="wilderness-ruin-sites"></script> <!-- Tothal locales, cache and persistent authored Lich entrances in original load order. -->
-  <script src="js/zone-den-totem-features.js?v=20261207arenaLighting1"></script>
+  <script src="js/zone-den-totem-features.js?v=20261210h030838c"></script>
   <script src="js/transition-markers.js?v=20261004h46d3bfb"></script>
   <!-- Wilderness-zone grass and rich-foliage-patch billboards
        (window.ZoneGrassBillboards) — pure scene-graph generation, no
@@ -2941,7 +2941,7 @@
   <!-- Authored world-space dialogue/cutscene cameras. Must load before DialogueContent/game.js. -->
   <!-- Cinematic and dialogue cameras, authored dialogue content, rich text and voice ownership. Edit js/bootstrap/classic-groups/dialogue.js instead of this entrypoint. -->
   <script src="js/bootstrap/classic-script-group-loader.js?v=20261210statusVfxAudit3" data-classic-group="dialogue"></script>
-  <script src="js/combat/combat-tutorial-content.js?v=20261014ha823029"></script>
+  <script src="js/combat/combat-tutorial-content.js?v=20261210h2ca7cb6"></script>
   <script src="js/combat/combat-tutorial-mastery.js?v=20261016h85f4532"></script>
   <script src="js/combat/combat-tutorial-partner.js?v=20261207quickAudit6"></script>
   <script src="js/combat/combat-tutorial.js?v=20261206fightClub1"></script>
@@ -3055,7 +3055,7 @@
        quality mode, and owns no requestAnimationFrame loop. -->
   <script src="js/painterly-postprocess.js?v=20261205h8560db9"></script>
   <script src="js/banubu-cave-clouds.js?v=20261015hf69d7ce"></script>
-  <script src="js/cavern-entrance-light.js?v=20261130sealedRecess4"></script> <!-- Cavern exterior aperture, built from game.js. -->
+  <script src="js/cavern-entrance-light.js?v=20261210exitAudit3"></script> <!-- Cavern exterior aperture, built from game.js. -->
   <!-- Shoulder Cam / Character View Pointer Lock (window.ShoulderCamPointerLock); game.js calls init(...) during setup. -->
   <script src="js/shoulder-cam-pointer-lock.js?v=20261106hed5723a"></script>
   <!-- Shared character-scoped hobunjiSaveMeta update step used by game.js's save* helpers. -->
@@ -3094,7 +3094,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210h2db53f4"></script>
+  <script src="game.js?v=20261210he6c6c39"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->

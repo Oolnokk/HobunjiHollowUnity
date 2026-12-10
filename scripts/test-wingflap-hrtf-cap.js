@@ -190,7 +190,11 @@ const bird = id => ({ id, creatureKey: 'skeeri-large', areaId: 'forest', x: 32, 
   const cavernEcho = audio.wingflapSfxDebugSnapshot().last;
   assert.equal(cavernEcho.wetPreset, 'cavern');
   assert(cavernEcho.wetGain > echo.wetGain, 'distant cavern wingflaps have more reflected sound');
-  assert.equal(nodes.filter(value => value.kind === 'convolver').length, 1, 'area changes reuse the bus');
+  // Each room shape owns its own bus (re-pointing a convolver at a new impulse
+  // runs its FFT synchronously inside the sound call); the forest bus keeps its
+  // impulse so its tail is never swapped mid-echo.
+  assert.equal(nodes.filter(value => value.kind === 'convolver').length, 2, 'a new room shape gets its own bus');
+  assert.equal(convolver.buffer, originalImpulse, 'the earlier room keeps its impulse');
   audio.stopWingflapSfx(distant);
   W.SCRATCHBONES_CONFIG.game.audio.environmentalReverb.enabled = false;
   clockMs += 110;

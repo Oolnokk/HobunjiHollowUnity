@@ -4,7 +4,7 @@
 
   const load = window.LocalDBOverrides
     ? window.LocalDBOverrides.loadDatabase('attackValues')
-    : fetch('config/combat/attack-values.json?v=20261207quickAudit6').then(response => response.ok ? response.json() : null);
+    : fetch('config/combat/attack-values.json?v=20261210quickForms').then(response => response.ok ? response.json() : null);
 
   window.__attackValuesConfigPromise = load.then(config => {
     if (!config) return null;
@@ -101,7 +101,7 @@
     ['js/inventory-character-effects.js?v=20261209additivePerkTrinkets1', () => Number(window.InventoryCharacterEffects?.version) >= 1],
     ['js/inventory-gear-compact-effects.js?v=20261130gearScroll1', () => Number(window.InventoryGearCompactEffects?.version) >= 2],
     ['js/combat/technique-scrolls.js?v=20261207quickAudit6', () => !!window.TechniqueScrolls],
-    ['js/combat/combat-vocalizations.js?v=20261210afflictionPain2', () => Number(window.CombatVocalizations?.version) >= 7],
+    ['js/combat/combat-vocalizations.js?v=20261210hb24fa94', () => Number(window.CombatVocalizations?.version) >= 7],
     ['js/held-seed-action-bridge.js?v=20261202inputMigration3', () => !!window.HobunjiHeldSeedActionBridge],
     ['js/held-seed-desktop-capture.js?v=20261202inputAudit5', () => !!window.HobunjiHeldSeedDesktopCapture],
     ['js/held-item-action-input.js?v=20261116holdReleaseAudit3', () => !!window.HeldItemActionInput],

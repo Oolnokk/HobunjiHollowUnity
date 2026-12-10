@@ -109,20 +109,17 @@ can enter that envelope. This protects the holder point, not the entire
 weapon or limbs. Both authored endpoints
 stay exact, so an endpoint already embedded in the torso needs reauthoring.
 
-## Distinct Quick Attacks
+## Quick Attack forms
 
-`AttackPoseTemplates.QUICK_ATTACKS` defines one animation per playable **base**
-Quick Attack. The player, humanoid enemies and the Attack Editor select it by
-the technique ID. Secondary conditions still affect rewards and mastery
-effects only. All moves use the existing grips, Light/Heavy stance baking and
-strike clock, so these visuals do not move the damaging frame or change the
-hit cone, lunge, stamina cost or damage. Use the editor's **Quick / held
-attacks** group to preview each move; old export IDs for the original four
-are unchanged.
+Each existing base technique has two authored animations, selected once when
+the attack starts. The player and humanoid NPCs use the equipped weapon’s
+existing combo style to select a form. The technique, condition, damage,
+stamina, cone, lunge, strike time, grip, and stance behavior are unchanged.
+The attack editor lists both forms (the second as **Variant**) under **Quick /
+held attacks**; original export IDs remain valid.
 
-The held weapon plane already has a fixed -90-degree X mounting rotation;
-the authored sliders orient its **holder**. Quick Attack strike headings are
-body-relative after the turn, so the template converts them back to
-holder-local yaw (as in the authored Pick-Shovel thrust). Lateral attacks
-take their turn from the torso like the Hatchet sweep. Overhead moves retain
-the Bronze Hoe chop's edge-on roll rather than pitching a flat blade.
+The primary forms retain the first authored turns, roll, sink and path mode.
+XYZ keyframes use the older melee envelope: the mirrored Pick-Shovel holders
+for lateral travel, Pick-Shovel and Counter Shield for forward reach, and the
+Bronze Hoe for height. These are authored offsets before shared spacing,
+body clearance, or held-item transforms, not a new per-frame clamp.

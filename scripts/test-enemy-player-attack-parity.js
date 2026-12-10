@@ -152,17 +152,18 @@ for (const comboId of ['swingCombo', 'pokeCombo']) {
 // ── Quick attacks: player onTap vs fireBanditQuickAttack ──
 const visualTemplates = runtime.AttackPoseTemplates.QUICK_ATTACKS;
 assert.deepEqual(Object.keys(visualTemplates).sort(), Object.keys(Combat.quickAttackData.TECHNIQUES).sort(),
-  'every registered base technique owns exactly one visual; secondary conditions do not add attacks');
+  'every registered base technique owns its visual forms; secondary conditions do not add attacks');
 const paths = new Set();
 Combat.deps.weaponAbility = () => ({ damage: 14, rangePx: 34, knockbackPxS: 360 });
-for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
+for (const combo of ['pokeCombo', 'swingCombo']) for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
+  Combat.deps.currentComboAbilityId = () => combo;
   visualCall = null;
   try { registered[id].onTap(); } catch (error) { if (!visualCall) throw error; } // Only the swing visual is under test.
   assert.ok(visualCall, `${id} starts the player's swing visual`);
   stagedCall?.onComplete?.();
   const bandit = makeBandit();
-  assert.equal(banditScope.fireBanditQuickAttack(bandit, bandit.def, { tap2: id }, target), true);
-  const expected = runtime.AttackPoseTemplates.poseFor('quick:' + id);
+  assert.equal(banditScope.fireBanditQuickAttack(bandit, bandit.def, { tap1: combo, tap2: id }, target), true);
+  const expected = runtime.AttackPoseTemplates.poseFor(runtime.AttackPoseTemplates.quickTemplateId(id, combo));
   assert.equal(JSON.stringify(visualCall.opts.pose), JSON.stringify(expected), id + ' selects the base technique pose');
   assert.equal(JSON.stringify(bandit._banditSwingPose), JSON.stringify(expected), id + ' enemy selects the same base technique pose');
   const {windup, strike} = expected;
@@ -170,7 +171,7 @@ for (const id of Object.keys(Combat.quickAttackData.TECHNIQUES)) {
   assertSameSwing(`quick ${id}`, visualCall.opts, bandit);
 }
 
-assert.equal(paths.size, Object.keys(visualTemplates).length, 'each technique has a distinct holder trajectory');
+assert.equal(paths.size, 2 * Object.keys(visualTemplates).length, 'each technique and form has a distinct holder trajectory');
 
 // ── sampleSwing picks the same arc the player's updateToolMesh branch would ──
 {

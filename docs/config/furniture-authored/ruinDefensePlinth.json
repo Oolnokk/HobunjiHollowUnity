@@ -4,7 +4,7 @@
   "id": "ruinDefensePlinth",
   "name": "Ruin Defense Plinth",
   "sourceSchema": "hobunji_furniture_surface_author.v58",
-  "notes": "Defense plinth. Takes a Key Statue and presses slowly (30 s default); the press is the length of a defend encounter. Set puzzle.motion.durationSeconds to change it.",
+  "notes": "Defense plinth. Takes a Key Statue and presses slowly (60 s default); the press is the length of a defend encounter. Set puzzle.motion.durationSeconds to change it.",
   "footprint": {
     "w": 1,
     "d": 1
@@ -797,7 +797,7 @@
           }
         }
       },
-      "durationSeconds": 30,
+      "durationSeconds": 60,
       "collisionOpenProgress": 0,
       "reversalSeconds": 0.9
     }
