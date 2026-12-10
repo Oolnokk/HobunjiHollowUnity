@@ -500,6 +500,9 @@
   const windMotionFrames = new WeakSet(); // Used to suppress an idle drift pass when a native movement path already handled wind.
   const windFootingRemainders = new WeakMap(); // Sub-tenth Footing costs accumulate across frames, never round up every frame.
   const windDirections = new WeakMap(); // Runtime direction; loaded afflictions receive one seeded direction on first use.
+  const stormWindExposure = new WeakMap(); // Per-actor gust phase and fractional buildup, never serialized.
+  const windFireSnapshots = new WeakMap(); // One short-lived fire-source sample per active scene, shared across actors.
+  const STORM_WIND = Object.freeze({ gustS: 4, lullS: .5, pointsPerS: 8, warmRecovery: 3, fireSampleMs: 150 }); // Real simulation seconds; peak storm builds 8 points/s.
 
   let movementClockS = 0; // Advanced once by the native world update; shared by all movement and camera samples.
   function advanceMovementClock(dt) { if (Number.isFinite(dt) && dt > 0) movementClockS += dt; }
@@ -770,6 +773,7 @@
     dotDamageRemainders.delete(entity); // Already-incurred sub-tenth damage is also life-local.
     clearCombatHistory(entity); // Reused spawn/player objects must not inherit an opportunity from the previous life.
     window.FeyIllusions?.clearRuntime?.(entity); // Reused actors must not inherit a prior life’s steering or pending Hyped payment.
+    stormWindExposure.delete(entity); window.Music?.clearWindblownSource?.(entity);
     windDirections.delete(entity); windFootingRemainders.delete(entity); windMotionFrames.delete(entity); // Reused player/spawn objects cannot carry a prior member's motion runtime.
     entity.afflictions = { ...defaultAfflictions(), ...(entity.afflictions || {}) };
     if (hasWindblown(entity)) windblownDirection(entity); // Restored stacks are ready before an idle movement solver runs.
@@ -828,10 +832,11 @@
     if (previousAmount > 0 && entity.afflictions[id] <= 0) recoveryRemainders.get(entity)?.delete(id); // Cleanses, ignition and depletion end this affliction's fractional clock.
     if (entity.afflictions[id] > previousAmount && entity === window.Combat?.deps?.player) window.CompendiumDiscovery?.playerEffect?.(entity, id);
     if (id === "windblownStamina") {
-      if (entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); } // All depletion paths reset the same state.
+      if (entity.afflictions[id] <= 0) { windDirections.delete(entity); windFootingRemainders.delete(entity); window.Music?.clearWindblownSource?.(entity); } // All depletion paths reset the same state.
       else {
         if (refreshWindDirection) windDirections.delete(entity); // Each positive reapplication, even at cap, chooses exactly one new direction.
         windblownDirection(entity); // Direct grants and recovery reuse a direction or initialize it once.
+        if (refreshWindDirection || previousAmount <= 0) window.Music?.restartWindblownSource?.(entity); // One restart per application, not per buildup increment.
       }
     }
   }
@@ -872,7 +877,7 @@
     return converted;
   }
 
-  function addAffliction(entity, id, amount) {
+  function addAffliction(entity, id, amount, refreshWind = true) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
@@ -880,7 +885,7 @@
     if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
     if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
     const before = getAffliction(entity, id);
-    setAffliction(entity, id, before + amount, false, id === "windblownStamina");
+    setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
     const added = round1(getAffliction(entity, id) - before);
 
     if (id === "burningHealth" && added > 0 && getAffliction(entity, "kindlingHealth") > 0) {
@@ -1805,7 +1810,9 @@
     resolveKindlingTick(entity, dt);
     resolvePoisonTick(entity, dt, cfg);
     resolveCongealedTick(entity, dt, rest, cfg, healthRecoveryBlocked);
-    resolveGenericRecovery(entity, dt, rest, cfg);
+    const windHandled = resolveWindblownEnvironment(entity, dt, rest, cfg); // Same resource tick owns storm grants and accelerated recovery.
+    resolveGenericRecovery(entity, dt, rest, cfg, windHandled);
+    if (hasWindblown(entity)) window.Music?.syncWindblownSource?.(entity);
     if (getAffliction(entity, 'rentHealth') > 0) window.HobunjiSacredGround?.cleanseRentHealth?.(entity); // All gameplay healing reads the reusable location registry.
     const puked = maybeTriggerPuke(entity, dt, cfg);
 
@@ -1870,8 +1877,83 @@
     return multiplier * getAfflictionNaturalRecoveryScale(id) * statModifier(entity, 'afflictionRecovery');
   }
 
-  function resolveGenericRecovery(entity, dt, rest, cfg) {
+  function nearWindClearingFire(entity, deps, area) {
+    const scene = deps.getActiveScene?.(); // Cache by live scene, not by actor or a global area that remote ticks can swap.
+    const sourceReader = window.PersistentGroundFire?.plasmFireSources;
+    if (!scene || !sourceReader) return false;
+    const tile = Number(deps.TILE) || 64;
+    const now = performance.now();
+    let sample = windFireSnapshots.get(scene);
+    if (!sample || sample.area !== area || now - sample.at >= STORM_WIND.fireSampleMs) {
+      const player = deps.player;
+      const torchOwner = player && (window.ActorRegistry?.areaOf?.(player) || deps.getCurrentArea?.()) === area ? player : null;
+      const feet = torchOwner ? (torchOwner.physicalFeetY ?? deps.worldSurfaceY?.(torchOwner.x, torchOwner.y)) : null;
+      sample = { area, at: now, sources: sourceReader(area, scene, torchOwner, tile, feet) || [] };
+      windFireSnapshots.set(scene, sample);
+    }
+    if (!sample.sources.length) return false;
+    const x = entity.x / tile, z = entity.y / tile;
+    if (!Number.isFinite(x + z)) return false;
+    const feet = entity.physicalFeetY ?? entity.shaftSupportY ?? entity.surfaceYOverride?.() ?? entity.surfaceY ?? deps.worldSurfaceY?.(entity.x, entity.y);
+    if (!Number.isFinite(feet)) return false;
+    for (const fire of sample.sources) {
+      const dx = x - fire.x, dz = z - fire.z;
+      if (dx * dx + dz * dz <= fire.radius * fire.radius && Math.abs(feet - fire.y) <= 1.2) return true;
+    }
+    return false;
+  }
+
+  function resolveWindblownEnvironment(entity, dt, rest, cfg) {
+    const deps = window.Combat?.deps; // Live area scope and terrain adapter, including multiplayer area ticks.
+    const current = deps?.getCurrentArea?.();
+    if (!current || !(dt > 0) || !Number.isFinite(dt) || !(entity.health > 0)) { stormWindExposure.delete(entity); return false; }
+    const area = entity === deps.player ? (window.ActorRegistry?.areaOf?.(entity) || current)
+      : (window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area);
+    if (area !== current) { stormWindExposure.delete(entity); return false; } // Never apply the listener's weather to an off-area actor.
+    const indoor = area === 'interior' || /^map_i_/.test(area) || window.Music?.weatherAcousticsForArea?.(area)?.indoors === true;
+    const intensity = indoor ? 0 : clamp(Number(window.TothalBlizzard?.stormIntensityFor?.(area)) || 0, 0, 1);
+    const wind = hasWindblown(entity);
+    if (!wind && !intensity) { stormWindExposure.delete(entity); return false; } // Clear weather/unafflicted fast path.
+    const recover = seconds => recoverAfflictionNaturally(entity, "windblownStamina",
+      cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested) * seconds);
+    if (indoor || nearWindClearingFire(entity, deps, area)) {
+      stormWindExposure.delete(entity); // Leaving shelter starts a new gust, never inherits its old direction.
+      recover(dt * STORM_WIND.warmRecovery);
+      return true;
+    }
+    if (!intensity) { stormWindExposure.delete(entity); return false; }
+    let state = stormWindExposure.get(entity);
+    if (!state || state.area !== area) {
+      state = { area, phase: 0, carry: 0, applied: false }; // Fractional tenths and direction lease persist for one gust.
+      stormWindExposure.set(entity, state);
+    }
+    const cycle = STORM_WIND.gustS + STORM_WIND.lullS;
+    let left = Math.min(dt, 10); // Bound catch-up after suspension; normal gameplay uses the shared simulation delta.
+    while (left > 1e-8) {
+      const gust = state.phase < STORM_WIND.gustS;
+      const span = Math.min(left, (gust ? STORM_WIND.gustS : cycle) - state.phase);
+      if (gust) {
+        const accrued = state.carry + STORM_WIND.pointsPerS * intensity * span;
+        const amount = Math.floor(accrued * 10 + 1e-7) / 10;
+        state.carry = Math.max(0, accrued - amount);
+        if (amount > 0) {
+          // Environmental grants use the same central stat/cap transaction without attack-only faction guards.
+          addAffliction(entity, "windblownStamina", amount, !state.applied);
+          state.applied = true;
+        }
+      } else recover(span);
+      state.phase += span;
+      left -= span;
+      if (state.phase >= cycle - 1e-8) {
+        state.phase = 0; state.applied = false;
+      } else if (gust && state.phase >= STORM_WIND.gustS - 1e-8) state.phase = STORM_WIND.gustS;
+    }
+    return true; // Active gust suspends ordinary Windblown recovery; brief lulls resume it.
+  }
+
+  function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
     for (const id of RECOVERING_AFFLICTIONS) {
+      if (windHandled && id === "windblownStamina") continue;
       if (getAffliction(entity, id) <= 0) continue;
       const recoveryMultiplier = getAfflictionRecoveryMultiplier(entity, id, rest.rested); // Keeps ordinary recovery unchanged while action-punishing afflictions accelerate after their punished action is avoided.
       recoverAfflictionNaturally(entity, id, cfg.afflictionRecoveryPerSec * recoveryMultiplier * dt);
@@ -1951,6 +2033,7 @@
     movementDebug: entity => ({ // Mobile diagnostics; no per-frame DOM work.
       walk: movementMultiplier(entity, 'walk'), dodgeLunge: movementMultiplier(entity, 'dodge'),
       windblown: getAffliction(entity, 'windblownStamina'),
+      stormWindPhaseS: stormWindExposure.get(entity)?.phase ?? null, // Mobile movement diagnostics expose the current gust/lull.
       windAirMultiplier: windAirMultiplier(entity), // Mobile diagnostics show the active flight modifier.
       windYawDeg: hasWindblown(entity) && windDirections.has(entity) ? windDirections.get(entity).angle * 180 / Math.PI : null, // Debug sampling must not consume gameplay RNG.
       dementedYawDeg: (Number(window.FeyIllusions?.movementRotationRad?.(entity)) || 0) * 180 / Math.PI,
