@@ -215,7 +215,7 @@
     live.set(mapId, session);
     return session;
   }
-  // ── Natural floor nest: real Skeeri baby rigs on the shared nest furniture, collected
+  // ── Natural floor nest: shared sleeping baby avatars on the nest furniture, collected
   // through DenNestSystem's hold-to-take controller (registerExternalNest). ──
   function createNest({ mapId, scene, flock, palette, getPlayerY }) {
     const THREE = global.THREE, site = flock.nest;
@@ -239,58 +239,32 @@
       if (!p || p.climbing || p._freeJump?.phase === 'air') return false;
       return Math.hypot(p.x / unit() - site.x, p.y / unit() - site.z) <= 1.7;
     };
-    const record = { disposed: false, anim: [], elapsed: 0 };
+    let disposed = false, babies = null; // Shared sleeping-baby controller for this floor's brood.
     const nest = {
       x: site.x, z: site.z, worldX: site.x, worldZ: site.z, areaId: mapId, id: 'mine-skeeri-nest:' + mapId, palette,
       babies: site.babies, loaded: 0, nest: nestMesh, mesh: nestMesh, records: [], remaining: livestock?.remainingBabies?.(pickup) ?? site.babies,
       liveBirth: true, itemKey: livestock?.BABY_ITEM || 'fertileSkeeriEgg', speciesKey: 'skeeri', available,
       acquire: next => available() && nest.remaining === next + 1 && livestock?.collectNestBaby?.({ ...pickup, expectedRemaining: next + 1 })?.ok === true,
       onCollected: () => { global.SkeeriRuins?.alertFlock?.(mapId); }, // The floor's brood defends its young, like a den.
-      removeContent: baby => {
-        baby.disposed = true;
-        const i = record.anim.indexOf(baby); if (i >= 0) record.anim.splice(i, 1);
-        baby.rig?.dispose?.();
-        nest.loaded = nest.records.length;
-      },
+      removeContent: baby => babies?.remove(baby),
     };
     const unregister = global.DenNestSystem?.registerExternalNest?.(nest) || null;
-    const camera = () => global.Combat?.deps?.getActiveCamera?.() || null;
     const offsets = [[0, -.10], [-.22, .10], [.22, .10]];
-    for (let i = 0; i < nest.remaining; i++) {
-      const identity = mapId + ':nest-baby:' + i;
-      Promise.resolve(global.SkeeriRuins?.createRig?.({ skeeriPalette: palette })).then(rig => {
-        if (!rig?.root) return;
-        if (record.disposed) { rig.dispose?.(); return; }
-        rig.root.scale.setScalar(.27 + (hashSeed(identity) % 4) * .025);
-        rig.root.scale.y *= Number(global.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || .5;
-        rig.root.position.set(site.x + offsets[i][0], site.y + .14, site.z + offsets[i][1]);
-        rig.root.rotation.y = (hashSeed(identity + ':yaw') % 5 - 2) * .2;
-        group.add(rig.root);
-        const plane = rig.perched, canvas = plane?.material?.map?.image;
-        if (plane && canvas) { plane.userData.nestContentAlphaCanvas = canvas; plane.userData.nestContentAlphaMirrorX = false; }
-        const baby = { id: identity, type: 'baby', kind: 'skeeri', buildStage: 'ready', rig, root: rig.root, hitPlanes: plane && canvas ? [plane] : [],
-          alphaReady: !!(plane && canvas), baseY: rig.root.position.y, baseYaw: rig.root.rotation.y, phase: (hashSeed(identity + ':phase') % 628) / 100 };
-        nest.records.push(baby); record.anim.push(baby); nest.loaded++;
-        const cam = camera(); if (cam?.getWorldPosition) rig.update?.(cam, 'hatchling', record.elapsed);
-      }).catch(error => global.__farmLog?.('[mine-skeeri] nest baby rig: ' + error.message, 'warn'));
-    }
+    const placements = Array.from({ length: nest.remaining }, (_, i) => {
+      const id = mapId + ':nest-baby:' + i;
+      return { id, position: [site.x + offsets[i][0], site.y + .14, site.z + offsets[i][1]],
+        yaw: (hashSeed(id + ':yaw') % 5 - 2) * .2 };
+    });
+    babies = global.DenNestSystem?.mountExternalSleepingBabies?.(nest, group, placements,
+      () => livestock?.genotypeForNestBaby?.(pickup));
     return {
       nest, site,
-      tick(dt) {
-        if (record.disposed || !record.anim.length) return;
-        record.elapsed += Math.min(.05, Math.max(0, Number(dt) || 0));
-        const cam = camera();
-        for (const baby of record.anim) {
-          baby.root.position.y = baby.baseY + .016 * Math.sin(record.elapsed * 2.4 + baby.phase);
-          baby.root.rotation.y = baby.baseYaw + .09 * Math.sin(record.elapsed * 1.1 + baby.phase);
-          if (cam?.getWorldPosition) baby.rig.update?.(cam, 'hatchling', record.elapsed);
-        }
-      },
+      tick() { if (!disposed) babies?.tick(); },
       dispose() {
-        if (record.disposed) return;
-        record.disposed = true;
+        if (disposed) return;
+        disposed = true;
         unregister?.();
-        for (const baby of nest.records) baby.rig?.dispose?.();
+        babies?.dispose();
         group.parent?.remove(group);
         if (!furniture) { nestMesh.geometry?.dispose?.(); nestMesh.material?.dispose?.(); }
       },

@@ -222,11 +222,23 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   const registered = [], collected = [], alerts = [], mounts = [];
   let nestPlayer = { x: 0, y: 0 };
   nctx.Combat = { deps: { TILE: 55, get player() { return nestPlayer; } } };
-  nctx.DenNestSystem = { registerExternalNest: n => { registered.push(n); return () => registered.splice(registered.indexOf(n), 1); } };
-  nctx.SkeeriLivestockRegistration = { BABY_ITEM: 'fertileSkeeriEgg', remainingBabies: p => p.count, collectNestBaby: o => { collected.push(o); return { ok: true }; } };
+  const sleepMounts = []; // Verifies the floor passes its brood to the canonical nest renderer.
+  nctx.DenNestSystem = {
+    registerExternalNest: n => { registered.push(n); return () => registered.splice(registered.indexOf(n), 1); },
+    mountExternalSleepingBabies(nest, parent, placements, resolveGenotype) {
+      sleepMounts.push({ placements, genotype: resolveGenotype() });
+      for (const placement of placements) {
+        const root = new Obj(); parent.add(root);
+        nest.records.push({ id: placement.id, root, alphaReady: true, hitPlanes: [{}] });
+      }
+      nest.loaded = nest.records.length;
+      return { tick() {}, remove(record) { record.disposed = true; },
+        dispose() { for (const record of nest.records) { record.disposed = true; parent.remove(record.root); } } };
+    },
+  };
+  nctx.SkeeriLivestockRegistration = { BABY_ITEM: 'fertileSkeeriEgg', remainingBabies: p => p.count, genotypeForNestBaby: p => p.palette, collectNestBaby: o => { collected.push(o); return { ok: true }; } };
   nctx.SkeeriRuins = {
     prewarm: async () => {}, flockPalettes: (theme, seed, n) => Array.from({ length: n }, (_, i) => ({ theme, i })),
-    createRig: async () => ({ root: new Obj(), perched: { material: { map: { image: {} } }, userData: {} }, update() {}, dispose() { this.gone = true; } }),
     mountFlock: o => { mounts.push(o); return { dispose() { this.gone = true; } }; },
     alertFlock: id => alerts.push(id),
   };
@@ -239,7 +251,8 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   assert.equal(mounts[0].theme, 'natural'); assert.equal(mounts[0].palettes.length, 1, 'one genotype');
   assert.equal(registered.length, 1); const reg = registered[0];
   await new Promise(r => setTimeout(r, 0));
-  assert.equal(reg.records.length, nat.skeeriFlock.nest.babies, 'one baby rig per planned baby');
+  assert.equal(reg.records.length, nat.skeeriFlock.nest.babies, 'one sleeping avatar per planned baby');
+  assert.equal(sleepMounts.length, 1); assert.equal(sleepMounts[0].genotype, mounts[0].palettes[0]);
   assert(reg.records.every(b => b.alphaReady && b.hitPlanes.length === 1), 'babies are aimable for hold-to-take');
   assert.equal(reg.available(), false, 'out of reach');
   nestPlayer = { x: reg.x * 55, y: reg.z * 55 };
@@ -251,6 +264,6 @@ assert(fog.includes("(currentArea === 'map_i_dev_random_ruin' || isPlanarMineAre
   assert.deepEqual(alerts, ['map_i_town_mine_f_033'], 'taking a baby alerts the floor brood');
   nctx.MineSkeeriFlock.dispose('map_i_town_mine_f_033');
   assert.equal(registered.length, 0, 'nest unregistered with the floor');
-  assert(reg.records.every(b => b.rig.gone), 'baby rigs disposed');
+  assert(reg.records.every(b => b.disposed && !b.root.parent), 'sleeping avatars disposed');
   console.log('mine Skeeri flock: ok');
 })().catch(error => { console.error(error); process.exit(1); });

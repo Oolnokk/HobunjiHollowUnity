@@ -521,7 +521,7 @@
       const babyScale = Number(window.LivestockNursery?.constants?.BABY_SCALE)
         || Number(window.BARN_INCUBATOR_CONFIG?.visuals?.babyScale) || 0.3125;
       const sleepScaleY = Number(window.BARN_INCUBATOR_CONFIG?.visuals?.sleepScaleY) || 0.5;
-      const speciesDef = deps.CREATURE_DB?.[kind] || {};
+      const speciesDef = deps?.CREATURE_DB?.[kind] || {};
       const configuredWidths = window.SCRATCHBONES_CONFIG?.game?.livestock?.animalWidths || {};
       const adultWidth = kind === 'uumkaoii' ? 1.275 * (600 / 1375) / (451 / 641) : (Number(configuredWidths[kind]) || 1.7); // Match the corrected standing adult rather than using a wider baby.
       const spriteAspect = Number(speciesDef.spriteAspect) || (kind === 'uumkaoii' ? 451 / 641 : 600 / 1375);
@@ -557,7 +557,8 @@
       record.groundLift = Math.max(0.02, uprightGroundLift * sleepScaleY) + NEST_BABY_BASKET_LIFT;
       record.root.rotation.y = (record.serial % 4) * Math.PI / 2;
       state.scene.add(record.root);
-      _layoutNestContent(state);
+      if (state.layoutBaby) state.layoutBaby(record);
+      else _layoutNestContent(state);
 
       record.buildStage = 'compose';
       _nestContentDebug.lastBabyBuildStage = record.buildStage;
@@ -598,6 +599,61 @@
       }
       _babyBuildFailure(record, record.buildStage || 'unknown', error);
     }
+  }
+
+  // External brood owners supply only placements and genes; use the same sleeping
+  // frame, head warp, scale and alpha-target builder as every other nest baby.
+  function mountExternalSleepingBabies(nest, parent, placements, resolveGenotype) {
+    let disposed = false, nextRetryAt = Infinity; // Only pending/failed builds need a retry tick.
+    const state = { nest, scene: parent, mode: 'external', records: nest.records,
+      layoutBaby(record) {
+        record.root.position.set(...record.placement.position);
+        record.root.rotation.y = record.placement.yaw;
+      } };
+    function tally() {
+      nest.loaded = nest.records.filter(record => record.alphaReady && !record.disposed).length;
+    }
+    function build(record) {
+      if (disposed || record.disposed || record.building || record.root) return;
+      if (!nest.genotype && resolveGenotype) nest.genotype = resolveGenotype();
+      if (resolveGenotype && !nest.genotype) {
+        record.retryAt = performance.now() + 500;
+        nextRetryAt = Math.min(nextRetryAt, record.retryAt);
+        return;
+      }
+      Promise.resolve(_buildBabyContent(state, record)).finally(() => {
+        if (disposed || record.disposed) return;
+        tally();
+        if (!record.root) nextRetryAt = Math.min(nextRetryAt, record.retryAt || performance.now() + 500);
+      });
+    }
+    for (const placement of placements) {
+      const record = { id: placement.id, serial: ++_nestContentSerial, type: 'baby',
+        scene: parent, placement, root: null, hitPlanes: [], disposed: false,
+        alphaReady: false, building: false, buildStage: 'queued', retryAt: 0 };
+      nest.records.push(record);
+      build(record);
+    }
+    return {
+      tick() {
+        if (disposed || nextRetryAt === Infinity) return;
+        const now = performance.now();
+        if (now < nextRetryAt) return;
+        nextRetryAt = Infinity;
+        for (const record of nest.records) {
+          if (record.disposed || record.root || record.building) continue;
+          if (record.retryAt > now) nextRetryAt = Math.min(nextRetryAt, record.retryAt);
+          else build(record);
+        }
+      },
+      remove(record) { _disposeContentRecord(record); tally(); },
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        for (const record of nest.records) _disposeContentRecord(record);
+        tally();
+      },
+    };
   }
 
   function _queueBabyBuild(state, record) {
@@ -1074,7 +1130,7 @@
   }
 
   window.DenNestSystem = {
-    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest, externalNestSnapshot,
+    ensureCavernNestFurniture, createExteriorNestFurniture, senseTargets, registerExternalNest, externalNestSnapshot, mountExternalSleepingBabies,
     init: (injectedDeps) => { init(injectedDeps); _bindListeners(); },
     teleportToRandomDen, warpToDenAnchor,
     isPlayerNearDenNest, aimedCavernNest, currentAimedNest,
