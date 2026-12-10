@@ -381,6 +381,20 @@
     };
   }
 
+  // The offhand reconstructs authored pose displacements from the already
+  // transformed holder. Retain the linear part of that exact mapping, not a
+  // second independently estimated orbit. Weak keys follow each pose vector.
+  const displacementAxesByPoint = new WeakMap();
+  function recordPoseDisplacementAxes(point, x, y, z) {
+    if (!point || typeof point !== 'object') return;
+    let axes = displacementAxesByPoint.get(point);
+    if (!axes) { axes = { x: 1, y: 1, z: 1 }; displacementAxesByPoint.set(point, axes); }
+    axes.x = x; axes.y = y; axes.z = z;
+  }
+  function poseDisplacementAxesFor(point) {
+    return displacementAxesByPoint.get(point) || null;
+  }
+
   // Applies the complete weapon-position mapping. baseY is the UNSCALED
   // floor-relative hand/tool anchor produced by PNGPlaneAvatar. That anchor
   // already includes portrait scale, vertical placement, and real opaque-art
@@ -399,6 +413,8 @@
     const orbit = shoulderOrbitGeometry(options); // Geometry-led sphere replaces authored scale when both shoulders exist.
     if (orbit) {
       const factor = orbit.scale, center = orbit.center, source = orbit.rawCenter;
+      const input = options.displacementInputScale; // Optional world scale already applied to NPC-authored local offsets.
+      recordPoseDisplacementAxes(options.displacementTarget || point, factor * (input?.x ?? 1), factor * (input?.y ?? 1), factor * (input?.z ?? 1));
       const nx = center.x + (x - source.x) * factor;
       const ny = center.y + (y - source.y) * factor;
       const nz = center.z + (z - source.z) * factor;
@@ -415,6 +431,8 @@
     const [dx, dz] = scaleHorizontal(x - cx, z - cz, axes.x, axes.z, options.yawRad);
     const scaledCentroidY = scaledBaseY + (cy - baseY) * metrics.heightRatio;
     const nextY = scaledCentroidY + shift.y + (y - cy) * metrics.heightRatio * axes.y;
+    const input = options.displacementInputScale; // Same optional input scale as the measured-sphere branch.
+    recordPoseDisplacementAxes(options.displacementTarget || point, axes.x * (input?.x ?? 1), axes.y * metrics.heightRatio * (input?.y ?? 1), axes.z * (input?.z ?? 1));
     if (typeof point.set === 'function') point.set(cx + dx + shift.x, nextY, cz + dz + shift.z);
     else { point.x = cx + dx + shift.x; point.y = nextY; point.z = cz + dz + shift.z; }
     return point;
@@ -507,6 +525,8 @@
     scalePointAroundCentroid,
     unscalePointAroundCentroid,
     transformPosePoint,
+    recordPoseDisplacementAxes, // Explicit identity/parent-scale paths publish their actual pose displacement too.
+    poseDisplacementAxesFor,
     untransformPosePoint,
   });
 })();
