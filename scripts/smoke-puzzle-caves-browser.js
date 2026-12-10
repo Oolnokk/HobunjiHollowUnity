@@ -40,7 +40,13 @@ async function main(){
       await rendererGate;
       await route.continue();
     });
-    const navigation=page.goto(URL,{waitUntil:'domcontentloaded',timeout:60000});
+    let releaseAfterTitle; // Reproduce a real slow startup after the title appears but before the lore loader.
+    const afterTitleGate=new Promise(resolve=>{releaseAfterTitle=resolve;});
+    await page.route(/\/js\/building-entry-spawn\.js(?:\?|$)/,async route=>{
+      await afterTitleGate;
+      await route.continue();
+    });
+    const navigation=page.goto(URL,{waitUntil:'domcontentloaded',timeout:90000});
     navigation.catch(()=>{}); // Avoid an unhandled rejection while waiting for the splash.
     try{
       await page.waitForFunction(()=>{
@@ -52,6 +58,22 @@ async function main(){
           &&!window.THREE&&!window.LoadingScreenRuntime;
       },null,{timeout:30000});
     }finally{releaseRenderer();}
+    try {
+      await page.waitForFunction(()=>{
+        const title=window.HobunjiTitleScreen?.getDebug?.();
+        const splash=document.getElementById('hobunjiBootSplash');
+        return title?.active && title.inputArmed && title.titleSky?.drawCount>0
+          && splash && getComputedStyle(splash).display==='none' && !window.LoadingScreenRuntime;
+      },null,{timeout:30000});
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(()=>{
+        const splash=document.getElementById('hobunjiBootSplash');
+        return !window.HobunjiTitleScreen?.isActive?.() && splash
+          && getComputedStyle(splash).display==='flex'
+          && document.getElementById('hobunjiBootProgress')?.textContent.includes('resources loaded')
+          && !window.LoadingScreenRuntime;
+      },null,{timeout:10000});
+    }finally{releaseAfterTitle();}
     await navigation;
     assert.equal(await page.locator('#hobunjiBootSplash').count(),0,'canonical loader must remove the early splash');
     assert.equal(await page.evaluate(()=>document.body.dataset.hobunjiBootShell),undefined,'early-body marker must not survive startup');

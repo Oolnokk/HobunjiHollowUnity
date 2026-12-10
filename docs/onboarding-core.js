@@ -2371,6 +2371,6 @@
     _saveFlowStep = null;
   }
 
-  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo,
-    hasDamagedSaveSelection: () => _flowStep === 'save-damaged' }; // Folder writer must not publish a read-only damaged-save session.
+  window.HobunjiOnboarding = { init, reset, loadProfile, loadSaveMeta, openCreator, cancelCreator, creatorSessionInfo };
+  window.HobunjiOnboarding.hasDamagedSaveSelection = () => _flowStep === 'save-damaged'; // Folder writer must not publish a read-only damaged-save session.
 })();

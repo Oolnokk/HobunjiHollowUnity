@@ -56,34 +56,55 @@ for (const file of guarded) {
     if (!expectedImmediate) { assert.equal(typeof deferred, 'function'); deferred(); assert.equal(calls, 1); }
   }
 }
-function exercise(visible, mounted) {
-  const status = { textContent: 'Starting game…' };
-  const spinner = { hidden: false };
-  const retry = { hidden: true };
-  let removed = 0; // The early splash must be removed only on a successful handoff.
-  const splash = { remove() { removed++; }, querySelector() { return spinner; } };
-  const nodes = {
-    hobunjiBootSplash: splash,
-    hobunjiBootStatus: status,
-    hobunjiBootRetry: retry,
-    hobunjiLoadScreen: mounted ? { classList: { contains: name => name === 'visible' } } : null,
+const monitor = html.match(/<script id="hobunjiBootMonitor">([\s\S]*?)<\/script>/);
+assert(monitor && monitor.index < firstResource);
+assert.match(bootCss, /html\.hobunji-title-active #hobunjiBootSplash\s*\{\s*display:\s*none/);
+assert.match(bootCss, /html\.hobunji-preworld-sky-active:has\(#hobunjiTitleSky\) #hobunjiBootSplash\s*\{\s*background:\s*transparent/);
+assert.match(html, /<link rel="preload" as="script" href="js\/title-realtime-sky\.js\?v=[^"]+"/);
+function fixture() {
+  let now = 0, removed = 0, cleared = 0, tick;
+  const handlers = new Map();
+  const makeNode = () => ({textContent:'',hidden:true,addEventListener(){}});
+  const splash = {remove(){removed++;}};
+  const nodes = {hobunjiBootSplash:splash,hobunjiBootStatus:makeNode(),hobunjiBootProgress:makeNode(),hobunjiBootCopy:makeNode(),hobunjiBootRetry:makeNode()};
+  const window = {
+    addEventListener(name,fn){handlers.set(name,fn);},
+    removeEventListener(name,fn){if(handlers.get(name)===fn)handlers.delete(name);},
   };
-  vm.runInNewContext(handoff[1], {
-    document: { getElementById: id => nodes[id] || null },
-    window: { LoadingScreenRuntime: visible === undefined ? undefined : { isVisible: () => visible } },
-  });
-  if (visible && mounted) {
-    assert.equal(removed, 1);
-    assert.equal(retry.hidden, true);
-  } else {
-    assert.equal(removed, 0);
-    assert.match(status.textContent, /could not start/i);
-    assert.equal(spinner.hidden, true);
-    assert.equal(retry.hidden, false);
-  }
+  const context = {window,document:{getElementById:id=>nodes[id]||null,readyState:'loading'},
+    Date:{now:()=>now},setInterval(fn){tick=fn;return 7;},clearInterval(id){assert.equal(id,7);cleared++;}};
+  vm.runInNewContext(monitor[1],context);
+  return {nodes,window,handlers,advance(ms){now+=ms;tick();},counts:()=>[removed,cleared],
+    handoff(){vm.runInNewContext(handoff[1],context);}};
 }
-exercise(true, true);
-exercise(true, false);
-exercise(false, true);
-exercise(undefined, false);
-console.log('Early startup splash order and handoff passed.');
+{
+  const x=fixture();
+  x.handlers.get('load')({type:'load',target:{tagName:'SCRIPT',src:'https://example.test/js/game.js?v=1'}});
+  x.advance(1000);
+  assert.match(x.nodes.hobunjiBootProgress.textContent,/1 resources loaded.*game\.js/);
+  x.advance(30000);
+  assert.match(x.nodes.hobunjiBootStatus.textContent,/no recent progress/);
+  assert.equal(x.nodes.hobunjiBootCopy.hidden,false);
+  assert.equal(x.nodes.hobunjiBootRetry.hidden,false);
+  x.handlers.get('error')({type:'error',target:{tagName:'SCRIPT',src:'https://example.test/js/failure.js'}});
+  assert.equal(x.window.HobunjiBootSplash.report().errors[0],'Could not load failure.js');
+  x.handoff();
+  assert.deepEqual(x.counts(),[0,0]); // Missing canonical loader must not permanently cover later menu.
+  x.nodes['ob-overlay']={childElementCount:1};
+  x.advance(1000);
+  assert.deepEqual(x.counts(),[1,1]);
+  assert.equal(x.window.HobunjiBootSplash,undefined);
+  assert.equal(x.handlers.size,0);
+}
+for (const owner of ['loader','folder','recovery','game']) {
+  const x=fixture();
+  if(owner==='loader') {
+    x.nodes.hobunjiLoadScreen={classList:{contains:n=>n==='visible'}};
+    x.window.LoadingScreenRuntime={isVisible:()=>true};
+  } else if(owner==='folder') x.nodes.folderSavePrimaryGate={};
+  else if(owner==='recovery') x.nodes.hobunjiSaveStartupFailure={};
+  else x.window.__hobunjiGameStarted=true;
+  x.handoff();
+  assert.deepEqual(x.counts(),[1,1],owner+' must retire the splash');
+}
+console.log('Early startup splash order, progress, title exclusion and handoff passed.');
