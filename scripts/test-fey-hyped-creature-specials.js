@@ -298,8 +298,8 @@ const close = (got, want, msg) => assert(Math.abs(got - want) < .00001, msg + ':
 const feySources = ['docs/game.js','docs/js/combat/combat-grehlr-stink.js',
   'docs/js/combat/combat-grehlr-burrow.js','docs/js/combat/combat-attach.js'];
 const sources = feySources.map(path => fs.readFileSync(path, 'utf8'));
-assert.equal((sources[0].match(/actionKind: 'combatCreatureSpecial'/g) || []).length, 4,
-  'game.js identifies four independent wild/companion special spending entry points');
+assert.equal((sources[0].match(/\.fundSpecialBase\(/g) || []).length, 4,
+  'all four wild/companion special spending entry points use the combined funding owner');
 assert(sources[1].includes('creatureEffectRatio?.(creature)'), 'direct Grehlr Winded Stamina scales on the echo');
 assert(sources[2].includes('creature?._animalAttack?.hyped?.phase === 1'), 'Grehlr burrow self-cost only charged once');
 assert(sources[3].includes('creatureDamagePayload?.(c, amount, 0, opts)'), 'attached Swarm ticks use their author-owned damage pipeline');
