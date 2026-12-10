@@ -480,13 +480,62 @@
 
   // ── Effect channels ──────────────────────────────────────────────
   const MIN_STACKED_MULTIPLIER = 0.1; // Prevents additive reductions from removing all incoming damage, recovery or Stamina cost.
+  const PERK_CHANNEL_RATES = Object.freeze({
+    increaseHealth: .08, increaseStamina: .08, empowerRawDamage: .08,
+    reduceStaminaUse: -.08, increaseFootingResistance: -.08, increaseFootingDamage: .10,
+    increaseAoe: .10, increaseLungeDistance: .12, empowerQuickAttacks: .08,
+    empowerDefensiveAttacks: .08, empowerHeavyAttacks: .08,
+    empowerControlEffects: .12, empowerDamageEffects: .12,
+    empowerOffensiveDebuffs: .12, empowerDefensiveDebuffs: .12,
+  }); // Synthetic perk:<id> channels translate equipment ranks into the same percentage budget as direct effects.
+  function perkRankDelta(perkId, ranks) {
+    const delta = (PERK_CHANNEL_RATES[perkId] || 0) * Math.max(0, Number(ranks) || 0);
+    return delta; // Equipment has one safety floor, applied only after every eligible bonus and drawback is summed.
+  }
+
+  function damagePerkChannels(options = {}) {
+    const keys = ['perk:empowerRawDamage']; // Raw attack perks have historically affected both Health and Footing.
+    if (options?.category === 'quickAttack') keys.push('perk:empowerQuickAttacks');
+    if (options?.category === 'defensiveHold') keys.push('perk:empowerDefensiveAttacks');
+    if (options?.heavy) keys.push('perk:empowerHeavyAttacks');
+    return keys;
+  }
+
   function statMultiplier(entity, key) {
     if (!entity) return 1;
     if (entity !== player()) return entity._enemyTrinketStats?.[key] ?? 1; // Enemies use spawn-cached definitions; unassigned NPCs remain unchanged.
+    if (typeof key === 'string' && key.startsWith('perk:')) return Math.max(MIN_STACKED_MULTIPLIER, 1 + perkRankDelta(key.slice(5), perkBonusRanks('combat', key.slice(5)))); // Keep single-channel and grouped readers consistent.
     let delta = 0; // Each trinket adds its percentage relative to baseline, not to the result of previous trinkets.
     for (const entry of equippedEntries()) {
       const value = Number(entry.def?.effects?.stats?.[key]);
       if (Number.isFinite(value) && value > 0) delta += value - 1;
+    }
+    return Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
+  }
+
+  // Combine overlapping conditional channels before applying the safety floor.
+  // A sampled channel (ranged projectiles) replaces its live equipment delta.
+  function combinedStatMultiplier(entity, keys, sampled) {
+    if (!entity) return 1;
+    let delta = 0; // One equipment multiplier for the actual outcome, not one per condition.
+    const entries = entity === player() ? equippedEntries() : null; // Resolve the equipped collection once for the grouped read.
+    for (const key of keys) {
+      if (sampled && Object.prototype.hasOwnProperty.call(sampled, key)) {
+        const value = Number(sampled[key]);
+        if (Number.isFinite(value) && value > 0) delta += value - 1;
+      } else if (!entries) {
+        delta += entity._enemyTrinketDeltas?.[key] ?? ((entity._enemyTrinketStats?.[key] ?? 1) - 1);
+      } else if (key.startsWith('perk:')) {
+        const perkId = key.slice(5); // Only equipped ranks contribute here, never purchased ranks.
+        let ranks = 0;
+        for (const entry of entries) ranks += Math.max(0, Number(entry.def?.effects?.perkRanks?.[perkId]) || 0);
+        delta += perkRankDelta(perkId, ranks);
+      } else {
+        for (const entry of entries) {
+          const value = Number(entry.def?.effects?.stats?.[key]);
+          if (Number.isFinite(value) && value > 0) delta += value - 1;
+        }
+      }
     }
     return Math.max(MIN_STACKED_MULTIPLIER, 1 + delta);
   }
@@ -519,6 +568,7 @@
       }
     }
     entity.enemyTrinketIds = selected;
+    entity._enemyTrinketDeltas = Object.freeze(byStat); // Preserve unclamped deltas for overlapping conditional channels.
     entity._enemyTrinketStats = Object.freeze(Object.fromEntries(
       Object.entries(byStat).map(([key, delta]) => [key, Math.max(MIN_STACKED_MULTIPLIER, 1 + delta)])
     ));
@@ -744,7 +794,7 @@
         return { ok: !!grant(value, 'dev') };
       },
     });
-    window.ResourceSystem?.registerStatModifierProvider?.(statMultiplier);
+    window.ResourceSystem?.registerStatModifierProvider?.(statMultiplier, combinedStatMultiplier);
     window.PerkSystem?.registerBonusRankProvider?.(perkBonusRanks);
     window.CompanionOffense?.registerProvider?.('trinkets', () => companionModifiers());
   }
@@ -766,6 +816,10 @@
     grant,
     claimLoot,
     statMultiplier,
+    combinedStatMultiplier,
+    damagePerkChannels,
+    perkRankDelta,
+    MIN_STACKED_MULTIPLIER,
     configureEnemy,
     rollEnemyLoadout,
     scaleEnemyHit,

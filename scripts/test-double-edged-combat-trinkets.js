@@ -15,7 +15,8 @@ const deps={player,getGearInventory:()=>gear,saveGearInventory(){},showToast(){}
   damageCreature:(target,amount,fromX,fromY,knockback,options)=>{calls.push({target,amount,knockback,options});return amount;},
   damagePlayer:(amount,fromX,fromY,knockback,options)=>{calls.push({amount,knockback,options});return amount;}};
 w.Combat={deps,init(injected){this.deps=injected;},update(){}};
-load('docs/js/activity-events.js');load('docs/js/trinket-system.js');
+w.document={getElementById:()=>null,addEventListener(){},querySelector:()=>null}; // Allow the real PerkSystem to restore purchased ranks without a browser UI.
+load('docs/js/activity-events.js');load('docs/js/perk-system.js');load('docs/js/trinket-system.js');
 load('docs/js/combat/specialized-combat-trinket-hooks.js');
 load('docs/js/combat/double-edged-combat-trinkets.js');
 w.Combat.init(deps);
@@ -126,17 +127,67 @@ for(const id of T.rollEnemyLoadout(enemyTuning,'captain',7,()=>0)) assert(enemyT
 
 const hit=(options={},target={health:100,prone:false},sourceX=0,sourceY=0)=>{
   calls.length=0;w.Combat.deps.damageCreature(target,10,sourceX,sourceY,0,options);assert.equal(calls.length,1);return calls[0];};
+// Different conditional channels that affect one outcome share a single trinket total.
+let comboA=wear('glassFang'), comboB=wear('berserkersBargain'), comboC=wear('shatterheart'), comboD=wear('gamblersEye');
+player.health=30;
+close(hit({ranged:true,rangedItemKey:'crossbow'}, {health:100,prone:true}).amount,35,'40 + 50 + 100 + 60 percent Health bonuses add');
+close(hit({ranged:true,rangedItemKey:'crossbow',rangedTrinketDamageMultiplier:1.3}, {health:100,prone:true}).amount,32,'ranged snapshot replaces live ranged modifier');
+const removeRangedSource=R.registerStatModifierProvider((_entity,key)=>key==='rangedDamage'?1.2:1); // A separate system must multiply even when the equipment channel was sampled at launch.
+close(hit({ranged:true,rangedItemKey:'crossbow',rangedTrinketDamageMultiplier:1.3}, {health:100,prone:true}).amount,32*1.2,'ranged snapshot preserves independent modifiers');
+close(hit({ranged:true,rangedItemKey:'crossbow'}, {health:100,prone:true}).amount,35*1.2,'live ranged equipment also multiplies with independent modifiers');
+removeRangedSource();
+[comboA,comboB,comboC,comboD].forEach(unwear);
+player.health=100;
+comboA=wear('brawlersRing');comboB=wear('leadKnuckles');
+close(hit({heavy:true}).options.footingDamageMultiplier,1.9,'general and heavy Footing bonuses add');
+unwear(comboA);unwear(comboB);
+comboA=wear('bloodrush');comboB=wear('leadKnuckles');
+player.stamina=100;
+R.spendStamina(player,10,'Forehand Swing',{actionKind:'combatCombo',heavy:true});
+close(player.stamina,81.5,'ordinary and heavy Stamina cost deltas add');
+unwear(comboA);unwear(comboB);
+comboA=wear('evasion');comboB=wear('ironAnchor');comboC=wear('fracturedGuard');
+const removeOther=R.registerStatModifierProvider((_entity,key)=>key==='dodgeTravel'?0.8:1);
+close(R.combinedStatModifier(player,['dodgeEfficacy','dodgeTravel']),0.75*0.8,'external source multiplies with the combined equipment total');
+removeOther();
+w.Combat.update(.016);player.dodging=true;player.dodgeT=.4;player.invulnUntil=10380;
+w.Combat.update(.016);
+close(player.dodgeT,.3,'Evasion and Anchor travel deltas add');
+close(player.invulnUntil,10589,'Evasion and Fractured Guard iframe deltas add');
+player.dodging=false;w.Combat.update(.016);
+[comboA,comboB,comboC].forEach(unwear);
+comboA=wear('iconNaoung');comboB=wear('herbalistsPendant');
+close(R.combinedStatModifier(player,['healthRegen','healthRegenInCombat']),2.9,'ordinary and in-combat Health regen add');
+comboC=wear('berserkersBargain');
+player.health=30;
+R.applyHealthRecovery(player,10,['healthRegen','healthRegenInCombat']);
+close(player.health,54,'passive Health recovery combines regen bonuses with the low-Health penalty');
+[comboA,comboB,comboC].forEach(unwear);
+player.health=100;
+comboA=wear('wanderersAnklet');comboB=wear('deathsMomentum');comboC=wear('hollowLungs');
+close(R.combinedStatModifier(player,['staminaRegen','ordinaryStaminaRegen']),.75,'ordinary Stamina recovery bonus and drawback add');
+close(R.combinedStatModifier(player,['staminaRegen','exhaustionRecovery']),2,'black Stamina recovery bonuses add');
+[comboA,comboB,comboC].forEach(unwear);
 let u=wear('unstableBalance');assert.equal(hit().options.footingDamageMultiplier,1.25);
 player.footing=100;R.spendFooting(player,20);assert.equal(player.footing,75);
 const unstableHit=hit(); // Verify the final Footing routed into game.js before ResourceSystem protection.
 assert.equal(realHitResources(unstableHit.amount,unstableHit.options).footing,12.5);
 unwear(u);
-u=wear('glassFang');let h=hit({afflictionBonuses:{bruisedHealth:.4}});
+u=wear('glassFang');let h=hit({attacker:player,attackPower:10,afflictionBonuses:{bleedingHealth:.4}});
 assert.equal(h.amount,14);assert(Math.abs(h.options.footingDamageMultiplier-1/1.4)<1e-8);
-assert(Math.abs(h.options.afflictionBonuses.bruisedHealth-.4/1.4)<1e-8);
+close(h.options.afflictionBonuses.bleedingHealth,.4,'Health bonuses must not alter independent Attack Power coefficients');
 assert.equal(realHitResources(h.amount,h.options).health,14,'Glass Fang boosts actual direct Health');
 assert.equal(realHitResources(h.amount,h.options).footing,10,'Glass Fang must not boost actual Footing');
-assert(Math.abs(h.amount*h.options.afflictionBonuses.bruisedHealth-4)<1e-8,'Glass Fang must not boost actual affliction buildup');
+const makeStatusTarget=()=>{const target={health:100,maxHealth:100,stamina:100,maxStamina:100,footing:100,maxFooting:100};R.initEntity(target);return target;}; // Exercise the actual accepted hit, not the obsolete damage-based buildup formula.
+const glassTarget=makeStatusTarget();
+R.applyDamage(glassTarget,h.amount,h.options);
+close(R.getAffliction(glassTarget,'bleedingHealth'),4,'Glass Fang must neither raise nor lower actual buildup');
+const venomStack=wear('venomousBlood');
+const combinedHit=hit({attacker:player,attackPower:10,afflictionBonuses:{bleedingHealth:.4}});
+const combinedTarget=makeStatusTarget();
+R.applyDamage(combinedTarget,combinedHit.amount,combinedHit.options);
+close(R.getAffliction(combinedTarget,'bleedingHealth'),6.4,'Health and buildup bonuses remain independent when stacked');
+unwear(venomStack);
 player.health=100;R.applyDamage(player,10);assert.equal(player.health,87);
 assert.equal(hit({environmentalImpact:true}).amount,10,'Environmental collision damage must not inherit wearer bonuses');
 unwear(u);
@@ -295,4 +346,70 @@ calls.length=0; canceled.fire(); close(calls[0].knockback,100,'canceled strike c
 player.lunging=false;
 
 unwear(reboundB);attack(1);unwear(reboundA);attack(0);
-console.log('14 double-edged combat trinkets: effects, equip/unequip, loot and lunge momentum passed');
+// Purchased perk points multiply with one additive equipment budget, not with individual equipment effects.
+const P=w.PerkSystem;
+const mixedBuild=(ids,ranks={})=>{
+  for(const entry of T.equippedEntries()) unwear(entry.uid);
+  P.restore({perkRanks:{combat:ranks}});
+  ids.forEach(wear);
+  player.health=100;player.stamina=100;player.footing=100;
+};
+const mixedHit=(options={})=>{
+  const target=makeStatusTarget();
+  const packet=hit({attacker:player,...options},target,player.x,player.y);
+  const damage=packet.amount*P.combatDamageMultiplier(packet.options); // Same downstream purchased-perk stage used by game.js.
+  const result=realHitResources(damage,packet.options);
+  result.footing*=P.footingDamageMultiplier(packet.options);
+  return {packet,target,...result};
+};
+mixedBuild(['harlyaoWarCrown','iconNaoung'],{increaseHealth:2,increaseStamina:2});
+close(R.getEffectiveMax(player,'health'),100*1.16*1.33,'Crown Health +8% and Icon +25% add before purchased +16%');
+close(R.getEffectiveMax(player,'stamina'),100*1.16*1.08,'Crown Stamina rank is a separate equipment factor');
+close(P.rank('combat','increaseHealth'),3,'effective rank display retains the equipment rank');
+close(P.purchasedRank('combat','increaseHealth'),2,'equipment never spends purchased points');
+close(R.getEffectiveMax(enemy,'health'),120,'NPC capacity never inherits equipment perk ranks');
+mixedBuild(['glassFang','harlyaoBloodPact','harlyaoQuickFang'],{empowerRawDamage:2,empowerQuickAttacks:1,increaseFootingDamage:1});
+let mixed=mixedHit({category:'quickAttack'});
+close(mixed.health,10*1.16*1.08*1.96,'Glass Fang +40%, Blood Pact +32%, Quick Fang +24% add');
+close(mixed.footing,10*1.16*1.08*1.56*1.1,'raw and category gear ranks affect Footing without leaking Health-only bonuses');
+close(P.combatDamageMultiplier({category:'quickAttack'}),1.16*1.08*1.56,'unwrapped player hit receives additive perk trinkets once');
+close(P.combatDamageMultiplier({category:'quickAttack'},()=>2),1.16*1.16,'explicit NPC rank reader is independent of player gear');
+mixedBuild(['harlyaoWarCrown','brawlersRing'],{increaseFootingDamage:2});
+mixed=mixedHit();
+close(mixed.health,11.6,'Crown raw perk increases Health once');
+close(mixed.footing,10*1.2*1.56,'Crown raw +16%, Footing rank +10%, Ring +30% add');
+close(P.combatDamageMultiplier({})*P.footingDamageMultiplier({}),1.2*1.26,'unwrapped Health-derived Footing gets the same additive gear-rank total');
+mixedBuild(['harlyaoTirelessBead','fightersBelt'],{reduceStaminaUse:2});
+close(R.playerStaminaCostMultiplier(player,['attackStaminaCost']),.84*.69,'Tireless -16% and Fighter -15% add before purchased cost reduction');
+R.spendStamina(player,10,'swing',{actionKind:'combatCombo'});
+close(player.stamina,94.2,'actual mixed Stamina expenditure rounds normally');
+mixedBuild(['harlyaoRootedAnklet','unstableBalance'],{increaseFootingResistance:2});
+R.spendFooting(player,10);
+close(player.footing,90.8,'incoming Footing drawback +25% offsets equipment resistance -16%');
+mixedBuild(['harlyaoAfflictionCenser','venomousBlood'],{empowerDamageEffects:2});
+mixed=mixedHit({attackPower:10,afflictionBonuses:{bleedingHealth:.5}});
+R.applyDamage(mixed.target,mixed.health,mixed.packet.options);
+close(R.getAffliction(mixed.target,'bleedingHealth'),11.4,'Venomous +60%, Censer +24% add before purchased +24%');
+mixedBuild(['harlyaoBloodPact','harlyaoCrushingWeight','harlyaoWardingPlate']);
+mixed=mixedHit({heavy:true,category:'defensiveHold'});
+close(mixed.health,18,'raw +32%, heavy +24%, defensive +24% share one equipment budget');
+close(mixed.footing,18,'overlapping attack categories affect Footing once');
+mixedBuild(['harlyaoReachShard','harlyaoStridingBone','harlyaoStridingBone'],{increaseAoe:2,increaseLungeDistance:2});
+load('docs/js/combat/combat-progression.js');
+const geometry=w.CombatProgression.getEffects('sword','swingCombo').stats;
+close(geometry.coneWidthMul,1.2*1.2-1,'purchased and equipment AoE multipliers remain distinct');
+close(geometry.lungeMul,1.24*1.48-1,'two Striding Bones add and multiply with purchased lunge');
+mixedBuild(['harlyaoHexSigil']);
+close(T.combinedStatMultiplier(player,['perk:empowerOffensiveDebuffs']),1.24,'Hex Sigil offensive rank channel');
+close(T.combinedStatMultiplier(player,['perk:empowerDefensiveDebuffs']),1.24,'Hex Sigil defensive rank channel');
+// Expanded Attunement must add all ranks before the final equipment floor.
+w.LichHeartSystem={count:()=>20};
+mixedBuild([...Array(6).fill('harlyaoTirelessBead'),'bloodrush'],{reduceStaminaUse:5});
+close(T.combinedStatMultiplier(player,['perk:reduceStaminaUse']),.1,'equipment safety floor applies after six -16% discounts');
+close(R.playerStaminaCostMultiplier(player,['attackStaminaCost']),.6*.39,'+35% Bloodrush tax offsets the full -96% equipment discount before the floor');
+mixedBuild([...Array(6).fill('harlyaoRootedAnklet'),'unstableBalance'],{increaseFootingResistance:5});
+close(T.combinedStatMultiplier(player,['incomingFootingDamage','perk:increaseFootingResistance']),.29,'Footing drawback offsets the full expanded equipment discount');
+mixedBuild([]);
+delete w.LichHeartSystem;
+close(R.getEffectiveMax(player,'health'),100,'unequipping resets mixed build without altering base stats');
+console.log('14 double-edged combat trinkets and mixed purchased/perk-trinket builds passed');

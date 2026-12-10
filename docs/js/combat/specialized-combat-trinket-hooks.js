@@ -16,8 +16,10 @@
   }
 
   function onDodge(player) {
-    const travelMul = modifier('dodgeEfficacy') * modifier('dodgeTravel'); // Anchor Talisman shortens travel without granting or shortening invulnerability.
-    const iframeMul = modifier('dodgeEfficacy') * modifier('dodgeIframe'); // Fractured Guard extends i-frames independently from travel.
+    const travelMul = window.ResourceSystem?.combinedStatModifier?.(player, ['dodgeEfficacy', 'dodgeTravel'])
+      ?? Math.max(0.1, modifier('dodgeEfficacy') + modifier('dodgeTravel') - 1); // Add equipment travel modifiers; outfit weight remains a separate multiplier.
+    const iframeMul = window.ResourceSystem?.combinedStatModifier?.(player, ['dodgeEfficacy', 'dodgeIframe'])
+      ?? Math.max(0.1, modifier('dodgeEfficacy') + modifier('dodgeIframe') - 1); // Invulnerability uses its own additive equipment total.
     if (!player || (travelMul === 1 && iframeMul === 1)) return;
     const now = performance.now(); // Common base for the remaining dodge invulnerability.
     if (Number.isFinite(player.dodgeT)) player.dodgeT = Math.max(0, player.dodgeT * travelMul);
