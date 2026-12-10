@@ -381,7 +381,9 @@
   function chairObject(area, entry) {
     const interactable=deps?.makeSitInteractable?.(entry.record.key,entry.record.col,entry.record.row,entry.def.fw||1,entry.def.fd||1,entry.record.rotY ?? entry.record.rotYDeg ?? 0, entry.id);
     if(!interactable)return null;
-    const occupied=()=>interactable.availableSeatIndex ? interactable.availableSeatIndex() === null : isSeatTaken(area,{...entry.record,seatIndex:0},'player'); // Recheck reservations on press as well as prompt generation.
+    // The shared multi-seat interactable owns availability and the input-edge recheck; avoid scanning the same anchors twice for each HUD update.
+    if (interactable.availableSeatIndex) return { ...interactable, getButtons: () => interactable.getButtons().map(button => ({ ...button, worldInteraction: true, promptRoot: entry.root })) };
+    const occupied=()=>isSeatTaken(area,{...entry.record,seatIndex:0},'player'); // Recheck reservations on press as well as prompt generation.
     return {...interactable, getButtons:()=>occupied() ? [{icon:'🪑',label:'Occupied',action:'obj_sit',allowed:false,showWhenUnavailable:true,worldInteraction:true,promptRoot:entry.root}]
       : interactable.getButtons().map(button=>({...button,worldInteraction:true,promptRoot:entry.root})),
       onAction:action=>occupied()?{ok:false,message:'Someone has already taken this seat.'}:interactable.onAction(action)};
