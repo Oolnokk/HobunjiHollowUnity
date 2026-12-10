@@ -379,7 +379,7 @@
     };
   }
   function availableChairSeat(area, entry, chooseNearest = false) {
-    if (!liveSeatEntry(entry)) return null;
+    if (entries(area).get(entry.id) !== entry || !liveSeatEntry(entry)) return null; // Reject stale prompts after a placement or layout is replaced.
     const count = entry.root?.userData?.tribalSeatAnchor ? 1 : window.AuthoredFurniture?.seatCount?.(window.AuthoredFurniture?.peek?.(entry.record.key)) || 1; // Only enumerate the targeted bench's authored anchors.
     const aim = chooseNearest && count > 1 ? deps?.getAim?.() : null; // Prefer the vacant seat nearest the reticle.
     const player = chooseNearest && count > 1 && (!Number.isFinite(aim?.c) || !Number.isFinite(aim?.r)) ? deps?.getPlayerPosition?.() : null;

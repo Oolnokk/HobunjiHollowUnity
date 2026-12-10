@@ -250,7 +250,7 @@
       const target = scheduling?.resolveNpcStationTarget?.(id);
       if (!target) return null;
       // The same physical reservation authority handles ordinary seats, players and NPCs walking to a seat.
-      if (tables?.isSeatTaken?.(schedule.area, target, npcId) || tables?.isPlayerSeatTaken?.(schedule.area, target)) return null;
+      if (tables?.isSeatTaken ? tables.isSeatTaken(schedule.area, target, npcId) : tables?.isPlayerSeatTaken?.(schedule.area, target)) return null;
       return target;
     };
     const asCommunityTarget = target => ({
