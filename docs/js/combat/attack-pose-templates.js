@@ -37,6 +37,57 @@
     strike: { ...pose(-0.23, 0, 0.32, 1, -45, 46), secondaryGrip: GRIP_ON, dualWield: DUAL },
   };
 
+  // Visuals are keyed by the base technique, never the enabled or satisfied
+  // conditions. Values are hand-relative in the shared pose space, not extra
+  // arm/weapon offsets. Keep impact poses facing the same dependency-owned cone.
+  // Each pair is [right, up, forward, pitch, yaw, body yaw, roll, sink %].
+  function quick(label, editorId, windup, strike, path) {
+    return { label, editorId, style: 'thrust',
+      neutral: THRUST_SWING.neutral,
+      windup: { ...pose(...windup), bodySink: windup[7], secondaryGrip: GRIP_ON, dualWield: DUAL },
+      strike: { ...pose(...strike), bodySink: strike[7], secondaryGrip: GRIP_ON, dualWield: DUAL,
+        ...(path ? { path } : {}) },
+    };
+  }
+  const QUICK_ATTACKS = deepFreeze({
+    // Small draw, straight snap through the opening.
+    opportunistJab: quick('Opportunist Jab', 'quick_opportunist',
+      [-.04,.015,-.12, 14,-10,-28,-7,5], [-.17,.035,.34, 1,-26,30,0,4], 'body-clear'),
+    // Low chamber and a rising hook into the opponent's balance.
+    balanceBreaker: quick('Balance Breaker', 'quick_balanceBreaker',
+      [-.14,-.16,.13, 39,-34,-21,-28,10], [-.09,.04,.34, -22,5,29,22,6], 'calculated'),
+    // Draw across the guard, then cut diagonally back toward center.
+    crossStrike: quick('Cross Strike', 'quick_crossStrike',
+      [.30,.15,.12, -25,63,37,39,5], [-.18,-.04,.29, 37,-34,-34,-36,6], 'calculated'),
+    // Raise it high and bring it down, visibly distinct from the low hook.
+    groundingStrike: quick('Grounding Strike', 'quick_groundingStrike',
+      [-.12,.37,-.13, -144,4,-15,-38,2], [-.12,.055,.32, 24,-20,22,-24,8], 'overhead'),
+    // Set a compact brace. The straight shove releases out of a deep sink.
+    momentumBreaker: quick('Momentum Breaker', 'quick_momentumBreaker',
+      [-.18,.07,-.035, 0,-11,-8,76,13], [-.09,.08,.29, 6,-12,3,76,11], 'body-clear'),
+    // Recoil into a high cross-guard, then answer with a sharp backhand.
+    retaliator: quick('Retaliator', 'quick_retaliator',
+      [.23,.24,.08, -45,48,32,63,9], [-.22,.11,.29, 6,-41,-34,-32,4], 'calculated'),
+    // Wide low draw followed by a compact horizontal follow-through.
+    reelingStrike: quick('Reeling Strike', 'quick_reelingStrike',
+      [-.27,-.035,.05, 9,-78,-47,-43,6], [.04,.085,.30, -1,29,44,31,6], 'calculated'),
+    // Short high chamber into a close, nearly vertical hammering cut.
+    crushingCorner: quick('Crushing Corner', 'quick_crushingCorner',
+      [-.13,.31,.035, -107,-40,-20,-68,6], [-.19,-.055,.23, 46,-19,15,-63,13], 'overhead'),
+    // Starts folded and guarded; visibly rises while cutting forward.
+    bloodiedResolve: quick('Bloodied Resolve', 'quick_bloodiedResolve',
+      [-.21,-.14,-.07, 62,-36,-34,-30,15], [-.06,.20,.29, -39,2,25,46,4], 'calculated'),
+    // A shallow outward draw followed by a waist-level slicing stroke.
+    exhaustCutter: quick('Exhaust Cutter', 'quick_exhaust',
+      [-.29,.065,.105, 4,-61,-32,52,5], [-.11,.025,.29, 4,18,20,-42,7], 'calculated'),
+    // Tucked wrist, little body turn, then a lateral flick at extension.
+    backstabFlick: quick('Backstab Flick', 'quick_backstab',
+      [-.08,.115,-.055, -12,-25,-9,-49,5], [-.24,.12,.30, -10,-45,14,44,3], 'calculated'),
+    // Retract beside the body, then drive long and low with minimal rotation.
+    mercySpike: quick('Mercy Spike', 'quick_mercy',
+      [-.20,.13,-.22, 16,-14,-28,2,3], [-.12,-.08,.43, 20,-16,35,2,10], 'body-clear'),
+  });
+
   function deepFreeze(value) {
     if (value && typeof value === 'object') { Object.values(value).forEach(deepFreeze); Object.freeze(value); }
     return value;
@@ -47,6 +98,7 @@
     fishingspear_swing: SWEEP_SWING,
     fishingmace_swing: SWEEP_SWING,
     pickshovel_swing: THRUST_SWING,
+    ...Object.fromEntries(Object.entries(QUICK_ATTACKS).map(([id, template]) => ['quick:' + id, template])),
   });
 
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -66,5 +118,5 @@
     return out;
   }
 
-  window.AttackPoseTemplates = Object.freeze({ TEMPLATES, STYLE_NEUTRAL_POSE, poseFor, styleOf: id => TEMPLATES[id]?.style || null });
+  window.AttackPoseTemplates = Object.freeze({ TEMPLATES, QUICK_ATTACKS, STYLE_NEUTRAL_POSE, poseFor, styleOf: id => TEMPLATES[id]?.style || null });
 })();

@@ -19,7 +19,6 @@ const actions = new Map([...editor.matchAll(/\{ id: '([a-z_]+)', group: '[^']+',
 const GAME = {
   swing_forehand: 'hatchet_swing', swing_backhand: 'hatchet_swing', swing_cleave: 'hatchet_swing',
   poke_short: 'pickshovel_swing', poke_step: 'pickshovel_swing', poke_long: 'pickshovel_swing',
-  quick_opportunist: 'pickshovel_swing', quick_exhaust: 'pickshovel_swing', quick_backstab: 'pickshovel_swing', quick_mercy: 'pickshovel_swing',
   charged_breaker: 'hatchet_swing', flurry: 'hatchet_swing',
 };
 for (const [actionId, templateId] of Object.entries(GAME)) {
@@ -37,3 +36,28 @@ assert.strictEqual(cleave.windup.yaw, T.TEMPLATES.hatchet_swing.windup.yaw);
 assert.deepStrictEqual(T.poseFor('pickshovel_swing', 1.35), T.poseFor('pickshovel_swing'), 'thrust templates ignore power, like the editor');
 assert.ok(Object.isFrozen(T.TEMPLATES.hatchet_swing.windup), 'templates cannot be mutated through poseFor callers');
 console.log('attack pose templates: editor/game parity ok');
+
+
+// Run the editor's real registry and template path. This also keeps old
+// animation exports for the original four Quick Attacks loadable.
+const editorScope = vm.createContext({ window, TOOL_PRESETS: [] });
+function editorFunction(name) {
+  const start = editor.indexOf('function ' + name + '(');
+  const end = editor.indexOf('\n}\n', start);
+  assert(start >= 0 && end > start);
+  return editor.slice(start, end + 2);
+}
+const start = editor.indexOf('const ACTION_DEFS = [');
+const end = editor.indexOf('\n];', start) + 3;
+assert(start >= 0 && end > start);
+const quickEditorTemplates = vm.runInContext(editor.slice(start, end) + '\n' +
+  ['clonePoseData', 'cloneAnimationTemplate', 'templateForAction'].map(editorFunction).join('\n') +
+  '\nACTION_DEFS.filter(action => action.quickTechniqueId).map(action => [action, templateForAction(action)])', editorScope);
+assert(quickEditorTemplates.length >= 12);
+assert.equal(new Set(quickEditorTemplates.map(([a]) => a.id)).size, quickEditorTemplates.length);
+for (const [action, visual] of quickEditorTemplates) {
+  assert.deepEqual(Array.from(action.statsPath), ['quickAttacks', 'techniques', action.quickTechniqueId]);
+  const runtime = T.poseFor('quick:' + action.quickTechniqueId);
+  for (const key of ['neutral','windup','strike']) assert.equal(JSON.stringify(runtime[key]), JSON.stringify(visual[key]));
+}
+console.log('all Quick Attack editor entries use the matching shared authored pose');
