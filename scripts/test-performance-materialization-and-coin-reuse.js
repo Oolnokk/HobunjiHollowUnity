@@ -97,12 +97,12 @@ async function testMaterialization() {
   const camp={zoneId:'zone',hunters:[],id:'camp',kind:'small'};
   const hunter={camp,id:'h',x:0,y:0}; camp.hunters.push(hunter);
   const api=new Function('state','window','combatDeps','currentArea','sharesPlayerChunk','loadGangConfig',
-    'weaponDef','isAvenger','tribe','placeEntity','makeNeutral',
+    'weaponDef','hunterCombatTier','hunterCombatMetal','isAvenger','tribe','placeEntity','makeNeutral',
     'let buildGeneration=1;const LABEL="Tribe",KEY="tribe",SPECIES_ID="test";\n' +
     block(text,'  function hunterCanMaterialize(','  function makeNeutral(') +
     '\nreturn {materializeHunter,nextGeneration:()=>++buildGeneration};')(
     counters,window,{TILE:64,hostileObjects},()=>area,()=>nearby,()=>configPromise(),
-    ()=>({shapeKey:'shape'}),()=>false,{},()=>true,entity=>{entity.neutral=true;});
+    ()=>({shapeKey:'shape'}),()=>0,()=>'nativeCopper',()=>false,{},()=>true,entity=>{entity.neutral=true;});
   let run=api.materializeHunter(hunter,1);
   assert.equal(await api.materializeHunter(hunter,1),null,'pending build is deduplicated');
   nearby=false; pendingConfig({}); assert.equal(await run,null);

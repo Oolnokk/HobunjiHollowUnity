@@ -5,7 +5,7 @@
   const scriptUrls = [
     "js/farm-buildings.js?v=20261207barnrot2",
     "js/farm-troughs.js?v=20261209nestEvent1",
-    "js/house-pieces.js?v=house-f7685cd4cdd45470&surfaceUv=uv-07ecafa0c4acc8ec"
+    "js/house-pieces.js?v=20261210h417ab8f&surfaceUv=uv-07ecafa0c4acc8ec"
   ]; // Farm building scripts and their independent cache versions.
   if (document.readyState !== 'loading') throw new Error('Classic script group must run during parsing');
   document.write(scriptUrls.map(src => '<script src="' + src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"><\/script>').join('\n'));

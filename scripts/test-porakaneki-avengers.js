@@ -69,6 +69,7 @@ assert.deepEqual([omgurkuCfg.smallCamps.minResidents, omgurkuCfg.smallCamps.maxR
 let currentArea = 'town'; // Player stays off every wilderness map, so the whole hunt runs abstractly.
 let hour = 12;
 let day = 3;
+let townValue = 0; // World-level input for shared progression.
 const hostileObjects = new Set();
 const builds = []; // Captures every BanditCombat.makeEntity request.
 
@@ -122,6 +123,7 @@ const contextWindow = {
     getHour: () => hour, timeDebugSnapshot: () => ({ rawDay: day }), yearNumber: () => 1, tothalCycle: () => 1,
     currentSeason: () => ({ name: 'Stormtide' }),
   },
+  TownMine: { getTownValue: () => townValue },
   DialogueContent: { getNpcDlgState: () => ({ favor: 0, memory: [] }) },
   NpcSocialStimuli: { strongestNear: () => null },
   __farmLog() {},
@@ -129,6 +131,8 @@ const contextWindow = {
 contextWindow.window = contextWindow;
 let nowMs = 1000;
 contextWindow.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
+vm.runInNewContext(read('docs/js/enemy-tier-progression.js'), { window: contextWindow });
+vm.runInNewContext(read('docs/js/metal-rarity.js'), { window: contextWindow });
 vm.runInContext(read('docs/js/porakaneki-camps-runtime.js'), vm.createContext({
   window: contextWindow, fetch: contextWindow.fetch, console, Date, Math, Set, Map, Promise, performance: { now: () => nowMs },
 }), { filename: 'porakaneki-camps-runtime.js' });
@@ -140,6 +144,7 @@ const combatDeps = {
   zoneLayouts, zoneScenes: new Map(),
   EXTERIOR_ZONES: Object.fromEntries(ZONES.map(zoneId => [zoneId, { cols: 96, rows: 96, entryCol: 2, entryRow: 2 }])),
   WATERWAY_TYPES: new Set(), TileType: { PATH: 'path', RAMP: 'ramp', WATERFALL: 'waterfall', SHRUB: 'shrub', ROCK: 'rock' },
+  VERDIGRIS_METAL_KEYS: ['nativeCopper', 'lowTinBronze', 'tinBronze', 'highTinBronze', 'arsenicalBronze', 'leadedBronze'],
   HELD_SHAPE_DEFS: { fishingspear: {}, hatchet: {}, dagger: {} }, craftedToolItemKey: (shape, metal) => `${shape}_${metal}`,
   hostileObjects, getCurrentArea: () => currentArea,
   getActiveGrid: () => null, getActiveCols: () => 96, getActiveRows: () => 96, tileSurfaceYInArea: () => 0,
@@ -372,7 +377,40 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert(riderBuild, 'a nearby Avenger materializes through BanditCombat');
   assert.equal(riderBuild.opts.mountSpecies, 'nazgraku');
   assert.equal(riderBuild.opts.nameOverride, 'Porakaneki Avenger');
-  assert.equal(riderBuild.tier, cfg.avengers.tier);
+  const rolledRider = pora.debugSnapshot().zones[currentArea].camps
+    .find(camp => camp.id === riderBuild.opts.extra.porakanekiCampId)?.hunters
+    .find(hunter => hunter.role === 'avenger' && hunter.index === riderBuild.opts.extra.porakanekiHunterIndex && hunter.dangerTier != null);
+  assert(rolledRider, 'the Avenger danger roll is visible in mobile diagnostics');
+  assert.equal(riderBuild.tier, rolledRider.dangerTier);
+  assert.equal(riderBuild.opts.defOverride.weaponMetalKey, rolledRider.weaponMetal);
+  const progressionCamp = { center: { col: 2, row: 2 }, zoneState: { view: { entry: { x: 2, y: 2 } } } }; // Fixed geography for paired Town Value samples.
+  const samples = (runtime, value, role) => {
+    townValue = value;
+    return Array.from({ length: 256 }, (_, i) => {
+      const hunter = { id: 'progression-test:' + i, camp: progressionCamp, role };
+      const tier = runtime.__test.hunterCombatTier(hunter, {});
+      assert(tier >= 0 && tier <= 7);
+      const metal = runtime.__test.hunterCombatMetal(hunter, tier);
+      assert(combatDeps.VERDIGRIS_METAL_KEYS.includes(metal));
+      assert.equal(runtime.__test.hunterCombatMetal(hunter, 7), metal, 'rig rebuild must not change metal');
+      return { tier, metal: combatDeps.VERDIGRIS_METAL_KEYS.indexOf(metal) };
+    });
+  };
+  for (const [runtime, role] of [[pora, 'resident'], [omg, 'resident'], [pora, 'avenger']]) {
+    const early = samples(runtime, 0, role), late = samples(runtime, 12, role);
+    assert(late.reduce((sum, roll) => sum + roll.tier, 0) > early.reduce((sum, roll) => sum + roll.tier, 0), 'Town Value raises average tribal danger');
+    assert(late.every((roll, i) => roll.tier >= early[i].tier), 'same seeded quantiles follow the increasing world curve');
+    assert(late.reduce((sum, roll) => sum + roll.metal, 0) > early.reduce((sum, roll) => sum + roll.metal, 0), 'higher danger also favors rarer weapon metals');
+  }
+  const nearby = samples(pora, 0, 'resident');
+  const mounted = samples(pora, 0, 'avenger');
+  assert(mounted.every((roll, i) => roll.tier >= nearby[i].tier), 'Avenger bias shifts the same danger quantiles upward');
+  const survivor = { id: 'survivor', camp: progressionCamp };
+  townValue = 0;
+  const originalTier = pora.__test.hunterCombatTier(survivor, {});
+  townValue = 12;
+  assert.equal(pora.__test.hunterCombatTier(survivor, {}), originalTier, 'existing resident does not level up when the town grows');
+  townValue = 0;
   assert.equal(riderBuild.opts.extra.tribeId, 'porakaneki', 'riders fight Omgurku through the shared rival-tribe ecology');
   assert(builds.filter(build => !build.opts.extra.isTribeAvenger).every(build => !build.opts.mountSpecies), 'ordinary hunters stay on foot');
 
@@ -453,7 +491,13 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   const casualtyCohort = intactCohorts.findIndex((size, index) => size === 2 && index > 0); // A minimum-sized patrol with no spare members.
   assert(casualtyCohort >= 0, 'the test fixture includes an independent two-member Omgurku party');
   const victim = omg.travellingHunters(casualtyZoneId, 0).find(hunter => hunter.cohortIndex === casualtyCohort); // A real resident rather than an Avenger or cloned test-only character.
-  assert(victim && omg.slayHunter(victim, 'independent-party-regression'), 'one cohort hunter can die off-screen');
+  assert(victim, 'the casualty is an actual resident');
+  townValue = 0;
+  const oldTier = omg.__test.hunterCombatTier(victim, {}); // Give this real resident an already-rolled build before death.
+  const oldMetal = omg.__test.hunterCombatMetal(victim, oldTier);
+  const oldGeneration = victim.combatGeneration || 0;
+  assert.equal(victim.combatMetalKey, oldMetal);
+  assert(omg.slayHunter(victim, 'independent-party-regression'), 'one cohort hunter can die off-screen');
   tick(0.21);
   const reducedParties = omg.debugSnapshot().zones[casualtyZoneId].camps.find(camp => camp.kind === 'small').huntingParties;
   assert.equal(reducedParties.length, intactCohorts.length - 1, 'only the affected two-hunter party dissolves after a death');
@@ -461,6 +505,15 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   day += 2;
   tick(0.21);
   const revivedCamp = omg.debugSnapshot().zones[casualtyZoneId].camps.find(camp => camp.kind === 'small');
+  assert.equal(victim.combatGeneration, oldGeneration + 1, 'replacement receives a new combat seed');
+  assert.equal(victim.combatTier, null, 'replacement cannot inherit the deceased hunter\'s danger tier');
+  assert.equal(victim.combatMetalKey, null, 'replacement cannot inherit the deceased hunter\'s weapon metal');
+  townValue = 12;
+  const replacementTier = omg.__test.hunterCombatTier(victim, {});
+  const replacementMetal = omg.__test.hunterCombatMetal(victim, replacementTier);
+  assert(replacementTier >= 0 && replacementTier <= 7);
+  assert(combatDeps.VERDIGRIS_METAL_KEYS.includes(replacementMetal));
+  townValue = 0;
   assert.equal(revivedCamp.huntingParties.length, intactCohorts.length, 'a replaced hunter restores the missing independent patrol');
   assert.equal(revivedCamp.residents, intactCohorts.reduce((sum, n) => sum + n, 0), 'off-screen casualty does not change the target total population');
   assert.equal(omg.debugSnapshot().zones[casualtyZoneId].smallCampCount, 1, 'casualty replacement never builds an additional physical camp');
