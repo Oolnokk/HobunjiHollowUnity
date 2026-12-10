@@ -79,7 +79,7 @@ function fixture() {
 }
 {
   const x=fixture();
-  x.handlers.get('load')({type:'load',target:{tagName:'SCRIPT',src:'https://example.test/js/game.js?v=1'}});
+  x.handlers.get('load')({type:'load',target:{tagName:'SCRIPT',src:'https://example.test/js/game.js?test=1'}});
   x.advance(1000);
   assert.match(x.nodes.hobunjiBootProgress.textContent,/1 resources loaded.*game\.js/);
   x.advance(30000);
