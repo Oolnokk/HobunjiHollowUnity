@@ -40,7 +40,7 @@ const world={
 const tileStart=game.indexOf('function tileSpeedAt('),tileEnd=game.indexOf('// ═══',tileStart);
 assert(tileStart>=0&&tileEnd>tileStart);
 vm.runInNewContext(fs.readFileSync('docs/js/projectile-tile-cover.js','utf8'),{window:world});
-world.ProjectileTileCover.init({TileType,NORMAL_TOP:0,PLATEAU_UNIT:1,ROCK_H:.75,isCavernBuildingArea:()=>false});
+world.ProjectileTileCover.init({TileType,NORMAL_TOP:0,PLATEAU_UNIT:1,ROCK_H:.75,getCurrentArea:()=> 'forest',isCavernBuildingArea:()=>false});
 const occupancy=new Function('window','TileType','TILE','currentArea','isSolid','_isZoneArea',
  extract(game,'canOccupyAt','canPlayerOccupyAtHeight')+game.slice(tileStart,tileEnd)+'return canOccupyAt;'
 )(world,TileType,64,'forest',type=>type==='rock',()=>true);
