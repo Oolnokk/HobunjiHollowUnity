@@ -567,6 +567,8 @@
         // which stance actually owns this frame. Restore the live pose before baking.
         if(clearanceContext.allowFit&&window.PlayerJump?.heldPoseGrounded?.()===true&&mesh&&clearance.needsFit(clearanceContext,mesh)){
           const livePosition=this.position.clone(),liveQuaternion=this.quaternion.clone();
+          const liveAxes=window.HobunjiSpeciesPoseScale?.poseDisplacementAxesFor?.(this.position);
+          const savedAxes=liveAxes&&{...liveAxes}; // The Light reference is a temporary fitting probe, not the active stance's displacement map.
           try{
             if(savedPosition&&savedQuaternion){this.position.copy(savedPosition);this.quaternion.copy(savedQuaternion);}
             const fitPose=weaponIdleClass(itemKey,def)||activeSlot==='weapon'?idleStances.lightWeapon:targetPose; // Dual-role tools keep one physical fit; dedicated tools use their own Neutral.
@@ -579,6 +581,7 @@
             clearanceContext.lightReferenceFlailScale=SAP.validFlailLength?.(idleStances.lightWeapon.flailLengthScale)??1;
           }finally{
             this.position.copy(livePosition);this.quaternion.copy(liveQuaternion);this.updateMatrix();
+            if(savedAxes)window.HobunjiSpeciesPoseScale?.recordPoseDisplacementAxes?.(this.position,savedAxes.x,savedAxes.y,savedAxes.z);
           }
         }
       }
@@ -620,6 +623,14 @@
             savedPosition ||= beforePosition; savedQuaternion ||= beforeQuaternion;
           }
         } else clearance?.clear?.(); // Unequip, unsupported assemblies or A/B disable restore the original geometry.
+        // Fit the actual wrist(s), not the holder's origin. The correction
+        // is transient just like the idle/ground stance: no authored pose drift.
+        if(activeSlot==='weapon'&&mesh&&window.ProceduralHandFrameDriver?.fitWeaponReach){
+          const beforeReach=this.position.clone(),beforeReachQ=this.quaternion.clone();
+          if(window.ProceduralHandFrameDriver.fitWeaponReach(this,itemKey)){
+            savedPosition ||= beforeReach;savedQuaternion ||= beforeReachQ;
+          }
+        }
         result = originalUpdateMatrixWorld.call(this, force);
         lastBakedHolderMatrixWorld = this.matrixWorld.clone();
         lastBakedIdlePose = stanceApplied ? targetPose : null; // Never mistake a recently finished swing or the Light fit-reference for the live idle pose.
