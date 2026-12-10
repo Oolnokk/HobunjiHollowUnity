@@ -5,12 +5,15 @@
   const DEADLINE_MS=20*60*1000; // Hard safety limit; successful preparation releases the loader immediately.
   const desktop8GiB = !globalThis.matchMedia?.('(pointer: coarse)')?.matches && (Number(globalThis.navigator?.deviceMemory)>=8 || (!Number(globalThis.navigator?.deviceMemory) && typeof globalThis.matchMedia==='function')); // Desktop fallback assumes 8 GiB system RAM; explicit low-memory/coarse devices keep the smaller budget.
   const IMAGE_BUDGET=(desktop8GiB?1024:512)*1024*1024; // Decoded RGBA estimate, not a browser process or GPU limit.
+  const SHARED_IMAGE_BUDGET=IMAGE_BUDGET-48*1024*1024; // Reserve the portrait owner's separate bounded 48 MiB source cache.
+  const IMAGE_ENTRY_LIMIT=16384; // Bound tiny image keys independently of decoded byte estimates.
   const ART_BUDGET=(desktop8GiB?768:384)*1024*1024; // Estimated generated animal canvas/texture pairs; consumed by full boot art.
   const SOURCE_MANIFEST='config/full-preload-manifest.json';
   const SOURCE_BUDGET=256*1024*1024; // Compressed source bytes, distinct from decoded images and geometry.
   const sources=new Map(); // Exact same-origin URLs, reused by the real audio decoders.
   let sourceBytes=0; // Strong retained compressed-asset budget.
-  const images=new Map(); // Keeps decoded image objects available to the browser's image cache.
+  const images=new Map(); // Canonical shared decoded source LRU, used by preload and real consumers.
+  let imageBytes=0,imageEvictions=0; // Retained decoded bytes, not transient decoder or browser process memory.
   let job=null;
   const imageType=/\.(?:png|jpe?g|webp|gif|svg)$/i;
   const audioType=/\.(?:mp3|m4a|ogg|wav|flac|aac)$/i;
@@ -18,14 +21,40 @@
   const yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0)); // Bounded preparation yields to loading UI.
   function active(generation){return job?.generation===generation&&job.status==='preparing'&&now()<job.deadline;}
   function check(j){if(!active(j.generation))throw Error('startup preload cancelled or deadline reached');}
+  function imageKey(url){return new URL(url,document.baseURI).href;}
+  function getDecodedImage(url){
+    const key=imageKey(url),entry=images.get(key); // LRU access also serves the real portrait/creature consumers.
+    if(!entry)return null;
+    images.delete(key);images.set(key,entry);
+    return entry.image;
+  }
+  function rememberDecodedImage(url,image,evict=true){
+    const key=imageKey(url),bytes=Number(image?.naturalWidth||image?.width)*Number(image?.naturalHeight||image?.height)*4; // RGBA estimate for one strong source reference.
+    if(!Number.isSafeInteger(bytes)||bytes<=0||bytes>SHARED_IMAGE_BUDGET)return false;
+    if(images.has(key)){getDecodedImage(key);return true;}
+    if(evict){
+      while(images.size&&(imageBytes+bytes>SHARED_IMAGE_BUDGET||images.size>=IMAGE_ENTRY_LIMIT)){
+        const oldest=images.keys().next().value; // Drop reference only; existing rendering consumers remain valid.
+        imageBytes-=images.get(oldest).bytes;images.delete(oldest);imageEvictions++;
+      }
+    }
+    if(imageBytes+bytes>SHARED_IMAGE_BUDGET||images.size>=IMAGE_ENTRY_LIMIT)return false;
+    images.set(key,{image,bytes});imageBytes+=bytes;
+    return true;
+  }
+  function releaseArtPins(j){
+    const release=j.releaseArtPins; // Consume once so a stale job cannot release a newer generation's pins.
+    j.releaseArtPins=null;
+    try{release?.();}catch(error){console.warn('[full preload] pin cleanup',error);}
+  }
   function snapshot(){
     if(!job)return null;
-    const {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,zoneReports,art,error,started,finished}=job;
-    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,imageBudgetBytes:IMAGE_BUDGET,artBudgetBytes:ART_BUDGET,deadlineMs:DEADLINE_MS,imageDecodeFailures:job.imageDecodeFailures,imagesOverBudget:job.imagesOverBudget,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
+    const {generation,status,stage,completed,total,bytes,failed,imagesDecoded,audioCached,otherCached,zoneReports,art,error,started,finished}=job;
+    return {generation,status,stage,completed,total,bytes,failed,decodedImageBytes:imageBytes,imagesDecoded,audioCached,otherCached,sourceBytes,imageBudgetBytes:IMAGE_BUDGET,sharedImageBudgetBytes:SHARED_IMAGE_BUDGET,decodedImageEntries:images.size,decodedImageEvictions:imageEvictions,artBudgetBytes:ART_BUDGET,deadlineMs:DEADLINE_MS,imageDecodeFailures:job.imageDecodeFailures,imagesOverBudget:job.imagesOverBudget,shortAudio:job.shortAudio,zoneReports:zoneReports.map(x=>({...x})),art,error,elapsedMs:Math.round((finished||now())-started),fraction:Math.min(1,(job.assetFraction*.5+job.zoneFraction*.4+job.artFraction*.1))};
   }
   function cancel(generation){
     if(job?.generation!==generation||job.status!=='preparing')return;
-    job.status='cancelled';job.finished=now();job.controller.abort();clearTimeout(job.timeout);
+    job.status='cancelled';job.finished=now();job.controller.abort();clearTimeout(job.timeout);releaseArtPins(job);
   }
   function fetchAsset(url,options){
     const resolved=new URL(url,document.baseURI).href;
@@ -33,9 +62,10 @@
     return blob?Promise.resolve(new Response(blob,{status:200,headers:{'Content-Type':blob.type||'application/octet-stream'}})):fetch(url,options);
   }
   function loadImage(url,path){
-    // Populate the actual consumers' source caches where they exist, not only the browser cache.
-    if(path.startsWith('assets/creaturesprites/')&&window.CreatureGeneticsRender?.preloadSource)return window.CreatureGeneticsRender.preloadSource(path);
-    if(/^assets\/(?:portraitsprites|fightersprites|cosmetics)\//.test(path)&&window.preloadPortraitAsset)return window.preloadPortraitAsset(path.slice(7));
+    // Decode before admitting into the shared source cache. Never insert an oversized
+    // image into a consumer cache first; consumer lookups reuse the admitted object.
+    const cached=getDecodedImage(url);
+    if(cached)return Promise.resolve(cached);
     return new Promise((resolve,reject)=>{
       const image=new Image();image.crossOrigin='anonymous';
       image.onload=()=>resolve(image);image.onerror=()=>reject(Error('image load failed '+path));image.src=url;
@@ -50,13 +80,12 @@
     check(j);
     if(!sources.has(url)&&sourceBytes+body.size<=SOURCE_BUDGET){sources.set(url,body);sourceBytes+=body.size;}
     if(imageType.test(path)){
-      if(j.decodedImageBytes<IMAGE_BUDGET&&typeof Image==='function'){
+      if((images.has(url)||imageBytes<SHARED_IMAGE_BUDGET)&&typeof Image==='function'){
         try{
           const image=await loadImage(url,path);
           await image.decode?.();
           check(j);
-          const bytes=image.naturalWidth*image.naturalHeight*4;
-          if(j.decodedImageBytes+bytes<=IMAGE_BUDGET){images.set(url,image);j.decodedImageBytes+=bytes;j.imagesDecoded++;}
+          if(rememberDecodedImage(url,image,false))j.imagesDecoded++; // Preload never evicts useful admitted sources to warm later optional files.
           else j.imagesOverBudget++;
         }catch(error){if(!active(j.generation))throw error;j.imageDecodeFailures++;}
       }else j.imagesOverBudget++;
@@ -131,17 +160,18 @@
       check(j);j.artFraction=1;j.stage='complete';
       j.status=j.failed.length||j.imageDecodeFailures||j.imagesOverBudget||j.shortAudio?.failed||j.shortAudio?.unsupported||j.zoneReports.some(r=>r.status!=='ready')||j.art?.failed||j.art?.skipped?'partial':'ready';
     }catch(error){if(j.status==='preparing'){j.status='partial';j.error=String(error.message||error);j.stage='ended with fallback';}}
-    finally{clearTimeout(j.timeout);j.finished=now();}
+    finally{clearTimeout(j.timeout);j.finished=now();releaseArtPins(j);}
   }
   function start(generation,hooks){
     if(!generation||!hooks||job?.generation===generation)return;
     if(job?.status==='preparing')cancel(job.generation);
-    images.clear();sources.clear();sourceBytes=0;
+    sources.clear();sourceBytes=0; // Decoded immutable URL entries are reusable across world generations.
     const started=now();
-    job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],decodedImageBytes:0,imagesDecoded:0,imageDecodeFailures:0,imagesOverBudget:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController()};
+    job={generation,status:'preparing',stage:'starting',completed:0,total:0,bytes:0,failed:[],imagesDecoded:0,imageDecodeFailures:0,imagesOverBudget:0,audioCached:0,otherCached:0,zoneReports:[],art:null,error:null,started,deadline:started+DEADLINE_MS,finished:null,assetFraction:0,zoneFraction:0,artFraction:0,controller:new AbortController(),releaseArtPins:hooks.releaseArtPins};
     const j=job;
-    j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='20-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();}},DEADLINE_MS);
+    j.timeout=setTimeout(()=>{if(j.status==='preparing'){j.status='partial';j.error='20-minute startup safety limit';j.stage='ended with fallback';j.finished=now();j.controller.abort();releaseArtPins(j);}},DEADLINE_MS);
     void run(j,hooks);
   }
-  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active,fetchAsset,artBudgetBytes:ART_BUDGET});
+  window.FullPreloadRuntime=Object.freeze({start,cancel,snapshot,isActive:active,fetchAsset,getDecodedImage,rememberDecodedImage,artBudgetBytes:ART_BUDGET});
+  window.CreatureGeneticsRender?.adoptSourceCache?.(); // Transfer source loads initiated before this runtime installed.
 })();

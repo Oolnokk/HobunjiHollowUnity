@@ -232,6 +232,17 @@
 
   const _imageCache = new Map(); // url -> Promise<HTMLImageElement>
   const pendingImages = new Map(); // Retain only unfinished elements so a pet can promote an existing download.
+  function adoptSourceCache(){
+    for(const [key,promise] of _imageCache)admitCompletedSource(key,promise); // One-time startup transfer, never a frame scan.
+  }
+  function admitCompletedSource(key,promise){
+    promise.then(image=>{
+      const owner=window.FullPreloadRuntime; // Game source retention is owned by the bounded shared LRU.
+      if(!owner?.rememberDecodedImage||_imageCache.get(key)!==promise)return;
+      _imageCache.delete(key);
+      owner.rememberDecodedImage(key,image);
+    },()=>{if(_imageCache.get(key)===promise)_imageCache.delete(key);});
+  }
   function loadImage(url, urgent = false) {
     const resolvedUrl = docsUrl(url); // Nested Character Studio and ordinary game pages now share one authoritative creature compositor.
     if (_imageCache.has(resolvedUrl)) {
@@ -239,6 +250,8 @@
       if (urgent && pending && 'fetchPriority' in pending) pending.fetchPriority = 'high';
       return _imageCache.get(resolvedUrl);
     }
+    const shared=window.FullPreloadRuntime?.getDecodedImage?.(resolvedUrl); // Reuse the exact admitted decoded source, without a second persistent reference.
+    if(shared)return Promise.resolve(shared);
     const p = new Promise((resolve, reject) => {
       const img = new Image();
       // Without this, an image served from a different origin than the page
@@ -258,9 +271,7 @@
       img.src = resolvedUrl;
     });
     _imageCache.set(resolvedUrl, p);
-    p.then(null, () => { // A temporary image/CDN failure must not poison every later animal frame.
-      if (_imageCache.get(resolvedUrl) === p) _imageCache.delete(resolvedUrl);
-    });
+    admitCompletedSource(resolvedUrl,p); // Authoring previews without the game runtime retain their established cache.
     return p;
   }
 
@@ -1112,7 +1123,7 @@
     return parts.join('|');
   }
 
-  window.CreatureGeneticsRender = { preloadSource: loadImage, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
+  window.CreatureGeneticsRender = { preloadSource: loadImage, adoptSourceCache, composeFrame, genotypeSignature, colorPoolPaintSignature, getLastPatternPaintDebug, prewarm, promoteFrame, patternUrl, eyeStateKey, eyeStatesForKind, eyeSkinTintColor, SPECIES, recolorPixels, recolorKeyedPixels, patternTintColor, fitMaskToImage, hexToRgb, memorySnapshot: () => ({ recolorEntries: _recolorCache.size, recolorEstimatedBytes: recolorBytes, recolorBudgetBytes: RECOLOR_CACHE_BYTES, recolorEntryLimit: RECOLOR_CACHE_LIMIT, recolorStats: { ...recolorStats }, composePending, composeActive, composeFailures, lastComposeFailure, queuedPets: composeQueue.filter(job => job.priority >= 2).length, queuedInitialPets: composeQueue.filter(job => job.priority >= 3).length, queuedNearbyInitial: composeQueue.filter(job => job.priority === 2.5).length, activePixelPriority: activeComposePriority, queuedFarm: composeQueue.filter(job => job.priority === 1).length, composePetStarts, composePromotions, activeCompose: activeComposeJob ? {...activeComposeJob,elapsedMs:Math.max(0,Date.now()-activeComposeJob.startedAt),stageElapsedMs:Math.max(0,Date.now()-(activeComposeJob.stageStartedAt||activeComposeJob.startedAt))} : null, recentPetComposes: recentPetComposes.map(row=>({...row})), petSpritePrefetches }) };
 
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.imageCache', () => _imageCache.size);
   window.HobunjiCacheAudit?.register('CreatureGeneticsRender.recolorCache', () => _recolorCache.size);

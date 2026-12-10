@@ -85,6 +85,20 @@ assert.equal(manager.genotypeFrameSetKey('plain-key'), 'plain-key');
   assert.ok(pairs.every(p => p.front.disposals === 1), 'once the animal is gone its frames are ordinary evictable idle entries');
 }
 
+// Startup art remains resident beyond the normal idle budget but yields to shared memory pressure.
+{
+  const warm=manager.create('warm'),other=manager.create('pressure');
+  const initial=pair(1024),pin={};
+  warm.retain(pin,'first');warm.put('first',initial);warm.releaseWarm(pin);
+  assert.equal(warm.snapshot().livePairs,0);assert.equal(warm.snapshot().warmPairs,1);
+  const bound=pair(1024),avatar={};warm.retain(avatar,'bound');warm.put('bound',bound);
+  for(let i=0;i<40;i++){const owner={};other.retain(owner,'live-'+i);other.put('live-'+i,pair(1024));if(other.snapshot().aggregateEstimatedBytes>other.snapshot().aggregateBudgetBytes)break;}
+  assert.equal(initial.front.disposals,1,'live allocations in another cache can evict warm startup art');
+  assert.equal(bound.front.disposals,0,'memory pressure never disposes a bound texture');
+  assert.equal(warm.snapshot().warmPairs,0);
+  assert(other.snapshot().aggregateOverBudgetBytes>=0);
+}
+
 // Generated frames are cached at display size: long side clamped to half the
 // game canvas width within [512, 1024], never upscaled, aspect preserved.
 {

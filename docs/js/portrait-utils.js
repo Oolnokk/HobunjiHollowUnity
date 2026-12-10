@@ -407,6 +407,8 @@ function loadImg(relPath) {
   });
 
   const tryLoadUrl = (url) => new Promise((resolve, reject) => {
+    const shared=window.FullPreloadRuntime?.getDecodedImage?.(url); // Consume admitted startup sources before requesting another decoded image.
+    if(shared){resolve(shared);return;}
     portraitImageLoadDebug.requests++; // Includes any necessary alternate host requests.
     const img = new Image();
     img.crossOrigin = 'anonymous';

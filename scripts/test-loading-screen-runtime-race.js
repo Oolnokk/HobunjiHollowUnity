@@ -248,7 +248,7 @@ async function settle(promise) {
   assert.equal(runtime.isVisible(),false,'finished residency and quiet window dismiss loader');
   assert.equal(documentStub.body.querySelector('#hlsPreloadStatus').textContent,'Finishing arrival preparation…','ordinary arrival retains its own completion label');
   assert.ok(cancelled.some(([g,r])=>g===gen&&r==='loader closed'),'finalize notifies generation owner');
-  // Art has a separate one-minute deadline even when geometry took time.
+  // Art has a separate five-minute deadline even when geometry took time.
   residency={status:'preparing',loaded:1,total:9};
   windowStub.CreatureGeneticsRender={memorySnapshot:()=>({queuedInitialPets:1})};
   await settle(runtime.show({reason:'map-change'}));
@@ -258,11 +258,40 @@ async function settle(promise) {
   residency={status:'ready',loaded:9,total:9};
   assert.equal(runtime.markAreaPrepared(artGen),true);
   await advance(120);
-  await advance(59000);
-  assert.equal(runtime.isVisible(),true,'pending arrival art gets almost a full minute after geometry completion');
-  await advance(1000);
+  await advance(299000);
+  assert.equal(runtime.isVisible(),true,'pending arrival art gets almost five minutes after geometry completion');
+  await advance(1120);
+  assert.equal(runtime.isVisible(),true,'timeout must not silently expose gameplay');
+  const fallbackButton=rootEl.querySelector('#hlsContinueStreaming');
+  assert.equal(fallbackButton.style.display,'block');
+  assert.equal(runtime.getDebug().settle.outcome,'awaiting-streaming-consent');
+  fallbackButton.onclick();
   await artWait;
-  assert.equal(runtime.isVisible(),false,'stuck arrival art cannot block entry beyond the one-minute budget');
+  assert.equal(runtime.isVisible(),false,'explicit consent permits fallback');
+  assert.equal(runtime.getDebug().settle.outcome,'continued-with-streaming');
+  await advance(120);
+  assert.equal(runtime.isVisible(),false,'queued stale polling cannot reopen a completed loader');
+  // A terminal residency fallback must not silently proceed even when the local frame is ready.
+  residency={status:'fallback',loaded:1,total:9};
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({})};
+  await settle(runtime.show({reason:'map-change'}));
+  const fallbackGen=runtime.getDebug().generation;
+  const fallbackWait=runtime.hide('map-ready');
+  assert.equal(runtime.markAreaPrepared(fallbackGen),true);
+  await advance(120);await advance(1000);
+  assert.equal(runtime.isVisible(),true);assert.equal(fallbackButton.style.display,'block');
+  fallbackButton.onclick();await advance(5000);await fallbackWait;
+  assert.equal(runtime.isVisible(),false,'terminal fallback requires consent');
+  // A slow successful arrival can still finish automatically after the deadline.
+  residency={status:'ready',loaded:9,total:9};
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({queuedInitialPets:1})};
+  await settle(runtime.show({reason:'map-change'}));
+  const slowGen=runtime.getDebug().generation,slowWait=runtime.hide('map-ready');
+  assert.equal(runtime.markAreaPrepared(slowGen),true);
+  await advance(300120);assert.equal(fallbackButton.style.display,'block');
+  windowStub.CreatureGeneticsRender={memorySnapshot:()=>({})};
+  await advance(120);await advance(1000);await slowWait;
+  assert.equal(runtime.isVisible(),false,'readiness automatically dismisses a slow arrival');
   // A full startup job may take much longer than ordinary arrival settling.
   let fullJob={status:'preparing',generation:0,stage:'building maps',fraction:.5};
   windowStub.FullPreloadRuntime={snapshot:()=>fullJob};

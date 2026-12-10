@@ -7,6 +7,9 @@
   const desktop8GiB = !globalThis.matchMedia?.('(pointer: coarse)')?.matches && (Number(globalThis.navigator?.deviceMemory)>=8 || (!Number(globalThis.navigator?.deviceMemory) && typeof globalThis.matchMedia==='function')); // Desktop defaults assume 8 GiB RAM, not VRAM; explicit low-memory/coarse devices retain the old limits.
   const UNUSED_BYTES_LIMIT = (desktop8GiB ? 96 : 24) * 1024 * 1024; // Per-cache estimated CPU canvas + GPU pair budget for unused frames.
   const UNUSED_ENTRY_LIMIT = desktop8GiB ? 256 : 64; // Also bounds tiny textures and key strings.
+  const TOTAL_BYTES_LIMIT=(desktop8GiB?768:384)*1024*1024; // Combined generated-art estimate across cache owners, including warm preload frames.
+  const WARM_ENTRY_LIMIT=4096; // Bound startup metadata even for unusually tiny generated frames.
+  let aggregateBytes=0; // Updated on allocation/eviction, not by per-frame scans.
   const WORKING_SET_MS = 30000; // How long an on-screen animal's other frames (blink, run cycle) stay protected after last use.
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -36,11 +39,13 @@
     const frameSetOf = typeof options.frameSetOf === 'function' ? options.frameSetOf : key => key;
     const setOwners = new Map(); // Set key -> number of owners currently bound to any of its frames.
     const entries = new Map(); // Key -> pair, estimated bytes, and live reference count.
-    const unused = new Map(); // Least-recently-used idle entries, insertion ordered.
+    const unused = new Map(); // Least-recently-used ordinary idle entries, insertion ordered.
+    const warmUnused=new Map(); // Separate evictable startup tier; ordinary trim never scans preloaded art.
     const waitingRefs = new Map(); // Temporary cutscene preload pins can precede asynchronous texture creation.
     const owners = new WeakMap(); // Avatar -> current key; never keeps an avatar alive itself.
     let unusedBytes = 0; // Tracks idle allocation estimates without scanning scenes.
     let totalBytes = 0; // Tracks all generated allocation estimates, including live material maps.
+    let warmBytes=0; // Startup tier is idle, not a permanent live reference.
     let evictions = 0; // Reported in the existing mobile performance snapshot.
 
     function inWorkingSet(key, entry) {
@@ -56,26 +61,48 @@
     }
 
     function touchUnused(key, entry) {
-      if (unused.has(key)) unused.delete(key);
-      else unusedBytes += entry.bytes;
-      unused.set(key, entry);
+      const tier=entry.warm?warmUnused:unused; // Keep the hot ordinary LRU separate from startup retention.
+      if(tier.has(key))tier.delete(key);
+      else if(entry.warm)warmBytes+=entry.bytes;
+      else unusedBytes+=entry.bytes;
+      tier.set(key,entry);
     }
-
+    function removeUnused(key,entry){
+      if(warmUnused.delete(key))warmBytes-=entry.bytes;
+      if(unused.delete(key))unusedBytes-=entry.bytes;
+    }
+    function evict(key,entry){
+      removeUnused(key,entry);
+      totalBytes-=entry.bytes;aggregateBytes-=entry.bytes;
+      entries.delete(key);pairMap.delete(key);
+      mirrors?.front.delete(key);mirrors?.back.delete(key);
+      entry.pair.front?.dispose?.();
+      if(entry.pair.back!==entry.pair.front)entry.pair.back?.dispose?.();
+      evictions++;
+    }
+    function trimPressure(protectedKey=null,includeWorkingSet=false){
+      for(const tier of [warmUnused,unused]){
+        for(const [key,entry] of tier){
+          if(aggregateBytes<=TOTAL_BYTES_LIMIT)return;
+          if(key===protectedKey||(!includeWorkingSet&&inWorkingSet(key,entry)))continue;
+          evict(key,entry); // Unbound only; live material maps cannot be disposed here.
+        }
+      }
+    }
     function trim(protectedKey = null) {
       for (const [key, entry] of unused) {
-        if (unusedBytes <= UNUSED_BYTES_LIMIT && unused.size <= UNUSED_ENTRY_LIMIT) break;
-        if (key === protectedKey) continue; // Give a newly completed compose a chance to bind before it can be evicted.
-        if (inWorkingSet(key, entry)) continue; // An on-screen animal is still cycling through this frame.
-        unused.delete(key);
-        unusedBytes -= entry.bytes;
-        totalBytes -= entry.bytes;
-        entries.delete(key);
-        pairMap.delete(key);
-        mirrors?.front.delete(key);
-        mirrors?.back.delete(key);
-        entry.pair.front?.dispose?.();
-        if (entry.pair.back !== entry.pair.front) entry.pair.back?.dispose?.();
-        evictions++;
+        if(unusedBytes<=UNUSED_BYTES_LIMIT&&unused.size<=UNUSED_ENTRY_LIMIT)break;
+        if(key===protectedKey||inWorkingSet(key,entry))continue;
+        evict(key,entry);
+      }
+      while(warmUnused.size>WARM_ENTRY_LIMIT){
+        const [key,entry]=warmUnused.entries().next().value; // Oldest unbound startup entry.
+        evict(key,entry);
+      }
+      if(aggregateBytes>TOTAL_BYTES_LIMIT){
+        // Prefer stale unbound art across both caches before sacrificing recently used animation frames.
+        for(const cache of caches)cache.trimPressure(cache===api?protectedKey:null,false);
+        if(aggregateBytes>TOTAL_BYTES_LIMIT)for(const cache of caches)cache.trimPressure(cache===api?protectedKey:null,true);
       }
     }
 
@@ -100,7 +127,7 @@
       pairMap.set(key, pair);
       mirrors?.front.set(key, pair.front);
       mirrors?.back.set(key, pair.back);
-      totalBytes += entry.bytes;
+      totalBytes += entry.bytes; aggregateBytes += entry.bytes;
       if (!entry.refs) touchUnused(key, entry);
       trim(key);
       return pair;
@@ -114,7 +141,7 @@
       if (next) {
         next.refs++;
         next.lastUsedAt = now();
-        if (unused.delete(key)) unusedBytes -= next.bytes;
+        removeUnused(key,next);next.warm=false; // A real actor consumes the startup tier; later release follows normal idle policy.
         owners.set(owner, key);
       } else if (key != null) {
         waitingRefs.set(key, (waitingRefs.get(key) || 0) + 1);
@@ -136,22 +163,22 @@
       else waitingRefs.delete(key);
     }
 
-    function release(owner) {
+    function release(owner,warm=false) {
       const key = owners.get(owner); // Idempotent cleanup, including repeated disposal wrappers.
       owners.delete(owner);
       const entry = entries.get(key);
-      if (entry && --entry.refs === 0) touchUnused(key, entry);
+      if (entry && --entry.refs === 0) {entry.warm=warm;touchUnused(key, entry);}
       else if (!entry && key != null) releaseWaiting(key);
       adjustSetOwners(key, -1);
       trim();
     }
 
     function snapshot() {
-      return { name, entries: entries.size, livePairs: entries.size - unused.size, unusedPairs: unused.size, pinnedFrameSets: setOwners.size, estimatedBytes: totalBytes, unusedEstimatedBytes: unusedBytes, unusedBudgetBytes: UNUSED_BYTES_LIMIT, unusedEntryLimit: UNUSED_ENTRY_LIMIT, evictions }; // On-demand scalars for mobile memory reports.
+      return { name, entries: entries.size, livePairs: entries.size - unused.size - warmUnused.size, unusedPairs: unused.size + warmUnused.size, pinnedFrameSets: setOwners.size, estimatedBytes: totalBytes, unusedEstimatedBytes: unusedBytes, unusedBudgetBytes: UNUSED_BYTES_LIMIT, unusedEntryLimit: UNUSED_ENTRY_LIMIT, warmPairs:warmUnused.size,warmEstimatedBytes:warmBytes,aggregateEstimatedBytes:aggregateBytes,aggregateBudgetBytes:TOTAL_BYTES_LIMIT,aggregateOverBudgetBytes:Math.max(0,aggregateBytes-TOTAL_BYTES_LIMIT), evictions }; // On-demand scalars for mobile memory reports.
     }
 
     const keyFor = owner => owners.get(owner) ?? null; // The generated frame this owner currently has bound (or is waiting on).
-    const api = { get, put, retain, release, trim, snapshot, keyFor }; // Narrow shared owner API used by farm and game.js.
+    const api = { get, put, retain, release, releaseWarm:owner=>release(owner,true), trim, trimPressure, snapshot, keyFor }; // Narrow shared owner API used by farm and game.js.
     caches.add(api);
     return api;
   }

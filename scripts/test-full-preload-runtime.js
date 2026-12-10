@@ -30,8 +30,22 @@ async function complete(){for(let i=0;i<1000&&api.snapshot()?.status==='preparin
   const count=requests.length;assert.equal(await (await api.fetchAsset('assets/audio/sfx/a.ogg')).text(),'12345');
   assert.equal(requests.length,count,'real decoders read retained bytes without network');
   api.cancel(1);assert.equal(api.snapshot().status,'ready','closing finished loader preserves resident bytes');
-  api.start(2,{zoneIds:[],prepareZone:()=>true,zoneStatus:()=>null});
+  const budget=s.sharedImageBudgetBytes; // Exercise the actual shared retention policy without allocating enormous canvases.
+  const fake=(width,height)=>({naturalWidth:width,naturalHeight:height});
+  const big=fake(Math.floor(budget/4),1),small=fake(64,64);
+  assert.equal(api.rememberDecodedImage('assets/big.png',big,false),true);
+  assert.equal(api.rememberDecodedImage('assets/small.png',small,false),false,'preload over-budget asset never enters the shared cache');
+  assert.equal(api.getDecodedImage('assets/big.png'),big);
+  assert.equal(api.getDecodedImage('assets/small.png'),null);
+  assert.equal(api.rememberDecodedImage('assets/oversized.png',fake(Math.floor(budget/4)+1,1)),false);
+  assert.equal(api.getDecodedImage('assets/big.png'),big,'oversized image cannot flush useful art');
+  assert.equal(api.rememberDecodedImage('assets/small.png',small),true,'runtime source admission can replace stale preload art');
+  assert.equal(api.getDecodedImage('assets/big.png'),null);
+  assert.equal(api.getDecodedImage('assets/small.png'),small,'consumer receives the same admitted image');
+  assert.equal(api.snapshot().decodedImageBytes,64*64*4);
+  let cleanup=0;
+  api.start(2,{zoneIds:[],prepareZone:()=>true,zoneStatus:()=>null,releaseArtPins:()=>cleanup++});
   api.cancel(2);await advance();assert.equal(api.snapshot().status,'cancelled');
-  assert.equal(api.isActive(2),false);
+  assert.equal(api.isActive(2),false);assert.equal(cleanup,1,'cancel releases reservations once even if asynchronous startup settles later');
   console.log('Full preload inventory, short audio, terrain order, cache reuse, and cancellation passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
