@@ -260,9 +260,19 @@ assert.equal(areaFootprints.providerIds().length,0,'music cave also unregisters 
 assert.equal(events.count('hobunji-kurraya-puzzle-note'),0,'cave teardown unregisters live music events');
 assert.equal(parent.children.length,0,'cave teardown has no permanent authored scene nodes');
 {
-  const high=compose({THREE,parent,room,id:'world-level-fire',kind:'fireSconces',y:0,area,authoredCliffDoor:true,sconceCount:4,isActive:()=>true});
+  let highCompleted=0; // Count only the new high-tier puzzle solve.
+  const high=compose({THREE,parent,room,id:'world-level-fire',kind:'fireSconces',y:0,area,authoredCliffDoor:true,sconceCount:4,
+    isActive:()=>true,onSolved:()=>{highCompleted++;},DynamicSurfaces:dynamicSurfaces,AreaFootprintBlockers:areaFootprints,
+    groundFire:{intersects:(scope,x,z)=>scope===area&&hot.has(x+','+z)},
+    getPlayerPosition:()=>({x:0,z:0}),getPlayerY:()=>0,
+  });
   assert.equal(high.sconces.length,4,'late world fire puzzles contain four targets');
   assert(high.sconces.every(s=>Math.abs(s.x-(room.x+room.w/2))>=2.5),'extra targets never occupy the central passage');
+  for(const sconce of high.sconces.slice(0,3)){hot.add(sconce.x+','+sconce.z);high.tick(.016);hot.clear();}
+  assert.equal(highCompleted,0,'three targets cannot open a four-target gate');
+  const last=high.sconces[3];
+  hot.add(last.x+','+last.z);high.tick(.016);hot.clear();
+  assert.equal(highCompleted,1,'the fourth target opens the gate exactly once');
   high.dispose();
 }
 console.log('Puzzle Cave chambers: manual instrument notes, plate-only score reveal, dual fire sconces, gate rising, one-shot solve and disposal PASS.');
