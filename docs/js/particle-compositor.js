@@ -60,8 +60,9 @@
     return values[i]+(values[i+1]-values[i])*(p-i);
   }
   function rng(seed) {let x=seed>>>0;return ()=>{x=(Math.imul(1664525,x)+1013904223)>>>0;return x/4294967296;};}
+  const AIR_PUFF_STYLE=Object.freeze({id:'air-puff',label:'Air puff',shape:'air-puff',motion:'wisp',blend:'normal',size:.057,life:.48,speed:.023}); // Compositor-only cached silhouette; never enters weapon enchantment choices.
   function magicPresets() {
-    return Object.values(global.WeaponEnchantmentVFX?.ALIGNMENTS||{}).flatMap(a=>a.effects.map(e=>({id:e.id,label:e.label,style:e,alignment:a.id})));
+    return [...Object.values(global.WeaponEnchantmentVFX?.ALIGNMENTS||{}).flatMap(a=>a.effects.map(e=>({id:e.id,label:e.label,style:e,alignment:a.id}))),{id:AIR_PUFF_STYLE.id,label:AIR_PUFF_STYLE.label,style:AIR_PUFF_STYLE,alignment:'Status'}];
   }
   function preset(key) {
     const base={name:key,burst:14,size:.264,sizeRandom:.5,life:.705,lifeRandom:.225/.705,gravity:3.8,radius:.15,distribution:'ring-edge',motion:'dig',spin:4,texture:'assets/textures/canvas.png',sizeCurve:[1,1,1,1,1],opacityCurve:[1,1,1,1,1]}; // Exact initial ranges of the former wildlife dig spray.

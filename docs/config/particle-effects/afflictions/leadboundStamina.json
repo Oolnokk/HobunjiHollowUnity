@@ -77,27 +77,5 @@
       "facing": "ground"
     }
   ],
-  "surfaces": [
-    {
-      "name": "Dull leaden extremities",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "leftFoot",
-        "rightFoot"
-      ],
-      "outline": 0,
-      "color": "#565e6d",
-      "opacity": 0.5,
-      "patches": [
-        {
-          "x": 0.5,
-          "y": 0.5,
-          "rx": 0.75,
-          "ry": 0.6
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

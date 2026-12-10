@@ -76,32 +76,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Heavy dull shoulder shading",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#514d58",
-      "opacity": 0.3,
-      "patches": [
-        {
-          "x": 0.22,
-          "y": 0.47,
-          "rx": 0.22,
-          "ry": 0.13
-        },
-        {
-          "x": 0.78,
-          "y": 0.47,
-          "rx": 0.22,
-          "ry": 0.13
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

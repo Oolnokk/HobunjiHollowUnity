@@ -74,27 +74,5 @@
       "enabled": false
     }
   ],
-  "surfaces": [
-    {
-      "name": "Pale drained hand coloration",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "leftHand",
-        "rightHand"
-      ],
-      "outline": 0,
-      "color": "#b4aaa4",
-      "opacity": 0.52,
-      "patches": [
-        {
-          "x": 0.5,
-          "y": 0.5,
-          "rx": 0.75,
-          "ry": 0.75
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

@@ -73,15 +73,5 @@
       "outlineThickness": 6
     }
   ],
-  "effectMode": "cycle",
-  "surfaces": [
-    {
-      "name": "Planar charcoal",
-      "mode": "burn",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0
-    }
-  ]
+  "effectMode": "cycle"
 }

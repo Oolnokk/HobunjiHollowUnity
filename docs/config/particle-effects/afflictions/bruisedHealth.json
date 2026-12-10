@@ -74,38 +74,5 @@
       "enabled": false
     }
   ],
-  "surfaces": [
-    {
-      "name": "Feathered purple bruises",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#5f356c",
-      "opacity": 0.64,
-      "patches": [
-        {
-          "x": 0.34,
-          "y": 0.61,
-          "rx": 0.2,
-          "ry": 0.13
-        },
-        {
-          "x": 0.67,
-          "y": 0.78,
-          "rx": 0.13,
-          "ry": 0.1
-        },
-        {
-          "x": 0.54,
-          "y": 0.45,
-          "rx": 0.13,
-          "ry": 0.08
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

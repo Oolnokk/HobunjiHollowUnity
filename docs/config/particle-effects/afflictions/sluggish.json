@@ -76,21 +76,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Sticky muted wrist coating",
-      "mode": "reveal",
-      "shape": "blotches",
-      "regions": [
-        "leftHand",
-        "rightHand"
-      ],
-      "outline": 0,
-      "color": "#77869c",
-      "opacity": 0.46,
-      "coverage": 0.23,
-      "seed": 476
-    }
-  ],
   "effectMode": "cycle"
 }

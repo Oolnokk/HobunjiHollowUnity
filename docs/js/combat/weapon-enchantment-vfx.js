@@ -501,6 +501,13 @@
       for (const [x, y, r] of [[17, -14, 6], [21, 10, 4], [-18, -16, 5]]) { context.beginPath(); context.arc(x, y, r, 0, Math.PI * 2); context.fill(); }
     } else if (shape === 'thread') {
       context.lineWidth = 9; context.beginPath(); context.moveTo(-7, -28); context.bezierCurveTo(10, -10, -12, 7, 7, 28); context.stroke();
+    } else if (shape === 'air-puff') {
+      // Soft, overlapping cloud lobes derived from the cached orb/splash shapes; one sprite, no extra draw pass.
+      for (const [x,y,r] of [[-12,4,14],[0,-7,17],[13,3,13],[1,11,13]]) {
+        const g=context.createRadialGradient(x,y,r*.18,x,y,r);
+        g.addColorStop(0,'rgba(255,255,255,.95)');g.addColorStop(.55,'rgba(255,255,255,.8)');g.addColorStop(1,'rgba(255,255,255,0)');
+        context.fillStyle=g;context.beginPath();context.arc(x,y,r,0,Math.PI*2);context.fill();
+      }
     } else if (shape === 'wisp') {
       const gradient = context.createLinearGradient(0, -28, 0, 28); // Used to make Ohthic wisps transparent at both ends instead of sprite-like solids.
       gradient.addColorStop(0, 'rgba(255,255,255,0)'); gradient.addColorStop(.42, 'rgba(255,255,255,.85)'); gradient.addColorStop(1, 'rgba(255,255,255,0)');

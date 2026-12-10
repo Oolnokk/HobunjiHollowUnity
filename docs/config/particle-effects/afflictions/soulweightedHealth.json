@@ -73,26 +73,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Kanthic debt stains",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#483651",
-      "opacity": 0.43,
-      "patches": [
-        {
-          "x": 0.5,
-          "y": 0.63,
-          "rx": 0.32,
-          "ry": 0.25
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

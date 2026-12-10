@@ -74,20 +74,5 @@
       "enabled": false
     }
   ],
-  "surfaces": [
-    {
-      "name": "Adhered dark clots",
-      "mode": "reveal",
-      "shape": "blotches",
-      "regions": [
-        "portrait"
-      ],
-      "color": "#501a28",
-      "opacity": 0.82,
-      "outline": 0,
-      "coverage": 0.16,
-      "seed": 619
-    }
-  ],
   "effectMode": "cycle"
 }

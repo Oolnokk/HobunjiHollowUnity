@@ -25,14 +25,11 @@ assert.equal(vomit.layers[0].outline2D,false);
 assert.equal(vomit.layers[0].opacity,.75);
 assert.equal(vomit.layers[0].burst,7);
 assert.equal(vomit.layers[0].size,.14);
-// Black Stamina's sweat must reach all three sockets under the 12-particle status budget.
-const sweat=JSON.parse(read(base+'afflictions/blackStamina.json')).layers[0];
-assert.deepEqual(sweat.anchors,['head','leftShoulder','rightShoulder']);
-assert.equal(sweat.rate,4);assert.equal(sweat.opacity,.92);assert.equal(sweat.size,.085);
-assert.equal(sweat.orientation,'velocity');assert.equal(sweat.spin,0);
-assert.equal(sweat.inheritRotation,false);assert.equal(sweat.speed,0);
-assert.ok(sweat.gravity>0&&sweat.glow===0&&sweat.rate>0&&sweat.burst===0);
-assert.ok(sweat.anchors.length*(sweat.burst+Math.ceil(sweat.rate*sweat.life*(1+sweat.lifeRandom))+2)<=12);
+// Exhaustion is a short expanding mouth puff, not falling sweat.
+const puff=JSON.parse(read(base+'afflictions/blackStamina.json')).layers[0];
+assert.equal(puff.anchor,'mouth');assert.deepEqual(puff.anchors,[]);assert.equal(puff.magicId,'air-puff');
+assert.ok(puff.gravity<0&&puff.speed>0&&puff.glow===0&&puff.rate>0&&puff.burst===0);
+assert.equal(puff.blend,'normal');assert.equal(puff.opacityCurve.at(-1),0);assert.ok(puff.sizeCurve.at(-1)>puff.sizeCurve[0]);
 vm.runInNewContext(read('docs/js/actor-surface-effects.js'),{window});
 vm.runInNewContext(read('docs/js/particle-compositor.js'),{window});
 // Authored pre-softening visual tuning is retained; only the outlines are disabled.
@@ -40,13 +37,13 @@ for(const entry of manifest.entries){
   const recipe=window.ParticleCompositor.normalize(JSON.parse(read(base+entry.path)));
   const {particles,sprites}=window.ParticleCompositor.capacityFor(recipe);
   for(const l of recipe.layers.filter(l=>l.enabled))assert.equal(l.outline2D,false);
-  for(const surface of recipe.surfaces||[])assert.equal(surface.outline,0);
+  assert.equal(recipe.surfaces.length,0,entry.id+' must not paint surfaces');
   assert.ok(particles<=12&&sprites<=20,entry.id+' cannot fit all its anchors/layers into the live status budget');
   if(entry.instantPath)assert.equal(JSON.parse(read(base+entry.instantPath)).effectMode,'instant');
 }
 for(const id of ['bruisedHealth','congealedHealth','enfeebled','inhibited']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
-  assert.ok(recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be paint-only');
+  assert.ok(!recipe.surfaces?.length&&recipe.layers.every(l=>l.enabled===false),id+' must be silent');
 }
 for(const id of ['drunkenFooting','drunkenHealth','shamblingFooting','knockdown','exhausted']){
   const recipe=JSON.parse(read(base+'afflictions/'+id+'.json'));
@@ -60,7 +57,7 @@ for(const id of ['bleedingHealth','woundedStamina','woundedHealth','rentHealth',
   assert.ok(!recipe.surfaces?.length,id+' must not paint cuts');
 }
 const statusSource=read('docs/js/status-vfx.js');
-assert.doesNotMatch(statusSource,/HobunjiCharacterSpine|setInjury|updatePosture|fullPortraitCuts|bodySpaceCuts/);
+assert.doesNotMatch(statusSource,/HobunjiCharacterSpine|setInjury|updatePosture|fullPortraitCuts|bodySpaceCuts|ActorSurfaceEffects/);
 console.log(expected.length+' authored status recipes cover all core and extension resource definitions');
 
 
@@ -75,7 +72,7 @@ console.log(expected.length+' authored status recipes cover all core and extensi
     Combat:{deps:{player,getPlayerMesh:()=>root}},WorldRenderPipeline:{getActiveScene:()=>scene},
     ParticleAnatomy:{create:()=>({})},
     ParticleCompositor:{load:id=>Promise.resolve(defs.get(id)),capacityFor:window.ParticleCompositor.capacityFor,playAtAnchor(id,_root,options){if(id.endsWith('-burst')){lastOptions=id;return null;}plays++;lastOptions=options;const instance={disposed:false,spriteCapacity:window.ParticleCompositor.capacityFor(defs.get(id)).sprites,dispose(){this.disposed=true;}};active.push(instance);return instance;}},
-    ActorSurfaceEffects:{apply(){applies++;return Promise.resolve();},clear(){clears++;},needsRefresh:()=>false,setBuildup(){}}
+    ActorSurfaceEffects:{apply(){applies++;throw Error('Status painting must never run');},clear(){clears++;throw Error('Status painting must never run');}}
   };
   vm.runInNewContext(read('docs/js/status-vfx.js'),{window:live,document:{baseURI:'https://example.invalid/'},Date:{now:()=>time}});
   const advance=async(ms=125)=>{time+=ms;tick({deltaMs:ms});for(let i=0;i<6;i++)await Promise.resolve();};
@@ -86,11 +83,11 @@ console.log(expected.length+' authored status recipes cover all core and extensi
   live.StatusVfx.trigger(player,'woundedHealth');assert.equal(lastOptions,'status-woundedHealth-burst');
   live.StatusVfx.trigger(player,'bruisedHealth');assert.equal(lastOptions,'status-woundedHealth-burst','un-authored bursts are ignored');
   live.StatusVfx.initialize(player);assert.ok(enabled);await advance();await advance();
-  assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are paint-only or intentionally silent');
-  assert.equal(applies,1);assert.equal(lastOptions.requireComplete,true);
-  root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(clears,1);
-  root.parent=scene;await advance();assert.equal(plays,2,'player effects return after a long area transition');assert.equal(applies,2);
+  assert.equal(plays,1,'only Black Stamina reserves sprites; bruises and Exhausted are intentionally silent');
+  assert.equal(applies,0);assert.equal(lastOptions.requireComplete,true);
+  root.parent=otherScene;await advance(6000);assert.equal(active[0].disposed,true);assert.equal(clears,0);
+  root.parent=scene;await advance();assert.equal(plays,2,'player effects return after a long area transition');assert.equal(applies,0);
   player.exhaustion.active=false;live.StatusVfx.changed(player,'bruisedHealth',0);await advance();
   assert.equal(active[1].disposed,true);assert.equal(enabled,false);assert.equal(live.StatusVfx.debugSnapshot().actors,0);
-  console.log('Status runtime: paint-only allocation, full-budget loops, long player transition and cleanup verified');
+  console.log('Status runtime: no painting, full-budget loops, long player transition and cleanup verified');
 })().catch(err=>{console.error(err);process.exitCode=1;});

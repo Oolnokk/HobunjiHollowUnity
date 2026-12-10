@@ -78,18 +78,5 @@
       "outlineThickness": 6
     }
   ],
-  "effectMode": "cycle",
-  "surfaces": [
-    {
-      "name": "Planar frost sheen",
-      "mode": "frost",
-      "regions": [
-        "leftHand",
-        "rightHand",
-        "leftFoot",
-        "rightFoot"
-      ],
-      "outline": 0
-    }
-  ]
+  "effectMode": "cycle"
 }

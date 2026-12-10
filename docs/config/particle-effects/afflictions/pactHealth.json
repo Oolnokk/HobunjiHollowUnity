@@ -73,35 +73,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Dark protective pact threads",
-      "mode": "reveal",
-      "shape": "strips",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#8b68ad",
-      "ink": "#342340",
-      "opacity": 0.7,
-      "strips": [
-        {
-          "x": 0.39,
-          "y": 0.58,
-          "length": 0.24,
-          "width": 0.008,
-          "angle": -65
-        },
-        {
-          "x": 0.61,
-          "y": 0.58,
-          "length": 0.24,
-          "width": 0.008,
-          "angle": 65
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

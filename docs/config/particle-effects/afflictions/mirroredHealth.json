@@ -73,32 +73,5 @@
       "occludesActor": true
     }
   ],
-  "surfaces": [
-    {
-      "name": "Cool reflective sheen",
-      "mode": "reveal",
-      "shape": "patches",
-      "regions": [
-        "portrait"
-      ],
-      "outline": 0,
-      "color": "#c6d7e6",
-      "opacity": 0.23,
-      "patches": [
-        {
-          "x": 0.3,
-          "y": 0.5,
-          "rx": 0.18,
-          "ry": 0.32
-        },
-        {
-          "x": 0.72,
-          "y": 0.72,
-          "rx": 0.13,
-          "ry": 0.23
-        }
-      ]
-    }
-  ],
   "effectMode": "cycle"
 }

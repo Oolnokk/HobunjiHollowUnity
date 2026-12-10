@@ -33,7 +33,7 @@
       "category": "affliction",
       "recipe": "status-congealedHealth",
       "path": "afflictions/congealedHealth.json",
-      "metaphor": "Adhered dark clots"
+      "metaphor": "No persistent VFX; surface treatment removed."
     },
     {
       "id": "rentHealth",
@@ -49,7 +49,7 @@
       "category": "affliction",
       "recipe": "status-infectedStamina",
       "path": "afflictions/infectedStamina.json",
-      "metaphor": "Localized unhealthy discoloration; Rare sickly abdominal vapor",
+      "metaphor": "Rare sickly abdominal vapor",
       "instantPath": "afflictions/infectedStamina-burst.json",
       "instantRecipe": "status-infectedStamina-burst"
     },
@@ -67,7 +67,7 @@
       "category": "affliction",
       "recipe": "status-frostbittenStamina",
       "path": "afflictions/frostbittenStamina.json",
-      "metaphor": "Planar frost sheen; Tiny ice glints on frost-coated extremities",
+      "metaphor": "Tiny ice glints on frost-coated extremities",
       "instantPath": "afflictions/frostbittenStamina-burst.json",
       "instantRecipe": "status-frostbittenStamina-burst"
     },
@@ -85,7 +85,7 @@
       "category": "affliction",
       "recipe": "status-bruisedHealth",
       "path": "afflictions/bruisedHealth.json",
-      "metaphor": "Feathered purple bruises"
+      "metaphor": "No persistent VFX; surface treatment removed."
     },
     {
       "id": "shatteredStamina",
@@ -103,7 +103,7 @@
       "category": "affliction",
       "recipe": "status-poisonedHealth",
       "path": "afflictions/poisonedHealth.json",
-      "metaphor": "Sickly green cast; Few rising toxic bubbles"
+      "metaphor": "Few rising toxic bubbles"
     },
     {
       "id": "burningHealth",
@@ -111,7 +111,7 @@
       "category": "affliction",
       "recipe": "status-burningHealth",
       "path": "afflictions/burningHealth.json",
-      "metaphor": "Planar charcoal; Small upward fire embers"
+      "metaphor": "Small upward fire embers"
     },
     {
       "id": "kindlingHealth",
@@ -119,7 +119,7 @@
       "category": "affliction",
       "recipe": "status-kindlingHealth",
       "path": "afflictions/kindlingHealth.json",
-      "metaphor": "Localized smoldering scorch patches; Rare dull smoldering ember"
+      "metaphor": "Rare dull smoldering ember"
     },
     {
       "id": "furiousStamina",
@@ -175,7 +175,7 @@
       "category": "enhanced",
       "recipe": "status-mirroredHealth",
       "path": "afflictions/mirroredHealth.json",
-      "metaphor": "Cool reflective sheen; Rare silver flashes on the skin"
+      "metaphor": "Rare silver flashes on the skin"
     },
     {
       "id": "windblownStamina",
@@ -191,7 +191,7 @@
       "category": "affliction",
       "recipe": "status-leadboundStamina",
       "path": "afflictions/leadboundStamina.json",
-      "metaphor": "Dull leaden extremities; Low dark ankle bands, no airborne rocks"
+      "metaphor": "Low dark ankle bands, no airborne rocks"
     },
     {
       "id": "soulweightedHealth",
@@ -199,7 +199,7 @@
       "category": "affliction",
       "recipe": "status-soulweightedHealth",
       "path": "afflictions/soulweightedHealth.json",
-      "metaphor": "Kanthic debt stains; Slow heavy soul threads hang downward"
+      "metaphor": "Slow heavy soul threads hang downward"
     },
     {
       "id": "veilmarkedHealth",
@@ -223,7 +223,7 @@
       "category": "enhanced",
       "recipe": "status-temperedFooting",
       "path": "afflictions/temperedFooting.json",
-      "metaphor": "Tempered amber sheen on striking extremities; Rare warm forge sparks at planted feet"
+      "metaphor": "Rare warm forge sparks at planted feet"
     },
     {
       "id": "pactHealth",
@@ -231,7 +231,7 @@
       "category": "enhanced",
       "recipe": "status-pactHealth",
       "path": "afflictions/pactHealth.json",
-      "metaphor": "Dark protective pact threads; A small steady Kanthic pact seal"
+      "metaphor": "A small steady Kanthic pact seal"
     },
     {
       "id": "guardianHealth",
@@ -303,7 +303,7 @@
       "category": "debuff",
       "recipe": "status-heavy",
       "path": "afflictions/heavy.json",
-      "metaphor": "Heavy dull shoulder shading; Occasional dark downward shoulder marks"
+      "metaphor": "Occasional dark downward shoulder marks"
     },
     {
       "id": "sluggish",
@@ -311,7 +311,7 @@
       "category": "debuff",
       "recipe": "status-sluggish",
       "path": "afflictions/sluggish.json",
-      "metaphor": "Sticky muted wrist coating; Slow short clinging threads below wrists"
+      "metaphor": "Slow short clinging threads below wrists"
     },
     {
       "id": "brittle",
@@ -335,7 +335,7 @@
       "category": "debuff",
       "recipe": "status-enfeebled",
       "path": "afflictions/enfeebled.json",
-      "metaphor": "Pale drained hand coloration"
+      "metaphor": "No persistent VFX; surface treatment removed."
     },
     {
       "id": "inhibited",
@@ -343,7 +343,7 @@
       "category": "debuff",
       "recipe": "status-inhibited",
       "path": "afflictions/inhibited.json",
-      "metaphor": "Dark interrupted healing bands"
+      "metaphor": "No persistent VFX; surface treatment removed."
     },
     {
       "id": "disoriented",
@@ -391,7 +391,7 @@
       "category": "resource-state",
       "recipe": "status-exhausted",
       "path": "afflictions/exhausted.json",
-      "metaphor": "Exhaustion already represented by Black Stamina sweat"
+      "metaphor": "Exhaustion is communicated by Black Stamina breath puffs."
     },
     {
       "id": "blackStamina",
@@ -399,7 +399,7 @@
       "category": "resource-state",
       "recipe": "status-blackStamina",
       "path": "afflictions/blackStamina.json",
-      "metaphor": "Cold sweat raining from head and shoulders"
+      "metaphor": "Short pale, expanding exhaustion breath puffs from the mouth"
     },
     {
       "id": "drunkenFooting",
@@ -423,7 +423,7 @@
       "category": "affliction",
       "recipe": "status-corrodedHealth",
       "path": "afflictions/corrodedHealth.json",
-      "metaphor": "Pitted acid corrosion; Tiny eroded flakes fall away"
+      "metaphor": "Tiny eroded flakes fall away"
     },
     {
       "id": "woundedHealth",
