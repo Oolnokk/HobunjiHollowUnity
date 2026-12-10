@@ -881,13 +881,15 @@
     return applyAfflictionAmount(entity, id, amount, true); // Preserve the existing public three-argument contract and hit wrappers.
   }
 
-  function applyAfflictionAmount(entity, id, amount, refreshWind) {
+  function applyAfflictionAmount(entity, id, amount, refreshWind, alreadyScaled = false) {
     if (entity?.stableRole === 'shoulderPet') return 0; // Presentation-only attachments do not own combat resources.
     if (!(amount > 0)) return 0;
     const family = AFFLICTIONS[id]?.family; // Used to apply Thickblood once at the central buildup path.
     const player = window.Combat?.deps?.player; // Used to restrict the player's active potion modifier to the player.
-    if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
-    if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
+    if (!alreadyScaled) {
+      if (family === "damage" && entity === player) amount *= window.AlchemySystem?.getIncomingDamageAfflictionMultiplier?.() || 1;
+      if (entity === player && !AFFLICTIONS[id]?.immutable && ['damage', 'control', 'offensiveDebuff', 'defensiveDebuff'].includes(family)) amount *= statModifier(entity, 'incomingAffliction'); // Existing incoming hit modifiers.
+    } // Venomous Blood magnifies harmful buildup only, never enhancements or immutable Shambling Footing.
     const before = getAffliction(entity, id);
     setAffliction(entity, id, before + amount, false, id === "windblownStamina" && refreshWind);
     const added = round1(getAffliction(entity, id) - before);
@@ -1898,11 +1900,13 @@
     if (!sample.sources.length) return false;
     const x = entity.x / tile, z = entity.y / tile;
     if (!Number.isFinite(x + z)) return false;
-    const feet = entity.physicalFeetY ?? entity.shaftSupportY ?? entity.surfaceYOverride?.() ?? entity.surfaceY ?? deps.worldSurfaceY?.(entity.x, entity.y);
-    if (!Number.isFinite(feet)) return false;
+    let feet; // Resolve terrain height only if the actor is horizontally inside a fire radius.
     for (const fire of sample.sources) {
       const dx = x - fire.x, dz = z - fire.z;
-      if (dx * dx + dz * dz <= fire.radius * fire.radius && Math.abs(feet - fire.y) <= 1.2) return true;
+      if (dx * dx + dz * dz > fire.radius * fire.radius) continue;
+      feet ??= entity.physicalFeetY ?? entity.shaftSupportY ?? entity.surfaceYOverride?.() ?? entity.surfaceY ?? deps.worldSurfaceY?.(entity.x, entity.y);
+      if (!Number.isFinite(feet)) return false;
+      if (Math.abs(feet - fire.y) <= 1.2) return true;
     }
     return false;
   }
@@ -1918,11 +1922,9 @@
     const area = entity === deps.player ? (window.ActorRegistry?.areaOf?.(entity) || current)
       : (window.ActorRegistry?.areaOf?.(entity) || entity.areaId || entity.zoneId || entity.area);
     if (area !== current) { stormWindExposure.delete(entity); return false; } // Never apply the listener's weather to an off-area actor.
-    const recover = seconds => recoverAfflictionNaturally(entity, "windblownStamina",
-      cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested) * seconds);
     if (indoor || nearWindClearingFire(entity, deps, area)) {
       stormWindExposure.delete(entity); // Leaving shelter starts a new gust, never inherits its old direction.
-      recover(dt * STORM_WIND.warmRecovery);
+      recoverWindblown(entity, dt * STORM_WIND.warmRecovery, rest, cfg);
       return true;
     }
     if (!intensity) { stormWindExposure.delete(entity); return false; }
@@ -1932,20 +1934,21 @@
       stormWindExposure.set(entity, state);
     }
     const cycle = STORM_WIND.gustS + STORM_WIND.lullS;
-    let left = dt; // Native player and creature ticks already bound catch-up after suspension.
+    const rate = STORM_WIND.pointsPerS * intensity * (entity === deps.player ? statModifier(entity, "incomingAffliction") : 1); // Scale before fractional accumulation, independent of actor tick frequency.
+    let left = Math.min(dt, 60); // Native ticks already bound catch-up; defensive cap prevents pathological caller deltas from looping indefinitely.
     while (left > 1e-8) {
       const gust = state.phase < STORM_WIND.gustS;
       const span = Math.min(left, (gust ? STORM_WIND.gustS : cycle) - state.phase);
       if (gust) {
-        const accrued = state.carry + STORM_WIND.pointsPerS * intensity * span;
+        const accrued = state.carry + rate * span;
         const amount = Math.floor(accrued * 10 + 1e-7) / 10;
         state.carry = Math.max(0, accrued - amount);
         if (amount > 0) {
           // Environmental grants use the same central stat/cap transaction without attack-only faction guards.
-          applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied);
-          state.applied = true;
+          applyAfflictionAmount(entity, "windblownStamina", amount, !state.applied, true);
+          state.applied = hasWindblown(entity); // A rounded/blocked grant must not consume the gust application.
         }
-      } else recover(span);
+      } else recoverWindblown(entity, span, rest, cfg);
       state.phase += span;
       left -= span;
       if (state.phase >= cycle - 1e-8) {
@@ -1953,6 +1956,11 @@
       } else if (gust && state.phase >= STORM_WIND.gustS - 1e-8) state.phase = STORM_WIND.gustS;
     }
     return true; // Active gust suspends ordinary Windblown recovery; brief lulls resume it.
+  }
+
+  function recoverWindblown(entity, seconds, rest, cfg) {
+    if (!hasWindblown(entity)) return;
+    recoverAfflictionNaturally(entity, "windblownStamina", cfg.afflictionRecoveryPerSec * getAfflictionRecoveryMultiplier(entity, "windblownStamina", rest.rested) * seconds);
   }
 
   function resolveGenericRecovery(entity, dt, rest, cfg, windHandled = false) {
