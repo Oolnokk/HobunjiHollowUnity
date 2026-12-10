@@ -432,6 +432,7 @@
         activeLungeMomentum = null;
       }
       if (!player || wasLunging || !player.lunging) return result;
+      window.GameplayHitchRecorder?.notePlayerLunge?.(player); // Accepted native movement only; physical edge is journaled by the input owner.
       const efficacy = lungeEffect('lungeMomentumKnockback'); // Snapshot once per accepted lunge, never per movement frame.
       if (efficacy > 0) {
         activeLungeMomentum = stagedCommit.momentum = {

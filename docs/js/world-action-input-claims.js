@@ -156,10 +156,10 @@
   }
 
   // Only physical edges and actual claim callbacks are measured, never held-input frames.
-  function traceInputCallback(label, callback) {
+  function traceInputCallback(label, callback, eventTimestamp) {
     const recorder = window.GameplayHitchRecorder; // Existing opt-in interval recorder; no new scheduler.
     let token = null;
-    try { token = recorder?.beginActivity?.(label); } catch (_) { /* Diagnostics cannot block input. */ }
+    try { token = recorder?.beginActivity?.(label,eventTimestamp); } catch (_) { /* Diagnostics cannot block input. */ }
     try { return callback(); }
     finally { try { recorder?.endActivity?.(token); } catch (_) { /* Preserve callback result/error. */ } }
   }
@@ -169,7 +169,7 @@
     const recorder = window.GameplayHitchRecorder; // Avoid labels and closure allocation when tracing is disabled.
     if (!recorder?.isEnabled?.()) return asMethod ? press.executor(press.actionId, phase, detail) : executor(press.actionId, phase, detail);
     return traceInputCallback(`input: ${press.source} ${phase} -> ${press.actionId}`, () =>
-      asMethod ? press.executor(press.actionId, phase, detail) : executor(press.actionId, phase, detail));
+      asMethod ? press.executor(press.actionId, phase, detail) : executor(press.actionId, phase, detail),detail?.event?.timeStamp);
   }
 
   function routePhysical(actionId, phase, detail, executor) {

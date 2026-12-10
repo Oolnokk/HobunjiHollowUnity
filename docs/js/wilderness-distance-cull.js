@@ -21,11 +21,13 @@
   const EFFECT_NAME = /(?:^|[_\s-])(water|river|rain|sky|cloud|fog|mist|weather|particle|effect|vfx)(?:[_\s-]|$)/i;
   const EXCLUDED_BATCH_KINDS = new Set(['berry', 'reagent']); // Those batches belong to the existing vegetation system.
   const records = new WeakMap(); // Per-scene candidate lists, never retained across a disposed scene's lifetime.
+  const propCandidates = new WeakMap(); // Per-scene holder-only candidates, refreshed independently of terrain discovery.
+  let propBatchRefreshes = 0, propBatchRefreshMs = 0; // Actual holder refresh work, exposed to hitch diagnostics.
   const chunkCandidates=new WeakMap(); // Producer chunk roots with topology notifications, refreshed by the full idle scan.
   let rootScans=0,rootReuses=0,revalidatedCandidates=0,fullScans=0;
   const worldBoxes = new WeakMap(); // Last known local geometry and world-matrix bounds for static candidate meshes.
   const geometryBoxes=new WeakMap(); // One ordinary shared geometry bounds calculation per position identity/version, not once per mesh.
-  let geometryBoxBuilds=0,geometryBoxReuses=0;
+  let geometryBoxBuilds=0,geometryBoxReuses=0,propPreparedBoxReuses=0; // Never undo a staged merge by rescanning its just-published vertices.
   let instanceSphere = null; // Reused target for the existing authoritative InstancedMeshBounds registry.
   let hiddenHistory = new WeakMap(); // Per-mesh hysteresis, independent of logical Object3D.visible.
   let enabled = true; // Mobile A/B setting through setEnabled; defaults on in outdoor wilderness.
@@ -92,8 +94,8 @@
     return true;
   }
 
-  function traversal(root,candidates) {
-    return {nodeStack:[root],chunkStack:[false],parentStack:[root.parent],candidates,visited:0}; // Parallel stacks avoid allocating one record per scene node.
+  function traversal(root,candidates,includePropHolder=false) {
+    return {nodeStack:[root],chunkStack:[false],parentStack:[root.parent],candidates,visited:0,includePropHolder}; // Parallel stacks avoid allocating one record per scene node.
   }
   function advanceTraversal(scene,job,limit=Infinity,deadline=Infinity) {
     const {nodeStack,chunkStack,parentStack,candidates}=job;
@@ -103,6 +105,7 @@
       const node = nodeStack.pop(), chunk = chunkStack.pop(), expectedParent=parentStack.pop();visited++;job.visited++;
       if(node.parent!==expectedParent)continue; // A queued node may have been removed/reparented between slices.
       const data = node.userData || {};
+      if (!job.includePropHolder && node.parent === scene && data.hobunjiZonePropBatchHolder === true) continue; // Holder has its own revision-driven list.
       const isChunk = chunk || data.wildernessChunk === true;
       const isBatch = data.hobunjiZonePropBatch === true && !EXCLUDED_BATCH_KINDS.has(data.hobunjiZonePropKind);
       const taggedWorld = isBatch || data.terrainRenderChunk === true
@@ -132,8 +135,26 @@
     return job.visited;
   }
 
+  function propCandidatesFor(scene, now) {
+    const version = Number(scene.userData?.hobunjiZonePropBatchRevision || 0); // Published synchronously by the earlier prop render scope.
+    const previous = propCandidates.get(scene);
+    if (previous?.version === version && now - previous.checkedAt < RESCAN_IDLE_MS && (!previous.holder || previous.holder.parent === scene)) return previous; // Keep the ordinary idle safety net for external topology/flag changes.
+    const started = performance.now();
+    const holder = scene.children.find(root => root.userData?.hobunjiZonePropBatchHolder === true); // The producer owns one direct holder.
+    const candidates = [];
+    if (holder && !scene.userData?.hobunjiNeverDistanceCull && !scene.userData?.hobunjiDistanceCullNever) {
+      advanceTraversal(scene, traversal(holder,candidates,true));
+    }
+    const record = {version,holder,candidates,checkedAt:now}; // Holder presence also distinguishes legacy direct-root publishers.
+    propCandidates.set(scene,record);
+    propBatchRefreshes++;
+    propBatchRefreshMs += Math.max(0,performance.now()-started);
+    return record;
+  }
+
   function noteSceneTopology(scene,parent,method,args){
     // Detached roots can be modified without a scene notification; discard their prior candidates on every attachment/removal.
+    if(parent===scene && (method==='clear' || (args||[]).some(root=>root?.userData?.hobunjiZonePropBatchHolder===true))) propCandidates.delete(scene);
     if(!records.has(scene)&&!pendingScans.has(scene))return;
     if(parent===scene){
       if(method==='clear'){records.delete(scene);pendingScans.delete(scene);return;}
@@ -177,7 +198,7 @@
       // meshes still use the current player/camera each frame.
       const job=traversal(scene,candidates);
       job.version=residencyVersion(scene);
-      job.batchVersion=Number(scene.userData?.hobunjiZonePropBatchRevision||0);
+      job.batchVersion=Number(scene.userData?.hobunjiZonePropBatchRevision||0); // Legacy direct-root publisher fallback.
       pendingScans.set(scene,job);
       return continueFallbackScan(scene,now,previous);
     }else{
@@ -185,6 +206,7 @@
       const kids=scene.children||[];
       for(let i=kids.length-1;i>=0;i--){
         const root=kids[i];
+        if(root.userData?.hobunjiZonePropBatchHolder===true)continue;
         if(root.userData?.wildernessChunk!==true){collectCandidates(scene,root,candidates);continue;}
         const cached=chunkCandidates.get(root);
         if(!full&&cached?.scene===scene){
@@ -232,22 +254,25 @@
     let record = worldBoxes.get(mesh);
     const version = Number(position.isInterleavedBufferAttribute?position.data?.version:position.version) || 0;
     const positionStorage=position.isInterleavedBufferAttribute?position.data:position;
-    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.positionStorage!==positionStorage || record.version !== version;
+    const positionArray=positionStorage.array; // Backing-array replacement can occur without an attribute version increment.
+    const changedGeometry = !record || record.geometry !== geometry || record.position !== position || record.positionStorage!==positionStorage || record.positionArray!==positionArray || record.positionCount!==position.count || record.positionItemSize!==position.itemSize || record.positionNormalized!==position.normalized || record.version !== version;
     // TerrainRenderChunks deliberately assigns each draw-range a tight bucket
     // box. Their position attributes span the entire shared source buffer:
     // computeBoundingBox() reads ALL vertices and would inflate every bucket
     // back to whole-zone bounds, making distant terrain impossible to cull.
     const preserveSpatialBucket = mesh.userData?.terrainRenderChunk === true
       && !!geometry.boundingBox && !record;
-    if (changedGeometry && !preserveSpatialBucket && typeof geometry.computeBoundingBox === 'function') {
+    const preservePropBox = changedGeometry && mesh.userData?.hobunjiZonePropBatch===true && window.ZonePropRenderBatches?.hasPreparedBounds?.(geometry); // Exact certificate checks identity/version/box.
+    if (preservePropBox) propPreparedBoxReuses++;
+    if (changedGeometry && !preserveSpatialBucket && !preservePropBox && typeof geometry.computeBoundingBox === 'function') {
       // A later buffer version change invalidates even a spatial bucket's
       // authored bounds; fall back to the full conservative box until rebuilt.
       const spatialBucket=mesh.userData?.terrainRenderChunk===true;
       const previous=geometryBoxes.get(geometry);
       // Never reuse authored spatial-bucket bounds as ordinary full-geometry bounds.
       const shareable=!spatialBucket&&!geometry.morphAttributes?.position?.length&&geometry.computeBoundingBox===window.THREE?.BufferGeometry?.prototype?.computeBoundingBox;
-      if(shareable&&previous?.position===position&&previous.positionStorage===positionStorage&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
-      else{geometry.computeBoundingBox();geometryBoxBuilds++;if(shareable)geometryBoxes.set(geometry,{position,positionStorage,version,box:geometry.boundingBox});else geometryBoxes.delete(geometry);}
+      if(shareable&&previous?.position===position&&previous.positionStorage===positionStorage&&previous.positionArray===positionArray&&previous.count===position.count&&previous.itemSize===position.itemSize&&previous.normalized===position.normalized&&previous.version===version&&previous.box===geometry.boundingBox){geometryBoxReuses++;}
+      else{geometry.computeBoundingBox();geometryBoxBuilds++;if(shareable)geometryBoxes.set(geometry,{position,positionStorage,positionArray,count:position.count,itemSize:position.itemSize,normalized:position.normalized,version,box:geometry.boundingBox});else geometryBoxes.delete(geometry);}
     }
     if (!geometry.boundingBox || geometry.boundingBox.isEmpty?.()) return null;
     if (!record) {
@@ -264,6 +289,7 @@
       record.geometry = geometry;
       record.position = position;
       record.positionStorage=positionStorage;
+      record.positionArray=positionArray; record.positionCount=position.count; record.positionItemSize=position.itemSize; record.positionNormalized=position.normalized;
       record.localBox = geometry.boundingBox;
       record.version = version;
     }
@@ -318,10 +344,11 @@
     return Number.isFinite(v) ? v : null;
   }
 
-  function needsRescan(record, now, scene) {
+  function needsRescan(record, now, scene, props) {
     if (!record) return true;
-    // Prop batching ran earlier in this very frame: replacement meshes must not wait for the idle-rescan timer.
-    if (record.batchVersion !== Number(scene.userData?.hobunjiZonePropBatchRevision || 0)) return true;
+    // Standalone/legacy publishers without the authoritative holder may add a
+    // direct scene root. Preserve the previous immediate discovery contract.
+    if (!props.holder && record.batchVersion !== props.version) return true;
     const age = now - record.lastScanAt;
     const version = residencyVersion(scene);
     if (version === null) return age >= RESCAN_MS;
@@ -351,19 +378,22 @@
     stats.hidden = stats.hiddenChunk = stats.hiddenBatch = stats.hiddenScenery = stats.hiddenInstanced = 0;
     stats.tested = stats.skippedUnknownBounds = 0;
     stats.candidates = 0;
-    if (!isZone && scene?.isScene) { records.delete(scene); pendingScans.delete(scene); } // Do not retain unloaded chunk meshes while outside the zone.
+    if (!isZone && scene?.isScene) { records.delete(scene); pendingScans.delete(scene); propCandidates.delete(scene); } // Do not retain unloaded chunk meshes while outside the zone.
     if (!enabled || !isZone || !scene?.isScene || !camera?.isCamera
       || !Number.isFinite(playerPosition?.x) || !Number.isFinite(playerPosition?.z)) return null;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const profile = window.ProbePerformanceCapture?.active || window.PerfProfiler?.isEnabled?.();
-    let candidates, cameraX, cameraZ; // Scan and camera sampling must fail open before any earlier culler can leak visibility.
+    let candidates, props, cameraX, cameraZ; // Scan and camera sampling must fail open before any earlier culler can leak visibility.
     try {
       const record = records.get(scene);
-      const oldSlices=scanSlices,oldScans=stats.scans; // Count partial discovery slices as real profiling work.
-      candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene) ? scan(scene, now) : record.candidates;
+      const oldSlices=scanSlices,oldScans=stats.scans,oldPropRefreshes=propBatchRefreshes,oldPropMs=propBatchRefreshMs; // Count partial discovery slices as real profiling work.
+      const propRecord = propCandidatesFor(scene, now); // New proxies enter culling even while unrelated fallback traversal is incomplete.
+      props = propRecord.candidates;
+      candidates = pendingScans.has(scene) ? continueFallbackScan(scene,now,record) : needsRescan(record, now, scene, propRecord) ? scan(scene, now) : record.candidates;
       if (profile && (scanSlices!==oldSlices||stats.scans!==oldScans)) { measured.scans++; measured.scanMs += stats.scanMs; }
+      if (profile && propBatchRefreshes!==oldPropRefreshes) { measured.scans++; measured.scanMs += propBatchRefreshMs-oldPropMs; }
       stats.frames++;
-      stats.candidates = candidates.length;
+      stats.candidates = candidates.length + props.length;
       camera.updateMatrixWorld?.(true); // The view may be a cutscene camera unrelated to the player's tile.
       const elements = camera.matrixWorld?.elements;
       cameraX = elements?.[12] ?? camera.position?.x;
@@ -375,11 +405,11 @@
     }
     if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return null;
     const changed = frameChanged; // Only logical-true meshes; never unhide something another system intentionally hid.
-    if (profile) { measured.profiledFrames++; measured.candidates += candidates.length; }
+    if (profile) { measured.profiledFrames++; measured.candidates += candidates.length + props.length; }
     const budgets = profile ? new Map() : null;
     measureRestore = !!profile;
     try {
-      for (const { mesh, kind } of candidates) {
+      for (const list of [candidates,props]) for (const { mesh, kind } of list) {
         let start = profile ? performance.now() : 0;
         const visible = actuallyVisibleInScene(mesh, scene);
         if (profile) measured.ancestorMs += performance.now() - start;
@@ -468,7 +498,7 @@
   window.WildernessDistanceCull = Object.freeze({
     measurementCounters: () => ({ ...measured }),
     suspendForRender, setEnabled, setDistanceTiles, reset: restore,noteSceneTopology,
-    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
+    snapshot: () => ({ ...stats, geometryBoxBuilds,geometryBoxReuses,propPreparedBoxReuses,rootScans,rootReuses,revalidatedCandidates,fullScans,scanSlices,scanSliceMaxMs,scanNodes,propBatchRefreshes,propBatchRefreshMs, enabled, distanceTiles, hysteresisTiles: HYSTERESIS_TILES,
       scanIntervalMs: RESCAN_MS, renderOnly: true }),
   });
   window.__wildernessDistanceCullDebug = window.WildernessDistanceCull.snapshot; // Copyable from mobile in-game debug panels.

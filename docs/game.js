@@ -12570,7 +12570,7 @@
         // and edit rebuilds run the same stages to completion synchronously.
         // ctx.payload is filled as each stage lands, so a build cancelled
         // half-way (player moved away) can be detached/disposed exactly.
-        function* buildRuntimeChunkStages(ctx) {
+        function* buildRuntimeChunkStages(ctx, paced = true) {
           const { group, bounds } = ctx;
           const payload = ctx.payload = { floorMeshes: [], featureMeshes: [], waterMeshes: [], grassGroups: [], chunkOcclusionMeshes: [], chunkCanopyZones: [], chunkCullables: [] };
           yield* _buildZoneFloorMeshStages(group, zGrid, ZCOLS, ZROWS, mapId, {
@@ -12604,7 +12604,9 @@
             yield 'jigsaw target collection';
           }
           for (const mesh of bakeTargets) {
-            const baked = window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true });
+            const baked = paced && window.TerrainJigsawUV?.bakeMeshStaged
+              ? yield* window.TerrainJigsawUV.bakeMeshStaged(mesh, { shareChunkTexture: true })
+              : window.TerrainJigsawUV?.bakeMesh?.(mesh, { shareChunkTexture: true }); // Yield into the existing chunk budget; legacy cached loader fallback stays immediate.
             if (baked) mesh.userData.wildernessChunkOwnsMaterial = true;
             yield 'jigsaw UV bake';
           }
@@ -12625,7 +12627,7 @@
           return payload;
         }
         const buildRuntimeChunk = ctx => {
-          const stages = buildRuntimeChunkStages(ctx);
+          const stages = buildRuntimeChunkStages(ctx, false); // Arrival and synchronous rebuilds do not pay checkpoint certification overhead.
           let step = stages.next();
           while (!step.done) step = stages.next();
           return step.value;
@@ -17025,6 +17027,8 @@
         ensureZoneFeature('reagents', () => window.ReagentPlants.ensureZoneReagents(mapId));
         ensureZoneFeature('berries', () => window.WildBerries.ensureZone(mapId)); // after reagents, so it can see today's reagent tiles and avoid them
         ensureZoneFeature('treasure', () => window.WildTreasure.ensureZone(mapId)); // after both, so it can avoid their tiles too
+        // Final route-grid edits and arrival chunks are complete. Prepare only the local destination, before activating its scene.
+        if (needsBuild || currentArea !== mapId) window.TerrainRenderChunks?.prepareZoneGround?.(zi.scene, zi.pathNet?.globalGroundMesh);
         const fromScene = window.GridTileAccessors.getActiveScene();
         _currentBuildingMapId = null;
         currentArea = mapId;
@@ -17258,6 +17262,7 @@
         window.CratePiles?.releaseZone?.(mapId); // Also handle Tothal regeneration, not just inactive-cache eviction.
         window.WildernessChunks?.destroyZone(mapId);
         const zi = _zoneScenes.get(mapId);
+        if (zi?.scene) window.ZonePropRenderBatches?.releaseScene?.(zi.scene); // Release proxy render objects and unpublished buffers before generic geometry teardown.
         if (zi?.scene) zi.scene.traverse(o => {
           window.ZoneTreeFade.forget(o);
           if (o.geometry) o.geometry.dispose();
@@ -28003,6 +28008,8 @@
       let cancelledLoadingInputGeneration = 0; // Cancel pre-existing physical holds once per opaque local loading generation.
       let fullBootRequested = false; // A new save/world asks for one explicit full startup preparation.
       let bootResidencyPending = false; // One-shot saved-wilderness resume, after the normal onboarding foreground releases.
+      let arrivalArtPending=0,arrivalArtGeneration=0; // Exact first local appearance count, never a global scan.
+      window.SelectiveArrivalPreparation=Object.freeze({snapshot:()=>({generation:arrivalArtGeneration,pending:arrivalArtPending})});
       let preparedLoadingGeneration = 0, preparedLoadingArea = null; // Run arrival population once per loader and area.
       function prepareCoveredAreaFrame(now, elapsedFrameDt, generation) {
         updateSceneTransition(elapsedFrameDt); // Wall-time transition work continues while gameplay is stopped.
@@ -28054,8 +28061,10 @@
         if (preparedLoadingGeneration !== generation || preparedLoadingArea !== currentArea) {
           syncCompanionFromWhistle(); // No companion AI tick.
           releasePreviousAreaCreatureTextures(); // Free old wildlife art and schedule normal zone cache maintenance.
-          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+          if (_isZoneArea(currentArea) && !window.DevTestingSwitchbox?.flags?.noNpcBehavior) {
             window.WildlifeSpawn?.prepareArrival?.();
+            window.BanditCamps?.ensureCurrentZoneCamps?.(); // Also covers cached entries.
+          }
           preparedLoadingGeneration = generation;
           preparedLoadingArea = currentArea;
         }
@@ -28070,20 +28079,32 @@
         }
         nearby.sort((a,b)=>a.d2-b.d2);
         let rigsPending = false;
+        arrivalArtGeneration=generation;arrivalArtPending=0;
+        const needsArrivalColor=c=>{ // Bound first composited frame, not an unrelated queue counter.
+          const kind=c.genotype&&(window.CreatureGenetics?.SPECIES_ALIAS?.[c.creatureKey]||c.creatureKey);
+          return !!(kind&&window.CreatureGeneticsRender?.SPECIES?.[kind]&&c.def?.sprites&&!c.avatarRef?.swarm&&!_showingSameGenotype(c.avatarRef,kind,c._veteranRenderGenotype||c.genotype));
+        };
         for (const {c,d2} of nearby) {
           const hidden=updateWildlifeVisualLod(c,Math.sqrt(d2)/TILE);
           if (hidden && c._wildlifeVisualsReleased) rigsPending=true;
           if (!hidden && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+          if(d2<=(12*TILE)**2&&needsArrivalColor(c))arrivalArtPending++;
         }
         let shoulder = null;
         for (const c of shoulderPetObjects) if (c.areaId===currentArea && c.health>0 && (c.master||player)===player) { shoulder=c; break; }
         updatePetLayering(!!shoulder,shoulder);
-        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && (c.master||player)===player && c.genotype && c.def?.sprites) updateCreatureAnimFrame(c,0,false);
+        if(shoulder&&window.PlayerBodyAttachmentBridge?.prepareArrivalAppearance?.(shoulder)===false)arrivalArtPending++;
+        for (const c of companionObjects) if(c.areaId===currentArea && c.health>0 && (c.master||player)===player && c.genotype && c.def?.sprites){
+          updateCreatureAnimFrame(c,0,false);
+          if(needsArrivalColor(c))arrivalArtPending++;
+        }
+        if(_isZoneArea(currentArea)&&!window.DevTestingSwitchbox?.flags?.noNpcBehavior)
+          window.BanditCamps?.prepareArrivalGuards?.();
         updatePlayerMesh(0); // Arrival pose without advancing animation time.
         updateCameraPosition();
         window.RuntimeFrameScheduler.checkpoint('pre-render');
         renderWorldPasses(now);
-        if (!rigsPending && staticReady) loader.markAreaPrepared?.(generation);
+        if (!rigsPending && staticReady && !arrivalArtPending && !window.BanditCamps?.isZonePreparing?.(currentArea)) loader.markAreaPrepared?.(generation);
       }
 
       function gameLoop(now) {
@@ -28109,7 +28130,7 @@
         if(bootResidencyPending&&gameStarted){
           const loader=window.LoadingScreenRuntime;
           const foreground=document.documentElement?.classList;
-          if((!fullBootRequested&&!window.WildernessChunks?.wantsFullArrival?.(currentArea))||window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive){bootResidencyPending=false;fullBootRequested=false;}
+          if(window.TimeConsensus?.shouldGate?.()===true||cutscenePreviewActive){bootResidencyPending=false;fullBootRequested=false;}
           else if(!foreground?.contains('hobunji-preworld-sky-active')&&!foreground?.contains('hobunji-onboarding-foreground')){
             if(areaLoadingGeneration())bootResidencyPending=false; // Existing arrival loader owns preparation.
             else if(loader&&!loader.isVisible?.()){
@@ -36023,7 +36044,7 @@
         gameStarted = true;
         window.__hobunjiGameStarted = true;
         fullBootRequested = !window.__hobunjiCutscenePreview && window.WildernessChunks?.isFullMode?.() === true;
-        bootResidencyPending = !window.__hobunjiCutscenePreview && (fullBootRequested || _isZoneArea(currentArea));
+        bootResidencyPending = !window.__hobunjiCutscenePreview; // Prepare the current arrival even in ordinary streamed mode.
         window.CompendiumDiscovery?.seedOwned?.(gearInventory, inventory, ITEM_DEFS);
       }
 
