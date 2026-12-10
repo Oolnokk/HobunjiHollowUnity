@@ -29930,7 +29930,7 @@
             function _abtDown(ev) {
               ev.preventDefault();
               ev.stopPropagation();
-              if (heldOverflowSelection || _ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
+              if (heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.() || _ptId !== null || mobileArchDragPointerId !== null || el.classList.contains('abt-hidden') || window.TribalGreatCamps?.blocksCombatAction?.(currentArea, el.dataset.action)) return false;
               _ptId = ev.pointerId;
               mobileArchDragPointerId = ev.pointerId;
               mobileArchDragAngle = null;
@@ -30635,7 +30635,7 @@
         c: { down: false, held: false, timer: null, arc: 'utilities' },
       };
       function openDesktopHoldArc(key) {
-        if(heldOverflowSelection)return;
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return;
         const state = desktopHoldKeys[key];
         if (!state || !state.down) return;
         state.held = true;
@@ -30658,7 +30658,7 @@
         state.timer = setTimeout(() => openDesktopHoldArc(key), desktopTapWindowMs());
       }
       function routeDesktopHoldKey(key, event) {
-        if (event.repeat || heldOverflowSelection) return;
+        if (event.repeat || heldOverflowSelection || window._desktopSelectionArc?.entryControllerStick?.()) return;
         const source = 'keyboard:' + event.code; // Retain the original hold owner even if Settings changes its binding.
         const actionId = key === 'e' ? 'interact' : key === 'q' ? 'itemSelect' : 'utilityMenu';
         window.GameplayInputRouter.routePhysical(actionId, 'press', {source,event}, (_action, phase, detail) => {
@@ -30906,7 +30906,7 @@
       window.GameplayInputRouter?.configure?.({ isInCombat: isPlayerInCombat });
 
       function prepareWorldInput(actionId) {
-        if(areaLoadingGeneration())return null;
+        if(areaLoadingGeneration()||window._desktopSelectionArc?.entryControllerStick?.())return null;
         if (sitInteraction) return null; // Sitting relinquishes all world input offers, even overlapping bindings.
         if (actionId === 'enterTravel') {
           if (!areaNavigationAvailable() || window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()) return false;
@@ -31119,7 +31119,7 @@
       }
       function physicalGameplayExecutor(actionId, source) {
         if(actionId==='dodge' && window.PlayerDowned?.isDowned?.()) return executePhysicalGameplayAction; // Downed surrender must retain its dedicated press/release owner.
-        if(heldOverflowSelection)return ()=>true; // Other devices cannot execute an action beneath the held wheel.
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return ()=>true; // Other devices cannot execute an action beneath the held wheel.
         if(!/^action[1-8]$/.test(actionId || ''))return executePhysicalGameplayAction; // Non-slot inputs do not need seated/provider lookup.
         if(actionId==='action3'){
           const button=sitInteraction?seatedButtonForAction(actionId):computeActionButtons().find(b=>b.controlState&&b.inputAction===actionId);
@@ -31147,7 +31147,7 @@
           window.PlayerDowned.setGiveUpHeld(phase === 'press'); // Keyboard and controller share the same downed hold, respecting remapped physical inputs.
           return; // Never let a downed Dodge press reach travel, climb, placement, or an ordinary evade.
         }
-        if(phase==='press'&&heldOverflowSelection)return;
+        if(phase==='press'&&(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.()))return;
         if (phase === 'press' && window.HobunjiDrunkGameplayBridge?.isQuickPotionActive?.()
             && (actionId === 'action1' || actionId === 'action2' || actionId === 'action3' || actionId === 'interact')) return;
         if (phase === 'release') {
@@ -31404,7 +31404,7 @@
       function routeBoundGameplayPress(device, button, source, event, heldShift = null, worldOnly = false) {
         if(areaLoadingGeneration())return true;
         if (window.GameplayInputRouter.hasPhysical(source)) return true; // A controller selector may already have offered this edge.
-        if(heldOverflowSelection)return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
+        if(heldOverflowSelection||window._desktopSelectionArc?.entryControllerStick?.())return window.GameplayInputRouter.routePhysical('overflowBlocked','press',{source,event},()=>true);
         let target; // The same candidate used for precedence owns the press.
         const actionId = window.InputBindings.resolveActionForButton(device, button, heldShift, id => (target = prepareWorldInput(id)));
         if (window.GameplayInputRouter.isWorldInput(actionId)) {
@@ -31548,7 +31548,9 @@
           controllerCameraX = 0; controllerCameraY = 0;
           if (heldWorldArchStick) input.x = input.y = 0; // Held world selection must not move out of interaction range.
           rightStickOwner = heldWorldArchStick ? 'held selection (' + heldWorldArchStick + ')' : 'selection';
-          if (selectionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
+          const openerSource = heldWorldArchStick && window._desktopSelectionArc?.entryControllerSource?.(); // A release frame commits the previous highlight, not a newly sampled stick direction.
+          const openerStillDown = !openerSource || window.ControllerInput?.frame?.()?.isDown?.(openerSource.slice('controller:'.length), {stickThreshold:INPUT_DEFAULTS.axisPressThreshold,triggerThreshold:INPUT_DEFAULTS.axisPressThreshold}) !== false;
+          if (openerStillDown && selectionStick.rawMagnitude >= INPUT_DEFAULTS.axisPressThreshold) {
             const now = performance.now();
             if (now - (pollControllerInput._selectionArchMovedAt || 0) >= 220) {
               pollControllerInput._selectionArchMovedAt = now;
@@ -31627,7 +31629,7 @@
               routeBoundGameplayPress('controller', button, 'controller:' + button, null, heldShift, true);
           }
         }
-        if (heldShift) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
+        if (heldShift && !heldWorldArchStick) { controllerCameraX = 0; controllerCameraY = 0; rightStickOwner = heldShift.label || 'mode shift'; }
         const targetSelectorOpen = window._desktopSelectionArc?.isOpen?.() === true || window.SocialActionWheel?.isOpen?.() === true
           || window.FurniturePlacer?.isOpen?.() === true; // Existing menus keep ownership of the stick.
         let worldStickOwned = false; // A remapped stick interaction outranks target cycling without an extra per-frame collection.
@@ -31916,6 +31918,7 @@
         if (window.__mapEditorGizmoActive) { e.preventDefault(); return true; }
         if (menuOpen || farmEditMode) return false;
         const dir = e.deltaY > 0 ? 1 : -1;
+        if(window._desktopSelectionArc?.entryControllerStick?.()){e.preventDefault();return true;} // A mouse wheel cannot navigate or zoom during a controller-owned world hold.
         if(heldOverflowSelection){e.preventDefault();window._desktopSelectionArc?.scrollEntries(-dir);return true;}
         const heldEntrySelectorKind = window._desktopSelectionArc?.heldSelectionKind?.(); // Includes keyboard/controller and pointer-held action buttons.
         if (isDesktop && (potionAction3Press.down || heldEntrySelectorKind === 'potions')) {
