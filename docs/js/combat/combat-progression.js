@@ -189,16 +189,16 @@
     tree[2] = [
       ...tree[2],
       // Keep these first three appended indexes stable for saves created against the first cooldown-debuff implementation.
-      quickDebuff('exposed', 'Expose Opening', 'Adds a stack of Exposed: increased direct Health damage received. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('sapped', 'Sap Recovery', 'Adds a stack of Sapped: reduced Stamina recovery. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('unsteady', 'Break Balance', 'Adds a stack of Unsteady: reduced Footing recovery. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('reeling', 'Set Reeling', 'Adds a stack of Reeling: increased knockback received. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('heavy', 'Make Heavy', 'Adds a stack of Heavy: reduced movement speed and dodge/lunge distance. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('sluggish', 'Make Sluggish', 'Adds a stack of Sluggish: reduced attack speed. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('brittle', 'Make Brittle', 'Adds a stack of Brittle: increased Footing damage received. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('taxed', 'Tax Breath', 'Adds a stack of Taxed: increased Stamina costs. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('enfeebled', 'Enfeeble', 'Adds a stack of Enfeebled: reduced outgoing direct damage. Stacks up to 5 and refreshes for 12 seconds.'),
-      quickDebuff('inhibited', 'Inhibit Recovery', 'Adds a stack of Inhibited: reduced Health recovery received. Stacks up to 5 and refreshes for 12 seconds.'),
+      quickDebuff('exposed', 'Expose Opening', 'Adds four stacks of Exposed: increased direct Health damage received. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('sapped', 'Sap Recovery', 'Adds four stacks of Sapped: reduced Stamina recovery. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('unsteady', 'Break Balance', 'Adds four stacks of Unsteady: reduced Footing recovery. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('reeling', 'Set Reeling', 'Adds four stacks of Reeling: increased knockback received. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('heavy', 'Make Heavy', 'Adds four stacks of Heavy: reduced movement speed and dodge/lunge distance. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('sluggish', 'Make Sluggish', 'Adds four stacks of Sluggish: reduced attack speed. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('brittle', 'Make Brittle', 'Adds four stacks of Brittle: increased Footing damage received. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('taxed', 'Tax Breath', 'Adds four stacks of Taxed: increased Stamina costs. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('enfeebled', 'Enfeeble', 'Adds four stacks of Enfeebled: reduced outgoing direct damage. Stacks up to 20 and refreshes for 12 seconds.'),
+      quickDebuff('inhibited', 'Inhibit Recovery', 'Adds four stacks of Inhibited: reduced Health recovery received. Stacks up to 20 and refreshes for 12 seconds.'),
       quickInstantEffect('bleedout', 'Bleedout', 'Instantly realizes up to 12 existing Bleeding Health as Health loss; it cannot create Bleeding.', 6),
     ];
     // All legacy rank-three cooldown-debuff indexes are now committed.
@@ -212,7 +212,7 @@
     }); // Always append after old choices, including Blunt Knockdown; scroll IDs and historical save indexes stay stable.
     if (!combo) for (const row of tree) for (const option of row) {
       if (option.quickBonusDebuff?.id === 'knockdown') option.desc = 'A successful Quick Attack condition bonus knocks the target prone for 2 seconds per selected mastery rank.';
-      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds a stack of', 'Adds two stacks of');
+      else if (option.quickBonusDebuff) option.desc = option.desc.replace('Adds four stacks of', 'Adds eight stacks of');
     }
     return tree;
   }

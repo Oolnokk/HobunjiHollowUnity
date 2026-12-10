@@ -28,7 +28,7 @@
       return [biological[order[first]],biological[order[first+1]],...biological.filter((_,i)=>i!==first&&i!==first+1)];
     }
     const heavy=id!=='guardCharge'&&rank%2===1; // Guard Charge uses the basic move's quick-attack rows.
-    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown');
+    return (getTree?.(heavy?'chargedBreaker':'opportunistJab',type)?.[rank-1]||[]).filter(o=>o.quickBonusDebuff?.id!=='knockdown').map(o=>o.quickBonusDebuff?{...o,desc:o.desc?.replace('Adds eight stacks of','Adds four stacks of')}:o); // Animal hits grant four stacks, not the player Quick Attack's eight.
   }
   function lessonOptions(type,rank,getTree) {
     const options=new Map(); // One lesson unlocks the same bonus on every matching attack.
@@ -144,7 +144,7 @@
     const now=performance.now(),id=opts.animalMasteryId;
     if((ready.get(id)||0)>now)return;ready.set(id,now+4000);
     for(const [key,mul] of Object.entries(e.quick))res?.addAffliction?.(target,key,power*mul);
-    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:1,source:'Animal mastery'});
+    for(const d of e.debuffs)res?.applyTimedDebuff?.(target,d.id,d.durationS,{stacks:4,source:'Animal mastery'});
     for(const instant of e.instant)if(instant.id==='bleedout')res?.bleedOut?.(target,instant.amount,{source:'Animal mastery'});
   }
   function applyDirect(actor,target,id,power){

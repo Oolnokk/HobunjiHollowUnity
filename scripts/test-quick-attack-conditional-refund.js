@@ -188,7 +188,7 @@ for (const [primary, secondary, expected] of [[false, false, 0], [false, true, 0
   assert.equal(scenario.Combat.quickAttackData.conditionalEffectScale('behind', 'exhausted', { behind: primary, exhausted: secondary }), expected);
   assert.equal(resolution.bonusEffectProcs, primary ? 1 : 0);
   assert.equal(scenario.damageCalls[0].options.afflictionBonuses.bleedingHealth || 0, expected);
-  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), expected ? [expected * 2, expected * 2] : []);
+  assert.deepEqual(scenario.debuffs.map(entry => entry.stacks), expected ? [expected * 8, expected * 2] : []);
   assert.deepEqual(scenario.bleedout, expected ? [12 * expected] : []);
   assert.equal(resolution.conditionScales[0]?.scale || 0, expected);
 }
@@ -197,7 +197,7 @@ console.log('Secondary condition: primary gate, half/double buildup, integer sta
 
 const normalMastery = runBackstabScenario(0, () => ({ behind: true }), null, true);
 assert.equal(normalMastery.damageCalls[0].options.afflictionBonuses.bleedingHealth, 1);
-assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [2, 2], 'unconfigured mastery uses even baseline stack grants');
+assert.deepEqual(normalMastery.debuffs.map(entry => entry.stacks), [8, 2], 'unconfigured mastery grants eight severity stacks and unchanged duration units');
 assert.deepEqual(normalMastery.bleedout, [12]);
 const mixed = runBackstabScenario(0, (_deps, target) => ({ behind: true, exhausted: target.stamina === 0 }), 'exhausted');
 mixed.Combat.quickAttackData.resetBonusEffectCooldowns();
@@ -207,7 +207,7 @@ const dualTarget = { ...mixed.target, id: 'dual', stamina: 0 }; // Fresh second 
 mixed.Combat.deps.hostileObjects.push(dualTarget);
 mixed.backstab.onTap();
 assert.deepEqual(mixed.damageCalls.map(call => call.options.afflictionBonuses.bleedingHealth), [0.5, 2]);
-assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [1, 1, 4, 4]);
+assert.deepEqual(mixed.debuffs.map(entry => entry.stacks), [4, 1, 16, 4]);
 assert.deepEqual(mixed.bleedout, [6, 24]);
 assert.equal(mixed.Combat.quickAttackData.lastResolution.refunded, 30, 'mixed cleave still refunds just once');
 mixed.damageCalls.length = mixed.debuffs.length = mixed.bleedout.length = 0;

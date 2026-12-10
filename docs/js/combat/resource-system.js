@@ -292,70 +292,71 @@
   // afflictions: they change combat math for a duration without occupying
   // Health/Stamina/Footing bar segments. Quick Attack mastery choices are the
   // first author, but the API is generic so later systems can reuse it.
+  // Fine-grained severity stacks: four new stacks equal one former stack; caps and modifier clamps preserve maximum strength.
   const TIMED_DEBUFFS = Object.freeze({
     exposed: Object.freeze({
-      name: "Exposed", maxStacks: 5, maxModifier: 2,
-      modifiers: Object.freeze({ incomingDamage: 1.075 }),
+      name: "Exposed", maxStacks: 20, maxModifier: 2,
+      modifiers: Object.freeze({ incomingDamage: 1.01875 }),
       desc: "Takes more direct Health damage per stack."
     }),
     sapped: Object.freeze({
-      name: "Sapped", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ staminaRegen: 0.90 }),
+      name: "Sapped", maxStacks: 20, minModifier: 0.2,
+      modifiers: Object.freeze({ staminaRegen: 0.975 }),
       desc: "Recovers Stamina more slowly per stack."
     }),
     unsteady: Object.freeze({
-      name: "Unsteady", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ footingRegen: 0.90 }),
+      name: "Unsteady", maxStacks: 20, minModifier: 0.2,
+      modifiers: Object.freeze({ footingRegen: 0.975 }),
       desc: "Recovers Footing more slowly per stack."
     }),
     reeling: Object.freeze({
-      name: "Reeling", maxStacks: 5, maxModifier: 3,
-      modifiers: Object.freeze({ knockbackTaken: 1.15 }),
+      name: "Reeling", maxStacks: 20, maxModifier: 3,
+      modifiers: Object.freeze({ knockbackTaken: 1.0375 }),
       desc: "Receives more knockback per stack."
     }),
     heavy: Object.freeze({
-      name: "Heavy", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ moveSpeed: 0.925, dodgeLungeDistance: 0.925 }),
+      name: "Heavy", maxStacks: 20, minModifier: 0.25,
+      modifiers: Object.freeze({ moveSpeed: 0.98125, dodgeLungeDistance: 0.98125 }),
       desc: "Moves more slowly and covers less distance with dodges and lunges per stack."
     }),
     sluggish: Object.freeze({
-      name: "Sluggish", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ attackSpeed: 0.925 }),
+      name: "Sluggish", maxStacks: 20, minModifier: 0.25,
+      modifiers: Object.freeze({ attackSpeed: 0.98125 }),
       desc: "Attacks more slowly per stack."
     }),
     brittle: Object.freeze({
-      name: "Brittle", maxStacks: 5, maxModifier: 2.5,
-      modifiers: Object.freeze({ footingDamageTaken: 1.10 }),
+      name: "Brittle", maxStacks: 20, maxModifier: 2.5,
+      modifiers: Object.freeze({ footingDamageTaken: 1.025 }),
       desc: "Receives more Footing damage per stack."
     }),
     taxed: Object.freeze({
-      name: "Taxed", maxStacks: 5, maxModifier: 2,
-      modifiers: Object.freeze({ staminaCost: 1.075 }),
+      name: "Taxed", maxStacks: 20, maxModifier: 2,
+      modifiers: Object.freeze({ staminaCost: 1.01875 }),
       desc: "Pays more Stamina for actions per stack."
     }),
     enfeebled: Object.freeze({
-      name: "Enfeebled", maxStacks: 5, minModifier: 0.25,
-      modifiers: Object.freeze({ outgoingDamage: 0.925 }),
+      name: "Enfeebled", maxStacks: 20, minModifier: 0.25,
+      modifiers: Object.freeze({ outgoingDamage: 0.98125 }),
       desc: "Deals less direct damage per stack."
     }),
     inhibited: Object.freeze({
-      name: "Inhibited", maxStacks: 5, minModifier: 0.2,
-      modifiers: Object.freeze({ healingReceived: 0.90 }),
+      name: "Inhibited", maxStacks: 20, minModifier: 0.2,
+      modifiers: Object.freeze({ healingReceived: 0.975 }),
       desc: "Receives less Health recovery per stack."
     }),
     disoriented: Object.freeze({
-      name: "Disoriented", maxStacks: 4, minModifier: 0.45,
-      modifiers: Object.freeze({ moveSpeed: 0.93, dodgeLungeDistance: 0.89 }),
+      name: "Disoriented", maxStacks: 16, minModifier: 0.45,
+      modifiers: Object.freeze({ moveSpeed: 0.9825, dodgeLungeDistance: 0.9725 }),
       desc: "Fey vertigo makes distances and direction feel wrong, reducing walking and evasive travel without physical injury."
     }),
     trembling: Object.freeze({
-      name: "Trembling", maxStacks: 4, minModifier: 0.50,
-      modifiers: Object.freeze({ attackSpeed: 0.92, dodgeLungeDistance: 0.94 }),
+      name: "Trembling", maxStacks: 16, minModifier: 0.50,
+      modifiers: Object.freeze({ attackSpeed: 0.98, dodgeLungeDistance: 0.985 }),
       desc: "Phantom pain causes involuntary hesitation and shorter evasive movement, without real trauma."
     }),
     startled: Object.freeze({
-      name: "Startled", maxStacks: 4, minModifier: 0.50, maxModifier: 1.9,
-      modifiers: Object.freeze({ outgoingDamage: 0.92, staminaCost: 1.10 }),
+      name: "Startled", maxStacks: 16, minModifier: 0.50, maxModifier: 1.9,
+      modifiers: Object.freeze({ outgoingDamage: 0.98, staminaCost: 1.025 }),
       desc: "Illusory fear weakens committed strikes and makes exertion feel more costly."
     }),
     potionTolerance: Object.freeze({

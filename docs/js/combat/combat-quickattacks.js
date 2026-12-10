@@ -475,8 +475,8 @@
             if (conditionBonusUsed && c.health > 0) {
               for (const debuff of quickBonusDebuffs) {
                 const applied = window.ResourceSystem?.applyTimedDebuff?.(c, debuff.id, debuff.durationS, {
-                  stacks: 2 * bonusScale, // Even baseline: primary-only 1, normal 2, dual 4. Knockdown treats these as seconds of duration.
-                  power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul, // Keep normal per-proc percentage strength equivalent to the old single double-power stack.
+                  stacks: (debuff.id === 'knockdown' ? 2 : 8) * bonusScale, // Severity stacks: primary-only 4, normal 8, dual 16. Legacy Knockdown duration units are unchanged.
+                  power: (Number.isFinite(Number(debuff.power)) ? Number(debuff.power) : 1) * (debuff.id === 'knockdown' ? 1 : BONUS_EFFECT_POWER_MULTIPLIER / 2) * proneEffectMul, // Preserve mastery, configured bonus power and prone multipliers independently of stack granularity.
                   fromX: deps.player.x, fromY: deps.player.y, // Full ragdoll launch needs the authentic attacker origin.
                   source: `Quick Attack: ${def.label}`,
                 });
