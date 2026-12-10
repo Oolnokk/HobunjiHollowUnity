@@ -110,3 +110,39 @@ for(const [id,visual] of Object.entries(T.QUICK_ATTACKS)) {
   if(definitions[id]) assert.equal(visual.label,definitions[id].label,id+' uses the same UI and editor name');
 }
 console.log('Quick Attack form contrast, authored travel limits and UI names match');
+
+// Both forms should communicate the same combat opportunity, not simply use
+// different weapon bases. Check the authored intent without pinning every
+// keyframe, so future visual polish can still adjust the poses.
+for (const combo of ['pokeCombo', 'swingCombo']) {
+  const get = id => T.TEMPLATES[T.quickTemplateId(id, combo)];
+  const heightChange = id => get(id).strike.y - get(id).windup.y;
+  const grounding = get('groundingStrike'), balance = get('balanceBreaker');
+  assert(heightChange('groundingStrike') > .20 && grounding.strike.pitch < 0,
+    combo + ': reach up toward riders and airborne targets');
+  assert(heightChange('balanceBreaker') < 0 && balance.strike.pitch > 0 &&
+    balance.strike.bodySink > balance.windup.bodySink,
+    combo + ': drop toward compromised footing');
+  const momentum = get('momentumBreaker');
+  assert(momentum.windup.bodySink >= 12 && momentum.strike.bodySink >= 12 &&
+    Math.abs(heightChange('momentumBreaker')) < .03,
+    combo + ': keep a planted brace during interception');
+  assert(heightChange('crushingCorner') < -.15,
+    combo + ': compress the cornered target with a descending strike');
+  const resolve = get('bloodiedResolve');
+  assert(heightChange('bloodiedResolve') > .15 &&
+    resolve.windup.bodySink - resolve.strike.bodySink >= 10,
+    combo + ': rise from the wounded crouch');
+  assert(get('mercySpike').strike.z > get('opportunistJab').strike.z,
+    combo + ': long precision finisher versus short opportunistic snap');
+  assert(Math.abs(heightChange('reelingStrike')) < .04,
+    combo + ': follow a staggered target at a consistent height');
+}
+const arc = id => {
+  const {windup, strike} = T.TEMPLATES[T.quickTemplateId(id, 'swingCombo')];
+  return strike.bodyYaw - windup.bodyYaw;
+};
+assert(arc('backstabFlick') > arc('reelingStrike') &&
+  arc('reelingStrike') > arc('opportunistJab'),
+  'blindside and stagger follow-through are broader than the opportunistic snap');
+console.log('Quick Attack poses reflect their combat opportunities');
