@@ -866,7 +866,7 @@
       window.GameplayHitchRecorder.noteAttack(action, action.data?.attacker || (!action.data?.isBandit ? deps?.player : null), 'strike');
     }
     const profiler = window.PerfProfiler; // Existing opt-in mobile profiler; no timing work while disabled.
-    const timing = profiler?.isEnabled?.() ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null;
+    const timing = (profiler?.isTimingActive?.() ?? profiler?.isEnabled?.()) ? profiler.begin(action.data?.isBandit ? 'Combat: enemy strike callback' : 'Combat: player strike callback') : null; // Include the opt-in hitch recorder and Pixel Probe, not only the overlay.
     try {
       if (!action.data?.silentSfx) deps?.playWeaponSlashSfx?.(action.data?.sfxPitch, action.data?.comboStep, action.data?.attacker || deps?.player); // NPC swings inherit their attacker's 3D audio origin.
       if (action.onStrike) {
@@ -911,11 +911,19 @@
   }
 
   function update(dt) {
-    updateMeleeTrails(dt);
-    // Expire strong actor keys even when Show Hitboxes is disabled or its snapshot is never read.
-    if (activeMeleeColliderDebug.size) pruneMeleeColliderDebug();
+    const perf=window.PerfProfiler; // Independent of the overlay; the existing recorder consumes these inclusive labels.
+    if(activeMeleeTrails.length||activeMeleeColliderDebug.size){
+      const timing=perf?.begin?.('combat: melee trail and collider lifetime');
+      try{
+        updateMeleeTrails(dt);
+        // Expire strong actor keys even when Show Hitboxes is disabled or its snapshot is never read.
+        if (activeMeleeColliderDebug.size) pruneMeleeColliderDebug();
+      }finally{perf?.end?.(timing);}
+    }
     if (activeStaged.size === 0) return; // Common case (no attack in progress) skips the defensive copy below entirely.
-    for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);
+    const timing=perf?.begin?.('combat: staged action progression');
+    try{for (const action of Array.from(activeStaged)) updateStagedAction(action, dt);}
+    finally{perf?.end?.(timing);}
   }
 
   function hasPlayerStagedAction() {
