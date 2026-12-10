@@ -53,6 +53,22 @@ assert.strictEqual(ctx.PlayerTileEvents.snapshot().subscriberErrors, 5, 'listene
 unsubscribeFailing();
 unsubscribe();
 assert.strictEqual(ctx.PlayerTileEvents.snapshot().subscribers, 0);
+// Passive recording uses the existing profiler only on emitted transitions.
+const spans = []; // Captured bracket labels and completion order.
+let recording = false; // Models the existing recorder lease.
+ctx.PerfProfiler = {
+  begin(label) { if (!recording) return null; spans.push('begin:' + label); return label; },
+  end(label) { spans.push('end:' + label); },
+};
+const stopTimed = ctx.PlayerTileEvents.subscribe(function fixtureListener() {});
+ctx.PlayerTileEvents.update('interior', 16, 0, 16);
+assert.strictEqual(spans.length, 0, 'inactive profiling collects no timing spans');
+recording = true;
+assert.strictEqual(ctx.PlayerTileEvents.update('interior', 17, 0, 16), false);
+assert.strictEqual(spans.length, 0, 'same-tile motion does not enter the timing path');
+ctx.PlayerTileEvents.update('interior', 120, 0, 16);
+assert.deepStrictEqual(spans, ['begin:tile event: dispatch','begin:tile event: listener fixtureListener','end:tile event: listener fixtureListener','end:tile event: dispatch'], 'multi-tile jump emits once and profiles each listener within the dispatcher');
+stopTimed(); delete ctx.PerfProfiler;
 
 const TILE = 22; // Matches the pixel-to-tile conversion used by WildernessChunks.update.
 const player = { x: 2.5 * TILE, y: 2.5 * TILE }; // Shared live player object read by the actual chunk owner.
