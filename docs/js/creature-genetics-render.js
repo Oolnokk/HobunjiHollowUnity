@@ -455,12 +455,13 @@
   function paintRecolor(img, targetRgb, options) {
     const job = async () => {
       const c = makeCanvas(img.naturalWidth, img.naturalHeight), ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0);
-      const data = ctx.getImageData(0, 0, c.width, c.height);
+      const measure=(label,fn)=>window.PixelWorkYield?.measureMainStep?window.PixelWorkYield.measureMainStep(label,fn):fn(); // Record only synchronous raster operations, not worker waits.
+      measure('animal recolor draw',()=>ctx.drawImage(img,0,0));
+      const data=measure('animal recolor readback',()=>ctx.getImageData(0,0,c.width,c.height));
       await window.PixelWorkYield?.maybeYield(composePixelPriority);
       await recolorPixelsAsync(data.data, targetRgb, options);
       await window.PixelWorkYield?.maybeYield(composePixelPriority);
-      ctx.putImageData(data, 0, 0);
+      measure('animal recolor writeback',()=>ctx.putImageData(data,0,0));
       return c;
     };
     return window.PixelWorkYield?.runCanvasJob ? window.PixelWorkYield.runCanvasJob(job, composePixelPriority) : job();
