@@ -51,6 +51,9 @@ const rewards = { fishingMinigame: { gulletRewards: ['12 Gold', '1 Bronze Circle
 vm.runInNewContext(ownerFunction(fishing, 'refreshCatchRewards'), rewards);
 rewards.refreshCatchRewards();
 assert.equal(rewards.fishCatchViewEls.rewards.textContent, 'Gullet Fish treasure:\n12 Gold\n1 Bronze Circlet');
+rewards.fishingMinigame.gulletTierLabel = 'Tier 4 Gullet Fish (Ancient treasure)';
+rewards.refreshCatchRewards();
+assert.match(rewards.fishCatchViewEls.rewards.textContent, /^Tier 4 Gullet Fish \(Ancient treasure\):/);
 assert.equal(rewards.fishCatchViewEls.rewards.hidden, false);
 rewards.fishingMinigame = {};
 rewards.refreshCatchRewards();
