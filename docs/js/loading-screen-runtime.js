@@ -17,7 +17,8 @@
   const SETTLE_REASON_RE = /^(?:map-ready|world-map-transition-ready|npc-area-ready)$/; // enterZone's first build and module travel; not boot, which has its own wait.
   const AREA_PREPARATION_RE = /^(?:map-change|world-map-transition|npc-area-placement)$/; // Real area loaders only; boot and introductions retain their existing contract.
   const SETTLE_QUIET_MS = 750; // Spans three covered world renders (250 ms cadence in game.js), so lazily created materials compile too.
-  const SETTLE_MAX_MS = 60000; // A stuck request or a never-ending trickle of work cannot hold the player out of the world.
+  const SETTLE_MAX_MS = 5 * 60 * 1000; // Five-minute post-residency art/shader settling safety cap; normal arrival still ends as soon as ready.
+  const RESIDENCY_WAIT_MAX_MS = 5 * 60 * 1000 + 5000; // Slightly longer than WildernessChunks' own preparation deadline.
   const SETTLE_POLL_MS = 120;
   const TIP_ROTATE_MS = 10000; // Used by startTipRotation() so long loading screens show a fresh tip every ten seconds.
   const BUILDING_AREA_RE = /^(?:interior|map_i_)/i; // Used only as a fallback until the canonical building-area accessor is initialized.
@@ -221,6 +222,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 #hlsLoreHeader{margin:0 0 .42em;font-size:15px;line-height:1.05;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8fd0ff;text-wrap:balance}
 #hlsLore{line-height:1.24;text-wrap:balance}
 #hlsPreloadStatus{display:none;margin-top:.45em;font-size:.68em;line-height:1.25;font-weight:400;color:#ddd;text-wrap:balance}
+#hlsContinueStreaming{display:none;position:absolute;left:50%;top:18%;transform:translateX(-50%);max-width:86vw;min-height:48px;padding:10px 18px;border:1px solid #aaa;border-radius:5px;background:#171717;color:white;font:16px KhymeryyanRoman,serif;pointer-events:auto;cursor:pointer;text-align:center}
 #hlsPercent{position:absolute;right:max(4vw,24px);bottom:max(5.5vh,28px);color:#fff;font-family:"KhymeryyanRoman",serif;font-size:18px;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,.9);pointer-events:auto;user-select:none}
 #hlsDebug{display:none;position:absolute;right:max(4vw,24px);bottom:max(9vh,58px);max-width:min(84vw,440px);padding:9px 11px;border:1px solid rgba(255,255,255,.35);border-radius:7px;background:rgba(0,0,0,.82);color:#eee;font:11px/1.35 monospace;white-space:pre-wrap;text-align:left;text-shadow:none}
 #hlsDebug.visible{display:block}
@@ -248,6 +250,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
 <div id="hlsScriptViewport"><div id="hlsScriptFloat"><div id="hlsScriptWords"></div></div></div>
 <div id="hlsContext"></div>
 <div id="hlsLoreBlock"><div id="hlsLoreHeader"></div><div id="hlsLore"></div><div id="hlsPreloadStatus"></div></div>
+<button id="hlsContinueStreaming" type="button">Continue with streaming (may stutter)</button>
 <div id="hlsPercent"></div>
 <div id="hlsDebug"></div>
 `;
@@ -265,6 +268,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       loreHeader: root.querySelector('#hlsLoreHeader'),
       lore: root.querySelector('#hlsLore'),
       preloadStatus: root.querySelector('#hlsPreloadStatus'), // Secondary startup progress immediately below the rotating tip.
+      continueStreaming: root.querySelector('#hlsContinueStreaming'), // Explicit opt-in when required preparation cannot finish.
       percent: root.querySelector('#hlsPercent'),
       debug: root.querySelector('#hlsDebug'),
     };
@@ -684,6 +688,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     state.activeTipTitle = '';
     const els = buildDom();
     els.root.classList.add('visible');
+    if(els.continueStreaming){els.continueStreaming.style.display='none';els.continueStreaming.onclick=null;} // Never inherit a previous generation's fallback consent.
     els.context.textContent = state.contextText;
     els.context.style.display = state.contextText ? 'block' : 'none';
     if(els.preloadStatus){els.preloadStatus.textContent='';els.preloadStatus.style.display='none';}
@@ -739,6 +744,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     stopTipRotation();
     if (state.motionRaf) { cancelAnimationFrame(state.motionRaf); state.motionRaf = null; }
     state.els?.root.classList.remove('visible');
+    if(state.els?.continueStreaming){state.els.continueStreaming.style.display='none';state.els.continueStreaming.onclick=null;}
     state.hideTimer = null;
     resolveHideWaiters(generation);
     updateDebugPanel();
@@ -760,11 +766,17 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
     let quietSince = null, compiles = shaderCompileCount(), residencyFinishedAt = null; // Give post-residency art/render settling its own bounded window.
     state.settle = { generation, started, polls: 0, lastPending: backgroundWorkPending(), outcome: 'waiting' };
     return new Promise(resolve => {
+      let finished=false; // Explicit consent and an already queued poll may race.
       const finish = outcome => {
-        if (state.settle?.generation === generation) { state.settle.outcome = outcome; state.settle.ms = Math.round(nowMs() - started); }
+        if(finished)return;finished=true;
+        if (state.settle?.generation === generation) {
+          state.settle.outcome = outcome;state.settle.ms = Math.round(nowMs() - started);
+          if(state.els?.continueStreaming){state.els.continueStreaming.style.display='none';state.els.continueStreaming.onclick=null;}
+        }
         resolve();
       };
       const poll = () => {
+        if(finished)return;
         if (generation !== state.generation || state.finalHiddenGeneration === generation || state.introduction) { finish('superseded'); return; }
         const t = nowMs(), pending = backgroundWorkPending(), nextCompiles = shaderCompileCount();
         const needsWarmup = areaPreparationGeneration() === generation && window.__hobunjiGameStarted === true && window.TimeConsensus?.shouldGate?.() !== true; // No dedicated driver dependency during boot or co-op.
@@ -804,18 +816,33 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
         compiles = nextCompiles;
         const elapsed = t - started;
         if(residency && residency.status!=='preparing' && residencyFinishedAt===null)residencyFinishedAt=t;
-        const settleElapsed = residencyFinishedAt===null ? elapsed : t-residencyFinishedAt; // Art gets its own full minute after static preparation.
+        const settleElapsed = residencyFinishedAt===null ? elapsed : t-residencyFinishedAt; // Art gets its own full settling window after static preparation.
         if(residencyPending){
           const fraction=residency?.total?Math.min(1,residency.loaded/residency.total):0; // Actual completed chunks; GPU warmup retains the final progress band.
           const gpuFraction=residency?.gpuGeometryTotal?Math.min(1,(residency.gpuGeometryCount+residency.gpuSkipped)/residency.gpuGeometryTotal):0;
           setProgress(84+10*fraction+4*gpuFraction,'preparing-static-residency');
         }else setProgress(90 + 9 * Math.min(1, settleElapsed / SETTLE_MAX_MS), 'settling-background-work');
-        if (quietSince !== null && t - quietSince >= SETTLE_QUIET_MS) { finish('settled'); return; }
-        if(residencyPending){
-          if(settleElapsed<125000){setTimeout(poll,SETTLE_POLL_MS);return;}
-          window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'loader time limit');
+        const quiet=quietSince!==null&&t-quietSince>=SETTLE_QUIET_MS; // All tracked required work has settled.
+        const degraded=needsWarmup&&(residency?.status==='fallback'||residency?.status==='partial'||(fullJob?.generation===generation&&['partial','cancelled'].includes(fullJob.status)));
+        const timedOut=residencyPending?settleElapsed>=RESIDENCY_WAIT_MAX_MS:settleElapsed>=SETTLE_MAX_MS;
+        if(quiet&&!degraded){finish('settled');return;}
+        if(needsWarmup&&((quiet&&degraded)||timedOut)){
+          const button=state.els?.continueStreaming; // Keep the opaque loader and audio gate active until the player explicitly accepts fallback.
+          state.settle.outcome='awaiting-streaming-consent';
+          if(state.els?.preloadStatus)state.els.preloadStatus.textContent=degraded?'Some preload work could not finish. Continuing may stream assets during play.':'Preparation is taking longer than expected. Wait here or continue with streaming.';
+          if(button){
+            button.style.display='block';
+            button.onclick=()=>{
+              if(generation!==state.generation||state.finalHiddenGeneration===generation)return;
+              if(residencyPending)window.WildernessChunks?.cancelArrival?.(safeCurrentArea(),generation,'player accepted streaming');
+              finish('continued-with-streaming');
+            };
+          }
+          // Continue polling: a slow successful arrival still dismisses automatically. A terminal fallback needs consent.
+          setTimeout(poll,SETTLE_POLL_MS);return;
         }
-        if (settleElapsed >= SETTLE_MAX_MS) { finish('timed-out'); return; }
+        if(state.settle.outcome==='awaiting-streaming-consent'){state.settle.outcome='waiting';if(state.els?.continueStreaming){state.els.continueStreaming.style.display='none';state.els.continueStreaming.onclick=null;}}
+        if(timedOut){finish('timed-out');return;} // Non-opaque/co-op paths retain their existing bounded behavior.
         setTimeout(poll, SETTLE_POLL_MS);
       };
       poll();
@@ -1239,7 +1266,7 @@ html.hobunji-onboarding-foreground #hlsScriptViewport{visibility:hidden!importan
       suppressedByOnboarding: state.suppressedByOnboarding,
       settle: state.settle ? { ...state.settle } : null, // Last world-map settle wait: outcome, ms, polls, lastPending.
       settleQuietMs: SETTLE_QUIET_MS,
-      settleMaxMs: SETTLE_MAX_MS,
+      settleMaxMs: SETTLE_MAX_MS, residencyWaitMaxMs: RESIDENCY_WAIT_MAX_MS,
     }),
     formatDebug,
   });

@@ -3812,3 +3812,35 @@ Reviewed the merged #2605 stack, including recolor admission, copy/yield queues,
 #### SW-06 second audit
 
 The first follow-up still had a fixed-background scheduler fallback on hosts exposing postTask without TaskController or scheduler.yield: that unpromotable task could hold the shared slice queue under continuous higher-priority work. Use a user-visible task only in that compatibility path; retain the normal 100 ms background promotion, rank arbitration and 6/32 ms budgets. Guard advisory shade diagnostics after a valid worker reply so a throwing hook cannot leave the promise unsettled after its timeout was cleared; ignore stale worker events and isolate cleanup exceptions. Export compatibility grants and diagnostic failure counts. Extended fixtures cover fixed-priority fairness and worker completion despite throwing diagnostics. Separate real Chromium 144 headless synthetic bitmap/OffscreenCanvas round-trip tested 65,536 pixels (262,144 RGBA bytes, all 256 alpha values) with zero differing bytes versus direct canvas readback. This confirms that synthetic case, not full garment/animal visual parity or device performance. No additional recurring tasks. Full follow-up CI remains pending.
+
+
+### March performance follow-up — sheltered ecology and spectral replay
+
+Input: ten lunge captures from 89d9e5a75b39b4b4ed66416eb3e1952f610b6dd3; 200 unique frames, all in Southern Cloud Forest, in-game hours 5.307–5.511, no active ordinary enemies reported. Frames 2254/2269 contained 50.2/58.5 ms inclusive bandit+wildlife spawn costs, not proof of individual producer. Found the territorial, Grehlr and Cloud Forest behavior wrappers continue after the base spawner returns for a Harlyao march. Stop the native wildlife scans/schedules during the suppressed regional interval, retain fruit maintenance, preserve cave/puzzle updates and camp retirement. Fruit selection previously sampled terrain height for every branch each 0.5s even while selected keys remained valid. Fast path checks selected keys only, reselects with original algorithm if no selected branch remains eligible; synthetic test reduces 500 height calls to 3 on a stable selection. Ghost replay uses native traverseVisible to prune hidden subtrees while retaining transforms, materials, frustum tests and depth rules; no draw-call reduction claimed. Add spawn-owner and darkness-piercing preparation/replay timings and capture-only Harlyao complexity snapshot. Existing tests extracted from actual production functions pass in isolated V8; full CI and device measurements pending. Stacked on #2606 rather than main.
+
+
+### Loading and sprite residency — desktop 8 GiB target
+
+Raise covered settling from one to five minutes, terrain residency from two to five minutes (+5 seconds for the outer loader), and full boot from ten to twenty minutes. Successful readiness still releases immediately. On desktop 8 GiB/unknown non-coarse profiles, raise decoded source image estimate to 1024 MiB, generated full-boot art to 768 MiB, idle texture pairs to 96 MiB per cache, and native recolor retention to 128 MiB; explicit low-memory/coarse profiles retain previous sizes. These are separate estimated budgets, not a process-wide memory or VRAM guarantee. Preserve current geometry and compressed-source caps and loading diagnostics. Integrate with newer main, keeping its movement changes and refreshing RAF ownership anchors. CI/device confirmation pending.
+
+
+#### Residency follow-up: evictable preload and explicit fallback
+
+The previous desktop budget measured only the preloader's references and left generated startup textures permanently pinned. The shared source LRU now admits decoded images before consumers retain them, reserves 48 MiB for the portrait source cache, and serves the same decoded image to creature and portrait loads. Runtime source misses can evict stale preload references; oversized assets never flush the cache. Generated wild/farm texture caches now share a 768/384 MiB estimated cap, retain startup art as an evictable warm tier, and protect bound material maps even when live allocation exceeds the cap. In-flight reservations are released on cancellation/deadline. The opaque local loader remains covered at timeout or terminal fallback until readiness succeeds or the player explicitly chooses streaming; co-op/non-opaque paths retain their existing behavior. These are cache-owned estimates, not process RSS or VRAM limits. Device validation and CI pending.
+
+
+#### Residency compatibility regression
+
+The first full regression run passed 1,614 of 1,615 tests. Animation Author's commit-pinned bounded image-request shim matches the raw transport function verbatim. Moved shared image lookup to the existing mirror selection callback instead of changing that transport block; uses optional globalThis access for standalone tools and extracted fixtures. Extended the editor fixture to cover a shared-source hit without any mirror request or timeout, preserving the real timeout/fallback test. Cache-version references advanced with portrait-utils. Full CI pending.
+
+
+#### Desktop full-residency default
+
+The dd086da lunge capture reported fullResidency=false because the actual requested-mode initializer still defaulted to streamed. Desktop now defaults to full, while the existing low-memory/coarse-pointer guard retains streaming. Versioned explicit preferences override the adaptive default; legacy non-streamed modes are preserved, while legacy streamed is treated as unset (old default and old explicit streamed choices cannot be distinguished). Launch overrides remain session-local. Added initialization/reload tests covering both device classes, saved settings, denied storage, and diagnostic/boot gate agreement. Updated stale startup asset-path assertion to require sequential fallback with the shared source lookup; the previous CI run passed 1,614/1,615 including Animation Author.
+
+
+#### Adaptive terrain streaming foundation
+
+Based on AAA-style spatial streaming and separate activation budgets, add an Adaptive residency mode. Desktop default now prepares only the existing local chunk neighborhood behind cover (5x5 desktop / 3x3 low memory); ordinary streamed hysteresis and lunge prediction continue in gameplay. Staged chunk construction and retirement share a 1 ms soft deadline, active first. Urgent missing current terrain may exceed it, and indivisible stages, boundary detaches, GPU uploads and other asset pipelines are not yet governed by it. Full mode remains selectable, and explicit V2 settings are preserved. This is phase one, not a finished universal streaming scheduler.
+
+Adaptive compatibility review: an unstaged legacy builder can still make progress when allowance remains, but is not interruptible. Added a desktop 5x5 arrival and forward streaming fixture. Longer loading is not expected to improve sustained render throughput; investigate render geometry and draw-call ownership separately.

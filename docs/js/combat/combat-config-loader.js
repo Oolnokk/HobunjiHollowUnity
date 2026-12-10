@@ -149,10 +149,10 @@
     ['js/den-locale-runtime.js?v=20261209nestScan1', () => Number(window.DenLocaleRuntime?.version) >= 5],
     ['js/puktuk-den-nest-registration.js?v=20261119dairyWild1', () => Number(window.PuktukDenNestRegistration?.version) >= 2],
     ['js/dev-arena-nest-spawner.js?v=20260914a', () => Number(window.DevArenaNestSpawner?.version) >= 1],
-    ['js/wildlife-territorial.js?v=20261031honey3d1', () => !!window.HobunjiTerritorialWildlife],
+    ['js/wildlife-territorial.js?v=20261210marchPerf1', () => !!window.HobunjiTerritorialWildlife],
     ['js/wildlife-drenkirra-grazing.js?v=20260817a', () => !!window.HobunjiDrenkirraGrazing],
-    ['js/wildlife-cloud-forest-behavior.js?v=20261122tothalAnimalSchedule1', () => !!window.HobunjiCloudForestWildlife],
-    ['js/wildlife-grehlr-foraging.js?v=20261110nohukWaterCache1', () => !!window.HobunjiGrehlrForaging],
+    ['js/wildlife-cloud-forest-behavior.js?v=20261210marchPerf1', () => !!window.HobunjiCloudForestWildlife],
+    ['js/wildlife-grehlr-foraging.js?v=20261210marchPerf1', () => !!window.HobunjiGrehlrForaging],
   ];
 
   function loadModule(src, alreadyLoaded) {

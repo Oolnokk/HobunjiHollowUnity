@@ -231,6 +231,7 @@
     if (behaviorAccumS < BEHAVIOR_STEP_S) return;
     behaviorAccumS = 0;
     const zoneId = deps.getCurrentArea();
+    if (window.HarlyaoNightMarch?.suppressesExterior?.(zoneId)) return; // The base spawner's early return does not skip this wrapper's foraging pass.
     for (const c of deps.hostileObjects) {
       if (c.health <= 0 || c.areaId !== zoneId || c.creatureKey !== GREHLR_SPECIES) continue;
       updateGrehlrForage(c, zoneId);

@@ -181,7 +181,7 @@
   <script src="js/inventory-wheel-list.js?v=20261125deepHotpaths1"></script> <!-- Item wheel list + cross-frame cache; game.js delegates getInventoryStackItems() here. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script src="debug.js?v=20261210sw06audit1"></script>
+  <script src="debug.js?v=20261210marchPerf1"></script>
   <!-- Global gameplay/UI config must load before CSS so config-backed custom properties are available on first paint. -->
   <script src="config/config.js?v=20261126h7a3b7da"></script>
   <script src="config/scratchbones-config.js?v=20261209proneTiming2"></script>
@@ -207,7 +207,7 @@
     }
   </script>
   <script src="js/beard-hood-cutout.js?v=20261128kanthicFace"></script>
-  <script src="js/portrait-utils.js?v=20261210fullBoot3"></script>
+  <script src="js/portrait-utils.js?v=20261210residency3"></script>
   <script src="js/portrait-breathing.js?v=20260831syllable4"></script>
   <script src="js/npc-avatar-preview-utils.js?v=20261129bowlKasaSync1"></script>
   <script src="js/character-spine.js?v=20261202rigSpine1"></script>
@@ -269,8 +269,8 @@
   <script src="js/veteran-wildlife.js?v=20261208ambientHunt2"></script> <!-- Shared veteran spawn tuning and baked scar compositor. -->
   <script src="js/animal-hides.js?v=20261207saleRow2"></script> <!-- Per-unit genetics, rarity, price, and save data for butchered hides. -->
   <!-- Creature genotype recolor + pattern-overlay compositing. -->
-  <script src="js/creature-texture-cache.js?v=20261105h5c6c35c"></script>
-  <script src="js/creature-genetics-render.js?v=20261210sw01d1"></script>
+  <script src="js/creature-texture-cache.js?v=20261210residency2"></script>
+  <script src="js/creature-genetics-render.js?v=20261210residency2"></script>
   <script src="js/baby-animal-head-warp.js?v=20261119h47dfbdf"></script> <!-- Idle chathead alpha mask for babies and eligible genetically Small pet variants; final art includes coat patterns and eyes. -->
   <script src="js/honeyfuzzle-swarm.js?v=20261205h6fdc784"></script> <!-- Honeyfuzzle swarm renderer: instanced translucent fly-pose blend plus genotype-tinted tail/spectacles; wild and stable creatures link through shared Combat deps. -->
   <script src="js/honeyfuzzle-colors.js?v=20261130queenSelect1"></script> <!-- Honeyfuzzle color regions and backward-compatible queen genetics FIFO. -->
@@ -801,7 +801,7 @@
        blowing snow on Western Slope. The zone's native sky/depth fog is unchanged. -->
   <script src="js/ruin-light-occlusion.js?v=20261108hac6d00e"></script> <!-- Screen-space ruin torch masks clip behind physical columns, walls and props. -->
   <script src="js/underground-environment.js?v=20261202planar1"></script>
-  <script src="js/cloud-forest-fog.js?v=20261207firebars2"></script>
+  <script src="js/cloud-forest-fog.js?v=20261210marchPerf1"></script>
   <!-- Farm tab hub (header, grid glance, buildings list, processor status
        tiles, livestock roster + breeding, farm<->stable transfers, storage,
        farmhands) and the Stable tab (window.FarmPanel) — reads
@@ -972,7 +972,7 @@
        each zone's deterministic complete tile blueprint. -->
   <script src="js/mobile-render-budget.js?v=20261009ha68a47f"></script>
   <script src="js/player-tile-events.js?v=20261117tileSignals3"></script> <!-- Shared tile transitions for stationary-world caches. -->
-  <script src="js/wilderness-chunks.js?v=20261210smoothstrideMerge1"></script>
+  <script src="js/wilderness-chunks.js?v=20261210adaptive2"></script>
   <!-- PNG-plane avatar outline occluders: registry of sprite-plane meshes on
        outline layer 4 plus the depth-only replay game.js runs before its
        outline passes (window.PngPlaneOutlineOccluder; game.js calls init). -->
@@ -2593,8 +2593,8 @@
               <button id="wildlifeRefreshBtn" style="font-size:11px;padding:3px 10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:6px;color:#d1d5db;cursor:pointer">Refresh</button>
             </div>
           </div>
-          <label style="margin:4px 12px;font-size:12px;color:#d1d5db">Wilderness residency (next area entry)
-            <select id="wildernessResidencyMode" style="max-width:100%;background:#20252c;color:#eee"><option value="streamed">Streamed (default)</option><option value="prebuilt">Prebuild all chunks</option><option value="gpu">Prebuild + GPU buffer warmup (experimental)</option><option value="full">Full Preload at login (experimental)</option></select>
+          <label style="margin:4px 12px;font-size:12px;color:#d1d5db">Wilderness residency (full preload at next login; other modes at next area entry)
+            <select id="wildernessResidencyMode" style="max-width:100%;background:#20252c;color:#eee"><option value="streamed">Streamed (mobile / low-memory default)</option><option value="prebuilt">Prebuild all chunks</option><option value="gpu">Prebuild + GPU buffer warmup (experimental)</option><option value="full">Full Preload at login (experimental)</option><option value="adaptive">Adaptive (desktop default)</option></select>
           </label>
           <pre id="wildernessChunkStatus" style="margin:4px 12px;padding:6px 8px;max-height:84px;overflow:auto;background:rgba(0,0,0,.28);border:1px solid rgba(70,229,139,.2);border-radius:5px;color:#b8f5cf;font:10px/1.35 ui-monospace,monospace;white-space:pre-wrap">Wilderness chunks have not initialized yet.</pre>
           <!-- Behind-the-scenes wildlife behavior grid — see js/wildlife-behavior-map.js.
@@ -2946,8 +2946,8 @@
   <!-- Lore loading-screen overlay, shown while a wilderness zone or mine
        floor rebuilds from scratch. Content authored via
        tools/loading-screen-editor/index.html. -->
-  <script src="js/full-preload-runtime.js?v=20261210fullBoot4"></script>
-  <script src="js/loading-screen-runtime.js?v=20261210smoothstrideMerge2"></script>
+  <script src="js/full-preload-runtime.js?v=20261210residency2"></script>
+  <script src="js/loading-screen-runtime.js?v=20261210residency2"></script>
   <!-- Background requests/assets: no panel or render-loop polling. -->
   <script src="js/live-loading-status.js?v=20261206h83f46c2"></script>
   <!-- Secondary proximity dialogue: NPC chathead greetings, companion
@@ -3077,7 +3077,7 @@
   <script src="js/held-gift-policy.js?v=20261122heldGiftPolicy1"></script> <!-- Shared gifting policy and clothing visual preparation; game.js owns equipment state. -->
   <script src="js/rootledoot-encounter.js?v=20261207rootNames1"></script>
   <script src="js/tribal-great-camps.js?v=20261205leafPoraVoice2"></script>
-  <script src="game.js?v=20261210movementStillwaterMerge1"></script>
+  <script src="game.js?v=20261210residency2"></script>
   <!-- Fresh-character opening story orchestration. Loaded after game.js so it can call the live authored-cutscene wrapper, but before HobunjiOnboarding.init() emits hobunjiPlayerReady. -->
   <script src="js/opening-story-cutscene.js?v=20261208farmFrame1"></script>
   <!-- Banubu snores indoors around the clock and outdoors at night near his shifted entrance. -->
