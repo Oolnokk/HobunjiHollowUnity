@@ -1048,6 +1048,7 @@
     const contact=rope.shaftRopeId?{...f,...rope.bob}:f; // Keep the proven shaft rope at its full deployed length.
     RopeCore.catchFromFlight(rope,contact);
     rope.attached=true;rope.braking=false;rope.airCatchCount++;
+    rope.rideEpoch=(rope.rideEpoch||0)+1; // A fresh attachment invalidates brake presses from the previous ride.
     state.flight=null;
     window.PlayerJump?.reset?.(); // A successful catch transfers airborne movement ownership to the pendulum.
     state.activeRope=rope;
