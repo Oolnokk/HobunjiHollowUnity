@@ -83,23 +83,58 @@
   function wildlifeMasteryCap(tier, mother) {
     return mother ? Math.min(3, 1 + progressionStep(tier)) : Math.min(3, progressionStep(tier));
   }
-  function wildlifeDefinition(def, opts) {
-    if (!def || opts?.veteran || opts?.isCompanion || opts?.stableRole || !Number.isFinite(opts?.wildlifeTier)) return def;
-    const tier = clampTier(opts.wildlifeTier);
-    const mother = !!(opts.isDenMother || opts.isHerdMother);
-    if (!mother && tier === 0) return def;
-    const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP and stamina, independent of its random weapon.
-    const result = { ...def }; // Never modify the species catalog or an unrelated animal.
-    result.maxHealth = Math.max(1, Math.round(mother ? 70 * captain : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
-    result.maxStamina = Math.max(1, Math.round(mother ? 46 * captain : (Number(def.maxStamina) || 1) * (1 + tier * .06)), Math.ceil((Number(def.attackStaminaCost) || 0) * 2));
-    const grade = global.MetalReinforcement?.multiplierAtRank?.(reforgeRank(tier)); // Captain-grade offensive progression when the shared metal curve is available.
-    const baseGrade = global.MetalReinforcement?.multiplierAtRank?.(0);
-    const power = mother ? Math.max(1 + tier * .08, Number.isFinite(grade) && baseGrade > 0 ? grade / baseGrade : 1) : 1 + tier * .08;
-    for (const key of Object.keys(def)) {
-      if (/damage$/i.test(key) && typeof def[key] === 'number' && Number.isFinite(def[key]) && def[key] > 0) result[key] = Math.max(1, Math.round(def[key] * power));
+  function wildlifeDefinition(def, opts, tile = 55) {
+    if (!def || opts?.isCompanion || opts?.stableRole || opts?.isBandit) return def;
+    const tiered = Number.isFinite(opts?.wildlifeTier); // Authored family member or a solitary veteran.
+    const veteran = !!opts?.veteran;
+    const mother = !veteran && !!(opts?.isDenMother || opts?.isHerdMother);
+    if (!tiered && !veteran && !mother) return def;
+    const tier = clampTier(opts?.wildlifeTier);
+    const ground = !def.isFlyingSpecies && !def.swarm; // Guard Charge is a ground special, never an aerial or swarm move.
+    const canCharge = ground && (mother || veteran || (tiered && def.attacks?.length > 0));
+    if (!mother && !veteran && tier === 0 && !canCharge) return def;
+    const result = { ...def }; // All changes belong to this individual, never the species catalog.
+    if (!veteran && (mother || tier > 0)) {
+      const captain = CAPTAIN_RANK_CURVE[tier] * (1 + tier * .06); // Captain-equivalent HP/Stamina independent of weapon.
+      result.maxHealth = Math.max(1, Math.round(mother ? 70 * captain : (Number(def.maxHealth) || 1) * (1 + tier * .08)));
+      result.maxStamina = Math.max(1, Math.round(mother ? 46 * captain : (Number(def.maxStamina) || 1) * (1 + tier * .06)), Math.ceil((Number(def.attackStaminaCost) || 0) * 2));
+      const grade = global.MetalReinforcement?.multiplierAtRank?.(reforgeRank(tier)); // Shared captain-grade offensive progression.
+      const baseGrade = global.MetalReinforcement?.multiplierAtRank?.(0);
+      const power = mother ? Math.max(1 + tier * .08, Number.isFinite(grade) && baseGrade > 0 ? grade / baseGrade : 1) : 1 + tier * .08;
+      for (const key of Object.keys(def)) {
+        if (/damage$/i.test(key) && typeof def[key] === 'number' && Number.isFinite(def[key]) && def[key] > 0) result[key] = Math.max(1, Math.round(def[key] * power));
+      }
+      if (mother && Number.isFinite(def.attackDamage) && def.attackDamage > 0) result.attackDamage = Math.max(result.attackDamage, Math.round(17 * captain * (1 + Math.min(5,2 + progressionStep(tier)) * .06) * (Number.isFinite(grade) ? grade : 1)));
     }
-    if (mother && Number.isFinite(def.attackDamage) && def.attackDamage > 0) result.attackDamage = Math.max(result.attackDamage, Math.round(17 * captain * (1 + Math.min(5,2 + progressionStep(tier)) * .06) * (Number.isFinite(grade) ? grade : 1)));
+    if (canCharge) {
+      const native = Array.isArray(def.attacks) ? def.attacks : []; // Preserve every authored species attack, append only once.
+      result.attacks = native.includes('guardCharge') ? native : [...native, 'guardCharge'];
+      result.attackDamage = Math.max(1, Number(result.attackDamage) || 8);
+      result.attackRangePx = Math.max(1, Number(result.attackRangePx) || tile * .85);
+      result.attackHalfConeRad = Math.max(.01, Number(result.attackHalfConeRad) || Math.PI / 4);
+      result.attackStaminaCost = Math.max(1, Number(result.attackStaminaCost) || 10);
+      result.attackCooldownS = Math.max(.1, Number(result.attackCooldownS) || 1.3);
+      // Wild Guard Charge deals real damage in addition to its normal knockback.
+      // A native positive value (e.g. Moot) remains authoritative; rear kick stays Footing-focused.
+      result.guardChargeDamage = Math.max(Number(result.guardChargeDamage) || 0, Math.max(1, Math.round(result.attackDamage * .65)));
+      if (mother && opts.isDenMother) {
+        result.hostile = true; // The cave guardian must defend its clutch, even when its ordinary species is passive.
+        result.aggroRangePx = Math.max(Number(result.aggroRangePx) || 0, tile * 4.5);
+        result.leashRangePx = Math.max(Number(result.leashRangePx) || 0, tile * 4);
+      }
+    }
     return result;
   }
-  global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
+  // Commit-time selector: don't fire the short ground charge at a ranged pellet target or from a tree.
+  function chooseWildAttack(actor, distance, random = Math.random) {
+    const attacks = actor?.def?.attacks; // No extra work on movement-only frames.
+    if (!Array.isArray(attacks) || !attacks.length) return null;
+    const family = Number.isFinite(actor.wildlifeTier) || actor.veteran || actor.isDenMother || actor.isHerdMother; // Do not change unrelated creature encounters.
+    const canCharge = !family || (!actor.onBranch && !actor._cliffClimb && !actor.climbing && Number.isFinite(distance) && distance <= (Number(actor.def.attackRangePx) || 0));
+    const eligible = canCharge || !attacks.includes('guardCharge') ? attacks : attacks.filter(id => id !== 'guardCharge');
+    if (!eligible.length) return null;
+    const index = Math.min(eligible.length - 1, Math.max(0, Math.floor((Number(random()) || 0) * eligible.length)));
+    return eligible[index];
+  }
+  global.EnemyTierProgression = Object.freeze({ wildlifeTier, wildlifeMasteryCap, wildlifeDefinition, chooseWildAttack, WILDLIFE_RARITY_FLOORS, MAX_TIER, DANGER_LABELS, REFORGE_RANKS_PER_TIER, clampTier, townProgress, dangerWeights, rollDangerTier, treasureWeights, rollPuzzleDifficulty, rewardProgress, progressionStep, dangerBand, reforgeRank, weaponMultiplier });
 })(window);

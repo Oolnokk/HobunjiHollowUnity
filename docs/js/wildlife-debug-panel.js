@@ -86,7 +86,7 @@
       const days = record.entered ? (record.queued ? ' · collapse queued until you leave the wilderness' : ` · collapses in <b>${record.daysRemaining}</b> day(s)`) : ' · no timer';
       const clutch = record.motherDefeated ? ' · Den-Mother defeated' : '';
       const site = Number.isFinite(Number(record.x)) && Number.isFinite(Number(record.y)) ? `(${record.x},${record.y})` : '(generated site)';
-      return `<div><b>${deps.esc(record.name || record.denId)}</b>: ${deps.esc(record.stage)} · generation ${record.generation} · site ${deps.esc(site)}${days}${clutch}</div>`;
+      return `<div><b>${deps.esc(record.name || record.denId)}</b>: ${deps.esc(record.stage)} · generation ${record.generation}${Number.isInteger(record.wildlifeTier) ? ' · level '+(record.wildlifeTier+1) : ''} · site ${deps.esc(site)}${days}${clutch}</div>`;
     }).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(196,151,84,.08);border:1px solid rgba(196,151,84,.3);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Den Turnover — ${deps.esc(zoneId)}</div>
@@ -100,7 +100,7 @@
     const census = window.WildlifeSpawn.roamingHerdCensus?.(zoneId);
     if (!census?.configuredHerds) return '';
     const rows = census.herds.map(herd =>
-      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}</div>`
+      `<div><b>${deps.esc(herd.herdKey)}</b>: ${deps.esc(herd.species || 'unknown')}${Number.isInteger(herd.wildlifeTier) ? ' · level '+(herd.wildlifeTier+1) : ''} · ${herd.adults} adults · ${herd.mothers} Herd-Mother · ${herd.carriedBabies} carried babies · ${herd.sleeping} sleeping${herd.pendingTurnover ? ' · <b>rotates on map exit</b>' : ''}</div>`
     ).join('');
     return `<div style="padding:8px 10px;margin-bottom:8px;background:rgba(133,190,120,.08);border:1px solid rgba(133,190,120,.28);border-radius:6px;font-size:12px">
       <div style="font-weight:600;color:#e5e7eb;margin-bottom:2px">Roaming Herd Census — ${deps.esc(zoneId)}</div>

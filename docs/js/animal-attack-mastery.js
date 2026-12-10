@@ -70,9 +70,9 @@
     return row(type,id,rank).filter((o,i)=>i<2||window.CombatProgression?.hasEffectUnlock?.(lessonType(type),rank,o.effectId));
   }
   function attackIds(actor){
-    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(['guardCharge']);
+    const kind=String(actor.creatureKey||actor.kind||''),ids=new Set(); // Only real wild specials: Guard Charge is authored or inserted by wildlifeDefinition.
     for(let id of actor.def?.attacks||[]){if(id==='pounce'&&/grehlr/i.test(kind))id='grehlrBurrow';if(id==='pounce'&&/drenkirra/i.test(kind))id='causticPellet';ids.add(id);}
-    if(/grehlr/i.test(kind))ids.add('grehlrStink');
+    if(/grehlr/i.test(kind)&&ids.has('grehlrBurrow'))ids.add('grehlrStink');
     if (kind === 'pingdort' || kind === 'tzatzul') ids.add('flyingCompanionDive'); // Wild swoops can roll and use a dive build.
     return [...ids];
   }
@@ -97,7 +97,8 @@
     if(!cap||actor.isCompanion)return null;
     if(actor.veteran||actor.isDenMother||actor.isHerdMother)return rollLootItems(actor,random)[0]||null; // Legacy single-item consumers cannot bypass the actual elite build.
     if(random()>=.12)return null;
-    const ids=attackIds(actor),id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
+    const ids=attackIds(actor);if(!ids.length)return null; // Passive species cannot roll a fictitious lesson.
+    const id=ids[Math.floor(random()*ids.length)],type=typeFor(actor.creatureKey,id,actor.def);
     const rank=1+Math.floor(random()*cap),options=lessonOptions(type,rank);
     const option=options[Math.floor(random()*options.length)];
     return option?itemKey(type,rank,option.effectId):null;
@@ -113,14 +114,16 @@
     const candidates=new Set(); // Only distinct, registered lesson identities from this defeated elite's own build.
     for(const id of attackIds(actor)){
       const type=typeFor(actor.creatureKey,id,actor.def),build=actor._animalMasteries?.[id]||{};
-      for(let rank=firstRank;rank<=lastRank;rank++){
-        const effectId=build[rank];
-        if(effectId&&validLesson(lessonType(type),rank,effectId)&&row(type,id,rank).some(o=>o.effectId===effectId))candidates.add(itemKey(type,rank,effectId));
+      for(let rank=1;rank<=lastRank;rank++){
+        const effectId=build[rank]; // Match effects(): later ranks cannot teach an inactive build behind a missing choice.
+        if(!row(type,id,rank).some(o=>o.effectId===effectId)){if(retired(effectId))continue;break;}
+        if(rank>=firstRank&&validLesson(lessonType(type),rank,effectId))candidates.add(itemKey(type,rank,effectId));
       }
     }
     const pool=[...candidates],drops=[];
     const count=Math.min(pool.length,1+Math.floor(random()*3)); // No duplicates or unrelated fallback rewards.
     for(let i=0;i<count;i++)drops.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
+    window.__farmLog?.('[wildlife mastery loot] '+(actor.name||actor.creatureKey)+' rank '+lastRank+' — '+(drops.join(', ')||'no valid teachable choices'),'wildlife'); // Mobile combat provenance, emitted only on an actual elite corpse roll.
     return drops;
   }
   const cache=new WeakMap(); // Rebuild only when the chosen attack or saved build changes.

@@ -1184,7 +1184,7 @@
   }
 
   function wildlifeTierAt(zoneId, x, y, kind, genotype, random) {
-    const layout = deps.zoneLayouts.get(zoneId), zdef = deps.EXTERIOR_ZONES?.[zoneId];
+    const layout = deps?.zoneLayouts?.get?.(zoneId), zdef = deps?.EXTERIOR_ZONES?.[zoneId];
     const entryX = layout?.toTownExit?.col ?? zdef?.entryCol;
     const entryY = layout?.toTownExit?.row ?? zdef?.entryRow;
     const geographicTier = Number.isFinite(entryX) && Number.isFinite(entryY) && Number.isFinite(x) && Number.isFinite(y)
@@ -1195,7 +1195,13 @@
     const record = turnoverRecordForCavern(cavernMapId) || ensureActiveDenTurnoverRecord(cavernMapId, { persist: false });
     if (Number.isInteger(record?.wildlifeTier)) return window.EnemyTierProgression?.clampTier?.(record.wildlifeTier) ?? record.wildlifeTier;
     const rng = window.WildernessMapGenerator?.makeRng?.(cavernMapId + '|danger|' + (record?.generation || 0)) || deps.rnd;
-    const tier = wildlifeTierAt(record?.zoneId ?? zoneId, record ? record.x + record.w * .5 : x, record ? record.y + record.h * .5 : y, kind, genotype, rng);
+    const resolvedZone = record?.zoneId ?? zoneId ?? _denCavernZoneOf.get(cavernMapId); // Interior-first entry still uses its exterior distance.
+    const denId = _denCavernDenIdOf.get(cavernMapId);
+    const layout = deps?.zoneLayouts?.get?.(resolvedZone);
+    const site = record || (layout?.caveAnchors || layout?.dens)?.find(d => String(d.id) === String(denId));
+    const siteX = site ? Number(site.x) + (Number(site.w) || 1) * .5 : x;
+    const siteY = site ? Number(site.y) + (Number(site.h) || 1) * .5 : y;
+    const tier = wildlifeTierAt(resolvedZone, siteX, siteY, kind, genotype, rng);
     if (record) {
       record.wildlifeTier = tier; // Stored alongside family genotype; exterior and interior share one immutable level.
       persistDenTurnover();
@@ -1720,7 +1726,7 @@
         memberHomeX = homeX + Math.cos(spreadAngle) * spreadDist;
         memberHomeY = homeY + Math.sin(spreadAngle) * spreadDist;
       }
-      const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, wildlifeTier, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator' }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
+      const opts = { streamVisuals: true, homeX: memberHomeX, homeY: memberHomeY, denEntranceX, denEntranceY, state: 'idle', denKey, genotype: wildPackGenotype, visualSizeClass: speciesKey === 'nelk' ? 'large' : null, wildlifeRole: speciesIsHerbivore ? 'prey' : 'predator', wildlifeTier }; // Physical adult size is presentation-only: eggs, mother and exterior retain identical inheritable Size. // Explicit ecology role avoids guessing from hostility/diet overlays later.
       assignWildlifeStation(opts, zoneData, memberHomeX, memberHomeY, speciesIsHerbivore);
       const creature = deps.makeCreatureEntity(speciesKey, x, y, window.VeteranWildlife?.spawnOptions(speciesKey,opts,deps.CREATURE_DB,deps.rnd) || opts);
       if (creature) { deps.hostileObjects.add(creature); spawned++; }

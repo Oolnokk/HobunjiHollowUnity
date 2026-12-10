@@ -136,6 +136,7 @@ const context = vm.createContext({
   performance:{ now:()=>1000 },
 });
 windowStub.WildernessPlacementRules = require('../docs/js/wilderness-placement-rules.js');
+vm.runInContext(fs.readFileSync(path.join(ROOT,'docs/js/enemy-tier-progression.js'),'utf8'),context);
 vm.runInContext(wildlifeSource, context, { filename:'wildlife-spawn.js' });
 windowStub.WildlifeSpawn.init(deps);
 
@@ -151,10 +152,16 @@ zoneSceneInfo.scene.children = [denRing];
 zoneSceneInfo.grid = [];
 const initialGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.equal(genotypeRoll,1,'first generation rolls one family genotype');
+const initialDanger=windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',initialGenotype); // Interior-first access persists the shared level.
+const writesAfterDanger=metadataWrites;
+assert(Number.isInteger(initialDanger)&&initialDanger>=0&&initialDanger<=7);
+assert.equal(windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',initialGenotype,zoneId,5,5),initialDanger);
+assert.equal(metadataWrites,writesAfterDanger,'repeated family reads do not rewrite portable metadata');
 windowStub.WildlifeSpawn.forgetZoneDenState(zoneId);
 const restoredInitialGenotype = windowStub.WildlifeSpawn.getOrMakeDenGenotype(cavernMapId,'gar-wolf');
 assert.deepEqual(restoredInitialGenotype,initialGenotype,'an untouched generation-zero den keeps the same bloodline across cache invalidation/reload-style reconstruction');
 assert.equal(genotypeRoll,1,'generation-zero restoration does not reroll the family');
+assert.equal(windowStub.WildlifeSpawn.getOrMakeDenDangerTier(cavernMapId,'gar-wolf',restoredInitialGenotype),initialDanger,'danger survives reconstruction');
 denNests.set(cavernMapId,{ remaining:2, itemKey:'garWolfBaby', liveBirth:false, genotype:initialGenotype }); // Eggs remain real nest items until collapse; the exterior presentation intentionally shows their hatched baby forms.
 
 const mother = { id:'mother', isDenMother:true, areaId:cavernMapId, health:0, def:{hostile:true,diet:'carnivore'} };
@@ -233,6 +240,7 @@ corpseObjects.add(mother);
 windowStub.WildlifeSpawn.onZoneEntered(currentArea);
 debug=windowStub.WildlifeSpawn.denTurnoverDebug(zoneId);
 assert.equal(debug[0].generation,1,'leaving the wilderness immediately collapses and relocates the queued cave');
+assert.equal(debug[0].wildlifeTier,null,'relocated bloodline does not inherit the old danger tier');
 assert.equal(debug[0].stage,'active');
 assert.equal(debug[0].entered,false,'replacement is unexplored and has no timer');
 assert.equal(debug[0].name,'Unexplored cave');
