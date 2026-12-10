@@ -3827,3 +3827,8 @@ Raise covered settling from one to five minutes, terrain residency from two to f
 #### Residency follow-up: evictable preload and explicit fallback
 
 The previous desktop budget measured only the preloader's references and left generated startup textures permanently pinned. The shared source LRU now admits decoded images before consumers retain them, reserves 48 MiB for the portrait source cache, and serves the same decoded image to creature and portrait loads. Runtime source misses can evict stale preload references; oversized assets never flush the cache. Generated wild/farm texture caches now share a 768/384 MiB estimated cap, retain startup art as an evictable warm tier, and protect bound material maps even when live allocation exceeds the cap. In-flight reservations are released on cancellation/deadline. The opaque local loader remains covered at timeout or terminal fallback until readiness succeeds or the player explicitly chooses streaming; co-op/non-opaque paths retain their existing behavior. These are cache-owned estimates, not process RSS or VRAM limits. Device validation and CI pending.
+
+
+#### Residency compatibility regression
+
+The first full regression run passed 1,614 of 1,615 tests. Animation Author's commit-pinned bounded image-request shim matches the raw transport function verbatim. Moved shared image lookup to the existing mirror selection callback instead of changing that transport block; uses optional globalThis access for standalone tools and extracted fixtures. Extended the editor fixture to cover a shared-source hit without any mirror request or timeout, preserving the real timeout/fallback test. Cache-version references advanced with portrait-utils. Full CI pending.
