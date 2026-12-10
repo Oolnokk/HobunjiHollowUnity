@@ -619,7 +619,6 @@
     const rs = window.ResourceSystem; // Supplies authoritative affliction, capacity and exhausted state.
     if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
     renderResourceHud(hudRoot, hudNodes, deps.player, rs);
-    refreshTargetVitalsHud(rs);
   }
 
   // The same authoritative bands, caps, and ordinary resources for either actor.
@@ -692,16 +691,17 @@
     setClass(root, 'is-active', visibleCount > 0);
   }
 
-  function refreshTargetVitalsHud(rs) {
+  // Presentation consumes the camera owner's actual lock, never a targeting query.
+  function refreshTargetVitalsHud(candidate) {
+    if (!deps?.player) return;
+    const rs = window.ResourceSystem;
+    if (!rs?.AFFLICTIONS || !rs.getEffectiveMax || !rs.getAffliction) return;
     if (!targetHudRoot) {
       targetHudRoot = document.getElementById('targetVitalsBar');
       if (!targetHudRoot) return;
       resolveResourceRows(targetHudNodes, 'tvb');
       setClass(targetHudRoot, 'vb-fx-names', appliedNames === true);
     }
-    // This is the same cached, actual lock-on query used by combat and the red ground ring,
-    // not the availability preview or nearest-enemy search. No additional targeting policy.
-    const candidate = window.Combat?.deps?.findAutoTarget?.();
     const target = candidate && candidate !== deps.player && candidate.health > 0 && !candidate.isCompanion ? candidate : null;
     if (target !== displayedTarget) {
       displayedTarget = target;
@@ -759,6 +759,7 @@
     init,
     updatePlayerVitals,
     refreshVitalsHud,
+    refreshTargetVitalsHud,
     animationsEnabled, setAnimationsEnabled, namesEnabled, setNamesEnabled, bindSettingsToggles, afflictionAnchor,
     getDebug: () => ({
       health: Number(deps?.player?.health) || 0,
@@ -777,7 +778,7 @@
       targetHud: {
         visible: !!targetHudRoot?.classList.contains('is-active'),
         target: displayedTarget?.id ?? displayedTarget?.def?.label ?? displayedTarget?.creatureKey ?? null,
-        rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, targetHudNodes[spec.key]?.row?.title || ''])),
+        rows: Object.fromEntries(HUD_RESOURCES.map(spec => [spec.key, displayedTarget ? targetHudNodes[spec.key]?.row?.title || '' : ''])),
       },
     }),
   };
