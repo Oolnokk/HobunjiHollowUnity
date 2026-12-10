@@ -53,12 +53,12 @@ const authoredSeatBindings = [
   [kunjiF1, 'station_kinami_dayoff', 'benchFurniture', 1],
   [kunjiF2, 'station_jayis', 'chairSimpleFurniture', 0],
   [kunjiF2, 'station_njyek', 'chairSimpleFurniture', 0],
-  [temple, 'station_temple_pew_6', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_7', 'benchFurniture', 0],
-  [temple, 'station_temple_pew_8', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_9', 'benchFurniture', 0],
-  [temple, 'station_temple_pew_10', 'benchFurniture', 1],
-  [temple, 'station_temple_pew_11', 'benchFurniture', 0],
+  [temple, 'station_temple_pew_6', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_7', 'benchLongFurniture', 0],
+  [temple, 'station_temple_pew_8', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_9', 'benchLongFurniture', 0],
+  [temple, 'station_temple_pew_10', 'benchLongFurniture', 1],
+  [temple, 'station_temple_pew_11', 'benchLongFurniture', 0],
 ];
 for (const [map, id, furnitureKey, seatIndex] of authoredSeatBindings) {
   const station = stationById(map, id);
